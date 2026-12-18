@@ -251,7 +251,7 @@
         },
 
         // Experiments of phase 0.
-        .{ .id = "S1", .lock = "5c3fb37e", .verification = .{ .recorded = .{ .phase = 0 } } },
+        .{ .id = "S1", .lock = "5c3fb37e", .verification = .{ .recorded = .{ .phase = 0, .adr = "0002" } } },
         .{ .id = "S2", .lock = "edff3960", .verification = .{ .recorded = .{ .phase = 0 } } },
         .{ .id = "S3", .lock = "c29d0aa5", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
         // It does not block phase 1, but it must be known before handlers are stored.

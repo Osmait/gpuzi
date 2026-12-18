@@ -308,7 +308,7 @@ criterios se fijan aquí, antes de medir.**
 
 | Prueba | Prioridad | Pregunta | Se acepta si |
 | --- | --- | --- | --- |
-| S1 ventana ◐ [S1] | Crítica | ¿Se redimensiona bien en Hyprland con NVIDIA? | Sin parpadeo ni errores de validación |
+| **S1 ventana ✔** [S1] | Crítica | ¿Se redimensiona bien en Hyprland con NVIDIA? | Sin parpadeo ni errores de validación |
 | S2 pipeline [S2] | Alta | ¿Uno solo o uno por primitiva, con 33.000 instancias? | Se elige por CPU y GPU |
 | **S3 invalidación ✔** [S3] | Crítica | ¿El costo depende del cambio? | Con la transacción activa, cambiar una fila cuesta con 3.000 como mucho el doble que con 100 |
 | S4 hot reload [S4] | Exploratoria | ¿Qué pasa con los punteros a función guardados en los nodos? | El handler funciona tras recargar un `.so` |
@@ -317,7 +317,8 @@ criterios se fijan aquí, antes de medir.**
 | S7 estado [S7] | Alta | ¿Es cómoda la regla sin punteros? | Los tres casos se escriben sin rodeos frente a la misma versión con slices |
 | **S8 transacciones ✔** [S8] | Crítica | ¿Se recupera un frame sin copiar el árbol? | Un frame rechazado no cambia la escena ni deja fugas |
 
-**S1 está a medias:** la ventana se redimensiona bien, pero falta ejecutarla con las capas de validación.
+**S1 pasa con un límite conocido:** cero errores de validación y el contenido no parpadea, pero los bordes
+derecho e inferior van unos píxeles por detrás al redimensionar, parecido a GTK.
 
 **S3 y S8 están hechas y pasan.** Comparten código en `experiments/s3_s8_update/`.
 
@@ -447,11 +448,11 @@ Después de la fase 0:
 
 - gooey, GPUI, zui y zig-uikit no se compilaron ni se midieron. Lo dicho sale de su código y su
   documentación. Las cifras de zui son de su autor.
-- S1 no se ha ejecutado con las capas de validación, ni con escala fraccional, ni en Mesa.
+- S1 no se ha ejecutado con escala fraccional, ni en Mesa, ni al pasar de un monitor a otro.
 - gui-bench solo se conoce por el README de zui (S6).
 - El pipeline único es diseño, no código.
 - S3 y S8 no incluyen texto real, un motor flex real, subida a la GPU ni pools fragmentados por un uso
   largo. La geometría solo se comparó con la reconstrucción.
 - **Sí se probó con 0.17.1:** la comprobación de punteros al compilar, los handles con generación, la
   restauración de un pool por copia, y que las cinco bibliotecas C de texto y plataforma enlazan.
-- En este equipo faltan `vulkan-headers` (no hace falta: `vk.xml` va fijado), las capas de validación y `vulkan-swrast`.
+- En este equipo faltan `vulkan-headers` (no hace falta: `vk.xml` va fijado) y `vulkan-swrast`.
