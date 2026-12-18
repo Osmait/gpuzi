@@ -1,0 +1,8 @@
+.{
+    .name = .trazo,
+    .version = "0.0.0",
+    .fingerprint = 0x4a8e95a770d57470,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{ "build.zig", "build.zig.zon", "plan/layers.zon", "src", "tests/faults.zon", "tools/registry.zig" },
+}

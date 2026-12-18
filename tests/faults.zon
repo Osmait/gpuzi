@@ -1,0 +1,58 @@
+// Faults put into a copy of the source on purpose. Each one must make the simulator fail in the
+// stated way; otherwise the simulator is not looking where we think it is.
+.{
+    .{
+        .name = "stale_handle_accepted",
+        .layer = "stdx",
+        .file = "pool.zig",
+        .find = "if (pool.generations[handle.index] != handle.generation) return null;",
+        .replace = "",
+        .system = "pool",
+        .failure = "error: DestroyAnsweredWrong",
+    },
+    .{
+        .name = "generation_goes_back",
+        .layer = "stdx",
+        .file = "pool.zig",
+        .find = "pool.generations[handle.index] +%= 1;",
+        .replace = "pool.generations[handle.index] -%= 1;",
+        .system = "pool",
+        .failure = "error: LiveCountDiffers",
+    },
+    .{
+        .name = "wrong_slot_freed",
+        .layer = "stdx",
+        .file = "pool.zig",
+        .find = "pool.free[pool.free_count] = handle.index;",
+        .replace = "pool.free[pool.free_count] = 0;",
+        .system = "pool",
+        .failure = "panic: assertion failed",
+    },
+    .{
+        .name = "full_one_early",
+        .layer = "stdx",
+        .file = "pool.zig",
+        .find = "if (pool.free_count == 0) return error.PoolExhausted;",
+        .replace = "if (pool.free_count <= 1) return error.PoolExhausted;",
+        .system = "pool",
+        .failure = "error: RefusedWithRoom",
+    },
+    .{
+        .name = "full_never_reported",
+        .layer = "stdx",
+        .file = "pool.zig",
+        .find = "if (pool.free_count == 0) return error.PoolExhausted;",
+        .replace = "",
+        .system = "pool",
+        .failure = "panic: integer overflow",
+    },
+    .{
+        .name = "value_truncated",
+        .layer = "stdx",
+        .file = "pool.zig",
+        .find = "pool.values[index] = value;",
+        .replace = "pool.values[index] = value & 0x7fffffff;",
+        .system = "pool",
+        .failure = "error: ValueChanged",
+    },
+}

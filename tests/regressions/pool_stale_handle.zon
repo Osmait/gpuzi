@@ -1,0 +1,12 @@
+.{
+    .system = "pool",
+    .failure = "error: DestroyAnsweredWrong",
+    .options = .{ .capacity = 13 },
+    .events = .{
+        .{ .create = 0 },
+        .{ .create = 0 },
+        .{ .create = 0 },
+        .{ .destroy = 2 },
+        .{ .destroy = 2 },
+    },
+}

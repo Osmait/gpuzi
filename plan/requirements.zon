@@ -1,0 +1,341 @@
+// How each requirement of PLAN.md is verified. `tools/registry.zig` describes the fields, and
+// docs/TESTING.md explains how to change this file.
+.{
+    .phase_current = 0,
+    .requirements = .{
+        // Principles.
+        .{ .id = "P1", .verification = .{ .review = "safety before speed, and speed before comfort" } },
+        .{ .id = "P2", .verification = .{ .review = "each resource names its owner and who frees it" } },
+        .{ .id = "P3", .verification = .{ .review = "each queue, buffer and loop has a stated limit" } },
+        .{ .id = "P4", .verification = .{ .automatic = .{ "layers.core_gpu", "layers.core_platform" } } },
+        .{
+            .id = "P5",
+            .verification = .{ .automatic = .{
+                "test.simulator.simulation: a failure shrinks to the shortest trace, which fails when replayed",
+                "simulation.regressions",
+            } },
+        },
+        .{
+            .id = "P6",
+            .verification = .{ .pending = .{
+                .phase = 2,
+                .checks = .{"simulation.frame.incremental_equals_rebuild"},
+            } },
+        },
+        .{ .id = "P7", .verification = .{ .review = "an optimization shows a number before and after" } },
+        .{ .id = "P8", .verification = .{ .review = "an example of the public API reads well on its own" } },
+        .{ .id = "P9", .verification = .{ .automatic = .{"tidy.dependency_allowlist"} } },
+        .{ .id = "P10", .verification = .{ .review = "the change brings its tests and its documentation" } },
+
+        // Architecture.
+        .{
+            .id = "A1",
+            .verification = .{ .automatic = .{
+                "layers.stdx_core",
+                "layers.layout_core",
+                "layers.scene_core",
+                "layers.core_elements",
+                "layers.elements_runtime",
+                "tidy.unknown_layer",
+            } },
+        },
+        .{
+            .id = "A2",
+            .verification = .{ .automatic = .{
+                "layers.layout_gpu",
+                "layers.layout_platform",
+                "layers.text_gpu",
+                "layers.text_platform",
+                "layers.scene_gpu",
+                "layers.scene_platform",
+                "layers.core_gpu",
+                "layers.core_platform",
+                "layers.elements_gpu",
+                "layers.elements_platform",
+            } },
+        },
+        .{
+            .id = "A3",
+            .verification = .{ .pending = .{
+                .phase = 2,
+                .checks = .{"simulation.frame.input_meets_presented_frame"},
+            } },
+        },
+        .{
+            .id = "A4",
+            .verification = .{ .pending = .{
+                .phase = 2,
+                .checks = .{"simulation.frame.nothing_dirty_draws_nothing"},
+            } },
+        },
+        .{
+            .id = "A5",
+            .verification = .{ .pending = .{ .phase = 2, .checks = .{"simulation.queue.bounded_turn"} } },
+        },
+        .{
+            .id = "A6",
+            .verification = .{ .pending = .{
+                .phase = 2,
+                .checks = .{"simulation.frame.refusal_changes_nothing"},
+            } },
+        },
+        .{
+            .id = "A7",
+            .verification = .{ .pending = .{
+                .phase = 2,
+                .checks = .{"simulation.frame.refusal_waits_for_a_change"},
+            } },
+        },
+        .{
+            .id = "A8",
+            .verification = .{ .pending = .{
+                .phase = 5,
+                .checks = .{"test.runtime.recording: another version is refused"},
+            } },
+        },
+        .{
+            .id = "A9",
+            .verification = .{ .pending = .{ .phase = 1, .checks = .{"simulation.gpu.buffer_waits_for_fence"} } },
+        },
+        .{
+            .id = "A10",
+            .verification = .{ .pending = .{ .phase = 3, .checks = .{"simulation.gpu.glyph_in_flight_stays"} } },
+        },
+        .{
+            .id = "A11",
+            .verification = .{ .pending = .{ .phase = 3, .checks = .{"simulation.gpu.destruction_is_bounded"} } },
+        },
+        .{
+            .id = "A12",
+            .verification = .{ .pending = .{ .phase = 1, .checks = .{"simulation.gpu.swapchain_lifetime"} } },
+        },
+        .{
+            .id = "A13",
+            .verification = .{ .pending = .{ .phase = 2, .checks = .{"simulation.gpu.device_lost_recovers"} } },
+        },
+        .{
+            .id = "A14",
+            .verification = .{ .pending = .{ .phase = 2, .checks = .{"simulation.queue.overload_resets_input"} } },
+        },
+        .{
+            .id = "A15",
+            .verification = .{ .pending = .{ .phase = 1, .checks = .{"simulation.gpu.two_frames_pending"} } },
+        },
+
+        // Decisions, each closed by a record in docs/adr.
+        .{ .id = "D1", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
+        .{ .id = "D2", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
+        .{ .id = "D3", .verification = .{ .recorded = .{ .phase = 0 } } },
+        .{ .id = "D4", .verification = .{ .recorded = .{ .phase = 0 } } },
+        .{ .id = "D5", .verification = .{ .recorded = .{ .phase = 1 } } },
+        .{ .id = "D6", .verification = .{ .recorded = .{ .phase = 1 } } },
+        .{ .id = "D7", .verification = .{ .recorded = .{ .phase = 2 } } },
+        .{ .id = "D8", .verification = .{ .recorded = .{ .phase = 0, .adr = "0002" } } },
+        .{ .id = "D9", .verification = .{ .recorded = .{ .phase = 2 } } },
+        .{ .id = "D10", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
+
+        // Style.
+        .{ .id = "T1", .verification = .{ .automatic = .{"fmt"} } },
+        .{ .id = "T2", .verification = .{ .automatic = .{"tidy.line_length"} } },
+        .{ .id = "T3", .verification = .{ .automatic = .{"tidy.function_length"} } },
+        .{ .id = "T4", .verification = .{ .automatic = .{ "tidy.function_name", "tidy.file_name" } } },
+        .{ .id = "T5", .verification = .{ .automatic = .{"tidy.recursion"} } },
+        .{ .id = "T6", .verification = .{ .automatic = .{"tidy.silent_catch"} } },
+        .{ .id = "T7", .verification = .{ .automatic = .{"tidy.usize_field"} } },
+        .{ .id = "T8", .verification = .{ .automatic = .{"tidy.todo_issue"} } },
+        .{ .id = "T9", .verification = .{ .automatic = .{"tidy.debug_assert"} } },
+        .{ .id = "T10", .verification = .{ .automatic = .{"tidy.float_mode"} } },
+        .{ .id = "T11", .verification = .{ .automatic = .{"tidy.ambient_nondeterminism"} } },
+        .{ .id = "T12", .verification = .{ .automatic = .{"tidy.dead_file"} } },
+        .{ .id = "T13", .verification = .{ .review = "assertions state facts that could be false" } },
+        .{ .id = "T14", .verification = .{ .review = "units come last; comments give the reason" } },
+        .{ .id = "T15", .verification = .{ .review = "two arguments of one type cannot be swapped" } },
+        .{
+            .id = "T16",
+            .verification = .{ .automatic = .{
+                "panics.assert@debug",
+                "panics.assert@safe",
+                "panics.assert@fast",
+                "panics.assert@small",
+            } },
+        },
+        .{
+            .id = "T17",
+            .verification = .{ .pending = .{ .phase = 4, .checks = .{"compile_errors.unknown_action"} } },
+        },
+        .{
+            .id = "T18",
+            .verification = .{ .pending = .{ .phase = 2, .checks = .{"panics.double_lease@fast"} } },
+        },
+        .{
+            .id = "T19",
+            .verification = .{ .automatic = .{
+                "test.stdx.pool: a stale handle answers null after its slot is reused",
+                "simulation.pool",
+            } },
+        },
+        .{
+            .id = "T20",
+            .verification = .{ .pending = .{ .phase = 2, .checks = .{"simulation.queue.hostile_input"} } },
+        },
+        .{
+            .id = "T21",
+            .verification = .{ .automatic = .{
+                "panics.allocation_after_init@debug",
+                "panics.allocation_after_init@fast",
+                "test.stdx.phased allocator: reserve, run, release",
+            } },
+        },
+        .{ .id = "T22", .verification = .{ .automatic = .{"tidy.dependency_allowlist"} } },
+        .{ .id = "T23", .verification = .{ .automatic = .{"tidy.script_language"} } },
+
+        // Testing.
+        .{
+            .id = "K1",
+            .verification = .{ .automatic = .{"test.stdx.pool: empty, exactly full and one too many"} },
+        },
+        .{
+            .id = "K2",
+            .verification = .{ .pending = .{ .phase = 3, .checks = .{ "layout.taffy", "text.unicode" } } },
+        },
+        .{
+            .id = "K3",
+            .verification = .{ .pending = .{
+                .phase = 4,
+                .checks = .{ "simulation.frame.incremental_equals_rebuild", "simulation.focus.valid" },
+            } },
+        },
+        .{ .id = "K4", .verification = .{ .pending = .{ .phase = 1, .checks = .{"nightly.random_seeds"} } } },
+        .{
+            .id = "K5",
+            .verification = .{ .pending = .{
+                .phase = 1,
+                .checks = .{ "faults.every_init_allocation", "faults.every_c_and_gpu_call" },
+            } },
+        },
+        .{ .id = "K6", .verification = .{ .pending = .{ .phase = 1, .checks = .{"golden.images"} } } },
+        .{ .id = "K7", .verification = .{ .automatic = .{"external_consumer"} } },
+        .{ .id = "K8", .verification = .{ .attested = .{ .phase = 4 } } },
+        .{
+            .id = "K9",
+            .verification = .{ .automatic = .{
+                "test.simulator.shrink: keeps only the events that matter, in order and simplified",
+                "test.simulator.simulation: a failure shrinks to the shortest trace, which fails when replayed",
+            } },
+        },
+        .{
+            .id = "K10",
+            .verification = .{ .automatic = .{
+                "fault.stale_handle_accepted",
+                "fault.generation_goes_back",
+                "fault.wrong_slot_freed",
+                "fault.full_one_early",
+                "fault.full_never_reported",
+                "fault.value_truncated",
+            } },
+        },
+        .{ .id = "K11", .verification = .{ .automatic = .{"simulation.same_in_both_modes"} } },
+        .{ .id = "K12", .verification = .{ .pending = .{ .phase = 1, .checks = .{"golden.tolerance"} } } },
+        .{
+            .id = "K13",
+            .verification = .{ .pending = .{
+                .phase = 5,
+                .checks = .{"test.runtime.recording: the clipboard is left out"},
+            } },
+        },
+        .{
+            .id = "K14",
+            .verification = .{ .automatic = .{
+                "test.plan.plan: a measurement is judged from its samples, by its worst run",
+            } },
+        },
+
+        // Experiments of phase 0.
+        .{ .id = "S1", .lock = "5c3fb37e", .verification = .{ .recorded = .{ .phase = 0 } } },
+        .{ .id = "S2", .lock = "edff3960", .verification = .{ .recorded = .{ .phase = 0 } } },
+        .{ .id = "S3", .lock = "c29d0aa5", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
+        // It does not block phase 1, but it must be known before handlers are stored.
+        .{ .id = "S4", .lock = "e804f1e4", .verification = .{ .recorded = .{ .phase = 2 } } },
+        .{ .id = "S5", .lock = "1d1e975c", .verification = .{ .recorded = .{ .phase = 0, .adr = "0002" } } },
+        // It only informs, and its numbers are needed when we compare.
+        .{ .id = "S6", .lock = "3f5cfd6a", .verification = .{ .recorded = .{ .phase = 5 } } },
+        .{ .id = "S7", .lock = "f84d50aa", .verification = .{ .recorded = .{ .phase = 0 } } },
+        .{ .id = "S8", .lock = "f3441ebd", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
+
+        // Phases.
+        .{
+            .id = "F1",
+            .verification = .{ .automatic = .{
+                "test.plan.plan: a layer cannot start before its phase, nor a phase without its budget",
+            } },
+        },
+        .{
+            .id = "F2",
+            .verification = .{ .automatic = .{
+                "test.plan.plan: a layer cannot start before its phase, nor a phase without its budget",
+                "tidy.unknown_layer",
+            } },
+        },
+        .{ .id = "G1.1", .lock = "6133326d", .verification = .{ .pending = .{ .phase = 1, .checks = .{"gpu.validation_clean"} } } },
+        .{ .id = "G1.2", .lock = "6133326d", .verification = .{ .attested = .{ .phase = 1 } } },
+        .{ .id = "G1.3", .lock = "6133326d", .verification = .{ .pending = .{ .phase = 1, .checks = .{"gpu.no_leaks"} } } },
+        .{
+            .id = "G1.4",
+            .lock = "6133326d",
+            .verification = .{ .measured = .{ .phase = 1, .percentile = 99, .limit_ns = 6060000 } },
+        },
+        .{
+            .id = "G1.5",
+            .lock = "6133326d",
+            .verification = .{ .measured = .{ .phase = 1, .percentile = 99, .limit_ns = 6060000 } },
+        },
+        .{ .id = "G1.6", .lock = "6133326d", .verification = .{ .attested = .{ .phase = 1 } } },
+        .{
+            .id = "G2.1",
+            .lock = "aa7739e9",
+            .verification = .{ .pending = .{ .phase = 2, .checks = .{"simulation.frame.ten_million_events"} } },
+        },
+        .{
+            .id = "G2.2",
+            .lock = "aa7739e9",
+            .verification = .{ .pending = .{ .phase = 2, .checks = .{"simulation.frame.no_allocation"} } },
+        },
+        .{ .id = "G3.1", .lock = "feec06e4", .verification = .{ .attested = .{ .phase = 3 } } },
+        .{
+            .id = "G3.2",
+            .lock = "feec06e4",
+            .verification = .{ .pending = .{ .phase = 3, .checks = .{"external_consumer.counter"} } },
+        },
+        .{
+            .id = "G4.1",
+            .lock = "deb45b7a",
+            .verification = .{ .pending = .{ .phase = 4, .checks = .{"examples.search.keyboard_only"} } },
+        },
+        .{ .id = "G4.2", .lock = "deb45b7a", .verification = .{ .attested = .{ .phase = 4 } } },
+        .{
+            .id = "G5.1",
+            .lock = "3420b0a0",
+            .verification = .{ .measured = .{
+                .phase = 5,
+                .percentile = 99,
+                .limit_ns = 1000000,
+                .gap_allowed = true,
+            } },
+        },
+        .{ .id = "G6.1", .lock = "ee44511f", .verification = .{ .attested = .{ .phase = 6 } } },
+        .{ .id = "G7.1", .lock = "62732a7a", .verification = .{ .attested = .{ .phase = 7 } } },
+        .{ .id = "G8.1", .lock = "f7608a6a", .verification = .{ .attested = .{ .phase = 8 } } },
+        .{ .id = "G8.2", .lock = "f7608a6a", .verification = .{ .attested = .{ .phase = 8 } } },
+
+        // The open-source project.
+        .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1 } } },
+        .{ .id = "R2", .verification = .{ .review = "borrowed code is listed in the notices" } },
+        .{ .id = "R3", .verification = .{ .review = "code, commits and documents are in English" } },
+        .{ .id = "R4", .verification = .{ .review = "the change is small and says why it exists" } },
+        .{ .id = "R5", .verification = .{ .automatic = .{"tidy.workflow_pinned"} } },
+        .{ .id = "R6", .verification = .{ .automatic = .{"zig_version"} } },
+        .{ .id = "R7", .verification = .{ .review = "a breaking change comes with its migration guide" } },
+        .{ .id = "O1", .verification = .{ .recorded = .{ .phase = 0 } } },
+        .{ .id = "O2", .verification = .{ .recorded = .{ .phase = 1 } } },
+    },
+}

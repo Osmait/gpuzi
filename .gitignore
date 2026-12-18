@@ -1,0 +1,5 @@
+.zig-cache/
+zig-out/
+zig-pkg/
+# The `phase-0` branch, checked out here: git worktree add experiments phase-0
+/experiments/

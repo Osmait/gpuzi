@@ -1,0 +1,405 @@
+//! `zig build ci` runs every check and then asks `tools/plan.zig` whether PLAN.md is respected.
+//!
+//! Each check leaves a ledger: a file with the names of what ran and passed.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const manifest = @import("build.zig.zon");
+const registry = @import("tools/registry.zig");
+
+const LazyPath = std.Build.LazyPath;
+const Module = std.Build.Module;
+const Optimize = std.builtin.Optimize;
+const Step = std.Build.Step;
+
+const layers: []const registry.Layer = @import("plan/layers.zon");
+const faults: []const registry.Fault = @import("tests/faults.zon");
+
+const zig_version = "0.17.1";
+comptime {
+    if (!std.mem.eql(u8, builtin.zig_version_string, zig_version)) {
+        @compileError("trazo needs Zig " ++ zig_version ++ ", not " ++ builtin.zig_version_string);
+    }
+}
+
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+    _ = create_public_module(b, target, optimize);
+
+    var harness: Harness = .{ .b = b, .target = b.graph.host, .checks = .empty };
+    harness.add_format();
+    harness.add_tidy();
+    harness.add_tests();
+    harness.add_layers();
+    harness.add_panics();
+    harness.add_simulation();
+    harness.add_faults();
+    harness.add_external_consumer();
+    harness.add_plan();
+}
+
+fn create_public_module(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: Optimize,
+) *Module {
+    const options = b.addOptions();
+    options.addOption([]const u8, "version", manifest.version);
+    return b.addModule("trazo", .{
+        .root_source_file = b.path("src/trazo.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "options", .module = options.createModule() }},
+    });
+}
+
+const Harness = struct {
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    /// The ledgers of every check.
+    checks: std.ArrayList(LazyPath),
+
+    const Replacement = struct { layer: []const u8, root: LazyPath };
+
+    fn record(harness: *Harness, ledger: LazyPath) void {
+        harness.checks.append(harness.b.graph.arena, ledger) catch @panic("OOM");
+    }
+
+    /// For checks that the build itself performs: the ledger exists only if `step` succeeded.
+    fn record_step(harness: *Harness, step: *Step, name: []const u8) void {
+        const files = harness.b.addWriteFiles();
+        files.step.dependOn(step);
+        harness.record(files.add("ledger", harness.b.fmt("{s}\n", .{name})));
+    }
+
+    fn create_module(
+        harness: *Harness,
+        root: LazyPath,
+        optimize: Optimize,
+        imports: []const Module.Import,
+    ) *Module {
+        return harness.b.createModule(.{
+            .root_source_file = root,
+            .target = harness.target,
+            .optimize = optimize,
+            .imports = imports,
+        });
+    }
+
+    fn create_tool(harness: *Harness, comptime name: []const u8) *Step.Compile {
+        return harness.b.addExecutable(.{
+            .name = name,
+            .root_module = harness.create_module(
+                harness.b.path("tools/" ++ name ++ ".zig"),
+                .safe,
+                &.{},
+            ),
+        });
+    }
+
+    /// The modules of every layer that exists, each one seeing only what the table allows.
+    fn create_layers(
+        harness: *Harness,
+        optimize: Optimize,
+        replacement: ?Replacement,
+    ) []const Module.Import {
+        const b = harness.b;
+        var modules: std.ArrayList(Module.Import) = .empty;
+        for (layers) |layer| {
+            if (!layer.implemented) continue;
+            const replaced = replacement != null and
+                std.mem.eql(u8, replacement.?.layer, layer.name);
+            const root = if (replaced)
+                replacement.?.root
+            else
+                b.path(b.fmt("src/{s}/{s}.zig", .{ layer.name, layer.name }));
+            const module = harness.create_module(root, optimize, &.{});
+            for (layer.imports) |name| {
+                // The table goes from bottom to top, so what is below already exists.
+                for (modules.items) |below| {
+                    if (std.mem.eql(u8, below.name, name)) module.addImport(name, below.module);
+                }
+            }
+            modules.append(b.graph.arena, .{ .name = layer.name, .module = module }) catch
+                @panic("OOM");
+        }
+        return modules.items;
+    }
+
+    fn create_simulator(
+        harness: *Harness,
+        optimize: Optimize,
+        replacement: ?Replacement,
+    ) *Module {
+        const b = harness.b;
+        const imports = harness.create_layers(optimize, replacement);
+        const module = harness.create_module(
+            b.path("src/simulator/simulator.zig"),
+            optimize,
+            imports,
+        );
+        const ledger = harness.create_module(b.path("tools/ledger.zig"), optimize, &.{});
+        module.addImport("ledger", ledger);
+        return module;
+    }
+
+    fn add_format(harness: *Harness) void {
+        const b = harness.b;
+        const files = [_][]const u8{ "build.zig", "build.zig.zon" };
+        const paths = files ++ [_][]const u8{ "plan", "src", "tests", "tools" };
+        var list: [paths.len]LazyPath = undefined;
+        for (&list, paths) |*item, path| item.* = b.path(path);
+        const format = b.addFmt(.{ .paths = &list, .check = true });
+        harness.record_step(&format.step, "fmt");
+        harness.record_step(&format.step, "zig_version");
+    }
+
+    fn add_tidy(harness: *Harness) void {
+        const b = harness.b;
+        const run = b.addRunArtifact(harness.create_tool("tidy"));
+        // It reads the whole repository, which the build cannot see.
+        run.has_side_effects = true;
+        run.addArg("--layers");
+        run.addFileArg(b.path("plan/layers.zon"));
+        run.addArg("--ledger");
+        harness.record(run.addOutputFileArg("tidy"));
+        b.step("tidy", "Check the style rules").dependOn(&run.step);
+    }
+
+    fn add_tests(harness: *Harness) void {
+        const b = harness.b;
+        const step = b.step("test", "Run the unit tests in debug and safe modes");
+        for ([_]Optimize{ .debug, .safe }) |optimize| {
+            for (harness.create_layers(optimize, null)) |layer| {
+                harness.add_test(step, layer.name, layer.module);
+            }
+            harness.add_test(step, "simulator", harness.create_simulator(optimize, null));
+            for ([_][]const u8{ "tidy", "plan", "mutate" }) |name| {
+                const root = b.path(b.fmt("tools/{s}.zig", .{name}));
+                harness.add_test(step, name, harness.create_module(root, optimize, &.{}));
+            }
+            const options = b.addOptions();
+            options.addOption([]const u8, "version", manifest.version);
+            const imports = [_]Module.Import{
+                .{ .name = "options", .module = options.createModule() },
+            };
+            const root = b.path("src/trazo.zig");
+            harness.add_test(step, "trazo", harness.create_module(root, optimize, &imports));
+        }
+    }
+
+    fn add_test(harness: *Harness, step: *Step, name: []const u8, module: *Module) void {
+        const b = harness.b;
+        const tests = b.addTest(.{
+            .name = name,
+            .root_module = module,
+            .test_runner = .{ .path = b.path("tools/test_runner.zig"), .mode = .simple },
+        });
+        const run = b.addRunArtifact(tests);
+        run.addArgs(&.{ "--module", name, "--ledger" });
+        harness.record(run.addOutputFileArg("tests"));
+        step.dependOn(&run.step);
+    }
+
+    /// Builds tiny stand-ins for all layers, so the diagram is checked before the layers exist.
+    fn add_layers(harness: *Harness) void {
+        const stubs = harness.b.addWriteFiles();
+        for (layers) |layer| {
+            const allowed = harness.create_stub(stubs, layer, layer.imports);
+            harness.record_step(&allowed.step, harness.b.fmt("layers.{s}", .{layer.name}));
+        }
+        const below = [_][]const u8{ "layout", "text", "scene", "core", "elements" };
+        for (below) |name| {
+            harness.add_forbidden(stubs, name, "platform");
+            harness.add_forbidden(stubs, name, "gpu");
+        }
+        harness.add_forbidden(stubs, "stdx", "core");
+        harness.add_forbidden(stubs, "layout", "core");
+        harness.add_forbidden(stubs, "scene", "core");
+        harness.add_forbidden(stubs, "core", "elements");
+        harness.add_forbidden(stubs, "elements", "runtime");
+    }
+
+    fn add_forbidden(
+        harness: *Harness,
+        stubs: *Step.WriteFile,
+        name: []const u8,
+        import: []const u8,
+    ) void {
+        const b = harness.b;
+        const layer = for (layers) |layer| {
+            if (std.mem.eql(u8, layer.name, name)) break layer;
+        } else @panic("unknown layer");
+        const compile = harness.create_stub(stubs, layer, &.{import});
+        compile.expect_errors = .{
+            .contains = b.fmt(
+                ":2:17: error: no module named '{s}' available within module 'root'",
+                .{import},
+            ),
+        };
+        harness.record_step(&compile.step, b.fmt("layers.{s}_{s}", .{ name, import }));
+    }
+
+    /// A module with the imports of `layer` whose code uses `wanted`.
+    fn create_stub(
+        harness: *Harness,
+        stubs: *Step.WriteFile,
+        layer: registry.Layer,
+        wanted: []const []const u8,
+    ) *Step.Compile {
+        const b = harness.b;
+        var text: []const u8 = "";
+        var label: []const u8 = layer.name;
+        for (wanted) |name| {
+            text = b.fmt("{s}comptime {{\n    _ = @import(\"{s}\");\n}}\n", .{ text, name });
+            label = b.fmt("{s}_{s}", .{ label, name });
+        }
+        const root = stubs.add(b.fmt("{s}.zig", .{label}), text);
+        const module = harness.create_module(root, .debug, &.{});
+        for (layer.imports) |name| {
+            const empty = stubs.add(b.fmt("empty/{s}.zig", .{name}), "");
+            module.addImport(name, harness.create_module(empty, .debug, &.{}));
+        }
+        return b.addObject(.{ .name = label, .root_module = module });
+    }
+
+    fn add_panics(harness: *Harness) void {
+        const b = harness.b;
+        const Case = struct { name: []const u8, message: []const u8 };
+        const cases = [_]Case{
+            .{ .name = "assert", .message = "assertion failed" },
+            .{ .name = "allocation_after_init", .message = "allocation after init" },
+        };
+        for (std.enums.values(Optimize)) |optimize| {
+            const imports = harness.create_layers(optimize, null);
+            const root = b.path("tests/panics.zig");
+            const program = b.addExecutable(.{
+                .name = b.fmt("panics-{t}", .{optimize}),
+                .root_module = harness.create_module(root, optimize, imports),
+            });
+            for (cases) |case| {
+                const run = b.addRunArtifact(program);
+                run.addArg(case.name);
+                run.expectStdErrMatch(case.message);
+                run.addCheck(.{ .expect_term = .{ .signal = .ABRT } });
+                harness.record_step(&run.step, b.fmt("panics.{s}@{t}", .{ case.name, optimize }));
+            }
+        }
+    }
+
+    fn add_simulation(harness: *Harness) void {
+        const b = harness.b;
+        var digests: [2]LazyPath = undefined;
+        for (&digests, [_]Optimize{ .debug, .safe }) |*digest, optimize| {
+            const simulator = b.addExecutable(.{
+                .name = "simulator",
+                .root_module = harness.create_simulator(optimize, null),
+            });
+            const run = b.addRunArtifact(simulator);
+            run.addArgs(&.{ "run", "--seeds", "200", "--digest" });
+            digest.* = run.addOutputFileArg("digest");
+            if (optimize == .debug) continue;
+
+            const long = b.addRunArtifact(simulator);
+            long.addArgs(&.{ "run", "--seed", "1000", "--seeds", "5000", "--ledger" });
+            harness.record(long.addOutputFileArg("simulation"));
+
+            const replay = b.addRunArtifact(simulator);
+            replay.has_side_effects = true;
+            replay.addArgs(&.{ "replay", "tests/regressions", "--ledger" });
+            harness.record(replay.addOutputFileArg("regressions"));
+
+            const manual = b.addRunArtifact(simulator);
+            manual.addPassthruArgs();
+            const help = "Run the simulator: -- run --seed 1 --seeds 1000 --events 1000";
+            b.step("simulate", help).dependOn(&manual.step);
+        }
+        const same = b.addRunArtifact(harness.create_tool("same"));
+        for (digests) |digest| same.addFileArg(digest);
+        same.addArgs(&.{ "--check", "simulation.same_in_both_modes", "--ledger" });
+        harness.record(same.addOutputFileArg("same"));
+    }
+
+    /// For each fault, a simulator built on a broken copy of one layer, which must notice.
+    fn add_faults(harness: *Harness) void {
+        const b = harness.b;
+        const mutate = harness.create_tool("mutate");
+        for (faults) |fault| {
+            const directory = b.fmt("src/{s}", .{fault.layer});
+            const change = b.addRunArtifact(mutate);
+            change.addFileArg(b.path(b.fmt("{s}/{s}", .{ directory, fault.file })));
+            const changed = change.addOutputFileArg(fault.file);
+            change.addArgs(&.{ fault.find, fault.replace });
+
+            const copy = b.addWriteFiles();
+            const excluded = [_][]const u8{fault.file};
+            _ = copy.addCopyDirectory(b.path(directory), "", .{ .exclude_extensions = &excluded });
+            _ = copy.addCopyFile(changed, fault.file);
+            const root = copy.getDirectory().path(b, b.fmt("{s}.zig", .{fault.layer}));
+
+            const simulator = b.addExecutable(.{
+                .name = b.fmt("fault-{s}", .{fault.name}),
+                .root_module = harness.create_simulator(.debug, .{
+                    .layer = fault.layer,
+                    .root = root,
+                }),
+            });
+            const run = b.addRunArtifact(simulator);
+            run.addArgs(&.{ "expect-failure", "--system", fault.system });
+            run.addArgs(&.{ "--failure", fault.failure });
+            run.addArgs(&.{ "--check", b.fmt("fault.{s}", .{fault.name}), "--ledger" });
+            harness.record(run.addOutputFileArg("fault"));
+        }
+    }
+
+    /// Copies only the published files next to a small project, and builds that project.
+    fn add_external_consumer(harness: *Harness) void {
+        const b = harness.b;
+        const files = b.addWriteFiles();
+        inline for (manifest.paths) |path| {
+            const is_file = std.mem.indexOfScalar(u8, path, '.') != null;
+            if (is_file) {
+                _ = files.addCopyFile(b.path(path), "package/" ++ path);
+            } else {
+                _ = files.addCopyDirectory(b.path(path), "package/" ++ path, .{});
+            }
+        }
+        _ = files.addCopyDirectory(b.path("tests/external_consumer"), "consumer", .{});
+        const run = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "--cache-dir" });
+        _ = run.addOutputDirectoryArg("cache");
+        run.setCwd(files.getDirectory().path(b, "consumer"));
+        run.has_side_effects = true;
+        run.expectExitCode(0);
+        harness.record_step(&run.step, "external_consumer");
+    }
+
+    fn add_plan(harness: *Harness) void {
+        const b = harness.b;
+        const plan = harness.create_tool("plan");
+        const digest = b.addRunArtifact(plan);
+        digest.addArg("digest");
+        digest.has_side_effects = true;
+        digest.stdio = .inherit;
+        b.step("source-digest", "Identify the current source").dependOn(&digest.step);
+
+        const Command = struct { name: []const u8, step: []const u8, help: []const u8 };
+        const commands = [_]Command{
+            .{ .name = "verify", .step = "ci", .help = "Run every check and verify the plan" },
+            .{ .name = "gate", .step = "gate", .help = "List what is missing to close the phase" },
+        };
+        for (commands) |command| {
+            const run = b.addRunArtifact(plan);
+            run.addArg(command.name);
+            for (harness.checks.items) |ledger| {
+                run.addArg("--ledger");
+                run.addFileArg(ledger);
+            }
+            run.has_side_effects = true;
+            run.stdio = .inherit;
+            const step = b.step(command.step, command.help);
+            step.dependOn(&run.step);
+            if (std.mem.eql(u8, command.step, "ci")) b.default_step = step;
+        }
+    }
+};

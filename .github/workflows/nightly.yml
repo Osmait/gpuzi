@@ -1,0 +1,28 @@
+# New seeds every night. A failure prints its seed, so it can be repeated anywhere.
+name: nightly
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Zig 0.17.1
+        run: |
+          curl --fail --silent --show-error --location --output zig.tar.xz \
+            https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz" \
+            | sha256sum --check
+          mkdir "$RUNNER_TEMP/zig"
+          tar --extract --file zig.tar.xz --strip-components 1 --directory "$RUNNER_TEMP/zig"
+          rm zig.tar.xz
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: Simulate with seeds nobody has tried
+        run: zig build simulate -- run --seed "${GITHUB_RUN_ID}000000" --seeds 200000
