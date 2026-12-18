@@ -1,401 +1,404 @@
-# Plan: un framework de UI en Zig, estilo GPUI y con TigerStyle
+# Plan: a UI framework in Zig, in the manner of GPUI and with TigerStyle
 
-Versión 2.3 · 18 de diciembre de 2026 · Nombre provisional: **trazo**
+Version 2.4 · December 18, 2026 · Provisional name: **trazo**
 
-Consolida cuatro fuentes: la investigación "Un GPUI para Zig: viabilidad, piezas y ruta", la primera
-versión de este plan (`PLAN-v1.md`), el plan alternativo de `~/outputs/gpui-zig-plan/README.md`, con
-las dos revisiones de su autor, y cinco detalles de un tercer plan. Lo que nadie ha comprobado todavía está en la sección 12.
+It brings together four sources: the research report "A GPUI for Zig: feasibility, pieces and route", the
+first version of this plan, an alternative plan with two reviews by its author, and five details of a
+third plan. What nobody has checked yet is in section 12.
 
-**Cómo leer los códigos.** Cada regla y cada criterio lleva uno, como `T3` o `G1.4`, entre corchetes en
-el sitio donde se define. `plan/requirements.zon` dice cómo se verifica cada uno y `zig build ci` lo
-comprueba. `zig build gate` lista lo que falta para cerrar la fase. Detalles en `docs/TESTING.md`.
+**How to read the codes.** Each rule and each criterion has one, such as `T3` or `G1.4`, in brackets at
+the place that defines it. `plan/requirements.zon` says how each one is verified, and `zig build ci`
+checks it. `zig build gate` lists what is missing to close the phase. Details in `docs/TESTING.md`.
 
-## 1. Qué construimos
+## 1. What we are building
 
-Un framework de UI nativo para Linux, en Zig, con render por Vulkan. Toma de GPUI tres ideas: el
-estado vive en entidades fuera del árbol, las vistas se describen con código, y todo acaba en pocas
-primitivas que dibuja la GPU. Cambia una cosa de raíz: **el árbol es retenido desde el principio**,
-así que el trabajo de un frame depende de lo que cambió y no del tamaño de la ventana.
+A native UI framework for Linux, written in Zig and drawn with Vulkan. It takes three ideas from GPUI:
+state lives in entities outside the tree, views are described in code, and everything ends up as a few
+primitives drawn by the GPU. It changes one thing at the root: **the tree is retained from the start**,
+so the work of a frame depends on what changed and not on the size of the window.
 
-**La 0.1 se demuestra con dos programas:** un buscador de 3.000 registros que se maneja con teclado, y
-una barra de escritorio para Hyprland.
+**Two programs prove version 0.1:** a search tool over 3,000 records driven by keyboard, and a desktop
+bar for Hyprland.
 
-**Fuera de alcance hasta la 1.0:** macOS, Windows, web, X11, un lenguaje de marcado propio y una
-biblioteca grande de widgets.
+**Out of scope until 1.0:** macOS, Windows, web, X11, a markup language of our own and a large widget
+library.
 
-### En qué se diferencia
+### What makes it different
 
-El competidor directo es **gooey** (MIT). Ya sigue TigerStyle, usa memoria estática y tiene simulación
-determinista e inspector de recursos, así que nada de eso nos distingue. **zui** (MIT, creado el 7 de
-diciembre) tiene Vulkan y escena retenida, con buenas cifras propias.
+The direct competitor is **gooey** (MIT). It already follows TigerStyle, uses static memory, and has
+deterministic simulation and a resource inspector, so none of that sets us apart. **zui** (MIT, created
+on December 7) has Vulkan and a retained scene, with good figures of its own.
 
-| Lo que ofrecemos | gooey hoy | GPUI hoy |
+| What we offer | gooey today | GPUI today |
 | --- | --- | --- |
-| Linux y Wayland primero, con layer-shell | Empezó en macOS; no encontré layer-shell | Sí tiene layer-shell |
-| Trabajo por frame ligado al cambio, comprobado por una prueba | Su documentación describe reconstruir el frame | Solo con `.cached()` a mano |
-| Grabar una sesión real y reproducirla | Simula desde una semilla | No se encontró |
-| Hot reload que conserva el estado | Reinicia la app; solo macOS | Experimental; no admite cambios de structs |
-| Varias ventanas por app | Una ventana por app | Sí |
-| Lector de pantalla en Linux | No | Sí, con AccessKit |
+| Linux and Wayland first, with layer-shell | Started on macOS; I found no layer-shell | Has layer-shell |
+| Work per frame tied to the change, checked by a test | Its documentation describes rebuilding the frame | Only with `.cached()` by hand |
+| Record a real session and replay it | Simulates from a seed | Not found |
+| Hot reload that keeps the state | Restarts the app; macOS only | Experimental; does not allow struct changes |
+| Several windows per app | One window per app | Yes |
+| Screen reader on Linux | No | Yes, with AccessKit |
 
-## 2. Principios
+## 2. Principles
 
-Van al inicio de `docs/STYLE.md` y sirven para resolver propuestas que chocan entre sí.
+They open `docs/STYLE.md` and settle proposals that collide with each other.
 
-1. Seguridad, rendimiento y experiencia de desarrollo, en ese orden. [P1]
-2. Todo recurso tiene un dueño y un ciclo de vida explícito. [P2]
-3. Todo tiene un límite conocido. [P3]
-4. El núcleo se ejecuta sin GPU y sin ventana. [P4]
-5. Todo fallo de simulación se puede repetir. [P5]
-6. El render incremental produce lo mismo que reconstruir todo. [P6]
-7. Una optimización necesita una medición antes y otra después. [P7]
-8. La API pública es sencilla aunque por dentro no lo sea. [P8]
-9. Una dependencia justifica su coste por escrito. [P9]
-10. Un cambio incluye sus pruebas y su documentación. [P10]
+1. Safety, performance and developer experience, in that order. [P1]
+2. Every resource has one owner and an explicit life cycle. [P2]
+3. Everything has a known limit. [P3]
+4. The core runs without a GPU and without a window. [P4]
+5. Every simulated failure can be repeated. [P5]
+6. Incremental rendering gives the same result as rebuilding everything. [P6]
+7. An optimization needs a measurement before and another after. [P7]
+8. The public API is simple even when the inside is not. [P8]
+9. A dependency justifies its cost in writing. [P9]
+10. A change includes its tests and its documentation. [P10]
 
-## 3. Arquitectura
+## 3. Architecture
 
-### Módulos
+### Modules
 
-Cada capa es un módulo de `build.zig` que solo importa las de abajo. Un import prohibido no compila. [A1]
+Each layer is a module of `build.zig` that imports only the ones below. A forbidden import does not
+compile. [A1]
 
 ```
-app, ejemplos, herramientas
+app, examples, tools
         │
-     runtime        conecta las piezas y administra su ciclo de vida
+     runtime        connects the pieces and manages their life cycle
         │
      elements       div, text, image, list, text_input
         │
-       core         entidades, vistas, reconciliación, foco, acciones, eventos
+       core         entities, views, reconciliation, focus, actions, events
      ┌──┼─────────┐
   layout  text   scene
      └──┼─────────┘
-      stdx          pools, arenas, geometría, PRNG
+      stdx          pools, arenas, geometry, PRNG
 
   platform  →  wayland | headless
   gpu       →  vulkan  | recorder
 ```
 
-`core` no conoce Wayland ni Vulkan. Solo `runtime` importa `platform` y `gpu`. [A2]
+`core` knows neither Wayland nor Vulkan. Only `runtime` imports `platform` and `gpu`. [A2]
 
-### El árbol retenido
+### The retained tree
 
-La primera versión ponía los nodos en preorden contiguo. **Era un error:** insertar una fila arriba
-desplaza miles de nodos y cambia índices que otras partes guardan. Queda así:
+The first version kept the nodes contiguous in preorder. **That was a mistake:** inserting a row at the
+top shifts thousands of nodes and changes indices that other parts keep. Now:
 
-- Cada nodo ocupa una **posición estable** en un pool, con generación.
-- El orden se guarda en **enlaces por índice** `u32`: padre, primer hijo y siguiente hermano. Se
-  recorre con bucles, sin recursión.
-- Los campos se separan en arreglos (SoA), para que cada recorrido lea solo lo que usa.
-- La posición de un nodo es **relativa a su padre**.
-- Las primitivas van en **bloques por vista**, cada uno con su desplazamiento. Mover una vista o hacer
-  scroll cambia ese desplazamiento, sin regenerar el bloque.
+- Each node takes a **stable position** in a pool, with a generation.
+- Order is kept in **links by index** (`u32`): parent, first child and next sibling. Traversal uses
+  loops, without recursion.
+- Fields are split into arrays (SoA), so each traversal reads only what it uses.
+- The position of a node is **relative to its parent**.
+- Primitives go in **blocks per view**, each with its own offset. Moving a view or scrolling changes
+  that offset, without generating the block again.
 
-Esto tampoco es gratis: insertar al inicio de una lista sin virtualizar cambia la posición de todos
-los hermanos. La promesa exacta es **trabajo ligado a los nodos cuyo resultado cambia**.
+This is not free either: inserting at the start of a list that is not virtualized changes the position
+of all its siblings. The exact promise is **work tied to the nodes whose result changes**.
 
-### Un frame
+### A frame
 
-1. **Vaciar la cola de eventos**, con un máximo por vuelta [A5]. Los callbacks de Wayland solo encolan.
-2. **Resolver cada entrada contra el último frame presentado** [A3] (ver abajo), no contra el que se
-   prepara. gooey encontró este fallo: una tecla llegaba a un botón tapado por un diálogo todavía visible.
-3. **Ejecutar handlers**, que cambian entidades y marcan vistas sucias.
-4. **Describir** las vistas sucias en la arena del frame.
-5. **Reconciliar** con los nodos retenidos y marcar qué cambió: layout, texto o pintura.
-6. **Layout** hasta el primer ancestro cuyo tamaño no depende del cambio.
-7. **Pintar** las primitivas sucias y **publicar** el frame.
+1. **Drain the event queue**, up to a maximum per turn [A5]. Wayland callbacks only enqueue.
+2. **Resolve each input against the last presented frame** [A3] (see below), not against the one being
+   prepared. gooey found this bug: a key reached a button covered by a dialog that was still visible.
+3. **Run handlers**, which change entities and mark views as dirty.
+4. **Describe** the dirty views in the frame arena.
+5. **Reconcile** with the retained nodes and mark what changed: layout, text or paint.
+6. **Lay out** up to the first ancestor whose size does not depend on the change.
+7. **Paint** the dirty primitives and **publish** the frame.
 
-Si no hay nada sucio, no hay frame. [A4]
+If nothing is dirty, there is no frame. [A4]
 
-**Estados de un frame:** en construcción → preparado → enviado → presentado → retirado. También puede
-acabar descartado, por ejemplo al cambiar de tamaño. Cada frame tiene un número que lo une a sus zonas
-de clic y a sus recursos.
+**States of a frame:** under construction → prepared → submitted → presented → retired. It can also end
+up discarded, for example when the size changes. Each frame has a number that ties it to its hit areas
+and its resources.
 
-Saber cuándo se presentó es una capacidad opcional: `presentation-time` de Wayland o
-`VK_KHR_present_wait`, que el driver de este equipo anuncia. Nunca se espera bloqueando el hilo
-principal. Si no hay ninguna, se usa el aviso de frame del compositor como aproximación.
+Knowing when it was presented is an optional capability: `presentation-time` in Wayland or
+`VK_KHR_present_wait`, which the driver of this machine announces. The main thread never blocks on it.
+When neither exists, the frame callback of the compositor is the approximation.
 
-### Publicar es todo o nada
+### Publishing is all or nothing
 
-Un frame rechazado no cambia nada visible [A6].
+A rejected frame changes nothing visible [A6].
 
-Escena, zonas de clic, layout y referencias a recursos se publican juntos. La transacción es del frame
-completo, porque el layout de una vista también afecta a sus ancestros.
+Scene, hit areas, layout and resource references are published together. The transaction covers the
+whole frame, because the layout of one view also affects its ancestors.
 
-| Paso | Qué hace | ¿Puede fallar? |
+| Step | What it does | Can it fail? |
 | --- | --- | --- |
-| `prepare` | Describir vistas, procesar texto, preparar glifos | Sí |
-| `validate` | Contar lo que hará `commit`, en el mismo orden, y comprobar que cabe | Sí |
-| `commit` | Liberar primero, reservar después, escribir | No: devuelve `void` |
+| `prepare` | Describe views, process text, prepare glyphs | Yes |
+| `validate` | Count what `commit` will do, in the same order, and check that it fits | Yes |
+| `commit` | Free first, reserve afterwards, write | No: it returns `void` |
 
-`prepare` y `validate` no cambian nada visible, así que no hace falta deshacer. Los pools son nuestros:
-lo que `validate` contó sigue libre en `commit`. Probado en S3+S8; detalles en el ADR 0001.
+`prepare` and `validate` change nothing visible, so there is nothing to undo. The pools are ours: what
+`validate` counted is still free in `commit`. Proven in S3+S8; details in ADR 0001.
 
-Si se agota un presupuesto [A7]:
+When a budget runs out [A7]:
 
-- Se avisa con el pool, su capacidad, lo pedido y la vista. En Debug, además, se detiene.
-- No se reintenta hasta que algo cambie, para no repetir el fallo en cada frame.
-- Los cambios de estado de la app **se conservan**. El modelo puede ir por delante de la pantalla, y
-  por eso un evento sobre una entidad ya destruida se descarta y se cuenta.
+- A warning names the pool, its capacity, the amount requested and the view. In Debug it also stops.
+- It is not tried again until something changes, so the failure does not repeat on every frame.
+- The state changes of the app **are kept**. The model may be ahead of the screen, and for that reason
+  an event on an entity already destroyed is dropped and counted.
 
-### El estado de la app
+### The state of the app
 
-Primera versión: ningún estado puede contener punteros. Era demasiado estricta. Propuesta actual, que
-**se decide con la prueba S7**:
+First version: no state may contain pointers. That was too strict. The current proposal, **decided by
+experiment S7**:
 
-| Categoría | Regla | Qué se obtiene |
+| Category | Rule | What we get |
 | --- | --- | --- |
-| Motor | Índices y handles, nunca punteros | Copias y comparación directas |
-| Estado de vista, por defecto | Sin punteros, comprobado al compilar | Copia directa con el mismo esquema y recursos restaurables. Si cambia el esquema, migración explícita |
-| Datos de la app, declarados aparte | Memoria propia con dueño explícito; la vista guarda un handle | Libertad total. Viaje en el tiempo solo si definen `snapshot` y `restore` |
+| Engine | Indices and handles, never pointers | Direct copies and comparisons |
+| View state, by default | No pointers, checked at compile time | Direct copy with the same schema and restorable resources. If the schema changes, explicit migration |
+| App data, declared separately | Its own memory with an explicit owner; the view keeps a handle | Full freedom. Time travel only if they define `snapshot` and `restore` |
 
-No tener punteros no basta para restaurar: un handle puede señalar un recurso externo que ya no existe,
-y el formato puede cambiar entre versiones. Cada grabación lleva versión y se valida al cargarla. [A8]
+Having no pointers is not enough to restore: a handle may name an external resource that no longer
+exists, and the format may change between versions. Each recording carries a version and is validated
+when loaded. [A8]
 
-### Recursos de la GPU
+### GPU resources
 
-| Recurso | Regla |
+| Resource | Rule |
 | --- | --- |
-| Buffers de instancias | Uno por frame en vuelo; se reutiliza cuando su fence termina [A9] |
-| Atlas de glifos | No se desaloja un glifo usado por un frame en vuelo [A10] |
-| Texturas | Cola de destrucción diferida, con límite [A11] |
-| Swapchain | Se recrea sin destruir la anterior hasta que la GPU la suelte; tamaño cero = no dibujar [A12] |
-| Zonas de clic | Pertenecen al frame presentado, no al que se prepara |
-| Dispositivo perdido | Error recuperable: recrear todo desde la escena retenida [A13] |
+| Instance buffers | One per frame in flight; reused when its fence completes [A9] |
+| Glyph atlas | A glyph used by a frame in flight is not evicted [A10] |
+| Textures | Deferred destruction queue, with a limit [A11] |
+| Swapchain | Recreated without destroying the previous one until the GPU releases it; size zero = do not draw [A12] |
+| Hit areas | They belong to the presented frame, not to the one being prepared |
+| Lost device | Recoverable error: recreate everything from the retained scene [A13] |
 
-### Sobrecarga de entrada [A14]
+### Input overload [A14]
 
-Los movimientos seguidos del ratón se fusionan. La cola reserva sitio para cerrar la ventana y soltar
-teclas. Si aun así se llena, se cancelan captura y composición, se reinicia el estado de teclado y la
-pérdida queda en la grabación.
+Consecutive mouse moves are merged. The queue reserves room for closing the window and releasing keys.
+If it still fills up, capture and composition are cancelled, the keyboard state is reset and the loss
+stays in the recording.
 
-### Decisiones y quién las cierra
+### Decisions and who closes them
 
-Cada una será un ADR en `docs/adr/`.
+Each one will be an ADR in `docs/adr/`.
 
-| # | Decisión | Estado |
+| # | Decision | State |
 | --- | --- | --- |
-| 1 [D1] | Invalidar por vista, con marcas por nodo | **Confirmada por S3** (ADR 0001) |
-| 2 [D2] | Nodos con posición estable y enlaces por índice | **Confirmada por S3** (ADR 0001) |
-| 3 [D3] | Estado sin punteros por defecto, con salida explícita | La decide S7 |
-| 4 [D4] | Un solo pipeline con campo `kind` por instancia | La decide S2 |
-| 5 [D5] | Memoria reservada al iniciar, con `Limits` por app | Tomada |
-| 6 [D6] | Reloj, entrada, tareas y azar entran por una sola cola | Tomada |
-| 7 [D7] | Handler = función + entidad + argumento `u64` | S4 revisa cómo sobrevive a una recarga |
-| 8 [D8] | Bindings generados al compilar | **Confirmada por S5** (ADR 0002) |
-| 9 [D9] | Motor flex propio e incremental | Tomada |
-| 10 [D10] | Publicación todo o nada, contando antes de modificar | **Confirmada por S8** (ADR 0001) |
+| 1 [D1] | Invalidate per view, with marks per node | **Confirmed by S3** (ADR 0001) |
+| 2 [D2] | Nodes with a stable position and links by index | **Confirmed by S3** (ADR 0001) |
+| 3 [D3] | State without pointers by default, with an explicit way out | Decided by S7 |
+| 4 [D4] | A single pipeline with a `kind` field per instance | Decided by S2 |
+| 5 [D5] | Memory reserved at startup, with `Limits` per app | Taken |
+| 6 [D6] | Clock, input, tasks and chance enter through a single queue | Taken |
+| 7 [D7] | Handler = function + entity + `u64` argument | S4 examines how it survives a reload |
+| 8 [D8] | Bindings generated at compile time | **Confirmed by S5** (ADR 0002) |
+| 9 [D9] | Our own incremental flex engine | Taken |
+| 10 [D10] | All-or-nothing publishing, counting before changing | **Confirmed by S8** (ADR 0001) |
 
-### Ritmo
+### Pacing
 
-El ritmo lo marca el frame callback de Wayland, nunca la swapchain, con dos frames pendientes como
-mucho [A15]. Sale de S1 (ADR 0002).
+The Wayland frame callback sets the pace, never the swapchain, with at most two pending frames [A15].
+It comes from S1 (ADR 0002).
 
-### Presupuesto estimado
+### Estimated budget
 
-Cálculo a mano para una ventana grande, no una medición:
+Worked out by hand for a large window, not measured:
 
-| Recurso | Cuenta | Memoria |
+| Resource | Count | Memory |
 | --- | --- | --- |
-| Nodos | 16.384 × 200 B | 3,1 MiB |
-| Primitivas | 65.536 × 96 B × 3 frames en vuelo | 18 MiB |
-| Atlas de glifos | 2048 × 2048, 1 byte | 4 MiB |
-| Atlas a color | 1024 × 1024, 4 bytes | 4 MiB |
+| Nodes | 16,384 × 200 B | 3.1 MiB |
+| Primitives | 65,536 × 96 B × 3 frames in flight | 18 MiB |
+| Glyph atlas | 2048 × 2048, 1 byte | 4 MiB |
+| Color atlas | 1024 × 1024, 4 bytes | 4 MiB |
 
-A 165 Hz un frame dura 6,06 ms. La meta de 1 ms de CPU del núcleo usa un sexto.
-CPU y GPU trabajan en paralelo y cada una tiene ese límite, pero cumplirlo no asegura 165 fps: también
-depende del compositor. Por eso los fps y la cadencia se publican, sin ser criterio.
+At 165 Hz a frame lasts 6.06 ms. The goal of 1 ms of core CPU uses a sixth of it.
+CPU and GPU work in parallel and each has that limit, but meeting it does not guarantee 165 fps: that
+also depends on the compositor. So fps and cadence are published without being a criterion.
 
-## 4. TigerStyle desde el primer commit
+## 4. TigerStyle from the first commit
 
-`docs/STYLE.md` parte del de Hyprhand, y `tools/tidy.zig` de la base de Upkeep.
+`docs/STYLE.md` starts from Hyprhand's, and `tools/tidy.zig` from the base in Upkeep.
 
-**Comprobado por herramienta**, con una muestra que cumple y otra que falla para cada regla:
+**Checked by a tool**, with a sample that passes and another that fails for each rule:
 
-- `zig fmt` [T1], 100 columnas [T2] y 70 líneas por función [T3].
-- `snake_case` en funciones y archivos [T4].
-- Sin recursión directa [T5], sin `catch {}` mudo [T6] y sin `usize` en structs propios [T7].
-- Todo `TODO` lleva número de issue [T8].
-- `std.debug.assert` está prohibido, en favor de `stdx.assert` [T9].
-- `@setFloatMode(.optimized)` está prohibido: cambia los resultados y una grabación dejaría de
-  reproducirse igual [T10].
-- Las capas deterministas no tocan reloj, hilos, archivos, sistema ni direcciones de memoria [T11].
-- Todo archivo se usa desde algún sitio [T12].
+- `zig fmt` [T1], 100 columns [T2] and 70 lines per function [T3].
+- `snake_case` in functions and files [T4].
+- No direct recursion [T5], no silent `catch {}` [T6] and no `usize` in our own structs [T7].
+- Every `TODO` carries an issue number [T8].
+- `std.debug.assert` is forbidden, in favor of `stdx.assert` [T9].
+- `@setFloatMode(.optimized)` is forbidden: it changes results, and a recording would no longer replay
+  the same [T10].
+- Deterministic layers do not touch the clock, threads, files, the system or memory addresses [T11].
+- Every file is used from somewhere [T12].
 
-**Comprobado en revisión**, porque ninguna herramienta puede juzgarlo:
+**Checked in review**, because no tool can judge it:
 
-- Dos aserciones útiles por función de media, y a ambos lados de cada frontera [T13].
-- Unidades al final del nombre (`latency_ms_max`) y comentarios que explican el porqué [T14].
-- `options: struct` cuando dos argumentos se confunden [T15].
+- Two useful assertions per function on average, and on both sides of each boundary [T13].
+- Units at the end of the name (`latency_ms_max`) and comments that explain the reason [T14].
+- `options: struct` when two arguments could be confused [T15].
 
-### Aserción, pánico o error
+### Assertion, panic or error
 
-`std.debug.assert` se vuelve comportamiento indefinido en ReleaseFast si la condición falla, y una
-biblioteca no controla en qué modo la compilan. Por eso el proyecto usa **`stdx.assert`, propio y
-activo en todos los modos**: si falla, termina con `@panic`. Solo se quita en un bucle concreto, con
-una medición que lo justifique y un comentario en el sitio [T16].
+`std.debug.assert` becomes undefined behavior in ReleaseFast when the condition fails, and a library
+does not control the mode it is compiled in. So the project uses **`stdx.assert`, our own and active in
+every mode**: on failure it ends with `@panic`. It is removed only in a specific loop, with a
+measurement that justifies it and a comment in place [T16].
 
-| Situación | Tratamiento |
+| Situation | Treatment |
 | --- | --- |
-| Invariante interna rota | `stdx.assert` |
-| Uso incorrecto detectable al compilar, como un atajo a una acción que no existe | `@compileError` [T17] |
-| Uso incorrecto de la API en ejecución, como prestar dos veces una entidad | `@panic` en todos los modos, con un mensaje que nombra la entidad y la causa [T18] |
-| Handle de una entidad ya destruida | Resultado opcional: es una situación normal [T19] |
-| Compositor, fuentes, archivos, portapapeles, GPU | Error o validación |
-| Presupuesto agotado | Se conserva el frame anterior |
+| Broken internal invariant | `stdx.assert` |
+| Wrong use detectable at compile time, such as a shortcut to an action that does not exist | `@compileError` [T17] |
+| Wrong use of the API at run time, such as leasing an entity twice | `@panic` in every mode, with a message that names the entity and the cause [T18] |
+| Handle to an entity already destroyed | Optional result: it is a normal situation [T19] |
+| Compositor, fonts, files, clipboard, GPU | Error or validation |
+| Budget exhausted | The previous frame is kept |
 
-El doble préstamo no devuelve error a propósito. Obligaría a poner `try` en cada acceso al estado por
-algo que quien programa no puede resolver en ejecución.
+The double lease does not return an error on purpose. That would force a `try` on every access to the
+state for something the programmer cannot solve at run time.
 
-Ninguna entrada externa puede provocar un pánico por sí sola. El simulador lo comprueba. [T20]
+No external input may cause a panic by itself. The simulator checks it. [T20]
 
-### Otras adaptaciones
+### Other adaptations
 
-- **Memoria.** El código propio no asigna después de `init`; un allocator con fases lo verifica [T21].
-  FreeType recibe un allocator nuestro. HarfBuzz, el driver y la recreación de la swapchain son
-  excepciones escritas, con dueño, límite y prueba.
-- **Dependencias.** Lista cerrada [T22]: libwayland-client, xkbcommon, Vulkan, HarfBuzz, FreeType y
-  Fontconfig del sistema, más los generadores de bindings fijados por hash. Segmentación y texto
-  bidireccional: ADR en la fase 3, entre biblioteca y tablas propias.
-- **Herramientas en Zig**, sin scripts de Bash o Python en el repositorio [T23].
+- **Memory.** Our own code does not allocate after `init`; an allocator with phases verifies it [T21].
+  FreeType receives an allocator of ours. HarfBuzz, the driver and recreating the swapchain are written
+  exceptions, with an owner, a limit and a test.
+- **Dependencies.** Closed list [T22]: libwayland-client, xkbcommon, Vulkan, HarfBuzz, FreeType and
+  Fontconfig from the system, plus the binding generators pinned by hash. Segmentation and bidirectional
+  text: an ADR in phase 3, between a library and our own tables.
+- **Tools in Zig**, with no Bash or Python scripts in the repository [T23].
 
-## 5. Cómo se prueba
+## 5. How it is tested
 
-| Qué | Cuándo |
+| What | When |
 | --- | --- |
-| Unitarias en Debug y ReleaseSafe, con límite vacío, exacto y superado [K1] | Cada cambio |
-| Layout contra los casos de Taffy; Unicode contra los archivos de UAX #9, #14 y #29 [K2] | Cada cambio |
-| Simulador con semillas fijas: incremental = completo, foco válido, sin handles viejos [K3] | Cada cambio |
-| Simulador con semillas al azar [K4] | Cada noche |
-| Fallo de cada asignación de `init`, y de llamadas a C y GPU con dobles [K5] | Cada cambio |
-| Imágenes de referencia con Vulkan por software y fuentes fijadas [K6] | Cada cambio |
-| Proyecto externo que instala el paquete y compila [K7] | Cada cambio |
-| App real en una sesión aislada de Hyprland, y otra en un segundo compositor [K8] | Antes de cada versión |
+| Unit tests in Debug and ReleaseSafe, with the limit empty, exact and exceeded [K1] | Every change |
+| Layout against the Taffy cases; Unicode against the files of UAX #9, #14 and #29 [K2] | Every change |
+| Simulator with fixed seeds: incremental = complete, valid focus, no stale handles [K3] | Every change |
+| Simulator with random seeds [K4] | Every night |
+| Failure of each allocation of `init`, and of calls to C and the GPU with doubles [K5] | Every change |
+| Reference images with software Vulkan and pinned fonts [K6] | Every change |
+| External project that installs the package and compiles [K7] | Every change |
+| Real app in an isolated Hyprland session, and another in a second compositor [K8] | Before each version |
 
-El simulador usa semillas propias, como TigerBeetle. Cada fallo imprime semilla y commit, y **se
-reduce solo: quitar cualquier evento haría que dejara de fallar** [K9]. Esa secuencia se guarda como prueba de
-regresión.
+The simulator uses its own seeds, like TigerBeetle. Each failure prints its seed and commit, and **is
+reduced by itself: removing any event would make it stop failing** [K9]. That sequence is kept as a
+regression test.
 
-**Comparar con una reconstrucción no basta.** Comparten código, así que repiten los mismos errores: en
-S3 un color que nunca se escribía pasó inadvertido. El simulador también compara la escena con el
-modelo de la app, mediante código independiente. Además, se inyectan fallos a propósito para comprobar
-que los detecta [K10].
+**Comparing with a rebuild is not enough.** They share code, so they repeat the same mistakes: in S3 a
+color that was never written went unnoticed. The simulator also compares the scene with the model of the
+app, through independent code. Faults are also injected on purpose to check that it detects them [K10].
 
-**Dos niveles de determinismo:**
+**Two levels of determinism:**
 
-- **Estricto:** mismo binario, configuración, recursos y orden de entradas dan el mismo estado y la
-  misma escena. Se comparan valores lógicos serializados, nunca los bytes de los structs [K11].
-- **Lógico:** entre entornos compatibles se conserva el comportamiento observable de la app.
+- **Strict:** the same binary, configuration, resources and input order give the same state and the same
+  scene. Serialized logical values are compared, never the bytes of the structs [K11].
+- **Logical:** between compatible environments, the observable behavior of the app is kept.
 
-Los píxeles se comparan siempre con una tolerancia documentada. [K12]
+Pixels are always compared with a documented tolerance. [K12]
 
-**Grabaciones.** Grabar una sesión real se activa a mano. El portapapeles y los campos sensibles no se
-guardan nunca [K13]. En el repositorio solo entran datos sintéticos. Ningún pull request externo se ejecuta
-en la máquina personal de quien mantiene.
+**Recordings.** Recording a real session is turned on by hand. The clipboard and sensitive fields are
+never stored [K13]. Only synthetic data enters the repository. No external pull request runs on the
+personal machine of a maintainer.
 
-### Protocolo de medición [K14]
+### Measurement protocol [K14]
 
-- ReleaseFast, 1920 × 1080, escala 1× y luego fraccional.
-- Cinco corridas por variante, 5 s de calentamiento y 30 s de captura, alternando el orden.
-- Se publican datos crudos, p50 y p99, hardware, driver, compositor, versión de Zig y commit.
-- Comparar con otro framework exige la misma app, máquina y protocolo.
-- Se publican también los resultados en los que perdamos.
+- ReleaseFast, 1920 × 1080, scale 1× and then fractional.
+- Five runs per variant, 5 s of warm-up and 30 s of capture, alternating the order.
+- Raw data, p50 and p99, hardware, driver, compositor, Zig version and commit are published.
+- Comparing with another framework requires the same app, machine and protocol.
+- The results in which we lose are published too.
 
-## 6. Fase 0: experimentos
+## 6. Phase 0: experiments
 
-Código desechable en la rama `phase-0`, que no se fusiona y se ve en `experiments/`. Lo que queda es el ADR. **Los
-criterios se fijan aquí, antes de medir.**
+Throwaway code in the `phase-0` branch, which is not merged and is seen in `experiments/`. What stays is
+the ADR. **The criteria are fixed here, before measuring.**
 
-| Prueba | Prioridad | Pregunta | Se acepta si |
+| Experiment | Priority | Question | Accepted if |
 | --- | --- | --- | --- |
-| **S1 ventana ✔** [S1] | Crítica | ¿Se redimensiona bien en Hyprland con NVIDIA? | Sin parpadeo ni errores de validación |
-| S2 pipeline [S2] | Alta | ¿Uno solo o uno por primitiva, con 33.000 instancias? | Se elige por CPU y GPU |
-| **S3 invalidación ✔** [S3] | Crítica | ¿El costo depende del cambio? | Con la transacción activa, cambiar una fila cuesta con 3.000 como mucho el doble que con 100 |
-| S4 hot reload [S4] | Exploratoria | ¿Qué pasa con los punteros a función guardados en los nodos? | El handler funciona tras recargar un `.so` |
-| **S5 bindings ✔** [S5] | Crítica | ¿vulkan-zig y zig-wayland funcionan con 0.17.1? | Compilan y abren ventana |
-| S6 referencia [S6] | Informativa | ¿Cuánta CPU gastan gooey, GPUI y zui en actualizar la interfaz? | Tabla reproducible |
-| S7 estado [S7] | Alta | ¿Es cómoda la regla sin punteros? | Los tres casos se escriben sin rodeos frente a la misma versión con slices |
-| **S8 transacciones ✔** [S8] | Crítica | ¿Se recupera un frame sin copiar el árbol? | Un frame rechazado no cambia la escena ni deja fugas |
+| **S1 window ✔** [S1] | Critical | Does it resize well on Hyprland with NVIDIA? | No flicker and no validation errors |
+| S2 pipeline [S2] | High | A single one or one per primitive, with 33,000 instances? | Chosen by CPU and GPU |
+| **S3 invalidation ✔** [S3] | Critical | Does the cost depend on the change? | With the transaction active, changing one row costs at most twice as much with 3,000 as with 100 |
+| S4 hot reload [S4] | Exploratory | What happens to the function pointers stored in the nodes? | The handler works after reloading a `.so` |
+| **S5 bindings ✔** [S5] | Critical | Do vulkan-zig and zig-wayland work with 0.17.1? | They compile and open a window |
+| S6 reference [S6] | Informative | How much CPU do gooey, GPUI and zui spend on updating the interface? | Reproducible table |
+| S7 state [S7] | High | Is the rule without pointers comfortable? | The three cases are written without detours compared with the same version with slices |
+| **S8 transactions ✔** [S8] | Critical | Can a frame be recovered without copying the tree? | A rejected frame does not change the scene or leak |
 
-**S1 pasa con un límite conocido:** cero errores de validación y el contenido no parpadea, pero los bordes
-derecho e inferior van unos píxeles por detrás al redimensionar, parecido a GTK.
+**S1 passes with a known limit:** there are no validation errors and the content does not flicker, but
+the right and bottom edges lag a few pixels during a resize, much like in GTK.
 
-**S3 y S8 están hechas y pasan.** Comparten código en `experiments/s3_s8_update/`.
+**S3 and S8 are done and pass.** They share code in `experiments/s3_s8_update/`.
 
-| Actualización, p50 | 100 filas | 3.000 filas | 10.000 filas |
+| Update, p50 | 100 rows | 3,000 rows | 10,000 rows |
 | --- | --- | --- | --- |
-| Cambiar un color o un texto | 180 ns | 200 ns | 210 ns |
-| Scroll de una lista virtualizada | 430 ns | 430 ns | 430 ns |
-| Insertar al inicio, sin virtualizar | 0,73 µs | 16 µs | 53 µs |
-| Cambiar el ancho de la columna | 4,9 µs | 161 µs | 541 µs |
-| Reconstruir todo | 15 µs | 495 µs | 1,65 ms |
+| Change a color or a text | 180 ns | 200 ns | 210 ns |
+| Scroll a virtualized list | 430 ns | 430 ns | 430 ns |
+| Insert at the start, not virtualized | 0.73 µs | 16 µs | 53 µs |
+| Change the width of the column | 4.9 µs | 161 µs | 541 µs |
+| Rebuild everything | 15 µs | 495 µs | 1.65 ms |
 
-La razón es 1,11 en p50 y 1,43 como máximo en p99, frente al límite de 2. Son tiempos del algoritmo con
-texto y layout simulados y sin GPU: valen para ver cómo crece, **no para comparar con otros
-frameworks**.
+The ratio is 1.11 at p50 and at most 1.43 at p99, against the limit of 2. These are times of the
+algorithm with simulated text and layout and without a GPU: they show how it grows, **not how it
+compares with other frameworks**.
 
-**S6 compara solo la CPU de actualizar la interfaz**, con 3.000 filas en reposo, construcción inicial,
-cambio de una fila y scroll. Si un framework no permite aislar ese tiempo, se publica aparte. La
-comparación completa llega en la fase 5.
+**S6 compares only the CPU of updating the interface**, with 3,000 rows at rest, initial construction,
+changing one row and scrolling. If a framework does not allow that time to be isolated, it is published
+separately. The full comparison arrives in phase 5.
 
-**S7 usa tres casos sin ventana:** un formulario con textos variables, una lista de 100.000 registros
-externos y una petición HTTP que llega cuando la vista ya no existe. Un editor, un visor de imágenes y
-más se prueban con el framework real.
+**S7 uses three cases without a window:** a form with variable texts, a list of 100,000 external records
+and an HTTP request that arrives when the view no longer exists. An editor, an image viewer and more are
+tried with the real framework.
 
-**S4 no bloquea.** Se hace ahora porque afecta a cómo se guardan los handlers.
+**S4 does not block.** It is done now because it affects how handlers are stored.
 
-### Qué hacemos con el resultado
+### What we do with the result
 
-| Resultado | Acción |
+| Result | Action |
 | --- | --- |
-| Se cumplen los criterios | Seguir a la fase 1 |
-| Falla una prueba crítica por una causa identificada | Rediseñar y repetir, **dos veces como máximo** |
-| Sigue fallando | Replantear el proyecto o contribuir a gooey |
+| The criteria are met | Continue to phase 1 |
+| A critical experiment fails for an identified cause | Redesign and repeat, **twice at most** |
+| It still fails | Rethink the project or contribute to gooey |
 
-## 7. Fases y versiones
+## 7. Phases and versions
 
-Una capa no se empieza antes de su fase, según `plan/layers.zon` [F2].
+A layer is not started before its phase, according to `plan/layers.zon` [F2].
 
-Sin fechas: dependen de quién escriba el código. El plan alternativo estimaba de 19 a 31 semanas para
-una persona a tiempo completo, sin datos detrás y con otro alcance.
+No dates: they depend on who writes the code. The alternative plan estimated 19 to 31 weeks for one
+person full time, with no data behind it and a different scope.
 
-**Antes de cada fase** se escribe un cálculo de una página en `docs/budgets/` [F1]: memoria, ancho de banda y CPU por frame de
-lo que se va a construir. Al cerrarla se compara con lo medido y se anota la diferencia.
+**Before each phase** a one-page calculation is written in `docs/budgets/` [F1]: memory, bandwidth and
+CPU per frame of what will be built. On closing it, the calculation is compared with the measurements
+and the difference is noted.
 
-| Fase | Entrega | Criterio para cerrarla |
+| Phase | Delivers | Criterion to close it |
 | --- | --- | --- |
-| 1 · Ventana y escena | CI, `tidy`, ADR, ventana, rectángulos, sombras, recorte | Cero avisos de validación [G1.1], corrupción visual [G1.2] y fugas [G1.3]; con 1.000 rectángulos, CPU [G1.4] y GPU [G1.5] por debajo de 6,06 ms en p99, cada una; **repositorio público** [G1.6] |
-| 2 · Núcleo retenido | Entidades, reconciliación, flex, cola de eventos, simulador | Incremental = completo en 10 millones de eventos simulados [G2.1]; cero asignaciones tras `init` [G2.2] |
-| 3 · Texto → **0.1-alpha** | Shaping, atlas, fuentes de respaldo, emoji, bidireccional, corte de líneas | "tiếng Việt", "مرحبا" y una línea que los mezcla se ven bien [G3.1]; contador instalado desde un proyecto externo [G3.2] |
-| 4 · Interacción → **0.1** | Foco, acciones y atajos validados al compilar, campo de texto, teclas muertas, portapapeles, scroll, lista virtualizada, layer-shell experimental | El buscador se usa entero con teclado [G4.1]; la barra funciona a diario en tu escritorio [G4.2] |
-| 5 · Medición → **0.2** | IME, deshacer, grabar y reproducir, gui-bench y los 9 escenarios de GPUI | p99 menor de 1 ms de CPU en cursor y scroll con 3.000 filas, o la brecha publicada y explicada [G5.1] |
-| 6 · Escritorio → **0.3** | Varias ventanas; la pantalla principal de Upkeep portada | Upkeep en uso diario con trazo [G6.1] |
-| 7 · Herramientas → **0.4** | Memoria por vista, inspector con origen en el código, hot reload, viaje en el tiempo | Reproducir un fallo, corregirlo y ver el arreglo sin perder la sesión [G7.1] |
-| 8 · Camino a **1.0** | AT-SPI con Orca, portales, documentación, API estable | Dos apps reales en uso, una ajena [G8.1]; dos versiones seguidas sin romper la API [G8.2] |
+| 1 · Window and scene | CI, `tidy`, ADR, window, rectangles, shadows, clipping | Zero validation warnings [G1.1], visual corruption [G1.2] and leaks [G1.3]; with 1,000 rectangles, CPU [G1.4] and GPU [G1.5] below 6.06 ms at p99, each one; **public repository** [G1.6] |
+| 2 · Retained core | Entities, reconciliation, flex, event queue, simulator | Incremental = complete over 10 million simulated events [G2.1]; zero allocations after `init` [G2.2] |
+| 3 · Text → **0.1-alpha** | Shaping, atlas, fallback fonts, emoji, bidirectional, line breaking | "tiếng Việt", "مرحبا" and a line that mixes them look right [G3.1]; counter installed from an external project [G3.2] |
+| 4 · Interaction → **0.1** | Focus, actions and shortcuts validated at compile time, text field, dead keys, clipboard, scroll, virtualized list, experimental layer-shell | The search tool is used entirely by keyboard [G4.1]; the bar works daily on the maintainer's desktop [G4.2] |
+| 5 · Measurement → **0.2** | IME, undo, record and replay, gui-bench and the 9 GPUI scenarios | p99 below 1 ms of CPU in cursor and scroll with 3,000 rows, or the gap published and explained [G5.1] |
+| 6 · Desktop → **0.3** | Several windows; the main screen of Upkeep ported | Upkeep in daily use with trazo [G6.1] |
+| 7 · Tools → **0.4** | Memory per view, inspector with the origin in the code, hot reload, time travel | Reproduce a failure, fix it and see the fix without losing the session [G7.1] |
+| 8 · Road to **1.0** | AT-SPI with Orca, portals, documentation, stable API | Two real apps in use, one by somebody else [G8.1]; two versions in a row without breaking the API [G8.2] |
 
-Notas:
+Notes:
 
-- Rol, nombre y estado accesible van en la API desde la fase 4, aunque AT-SPI llegue en la 8.
-- Layer-shell en la 0.1 es una sola superficie. Si retrasa el buscador, pasa a la 0.2.
-- Las teclas muertas van en la 0.1 porque sin ellas no se puede escribir "á". Las resuelve xkbcommon.
-- El hot reload compara la huella de los structs, pero no se fía solo de ella: exige versión de ABI y
-  migración explícita, y conserva la versión anterior si la carga falla.
+- Role, name and accessible state are in the API from phase 4, although AT-SPI arrives in phase 8.
+- Layer-shell in 0.1 is a single surface. If it delays the search tool, it moves to 0.2.
+- Dead keys are in 0.1 because "á" cannot be typed without them. xkbcommon resolves them.
+- Hot reload compares the fingerprint of the structs but does not trust it alone: it requires an ABI
+  version and explicit migration, and keeps the previous version if loading fails.
 
-## 8. Proyecto de código abierto
+## 8. Open source project
 
-- **Licencia: Apache 2.0**, como GPUI y TigerBeetle [R1].
-- **Código ajeno:** se estudia, pero no se copia sin atribución en `THIRD_PARTY_NOTICES.md` [R2].
-- **Idioma:** código, commits y documentación en inglés. Este plan es la excepción [R3].
-- **Cambios:** pull requests pequeños, historial lineal, mensajes con el porqué. Una decisión de
-  arquitectura lleva ADR [R4].
-- **CI:** `zig build ci` hace lo mismo en local y en GitHub. Acciones fijadas por SHA y permisos
-  mínimos [R5].
-- **Zig:** solo la versión estable, hoy 0.17.1 [R6].
-- **Versiones 0.x:** las rupturas van en versiones menores y con guía de migración [R7].
+- **License: Apache 2.0**, like GPUI and TigerBeetle [R1].
+- **Code by others:** it is studied, but not copied without attribution in `THIRD_PARTY_NOTICES.md` [R2].
+- **Language:** everything in the repository is in English: code, commits, documentation and this
+  plan [R3].
+- **Changes:** small pull requests, linear history, messages with the reason. An architecture decision
+  carries an ADR [R4].
+- **CI:** `zig build ci` does the same locally and on GitHub. Actions pinned by SHA and minimal
+  permissions [R5].
+- **Zig:** only the stable version, today 0.17.1 [R6].
+- **Versions 0.x:** breaking changes go in minor versions and with a migration guide [R7].
 
-La documentación crece con el código. Se empieza con `STYLE.md` y `ARCHITECTURE.md`; `TESTING.md` llegó
-con el simulador y `BENCHMARKS.md` llega con la primera medición. Siete documentos antes del primer módulo
-quedarían desfasados enseguida.
+The documentation grows with the code. It starts with `STYLE.md` and `ARCHITECTURE.md`; `TESTING.md`
+arrived with the simulator and `BENCHMARKS.md` arrives with the first measurement. Seven documents
+before the first module would soon be out of date.
 
 ```
 trazo/
@@ -403,56 +406,56 @@ trazo/
 ├── CONTRIBUTING.md  SECURITY.md  CODE_OF_CONDUCT.md  THIRD_PARTY_NOTICES.md
 ├── PLAN.md    plan/  requirements.zon  layers.zon
 ├── docs/      STYLE.md  ARCHITECTURE.md  TESTING.md  adr/  budgets/
-├── evidence/  mediciones y testimonios que cierran criterios
+├── evidence/  measurements and statements that close criteria
 ├── src/       stdx/  layout/  text/  scene/  core/  elements/  runtime/
 │              platform/  gpu/  simulator/  trazo.zig
-├── tools/     tidy, verificador del plan, runner de pruebas, inyector de fallos
-├── shaders/   GLSL y su SPIR-V; la CI comprueba que coinciden
+├── tools/     tidy, plan verifier, test runner, fault injector
+├── shaders/   GLSL and its SPIR-V; CI checks that they match
 ├── examples/  counter  search  bar
 ├── tests/     external_consumer/  regressions/  faults.zon
 └── bench/
 ```
 
-## 9. Riesgos
+## 9. Risks
 
-| Riesgo | Señal temprana | Respuesta |
+| Risk | Early sign | Response |
 | --- | --- | --- |
-| La reconciliación es más compleja de lo previsto | Fallos repetidos del simulador en la fase 2 | No avanzar al texto hasta que pase |
-| gooey o zui cubren el mismo hueco | Publican layer-shell o grabación de sesiones | Revisar el alcance al cerrar cada fase |
-| La regla sin punteros molesta | S7 | Cambiar el valor por defecto antes de publicar la API |
-| Parpadeo con NVIDIA y Wayland | S1 | Probar también con Mesa antes de culpar al código |
-| El texto se alarga | La fase 3 crece | Cerrar la alpha con latino y vietnamita; el resto, antes de la 0.1 |
-| Cada versión de Zig rompe código | Cambios como los de 0.16 y 0.17 | Solo versiones estables y pocas dependencias |
+| Reconciliation is more complex than expected | Repeated simulator failures in phase 2 | Do not move on to text until it passes |
+| gooey or zui fill the same gap | They publish layer-shell or session recording | Review the scope when closing each phase |
+| The rule without pointers gets in the way | S7 | Change the default before publishing the API |
+| Flicker with NVIDIA and Wayland | S1 | Try Mesa as well before blaming the code |
+| Text takes longer | Phase 3 grows | Close the alpha with Latin and Vietnamese; the rest, before 0.1 |
+| Each Zig version breaks code | Changes like those of 0.16 and 0.17 | Only stable versions and few dependencies |
 
-## 10. Primeros pull requests
+## 10. First pull requests
 
-Después de la fase 0:
+After phase 0:
 
-1. Paquete mínimo, proyecto externo que lo consume, licencia, README y STYLE.
-2. `tidy.zig`, con muestras inválidas que deben fallar, y CI.
-3. `stdx`: `assert` propio, pool con generaciones, arena con límite, allocator con fases, PRNG.
-4. ADR con los resultados de la fase 0.
-5. Contrato de `platform`, reloj inyectable, cola de eventos y backend sin ventana.
-6. Ventana Wayland: configurar, escalar y cerrar sin fugas.
-7. Vulkan: color de fondo, recrear la swapchain, tamaño cero y cierre con trabajo pendiente.
-8. Rectángulos, recorte y primera imagen de referencia.
+1. Minimal package, external project that consumes it, license, README and STYLE.
+2. `tidy.zig`, with invalid samples that must fail, and CI.
+3. `stdx`: our own `assert`, pool with generations, arena with a limit, allocator with phases, PRNG.
+4. ADRs with the results of phase 0.
+5. `platform` contract, injectable clock, event queue and backend without a window.
+6. Wayland window: configure, scale and close without leaks.
+7. Vulkan: background color, recreating the swapchain, size zero and closing with pending work.
+8. Rectangles, clipping and the first reference image.
 
-## 11. Decisiones abiertas
+## 11. Open decisions
 
-1. **¿Quién escribe el código del framework?** [O1] Bloquea la fase 1. Propuesta: lo implemento yo en
-   pull requests pequeños, y tú escribes las partes que quieras aprender.
-2. **Nombre, licencia y momento de publicar.** [O2] Propuesta: trazo, Apache 2.0 y al cerrar la fase 1.
-   Hacen falta antes de publicar. Solo busqué el nombre en repositorios Zig de GitHub.
+1. **Who writes the framework code?** [O1] It blocks phase 1. Proposal: the assistant implements it in
+   small pull requests, and the maintainer writes the parts they want to learn.
+2. **Name, license and when to publish.** [O2] Proposal: trazo, Apache 2.0 and on closing phase 1. They
+   are needed before publishing. The name was only searched for in Zig repositories on GitHub.
 
-## 12. Lo que nadie ha comprobado
+## 12. What nobody has checked
 
-- gooey, GPUI, zui y zig-uikit no se compilaron ni se midieron. Lo dicho sale de su código y su
-  documentación. Las cifras de zui son de su autor.
-- S1 no se ha ejecutado con escala fraccional, ni en Mesa, ni al pasar de un monitor a otro.
-- gui-bench solo se conoce por el README de zui (S6).
-- El pipeline único es diseño, no código.
-- S3 y S8 no incluyen texto real, un motor flex real, subida a la GPU ni pools fragmentados por un uso
-  largo. La geometría solo se comparó con la reconstrucción.
-- **Sí se probó con 0.17.1:** la comprobación de punteros al compilar, los handles con generación, la
-  restauración de un pool por copia, y que las cinco bibliotecas C de texto y plataforma enlazan.
-- En este equipo faltan `vulkan-headers` (no hace falta: `vk.xml` va fijado) y `vulkan-swrast`.
+- gooey, GPUI, zui and zig-uikit were neither compiled nor measured. What is said comes from their code
+  and documentation. The figures for zui are its author's.
+- S1 has not run with fractional scale, on Mesa, or while moving from one monitor to another.
+- gui-bench is known only through the README of zui (S6).
+- The single pipeline is a design, not code.
+- S3 and S8 do not include real text, a real flex engine, uploads to the GPU, or pools fragmented by
+  long use. The geometry was only compared with the rebuild.
+- **Tried with 0.17.1:** checking pointers at compile time, handles with generations, restoring a pool
+  by copying it, and that the five C libraries for text and platform link.
+- This machine lacks `vulkan-headers` (not needed: `vk.xml` is pinned) and `vulkan-swrast`.

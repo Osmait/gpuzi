@@ -16,7 +16,7 @@ It needs Linux and Zig 0.17.1, and nothing else.
 
 | Read | To learn |
 | --- | --- |
-| [PLAN.md](PLAN.md) | What gets built, in which order, and when a phase is done (in Spanish) |
+| [PLAN.md](PLAN.md) | What gets built, in which order, and when a phase is done |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The layers and what each may use |
 | [docs/STYLE.md](docs/STYLE.md) | How the code is written |
 | [docs/TESTING.md](docs/TESTING.md) | How every rule of the plan is verified |

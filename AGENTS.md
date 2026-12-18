@@ -23,6 +23,7 @@ For people and for coding agents alike.
   lists anything.
 - `experiments/` is another branch. Its code is thrown away: read it, do not copy it.
 - A new dependency needs a decision record first.
+- Everything in the repository is written in English.
 - Commit or publish only when asked.
 
 ## Where things are
