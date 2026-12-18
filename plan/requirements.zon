@@ -125,8 +125,8 @@
         // Decisions, each closed by a record in docs/adr.
         .{ .id = "D1", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
         .{ .id = "D2", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
-        .{ .id = "D3", .verification = .{ .recorded = .{ .phase = 0 } } },
-        .{ .id = "D4", .verification = .{ .recorded = .{ .phase = 0 } } },
+        .{ .id = "D3", .verification = .{ .recorded = .{ .phase = 0, .adr = "0005" } } },
+        .{ .id = "D4", .verification = .{ .recorded = .{ .phase = 0, .adr = "0004" } } },
         .{ .id = "D5", .verification = .{ .recorded = .{ .phase = 1 } } },
         .{ .id = "D6", .verification = .{ .recorded = .{ .phase = 1 } } },
         .{ .id = "D7", .verification = .{ .recorded = .{ .phase = 2 } } },
@@ -252,14 +252,14 @@
 
         // Experiments of phase 0.
         .{ .id = "S1", .lock = "afe8cb73", .verification = .{ .recorded = .{ .phase = 0, .adr = "0002" } } },
-        .{ .id = "S2", .lock = "74a76c3d", .verification = .{ .recorded = .{ .phase = 0 } } },
+        .{ .id = "S2", .lock = "74a76c3d", .verification = .{ .recorded = .{ .phase = 0, .adr = "0004" } } },
         .{ .id = "S3", .lock = "ce0b6cf4", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
         // It does not block phase 1, but it must be known before handlers are stored.
         .{ .id = "S4", .lock = "f0536a01", .verification = .{ .recorded = .{ .phase = 2 } } },
         .{ .id = "S5", .lock = "7ca70974", .verification = .{ .recorded = .{ .phase = 0, .adr = "0002" } } },
         // It only informs, and its numbers are needed when we compare.
         .{ .id = "S6", .lock = "30c0432c", .verification = .{ .recorded = .{ .phase = 5 } } },
-        .{ .id = "S7", .lock = "e42354cd", .verification = .{ .recorded = .{ .phase = 0 } } },
+        .{ .id = "S7", .lock = "e42354cd", .verification = .{ .recorded = .{ .phase = 0, .adr = "0005" } } },
         .{ .id = "S8", .lock = "56bf4fdc", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
 
         // Phases.

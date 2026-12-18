@@ -1,6 +1,6 @@
 # Plan: a UI framework in Zig, in the manner of GPUI and with TigerStyle
 
-Version 2.4 · December 18, 2026 · Provisional name: **trazo**
+Version 2.5 · December 18, 2026 · Provisional name: **trazo**
 
 It brings together four sources: the research report "A GPUI for Zig: feasibility, pieces and route", the
 first version of this plan, an alternative plan with two reviews by its author, and five details of a
@@ -141,14 +141,14 @@ When a budget runs out [A7]:
 
 ### The state of the app
 
-First version: no state may contain pointers. That was too strict. The current proposal, **decided by
-experiment S7**:
+First version: no state may contain pointers. That was too strict. The second kept the data elsewhere and
+a handle in the view, and did not pass S7. This one did (ADR 0005):
 
 | Category | Rule | What we get |
 | --- | --- | --- |
 | Engine | Indices and handles, never pointers | Direct copies and comparisons |
 | View state, by default | No pointers, checked at compile time | Direct copy with the same schema and restorable resources. If the schema changes, explicit migration |
-| App data, declared separately | Its own memory with an explicit owner; the view keeps a handle | Full freedom. Time travel only if they define `snapshot` and `restore` |
+| App data, declared beside the state | Its own memory, owned by the entity. A handle only names another entity | Full freedom. Time travel only if they define `snapshot` and `restore` |
 
 Having no pointers is not enough to restore: a handle may name an external resource that no longer
 exists, and the format may change between versions. Each recording carries a version and is validated
@@ -158,7 +158,7 @@ when loaded. [A8]
 
 | Resource | Rule |
 | --- | --- |
-| Instance buffers | One per frame in flight; reused when its fence completes [A9] |
+| Instance buffers | One per frame in flight, in GPU memory where it can be mapped; reused when its fence completes [A9] |
 | Glyph atlas | A glyph used by a frame in flight is not evicted [A10] |
 | Textures | Deferred destruction queue, with a limit [A11] |
 | Swapchain | Recreated without destroying the previous one until the GPU releases it; size zero = do not draw [A12] |
@@ -179,8 +179,8 @@ Each one will be an ADR in `docs/adr/`.
 | --- | --- | --- |
 | 1 [D1] | Invalidate per view, with marks per node | **Confirmed by S3** (ADR 0001) |
 | 2 [D2] | Nodes with a stable position and links by index | **Confirmed by S3** (ADR 0001) |
-| 3 [D3] | State without pointers by default, with an explicit way out | Decided by S7 |
-| 4 [D4] | A single pipeline with a `kind` field per instance | Decided by S2 |
+| 3 [D3] | State without pointers by default, with an explicit way out | **Confirmed by S7**, with a change (ADR 0005) |
+| 4 [D4] | A single pipeline with a `kind` field per instance | **Confirmed by S2**, with 64-byte instances (ADR 0004) |
 | 5 [D5] | Memory reserved at startup, with `Limits` per app | Taken |
 | 6 [D6] | Clock, input, tasks and chance enter through a single queue | Taken |
 | 7 [D7] | Handler = function + entity + `u64` argument | S4 examines how it survives a reload |
@@ -200,7 +200,7 @@ Worked out by hand for a large window, not measured:
 | Resource | Count | Memory |
 | --- | --- | --- |
 | Nodes | 16,384 × 200 B | 3.1 MiB |
-| Primitives | 65,536 × 96 B × 3 frames in flight | 18 MiB |
+| Primitives | 65,536 × 64 B × 3 frames in flight | 12 MiB |
 | Glyph atlas | 2048 × 2048, 1 byte | 4 MiB |
 | Color atlas | 1024 × 1024, 4 bytes | 4 MiB |
 
@@ -310,16 +310,22 @@ the ADR. **The criteria are fixed here, before measuring.**
 | Experiment | Priority | Question | Accepted if |
 | --- | --- | --- | --- |
 | **S1 window ✔** [S1] | Critical | Does it resize well on Hyprland with NVIDIA? | No flicker and no validation errors |
-| S2 pipeline [S2] | High | A single one or one per primitive, with 33,000 instances? | Chosen by CPU and GPU |
+| **S2 pipeline ✔** [S2] | High | A single one or one per primitive, with 33,000 instances? | Chosen by CPU and GPU |
 | **S3 invalidation ✔** [S3] | Critical | Does the cost depend on the change? | With the transaction active, changing one row costs at most twice as much with 3,000 as with 100 |
 | S4 hot reload [S4] | Exploratory | What happens to the function pointers stored in the nodes? | The handler works after reloading a `.so` |
 | **S5 bindings ✔** [S5] | Critical | Do vulkan-zig and zig-wayland work with 0.17.1? | They compile and open a window |
 | S6 reference [S6] | Informative | How much CPU do gooey, GPUI and zui spend on updating the interface? | Reproducible table |
-| S7 state [S7] | High | Is the rule without pointers comfortable? | The three cases are written without detours compared with the same version with slices |
+| **S7 state ✔** [S7] | High | Is the rule without pointers comfortable? | The three cases are written without detours compared with the same version with slices |
 | **S8 transactions ✔** [S8] | Critical | Can a frame be recovered without copying the tree? | A rejected frame does not change the scene or leak |
 
 **S1 passes with a known limit:** there are no validation errors and the content does not flicker, but
 the right and bottom edges lag a few pixels during a resize, much like in GTK.
+
+**S2 needed two rounds.** One pipeline lost with 96 bytes per instance in the memory of the machine. It
+passes with 64 bytes in GPU memory: at most 0.04 ms slower on the GPU and 0.23 ms on the CPU.
+
+**S7 needed two designs.** Keeping the data of a view behind a handle cost 29% more lines in the list. With
+the data beside the state the three cases pass.
 
 **S3 and S8 are done and pass.** They share code in `experiments/s3_s8_update/`.
 
@@ -422,7 +428,7 @@ trazo/
 | --- | --- | --- |
 | Reconciliation is more complex than expected | Repeated simulator failures in phase 2 | Do not move on to text until it passes |
 | gooey or zui fill the same gap | They publish layer-shell or session recording | Review the scope when closing each phase |
-| The rule without pointers gets in the way | S7 | Change the default before publishing the API |
+| The rule without pointers gets in the way | Complaints in the first real apps | Change the default before publishing the API |
 | Flicker with NVIDIA and Wayland | S1 | Try Mesa as well before blaming the code |
 | Text takes longer | Phase 3 grows | Close the alpha with Latin and Vietnamese; the rest, before 0.1 |
 | Each Zig version breaks code | Changes like those of 0.16 and 0.17 | Only stable versions and few dependencies |
@@ -453,7 +459,8 @@ After phase 0:
   and documentation. The figures for zui are its author's.
 - S1 has not run with fractional scale, on Mesa, or while moving from one monitor to another.
 - gui-bench is known only through the README of zui (S6).
-- The single pipeline is a design, not code.
+- S2 ran on a single GPU, with two kinds of primitive and no real text.
+- Nobody besides the author has written code with the state rule of S7.
 - S3 and S8 do not include real text, a real flex engine, uploads to the GPU, or pools fragmented by
   long use. The geometry was only compared with the rebuild.
 - **Tried with 0.17.1:** checking pointers at compile time, handles with generations, restoring a pool
