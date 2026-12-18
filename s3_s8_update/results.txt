@@ -1,0 +1,84 @@
+AMD Ryzen 5 5600X, pinned to core 3, governor powersave, Zig 0.17.1, ReleaseFast, 2026-12-18
+
+== run 1
+p50 / p99 (ns)                         100                  1000                  3000                 10000     x p50     x p99    prep %
+idle                          50 /      60          50 /      50          40 /      50          40 /      50      0.80      0.83        50
+  blocks written                         0                     0                     0                     0
+color                        180 /     210         190 /     250         200 /     300         210 /     320      1.11      1.43        45
+  blocks written                         2                     2                     2                     2
+text_same_size               180 /     210         190 /     230         200 /     250         210 /     300      1.11      1.19        40
+  blocks written                         2                     2                     2                     2
+insert_first                 730 /     780        5590 /    5750       16051 /   18540       52851 /   56141     21.99     23.77        34
+  blocks written                         2                     2                     2                     2
+remove_first                 600 /     640        5470 /    5640       16010 /   18330       52821 /   56431     26.68     28.64        34
+  blocks written                         0                     0                     0                     0
+move_last_to_first           560 /     570        5390 /    5480       15830 /   18141       52631 /   56081     28.27     31.83        34
+  blocks written                         0                     0                     0                     0
+column_width                4870 /    4930       52630 /   56531      160562 /  167361      541315 /  549525     32.97     33.95         0
+  blocks written                       150                  1489                  4471                 14866
+scroll_virtual               430 /    7090         430 /     510         430 /     460         430 /     470      1.00      0.06        30
+  blocks written                        62                    62                    62                    62
+all_rows_dirty             13060 /   15430      138312 /  142652      420814 /  429854     1411424 / 1432094     32.22     27.86        31
+  blocks written                       150                  1489                  4471                 14866
+rebuild_all                15300 /   17630      161722 /  172182      495175 /  509045     1647586 / 1708978     32.36     28.87        21
+  blocks written                       150                  1489                  4471                 14866
+
+== run 2
+p50 / p99 (ns)                         100                  1000                  3000                 10000     x p50     x p99    prep %
+idle                          50 /      50          40 /      50          40 /      50          40 /      50      0.80      1.00        50
+  blocks written                         0                     0                     0                     0
+color                        180 /     220         190 /     230         200 /     250         210 /     300      1.11      1.14        45
+  blocks written                         2                     2                     2                     2
+text_same_size               180 /     220         190 /     290         200 /     250         210 /     330      1.11      1.14        40
+  blocks written                         2                     2                     2                     2
+insert_first                 740 /     790        5520 /    5880       16101 /   18620       52971 /   57620     21.76     23.57        34
+  blocks written                         2                     2                     2                     2
+remove_first                 590 /     630        5400 /    5690       16100 /   18410       53350 /   56761     27.29     29.22        35
+  blocks written                         0                     0                     0                     0
+move_last_to_first           560 /     570        5300 /    5380       15960 /   19030       52791 /   57091     28.50     33.39        34
+  blocks written                         0                     0                     0                     0
+column_width                4970 /    5060       53180 /   56421      160961 /  172472      541455 /  566866     32.39     34.09         0
+  blocks written                       150                  1489                  4471                 14866
+scroll_virtual               430 /    7110         430 /     480         430 /     500         430 /     470      1.00      0.07        30
+  blocks written                        62                    62                    62                    62
+all_rows_dirty             13310 /   15981      138381 /  148131      420624 /  439794     1407085 / 1465955     31.60     27.52        31
+  blocks written                       150                  1489                  4471                 14866
+rebuild_all                15521 /   18020      162522 /  180412      495215 /  517676     1654257 / 1712158     31.91     28.73        21
+  blocks written                       150                  1489                  4471                 14866
+
+== run 3
+p50 / p99 (ns)                         100                  1000                  3000                 10000     x p50     x p99    prep %
+idle                          50 /      50          40 /      50          40 /      50          40 /      50      0.80      1.00        50
+  blocks written                         0                     0                     0                     0
+color                        180 /     210         190 /     230         200 /     290         210 /     300      1.11      1.38        45
+  blocks written                         2                     2                     2                     2
+text_same_size               180 /     210         190 /     230         200 /     260         210 /     340      1.11      1.24        40
+  blocks written                         2                     2                     2                     2
+insert_first                 740 /    1110        5510 /    5840       16050 /   18490       52780 /   56910     21.69     16.66        34
+  blocks written                         2                     2                     2                     2
+remove_first                 590 /     610        5401 /    6360       16030 /   18351       53221 /   56641     27.17     30.08        34
+  blocks written                         0                     0                     0                     0
+move_last_to_first           560 /     570        5310 /    5410       15820 /   18200       52541 /   57201     28.25     31.93        34
+  blocks written                         0                     0                     0                     0
+column_width                4820 /    4870       52451 /   56681      160992 /  171161      541465 /  563706     33.40     35.15         0
+  blocks written                       150                  1489                  4471                 14866
+scroll_virtual               430 /    7080         430 /     460         430 /     470         430 /     470      1.00      0.07        30
+  blocks written                        62                    62                    62                    62
+all_rows_dirty             13080 /   24870      137611 /  248982      422454 /  626947     1411775 / 1724488     32.30     25.21        31
+  blocks written                       150                  1489                  4471                 14866
+rebuild_all                15530 /   18740      161882 /  171242      493845 /  514255     1652998 / 1720248     31.80     27.44        22
+  blocks written                       150                  1489                  4471                 14866
+
+== simulator, ReleaseSafe, seeds 20001-22400
+seeds 600, steps 600000, published 242738
+refused: nodes 74908, blocks 28240, arena 25656, atlas 228458
+refused although a rebuild fits: 3235
+seeds 600, steps 600000, published 273131
+refused: nodes 58080, blocks 33047, arena 19824, atlas 215918
+refused although a rebuild fits: 2689
+seeds 600, steps 600000, published 247530
+refused: nodes 79278, blocks 31380, arena 26142, atlas 215670
+refused although a rebuild fits: 3461
+seeds 600, steps 600000, published 257044
+refused: nodes 66786, blocks 30003, arena 26949, atlas 219218
+refused although a rebuild fits: 2614

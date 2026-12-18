@@ -1,0 +1,21 @@
+.{
+    .name = .s1_s5_window,
+    .version = "0.0.0",
+    .fingerprint = 0x6242bf5b1b56708e,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .wayland = .{
+            .url = "git+https://codeberg.org/ifreund/zig-wayland#ac0875ba82c01a04607a1fc9704927ca79dff3b1",
+            .hash = "wayland-0.8.0-dev-lQa1kuf8AQCeoam8G-XPyaIYvIOk3_wgsspwi4nT_L5q",
+        },
+        .vulkan = .{
+            .url = "git+https://github.com/Snektron/vulkan-zig#5fdcec267c5fdfdb7d3618d5db0475372b17d3d1",
+            .hash = "vulkan-0.0.0-r7Ytx_uJAwBcp9ZoGQHwEQ0OWIfSErGulcgjKI8lZRPS",
+        },
+        .vulkan_headers = .{
+            .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/6802bb4733b63ed5efd3adb308a6c885ef180ea1.tar.gz",
+            .hash = "N-V-__8AAGluhwIkfWs_S_i5ctSYH58cXuq_SYTNZ0nVUUlN",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

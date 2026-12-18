@@ -1,0 +1,41 @@
+== window 4 fifo follow 1000
+frames 242 (60/s), configures 3, scale 120/120
+cpu per frame      p50     89.9  p99    824.5  max   3119.9 us  (242)
+gpu per frame      p50     27.0  p99     28.7  max     30.2 us  (240)
+swapchain recreate p50    762.8  p99   2492.1  max   2492.1 us  (3)
+presented 240, discarded 0, backlog max 2, refresh 16.67 ms
+present interval   p50 16.67  p99 17.39  max 18.08 ms
+vulkan messages 0
+== window 4 fifo self 1000
+frames 240 (60/s), configures 3, scale 120/120
+cpu per frame      p50    807.6  p99   1582.9  max   3228.9 us  (240)
+gpu per frame      p50     28.0  p99     31.9  max     48.9 us  (238)
+swapchain recreate p50    707.9  p99   1492.9  max   2595.3 us  (236)
+presented 237, discarded 1, backlog max 2, refresh 16.67 ms
+present interval   p50 16.67  p99 17.20  max 33.33 ms
+vulkan messages 0
+== window 8 fifo self 1000 unpaced
+failed at frame 300, 13 presented, backlog 286: AcquireTimeout
+error: AcquireTimeout
+== settle_check 1
+start [4308, 517] [900, 600] floating True
+correct at rest 10 / 10 ; settled after ms [564, 565, 600, 600, 650, 652, 652, 652, 654, 657]
+others untouched True
+== settle_check 2
+start [4308, 517] [900, 600] floating True
+correct at rest 10 / 10 ; settled after ms [564, 580, 600, 600, 646, 650, 651, 652, 652, 652]
+others untouched True
+== settle_check 3
+start [4308, 517] [900, 600] floating True
+correct at rest 10 / 10 ; settled after ms [563, 565, 600, 600, 647, 650, 650, 652, 652, 654]
+others untouched True
+== resize_check fifo demand
+start [4308, 517] [900, 600] floating True
+resizes 494 captures 193 good 46 distinct sizes 46 stretched 132 median px 19 max px 254 cut 15
+asked 1 1 got [1, 1]
+asked 20 20 got [20, 20]
+closed in 63 ms, exit 0
+frames 367 (40/s), configures 499, scale 120/120
+presented 365, discarded 2, backlog max 2, refresh 16.67 ms
+vulkan messages 0
+others untouched True
