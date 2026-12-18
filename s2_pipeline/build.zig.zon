@@ -1,0 +1,17 @@
+.{
+    .name = .s2_pipeline,
+    .version = "0.0.0",
+    .fingerprint = 0xd5745f0cf02ade94,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .vulkan = .{
+            .url = "git+https://github.com/Snektron/vulkan-zig#5fdcec267c5fdfdb7d3618d5db0475372b17d3d1",
+            .hash = "vulkan-0.0.0-r7Ytx_uJAwBcp9ZoGQHwEQ0OWIfSErGulcgjKI8lZRPS",
+        },
+        .vulkan_headers = .{
+            .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/6802bb4733b63ed5efd3adb308a6c885ef180ea1.tar.gz",
+            .hash = "N-V-__8AAGluhwIkfWs_S_i5ctSYH58cXuq_SYTNZ0nVUUlN",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

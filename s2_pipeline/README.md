@@ -25,3 +25,16 @@ worst case: the framework will write only what changed.
 The three variants must give the same image, or the measurement is void. Variants take turns every few
 frames, so a change in the clock of the GPU affects all of them. Frames are paced at 165 Hz, because a
 GPU that never rests runs at a higher clock than it would in an app.
+
+## Second round, written after seeing the first
+
+In the first round one pipeline lost: `layers` was 0.35 to 0.37 ms faster at p99 on the GPU. The limit
+stays at 0.30 ms. This round asks why, with two changes that were not in the original comparison:
+
+- `compact`: still one pipeline, with 64 bytes per instance. The texture coordinates share their place
+  with the border color, and the kind goes in the unused field.
+- `local`: every variant writes its instances straight into the memory of the GPU instead of the memory
+  of the machine.
+
+The guess: the time goes into reading the instances over PCIe and not into the branch of the shader. If
+so, `compact` and `local` will close the gap. If they do not, the pipelines are split.
