@@ -51,3 +51,33 @@ The same rule applies to a changed design. An entity has two parts:
   unless the app says how. A handle is only for naming another entity.
 
 The form has to accept texts of any length, so it keeps them as data. The request does not change.
+
+## Second round: it passes
+
+| Case | Data beside the state | Slices | Difference | Detours |
+| --- | --- | --- | --- | --- |
+| Form (`form_beside`) | 52 lines | 52 | 0% | None |
+| List (`list_beside`) | 39 | 38 | +3% | None |
+| Request (`request_rule`) | 32 | 42 | -24% | None |
+
+The lines of the form went from 50 to 52 in both versions, and from 60 to 62 in `form_data`, when a long
+line was split. That changes no conclusion.
+
+What each case says:
+
+- **Request:** the best argument for handles. The slices version needs each side to warn the other
+  before it dies. Without that line it writes to freed memory, as an injected fault showed.
+- **List:** costs the same. The selection is an index, so it can be copied and saved.
+- **Form:** with texts of any length the rule gives nothing. The code is the same as with slices, and the
+  app writes how to save them. With a budget for all the texts (`form_rule`) it has 31 lines, and saving
+  and restoring cost nothing to the app. The framework has to offer that as the usual choice.
+
+Five injected faults were caught: stale handles accepted, a saved text not kept, a request not warned, a
+restore without a copy, and a slice in the state. The last one does not compile, and the error names
+the field.
+
+```sh
+zig test src/cases.zig
+```
+
+Not tried: an editor, an image viewer, hot reload, and whether other people find it comfortable.

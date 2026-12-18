@@ -16,6 +16,10 @@ test "form: the way out" {
     try check_form(@import("form_data.zig").Form);
 }
 
+test "form: data beside the state" {
+    try check_form(@import("form_beside.zig").Form);
+}
+
 test "form: slices" {
     try check_form(@import("form_slices.zig").Form);
 }
@@ -51,6 +55,10 @@ fn check_form(comptime Form: type) !void {
 
 test "list: the rule" {
     try check_list(@import("list_rule.zig").List);
+}
+
+test "list: data beside the state" {
+    try check_list(@import("list_beside.zig").List);
 }
 
 test "list: slices" {

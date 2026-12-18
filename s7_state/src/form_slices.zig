@@ -7,7 +7,9 @@ const State = struct {
     fn clone(state: State, allocator: std.mem.Allocator) !State {
         var copy: State = .{};
         errdefer copy.deinit(allocator);
-        for (state.texts, &copy.texts) |source, *target| target.* = try allocator.dupe(u8, source);
+        for (state.texts, &copy.texts) |source, *target| {
+            target.* = try allocator.dupe(u8, source);
+        }
         return copy;
     }
 

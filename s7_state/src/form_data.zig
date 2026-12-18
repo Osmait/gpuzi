@@ -1,4 +1,4 @@
-//! The way out of the rule: the texts are data of the app, of any length, and it says how to save them.
+//! The way out of the rule: the texts are data of the app, of any length, saved by the app itself.
 
 const std = @import("std");
 const framework = @import("framework.zig");
@@ -12,7 +12,9 @@ const Texts = struct {
     fn snapshot(texts: *const Texts, allocator: std.mem.Allocator) !Texts {
         var copy: Texts = .{};
         errdefer copy.deinit(allocator);
-        for (texts.fields, &copy.fields) |source, *target| target.* = try allocator.dupe(u8, source);
+        for (texts.fields, &copy.fields) |source, *target| {
+            target.* = try allocator.dupe(u8, source);
+        }
         return copy;
     }
 
