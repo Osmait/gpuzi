@@ -4,8 +4,8 @@ Throwaway code. It answers two questions from phase 0 of the plan.
 
 - **S5, passed.** vulkan-zig and zig-wayland generate, compile and run with Zig 0.17.1.
 - **S1, passed except for one pending check.** A Vulkan window resizes correctly on Hyprland with an
-  NVIDIA GPU. The validation layers are not installed on this machine, so "zero validation errors"
-  has **not** been checked. `vulkan messages 0` below means only that the driver reported nothing.
+  NVIDIA GPU, with zero validation errors. The content never flickers; the right and bottom edges lag by
+  a few pixels while resizing, much like those of a GTK window. See "Flicker".
 
 ## Run
 
@@ -52,6 +52,37 @@ rectangles with rounded corners, border and shadow. Full output in `results.txt`
   buffer arrives, Hyprland repeats the last pixels on the right and bottom edges (median 19 px). GTK4
   and Qt windows also show stretched or cut edges in this test.
 
+## Validation
+
+`vulkan-validation-layers` 1.4.363.1, also with synchronization validation
+(`VK_LAYER_VALIDATE_SYNC=1 VK_VALIDATION_VALIDATE_SYNC=1`). Zero messages in FIFO and in mailbox with a
+new size on every frame (660 frames each), in `resize_check.py` and `settle_check.py`, at 1x1, and at
+shutdown. These runs were on the 165 Hz monitor and held 165 frames per second.
+
+Two broken copies show that the layers were looking: without the transition to `PRESENT_SRC_KHR`
+there were 10 messages, and without the write barrier there were 20 about `WRITE_AFTER_WRITE`.
+
+## Flicker
+
+`scripts/flicker/record.py` resizes the window over a plain green backdrop and records at about 160
+frames per second; `edges.py` examines each frame. `direct` turns off Hyprland's animation for the
+window, which is close to dragging with the mouse. `gtkwin` is a GTK 4 window with the same edge.
+
+| | Frames | Content lost | Far edge exact | Cut | Extra px, p99 |
+| --- | --- | --- | --- | --- | --- |
+| ours, direct | 833 | 0 | 48% | 36% | 10 |
+| GTK, direct | 817 | 0 | 30% | 51% | 19 |
+| ours, animated | 796 | 0 | 13% | 59% | 31 |
+| GTK, animated | 796 | 0 | 14% | 58% | 24 |
+
+Two copies that break one frame in 97 show that a single bad frame is noticed: 8 and 9 were found.
+The left and top edges are always right. The right and bottom ones alternate between exact, cut and
+stretched, because Hyprland shows the new size before the new image arrives. That cause is an
+inference from GTK doing the same.
+
+Frames in which the window reached the limit of the analyzed area were left out (16 to 20%). Two
+earlier versions of the analysis were discarded: they could not tell the broken copy from the good one.
+
 ## What we learned
 
 1. **The swapchain does not pace frames during a resize.** Each new swapchain starts with an empty
@@ -63,8 +94,7 @@ rectangles with rounded corners, border and shadow. Full output in `results.txt`
 
 ## Not covered
 
-Validation layers, fractional scale (both monitors use 1), moving between monitors, the 165 Hz
-monitor, Mesa, device loss, long runs. Nobody has judged by eye whether it flickers.
+Fractional scale (both monitors use 1), moving between monitors, Mesa, device loss, long runs.
 
 Two early measurements were wrong and were discarded: a tiled window ignores the resize, so it always
 looked correct; and the first script judged "at rest" before the animation ended.

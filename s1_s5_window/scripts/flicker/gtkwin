@@ -1,0 +1,18 @@
+#!/usr/bin/python3 -I
+import gi,sys
+gi.require_version("Gtk","4.0")
+from gi.repository import Gtk,GLib,Gdk
+def up(app):
+    css=Gtk.CssProvider(); css.load_from_string("window{background:#1e1e2e;border:6px solid #ff00ff;border-radius:0;box-shadow:none}")
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(),css,800)
+    w=Gtk.ApplicationWindow(application=app); w.set_decorated(False); w.set_default_size(900,600); w.set_resizable(False)
+    d=Gtk.DrawingArea(); d.set_size_request(50,50); d.set_hexpand(True); d.set_vexpand(True); n=[0]
+    def draw(a,c,W,H):
+        n[0]+=1
+        for i in range(0,W,24):
+            for j in range(0,H,24): c.rectangle(i+3,j+3,17,17)
+        c.set_source_rgb(.2,.5,.8); c.fill()
+    d.set_draw_func(draw); w.set_child(d); d.add_tick_callback(lambda *_:(d.queue_draw(),True)[1])
+    w.present(); GLib.timeout_add(500,lambda:(w.set_resizable(True),False)[1])
+    GLib.timeout_add(9000,lambda:(print("frames",n[0],file=sys.stderr),app.quit(),False)[2])
+a=Gtk.Application(application_id="dev.trazo.s1"); a.connect("activate",up); a.run([])

@@ -6,4 +6,4 @@ decision records in `docs/adr` on `main`.
 | Directory | Answers |
 | --- | --- |
 | `s3_s8_update` | S3 and S8, passed |
-| `s1_s5_window` | S5, passed. S1, waiting for a run with the validation layers |
+| `s1_s5_window` | S1 and S5, passed. S1 has a known limit: the far edges lag while resizing |
