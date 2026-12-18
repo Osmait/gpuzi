@@ -25,3 +25,29 @@ would: it owns its memory and frees it. Lines are counted without blanks, commen
 
 "Comfortable" is a judgment. These counts make it less arbitrary, but the person who decides should read
 the code of both versions.
+
+## First round: it does not pass
+
+| Case | Rule | Slices | Difference | Detours |
+| --- | --- | --- | --- | --- |
+| Form, by default (`form_rule`) | 31 lines | 50 | -38% | Kind 2: one budget for all the texts |
+| Form, with the way out (`form_data`) | 60 | 50 | +20% | None |
+| List (`list_rule`) | 49 | 38 | +29% | Kind 4: more than 25% longer |
+| Request (`request_rule`) | 32 | 42 | -24% | None |
+
+Two cases fail, so by the rule above the design of the plan does not stand as it is. `Pool.get` was not
+counted as translating a handle by hand, because the framework does it; a stricter reader would add a
+detour of kind 3 to the request.
+
+What the list pays for is not the lack of pointers. It is keeping a handle to data that belongs to it
+alone: a pool with one slot, creating it, and looking it up.
+
+## Second round, written after seeing the first
+
+The same rule applies to a changed design. An entity has two parts:
+
+- `state`: no pointers, checked by the compiler. The framework copies, saves and restores it.
+- Anything else: data with its own memory, owned by the entity, next to the state. It is not restored
+  unless the app says how. A handle is only for naming another entity.
+
+The form has to accept texts of any length, so it keeps them as data. The request does not change.
