@@ -1,0 +1,83 @@
+# Round 1, 1000 samples per case (memory of the machine)
+NVIDIA GeForce RTX 5060 Ti
+image list single: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image list runs: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image list layers: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image panels single: 0 bytes differ, by 0 at most; 6950720 bright bytes
+image panels runs: 0 bytes differ, by 0 at most; 6950720 bright bytes
+image panels layers: 0 bytes differ, by 0 at most; 6950720 bright bytes
+165 Hz, microseconds, 1000 samples each
+   scene  variant      write p50     record p50      cpu p50/p99      gpu p50/p99
+    list   single          185.7           20.0    206.6/  280.6    726.1/  766.6
+    list     runs           96.4         1668.2   1765.4/ 2225.0    591.2/  690.0
+    list   layers           96.4           21.7    119.4/  311.0    378.2/  417.1
+  panels   single          190.8           21.3    213.6/  397.1    977.4/ 1035.1
+  panels     runs           95.8         1665.5   1762.4/ 2113.2    995.5/ 1025.5
+  panels   layers           95.8           20.3    116.7/  301.1    645.7/  660.9
+vulkan messages 0
+
+# Round 2, instances in the memory of the GPU, first run
+NVIDIA GeForce RTX 5060 Ti
+image list single: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image list compact: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image list runs: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image list layers: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image panels single: 0 bytes differ, by 0 at most; 6950720 bright bytes
+image panels compact: 0 bytes differ, by 0 at most; 6950720 bright bytes
+image panels runs: 0 bytes differ, by 0 at most; 6950720 bright bytes
+image panels layers: 0 bytes differ, by 0 at most; 6950720 bright bytes
+165 Hz, microseconds, 1000 samples each
+   scene  variant      write p50     record p50      cpu p50/p99      gpu p50/p99
+    list   single          534.0           29.2    562.8/  746.4     73.7/  106.8
+    list  compact          359.2           29.4    389.5/  576.7     73.0/  111.3
+    list     runs          276.4         1665.4   1941.9/ 2770.2    490.1/  519.6
+    list   layers          276.9           30.6    308.7/  395.7     65.7/  102.3
+  panels   single          534.9           28.6    562.3/  641.6    507.7/  542.1
+  panels  compact          355.4           29.4    385.4/  462.6    506.9/  547.8
+  panels     runs          275.8         1662.1   1939.2/ 2773.3    875.3/  919.4
+  panels   layers          276.3           29.3    306.4/  432.7    474.4/  511.1
+vulkan messages 0
+
+# Round 2, memory of the machine
+NVIDIA GeForce RTX 5060 Ti
+image list single: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image list compact: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image list runs: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image list layers: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image panels single: 0 bytes differ, by 0 at most; 6950720 bright bytes
+image panels compact: 0 bytes differ, by 0 at most; 6950720 bright bytes
+image panels runs: 0 bytes differ, by 0 at most; 6950720 bright bytes
+image panels layers: 0 bytes differ, by 0 at most; 6950720 bright bytes
+165 Hz, microseconds, 1000 samples each
+   scene  variant      write p50     record p50      cpu p50/p99      gpu p50/p99
+    list   single          186.7           28.7    216.2/  491.0    728.8/  799.7
+    list  compact          126.9           28.9    157.7/  330.4    489.5/  534.1
+    list     runs          104.2         1695.4   1802.8/ 2719.9    583.1/  684.2
+    list   layers           97.3           29.2    127.1/  746.5    378.9/  425.2
+  panels   single          187.6           28.9    217.3/  493.9   1018.2/ 1812.9
+  panels  compact          127.3           29.2    157.9/  371.9    828.8/  893.2
+  panels     runs          103.3         1707.2   1813.8/ 2544.2    982.2/ 1782.4
+  panels   layers           98.8           29.4    129.3/  293.8    640.4/  686.4
+vulkan messages 0
+
+# Round 2, instances in the memory of the GPU, second run
+NVIDIA GeForce RTX 5060 Ti
+image list single: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image list compact: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image list runs: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image list layers: 0 bytes differ, by 0 at most; 6922885 bright bytes
+image panels single: 0 bytes differ, by 0 at most; 6950720 bright bytes
+image panels compact: 0 bytes differ, by 0 at most; 6950720 bright bytes
+image panels runs: 0 bytes differ, by 0 at most; 6950720 bright bytes
+image panels layers: 0 bytes differ, by 0 at most; 6950720 bright bytes
+165 Hz, microseconds, 1000 samples each
+   scene  variant      write p50     record p50      cpu p50/p99      gpu p50/p99
+    list   single          533.9           29.3    562.8/  611.2     73.6/   94.0
+    list  compact          358.9           29.8    390.8/  447.0     73.0/   96.7
+    list     runs          276.0         1656.2   1935.1/ 2571.4    489.9/  513.9
+    list   layers          276.6           29.7    307.1/  360.6     65.7/   90.3
+  panels   single          534.7           28.8    562.5/  608.3    506.7/  528.0
+  panels  compact          353.9           29.6    385.4/  441.2    506.0/  528.0
+  panels     runs          275.5         1657.9   1936.0/ 2573.3    873.6/  907.5
+  panels   layers          275.7           30.3    306.9/  368.5    473.5/  495.1
+vulkan messages 0

@@ -38,3 +38,38 @@ stays at 0.30 ms. This round asks why, with two changes that were not in the ori
 
 The guess: the time goes into reading the instances over PCIe and not into the branch of the shader. If
 so, `compact` and `local` will close the gap. If they do not, the pipelines are split.
+
+## Result
+
+**One pipeline, with 64 bytes per instance, written into the memory of the GPU.** RTX 5060 Ti, driver
+620.85.02, fast mode, 165 Hz. Microseconds at p99; `results.txt` has the rest.
+
+| | GPU, `list` | GPU, `panels` | CPU, `list` | CPU, `panels` |
+| --- | --- | --- | --- | --- |
+| Round 1: `single` | 767 | 1,035 | 281 | 397 |
+| Round 1: `layers` | 417 | 661 | 311 | 301 |
+| GPU memory: `compact` | 97 to 122 | 528 to 558 | 447 to 577 | 441 to 575 |
+| GPU memory: `layers` | 90 to 116 | 495 to 525 | 341 to 396 | 361 to 433 |
+| GPU memory: `runs` | 514 to 526 | 908 to 921 | 2,571 to 2,770 | 2,389 to 2,773 |
+
+- The guess was right. With the instances in the memory of the GPU the worst difference there is 0.04 ms,
+  so the branch costs almost nothing. The time went into reading over PCIe.
+- `compact` is at most 0.23 ms slower on the CPU than `layers`, in three runs. That passes, and only
+  when all 33,000 instances are written in a frame.
+- In the memory of the machine `compact` failed once out of two runs: 0.31 ms on the GPU in `panels`.
+  Where the memory of the GPU cannot be mapped, this choice is slower.
+- `single`, with 96 bytes, also fails with GPU memory: 0.44 ms on the CPU in one run.
+- Splitting in paint order costs 6,000 changes of pipeline: 1.7 ms of CPU. `layers` avoids them but
+  needs to prove that nothing overlaps.
+
+All variants gave the same image, byte for byte, with no messages from the validation layers.
+
+Not tried: other GPUs, Mesa, a third kind of primitive, real text, and glyphs of realistic size.
+
+## Repeat it
+
+```sh
+zig build -Doptimize=fast
+./zig-out/bin/pipeline 50 paced local
+S1_VALIDATION=1 ./zig-out/bin/pipeline 1 unpaced local
+```

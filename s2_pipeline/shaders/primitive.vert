@@ -12,12 +12,19 @@ layout(location = 1) flat out vec2 half_size;
 layout(location = 2) flat out vec4 border_color;
 layout(location = 3) flat out vec4 shape;
 #endif
-#if defined(DYNAMIC) || KIND == 1
+#if defined(COMPACT)
+#define uv_in border_in
+#define kind_in shape_in.wwww
+#elif defined(DYNAMIC)
+layout(location = 5) in vec4 kind_in;
+#endif
+#if (defined(DYNAMIC) && !defined(COMPACT)) || KIND == 1
 layout(location = 4) in vec4 uv_in;
+#endif
+#if defined(DYNAMIC) || KIND == 1
 layout(location = 4) out vec2 uv;
 #endif
 #ifdef DYNAMIC
-layout(location = 5) in vec4 kind_in;
 layout(location = 5) flat out int kind;
 #endif
 layout(location = 6) flat out vec4 color;

@@ -1,4 +1,4 @@
-//! Usage: pipeline [rounds] [paced|unpaced] [image.ppm]
+//! Usage: pipeline [rounds] [paced|unpaced] [host|local] [image.ppm]
 //! S1_VALIDATION=1 turns the validation layers on.
 
 const std = @import("std");
@@ -41,9 +41,10 @@ pub fn main(init: std.process.Init) !void {
     const arguments = try init.minimal.args.toSlice(arena);
     const rounds = if (arguments.len > 1) try std.fmt.parseInt(u32, arguments[1], 10) else 40;
     const paced = arguments.len <= 2 or !std.mem.eql(u8, arguments[2], "unpaced");
+    const local = arguments.len > 3 and std.mem.eql(u8, arguments[3], "local");
     var scenes: [kinds.len][]const scene.Primitive = undefined;
     for (&scenes, &primitives, kinds) |*slice, *target, kind| slice.* = scene.build(kind, target);
-    try renderer.init(arena, init.environ_map.get("S1_VALIDATION") != null);
+    try renderer.init(arena, init.environ_map.get("S1_VALIDATION") != null, local);
 
     for (kinds, scenes) |kind, content| {
         for (variants) |variant| {
@@ -52,7 +53,7 @@ pub fn main(init: std.process.Init) !void {
             if (variant == .single) @memcpy(&reference, image);
             try compare(kind, variant, image);
         }
-        if (arguments.len > 3 and kind == .panels) try save(init.io, arguments[3]);
+        if (arguments.len > 4 and kind == .panels) try save(init.io, arguments[4]);
     }
 
     var deadline = now();

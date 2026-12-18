@@ -17,6 +17,7 @@ pub fn build(b: *std.Build) void {
     module.linkSystemLibrary("vulkan", .{});
     const variants = [_]struct { name: []const u8, define: ?[]const u8 }{
         .{ .name = "single", .define = null },
+        .{ .name = "compact", .define = "-DCOMPACT" },
         .{ .name = "rectangle", .define = "-DKIND=0" },
         .{ .name = "glyph", .define = "-DKIND=1" },
     };

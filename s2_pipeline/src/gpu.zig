@@ -8,7 +8,7 @@ const assert = std.debug.assert;
 
 extern fn vkGetInstanceProcAddr(?vk.Instance, [*:0]const u8) vk.PfnVoidFunction;
 
-pub const Variant = enum { single, runs, layers };
+pub const Variant = enum { single, compact, runs, layers };
 pub const image_bytes = scene.width * scene.height * 4;
 
 const format: vk.Format = .r8g8b8a8_unorm;
@@ -41,13 +41,14 @@ pub const Renderer = struct {
     layout: vk.PipelineLayout,
     set: vk.DescriptorSet,
     single: vk.Pipeline,
+    compact: vk.Pipeline,
     rectangle: vk.Pipeline,
     glyph: vk.Pipeline,
     runs: [scene.rows * 2 + 2]Run,
     run_count: u32,
 
     /// In place: the proxies keep pointers to the wrappers. Nothing is freed; the process ends.
-    pub fn init(renderer: *Renderer, arena: std.mem.Allocator, validation: bool) !void {
+    pub fn init(renderer: *Renderer, arena: std.mem.Allocator, validation: bool, local: bool) !void {
         renderer.base = .load(vkGetInstanceProcAddr);
         try renderer.init_device(arena, validation);
         const device = renderer.device;
@@ -70,7 +71,7 @@ pub const Renderer = struct {
         renderer.instances, renderer.mapped = try renderer.create_buffer(
             instance_bytes,
             .{ .vertex_buffer = true },
-            .{ .host_visible = true, .host_coherent = true },
+            .{ .host_visible = true, .host_coherent = true, .device_local = local },
         );
         renderer.transfer, renderer.transfer_mapped = try renderer.create_buffer(
             image_bytes,
@@ -86,6 +87,9 @@ pub const Renderer = struct {
         renderer.single = try renderer.create_pipeline("single", &.{
             .{ 0, 0 }, .{ 1, 16 }, .{ 2, 32 }, .{ 3, 48 }, .{ 4, 64 }, .{ 5, 80 },
         }, 0, @sizeOf(scene.Primitive));
+        renderer.compact = try renderer.create_pipeline("compact", &.{
+            .{ 0, 0 }, .{ 1, 16 }, .{ 2, 32 }, .{ 3, 48 },
+        }, 0, @sizeOf(scene.Rectangle));
         renderer.rectangle = try renderer.create_pipeline("rectangle", &.{
             .{ 0, 0 }, .{ 1, 16 }, .{ 2, 32 }, .{ 3, 48 },
         }, 0, @sizeOf(scene.Rectangle));
@@ -444,6 +448,19 @@ pub const Renderer = struct {
             return;
         }
         const rectangles: [*]scene.Rectangle = @ptrCast(@alignCast(renderer.mapped));
+        if (variant == .compact) {
+            for (content, rectangles) |*primitive, *instance| {
+                const is_glyph = primitive.kind[0] == scene.Primitive.glyph;
+                const shape = primitive.shape;
+                instance.* = .{
+                    .rect = primitive.rect,
+                    .color = primitive.color,
+                    .border_color = if (is_glyph) primitive.uv else primitive.border_color,
+                    .shape = .{ shape[0], shape[1], shape[2], primitive.kind[0] },
+                };
+            }
+            return;
+        }
         const glyphs: [*]scene.Glyph = @ptrCast(@alignCast(renderer.mapped + glyph_offset));
         var counts = [2]u32{ 0, 0 };
         renderer.run_count = 0;
@@ -512,8 +529,9 @@ pub const Renderer = struct {
         command.bindDescriptorSets(.graphics, renderer.layout, 0, &.{renderer.set}, null);
         const buffers = [2]vk.Buffer{ renderer.instances, renderer.instances };
         command.bindVertexBuffers(0, &buffers, &.{ 0, glyph_offset });
-        if (variant == .single) {
-            command.bindPipeline(.graphics, renderer.single);
+        if (variant == .single or variant == .compact) {
+            const pipeline = if (variant == .single) renderer.single else renderer.compact;
+            command.bindPipeline(.graphics, pipeline);
             command.draw(4, count, 0, 0);
         } else for (renderer.runs[0..renderer.run_count]) |run| {
             const pipeline = if (run.glyphs) renderer.glyph else renderer.rectangle;
