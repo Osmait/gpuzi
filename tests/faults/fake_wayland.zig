@@ -151,7 +151,8 @@ fn move_mouse() void {
         5 => for (0..2) |axis| {
             send(pointer, 4, &.{ time, .{ .number = @intCast(axis) }, place });
         },
-        6 => send(pointer, 5, &.{}),
+        // The second one brings nothing, so it must not repeat what the first one moved.
+        6 => for (0..2) |_| send(pointer, 5, &.{}),
         else => {},
     }
 }
