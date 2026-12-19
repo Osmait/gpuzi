@@ -1,0 +1,21 @@
+.{
+    .commit = "bab369bb2f17f3f9a070a69b2c22ad8ea5ea162a",
+    .source_digest = "7e9fdd9562a227603b14d841a6a26611",
+    .date = "2026-12-18",
+    .claim = .{ .measured = .{
+        .hardware = "AMD Ryzen 5 5600X 6-Core Processor, NVIDIA GeForce RTX 5060 Ti, 1920 x 1080 at 165 Hz",
+        .driver = "NVIDIA 620.85.02",
+        .compositor = "Hyprland 0.57.2, full screen, scale 1",
+        .zig_version = "0.17.1",
+        .optimize = "fast",
+        .warmup_seconds = 5,
+        .capture_seconds = 30,
+        .runs = .{
+            "G1.4-run-1.txt",
+            "G1.4-run-2.txt",
+            "G1.4-run-3.txt",
+            "G1.4-run-4.txt",
+            "G1.4-run-5.txt",
+        },
+    } },
+}
