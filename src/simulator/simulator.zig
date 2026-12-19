@@ -29,9 +29,9 @@ const systems_all = .{
 };
 /// A build with a fault has only the system that must notice it. There are a hundred of them, and
 /// most of what each one takes is compiling.
-const systems = if (options.system.len == 0) systems_all else .{system_called(options.system)};
+const systems = if (options.system.len == 0) systems_all else .{SystemCalled(options.system)};
 
-fn system_called(comptime name: []const u8) type {
+fn SystemCalled(comptime name: []const u8) type {
     inline for (systems_all) |System| if (std.mem.eql(u8, System.name, name)) return System;
     @compileError("there is no system called " ++ name);
 }
