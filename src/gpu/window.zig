@@ -11,6 +11,7 @@ const stdx = @import("stdx");
 const Device = @import("device.zig").Device;
 const Frame = @import("frame_schedule.zig").Frame;
 const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
+const Glyphs = @import("glyphs.zig").Glyphs;
 const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("frame_schedule.zig").Size;
 const color_range = @import("device.zig").color_range;
@@ -50,6 +51,8 @@ pub const Window = struct {
     surface: vk.SurfaceKHR = .null,
     format: vk.SurfaceFormatKHR = undefined,
     renderer: ?Renderer = null,
+    /// What the app asks between `start` and `finish`. Outlives the device, but not its content.
+    glyphs: Glyphs,
     swapchains: [swapchains_max]Swapchain = @splat(.{}),
     acquired: [frames_in_flight]vk.Semaphore = @splat(.null),
     durations: [frames_in_flight]?u64 = @splat(null),
@@ -59,26 +62,31 @@ pub const Window = struct {
         surface: *anyopaque,
         size: Size,
         primitives_max: u32,
+        glyphs: Glyphs.Limits = .{},
     };
 
     /// A frame that has its image and only needs its content.
     pub const Started = struct { frame: Frame, image: u32 };
 
     /// `device` is replaced when it is lost, so nothing else may be built on it.
-    pub fn init(device: *Device, options: Options) !Window {
+    pub fn init(allocator: std.mem.Allocator, device: *Device, options: Options) !Window {
+        var glyphs: Glyphs = try .init(allocator, options.glyphs);
+        errdefer glyphs.deinit(allocator);
         var window: Window = .{
             .device = device,
             .options = options,
             .schedule = .init(limited(device, options.size)),
+            .glyphs = glyphs,
         };
         try window.create_objects();
         return window;
     }
 
     /// The only place, with a recovery, where waiting for the whole GPU is right.
-    pub fn deinit(window: *Window) void {
+    pub fn deinit(window: *Window, allocator: std.mem.Allocator) void {
         // After a recovery that failed there may be no device, and then no objects either.
         if (window.device.is_open) window.destroy_objects();
+        window.glyphs.deinit(allocator);
         window.* = undefined;
     }
 
@@ -91,7 +99,10 @@ pub const Window = struct {
             .surface = @ptrCast(window.options.surface),
         }, null);
         window.format = try choose_format(device, window.surface);
-        window.renderer = try .init(device, window.format.format, window.options.primitives_max);
+        window.renderer = try .init(device, window.format.format, .{
+            .primitives_max = window.options.primitives_max,
+            .glyphs = window.options.glyphs,
+        });
         for (&window.acquired) |*semaphore| {
             semaphore.* = try device.handle.createSemaphore(&.{}, null);
         }
@@ -134,6 +145,7 @@ pub const Window = struct {
     /// no device left, and trying again is still possible.
     fn recover(window: *Window) !void {
         window.schedule.recovery_started();
+        window.glyphs.forget_all();
         if (window.device.is_open) window.destroy_objects();
         try window.device.reopen();
         try window.create_objects();
@@ -182,6 +194,7 @@ pub const Window = struct {
                     window.schedule.swapchain_stale();
                     continue;
                 };
+                window.glyphs.start_frame(frame.slot, window.renderer.?.staging(frame.slot));
                 return .{ .frame = frame, .image = image };
             },
         };
@@ -223,7 +236,13 @@ pub const Window = struct {
                 .wait = window.acquired[frame.slot],
                 .signal = image.rendered,
             } },
-        }, background, content);
+        }, .{
+            .background = background,
+            .primitives = content,
+            .uploads = window.glyphs.uploads(),
+        });
+        // Not before, because until the GPU has the new glyphs they can still be lost.
+        window.glyphs.submitted(frame.slot);
         image.held = true;
         const present_fence: vk.SwapchainPresentFenceInfoEXT = .{
             .swapchain_count = 1,
@@ -282,6 +301,7 @@ pub const Window = struct {
             if (!try renderer.is_finished(slot)) continue;
             window.durations[slot] = try renderer.duration_ns(slot);
             window.schedule.rendered(slot);
+            window.glyphs.rendered(slot);
         }
         for (&window.swapchains, 0..) |*swapchain, index| {
             for (swapchain.images[0..swapchain.image_count]) |*image| {

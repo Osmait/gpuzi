@@ -1,16 +1,24 @@
-//! Takes the place of a window where there is no GPU. It keeps the last frame instead of drawing.
+//! Takes the place of a window where there is no GPU. It keeps the last frame instead of drawing,
+//! and refuses one with a glyph that it did not ask for.
 
 const std = @import("std");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const Bitmap = @import("glyphs.zig").Bitmap;
 const Frame = @import("frame_schedule.zig").Frame;
 const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
+const Glyphs = @import("glyphs.zig").Glyphs;
 const Size = @import("frame_schedule.zig").Size;
+const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
 const assert = stdx.assert;
 
 pub const Recorder = struct {
     schedule: FrameSchedule,
     primitives: []scene.Primitive,
+    /// What the app asks between `start` and `finish`.
+    glyphs: Glyphs,
+    /// The pixels of the new glyphs, for each frame in flight.
+    staging: []u8,
     count: u32 = 0,
     size: Size = .{ .width = 0, .height = 0 },
     frame_count: u32 = 0,
@@ -28,15 +36,28 @@ pub const Recorder = struct {
         device_lost_later,
     };
 
-    pub fn init(allocator: std.mem.Allocator, size: Size, primitives_max: u32) !Recorder {
+    pub fn init(
+        allocator: std.mem.Allocator,
+        size: Size,
+        primitives_max: u32,
+        limits: Glyphs.Limits,
+    ) std.mem.Allocator.Error!Recorder {
         assert(primitives_max > 0);
+        var glyphs: Glyphs = try .init(allocator, limits);
+        errdefer glyphs.deinit(allocator);
+        const staging = try allocator.alloc(u8, limits.upload_bytes * frames_in_flight);
+        errdefer allocator.free(staging);
         return .{
             .schedule = .init(size),
             .primitives = try allocator.alloc(scene.Primitive, primitives_max),
+            .glyphs = glyphs,
+            .staging = staging,
         };
     }
 
     pub fn deinit(recorder: *Recorder, allocator: std.mem.Allocator) void {
+        allocator.free(recorder.staging);
+        recorder.glyphs.deinit(allocator);
         allocator.free(recorder.primitives);
         recorder.* = undefined;
     }
@@ -54,11 +75,19 @@ pub const Recorder = struct {
         // Recover, create a swapchain and draw.
         for (0..3) |_| switch (recorder.schedule.next()) {
             .wait => return null,
-            .draw => |frame| return frame,
+            .draw => |frame| {
+                const size = recorder.glyphs.limits.upload_bytes;
+                recorder.glyphs.start_frame(
+                    frame.slot,
+                    recorder.staging[frame.slot * size ..][0..size],
+                );
+                return frame;
+            },
             .give_up => return error.DeviceLost,
             .recover => {
                 recorder.schedule.recovery_started();
                 recorder.schedule.recovered();
+                recorder.glyphs.forget_all();
                 recorder.recovery_count += 1;
             },
             .create_swapchain => |request| {
@@ -87,10 +116,12 @@ pub const Recorder = struct {
         content: []const scene.Primitive,
     ) !bool {
         assert(content.len <= recorder.primitives.len);
+        try recorder.glyphs.check_drawn(content);
         @memcpy(recorder.primitives[0..content.len], content);
         recorder.count = @intCast(content.len);
         recorder.size = recorder.schedule.window;
         recorder.schedule.submitted(frame);
+        recorder.glyphs.submitted(frame.slot);
         if (recorder.trouble_count > 0) {
             recorder.trouble_count -= 1;
             switch (recorder.trouble) {
@@ -113,6 +144,7 @@ pub const Recorder = struct {
 
     fn give_back(recorder: *Recorder, frame: Frame) void {
         recorder.schedule.rendered(frame.slot);
+        recorder.glyphs.rendered(frame.slot);
         recorder.schedule.released(frame.swapchain);
     }
 
@@ -124,3 +156,114 @@ pub const Recorder = struct {
         return recorder.primitives[0..recorder.count];
     }
 };
+
+const Page = struct {
+    recorder: Recorder,
+    content: scene.Scene,
+
+    const bitmap: Bitmap = .{
+        .width = 8,
+        .height = 8,
+        .pixels = &@as([64]u8, @splat(1)),
+        .stride = 8,
+    };
+
+    fn init() !Page {
+        const allocator = std.testing.allocator;
+        var recorder: Recorder = try .init(allocator, .{ .width = 9, .height = 9 }, 4, .{
+            .letters_side = 8,
+            .letters_max = 4,
+            .pictures_side = 8,
+            .pictures_max = 1,
+            .upload_bytes = 64,
+            .uploads_max = 1,
+        });
+        errdefer recorder.deinit(allocator);
+        return .{ .recorder = recorder, .content = try .init(allocator, 4) };
+    }
+
+    fn deinit(page: *Page) void {
+        page.content.deinit(std.testing.allocator);
+        page.recorder.deinit(std.testing.allocator);
+    }
+
+    fn write(page: *Page, source: scene.Rect) !void {
+        try page.content.add_glyph(.{
+            .bounds = .{ .x = 0, .y = 0, .width = 8, .height = 8 },
+            .source = source,
+            .color = .{ .red = 1, .green = 1, .blue = 1 },
+        });
+    }
+
+    fn finish(page: *Page, frame: Frame) !void {
+        defer page.content.clear();
+        // Every frame here is taken at once.
+        if (try page.recorder.finish(frame, .transparent, page.content.items())) {
+            page.recorder.taken();
+        }
+    }
+};
+
+test "recorder: a glyph has to be asked for in each frame that draws it" {
+    var page: Page = try .init();
+    defer page.deinit();
+    const glyphs = &page.recorder.glyphs;
+    const first = (try page.recorder.start()).?;
+    const a = try glyphs.add(.letter, 'a', Page.bitmap);
+    try page.write(a.source());
+    try page.finish(first);
+
+    // Its place is the same as before, and belongs to another one.
+    const second = (try page.recorder.start()).?;
+    const b = try glyphs.add(.letter, 'b', Page.bitmap);
+    try page.write(b.source());
+    try page.finish(second);
+
+    const third = (try page.recorder.start()).?;
+    try page.write(a.source());
+    try std.testing.expectError(error.GlyphNotInAtlas, page.finish(third));
+    try std.testing.expectEqual(null, glyphs.find(.letter, 'a'));
+}
+
+test "recorder: a glyph is drawn whole and at its size" {
+    var page: Page = try .init();
+    defer page.deinit();
+    const frame = (try page.recorder.start()).?;
+    const a = try page.recorder.glyphs.add(.letter, 'a', Page.bitmap);
+    var source = a.source();
+    source.width = 4;
+    try page.write(source);
+    try std.testing.expectError(error.GlyphCut, page.finish(frame));
+    source = a.source();
+    source.x = 1;
+    try page.write(source);
+    try std.testing.expectError(error.GlyphNotInAtlas, page.finish(frame));
+    try page.content.add_glyph(.{
+        .bounds = .{ .x = 0, .y = 0, .width = 8, .height = 9 },
+        .source = a.source(),
+        .color = .{ .red = 1, .green = 1, .blue = 1 },
+    });
+    try std.testing.expectError(error.GlyphStretched, page.finish(frame));
+    try page.write(a.source());
+    try page.finish(frame);
+    try std.testing.expectEqual(1, page.recorder.frame_count);
+}
+
+test "recorder: after a lost device every glyph has to be added again" {
+    var page: Page = try .init();
+    defer page.deinit();
+    const glyphs = &page.recorder.glyphs;
+    const first = (try page.recorder.start()).?;
+    const a = try glyphs.add(.letter, 'a', Page.bitmap);
+    page.recorder.trouble = .device_lost;
+    page.recorder.trouble_count = 1;
+    try page.write(a.source());
+    try page.finish(first);
+    page.recorder.taken();
+
+    const second = (try page.recorder.start()).?;
+    try std.testing.expectEqual(1, page.recorder.recovery_count);
+    try std.testing.expectEqual(null, glyphs.find(.letter, 'a'));
+    try page.write(a.source());
+    try std.testing.expectError(error.GlyphNotInAtlas, page.finish(second));
+}

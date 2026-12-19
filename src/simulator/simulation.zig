@@ -132,6 +132,7 @@ pub fn Simulation(comptime System: type) type {
                 var prng = stdx.Prng.init(shared.seed);
                 shared.options = System.random_options(&prng);
                 var system = try System.init(arena.allocator(), shared.options, &shared.situations);
+                defer if (@hasDecl(System, "deinit")) system.deinit();
                 for (0..job.batch.events_per_seed) |_| {
                     const event = system.random_event(&prng);
                     shared.events[shared.event_count] = event;
@@ -191,6 +192,7 @@ pub fn Simulation(comptime System: type) type {
             defer arena.deinit();
             const situations = &candidate.shared.situations;
             var system = try System.init(arena.allocator(), candidate.options, situations);
+            defer if (@hasDecl(System, "deinit")) system.deinit();
             for (candidate.events) |event| _ = try system.apply(arena.allocator(), event);
         }
 

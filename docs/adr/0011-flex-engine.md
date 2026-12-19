@@ -1,6 +1,7 @@
 # ADR 0011: our own flex engine
 
-Status: accepted, 2026-12-18. Evidence: the tests of `src/layout` and the simulated system `layout`.
+Status: accepted, 2026-12-18. Evidence: the tests of `src/layout`, the simulated system `layout` and
+the check `layout.taffy`.
 Closes: D9.
 
 ## Decision
@@ -46,11 +47,18 @@ A node counts once for each step that reads it. The rows are in a list beside a 
   percentages in margins and padding, and insets that move a box of the flow. The first three can be
   added without changing the design.
 - Where it differs from newer browsers: between two insets, `align_self` does nothing. A shrinking
-  wrapped column is as wide as its widest item, as in Firefox.
+  wrapped column is as wide as its widest item, as in Firefox. Chrome makes it as wide as its lines,
+  which needs the heights before the widths, against point 2. It is the only case of Taffy that
+  runs and does not give the numbers of Chrome.
 - Items that do not fit shrink, and then the content of each one matters to the rest. A long list
   belongs in a box with its natural height, or its rows should say `shrink = 0`. Otherwise a change
   in the content of one row reads all of them.
 - What scrolls or clips should have a minimum of 0. Only then may it be smaller than its content.
 - A row that changes its height moves the ones after it, so that work grows with the list.
 - Text enters through `leaf_widths` and `leaf_height` of `src/layout/style.zig`.
-- The cases of Taffy are still the goal of K2, in phase 3.
+- The flexbox cases of Taffy run in every change (K2), from `tests/taffy`. They are 2,848: each of
+  712 fixtures in four variants, with what Chrome gave. 740 run. The other 2,108 use something that
+  is not here, and `left_out.zon` has each name with its reason. More than half of them go from
+  right to left.
+- Chrome's numbers come rounded. Where some number was not whole, `exact.zon` has the one of
+  Firefox, so that no difference can hide below half a pixel.

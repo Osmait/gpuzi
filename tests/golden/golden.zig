@@ -9,7 +9,10 @@ const gpu = @import("gpu");
 const ledger = @import("ledger");
 const scene = @import("scene");
 const cases = @import("cases.zig");
+const flight = @import("flight.zig");
+const glyph_cases = @import("glyph_cases.zig");
 const png = @import("png.zig");
+const text_cases = @import("text_cases.zig");
 
 extern fn vkGetInstanceProcAddr() callconv(.c) void;
 
@@ -38,20 +41,23 @@ pub fn main(init: std.process.Init) !void {
         .validation = true,
         .prefer = arguments.device,
     };
-    try check_validation_listens(options);
+    try check_validation_listens(arena, options);
     try check_tolerance();
     var device: gpu.Device = undefined;
     try device.init(options);
     std.debug.print("golden: {s}\n", .{std.mem.sliceTo(&device.name, 0)});
     const passed = draw_all(arena, init.io, &device, arguments);
+    const flown = flight.check(arena, &device);
     device.deinit();
     const failures = try passed;
+    try flown;
     if (failures > 0) return error.ImagesDiffer;
     // Asked after the end, because forgotten objects are reported while closing.
     if (device.message_count.load(.monotonic) > 0) return error.ValidationComplained;
     if (arguments.ledger) |path| {
         const checks = [_][]const u8{
             "golden.images",
+            "golden.glyphs_in_flight",
             "golden.tolerance",
             "gpu.no_leaks",
             "gpu.validation_clean",
@@ -61,7 +67,7 @@ pub fn main(init: std.process.Init) !void {
 }
 
 /// Silence proves something only if the layer speaks when an object is forgotten.
-fn check_validation_listens(options: gpu.Device.Options) !void {
+fn check_validation_listens(arena: std.mem.Allocator, options: gpu.Device.Options) !void {
     var quiet = options;
     quiet.prints_messages = false;
     var device: gpu.Device = undefined;
@@ -69,6 +75,7 @@ fn check_validation_listens(options: gpu.Device.Options) !void {
     _ = try device.handle.createFence(&.{}, null);
     device.deinit();
     if (device.message_count.load(.monotonic) == 0) return error.ValidationDoesNotListen;
+    try flight.check_hazards_are_heard(arena, quiet);
 }
 
 /// Exactly the tolerance passes, and one more in a single channel of a single pixel does not.
@@ -115,39 +122,74 @@ fn draw_all(
     arguments: Arguments,
 ) !u32 {
     const size: gpu.Size = .{ .width = cases.width, .height = cases.height };
-    var offscreen: gpu.Offscreen = try .init(device, size, cases.primitives_max);
-    defer offscreen.deinit();
+    var offscreen: gpu.Offscreen = try .init(arena, device, .{
+        .size = size,
+        .primitives_max = cases.primitives_max,
+    });
+    defer offscreen.deinit(arena);
     var content: scene.Scene = try .init(arena, cases.primitives_max);
     var directory = try std.Io.Dir.cwd().openDir(io, arguments.directory, .{});
     defer directory.close(io);
+    const album: Album = .{ .arena = arena, .io = io, .directory = directory };
     var failures: u32 = 0;
     for (cases.all) |case| {
         content.clear();
         try case.build(&content);
+        const pixels = try offscreen.draw(cases.background, content.items());
+        failures += @intFromBool(!try album.take(arguments.command, case.name, pixels));
+    }
+    for (glyph_cases.all ++ text_cases.all) |case| {
+        content.clear();
+        _ = offscreen.start();
+        // Each case uses the same keys for its own glyphs.
+        offscreen.glyphs.atlas_of(.letter).forget_all();
+        offscreen.glyphs.atlas_of(.picture).forget_all();
+        try case.build(&content, &offscreen.glyphs);
+        try offscreen.glyphs.check_drawn(content.items());
+        const pixels = try offscreen.draw(cases.background, content.items());
+        failures += @intFromBool(!try album.take(arguments.command, case.name, pixels));
+    }
+    return failures;
+}
+
+const Album = struct {
+    arena: std.mem.Allocator,
+    io: std.Io,
+    directory: std.Io.Dir,
+
+    /// Returns false if the picture is not the one of the album.
+    fn take(
+        album: Album,
+        command: @FieldType(Arguments, "command"),
+        case: []const u8,
+        pixels: []const u8,
+    ) !bool {
+        const arena = album.arena;
+        const io = album.io;
+        const directory = album.directory;
         const image: png.Image = .{
             .width = cases.width,
             .height = cases.height,
-            .pixels = try offscreen.draw(cases.background, content.items()),
+            .pixels = pixels,
         };
-        const name = try std.fmt.allocPrint(arena, "{s}.png", .{case.name});
-        if (arguments.command == .update) {
+        const name = try std.fmt.allocPrint(arena, "{s}.png", .{case});
+        if (command == .update) {
             const bytes = try png.encode(arena, image);
             try directory.writeFile(io, .{ .sub_path = name, .data = bytes });
-            continue;
+            return true;
         }
         const bytes = try directory.readFileAlloc(io, name, arena, .limited(file_size_max));
         const comparison = try compare(try png.decode(arena, bytes), image);
-        if (comparison.pixels_wrong == 0) continue;
-        failures += 1;
+        if (comparison.pixels_wrong == 0) return true;
         std.debug.print("{s}: {d} pixels differ, by up to {d}\n", .{
-            case.name,
+            case,
             comparison.pixels_wrong,
             comparison.channel_difference,
         });
         try keep(arena, io, name, image);
+        return false;
     }
-    return failures;
-}
+};
 
 fn keep(arena: std.mem.Allocator, io: std.Io, name: []const u8, image: png.Image) !void {
     var directory = try std.Io.Dir.cwd().createDirPathOpen(io, "zig-out/golden", .{});

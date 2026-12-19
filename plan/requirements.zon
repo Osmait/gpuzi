@@ -84,11 +84,11 @@
         },
         .{
             .id = "A10",
-            .verification = .{ .pending = .{ .phase = 3, .checks = .{"simulation.gpu.glyph_in_flight_stays"} } },
+            .verification = .{ .automatic = .{"simulation.gpu.glyph_in_flight_stays"} },
         },
         .{
             .id = "A11",
-            .verification = .{ .pending = .{ .phase = 3, .checks = .{"simulation.gpu.destruction_is_bounded"} } },
+            .verification = .{ .automatic = .{"simulation.gpu.destruction_is_bounded"} },
         },
         .{
             .id = "A12",
@@ -190,7 +190,9 @@
         },
         .{
             .id = "K2",
-            .verification = .{ .pending = .{ .phase = 3, .checks = .{ "layout.taffy", "text.unicode" } } },
+            .verification = .{
+                .automatic = .{ "layout.taffy", "text.unicode", "text.unicode_tables" },
+            },
         },
         .{
             .id = "K3",
@@ -310,7 +312,7 @@
         .{
             .id = "G3.2",
             .lock = "478aa7a5",
-            .verification = .{ .pending = .{ .phase = 3, .checks = .{"external_consumer.counter"} } },
+            .verification = .{ .automatic = .{"external_consumer.counter"} },
         },
         .{ .id = "G3.3", .lock = "478aa7a5", .verification = .{ .attested = .{ .phase = 3 } } },
         .{

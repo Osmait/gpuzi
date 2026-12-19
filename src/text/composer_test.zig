@@ -1,0 +1,247 @@
+//! Whole texts with the fonts of `tests/fonts`.
+
+const std = @import("std");
+const files = @import("test_fonts");
+const stdx = @import("stdx");
+const glyph_store = @import("glyph_store.zig");
+const lines_zig = @import("lines.zig");
+const Composer = @import("composer.zig").Composer;
+const FontFile = @import("fonts.zig").FontFile;
+const FontSource = @import("composer.zig").FontSource;
+const Glyph = glyph_store.Glyph;
+const expect = std.testing.expect;
+const expect_equal = std.testing.expectEqual;
+
+const TestFonts = struct {
+    asked_count: u32 = 0,
+    /// This one is in the list and its file is gone.
+    lost: ?u32 = null,
+
+    const arabic = 1;
+
+    fn source(fonts: *TestFonts) FontSource {
+        return .{ .context = fonts, .find = &find, .load = &load };
+    }
+
+    fn find(context: *anyopaque, wanted: FontSource.Wanted, previous: ?u32) ?u32 {
+        const fonts: *TestFonts = @ptrCast(@alignCast(context));
+        fonts.asked_count += 1;
+        return files.find(wanted.code, wanted.is_emoji, previous);
+    }
+
+    fn load(context: *anyopaque, candidate: u32) ?FontFile {
+        const fonts: *const TestFonts = @ptrCast(@alignCast(context));
+        if (fonts.lost == candidate) return null;
+        return .{ .bytes = files.all[candidate] };
+    }
+};
+
+const Case = struct {
+    fonts: TestFonts = .{},
+    composer: Composer = undefined,
+    storage: [4_096]Glyph = undefined,
+    line: [lines_zig.line_glyphs_max]Glyph = undefined,
+
+    fn init(case: *Case) !void {
+        const source = case.fonts.source();
+        try case.composer.init(std.testing.allocator, source, .{ .families = 1 });
+    }
+
+    fn deinit(case: *Case) void {
+        case.composer.deinit(std.testing.allocator);
+    }
+
+    fn compose(case: *Case, text: []const u8) []Glyph {
+        const count = case.composer.compose(text, 0, &case.storage) catch unreachable;
+        return case.storage[0..count];
+    }
+
+    /// The fonts of the glyphs of one line, as they are seen, each change once.
+    fn fonts_seen(case: *Case, text: []const u8, found: []u8) ![]u8 {
+        const glyphs = case.compose(text);
+        var store: glyph_store.GlyphStore = try .init(std.testing.allocator, 4_096);
+        defer store.deinit(std.testing.allocator);
+        const chain = store.add(glyphs);
+        var lines: lines_zig.Lines = .init(store.cursor(chain), 1_000);
+        const line = lines.next().?;
+        try expect_equal(null, lines.next());
+        var count: u32 = 0;
+        for (lines_zig.visual(line, &case.line)) |glyph| {
+            if (count > 0 and found[count - 1] == glyph.name.font) continue;
+            found[count] = glyph.name.font;
+            count += 1;
+        }
+        return found[0..count];
+    }
+};
+
+test "composer: vietnamese is one glyph for each letter, and none is missing" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const glyphs = case.compose("tiếng Việt");
+    try expect_equal(10, glyphs.len);
+    for (glyphs, 0..) |glyph, index| {
+        try expect(glyph.name.index != 0);
+        try expect_equal(0, glyph.level);
+        try expect_equal(index == 5, glyph.flags.is_space);
+        try expect_equal(index == 5 or index == 9, glyph.flags.may_end);
+    }
+    // Written with the accents apart it is the same.
+    const apart = case.compose("tie\u{302}\u{301}ng Vie\u{323}\u{302}t");
+    try expect_equal(10, apart.len);
+}
+
+test "composer: arabic finds its font, goes from right to left and has no box" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const glyphs = case.compose("مرحبا");
+    try expect(glyphs.len >= 5);
+    for (glyphs) |glyph| {
+        try expect(glyph.name.index != 0);
+        try expect_equal(1, glyph.name.font);
+        try expect_equal(1, glyph.level);
+        try expect(glyph.flags.is_right_to_left);
+    }
+}
+
+test "composer: a line that mixes both is seen in the right order" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    var found: [16]u8 = undefined;
+    // The phrase is English, so the Arabic word goes in the middle.
+    try std.testing.expectEqualSlices(
+        u8,
+        &.{ 0, 1, 0 },
+        try case.fonts_seen("say مرحبا to all", &found),
+    );
+    // The phrase is Arabic, so its first word is the one on the right.
+    const glyphs = case.compose("مرحبا gpuzi");
+    try expect(glyphs[0].flags.is_right_to_left);
+    const mixed = try case.fonts_seen("مرحبا gpuzi", &found);
+    try std.testing.expectEqualSlices(u8, &.{ 0, 1 }, mixed);
+}
+
+test "composer: an emoji has its own font, also a whole family, and a digit does not" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const glyphs = case.compose("1 😀👨\u{200d}👩\u{200d}👧 ❤\u{fe0f}");
+    try expect_equal(0, glyphs[0].name.font);
+    const emoji = glyphs[2].name.font;
+    try expect(emoji != 0);
+    try expect_equal(emoji, glyphs[3].name.font);
+    // The digit, two spaces and three pictures. A selector may have an empty glyph of its own.
+    try expect(glyphs.len >= 6 and glyphs.len <= 7);
+    const keycap = case.compose("1\u{fe0f}\u{20e3}");
+    try expect_equal(emoji, keycap[0].name.font);
+}
+
+test "composer: lines end where they have to, and an empty one counts" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const glyphs = case.compose("a\n\nb c\r\n\td");
+    var ends: u32 = 0;
+    for (glyphs) |glyph| ends += @intFromBool(glyph.flags.must_end);
+    try expect_equal(4, ends);
+    // The tab takes the room of four spaces.
+    const space = glyphs[4];
+    try expect(space.flags.is_space);
+    const tab = glyphs[glyphs.len - 2];
+    try expect_equal(4 * space.advance, tab.advance);
+}
+
+test "composer: a line with nothing but marks that nobody sees is a line" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    // The end of a flag made of tags, alone. Only the font of emoji has it, and it has no space.
+    for (case.compose("a\n\u{e007f}\nb"), [_]bool{ false, true, false, true, true }) |glyph, ends| {
+        try expect_equal(ends, glyph.flags.must_end);
+    }
+}
+
+test "composer: fonts are asked once for each character, and a lost file is skipped" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const before = case.fonts.asked_count;
+    _ = case.compose("ممممم");
+    _ = case.compose("مم");
+    try expect_equal(before + 1, case.fonts.asked_count);
+
+    var other: Case = .{ .fonts = .{ .lost = TestFonts.arabic } };
+    try other.init();
+    defer other.deinit();
+    // Nobody else has it: a box, from the first font.
+    const glyphs = other.compose("م");
+    try expect_equal(0, glyphs[0].name.index);
+    try expect_equal(0, glyphs[0].name.font);
+}
+
+test "composer: exactly full and one too many" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    try expect_equal(5, try case.composer.compose("gpuzi", 0, case.storage[0..5]));
+    const result = case.composer.compose("gpuzi!", 0, case.storage[0..5]);
+    try std.testing.expectError(error.GlyphsFull, result);
+    try expect_equal(0, try case.composer.compose("", 0, case.storage[0..0]));
+}
+
+test "composer: a paragraph longer than the limit is cut, and nothing of it is lost" {
+    var fonts: TestFonts = .{};
+    var composer: Composer = undefined;
+    const options: Composer.Options = .{ .families = 1, .limits = .{ .characters = 1_024 } };
+    try composer.init(std.testing.allocator, fonts.source(), options);
+    defer composer.deinit(std.testing.allocator);
+    const text: [5_000]u8 = @splat('x');
+    var storage: [5_000]Glyph = undefined;
+    try expect_equal(5_000, try composer.compose(&text, 0, &storage));
+}
+
+test "composer: any bytes become glyphs" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const parts = [_][]const u8{
+        "a",        " ",        "\xff",     "\xe2\x82",
+        "م",
+        "ế",
+        "\n",       "\u{301}",  "\u{202e}", "\u{2067}",
+        "\u{2069}", "(",        ")",        "12",
+        "😀",
+        "\u{200d}", "\u{fe0f}",
+        "漢",
+        "\u{0}",    "\t",       "\u{2028}", "\u{feff}",
+        "\u{e000}",
+        "🇩🇴",
+    };
+    for (0..400) |seed| {
+        var prng: stdx.Prng = .init(seed);
+        var bytes: [256]u8 = undefined;
+        var size: u32 = 0;
+        while (size + 8 < bytes.len) {
+            const part = parts[prng.below(parts.len)];
+            @memcpy(bytes[size..][0..part.len], part);
+            size += @intCast(part.len);
+        }
+        const glyphs = case.compose(bytes[0..size]);
+        for (glyphs) |glyph| try expect(std.math.isFinite(glyph.advance));
+        try expect(glyphs[glyphs.len - 1].flags.must_end);
+    }
+}
+
+test "composer: a letter with two thousand marks is cut, and not refused" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    var text: [1 + 2 * 2_000]u8 = undefined;
+    text[0] = 'a';
+    for (0..2_000) |index| text[1 + 2 * index ..][0..2].* = "\u{301}".*;
+    const glyphs = case.compose(&text);
+    try expect(glyphs.len >= 1 and glyphs.len <= 2_001);
+}

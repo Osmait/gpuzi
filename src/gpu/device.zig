@@ -10,6 +10,25 @@ const families_max = 32;
 const extensions_max = 8;
 const messages_printed_max = 5;
 
+const validation_layer = "VK_LAYER_KHRONOS_validation";
+const yes: vk.Bool32 = .true;
+/// Also look for commands that use the same memory without waiting for each other. Without the
+/// second one, what a shader reads does not count.
+const validation_settings = [_]vk.LayerSettingEXT{
+    turned_on("validate_sync"),
+    turned_on("syncval_shader_accesses_heuristic"),
+};
+
+fn turned_on(name: [*:0]const u8) vk.LayerSettingEXT {
+    return .{
+        .p_layer_name = validation_layer,
+        .p_setting_name = name,
+        .type = .bool32_ext,
+        .value_count = 1,
+        .p_values = &yes,
+    };
+}
+
 /// `maintenance1` tells when the compositor is done with an image. Without it, one can only guess
 /// when a swapchain may be destroyed.
 const window_instance_extensions = [_][*:0]const u8{
@@ -101,12 +120,13 @@ pub const Device = struct {
     fn init_instance(device: *Device, options: Options) !void {
         const base: vk.BaseWrapper = .load(options.loader);
         if (base.dispatch.vkCreateInstance == null) return error.VulkanMissing;
-        const layers = [_][*:0]const u8{"VK_LAYER_KHRONOS_validation"};
+        const layers = [_][*:0]const u8{validation_layer};
         var extensions: [extensions_max][*:0]const u8 = undefined;
         var extension_count: u32 = 0;
         if (options.validation) {
-            extensions[extension_count] = vk.instance_extensions.ext_debug_utils.name;
-            extension_count += 1;
+            extensions[0] = vk.instance_extensions.ext_debug_utils.name;
+            extensions[1] = vk.instance_extensions.ext_layer_settings.name;
+            extension_count += 2;
         }
         if (options.display != null) {
             for (window_instance_extensions) |extension| {
@@ -115,9 +135,14 @@ pub const Device = struct {
             }
         }
         const messenger = device.messenger_info();
-        const handle = try base.createInstance(&.{
+        const settings: vk.LayerSettingsCreateInfoEXT = .{
             // Also here, to hear about the instance itself.
-            .p_next = if (options.validation) &messenger else null,
+            .p_next = &messenger,
+            .setting_count = validation_settings.len,
+            .p_settings = &validation_settings,
+        };
+        const handle = try base.createInstance(&.{
+            .p_next = if (options.validation) &settings else null,
             .p_application_info = &.{
                 .application_version = 0,
                 .engine_version = 0,

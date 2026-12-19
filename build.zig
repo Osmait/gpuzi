@@ -40,6 +40,8 @@ pub fn build(b: *std.Build) void {
     harness.add_simulation();
     harness.add_faults();
     harness.add_golden();
+    harness.add_taffy();
+    harness.add_unicode();
     harness.add_external_consumer();
     harness.add_measurements();
     harness.add_plan();
@@ -62,6 +64,11 @@ fn add_examples(
             .name = "lights",
             .root = "examples/lights.zig",
             .help = "Open the example of phase 2, a game of putting out lights",
+        },
+        .{
+            .name = "counter",
+            .root = "examples/counter.zig",
+            .help = "Open the example of phase 3, a number and text in three directions",
         },
     };
     for (examples) |each| {
@@ -92,7 +99,7 @@ fn create_public_module(
         .root_source_file = b.path("src/gpuzi.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = create_all_layers(b, target, optimize, null),
+        .imports = create_all_layers(b, .{ .target = target, .optimize = optimize }),
     });
     module.addImport("options", options.createModule());
     return module;
@@ -106,14 +113,22 @@ fn vulkan_bindings(b: *std.Build) *Module {
 /// Stands in for the real source of one layer.
 const Replacement = struct { layer: []const u8, root: LazyPath };
 
-/// The modules of every layer that exists, each one seeing only what the table allows.
-fn create_all_layers(
-    b: *std.Build,
+const LayerOptions = struct {
     target: std.Build.ResolvedTarget,
     optimize: Optimize,
-    replacement: ?Replacement,
-) []const Module.Import {
+    replacement: ?Replacement = null,
+    /// The package does not bring what only the tests read.
+    with_tests: bool = false,
+};
+
+/// The modules of every layer that exists, each one seeing only what the table allows.
+fn create_all_layers(b: *std.Build, options: LayerOptions) []const Module.Import {
+    const target = options.target;
+    const optimize = options.optimize;
+    const replacement = options.replacement;
     var modules: std.ArrayList(Module.Import) = .empty;
+    const fonts_root = b.path("tests/fonts/fonts.zig");
+    const test_fonts = b.createModule(.{ .root_source_file = fonts_root });
     for (layers) |layer| {
         if (!layer.implemented) continue;
         const replaced = replacement != null and
@@ -135,8 +150,14 @@ fn create_all_layers(
         }
         if (std.mem.eql(u8, layer.name, "gpu")) add_gpu_imports(b, module);
         if (std.mem.eql(u8, layer.name, "platform")) add_platform_imports(b, module, target);
-        if (std.mem.eql(u8, layer.name, "text")) add_text_imports(b, module, target);
-        if (std.mem.eql(u8, layer.name, "runtime")) module.linkSystemLibrary("vulkan", .{});
+        if (std.mem.eql(u8, layer.name, "text")) {
+            add_text_imports(b, module, target);
+            if (options.with_tests) module.addImport("test_fonts", test_fonts);
+        }
+        if (std.mem.eql(u8, layer.name, "runtime")) {
+            module.linkSystemLibrary("vulkan", .{});
+            if (options.with_tests) module.addImport("test_fonts", test_fonts);
+        }
         modules.append(b.graph.arena, .{ .name = layer.name, .module = module }) catch
             @panic("OOM");
     }
@@ -174,9 +195,14 @@ fn add_platform_imports(
 fn add_text_imports(b: *std.Build, module: *Module, target: std.Build.ResolvedTarget) void {
     add_headers(b, module, target, "src/text/libraries.h", &.{ "harfbuzz", "freetype2" });
     module.link_libc = true;
-    // Only the tests of the layer read it, and an app never does.
-    const fonts = b.createModule(.{ .root_source_file = b.path("tests/fonts/fonts.zig") });
-    module.addImport("test_fonts", fonts);
+}
+
+/// The same module that the tests of the layers read, because a file may be only in one.
+fn share_test_fonts(module: *Module, layer_imports: []const Module.Import) void {
+    for (layer_imports) |layer| {
+        const fonts = layer.module.import_table.get("test_fonts") orelse continue;
+        return module.addImport("test_fonts", fonts);
+    }
 }
 
 /// Zig reads the headers of the system, so nobody has to copy them by hand.
@@ -258,7 +284,12 @@ const Harness = struct {
         optimize: Optimize,
         replacement: ?Replacement,
     ) []const Module.Import {
-        return create_all_layers(harness.b, harness.target, optimize, replacement);
+        return create_all_layers(harness.b, .{
+            .target = harness.target,
+            .optimize = optimize,
+            .replacement = replacement,
+            .with_tests = true,
+        });
     }
 
     fn create_simulator(
@@ -275,6 +306,7 @@ const Harness = struct {
         );
         const ledger = harness.create_module(b.path("tools/ledger.zig"), optimize, &.{});
         module.addImport("ledger", ledger);
+        share_test_fonts(module, imports);
         return module;
     }
 
@@ -309,11 +341,12 @@ const Harness = struct {
                 harness.add_test(step, layer.name, layer.module);
             }
             harness.add_test(step, "simulator", harness.create_simulator(optimize, null));
-            for ([_][]const u8{ "tidy", "plan", "mutate" }) |name| {
+            for ([_][]const u8{ "tidy", "plan", "mutate", "taffy_cases" }) |name| {
                 const root = b.path(b.fmt("tools/{s}.zig", .{name}));
                 harness.add_test(step, name, harness.create_module(root, optimize, &.{}));
             }
             harness.add_test(step, "golden", harness.create_golden(optimize));
+            harness.add_test(step, "taffy", harness.create_taffy(optimize));
             const layer_modules = harness.create_layers(optimize, null);
             const faults_root = b.path("tests/faults/faults.zig");
             const faults_module = harness.create_module(faults_root, optimize, layer_modules);
@@ -595,9 +628,87 @@ const Harness = struct {
         const b = harness.b;
         const imports = harness.create_layers(optimize, null);
         const module = harness.create_module(b.path("tests/golden/golden.zig"), optimize, imports);
+        module.addImport("vulkan", vulkan_bindings(b));
+        share_test_fonts(module, imports);
         const ledger = harness.create_module(b.path("tools/ledger.zig"), optimize, &.{});
         module.addImport("ledger", ledger);
         return module;
+    }
+
+    /// Compares the layout with the one of a browser, in the cases of somebody else.
+    fn add_taffy(harness: *Harness) void {
+        const b = harness.b;
+        const taffy = b.addExecutable(.{
+            .name = "taffy",
+            .root_module = harness.create_taffy(.safe),
+        });
+        const check = b.addRunArtifact(taffy);
+        for ([_][]const u8{ "cases", "left_out", "exact" }) |name| {
+            check.addFileArg(b.path(b.fmt("tests/taffy/{s}.zon", .{name})));
+        }
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("taffy"));
+        b.step("taffy", "Compare the layout with the cases of Taffy").dependOn(&check.step);
+
+        const update = b.addRunArtifact(harness.create_tool("taffy_cases"));
+        update.has_side_effects = true;
+        update.addPassthruArgs();
+        const help = "Write the cases of Taffy again: -- DIRECTORY, with its repository";
+        b.step("taffy-cases", help).dependOn(&update.step);
+    }
+
+    fn create_taffy(harness: *Harness, optimize: Optimize) *Module {
+        const b = harness.b;
+        const imports = harness.create_layers(optimize, null);
+        const module = harness.create_module(b.path("tests/taffy/taffy.zig"), optimize, imports);
+        const tools = [_][]const u8{ "ledger", "taffy_format" };
+        for (tools) |name| {
+            const root = b.path(b.fmt("tools/{s}.zig", .{name}));
+            module.addImport(name, harness.create_module(root, optimize, &.{}));
+        }
+        return module;
+    }
+
+    /// Everything that Unicode publishes to test its rules, and the tables made from its files.
+    fn add_unicode(harness: *Harness) void {
+        const b = harness.b;
+        const data = b.path("tests/unicode/data");
+        const root = b.path("tests/unicode/conformance.zig");
+        const conformance = b.addExecutable(.{
+            .name = "conformance",
+            .root_module = harness.create_module(root, .safe, harness.create_layers(.safe, null)),
+        });
+        for ([_][]const u8{ "gzip", "ledger" }) |name| {
+            const path = b.path(b.fmt("tools/{s}.zig", .{name}));
+            conformance.root_module.addImport(name, harness.create_module(path, .safe, &.{}));
+        }
+        const check = b.addRunArtifact(conformance);
+        // The build sees the name of the directory, not what is in it.
+        check.has_side_effects = true;
+        check.addDirectoryArg(data);
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("unicode"));
+        const step = b.step("unicode", "Run the official tests of Unicode and check its tables");
+        step.dependOn(&check.step);
+
+        const tool = harness.create_tool("unicode_tables");
+        const properties = b.path("src/text/properties.zig");
+        const imported = harness.create_module(properties, .safe, &.{});
+        tool.root_module.addImport("properties", imported);
+        const make = b.addRunArtifact(tool);
+        make.has_side_effects = true;
+        make.addDirectoryArg(data);
+        const name = "src/text/unicode_tables.zig";
+        const made = make.addOutputFileArg("unicode_tables.zig");
+        const same = b.addRunArtifact(harness.create_tool("same"));
+        same.addFileArg(made);
+        same.addFileArg(b.path(name));
+        same.addArgs(&.{ "--check", "text.unicode_tables", "--ledger" });
+        harness.record(same.addOutputFileArg("same"));
+        step.dependOn(&same.step);
+        const update = b.addUpdateSourceFiles();
+        update.addCopyFileToSource(made, name);
+        b.step("unicode-tables", "Make the tables of Unicode again").dependOn(&update.step);
     }
 
     /// Copies only the published files next to a small project, and builds that project.
@@ -614,26 +725,51 @@ const Harness = struct {
             }
         }
         _ = files.addCopyDirectory(b.path("tests/external_consumer"), "consumer", .{});
+        _ = files.addCopyFile(b.path("tests/fonts/latin.ttf"), "consumer/src/font.ttf");
         const run = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "--cache-dir" });
         _ = run.addOutputDirectoryArg("cache");
         run.setCwd(files.getDirectory().path(b, "consumer"));
         run.has_side_effects = true;
         run.expectExitCode(0);
         harness.record_step(&run.step, "external_consumer");
+        harness.record_step(&run.step, "external_consumer.counter");
     }
 
     /// Not a check: how long things take depends on the computer and on what else it does.
     fn add_measurements(harness: *Harness) void {
         const b = harness.b;
-        const imports = harness.create_layers(.fast, null);
-        const root = b.path("tools/measure_rows.zig");
-        const rows = b.addExecutable(.{
-            .name = "measure-rows",
-            .root_module = harness.create_module(root, .fast, imports),
-        });
-        const run = b.addRunArtifact(rows);
-        run.has_side_effects = true;
-        b.step("measure-rows", "Time the core with a list of 3,000 rows").dependOn(&run.step);
+        const tools = [_]struct { name: []const u8, root: []const u8, help: []const u8 }{
+            .{
+                .name = "measure-rows",
+                .root = "tools/measure_rows.zig",
+                .help = "Time the core with a list of 3,000 rows",
+            },
+            .{
+                .name = "measure-text",
+                .root = "tools/measure_text.zig",
+                .help = "Time a window full of text",
+            },
+            .{
+                .name = "measure-unicode",
+                .root = "tools/measure_unicode.zig",
+                .help = "Time the rules of Unicode with a window full of text",
+            },
+            .{
+                .name = "measure-glyphs",
+                .root = "tools/measure_glyphs.zig",
+                .help = "Time the atlas and the drawing of glyphs: -- fastest",
+            },
+        };
+        for (tools) |tool| {
+            const imports = harness.create_layers(.fast, null);
+            const module = harness.create_module(b.path(tool.root), .fast, imports);
+            share_test_fonts(module, imports);
+            const measure = b.addExecutable(.{ .name = tool.name, .root_module = module });
+            const run = b.addRunArtifact(measure);
+            run.has_side_effects = true;
+            run.addPassthruArgs();
+            b.step(tool.name, tool.help).dependOn(&run.step);
+        }
     }
 
     fn add_plan(harness: *Harness) void {

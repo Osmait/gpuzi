@@ -36,12 +36,12 @@ fn creates_swapchain() bool {
 
 /// A window from opening to closing: six frames, with a change of size and one of scale.
 fn run_app(allocator: std.mem.Allocator) anyerror!void {
-    var drawing: Drawing = .{ .wish = wish };
     var app: gpuzi.App = undefined;
+    var drawing: Drawing = .{ .wish = wish, .glyphs = &app.target.glyphs };
     try app.init(allocator, .{
         .title = "faults",
         .app_id = "dev.gpuzi.faults",
-        .limits = .{ .primitives_max = 4 },
+        .limits = .{ .primitives_max = 4, .glyphs = glyph_limits },
         .loader = &fake_driver.loader,
     });
     calls.running = true;
@@ -67,6 +67,32 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
     try std.testing.expectEqualSlices(gpuzi.Input, &mouse_expected, drawing.heard_slice());
 }
 
+const glyph_limits: gpu.Glyphs.Limits = .{
+    .letters_side = 16,
+    .letters_max = 4,
+    .pictures_side = 8,
+    .pictures_max = 1,
+    .upload_bytes = 512,
+    .uploads_max = 4,
+};
+const ink: [4 * 4 * 4]u8 = @splat(200);
+
+/// As an app does it: the place is asked for in every frame, and what is not there is added.
+fn add_glyph(glyphs: *gpu.Glyphs, target: *scene.Scene, kind: gpu.GlyphKind, key: u128) !void {
+    const glyph = glyphs.find(kind, key) orelse glyphs.add(kind, key, .{
+        .width = 4,
+        .height = 4,
+        .pixels = &ink,
+        .stride = 4 * kind.bytes_per_texel(),
+    }) catch unreachable;
+    try target.add_glyph(.{
+        .bounds = bounds,
+        .source = glyph.source(),
+        .color = white,
+        .is_picture = kind == .picture,
+    });
+}
+
 const place: gpuzi.Point = .{ .x = 2.5, .y = 2.5 };
 
 /// What the mouse of the fake compositor does, as the app should hear it.
@@ -87,6 +113,7 @@ const Drawing = struct {
     width_last: u32 = 0,
     size_max: u32 = 0,
     wish: gpuzi.Wish,
+    glyphs: *gpu.Glyphs,
 
     fn draw(
         context: *anyopaque,
@@ -99,6 +126,9 @@ const Drawing = struct {
         drawing.width_last = size.width;
         drawing.size_max = @max(drawing.size_max, size.width, size.height);
         try target.add_rectangle(.{ .bounds = bounds, .color = white });
+        // A new letter in each frame, so that old ones have to leave, and always the same picture.
+        try add_glyph(drawing.glyphs, target, .letter, drawing.count);
+        try add_glyph(drawing.glyphs, target, .picture, 0);
         return drawing.wish;
     }
 
@@ -120,14 +150,21 @@ const Drawing = struct {
 fn draw_offscreen(allocator: std.mem.Allocator) anyerror!void {
     var content: scene.Scene = try .init(allocator, 4);
     defer content.deinit(allocator);
-    try content.add_rectangle(.{ .bounds = bounds, .color = white });
     var device: gpu.Device = undefined;
     try device.init(.{ .loader = &fake_driver.loader });
     defer device.deinit();
-    var offscreen: gpu.Offscreen = try .init(&device, .{ .width = 8, .height = 8 }, 4);
-    defer offscreen.deinit();
-    _ = try offscreen.draw(white, content.items());
-    _ = try offscreen.renderer.duration_ns(0);
+    var offscreen: gpu.Offscreen = try .init(allocator, &device, .{
+        .size = .{ .width = 8, .height = 8 },
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    defer offscreen.deinit(allocator);
+    const slot = offscreen.start();
+    try content.add_rectangle(.{ .bounds = bounds, .color = white });
+    try add_glyph(&offscreen.glyphs, &content, .letter, 1);
+    try offscreen.submit(slot, white, content.items());
+    _ = try offscreen.wait(slot);
+    _ = try offscreen.duration_ns(slot);
 }
 
 fn start_again() void {
@@ -252,6 +289,8 @@ fn lose_at_each_call(loss: fake_driver.Loss, again_after: ?u32) !u32 {
         // What is on the screen comes from the device that exists, so the scene was drawn again.
         if (wish == .animate or calls.lost_while_closing) continue;
         try std.testing.expect(fake_driver.driver.present_count > 0);
+        // And so were its glyphs, because the new atlases were empty.
+        try std.testing.expectEqual(2, fake_driver.driver.copied_count);
     }
     return recovered_count;
 }

@@ -423,8 +423,8 @@ pub const FrameSystem = struct {
 
     /// Nothing changed, or nothing since it did not fit.
     fn check_untried(system: *FrameSystem, result: core.FrameResult) !u64 {
-        for (system.asked) |was_asked| if (was_asked) return error.DescribedWithoutNeed;
         if (result == .refused) return error.RefusedAgainWithoutChange;
+        for (system.asked) |was_asked| if (was_asked) return error.DescribedWithoutNeed;
         if (system.is_owed) {
             if (result != .prepared) return error.ForgotDiscardedFrame;
             system.note(.offered_again);

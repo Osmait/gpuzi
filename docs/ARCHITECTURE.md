@@ -30,7 +30,7 @@ platform → wayland | headless        gpu → vulkan | recorder
 | `scene` | `Scene`: the list of shapes of a frame, in paint order (ADR 0004) |
 | `core` | `Store` with the entities (ADR 0012), `Frame` with the tree and what is seen (ADR 0014) |
 | `platform` | `EventQueue`, and the windows `WaylandWindow` and `HeadlessWindow` (ADR 0013) |
-| `gpu` | `Window`, `Offscreen`, and `Recorder` for tests |
+| `gpu` | `Window`, `Offscreen`, and `Recorder` for tests. Each has `Glyphs`, the atlases (ADR 0016) |
 | `runtime` | `App`, `Loop`, and `Ui`, which joins a `Store` and a `Frame` |
 | `text`, `elements` | Not started. Each has the phase in which it may start |
 

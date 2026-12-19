@@ -1,0 +1,166 @@
+//! An app with texts, from what a person does to the pixels that the graphics card would get.
+
+const std = @import("std");
+const core = @import("core");
+const files = @import("test_fonts");
+const gpu = @import("gpu");
+const platform = @import("platform");
+const scene = @import("scene");
+const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+const Ui = @import("ui.zig").Ui;
+const expect = std.testing.expect;
+const expect_equal = std.testing.expectEqual;
+
+/// A number that goes up with each click, in a window of 100 x 40.
+const Number = struct {
+    const Context = core.Context(Number);
+
+    state: struct { value: u32 = 7 } = .{},
+
+    pub fn increment(number: *Number, context: *Context) void {
+        number.state.value += 1;
+        context.notify();
+    }
+
+    pub fn describe(number: *const Number, context: *const Context, builder: *core.Builder) !void {
+        var buffer: [16]u8 = undefined;
+        const bytes = std.fmt.bufPrint(&buffer, "n {d}", .{number.state.value}) catch unreachable;
+        try builder.leaf(.{
+            .text = .{ .bytes = bytes, .style = .{ .size = 20 } },
+            .on_click = context.on(.increment),
+        });
+    }
+};
+
+const Case = struct {
+    ui: Ui,
+    app: HeadlessApp,
+    number: core.Entity(Number),
+
+    fn init(scale_120: u32) !Case {
+        const allocator = std.testing.allocator;
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Number, 1)},
+            .limits = .{ .nodes = 4, .glyphs = 64 },
+            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        });
+        errdefer ui.deinit(allocator);
+        const number = try ui.store.create(Number, .{});
+        ui.show(number);
+        const app: HeadlessApp = try .init(allocator, .{
+            .size = .{ .width = 100 * scale_120 / 120, .height = 40 * scale_120 / 120 },
+            .scale_120 = scale_120,
+            .primitives_max = 64,
+        });
+        return .{ .ui = ui, .app = app, .number = number };
+    }
+
+    fn deinit(case: *Case) void {
+        case.app.deinit(std.testing.allocator);
+        case.ui.deinit(std.testing.allocator);
+    }
+
+    fn run(case: *Case, script: []const platform.Moment) !void {
+        try case.app.run(case.ui.view(), script);
+    }
+};
+
+const quiet: [3]platform.Moment = @splat(.{ .time_ns = 1 });
+
+fn click(x: f32, y: f32) [3]platform.Moment {
+    const inputs = [3]platform.Input{
+        .{ .pointer_entered = .{ .x = x, .y = y } },
+        .{ .button_pressed = .left },
+        .{ .button_released = .left },
+    };
+    var moments: [3]platform.Moment = undefined;
+    for (inputs, &moments) |input, *moment| {
+        moment.* = .{ .time_ns = 2, .event = .{ .input = input } };
+    }
+    return moments;
+}
+
+test "text: letters arrive as pictures on whole pixels, and a space is not one of them" {
+    var case: Case = try .init(120);
+    defer case.deinit();
+    try case.run(&quiet);
+    const letters = case.app.shown();
+    try expect_equal(2, letters.len);
+    for (letters) |letter| {
+        try expect_equal(.letter, letter.kind);
+        for (letter.bounds) |length| try expect_equal(@round(length), length);
+        try expect(letter.bounds[0] >= 0 and letter.bounds[1] >= 0);
+        try expect(letter.bounds[1] + letter.bounds[3] <= 28);
+    }
+    try expect(letters[0].bounds[0] + letters[0].bounds[2] < letters[1].bounds[0]);
+}
+
+test "text: a click changes one letter, and only that one is drawn again" {
+    var case: Case = try .init(120);
+    defer case.deinit();
+    try case.run(&quiet);
+    const before = case.app.shown()[0..2].*;
+    const glyphs = &case.app.target.glyphs;
+    const count_before = glyphs.atlas_of(.letter).count;
+    try case.run(&(quiet ++ click(5, 10) ++ quiet));
+    try expect_equal(8, case.ui.store.read(case.number).?.state.value);
+    const after = case.app.shown();
+    try expect_equal(before[0], after[0]);
+    try expect(!std.meta.eql(before[1], after[1]));
+    // The eight. The letter, the space and the seven were there.
+    try expect_equal(count_before + 1, glyphs.atlas_of(.letter).count);
+}
+
+test "text: on a screen of another scale letters are drawn larger, not stretched" {
+    var one: Case = try .init(120);
+    defer one.deinit();
+    try one.run(&quiet);
+    var other: Case = try .init(180);
+    defer other.deinit();
+    try other.run(&quiet);
+    for (one.app.shown(), other.app.shown()) |small, large| {
+        try expect_equal(large.parameters[2], large.bounds[2]);
+        try expect_equal(large.parameters[3], large.bounds[3]);
+        try std.testing.expectApproxEqAbs(small.bounds[3] * 1.5, large.bounds[3], 2);
+    }
+}
+
+test "text: after losing the device the letters are drawn again" {
+    for ([_]gpu.Recorder.Trouble{ .device_lost, .device_lost_later }) |trouble| {
+        var case: Case = try .init(120);
+        defer case.deinit();
+        try case.run(&quiet);
+        const before = case.app.shown()[0..2].*;
+        case.app.target.trouble = trouble;
+        case.app.target.trouble_count = 1;
+        try case.run(&(quiet ++ quiet ++ quiet));
+        try expect_equal(1, case.app.target.recovery_count);
+        try expect_equal(before.len, case.app.shown().len);
+        for (before, case.app.shown()) |letter, again| {
+            try expect_equal(letter.bounds, again.bounds);
+        }
+    }
+}
+
+test "text: letters that do not fit in one frame come in the next ones" {
+    var case: Case = try .init(120);
+    defer case.deinit();
+    const allocator = std.testing.allocator;
+    case.app.target.deinit(allocator);
+    // Room for one letter of 20 pixels in each frame.
+    case.app.target = try .init(allocator, .{ .width = 100, .height = 40 }, 64, .{
+        .letters_side = 64,
+        .letters_max = 16,
+        .pictures_side = 8,
+        .pictures_max = 1,
+        .upload_bytes = 200,
+        .uploads_max = 8,
+    });
+    try case.run(&@as([12]platform.Moment, @splat(.{ .time_ns = 1 })));
+    try expect_equal(2, case.app.shown().len);
+    try expect(case.app.frame_count > 1);
+    // And then it rests.
+    const count = case.app.frame_count;
+    try case.run(&@as([12]platform.Moment, @splat(.{ .time_ns = 1 })));
+    try expect_equal(count + 1, case.app.frame_count);
+}

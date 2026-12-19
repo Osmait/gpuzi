@@ -8,12 +8,16 @@ const stdx = @import("stdx");
 const to_pixels = @import("loop.zig").to_pixels;
 
 pub const Button = platform.Button;
+pub const FontFamily = @import("app_fonts.zig").Family;
+pub const FontOptions = @import("app_fonts.zig").Options;
 pub const Frame = @import("loop.zig").Frame;
+pub const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 pub const Input = platform.Input;
 pub const InputEvent = @import("loop.zig").InputEvent;
 pub const InputState = platform.InputState;
 pub const Key = platform.Key;
 pub const Loop = @import("loop.zig").Loop;
+pub const Moment = platform.Moment;
 pub const Outcome = @import("loop.zig").Outcome;
 pub const Point = platform.Point;
 pub const Reaction = @import("loop.zig").Reaction;
@@ -29,10 +33,12 @@ extern fn vkGetInstanceProcAddr() callconv(.c) void;
 /// Everything that is reserved at the start (D5). Nothing grows later.
 pub const Limits = struct {
     /// 64 bytes each, three times: one in the scene and one for each frame in flight.
-    primitives_max: u32 = 8_192,
+    primitives_max: u32 = 32_768,
     /// Events that wait for their turn, up to 64 bytes each. When input does not fit, what is held
     /// is released and the app gets a `reset`.
     events_max: u32 = 1_024,
+    /// The two atlases, and how many new glyphs a frame may bring.
+    glyphs: gpu.Glyphs.Limits = .{},
 };
 
 pub const Options = struct {
@@ -82,10 +88,11 @@ pub const App = struct {
             .display = handles.display,
         });
         errdefer app.device.deinit();
-        app.target = try .init(&app.device, .{
+        app.target = try .init(app.memory.allocator(), &app.device, .{
             .surface = handles.surface,
             .size = to_pixels(app.window.geometry()),
             .primitives_max = limits.primitives_max,
+            .glyphs = limits.glyphs,
         });
         app.loop = .{
             .window = &app.window,
@@ -100,7 +107,8 @@ pub const App = struct {
     }
 
     pub fn deinit(app: *App) void {
-        app.target.deinit();
+        app.memory.start_deinit();
+        app.target.deinit(app.memory.allocator());
         app.device.deinit();
         if (app.complaints) |complaints| {
             complaints.* = app.device.message_count.load(.monotonic);
@@ -116,7 +124,6 @@ pub const App = struct {
     }
 
     fn deinit_content(app: *App) void {
-        app.memory.start_deinit();
         app.content.deinit(app.memory.allocator());
     }
 
@@ -132,5 +139,6 @@ pub const App = struct {
 
 test {
     _ = @import("loop.zig");
+    _ = @import("text_test.zig");
     _ = @import("ui_test.zig");
 }

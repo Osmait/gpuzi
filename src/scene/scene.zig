@@ -212,13 +212,18 @@ pub const Scene = struct {
     }
 
     pub fn add_glyph(scene: *Scene, glyph: Glyph) error{SceneFull}!void {
+        return scene.add_glyph_in(glyph, scene.current_clip());
+    }
+
+    /// With a clip that was worked out in another scene. The ones of this one do not cut it.
+    pub fn add_glyph_in(scene: *Scene, glyph: Glyph, clip: Clip) error{SceneFull}!void {
         glyph.bounds.check();
         glyph.source.check();
         assert(glyph.source.x >= 0);
         assert(glyph.source.y >= 0);
         try scene.add(.from(glyph.bounds), .{
             .bounds = corner_and_size(glyph.bounds),
-            .clip = scene.current_clip(),
+            .clip = clip,
             .parameters = corner_and_size(glyph.source),
             .color = glyph.color,
             .border_color = .transparent,

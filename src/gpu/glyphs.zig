@@ -1,0 +1,409 @@
+//! The glyphs that a target can draw: an atlas of letters, one of pictures, and the pixels that
+//! travel to the GPU with the next frame. The app looks up and adds glyphs between `start` and
+//! `finish` of its target. Everything else here is for the targets.
+//!
+//! Nothing here knows about Vulkan. A target reads `uploads` and copies.
+
+const std = @import("std");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Atlas = @import("atlas.zig").Atlas;
+const Entry = @import("atlas.zig").Entry;
+const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
+const assert = stdx.assert;
+
+pub const Kind = enum(u1) {
+    /// One byte per texel: how much of it the ink covers.
+    letter,
+    /// Red, green, blue and alpha, with the colors already multiplied by alpha.
+    picture,
+
+    pub fn bytes_per_texel(kind: Kind) u32 {
+        return switch (kind) {
+            .letter => 1,
+            .picture => 4,
+        };
+    }
+};
+
+/// The drawing of a glyph, made by whoever knows the font.
+pub const Bitmap = struct {
+    width: u32,
+    height: u32,
+    /// Returned with the glyph each time.
+    offset: [2]i16 = .{ 0, 0 },
+    /// Row after row, from top to bottom.
+    pixels: []const u8,
+    /// From the start of a row to the start of the next one, in bytes.
+    stride: u32,
+};
+
+/// Pixels that have to reach the atlas before the frame is drawn. No two of a frame overlap.
+pub const Upload = struct {
+    key: u128,
+    /// Where they are in the memory of the frame.
+    start: u32,
+    entry: Entry,
+    kind: Kind,
+};
+
+/// Vulkan wants a copy to start at a multiple of the size of a texel.
+const alignment = 4;
+
+pub const Glyphs = struct {
+    atlases: std.EnumArray(Kind, Atlas),
+    upload_list: []Upload,
+    upload_count: u32 = 0,
+    /// Lent by the target for the frame being built. The GPU reads it, so nobody reads it here.
+    staging: []u8 = &.{},
+    staging_used: u32 = 0,
+    limits: Limits,
+    /// The one being built, or the last one that was.
+    frame: u64 = 0,
+    is_building: bool = false,
+    /// The frame that the GPU reads from each slot.
+    slots: [frames_in_flight]?u64 = @splat(null),
+    /// Something was left out of this frame, and the reason may be gone in the next one.
+    lacks_staging: bool = false,
+    lacks_room: std.EnumArray(Kind, bool) = .initFill(false),
+    /// How many times everything was lost.
+    loss_count: u32 = 0,
+
+    /// The defaults are the ones of docs/budgets/phase-3.md.
+    pub const Limits = struct {
+        letters_side: u32 = 2_048,
+        letters_max: u32 = 16_384,
+        pictures_side: u32 = 1_024,
+        pictures_max: u32 = 2_048,
+        /// Pixels that one frame may bring, in bytes.
+        upload_bytes: u32 = 256 * 1_024,
+        uploads_max: u32 = 4_096,
+
+        /// For a target that draws no text.
+        pub const smallest: Limits = .{
+            .letters_side = 8,
+            .letters_max = 1,
+            .pictures_side = 8,
+            .pictures_max = 1,
+            .upload_bytes = alignment,
+            .uploads_max = 1,
+        };
+
+        pub fn side(limits: Limits, kind: Kind) u32 {
+            return switch (kind) {
+                .letter => limits.letters_side,
+                .picture => limits.pictures_side,
+            };
+        }
+    };
+
+    pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Glyphs {
+        assert(limits.upload_bytes > 0);
+        assert(limits.uploads_max > 0);
+        var letters: Atlas = try .init(allocator, .{
+            .side = limits.letters_side,
+            .entries_max = limits.letters_max,
+        });
+        errdefer letters.deinit(allocator);
+        var pictures: Atlas = try .init(allocator, .{
+            .side = limits.pictures_side,
+            .entries_max = limits.pictures_max,
+        });
+        errdefer pictures.deinit(allocator);
+        return .{
+            .atlases = .init(.{ .letter = letters, .picture = pictures }),
+            .upload_list = try allocator.alloc(Upload, limits.uploads_max),
+            .limits = limits,
+        };
+    }
+
+    pub fn deinit(glyphs: *Glyphs, allocator: std.mem.Allocator) void {
+        allocator.free(glyphs.upload_list);
+        for (&glyphs.atlases.values) |*atlas| atlas.deinit(allocator);
+        glyphs.* = undefined;
+    }
+
+    /// Where the glyph is, good for the frame being built and for no other. Null means that it has
+    /// to be drawn and added, because it is new, had to leave, or was lost with the device.
+    pub fn find(glyphs: *Glyphs, kind: Kind, key: u128) ?Entry {
+        assert(glyphs.is_building);
+        return glyphs.atlas_of(kind).find(key, glyphs.frame);
+    }
+
+    /// Adds a glyph that `find` did not find. The pixels are copied before it returns.
+    ///
+    /// Both errors leave a frame that can be shown without this glyph. `UploadsFull` is about every
+    /// new glyph of this frame, so there is no need to draw more of them. `AtlasFull` is about this
+    /// one, and a smaller one may still fit. At the end `wants_another_frame` says what to do.
+    pub fn add(
+        glyphs: *Glyphs,
+        kind: Kind,
+        key: u128,
+        bitmap: Bitmap,
+    ) error{ UploadsFull, AtlasFull }!Entry {
+        assert(glyphs.is_building);
+        const atlas = glyphs.atlas_of(kind);
+        const largest = @max(bitmap.width, bitmap.height);
+        // Too large for any frame, so asking for another one would not help.
+        if (largest > atlas.side) return error.AtlasFull;
+        const row_bytes = bitmap.width * kind.bytes_per_texel();
+        const size = row_bytes * bitmap.height;
+        if (size > glyphs.staging.len) return error.AtlasFull;
+        if (size > 0) {
+            assert(bitmap.stride >= row_bytes);
+            assert(bitmap.pixels.len >= bitmap.stride * (bitmap.height - 1) + row_bytes);
+            const is_full = size > glyphs.staging.len - glyphs.staging_used or
+                glyphs.upload_count == glyphs.upload_list.len;
+            if (is_full) {
+                glyphs.lacks_staging = true;
+                return error.UploadsFull;
+            }
+        }
+        const entry = atlas.reserve(key, .{
+            .width = bitmap.width,
+            .height = bitmap.height,
+            .offset = bitmap.offset,
+        }, glyphs.frame) catch |failure| {
+            glyphs.lacks_room.set(kind, true);
+            return failure;
+        };
+        if (size > 0) glyphs.upload(kind, key, entry, bitmap);
+        return entry;
+    }
+
+    fn upload(glyphs: *Glyphs, kind: Kind, key: u128, entry: Entry, bitmap: Bitmap) void {
+        const row_bytes = bitmap.width * kind.bytes_per_texel();
+        const start = glyphs.staging_used;
+        assert(start % alignment == 0);
+        for (0..bitmap.height) |row| {
+            const target = glyphs.staging[start + row * row_bytes ..][0..row_bytes];
+            @memcpy(target, bitmap.pixels[row * bitmap.stride ..][0..row_bytes]);
+        }
+        const end = std.mem.alignForward(u32, start + row_bytes * bitmap.height, alignment);
+        glyphs.staging_used = @intCast(@min(end, glyphs.staging.len));
+        glyphs.upload_list[glyphs.upload_count] = .{
+            .key = key,
+            .start = start,
+            .entry = entry,
+            .kind = kind,
+        };
+        glyphs.upload_count += 1;
+    }
+
+    /// Whether drawing the same again soon would show a glyph that was left out of this frame.
+    /// Asked after the last `add`. False when the content alone is more than fits, so an app that
+    /// obeys it does not draw forever.
+    pub fn wants_another_frame(glyphs: *const Glyphs) bool {
+        assert(glyphs.is_building);
+        if (glyphs.lacks_staging) return true;
+        // The atlas that refused keeps only what some frame needs. What an earlier frame holds is
+        // free once the GPU has finished it.
+        for (std.enums.values(Kind)) |kind| {
+            if (!glyphs.lacks_room.get(kind)) continue;
+            if (glyphs.atlases.getPtrConst(kind).holds_others(glyphs.frame)) return true;
+        }
+        return false;
+    }
+
+    /// For an app that gives up what it was drawing and draws something else in the same frame.
+    /// What was found or added before has to be asked for again.
+    pub fn start_again(glyphs: *Glyphs) void {
+        assert(glyphs.is_building);
+        // Their pixels never reached the atlas.
+        for (glyphs.uploads()) |each| glyphs.atlas_of(each.kind).forget(each.key);
+        glyphs.start_number();
+    }
+
+    fn start_number(glyphs: *Glyphs) void {
+        // A new number, so that what only the abandoned attempt used can leave.
+        glyphs.frame += 1;
+        glyphs.is_building = true;
+        glyphs.upload_count = 0;
+        glyphs.staging_used = 0;
+        glyphs.lacks_staging = false;
+        glyphs.lacks_room = .initFill(false);
+        glyphs.release();
+    }
+
+    /// `staging` belongs to the slot, whose last frame has to be finished.
+    pub fn start_frame(glyphs: *Glyphs, slot: u32, staging: []u8) void {
+        assert(glyphs.slots[slot] == null);
+        assert(staging.len > 0);
+        // Before the new memory replaces the one of a frame that never ended.
+        if (glyphs.is_building) glyphs.start_again() else glyphs.start_number();
+        glyphs.staging = staging;
+    }
+
+    /// What the target has to copy before it draws this frame.
+    pub fn uploads(glyphs: *const Glyphs) []const Upload {
+        return glyphs.upload_list[0..glyphs.upload_count];
+    }
+
+    /// The GPU has the frame, with its uploads.
+    pub fn submitted(glyphs: *Glyphs, slot: u32) void {
+        assert(glyphs.is_building);
+        assert(glyphs.slots[slot] == null);
+        glyphs.slots[slot] = glyphs.frame;
+        glyphs.is_building = false;
+        glyphs.upload_count = 0;
+        glyphs.staging = &.{};
+    }
+
+    /// The GPU finished the frame of this slot. The frames may come in any order.
+    pub fn rendered(glyphs: *Glyphs, slot: u32) void {
+        assert(glyphs.slots[slot] != null);
+        glyphs.slots[slot] = null;
+        glyphs.release();
+    }
+
+    /// Lets go of what is older than every frame that is still needed.
+    fn release(glyphs: *Glyphs) void {
+        var oldest = glyphs.frame + @intFromBool(!glyphs.is_building);
+        for (glyphs.slots) |slot| oldest = @min(oldest, slot orelse oldest);
+        for (&glyphs.atlases.values) |*atlas| atlas.frame_finished(oldest - 1);
+    }
+
+    /// The device is gone, with both atlases and every frame. All glyphs have to be added again.
+    pub fn forget_all(glyphs: *Glyphs) void {
+        for (&glyphs.atlases.values) |*atlas| atlas.forget_all();
+        glyphs.slots = @splat(null);
+        glyphs.is_building = false;
+        glyphs.upload_count = 0;
+        glyphs.staging = &.{};
+        glyphs.loss_count += 1;
+    }
+
+    /// For tests: every glyph of a frame has to be one that this frame asked for, whole and at its
+    /// own size. Otherwise somebody kept an old place, which may belong to another glyph now.
+    pub fn check_drawn(glyphs: *const Glyphs, content: []const scene.Primitive) !void {
+        assert(glyphs.is_building);
+        for (content) |primitive| {
+            const atlas = switch (primitive.kind) {
+                .rectangle, .shadow => continue,
+                .letter => glyphs.atlases.getPtrConst(.letter),
+                .picture => glyphs.atlases.getPtrConst(.picture),
+                // Whoever draws it forgot to look for its picture.
+                .named_glyph => return error.GlyphNotInAtlas,
+            };
+            const source = primitive.parameters;
+            const side: f32 = @floatFromInt(atlas.side);
+            if (!(source[0] < side and source[1] < side)) return error.GlyphNotInAtlas;
+            if (@floor(source[0]) != source[0]) return error.GlyphNotInAtlas;
+            if (@floor(source[1]) != source[1]) return error.GlyphNotInAtlas;
+            const x: u32 = @intFromFloat(source[0]);
+            const y: u32 = @intFromFloat(source[1]);
+            const entry = atlas.used_at(x, y, glyphs.frame) orelse return error.GlyphNotInAtlas;
+            if (source[2] != @as(f32, @floatFromInt(entry.width))) return error.GlyphCut;
+            if (source[3] != @as(f32, @floatFromInt(entry.height))) return error.GlyphCut;
+            if (primitive.bounds[2] != source[2]) return error.GlyphStretched;
+            if (primitive.bounds[3] != source[3]) return error.GlyphStretched;
+        }
+    }
+
+    pub fn atlas_of(glyphs: *Glyphs, kind: Kind) *Atlas {
+        return glyphs.atlases.getPtr(kind);
+    }
+};
+
+const dot: Bitmap = .{ .width = 8, .height = 8, .pixels = &@as([64]u8, @splat(9)), .stride = 8 };
+const tiny: Glyphs.Limits = .{
+    .letters_side = 16,
+    .letters_max = 8,
+    .pictures_side = 8,
+    .pictures_max = 2,
+    .upload_bytes = 128,
+    .uploads_max = 8,
+};
+
+test "glyphs: the pixels of a frame are exactly full and one too many" {
+    const allocator = std.testing.allocator;
+    var glyphs: Glyphs = try .init(allocator, tiny);
+    defer glyphs.deinit(allocator);
+    var staging: [128]u8 = undefined;
+    glyphs.start_frame(0, &staging);
+    try std.testing.expect(!glyphs.wants_another_frame());
+    _ = try glyphs.add(.letter, 0, dot);
+    _ = try glyphs.add(.letter, 1, dot);
+    try std.testing.expectError(error.UploadsFull, glyphs.add(.letter, 2, dot));
+    try std.testing.expect(!glyphs.atlas_of(.letter).contains(2));
+    // A space needs no pixels.
+    _ = try glyphs.add(.letter, 3, .{ .width = 0, .height = 0, .pixels = "", .stride = 0 });
+    try std.testing.expect(glyphs.wants_another_frame());
+    try std.testing.expectEqual(2, glyphs.uploads().len);
+    glyphs.submitted(0);
+    glyphs.start_frame(1, &staging);
+    _ = try glyphs.add(.letter, 2, dot);
+    try std.testing.expect(!glyphs.wants_another_frame());
+}
+
+test "glyphs: only as many uploads as it was told" {
+    const allocator = std.testing.allocator;
+    var limits = tiny;
+    limits.uploads_max = 1;
+    var glyphs: Glyphs = try .init(allocator, limits);
+    defer glyphs.deinit(allocator);
+    var staging: [128]u8 = undefined;
+    glyphs.start_frame(0, &staging);
+    _ = try glyphs.add(.letter, 0, dot);
+    try std.testing.expectError(error.UploadsFull, glyphs.add(.letter, 1, dot));
+}
+
+test "glyphs: rows with a gap between them are copied without it" {
+    const allocator = std.testing.allocator;
+    var glyphs: Glyphs = try .init(allocator, tiny);
+    defer glyphs.deinit(allocator);
+    var staging: [128]u8 = @splat(0);
+    glyphs.start_frame(0, &staging);
+    const pixels = "abc.def";
+    _ = try glyphs.add(.letter, 0, .{ .width = 3, .height = 2, .pixels = pixels, .stride = 4 });
+    _ = try glyphs.add(.letter, 1, .{ .width = 1, .height = 1, .pixels = "g", .stride = 1 });
+    try std.testing.expectEqualStrings("abcdef\x00\x00g", staging[0..9]);
+    try std.testing.expectEqual(8, glyphs.uploads()[1].start);
+}
+
+test "glyphs: an app that obeys stops asking when its content can never fit" {
+    const allocator = std.testing.allocator;
+    var glyphs: Glyphs = try .init(allocator, tiny);
+    defer glyphs.deinit(allocator);
+    var staging: [128]u8 = undefined;
+    var frames: u32 = 0;
+    while (frames < 10) {
+        const slot = frames % frames_in_flight;
+        if (glyphs.slots[slot] != null) glyphs.rendered(slot);
+        glyphs.start_frame(slot, &staging);
+        frames += 1;
+        // Four fit, and this is five.
+        for (0..5) |key| {
+            if (glyphs.find(.letter, key) != null) continue;
+            // What does not fit is left out.
+            _ = glyphs.add(.letter, key, dot) catch continue;
+        }
+        if (!glyphs.wants_another_frame()) break;
+        glyphs.submitted(slot);
+    }
+    try std.testing.expectEqual(3, frames);
+}
+
+test "glyphs: what an abandoned attempt added is not there, and its place is free" {
+    const allocator = std.testing.allocator;
+    var glyphs: Glyphs = try .init(allocator, tiny);
+    defer glyphs.deinit(allocator);
+    var staging: [512]u8 = undefined;
+    glyphs.start_frame(0, &staging);
+    for (0..4) |key| _ = try glyphs.add(.letter, key, dot);
+    glyphs.start_again();
+    try std.testing.expectEqual(null, glyphs.find(.letter, 0));
+    for (4..8) |key| _ = try glyphs.add(.letter, key, dot);
+    // The app failed, and starts the frame from nothing.
+    glyphs.start_frame(0, &staging);
+    try std.testing.expectEqual(0, glyphs.uploads().len);
+    for (0..4) |key| _ = try glyphs.add(.letter, key, dot);
+    glyphs.submitted(0);
+    glyphs.start_frame(1, &staging);
+    try std.testing.expect(glyphs.find(.letter, 0) != null);
+    try std.testing.expectError(error.AtlasFull, glyphs.add(.letter, 9, dot));
+    glyphs.forget_all();
+    glyphs.start_frame(0, &staging);
+    try std.testing.expectEqual(null, glyphs.find(.letter, 0));
+    try std.testing.expectEqual(1, glyphs.loss_count);
+}

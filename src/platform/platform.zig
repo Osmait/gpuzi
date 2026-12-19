@@ -8,6 +8,7 @@ pub const Entry = @import("event.zig").Entry;
 pub const Event = @import("event.zig").Event;
 pub const EventQueue = @import("event.zig").EventQueue;
 pub const FontFinder = @import("font_finder.zig").FontFinder;
+pub const FontCandidate = @import("font_finder.zig").Candidate;
 pub const FontFamily = @import("font_finder.zig").Family;
 pub const Geometry = @import("event.zig").Geometry;
 pub const HeadlessWindow = @import("headless.zig").HeadlessWindow;

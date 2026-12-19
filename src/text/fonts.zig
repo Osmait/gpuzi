@@ -50,7 +50,7 @@ pub const Bitmap = struct {
     /// From the place of the glyph on its line to the corner of the picture: right and down.
     left: i32,
     top: i32,
-    /// Red, green, blue and alpha, with straight alpha. If not, one byte of coverage.
+    /// Red, green, blue and alpha, with the colors multiplied by it. If not, one byte of coverage.
     is_picture: bool,
     pixels: []const u8,
 };
@@ -245,6 +245,11 @@ pub const Fonts = struct {
 
     pub fn measures(fonts: *const Fonts, id: FontId) Measures {
         return fonts.get(id).measures;
+    }
+
+    /// Pictures instead of letters: they have colors, and only start at whole pixels.
+    pub fn has_pictures(fonts: *const Fonts, id: FontId) bool {
+        return fonts.get(id).has_pictures;
     }
 
     pub fn has_character(fonts: *const Fonts, id: FontId, code: u21) bool {

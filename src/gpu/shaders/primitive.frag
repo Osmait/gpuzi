@@ -1,5 +1,9 @@
 #version 460
+#extension GL_EXT_samplerless_texture_functions : require
 // Colors arrive with straight alpha and leave multiplied by it.
+layout(set = 0, binding = 0) uniform texture2D letters;
+layout(set = 0, binding = 1) uniform texture2D pictures;
+// From the center of a shape, or from the corner of a glyph.
 layout(location = 0) in vec2 local;
 layout(location = 1) flat in vec2 half_size;
 layout(location = 2) flat in vec4 clip;
@@ -9,7 +13,9 @@ layout(location = 5) flat in vec4 border_color;
 layout(location = 6) flat in uint kind;
 layout(location = 0) out vec4 result;
 
+const uint kind_rectangle = 0;
 const uint kind_shadow = 1;
+const uint kind_letter = 2;
 
 /// Distance from the edge in pixels, negative inside.
 float rounded_box(float radius) {
@@ -45,8 +51,25 @@ vec4 shadow() {
     return multiplied(color) * (1.0 - smoothstep(-blur, blur, distance));
 }
 
+vec4 letter(ivec2 texel) {
+    return multiplied(color) * texelFetch(letters, texel, 0).r;
+}
+
+/// Its colors are already multiplied by its own alpha.
+vec4 picture(ivec2 texel) {
+    return texelFetch(pictures, texel, 0) * color.a;
+}
+
+vec4 painted() {
+    if (kind == kind_rectangle) return rectangle();
+    if (kind == kind_shadow) return shadow();
+    // The middle of a pixel is half a texel away from every edge.
+    ivec2 texel = ivec2(parameters.xy + floor(local));
+    return kind == kind_letter ? letter(texel) : picture(texel);
+}
+
 void main() {
     vec2 inside = min(gl_FragCoord.xy - clip.xy, clip.zw - gl_FragCoord.xy);
     float visible = coverage(-min(inside.x, inside.y));
-    result = (kind == kind_shadow ? shadow() : rectangle()) * visible;
+    result = painted() * visible;
 }

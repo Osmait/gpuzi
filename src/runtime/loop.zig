@@ -18,6 +18,8 @@ pub const Frame = struct {
     /// When the last event arrived. The only clock an app has.
     time_ns: u64,
     geometry: platform.Geometry,
+    /// Where the letters of this frame come from. `Ui` takes care of them.
+    glyphs: *gpu.Glyphs,
 };
 
 pub const Wish = enum {
@@ -156,6 +158,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             const wish = try view.draw(view.context, .{
                 .time_ns = loop.now_ns,
                 .geometry = loop.geometry,
+                .glyphs = &loop.target.glyphs,
             }, loop.content);
             try loop.window.prepare_commit();
             loop.frame_pending = true;
@@ -217,7 +220,7 @@ const Harness = struct {
         defer harness.queue.deinit(allocator);
         harness.content = try .init(allocator, 4);
         defer harness.content.deinit(allocator);
-        harness.target = try .init(allocator, to_pixels(start), 4);
+        harness.target = try .init(allocator, to_pixels(start), 4, .smallest);
         defer harness.target.deinit(allocator);
         harness.target.trouble = harness.trouble;
         harness.target.trouble_count = harness.trouble_count;

@@ -11,6 +11,9 @@ const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const platform = @import("platform");
+const AppFonts = @import("app_fonts.zig").AppFonts;
+const FontOptions = @import("app_fonts.zig").Options;
+const ink = @import("ink.zig");
 const loop_zig = @import("loop.zig");
 const InputEvent = loop_zig.InputEvent;
 const Reaction = loop_zig.Reaction;
@@ -21,6 +24,8 @@ const assert = stdx.assert;
 pub const Ui = struct {
     store: core.Store,
     frame: core.Frame,
+    /// Null in an app that writes nothing.
+    fonts: ?*AppFonts,
     on_refusal: *const fn (core.FrameRefusal) void,
     /// Given to the compositor, which has not taken it yet.
     on_its_way: ?core.FrameNumber = null,
@@ -32,27 +37,47 @@ pub const Ui = struct {
         entities: []const core.Kind,
         /// How many entities there may be comes from the list above.
         limits: core.FrameLimits = .{},
+        /// Null for an app without texts, which then starts faster.
+        fonts: ?FontOptions = .{},
         /// Called when a change does not fit. The window stays as it was.
         on_refusal: *const fn (core.FrameRefusal) void = &complain,
     };
 
+    pub const Error = AppFonts.Error;
+
     /// Reserves everything. Nothing is reserved later.
-    pub fn init(allocator: std.mem.Allocator, options: Options) std.mem.Allocator.Error!Ui {
+    pub fn init(allocator: std.mem.Allocator, options: Options) Error!Ui {
         var store: core.Store = try .init(allocator, options.entities);
         errdefer store.deinit(allocator);
         var limits = options.limits;
         limits.entities = 0;
         for (options.entities) |kind| limits.entities += kind.entities_max;
+        // The window says its size before the first frame.
+        var frame: core.Frame = try .init(allocator, limits, .{ .width = 0, .height = 0 });
+        errdefer frame.deinit(allocator);
+        const fonts = if (options.fonts) |wanted| try create_fonts(allocator, wanted) else null;
+        if (fonts) |some| frame.text_maker = some.text_maker();
         return .{
             .store = store,
-            // The window says its size before the first frame.
-            .frame = try .init(allocator, limits, .{ .width = 0, .height = 0 }),
+            .frame = frame,
+            .fonts = fonts,
             .on_refusal = options.on_refusal,
         };
     }
 
+    fn create_fonts(allocator: std.mem.Allocator, options: FontOptions) Error!*AppFonts {
+        const fonts = try allocator.create(AppFonts);
+        errdefer allocator.destroy(fonts);
+        try fonts.init(allocator, options);
+        return fonts;
+    }
+
     pub fn deinit(ui: *Ui, allocator: std.mem.Allocator) void {
         ui.frame.deinit(allocator);
+        if (ui.fonts) |fonts| {
+            fonts.deinit(allocator);
+            allocator.destroy(fonts);
+        }
         ui.store.deinit(allocator);
         ui.* = undefined;
     }
@@ -95,8 +120,14 @@ pub const Ui = struct {
             .nothing => {},
             .refused => unreachable,
         }
-        try target.add_scaled(ui.frame.scene.items(), scale);
-        return .rest;
+        const items = ui.frame.scene.items();
+        const fonts = ui.fonts orelse {
+            try target.add_scaled(items, scale);
+            return .rest;
+        };
+        const is_late = try ink.paint(&fonts.composer.fonts, drawn.glyphs, items, scale, target);
+        // Soon, the letters that did not arrive will be there.
+        return if (is_late) .animate else .rest;
     }
 
     fn take_marks(ui: *Ui) void {

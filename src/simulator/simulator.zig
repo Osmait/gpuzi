@@ -10,18 +10,21 @@ const std = @import("std");
 const isolation = @import("isolation.zig");
 const ledger = @import("ledger");
 const simulation = @import("simulation.zig");
+const ComposerSystem = @import("composer_system.zig").ComposerSystem;
 const EntitySystem = @import("entity_system.zig").EntitySystem;
 const FrameSystem = @import("frame_system.zig").FrameSystem;
 const GpuSystem = @import("gpu_system.zig").GpuSystem;
 const LayoutSystem = @import("layout_system.zig").LayoutSystem;
 const PoolSystem = @import("pool_system.zig").PoolSystem;
 const QueueSystem = @import("queue_system.zig").QueueSystem;
+const TextSystem = @import("text_system.zig").TextSystem;
 const Simulation = simulation.Simulation;
 
 pub const panic = std.debug.FullPanic(isolation.on_panic);
 
 const systems = .{
-    PoolSystem, GpuSystem, LayoutSystem, EntitySystem, QueueSystem, FrameSystem,
+    PoolSystem, GpuSystem,      LayoutSystem, EntitySystem, QueueSystem, FrameSystem,
+    TextSystem, ComposerSystem,
 };
 const trace_size_max = 1 << 20;
 
@@ -92,11 +95,20 @@ fn parse(words: []const [:0]const u8) !Arguments {
     return arguments;
 }
 
+/// An event of some systems takes as long as many events of the others.
+fn batch_for(comptime System: type, batch: simulation.Batch) simulation.Batch {
+    var result = batch;
+    if (@hasDecl(System, "events_divisor")) {
+        result.events_per_seed = @max(1, batch.events_per_seed / System.events_divisor);
+    }
+    return result;
+}
+
 fn run(arena: std.mem.Allocator, io: std.Io, arguments: Arguments) !void {
     var checks: std.ArrayList([]const u8) = .empty;
     var digests: std.ArrayList([]const u8) = .empty;
     inline for (systems) |System| {
-        switch (try Simulation(System).run(arena, arguments.batch)) {
+        switch (try Simulation(System).run(arena, batch_for(System, arguments.batch))) {
             .passed => |passed| {
                 try checks.append(arena, "simulation." ++ System.name);
                 inline for (System.checks) |check| {

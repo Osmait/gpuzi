@@ -17,17 +17,27 @@ layout(location = 5) flat out vec4 border_color_out;
 layout(location = 6) flat out uint kind_out;
 
 const uint kind_shadow = 1;
+const uint kind_letter = 2;
 
 void main() {
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
-    // One more pixel than the shape, for its soft edge.
-    float margin = 1.0 + (kind == kind_shadow ? parameters.y : 0.0);
-    vec2 position = bounds.xy - margin + corner * (bounds.zw + 2.0 * margin);
+    half_size = bounds.zw * 0.5;
+    vec2 origin;
+    vec2 position;
+    if (kind >= kind_letter) {
+        // From whole pixels and as large as in the atlas, so every pixel gets exactly one texel.
+        origin = floor(bounds.xy + 0.5);
+        position = origin + corner * parameters.zw;
+    } else {
+        // One more pixel than the shape, for its soft edge.
+        float margin = 1.0 + (kind == kind_shadow ? parameters.y : 0.0);
+        origin = bounds.xy + half_size;
+        position = bounds.xy - margin + corner * (bounds.zw + 2.0 * margin);
+    }
     // Nothing is painted outside the clip, so the quad does not need to reach further.
     position = clamp(position, clip.xy - 1.0, clip.zw + 1.0);
 
-    half_size = bounds.zw * 0.5;
-    local = position - bounds.xy - half_size;
+    local = position - origin;
     clip_out = clip;
     parameters_out = parameters;
     color_out = color;

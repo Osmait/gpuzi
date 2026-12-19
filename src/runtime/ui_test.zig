@@ -77,6 +77,7 @@ const Desk = struct {
         var ui: Ui = try .init(memory.allocator(), .{
             .entities = &.{ .of(Switch, 2), .of(Panel, 1) },
             .limits = .{ .nodes = 16 },
+            .fonts = null,
             .on_refusal = &count_refusal,
         });
         memory.start_running();
@@ -90,7 +91,12 @@ const Desk = struct {
         errdefer queue.deinit(allocator);
         var content: scene.Scene = try .init(allocator, 16);
         errdefer content.deinit(allocator);
-        const target: gpu.Recorder = try .init(allocator, .{ .width = 60, .height = 30 }, 16);
+        const target: gpu.Recorder = try .init(
+            allocator,
+            .{ .width = 60, .height = 30 },
+            16,
+            .smallest,
+        );
         return .{
             .memory = memory,
             .ui = ui,
@@ -256,5 +262,6 @@ fn draw_once(desk: *Desk) !void {
     _ = try view.draw(view.context, .{
         .time_ns = 0,
         .geometry = .{ .size = .{ .width = 60, .height = 30 }, .scale_120 = 120 },
+        .glyphs = &desk.target.glyphs,
     }, &desk.content);
 }

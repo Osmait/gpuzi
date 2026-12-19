@@ -1,10 +1,15 @@
 //! Drives `gpu.FrameSchedule` against a GPU and a compositor that remember who is using what. They
 //! share no code with the schedule: each one only knows its own frames. Their messages arrive in
 //! any order, because Wayland does not promise that a frame it took had finished drawing.
+//!
+//! Each frame also shows some glyphs. `GlyphModel` looks after them.
 
 const std = @import("std");
 const stdx = @import("stdx");
 const gpu = @import("gpu");
+const glyph_model = @import("glyph_model.zig");
+const GlyphModel = glyph_model.GlyphModel;
+const Text = glyph_model.Text;
 
 pub const GpuSystem = struct {
     pub const name = "gpu";
@@ -14,9 +19,11 @@ pub const GpuSystem = struct {
         "swapchain_lifetime",
         "two_frames_pending",
         "device_lost_recovers",
+        "glyph_in_flight_stays",
+        "destruction_is_bounded",
     };
     pub const Event = union(enum) {
-        draw,
+        draw: Text,
         resize: gpu.Size,
         gpu_finishes,
         compositor_takes,
@@ -28,13 +35,14 @@ pub const GpuSystem = struct {
         /// Some call says that the device is gone, and everything it had goes with it.
         device_lost,
         /// The same, while a frame that the compositor was promised was on its way to the GPU.
-        device_lost_while_drawing,
+        device_lost_while_drawing: Text,
         /// The device is lost again before everything was created.
         recovery_fails,
-        /// Everything in progress ends. Afterwards drawing has to be possible.
-        settle,
+        /// Everything in progress ends. Afterwards drawing has to be possible, and a text that does
+        /// not change has to be as complete as it can be after a few frames.
+        settle: Text,
     };
-    pub const Options = struct { window: gpu.Size };
+    pub const Options = struct { window: gpu.Size, glyphs: gpu.Glyphs.Limits };
     pub const Situation = enum {
         waited_for_gpu,
         taken_while_drawing,
@@ -50,10 +58,29 @@ pub const GpuSystem = struct {
         recovery_failed,
         recovered_with_frame_waiting,
         gave_up,
+        text_settled,
+        glyph_found_again,
+        glyph_thrown_away,
+        glyph_empty,
+        glyph_too_large,
+        atlas_full,
+        held_by_late_frame,
+        uploads_full,
+        attempt_repeated,
+        attempt_abandoned,
+        asked_for_another_frame,
+        shared_by_two_frames,
+        glyphs_lost,
     };
 
     /// Attempts in a row before saying that there is no device. Written here again on purpose.
     const attempts_max = 3;
+    /// Swapchains that nobody draws to any more and that cannot be destroyed yet (A11). Nothing
+    /// else is destroyed while the GPU works. Written here again on purpose.
+    const pending_destructions_max = 7;
+    /// For a text that stays the same: it loses room to old frames, or brings its glyphs little by
+    /// little.
+    const frames_to_settle_max = 20;
     /// For a frame whose swapchain no longer exists.
     const gone = std.math.maxInt(u32);
 
@@ -78,10 +105,11 @@ pub const GpuSystem = struct {
     lost: bool = false,
     /// Since the GPU last finished a frame.
     attempt_count: u32 = 0,
+    glyphs: GlyphModel,
     situations: *std.EnumArray(Situation, u64),
 
     pub fn random_options(prng: *stdx.Prng) Options {
-        return .{ .window = random_size(prng) };
+        return .{ .window = random_size(prng), .glyphs = GlyphModel.random_limits(prng) };
     }
 
     fn random_size(prng: *stdx.Prng) gpu.Size {
@@ -90,11 +118,12 @@ pub const GpuSystem = struct {
     }
 
     pub fn init(
-        _: std.mem.Allocator,
+        arena: std.mem.Allocator,
         options: Options,
         situations: *std.EnumArray(Situation, u64),
     ) !GpuSystem {
         return .{
+            .glyphs = try .init(arena, options.glyphs, situations),
             .schedule = .init(options.window),
             .window = options.window,
             .situations = situations,
@@ -103,9 +132,12 @@ pub const GpuSystem = struct {
 
     pub fn random_event(_: *const GpuSystem, prng: *stdx.Prng) Event {
         return switch (prng.below(100)) {
-            0...32 => .draw,
+            0...32 => .{ .draw = .random(prng) },
             33 => .device_lost,
-            34 => if (prng.chance(50)) .device_lost_while_drawing else .recovery_fails,
+            34 => if (prng.chance(50))
+                .{ .device_lost_while_drawing = .random(prng) }
+            else
+                .recovery_fails,
             35...49 => .{ .resize = random_size(prng) },
             50...62 => .gpu_finishes,
             63...74 => .compositor_takes,
@@ -114,7 +146,7 @@ pub const GpuSystem = struct {
             87...94 => .reclaim,
             95...96 => .creation_fails,
             97...98 => .swapchain_turns_stale,
-            else => .settle,
+            else => .{ .settle = .random(prng) },
         };
     }
 
@@ -122,24 +154,29 @@ pub const GpuSystem = struct {
         const one: gpu.Size = .{ .width = 1, .height = 1 };
         return switch (event) {
             .resize => |size| if (std.meta.eql(size, one)) null else .{ .resize = one },
+            .draw => |text| .{ .draw = text.simpler() orelse return null },
+            .settle => |text| .{ .settle = text.simpler() orelse return null },
+            .device_lost_while_drawing => |text| .{
+                .device_lost_while_drawing = text.simpler() orelse return null,
+            },
             else => null,
         };
     }
 
     pub fn apply(system: *GpuSystem, arena: std.mem.Allocator, event: Event) !u64 {
         switch (event) {
-            .draw => try system.draw(arena, .works),
-            .creation_fails, .recovery_fails => try system.draw(arena, .fails),
+            .draw => |text| try system.draw(arena, .works, text),
+            .creation_fails, .recovery_fails => try system.draw(arena, .fails, .{}),
             .device_lost => system.lose_device(),
-            .device_lost_while_drawing => {
-                if (system.schedule.next() == .draw) try system.draw(arena, .works);
+            .device_lost_while_drawing => |text| {
+                if (system.schedule.next() == .draw) try system.draw(arena, .works, text);
                 system.lose_device();
             },
             .resize => |size| {
                 system.window = size;
                 system.schedule.resize(size);
             },
-            .gpu_finishes => _ = system.gpu_finishes(),
+            .gpu_finishes => _ = try system.gpu_finishes(),
             .compositor_takes => _ = system.compositor_takes(.shown),
             .compositor_drops => _ = system.compositor_takes(.dropped),
             .compositor_releases => _ = system.compositor_releases(),
@@ -149,17 +186,25 @@ pub const GpuSystem = struct {
                 system.newest = null;
                 system.situations.getPtr(.stale).* += 1;
             },
-            .settle => try system.settle(),
+            .settle => |text| {
+                try system.settle();
+                try system.settle_text(arena, text);
+            },
         }
         var alive: u64 = 0;
         for (system.swapchains) |swapchain| alive = alive * 2 + @intFromBool(swapchain != null);
-        return alive << 32 | system.schedule.waiting_count;
+        var glyphs: u64 = 0;
+        for (system.glyphs.glyphs.atlases.values) |atlas| {
+            glyphs = glyphs *% 1_000_003 +% atlas.evicted_count *% 64 +% atlas.count;
+        }
+        return alive << 32 ^ glyphs << 8 ^ system.schedule.waiting_count;
     }
 
     fn draw(
         system: *GpuSystem,
         arena: std.mem.Allocator,
         creation: enum { works, fails },
+        text: Text,
     ) !void {
         switch (system.schedule.next()) {
             .wait => return system.explain_wait(),
@@ -180,9 +225,14 @@ pub const GpuSystem = struct {
                 system.newest = request.index;
                 system.schedule.swapchain_created(request.index);
                 system.note_retired(request.old);
+                // All of them but the new one.
+                const pending_count = system.swapchain_count() - 1;
+                if (pending_count > pending_destructions_max) return error.TooManyToDestroy;
             },
             .draw => |frame| {
                 try system.check_draw(frame);
+                // The app gave up, so this same frame is still to be drawn.
+                if (!try system.glyphs.draw(text, frame.slot)) return;
                 try system.frames.append(arena, .{
                     .slot = frame.slot,
                     .swapchain = frame.swapchain,
@@ -223,6 +273,7 @@ pub const GpuSystem = struct {
         if (system.attempt_count == attempts_max) return error.RecoversForever;
         system.attempt_count += 1;
         system.schedule.recovery_started();
+        try system.glyphs.forget();
         if (!works) return system.note(.recovery_failed);
         system.schedule.recovered();
         system.lost = false;
@@ -237,9 +288,11 @@ pub const GpuSystem = struct {
         if (!system.lost) return error.GaveUpWithoutLoss;
         if (system.attempt_count < attempts_max) return error.GaveUpTooSoon;
         system.note(.gave_up);
+        try system.glyphs.forget();
         system.* = .{
             .schedule = .init(system.window),
             .window = system.window,
+            .glyphs = system.glyphs,
             .situations = system.situations,
         };
     }
@@ -285,12 +338,13 @@ pub const GpuSystem = struct {
     }
 
     /// A GPU queue finishes in order.
-    fn gpu_finishes(system: *GpuSystem) bool {
+    fn gpu_finishes(system: *GpuSystem) !bool {
         for (system.frames.items) |*frame| {
             if (!frame.drawing) continue;
             frame.drawing = false;
             system.attempt_count = 0;
             system.schedule.rendered(frame.slot);
+            try system.glyphs.finish(frame.slot);
             return true;
         }
         return false;
@@ -322,7 +376,10 @@ pub const GpuSystem = struct {
     }
 
     fn reclaim(system: *GpuSystem) !bool {
-        const index = system.schedule.reclaim() orelse return false;
+        const index = system.schedule.reclaim() orelse {
+            try system.check_pending_destructions();
+            return false;
+        };
         if (system.swapchains[index] == null) return error.SwapchainDestroyedTwice;
         if (index == system.newest) return error.CurrentSwapchainDestroyed;
         for (system.frames.items) |frame| {
@@ -338,6 +395,18 @@ pub const GpuSystem = struct {
         return true;
     }
 
+    /// What still waits to be destroyed is used by some frame, so it ends when that frame ends.
+    fn check_pending_destructions(system: *const GpuSystem) !void {
+        if (system.lost) return;
+        for (system.swapchains, 0..) |swapchain, index| {
+            if (swapchain == null or system.newest == @as(u32, @intCast(index))) continue;
+            const is_used = for (system.frames.items) |frame| {
+                if (frame.swapchain == index and frame.in_use()) break true;
+            } else false;
+            if (!is_used) return error.SwapchainForgotten;
+        }
+    }
+
     /// With a device that works, one step is enough.
     fn recover_or_give_up(system: *GpuSystem) !void {
         switch (system.schedule.next()) {
@@ -349,7 +418,7 @@ pub const GpuSystem = struct {
 
     /// Nothing is forgotten: at rest, only the last image and the current swapchain remain.
     fn settle(system: *GpuSystem) !void {
-        while (system.gpu_finishes()) {}
+        while (try system.gpu_finishes()) {}
         while (system.compositor_takes(.shown)) {}
         while (system.compositor_releases()) {}
         while (try system.reclaim()) {}
@@ -357,5 +426,22 @@ pub const GpuSystem = struct {
         if (system.swapchain_count() > 2) return error.SwapchainForgotten;
         const stuck = system.schedule.next() == .wait;
         if (stuck and !system.window.is_empty()) return error.StuckAtRest;
+    }
+
+    /// Draws the same text until nothing of it waits for another frame. While one of these frames
+    /// is built, the one before may still be in flight.
+    fn settle_text(system: *GpuSystem, arena: std.mem.Allocator, text: Text) !void {
+        if (system.window.is_empty()) return;
+        if (system.schedule.next() != .draw) try system.draw(arena, .works, text);
+        for (0..frames_to_settle_max) |_| {
+            if (system.schedule.next() != .draw) return error.StuckAtRest;
+            try system.draw(arena, .works, .{ .seed = text.seed, .count = text.count });
+            if (!system.glyphs.wants_more) return system.note(.text_settled);
+            if (system.schedule.next() != .draw) {
+                _ = try system.gpu_finishes();
+                _ = system.compositor_takes(.shown);
+            }
+        }
+        return error.AsksForever;
     }
 };

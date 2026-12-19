@@ -1,0 +1,152 @@
+//! The fonts of an app: those that it names, and those of the computer that have what they lack.
+
+const std = @import("std");
+const core = @import("core");
+const platform = @import("platform");
+const stdx = @import("stdx");
+const text = @import("text");
+const assert = stdx.assert;
+
+pub const Family = struct {
+    /// As Fontconfig knows it. Also says which fonts of the computer go best with `bytes`.
+    name: [:0]const u8,
+    /// From 100, thin, to 900, black. 400 is the usual one.
+    weight: u16 = 400,
+    /// A font that comes with the app, such as `@embedFile("inter.ttf")`. They have to stay. The
+    /// computer gives only the characters that it lacks.
+    bytes: ?[]const u8 = null,
+};
+
+pub const Options = struct {
+    /// A text chooses one by its position in this list.
+    families: []const Family = &.{.{ .name = "sans" }},
+    /// Instead of the fonts of the computer. `families` then only says how many there are.
+    source: ?text.FontSource = null,
+    limits: text.ComposerLimits = .{},
+};
+
+pub const AppFonts = struct {
+    composer: text.Composer,
+    finder: ?platform.FontFinder,
+    families: []Own,
+
+    /// What came with the app for each family.
+    const Own = struct { bytes: ?[]const u8, is_open: bool = false };
+
+    /// Marks the number of a font that came with the app. The rest is its family.
+    const own_first = 0xffff_0000;
+
+    pub const Error = text.Composer.Error || platform.FontFinder.Error;
+
+    /// Takes some 20 ms, most of them in Fontconfig. In place, because its parts keep pointers.
+    pub fn init(fonts: *AppFonts, allocator: std.mem.Allocator, options: Options) Error!void {
+        const count = options.families.len;
+        assert(count > 0);
+        assert(count < std.math.maxInt(u8));
+        fonts.families = try allocator.alloc(Own, count);
+        errdefer allocator.free(fonts.families);
+        var all_have_bytes = true;
+        for (options.families, fonts.families) |family, *own| {
+            own.* = .{ .bytes = family.bytes };
+            all_have_bytes = all_have_bytes and family.bytes != null;
+        }
+        fonts.finder = null;
+        if (options.source == null) {
+            fonts.finder = init_finder(allocator, options) catch |failure| switch (failure) {
+                error.OutOfMemory => return failure,
+                // Then the app has only its own fonts, which is enough if it brought them all.
+                error.NoFontconfig, error.NoFonts => if (all_have_bytes) null else return failure,
+            };
+        }
+        errdefer if (fonts.finder) |*finder| finder.deinit(allocator);
+        const source = options.source orelse
+            text.FontSource{ .context = fonts, .find = &find, .load = &load };
+        try fonts.composer.init(allocator, source, .{
+            .families = @intCast(count),
+            .limits = options.limits,
+        });
+    }
+
+    fn init_finder(
+        allocator: std.mem.Allocator,
+        options: Options,
+    ) platform.FontFinder.Error!platform.FontFinder {
+        const count = options.families.len;
+        const families = try allocator.alloc(platform.FontFamily, count + 1);
+        defer allocator.free(families);
+        for (options.families, families[0..count]) |family, *wanted| {
+            wanted.* = .{ .name = family.name, .weight = family.weight };
+        }
+        families[count] = .{ .name = "emoji" };
+        return .init(allocator, .{
+            .families = families,
+            .files_max = options.limits.fonts.fonts,
+        });
+    }
+
+    pub fn deinit(fonts: *AppFonts, allocator: std.mem.Allocator) void {
+        fonts.composer.deinit(allocator);
+        // After the fonts, which read the files.
+        if (fonts.finder) |*finder| finder.deinit(allocator);
+        allocator.free(fonts.families);
+        fonts.* = undefined;
+    }
+
+    /// For `core.Frame`.
+    pub fn text_maker(fonts: *AppFonts) core.TextMaker {
+        return .{ .context = fonts, .compose = &compose, .measures = &measures };
+    }
+
+    fn compose(
+        context: *anyopaque,
+        bytes: []const u8,
+        family: u8,
+        storage: []text.Glyph,
+    ) error{GlyphsFull}!u32 {
+        const fonts: *AppFonts = @ptrCast(@alignCast(context));
+        return fonts.composer.compose(bytes, family, storage);
+    }
+
+    fn measures(context: *anyopaque, family: u8) text.Measures {
+        const fonts: *const AppFonts = @ptrCast(@alignCast(context));
+        return fonts.composer.measures(family);
+    }
+
+    // The fonts of the computer. For an emoji, first the ones made for that.
+
+    fn find(context: *anyopaque, wanted: text.FontSource.Wanted, previous: ?u32) ?u32 {
+        const fonts: *const AppFonts = @ptrCast(@alignCast(context));
+        const own = fonts.families[wanted.family];
+        // Once it is open, the composer looks in it before it asks here.
+        if (own.bytes != null and !own.is_open) return own_first | @as(u32, wanted.family);
+        const finder = if (fonts.finder) |*some| some else return null;
+        const emoji: u32 = @intCast(fonts.families.len);
+        const is_after_own = previous != null and previous.? >= own_first;
+        var last = if (previous == null or is_after_own) null else unpack(previous.?);
+        if (wanted.is_emoji and (last == null or last.?.family == emoji)) {
+            if (finder.find(emoji, wanted.code, last)) |candidate| return pack(candidate);
+            last = null;
+        }
+        const candidate = finder.find(wanted.family, wanted.code, last) orelse return null;
+        return pack(candidate);
+    }
+
+    fn load(context: *anyopaque, number: u32) ?text.FontFile {
+        const fonts: *AppFonts = @ptrCast(@alignCast(context));
+        if (number >= own_first) {
+            const own = &fonts.families[number - own_first];
+            own.is_open = true;
+            return .{ .bytes = own.bytes.? };
+        }
+        const file = fonts.finder.?.open(unpack(number)) orelse return null;
+        return .{ .bytes = file.bytes, .index = file.index };
+    }
+
+    fn pack(candidate: platform.FontCandidate) u32 {
+        return candidate.family << 16 | candidate.position;
+    }
+
+    fn unpack(number: u32) platform.FontCandidate {
+        return .{ .family = number >> 16, .position = number & 0xffff };
+    }
+};

@@ -134,6 +134,7 @@ pub fn main(init: std.process.Init) !void {
 
     var ui: gpuzi.Ui = try .init(init.gpa, .{
         .entities = &.{ .of(Light, lights_count), .of(Board, 1) },
+        .fonts = null,
     });
     defer ui.deinit(init.gpa);
     var lights: [lights_count]gpuzi.Entity(Light) = undefined;

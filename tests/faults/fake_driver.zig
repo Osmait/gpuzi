@@ -52,6 +52,10 @@ pub const Driver = struct {
     alive: [objects_max]bool = @splat(false),
     /// What each object was created from.
     owners: [objects_max]u32 = @splat(0),
+    /// The side of an image, and the bytes of a buffer.
+    sizes: [objects_max]u32 = @splat(0),
+    /// Which images got something from a buffer.
+    copied: [objects_max]bool = @splat(false),
     /// Number 0 is the null handle.
     created: u32 = 1,
     /// Counting the calls that acquire and present: the one that finds that the window changed.
@@ -69,6 +73,8 @@ pub const Driver = struct {
     devices_created: u32 = 0,
     /// Since the newest device exists.
     present_count: u32 = 0,
+    /// The same: how many different images got something from a buffer.
+    copied_count: u32 = 0,
 
     fn may_fail(name: []const u8) vk.Result {
         if (fails(name)) return .error_out_of_host_memory;
@@ -108,6 +114,7 @@ pub const Driver = struct {
         if (Handle == vk.Device) {
             driver.devices_created += 1;
             driver.present_count = 0;
+            driver.copied_count = 0;
         }
         if (Handle == vk.Device and driver.loss == .device) driver.is_lost = false;
         if (Handle == vk.SurfaceKHR and driver.loss == .surface) driver.is_lost = false;
@@ -190,6 +197,10 @@ const table = [_]Entry{
     .{ "vkGetImageMemoryRequirements", @ptrCast(&get_image_requirements) },
     .{ "vkMapMemory", @ptrCast(&map_memory) },
     .{ "vkAllocateCommandBuffers", @ptrCast(&allocate_commands) },
+    .{ "vkAllocateDescriptorSets", @ptrCast(&allocate_sets) },
+    .{ "vkUpdateDescriptorSets", @ptrCast(&update_sets) },
+    .{ "vkCmdBindDescriptorSets", @ptrCast(&bind_sets) },
+    .{ "vkCmdCopyBufferToImage", @ptrCast(&copy_to_image) },
     .{ "vkCreateGraphicsPipelines", @ptrCast(&create_pipelines) },
     .{ "vkCreateInstance", @ptrCast(&create_instance) },
     .{ "vkDestroyInstance", @ptrCast(&DestroyOwner(vk.Instance, "vkDestroyInstance").call) },
@@ -212,6 +223,8 @@ const table = [_]Entry{
     creates("vkAllocateMemory", vk.PfnAllocateMemory),
     creates("vkCreateBuffer", vk.PfnCreateBuffer),
     creates("vkCreateCommandPool", vk.PfnCreateCommandPool),
+    creates("vkCreateDescriptorPool", vk.PfnCreateDescriptorPool),
+    creates("vkCreateDescriptorSetLayout", vk.PfnCreateDescriptorSetLayout),
     creates("vkCreateFence", vk.PfnCreateFence),
     creates("vkCreateImage", vk.PfnCreateImage),
     creates("vkCreateImageView", vk.PfnCreateImageView),
@@ -221,6 +234,8 @@ const table = [_]Entry{
     destroys("vkFreeMemory", vk.DeviceMemory),
     destroys("vkDestroyBuffer", vk.Buffer),
     destroys("vkDestroyCommandPool", vk.CommandPool),
+    destroys("vkDestroyDescriptorPool", vk.DescriptorPool),
+    destroys("vkDestroyDescriptorSetLayout", vk.DescriptorSetLayout),
     destroys("vkDestroyFence", vk.Fence),
     destroys("vkDestroyImage", vk.Image),
     destroys("vkDestroyImageView", vk.ImageView),
@@ -238,7 +253,7 @@ const table = [_]Entry{
     does_nothing("vkGetQueryPoolResults", vk.PfnGetQueryPoolResults),
     does_nothing("vkCmdResetQueryPool", vk.PfnCmdResetQueryPool),
     does_nothing("vkCmdWriteTimestamp2", vk.PfnCmdWriteTimestamp2),
-    does_nothing("vkCmdPipelineBarrier2", vk.PfnCmdPipelineBarrier2),
+    .{ "vkCmdPipelineBarrier2", @ptrCast(&change_images) },
     does_nothing("vkCmdBeginRendering", vk.PfnCmdBeginRendering),
     does_nothing("vkCmdEndRendering", vk.PfnCmdEndRendering),
     does_nothing("vkCmdSetViewport", vk.PfnCmdSetViewport),
@@ -278,7 +293,11 @@ fn creates(comptime name: []const u8, comptime Function: type) Entry {
                 if (info.old_swapchain != .null) Driver.check_alive(info.old_swapchain, name);
             }
             const result = Driver.may_fail(name);
-            if (result == .success) out.* = Driver.create(Handle, owner_number(owner));
+            if (result != .success) return result;
+            out.* = Driver.create(Handle, owner_number(owner));
+            const size = &driver.sizes[to_number(out.*)];
+            if (Handle == vk.Image) size.* = info.extent.width;
+            if (Handle == vk.Buffer) size.* = @intCast(info.size);
             return result;
         }
     };
@@ -428,6 +447,96 @@ fn allocate_commands(
     const result = Driver.may_fail("vkAllocateCommandBuffers");
     if (result == .success) out[0] = Driver.part_of(vk.CommandBuffer, info.command_pool);
     return result;
+}
+
+/// Like the command buffers, they belong to their pool.
+fn allocate_sets(
+    _: vk.Device,
+    info: *const vk.DescriptorSetAllocateInfo,
+    out: [*]vk.DescriptorSet,
+) callconv(vk.vulkan_call_conv) vk.Result {
+    const name = "vkAllocateDescriptorSets";
+    Driver.check_alive(info.descriptor_pool, name);
+    for (info.p_set_layouts[0..info.descriptor_set_count]) |layout| {
+        Driver.check_alive(layout, name);
+    }
+    const result = Driver.may_fail(name);
+    if (result == .success) out[0] = Driver.part_of(vk.DescriptorSet, info.descriptor_pool);
+    return result;
+}
+
+fn update_sets(
+    _: vk.Device,
+    count: u32,
+    writes: ?[*]const vk.WriteDescriptorSet,
+    _: u32,
+    _: ?[*]const vk.CopyDescriptorSet,
+) callconv(vk.vulkan_call_conv) void {
+    for (writes.?[0..count]) |write| {
+        Driver.check_alive(write.dst_set, "vkUpdateDescriptorSets");
+        Driver.check_alive(write.p_image_info.?[0].image_view, "vkUpdateDescriptorSets");
+    }
+}
+
+fn bind_sets(
+    command: vk.CommandBuffer,
+    _: vk.PipelineBindPoint,
+    layout: vk.PipelineLayout,
+    _: u32,
+    count: u32,
+    sets: [*]const vk.DescriptorSet,
+    _: u32,
+    _: ?[*]const u32,
+) callconv(vk.vulkan_call_conv) void {
+    Driver.check_alive(command, "vkCmdBindDescriptorSets");
+    Driver.check_alive(layout, "vkCmdBindDescriptorSets");
+    for (sets[0..count]) |set| Driver.check_alive(set, "vkCmdBindDescriptorSets");
+}
+
+/// Every region has to lie inside the buffer and inside the image. Both atlases are square.
+fn copy_to_image(
+    command: vk.CommandBuffer,
+    buffer: vk.Buffer,
+    image: vk.Image,
+    _: vk.ImageLayout,
+    count: u32,
+    regions: [*]const vk.BufferImageCopy,
+) callconv(vk.vulkan_call_conv) void {
+    const name = "vkCmdCopyBufferToImage";
+    Driver.check_alive(command, name);
+    Driver.check_alive(buffer, name);
+    Driver.check_alive(image, name);
+    const side = driver.sizes[to_number(image)];
+    for (regions[0..count]) |region| {
+        const extent = region.image_extent;
+        if (extent.width == 0 or extent.height == 0) blame(name);
+        if (@as(u32, @intCast(region.image_offset.x)) + extent.width > side) blame(name);
+        if (@as(u32, @intCast(region.image_offset.y)) + extent.height > side) blame(name);
+        const bytes = extent.width * extent.height;
+        if (region.buffer_offset + bytes > driver.sizes[to_number(buffer)]) blame(name);
+    }
+    const copied = &driver.copied[to_number(image)];
+    if (!copied.*) driver.copied_count += 1;
+    copied.* = true;
+}
+
+/// An atlas that changes from an unknown layout may lose every glyph it has. Real drivers often
+/// keep them, so no picture would show it.
+fn change_images(
+    command: vk.CommandBuffer,
+    info: *const vk.DependencyInfo,
+) callconv(vk.vulkan_call_conv) void {
+    const name = "vkCmdPipelineBarrier2";
+    Driver.check_alive(command, name);
+    const count = info.image_memory_barrier_count;
+    if (count == 0) return;
+    for (info.p_image_memory_barriers.?[0..count]) |barrier| {
+        Driver.check_alive(barrier.image, name);
+        const number = to_number(barrier.image);
+        // The image of a swapchain is drawn again from nothing.
+        if (number >= objects_max) continue;
+        if (barrier.old_layout == .undefined and driver.copied[number]) blame(name);
+    }
 }
 
 fn map_memory(

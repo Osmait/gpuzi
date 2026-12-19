@@ -230,7 +230,7 @@ pub const QueueSystem = struct {
         app.* = .{
             .queue = try .init(arena, options.events_max),
             .window = .{ .queue = &app.queue },
-            .target = try .init(arena, .{ .width = 4, .height = 4 }, 1),
+            .target = try .init(arena, .{ .width = 4, .height = 4 }, 1, .smallest),
             .content = try .init(arena, 1),
             .loop = .{
                 .window = &app.window,

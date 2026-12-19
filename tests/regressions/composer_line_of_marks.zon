@@ -1,0 +1,6 @@
+.{
+    .system = "composer",
+    .failure = "error: LineEndsElsewhere",
+    .options = .{ .files_count = 3, .characters = 4096 },
+    .events = .{.{ .compose = .{ .seed = 2534191405, .parts = 3 } }},
+}

@@ -45,7 +45,7 @@ pub fn main(init: std.process.Init) !void {
         },
         .unfinished_view => {
             var store: core.Store = try .init(arena, &.{.of(Unfinished, 1)});
-            var builder: core.Builder = try .init(arena, 4);
+            var builder: core.Builder = try .init(arena, 4, 1);
             const view = (try store.create(Unfinished, .{})).view();
             const source = store.source();
             try source.describe(source.context, view, &builder);

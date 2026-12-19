@@ -1639,4 +1639,148 @@ const cases = [_]Case{
             },
         },
     },
+    .{
+        .name = "a maximum also limits the automatic minimum",
+        .available = .{ .width = 50, .height = 20 },
+        .nodes = &.{
+            .{
+                .parent = none,
+                .style = .{ .direction = .row },
+                .rect = .{ .x = 0, .y = 0, .width = 50, .height = 20 },
+            },
+            .{
+                .parent = 0,
+                .style = .{
+                    .max_width = .{ .points = 30 },
+                    .content = .{ .width = 40, .height = 10 },
+                },
+                .rect = .{ .x = 0, .y = 0, .width = 30, .height = 20 },
+            },
+            .{
+                .parent = 0,
+                .style = .{ .width = .{ .points = 40 } },
+                .rect = .{ .x = 30, .y = 0, .width = 20, .height = 20 },
+            },
+        },
+    },
+    .{
+        .name = "insets that cross each other leave no room",
+        .available = .{ .width = 100, .height = 100 },
+        .nodes = &.{
+            .{
+                .parent = none,
+                .style = .{},
+                .rect = .{ .x = 0, .y = 0, .width = 100, .height = 100 },
+            },
+            .{
+                .parent = 0,
+                .style = .{
+                    .position = .absolute,
+                    .width = .{ .points = 20 },
+                    .height = .{ .points = 20 },
+                    .inset = .{
+                        .left = .{ .points = 60 },
+                        .top = .{ .points = 60 },
+                        .right = .{ .points = 60 },
+                        .bottom = .{ .points = 60 },
+                    },
+                    .margin_auto = .all,
+                },
+                .rect = .{ .x = 60, .y = 50, .width = 20, .height = 20 },
+            },
+        },
+    },
+    .{
+        .name = "a centered absolute box that does not fit",
+        .available = .{ .width = 100, .height = 100 },
+        .nodes = &.{
+            .{
+                .parent = none,
+                .style = .{},
+                .rect = .{ .x = 0, .y = 0, .width = 100, .height = 100 },
+            },
+            .{
+                .parent = 0,
+                .style = .{
+                    .position = .absolute,
+                    .width = .{ .points = 140 },
+                    .height = .{ .points = 140 },
+                    .inset = .{
+                        .left = .{ .points = 0 },
+                        .top = .{ .points = 0 },
+                        .right = .{ .points = 0 },
+                        .bottom = .{ .points = 0 },
+                    },
+                    .margin_auto = .all,
+                },
+                .rect = .{ .x = 0, .y = -20, .width = 140, .height = 140 },
+            },
+        },
+    },
+    .{
+        .name = "an absolute box without insets and space between",
+        .available = .{ .width = 100, .height = 100 },
+        .nodes = &.{
+            .{
+                .parent = none,
+                .style = .{ .direction = .row, .justify_content = .space_between },
+                .rect = .{ .x = 0, .y = 0, .width = 100, .height = 100 },
+            },
+            .{
+                .parent = 0,
+                .style = .{
+                    .position = .absolute,
+                    .width = .{ .points = 20 },
+                    .height = .{ .points = 20 },
+                },
+                .rect = .{ .x = 0, .y = 0, .width = 20, .height = 20 },
+            },
+        },
+    },
+    .{
+        .name = "an absolute box without insets and space around",
+        .available = .{ .width = 100, .height = 100 },
+        .nodes = &.{
+            .{
+                .parent = none,
+                .style = .{ .direction = .row, .justify_content = .space_around },
+                .rect = .{ .x = 0, .y = 0, .width = 100, .height = 100 },
+            },
+            .{
+                .parent = 0,
+                .style = .{
+                    .position = .absolute,
+                    .width = .{ .points = 20 },
+                    .height = .{ .points = 20 },
+                },
+                .rect = .{ .x = 40, .y = 0, .width = 20, .height = 20 },
+            },
+        },
+    },
+    .{
+        .name = "a basis in points is a height that percentages can use",
+        .available = .{ .width = 100, .height = 100 },
+        .nodes = &.{
+            .{
+                .parent = none,
+                .style = .{ .direction = .row, .align_items = .start },
+                .rect = .{ .x = 0, .y = 0, .width = 100, .height = 100 },
+            },
+            .{
+                .parent = 0,
+                .style = .{},
+                .rect = .{ .x = 0, .y = 0, .width = 30, .height = 40 },
+            },
+            .{
+                .parent = 1,
+                .style = .{ .width = .{ .points = 30 }, .basis = .{ .points = 40 } },
+                .rect = .{ .x = 0, .y = 0, .width = 30, .height = 40 },
+            },
+            .{
+                .parent = 2,
+                .style = .{ .width = .{ .points = 10 }, .height = .{ .percent = 50 } },
+                .rect = .{ .x = 0, .y = 0, .width = 10, .height = 20 },
+            },
+        },
+    },
 };

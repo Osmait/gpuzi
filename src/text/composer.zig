@@ -1,0 +1,468 @@
+//! From bytes to glyphs: splits a text where the direction, the script or the font changes, gives
+//! each piece to HarfBuzz, and writes down where its lines may end.
+//!
+//! Nothing that a text may contain is an error. What no font has is drawn as an empty box.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const fonts_zig = @import("fonts.zig");
+const glyph_store = @import("glyph_store.zig");
+const Bidi = @import("bidi.zig").Bidi;
+const FontFile = fonts_zig.FontFile;
+const FontId = fonts_zig.FontId;
+const Fonts = fonts_zig.Fonts;
+const Glyph = glyph_store.Glyph;
+const Grapheme = @import("grapheme.zig").Grapheme;
+const Graphemes = @import("grapheme.zig").Graphemes;
+const LineBreak = @import("line_break.zig").LineBreak;
+const LineBreaks = @import("line_break.zig").LineBreaks;
+const Measures = fonts_zig.Measures;
+const Run = @import("bidi.zig").Run;
+const ScriptRun = @import("script.zig").ScriptRun;
+const Scripts = @import("script.zig").Scripts;
+const Utf8 = @import("utf8.zig").Utf8;
+const is_emoji = @import("emoji.zig").is_emoji;
+const assert = stdx.assert;
+
+/// A tab is this many spaces, wherever it is.
+const spaces_per_tab = 4;
+
+/// Answers about characters that the first font of a family lacks. They repeat a lot.
+const answers_count = 1_024;
+
+/// Who knows the fonts of the computer. A candidate is a number that only it understands, and it
+/// has to give the same answers until the end.
+pub const FontSource = struct {
+    context: *anyopaque,
+    /// The best font for a character, after `previous` if there is one.
+    find: *const fn (context: *anyopaque, wanted: Wanted, previous: ?u32) ?u32,
+    /// The bytes have to stay. Null when the file is gone.
+    load: *const fn (context: *anyopaque, candidate: u32) ?FontFile,
+
+    pub const Wanted = struct { family: u8, code: u21, is_emoji: bool };
+};
+
+pub const Limits = struct {
+    fonts: fonts_zig.Limits = .{},
+    /// Characters of one paragraph. A longer one is read as if it ended there.
+    characters: u32 = 16_384,
+};
+
+const Opened = struct { candidate: u32, font: FontId };
+const Answer = struct { wanted: ?FontSource.Wanted = null, font: FontId = undefined };
+
+/// What goes to HarfBuzz in one call.
+const Piece = struct {
+    offset: u32,
+    size: u32,
+    level: u8,
+    script: [4]u8,
+    font: FontId,
+};
+
+pub const Composer = struct {
+    fonts: Fonts,
+    source: FontSource,
+    bidi: Bidi,
+    /// The first font of each family.
+    families: []FontId,
+    opened: []Opened,
+    opened_count: u32 = 0,
+    answers: *[answers_count]Answer,
+
+    pub const Error = error{ OutOfMemory, NoFont };
+    pub const Options = struct { families: u8, limits: Limits = .{} };
+
+    /// In place, because FreeType keeps pointers to it. Every family needs one font at least.
+    pub fn init(
+        composer: *Composer,
+        allocator: std.mem.Allocator,
+        source: FontSource,
+        options: Options,
+    ) Error!void {
+        assert(options.families > 0);
+        const limits = options.limits;
+        assert(limits.characters >= fonts_zig.piece_size_max);
+        composer.source = source;
+        composer.opened_count = 0;
+        try composer.fonts.init(allocator, limits.fonts);
+        errdefer composer.fonts.deinit(allocator);
+        composer.bidi = try .init(allocator, limits.characters);
+        errdefer composer.bidi.deinit(allocator);
+        composer.families = try allocator.alloc(FontId, options.families);
+        errdefer allocator.free(composer.families);
+        composer.opened = try allocator.alloc(Opened, limits.fonts.fonts);
+        errdefer allocator.free(composer.opened);
+        composer.answers = try allocator.create([answers_count]Answer);
+        errdefer allocator.destroy(composer.answers);
+        @memset(composer.answers, .{});
+        for (composer.families, 0..) |*font, family| {
+            const wanted: FontSource.Wanted = .{
+                .family = @intCast(family),
+                .code = 'a',
+                .is_emoji = false,
+            };
+            font.* = composer.open_for(wanted) orelse return error.NoFont;
+        }
+    }
+
+    pub fn deinit(composer: *Composer, allocator: std.mem.Allocator) void {
+        allocator.destroy(composer.answers);
+        allocator.free(composer.opened);
+        allocator.free(composer.families);
+        composer.bidi.deinit(allocator);
+        composer.fonts.deinit(allocator);
+        composer.* = undefined;
+    }
+
+    /// Of the lines of a family, also when a piece of one comes from another font.
+    pub fn measures(composer: *const Composer, family: u8) Measures {
+        return composer.fonts.measures(composer.first_font(family));
+    }
+
+    /// An app may name a family that it did not give. It gets the first one.
+    fn first_font(composer: *const Composer, family: u8) FontId {
+        return composer.families[if (family < composer.families.len) family else 0];
+    }
+
+    /// Writes the glyphs in the order in which they are read, and returns how many.
+    pub fn compose(
+        composer: *Composer,
+        bytes: []const u8,
+        family: u8,
+        storage: []Glyph,
+    ) error{GlyphsFull}!u32 {
+        assert(bytes.len <= std.math.maxInt(u32));
+        var writer: Writer = .{ .storage = storage };
+        var rest = bytes;
+        while (rest.len > 0) {
+            const paragraph = composer.next_paragraph(rest);
+            try composer.compose_paragraph(paragraph, family, &writer);
+            rest = rest[paragraph.len..];
+        }
+        return writer.count;
+    }
+
+    /// The first paragraph, or as much of it as fits. `bidi` is then about it.
+    fn next_paragraph(composer: *Composer, bytes: []const u8) []const u8 {
+        if (composer.bidi.analyze(bytes, .automatic)) |paragraph| {
+            return bytes[0..paragraph.size];
+        } else |failure| switch (failure) {
+            error.ParagraphTooLong => {},
+        }
+        // No more bytes than characters may be, so this always fits.
+        const limit = @min(bytes.len, composer.bidi.levels.len);
+        const cut = bytes[0..whole_characters(bytes, @intCast(limit))];
+        const paragraph = composer.bidi.analyze(cut, .automatic) catch unreachable;
+        return cut[0..paragraph.size];
+    }
+
+    fn compose_paragraph(
+        composer: *Composer,
+        paragraph: []const u8,
+        family: u8,
+        writer: *Writer,
+    ) error{GlyphsFull}!void {
+        var walk: Walk = .init(&composer.bidi, paragraph);
+        writer.start(paragraph, composer.bidi.paragraph.level);
+        var piece: ?Piece = null;
+        while (walk.next()) |part| {
+            const control = control_at(paragraph, part.grapheme.offset);
+            if (control) |kind| {
+                if (piece) |ended| try composer.shape(paragraph, ended, family, writer);
+                piece = null;
+                const space = composer.space_of(family);
+                try writer.add_control(space, kind, part.grapheme.offset, part.level);
+                continue;
+            }
+            const before = if (piece) |open| open.font else null;
+            const font = composer.choose(paragraph, part.grapheme, family, before);
+            if (piece) |*open| {
+                const size = open.size + part.grapheme.size;
+                const goes_on = open.font == font and open.level == part.level and
+                    std.mem.eql(u8, &open.script, &part.script) and
+                    size <= fonts_zig.piece_size_max;
+                if (goes_on) {
+                    open.size = size;
+                    continue;
+                }
+                try composer.shape(paragraph, open.*, family, writer);
+            }
+            piece = .{
+                .offset = part.grapheme.offset,
+                .size = part.grapheme.size,
+                .level = part.level,
+                .script = part.script,
+                .font = font,
+            };
+        }
+        if (piece) |ended| try composer.shape(paragraph, ended, family, writer);
+        writer.end();
+    }
+
+    /// One character may have any number of marks, so a piece with only one may still be too long.
+    fn shape(
+        composer: *Composer,
+        paragraph: []const u8,
+        piece: Piece,
+        family: u8,
+        writer: *Writer,
+    ) error{GlyphsFull}!void {
+        var offset = piece.offset;
+        const end = piece.offset + piece.size;
+        while (offset < end) {
+            const limit = @min(end - offset, fonts_zig.piece_size_max);
+            const size = whole_characters(paragraph[offset..end], limit);
+            const is_right_to_left = piece.level % 2 == 1;
+            const shaped = composer.fonts.shape(piece.font, .{
+                .text = paragraph,
+                .offset = offset,
+                .size = size,
+                .direction = if (is_right_to_left) .right_to_left else .left_to_right,
+                .script = piece.script,
+            });
+            const count = shaped.count();
+            if (count == 0) {
+                // Marks that nobody sees, in a font without a space. Their line exists anyway.
+                const space = composer.space_of(family);
+                try writer.add_control(space, .invisible, offset, piece.level);
+            }
+            for (0..count) |index| {
+                const position: u32 = @intCast(index);
+                // They come as they are seen, and are kept as they are read.
+                const seen = if (is_right_to_left) count - 1 - position else position;
+                const glyph = shaped.glyph(seen);
+                try writer.add(glyph, piece.font, piece.level);
+            }
+            offset += size;
+        }
+    }
+
+    /// The glyph of a space, for what takes room and shows nothing.
+    fn space_of(composer: *Composer, family: u8) Space {
+        const font = composer.first_font(family);
+        const shaped = composer.fonts.shape(font, .{
+            .text = " ",
+            .offset = 0,
+            .size = 1,
+            .direction = .left_to_right,
+            .script = "Zyyy".*,
+        });
+        // A font without a space gives an empty box, which is not drawn either.
+        const glyph = shaped.glyph(0);
+        return .{ .font = font, .index = glyph.index, .advance = glyph.advance };
+    }
+
+    // Which font draws a character.
+
+    /// The first character decides: HarfBuzz joins a letter with its marks when the font can.
+    fn choose(
+        composer: *Composer,
+        paragraph: []const u8,
+        grapheme: Grapheme,
+        family: u8,
+        before: ?FontId,
+    ) FontId {
+        const bytes = paragraph[grapheme.offset..][0..grapheme.size];
+        var reader: Utf8 = .init(bytes);
+        const code = reader.next().?.code;
+        // Spaces stay with what is before them, so that a phrase is one piece.
+        if (is_space(code)) if (before) |font| {
+            if (composer.fonts.has_character(font, code)) return font;
+        };
+        const wanted: FontSource.Wanted = .{
+            .family = if (family < composer.families.len) family else 0,
+            .code = code,
+            .is_emoji = is_emoji(bytes),
+        };
+        const first = composer.first_font(family);
+        if (!wanted.is_emoji and composer.fonts.has_character(first, code)) return first;
+
+        const answer = &composer.answers[hash_of(wanted) % answers_count];
+        if (answer.wanted) |known| if (std.meta.eql(known, wanted)) return answer.font;
+        answer.* = .{ .wanted = wanted, .font = composer.open_for(wanted) orelse first };
+        return answer.font;
+    }
+
+    /// Null when nobody has it, when the files cannot be read or when no more fonts fit.
+    fn open_for(composer: *Composer, wanted: FontSource.Wanted) ?FontId {
+        const source = composer.source;
+        var previous: ?u32 = null;
+        // A font that cannot be opened leaves its turn to the next one. There may be hundreds.
+        for (0..8) |_| {
+            const candidate = source.find(source.context, wanted, previous) orelse return null;
+            for (composer.opened[0..composer.opened_count]) |opened| {
+                if (opened.candidate == candidate) return opened.font;
+            }
+            previous = candidate;
+            const file = source.load(source.context, candidate) orelse continue;
+            const font = composer.fonts.open(file) catch |failure| switch (failure) {
+                error.BadFont => continue,
+                error.TooManyFonts, error.OutOfMemory => return null,
+            };
+            composer.opened[composer.opened_count] = .{ .candidate = candidate, .font = font };
+            composer.opened_count += 1;
+            return font;
+        }
+        return null;
+    }
+};
+
+fn hash_of(wanted: FontSource.Wanted) u32 {
+    const number = @as(u32, wanted.code) << 1 | @intFromBool(wanted.is_emoji);
+    return (number ^ @as(u32, wanted.family) << 24) *% 0x9e37_79b1 >> 16;
+}
+
+/// As many bytes as possible, at least one character, and none cut in two.
+fn whole_characters(bytes: []const u8, limit: u32) u32 {
+    assert(bytes.len > 0);
+    assert(limit >= 4 or limit == bytes.len);
+    if (limit == bytes.len) return limit;
+    var size = limit;
+    // At most three bytes follow the first one of a character. If there are more, it is not text.
+    for (0..3) |_| {
+        if (bytes[size] & 0xc0 != 0x80) return size;
+        size -= 1;
+    }
+    return if (bytes[size] & 0xc0 != 0x80) size else limit;
+}
+
+const Control = enum { tab, invisible };
+
+/// What has no shape: the end of a line, a tab, and marks that only give orders.
+fn control_at(paragraph: []const u8, offset: u32) ?Control {
+    var reader: Utf8 = .init(paragraph[offset..]);
+    return switch (reader.next().?.code) {
+        '\t' => .tab,
+        0...8, 10...0x1f, 0x7f...0x9f, 0x200b, 0x2028...0x202e, 0x2066...0x2069 => .invisible,
+        else => null,
+    };
+}
+
+/// At the end of a line they take no room.
+fn is_space(code: u21) bool {
+    return switch (code) {
+        ' ', 0x1680, 0x2000...0x2006, 0x2008...0x200a, 0x205f, 0x3000 => true,
+        else => false,
+    };
+}
+
+/// Goes over what a person takes for characters, with the direction and the script of each one.
+const Walk = struct {
+    graphemes: Graphemes,
+    levels: Bidi.LevelRuns,
+    level: ?Run,
+    scripts: Scripts,
+    script: ?ScriptRun,
+
+    const Part = struct { grapheme: Grapheme, level: u8, script: [4]u8 };
+
+    fn init(bidi: *const Bidi, paragraph: []const u8) Walk {
+        var walk: Walk = .{
+            .graphemes = .init(paragraph),
+            .levels = bidi.level_runs(),
+            .level = null,
+            .scripts = .init(paragraph),
+            .script = null,
+        };
+        walk.level = walk.levels.next();
+        walk.script = walk.scripts.next();
+        return walk;
+    }
+
+    fn next(walk: *Walk) ?Part {
+        const grapheme = walk.graphemes.next() orelse return null;
+        while (walk.level.?.offset + walk.level.?.size <= grapheme.offset) {
+            walk.level = walk.levels.next();
+        }
+        while (walk.script.?.offset + walk.script.?.size <= grapheme.offset) {
+            walk.script = walk.scripts.next();
+        }
+        var script: [4]u8 = undefined;
+        std.mem.writeInt(u32, &script, walk.script.?.tag(), .big);
+        return .{ .grapheme = grapheme, .level = walk.level.?.level, .script = script };
+    }
+};
+
+const Space = struct { font: FontId, index: u32, advance: f32 };
+
+/// Adds glyphs in order, and marks the ones after which a line may end.
+const Writer = struct {
+    storage: []Glyph,
+    count: u32 = 0,
+    /// Of the first glyph of the paragraph.
+    first: u32 = 0,
+    paragraph: []const u8 = "",
+    breaks: LineBreaks = undefined,
+    break_next: ?LineBreak = null,
+    is_right_to_left: bool = false,
+
+    fn start(writer: *Writer, paragraph: []const u8, level: u8) void {
+        writer.first = writer.count;
+        writer.paragraph = paragraph;
+        writer.breaks = .init(paragraph);
+        writer.break_next = writer.breaks.next();
+        writer.is_right_to_left = level % 2 == 1;
+    }
+
+    fn add(writer: *Writer, shaped: fonts_zig.Glyph, font: FontId, level: u8) !void {
+        assert(shaped.cluster < writer.paragraph.len);
+        var reader: Utf8 = .init(writer.paragraph[shaped.cluster..]);
+        try writer.put(shaped.cluster, .{
+            .name = .{ .index = @intCast(shaped.index), .font = @backingInt(font) },
+            .advance = shaped.advance,
+            .x = to_parts(shaped.x),
+            .y = to_parts(shaped.y),
+            .flags = .{ .is_space = is_space(reader.next().?.code) },
+            .level = level,
+        });
+    }
+
+    fn add_control(
+        writer: *Writer,
+        space: Space,
+        control: Control,
+        offset: u32,
+        level: u8,
+    ) error{GlyphsFull}!void {
+        try writer.put(offset, .{
+            .name = .{ .index = @intCast(space.index), .font = @backingInt(space.font) },
+            .advance = if (control == .tab) space.advance * spaces_per_tab else 0,
+            .x = 0,
+            .y = 0,
+            .flags = .{ .is_space = true },
+            .level = level,
+        });
+    }
+
+    fn put(writer: *Writer, offset: u32, glyph: Glyph) error{GlyphsFull}!void {
+        writer.pass_breaks(offset);
+        if (writer.count == writer.storage.len) return error.GlyphsFull;
+        writer.storage[writer.count] = glyph;
+        writer.storage[writer.count].flags.is_right_to_left = writer.is_right_to_left;
+        writer.count += 1;
+    }
+
+    /// What starts at `offset` starts a line if there is a break there. A break inside of what one
+    /// glyph draws is lost, unless the line has to end.
+    fn pass_breaks(writer: *Writer, offset: u32) void {
+        while (writer.break_next) |found| {
+            if (found.offset > offset) return;
+            writer.break_next = writer.breaks.next();
+            if (writer.count == writer.first) continue;
+            const flags = &writer.storage[writer.count - 1].flags;
+            if (found.mandatory) flags.must_end = true;
+            if (found.offset == offset) flags.may_end = true;
+        }
+    }
+
+    fn end(writer: *Writer) void {
+        writer.pass_breaks(@intCast(writer.paragraph.len));
+        assert(writer.break_next == null);
+    }
+};
+
+fn to_parts(em: f32) i16 {
+    const parts = @round(em * glyph_store.parts_per_em);
+    return @intFromFloat(std.math.clamp(parts, std.math.minInt(i16), std.math.maxInt(i16)));
+}

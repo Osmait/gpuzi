@@ -7,7 +7,10 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const Buffer = @import("device.zig").Buffer;
 const Device = @import("device.zig").Device;
+const GlyphTextures = @import("glyph_textures.zig").GlyphTextures;
+const Glyphs = @import("glyphs.zig").Glyphs;
 const Size = @import("frame_schedule.zig").Size;
+const Upload = @import("glyphs.zig").Upload;
 const color_range = @import("device.zig").color_range;
 const create_pipeline = @import("pipeline.zig").create_pipeline;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
@@ -23,6 +26,11 @@ const instance_memory = [_]vk.MemoryPropertyFlags{
     .{ .host_visible = true, .host_coherent = true },
 };
 
+/// The GPU copies from here once, so its own memory would win nothing.
+const staging_memory = [_]vk.MemoryPropertyFlags{
+    .{ .host_visible = true, .host_coherent = true },
+};
+
 pub const Target = struct {
     image: vk.Image,
     view: vk.ImageView,
@@ -35,6 +43,8 @@ pub const Target = struct {
 
 const FrameResources = struct {
     instances: Buffer = .{},
+    /// The pixels of the glyphs that are new in this frame.
+    staging: Buffer = .{},
     command: ?vk.CommandBuffer = null,
     fence: vk.Fence = .null,
 };
@@ -45,14 +55,27 @@ pub const Renderer = struct {
     pipeline: vk.Pipeline = .null,
     commands: vk.CommandPool = .null,
     queries: vk.QueryPool = .null,
+    textures: ?GlyphTextures = null,
     frames: [frames_in_flight]FrameResources = @splat(.{}),
 
-    pub fn init(device: *const Device, format: vk.Format, capacity: u32) !Renderer {
-        assert(capacity > 0);
+    pub const Options = struct { primitives_max: u32, glyphs: Glyphs.Limits };
+
+    /// What a frame shows, from back to front, and the new glyphs that it needs for that.
+    pub const Content = struct {
+        background: scene.Color,
+        primitives: []const scene.Primitive,
+        uploads: []const Upload,
+    };
+
+    pub fn init(device: *const Device, format: vk.Format, options: Options) !Renderer {
+        assert(options.primitives_max > 0);
         var renderer: Renderer = .{ .device = device };
         errdefer renderer.deinit();
         const handle = device.handle;
+        renderer.textures = try .init(device, options.glyphs);
         renderer.layout = try handle.createPipelineLayout(&.{
+            .set_layout_count = 1,
+            .p_set_layouts = &.{renderer.textures.?.set_layout},
             .push_constant_range_count = 1,
             .p_push_constant_ranges = &.{.{
                 .stage_flags = .{ .vertex = true },
@@ -71,14 +94,20 @@ pub const Renderer = struct {
                 .query_count = timestamps_per_frame * frames_in_flight,
             }, null);
         }
-        for (&renderer.frames) |*frame| try renderer.init_frame(frame, capacity);
+        for (&renderer.frames) |*frame| try renderer.init_frame(frame, options);
         return renderer;
     }
 
-    fn init_frame(renderer: *Renderer, frame: *FrameResources, capacity: u32) !void {
+    fn init_frame(renderer: *Renderer, frame: *FrameResources, options: Options) !void {
         const device = renderer.device;
-        const size = capacity * @sizeOf(scene.Primitive);
+        const size = options.primitives_max * @sizeOf(scene.Primitive);
         frame.instances = try .init(device, size, .{ .vertex_buffer = true }, &instance_memory);
+        frame.staging = try .init(
+            device,
+            options.glyphs.upload_bytes,
+            .{ .transfer_src = true },
+            &staging_memory,
+        );
         var command: [1]vk.CommandBuffer = undefined;
         try device.handle.allocateCommandBuffers(&.{
             .command_pool = renderer.commands,
@@ -95,26 +124,27 @@ pub const Renderer = struct {
         const handle = renderer.device.handle;
         for (&renderer.frames) |*frame| {
             handle.destroyFence(frame.fence, null);
+            frame.staging.deinit(renderer.device);
             frame.instances.deinit(renderer.device);
         }
         handle.destroyQueryPool(renderer.queries, null);
         handle.destroyCommandPool(renderer.commands, null);
         handle.destroyPipeline(renderer.pipeline, null);
         handle.destroyPipelineLayout(renderer.layout, null);
+        if (renderer.textures) |*textures| textures.deinit(renderer.device);
         renderer.* = undefined;
     }
 
-    /// The slot must be free: its previous frame was seen finished by `wait`.
-    pub fn draw(
-        renderer: *Renderer,
-        slot: u32,
-        target: Target,
-        background: scene.Color,
-        content: []const scene.Primitive,
-    ) !void {
+    /// Where the pixels of new glyphs go before drawing. The slot must be free.
+    pub fn staging(renderer: *const Renderer, slot: u32) []u8 {
+        return renderer.frames[slot].staging.bytes;
+    }
+
+    /// The slot must be free: its previous frame was seen finished by `wait` or `is_finished`.
+    pub fn draw(renderer: *Renderer, slot: u32, target: Target, content: Content) !void {
         assert(!target.size.is_empty());
         const frame = &renderer.frames[slot];
-        const bytes = std.mem.sliceAsBytes(content);
+        const bytes = std.mem.sliceAsBytes(content.primitives);
         assert(bytes.len <= frame.instances.bytes.len);
         @memcpy(frame.instances.bytes[0..bytes.len], bytes);
 
@@ -126,8 +156,11 @@ pub const Renderer = struct {
             command.resetQueryPool(renderer.queries, query, timestamps_per_frame);
             command.writeTimestamp2(.{ .top_of_pipe = true }, renderer.queries, query);
         }
+        const textures = &renderer.textures.?;
+        textures.record_uploads(command, frame.staging.handle, content.uploads);
         prepare_target(command, target.image);
-        renderer.record(command, frame, target, background, @intCast(content.len));
+        const count: u32 = @intCast(content.primitives.len);
+        renderer.record(command, frame, target, content.background, count);
         switch (target.after) {
             .copy_to => |buffer| copy_target(command, target, buffer),
             .present => prepare_present(command, target.image),
@@ -137,6 +170,7 @@ pub const Renderer = struct {
         }
         try command.endCommandBuffer();
         try submit(renderer.device, command, target, frame.fence);
+        textures.is_ready = true;
     }
 
     fn record(
@@ -179,6 +213,8 @@ pub const Renderer = struct {
             command.pushConstants(renderer.layout, stage, 0, @sizeOf([2]f32), &viewport);
             command.bindVertexBuffers(0, &.{frame.instances.handle}, &.{0});
             command.bindPipeline(.graphics, renderer.pipeline);
+            const sets = [_]vk.DescriptorSet{renderer.textures.?.set};
+            command.bindDescriptorSets(.graphics, renderer.layout, 0, &sets, null);
             command.draw(4, count, 0, 0);
         }
         command.endRendering();
