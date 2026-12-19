@@ -286,6 +286,19 @@ test "entity: one that destroys itself keeps its memory until its function ends"
     try expect_equal(2, freed_count);
 }
 
+test "entity: closing the store frees the data of everything that is left, once" {
+    var store: core.Store = try .init(std.testing.allocator, &.{ .of(Counter, 1), .of(Dialog, 4) });
+    var freed_count: u32 = 0;
+    var dialogs: [4]core.Entity(Dialog) = undefined;
+    for (&dialogs) |*dialog| {
+        dialog.* = try store.create(Dialog, .{ .data = .{ .freed_count = &freed_count } });
+    }
+    try expect(store.destroy(dialogs[1]));
+    try expect_equal(1, freed_count);
+    store.deinit(std.testing.allocator);
+    try expect_equal(4, freed_count);
+}
+
 test "entity: every failed allocation of init is reported and leaks nothing" {
     const attempt = struct {
         fn run(allocator: std.mem.Allocator) !void {
