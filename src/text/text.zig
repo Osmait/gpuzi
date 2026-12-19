@@ -7,6 +7,7 @@ pub const Utf8 = @import("utf8.zig").Utf8;
 
 test {
     _ = @import("fonts_test.zig");
+    _ = @import("glyph_store.zig");
     _ = @import("pictures.zig");
     _ = @import("utf8.zig");
 }

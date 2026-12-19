@@ -7,6 +7,8 @@ pub const Button = @import("input.zig").Button;
 pub const Entry = @import("event.zig").Entry;
 pub const Event = @import("event.zig").Event;
 pub const EventQueue = @import("event.zig").EventQueue;
+pub const FontFinder = @import("font_finder.zig").FontFinder;
+pub const FontFamily = @import("font_finder.zig").Family;
 pub const Geometry = @import("event.zig").Geometry;
 pub const HeadlessWindow = @import("headless.zig").HeadlessWindow;
 pub const Input = @import("input.zig").Input;
@@ -20,6 +22,7 @@ pub const WaylandWindow = @import("wayland.zig").WaylandWindow;
 pub const now_ns = @import("wayland.zig").now_ns;
 
 test {
+    _ = @import("font_finder.zig");
     _ = @import("event.zig");
     _ = @import("headless.zig");
     _ = @import("input.zig");

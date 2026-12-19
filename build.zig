@@ -134,7 +134,7 @@ fn create_all_layers(
             }
         }
         if (std.mem.eql(u8, layer.name, "gpu")) add_gpu_imports(b, module);
-        if (std.mem.eql(u8, layer.name, "platform")) add_platform_imports(b, module);
+        if (std.mem.eql(u8, layer.name, "platform")) add_platform_imports(b, module, target);
         if (std.mem.eql(u8, layer.name, "text")) add_text_imports(b, module, target);
         if (std.mem.eql(u8, layer.name, "runtime")) module.linkSystemLibrary("vulkan", .{});
         modules.append(b.graph.arena, .{ .name = layer.name, .module = module }) catch
@@ -143,7 +143,11 @@ fn create_all_layers(
     return modules.items;
 }
 
-fn add_platform_imports(b: *std.Build, module: *Module) void {
+fn add_platform_imports(
+    b: *std.Build,
+    module: *Module,
+    target: std.Build.ResolvedTarget,
+) void {
     const scanner = Scanner.create(b, .{});
     scanner.addSystemProtocol("stable/xdg-shell/xdg-shell.xml");
     scanner.addSystemProtocol("stable/viewporter/viewporter.xml");
@@ -163,24 +167,36 @@ fn add_platform_imports(b: *std.Build, module: *Module) void {
     module.addImport("wayland", bindings);
     module.link_libc = true;
     module.linkSystemLibrary("wayland-client", .{});
+    add_headers(b, module, target, "src/platform/libraries.h", &.{"fontconfig"});
 }
 
 /// The libraries of ADR 0015, as Zig reads them in their own headers.
 fn add_text_imports(b: *std.Build, module: *Module, target: std.Build.ResolvedTarget) void {
-    const headers = b.addTranslateC(.{
-        .root_source_file = b.path("src/text/libraries.h"),
-        .target = target,
-        .optimize = .fast,
-    });
-    for ([_][]const u8{ "harfbuzz", "freetype2" }) |name| {
-        headers.linkSystemLibrary(name, .{});
-        module.linkSystemLibrary(name, .{});
-    }
-    module.addImport("libraries", headers.createModule());
+    add_headers(b, module, target, "src/text/libraries.h", &.{ "harfbuzz", "freetype2" });
     module.link_libc = true;
     // Only the tests of the layer read it, and an app never does.
     const fonts = b.createModule(.{ .root_source_file = b.path("tests/fonts/fonts.zig") });
     module.addImport("test_fonts", fonts);
+}
+
+/// Zig reads the headers of the system, so nobody has to copy them by hand.
+fn add_headers(
+    b: *std.Build,
+    module: *Module,
+    target: std.Build.ResolvedTarget,
+    path: []const u8,
+    libraries: []const []const u8,
+) void {
+    const headers = b.addTranslateC(.{
+        .root_source_file = b.path(path),
+        .target = target,
+        .optimize = .fast,
+    });
+    for (libraries) |name| {
+        headers.linkSystemLibrary(name, .{});
+        module.linkSystemLibrary(name, .{});
+    }
+    module.addImport("libraries", headers.createModule());
 }
 
 /// The bindings and the compiled shaders that `src/gpu` embeds.
