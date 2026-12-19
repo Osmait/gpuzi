@@ -59,6 +59,7 @@ const Offer = union(enum) {
     focus,
     unfocus,
     key_down: u32,
+    key_again: u32,
     key_up: u32,
     reset: Place,
 };
@@ -280,7 +281,8 @@ pub const QueueSystem = struct {
             66...73 => .{ .button_up = random_button(prng) },
             74...79 => .focus,
             80 => .unfocus,
-            81...90 => .{ .key_down = random_key(prng) },
+            81...88 => .{ .key_down = random_key(prng) },
+            89...90 => .{ .key_again = random_key(prng) },
             91...98 => .{ .key_up = random_key(prng) },
             else => .{ .reset = random_place(prng) },
         };
@@ -404,7 +406,8 @@ pub const QueueSystem = struct {
             .button_up => |code| .{ .button_released = @fromBackingInt(code) },
             .focus => .focus_gained,
             .unfocus => .focus_lost,
-            .key_down => |code| .{ .key_pressed = @fromBackingInt(code) },
+            .key_down => |code| .{ .key_pressed = .{ .key = @fromBackingInt(code) } },
+            .key_again => |code| .{ .key_repeated = .{ .key = @fromBackingInt(code) } },
             .key_up => |code| .{ .key_released = @fromBackingInt(code) },
             .reset => |place| .{ .reset = .{
                 .lost_count = 1,
@@ -447,8 +450,9 @@ pub const QueueSystem = struct {
                 }
                 return to_event(offer).input;
             },
-            .button_up, .key_up => |code| {
-                const list = if (offer == .key_up) held.keys.items else held.buttons.items;
+            .button_up, .key_up, .key_again => |code| {
+                const is_button = offer == .button_up;
+                const list = if (is_button) held.buttons.items else held.keys.items;
                 if (position_of(list, code) != null) return to_event(offer).input;
                 system.note(.release_without_press);
                 return null;
@@ -551,7 +555,11 @@ pub const QueueSystem = struct {
                 held.focused = false;
                 held.keys.clearRetainingCapacity();
             },
-            .key_pressed => |key| try held.keys.append(arena, @backingInt(key)),
+            .key_pressed => |press| try held.keys.append(arena, @backingInt(press.key)),
+            .key_repeated => |press| {
+                const index = position_of(held.keys.items, @backingInt(press.key));
+                if (index == null) return error.RepeatedWithoutPress;
+            },
             .key_released => |key| {
                 const index = position_of(held.keys.items, @backingInt(key));
                 _ = held.keys.swapRemove(index orelse return error.ReleasedWithoutPress);

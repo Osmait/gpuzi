@@ -89,9 +89,10 @@ test "headless: the script arrives in order and the run ends" {
 
 test "headless: input arrives like the rest, several at once if the script says so" {
     const size: Geometry = .{ .size = .{ .width = 4, .height = 4 }, .scale_120 = 120 };
+    const press: Event = .{ .input = .{ .key_pressed = .{ .key = @fromBackingInt(30) } } };
     const script = [_]Moment{
         .{ .time_ns = 3, .event = .{ .input = .focus_gained }, .and_next = true },
-        .{ .time_ns = 4, .event = .{ .input = .{ .key_pressed = @fromBackingInt(30) } } },
+        .{ .time_ns = 4, .event = press },
         .{ .time_ns = 5 },
     };
     var queue: EventQueue = try .init(std.testing.allocator, 8);

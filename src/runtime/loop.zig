@@ -282,7 +282,7 @@ const Harness = struct {
         const harness: *Harness = @ptrCast(@alignCast(context));
         harness.input_count += 1;
         return switch (event.input) {
-            .key_pressed => |key| if (event.state.holds_key(key)) .changed else .same,
+            .key_pressed => |press| if (event.state.holds_key(press.key)) .changed else .same,
             else => .same,
         };
     }
@@ -342,7 +342,7 @@ test "loop: a turn handles a limited number of events, and draws before the rest
     script[0] = .{ .time_ns = 1, .event = .{ .input = .focus_gained }, .and_next = true };
     for (script[1..11], 0..) |*moment, index| {
         const key: platform.Key = @fromBackingInt(@as(u32, @intCast(index)));
-        moment.event = .{ .input = .{ .key_pressed = key } };
+        moment.event = .{ .input = .{ .key_pressed = .{ .key = key } } };
         moment.and_next = index < 9;
     }
     try harness.run(&script);

@@ -856,4 +856,13 @@
         .system = "composer",
         .failure = "error: OtherCount",
     },
+    .{
+        .name = "key_repeats_after_its_release",
+        .layer = "platform",
+        .file = "input.zig",
+        .find = ".key_repeated => |press| if (!state.holds_key(press.key)) return null,",
+        .replace = ".key_repeated => {},",
+        .system = "queue",
+        .failure = "panic: assertion failed",
+    },
 }

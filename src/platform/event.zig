@@ -196,7 +196,7 @@ fn move_to(x: f32) Event {
 
 fn key_event(code: u32, way: enum { down, up }) Event {
     return .{ .input = switch (way) {
-        .down => .{ .key_pressed = @fromBackingInt(code) },
+        .down => .{ .key_pressed = .{ .key = @fromBackingInt(code) } },
         .up => .{ .key_released = @fromBackingInt(code) },
     } };
 }

@@ -29,9 +29,37 @@ pub const Button = enum(u32) {
     _,
 };
 
-/// The place of a key on the keyboard, as the Linux kernel numbers it. What it writes depends on
-/// the layout of the keyboard, which arrives in phase 4.
+/// The place of a key on the keyboard, as the Linux kernel numbers it.
 pub const Key = enum(u32) { _ };
+
+/// What a key writes, with the dead keys before it already joined (ADR 0020).
+pub const KeyText = struct {
+    bytes: [size_max]u8 = @splat(0),
+    size: u8 = 0,
+
+    pub const size_max = 16;
+
+    /// Null when it does not fit. Whoever has a longer text sends it in pieces.
+    pub fn of(text: []const u8) ?KeyText {
+        if (text.len > size_max) return null;
+        var result: KeyText = .{ .size = @intCast(text.len) };
+        @memcpy(result.bytes[0..text.len], text);
+        return result;
+    }
+
+    pub fn slice(text: *const KeyText) []const u8 {
+        return text.bytes[0..text.size];
+    }
+};
+
+/// A key and what it means with the layout and the modifiers of this moment.
+pub const KeyPress = struct {
+    key: Key,
+    /// For shortcuts. Null for a key that means nothing, and for a modifier alone.
+    stroke: ?stdx.Stroke = null,
+    /// Empty with ctrl, alt or super, and for keys that write nothing.
+    text: KeyText = .{},
+};
 
 const button_first = 0x110;
 const button_count = 8;
@@ -59,7 +87,9 @@ pub const Input = union(enum) {
     scrolled: Point,
     focus_gained,
     focus_lost,
-    key_pressed: Key,
+    key_pressed: KeyPress,
+    /// It is still held, and the desktop wants it again.
+    key_repeated: KeyPress,
     key_released: Key,
     reset: Reset,
 };
@@ -94,11 +124,13 @@ pub const InputState = struct {
             .button_released => |button| if (!state.holds_button(button)) return null,
             .focus_gained => if (state.focused) return null,
             .focus_lost => if (!state.focused) return null,
-            .key_pressed => |key| {
+            .key_pressed => |press| {
                 if (!state.focused) return null;
-                const index = key_index(key) orelse return null;
+                const index = key_index(press.key) orelse return null;
                 if (state.keys.isSet(index)) return null;
+                assert(press.text.size <= KeyText.size_max);
             },
+            .key_repeated => |press| if (!state.holds_key(press.key)) return null,
             .key_released => |key| if (!state.holds_key(key)) return null,
             .reset => |reset| return .{ .reset = .{
                 .lost_count = reset.lost_count,
@@ -142,7 +174,9 @@ pub const InputState = struct {
                 state.held_count -= @intCast(state.keys.count());
                 state.keys = .empty;
             },
-            .key_pressed => |key| {
+            .key_repeated => |press| assert(state.holds_key(press.key)),
+            .key_pressed => |press| {
+                const key = press.key;
                 assert(!state.holds_key(key));
                 state.keys.set(key_index(key).?);
                 state.held_count += 1;
@@ -196,7 +230,8 @@ test "input: what makes no sense becomes nothing" {
     var state: InputState = .{};
     try std.testing.expectEqual(null, state.accept(.{ .pointer_moved = origin }));
     try std.testing.expectEqual(null, state.accept(.{ .button_pressed = .left }));
-    try std.testing.expectEqual(null, state.accept(.{ .key_pressed = @fromBackingInt(1) }));
+    const early: KeyPress = .{ .key = @fromBackingInt(1) };
+    try std.testing.expectEqual(null, state.accept(.{ .key_pressed = early }));
     try std.testing.expectEqual(null, state.accept(.{ .pointer_entered = .{ .x = nan, .y = 0 } }));
     state.apply(.{ .pointer_entered = origin });
     state.apply(.focus_gained);
@@ -204,10 +239,12 @@ test "input: what makes no sense becomes nothing" {
     const unknown: Button = @fromBackingInt(button_first + button_count);
     try std.testing.expectEqual(null, state.accept(.{ .button_pressed = unknown }));
     const missing: Key = @fromBackingInt(key_count);
-    try std.testing.expectEqual(null, state.accept(.{ .key_pressed = missing }));
+    try std.testing.expectEqual(null, state.accept(.{ .key_pressed = .{ .key = missing } }));
     const last: Key = @fromBackingInt(key_count - 1);
-    state.apply(state.accept(.{ .key_pressed = last }).?);
-    try std.testing.expectEqual(null, state.accept(.{ .key_pressed = last }));
+    try std.testing.expectEqual(null, state.accept(.{ .key_repeated = .{ .key = last } }));
+    state.apply(state.accept(.{ .key_pressed = .{ .key = last } }).?);
+    try std.testing.expectEqual(null, state.accept(.{ .key_pressed = .{ .key = last } }));
+    try std.testing.expect(state.accept(.{ .key_repeated = .{ .key = last } }) != null);
     const far = state.accept(.{ .pointer_moved = .{ .x = 1e30, .y = -1e30 } }).?.pointer_moved;
     try std.testing.expectEqual(coordinate_max, far.x);
     try std.testing.expectEqual(-coordinate_max, far.y);
@@ -218,7 +255,7 @@ test "input: leaving, losing the focus and a reset end what was held" {
     var state: InputState = .{};
     for ([_]Input{ .{ .pointer_entered = origin }, .focus_gained }) |input| state.apply(input);
     state.apply(.{ .button_pressed = .left });
-    state.apply(.{ .key_pressed = key });
+    state.apply(.{ .key_pressed = .{ .key = key } });
     try std.testing.expectEqual(2, state.held_count);
     state.apply(.pointer_left);
     try std.testing.expect(!state.holds_button(.left));
@@ -226,7 +263,7 @@ test "input: leaving, losing the focus and a reset end what was held" {
     state.apply(.focus_lost);
     try std.testing.expectEqual(0, state.held_count);
     state.apply(.focus_gained);
-    state.apply(.{ .key_pressed = key });
+    state.apply(.{ .key_pressed = .{ .key = key } });
     state.apply(.{ .reset = .{ .pointer = origin, .focused = true } });
     try std.testing.expectEqual(0, state.held_count);
     try std.testing.expect(!state.holds_key(key));
