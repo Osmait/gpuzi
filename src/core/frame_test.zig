@@ -342,7 +342,7 @@ test "frame: the scene is inside the budget of the phase, and the rest grows no 
     try testing.expect(std.mem.sliceAsBytes(frame.scene.primitives).len <= 512 << 10);
     // These two are NOT inside it: both should fit in 4 MiB, the nodes together with what the
     // layout engine keeps. ADR 0014 has the numbers. This only stops them from getting worse.
-    try testing.expect(@sizeOf(@import("tree.zig").Node) <= 264);
+    try testing.expect(@sizeOf(@import("tree.zig").Node) <= 216);
     const described = std.mem.sliceAsBytes(frame.update.builder.described).len +
         std.mem.sliceAsBytes(frame.update.items).len;
     try testing.expect(described <= 280 * @as(u64, frame.limits.descriptions));

@@ -61,11 +61,10 @@ the only ways to read a frame are the scene and the hit areas. The consequences 
   already accepted that.
 - The copies of the hit areas take 4 × 8,192 × 48 bytes, 1.5 MiB, which the budget of phase 2 did not
   foresee.
-- **The memory of phase 2 is over its budget.** The style of the real layout takes 152 bytes, so a node
-  takes 264 here, and the layout engine keeps 116 more. For 16,384 nodes that is 5.9 MiB, and the limit
-  is 4. The engine had a copy of each style, which took the sum to 8.3 MiB, and no longer does (ADR
-  0011). A described element takes 280 bytes, 4.4 MiB, and the limit is also 4. Going lower needs a style
-  in fewer bytes, which changes how apps write it.
+- **The memory of phase 2 is over its budget.** A node takes 216 bytes here and the layout engine keeps
+  116 more. For 16,384 nodes that is 5.2 MiB, and the limit is 4. It was 8.3 MiB when the engine had a
+  copy of each style (ADR 0011), and 5.9 until the tree kept styles as `PackedStyle`, in 104 bytes
+  instead of 152. A described element takes 280 bytes, 4.4 MiB, and the limit is also 4.
 - An element with a negative size, or with something that is not a number, refuses the frame and names the
   view. So does a position further than 2^24. The layout would end the program, and the number may come
   from data of outside. A size that is only too big is accepted, and the layout cuts it.

@@ -401,8 +401,9 @@ pub const Update = struct {
                 item.needs_layout = true;
             } else {
                 const before = nodes.items(.style)[item.node];
-                nodes.items(.style)[item.node] = element.style;
-                if (!std.meta.eql(before, element.style)) {
+                const after: layout.PackedStyle = .from(&element.style);
+                nodes.items(.style)[item.node] = after;
+                if (!std.meta.eql(before, after)) {
                     item.needs_layout = true;
                     engine.mark_style(tree.links(), item.node, &before);
                 }
@@ -434,7 +435,7 @@ pub const Update = struct {
             .parent = none,
             .owner = owner,
             .key = element.key,
-            .style = element.style,
+            .style = .from(&element.style),
             .look = .from(element),
             .on_click = element.on_click,
         });

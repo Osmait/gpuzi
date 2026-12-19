@@ -109,7 +109,7 @@ fn check_node(frame: *const core.Frame, node: u32, picture: *const Picture, at: 
     const element = picture.element[at];
     const look = nodes.items(.look)[node];
     const is_same = nodes.items(.key)[node] == element.key and
-        std.meta.eql(nodes.items(.style)[node], element.style) and
+        std.meta.eql(nodes.items(.style)[node].unpack(), element.style) and
         std.meta.eql(nodes.items(.on_click)[node], element.on_click) and
         std.meta.eql(look.fill, element.fill) and look.radius == element.radius and
         look.border_width == element.border_width and look.clips == element.clips and

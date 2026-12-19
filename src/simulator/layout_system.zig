@@ -93,6 +93,8 @@ pub const LayoutSystem = struct {
     first_child: [nodes_limit]u32 = @splat(none),
     next_sibling: [nodes_limit]u32 = @splat(none),
     style: [nodes_limit]layout.Style = @splat(.{}),
+    /// The same ones as the engine reads them. The checks look at the others.
+    packed_style: [nodes_limit]layout.PackedStyle = @splat(.from(&.{})),
     /// Marked since the last `compute`.
     marked: [nodes_limit]bool = @splat(false),
     /// Whether every mark since the last `compute` was for nothing.
@@ -218,8 +220,9 @@ pub const LayoutSystem = struct {
             },
             .move => |move| system.apply_move(move.node, move.parent, move.position),
             .set => |set| if (system.is_kept(set.node)) {
-                const before = system.style[set.node];
+                const before = system.packed_style[set.node];
                 change(&system.style[set.node], set.field, set.choice);
+                system.packed_style[set.node] = .from(&system.style[set.node]);
                 system.only_touched = false;
                 system.marked[set.node] = true;
                 system.engine.mark_style(system.links(), set.node, &before);
@@ -247,7 +250,7 @@ pub const LayoutSystem = struct {
             .parent = system.parent[0..count],
             .first_child = system.first_child[0..count],
             .next_sibling = system.next_sibling[0..count],
-            .style = system.style[0..count],
+            .style = system.packed_style[0..count],
         };
     }
 
@@ -270,6 +273,7 @@ pub const LayoutSystem = struct {
         system.used_before[slot] = true;
         system.first_child[slot] = none;
         system.style[slot] = .{ .content = .{ .width = 10, .height = 10 } };
+        system.packed_style[slot] = .from(&system.style[slot]);
         system.engine.reset(slot);
         system.link(slot, parent, position);
     }

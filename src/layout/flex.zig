@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const PackedStyle = @import("packed_style.zig").PackedStyle;
 const style = @import("style.zig");
 const Tree = @import("tree.zig").Tree;
 const none = @import("tree.zig").none;
@@ -168,7 +169,7 @@ test "layout: a line shares again what a limited item could not take" {
         .parent = &.{ 3, 3, 3, none },
         .first_child = &.{ none, none, none, 0 },
         .next_sibling = &.{ 1, 2, none, none },
-        .style = &.{ .{}, .{}, .{}, .{} },
+        .style = &@as([4]PackedStyle, @splat(.from(&.{}))),
     };
     const free: style.Range = .{ .max = 1000 };
     var items = [_]Item{

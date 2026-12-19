@@ -11,6 +11,7 @@ pub const Engine = @import("engine.zig").Engine;
 pub const Insets = @import("style.zig").Insets;
 pub const Justify = @import("style.zig").Justify;
 pub const Length = @import("style.zig").Length;
+pub const PackedStyle = @import("packed_style.zig").PackedStyle;
 pub const Position = @import("style.zig").Position;
 pub const Rect = @import("style.zig").Rect;
 pub const Sides = @import("style.zig").Sides;
@@ -24,6 +25,7 @@ test {
     _ = @import("browser_cases.zig");
     _ = @import("engine.zig");
     _ = @import("flex.zig");
+    _ = @import("packed_style.zig");
     _ = @import("style.zig");
     _ = @import("tests.zig");
 }

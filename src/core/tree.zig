@@ -60,7 +60,7 @@ pub const Node = struct {
     key: u64,
     /// The last frame in preparation that found it again in a description.
     kept: u64 = 0,
-    style: layout.Style,
+    style: layout.PackedStyle,
     look: Look,
     on_click: ?Handler,
 };

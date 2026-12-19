@@ -25,7 +25,7 @@ pub const Edges = struct {
 };
 
 /// Marks some edges of a box.
-pub const Sides = struct {
+pub const Sides = packed struct(u4) {
     left: bool = false,
     top: bool = false,
     right: bool = false,
@@ -46,11 +46,11 @@ pub const Insets = struct {
     bottom: Length = .auto,
 };
 
-pub const Direction = enum { row, column };
-pub const Position = enum { flow, absolute };
-pub const Align = enum { start, end, center, stretch };
-pub const Justify = enum { start, end, center, space_between, space_around, space_evenly };
-pub const AlignContent = enum {
+pub const Direction = enum(u1) { row, column };
+pub const Position = enum(u1) { flow, absolute };
+pub const Align = enum(u2) { start, end, center, stretch };
+pub const Justify = enum(u3) { start, end, center, space_between, space_around, space_evenly };
+pub const AlignContent = enum(u3) {
     start,
     end,
     center,

@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const PackedStyle = @import("packed_style.zig").PackedStyle;
 const Style = @import("style.zig").Style;
 const Tree = @import("tree.zig").Tree;
 const none = @import("tree.zig").none;
@@ -15,7 +16,7 @@ pub fn Sample(comptime capacity: u32) type {
         first_child: [capacity]u32 = @splat(none),
         last_child: [capacity]u32 = @splat(none),
         next_sibling: [capacity]u32 = @splat(none),
-        style: [capacity]Style = @splat(.{}),
+        style: [capacity]PackedStyle = @splat(.from(&.{})),
         count: u32 = 0,
 
         /// Adds a node as the last child of `parent`, and returns its index.
@@ -23,7 +24,7 @@ pub fn Sample(comptime capacity: u32) type {
             assert(sample.count < capacity);
             const node = sample.count;
             sample.count += 1;
-            sample.style[node] = style;
+            sample.style[node] = .from(&style);
             sample.append(parent, node);
             return node;
         }

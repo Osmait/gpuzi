@@ -24,7 +24,7 @@ fn fixed(width: f32, height: f32) Style {
 
 fn restyle(engine: *Engine, sample: anytype, node: u32, style: Style) void {
     const before = sample.style[node];
-    sample.style[node] = style;
+    sample.style[node] = .from(&style);
     engine.mark_style(sample.tree(), node, &before);
 }
 
@@ -270,7 +270,7 @@ test "layout: slots are reused, and removed nodes stay out" {
 
     // The slot of `first` is now a child of `second`.
     sample.first_child[first] = none;
-    sample.style[first] = fixed(7, 8);
+    sample.style[first] = .from(&fixed(7, 8));
     sample.append(second, first);
     engine.reset(first);
     engine.mark(sample.tree(), second);
@@ -323,7 +323,7 @@ fn measure_rows(comptime count: u32) !Measured {
     try expectEqualSlices(u32, &.{row + 1}, engine.changed[0..engine.changed_count]);
     result.text = engine.visited_count;
 
-    var taller = sample.style[row];
+    var taller = sample.style[row].unpack();
     taller.height = .{ .points = 30 };
     restyle(&engine, sample, row, taller);
     engine.compute(tree, root, available);

@@ -436,7 +436,7 @@ pub const Picture = struct {
     parent: []u32,
     first_child: []u32,
     next_sibling: []u32,
-    style: []layout.Style,
+    style: []layout.PackedStyle,
     element: []core.Element,
     /// The entity that has the element, and the one shown inside it, or `none`.
     owner: []u32,
@@ -455,7 +455,7 @@ pub const Picture = struct {
             .parent = try arena.alloc(u32, nodes_max),
             .first_child = try arena.alloc(u32, nodes_max),
             .next_sibling = try arena.alloc(u32, nodes_max),
-            .style = try arena.alloc(layout.Style, nodes_max),
+            .style = try arena.alloc(layout.PackedStyle, nodes_max),
             .element = try arena.alloc(core.Element, nodes_max),
             .owner = try arena.alloc(u32, nodes_max),
             .inner = try arena.alloc(u32, nodes_max),
@@ -508,7 +508,7 @@ pub const Picture = struct {
             for (model.entities[view.entity].slice()) |part| {
                 const node = picture.needs.nodes;
                 picture.needs.nodes += 1;
-                picture.style[node] = part.element.style;
+                picture.style[node] = .from(&part.element.style);
                 picture.element[node] = part.element;
                 picture.owner[node] = view.entity;
                 picture.inner[node] = none;
