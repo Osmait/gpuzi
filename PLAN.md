@@ -375,9 +375,9 @@ play with from start to end, and then the details.
 
 | Phase | Delivers | Criterion to close it |
 | --- | --- | --- |
-| 1 · Window and scene | CI, `tidy`, ADR, window, rectangles, shadows, clipping | Zero validation warnings [G1.1], visual corruption [G1.2] and leaks [G1.3]; with 1,000 rectangles, CPU [G1.4] and GPU [G1.5] below 6.06 ms at p99, each one; **public repository** [G1.6] |
+| 1 · Window and scene | CI, `tidy`, ADR, window, rectangles, shadows, clipping | Zero validation warnings [G1.1], visual corruption [G1.2] and leaks [G1.3]; with 1,000 rectangles, CPU [G1.4] and GPU [G1.5] below 6.06 ms at p99, each one |
 | 2 · Retained core | Entities, reconciliation, flex, event queue, simulator | Incremental = complete over 10 million simulated events [G2.1]; zero allocations after `init` [G2.2] |
-| 3 · Text → **0.1-alpha** | Shaping, atlas, fallback fonts, emoji, bidirectional, line breaking | "tiếng Việt", "مرحبا" and a line that mixes them look right [G3.1]; counter installed from an external project [G3.2] |
+| 3 · Text → **0.1-alpha** | Shaping, atlas, fallback fonts, emoji, bidirectional, line breaking | "tiếng Việt", "مرحبا" and a line that mixes them look right [G3.1]; counter installed from an external project [G3.2]; **public repository** [G3.3] |
 | 4 · Interaction → **0.1** | Focus, actions and shortcuts validated at compile time, text field, dead keys, clipboard, scroll, virtualized list, experimental layer-shell | The search tool is used entirely by keyboard [G4.1]; the bar works daily on the maintainer's desktop [G4.2] |
 | 5 · Measurement → **0.2** | IME, undo, record and replay, gui-bench and the 9 GPUI scenarios | p99 below 1 ms of CPU in cursor and scroll with 3,000 rows, or the gap published and explained [G5.1] |
 | 6 · Desktop → **0.3** | Several windows; the main screen of Upkeep ported | Upkeep in daily use with gpuzi [G6.1] |
@@ -453,10 +453,9 @@ After phase 0:
 
 1. **Who writes the framework code?** [O1] Decided: the assistant writes all of it, and explains each
    phase with a page when it closes (ADR 0006).
-2. **Name, license and when to publish.** [O2] The name is gpuzi, decided on December 18, 2026. No
-   repository with it was found on GitHub, nor a package in Arch or the AUR; trademarks and domains
-   were not searched. The license is Apache 2.0 (ADR 0009). The repository is private for now, and
-   when it becomes public is still open.
+2. **Name, license and when to publish.** [O2] Decided: gpuzi, Apache 2.0 (ADR 0009), and public on
+   closing phase 3 (ADR 0010). No repository with the name was found on GitHub, nor a package in Arch
+   or the AUR; trademarks and domains were not searched.
 
 ## 12. What nobody has checked
 

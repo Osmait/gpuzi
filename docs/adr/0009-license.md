@@ -15,5 +15,4 @@ contributes, which matters in a project that draws with the GPU.
 
 ## Consequences
 
-- Phase 1 asks for a public repository (G1.6), so it stays open until then.
-- O2 also stays open: the name and the license are decided, and the date is not.
+- Phase 1 asked for a public repository. ADR 0010 moves that to phase 3.
