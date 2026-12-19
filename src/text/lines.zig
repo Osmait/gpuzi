@@ -23,11 +23,16 @@ pub const Line = struct {
     count: u32,
     width: f32,
     is_right_to_left: bool,
+    /// Where it starts in the text, in bytes.
+    offset: u32,
+    /// With the spaces at its end, where a person may still write.
+    count_whole: u32 = 0,
 };
 
 pub const Lines = struct {
     cursor: Cursor,
     width: f32,
+    offset: u32 = 0,
 
     pub fn init(cursor: Cursor, width: f32) Lines {
         assert(width >= 0);
@@ -41,30 +46,39 @@ pub const Lines = struct {
             .count = 0,
             .width = 0,
             .is_right_to_left = false,
+            .offset = lines.offset,
         };
         // The line as it would be if it ended at the last place where it can, and what follows.
-        var ended: ?struct { line: Line, rest: Cursor } = null;
+        var ended: ?struct { line: Line, rest: Cursor, offset: u32 } = null;
         var cursor = lines.cursor;
+        var offset = lines.offset;
         var width: f32 = 0;
         for (0..line_glyphs_max) |index| {
             const glyph = cursor.next() orelse {
                 lines.cursor = cursor;
+                lines.offset = offset;
                 return if (index == 0) null else line;
             };
+            offset += glyph.size;
             line.is_right_to_left = glyph.flags.is_right_to_left;
             width += glyph.advance;
             if (!glyph.flags.is_space) {
                 if (width > lines.width + tolerance) if (ended) |before| {
                     lines.cursor = before.rest;
+                    lines.offset = before.offset;
                     return before.line;
                 };
                 line.count = @intCast(index + 1);
                 line.width = width;
             }
+            line.count_whole = @intCast(index + 1);
             if (glyph.flags.must_end) break;
-            if (glyph.flags.may_end) ended = .{ .line = line, .rest = cursor };
+            if (glyph.flags.may_end) {
+                ended = .{ .line = line, .rest = cursor, .offset = offset };
+            }
         }
         lines.cursor = cursor;
+        lines.offset = offset;
         return line;
     }
 };
@@ -93,21 +107,26 @@ pub fn count(start: Cursor, width: f32) u32 {
 pub fn visual(line: Line, storage: *[line_glyphs_max]Glyph) []const Glyph {
     const glyphs = storage[0..line.count];
     var cursor = line.start;
-    var highest: u8 = 0;
-    var lowest_odd: u8 = std.math.maxInt(u8);
-    for (glyphs) |*glyph| {
-        glyph.* = cursor.next().?.*;
-        highest = @max(highest, glyph.level);
-        if (glyph.level % 2 == 1) lowest_odd = @min(lowest_odd, glyph.level);
-    }
-    if (lowest_odd > highest) return glyphs;
-    var level = highest;
-    while (level >= lowest_odd) : (level -= 1) reverse_from(glyphs, level);
+    for (glyphs) |*glyph| glyph.* = cursor.next().?.*;
+    reorder(Glyph, glyphs);
     return glyphs;
 }
 
+/// `Item` is anything with a level.
+pub fn reorder(comptime Item: type, items: []Item) void {
+    var highest: u8 = 0;
+    var lowest_odd: u8 = std.math.maxInt(u8);
+    for (items) |item| {
+        highest = @max(highest, item.level);
+        if (item.level % 2 == 1) lowest_odd = @min(lowest_odd, item.level);
+    }
+    if (lowest_odd > highest) return;
+    var level = highest;
+    while (level >= lowest_odd) : (level -= 1) reverse_from(Item, items, level);
+}
+
 /// Turns around every stretch with this level or a higher one.
-fn reverse_from(glyphs: []Glyph, level: u8) void {
+fn reverse_from(comptime Item: type, glyphs: []Item, level: u8) void {
     assert(level > 0);
     var first: ?u32 = null;
     for (glyphs, 0..) |glyph, index| {
@@ -115,10 +134,10 @@ fn reverse_from(glyphs: []Glyph, level: u8) void {
             if (first == null) first = @intCast(index);
             continue;
         }
-        if (first) |start| std.mem.reverse(Glyph, glyphs[start..index]);
+        if (first) |start| std.mem.reverse(Item, glyphs[start..index]);
         first = null;
     }
-    if (first) |start| std.mem.reverse(Glyph, glyphs[start..]);
+    if (first) |start| std.mem.reverse(Item, glyphs[start..]);
 }
 
 const testing = std.testing;
@@ -147,6 +166,7 @@ const Sample = struct {
                 '0'...'9' => 2,
                 else => 0,
             },
+            .size = 1,
         };
         return .{ .chain = store.add(glyphs[0..text.len]), .store = store };
     }

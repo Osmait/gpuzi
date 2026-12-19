@@ -21,7 +21,9 @@ pub const Glyph = extern struct {
     flags: Flags,
     /// Of the rules for directions: odd is from right to left.
     level: u8,
-    reserved: u16 = 0,
+    /// How many bytes of the text it stands for. When several glyphs draw the same letters, the
+    /// first one has all of them and the others none. Together they are the whole text.
+    size: u16 = 0,
 
     comptime {
         assert(@sizeOf(Glyph) == 16);
@@ -37,7 +39,9 @@ pub const Flags = packed struct(u8) {
     must_end: bool = false,
     /// Its paragraph is read from right to left.
     is_right_to_left: bool = false,
-    _: u4 = 0,
+    /// Somebody wrote a line break here. After the last one there is one more line.
+    is_break: bool = false,
+    _: u3 = 0,
 };
 
 /// Parts of an em in `Glyph.x` and `Glyph.y`. It reaches 8 em away, more than any mark needs.

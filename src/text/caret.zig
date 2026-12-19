@@ -1,0 +1,169 @@
+//! Where each byte of a text is on its line, for the cursor, for what is selected and for the
+//! mouse. Lengths are in em.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const glyph_store = @import("glyph_store.zig");
+const lines_zig = @import("lines.zig");
+const Glyph = glyph_store.Glyph;
+const GlyphStore = glyph_store.GlyphStore;
+const Line = lines_zig.Line;
+const Lines = lines_zig.Lines;
+const assert = stdx.assert;
+
+/// The letters that one glyph, or several that cannot be told apart, stand for.
+pub const Letters = struct {
+    /// In bytes of the text.
+    offset: u32,
+    size: u32,
+    /// From the start of the line.
+    left: f32,
+    width: f32,
+    level: u8,
+
+    fn is_right_to_left(letters: Letters) bool {
+        return letters.level % 2 == 1;
+    }
+
+    /// The edge that has `offset` behind it. Inside of letters that are joined, such as "fi", it
+    /// is as far as the bytes say.
+    pub fn edge(letters: Letters, offset: u32) f32 {
+        assert(offset >= letters.offset);
+        const done: f32 = @floatFromInt(offset - letters.offset);
+        const part = if (letters.size == 0) 0 else done / @as(f32, @floatFromInt(letters.size));
+        const along = if (letters.is_right_to_left()) 1 - part else part;
+        return letters.left + letters.width * along;
+    }
+};
+
+pub const Storage = [lines_zig.line_glyphs_max]Letters;
+
+/// The letters of a line from left to right, with the spaces at its end.
+pub fn letters_of(line: Line, storage: *Storage) []const Letters {
+    var count: u32 = 0;
+    var cursor = line.start;
+    var offset = line.offset;
+    for (0..line.count_whole) |_| {
+        const glyph = cursor.next().?;
+        // Those that draw the same letters go together: a mark has no place of its own.
+        if (glyph.size == 0 and count > 0) {
+            storage[count - 1].width += glyph.advance;
+            continue;
+        }
+        storage[count] = .{
+            .offset = offset,
+            .size = glyph.size,
+            .left = 0,
+            .width = glyph.advance,
+            .level = glyph.level,
+        };
+        offset += glyph.size;
+        count += 1;
+    }
+    const letters = storage[0..count];
+    lines_zig.reorder(Letters, letters);
+    var left: f32 = 0;
+    for (letters) |*each| {
+        each.left = left;
+        left += each.width;
+    }
+    return letters;
+}
+
+/// Where the cursor goes for a byte of the text that this line has. At the end of the line it goes
+/// after the last letter that is read, which may be on the left.
+pub fn x_of(letters: []const Letters, offset: u32) f32 {
+    var last: ?Letters = null;
+    for (letters) |each| {
+        if (offset >= each.offset and offset < each.offset + each.size) return each.edge(offset);
+        if (last == null or each.offset > last.?.offset) last = each;
+    }
+    const each = last orelse return 0;
+    return each.edge(each.offset + each.size);
+}
+
+/// The byte whose cursor is closest to `x`, only where a letter starts or ends. Whoever calls
+/// decides if it is in the middle of what a person takes for one character.
+pub fn offset_at(letters: []const Letters, x: f32) u32 {
+    assert(letters.len > 0);
+    const each = for (letters) |each| {
+        if (x < each.left + each.width) break each;
+    } else letters[letters.len - 1];
+    const is_after = x > each.left + each.width / 2;
+    return if (is_after != each.is_right_to_left()) each.offset + each.size else each.offset;
+}
+
+/// Whether its last glyph is a line break and not only the end of the text. After it there is
+/// another line, even if nothing is written there yet.
+pub fn ends_with_break(line: Line) bool {
+    var cursor = line.start;
+    var last: ?*const Glyph = null;
+    for (0..line.count_whole) |_| last = cursor.next();
+    return if (last) |glyph| glyph.flags.is_break else false;
+}
+
+const testing = std.testing;
+
+/// Letters as wide as their number says, two bytes each. A capital one goes from right to left.
+fn line_of(text: []const u8, store: *GlyphStore) !Line {
+    var glyphs: [16]Glyph = undefined;
+    for (text, glyphs[0..text.len], 1..) |letter, *glyph, number| glyph.* = .{
+        .name = .{ .index = letter, .font = 0 },
+        .advance = @floatFromInt(number),
+        .x = 0,
+        .y = 0,
+        .flags = .{ .is_space = letter == ' ' },
+        .level = if (std.ascii.isUpper(letter)) 1 else 0,
+        .size = 2,
+    };
+    var lines: Lines = .init(store.cursor(store.add(glyphs[0..text.len])), 1_000);
+    return lines.next().?;
+}
+
+test "caret: each letter has its place, and the spaces at the end too" {
+    var store: GlyphStore = try .init(testing.allocator, 64);
+    defer store.deinit(testing.allocator);
+    var storage: Storage = undefined;
+    const letters = letters_of(try line_of("ab ", &store), &storage);
+    for ([_]f32{ 0, 0.5, 1, 2, 3, 4.5, 6 }, 0..) |x, offset| {
+        try testing.expectEqual(x, x_of(letters, @intCast(offset)));
+    }
+    try testing.expectEqual(0, offset_at(letters, -5));
+    try testing.expectEqual(0, offset_at(letters, 0.4));
+    try testing.expectEqual(2, offset_at(letters, 0.6));
+    try testing.expectEqual(2, offset_at(letters, 1.9));
+    try testing.expectEqual(4, offset_at(letters, 2.1));
+    try testing.expectEqual(6, offset_at(letters, 99));
+}
+
+test "caret: from right to left, the cursor is on the other side" {
+    var store: GlyphStore = try .init(testing.allocator, 64);
+    defer store.deinit(testing.allocator);
+    var storage: Storage = undefined;
+    // Seen as: a, then C of width 3, then B of width 2, then d of width 4.
+    const letters = letters_of(try line_of("aBCd", &store), &storage);
+    try testing.expectEqual(0, x_of(letters, 0));
+    try testing.expectEqual(6, x_of(letters, 2));
+    try testing.expectEqual(4, x_of(letters, 4));
+    try testing.expectEqual(6, x_of(letters, 6));
+    try testing.expectEqual(10, x_of(letters, 8));
+    try testing.expectEqual(6, offset_at(letters, 1.5));
+    try testing.expectEqual(4, offset_at(letters, 3.9));
+    try testing.expectEqual(2, offset_at(letters, 5.9));
+}
+
+test "caret: going to a letter and looking what is there gives the same letter" {
+    var store: GlyphStore = try .init(testing.allocator, 256);
+    defer store.deinit(testing.allocator);
+    var storage: Storage = undefined;
+    for ([_][]const u8{ "abc", "ABC", "abCDef", "ABcdEF", "a", "Z" }) |text| {
+        const letters = letters_of(try line_of(text, &store), &storage);
+        for (letters) |each| {
+            const inside = each.edge(each.offset + each.size / 2);
+            const near_start = std.math.lerp(inside, each.edge(each.offset), 0.5);
+            const near_end = std.math.lerp(inside, each.edge(each.offset + each.size), 0.5);
+            try testing.expectEqual(each.offset, offset_at(letters, near_start));
+            try testing.expectEqual(each.offset + each.size, offset_at(letters, near_end));
+        }
+    }
+}

@@ -584,14 +584,13 @@ pub const Update = struct {
         const item = &update.items[index];
         const slot = &tree.nodes.items(.text)[item.node];
         if (item.keeps_text) {
-            if (tree.texts.restyle(slot.*, text.style)) item.needs_layout = true;
+            if (tree.texts.restyle(slot.*, text)) item.needs_layout = true;
             return;
         }
         assert(slot.* == none);
         const maker = update.text_maker.?;
         slot.* = tree.texts.add(.{
-            .fingerprint = .of(text),
-            .style = text.style,
+            .written = text,
             .glyphs = update.glyphs[item.glyphs_first..][0..item.glyphs_count],
             .measures = maker.measures(maker.context, text.style.family),
         });

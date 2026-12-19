@@ -73,6 +73,9 @@ const Shot = struct {
 
 const shots_count = submitted_max + 1;
 
+/// Who wants to know where its text is pressed, and where that is, in bytes.
+pub const PointedAt = struct { handler: Handler, offset: u32 };
+
 pub const Reveal = struct { list: ElementId, row: u32 };
 
 pub const Frame = struct {
@@ -583,6 +586,59 @@ pub const Frame = struct {
             if (nodes.items(.key)[node] == id.key) return node;
         }
         return null;
+    }
+
+    // The mouse inside of a text.
+
+    /// The element at this point that wants to know where in its text it is pressed.
+    pub fn pointed_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
+        const area = frame.area_at(x, y) orelse return null;
+        if (area.stop == none) return null;
+        const id = frame.stops_shown()[area.stop].id;
+        const node = frame.node_of(id) orelse return null;
+        const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
+        return if (keys.on_point == null) null else id;
+    }
+
+    /// Which place of its text is closest to a point, which may be outside of it, and who wants to
+    /// know. The text is the one that the app has now: it may be one frame ahead of what is seen.
+    pub fn point(frame: *Frame, id: ElementId, x: f32, y: f32) ?PointedAt {
+        const node = frame.node_of(id) orelse return null;
+        const nodes = frame.tree.nodes;
+        const handler = frame.tree.keyed[nodes.items(.keys)[node]].keys.on_point orelse return null;
+        const slot = nodes.items(.text)[node];
+        if (slot == none) return null;
+        const padding = nodes.items(.style)[node].padding;
+        const bounds = frame.bounds_of(node);
+        const box: scene.Rect = .{
+            .x = bounds.x + padding.left - frame.tree.texts.entries[slot].shift,
+            .y = bounds.y + padding.top,
+            .width = @max(0, bounds.width - padding.left - padding.right),
+            .height = @max(0, bounds.height - padding.top - padding.bottom),
+        };
+        return .{ .handler = handler, .offset = frame.tree.texts.offset_at(slot, box, x, y) };
+    }
+
+    /// In the window, with everything that has scrolled around it.
+    fn bounds_of(frame: *const Frame, node: u32) scene.Rect {
+        const nodes = frame.tree.nodes;
+        const rects = frame.engine.rects;
+        var result: scene.Rect = .{
+            .x = 0,
+            .y = 0,
+            .width = rects[node].width,
+            .height = rects[node].height,
+        };
+        var at = node;
+        while (at != none) : (at = nodes.items(.parent)[at]) {
+            result.x += rects[at].x;
+            result.y += rects[at].y;
+            const outer = nodes.items(.parent)[at];
+            if (outer == none) break;
+            const scroll_slot = nodes.items(.scroll)[outer];
+            if (scroll_slot != none) result.y -= frame.tree.scrolls.entries[scroll_slot].shift;
+        }
+        return result;
     }
 
     // The focus, always in what the user is looking at.

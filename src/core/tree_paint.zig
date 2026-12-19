@@ -357,25 +357,36 @@ pub const Painter = struct {
     /// What is far from the clip around it is not even counted.
     fn add_text(
         painter: *Painter,
-        tree: *const Tree,
+        tree: *Tree,
         node: u32,
         bounds: scene.Rect,
     ) error{SceneFull}!void {
         const slot = tree.nodes.items(.text)[node];
         if (slot == none) return;
         const padding = tree.nodes.items(.style)[node].padding;
-        const box: scene.Rect = .{
+        var box: scene.Rect = .{
             .x = bounds.x + padding.left,
             .y = bounds.y + padding.top,
             .width = @max(0, bounds.width - padding.left - padding.right),
             .height = @max(0, bounds.height - padding.top - padding.bottom),
         };
+        const entry = &tree.texts.entries[slot];
+        box.x -= tree.texts.follow_caret(slot, box);
+        if (entry.marks.selection) |selection| {
+            var pieces = tree.texts.selected_in(slot, box);
+            while (pieces.next()) |piece| {
+                try painter.add_box(.{ .bounds = piece, .color = selection.color });
+            }
+        }
         var glyphs = tree.texts.glyphs_in(slot, box, clip_of(painter.target));
         while (glyphs.next()) |glyph| {
             const before = painter.target.count;
             try painter.target.add_named_glyph(glyph);
             painter.primitive_count += painter.target.count - before;
             if (painter.areas == null) painter.target.count = 0;
+        }
+        if (tree.texts.caret_in(slot, box)) |caret| {
+            try painter.add_box(.{ .bounds = caret, .color = entry.marks.caret.?.color });
         }
     }
 

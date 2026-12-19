@@ -226,3 +226,105 @@ test "texts: a size that makes no sense refuses the frame" {
         try expect_equal(.wrong_number, refusal.cause);
     }
 }
+
+/// A field of 40 x 10 whose text may be longer, with a caret and something selected.
+fn field(bytes: []const u8, marks: *const Text.Marks) Element {
+    var element = written(bytes);
+    element.text.?.style.wraps = false;
+    element.text.?.marks = marks;
+    element.clips = true;
+    element.key = 1;
+    element.style.height = .{ .points = 10 };
+    return element;
+}
+
+fn caret_at(offset: u32) Text.Marks {
+    return .{ .caret = .{ .offset = offset, .color = blue } };
+}
+
+const blue: scene.Color = .{ .red = 0, .green = 0, .blue = 255 };
+const green: scene.Color = .{ .red = 0, .green = 255, .blue = 0 };
+
+fn box_of(window: *const Window, color: scene.Color) ?[4]f32 {
+    return for (window.frame.scene.items()) |primitive| {
+        if (std.meta.eql(primitive.color, color)) break primitive.bounds;
+    } else null;
+}
+
+test "texts: the caret goes between letters, also in an empty text" {
+    var window: Window = .{};
+    try window.init(40);
+    defer window.deinit();
+    for ([_]f32{ -1, 4, 9 }, 0..) |x, offset| {
+        try expect_equal(null, window.build(&.{field("ab", &caret_at(@intCast(offset)))}));
+        try expect_equal([4]f32{ x, 0, 2, 10 }, box_of(&window, blue).?);
+    }
+    try expect_equal(null, window.build(&.{field("", &caret_at(0))}));
+    try expect_equal([4]f32{ -1, 0, 2, 10 }, box_of(&window, blue).?);
+    // After the spaces at the end, which take no room in any other text.
+    try expect_equal(null, window.build(&.{field("a  ", &caret_at(3))}));
+    try expect_equal(14, box_of(&window, blue).?[0]);
+}
+
+test "texts: a long text moves to show the caret, and no more than needed" {
+    var window: Window = .{};
+    try window.init(40);
+    defer window.deinit();
+    const long = "0123456789abcdef";
+    // Sixteen letters of 5 in a box of 40.
+    const cases = [_]struct { offset: u32, caret: f32 }{
+        .{ .offset = 0, .caret = -1 },
+        .{ .offset = 8, .caret = 38 },
+        .{ .offset = 16, .caret = 38 },
+        .{ .offset = 12, .caret = 19 },
+        .{ .offset = 2, .caret = 0 },
+        .{ .offset = 5, .caret = 15 },
+    };
+    for (cases) |case| {
+        try expect_equal(null, window.build(&.{field(long, &caret_at(case.offset))}));
+        try expect_equal(case.caret, box_of(&window, blue).?[0]);
+    }
+    // A shorter one leaves no gap.
+    try expect_equal(null, window.build(&.{field("012", &caret_at(3))}));
+    try expect_equal(14, box_of(&window, blue).?[0]);
+}
+
+test "texts: what is selected has a box behind its letters" {
+    var window: Window = .{};
+    try window.init(40);
+    defer window.deinit();
+    var marks = caret_at(4);
+    marks.selection = .{ .start = 1, .end = 4, .color = green };
+    try expect_equal(null, window.build(&.{field("abcdef", &marks)}));
+    try expect_equal([4]f32{ 5, 0, 15, 10 }, box_of(&window, green).?);
+    const items = window.frame.scene.items();
+    try expect_equal(.rectangle, items[0].kind);
+    try expect_equal(.named_glyph, items[1].kind);
+    marks.selection.?.start = 4;
+    try expect_equal(null, window.build(&.{field("abcdef", &marks)}));
+    try expect_equal(null, box_of(&window, green));
+}
+
+test "texts: a point gives the closest place between two letters" {
+    var window: Window = .{};
+    try window.init(100);
+    defer window.deinit();
+    const texts = &window.frame.tree.texts;
+    try expect_equal(null, window.build(&.{written("ab\ncd")}));
+    const slot = window.frame.tree.nodes.items(.text)[
+        window.frame.tree.nodes.items(.first_child)[window.frame.tree.views[0].root]
+    ];
+    const box: scene.Rect = .{ .x = 0, .y = 0, .width = 100, .height = 20 };
+    const cases = [_]struct { x: f32, y: f32, offset: u32 }{
+        .{ .x = -9, .y = -9, .offset = 0 },
+        .{ .x = 2, .y = 5, .offset = 0 },
+        .{ .x = 3, .y = 5, .offset = 1 },
+        // At the end of the first line, and not at the start of the next one.
+        .{ .x = 90, .y = 5, .offset = 2 },
+        .{ .x = 0, .y = 15, .offset = 3 },
+        .{ .x = 90, .y = 99, .offset = 5 },
+    };
+    for (cases) |case| {
+        try expect_equal(case.offset, texts.offset_at(slot, box, case.x, case.y));
+    }
+}

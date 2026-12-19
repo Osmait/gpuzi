@@ -200,6 +200,15 @@ pub const ComposerSystem = struct {
             if (!refused) return error.WroteTooMuch;
         }
         try system.check_glyphs(glyphs);
+        // Each byte belongs to one glyph, and no letter is cut between two.
+        var bytes_count: u32 = 0;
+        for (glyphs) |glyph| {
+            if (glyph.size > 0 and whole[bytes_count] & 0xc0 == 0x80) {
+                if (std.unicode.utf8ValidateSlice(whole)) return error.LetterCut;
+            }
+            bytes_count += glyph.size;
+        }
+        if (bytes_count != size) return error.BytesWithoutGlyph;
         if (written.parts > 1) system.note(.several_paragraphs);
         if (size == 0) system.note(.empty);
         return .{

@@ -18,8 +18,23 @@ pub const Keys = struct {
     takes_focus: bool = false,
     /// Gets what is written while the element has the focus: a function that takes a `Typed`.
     on_text: ?Handler = null,
+    /// Gets the press and the drag of the left button over the text of the element: a function that
+    /// takes a `Pointed`.
+    on_point: ?Handler = null,
     /// Gets some actions while the focus is on the element or inside it.
     answers: ?Answers = null,
+};
+
+/// A place between two letters of a text, and what the button did there.
+pub const Pointed = packed struct(u64) {
+    /// In bytes from the start of the text.
+    offset: u32,
+    what: What,
+    /// With shift, what is selected grows up to here.
+    extends: bool,
+    _: u23 = 0,
+
+    pub const What = enum(u8) { press, double_press, triple_press, drag };
 };
 
 /// Some actions of one enum, for one function that takes the action.

@@ -33,8 +33,10 @@ pub const PlainText = struct {
                 .is_space = byte == ' ' or byte == '\n',
                 .may_end = byte == ' ' or byte == '-',
                 .must_end = byte == '\n',
+                .is_break = byte == '\n',
             },
             .level = 0,
+            .size = 1,
         };
         return @intCast(bytes.len);
     }

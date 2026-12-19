@@ -25,6 +25,18 @@ pub const Alignment = enum(u2) {
 pub const Text = struct {
     bytes: []const u8,
     style: Style = .{},
+    /// For a text that somebody is writing. It is copied, so it may be a temporary.
+    marks: ?*const Marks = null,
+
+    pub const Marks = struct {
+        /// A text that does not wrap moves inside its box to show it.
+        caret: ?Caret = null,
+        selection: ?Selection = null,
+    };
+
+    /// Places are in bytes from the start of the text.
+    pub const Caret = struct { offset: u32, color: scene.Color };
+    pub const Selection = struct { start: u32, end: u32, color: scene.Color };
 
     pub const Style = struct {
         /// One of the families that the app gave when it started.
@@ -72,6 +84,9 @@ pub const Fingerprint = struct {
 const Entry = struct {
     fingerprint: Fingerprint,
     style: Text.Style,
+    marks: Text.Marks,
+    /// How far to the left it is painted to show the caret.
+    shift: f32 = 0,
     chain: text.Chain,
     widths: text.Widths,
     measures: text.Measures,
@@ -84,6 +99,16 @@ const Entry = struct {
     fn limit(entry: *const Entry, width: f32) f32 {
         return if (entry.style.wraps) width / entry.style.size else std.math.floatMax(f32);
     }
+
+    /// Where a line of this width starts, from the left of its box.
+    fn left_of(entry: *const Entry, box_width: f32, width: f32, is_right_to_left: bool) f32 {
+        const share: f32 = switch (entry.style.alignment) {
+            .start => if (is_right_to_left) 1 else 0,
+            .center => 0.5,
+            .end => if (is_right_to_left) 0 else 1,
+        };
+        return (box_width - width * entry.style.size) * share;
+    }
 };
 
 pub const Texts = struct {
@@ -92,6 +117,8 @@ pub const Texts = struct {
     glyphs: text.GlyphStore,
     /// One line, while its glyphs are put in order.
     line: *[text.line_glyphs_max]text.Glyph,
+    /// And its letters, while their places are looked at.
+    letters: *text.LettersStorage,
 
     pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Texts {
         // Otherwise the last block would have room that nobody counts.
@@ -103,7 +130,14 @@ pub const Texts = struct {
         var glyphs: text.GlyphStore = try .init(allocator, limits.glyphs);
         errdefer glyphs.deinit(allocator);
         const line = try allocator.create([text.line_glyphs_max]text.Glyph);
-        return .{ .entries = entries, .slots = slots, .glyphs = glyphs, .line = line };
+        errdefer allocator.destroy(line);
+        return .{
+            .entries = entries,
+            .slots = slots,
+            .glyphs = glyphs,
+            .line = line,
+            .letters = try allocator.create(text.LettersStorage),
+        };
     }
 
     pub fn deinit(texts: *Texts, allocator: std.mem.Allocator) void {
@@ -111,6 +145,7 @@ pub const Texts = struct {
         allocator.free(texts.slots.free);
         texts.glyphs.deinit(allocator);
         allocator.destroy(texts.line);
+        allocator.destroy(texts.letters);
         texts.* = undefined;
     }
 
@@ -127,8 +162,7 @@ pub const Texts = struct {
     }
 
     pub const New = struct {
-        fingerprint: Fingerprint,
-        style: Text.Style,
+        written: Text,
         glyphs: []const text.Glyph,
         measures: text.Measures,
     };
@@ -137,9 +171,11 @@ pub const Texts = struct {
     pub fn add(texts: *Texts, new: New) u32 {
         const slot = texts.slots.acquire();
         const chain = texts.glyphs.add(new.glyphs);
+        const written = new.written;
         texts.entries[slot] = .{
-            .fingerprint = new.fingerprint,
-            .style = new.style,
+            .fingerprint = .of(written),
+            .style = written.style,
+            .marks = marks_of(written),
             .chain = chain,
             .widths = text.widths(texts.glyphs.cursor(chain)),
             .measures = new.measures,
@@ -153,10 +189,12 @@ pub const Texts = struct {
     }
 
     /// True when it takes another room than before.
-    pub fn restyle(texts: *Texts, slot: u32, style: Text.Style) bool {
+    pub fn restyle(texts: *Texts, slot: u32, written: Text) bool {
         const entry = &texts.entries[slot];
         const before = entry.style;
+        const style = written.style;
         entry.style = style;
+        entry.marks = marks_of(written);
         assert(before.family == style.family);
         if (before.size != style.size or before.line_height != style.line_height) return true;
         return before.wraps != style.wraps;
@@ -182,22 +220,183 @@ pub const Texts = struct {
         return .{
             .texts = texts,
             .entry = entry,
-            .box = box,
             .clip = clip,
+            .rows = texts.rows_of(slot, box),
+        };
+    }
+
+    fn rows_of(texts: *const Texts, slot: u32, box: scene.Rect) Rows {
+        const entry = &texts.entries[slot];
+        return .{
+            .entry = entry,
+            .box = box,
             .lines = .init(texts.glyphs.cursor(entry.chain), entry.limit(box.width)),
             .top = box.y,
         };
+    }
+
+    /// Where the caret goes, or null when there is none.
+    pub fn caret_in(texts: *Texts, slot: u32, box: scene.Rect) ?scene.Rect {
+        const entry = &texts.entries[slot];
+        const caret = entry.marks.caret orelse return null;
+        const size = entry.style.size;
+        var x = box.x + entry.left_of(box.width, 0, false);
+        var top = box.y;
+        var rows = texts.rows_of(slot, box);
+        while (rows.next()) |row| {
+            if (row.line.offset > caret.offset) break;
+            const letters = text.letters_of(row.line, texts.letters);
+            x = row.left + text.x_of(letters, caret.offset) * size;
+            top = row.top;
+            const is_after = caret.offset == rows.lines.offset and text.ends_with_break(row.line);
+            if (!is_after) continue;
+            x = box.x + entry.left_of(box.width, 0, false);
+            top = rows.top;
+        }
+        const letters_height = (entry.measures.ascent + entry.measures.descent) * size;
+        return .{
+            // On a whole pixel it is sharp. Half of it is over each letter.
+            .x = @round(x - caret_width / 2),
+            .y = top + (entry.line_height() - letters_height) / 2,
+            .width = caret_width,
+            .height = letters_height,
+        };
+    }
+
+    /// Moves a text that does not wrap as little as possible to show its caret. The result is how
+    /// far to the left it has to be painted.
+    pub fn follow_caret(texts: *Texts, slot: u32, box: scene.Rect) f32 {
+        const entry = &texts.entries[slot];
+        if (entry.style.wraps or entry.marks.caret == null) {
+            entry.shift = 0;
+            return 0;
+        }
+        const caret = texts.caret_in(slot, box).?;
+        const from = caret.x - box.x;
+        var left: f32 = 0;
+        var right: f32 = from + caret.width;
+        var rows = texts.rows_of(slot, box);
+        while (rows.next()) |row| {
+            left = @min(left, row.left - box.x);
+            right = @max(right, row.left - box.x + row.line.width * entry.style.size);
+        }
+        var shift = @max(entry.shift, from + caret.width - box.width);
+        shift = @min(shift, from);
+        // Without leaving a gap at any side.
+        entry.shift = std.math.clamp(shift, left, @max(left, right - box.width));
+        return entry.shift;
+    }
+
+    /// What is selected, piece by piece. Letters that go in two directions make several.
+    pub fn selected_in(texts: *Texts, slot: u32, box: scene.Rect) Selected {
+        return .{ .texts = texts, .rows = texts.rows_of(slot, box) };
+    }
+
+    /// The byte that is closest to a point, between two letters.
+    pub fn offset_at(texts: *Texts, slot: u32, box: scene.Rect, x: f32, y: f32) u32 {
+        const entry = &texts.entries[slot];
+        var rows = texts.rows_of(slot, box);
+        var found: u32 = 0;
+        while (rows.next()) |row| {
+            const letters = text.letters_of(row.line, texts.letters);
+            found = row.line.offset;
+            if (letters.len > 0) {
+                found = text.offset_at(letters, (x - row.left) / entry.style.size);
+                // After a line break one is on the next line.
+                const is_past = found == rows.lines.offset and text.ends_with_break(row.line);
+                if (is_past and y < rows.top) found -= 1;
+            }
+            if (y < rows.top) break;
+        }
+        return found;
+    }
+};
+
+const caret_width = 2;
+
+fn marks_of(written: Text) Text.Marks {
+    return if (written.marks) |marks| marks.* else .{};
+}
+
+/// A line in its place.
+const Row = struct { line: text.Line, left: f32, top: f32 };
+
+/// Goes over the lines from the first one to the last one.
+const Rows = struct {
+    entry: *const Entry,
+    box: scene.Rect,
+    lines: text.Lines,
+    /// Of the next line.
+    top: f32,
+
+    fn next(rows: *Rows) ?Row {
+        const line = rows.lines.next() orelse return null;
+        const top = rows.top;
+        rows.top += rows.entry.line_height();
+        const left = rows.entry.left_of(rows.box.width, line.width, line.is_right_to_left);
+        return .{ .line = line, .left = rows.box.x + left, .top = top };
+    }
+};
+
+pub const Selected = struct {
+    texts: *Texts,
+    rows: Rows,
+    row: Row = undefined,
+    letters: []const text.Letters = &.{},
+
+    pub fn next(selected: *Selected) ?scene.Rect {
+        const entry = selected.rows.entry;
+        const range = entry.marks.selection orelse return null;
+        if (range.start >= range.end) return null;
+        while (true) {
+            if (selected.letters.len == 0) {
+                selected.row = selected.rows.next() orelse return null;
+                if (selected.row.line.offset >= range.end) return null;
+                selected.letters = text.letters_of(selected.row.line, selected.texts.letters);
+                if (selected.letters.len == 0) continue;
+            }
+            const piece = selected.take_piece(range) orelse continue;
+            return .{
+                .x = selected.row.left + piece[0] * entry.style.size,
+                .y = selected.row.top,
+                .width = (piece[1] - piece[0]) * entry.style.size,
+                .height = entry.line_height(),
+            };
+        }
+    }
+
+    /// The next letters that are selected and touch each other, from edge to edge in em. Null when
+    /// the line has no more.
+    fn take_piece(selected: *Selected, range: Text.Selection) ?[2]f32 {
+        var piece: ?[2]f32 = null;
+        while (selected.letters.len > 0) {
+            const letters = selected.letters[0];
+            const start = @max(range.start, letters.offset);
+            const end = @min(range.end, letters.offset + letters.size);
+            if (start >= end) {
+                if (piece != null) return piece;
+                selected.letters = selected.letters[1..];
+                continue;
+            }
+            const edges = [2]f32{ letters.edge(start), letters.edge(end) };
+            const left = @min(edges[0], edges[1]);
+            const right = @max(edges[0], edges[1]);
+            if (piece) |*open| {
+                // Letters that are joined may be selected only in part.
+                if (left > open[1] + 0.001) return piece;
+                open[1] = right;
+            } else piece = .{ left, right };
+            selected.letters = selected.letters[1..];
+        }
+        return piece;
     }
 };
 
 pub const Seen = struct {
     texts: *const Texts,
     entry: *const Entry,
-    box: scene.Rect,
     clip: scene.Clip,
-    lines: text.Lines,
-    /// Of the next line.
-    top: f32,
+    rows: Rows,
     glyphs: []const text.Glyph = &.{},
     x: f32 = 0,
     baseline: f32 = 0,
@@ -221,27 +420,18 @@ pub const Seen = struct {
     /// False after the last one.
     fn next_line(seen: *Seen) bool {
         const entry = seen.entry;
-        const height = entry.line_height();
         // Letters may leave a line that is low for them. Lines go downwards, so after one that is
         // below, nothing can be seen either.
-        if (seen.top - entry.style.size >= seen.clip.bottom) return false;
-        const line = seen.lines.next() orelse return false;
-        const top = seen.top;
-        seen.top += height;
-        if (seen.top + entry.style.size <= seen.clip.top) return true;
+        if (seen.rows.top - entry.style.size >= seen.clip.bottom) return false;
+        const row = seen.rows.next() orelse return false;
+        if (seen.rows.top + entry.style.size <= seen.clip.top) return true;
         const size = entry.style.size;
         const measures = entry.measures;
         const letters = (measures.ascent + measures.descent) * size;
         // The room that is left over goes half above and half below.
-        seen.baseline = top + (height - letters) / 2 + measures.ascent * size;
-        const free = seen.box.width - line.width * size;
-        const share: f32 = switch (entry.style.alignment) {
-            .start => if (line.is_right_to_left) 1 else 0,
-            .center => 0.5,
-            .end => if (line.is_right_to_left) 0 else 1,
-        };
-        seen.x = seen.box.x + free * share;
-        seen.glyphs = text.visual(line, seen.texts.line);
+        seen.baseline = row.top + (entry.line_height() - letters) / 2 + measures.ascent * size;
+        seen.x = row.left;
+        seen.glyphs = text.visual(row.line, seen.texts.line);
         return true;
     }
 };

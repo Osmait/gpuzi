@@ -328,14 +328,16 @@ fn whole_characters(bytes: []const u8, limit: u32) u32 {
     return if (bytes[size] & 0xc0 != 0x80) size else limit;
 }
 
-const Control = enum { tab, invisible };
+const Control = enum { tab, line_break, invisible };
 
 /// What has no shape: the end of a line, a tab, and marks that only give orders.
 fn control_at(paragraph: []const u8, offset: u32) ?Control {
     var reader: Utf8 = .init(paragraph[offset..]);
     return switch (reader.next().?.code) {
         '\t' => .tab,
-        0...8, 10...0x1f, 0x7f...0x9f, 0x200b, 0x2028...0x202e, 0x2066...0x2069 => .invisible,
+        '\n', 0xb, 0xc, '\r', 0x85, 0x2028, 0x2029 => .line_break,
+        0...8, 0xe...0x1f, 0x7f...0x84, 0x86...0x9f => .invisible,
+        0x200b, 0x202a...0x202e, 0x2066...0x2069 => .invisible,
         else => null,
     };
 }
@@ -397,6 +399,9 @@ const Writer = struct {
     breaks: LineBreaks = undefined,
     break_next: ?LineBreak = null,
     is_right_to_left: bool = false,
+    /// Where the letters of the last glyph start, and which one has them.
+    cluster: u32 = 0,
+    cluster_glyph: u32 = 0,
 
     fn start(writer: *Writer, paragraph: []const u8, level: u8) void {
         writer.first = writer.count;
@@ -431,7 +436,7 @@ const Writer = struct {
             .advance = if (control == .tab) space.advance * spaces_per_tab else 0,
             .x = 0,
             .y = 0,
-            .flags = .{ .is_space = true },
+            .flags = .{ .is_space = true, .is_break = control == .line_break },
             .level = level,
         });
     }
@@ -441,7 +446,21 @@ const Writer = struct {
         if (writer.count == writer.storage.len) return error.GlyphsFull;
         writer.storage[writer.count] = glyph;
         writer.storage[writer.count].flags.is_right_to_left = writer.is_right_to_left;
+        if (writer.count == writer.first) {
+            writer.cluster_glyph = writer.count;
+            writer.cluster = 0;
+        } else if (offset > writer.cluster) {
+            writer.end_cluster(offset);
+            writer.cluster_glyph = writer.count;
+            writer.cluster = offset;
+        }
         writer.count += 1;
+    }
+
+    /// What is between two glyphs belongs to the first one.
+    fn end_cluster(writer: *Writer, offset: u32) void {
+        const size = offset - writer.cluster;
+        writer.storage[writer.cluster_glyph].size = @intCast(size);
     }
 
     /// What starts at `offset` starts a line if there is a break there. A break inside of what one
@@ -459,6 +478,8 @@ const Writer = struct {
 
     fn end(writer: *Writer) void {
         writer.pass_breaks(@intCast(writer.paragraph.len));
+        assert(writer.count > writer.first);
+        writer.end_cluster(@intCast(writer.paragraph.len));
         assert(writer.break_next == null);
     }
 };

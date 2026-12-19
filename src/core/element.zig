@@ -71,6 +71,9 @@ pub const Builder = struct {
     /// Copies, for the same reason.
     keys: []Keys,
     keys_count: u32 = 0,
+    /// As many as keys: who shows where one writes wants to hear what is written.
+    marks: []Text.Marks,
+    marks_count: u32 = 0,
     /// The view that is described now, and who has the focus.
     view: stdx.Handle = .{ .index = 0, .generation = 0 },
     focus: ?ElementId = null,
@@ -93,13 +96,16 @@ pub const Builder = struct {
         const bytes = try allocator.alloc(u8, room.text_size);
         errdefer allocator.free(bytes);
         const keys = try allocator.alloc(Keys, room.keys);
-        return .{ .described = described, .bytes = bytes, .keys = keys };
+        errdefer allocator.free(keys);
+        const marks = try allocator.alloc(Text.Marks, room.keys);
+        return .{ .described = described, .bytes = bytes, .keys = keys, .marks = marks };
     }
 
     pub fn deinit(builder: *Builder, allocator: std.mem.Allocator) void {
         allocator.free(builder.described);
         allocator.free(builder.bytes);
         allocator.free(builder.keys);
+        allocator.free(builder.marks);
         builder.* = undefined;
     }
 
@@ -107,6 +113,7 @@ pub const Builder = struct {
         builder.count = 0;
         builder.bytes_count = 0;
         builder.keys_count = 0;
+        builder.marks_count = 0;
         builder.first = 0;
         builder.depth = 0;
     }
@@ -170,7 +177,19 @@ pub const Builder = struct {
         const copy = builder.bytes[builder.bytes_count..][0..text.bytes.len];
         @memcpy(copy, text.bytes);
         builder.bytes_count += @intCast(text.bytes.len);
-        return .{ .bytes = copy, .style = text.style };
+        var kept = text;
+        kept.bytes = copy;
+        if (text.marks) |marks| {
+            if (builder.marks_count == builder.marks.len) {
+                builder.full = .keys;
+                return error.DescriptionFull;
+            }
+            const copied = &builder.marks[builder.marks_count];
+            copied.* = marks.*;
+            builder.marks_count += 1;
+            kept.marks = copied;
+        }
+        return kept;
     }
 
     fn keep_keys(builder: *Builder, keys: *const Keys) error{DescriptionFull}!*const Keys {

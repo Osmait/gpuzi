@@ -24,6 +24,7 @@ pub const Keys = @import("keys.zig").Keys;
 pub const Kind = @import("entity_kind.zig").Kind;
 pub const Lease = @import("entity.zig").Lease;
 pub const PlainText = @import("plain_text.zig").PlainText;
+pub const Pointed = @import("keys.zig").Pointed;
 pub const Scroll = @import("scroll.zig").Scroll;
 pub const Shadow = @import("element.zig").Shadow;
 pub const Shortcut = @import("shortcuts.zig").Shortcut;
