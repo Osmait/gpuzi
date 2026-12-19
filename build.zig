@@ -135,6 +135,7 @@ fn create_all_layers(
         }
         if (std.mem.eql(u8, layer.name, "gpu")) add_gpu_imports(b, module);
         if (std.mem.eql(u8, layer.name, "platform")) add_platform_imports(b, module);
+        if (std.mem.eql(u8, layer.name, "text")) add_text_imports(b, module, target);
         if (std.mem.eql(u8, layer.name, "runtime")) module.linkSystemLibrary("vulkan", .{});
         modules.append(b.graph.arena, .{ .name = layer.name, .module = module }) catch
             @panic("OOM");
@@ -162,6 +163,24 @@ fn add_platform_imports(b: *std.Build, module: *Module) void {
     module.addImport("wayland", bindings);
     module.link_libc = true;
     module.linkSystemLibrary("wayland-client", .{});
+}
+
+/// The libraries of ADR 0015, as Zig reads them in their own headers.
+fn add_text_imports(b: *std.Build, module: *Module, target: std.Build.ResolvedTarget) void {
+    const headers = b.addTranslateC(.{
+        .root_source_file = b.path("src/text/libraries.h"),
+        .target = target,
+        .optimize = .fast,
+    });
+    for ([_][]const u8{ "harfbuzz", "freetype2" }) |name| {
+        headers.linkSystemLibrary(name, .{});
+        module.linkSystemLibrary(name, .{});
+    }
+    module.addImport("libraries", headers.createModule());
+    module.link_libc = true;
+    // Only the tests of the layer read it, and an app never does.
+    const fonts = b.createModule(.{ .root_source_file = b.path("tests/fonts/fonts.zig") });
+    module.addImport("test_fonts", fonts);
 }
 
 /// The bindings and the compiled shaders that `src/gpu` embeds.

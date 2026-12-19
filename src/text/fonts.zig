@@ -1,0 +1,415 @@
+//! The fonts that are open: their measures, the glyphs of a piece of text, and the picture of each
+//! glyph. HarfBuzz and FreeType are known only here (ADR 0015).
+//!
+//! Lengths are in "em", the size of the font, so nothing here changes with the size of a text.
+
+const std = @import("std");
+const c = @import("libraries");
+const pictures = @import("pictures.zig");
+const stdx = @import("stdx");
+const assert = stdx.assert;
+
+/// Bytes of one piece. Longer ones are cut by whoever calls, where a word ends if possible.
+pub const piece_size_max = 1_024;
+/// In pixels. Larger letters would not fit in the atlas anyway.
+pub const size_max = 512;
+/// Places between two pixels where a glyph may start.
+pub const steps_per_pixel = 4;
+
+pub const Limits = struct {
+    /// Fonts open at the same time, those of the app and those that fill in what they lack.
+    fonts: u32 = 32,
+    /// What FreeType may use for all of them, in bytes.
+    heap_size: u32 = 4 << 20,
+};
+
+/// The bytes of a font file. They have to stay while the font is open.
+pub const FontFile = struct {
+    bytes: []const u8,
+    /// Which font of the file, and in the upper 16 bits which style of it, as Fontconfig says.
+    index: u32 = 0,
+};
+
+pub const FontId = enum(u8) { _ };
+
+pub const Direction = enum { left_to_right, right_to_left };
+
+/// One glyph to draw, in pixels of the screen.
+pub const Sketch = struct {
+    glyph: u32,
+    /// Size of the font, in 64ths of a pixel.
+    size_64: u32,
+    /// How far from a whole pixel it starts, in steps to the right.
+    step: u2 = 0,
+};
+
+/// The picture of a glyph. Its bytes are good until the next call.
+pub const Bitmap = struct {
+    width: u32,
+    height: u32,
+    /// From the place of the glyph on its line to the corner of the picture: right and down.
+    left: i32,
+    top: i32,
+    /// Red, green, blue and alpha, with straight alpha. If not, one byte of coverage.
+    is_picture: bool,
+    pixels: []const u8,
+};
+
+/// Above and below the line where the letters stand, both positive.
+pub const Measures = struct { ascent: f32, descent: f32, line_gap: f32 };
+
+pub const Piece = struct {
+    /// Everything around it too: the shape of a letter may depend on its neighbours.
+    text: []const u8,
+    offset: u32,
+    size: u32,
+    direction: Direction,
+    /// Of ISO 15924, such as "Latn".
+    script: [4]u8,
+};
+
+pub const Glyph = struct {
+    /// Inside its font. Zero is the box that says that something is missing.
+    index: u32,
+    /// Where the bytes that it draws start in the text. Several glyphs may share them.
+    cluster: u32,
+    advance: f32,
+    /// From where it would be, to the right and up.
+    x: f32,
+    y: f32,
+};
+
+const Font = struct {
+    shaping: *c.hb_font_t,
+    drawing: c.FT_Face,
+    units_per_em: f32,
+    measures: Measures,
+    /// It has pictures of one size instead of outlines.
+    has_pictures: bool,
+    /// The last size asked to FreeType, in 64ths of a pixel.
+    size_64: u32 = 0,
+};
+
+/// The largest picture of a glyph, with room for what leaves its size.
+const picture_side_max = 2 * size_max;
+
+pub const Error = error{ BadFont, TooManyFonts, OutOfMemory };
+
+pub const Fonts = struct {
+    heap: stdx.BoundedHeap,
+    /// FreeType keeps its address.
+    memory: c.struct_FT_MemoryRec_,
+    library: c.FT_Library,
+    buffer: *c.hb_buffer_t,
+    fonts: []Font,
+    count: u32 = 0,
+    /// Where pictures are made smaller.
+    pixels: []u8,
+
+    /// In place, because FreeType keeps pointers to it.
+    pub fn init(
+        fonts: *Fonts,
+        allocator: std.mem.Allocator,
+        limits: Limits,
+    ) std.mem.Allocator.Error!void {
+        assert(limits.fonts > 0);
+        assert(limits.fonts <= std.math.maxInt(u8));
+        fonts.* = .{
+            .heap = try .init(allocator, limits.heap_size),
+            .memory = .{ .user = fonts, .alloc = &alloc, .free = &free, .realloc = &realloc },
+            .library = null,
+            .buffer = undefined,
+            .fonts = undefined,
+            .pixels = undefined,
+        };
+        errdefer fonts.heap.deinit(allocator);
+        fonts.fonts = try allocator.alloc(Font, limits.fonts);
+        errdefer allocator.free(fonts.fonts);
+        fonts.pixels = try allocator.alloc(u8, picture_side_max * picture_side_max * 4);
+        errdefer allocator.free(fonts.pixels);
+        fonts.buffer = c.hb_buffer_create().?;
+        errdefer c.hb_buffer_destroy(fonts.buffer);
+        // A script may turn one letter into several glyphs.
+        const glyphs_max = 4 * piece_size_max;
+        const has_room = c.hb_buffer_pre_allocate(fonts.buffer, glyphs_max) != 0;
+        if (!has_room) return error.OutOfMemory;
+        // The only way in which starting FreeType fails.
+        if (c.FT_New_Library(&fonts.memory, &fonts.library) != 0) return error.OutOfMemory;
+        c.FT_Add_Default_Modules(fonts.library);
+    }
+
+    pub fn deinit(fonts: *Fonts, allocator: std.mem.Allocator) void {
+        for (fonts.fonts[0..fonts.count]) |font| {
+            c.hb_font_destroy(font.shaping);
+            _ = c.FT_Done_Face(font.drawing);
+        }
+        _ = c.FT_Done_Library(fonts.library);
+        // Whatever is left was forgotten by us, not by FreeType.
+        assert(fonts.heap.taken_count == 0);
+        c.hb_buffer_destroy(fonts.buffer);
+        allocator.free(fonts.pixels);
+        allocator.free(fonts.fonts);
+        fonts.heap.deinit(allocator);
+        fonts.* = undefined;
+    }
+
+    fn alloc(memory: c.FT_Memory, size: c_long) callconv(.c) ?*anyopaque {
+        const fonts: *Fonts = @ptrCast(@alignCast(memory.*.user));
+        const piece = fonts.heap.take(@intCast(size)) orelse return null;
+        return piece.ptr;
+    }
+
+    fn free(memory: c.FT_Memory, piece: ?*anyopaque) callconv(.c) void {
+        const fonts: *Fonts = @ptrCast(@alignCast(memory.*.user));
+        fonts.heap.give_back(piece.?);
+    }
+
+    fn realloc(
+        memory: c.FT_Memory,
+        size_old: c_long,
+        size_new: c_long,
+        piece: ?*anyopaque,
+    ) callconv(.c) ?*anyopaque {
+        const fonts: *Fonts = @ptrCast(@alignCast(memory.*.user));
+        const old = piece orelse return alloc(memory, size_new);
+        if (size_new <= fonts.heap.size_of(old)) return old;
+        const new = fonts.heap.take(@intCast(size_new)) orelse return null;
+        const source: [*]const u8 = @ptrCast(old);
+        @memcpy(new[0..@intCast(size_old)], source[0..@intCast(size_old)]);
+        fonts.heap.give_back(old);
+        return new.ptr;
+    }
+
+    /// Asks the heap of libc for some 100 pieces of memory, also after `init`: it is one of the
+    /// written exceptions of ADR 0015, and `Limits.fonts` says how many times it can happen.
+    pub fn open(fonts: *Fonts, file: FontFile) Error!FontId {
+        if (fonts.count == fonts.fonts.len) return error.TooManyFonts;
+        const shaping = try open_shaping(file);
+        errdefer c.hb_font_destroy(shaping);
+        var drawing: c.FT_Face = null;
+        const failure = c.FT_New_Memory_Face(
+            fonts.library,
+            file.bytes.ptr,
+            @intCast(file.bytes.len),
+            @intCast(file.index),
+            &drawing,
+        );
+        if (failure == c.FT_Err_Out_Of_Memory) return error.OutOfMemory;
+        if (failure != 0) return error.BadFont;
+        errdefer _ = c.FT_Done_Face(drawing);
+        const has_outlines = drawing.*.face_flags & c.FT_FACE_FLAG_SCALABLE != 0;
+        if (!has_outlines and drawing.*.num_fixed_sizes < 1) return error.BadFont;
+
+        const units: f32 = @floatFromInt(c.hb_face_get_upem(c.hb_font_get_face(shaping)));
+        if (units < 1) return error.BadFont;
+        var extents: c.hb_font_extents_t = undefined;
+        if (c.hb_font_get_h_extents(shaping, &extents) == 0) return error.BadFont;
+        fonts.fonts[fonts.count] = .{
+            .shaping = shaping,
+            .drawing = drawing,
+            .units_per_em = units,
+            .measures = .{
+                .ascent = in_em(extents.ascender, units),
+                .descent = -in_em(extents.descender, units),
+                .line_gap = @max(0, in_em(extents.line_gap, units)),
+            },
+            .has_pictures = !has_outlines,
+        };
+        fonts.count += 1;
+        return @fromBackingInt(@as(u8, @intCast(fonts.count - 1)));
+    }
+
+    fn open_shaping(file: FontFile) Error!*c.hb_font_t {
+        const blob = c.hb_blob_create_or_fail(
+            file.bytes.ptr,
+            @intCast(file.bytes.len),
+            c.HB_MEMORY_MODE_READONLY,
+            null,
+            null,
+        ) orelse return error.OutOfMemory;
+        defer c.hb_blob_destroy(blob);
+        const face = c.hb_face_create(blob, file.index & 0xffff) orelse return error.BadFont;
+        defer c.hb_face_destroy(face);
+        if (c.hb_face_get_glyph_count(face) == 0) return error.BadFont;
+        const font = c.hb_font_create(face) orelse return error.OutOfMemory;
+        const style = file.index >> 16;
+        if (style > 0) c.hb_font_set_var_named_instance(font, style - 1);
+        c.hb_font_make_immutable(font);
+        return font;
+    }
+
+    fn get(fonts: *const Fonts, id: FontId) *Font {
+        assert(@backingInt(id) < fonts.count);
+        return &fonts.fonts[@backingInt(id)];
+    }
+
+    pub fn measures(fonts: *const Fonts, id: FontId) Measures {
+        return fonts.get(id).measures;
+    }
+
+    pub fn has_character(fonts: *const Fonts, id: FontId, code: u21) bool {
+        var glyph: c.hb_codepoint_t = 0;
+        return c.hb_font_get_nominal_glyph(fonts.get(id).shaping, code, &glyph) != 0;
+    }
+
+    /// The glyphs of a piece from left to right, also when it is read from right to left. The
+    /// result is good until the next call.
+    pub fn shape(fonts: *Fonts, id: FontId, piece: Piece) Shaped {
+        assert(piece.size > 0);
+        assert(piece.size <= piece_size_max);
+        assert(piece.offset + piece.size <= piece.text.len);
+        const buffer = fonts.buffer;
+        c.hb_buffer_clear_contents(buffer);
+        c.hb_buffer_add_utf8(
+            buffer,
+            piece.text.ptr,
+            @intCast(piece.text.len),
+            piece.offset,
+            @intCast(piece.size),
+        );
+        c.hb_buffer_set_direction(buffer, switch (piece.direction) {
+            .left_to_right => c.HB_DIRECTION_LTR,
+            .right_to_left => c.HB_DIRECTION_RTL,
+        });
+        const tag = std.mem.readInt(u32, &piece.script, .big);
+        c.hb_buffer_set_script(buffer, c.hb_script_from_iso15924_tag(tag));
+        const font = fonts.get(id);
+        c.hb_shape(font.shaping, buffer, null, 0);
+        var count: c_uint = 0;
+        const infos = c.hb_buffer_get_glyph_infos(buffer, &count);
+        const positions = c.hb_buffer_get_glyph_positions(buffer, null);
+        return .{
+            .infos = infos[0..count],
+            .positions = positions[0..count],
+            .units_per_em = font.units_per_em,
+        };
+    }
+
+    /// Null when there is nothing to see, as in a space, and when the font is broken or asks for
+    /// more than there is. A missing glyph must not stop a window.
+    pub fn draw(fonts: *Fonts, id: FontId, sketch: Sketch) ?Bitmap {
+        assert(sketch.size_64 > 0);
+        assert(sketch.size_64 <= size_max * 64);
+        const font = fonts.get(id);
+        if (font.has_pictures) return fonts.draw_picture(font, sketch);
+        const face = font.drawing;
+        if (font.size_64 != sketch.size_64) {
+            const size: c_long = sketch.size_64;
+            // At 72 points per inch a point is a pixel.
+            if (c.FT_Set_Char_Size(face, 0, size, 72, 72) != 0) return null;
+            font.size_64 = sketch.size_64;
+        }
+        const flags = c.FT_LOAD_NO_HINTING | c.FT_LOAD_NO_BITMAP;
+        if (c.FT_Load_Glyph(face, sketch.glyph, flags) != 0) return null;
+        const slot = face.*.glyph;
+        if (slot.*.format != c.FT_GLYPH_FORMAT_OUTLINE) return null;
+        const shift = @as(c_long, sketch.step) * (64 / steps_per_pixel);
+        c.FT_Outline_Translate(&slot.*.outline, shift, 0);
+        if (c.FT_Render_Glyph(slot, c.FT_RENDER_MODE_NORMAL) != 0) return null;
+        return fonts.copy_letter(slot);
+    }
+
+    /// Without the empty bytes that FreeType may leave at the end of each row.
+    fn copy_letter(fonts: *Fonts, slot: c.FT_GlyphSlot) ?Bitmap {
+        const bitmap = slot.*.bitmap;
+        const width: u32 = bitmap.width;
+        const height: u32 = bitmap.rows;
+        if (width == 0 or height == 0) return null;
+        if (width > picture_side_max or height > picture_side_max) return null;
+        // It draws from the top down, as long as nobody asks for something else.
+        assert(bitmap.pitch >= width);
+        const pitch: u32 = @intCast(bitmap.pitch);
+        for (0..height) |row| {
+            const source = bitmap.buffer[row * pitch ..][0..width];
+            @memcpy(fonts.pixels[row * width ..][0..width], source);
+        }
+        return .{
+            .width = width,
+            .height = height,
+            .left = slot.*.bitmap_left,
+            .top = -slot.*.bitmap_top,
+            .is_picture = false,
+            .pixels = fonts.pixels[0 .. width * height],
+        };
+    }
+
+    /// Asks libpng for memory behind our back, and gives it back before returning: the other
+    /// written exception of ADR 0015.
+    fn draw_picture(fonts: *Fonts, font: *Font, sketch: Sketch) ?Bitmap {
+        const face = font.drawing;
+        const strike = best_strike(face, sketch.size_64);
+        if (c.FT_Select_Size(face, @intCast(strike)) != 0) return null;
+        if (c.FT_Load_Glyph(face, sketch.glyph, c.FT_LOAD_COLOR) != 0) return null;
+        const slot = face.*.glyph;
+        const bitmap = slot.*.bitmap;
+        if (bitmap.pixel_mode != c.FT_PIXEL_MODE_BGRA) return null;
+        if (bitmap.width == 0 or bitmap.rows == 0 or bitmap.pitch < 4) return null;
+        const strike_64 = face.*.available_sizes[strike].y_ppem;
+        if (strike_64 <= 0) return null;
+        const size: f32 = @floatFromInt(sketch.size_64);
+        const scale = size / @as(f32, @floatFromInt(strike_64));
+        const width = scaled(bitmap.width, scale);
+        const height = scaled(bitmap.rows, scale);
+        if (width > picture_side_max or height > picture_side_max) return null;
+        pictures.resize(.{
+            .bytes = bitmap.buffer[0 .. @as(usize, @intCast(bitmap.pitch)) * bitmap.rows],
+            .pitch = @intCast(bitmap.pitch),
+            .width = bitmap.width,
+            .height = bitmap.rows,
+        }, .{ .pixels = fonts.pixels, .width = width, .height = height });
+        return .{
+            .width = width,
+            .height = height,
+            .left = @intFromFloat(@round(@as(f32, @floatFromInt(slot.*.bitmap_left)) * scale)),
+            .top = @intFromFloat(@round(-@as(f32, @floatFromInt(slot.*.bitmap_top)) * scale)),
+            .is_picture = true,
+            .pixels = fonts.pixels[0 .. width * height * 4],
+        };
+    }
+};
+
+/// The smallest one that is not smaller than what is wanted, or the largest one.
+fn best_strike(face: c.FT_Face, size_64: u32) u32 {
+    const count: u32 = @intCast(face.*.num_fixed_sizes);
+    assert(count > 0);
+    var best: u32 = 0;
+    for (1..count) |index| {
+        const size = face.*.available_sizes[index].y_ppem;
+        const size_best = face.*.available_sizes[best].y_ppem;
+        const is_enough = size >= size_64;
+        const best_is_enough = size_best >= size_64;
+        const is_better = if (is_enough and best_is_enough) size < size_best else size > size_best;
+        if (is_better) best = @intCast(index);
+    }
+    return best;
+}
+
+fn scaled(length: u32, scale: f32) u32 {
+    const result = @round(@as(f32, @floatFromInt(length)) * scale);
+    return @intFromFloat(std.math.clamp(result, 1, picture_side_max + 1));
+}
+
+pub const Shaped = struct {
+    infos: []const c.hb_glyph_info_t,
+    positions: []const c.hb_glyph_position_t,
+    units_per_em: f32,
+
+    pub fn count(shaped: Shaped) u32 {
+        return @intCast(shaped.infos.len);
+    }
+
+    pub fn glyph(shaped: Shaped, index: u32) Glyph {
+        const position = shaped.positions[index];
+        return .{
+            .index = shaped.infos[index].codepoint,
+            .cluster = shaped.infos[index].cluster,
+            .advance = in_em(position.x_advance, shaped.units_per_em),
+            .x = in_em(position.x_offset, shaped.units_per_em),
+            .y = in_em(position.y_offset, shaped.units_per_em),
+        };
+    }
+};
+
+fn in_em(value: c_int, units_per_em: f32) f32 {
+    return @as(f32, @floatFromInt(value)) / units_per_em;
+}
