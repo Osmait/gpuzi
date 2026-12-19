@@ -53,6 +53,11 @@ pub fn create_shared(comptime T: type) !*T {
 
 /// False when `work` returned an error, panicked or crashed; then `signature` says how.
 pub fn succeeds(signature: *Signature, context: anytype, comptime work: anytype) !bool {
+    return finish(signature, try start(signature, context, work));
+}
+
+/// Goes on at the same time as the caller, until `finish`.
+pub fn start(signature: *Signature, context: anytype, comptime work: anytype) !linux.pid_t {
     signature.* = .{};
     const pid = linux.fork();
     if (linux.errno(pid) != .SUCCESS) return error.ForkFailed;
@@ -63,10 +68,13 @@ pub fn succeeds(signature: *Signature, context: anytype, comptime work: anytype)
             linux.exit_group(1);
         }
     }
+    return @intCast(pid);
+}
 
+pub fn finish(signature: *Signature, pid: linux.pid_t) !bool {
     var status: i32 = 0;
     while (true) {
-        const result = linux.waitpid(@intCast(pid), &status, 0);
+        const result = linux.waitpid(pid, &status, 0);
         switch (linux.errno(result)) {
             .SUCCESS => break,
             .INTR => continue,

@@ -1,0 +1,372 @@
+//! Cases with a name. The simulator looks for the ones nobody thought of.
+
+const std = @import("std");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Builder = @import("element.zig").Builder;
+const Element = @import("element.zig").Element;
+const Frame = @import("frame.zig").Frame;
+const Function = @import("handler.zig").Function;
+const Handler = @import("handler.zig").Handler;
+const Limits = @import("limits.zig").Limits;
+const Source = @import("element.zig").Source;
+const testing = std.testing;
+
+const red: scene.Color = .{ .red = 255, .green = 0, .blue = 0 };
+const blue: scene.Color = .{ .red = 0, .green = 0, .blue = 255 };
+
+const small: Limits = .{
+    .nodes = 16,
+    .views = 8,
+    .view_depth = 4,
+    .entities = 8,
+    .descriptions = 64,
+    .blocks = 16,
+    .primitives = 16,
+    .hit_areas = 16,
+};
+
+fn view_of(index: u32) stdx.Handle {
+    return .{ .index = index, .generation = 1 };
+}
+
+const FunctionTag = @typeInfo(Function).@"enum".tag_type;
+
+fn answer(argument: u64) Handler {
+    const function: Function = @fromBackingInt(@as(FunctionTag, 1));
+    return .{ .function = function, .entity = view_of(0), .argument = argument };
+}
+
+fn box(width: f32, height: f32, fill: scene.Color) Element {
+    return .{
+        .style = .{ .width = .{ .points = width }, .height = .{ .points = height } },
+        .fill = fill,
+    };
+}
+
+/// As `box`, but nothing makes it smaller than that.
+fn solid(width: f32, height: f32, fill: scene.Color) Element {
+    return .{ .style = .{ .content = .{ .width = width, .height = height } }, .fill = fill };
+}
+
+/// The first element of each view, with the others directly inside it.
+const Content = struct {
+    views: [8][]const Element = @splat(&.{}),
+    asked: u32 = 0,
+
+    fn source(content: *Content) Source {
+        return .{ .context = content, .describe = describe };
+    }
+
+    fn describe(
+        context: *anyopaque,
+        view: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const content: *Content = @ptrCast(@alignCast(context));
+        content.asked += 1;
+        const elements = content.views[view.index];
+        try builder.open(elements[0]);
+        for (elements[1..]) |element| try builder.leaf(element);
+        builder.close();
+    }
+};
+
+fn show(frame: *Frame, content: *Content) !void {
+    const number = frame.build(content.source()).prepared;
+    frame.submit(number);
+    try testing.expect(frame.present(number));
+}
+
+test "frame: nothing to draw without a root, nor without a change" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    content.views[0] = &.{box(10, 10, red)};
+    try testing.expectEqual(.nothing, frame.build(content.source()));
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(1, frame.scene.items().len);
+    frame.mark(view_of(5));
+    frame.resize(.{ .width = 100, .height = 100 });
+    frame.set_root(view_of(0));
+    try testing.expectEqual(.nothing, frame.build(content.source()));
+    try testing.expectEqual(1, content.asked);
+}
+
+test "frame: exactly full and one too many" {
+    var limits = small;
+    limits.nodes = 3;
+    var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    content.views[0] = &.{ .{}, box(10, 10, red), box(10, 10, red) };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(0, frame.tree.node_slots.free_count);
+
+    content.views[0] = &.{ .{}, box(10, 10, blue), box(10, 10, blue), box(10, 10, blue) };
+    frame.mark(view_of(0));
+    const refusal = frame.build(content.source()).refused;
+    try testing.expectEqual(.nodes, refusal.cause.full.pool);
+    try testing.expectEqual(3, refusal.cause.full.capacity);
+    try testing.expectEqual(4, refusal.cause.full.requested);
+    try testing.expectEqual(view_of(0), refusal.view);
+    try testing.expectEqual(2, frame.scene.items().len);
+    try testing.expectEqual(red, frame.scene.items()[0].color);
+    try testing.expectEqual(.nothing, frame.build(content.source()));
+
+    // All of them are other elements, and they fit because the old ones leave first.
+    content.views[0] = &.{ .{ .key = 1 }, box(10, 10, blue), box(10, 10, blue) };
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(blue, frame.scene.items()[1].color);
+}
+
+test "frame: a scene that is too small keeps what it had, and goes on when there is room" {
+    var limits = small;
+    limits.primitives = 2;
+    var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 30 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    content.views[0] = &.{ box(0, 0, .transparent), box(10, 10, red) };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    const before = frame.scene.items()[0];
+
+    // The last one is below the window and takes no place.
+    content.views[0] = &.{ .{}, solid(9, 15, red), solid(9, 15, red), solid(9, 15, red) };
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(2, frame.scene.items().len);
+    content.views[0] = &.{ .{}, box(10, 10, red) };
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+
+    content.views[0] = &.{ .{}, solid(9, 9, blue), solid(9, 9, blue), solid(9, 9, blue) };
+    frame.mark(view_of(0));
+    const refusal = frame.build(content.source()).refused;
+    try testing.expectEqual(.primitives, refusal.cause.full.pool);
+    try testing.expectEqual(3, refusal.cause.full.requested);
+    try testing.expectEqual(1, frame.scene.items().len);
+    try testing.expectEqual(before, frame.scene.items()[0]);
+    try testing.expectEqual(.nothing, frame.build(content.source()));
+
+    // Nobody describes it again: the tree already has it, and now the window cuts it.
+    const asked = content.asked;
+    frame.resize(.{ .width = 100, .height = 18 });
+    try show(&frame, &content);
+    try testing.expectEqual(2, frame.scene.items().len);
+    try testing.expectEqual(asked, content.asked);
+}
+
+test "frame: a click belongs to the frame on screen" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var button = box(10, 10, red);
+    button.on_click = answer(1);
+    content.views[0] = &.{ .{}, button };
+    frame.set_root(view_of(0));
+    const first = frame.build(content.source()).prepared;
+    try testing.expectEqual(null, frame.resolve(5, 5));
+    frame.submit(first);
+    try testing.expectEqual(null, frame.resolve(5, 5));
+    try testing.expect(frame.present(first));
+    try testing.expectEqual(1, frame.resolve(5, 5).?.argument);
+    try testing.expectEqual(null, frame.resolve(10, 5));
+
+    var other = button;
+    other.on_click = answer(2);
+    content.views[0] = &.{ .{}, other };
+    frame.mark(view_of(0));
+    const second = frame.build(content.source()).prepared;
+    frame.submit(second);
+    try testing.expectEqual(1, frame.resolve(5, 5).?.argument);
+    try testing.expectEqual(.submitted, frame.state_of(second));
+    try testing.expect(frame.present(second));
+    try testing.expectEqual(2, frame.resolve(5, 5).?.argument);
+    try testing.expectEqual(.gone, frame.state_of(first));
+    try testing.expect(!frame.present(first));
+    try testing.expect(!frame.discard(second));
+}
+
+test "frame: the last frame discarded is offered again, with another number" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    content.views[0] = &.{box(10, 10, red)};
+    frame.set_root(view_of(0));
+    const first = frame.build(content.source()).prepared;
+    try testing.expect(frame.discard(first));
+    const second = frame.build(content.source()).prepared;
+    try testing.expect(second > first);
+    frame.submit(second);
+    try testing.expect(frame.discard(second));
+    try testing.expectEqual(.gone, frame.state_of(second));
+    try show(&frame, &content);
+    try testing.expectEqual(1, content.asked);
+    try testing.expectEqual(.nothing, frame.build(content.source()));
+}
+
+test "frame: what is covered is not clicked, and the content of a button is the button" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var button = box(20, 0, .transparent);
+    button.style.height = .{ .points = 10 };
+    button.on_click = answer(1);
+    button.view = view_of(1);
+    content.views[0] = &.{ .{}, button, box(20, 10, red) };
+    // Its content is higher than the button, and the next element covers a part of that.
+    content.views[1] = &.{ .{}, box(20, 15, blue) };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(1, frame.resolve(5, 5).?.argument);
+    try testing.expectEqual(null, frame.resolve(5, 12));
+    button.clips = true;
+    content.views[0] = &.{ .{}, button };
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(1, frame.resolve(5, 9).?.argument);
+    try testing.expectEqual(null, frame.resolve(5, 12));
+}
+
+test "frame: only the view that changes is asked and painted" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    content.views[0] = &.{ .{}, .{ .view = view_of(1) }, .{ .view = view_of(2) } };
+    content.views[1] = &.{ .{}, box(10, 10, red) };
+    content.views[2] = &.{ .{}, box(10, 10, red) };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(3, content.asked);
+    try testing.expectEqual(.everything, frame.painted);
+
+    content.views[2] = &.{ .{}, box(10, 10, blue) };
+    frame.mark(view_of(2));
+    try show(&frame, &content);
+    try testing.expectEqual(4, content.asked);
+    try testing.expectEqual(.some_views, frame.painted);
+    try testing.expectEqual(blue, frame.scene.items()[1].color);
+
+    // Two views swap places. Nobody asks them, and their shapes stay as they were.
+    content.views[0] = &.{ .{}, .{ .view = view_of(2) }, .{ .view = view_of(1) } };
+    frame.mark(view_of(0));
+    const slot = frame.tree.find(view_of(2)).?;
+    try show(&frame, &content);
+    try testing.expectEqual(5, content.asked);
+    try testing.expectEqual(slot, frame.tree.find(view_of(2)).?);
+    try testing.expectEqual(blue, frame.scene.items()[0].color);
+}
+
+test "frame: clips inside clips have a limit, and passing it is a refusal" {
+    var limits = small;
+    limits.nodes = 64;
+    limits.descriptions = 64;
+    var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    const Deep = struct {
+        depth: u32,
+
+        fn describe(
+            context: *anyopaque,
+            _: stdx.Handle,
+            builder: *Builder,
+        ) error{DescriptionFull}!void {
+            const deep: *@This() = @ptrCast(@alignCast(context));
+            for (0..deep.depth) |_| try builder.open(.{ .clips = true });
+            try builder.leaf(box(10, 10, red));
+            for (0..deep.depth) |_| builder.close();
+        }
+    };
+    // The window is the first one.
+    var deep: Deep = .{ .depth = scene.clip_depth_max - 1 };
+    const source: Source = .{ .context = &deep, .describe = Deep.describe };
+    frame.set_root(view_of(0));
+    try testing.expect(frame.build(source) == .prepared);
+    deep.depth += 1;
+    frame.mark(view_of(0));
+    try testing.expectEqual(.clips, frame.build(source).refused.cause.full.pool);
+}
+
+test "frame: two siblings with the same key both stay" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var one = box(10, 10, red);
+    var two = box(10, 10, blue);
+    one.key = 7;
+    two.key = 7;
+    content.views[0] = &.{ .{}, one, two };
+    frame.set_root(view_of(0));
+    for (0..3) |_| {
+        frame.mark(view_of(0));
+        try show(&frame, &content);
+        try testing.expectEqual(2, frame.scene.items().len);
+        try testing.expectEqual(3, frame.tree.node_slots.used());
+    }
+}
+
+test "frame: every failed allocation of init is reported and leaks nothing" {
+    const attempt = struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            var frame: Frame = try .init(allocator, small, .{});
+            frame.deinit(allocator);
+        }
+    };
+    try testing.checkAllAllocationFailures(testing.allocator, attempt.run, .{});
+}
+
+test "frame: the scene is inside the budget of the phase, and the rest grows no further" {
+    var frame: Frame = try .init(testing.allocator, .{}, .{});
+    defer frame.deinit(testing.allocator);
+    try testing.expect(std.mem.sliceAsBytes(frame.scene.primitives).len <= 512 << 10);
+    // These two are NOT inside it: both should fit in 4 MiB, the nodes together with what the
+    // layout engine keeps. ADR 0014 has the numbers. This only stops them from getting worse.
+    try testing.expect(@sizeOf(@import("tree.zig").Node) <= 264);
+    const described = std.mem.sliceAsBytes(frame.update.builder.described).len +
+        std.mem.sliceAsBytes(frame.update.items).len;
+    try testing.expect(described <= 280 * @as(u64, frame.limits.descriptions));
+}
+
+test "frame: a wrong number refuses the frame, and correcting it goes on" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    content.views[0] = &.{ .{}, box(10, 10, red) };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    content.views[0] = &.{ .{}, box(10, -10, blue) };
+    frame.mark(view_of(0));
+    const refusal = frame.build(content.source()).refused;
+    try testing.expectEqual(.wrong_number, refusal.cause);
+    try testing.expectEqual(view_of(0), refusal.view);
+    try testing.expectEqual(red, frame.scene.items()[0].color);
+    try testing.expectEqual(.nothing, frame.build(content.source()));
+    content.views[0] = &.{ .{}, box(10, 10, blue) };
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(blue, frame.scene.items()[0].color);
+}
+
+test "frame: a view marked before it is shown asks for no frames, and is not out of date later" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    content.views[0] = &.{.{}};
+    content.views[1] = &.{box(10, 10, red)};
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    // As every entity does when it is created.
+    frame.mark(view_of(1));
+    for (0..3) |_| try testing.expectEqual(.nothing, frame.build(content.source()));
+    content.views[1] = &.{box(10, 10, blue)};
+    frame.mark(view_of(1));
+    content.views[0] = &.{ .{}, .{ .view = view_of(1) } };
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(blue, frame.scene.items()[0].color);
+    try testing.expectEqual(.nothing, frame.build(content.source()));
+}

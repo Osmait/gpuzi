@@ -459,7 +459,9 @@ const Harness = struct {
             if (optimize == .debug) continue;
 
             const long = b.addRunArtifact(simulator);
-            long.addArgs(&.{ "run", "--seed", "1000", "--seeds", "5000", "--ledger" });
+            // Ten million events of each system, because G2.1 asks for that many.
+            long.addArgs(&.{ "run", "--seed", "1000", "--seeds", "10000" });
+            long.addArgs(&.{ "--processes", "4", "--ledger" });
             harness.record(long.addOutputFileArg("simulation"));
 
             const replay = b.addRunArtifact(simulator);

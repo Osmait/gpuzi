@@ -1,0 +1,303 @@
+//! From the tree to what is seen, in two parts.
+//!
+//! `repaint` writes the shapes of one view, in its own coordinates. `Painter.compose` goes through
+//! the shapes of a view and of the ones inside it, and writes what can be seen to the scene and to
+//! the hit areas. It runs twice with the same code: first it only counts, so when it writes there
+//! is room.
+
+const std = @import("std");
+const layout = @import("layout");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const depth_max = @import("element.zig").depth_max;
+const Handler = @import("handler.zig").Handler;
+const Full = @import("limits.zig").Full;
+const Refusal = @import("limits.zig").Refusal;
+const tree_zig = @import("tree.zig");
+const Cursor = tree_zig.Cursor;
+const Look = tree_zig.Look;
+const Place = tree_zig.Place;
+const Point = tree_zig.Point;
+const Shape = tree_zig.Shape;
+const Tree = tree_zig.Tree;
+const assert = stdx.assert;
+const none = tree_zig.none;
+
+/// A place where a click stops. What is drawn later covers what was drawn before, also when it
+/// answers nothing: what looks covered is not used.
+pub const HitArea = struct {
+    /// Already cut by the clips around it.
+    box: scene.Clip,
+    handler: ?Handler,
+
+    pub fn contains(area: HitArea, x: f32, y: f32) bool {
+        if (x < area.box.left or x >= area.box.right) return false;
+        return y >= area.box.top and y < area.box.bottom;
+    }
+};
+
+/// Writes the shapes of a view again. False when all of them were already like that.
+pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
+    const view = &tree.views[slot];
+    const nodes = tree.nodes;
+    // One element and the ones around it, up to the first one of the view.
+    const Level = struct { corner: Point, handler: u32, clip: ?*Shape };
+    var levels: [depth_max + 1]Level = undefined;
+    levels[0] = .{ .corner = .{}, .handler = none, .clip = null };
+    var depth: u32 = 1;
+    var node = view.root;
+    var cursor = tree.first_shape(slot);
+    var changed = false;
+    while (true) {
+        const outer = levels[depth - 1];
+        const rect = rects[node];
+        const corner: Point = .{ .x = outer.corner.x + rect.x, .y = outer.corner.y + rect.y };
+        const has_handler = nodes.items(.on_click)[node] != null;
+        const has_view = nodes.items(.mounted)[node] != none;
+        const look = nodes.items(.look)[node];
+        levels[depth] = .{
+            .corner = corner,
+            .handler = if (has_handler) node else outer.handler,
+            .clip = null,
+        };
+        if (look.needs_shape(.{ .has_handler = has_handler, .has_view = has_view })) {
+            const shape = cursor.shape(tree);
+            if (look.clips) levels[depth].clip = shape;
+            cursor.advance(tree);
+            changed = write_shape(shape, .{
+                .bounds = .{
+                    .x = corner.x,
+                    .y = corner.y,
+                    .width = rect.width,
+                    .height = rect.height,
+                },
+                .node = node,
+                .handler = levels[depth].handler,
+                // Right for what clips nothing. The others are corrected when they end.
+                .end = if (look.clips) shape.end else cursor.index,
+            }) or changed;
+        }
+        const child = if (has_view) none else nodes.items(.first_child)[node];
+        if (child != none) {
+            node = child;
+            depth += 1;
+            continue;
+        }
+        while (true) {
+            if (levels[depth].clip) |shape| {
+                changed = changed or shape.end != cursor.index;
+                shape.end = cursor.index;
+            }
+            if (node == view.root) {
+                // The description was counted before there were nodes. Both must agree.
+                assert(cursor.index == view.shape_count);
+                assert(depth == 1);
+                return changed;
+            }
+            const sibling = nodes.items(.next_sibling)[node];
+            if (sibling != none) {
+                node = sibling;
+                break;
+            }
+            node = nodes.items(.parent)[node];
+            depth -= 1;
+        }
+    }
+}
+
+fn write_shape(shape: *Shape, wanted: Shape) bool {
+    if (std.meta.eql(shape.*, wanted)) return false;
+    shape.* = wanted;
+    return true;
+}
+
+pub const Painter = struct {
+    /// While counting, a scene with room for one element, emptied after each one.
+    target: *scene.Scene,
+    /// Null while counting.
+    areas: ?[]HitArea,
+    /// Where this view starts in the whole scene and in the whole list of areas.
+    primitive_first: u32 = 0,
+    area_first: u32 = 0,
+    primitive_count: u32 = 0,
+    area_count: u32 = 0,
+    primitives_max: u32,
+    areas_max: u32,
+    /// For each clip of the scene, the first shape of its view that is outside.
+    clip_ends: [scene.clip_depth_max]u32 = undefined,
+
+    /// `start` must have its place, and `target` the clip around it. Null when everything fitted.
+    pub fn compose(painter: *Painter, tree: *Tree, start: u32) ?Refusal {
+        var slot = start;
+        var cursor = tree.first_shape(slot);
+        // Every turn advances one cursor or leaves one view.
+        while (true) {
+            const view = &tree.views[slot];
+            painter.end_clips(view.place.clip_depth, cursor.index);
+            if (cursor.index == view.shape_count) {
+                assert(painter.target.clip_count == view.place.clip_depth);
+                painter.leave_view(&view.place);
+                if (slot == start) return null;
+                cursor = view.place.back;
+                slot = tree.nodes.items(.owner)[view.mount];
+                continue;
+            }
+            const shape = cursor.shape(tree).*;
+            cursor.advance(tree);
+            if (painter.add(tree, view.place, shape)) |refused| {
+                return .{ .view = view.handle, .cause = .{ .full = refused } };
+            }
+            const mounted = tree.nodes.items(.mounted)[shape.node];
+            if (mounted == none) continue;
+            painter.enter_view(&tree.views[mounted].place, view.place, shape, cursor);
+            slot = mounted;
+            cursor = tree.first_shape(slot);
+        }
+    }
+
+    fn enter_view(painter: *Painter, place: *Place, outer: Place, shape: Shape, back: Cursor) void {
+        place.origin = .{
+            .x = outer.origin.x + shape.bounds.x,
+            .y = outer.origin.y + shape.bounds.y,
+        };
+        place.clip = clip_of(painter.target);
+        place.clip_depth = painter.target.clip_count;
+        place.handler = if (shape.handler == none) outer.handler else shape.handler;
+        place.back = back;
+        if (painter.areas == null) return;
+        place.primitive_first = painter.primitive_first + painter.primitive_count;
+        place.area_first = painter.area_first + painter.area_count;
+    }
+
+    fn leave_view(painter: *const Painter, place: *Place) void {
+        // Counting must not forget what the scene still holds.
+        if (painter.areas == null) return;
+        const primitives = painter.primitive_first + painter.primitive_count;
+        place.primitive_count = primitives - place.primitive_first;
+        place.area_count = painter.area_first + painter.area_count - place.area_first;
+    }
+
+    fn end_clips(painter: *Painter, depth: u32, index: u32) void {
+        while (painter.target.clip_count > depth) {
+            if (painter.clip_ends[painter.target.clip_count - 1] > index) return;
+            painter.target.pop_clip();
+        }
+    }
+
+    fn add(painter: *Painter, tree: *const Tree, place: Place, shape: Shape) ?Full {
+        const look = tree.nodes.items(.look)[shape.node];
+        const bounds: scene.Rect = .{
+            .x = place.origin.x + shape.bounds.x,
+            .y = place.origin.y + shape.bounds.y,
+            .width = shape.bounds.width,
+            .height = shape.bounds.height,
+        };
+        painter.add_look(look, bounds) catch |failure| switch (failure) {
+            // It was counted with this same code, and nothing has changed since.
+            error.SceneFull => @panic("the scene is full after counting"),
+        };
+        if (painter.primitive_count > painter.primitives_max) return .{
+            .pool = .primitives,
+            .capacity = painter.primitives_max,
+            .requested = painter.primitive_count,
+        };
+        const answers = tree.nodes.items(.on_click)[shape.node] != null;
+        if (answers or look.paints_box()) {
+            const node = if (shape.handler == none) place.handler else shape.handler;
+            painter.add_area(bounds, if (node == none) null else tree.nodes.items(.on_click)[node]);
+        }
+        if (painter.area_count > painter.areas_max) return .{
+            .pool = .hit_areas,
+            .capacity = painter.areas_max,
+            .requested = painter.area_count,
+        };
+        if (!look.clips) return null;
+        if (painter.target.clip_count == scene.clip_depth_max) return .{
+            .pool = .clips,
+            .capacity = scene.clip_depth_max,
+            .requested = scene.clip_depth_max + 1,
+        };
+        painter.clip_ends[painter.target.clip_count] = shape.end;
+        painter.target.push_clip(bounds);
+        return null;
+    }
+
+    fn add_look(painter: *Painter, look: Look, bounds: scene.Rect) error{SceneFull}!void {
+        const before = painter.target.count;
+        if (look.shadow) |shadow| {
+            var caster = bounds;
+            caster.x += shadow.x;
+            caster.y += shadow.y;
+            if (shadow.blur > 0) {
+                try painter.target.add_shadow(.{
+                    .bounds = caster,
+                    .color = shadow.color,
+                    .radius = look.radius,
+                    .blur = shadow.blur,
+                });
+            } else {
+                // A shadow that does not fade is a box like any other.
+                try painter.target.add_rectangle(.{
+                    .bounds = caster,
+                    .color = shadow.color,
+                    .radius = look.radius,
+                });
+            }
+        }
+        if (look.paints_box()) try painter.target.add_rectangle(.{
+            .bounds = bounds,
+            .color = look.fill,
+            .radius = look.radius,
+            .border_width = look.border_width,
+            .border_color = look.border_color,
+        });
+        painter.primitive_count += painter.target.count - before;
+        if (painter.areas == null) painter.target.count = 0;
+    }
+
+    fn add_area(painter: *Painter, bounds: scene.Rect, handler: ?Handler) void {
+        const clip = clip_of(painter.target);
+        const box: scene.Clip = .{
+            .left = @max(clip.left, bounds.x),
+            .top = @max(clip.top, bounds.y),
+            .right = @min(clip.right, bounds.x + bounds.width),
+            .bottom = @min(clip.bottom, bounds.y + bounds.height),
+        };
+        if (box.left >= box.right or box.top >= box.bottom) return;
+        if (painter.areas) |areas| {
+            const area: HitArea = .{ .box = box, .handler = handler };
+            areas[painter.area_first + painter.area_count] = area;
+        }
+        painter.area_count += 1;
+    }
+};
+
+pub fn clip_of(target: *const scene.Scene) scene.Clip {
+    // The window is always a clip.
+    assert(target.clip_count > 0);
+    return target.clips[target.clip_count - 1];
+}
+
+test "tree paint: the clip around it cuts a hit area on its four sides" {
+    var storage: [1]scene.Primitive = undefined;
+    var target: scene.Scene = .{ .primitives = &storage };
+    target.push_clip(.{ .x = 10, .y = 20, .width = 30, .height = 40 });
+    var areas: [2]HitArea = undefined;
+    var painter: Painter = .{
+        .target = &target,
+        .areas = &areas,
+        .primitives_max = 1,
+        .areas_max = 2,
+    };
+    painter.add_area(.{ .x = 0, .y = 0, .width = 100, .height = 100 }, null);
+    painter.add_area(.{ .x = 12, .y = 22, .width = 1, .height = 1 }, null);
+    // It only touches the border, so there is nothing to click.
+    painter.add_area(.{ .x = 0, .y = 30, .width = 10, .height = 10 }, null);
+    try std.testing.expectEqual(2, painter.area_count);
+    const cut: scene.Clip = .{ .left = 10, .top = 20, .right = 40, .bottom = 60 };
+    try std.testing.expectEqual(cut, areas[0].box);
+    const whole: scene.Clip = .{ .left = 12, .top = 22, .right = 13, .bottom = 23 };
+    try std.testing.expectEqual(whole, areas[1].box);
+    try std.testing.expect(areas[0].contains(10, 20));
+    try std.testing.expect(!areas[0].contains(40, 30));
+}

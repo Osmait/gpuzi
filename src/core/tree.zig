@@ -1,0 +1,361 @@
+//! What is kept between frames: the elements of every view that is open, linked by index, and the
+//! shapes that each view paints. It only stores. `tree_update.zig` changes it and `tree_paint.zig`
+//! reads it.
+
+const std = @import("std");
+const layout = @import("layout");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Element = @import("element.zig").Element;
+const Handler = @import("handler.zig").Handler;
+const Limits = @import("limits.zig").Limits;
+const Shadow = @import("element.zig").Shadow;
+const assert = stdx.assert;
+
+pub const none = layout.none;
+
+/// A row is an element or two, so bigger blocks would be mostly empty.
+pub const shapes_per_block = 8;
+
+/// The part of an element that changes how it looks and nothing else.
+pub const Look = struct {
+    fill: scene.Color,
+    radius: f32,
+    border_width: f32,
+    border_color: scene.Color,
+    shadow: ?Shadow,
+    clips: bool,
+
+    pub fn from(element: Element) Look {
+        return .{
+            .fill = element.fill,
+            .radius = element.radius,
+            .border_width = element.border_width,
+            .border_color = element.border_color,
+            .shadow = element.shadow,
+            .clips = element.clips,
+        };
+    }
+
+    pub fn paints_box(look: Look) bool {
+        if (look.fill.alpha > 0) return true;
+        return look.border_width > 0 and look.border_color.alpha > 0;
+    }
+
+    /// What only groups others, without being seen or used, takes no shape.
+    pub fn needs_shape(look: Look, use: struct { has_handler: bool, has_view: bool }) bool {
+        if (use.has_handler or use.has_view or look.clips) return true;
+        return look.paints_box() or look.shadow != null;
+    }
+};
+
+pub const Node = struct {
+    parent: u32,
+    first_child: u32 = none,
+    next_sibling: u32 = none,
+    /// The view that describes it.
+    owner: u32,
+    /// The view shown inside it, or `none`. Its only child is then the first node of that view.
+    mounted: u32 = none,
+    key: u64,
+    /// The last frame in preparation that found it again in a description.
+    kept: u64 = 0,
+    style: layout.Style,
+    look: Look,
+    on_click: ?Handler,
+};
+
+/// Where something goes, in the coordinates of its view. How it looks stays in the node. The
+/// origin of a view is the corner of the element that shows it, so moving a view changes nothing
+/// here.
+pub const Shape = struct {
+    bounds: layout.Rect = .{},
+    node: u32 = none,
+    /// The node of the same view that answers a click here, or `none`.
+    handler: u32 = none,
+    /// The first shape of the view that is not inside this one.
+    end: u32 = 0,
+};
+
+pub const Point = struct { x: f32 = 0, y: f32 = 0 };
+
+/// Walks the shapes of one view in paint order.
+pub const Cursor = struct {
+    block: u32 = none,
+    index: u32 = 0,
+
+    pub fn shape(cursor: Cursor, tree: *const Tree) *Shape {
+        assert(cursor.block != none);
+        return &tree.shapes[cursor.block * shapes_per_block + cursor.index % shapes_per_block];
+    }
+
+    pub fn advance(cursor: *Cursor, tree: *const Tree) void {
+        cursor.index += 1;
+        if (cursor.index % shapes_per_block == 0) cursor.block = tree.block_next[cursor.block];
+    }
+};
+
+/// What painting a view needs to know about what is around it, as of the last time it was painted.
+/// With it, one view can be painted again alone.
+pub const Place = struct {
+    origin: Point = .{},
+    clip: scene.Clip = .{ .left = 0, .top = 0, .right = 0, .bottom = 0 },
+    clip_depth: u32 = 0,
+    /// The node around the view that answers the clicks that nobody inside answers.
+    handler: u32 = none,
+    /// Where the view around it goes on.
+    back: Cursor = .{},
+    primitive_first: u32 = 0,
+    primitive_count: u32 = 0,
+    area_first: u32 = 0,
+    area_count: u32 = 0,
+};
+
+pub const View = struct {
+    handle: stdx.Handle,
+    root: u32 = none,
+    /// The node of another view that shows this one, or `none` for the view of the window.
+    mount: u32 = none,
+    depth: u32,
+    block_first: u32 = none,
+    block_count: u32 = 0,
+    shape_count: u32 = 0,
+    is_marked: bool = false,
+    /// The last frame in preparation that leaves it out.
+    closing: u64 = 0,
+    /// The last frame that had to look at its shapes again.
+    repainted: u64 = 0,
+    place: Place = .{},
+};
+
+/// Indices that are free. The last one given back is the first one to be used again.
+pub const Slots = struct {
+    free: []u32,
+    free_count: u32,
+
+    pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!Slots {
+        assert(capacity > 0);
+        assert(capacity < none);
+        const free = try allocator.alloc(u32, capacity);
+        for (free, 0..) |*slot, position| slot.* = capacity - 1 - @as(u32, @intCast(position));
+        return .{ .free = free, .free_count = capacity };
+    }
+
+    pub fn acquire(slots: *Slots) u32 {
+        // Whoever calls has counted before that there is room.
+        assert(slots.free_count > 0);
+        slots.free_count -= 1;
+        return slots.free[slots.free_count];
+    }
+
+    pub fn release(slots: *Slots, slot: u32) void {
+        assert(slot < slots.free.len);
+        assert(slots.free_count < slots.free.len);
+        slots.free[slots.free_count] = slot;
+        slots.free_count += 1;
+    }
+
+    pub fn used(slots: *const Slots) u32 {
+        return @as(u32, @intCast(slots.free.len)) - slots.free_count;
+    }
+};
+
+pub const Tree = struct {
+    const Nodes = std.MultiArrayList(Node);
+
+    nodes: Nodes.Slice,
+    node_slots: Slots,
+    views: []View,
+    view_slots: Slots,
+    /// The view of each handle, by the index of the handle.
+    view_of_entity: []u32,
+    /// Views that somebody marked and no frame has described yet.
+    marked: []u32,
+    marked_count: u32 = 0,
+    shapes: []Shape,
+    block_next: []u32,
+    block_slots: Slots,
+    /// The view of the window, or `none` before the first frame.
+    root: u32 = none,
+
+    pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Tree {
+        var nodes: Nodes = .empty;
+        errdefer nodes.deinit(allocator);
+        // `resize` would reserve half as much again.
+        try nodes.setCapacity(allocator, limits.nodes);
+        nodes.len = limits.nodes;
+        const node_slots: Slots = try .init(allocator, limits.nodes);
+        errdefer allocator.free(node_slots.free);
+        const views = try allocator.alloc(View, limits.views);
+        errdefer allocator.free(views);
+        const view_slots: Slots = try .init(allocator, limits.views);
+        errdefer allocator.free(view_slots.free);
+        const view_of_entity = try allocator.alloc(u32, limits.entities);
+        errdefer allocator.free(view_of_entity);
+        const marked = try allocator.alloc(u32, limits.views);
+        errdefer allocator.free(marked);
+        const shapes = try allocator.alloc(Shape, limits.blocks * shapes_per_block);
+        errdefer allocator.free(shapes);
+        const block_next = try allocator.alloc(u32, limits.blocks);
+        errdefer allocator.free(block_next);
+        const block_slots: Slots = try .init(allocator, limits.blocks);
+        @memset(view_of_entity, none);
+        // Painting compares with what was there, so it has to be something.
+        @memset(shapes, .{});
+        return .{
+            .nodes = nodes.slice(),
+            .node_slots = node_slots,
+            .views = views,
+            .view_slots = view_slots,
+            .view_of_entity = view_of_entity,
+            .marked = marked,
+            .shapes = shapes,
+            .block_next = block_next,
+            .block_slots = block_slots,
+        };
+    }
+
+    pub fn deinit(tree: *Tree, allocator: std.mem.Allocator) void {
+        tree.nodes.deinit(allocator);
+        allocator.free(tree.node_slots.free);
+        allocator.free(tree.views);
+        allocator.free(tree.view_slots.free);
+        allocator.free(tree.view_of_entity);
+        allocator.free(tree.marked);
+        allocator.free(tree.shapes);
+        allocator.free(tree.block_next);
+        allocator.free(tree.block_slots.free);
+        tree.* = undefined;
+    }
+
+    /// What the layout engine reads.
+    pub fn links(tree: *const Tree) layout.Tree {
+        return .{
+            .parent = tree.nodes.items(.parent),
+            .first_child = tree.nodes.items(.first_child),
+            .next_sibling = tree.nodes.items(.next_sibling),
+            .style = tree.nodes.items(.style),
+        };
+    }
+
+    /// Null when the view is not open, which is normal: not everything that changes is on screen.
+    pub fn find(tree: *const Tree, handle: stdx.Handle) ?u32 {
+        assert(handle.index < tree.view_of_entity.len);
+        const slot = tree.view_of_entity[handle.index];
+        if (slot == none) return null;
+        return if (std.meta.eql(tree.views[slot].handle, handle)) slot else null;
+    }
+
+    /// The content of the view changed. False when it is not open.
+    pub fn mark(tree: *Tree, handle: stdx.Handle) bool {
+        const slot = tree.find(handle) orelse return false;
+        const view = &tree.views[slot];
+        if (view.is_marked) return true;
+        view.is_marked = true;
+        tree.marked[tree.marked_count] = slot;
+        tree.marked_count += 1;
+        return true;
+    }
+
+    /// Shows a view inside `mount`, or in the window when it is `none`.
+    pub fn open_view(tree: *Tree, handle: stdx.Handle, mount: u32) u32 {
+        if (tree.find(handle) != null) @panic("a view is shown in two places");
+        const slot = tree.view_slots.acquire();
+        var depth: u32 = 1;
+        if (mount == none) {
+            assert(tree.root == none);
+            tree.root = slot;
+        } else {
+            assert(tree.nodes.items(.mounted)[mount] == none);
+            tree.nodes.items(.mounted)[mount] = slot;
+            depth += tree.views[tree.nodes.items(.owner)[mount]].depth;
+        }
+        tree.views[slot] = .{ .handle = handle, .mount = mount, .depth = depth };
+        tree.view_of_entity[handle.index] = slot;
+        return slot;
+    }
+
+    /// Frees the node, everything below it, and the views shown there. It does not touch the links
+    /// that lead to it: the caller writes all the children of that parent again.
+    pub fn release_subtree(tree: *Tree, root: u32) void {
+        var walk: Walk = .{ .tree = tree, .root = root };
+        while (walk.next()) |node| {
+            const mounted = tree.nodes.items(.mounted)[node];
+            if (mounted != none) tree.close_view(mounted);
+            // The walk still reads the links. They stay until somebody takes the slot.
+            tree.node_slots.release(node);
+        }
+    }
+
+    pub fn close_view(tree: *Tree, slot: u32) void {
+        const view = &tree.views[slot];
+        tree.resize_shapes(view, 0);
+        // A newer entity may have taken the index of this one.
+        const known = &tree.view_of_entity[view.handle.index];
+        if (known.* == slot) known.* = none;
+        if (tree.root == slot) tree.root = none;
+        tree.view_slots.release(slot);
+    }
+
+    pub fn resize_shapes(tree: *Tree, view: *View, shape_count: u32) void {
+        const target = blocks_for(shape_count);
+        while (view.block_count > target) : (view.block_count -= 1) {
+            const block = view.block_first;
+            view.block_first = tree.block_next[block];
+            tree.block_slots.release(block);
+        }
+        while (view.block_count < target) : (view.block_count += 1) {
+            const block = tree.block_slots.acquire();
+            tree.block_next[block] = view.block_first;
+            view.block_first = block;
+        }
+        view.shape_count = shape_count;
+    }
+
+    pub fn first_shape(tree: *const Tree, slot: u32) Cursor {
+        return .{ .block = tree.views[slot].block_first };
+    }
+};
+
+pub fn blocks_for(shape_count: u32) u32 {
+    return (shape_count + shapes_per_block - 1) / shapes_per_block;
+}
+
+/// Visits a node and everything below it, the parent always first, also into other views.
+pub const Walk = struct {
+    tree: *const Tree,
+    root: u32,
+    at: u32 = none,
+
+    pub fn next(walk: *Walk) ?u32 {
+        if (walk.at == none) {
+            walk.at = walk.root;
+            return walk.at;
+        }
+        const nodes = walk.tree.nodes;
+        const child = nodes.items(.first_child)[walk.at];
+        if (child != none) {
+            walk.at = child;
+            return child;
+        }
+        while (walk.at != walk.root) {
+            const sibling = nodes.items(.next_sibling)[walk.at];
+            if (sibling != none) {
+                walk.at = sibling;
+                return sibling;
+            }
+            walk.at = nodes.items(.parent)[walk.at];
+        }
+        return null;
+    }
+};
+
+test "tree: every failed allocation of init is reported and leaks nothing" {
+    const attempt = struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            var tree: Tree = try .init(allocator, .{ .nodes = 4, .views = 2, .blocks = 2 });
+            tree.deinit(allocator);
+        }
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, attempt.run, .{});
+}

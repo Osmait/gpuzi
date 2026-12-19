@@ -1,4 +1,5 @@
-//! simulator run [--seed N] [--seeds N] [--events N] [--ledger FILE] [--digest FILE]
+//! simulator run [--seed N] [--seeds N] [--events N] [--processes N]
+//!               [--ledger FILE] [--digest FILE]
 //! simulator replay DIRECTORY [--ledger FILE]
 //! simulator expect-failure --system NAME --failure TEXT [--check NAME] [--ledger FILE]
 //!
@@ -10,6 +11,7 @@ const isolation = @import("isolation.zig");
 const ledger = @import("ledger");
 const simulation = @import("simulation.zig");
 const EntitySystem = @import("entity_system.zig").EntitySystem;
+const FrameSystem = @import("frame_system.zig").FrameSystem;
 const GpuSystem = @import("gpu_system.zig").GpuSystem;
 const LayoutSystem = @import("layout_system.zig").LayoutSystem;
 const PoolSystem = @import("pool_system.zig").PoolSystem;
@@ -18,7 +20,9 @@ const Simulation = simulation.Simulation;
 
 pub const panic = std.debug.FullPanic(isolation.on_panic);
 
-const systems = .{ PoolSystem, GpuSystem, LayoutSystem, EntitySystem, QueueSystem };
+const systems = .{
+    PoolSystem, GpuSystem, LayoutSystem, EntitySystem, QueueSystem, FrameSystem,
+};
 const trace_size_max = 1 << 20;
 
 const Arguments = struct {
@@ -60,6 +64,7 @@ fn parse(words: []const [:0]const u8) !Arguments {
             @"--seed",
             @"--seeds",
             @"--events",
+            @"--processes",
             @"--ledger",
             @"--digest",
             @"--system",
@@ -71,6 +76,7 @@ fn parse(words: []const [:0]const u8) !Arguments {
             .@"--seed" => arguments.batch.seed_first = try std.fmt.parseInt(u64, value, 10),
             .@"--seeds" => arguments.batch.seed_count = try std.fmt.parseInt(u64, value, 10),
             .@"--events" => arguments.batch.events_per_seed = try std.fmt.parseInt(u32, value, 10),
+            .@"--processes" => arguments.batch.processes = try std.fmt.parseInt(u32, value, 10),
             .@"--ledger" => arguments.ledger = value,
             .@"--digest" => arguments.digest = value,
             .@"--system" => arguments.system = value,
@@ -81,6 +87,8 @@ fn parse(words: []const [:0]const u8) !Arguments {
     if (arguments.batch.seed_count == 0) return error.NoSeeds;
     if (arguments.batch.events_per_seed == 0) return error.NoEvents;
     if (arguments.batch.events_per_seed > simulation.events_max) return error.TooManyEvents;
+    if (arguments.batch.processes == 0) return error.NoProcesses;
+    if (arguments.batch.processes > simulation.processes_max) return error.TooManyProcesses;
     return arguments;
 }
 
@@ -93,6 +101,14 @@ fn run(arena: std.mem.Allocator, io: std.Io, arguments: Arguments) !void {
                 try checks.append(arena, "simulation." ++ System.name);
                 inline for (System.checks) |check| {
                     try checks.append(arena, "simulation." ++ System.name ++ "." ++ check);
+                }
+                if (@hasDecl(System, "milestones")) {
+                    inline for (System.milestones) |milestone| {
+                        const check = "simulation." ++ System.name ++ "." ++ milestone.check;
+                        if (passed.applied_count >= milestone.events) {
+                            try checks.append(arena, check);
+                        }
+                    }
                 }
                 const format = System.name ++ " {x:0>16}";
                 try digests.append(arena, try std.fmt.allocPrint(arena, format, .{passed.digest}));

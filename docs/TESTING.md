@@ -45,7 +45,7 @@ phase: make `gate` pass, write the page that explains it and the estimate of the
 | Layers | 15 forbidden imports do not compile, and the allowed ones do |
 | Panics | Breaking a rule ends the program, also in fast and small modes |
 | Compile errors | Wrong uses that the compiler can see do not compile, and the error names them |
-| Simulation | 5,000 seeds of 1,000 events against an independent model |
+| Simulation | 10,000 seeds of 1,000 events of each system, in four processes, against an independent model |
 | Same in both modes | Debug and safe builds observe exactly the same |
 | Faults | Broken copies of the code are caught, each in the expected way |
 | Regressions | Every trace that failed once passes now |

@@ -1,0 +1,97 @@
+//! Which numbers of an element can be drawn. An app may work one out from data that came from
+//! outside, and no data from outside may end the program. So they are looked at before anything
+//! changes, and a wrong one refuses the frame.
+
+const std = @import("std");
+const layout = @import("layout");
+const stdx = @import("stdx");
+const Element = @import("element.zig").Element;
+const Shadow = @import("element.zig").Shadow;
+
+/// Positions further away than this would lose whole pixels, and adding many could overflow.
+const distance_max = layout.extent_max;
+
+pub fn are_right(element: *const Element) bool {
+    if (!is_amount(element.radius) or !is_amount(element.border_width)) return false;
+    if (element.shadow) |shadow| {
+        comptime expect_fields(Shadow, 4);
+        if (!is_distance(shadow.x) or !is_distance(shadow.y)) return false;
+        if (!is_amount(shadow.blur) or shadow.blur > distance_max) return false;
+    }
+    return is_right_style(&element.style);
+}
+
+fn is_right_style(style: *const layout.Style) bool {
+    comptime expect_fields(layout.Style, 22);
+    const sizes = [_]layout.Length{
+        style.width,     style.height,     style.min_width, style.min_height,
+        style.max_width, style.max_height, style.basis,
+    };
+    for (sizes) |size| switch (size) {
+        .auto => {},
+        // The layout cuts a size that is too big. It means "as much as possible".
+        .points => |points| if (!is_amount(points)) return false,
+        .percent => |percent| if (!is_amount(percent) or percent > distance_max) return false,
+    };
+    const insets = [_]layout.Length{
+        style.inset.left, style.inset.top, style.inset.right, style.inset.bottom,
+    };
+    for (insets) |inset| switch (inset) {
+        .auto => {},
+        .points, .percent => |distance| if (!is_distance(distance)) return false,
+    };
+    for ([_]layout.Edges{ style.padding, style.margin }) |edges| {
+        for ([_]f32{ edges.left, edges.top, edges.right, edges.bottom }) |edge| {
+            if (!is_distance(edge)) return false;
+        }
+    }
+    const padding = style.padding;
+    for ([_]f32{ padding.left, padding.top, padding.right, padding.bottom }) |edge| {
+        if (edge < 0) return false;
+    }
+    if (!is_amount(style.gap) or style.gap > distance_max) return false;
+    for ([_]f32{ style.grow, style.shrink, style.content.width, style.content.height }) |amount| {
+        if (!is_amount(amount)) return false;
+    }
+    return true;
+}
+
+fn is_amount(value: f32) bool {
+    return std.math.isFinite(value) and value >= 0;
+}
+
+fn is_distance(value: f32) bool {
+    return std.math.isFinite(value) and @abs(value) <= distance_max;
+}
+
+/// Somebody who adds a field has to come here and say which of its values are wrong.
+fn expect_fields(comptime T: type, comptime count: u32) void {
+    if (@typeInfo(T).@"struct".field_names.len == count) return;
+    @compileError("look at the new field of " ++ @typeName(T) ++ " in src/core/numbers.zig");
+}
+
+test "numbers: each kind of wrong number is found, and the odd ones that are right are not" {
+    const infinity = std.math.inf(f32);
+    const nan = std.math.nan(f32);
+    const wrong = [_]Element{
+        .{ .radius = -1 },
+        .{ .border_width = nan },
+        .{ .shadow = .{ .blur = -1, .color = .transparent } },
+        .{ .shadow = .{ .x = infinity, .blur = 0, .color = .transparent } },
+        .{ .style = .{ .width = .{ .points = -1 } } },
+        .{ .style = .{ .max_height = .{ .percent = nan } } },
+        .{ .style = .{ .inset = .{ .left = .{ .points = infinity } } } },
+        .{ .style = .{ .margin = .{ .top = 1e30 } } },
+        .{ .style = .{ .padding = .{ .right = -1 } } },
+        .{ .style = .{ .gap = -1 } },
+        .{ .style = .{ .shrink = nan } },
+        .{ .style = .{ .content = .{ .height = -1 } } },
+    };
+    for (&wrong) |*element| try std.testing.expect(!are_right(element));
+    const right = [_]Element{
+        .{},
+        .{ .style = .{ .width = .{ .points = 1e30 } } },
+        .{ .style = .{ .margin = .{ .left = -5 }, .inset = .{ .top = .{ .percent = -50 } } } },
+    };
+    for (&right) |*element| try std.testing.expect(are_right(element));
+}

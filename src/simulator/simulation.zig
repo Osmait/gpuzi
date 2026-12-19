@@ -2,7 +2,7 @@
 //!
 //! A system provides `name`, `checks`, `Event`, `Options`, `Situation`, `random_options`, `init`,
 //! `random_event`, `simpler` and `apply`. `apply` must accept any event in any state: shrinking
-//! removes events that others relied on.
+//! removes events that others relied on. It may have `milestones` too.
 
 const std = @import("std");
 const stdx = @import("stdx");
@@ -12,11 +12,18 @@ const assert = stdx.assert;
 
 pub const events_max = 4_096;
 
+pub const processes_max = 64;
+
 pub const Batch = struct {
     seed_first: u64,
     seed_count: u64,
     events_per_seed: u32,
+    /// How many share the seeds. The result does not depend on it, but the digest does.
+    processes: u32 = 1,
 };
+
+/// A check that passes only in a run that applied at least that many events.
+pub const Milestone = struct { check: []const u8, events: u64 };
 
 /// One run that can be repeated. Also the format of the files in `tests/regressions`.
 pub fn Trace(comptime System: type) type {
@@ -42,10 +49,12 @@ pub fn Simulation(comptime System: type) type {
             events: [events_max]System.Event,
             situations: Situations,
             digest: u64,
+            /// Counted one by one after applying each, never worked out from what was asked for.
+            applied_count: u64,
         };
 
         pub const Outcome = union(enum) {
-            passed: struct { digest: u64 },
+            passed: struct { digest: u64, applied_count: u64 },
             unreached: System.Situation,
             failed: struct { seed: u64, trace: Trace(System) },
         };
@@ -62,20 +71,55 @@ pub fn Simulation(comptime System: type) type {
             assert(batch.seed_count > 0);
             assert(batch.events_per_seed > 0);
             assert(batch.events_per_seed <= events_max);
-            const shared = try isolation.create_shared(Shared);
-            shared.situations = .initFill(0);
-            shared.digest = 0;
-            const job: Job = .{ .shared = shared, .batch = batch };
-            if (try isolation.succeeds(&shared.signature, job, run_batch)) {
-                for (std.enums.values(System.Situation)) |situation| {
-                    if (shared.situations.get(situation) == 0) return .{ .unreached = situation };
-                }
-                return .{ .passed = .{ .digest = shared.digest } };
+            assert(batch.processes > 0);
+            assert(batch.processes <= processes_max);
+            var jobs: [processes_max]Job = undefined;
+            var pids: [processes_max]std.os.linux.pid_t = undefined;
+            const job_count: u32 = @intCast(@min(batch.processes, batch.seed_count));
+            for (jobs[0..job_count], pids[0..job_count], 0..) |*job, *pid, index| {
+                const shared = try isolation.create_shared(Shared);
+                shared.situations = .initFill(0);
+                shared.digest = 0;
+                shared.applied_count = 0;
+                // Neighbours share a border, so every seed has exactly one process.
+                const first = batch.seed_count * index / job_count;
+                const end = batch.seed_count * (index + 1) / job_count;
+                job.* = .{ .shared = shared, .batch = .{
+                    .seed_first = batch.seed_first + first,
+                    .seed_count = end - first,
+                    .events_per_seed = batch.events_per_seed,
+                } };
+                pid.* = try isolation.start(&shared.signature, job.*, run_batch);
             }
-            return .{ .failed = .{
+
+            var failed: ?*Shared = null;
+            var situations: Situations = .initFill(0);
+            var digest: u64 = 0;
+            var applied_count: u64 = 0;
+            for (jobs[0..job_count], pids[0..job_count]) |job, pid| {
+                const shared = job.shared;
+                const succeeded = try isolation.finish(&shared.signature, pid);
+                // The lowest seed that fails is always the one reported.
+                if (!succeeded and failed == null) failed = shared;
+                for (std.enums.values(System.Situation)) |situation| {
+                    situations.getPtr(situation).* += shared.situations.get(situation);
+                }
+                digest = if (job_count == 1) shared.digest else mix(digest, shared.digest);
+                applied_count += shared.applied_count;
+            }
+            if (failed) |shared| return .{ .failed = .{
                 .seed = shared.seed,
                 .trace = try shrink_failure(arena, shared),
             } };
+            for (std.enums.values(System.Situation)) |situation| {
+                if (situations.get(situation) == 0) return .{ .unreached = situation };
+            }
+            return .{ .passed = .{ .digest = digest, .applied_count = applied_count } };
+        }
+
+        fn mix(digest: u64, observed: u64) u64 {
+            const words = [2]u64{ digest, observed };
+            return std.hash.Wyhash.hash(0, std.mem.asBytes(&words));
         }
 
         fn run_batch(job: Job) !void {
@@ -93,8 +137,8 @@ pub fn Simulation(comptime System: type) type {
                     shared.events[shared.event_count] = event;
                     shared.event_count += 1;
                     const observed = try system.apply(arena.allocator(), event);
-                    const words = [2]u64{ shared.digest, observed };
-                    shared.digest = std.hash.Wyhash.hash(0, std.mem.asBytes(&words));
+                    shared.digest = mix(shared.digest, observed);
+                    shared.applied_count += 1;
                 }
             }
         }
@@ -239,4 +283,25 @@ test "simulation: a run that misses a situation does not pass" {
     const batch: Batch = .{ .seed_first = 6, .seed_count = 1, .events_per_seed = 1 };
     const outcome = try Simulation(CounterSystem).run(arena.allocator(), batch);
     try std.testing.expectEqual(.reset, outcome.unreached);
+}
+
+test "simulation: several processes share the seeds, count every event and find the same failure" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const Subject = Simulation(CounterSystem);
+    const short: Batch = .{
+        .seed_first = 1,
+        .seed_count = 50,
+        .events_per_seed = 2,
+        .processes = 7,
+    };
+    const outcome = try Subject.run(arena.allocator(), short);
+    try std.testing.expectEqual(100, outcome.passed.applied_count);
+
+    var long: Batch = .{ .seed_first = 1, .seed_count = 50, .events_per_seed = 200 };
+    const alone = (try Subject.run(arena.allocator(), long)).failed;
+    long.processes = 4;
+    const shared = (try Subject.run(arena.allocator(), long)).failed;
+    try std.testing.expectEqual(alone.seed, shared.seed);
+    try std.testing.expectEqualDeep(alone.trace, shared.trace);
 }

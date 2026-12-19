@@ -1,0 +1,146 @@
+//! What has to be true of a `core.Frame`, given the picture that the model drew.
+
+const std = @import("std");
+const core = @import("core");
+const layout = @import("layout");
+const scene = @import("scene");
+const model_zig = @import("frame_model.zig");
+const Picture = model_zig.Picture;
+const none = layout.none;
+
+const Full = @FieldType(@FieldType(core.FrameRefusal, "cause"), "full");
+
+fn capacity_of(limits: core.FrameLimits, pool: core.FramePool) u32 {
+    return switch (pool) {
+        .descriptions => limits.descriptions,
+        .view_depth => limits.view_depth,
+        .views => limits.views,
+        .nodes => limits.nodes,
+        .blocks => limits.blocks,
+        .clips => scene.clip_depth_max,
+        .primitives => limits.primitives,
+        .hit_areas => limits.hit_areas,
+    };
+}
+
+/// The refusal has to be true: that pool, with that capacity, and no more asked for than what the
+/// window needs. False for descriptions, which only who describes can judge: the frame stops
+/// asking when there is no more room, so the total is not known.
+pub fn check_full(full: Full, needs: model_zig.Needs, limits: core.FrameLimits) !bool {
+    const capacity = capacity_of(limits, full.pool);
+    if (full.capacity != capacity) return error.RefusalWithWrongCapacity;
+    const needed = switch (full.pool) {
+        .descriptions => {
+            if (full.requested != capacity + 1) return error.RefusalWithWrongRequest;
+            return false;
+        },
+        .view_depth => needs.view_depth,
+        .views => needs.views,
+        .nodes => needs.nodes,
+        .blocks => needs.blocks,
+        .clips => needs.clips,
+        .primitives => needs.primitives,
+        .hit_areas => needs.hit_areas,
+    };
+    if (needed <= capacity) return error.RefusedWithRoom;
+    if (full.requested <= capacity) return error.RefusalWithWrongRequest;
+    if (full.requested > needed) return error.RefusalWithWrongRequest;
+    return true;
+}
+
+/// A frame was accepted, so it has to fit.
+pub fn check_fits(needs: model_zig.Needs, limits: core.FrameLimits) !void {
+    const fits = needs.nodes <= limits.nodes and needs.views <= limits.views and
+        needs.view_depth <= limits.view_depth and needs.blocks <= limits.blocks and
+        needs.clips <= scene.clip_depth_max and needs.primitives <= limits.primitives and
+        needs.hit_areas <= limits.hit_areas;
+    if (!fits) return error.AcceptedWhenFull;
+}
+
+/// The scene and the hit areas, piece by piece and in order.
+pub fn check_seen(frame: *const core.Frame, picture: *const Picture) !void {
+    const primitives = frame.scene.items();
+    if (primitives.len != picture.needs.primitives) return error.WrongPrimitiveCount;
+    for (primitives, picture.primitives[0..primitives.len]) |primitive, expected| {
+        if (!std.meta.eql(primitive, expected)) return error.WrongPrimitive;
+    }
+    if (frame.area_count != picture.needs.hit_areas) return error.WrongAreaCount;
+    for (frame.areas[0..frame.area_count], picture.areas[0..frame.area_count]) |area, expected| {
+        const box = area.box;
+        const is_same = box.left == expected.left and box.top == expected.top and
+            box.right == expected.right and box.bottom == expected.bottom and
+            std.meta.eql(area.handler, expected.handler);
+        if (!is_same) return error.WrongArea;
+    }
+}
+
+/// Every element has its node with the right links, and the pools hold those nodes, views and
+/// blocks and no others.
+pub fn check_tree(frame: *const core.Frame, picture: *const Picture) !void {
+    const tree = &frame.tree;
+    if (tree.node_slots.used() != picture.needs.nodes) return error.NodesForgotten;
+    if (tree.view_slots.used() != picture.needs.views) return error.ViewsForgotten;
+    if (tree.block_slots.used() != picture.needs.blocks) return error.BlocksForgotten;
+
+    const Pair = struct { node: u32, expected: u32 };
+    var waiting: [model_zig.nodes_max]Pair = undefined;
+    waiting[0] = .{ .node = tree.views[tree.root].root, .expected = 0 };
+    if (tree.nodes.items(.parent)[waiting[0].node] != none) return error.WrongLink;
+    var count: u32 = 1;
+    while (count > 0) {
+        count -= 1;
+        const pair = waiting[count];
+        try check_node(frame, pair.node, picture, pair.expected);
+        var child = tree.nodes.items(.first_child)[pair.node];
+        var expected = picture.first_child[pair.expected];
+        while (expected != none) : (expected = picture.next_sibling[expected]) {
+            if (child == none) return error.WrongLink;
+            if (tree.nodes.items(.parent)[child] != pair.node) return error.WrongLink;
+            waiting[count] = .{ .node = child, .expected = expected };
+            count += 1;
+            child = tree.nodes.items(.next_sibling)[child];
+        }
+        if (child != none) return error.WrongLink;
+    }
+}
+
+fn check_node(frame: *const core.Frame, node: u32, picture: *const Picture, at: u32) !void {
+    const nodes = frame.tree.nodes;
+    const element = picture.element[at];
+    const look = nodes.items(.look)[node];
+    const is_same = nodes.items(.key)[node] == element.key and
+        std.meta.eql(nodes.items(.style)[node], element.style) and
+        std.meta.eql(nodes.items(.on_click)[node], element.on_click) and
+        std.meta.eql(look.fill, element.fill) and look.radius == element.radius and
+        look.border_width == element.border_width and look.clips == element.clips and
+        std.meta.eql(look.border_color, element.border_color) and
+        std.meta.eql(look.shadow, element.shadow);
+    if (!is_same) return error.WrongNode;
+    if (!std.meta.eql(frame.engine.rects[node], picture.engine.rects[at])) {
+        return error.WrongRect;
+    }
+
+    const owner = frame.tree.views[nodes.items(.owner)[node]];
+    if (!std.meta.eql(owner.handle, picture.handles[picture.owner[at]])) return error.WrongView;
+    const mounted = nodes.items(.mounted)[node];
+    if ((mounted == none) != (picture.inner[at] == none)) return error.WrongView;
+    if (mounted == none) return;
+    const inner = frame.tree.views[mounted];
+    if (!std.meta.eql(inner.handle, picture.handles[picture.inner[at]])) return error.WrongView;
+    if (inner.mount != node) return error.WrongView;
+    if (inner.root != nodes.items(.first_child)[node]) return error.WrongView;
+    if (frame.tree.find(inner.handle) != mounted) return error.WrongView;
+}
+
+/// Two frames that show the same, however each one got there.
+pub fn check_same(frame: *const core.Frame, other: *const core.Frame) !void {
+    const primitives = std.mem.sliceAsBytes(frame.scene.items());
+    if (!std.mem.eql(u8, primitives, std.mem.sliceAsBytes(other.scene.items()))) {
+        return error.DiffersFromRebuild;
+    }
+    if (frame.area_count != other.area_count) return error.DiffersFromRebuild;
+    const areas = other.areas[0..other.area_count];
+    for (frame.areas[0..frame.area_count], areas) |area, rebuilt| {
+        if (!std.meta.eql(area, rebuilt)) return error.DiffersFromRebuild;
+    }
+}

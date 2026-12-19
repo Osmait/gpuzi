@@ -1,0 +1,428 @@
+//! One window's worth of retained content, and the frames made from it.
+//!
+//! Whoever uses it says what changed with `mark`, `resize` and `set_root`, asks for a frame with
+//! `build`, and tells what becomes of it with `submit`, `present` and `discard`. `scene` is what
+//! the last frame looks like. `resolve` answers clicks with what the user is looking at, which is
+//! the last frame presented and not the last one built.
+//!
+//! What can be seen, `scene` and the hit areas, is replaced only by a frame that fits completely.
+
+const std = @import("std");
+const layout = @import("layout");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Handler = @import("handler.zig").Handler;
+const HitArea = paint.HitArea;
+const Limits = @import("limits.zig").Limits;
+const Refusal = @import("limits.zig").Refusal;
+const Source = @import("element.zig").Source;
+const Tree = @import("tree.zig").Tree;
+const Update = @import("tree_update.zig").Update;
+const none = @import("tree.zig").none;
+const paint = @import("tree_paint.zig");
+const assert = stdx.assert;
+
+/// Frames given to the compositor that are not on screen yet. The same two as in A15.
+pub const submitted_max = 2;
+
+/// Above this many changed views, going through all of them once is simpler and not slower.
+const alone_max = 8;
+
+/// Every frame has its own. A later frame has a greater one.
+pub const Number = u64;
+
+pub const State = enum {
+    /// Built, and nobody has taken it to draw it yet.
+    prepared,
+    submitted,
+    /// The one the user sees. Its hit areas answer the clicks.
+    presented,
+    /// Retired or discarded. It holds nothing.
+    gone,
+};
+
+pub const Result = union(enum) {
+    /// Nothing changed, or nothing has changed since the last refusal.
+    nothing,
+    /// `scene` has what to draw. Give the number to `submit`.
+    prepared: Number,
+    /// The previous frame stays.
+    refused: Refusal,
+};
+
+/// A frame on its way to the screen or on it. Its areas are its own, because `scene` and the areas
+/// next to it already belong to a later one.
+const Shot = struct {
+    number: Number = 0,
+    state: enum { free, submitted, presented } = .free,
+    areas: []HitArea,
+    area_count: u32 = 0,
+};
+
+const shots_count = submitted_max + 1;
+
+pub const Frame = struct {
+    limits: Limits,
+    /// Goes ahead of what is seen when a frame fits here and then not in the scene.
+    tree: Tree,
+    update: Update,
+    engine: layout.Engine,
+    /// What the last frame built looks like.
+    scene: scene.Scene,
+    areas: []HitArea,
+    area_count: u32 = 0,
+    shots: [shots_count]Shot,
+    /// Views whose shapes may have changed in the frame being built.
+    repaints: []u32,
+    repaints_count: u32 = 0,
+    root: ?stdx.Handle = null,
+    window: layout.Size,
+    window_laid_out: layout.Size = .{ .width = -1, .height = -1 },
+    /// The scene shows what the tree holds, so a view may be painted again alone.
+    is_composed: bool = false,
+    /// Something happened since the last attempt. Without it, nothing is tried again.
+    has_changed: bool = false,
+    /// The last attempt, if it was refused.
+    refusal: ?Refusal = null,
+    newest: Number = 0,
+    prepared: ?Number = null,
+    /// What `scene` holds will not reach the screen unless it gets another frame.
+    is_owed: bool = false,
+    /// How the last frame was painted, for tests and measurements.
+    painted: enum { nothing, some_views, everything } = .nothing,
+
+    pub fn init(
+        allocator: std.mem.Allocator,
+        limits: Limits,
+        window: layout.Size,
+    ) std.mem.Allocator.Error!Frame {
+        check_size(window);
+        var tree: Tree = try .init(allocator, limits);
+        errdefer tree.deinit(allocator);
+        var update: Update = try .init(allocator, limits);
+        errdefer update.deinit(allocator);
+        var engine: layout.Engine = try .init(allocator, limits.nodes);
+        errdefer engine.deinit(allocator);
+        var target: scene.Scene = try .init(allocator, limits.primitives);
+        errdefer target.deinit(allocator);
+        const repaints = try allocator.alloc(u32, limits.views);
+        errdefer allocator.free(repaints);
+        // One list for the last frame built and one for each shot, in a single piece.
+        const areas = try allocator.alloc(HitArea, (shots_count + 1) * limits.hit_areas);
+        var shots: [shots_count]Shot = undefined;
+        for (&shots, 1..) |*shot, position| {
+            shot.* = .{ .areas = areas[position * limits.hit_areas ..][0..limits.hit_areas] };
+        }
+        return .{
+            .limits = limits,
+            .tree = tree,
+            .update = update,
+            .engine = engine,
+            .scene = target,
+            .areas = areas,
+            .shots = shots,
+            .repaints = repaints,
+            .window = window,
+        };
+    }
+
+    pub fn deinit(frame: *Frame, allocator: std.mem.Allocator) void {
+        frame.tree.deinit(allocator);
+        frame.update.deinit(allocator);
+        frame.engine.deinit(allocator);
+        frame.scene.deinit(allocator);
+        allocator.free(frame.areas);
+        allocator.free(frame.repaints);
+        frame.* = undefined;
+    }
+
+    // What changed.
+
+    /// The view that fills the window.
+    pub fn set_root(frame: *Frame, view: stdx.Handle) void {
+        if (frame.root != null and std.meta.eql(frame.root.?, view)) return;
+        frame.root = view;
+        frame.has_changed = true;
+    }
+
+    pub fn resize(frame: *Frame, window: layout.Size) void {
+        check_size(window);
+        if (std.meta.eql(frame.window, window)) return;
+        frame.window = window;
+        frame.has_changed = true;
+    }
+
+    /// The content of `view` changed. A view that is not open needs no frame.
+    pub fn mark(frame: *Frame, view: stdx.Handle) void {
+        const is_open = frame.tree.mark(view);
+        // It may be a view that did not fit and now does.
+        if (is_open or frame.refusal != null) frame.has_changed = true;
+    }
+
+    // Building.
+
+    pub fn build(frame: *Frame, source: Source) Result {
+        const root = frame.root orelse return .nothing;
+        if (frame.has_changed and frame.is_behind(root)) {
+            frame.has_changed = false;
+            frame.refusal = frame.attempt(source, root);
+            if (frame.refusal) |refusal| return .{ .refused = refusal };
+            return frame.publish();
+        }
+        return if (frame.is_owed) frame.publish() else .nothing;
+    }
+
+    fn is_behind(frame: *const Frame, root: stdx.Handle) bool {
+        if (frame.tree.marked_count > 0 or !frame.is_composed) return true;
+        if (!std.meta.eql(frame.window, frame.window_laid_out)) return true;
+        return !std.meta.eql(frame.tree.views[frame.tree.root].handle, root);
+    }
+
+    /// A frame that was prepared and not submitted is replaced by this one.
+    fn publish(frame: *Frame) Result {
+        frame.newest += 1;
+        frame.prepared = frame.newest;
+        frame.is_owed = false;
+        return .{ .prepared = frame.newest };
+    }
+
+    /// Null when everything fitted and `scene` is the new one.
+    fn attempt(frame: *Frame, source: Source, root: stdx.Handle) ?Refusal {
+        const tree = &frame.tree;
+        const update = &frame.update;
+        const root_changes = tree.root == none or
+            !std.meta.eql(tree.views[tree.root].handle, root);
+        update.prepare(tree, source, .{
+            .root = root,
+            .view_depth = frame.limits.view_depth,
+        }) catch |failure| switch (failure) {
+            error.Refused => return update.refusal,
+        };
+        update.validate(tree) catch |failure| switch (failure) {
+            error.Refused => return update.refusal,
+        };
+
+        // From here on only painting may refuse. The tree keeps the change, `is_composed` says
+        // that nobody has seen it, and the next attempt paints it.
+        var needs_layout = update.commit(tree, &frame.engine);
+        const is_resized = !std.meta.eql(frame.window, frame.window_laid_out);
+        if (root_changes or is_resized) frame.is_composed = false;
+        if (is_resized) needs_layout = true;
+        frame.window_laid_out = frame.window;
+
+        frame.repaints_count = 0;
+        for (update.described()) |view| frame.add_repaint(view.slot);
+        const described_count = frame.repaints_count;
+        if (needs_layout) {
+            const root_node = tree.views[tree.root].root;
+            frame.engine.compute(tree.links(), root_node, frame.window);
+            for (frame.engine.changed[0..frame.engine.changed_count]) |node| {
+                frame.add_repaint(tree.nodes.items(.owner)[node]);
+            }
+        }
+        frame.repaint(described_count);
+        return frame.compose();
+    }
+
+    fn add_repaint(frame: *Frame, slot: u32) void {
+        const view = &frame.tree.views[slot];
+        if (view.repainted == frame.update.epoch) return;
+        view.repainted = frame.update.epoch;
+        frame.repaints[frame.repaints_count] = slot;
+        frame.repaints_count += 1;
+    }
+
+    /// Writes the shapes of the views in the list, and forgets the ones that were already right.
+    /// The first ones were described, so how they look may have changed and not their shapes.
+    fn repaint(frame: *Frame, described_count: u32) void {
+        var kept: u32 = 0;
+        for (frame.repaints[0..frame.repaints_count], 0..) |slot, position| {
+            const changed = paint.repaint(&frame.tree, frame.engine.rects, slot);
+            if (!changed and position >= described_count) continue;
+            frame.repaints[kept] = slot;
+            kept += 1;
+        }
+        frame.repaints_count = kept;
+    }
+
+    /// The only step after `commit` that may refuse, and it does before it writes anything.
+    fn compose(frame: *Frame) ?Refusal {
+        if (frame.is_composed and frame.compose_alone()) {
+            frame.painted = .some_views;
+            return null;
+        }
+        frame.is_composed = false;
+        const root = frame.tree.root;
+        const window: scene.Rect = .{
+            .x = 0,
+            .y = 0,
+            .width = frame.window.width,
+            .height = frame.window.height,
+        };
+        var storage: [2]scene.Primitive = undefined;
+        var probe: scene.Scene = .{ .primitives = &storage };
+        probe.push_clip(window);
+        const place = &frame.tree.views[root].place;
+        place.* = .{ .clip = paint.clip_of(&probe), .clip_depth = 1 };
+        var counter = frame.painter(&probe, null);
+        if (counter.compose(&frame.tree, root)) |refusal| return refusal;
+
+        frame.scene.clear();
+        frame.scene.push_clip(window);
+        var writer = frame.painter(&frame.scene, frame.areas[0..frame.limits.hit_areas]);
+        const refusal = writer.compose(&frame.tree, root);
+        assert(refusal == null);
+        assert(writer.primitive_count == counter.primitive_count);
+        assert(writer.area_count == counter.area_count);
+        frame.scene.pop_clip();
+        frame.area_count = writer.area_count;
+        frame.is_composed = true;
+        frame.painted = .everything;
+        return null;
+    }
+
+    fn painter(frame: *const Frame, target: *scene.Scene, areas: ?[]HitArea) paint.Painter {
+        return .{
+            .target = target,
+            .areas = areas,
+            .primitives_max = frame.limits.primitives,
+            .areas_max = frame.limits.hit_areas,
+        };
+    }
+
+    /// Paints the changed views over what they had, when each one takes the same room as before.
+    /// This is what keeps a change in one row of a long list from costing the whole list. False
+    /// when that is not possible, and then nothing was written.
+    fn compose_alone(frame: *Frame) bool {
+        const slots = frame.repaints[0..frame.repaints_count];
+        if (slots.len > alone_max) return false;
+        // The outer ones first, because they say where the inner ones are.
+        std.sort.insertion(u32, slots, &frame.tree, is_less_deep);
+        for (slots) |slot| {
+            var storage: [2]scene.Primitive = undefined;
+            var counter = frame.painter(undefined, null);
+            if (frame.compose_view(&counter, slot, &storage) != null) return false;
+            const place = frame.tree.views[slot].place;
+            if (counter.primitive_count != place.primitive_count) return false;
+            if (counter.area_count != place.area_count) return false;
+        }
+        for (slots) |slot| {
+            const place = frame.tree.views[slot].place;
+            const room = frame.scene.primitives[place.primitive_first..][0..place.primitive_count];
+            var writer = frame.painter(undefined, frame.areas[0..frame.limits.hit_areas]);
+            writer.primitive_first = place.primitive_first;
+            writer.area_first = place.area_first;
+            const refusal = frame.compose_view(&writer, slot, room);
+            assert(refusal == null);
+            assert(writer.primitive_count == place.primitive_count);
+            assert(writer.area_count == place.area_count);
+        }
+        return true;
+    }
+
+    fn compose_view(
+        frame: *Frame,
+        view_painter: *paint.Painter,
+        slot: u32,
+        room: []scene.Primitive,
+    ) ?Refusal {
+        const place = frame.tree.views[slot].place;
+        assert(place.clip_depth > 0);
+        // As if the clips around the view had just been pushed. Only the last one is ever read.
+        var part: scene.Scene = .{ .primitives = room, .clip_count = place.clip_depth };
+        part.clips[place.clip_depth - 1] = place.clip;
+        view_painter.target = &part;
+        return view_painter.compose(&frame.tree, slot);
+    }
+
+    fn is_less_deep(tree: *Tree, left: u32, right: u32) bool {
+        return tree.views[left].depth < tree.views[right].depth;
+    }
+
+    // What becomes of a frame.
+
+    /// The frame is on its way to the screen. At most `submitted_max` may be at the same time.
+    pub fn submit(frame: *Frame, number: Number) void {
+        assert(frame.prepared != null);
+        assert(frame.prepared.? == number);
+        assert(frame.can_submit());
+        const shot = for (&frame.shots) |*shot| {
+            if (shot.state == .free) break shot;
+        } else @panic("no room for the areas of a frame");
+        shot.number = number;
+        shot.state = .submitted;
+        shot.area_count = frame.area_count;
+        @memcpy(shot.areas[0..shot.area_count], frame.areas[0..frame.area_count]);
+        frame.prepared = null;
+    }
+
+    pub fn can_submit(frame: *const Frame) bool {
+        var count: u32 = 0;
+        for (frame.shots) |shot| count += @intFromBool(shot.state == .submitted);
+        return count < submitted_max;
+    }
+
+    /// The user sees this frame from now on. The ones before it are retired, also the ones that
+    /// were never shown. False when the news is late and a newer one is already there.
+    pub fn present(frame: *Frame, number: Number) bool {
+        const shown = frame.find_shot(number) orelse return false;
+        if (shown.state == .presented) return false;
+        for (&frame.shots) |*shot| {
+            if (shot.number < number) shot.state = .free;
+        }
+        shown.state = .presented;
+        return true;
+    }
+
+    /// The frame will never be shown, for example because the window has another size. If it was
+    /// the last one, the next `build` offers its content again. False when there is nothing to
+    /// discard, because it was shown or is gone.
+    pub fn discard(frame: *Frame, number: Number) bool {
+        assert(number <= frame.newest);
+        if (frame.prepared != null and frame.prepared.? == number) {
+            frame.prepared = null;
+        } else {
+            const shot = frame.find_shot(number) orelse return false;
+            if (shot.state == .presented) return false;
+            shot.state = .free;
+        }
+        if (number == frame.newest) frame.is_owed = true;
+        return true;
+    }
+
+    pub fn state_of(frame: *Frame, number: Number) State {
+        assert(number > 0);
+        assert(number <= frame.newest);
+        if (frame.prepared != null and frame.prepared.? == number) return .prepared;
+        const shot = frame.find_shot(number) orelse return .gone;
+        return if (shot.state == .presented) .presented else .submitted;
+    }
+
+    fn find_shot(frame: *Frame, number: Number) ?*Shot {
+        for (&frame.shots) |*shot| {
+            if (shot.state != .free and shot.number == number) return shot;
+        }
+        return null;
+    }
+
+    /// Who answers a click at this point of the window, in what the user is looking at.
+    pub fn resolve(frame: *const Frame, x: f32, y: f32) ?Handler {
+        for (&frame.shots) |*shot| {
+            if (shot.state != .presented) continue;
+            // The last one drawn is on top.
+            var index = shot.area_count;
+            while (index > 0) {
+                index -= 1;
+                if (shot.areas[index].contains(x, y)) return shot.areas[index].handler;
+            }
+        }
+        return null;
+    }
+};
+
+fn check_size(window: layout.Size) void {
+    assert(std.math.isFinite(window.width));
+    assert(std.math.isFinite(window.height));
+    assert(window.width >= 0);
+    assert(window.height >= 0);
+}

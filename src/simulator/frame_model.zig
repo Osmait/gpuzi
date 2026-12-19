@@ -1,0 +1,673 @@
+//! An app small enough to be obviously right: what each view contains, as a list, and what the
+//! window should then look like, worked out from nothing every time.
+//!
+//! It shares no code with the tree, the reconciliation or the painting. It does use the layout
+//! engine, always from an empty state, because layout has a system of its own. Finding out where
+//! things go again would only test that twice.
+
+const std = @import("std");
+const core = @import("core");
+const layout = @import("layout");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const assert = stdx.assert;
+
+pub const entities_max = 24;
+pub const elements_max = 10;
+pub const nodes_max = entities_max * elements_max;
+const none = layout.none;
+
+/// Elements go in the order in which they are described. The depth says which ones are inside.
+pub const Part = struct { depth: u32, element: core.Element };
+
+pub const Entity = struct {
+    is_alive: bool = false,
+    generation: u32 = 1,
+    parts: [elements_max]Part = undefined,
+    count: u32 = 0,
+
+    pub fn slice(entity: *const Entity) []const Part {
+        return entity.parts[0..entity.count];
+    }
+
+    /// The first part that is not inside `at`.
+    pub fn end_of(entity: *const Entity, at: u32) u32 {
+        var end = at + 1;
+        while (end < entity.count and entity.parts[end].depth > entity.parts[at].depth) end += 1;
+        return end;
+    }
+
+    fn insert(entity: *Entity, at: u32, part: Part) void {
+        assert(entity.count < elements_max);
+        assert(at > 0);
+        assert(at <= entity.count);
+        assert(part.depth > 0);
+        const parts = entity.parts[0 .. entity.count + 1];
+        std.mem.copyBackwards(Part, parts[at + 1 ..], parts[at..entity.count]);
+        parts[at] = part;
+        entity.count += 1;
+    }
+
+    fn cut(entity: *Entity, at: u32, end: u32) void {
+        std.mem.copyForwards(Part, entity.parts[at..], entity.parts[end..entity.count]);
+        entity.count -= end - at;
+    }
+};
+
+pub const Operation = enum {
+    insert,
+    nest,
+    remove,
+    swap,
+    to_front,
+    rekey,
+    restyle,
+    relook,
+    clip,
+    answer,
+    replace,
+    adopt,
+    /// Puts a number that cannot be drawn in one element.
+    spoil,
+    /// Takes all of them away.
+    heal,
+};
+
+pub const Edit = struct { entity: u32, operation: Operation, at: u32, value: u32 };
+
+/// What an edit did, for whoever has to tell the frame.
+pub const Edited = struct {
+    /// Entities whose content changed.
+    changed: [2]?u32 = .{ null, null },
+    kind: enum { nothing, edited, reordered, destroyed_views, adopted } = .nothing,
+};
+
+pub const Model = struct {
+    entities: [entities_max]Entity = @splat(.{}),
+    root: u32 = 0,
+    window: layout.Size,
+
+    pub fn init(window: layout.Size, seed: u32) Model {
+        var model: Model = .{ .window = window };
+        model.entities[0].is_alive = true;
+        var prng = stdx.Prng.init(seed);
+        model.fill(0, &prng);
+        return model;
+    }
+
+    pub fn handle_of(model: *const Model, entity: u32) stdx.Handle {
+        return .{ .index = entity, .generation = model.entities[entity].generation };
+    }
+
+    pub fn is_current(model: *const Model, handle: stdx.Handle) bool {
+        const entity = &model.entities[handle.index];
+        return entity.is_alive and entity.generation == handle.generation;
+    }
+
+    /// The n-th one alive, counting around.
+    pub fn pick(model: *const Model, ordinal: u32) u32 {
+        var count: u32 = 0;
+        for (model.entities) |entity| count += @intFromBool(entity.is_alive);
+        assert(count > 0);
+        var left = ordinal % count;
+        for (model.entities, 0..) |entity, index| {
+            if (!entity.is_alive) continue;
+            if (left == 0) return @intCast(index);
+            left -= 1;
+        }
+        unreachable;
+    }
+
+    fn create(model: *Model) ?u32 {
+        for (&model.entities, 0..) |*entity, index| {
+            if (entity.is_alive) continue;
+            entity.is_alive = true;
+            entity.count = 0;
+            return @intCast(index);
+        }
+        return null;
+    }
+
+    /// The entity ends, with all the ones shown in it.
+    fn destroy(model: *Model, first: u32) void {
+        var waiting: [entities_max]u32 = undefined;
+        waiting[0] = first;
+        var count: u32 = 1;
+        while (count > 0) {
+            count -= 1;
+            const entity = &model.entities[waiting[count]];
+            assert(entity.is_alive);
+            for (entity.slice()) |part| {
+                const view = part.element.view orelse continue;
+                waiting[count] = view.index;
+                count += 1;
+            }
+            entity.is_alive = false;
+            entity.generation += 2;
+        }
+    }
+
+    fn fill(model: *Model, index: u32, prng: *stdx.Prng) void {
+        const entity = &model.entities[index];
+        entity.parts[0] = .{ .depth = 0, .element = random_element(prng) };
+        entity.count = 1;
+        for (0..prng.below(4)) |_| {
+            const depth = prng.between(1, entity.parts[entity.count - 1].depth + 1);
+            entity.parts[entity.count] = .{ .depth = depth, .element = random_element(prng) };
+            entity.count += 1;
+        }
+    }
+
+    pub fn apply(model: *Model, edit: Edit) Edited {
+        const index = model.pick(edit.entity);
+        const entity = &model.entities[index];
+        const at = edit.at % entity.count;
+        var prng = stdx.Prng.init(edit.value);
+        const element = &entity.parts[at].element;
+        var edited: Edited = .{ .changed = .{ index, null }, .kind = .edited };
+        switch (edit.operation) {
+            .insert, .nest => if (!model.insert(index, at, edit.operation, &prng)) return .{},
+            .remove => return model.remove(index, at),
+            .swap, .to_front => {
+                if (!reorder(entity, at, edit.operation)) return .{};
+                edited.kind = .reordered;
+            },
+            .rekey => element.key = prng.below(6),
+            .restyle => element.style = random_style(&prng),
+            .relook => {
+                const other = random_element(&prng);
+                element.fill = other.fill;
+                element.radius = other.radius;
+                element.border_width = other.border_width;
+                element.border_color = other.border_color;
+                element.shadow = other.shadow;
+            },
+            .clip => element.clips = !element.clips,
+            .answer => element.on_click = if (prng.chance(30)) null else answer(prng.below(1000)),
+            .replace => {
+                for (entity.slice()) |part| if (part.element.view != null) return .{};
+                model.fill(index, &prng);
+            },
+            .adopt => return model.adopt(index, &prng),
+            .spoil => spoil(element, &prng),
+            .heal => return model.heal(),
+        }
+        return edited;
+    }
+
+    /// Right after `at`, inside it or inside something around it.
+    fn insert(model: *Model, index: u32, at: u32, kind: Operation, prng: *stdx.Prng) bool {
+        const entity = &model.entities[index];
+        if (entity.count == elements_max) return false;
+        // A view may be only another view, and then there is nowhere to put anything.
+        if (entity.parts[0].element.view != null) return false;
+        var element = random_element(prng);
+        if (kind == .nest) {
+            const inner = model.create() orelse return false;
+            model.fill(inner, prng);
+            element.view = model.handle_of(inner);
+        }
+        // What shows a view has nothing else inside.
+        const can_hold = entity.parts[at].element.view == null;
+        const deepest = entity.parts[at].depth + @intFromBool(can_hold);
+        const lowest = if (at + 1 < entity.count) entity.parts[at + 1].depth else 1;
+        const depth = prng.between(@min(lowest, deepest), deepest);
+        entity.insert(at + 1, .{ .depth = @max(1, depth), .element = element });
+        return true;
+    }
+
+    fn remove(model: *Model, index: u32, at: u32) Edited {
+        const entity = &model.entities[index];
+        if (at == 0) return .{};
+        const end = entity.end_of(at);
+        var views: u32 = 0;
+        for (entity.parts[at..end]) |part| {
+            const view = part.element.view orelse continue;
+            model.destroy(view.index);
+            views += 1;
+        }
+        entity.cut(at, end);
+        return .{
+            .changed = .{ index, null },
+            .kind = if (views > 0) .destroyed_views else .edited,
+        };
+    }
+
+    /// Moves an element, with what is inside it, among the ones around the same parent.
+    fn reorder(entity: *Entity, at: u32, operation: Operation) bool {
+        if (at == 0) return false;
+        const depth = entity.parts[at].depth;
+        const end = entity.end_of(at);
+        if (operation == .swap) {
+            if (end == entity.count or entity.parts[end].depth != depth) return false;
+            std.mem.rotate(Part, entity.parts[at..entity.end_of(end)], end - at);
+            return true;
+        }
+        var first = at;
+        while (entity.parts[first - 1].depth >= depth) first -= 1;
+        if (first == at) return false;
+        std.mem.rotate(Part, entity.parts[first..end], at - first);
+        return true;
+    }
+
+    /// A view of another entity moves to this one, with its state.
+    fn adopt(model: *Model, index: u32, prng: *stdx.Prng) Edited {
+        if (model.entities[index].count == elements_max) return .{};
+        if (model.entities[index].parts[0].element.view != null) return .{};
+        const giver = model.pick(prng.below(entities_max));
+        if (giver == index) return .{};
+        const from = &model.entities[giver];
+        const at = for (from.slice(), 0..) |part, position| {
+            if (position > 0 and part.element.view != null) break position;
+        } else return .{};
+        const part = from.parts[at];
+        if (model.is_inside(index, part.element.view.?.index)) return .{};
+        from.cut(@intCast(at), @intCast(at + 1));
+        model.entities[index].insert(1, .{ .depth = 1, .element = part.element });
+        return .{ .changed = .{ giver, index }, .kind = .adopted };
+    }
+
+    /// In the first view that needs it, because an edit changes two at most.
+    fn heal(model: *Model) Edited {
+        for (&model.entities, 0..) |*entity, index| {
+            if (!entity.is_alive) continue;
+            var healed = false;
+            for (entity.parts[0..entity.count]) |*part| {
+                if (!is_wrong(part.element)) continue;
+                part.element.radius = 0;
+                part.element.style.content = .{};
+                part.element.style.margin = .{};
+                healed = true;
+            }
+            if (healed) return .{ .changed = .{ @intCast(index), null }, .kind = .edited };
+        }
+        return .{};
+    }
+
+    fn is_inside(model: *const Model, inner: u32, outer: u32) bool {
+        var at = inner;
+        // Each turn goes one view out, and there are no more than these.
+        for (0..entities_max) |_| {
+            if (at == outer) return true;
+            at = model.parent_of(at) orelse return false;
+        }
+        unreachable;
+    }
+
+    pub fn parent_of(model: *const Model, inner: u32) ?u32 {
+        for (&model.entities, 0..) |*entity, index| {
+            if (!entity.is_alive) continue;
+            for (entity.slice()) |part| {
+                const view = part.element.view orelse continue;
+                if (view.index == inner) return @intCast(index);
+            }
+        }
+        return null;
+    }
+
+    /// Puts the window inside a new view, or leaves only one of the views it shows.
+    pub fn change_root(model: *Model, value: u32) bool {
+        var prng = stdx.Prng.init(value);
+        const old = model.root;
+        if (prng.chance(40)) {
+            const new = model.create() orelse return false;
+            model.fill(new, &prng);
+            model.root = new;
+            var element = random_element(&prng);
+            element.view = model.handle_of(old);
+            if (prng.chance(30)) {
+                model.entities[new].parts[0] = .{ .depth = 0, .element = element };
+                model.entities[new].count = 1;
+            } else {
+                model.entities[new].insert(1, .{ .depth = 1, .element = element });
+            }
+            return true;
+        }
+        const entity = &model.entities[old];
+        const at = for (entity.slice(), 0..) |part, position| {
+            if (part.element.view != null) break position;
+        } else return false;
+        model.root = entity.parts[at].element.view.?.index;
+        entity.cut(@intCast(at), @intCast(at + 1));
+        model.destroy(old);
+        return true;
+    }
+};
+
+const FunctionTag = @typeInfo(core.Function).@"enum".tag_type;
+
+pub fn answer(argument: u32) core.Handler {
+    return .{
+        .function = @fromBackingInt(@as(FunctionTag, argument % 3)),
+        .entity = .{ .index = argument % 5, .generation = 1 },
+        .argument = argument,
+    };
+}
+
+fn random_element(prng: *stdx.Prng) core.Element {
+    var element: core.Element = .{ .style = random_style(prng) };
+    if (prng.chance(50)) element.key = prng.next();
+    if (prng.chance(60)) element.fill = random_color(prng);
+    if (prng.chance(20)) element.radius = quarters(prng, 20);
+    if (prng.chance(20)) {
+        element.border_width = quarters(prng, 8);
+        element.border_color = random_color(prng);
+    }
+    if (prng.chance(15)) element.shadow = .{
+        .x = quarters(prng, 16) - 2,
+        .y = quarters(prng, 16) - 2,
+        .blur = quarters(prng, 16),
+        .color = random_color(prng),
+    };
+    element.clips = prng.chance(15);
+    if (prng.chance(30)) element.on_click = answer(prng.below(1000));
+    return element;
+}
+
+fn spoil(element: *core.Element, prng: *stdx.Prng) void {
+    switch (prng.below(3)) {
+        0 => element.radius = -1,
+        1 => element.style.content.width = std.math.nan(f32),
+        else => element.style.margin.left = std.math.inf(f32),
+    }
+}
+
+/// Only what `spoil` does. Anything else made here can be drawn.
+fn is_wrong(element: core.Element) bool {
+    return element.radius < 0 or std.math.isNan(element.style.content.width) or
+        std.math.isInf(element.style.margin.left);
+}
+
+fn random_color(prng: *stdx.Prng) scene.Color {
+    const bits = prng.next();
+    return .{
+        .red = @truncate(bits),
+        .green = @truncate(bits >> 8),
+        .blue = @truncate(bits >> 16),
+        .alpha = if (prng.chance(10)) 0 else @as(u8, @truncate(bits >> 24)) | 1,
+    };
+}
+
+fn random_style(prng: *stdx.Prng) layout.Style {
+    var style: layout.Style = .{};
+    if (prng.chance(50)) style.direction = .row;
+    if (prng.chance(60)) style.width = .{ .points = quarters(prng, 160) };
+    if (prng.chance(60)) style.height = .{ .points = quarters(prng, 120) };
+    if (prng.chance(30)) style.padding = .all(quarters(prng, 16));
+    if (prng.chance(30)) style.gap = quarters(prng, 12);
+    if (prng.chance(50)) style.content = .{
+        .width = quarters(prng, 60),
+        .height = quarters(prng, 60),
+    };
+    // The order of these numbers belongs to the seeds. New ones go at the end.
+    if (prng.chance(20)) style.grow = quarters(prng, 12);
+    if (prng.chance(40)) style.shrink = quarters(prng, 12);
+    if (prng.chance(20)) style.align_items = .center;
+    if (prng.chance(20)) style.justify_content = .space_around;
+    if (prng.chance(15)) style.wrap = true;
+    if (prng.chance(15)) style.position = .absolute;
+    if (prng.chance(15)) style.inset.left = .{ .points = quarters(prng, 80) - 10 };
+    if (prng.chance(15)) style.margin.top = quarters(prng, 40) - 5;
+    if (prng.chance(10)) style.width = .{ .percent = quarters(prng, 400) };
+    if (prng.chance(10)) style.max_height = .{ .points = quarters(prng, 100) };
+    return style;
+}
+
+fn quarters(prng: *stdx.Prng, count: u32) f32 {
+    return @as(f32, @floatFromInt(prng.below(count))) / 4;
+}
+
+/// A place where a click stops.
+pub const Area = struct { left: f32, top: f32, right: f32, bottom: f32, handler: ?core.Handler };
+
+/// What each pool has to hold for the whole window.
+pub const Needs = struct {
+    nodes: u32 = 0,
+    views: u32 = 0,
+    view_depth: u32 = 0,
+    blocks: u32 = 0,
+    clips: u32 = 0,
+    primitives: u32 = 0,
+    hit_areas: u32 = 0,
+};
+
+/// The window as it should be, with all the views in one tree.
+pub const Picture = struct {
+    parent: []u32,
+    first_child: []u32,
+    next_sibling: []u32,
+    style: []layout.Style,
+    element: []core.Element,
+    /// The entity that has the element, and the one shown inside it, or `none`.
+    owner: []u32,
+    inner: []u32,
+    /// Of each entity, when the picture was drawn.
+    handles: [entities_max]stdx.Handle = undefined,
+    engine: layout.Engine,
+    primitives: []scene.Primitive,
+    areas: []Area,
+    needs: Needs = .{},
+    /// Some element cannot be drawn. Then only the needs of the tree are known.
+    is_wrong: bool = false,
+
+    pub fn init(arena: std.mem.Allocator) !Picture {
+        return .{
+            .parent = try arena.alloc(u32, nodes_max),
+            .first_child = try arena.alloc(u32, nodes_max),
+            .next_sibling = try arena.alloc(u32, nodes_max),
+            .style = try arena.alloc(layout.Style, nodes_max),
+            .element = try arena.alloc(core.Element, nodes_max),
+            .owner = try arena.alloc(u32, nodes_max),
+            .inner = try arena.alloc(u32, nodes_max),
+            .engine = try .init(arena, nodes_max),
+            // An element has a shadow and a box at most.
+            .primitives = try arena.alloc(scene.Primitive, nodes_max * 2),
+            .areas = try arena.alloc(Area, nodes_max),
+        };
+    }
+
+    pub fn draw(picture: *Picture, model: *const Model) void {
+        picture.needs = .{};
+        for (&picture.handles, 0..) |*handle, entity| handle.* = model.handle_of(@intCast(entity));
+        picture.gather(model);
+        picture.is_wrong = for (picture.element[0..picture.needs.nodes]) |element| {
+            if (is_wrong(element)) break true;
+        } else false;
+        if (picture.is_wrong) return;
+        const links = picture.tree();
+        for (0..picture.needs.nodes) |node| picture.engine.reset(@intCast(node));
+        for (0..picture.needs.nodes) |node| picture.engine.mark(links, @intCast(node));
+        picture.engine.compute(links, 0, model.window);
+        picture.paint(model.window);
+    }
+
+    fn tree(picture: *const Picture) layout.Tree {
+        return .{
+            .parent = picture.parent,
+            .first_child = picture.first_child,
+            .next_sibling = picture.next_sibling,
+            .style = picture.style,
+        };
+    }
+
+    /// View after view, not from top to bottom: the numbers mean nothing, only the links do.
+    fn gather(picture: *Picture, model: *const Model) void {
+        const Waiting = struct { entity: u32, mount: u32, depth: u32 };
+        var waiting: [entities_max]Waiting = undefined;
+        waiting[0] = .{ .entity = model.root, .mount = none, .depth = 1 };
+        var waiting_count: u32 = 1;
+        var done: u32 = 0;
+        while (done < waiting_count) : (done += 1) {
+            const view = waiting[done];
+            picture.needs.views += 1;
+            picture.needs.view_depth = @max(picture.needs.view_depth, view.depth);
+            var shape_count: u32 = 0;
+            var around: [elements_max + 1]u32 = undefined;
+            var last: [elements_max + 1]u32 = @splat(none);
+            around[0] = view.mount;
+            for (model.entities[view.entity].slice()) |part| {
+                const node = picture.needs.nodes;
+                picture.needs.nodes += 1;
+                picture.style[node] = part.element.style;
+                picture.element[node] = part.element;
+                picture.owner[node] = view.entity;
+                picture.inner[node] = none;
+                picture.parent[node] = around[part.depth];
+                picture.first_child[node] = none;
+                picture.next_sibling[node] = none;
+                if (last[part.depth] != none) {
+                    picture.next_sibling[last[part.depth]] = node;
+                } else if (around[part.depth] != none) {
+                    picture.first_child[around[part.depth]] = node;
+                }
+                last[part.depth] = node;
+                last[part.depth + 1] = none;
+                around[part.depth + 1] = node;
+                shape_count += @intFromBool(matters(part.element));
+                const inner = part.element.view orelse continue;
+                picture.inner[node] = inner.index;
+                waiting[waiting_count] = .{
+                    .entity = inner.index,
+                    .mount = node,
+                    .depth = view.depth + 1,
+                };
+                waiting_count += 1;
+            }
+            // Eight shapes in a block, which no two views share.
+            picture.needs.blocks += (shape_count + 7) / 8;
+        }
+    }
+
+    /// Whether the element can be seen or used, or changes what others can.
+    fn matters(element: core.Element) bool {
+        return element.on_click != null or element.view != null or element.clips or
+            element.shadow != null or has_box(element);
+    }
+
+    const Visit = struct {
+        node: u32,
+        /// Where its view starts, and where its parent is inside that view.
+        origin: [2]f32,
+        offset: [2]f32,
+        clip: [4]f32,
+        clips: u32,
+        handler: ?core.Handler,
+    };
+
+    fn paint(picture: *Picture, window: layout.Size) void {
+        var stack: [nodes_max]Visit = undefined;
+        stack[0] = .{
+            .node = 0,
+            .origin = .{ 0, 0 },
+            .offset = .{ 0, 0 },
+            .clip = .{ 0, 0, window.width, window.height },
+            .clips = 1,
+            .handler = null,
+        };
+        var count: u32 = 1;
+        while (count > 0) {
+            count -= 1;
+            var inside = picture.paint_one(stack[count]);
+            const first = count;
+            var child = picture.first_child[inside.node];
+            while (child != none) : (child = picture.next_sibling[child]) {
+                inside.node = child;
+                stack[count] = inside;
+                count += 1;
+            }
+            // The last one pushed is the first one visited.
+            std.mem.reverse(Visit, stack[first..count]);
+        }
+    }
+
+    /// Returns what its children start from.
+    fn paint_one(picture: *Picture, visit: Visit) Visit {
+        const element = picture.element[visit.node];
+        const rect = picture.engine.rects[visit.node];
+        const offset = [2]f32{ visit.offset[0] + rect.x, visit.offset[1] + rect.y };
+        const x = visit.origin[0] + offset[0];
+        const y = visit.origin[1] + offset[1];
+        const bounds = [4]f32{ x, y, rect.width, rect.height };
+        if (element.shadow) |shadow| picture.add(visit.clip, shadow.blur, .{
+            .bounds = .{ x + shadow.x, y + shadow.y, rect.width, rect.height },
+            .clip = undefined,
+            .parameters = .{ element.radius, shadow.blur, 0, 0 },
+            .color = shadow.color,
+            .border_color = .transparent,
+            .kind = if (shadow.blur > 0) .shadow else .rectangle,
+        });
+        if (has_box(element)) picture.add(visit.clip, 0, .{
+            .bounds = bounds,
+            .clip = undefined,
+            .parameters = .{ element.radius, element.border_width, 0, 0 },
+            .color = element.fill,
+            .border_color = element.border_color,
+            .kind = .rectangle,
+        });
+        const handler = element.on_click orelse visit.handler;
+        const cut = intersect(visit.clip, .{ x, y, x + rect.width, y + rect.height });
+        const stops_clicks = has_box(element) or element.on_click != null;
+        if (stops_clicks and cut[0] < cut[2] and cut[1] < cut[3]) {
+            picture.areas[picture.needs.hit_areas] = .{
+                .left = cut[0],
+                .top = cut[1],
+                .right = cut[2],
+                .bottom = cut[3],
+                .handler = handler,
+            };
+            picture.needs.hit_areas += 1;
+        }
+        var inside = visit;
+        inside.handler = handler;
+        inside.offset = offset;
+        if (picture.inner[visit.node] != none) {
+            inside.origin = .{ x, y };
+            inside.offset = .{ 0, 0 };
+        }
+        if (element.clips) {
+            inside.clip = cut;
+            inside.clips += 1;
+            picture.needs.clips = @max(picture.needs.clips, inside.clips);
+        }
+        return inside;
+    }
+
+    fn add(picture: *Picture, clip: [4]f32, spread: f32, primitive: scene.Primitive) void {
+        const bounds = primitive.bounds;
+        const seen = intersect(clip, .{
+            bounds[0] - spread,
+            bounds[1] - spread,
+            bounds[0] + bounds[2] + spread,
+            bounds[1] + bounds[3] + spread,
+        });
+        if (seen[0] >= seen[2] or seen[1] >= seen[3]) return;
+        const added = &picture.primitives[picture.needs.primitives];
+        added.* = primitive;
+        added.clip = .{ .left = clip[0], .top = clip[1], .right = clip[2], .bottom = clip[3] };
+        picture.needs.primitives += 1;
+    }
+};
+
+fn has_box(element: core.Element) bool {
+    const has_border = element.border_width > 0 and element.border_color.alpha > 0;
+    return has_border or element.fill.alpha > 0;
+}
+
+fn intersect(one: [4]f32, other: [4]f32) [4]f32 {
+    return .{
+        @max(one[0], other[0]),
+        @max(one[1], other[1]),
+        @min(one[2], other[2]),
+        @min(one[3], other[3]),
+    };
+}
+
+/// Who answers at a point: the last one drawn there.
+pub fn resolve(areas: []const Area, x: f32, y: f32) ?core.Handler {
+    var found: ?core.Handler = null;
+    for (areas) |area| {
+        const is_inside = area.left <= x and x < area.right and area.top <= y and y < area.bottom;
+        if (is_inside) found = area.handler;
+    }
+    return found;
+}

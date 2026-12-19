@@ -1,0 +1,54 @@
+//! How much a window may hold, and what is said when that is not enough.
+
+const stdx = @import("stdx");
+
+/// The defaults are the ones of docs/budgets/phase-2.md.
+pub const Limits = struct {
+    /// Elements kept between frames, all views together.
+    nodes: u32 = 16_384,
+    views: u32 = 4_096,
+    /// Views inside views. The one of the window counts as one.
+    view_depth: u32 = 32,
+    /// The handle of every view has its index below this one.
+    entities: u32 = 16_384,
+    /// Elements described in one frame. Enough for all the nodes at once.
+    descriptions: u32 = 16_384,
+    /// Each one holds `tree.shapes_per_block` shapes of one view.
+    blocks: u32 = 6_144,
+    /// What can be seen at the same time, in shapes of the scene.
+    primitives: u32 = 8_192,
+    /// What can be seen and stops a click, whether or not it answers.
+    hit_areas: u32 = 8_192,
+};
+
+pub const Pool = enum {
+    descriptions,
+    view_depth,
+    views,
+    nodes,
+    blocks,
+    /// Clips inside clips. `scene.clip_depth_max` is its capacity.
+    clips,
+    primitives,
+    hit_areas,
+};
+
+/// Why there is no new frame. The previous one stays, and nothing is tried again until something
+/// changes.
+pub const Refusal = struct {
+    /// The view that no longer fitted, which is not always the one that takes most.
+    view: stdx.Handle,
+    cause: union(enum) {
+        full: Full,
+        /// An element has a negative size, something that is not a number, or the like. See
+        /// `numbers.zig`.
+        wrong_number,
+    },
+};
+
+pub const Full = struct {
+    pool: Pool,
+    capacity: u32,
+    /// How many were needed when it gave up. The whole frame may need more.
+    requested: u32,
+};

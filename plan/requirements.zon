@@ -17,10 +17,7 @@
         },
         .{
             .id = "P6",
-            .verification = .{ .pending = .{
-                .phase = 2,
-                .checks = .{"simulation.frame.incremental_equals_rebuild"},
-            } },
+            .verification = .{ .automatic = .{"simulation.frame.incremental_equals_rebuild"} },
         },
         .{ .id = "P7", .verification = .{ .review = "an optimization shows a number before and after" } },
         .{ .id = "P8", .verification = .{ .review = "an example of the public API reads well on its own" } },
@@ -56,17 +53,11 @@
         },
         .{
             .id = "A3",
-            .verification = .{ .pending = .{
-                .phase = 2,
-                .checks = .{"simulation.frame.input_meets_presented_frame"},
-            } },
+            .verification = .{ .automatic = .{"simulation.frame.input_meets_presented_frame"} },
         },
         .{
             .id = "A4",
-            .verification = .{ .pending = .{
-                .phase = 2,
-                .checks = .{"simulation.frame.nothing_dirty_draws_nothing"},
-            } },
+            .verification = .{ .automatic = .{"simulation.frame.nothing_dirty_draws_nothing"} },
         },
         .{
             .id = "A5",
@@ -74,17 +65,11 @@
         },
         .{
             .id = "A6",
-            .verification = .{ .pending = .{
-                .phase = 2,
-                .checks = .{"simulation.frame.refusal_changes_nothing"},
-            } },
+            .verification = .{ .automatic = .{"simulation.frame.refusal_changes_nothing"} },
         },
         .{
             .id = "A7",
-            .verification = .{ .pending = .{
-                .phase = 2,
-                .checks = .{"simulation.frame.refusal_waits_for_a_change"},
-            } },
+            .verification = .{ .automatic = .{"simulation.frame.refusal_waits_for_a_change"} },
         },
         .{
             .id = "A8",
@@ -209,10 +194,14 @@
         },
         .{
             .id = "K3",
-            .verification = .{ .pending = .{
-                .phase = 4,
-                .checks = .{ "simulation.frame.incremental_equals_rebuild", "simulation.focus.valid" },
-            } },
+            .verification = .{
+                .pending = .{
+                    .phase = 4,
+                    // `simulation.frame.incremental_equals_rebuild` is the other half, and runs already
+                    // for P6. Name both here when the focus exists.
+                    .checks = .{"simulation.focus.valid"},
+                },
+            },
         },
         .{ .id = "K4", .verification = .{ .automatic = .{"tidy.nightly_seeds"} } },
         .{
@@ -310,12 +299,12 @@
         .{
             .id = "G2.1",
             .lock = "ab62d940",
-            .verification = .{ .pending = .{ .phase = 2, .checks = .{"simulation.frame.ten_million_events"} } },
+            .verification = .{ .automatic = .{"simulation.frame.ten_million_events"} },
         },
         .{
             .id = "G2.2",
             .lock = "ab62d940",
-            .verification = .{ .pending = .{ .phase = 2, .checks = .{"simulation.frame.no_allocation"} } },
+            .verification = .{ .automatic = .{"simulation.frame.no_allocation"} },
         },
         .{ .id = "G3.1", .lock = "478aa7a5", .verification = .{ .attested = .{ .phase = 3 } } },
         .{
