@@ -453,9 +453,10 @@ After phase 0:
 
 1. **Who writes the framework code?** [O1] Decided: the assistant writes all of it, and explains each
    phase with a page when it closes (ADR 0006).
-2. **Name, license and when to publish.** [O2] The name is gpuzi, decided on December 18, 2026: no
-   repository with it was found on GitHub, nor a package in Arch or the AUR. Trademarks and domains were not
-   searched. Proposal for the rest: Apache 2.0, and publishing on closing phase 1.
+2. **Name, license and when to publish.** [O2] The name is gpuzi, decided on December 18, 2026. No
+   repository with it was found on GitHub, nor a package in Arch or the AUR; trademarks and domains
+   were not searched. The license is Apache 2.0 (ADR 0009). The repository is private for now, and
+   when it becomes public is still open.
 
 ## 12. What nobody has checked
 

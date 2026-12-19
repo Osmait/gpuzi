@@ -337,7 +337,7 @@
         .{ .id = "G8.2", .lock = "f8ba5cac", .verification = .{ .attested = .{ .phase = 8 } } },
 
         // The open-source project.
-        .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1 } } },
+        .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },
         .{ .id = "R2", .verification = .{ .review = "borrowed code is listed in the notices" } },
         .{ .id = "R3", .verification = .{ .review = "code, commits and documents are in English" } },
         .{ .id = "R4", .verification = .{ .review = "the change is small and says why it exists" } },

@@ -5,7 +5,7 @@ outside the tree, views are described in code, and the tree is retained: the wor
 on what changed, not on the size of the window.
 
 **Status: phase 1.** It opens a window and draws rectangles, shadows and clips. There is no text, no
-input and no layout yet. No license has been chosen.
+input and no layout yet.
 
 ```sh
 zig build ci      # every check; the same command that CI runs
@@ -27,3 +27,7 @@ layer and a driver in software, such as lavapipe.
 | [docs/phases](docs/phases) | A page for each finished phase, with examples to play with |
 | [docs/adr](docs/adr) | Decisions, with their evidence |
 | [AGENTS.md](AGENTS.md) | The steps of a change, for people and for coding agents |
+
+## License
+
+[Apache 2.0](LICENSE).

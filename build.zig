@@ -480,7 +480,8 @@ const Harness = struct {
         const b = harness.b;
         const files = b.addWriteFiles();
         inline for (manifest.paths) |path| {
-            const is_file = std.mem.indexOfScalar(u8, path, '.') != null;
+            const is_file = std.mem.eql(u8, path, "LICENSE") or
+                std.mem.indexOfScalar(u8, path, '.') != null;
             if (is_file) {
                 _ = files.addCopyFile(b.path(path), "package/" ++ path);
             } else {
