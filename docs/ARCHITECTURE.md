@@ -27,12 +27,13 @@ platform → wayland | headless        gpu → vulkan | recorder
 | --- | --- |
 | `stdx` | `assert`, `Pool`, `PhasedAllocator`, `Prng` |
 | `layout` | `Engine`: flexbox that works out again only what a change reaches (ADR 0011) |
+| `text` | `Composer`: from bytes to glyphs (ADR 0015 and 0017). `Lines` and `GlyphStore` (ADR 0018) |
 | `scene` | `Scene`: the list of shapes of a frame, in paint order (ADR 0004) |
 | `core` | `Store` with the entities (ADR 0012), `Frame` with the tree and what is seen (ADR 0014) |
 | `platform` | `EventQueue`, and the windows `WaylandWindow` and `HeadlessWindow` (ADR 0013) |
 | `gpu` | `Window`, `Offscreen`, and `Recorder` for tests. Each has `Glyphs`, the atlases (ADR 0016) |
 | `runtime` | `App`, `Loop`, and `Ui`, which joins a `Store` and a `Frame` |
-| `text`, `elements` | Not started. Each has the phase in which it may start |
+| `elements` | Not started. It has the phase in which it may start |
 
 `layout`, `text`, `scene`, `core` and `elements` are deterministic: the same events give the same
 result. Time, input, tasks and chance reach them only through the event queue.
@@ -51,6 +52,23 @@ result. Time, input, tasks and chance reach them only through the event queue.
    lost, it is drawn again.
 
 When nothing changed, the loop sleeps and draws nothing.
+
+## From bytes to letters on the screen
+
+`examples/counter.zig` writes in three directions.
+
+1. A view gives an element some bytes. `core` copies them and compares their hash with the one it had.
+2. If they changed, `Composer` splits them by direction, script and font, and HarfBuzz turns each piece
+   into glyphs. Each glyph remembers whether a line may end after it. This is the last step that may
+   refuse the frame.
+3. The layout asks how wide the text is, and how tall it is at some width. That is when lines are made.
+4. The scene of `core` gets the name of each glyph and its place, in the units of the app.
+5. `src/runtime/ink.zig` knows the scale of the screen. It looks for the picture of each glyph in the atlas,
+   and has FreeType draw the ones that are not there.
+6. The new pictures travel to the GPU with the frame that uses them first. If there are too many, the rest
+   come with the next one.
+
+An app may bring its own fonts (`Ui.Options.fonts`). The fonts of the computer give what they lack.
 
 ## Starting a layer
 
