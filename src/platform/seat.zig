@@ -1,0 +1,75 @@
+//! A person in front of a Wayland window: their mouse and their keyboard, which come and go.
+
+const wayland = @import("wayland");
+const EventQueue = @import("event.zig").EventQueue;
+const Input = @import("input.zig").Input;
+const Keyboard = @import("keyboard.zig").Keyboard;
+const Pointer = @import("pointer.zig").Pointer;
+const now_ns = @import("wayland.zig").now_ns;
+const wl = wayland.client.wl;
+const wp = wayland.client.wp;
+
+pub const Seat = struct {
+    seat: *wl.Seat,
+    /// Of the last key or button. Null until the user does something.
+    serial: ?u32 = null,
+    pointer: Pointer,
+    keyboard: Keyboard,
+
+    /// In place, because Wayland keeps a pointer to each part. Takes the seat, but not `shapes`,
+    /// which is null in old compositors.
+    pub fn init(
+        seat: *Seat,
+        queue: *EventQueue,
+        object: *wl.Seat,
+        shapes: ?*wp.CursorShapeManagerV1,
+    ) void {
+        seat.* = .{
+            .seat = object,
+            .pointer = .{ .queue = queue, .shapes = shapes, .serial = &seat.serial },
+            .keyboard = .{ .queue = queue, .serial = &seat.serial },
+        };
+        object.setListener(*Seat, on_seat, seat);
+    }
+
+    pub fn deinit(seat: *Seat) void {
+        seat.pointer.unplug();
+        seat.keyboard.deinit();
+        seat.seat.release();
+        seat.* = undefined;
+    }
+
+    /// Callbacks cannot return an error, so whoever called them asks afterwards.
+    pub fn is_out_of_memory(seat: *const Seat) bool {
+        return seat.pointer.out_of_memory or seat.keyboard.out_of_memory;
+    }
+
+    fn on_seat(object: *wl.Seat, event: wl.Seat.Event, seat: *Seat) void {
+        const capabilities = switch (event) {
+            .capabilities => |value| value.capabilities,
+            .name => return,
+        };
+        if (capabilities.pointer) {
+            seat.pointer.plug(object) catch {
+                seat.pointer.unplug();
+                seat.pointer.out_of_memory = true;
+            };
+        } else {
+            seat.pointer.unplug();
+            seat.push(.pointer_left);
+        }
+        if (capabilities.keyboard) {
+            seat.keyboard.plug(object) catch {
+                seat.keyboard.unplug();
+                seat.keyboard.out_of_memory = true;
+            };
+        } else {
+            seat.keyboard.unplug();
+            seat.push(.focus_lost);
+        }
+    }
+
+    fn push(seat: *Seat, input: Input) void {
+        seat.pointer.queue.push(now_ns(), .{ .input = input });
+    }
+};

@@ -5,8 +5,13 @@ const std = @import("std");
 const gpu = @import("gpu");
 const platform = @import("platform");
 const scene = @import("scene");
+const stdx = @import("stdx");
+const Frame = @import("loop.zig").Frame;
+const InputEvent = @import("loop.zig").InputEvent;
 const Loop = @import("loop.zig").Loop;
+const Reaction = @import("loop.zig").Reaction;
 const View = @import("loop.zig").View;
+const Wish = @import("loop.zig").Wish;
 const to_pixels = @import("loop.zig").to_pixels;
 
 pub const HeadlessApp = struct {
@@ -14,6 +19,9 @@ pub const HeadlessApp = struct {
     content: scene.Scene,
     target: gpu.Recorder,
     geometry: platform.Geometry,
+    clipboard_memory: platform.ClipboardMemory,
+    /// Nobody else has it, and it stays from one run to the next.
+    kept: platform.MemoryClipboard = .{ .queue = undefined, .memory = undefined },
     /// Frames shown in all the runs.
     frame_count: u32 = 0,
 
@@ -22,6 +30,8 @@ pub const HeadlessApp = struct {
         /// In parts of 120, as the desktop says it: 180 is one and a half.
         scale_120: u32 = 120,
         primitives_max: u32 = 32_768,
+        /// The longest text that can be copied or pasted.
+        clipboard_bytes_max: u32 = 1 << 20,
     };
 
     pub fn init(allocator: std.mem.Allocator, options: Options) !HeadlessApp {
@@ -33,20 +43,32 @@ pub const HeadlessApp = struct {
         errdefer queue.deinit(allocator);
         var content: scene.Scene = try .init(allocator, options.primitives_max);
         errdefer content.deinit(allocator);
+        var clipboard_memory: platform.ClipboardMemory =
+            try .init(allocator, options.clipboard_bytes_max);
+        errdefer clipboard_memory.deinit(allocator);
         const size = to_pixels(geometry);
         return .{
             .queue = queue,
             .content = content,
             .target = try .init(allocator, size, options.primitives_max, .{}),
             .geometry = geometry,
+            .clipboard_memory = clipboard_memory,
         };
     }
 
     pub fn deinit(app: *HeadlessApp, allocator: std.mem.Allocator) void {
+        app.clipboard_memory.deinit(allocator);
         app.target.deinit(allocator);
         app.content.deinit(allocator);
         app.queue.deinit(allocator);
         app.* = undefined;
+    }
+
+    /// To copy and paste, as in a real window. The app must not move afterwards.
+    pub fn clipboard(app: *HeadlessApp) platform.Clipboard {
+        app.kept.queue = &app.queue;
+        app.kept.memory = &app.clipboard_memory;
+        return app.kept.access();
     }
 
     /// Does what the script says and closes the window. The app may run again after it.
@@ -74,3 +96,66 @@ pub const HeadlessApp = struct {
         return app.target.items();
     }
 };
+
+/// Copies with a key and pastes with another one.
+const Copier = struct {
+    clipboard: platform.Clipboard,
+    pasted: [8]u8 = undefined,
+    pasted_size: u32 = 0,
+    draw_count: u32 = 0,
+
+    const copy_key: platform.Key = @fromBackingInt(46);
+    const paste_key: platform.Key = @fromBackingInt(47);
+
+    fn draw(context: *anyopaque, _: Frame, _: *scene.Scene) error{SceneFull}!Wish {
+        const copier: *Copier = @ptrCast(@alignCast(context));
+        copier.draw_count += 1;
+        return .rest;
+    }
+
+    fn receive(context: *anyopaque, event: InputEvent) Reaction {
+        const copier: *Copier = @ptrCast(@alignCast(context));
+        if (event.input != .key_pressed) return .same;
+        const key = event.input.key_pressed.key;
+        if (key == copy_key) copier.clipboard.write(.clipboard, "copied") catch unreachable;
+        if (key == paste_key) stdx.assert(copier.clipboard.read(.clipboard));
+        return .same;
+    }
+
+    fn paste(context: *anyopaque, answer: platform.ClipboardAnswer) Reaction {
+        const copier: *Copier = @ptrCast(@alignCast(context));
+        const text = answer.result.text;
+        @memcpy(copier.pasted[0..text.len], text);
+        copier.pasted_size = @intCast(text.len);
+        return .changed;
+    }
+};
+
+test "headless app: what is copied in one run is pasted in the next one, and drawn" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{
+        .primitives_max = 1,
+        .clipboard_bytes_max = 8,
+    });
+    defer app.deinit(allocator);
+    var copier: Copier = .{ .clipboard = app.clipboard() };
+    for ([_]platform.Key{ Copier.copy_key, Copier.paste_key }) |key| {
+        const press: platform.Input = .{ .key_pressed = .{ .key = key } };
+        try app.run(.{
+            .context = &copier,
+            .draw = &Copier.draw,
+            .input = &Copier.receive,
+            .clipboard = &Copier.paste,
+        }, &.{
+            .{ .time_ns = 1 },
+            .{ .time_ns = 2, .event = .{ .input = .focus_gained } },
+            .{ .time_ns = 3, .event = .{ .input = press } },
+            .{ .time_ns = 4, .event = .{ .input = .focus_lost } },
+            .{ .time_ns = 5 },
+            .{ .time_ns = 6 },
+        });
+    }
+    try std.testing.expectEqualStrings("copied", copier.pasted[0..copier.pasted_size]);
+    // One for each run, and one for what was pasted.
+    try std.testing.expectEqual(3, copier.draw_count);
+}

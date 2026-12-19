@@ -30,7 +30,7 @@ platform → wayland | headless        gpu → vulkan | recorder
 | `text` | `Composer`: from bytes to glyphs (ADR 0015 and 0017). `Lines` and `GlyphStore` (ADR 0018) |
 | `scene` | `Scene`: the list of shapes of a frame, in paint order (ADR 0004) |
 | `core` | `Store` with the entities (ADR 0012), `Frame` with the tree and what is seen (ADR 0014) |
-| `platform` | `EventQueue`, and the windows `WaylandWindow` and `HeadlessWindow` (ADR 0013) |
+| `platform` | `EventQueue`, the windows `WaylandWindow` and `HeadlessWindow` (ADR 0013), `Clipboard` (ADR 0022) |
 | `gpu` | `Window`, `Offscreen`, and `Recorder` for tests. Each has `Glyphs`, the atlases (ADR 0016) |
 | `runtime` | `App`, `Loop`, and `Ui`, which joins a `Store` and a `Frame` |
 | `elements` | Not started. It has the phase in which it may start |
@@ -52,6 +52,16 @@ result. Time, input, tasks and chance reach them only through the event queue.
    lost, it is drawn again.
 
 When nothing changed, the loop sleeps and draws nothing.
+
+## From a key to the app
+
+1. `Keyboard` hears the place of the key. `Keymap` turns it into a stroke, for shortcuts, and a text, with
+   the dead keys already joined. `KeyRepeat` says when it has to be told again (ADR 0022).
+2. The `EventQueue` gives all of it to the app in one event, in order with the mouse.
+3. `Clipboard.write` copies. `Clipboard.read` only asks: the text arrives later, in the same queue, and
+   `Loop` gives it to `View.clipboard`.
+4. `WaylandWindow.wait` sleeps on the compositor, on the pipes of the clipboard and until the next
+   repetition, all in one `PollList`. When nothing is held or copied, only the compositor wakes it.
 
 ## From bytes to letters on the screen
 

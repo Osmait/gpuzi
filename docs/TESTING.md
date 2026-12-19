@@ -50,6 +50,7 @@ phase: make `gate` pass, write the page that explains it and the estimate of the
 | Faults | Broken copies of the code are caught, each in the expected way |
 | Regressions | Every trace that failed once passes now |
 | Failures | A whole app runs against a fake driver and a fake compositor. Each call and each allocation fails once; the error must arrive and no object may stay. A lost device is the exception: the app recovers, and the error arrives only when it keeps happening |
+| Keyboards | Strokes, accents and AltGr with the real layouts us, es, de, latam and ru. They come from the `xkb-data` of the computer, and the accents from `libx11-data`. Without them the check fails and says so |
 | Reference images | Every case looks as it should in a software driver, within 2 of 255 per channel. Three of them are windows with text, from the description of a view, with the fonts of `tests/fonts`. Two frames at a time share an atlas whose glyphs come and go. The validation layer stays silent, also about what does not wait for something else, after proving that it listens |
 | Cases of Taffy | Hundreds of small trees get the same boxes as in a browser, also after changing each box and back. What the engine does not have is listed by name |
 | Rules of Unicode | All 889,335 cases that Unicode publishes for directions, lines, graphemes, words and emoji. The tables are made again and must come out equal |

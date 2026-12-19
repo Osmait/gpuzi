@@ -13,6 +13,7 @@ characters, and a bar that stays open for days. Every limit belongs to `Limits`,
 | Where each letter starts in its text | The glyph has 2 bytes that nobody uses yet | 0 B | 0 B | |
 | Text of a field | 64 KiB for each one, reserved by the app that has it | 64 KiB | 1 MiB | |
 | Text that arrives from the clipboard | Read in pieces of 64 KiB. What is longer is refused, not cut | 1 MiB | 1 MiB | |
+| Texts copied here, until others ask for them | One for the clipboard and one for the middle button. Not in the first budget | None | 2 MiB | |
 | Rows of a list that exist | Those that can be seen and a few more, whatever the length of the list | 60 rows | 256 rows | |
 | Our memory after `init` | Nothing is reserved. xkbcommon asks for some when the keyboard changes, which needs a written exception | 0 B | 0 B | |
 | CPU, a letter in a field | Shaping one line of 60 letters and painting the window | Below 0.5 ms | 1 ms | |

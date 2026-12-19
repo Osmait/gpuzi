@@ -4,6 +4,8 @@
 //! It answers like a compositor: configures the window, takes each frame, changes the size and the
 //! scale, and finally asks to close. A still app is asked to close after a while.
 //!
+//! Somebody may also write, copy and paste in it. That part is in `fake_typist.zig`.
+//!
 //! Its mouse enters, presses and releases, turns the wheel, and is unplugged and plugged again.
 //!
 //! It can also be hostile: then it sends sizes and scales that make no sense, again and again.
@@ -11,8 +13,9 @@
 const std = @import("std");
 const blame = @import("calls.zig").blame;
 const fails = @import("calls.zig").fails;
+const typist = @import("fake_typist.zig");
 
-const proxies_max = 128;
+const proxies_max = 256;
 const commits_before_resize = 2;
 const commits_before_scale = 4;
 const rounds_before_close = 60;
@@ -23,7 +26,7 @@ const hostile_sizes = [_]u32{ 0, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff };
 const hostile_scales = [_]u32{ 0, 0xffff_ffff, 1, 120 };
 
 const Interface = extern struct { name: [*:0]const u8, version: c_int };
-const Argument = extern union { number: u32, pointer: ?*const anyopaque };
+pub const Argument = extern union { number: u32, pointer: ?*const anyopaque };
 const Dispatcher = fn (
     implementation: ?*const anyopaque,
     proxy: *Proxy,
@@ -32,7 +35,7 @@ const Dispatcher = fn (
     arguments: [*]Argument,
 ) callconv(.c) c_int;
 
-const Proxy = struct {
+pub const Proxy = struct {
     name: []const u8 = "",
     alive: bool = false,
     dispatcher: ?*const Dispatcher = null,
@@ -79,14 +82,14 @@ pub fn commit() void {
     }
 }
 
-fn create(name: []const u8) *Proxy {
+pub fn create(name: []const u8) *Proxy {
     const proxy = &compositor.proxies[compositor.used];
     compositor.used += 1;
     proxy.* = .{ .name = name, .alive = true };
     return proxy;
 }
 
-fn find(name: []const u8) ?*Proxy {
+pub fn find(name: []const u8) ?*Proxy {
     for (&compositor.proxies) |*proxy| {
         if (!proxy.alive) continue;
         if (proxy.dispatcher == null) continue;
@@ -95,15 +98,17 @@ fn find(name: []const u8) ?*Proxy {
     return null;
 }
 
-fn send(proxy: *Proxy, opcode: u32, arguments: []const Argument) void {
-    var list: [4]Argument = undefined;
+pub fn send(proxy: *Proxy, opcode: u32, arguments: []const Argument) void {
+    var list: [5]Argument = undefined;
     @memcpy(list[0..arguments.len], arguments);
     _ = proxy.dispatcher.?(proxy.implementation, proxy, opcode, null, &list);
 }
 
 fn deliver() void {
     compositor.rounds += 1;
-    for (0..mouse_turns_per_round) |_| move_mouse();
+    if (typist.typist.writes) typist.act() else {
+        for (0..mouse_turns_per_round) |_| move_mouse();
+    }
     if (compositor.hostile) torment();
     if (!compositor.announced) {
         if (find("wl_registry")) |registry| announce(registry);
@@ -176,6 +181,8 @@ fn announce(registry: *Proxy) void {
         "wp_viewporter",
         "wp_fractional_scale_manager_v1",
         "wp_cursor_shape_manager_v1",
+        "wl_data_device_manager",
+        "zwp_primary_selection_device_manager_v1",
     };
     for (globals, 1..) |name, number| send(registry, 0, &.{
         .{ .number = @intCast(number) },
@@ -277,9 +284,10 @@ export fn wl_proxy_marshal_array_flags(
     interface: ?*const Interface,
     _: u32,
     flags: u32,
-    _: ?[*]Argument,
+    arguments: ?[*]Argument,
 ) ?*Proxy {
     if (!proxy.alive) blame(proxy.name);
+    typist.hear(proxy, opcode, arguments);
     const surface_commit = 6;
     if (std.mem.eql(u8, proxy.name, "wl_surface") and opcode == surface_commit) commit();
     const destroys = 1;

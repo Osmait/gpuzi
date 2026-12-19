@@ -1,6 +1,8 @@
 //! Drives the real loop and its queue with everything a hostile outside may say, and compares what
 //! the app is told with a model. The model keeps a plain list of what the app has still to hear,
 //! and works out the rules of ADR 0013 from that list alone. It shares no code with the queue.
+//!
+//! The window also has a keyboard whose keys repeat, with a clock of its own (ADR 0022).
 
 const std = @import("std");
 const gpu = @import("gpu");
@@ -16,6 +18,7 @@ const coordinate_max = 8_388_608;
 const button_first = 0x110;
 const button_last = 0x117;
 const key_last = 767;
+const repeats_per_second_max = 1_000;
 
 /// A place as a trace can write it, with the numbers that are not numbers by name.
 const Place = struct {
@@ -46,6 +49,29 @@ const Place = struct {
     }
 };
 
+/// A key that goes down, with what the layout made of it.
+const Press = struct {
+    key: u32,
+    /// Zero for a key that is for no shortcut.
+    symbol: u32 = 0,
+    modifiers: u8 = 0,
+    text_size: u8 = 0,
+    repeats: bool = false,
+
+    fn event(press: Press) platform.KeyPress {
+        return .{
+            .key = @fromBackingInt(press.key),
+            .stroke = if (press.symbol == 0) null else .{
+                .symbol = @fromBackingInt(press.symbol),
+                .modifiers = @bitCast(press.modifiers),
+            },
+            .text = platform.KeyText.of(letters[0..press.text_size]).?,
+        };
+    }
+};
+
+const letters = "abcdefghijklmnop";
+
 const Offer = union(enum) {
     geometry: platform.Geometry,
     frame_taken,
@@ -58,16 +84,24 @@ const Offer = union(enum) {
     button_up: u32,
     focus,
     unfocus,
-    key_down: u32,
-    key_again: u32,
+    key_down: Press,
+    key_again: Press,
     key_up: u32,
     reset: Place,
+    /// The answer to somebody who pasted: a text of this size, or nothing.
+    paste: u8,
 };
 
 /// Something the app has still to hear.
 const Waiting = struct {
     time_ns: u64,
-    what: union(enum) { geometry: platform.Geometry, frame_taken, close, input: platform.Input },
+    what: union(enum) {
+        geometry: platform.Geometry,
+        frame_taken,
+        close,
+        paste: platform.ClipboardAnswer,
+        input: platform.Input,
+    },
 };
 
 /// What is held, as plain lists of numbers.
@@ -95,6 +129,27 @@ fn position_of(list: []const u32, code: u32) ?usize {
 const SimulatedWindow = struct {
     queue: *platform.EventQueue,
     slept_with_work: bool = false,
+    repeat: platform.KeyRepeat = .{},
+    /// What the key that repeats says.
+    pressed: Press = .{ .key = 0 },
+    clock_ns: u64 = 0,
+
+    /// As `Keyboard` does it: what is not for this window, or is down already, is not heard.
+    fn press(window: *SimulatedWindow, pressed: Press) void {
+        const state = &window.queue.state;
+        const key: platform.Key = @fromBackingInt(pressed.key);
+        if (!state.focused or state.holds_key(key)) return;
+        window.repeat.pressed(key, pressed.repeats, window.clock_ns);
+        window.pressed = pressed;
+    }
+
+    fn tell_again(window: *SimulatedWindow) void {
+        const state = &window.queue.state;
+        const key = window.repeat.take(state, window.clock_ns) orelse return;
+        if (@backingInt(key) != window.pressed.key) return;
+        const again: platform.Input = .{ .key_repeated = window.pressed.event() };
+        window.queue.push(window.clock_ns, .{ .input = again });
+    }
 
     pub fn wait(window: *SimulatedWindow, timeout_ms: ?u31) !void {
         if (window.queue.count > 0 and timeout_ms != 0) window.slept_with_work = true;
@@ -128,6 +183,15 @@ const App = struct {
             .what = .{ .input = event.input },
         });
         if (event.input == .reset and holds_something(event.state)) app.holds_after_reset = true;
+        return if (app.reacts) .changed else .same;
+    }
+
+    fn paste(context: *anyopaque, answer: platform.ClipboardAnswer) runtime.Reaction {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.heard.appendAssumeCapacity(.{
+            .time_ns = app.loop.now_ns,
+            .what = .{ .paste = answer },
+        });
         return if (app.reacts) .changed else .same;
     }
 
@@ -171,6 +235,10 @@ pub const QueueSystem = struct {
         offer: struct { time_ns: u64, what: Offer },
         /// Keys that go down one after another, more than fit.
         flood: struct { key_first: u32, count: u32 },
+        /// What the desktop says about keys that repeat. It may say anything.
+        speed: struct { per_second: i32, delay_ms: i32 },
+        /// Time that passes in the window, after which a key may repeat.
+        pass: u32,
         /// Whether the app wants a frame after each input.
         reacts: bool,
         turn,
@@ -199,6 +267,12 @@ pub const QueueSystem = struct {
         closed_with_events_left,
         frame_taken_for_nothing,
         zero_scale,
+        key_repeated,
+        repeated_late,
+        repetition_ended_by_key,
+        repetition_ended_by_loss,
+        pasted_when_full,
+        paste_replaced,
     };
 
     app: *App,
@@ -209,6 +283,9 @@ pub const QueueSystem = struct {
     /// As the app knows it now.
     known: Held = .{},
     time_last_ns: u64 = 0,
+    /// How long until a key repeats, and from one time to the next. Null when none does.
+    speed: ?struct { delay_ns: u64, interval_ns: u64 } = null,
+    repeating: ?struct { press: Press, due_ns: u64 } = null,
     geometry: platform.Geometry = first_geometry,
     needs_frame: bool = true,
     frame_pending: bool = false,
@@ -250,7 +327,12 @@ pub const QueueSystem = struct {
 
     pub fn random_event(system: *const QueueSystem, prng: *stdx.Prng) Event {
         if (system.closed and prng.chance(50)) return .restart;
-        return switch (prng.below(100)) {
+        return switch (prng.below(108)) {
+            100 => .{ .speed = .{
+                .per_second = random_number(prng, 60),
+                .delay_ms = random_number(prng, 20),
+            } },
+            101...107 => .{ .pass = prng.below(40 * std.time.ns_per_ms) },
             0...69 => .{ .offer = .{
                 .time_ns = random_time(system.time_last_ns, prng),
                 .what = random_offer(prng),
@@ -268,8 +350,26 @@ pub const QueueSystem = struct {
         return last_ns + prng.below(1_000);
     }
 
+    /// Nearly always one that makes sense.
+    fn random_number(prng: *stdx.Prng, limit: u32) i32 {
+        const extremes = [_]i32{ 0, -1, std.math.minInt(i32), std.math.maxInt(i32) };
+        if (prng.chance(10)) return extremes[prng.below(extremes.len)];
+        return @intCast(prng.between(1, limit));
+    }
+
+    fn random_press(prng: *stdx.Prng) Press {
+        return .{
+            .key = random_key(prng),
+            .symbol = if (prng.chance(70)) prng.between('a', 'f') else 0,
+            .modifiers = @intCast(prng.below(16)),
+            .text_size = @intCast(prng.below(letters.len + 1)),
+            .repeats = prng.chance(80),
+        };
+    }
+
     fn random_offer(prng: *stdx.Prng) Offer {
-        return switch (prng.below(100)) {
+        return switch (prng.below(102)) {
+            100...101 => .{ .paste = @intCast(prng.below(letters.len + 1)) },
             0...9 => .{ .geometry = random_geometry(prng) },
             10...19 => .frame_taken,
             20 => .close,
@@ -281,8 +381,8 @@ pub const QueueSystem = struct {
             66...73 => .{ .button_up = random_button(prng) },
             74...79 => .focus,
             80 => .unfocus,
-            81...88 => .{ .key_down = random_key(prng) },
-            89...90 => .{ .key_again = random_key(prng) },
+            81...88 => .{ .key_down = random_press(prng) },
+            89...90 => .{ .key_again = random_press(prng) },
             91...98 => .{ .key_up = random_key(prng) },
             else => .{ .reset = random_place(prng) },
         };
@@ -340,8 +440,10 @@ pub const QueueSystem = struct {
             .offer => |offer| try system.offer_one(arena, offer.time_ns, offer.what),
             .flood => |flood| for (0..flood.count) |offset| {
                 const key = flood.key_first +% @as(u32, @intCast(offset));
-                try system.offer_one(arena, system.time_last_ns, .{ .key_down = key });
+                try system.offer_one(arena, system.time_last_ns, .{ .key_down = .{ .key = key } });
             },
+            .speed => |speed| system.set_speed(speed.per_second, speed.delay_ms),
+            .pass => |duration_ns| try system.pass(arena, duration_ns),
             .reacts => |reacts| system.app.reacts = reacts,
             .turn => try system.turn(arena),
             .settle => for (0..system.options.events_max) |_| {
@@ -362,6 +464,7 @@ pub const QueueSystem = struct {
         time_ns: u64,
         offer: Offer,
     ) !void {
+        if (offer == .key_down) system.start_repeating(offer.key_down);
         system.app.queue.push(time_ns, to_event(offer));
         if (time_ns < system.time_last_ns) system.note(.time_went_back);
         system.time_last_ns = @max(system.time_last_ns, time_ns);
@@ -381,12 +484,77 @@ pub const QueueSystem = struct {
                 if (system.room_left() == 0) system.note(.closed_when_full);
                 try system.expect_single(arena, .close);
             },
+            .paste => {
+                if (system.room_left() == 0) system.note(.pasted_when_full);
+                try system.expect_single(arena, .{ .paste = to_event(offer).clipboard });
+            },
             else => {
                 const input = system.understand(offer) orelse return;
                 try system.expect_input(arena, input);
             },
         }
         if (system.waiting.items.len != system.app.queue.count) return error.QueueCountDiffers;
+    }
+
+    fn set_speed(system: *QueueSystem, per_second: i32, delay_ms: i32) void {
+        system.app.window.repeat.configure(per_second, delay_ms);
+        system.repeating = if (per_second > 0 and delay_ms >= 0) system.repeating else null;
+        if (per_second <= 0 or delay_ms < 0) {
+            system.speed = null;
+            return;
+        }
+        const count: u64 = @intCast(@min(per_second, repeats_per_second_max));
+        system.speed = .{
+            .delay_ns = @as(u64, @intCast(delay_ms)) * std.time.ns_per_ms,
+            .interval_ns = std.time.ns_per_s / count,
+        };
+    }
+
+    /// The last key that goes down is the one that repeats. One that does not only ends the rest.
+    fn start_repeating(system: *QueueSystem, press: Press) void {
+        system.app.window.press(press);
+        if (!system.held.focused) return;
+        if (position_of(system.held.keys.items, press.key) != null) return;
+        if (system.repeats_now()) system.note(.repetition_ended_by_key);
+        system.repeating = null;
+        const speed = system.speed orelse return;
+        if (!press.repeats) return;
+        const due_ns = system.app.window.clock_ns + speed.delay_ns;
+        system.repeating = .{ .press = press, .due_ns = due_ns };
+    }
+
+    fn repeats_now(system: *const QueueSystem) bool {
+        const repeating = system.repeating orelse return false;
+        return position_of(system.held.keys.items, repeating.press.key) != null;
+    }
+
+    fn pass(system: *QueueSystem, arena: std.mem.Allocator, duration_ns: u32) !void {
+        const window = &system.app.window;
+        if (system.repeating != null and !system.repeats_now()) {
+            system.note(.repetition_ended_by_loss);
+            system.repeating = null;
+        }
+        const due_ns = if (system.repeating) |repeating| repeating.due_ns else null;
+        const asked_ns = window.repeat.due_ns(&window.queue.state);
+        if (due_ns == null and asked_ns != null) return error.WakesForNothing;
+        if (due_ns != asked_ns) return error.WakesAtAnotherTime;
+        window.clock_ns += duration_ns;
+        window.tell_again();
+        const now_ns = window.clock_ns;
+        if (due_ns == null or now_ns < due_ns.?) {
+            if (system.waiting.items.len != window.queue.count) return error.RepeatedTooSoon;
+            return;
+        }
+        system.note(.key_repeated);
+        const repeating = &system.repeating.?;
+        repeating.due_ns += system.speed.?.interval_ns;
+        if (repeating.due_ns <= now_ns) {
+            system.note(.repeated_late);
+            repeating.due_ns = now_ns + system.speed.?.interval_ns;
+        }
+        system.time_last_ns = @max(system.time_last_ns, now_ns);
+        try system.expect_input(arena, .{ .key_repeated = repeating.press.event() });
+        if (system.waiting.items.len != window.queue.count) return error.QueueCountDiffers;
     }
 
     fn note(system: *QueueSystem, situation: Situation) void {
@@ -398,6 +566,10 @@ pub const QueueSystem = struct {
             .geometry => |geometry| return .{ .geometry = geometry },
             .frame_taken => return .frame_taken,
             .close => return .close_requested,
+            .paste => |size| return .{ .clipboard = .{
+                .from = if (size % 2 == 0) .clipboard else .primary,
+                .result = if (size == 0) .nothing else .{ .text = letters[0..size] },
+            } },
             .enter => |place| .{ .pointer_entered = place.point() },
             .move => |place| .{ .pointer_moved = place.point() },
             .leave => .pointer_left,
@@ -406,8 +578,8 @@ pub const QueueSystem = struct {
             .button_up => |code| .{ .button_released = @fromBackingInt(code) },
             .focus => .focus_gained,
             .unfocus => .focus_lost,
-            .key_down => |code| .{ .key_pressed = .{ .key = @fromBackingInt(code) } },
-            .key_again => |code| .{ .key_repeated = .{ .key = @fromBackingInt(code) } },
+            .key_down => |press| .{ .key_pressed = press.event() },
+            .key_again => |press| .{ .key_repeated = press.event() },
             .key_up => |code| .{ .key_released = @fromBackingInt(code) },
             .reset => |place| .{ .reset = .{
                 .lost_count = 1,
@@ -435,8 +607,9 @@ pub const QueueSystem = struct {
             .leave => return if (inside) .pointer_left else null,
             .focus => return if (held.focused) null else .focus_gained,
             .unfocus => return if (held.focused) .focus_lost else null,
-            .button_down, .key_down => |code| {
+            .button_down, .key_down => {
                 const is_key = offer == .key_down;
+                const code = if (is_key) offer.key_down.key else offer.button_down;
                 const last: u32 = if (is_key) key_last else button_last;
                 if (code > last or (!is_key and code < button_first)) {
                     system.note(.unknown_code);
@@ -450,7 +623,12 @@ pub const QueueSystem = struct {
                 }
                 return to_event(offer).input;
             },
-            .button_up, .key_up, .key_again => |code| {
+            .button_up, .key_up, .key_again => {
+                const code = switch (offer) {
+                    .key_again => |press| press.key,
+                    .button_up, .key_up => |code| code,
+                    else => unreachable,
+                };
                 const is_button = offer == .button_up;
                 const list = if (is_button) held.buttons.items else held.keys.items;
                 if (position_of(list, code) != null) return to_event(offer).input;
@@ -462,7 +640,7 @@ pub const QueueSystem = struct {
                 .pointer = place.expected(),
                 .focused = true,
             } },
-            .geometry, .frame_taken, .close => unreachable,
+            .geometry, .frame_taken, .close, .paste => unreachable,
         }
     }
 
@@ -474,6 +652,7 @@ pub const QueueSystem = struct {
         for (system.waiting.items) |*other| {
             if (std.meta.activeTag(other.what) != std.meta.activeTag(what)) continue;
             if (what == .geometry) system.note(.geometry_replaced);
+            if (what == .paste) system.note(.paste_replaced);
             other.what = what;
             return;
         }
@@ -525,10 +704,10 @@ pub const QueueSystem = struct {
         } } };
     }
 
-    /// Places that nobody took and that are not kept for a release, the size, the frame, the close
-    /// and the reset. Below zero when one of those would have to give up its place.
+    /// Places that nobody took and that are not kept for a release, the size, the frame, the
+    /// close, the paste and the reset. Below zero when one of those would give up its place.
     fn room_left(system: *const QueueSystem) i64 {
-        var kept: u64 = system.held.count() + 4;
+        var kept: u64 = system.held.count() + 5;
         for (system.waiting.items) |other| {
             const is_single = other.what != .input or other.what.input == .reset;
             kept -= @intFromBool(is_single);
@@ -578,7 +757,12 @@ pub const QueueSystem = struct {
         const count_before = app.queue.count;
         const draws_before = app.draw_count;
         app.heard.clearRetainingCapacity();
-        try app.loop.step(.{ .context = app, .draw = &App.draw, .input = &App.receive });
+        try app.loop.step(.{
+            .context = app,
+            .draw = &App.draw,
+            .input = &App.receive,
+            .clipboard = &App.paste,
+        });
         if (app.window.slept_with_work) return error.SleptWithEventsWaiting;
         if (app.holds_after_reset) return error.HeldAfterReset;
         if (count_before - app.queue.count > system.options.events_per_turn) {
@@ -608,11 +792,13 @@ pub const QueueSystem = struct {
                     system.frame_pending = false;
                 },
                 .close => system.closed = true,
-                .input => |input| {
+                .input, .paste => {
                     if (heard_count == heard.len) return error.InputNotTold;
                     if (!std.meta.eql(expected, heard[heard_count])) return error.ToldWrong;
                     heard_count += 1;
-                    try change(&system.known, arena, input);
+                    if (expected.what == .input) {
+                        try change(&system.known, arena, expected.what.input);
+                    }
                     if (system.app.reacts) system.needs_frame = true;
                 },
             }

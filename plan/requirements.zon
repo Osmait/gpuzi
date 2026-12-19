@@ -210,6 +210,7 @@
             .verification = .{ .automatic = .{
                 "test.faults.faults: every allocation of the start may fail",
                 "test.faults.faults: every call of an app with a window may fail",
+                "test.faults.faults: every call of an app where somebody writes and pastes may fail",
                 "test.faults.faults: every call of an image without a window may fail",
                 "test.faults.faults: an app goes on after a swapchain that could not be created",
                 "test.faults.faults: a window that changes at the wrong moment is drawn again",

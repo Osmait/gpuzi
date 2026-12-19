@@ -19,6 +19,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes glslc libvulkan-dev libwayland-dev wayland-protocols \
             libharfbuzz-dev libfreetype-dev libfontconfig-dev \
+            libxkbcommon-dev xkb-data libx11-data \
             mesa-vulkan-drivers vulkan-validationlayers
       - name: Install Zig 0.17.1
         run: |

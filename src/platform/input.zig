@@ -55,7 +55,8 @@ pub const KeyText = struct {
 /// A key and what it means with the layout and the modifiers of this moment.
 pub const KeyPress = struct {
     key: Key,
-    /// For shortcuts. Null for a key that means nothing, and for a modifier alone.
+    /// For shortcuts. Null for a key that means nothing, for a modifier alone, and for the keys
+    /// that a dead key joined in one letter.
     stroke: ?stdx.Stroke = null,
     /// Empty with ctrl, alt or super, and for keys that write nothing.
     text: KeyText = .{},
@@ -88,7 +89,8 @@ pub const Input = union(enum) {
     focus_gained,
     focus_lost,
     key_pressed: KeyPress,
-    /// It is still held, and the desktop wants it again.
+    /// It is still held, and the desktop wants it again. Without a stroke it is instead the rest
+    /// of a text that did not fit in one event.
     key_repeated: KeyPress,
     key_released: Key,
     reset: Reset,

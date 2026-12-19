@@ -177,6 +177,7 @@ fn add_platform_imports(
     // only this path is in all of them.
     scanner.addSystemProtocol("unstable/tablet/tablet-unstable-v2.xml");
     scanner.addSystemProtocol("staging/cursor-shape/cursor-shape-v1.xml");
+    scanner.addSystemProtocol("unstable/primary-selection/primary-selection-unstable-v1.xml");
     scanner.generate("wl_compositor", 4);
     scanner.generate("wl_seat", 5);
     scanner.generate("xdg_wm_base", 1);
@@ -184,11 +185,13 @@ fn add_platform_imports(
     scanner.generate("wp_fractional_scale_manager_v1", 1);
     scanner.generate("zwp_tablet_manager_v2", 1);
     scanner.generate("wp_cursor_shape_manager_v1", 1);
+    scanner.generate("wl_data_device_manager", 3);
+    scanner.generate("zwp_primary_selection_device_manager_v1", 1);
     const bindings = b.createModule(.{ .root_source_file = scanner.result });
     module.addImport("wayland", bindings);
     module.link_libc = true;
     module.linkSystemLibrary("wayland-client", .{});
-    add_headers(b, module, target, "src/platform/libraries.h", &.{"fontconfig"});
+    add_headers(b, module, target, "src/platform/libraries.h", &.{ "fontconfig", "xkbcommon" });
 }
 
 /// The libraries of ADR 0015, as Zig reads them in their own headers.

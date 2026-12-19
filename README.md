@@ -5,7 +5,8 @@ outside the tree, views are described in code, and the tree is retained: the wor
 on what changed, not on the size of the window.
 
 **Status: phase 4.** It opens a window, places boxes with the rules of flexbox, keeps the state of the
-app in entities, answers to the mouse and writes text in any direction. There is no keyboard yet.
+app in entities, answers to the mouse and writes text in any direction. It hears
+the keyboard, and copies and pastes, but there is no field to write in yet.
 
 ```sh
 zig build ci      # every check; the same command that CI runs

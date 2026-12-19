@@ -4,6 +4,9 @@
 //! and speaks through an `EventQueue`. `runtime` is written once for all of them.
 
 pub const Button = @import("input.zig").Button;
+pub const Clipboard = @import("clipboard.zig").Clipboard;
+pub const ClipboardAnswer = @import("clipboard.zig").ClipboardAnswer;
+pub const ClipboardMemory = @import("clipboard.zig").ClipboardMemory;
 pub const Entry = @import("event.zig").Entry;
 pub const Event = @import("event.zig").Event;
 pub const EventQueue = @import("event.zig").EventQueue;
@@ -16,18 +19,28 @@ pub const Input = @import("input.zig").Input;
 pub const InputState = @import("input.zig").InputState;
 pub const Key = @import("input.zig").Key;
 pub const KeyPress = @import("input.zig").KeyPress;
+pub const KeyRepeat = @import("key_repeat.zig").KeyRepeat;
 pub const KeyText = @import("input.zig").KeyText;
+pub const MemoryClipboard = @import("clipboard.zig").MemoryClipboard;
 pub const Moment = @import("headless.zig").Moment;
 pub const Point = @import("input.zig").Point;
 pub const Reset = @import("input.zig").Reset;
+pub const Selection = @import("clipboard.zig").Selection;
 pub const Size = @import("event.zig").Size;
 pub const WaylandWindow = @import("wayland.zig").WaylandWindow;
 pub const now_ns = @import("wayland.zig").now_ns;
 
 test {
+    _ = @import("clipboard.zig");
     _ = @import("font_finder.zig");
     _ = @import("event.zig");
     _ = @import("headless.zig");
     _ = @import("input.zig");
+    _ = @import("key_repeat.zig");
+    _ = @import("keyboard.zig");
+    _ = @import("keymap_test.zig");
+    _ = @import("poll_list.zig");
+    _ = @import("text_transfer.zig");
     _ = @import("wayland.zig");
+    _ = @import("wayland_clipboard.zig");
 }

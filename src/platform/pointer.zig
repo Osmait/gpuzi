@@ -1,12 +1,9 @@
 //! The mouse of a Wayland window, or whatever the compositor makes look like one. It only notes
 //! what happened. The queue decides what makes sense.
-//!
-//! The keyboard is missing on purpose: without a layout a key means nothing to an app, and the
-//! layouts arrive in phase 4.
 
 const std = @import("std");
 const wayland = @import("wayland");
-const Event = @import("event.zig").Event;
+const Button = @import("input.zig").Button;
 const EventQueue = @import("event.zig").EventQueue;
 const Input = @import("input.zig").Input;
 const Point = @import("input.zig").Point;
@@ -16,7 +13,8 @@ const wp = wayland.client.wp;
 
 pub const Pointer = struct {
     queue: *EventQueue,
-    seat: *wl.Seat,
+    /// The last thing that the user did. Copying needs to prove that it was asked for.
+    serial: *?u32,
     /// Null in old compositors. Then the pointer keeps the shape that it had outside.
     shapes: ?*wp.CursorShapeManagerV1,
     pointer: ?*wl.Pointer = null,
@@ -27,41 +25,16 @@ pub const Pointer = struct {
     out_of_memory: bool = false,
 
     /// In place, because Wayland keeps a pointer to it.
-    pub fn listen(pointer: *Pointer) void {
-        pointer.seat.setListener(*Pointer, on_seat, pointer);
-    }
-
-    /// Takes the seat with it, but not the manager of shapes.
-    pub fn deinit(pointer: *Pointer) void {
-        pointer.unplug();
-        pointer.seat.release();
-        pointer.* = undefined;
-    }
-
-    fn on_seat(seat: *wl.Seat, event: wl.Seat.Event, pointer: *Pointer) void {
-        const capabilities = switch (event) {
-            .capabilities => |value| value.capabilities,
-            .name => return,
-        };
-        if (!capabilities.pointer) {
-            pointer.unplug();
-            return pointer.push(.pointer_left);
-        }
+    pub fn plug(pointer: *Pointer, seat: *wl.Seat) !void {
         if (pointer.pointer != null) return;
-        pointer.plug(seat) catch {
-            pointer.unplug();
-            pointer.out_of_memory = true;
-        };
-    }
-
-    fn plug(pointer: *Pointer, seat: *wl.Seat) !void {
         pointer.pointer = try seat.getPointer();
         pointer.pointer.?.setListener(*Pointer, on_pointer, pointer);
         const shapes = pointer.shapes orelse return;
         pointer.shape = try shapes.getPointer(pointer.pointer.?);
     }
 
-    fn unplug(pointer: *Pointer) void {
+    /// The manager of shapes is not its own, and stays.
+    pub fn unplug(pointer: *Pointer) void {
         if (pointer.shape) |shape| shape.destroy();
         if (pointer.pointer) |object| object.release();
         pointer.shape = null;
@@ -80,10 +53,14 @@ pub const Pointer = struct {
             .motion => |motion| pointer.push(.{
                 .pointer_moved = point_of(motion.surface_x, motion.surface_y),
             }),
-            .button => |button| switch (button.state) {
-                .pressed => pointer.push(.{ .button_pressed = @fromBackingInt(button.button) }),
-                .released => pointer.push(.{ .button_released = @fromBackingInt(button.button) }),
-                _ => {},
+            .button => |button| {
+                pointer.serial.* = button.serial;
+                const which: Button = @fromBackingInt(button.button);
+                switch (button.state) {
+                    .pressed => pointer.push(.{ .button_pressed = which }),
+                    .released => pointer.push(.{ .button_released = which }),
+                    _ => {},
+                }
             },
             .axis => |axis| switch (axis.axis) {
                 .vertical_scroll => pointer.scrolled.y += length_of(axis.value),

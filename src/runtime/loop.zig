@@ -59,6 +59,8 @@ pub const View = struct {
     draw: *const fn (*anyopaque, Frame, *scene.Scene) error{SceneFull}!Wish,
     /// Null for an app that only shows something.
     input: ?*const fn (*anyopaque, InputEvent) Reaction = null,
+    /// Called with the answer to each `Clipboard.read`. A text in it stays until the next one.
+    clipboard: ?*const fn (*anyopaque, platform.ClipboardAnswer) Reaction = null,
     /// Called once for each `draw`, before the next one. Only the last frame before closing may go
     /// without it. For an app that has to know what is on the screen. That may change what it
     /// shows.
@@ -137,6 +139,10 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     if (!loop.pending_is_lost) loop.tell(view, .taken);
                 },
                 .close_requested => loop.closing = true,
+                .clipboard => |answer| {
+                    const hear = view.clipboard orelse return;
+                    if (hear(view.context, answer) == .changed) loop.needs_frame = true;
+                },
                 .input => |input| loop.handle_input(view, input),
             }
         }

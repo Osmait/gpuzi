@@ -4,14 +4,19 @@
 const std = @import("std");
 const wayland = @import("wayland");
 const stdx = @import("stdx");
+const Clipboard = @import("clipboard.zig").Clipboard;
+const ClipboardMemory = @import("clipboard.zig").ClipboardMemory;
 const Event = @import("event.zig").Event;
 const EventQueue = @import("event.zig").EventQueue;
 const Geometry = @import("event.zig").Geometry;
-const Pointer = @import("pointer.zig").Pointer;
+const PollList = @import("poll_list.zig").PollList;
+const Seat = @import("seat.zig").Seat;
 const Size = @import("event.zig").Size;
+const WaylandClipboard = @import("wayland_clipboard.zig").WaylandClipboard;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const xdg = wayland.client.xdg;
+const zwp = wayland.client.zwp;
 const assert = stdx.assert;
 
 const scale_unit = 120;
@@ -26,9 +31,13 @@ pub const WaylandWindow = struct {
     viewporter: ?*wp.Viewporter = null,
     scale_manager: ?*wp.FractionalScaleManagerV1 = null,
     shapes: ?*wp.CursorShapeManagerV1 = null,
+    copying: WaylandClipboard.Managers = .{ .copied = null, .selected = null },
+    /// Only until `person` takes it.
     seat: ?*wl.Seat = null,
-    /// Owns the seat from the moment it exists. Null without one, and then nobody clicks.
-    pointer: ?Pointer = null,
+    /// Null without a seat, and then nobody clicks or writes.
+    person: ?Seat = null,
+    /// Null without a person, or when the app did not reserve its memory.
+    clipboard: ?WaylandClipboard = null,
     surface: ?*wl.Surface = null,
     viewport: ?*wp.Viewport = null,
     scale: ?*wp.FractionalScaleV1 = null,
@@ -50,6 +59,8 @@ pub const WaylandWindow = struct {
         app_id: [*:0]const u8,
         /// The compositor may choose another.
         size: Size,
+        /// To copy and paste. It must outlive the window.
+        clipboard: ?*ClipboardMemory = null,
     };
 
     pub const Surface = struct { display: *anyopaque, surface: *anyopaque };
@@ -97,17 +108,38 @@ pub const WaylandWindow = struct {
         window.toplevel.?.setListener(*WaylandWindow, on_toplevel, window);
         window.toplevel.?.setTitle(options.title);
         window.toplevel.?.setAppId(options.app_id);
+        try window.init_person(options.clipboard);
+    }
+
+    fn init_person(window: *WaylandWindow, memory: ?*ClipboardMemory) !void {
         const seat = window.seat orelse return;
-        window.pointer = .{ .queue = window.queue, .seat = seat, .shapes = window.shapes };
         window.seat = null;
-        window.pointer.?.listen();
+        window.person = @as(Seat, undefined);
+        const person = &window.person.?;
+        person.init(window.queue, seat, window.shapes);
+        const reserved = memory orelse return;
+        window.clipboard = @as(WaylandClipboard, undefined);
+        try window.clipboard.?.init(.{
+            .queue = window.queue,
+            .seat = person,
+            .memory = reserved,
+            .managers = window.copying,
+        });
+    }
+
+    /// To copy and paste. The window must not move afterwards.
+    pub fn clipboard_access(window: *WaylandWindow) Clipboard {
+        return if (window.clipboard) |*clipboard| clipboard.access() else .none(window.queue);
     }
 
     /// Also cleans up an `init` that stopped half way. The inside goes before the outside.
     pub fn deinit(window: *WaylandWindow) void {
         if (window.frame) |frame| frame.destroy();
-        if (window.pointer) |*pointer| pointer.deinit();
+        if (window.clipboard) |*clipboard| clipboard.deinit();
+        if (window.person) |*person| person.deinit();
         if (window.seat) |seat| seat.release();
+        if (window.copying.copied) |manager| manager.destroy();
+        if (window.copying.selected) |manager| manager.destroy();
         if (window.shapes) |shapes| shapes.destroy();
         if (window.toplevel) |toplevel| toplevel.destroy();
         if (window.xdg_surface) |xdg_surface| xdg_surface.destroy();
@@ -141,8 +173,8 @@ pub const WaylandWindow = struct {
     /// Callbacks cannot return an error, so whoever called them asks afterwards.
     fn check_memory(window: *const WaylandWindow) !void {
         if (window.out_of_memory) return error.OutOfMemory;
-        const pointer = window.pointer orelse return;
-        if (pointer.out_of_memory) return error.OutOfMemory;
+        const person = &(window.person orelse return);
+        if (person.is_out_of_memory()) return error.OutOfMemory;
     }
 
     /// Returns once something arrives, or after the timeout. Null waits for as long as it takes.
@@ -156,20 +188,26 @@ pub const WaylandWindow = struct {
         }
         // What does not fit now leaves with the next call.
         _ = display.flush();
-        var descriptors = [_]std.c.pollfd{.{
-            .fd = display.getFd(),
-            .events = std.c.POLL.IN,
-            .revents = 0,
-        }};
-        const ready = std.c.poll(&descriptors, 1, if (timeout_ms) |value| value else -1);
-        if (ready > 0) {
+        var list: PollList = .{};
+        const place = list.add(display.getFd(), .read);
+        window.prepare_wait(&list);
+        list.wait(timeout_ms);
+        if (list.is_ready(place)) {
             if (display.readEvents() != .SUCCESS) return error.ConnectionLost;
         } else {
             // Nothing came in time, or a signal interrupted. Either way the caller goes on.
             display.cancelRead();
         }
+        if (window.clipboard) |*clipboard| clipboard.after_wait(&list);
         if (display.dispatchPending() != .SUCCESS) return error.ConnectionLost;
         try window.check_memory();
+        if (window.person) |*person| person.keyboard.after_wait();
+    }
+
+    /// Whoever waits for something else than the compositor says so here.
+    fn prepare_wait(window: *WaylandWindow, list: *PollList) void {
+        if (window.person) |*person| person.keyboard.prepare_wait(list);
+        if (window.clipboard) |*clipboard| clipboard.prepare_wait(list);
     }
 
     /// What has to reach the screen together with the next frame. Presenting it commits.
@@ -209,6 +247,10 @@ pub const WaylandWindow = struct {
         window.bind_global(registry, global, wp.Viewporter, 1, &window.viewporter);
         window.bind_global(registry, global, wp.FractionalScaleManagerV1, 1, &window.scale_manager);
         window.bind_global(registry, global, wp.CursorShapeManagerV1, 1, &window.shapes);
+        const copying = &window.copying;
+        window.bind_global(registry, global, wl.DataDeviceManager, 3, &copying.copied);
+        const Selected = zwp.PrimarySelectionDeviceManagerV1;
+        window.bind_global(registry, global, Selected, 1, &copying.selected);
     }
 
     fn bind_global(

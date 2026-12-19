@@ -8,6 +8,10 @@ const scene = @import("scene");
 const gpuzi = @import("gpuzi");
 const fake_driver = @import("fake_driver.zig");
 const fake_wayland = @import("fake_wayland.zig");
+const fake_system = @import("fake_system.zig");
+const fake_typist = @import("fake_typist.zig");
+const fake_xkbcommon = @import("fake_xkbcommon.zig");
+const typing = @import("typing.zig");
 const calls = &@import("calls.zig").calls;
 
 const white: gpuzi.Color = .{ .red = 255, .green = 255, .blue = 255 };
@@ -41,7 +45,11 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
     try app.init(allocator, .{
         .title = "faults",
         .app_id = "dev.gpuzi.faults",
-        .limits = .{ .primitives_max = 4, .glyphs = glyph_limits },
+        .limits = .{
+            .primitives_max = 4,
+            .glyphs = glyph_limits,
+            .clipboard_bytes_max = 16,
+        },
         .loader = &fake_driver.loader,
     });
     calls.running = true;
@@ -167,10 +175,16 @@ fn draw_offscreen(allocator: std.mem.Allocator) anyerror!void {
     _ = try offscreen.duration_ns(slot);
 }
 
+var descriptors_before: u32 = 0;
+
 fn start_again() void {
     calls.* = .{};
     fake_driver.driver = .{};
     fake_wayland.compositor = .{};
+    fake_typist.start_again();
+    fake_system.system = .{};
+    fake_xkbcommon.alive = .initFill(0);
+    descriptors_before = fake_system.open_descriptors();
 }
 
 fn expect_clean() !void {
@@ -178,7 +192,15 @@ fn expect_clean() !void {
         std.debug.print("{?s} failed and {s} was used after its end\n", .{ calls.failed, name });
         return error.ObjectMisused;
     }
-    const left = fake_driver.Driver.alive_count() + fake_wayland.Compositor.alive_count();
+    // The other side of each pipe is not of the app.
+    fake_typist.start_again();
+    const descriptors = fake_system.open_descriptors();
+    if (descriptors != descriptors_before) {
+        std.debug.print("{?s} failed and left a file open\n", .{calls.failed});
+        return error.FileLeftOpen;
+    }
+    const left = fake_driver.Driver.alive_count() + fake_wayland.Compositor.alive_count() +
+        fake_xkbcommon.alive_count();
     if (left == 0) return;
     std.debug.print("{?s} failed and left {d} objects\n", .{ calls.failed, left });
     return error.ObjectsLeft;
@@ -196,7 +218,8 @@ fn fail_each_call(run: *const fn (std.mem.Allocator) anyerror!void, calls_min: u
         calls.fails_at = @intCast(call);
         // Vulkan allows different codes in each function. That one arrives is what matters.
         const reported = if (run(std.testing.allocator)) |_| false else |_| true;
-        if (!reported and !calls.failed_while_closing) {
+        const is_tolerated = typing.is_tolerated(calls.failed orelse "");
+        if (!reported and !calls.failed_while_closing and !is_tolerated) {
             std.debug.print("{?s} failed and nobody noticed\n", .{calls.failed});
             return error.FailureIgnored;
         }
@@ -207,6 +230,29 @@ fn fail_each_call(run: *const fn (std.mem.Allocator) anyerror!void, calls_min: u
 
 test "faults: every call of an app with a window may fail" {
     try fail_each_call(&run_app, 100);
+}
+
+/// Somebody writes, copies and pastes.
+fn run_typing(allocator: std.mem.Allocator) anyerror!void {
+    fake_typist.typist.writes = true;
+    try typing.run(allocator);
+}
+
+test "faults: every call of an app where somebody writes and pastes may fail" {
+    const layouts = try fake_xkbcommon.make_layouts("latam,ru");
+    defer std.c.free(layouts);
+    fake_typist.layouts = std.mem.span(layouts);
+    try fail_each_call(&run_typing, 100);
+}
+
+test "faults: layouts that are broken change nothing in what is written" {
+    const layouts = try fake_xkbcommon.make_layouts("latam,ru");
+    defer std.c.free(layouts);
+    fake_typist.layouts = std.mem.span(layouts);
+    start_again();
+    fake_typist.typist.is_hostile = true;
+    try run_typing(std.testing.allocator);
+    try expect_clean();
 }
 
 test "faults: an app goes on after a swapchain that could not be created" {

@@ -8,6 +8,8 @@ const stdx = @import("stdx");
 const to_pixels = @import("loop.zig").to_pixels;
 
 pub const Button = platform.Button;
+pub const Clipboard = platform.Clipboard;
+pub const ClipboardAnswer = platform.ClipboardAnswer;
 pub const FontFamily = @import("app_fonts.zig").Family;
 pub const FontOptions = @import("app_fonts.zig").Options;
 pub const Frame = @import("loop.zig").Frame;
@@ -16,12 +18,15 @@ pub const Input = platform.Input;
 pub const InputEvent = @import("loop.zig").InputEvent;
 pub const InputState = platform.InputState;
 pub const Key = platform.Key;
+pub const KeyPress = platform.KeyPress;
+pub const KeyText = platform.KeyText;
 pub const Loop = @import("loop.zig").Loop;
 pub const Moment = platform.Moment;
 pub const Outcome = @import("loop.zig").Outcome;
 pub const Point = platform.Point;
 pub const Reaction = @import("loop.zig").Reaction;
 pub const Reset = platform.Reset;
+pub const Selection = platform.Selection;
 pub const Size = platform.Size;
 pub const Times = @import("loop.zig").Times;
 pub const Ui = @import("ui.zig").Ui;
@@ -37,6 +42,9 @@ pub const Limits = struct {
     /// Events that wait for their turn, up to 64 bytes each. When input does not fit, what is held
     /// is released and the app gets a `reset`.
     events_max: u32 = 1_024,
+    /// The longest text that can be copied or pasted, reserved three times: one for what arrives,
+    /// and one for each text that other programs may ask for. Zero for an app that does neither.
+    clipboard_bytes_max: u32 = 1 << 20,
     /// The two atlases, and how many new glyphs a frame may bring.
     glyphs: gpu.Glyphs.Limits = .{},
 };
@@ -59,6 +67,7 @@ pub const Options = struct {
 pub const App = struct {
     memory: stdx.PhasedAllocator,
     queue: platform.EventQueue,
+    clipboard_memory: platform.ClipboardMemory,
     window: platform.WaylandWindow,
     device: gpu.Device,
     target: gpu.Window,
@@ -75,10 +84,13 @@ pub const App = struct {
         errdefer app.deinit_queue();
         app.content = try .init(app.memory.allocator(), limits.primitives_max);
         errdefer app.deinit_content();
+        app.clipboard_memory = try .init(app.memory.allocator(), limits.clipboard_bytes_max);
+        errdefer app.deinit_clipboard();
         try app.window.init(&app.queue, .{
             .title = options.title,
             .app_id = options.app_id,
             .size = options.size,
+            .clipboard = &app.clipboard_memory,
         });
         errdefer app.window.deinit();
         const handles = app.window.handles();
@@ -114,6 +126,7 @@ pub const App = struct {
             complaints.* = app.device.message_count.load(.monotonic);
         }
         app.window.deinit();
+        app.deinit_clipboard();
         app.deinit_content();
         app.deinit_queue();
         app.* = undefined;
@@ -127,6 +140,15 @@ pub const App = struct {
         app.content.deinit(app.memory.allocator());
     }
 
+    fn deinit_clipboard(app: *App) void {
+        app.clipboard_memory.deinit(app.memory.allocator());
+    }
+
+    /// To copy and paste. What is read arrives in `View.clipboard`.
+    pub fn clipboard(app: *App) Clipboard {
+        return app.window.clipboard_access();
+    }
+
     /// Returns when the window is closed.
     pub fn run(app: *App, view: View) !void {
         try app.loop.run(view);
@@ -138,6 +160,7 @@ pub const App = struct {
 };
 
 test {
+    _ = @import("headless_app.zig");
     _ = @import("loop.zig");
     _ = @import("keys_test.zig");
     _ = @import("text_test.zig");

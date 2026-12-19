@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const ClipboardAnswer = @import("clipboard.zig").ClipboardAnswer;
 const Input = @import("input.zig").Input;
 const InputState = @import("input.zig").InputState;
 const assert = stdx.assert;
@@ -41,6 +42,8 @@ pub const Event = union(enum) {
     /// The compositor took the last frame and it is a good moment for another.
     frame_taken,
     close_requested,
+    /// A text that the app asked for, or why there is none. Recordings leave it out.
+    clipboard: ClipboardAnswer,
     input: Input,
 };
 
@@ -56,7 +59,7 @@ comptime {
 }
 
 /// Of these at most one waits in the queue, so each one always has its room.
-const Single = enum { geometry, frame_taken, close_requested, reset };
+const Single = enum { geometry, frame_taken, close_requested, clipboard, reset };
 const single_count = @typeInfo(Single).@"enum".field_names.len;
 
 pub const EventQueue = struct {
@@ -69,8 +72,8 @@ pub const EventQueue = struct {
     state: InputState = .{},
     time_last_ns: u64 = 0,
 
-    /// Enough for the single events and for a button that goes down and up.
-    pub const events_min = single_count + 4;
+    /// Enough for the single events and for a pointer that enters, and presses and releases.
+    pub const events_min = single_count + 3;
 
     pub fn init(allocator: std.mem.Allocator, events_max: u32) std.mem.Allocator.Error!EventQueue {
         assert(events_max >= events_min);
@@ -93,6 +96,8 @@ pub const EventQueue = struct {
             },
             .frame_taken => queue.push_single(.frame_taken, .frame_taken),
             .close_requested => queue.push_single(.close_requested, .close_requested),
+            // With a place of its own: whoever asked waits for it, also after an overload.
+            .clipboard => |answer| queue.push_single(.clipboard, .{ .clipboard = answer }),
             .input => |offered| {
                 const input = queue.state.accept(offered) orelse return;
                 queue.push_input(input);
@@ -110,6 +115,11 @@ pub const EventQueue = struct {
         queue.first = (queue.first + 1) % queue.capacity();
         queue.count -= 1;
         return entry;
+    }
+
+    /// Whether a text from the clipboard is in here. Until the app takes it, it must not change.
+    pub fn has_answer(queue: *const EventQueue) bool {
+        return queue.singles.get(.clipboard) != null;
     }
 
     /// Replaces the one that waits. It keeps its place, as nobody saw what came after it.
@@ -190,6 +200,8 @@ fn geometry_of(width: u32) Event {
     return .{ .geometry = .{ .size = .{ .width = width, .height = 1 }, .scale_120 = 120 } };
 }
 
+const nothing_copied: Event = .{ .clipboard = .{ .from = .clipboard, .result = .nothing } };
+
 fn move_to(x: f32) Event {
     return .{ .input = .{ .pointer_moved = .{ .x = x, .y = 0 } } };
 }
@@ -248,10 +260,10 @@ test "event queue: moves merge, but never across a button" {
 }
 
 test "event queue: exactly full, one too many, and the room that was kept" {
-    var queue: EventQueue = try .init(std.testing.allocator, 12);
+    var queue: EventQueue = try .init(std.testing.allocator, 13);
     defer queue.deinit(std.testing.allocator);
     queue.push(0, .{ .input = .focus_gained });
-    // 12 = 4 single events + 1 for the focus + 3 keys that go down and up, and one place left.
+    // 13 = 5 single events + 1 for the focus + 3 keys that go down and up, and one place left.
     for (1..4) |code| queue.push(0, key_event(@intCast(code), .down));
     try std.testing.expectEqual(4, queue.count);
     queue.push(0, key_event(4, .down));
@@ -262,6 +274,8 @@ test "event queue: exactly full, one too many, and the room that was kept" {
     queue.push(0, .close_requested);
     queue.push(0, geometry_of(1));
     queue.push(0, .frame_taken);
+    queue.push(0, nothing_copied);
+    try std.testing.expect(queue.has_answer());
     for (0..4) |_| try std.testing.expect(queue.pop().?.event.input != .reset);
     const reset = queue.pop().?.event.input.reset;
     // The release means nothing once the key is no longer held.
@@ -269,20 +283,23 @@ test "event queue: exactly full, one too many, and the room that was kept" {
     try std.testing.expect(reset.focused);
     try std.testing.expectEqual(0, queue.state.held_count);
     queue.push(0, key_event(1, .down));
-    for (0..3) |_| _ = queue.pop();
+    for (0..4) |_| _ = queue.pop();
+    try std.testing.expect(!queue.has_answer());
     try std.testing.expect(queue.pop().?.event.input == .key_pressed);
     try std.testing.expectEqual(null, queue.pop());
 }
 
 test "event queue: a release always fits" {
-    var queue: EventQueue = try .init(std.testing.allocator, 13);
+    var queue: EventQueue = try .init(std.testing.allocator, 14);
     defer queue.deinit(std.testing.allocator);
     queue.push(0, .{ .input = .focus_gained });
     for (1..5) |code| queue.push(0, key_event(@intCast(code), .down));
-    for ([_]Event{ geometry_of(1), .frame_taken, .close_requested }) |event| queue.push(0, event);
+    for ([_]Event{ geometry_of(1), .frame_taken, .close_requested, nothing_copied }) |event| {
+        queue.push(0, event);
+    }
     for (1..5) |code| queue.push(0, key_event(@intCast(code), .up));
     try std.testing.expectEqual(null, queue.singles.get(.reset));
-    try std.testing.expectEqual(12, queue.count);
+    try std.testing.expectEqual(13, queue.count);
 }
 
 test "event queue: no size, no scale and no clock can break it" {
