@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gpuzi phase 2</title>
+<meta name="claude:search" content="An interactive explainer of phase 2 of gpuzi, a UI framework for Linux written in Zig. The reader plays a game of putting out lights and sees what each click makes the program do, shares space between boxes with sliders, compares 100 rows with 3,000, and overfills a window. Dark violet page with magenta accents, yellow lights and monospaced headings.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16161f);--ink:light-dark(#191726,#eceaf6);--soft:light-dark(#57536b,#aba7c0);--field:light-dark(#ece9f8,#232333);--line:light-dark(#cdc8e0,#3c3b52);--hot:light-dark(#b8009f,#ff5cf0);--blue:light-dark(#2f5fd0,#6f9bff);--green:light-dark(#1d7f5c,#4fcf9c);--bad:light-dark(#b3261e,#ff8a75);--on:light-dark(#ffffff,#16161f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+section{padding:clamp(32px,5vw,64px) max(5vw,16px)}section>*{max-width:1160px;margin-inline:auto}
+.field{background:var(--field)}
+h1,h2,h3,button,.mono,th{font-family:"JetBrains Mono",ui-monospace,monospace}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin-block:0 16px;letter-spacing:-.03em}
+h2{font-size:clamp(24px,3.2vw,34px);line-height:1.15;margin-block:0 12px;letter-spacing:-.02em}
+h3{font-size:17px;margin:0 0 4px}
+p{margin-block:0 14px}section>p,.lead{max-width:70ch;margin-inline:0}
+.wide{max-width:1160px;margin-inline:auto}.wide>p{max-width:70ch}
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:24px;margin-top:24px}
+.three p{margin:0}
+.demo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:start;margin-top:24px}
+@media(max-width:760px){.demo{grid-template-columns:minmax(0,1fr)}}
+.window{border:6px solid var(--hot);border-radius:10px;background:var(--bg);padding:14px;transition:opacity .2s}
+button{font-size:15px;font-weight:700;min-height:44px;padding:8px 16px;border-radius:22px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--hot)}button:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+button[aria-pressed=true]{border-color:var(--hot);color:var(--hot)}button.go{background:var(--hot);border-color:var(--hot);color:var(--on)}
+button:disabled{opacity:.4;cursor:default}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+ol.steps{list-style:none;margin:0;padding:0}
+ol.steps li{padding:9px 14px;border-left:3px solid var(--line);color:var(--soft)}
+ol.steps li.on{border-color:var(--hot);color:var(--ink)}ol.steps li.done{border-color:var(--green)}ol.steps li.bad{border-color:var(--bad)}
+ol.steps b{display:block;font-family:"JetBrains Mono",monospace;font-size:15px}ol.steps span{display:none}ol.steps li.on span{display:block}
+.say{min-height:3.2em;font-weight:600}
+.chart{margin-top:18px;display:grid;gap:14px}.chart .lab{display:flex;justify-content:space-between;gap:12px;font-size:15px}.chart .lab b{font-family:"JetBrains Mono",monospace;white-space:nowrap}
+.track{height:22px;background:var(--bg);border-radius:5px;overflow:hidden;border:1px solid var(--line)}.track u{display:block;height:100%;background:var(--blue);min-width:2px;transition:width .35s}.track u.hot{background:var(--hot)}
+.ask{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:6px 28px;padding:18px 0;border-top:1px solid var(--line)}
+@media(max-width:700px){.ask{grid-template-columns:minmax(0,1fr)}}.ask p{margin:0}.ask h3{font-size:16px}
+.slot{display:grid;grid-template-columns:1fr 1fr;gap:14px}.card{border:2px solid var(--line);border-radius:10px;padding:14px;background:var(--bg);min-height:118px}.card.hit{border-color:var(--bad)}.card.good{border-color:var(--green)}.card small{color:var(--soft);font-size:14px;display:block}
+.big{display:flex;flex-wrap:wrap;gap:12px 48px;margin:20px 0}.big div b{display:block;font:700 44px/1 "JetBrains Mono",monospace}.big div:first-child b{color:var(--green)}
+ul{padding-left:20px;margin:0}li{margin-bottom:8px}a{color:var(--hot)}code{font-family:"JetBrains Mono",monospace;font-size:.9em;overflow-wrap:anywhere}
+.note{color:var(--soft);font-size:15px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.game{--lit:light-dark(#e5a50a,#f9e2af);display:grid;grid-template-columns:repeat(5,1fr);gap:8px;aspect-ratio:1;max-width:420px;padding:16px;border:4px solid transparent;border-radius:12px;background:var(--field)}
+.game.won{border-color:var(--green)}
+.game button{padding:0;min-height:0;border-radius:10px;background:var(--bg);border:1px solid var(--line)}
+.game button.lit{background:var(--lit);border-color:var(--lit);box-shadow:0 0 14px var(--lit)}
+.game button.new{outline:3px solid var(--hot);outline-offset:1px}
+ol.all li span{display:block}
+.row{display:flex;background:var(--bg);border:1px solid var(--line);border-radius:10px;min-height:180px;align-items:stretch;padding:10px;overflow:hidden}
+.row div{background:var(--blue);color:var(--on);border-radius:6px;padding:10px;font:700 14px/1.3 "JetBrains Mono",monospace;flex:0 1 auto;min-width:70px}
+.row div:nth-child(2){background:var(--hot)}.row div:nth-child(3){background:var(--green)}
+label{display:grid;grid-template-columns:minmax(0,1fr) auto;font-size:15px;margin-bottom:8px}label output{font-family:"JetBrains Mono",monospace;font-weight:700}input[type=range]{grid-column:1/-1;width:100%;height:32px;accent-color:var(--hot)}input:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.full{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;min-height:220px;align-content:start}.full u{height:52px;border-radius:6px;background:var(--blue)}
+</style></head><body>
+<section><div class="wide">
+<h1>A window that redoes only what changed</h1>
+<p class="lead">Gpuzi will be a toolkit for writing desktop programs for Linux in the Zig language. In phase 2 it learns to remember: a program describes its window once, answers to the mouse, and after a click only the parts that changed are worked out again.</p>
+<div class="demo">
+<div><div class="game" id="game"></div>
+<p class="say" id="state" aria-live="polite" style="margin-top:14px"></p>
+<div class="bar"><button id="fresh">Start again</button></div></div>
+<div><h3 id="title"></h3><ol class="steps all" id="steps"></ol></div>
+</div>
+<p class="note" style="margin-top:20px">Put out all the lights. Each click changes one light and its neighbours. The pink outline marks the lights that were worked out again. This copy runs in your browser; the real game comes with gpuzi and follows these same steps.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>What it is for</h2>
+<p>Most of the time, almost nothing changes in a window. One letter, one icon, one row of a list. Doing everything again for that wastes battery and makes large windows slow.</p>
+<div class="three">
+<div><h3>A list of messages</h3><p>One arrives, and the others do not cost anything again.</p></div>
+<div><h3>A form</h3><p>You tick a box. The program learns which one, and only that box is drawn in another way.</p></div>
+<div><h3>A window you resize</h3><p>Panels share the new space by rules, without the program placing each one by hand.</p></div>
+</div>
+<p style="margin-top:22px">There is still no text and no keyboard. A program can have boxes, colors, shadows and clicks.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>Boxes share the space by rules</h2>
+<p>Programs do not say "this box goes at 340". They say "this one may grow" or "leave 12 between them". The rules are the ones of flexbox, which web pages use, so whoever has made one knows them already.</p>
+<div class="demo"><div class="row" id="row"><div>Menu</div><div>Content</div><div>Details</div></div><div id="sliders"></div></div>
+<p class="note" style="margin-top:14px">Gpuzi has its own engine for this. We gave the same 56 layouts to it and to Firefox, and their 206 boxes matched.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>A list of 3,000 rows costs like one of 100</h2>
+<p>We changed one row and measured until the new picture was ready to be drawn, in millionths of a second (µs). The size of the list hardly matters.</p>
+<div class="chart" id="time"></div>
+<p class="say" style="margin-top:16px">Changing all 3,000 rows at once takes 865 µs, less than a sixth of the time between two pictures.</p>
+<p class="note">Half of the samples took at most this long. One computer with a Ryzen processor, without drawing. At 165 Hz there are 6,060 µs between two pictures. Rows had a box, an icon and a bar in the place of a text.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>A change shows whole, or not at all</h2>
+<p>All the memory is reserved when the program starts, so every window has a limit. If a change does not fit, half of it must not appear. This small window has room for 12 boxes.</p>
+<div class="demo"><div class="window full" id="full"></div>
+<div><p class="say" id="fullSay" aria-live="polite"></p>
+<div class="bar"><button id="more" class="go">Add 3 boxes</button><button id="less">Remove 3 boxes</button></div>
+<p class="note">A real window has room for 16,384 boxes unless the program asks for another number. While a program is being written, passing the limit also stops it, so that its author finds out.</p></div></div>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>Three things that go wrong in real life</h2>
+<div class="three">
+<div><h3>You click during a change</h3><p>The next picture is ready but has not reached the screen. The click counts for the picture that you are looking at, not for the one that comes.</p></div>
+<div><h3>The program falls behind</h3><p>Clicks wait in a line with a limit. If it fills up, gpuzi lets go of every button that was held and tells the program. It never invents a click.</p></div>
+<div><h3>The graphics card fails</h3><p>The driver may restart it. Gpuzi opens the card again and draws the last picture. If it keeps failing, the program ends with an error.</p></div>
+</div>
+</div></section>
+
+<section><div class="wide">
+<h2>How we know that it works</h2>
+<div id="asks"></div>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>What is not right yet</h2>
+<ul>
+<li><b>It uses more memory than planned.</b> The boxes of a window take 5.9 MiB, and the limit that we had set was 4. What programs describe in a frame takes 4.4, with the same limit. An extra copy of every style was removed, which saved 2.4 MiB, and that was not enough.</li>
+<li>The game was only tried on one computer, with an NVIDIA card and Hyprland.</li>
+<li>The time from a click until your eyes see the change was not measured.</li>
+<li>Failures of the graphics card were tested with an imitation, not with a real card that fails.</li>
+</ul>
+<h2 style="margin-top:40px">Next: phase 3</h2>
+<p>Text: letters, accents, emoji, and languages that are written from right to left. With it comes the first version that other people can try.</p>
+</div></section>
+<script>
+{
+const $=i=>document.getElementById(i),side=5,boards=[[12],[6,18],[0,4,20,24],[2,10,12,14,22],[1,5,8,13,16,19,23]];
+const around=p=>[p,p>=5?p-5:-1,p<20?p+5:-1,p%5?p-1:-1,p%5<4?p+1:-1].filter(x=>x>=0);
+const make=b=>{const l=Array(25).fill(0);for(const p of boards[b])for(const q of around(p))l[q]^=1;return l};
+const st={board:0,lights:make(0),last:-1,won:false,next:false,clicks:0,win:100,grow:1,gap:12,boxes:9,refused:false};
+$('game').innerHTML=Array.from({length:25},(_,i)=>`<button data-p="${i}"></button>`).join('');
+const place=p=>`row ${Math.floor(p/5)+1}, column ${p%5+1}`;
+function one(){
+ const changed=st.last<0?[]:st.next?boards[st.board].flatMap(around).filter((p,_,a)=>a.filter(q=>q==p).length%2):around(st.last);
+ const shown=[...new Set(changed)],lit=st.lights.reduce((a,b)=>a+b,0),views=shown.length+(st.won||st.next?1:0);
+ $('game').classList.toggle('won',st.won);
+ [...$('game').children].forEach((b,i)=>{b.className=(st.lights[i]?'lit ':'')+(shown.includes(i)?'new':'');b.setAttribute('aria-label',`Light, ${place(i)}, ${st.lights[i]?'on':'off'}`)});
+ $('state').textContent=st.won?'All out. Click any light for the next board.':`Board ${st.board+1} of 5. ${lit} lights are on.`;
+ $('title').textContent=st.last<0?'What a click will do':`What your click on ${place(st.last)} did`;
+ const n=st.last>=0;
+ $('steps').innerHTML=[
+  ['Find what is there',n?`Gpuzi looks at the picture on your screen and finds the light in ${place(st.last)}.`:'Gpuzi looks at the picture on your screen, and finds the light under the pointer.'],
+  ['Run the code of the program',n?`It calls "press" with the number ${st.last}. That is all the program wrote for a click.`:'It calls the function "press" of the game, with the number of the light.'],
+  ['Mark what changed',n?(st.next?`A new board starts: ${shown.length} lights change, and the board too.`:`${shown.length} lights change${st.won?', and the board turns green':''}. The rest keep what they had.`):'Each light that changes says so. The rest keep what they had.'],
+  ['Describe only that again',n?`${views} of 26 parts are asked how they look now. The sizes did not change, so nothing is placed again.`:'Only the marked parts are asked how they look now.'],
+  ['Show it at once','The new picture replaces the old one when it is complete. Then the program sleeps until something else happens.']
+ ].map(x=>`<li class="on ${n?'done':''}"><b>${x[0]}</b><span>${x[1]}</span></li>`).join('');
+}
+$('game').onclick=e=>{
+ const b=e.target.closest('button');if(!b)return;
+ st.last=+b.dataset.p;st.clicks++;st.next=false;
+ if(st.won){st.won=false;st.next=true;st.board=(st.board+1)%5;st.lights=make(st.board)}
+ else{for(const q of around(st.last))st.lights[q]^=1;st.won=!st.lights.some(x=>x)}
+ one();
+};
+$('fresh').onclick=()=>{Object.assign(st,{board:0,lights:make(0),last:-1,won:false,next:false});one()};
+const sl=[['win','Width of the window',40,100,'%'],['grow','How much the content grows',0,3,''],['gap','Space between them',0,40,' px']];
+$('sliders').innerHTML=sl.map(([k,n,a,m])=>`<label for="${k}">${n}<output id="${k}Out" for="${k}"></output><input type="range" id="${k}" min="${a}" max="${m}"></label>`).join('');
+function two(){
+ for(const[k,,,,u]of sl){$(k).value=st[k];$(k+'Out').textContent=st[k]+u}
+ const r=$('row').style;r.width=st.win+'%';r.gap=st.gap+'px';$('row').children[1].style.flexGrow=st.grow;$('row').children[2].style.flexGrow=1;
+}
+$('sliders').oninput=e=>{st[e.target.id]=+e.target.value;two()};
+$('time').innerHTML=[['Color of one icon, 100 rows',.36,1,1],['Color of one icon, 3,000 rows',.38,1,1],['Width of one label, 100 rows',.66,1],['Width of one label, 3,000 rows',.71,1]].map(([n,v,m,h])=>`<div><div class="lab"><span>${n}</span><b>${v.toFixed(2)} µs</b></div><div class="track"><u class="${h?'hot':''}" style="width:${v/m*100}%"></u></div></div>`).join('');
+function three(){
+ $('full').innerHTML='<u></u>'.repeat(st.boxes);
+ $('fullSay').textContent=st.refused?`15 do not fit: there is room for 12. The window keeps the ${st.boxes} that it had, and the program is told.`:`${st.boxes} boxes of 12.`;
+ $('less').disabled=!st.boxes;
+}
+$('more').onclick=()=>{st.refused=st.boxes+3>12;if(!st.refused)st.boxes+=3;three()};
+$('less').onclick=()=>{st.refused=false;st.boxes-=3;three()};
+$('asks').innerHTML=[
+ ['Is redoing a part as good as redoing everything?','Yes. A simulator makes 10 million random changes on every check. It also builds the window from zero, and both have to be the same.'],
+ ['Would it notice a mistake?','We put 53 mistakes in the code on purpose, one at a time, and it catches each one. That is tried again on every check.'],
+ ['Did it find real ones?','Two, in the engine that places boxes. One kept an old height in a column with several lines. The other did work for boxes that were no longer in the window.'],
+ ['Does it ask for memory while it runs?','Never. Doing so ends the program in our tests.'],
+ ['Does the game work with a real mouse?','We played it in a separate desktop: we lit lights, put them out, solved the first board and reached the second. The checking mode of the driver stayed silent.']
+].map(a=>`<div class="ask"><h3>${a[0]}</h3><p>${a[1]}</p></div>`).join('');
+const draw=()=>{one();two();three()},hot=window.claude?.hot;
+hot?.snapshot?.(()=>st);const boot=d=>{for(const k in st)if(d&&typeof d[k]===typeof st[k])st[k]=d[k];draw()};
+draw();hot?.ready?.(boot);
+}
+</script></body></html>
