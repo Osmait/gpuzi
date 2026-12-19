@@ -798,6 +798,11 @@ const Harness = struct {
                 .help = "Time a window full of text",
             },
             .{
+                .name = "measure-typing",
+                .root = "tools/measure_typing.zig",
+                .help = "Time the answer to a key and to the wheel",
+            },
+            .{
                 .name = "measure-unicode",
                 .root = "tools/measure_unicode.zig",
                 .help = "Time the rules of Unicode with a window full of text",
@@ -812,6 +817,12 @@ const Harness = struct {
             const imports = harness.create_layers(.fast, null);
             const module = harness.create_module(b.path(tool.root), .fast, imports);
             share_test_fonts(module, imports);
+            // It uses the search tool, which only sees what any app sees.
+            const search = harness.create_module(b.path("examples/search.zig"), .fast, &.{.{
+                .name = "gpuzi",
+                .module = harness.create_public(.fast, imports),
+            }});
+            module.addImport("search", search);
             const measure = b.addExecutable(.{ .name = tool.name, .root_module = module });
             const run = b.addRunArtifact(measure);
             run.has_side_effects = true;

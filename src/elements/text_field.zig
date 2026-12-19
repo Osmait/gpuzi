@@ -10,6 +10,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const Editor = @import("editor.zig").Editor;
 const Motion = @import("editor.zig").Motion;
+const line_glyphs_max = @import("text").line_glyphs_max;
 const assert = stdx.assert;
 
 pub const TextAction = enum {
@@ -86,8 +87,8 @@ pub const TextField = struct {
     pub const key = 1;
 
     pub const Options = struct {
-        /// How long the text may be.
-        bytes_max: u32 = 64 << 10,
+        /// How long the text may be. All of it has to fit in one line of `text`.
+        bytes_max: u32 = 4 << 10,
         /// Shown while nothing is written. It has to stay.
         placeholder: []const u8 = "",
         text: core.Text.Style = .{},
@@ -105,6 +106,7 @@ pub const TextField = struct {
         options: Options,
     ) std.mem.Allocator.Error!TextField {
         assert(options.bytes_max > 0);
+        assert(options.bytes_max <= line_glyphs_max);
         assert(options.box.text == null);
         assert(options.box.view == null);
         return .{ .data = .{

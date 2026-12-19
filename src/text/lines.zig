@@ -10,8 +10,9 @@ const Glyph = glyph_store.Glyph;
 const GlyphStore = glyph_store.GlyphStore;
 const assert = stdx.assert;
 
-/// A line with more glyphs than this ends there. It would be wider than any screen.
-pub const line_glyphs_max = 4_096;
+/// A line with more glyphs than this ends there. It would be wider than any screen, and only a
+/// field where somebody writes moves to show the rest.
+pub const line_glyphs_max = 16_384;
 
 /// Asking for exactly the width of a text must give one line, also when the number comes back from
 /// the layout with other roundings. At 14 pixels this is a hundredth of one.
