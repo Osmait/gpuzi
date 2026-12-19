@@ -4,18 +4,19 @@ A native UI framework for Linux, written in Zig and drawn with Vulkan. State liv
 outside the tree, views are described in code, and the tree is retained: the work of a frame depends
 on what changed, not on the size of the window.
 
-**Status: phase 2.** It opens a window and draws rectangles, shadows and clips. There is no text, no
-input and no layout yet.
+**Status: phase 3.** It opens a window, places boxes with the rules of flexbox, keeps the state of the
+app in entities and answers to the mouse. There is no text and no keyboard yet.
 
 ```sh
 zig build ci      # every check; the same command that CI runs
 zig build gate    # what is missing to close the current phase
-zig build rectangles                       # open the example
+zig build lights                           # open the game of examples/lights.zig
+zig build measure-rows                     # time a list of 3,000 rows
 zig build golden -- check tests/golden     # compare with the reference images
 ```
 
 It needs Linux, Zig 0.17.1, `glslc`, and the development files of Vulkan, Wayland and
-wayland-protocols. The example needs a Vulkan 1.3 driver. The images also need the Khronos validation
+wayland-protocols. The examples need a Vulkan 1.3 driver. The images also need the Khronos validation
 layer and a driver in software, such as lavapipe.
 
 | Read | To learn |

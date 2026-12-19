@@ -291,6 +291,23 @@ test "frame: clips inside clips have a limit, and passing it is a refusal" {
     try testing.expectEqual(.clips, frame.build(source).refused.cause.full.pool);
 }
 
+test "frame: an element that takes the place of another one is new for the layout too" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var same_size = box(10, 10, red);
+    same_size.key = 1;
+    content.views[0] = &.{ .{}, same_size };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    same_size.key = 2;
+    content.views[0] = &.{ .{}, same_size };
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    // The rectangle is the one that the old element had, and the new one never had any.
+    try testing.expectEqual(1, frame.engine.changed_count);
+}
+
 test "frame: two siblings with the same key both stay" {
     var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
     defer frame.deinit(testing.allocator);
