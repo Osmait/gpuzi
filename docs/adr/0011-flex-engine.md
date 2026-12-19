@@ -12,6 +12,8 @@ Closes: D9.
    the heights and the places. Each step is a loop over a queue. Nothing recurses.
 3. `mark` only writes the node down. `compute` follows the change upwards and stops as soon as a box
    gives its parent the same answer as before. The path to the root is walked, but not laid out.
+   `mark_style` is given the old style, because whoever replaces it has both. A copy of each one here
+   would take 152 bytes, more than all the rest that the engine keeps of a box.
 4. Every remembered number is a function of the current styles. The result is therefore the same, bit
    for bit, as working everything out again.
 5. All storage has a fixed number of items for each node, reserved in `init`.

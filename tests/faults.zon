@@ -155,6 +155,15 @@
         .failure = "error: ChangedIsWrong",
     },
     .{
+        .name = "parent_not_told_about_a_style",
+        .layer = "layout",
+        .file = "engine.zig",
+        .find = "engine.nodes[node].flags.outside_changed = true;",
+        .replace = "",
+        .system = "layout",
+        .failure = "error: IncrementalDiffers",
+    },
+    .{
         .name = "same_height_reported",
         .layer = "layout",
         .file = "engine.zig",

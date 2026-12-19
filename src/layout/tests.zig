@@ -22,6 +22,12 @@ fn fixed(width: f32, height: f32) Style {
     return .{ .width = .{ .points = width }, .height = .{ .points = height }, .shrink = 0 };
 }
 
+fn restyle(engine: *Engine, sample: anytype, node: u32, style: Style) void {
+    const before = sample.style[node];
+    sample.style[node] = style;
+    engine.mark_style(sample.tree(), node, &before);
+}
+
 fn expect_rects(expected: []const Rect, sample: anytype, available: Size) !void {
     var engine: Engine = try .init(allocator, sample.parent.len);
     defer engine.deinit(allocator);
@@ -120,8 +126,7 @@ test "layout: a taller text moves what is below the box that has it" {
     defer engine.deinit(allocator);
     const available: Size = .{ .width = 50, .height = 90 };
     engine.compute(sample.tree(), root, available);
-    sample.style[text].content.height = 14;
-    engine.mark(sample.tree(), text);
+    restyle(&engine, &sample, text, leaf(10, 14));
     engine.compute(sample.tree(), root, available);
     try expectEqual(Rect{ .width = 15, .height = 16 }, engine.rects[row]);
     try expectEqual(16, engine.rects[below].y);
@@ -220,11 +225,28 @@ test "layout: nothing marked is no work, and only what moved is reported" {
     try expectEqual(0, engine.changed_count);
     try expectEqual(0, engine.visited_count);
 
-    sample.style[2].height = .{ .points = 12 };
-    engine.mark(sample.tree(), 2);
+    restyle(&engine, &sample, 2, fixed(10, 12));
     engine.compute(sample.tree(), root, available);
     try expectEqualSlices(u32, &.{ 2, 3 }, engine.changed[0..engine.changed_count]);
     try expectEqual(22, engine.rects[3].y);
+}
+
+test "layout: several changes of one style before computing count together" {
+    var sample: Sample(3) = .{};
+    const root = sample.add(none, .{ .direction = .row });
+    const first = sample.add(root, fixed(10, 10));
+    const second = sample.add(root, fixed(10, 10));
+    var engine: Engine = try .init(allocator, 3);
+    defer engine.deinit(allocator);
+    const available: Size = .{ .width = 50, .height = 50 };
+    engine.compute(sample.tree(), root, available);
+    var wide = fixed(20, 10);
+    restyle(&engine, &sample, first, wide);
+    // The parent sees nothing of this one, and still has to learn about the one before.
+    wide.gap = 3;
+    restyle(&engine, &sample, first, wide);
+    engine.compute(sample.tree(), root, available);
+    try expectEqual(20, engine.rects[second].x);
 }
 
 test "layout: slots are reused, and removed nodes stay out" {
@@ -240,8 +262,7 @@ test "layout: slots are reused, and removed nodes stay out" {
     try expectEqual(10, engine.rects[second].y);
 
     // Marked and then removed in the same frame. Its old links still point into the tree.
-    sample.style[inner].height = .{ .points = 99 };
-    engine.mark(sample.tree(), inner);
+    restyle(&engine, &sample, inner, fixed(10, 99));
     sample.remove(first);
     engine.mark(sample.tree(), root);
     engine.compute(sample.tree(), root, available);
@@ -297,14 +318,14 @@ fn measure_rows(comptime count: u32) !Measured {
     try expectEqual(0, engine.changed_count);
     result.recolor = engine.visited_count;
 
-    sample.style[row + 1].content.width = 120;
-    engine.mark(tree, row + 1);
+    restyle(&engine, sample, row + 1, leaf(120, 14));
     engine.compute(tree, root, available);
     try expectEqualSlices(u32, &.{row + 1}, engine.changed[0..engine.changed_count]);
     result.text = engine.visited_count;
 
-    sample.style[row].height = .{ .points = 30 };
-    engine.mark(tree, row);
+    var taller = sample.style[row];
+    taller.height = .{ .points = 30 };
+    restyle(&engine, sample, row, taller);
     engine.compute(tree, root, available);
     // The row, its stretched text and every row below it.
     try expectEqual(2 + (count - count / 2 - 1), engine.changed_count);
@@ -334,9 +355,18 @@ test "layout: a leaf of fixed size among 3,000 leaves" {
     defer engine.deinit(allocator);
     const available: Size = .{ .width = 800, .height = 600 };
     engine.compute(sample.tree(), root, available);
-    sample.style[1_500].content = .{ .width = 30, .height = 10 };
-    engine.mark(sample.tree(), 1_500);
+    var other = fixed(100, 20);
+    other.content = .{ .width = 30, .height = 10 };
+    restyle(&engine, sample, 1_500, other);
     engine.compute(sample.tree(), root, available);
     try expectEqual(0, engine.changed_count);
     try std.testing.expect(engine.visited_count <= 20);
+}
+
+test "layout: what the engine keeps of each box has a known size" {
+    const kept = @sizeOf(std.meta.Child(@FieldType(Engine, "nodes"))) +
+        @sizeOf(std.meta.Child(@FieldType(Engine, "items"))) + @sizeOf(Rect) +
+        // `changed` and the five queues.
+        6 * @sizeOf(u32);
+    try expectEqual(116, kept);
 }

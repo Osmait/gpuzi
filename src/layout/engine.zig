@@ -54,13 +54,13 @@ const Flags = packed struct(u16) {
     definite_height: bool = false,
     /// Its items did not fit the last time, so their automatic minimums matter.
     shrunk: bool = false,
-    _: u4 = 0,
+    /// Its style changed in something that its parent looks at, since the last `compute`.
+    outside_changed: bool = false,
+    _: u3 = 0,
 };
 
 const Node = struct {
     flags: Flags = .{},
-    /// The style as of the last `compute`.
-    seen: Style = .{},
     first_dirty: u32 = none,
     next_dirty: u32 = none,
     /// Of the content, without its padding.
@@ -159,7 +159,8 @@ pub const Engine = struct {
         engine.enlist(node);
     }
 
-    /// The style or the list of children of `node` changed. Call it after changing the links.
+    /// The list of children of `node` changed. Call it after changing the links. For its style
+    /// there is `mark_style`.
     ///
     /// It only writes the node down: `compute` finds out how far the change reaches. The parent
     /// that loses or gains a child is the one to mark, not the child. Removing a marked node is
@@ -168,6 +169,16 @@ pub const Engine = struct {
         assert(node < engine.rects.len);
         assert(tree.style.len == engine.rects.len);
         engine.enlist(node);
+    }
+
+    /// As `mark`, when the style of `node` is already the new one and it was `before`. Each of
+    /// several changes may have its own call.
+    ///
+    /// Asking for the old one avoids a copy of every style. Whoever replaces it has both.
+    pub fn mark_style(engine: *Engine, tree: Tree, node: u32, before: *const Style) void {
+        engine.mark(tree, node);
+        if (style_rules.looks_same_outside(before, &tree.style[node])) return;
+        engine.nodes[node].flags.outside_changed = true;
     }
 
     fn enlist(engine: *Engine, node: u32) void {
@@ -266,6 +277,7 @@ pub const Engine = struct {
     fn forget_changes(engine: *Engine) void {
         for (engine.marked.nodes[0..engine.marked.count]) |node| {
             engine.nodes[node].flags.marked = false;
+            engine.nodes[node].flags.outside_changed = false;
         }
         for (engine.dirty.nodes[0..engine.dirty.count]) |index| {
             const node = &engine.nodes[index];
@@ -305,9 +317,7 @@ pub const Engine = struct {
             return true;
         }
         style_rules.check(style);
-        const same_outside = node.flags.known and
-            style_rules.looks_same_outside(&node.seen, style);
-        node.seen = style.*;
+        const same_outside = node.flags.known and !node.flags.outside_changed;
         node.flags.touched = true;
         if (node.flags.range_known) engine.update_known_range(tree, index);
         return same_outside;

@@ -218,9 +218,11 @@ pub const LayoutSystem = struct {
             },
             .move => |move| system.apply_move(move.node, move.parent, move.position),
             .set => |set| if (system.is_kept(set.node)) {
+                const before = system.style[set.node];
                 change(&system.style[set.node], set.field, set.choice);
                 system.only_touched = false;
-                system.mark(set.node);
+                system.marked[set.node] = true;
+                system.engine.mark_style(system.links(), set.node, &before);
             },
             .touch => |node| if (system.is_kept(node)) system.mark(node),
             .resize => |size| {
