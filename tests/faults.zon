@@ -818,7 +818,7 @@
         .find = "answer.* = .{ .wanted = wanted, .font = composer.open_for(wanted) orelse first };\n        return answer.font;",
         .replace = "_ = answer.font;\n        return composer.open_for(wanted) orelse composer.opened[composer.opened_count - 1].font;",
         .system = "composer",
-        .failure = "error: TextChangedByItself",
+        .failure = "error: ParagraphsMix",
     },
     .{
         .name = "paragraph_follows_the_one_before",

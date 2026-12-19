@@ -48,9 +48,10 @@ const Remembered = struct { written: Written, digest: u64, count: u32 };
 
 pub const ComposerSystem = struct {
     pub const name = "composer";
-    /// What a passing run proves. Each one has a fault in `tests/faults.zon` that breaks it.
+    /// What a passing run proves. Each one has a fault in `tests/faults.zon` that breaks it. That
+    /// a text is the same after others is checked too, but every fault that breaks it also makes
+    /// the paragraphs of one text differ, and that is seen first.
     pub const checks = [_][]const u8{
-        "other_texts_change_nothing",
         "paragraphs_do_not_mix",
         "lines_end_where_they_must",
         "room_is_counted_right",
