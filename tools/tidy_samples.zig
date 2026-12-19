@@ -104,7 +104,16 @@ const samples = std.EnumArray(Rule, Sample).init(.{
             permissions ++ "uses: actions/checkout@" ++ repeat("a", 40) ++ " # v7\n",
         ),
     },
+    .nightly_seeds = .{
+        .bad = file(nightly, schedule ++ permissions ++ simulate ++ "\"7\" --seeds 9\n"),
+        .good = file(nightly, schedule ++ permissions ++ simulate ++ new_seeds),
+    },
 });
+
+const nightly = tree_rules.nightly;
+const schedule = "on:\n  schedule:\n    - cron: \"17 4 * * *\"\n";
+const simulate = "run: zig build simulate -- run --seed ";
+const new_seeds = "\"${GITHUB_RUN_ID}000000\" --seeds 9\n";
 
 const decision = "# Title\nStatus: proposed\nCloses: S3\n## Decision\n## Why\n";
 const permissions = "on: push\npermissions:\n  contents: read\n";
@@ -164,6 +173,10 @@ test "tidy: other ways to break a rule" {
         .{
             .rule = .workflow_pinned,
             .files = file(".github/workflows/ci.yml", "on: push\n"),
+        },
+        .{
+            .rule = .nightly_seeds,
+            .files = file(nightly, permissions ++ simulate ++ new_seeds),
         },
     };
     for (cases) |case| {

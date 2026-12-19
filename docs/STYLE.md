@@ -40,6 +40,7 @@ When two good ideas collide, the one higher up wins.
 | Only the dependencies on the list, with their hash | `dependency_allowlist` |
 | Decision records are numbered and complete | `decision_record` |
 | CI actions are pinned to a commit and can only read | `workflow_pinned` |
+| The simulator runs every night with new seeds | `nightly_seeds` |
 
 `tidy` works on the text of one file. It does not see indirect recursion, nor a forbidden function
 reached through another name. The reviewer still looks for those.

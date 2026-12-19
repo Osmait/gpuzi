@@ -205,7 +205,7 @@
                 .checks = .{ "simulation.frame.incremental_equals_rebuild", "simulation.focus.valid" },
             } },
         },
-        .{ .id = "K4", .verification = .{ .pending = .{ .phase = 1, .checks = .{"nightly.random_seeds"} } } },
+        .{ .id = "K4", .verification = .{ .automatic = .{"tidy.nightly_seeds"} } },
         .{
             .id = "K5",
             .verification = .{ .automatic = .{

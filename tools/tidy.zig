@@ -32,6 +32,7 @@ pub const Rule = enum {
     dependency_allowlist,
     decision_record,
     workflow_pinned,
+    nightly_seeds,
 };
 
 pub const File = struct {
@@ -71,6 +72,11 @@ pub fn main(init: std.process.Init) !void {
         try source_rules.check(arena, file, &report);
     }
     try tree_rules.check(arena, files, layers, &report);
+    // The rule looks inside the file, so without this deleting it would pass.
+    const has_nightly = for (files) |file| {
+        if (std.mem.eql(u8, file.path, tree_rules.nightly)) break true;
+    } else false;
+    if (!has_nightly) report.add(.nightly_seeds, tree_rules.nightly, 1, "is missing");
 
     var checks: std.ArrayList([]const u8) = .empty;
     var violations: u32 = 0;

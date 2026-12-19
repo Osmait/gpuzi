@@ -14,6 +14,7 @@ const libraries = [_][]const u8{
     "wayland-client", "wayland-cursor", "xkbcommon",
 };
 const script_extensions = [_][]const u8{ ".bash", ".fish", ".js", ".pl", ".py", ".sh", ".ts" };
+pub const nightly = ".github/workflows/nightly.yml";
 const commit_size = 40;
 
 pub fn check(
@@ -45,6 +46,7 @@ pub fn check(
             check_decision(file, decisions, report);
         }
         if (std.mem.startsWith(u8, file.path, ".github/workflows/")) check_workflow(file, report);
+        if (std.mem.eql(u8, file.path, nightly)) check_nightly(file, report);
         if (std.mem.eql(u8, file.path, "build.zig.zon")) try check_packages(arena, file, report);
     }
 }
@@ -192,6 +194,18 @@ fn check_workflow(file: File, report: *Report) void {
         } else true;
         if (pinned) continue;
         report.add(.workflow_pinned, file.path, number, "pin the action to a full commit");
+    }
+}
+
+/// Seeds that repeat would try every night what is already known to pass.
+fn check_nightly(file: File, report: *Report) void {
+    const parts = [_][]const u8{
+        "\n  schedule:\n    - cron: \"",
+        "run: zig build simulate -- run --seed \"${GITHUB_RUN_ID}000000\" --seeds ",
+    };
+    for (parts) |part| {
+        if (std.mem.indexOf(u8, file.text, part) != null) continue;
+        report.add(.nightly_seeds, file.path, 1, "must simulate on a schedule, with new seeds");
     }
 }
 
