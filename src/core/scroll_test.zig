@@ -1,0 +1,188 @@
+//! Windows with things that scroll. Each row has the color of its number.
+
+const std = @import("std");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Builder = @import("element.zig").Builder;
+const Element = @import("element.zig").Element;
+const ElementId = @import("keys.zig").ElementId;
+const Frame = @import("frame.zig").Frame;
+const expect = std.testing.expect;
+const expect_equal = std.testing.expectEqual;
+
+const view: stdx.Handle = .{ .index = 0, .generation = 1 };
+const list_key = 7;
+
+fn color_of(row: u32) scene.Color {
+    return .{
+        .red = @truncate(row),
+        .green = @truncate(row >> 8),
+        .blue = @truncate(row >> 16),
+    };
+}
+
+/// A list with a header of 20 above it, in a window of 100 x 100.
+const Window = struct {
+    frame: Frame,
+    count: u32,
+    described_count: u32 = 0,
+    with_stops: bool = false,
+
+    fn init(count: u32) !Window {
+        var frame: Frame = try .init(std.testing.allocator, .{
+            .nodes = 64,
+            .views = 1,
+            .entities = 1,
+            .descriptions = 64,
+            .text_size = 0,
+            .texts = 1,
+            .glyphs = 16,
+            .keys = 64,
+            .scrolls = 2,
+            .blocks = 16,
+            .primitives = 64,
+            .hit_areas = 64,
+        }, .{ .width = 100, .height = 100 });
+        frame.set_root(view);
+        return .{ .frame = frame, .count = count };
+    }
+
+    fn deinit(window: *Window) void {
+        window.frame.deinit(std.testing.allocator);
+    }
+
+    fn describe(
+        context: *anyopaque,
+        _: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const window: *Window = @ptrCast(@alignCast(context));
+        window.described_count += 1;
+        try builder.open(.{});
+        try builder.leaf(.{ .style = .{ .height = .{ .points = 20 }, .shrink = 0 } });
+        const rows = try builder.open_rows(.{
+            .key = list_key,
+            .style = .{ .grow = 1, .basis = .{ .points = 0 }, .min_height = .{ .points = 0 } },
+            .scroll = .{ .thumb = .{ .red = 9, .green = 9, .blue = 9, .alpha = 99 } },
+        }, .{ .count = window.count, .row_height = 10 });
+        for (rows.first..rows.end) |index| {
+            const row: u32 = @intCast(index);
+            try builder.leaf(.{
+                .key = row + 1,
+                .style = .{ .height = .{ .points = 10 } },
+                .fill = color_of(row),
+                .keys = if (window.with_stops) &.{ .takes_focus = true } else null,
+            });
+        }
+        builder.close();
+        builder.close();
+    }
+
+    fn show(window: *Window) !void {
+        // A wish may need a second one.
+        for (0..3) |_| switch (window.frame.build(.{ .context = window, .describe = &describe })) {
+            .prepared => |number| {
+                window.frame.submit(number);
+                _ = window.frame.present(number);
+            },
+            .nothing => return,
+            .refused => return error.Refused,
+        };
+        return error.NeverRests;
+    }
+
+    /// The rows that are painted, in order and each one right below the one before.
+    fn expect_rows(window: *const Window, first: u32, end: u32, top: f32) !void {
+        var row = first;
+        for (window.frame.scene.items()) |primitive| {
+            if (primitive.color.alpha == 99) continue;
+            try expect_equal(color_of(row), primitive.color);
+            const offset = @as(f32, @floatFromInt(row - first)) * 10;
+            try expect_equal(top + offset, primitive.bounds[1]);
+            row += 1;
+        }
+        try expect_equal(end, row);
+    }
+};
+
+test "scroll: a list of a hundred thousand only has what is seen" {
+    var window: Window = try .init(100_000);
+    defer window.deinit();
+    try window.show();
+    try window.expect_rows(0, 8, 20);
+    window.frame.scroll(50, 50, 35);
+    try window.show();
+    try window.expect_rows(3, 12, 15);
+    // To the end, and no further.
+    window.frame.scroll(50, 50, 9_999_999);
+    try window.show();
+    try window.expect_rows(99_992, 100_000, 20);
+    try expect(window.frame.tree.node_slots.used() < 40);
+    window.frame.scroll(50, 50, -5);
+    try window.show();
+    try window.expect_rows(99_991, 100_000, 15);
+}
+
+test "scroll: a few steps of the wheel describe nothing" {
+    var window: Window = try .init(1_000);
+    defer window.deinit();
+    try window.show();
+    try expect_equal(1, window.described_count);
+    for (0..5) |_| {
+        window.frame.scroll(50, 50, 3);
+        try window.show();
+    }
+    try window.expect_rows(1, 10, 15);
+    try expect_equal(1, window.described_count);
+    // The header does not scroll, and neither does what is over nothing.
+    window.frame.scroll(50, 10, 3);
+    window.frame.scroll(500, 10, 3);
+    try expect(!window.frame.has_changed);
+}
+
+test "scroll: a shorter list comes back, and a taller window shows more" {
+    var window: Window = try .init(1_000);
+    defer window.deinit();
+    try window.show();
+    window.frame.scroll(50, 50, 5_000);
+    try window.show();
+    window.count = 10;
+    window.frame.mark(view);
+    try window.show();
+    try window.expect_rows(2, 10, 20);
+    window.frame.resize(.{ .width = 100, .height = 300 });
+    try window.show();
+    try window.expect_rows(0, 10, 20);
+    window.count = 0;
+    window.frame.mark(view);
+    try window.show();
+    try window.expect_rows(0, 0, 20);
+}
+
+test "scroll: a row is shown when it is asked for, also before the list exists" {
+    var window: Window = try .init(1_000);
+    defer window.deinit();
+    const list: ElementId = .{ .view = view, .key = list_key };
+    window.frame.reveal_row(.{ .list = list, .row = 500 });
+    try window.show();
+    try window.expect_rows(493, 501, 20);
+    window.frame.reveal_row(.{ .list = list, .row = 495 });
+    // It can be seen already.
+    try expect(!window.frame.has_changed);
+    window.frame.reveal_row(.{ .list = list, .row = 490 });
+    try window.show();
+    try window.expect_rows(490, 498, 20);
+}
+
+test "scroll: the focus brings its element to where it can be seen" {
+    var window: Window = try .init(30);
+    defer window.deinit();
+    window.with_stops = true;
+    try window.show();
+    for (0..12) |_| {
+        window.frame.move_focus(.forward);
+        try window.show();
+    }
+    try expect_equal(12, window.frame.focus.current.?.key);
+    try window.expect_rows(4, 12, 20);
+}

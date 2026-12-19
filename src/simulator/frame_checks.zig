@@ -17,6 +17,7 @@ fn capacity_of(limits: core.FrameLimits, pool: core.FramePool) u32 {
         .texts => limits.texts,
         .glyphs => limits.glyphs,
         .keys => limits.keys,
+        .scrolls => limits.scrolls,
         .view_depth => limits.view_depth,
         .views => limits.views,
         .nodes => limits.nodes,
@@ -41,6 +42,8 @@ pub fn check_full(full: Full, needs: model_zig.Needs, limits: core.FrameLimits) 
         .texts => needs.texts,
         .glyphs => needs.glyphs,
         .keys => needs.keys,
+        // Nothing scrolls in that app. The system `scroll` does it.
+        .scrolls => return error.RefusedWithRoom,
         .view_depth => needs.view_depth,
         .views => needs.views,
         .nodes => needs.nodes,

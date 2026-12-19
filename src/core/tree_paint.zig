@@ -14,6 +14,7 @@ const Handler = @import("handler.zig").Handler;
 const ElementId = @import("keys.zig").ElementId;
 const Full = @import("limits.zig").Full;
 const Refusal = @import("limits.zig").Refusal;
+const ScrollRef = @import("scroll.zig").Ref;
 const Stop = @import("keys.zig").Stop;
 const tree_zig = @import("tree.zig");
 const Cursor = tree_zig.Cursor;
@@ -33,6 +34,8 @@ pub const HitArea = struct {
     handler: ?Handler,
     /// The closest one that says something about keys, in the list of the same frame, or `none`.
     stop: u32,
+    /// What a wheel moves here, or nobody.
+    scroll: ScrollRef,
 
     pub fn contains(area: HitArea, x: f32, y: f32) bool {
         if (x < area.box.left or x >= area.box.right) return false;
@@ -40,14 +43,21 @@ pub const HitArea = struct {
     }
 };
 
+const Level = struct {
+    /// Where the ones inside start, which is further up when it has scrolled.
+    inside: Point,
+    handler: u32,
+    keyed: u32,
+    clip: ?*Shape,
+};
+
 /// Writes the shapes of a view again. False when all of them were already like that.
 pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
     const view = &tree.views[slot];
     const nodes = tree.nodes;
     // One element and the ones around it, up to the first one of the view.
-    const Level = struct { corner: Point, handler: u32, keyed: u32, clip: ?*Shape };
     var levels: [depth_max + 1]Level = undefined;
-    levels[0] = .{ .corner = .{}, .handler = none, .keyed = none, .clip = null };
+    levels[0] = .{ .inside = .{}, .handler = none, .keyed = none, .clip = null };
     var depth: u32 = 1;
     var node = view.root;
     var cursor = tree.first_shape(slot);
@@ -55,11 +65,11 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
     while (true) {
         const outer = levels[depth - 1];
         const rect = rects[node];
-        const corner: Point = .{ .x = outer.corner.x + rect.x, .y = outer.corner.y + rect.y };
+        const corner: Point = .{ .x = outer.inside.x + rect.x, .y = outer.inside.y + rect.y };
         const look = nodes.items(.look)[node];
         const use = use_of(tree, node);
         levels[depth] = .{
-            .corner = corner,
+            .inside = .{ .x = corner.x, .y = corner.y - shift_of(tree, node) },
             .handler = if (use.has_handler) node else outer.handler,
             .keyed = if (use.has_keys) node else outer.keyed,
             .clip = null,
@@ -111,6 +121,11 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
     }
 }
 
+fn shift_of(tree: *const Tree, node: u32) f32 {
+    const scroll = tree.nodes.items(.scroll)[node];
+    return if (scroll == none) 0 else tree.scrolls.entries[scroll].shift;
+}
+
 fn use_of(tree: *const Tree, node: u32) Look.Use {
     return .{
         .has_handler = tree.nodes.items(.on_click)[node] != null,
@@ -144,6 +159,8 @@ pub const Painter = struct {
     areas_max: u32,
     /// For each clip of the scene, the first shape of its view that is outside.
     clip_ends: [scene.clip_depth_max]u32 = undefined,
+    /// And the closest thing that scrolls, which may be the one that clips.
+    clip_scrolls: [scene.clip_depth_max]ScrollRef = undefined,
 
     /// `start` must have its place, and `target` the clip around it. Null when everything fitted.
     pub fn compose(painter: *Painter, tree: *Tree, start: u32) ?Refusal {
@@ -152,7 +169,9 @@ pub const Painter = struct {
         // Every turn advances one cursor or leaves one view.
         while (true) {
             const view = &tree.views[slot];
-            painter.end_clips(view.place.clip_depth, cursor.index);
+            if (painter.end_clips(tree, view.place.clip_depth, cursor.index)) |refused| {
+                return .{ .view = view.handle, .cause = .{ .full = refused } };
+            }
             if (cursor.index == view.shape_count) {
                 assert(painter.target.clip_count == view.place.clip_depth);
                 painter.leave_view(&view.place);
@@ -183,6 +202,7 @@ pub const Painter = struct {
         place.clip_depth = painter.target.clip_count;
         place.handler = if (shape.handler == none) outer.handler else shape.handler;
         place.keyed = if (shape.keyed == none) outer.keyed else shape.keyed;
+        place.scroll = painter.innermost();
         place.back = back;
         if (painter.areas == null) return;
         place.primitive_first = painter.primitive_first + painter.primitive_count;
@@ -199,11 +219,58 @@ pub const Painter = struct {
         place.stop_count = painter.stop_first + painter.stop_count - place.stop_first;
     }
 
-    fn end_clips(painter: *Painter, depth: u32, index: u32) void {
+    /// What a wheel would move in what is painted now.
+    fn innermost(painter: *const Painter) ScrollRef {
+        return painter.clip_scrolls[painter.target.clip_count - 1];
+    }
+
+    fn end_clips(painter: *Painter, tree: *Tree, depth: u32, index: u32) ?Full {
         while (painter.target.clip_count > depth) {
-            if (painter.clip_ends[painter.target.clip_count - 1] > index) return;
+            const last = painter.target.clip_count - 1;
+            if (painter.clip_ends[last] > index) return null;
+            const scroll = painter.clip_scrolls[last];
+            const is_its_own = last == 0 or scroll != painter.clip_scrolls[last - 1];
+            if (is_its_own) if (painter.add_thumb(tree, scroll)) |refused| return refused;
             painter.target.pop_clip();
         }
+        return null;
+    }
+
+    /// Over everything that is inside.
+    fn add_thumb(painter: *Painter, tree: *Tree, scroll: ScrollRef) ?Full {
+        const entry = tree.scrolls.get(scroll) orelse return null;
+        const clip = clip_of(painter.target);
+        const box: scene.Rect = .{
+            .x = clip.left,
+            .y = clip.top,
+            .width = clip.right - clip.left,
+            .height = clip.bottom - clip.top,
+        };
+        const thumb = entry.thumb(box) orelse return null;
+        painter.add_box(.{
+            .bounds = thumb,
+            .color = entry.scroll.thumb,
+            .radius = thumb.width / 2,
+        }) catch |failure| switch (failure) {
+            error.SceneFull => @panic("the scene is full after counting"),
+        };
+        return painter.check_room();
+    }
+
+    fn add_box(painter: *Painter, box: scene.Rectangle) error{SceneFull}!void {
+        const before = painter.target.count;
+        try painter.target.add_rectangle(box);
+        painter.primitive_count += painter.target.count - before;
+        if (painter.areas == null) painter.target.count = 0;
+    }
+
+    fn check_room(painter: *const Painter) ?Full {
+        if (painter.primitive_count <= painter.primitives_max) return null;
+        return .{
+            .pool = .primitives,
+            .capacity = painter.primitives_max,
+            .requested = painter.primitive_count,
+        };
     }
 
     fn add(painter: *Painter, tree: *Tree, place: Place, shape: Shape) ?Full {
@@ -221,20 +288,20 @@ pub const Painter = struct {
         painter.add_text(tree, shape.node, bounds) catch |failure| switch (failure) {
             error.SceneFull => @panic("the scene is full after counting"),
         };
-        if (painter.primitive_count > painter.primitives_max) return .{
-            .pool = .primitives,
-            .capacity = painter.primitives_max,
-            .requested = painter.primitive_count,
-        };
+        if (painter.check_room()) |refused| return refused;
         if (tree.nodes.items(.keys)[shape.node] != none) painter.add_stop(tree, place, shape.node);
         const text = tree.nodes.items(.text)[shape.node];
         const answers = tree.nodes.items(.on_click)[shape.node] != null;
-        if (answers or look.paints_box() or text != none) {
+        const slot = tree.nodes.items(.scroll)[shape.node];
+        const scroll = if (slot == none) painter.innermost() else tree.scrolls.ref_of(slot);
+        if (slot != none) tree.scrolls.entries[slot].outer = painter.innermost();
+        if (answers or look.paints_box() or text != none or slot != none) {
             const node = if (shape.handler == none) place.handler else shape.handler;
             const keyed = if (shape.keyed == none) place.keyed else shape.keyed;
             painter.add_area(bounds, .{
                 .handler = if (node == none) null else tree.nodes.items(.on_click)[node],
                 .stop = index_of(tree, keyed),
+                .scroll = scroll,
             });
         }
         if (painter.area_count > painter.areas_max) return .{
@@ -249,6 +316,7 @@ pub const Painter = struct {
             .requested = scene.clip_depth_max + 1,
         };
         painter.clip_ends[painter.target.clip_count] = shape.end;
+        painter.clip_scrolls[painter.target.clip_count] = scroll;
         painter.target.push_clip(bounds);
         return null;
     }
@@ -324,7 +392,7 @@ pub const Painter = struct {
         stops[index] = .of(id, index_of(tree, outer), keyed.keys);
     }
 
-    const Answer = struct { handler: ?Handler, stop: u32 };
+    const Answer = struct { handler: ?Handler, stop: u32, scroll: ScrollRef };
 
     fn add_area(painter: *Painter, bounds: scene.Rect, answer: Answer) void {
         const clip = clip_of(painter.target);
@@ -336,7 +404,12 @@ pub const Painter = struct {
         };
         if (box.left >= box.right or box.top >= box.bottom) return;
         if (painter.areas) |areas| {
-            const area: HitArea = .{ .box = box, .handler = answer.handler, .stop = answer.stop };
+            const area: HitArea = .{
+                .box = box,
+                .handler = answer.handler,
+                .stop = answer.stop,
+                .scroll = answer.scroll,
+            };
             areas[painter.area_first + painter.area_count] = area;
         }
         painter.area_count += 1;
@@ -363,7 +436,7 @@ test "tree paint: the clip around it cuts a hit area on its four sides" {
     var target: scene.Scene = .{ .primitives = &storage };
     target.push_clip(.{ .x = 10, .y = 20, .width = 30, .height = 40 });
     var areas: [2]HitArea = undefined;
-    const nobody: Painter.Answer = .{ .handler = null, .stop = none };
+    const nobody: Painter.Answer = .{ .handler = null, .stop = none, .scroll = .nobody };
     var painter: Painter = .{
         .target = &target,
         .areas = &areas,

@@ -21,6 +21,7 @@ const Keys = @import("keys.zig").Keys;
 const Limits = @import("limits.zig").Limits;
 const Look = tree_zig.Look;
 const Refusal = @import("limits.zig").Refusal;
+const Scroll = @import("scroll.zig").Scroll;
 const Source = element_zig.Source;
 const TextMaker = texts_zig.TextMaker;
 const Tree = tree_zig.Tree;
@@ -91,6 +92,7 @@ pub const Update = struct {
         /// Of glyphs.
         text_blocks: u32 = 0,
         keys: u32 = 0,
+        scrolls: u32 = 0,
     };
 
     pub const Error = error{Refused};
@@ -152,10 +154,13 @@ pub const Update = struct {
             view_depth: u32,
             text_maker: ?TextMaker,
             focus: ?ElementId,
+            window_height: f32,
         },
     ) Error!void {
         update.builder.clear();
         update.builder.focus = options.focus;
+        update.builder.scrolls = &tree.scrolls;
+        update.builder.window_height = options.window_height;
         update.views_count = 0;
         update.opening_count = 0;
         update.released_count = 0;
@@ -266,7 +271,7 @@ pub const Update = struct {
                 return error.Refused;
             }
             shape_count += @intFromBool(needs_shape(item.element));
-            check_keys(item.element);
+            check_use(item.element);
             if (item.parent == none) continue;
             const outer = builder.described[item.parent].element;
             if (outer.view == null and outer.text == null) continue;
@@ -400,6 +405,7 @@ pub const Update = struct {
                 update.closing.text_blocks += tree.texts.blocks_of(text);
             }
             update.closing.keys += @intFromBool(tree.nodes.items(.keys)[node] != none);
+            update.closing.scrolls += @intFromBool(tree.nodes.items(.scroll)[node] != none);
             const mounted = tree.nodes.items(.mounted)[node];
             if (mounted != none) update.close(tree, mounted);
         }
@@ -443,29 +449,42 @@ pub const Update = struct {
         assert(views <= tree.views.len);
         update.expected = .{ .nodes = nodes, .views = views, .blocks = blocks };
         try update.validate_texts(tree);
-        try update.validate_keys(tree);
+        update.expected.keys = try update.validate_few(tree, .keys, .{
+            .used = tree.keyed_slots.used() - update.closing.keys,
+            .capacity = @intCast(tree.keyed.len),
+        });
+        update.expected.scrolls = try update.validate_few(tree, .scroll, .{
+            .used = tree.scrolls.used_count - update.closing.scrolls,
+            .capacity = @intCast(tree.scrolls.entries.len),
+        });
     }
 
-    fn validate_keys(update: *Update, tree: *const Tree) Error!void {
-        var count = tree.keyed_slots.used() - update.closing.keys;
+    /// Of something that few elements have. `field` is its name, both in a node and in an element.
+    fn validate_few(
+        update: *Update,
+        tree: *const Tree,
+        comptime field: enum { keys, scroll },
+        pool: struct { used: u32, capacity: u32 },
+    ) Error!u32 {
+        const name = @tagName(field);
+        const nodes = tree.nodes.items(@field(std.meta.FieldEnum(tree_zig.Node), name));
+        var count = pool.used;
         for (update.described()) |view| {
             for (update.items[view.first..][0..view.count]) |item| {
-                if (item.node == none) continue;
-                count -= @intFromBool(tree.nodes.items(.keys)[item.node] != none);
+                if (item.node != none) count -= @intFromBool(nodes[item.node] != none);
             }
         }
-        const capacity: u32 = @intCast(tree.keyed.len);
         for (update.described()) |view| {
             for (update.builder.described[view.first..][0..view.count]) |item| {
-                count += @intFromBool(item.element.keys != null);
+                count += @intFromBool(@field(item.element, name) != null);
             }
-            if (count > capacity) return update.refuse_full(view.handle, .{
-                .pool = .keys,
-                .capacity = capacity,
+            if (count > pool.capacity) return update.refuse_full(view.handle, .{
+                .pool = if (field == .keys) .keys else .scrolls,
+                .capacity = pool.capacity,
                 .requested = count,
             });
         }
-        update.expected.keys = count;
+        return count;
     }
 
     fn validate_texts(update: *Update, tree: *const Tree) Error!void {
@@ -527,19 +546,27 @@ pub const Update = struct {
         assert(tree.block_slots.used() == update.expected.blocks);
         assert(tree.texts.slots.used() == update.expected.texts);
         assert(tree.keyed_slots.used() == update.expected.keys);
+        assert(tree.scrolls.used_count == update.expected.scrolls);
         assert(tree.texts.blocks_used() == update.expected.text_blocks);
         return update.mark_layout(tree, engine);
     }
 
-    /// The texts that end or change and the keys that end, in the nodes that stay. The others went
-    /// with their nodes.
+    /// The texts that end or change, and the keys and scrolls that end, in the nodes that stay. The
+    /// others went with their nodes.
     fn release_parts(update: *Update, tree: *Tree, view: Described) void {
         const elements = update.builder.described[view.first..][0..view.count];
         for (elements, update.items[view.first..][0..view.count]) |element, item| {
-            if (item.node == none or element.element.keys != null) continue;
-            const slot = &tree.nodes.items(.keys)[item.node];
-            if (slot.* != none) tree.keyed_slots.release(slot.*);
-            slot.* = none;
+            if (item.node == none) continue;
+            const keys = &tree.nodes.items(.keys)[item.node];
+            if (element.element.keys == null and keys.* != none) {
+                tree.keyed_slots.release(keys.*);
+                keys.* = none;
+            }
+            const scroll = &tree.nodes.items(.scroll)[item.node];
+            if (element.element.scroll == null and scroll.* != none) {
+                tree.scrolls.release(scroll.*);
+                scroll.* = none;
+            }
         }
         for (update.items[view.first..][0..view.count]) |*item| {
             if (item.node == none or item.keeps_text) continue;
@@ -595,6 +622,10 @@ pub const Update = struct {
             }
             update.write_text(tree, @intCast(index));
             if (element.keys) |keys| write_keys(tree, item.node, keys.*);
+            if (element.scroll) |scroll| {
+                const id: ElementId = .{ .view = view.handle, .key = element.key };
+                write_scroll(tree, item.node, id, scroll);
+            }
             if (index > view.first) {
                 const parent = &update.items[described_item.parent];
                 link_child(tree, parent, item.node);
@@ -618,6 +649,12 @@ pub const Update = struct {
         const slot = &tree.nodes.items(.keys)[node];
         if (slot.* == none) slot.* = tree.keyed_slots.acquire();
         tree.keyed[slot.*].keys = keys;
+    }
+
+    fn write_scroll(tree: *Tree, node: u32, id: ElementId, scroll: Scroll) void {
+        const slot = &tree.nodes.items(.scroll)[node];
+        if (slot.* == none) slot.* = tree.scrolls.acquire(id, node);
+        tree.scrolls.entries[slot.*].scroll = scroll;
     }
 
     fn create_node(tree: *Tree, owner: u32, element: Element) u32 {
@@ -681,8 +718,13 @@ fn needs_shape(element: Element) bool {
     });
 }
 
-/// The focus finds its element again by its key.
-fn check_keys(element: Element) void {
+/// The focus and the scroll find their element again by its key.
+fn check_use(element: Element) void {
+    if (element.scroll != null) {
+        if (element.key == 0) @panic("what scrolls has no key");
+        const is_outside = element.view == null and element.text == null;
+        if (!is_outside) @panic("what scrolls has to be around a view or a text, not be one");
+    }
     const keys = element.keys orelse return;
     if (element.key == 0 and keys.takes_focus) @panic("what takes the focus has no key");
 }

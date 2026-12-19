@@ -24,6 +24,7 @@ pub const Keys = @import("keys.zig").Keys;
 pub const Kind = @import("entity_kind.zig").Kind;
 pub const Lease = @import("entity.zig").Lease;
 pub const PlainText = @import("plain_text.zig").PlainText;
+pub const Scroll = @import("scroll.zig").Scroll;
 pub const Shadow = @import("element.zig").Shadow;
 pub const Shortcut = @import("shortcuts.zig").Shortcut;
 pub const Source = @import("element.zig").Source;
@@ -43,6 +44,8 @@ test {
     _ = @import("handler.zig");
     _ = @import("keys.zig");
     _ = @import("numbers.zig");
+    _ = @import("scroll.zig");
+    _ = @import("scroll_test.zig");
     _ = @import("shortcuts.zig");
     _ = @import("texts_test.zig");
     _ = @import("tree.zig");

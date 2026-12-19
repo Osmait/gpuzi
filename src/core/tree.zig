@@ -10,6 +10,8 @@ const Element = @import("element.zig").Element;
 const Handler = @import("handler.zig").Handler;
 const Keys = @import("keys.zig").Keys;
 const Limits = @import("limits.zig").Limits;
+const ScrollRef = @import("scroll.zig").Ref;
+const Scrolls = @import("scroll.zig").Scrolls;
 const Texts = @import("texts.zig").Texts;
 const Shadow = @import("element.zig").Shadow;
 const assert = stdx.assert;
@@ -35,7 +37,7 @@ pub const Look = struct {
             .border_width = element.border_width,
             .border_color = element.border_color,
             .shadow = element.shadow,
-            .clips = element.clips,
+            .clips = element.clips or element.scroll != null,
         };
     }
 
@@ -77,6 +79,8 @@ pub const Node = struct {
     text: u32 = none,
     /// Its place among those that say something about keys, or `none`.
     keys: u32 = none,
+    /// Its place among those that scroll, or `none`.
+    scroll: u32 = none,
 };
 
 /// What an element says about keys, and where it is in the last list that was painted.
@@ -129,6 +133,8 @@ pub const Place = struct {
     handler: u32 = none,
     /// The closest one around the view that says something about keys.
     keyed: u32 = none,
+    /// The closest thing around the view that scrolls.
+    scroll: ScrollRef = .nobody,
     /// Where the view around it goes on.
     back: Cursor = .{},
     primitive_first: u32 = 0,
@@ -206,6 +212,7 @@ pub const Tree = struct {
     texts: Texts,
     keyed: []Keyed,
     keyed_slots: Slots,
+    scrolls: Scrolls,
     /// The view of the window, or `none` before the first frame.
     root: u32 = none,
 
@@ -236,6 +243,8 @@ pub const Tree = struct {
         const keyed = try allocator.alloc(Keyed, limits.keys);
         errdefer allocator.free(keyed);
         const keyed_slots: Slots = try .init(allocator, limits.keys);
+        errdefer allocator.free(keyed_slots.free);
+        const scrolls: Scrolls = try .init(allocator, limits.scrolls);
         @memset(view_of_entity, none);
         // Painting compares with what was there, so it has to be something.
         @memset(shapes, .{});
@@ -252,6 +261,7 @@ pub const Tree = struct {
             .texts = texts,
             .keyed = keyed,
             .keyed_slots = keyed_slots,
+            .scrolls = scrolls,
         };
     }
 
@@ -268,6 +278,7 @@ pub const Tree = struct {
         tree.texts.deinit(allocator);
         allocator.free(tree.keyed);
         allocator.free(tree.keyed_slots.free);
+        tree.scrolls.deinit(allocator);
         tree.* = undefined;
     }
 
@@ -342,6 +353,8 @@ pub const Tree = struct {
             if (text != none) tree.texts.release(text);
             const keys = tree.nodes.items(.keys)[node];
             if (keys != none) tree.keyed_slots.release(keys);
+            const scroll = tree.nodes.items(.scroll)[node];
+            if (scroll != none) tree.scrolls.release(scroll);
             // The walk still reads the links. They stay until somebody takes the slot.
             tree.node_slots.release(node);
         }

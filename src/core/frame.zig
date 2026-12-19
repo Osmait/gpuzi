@@ -21,11 +21,13 @@ const HitArea = paint.HitArea;
 const Limits = @import("limits.zig").Limits;
 const Refusal = @import("limits.zig").Refusal;
 const Source = @import("element.zig").Source;
+const ScrollEntry = @import("scroll.zig").Entry;
 const Stop = @import("keys.zig").Stop;
 const TextMaker = @import("texts.zig").TextMaker;
 const Tree = @import("tree.zig").Tree;
 const Typed = @import("keys.zig").Typed;
 const Update = @import("tree_update.zig").Update;
+const Walk = @import("tree.zig").Walk;
 const none = @import("tree.zig").none;
 const paint = @import("tree_paint.zig");
 const assert = stdx.assert;
@@ -71,6 +73,8 @@ const Shot = struct {
 
 const shots_count = submitted_max + 1;
 
+pub const Reveal = struct { list: ElementId, row: u32 };
+
 pub const Frame = struct {
     limits: Limits,
     /// Goes ahead of what is seen when a frame fits here and then not in the scene.
@@ -105,6 +109,12 @@ pub const Frame = struct {
     focus: Focus = .{},
     /// The last frame that was built when somebody asked for the focus.
     focus_asked: Number = 0,
+    /// Something has scrolled since the last attempt.
+    has_scrolled: bool = false,
+    /// A row of a list that was not in any frame yet.
+    reveal_wish: ?Reveal = null,
+    /// Of the screen, for what may only move in whole ones.
+    pixels_per_unit: f32 = 1,
     /// How the last frame was painted, for tests and measurements.
     painted: enum { nothing, some_views, everything } = .nothing,
 
@@ -174,6 +184,9 @@ pub const Frame = struct {
         if (std.meta.eql(frame.window, window)) return;
         frame.window = window;
         frame.has_changed = true;
+        for (frame.tree.scrolls.entries) |*entry| {
+            if (entry.is_live and entry.lacks_rows(window.height)) frame.mark(entry.id.view);
+        }
     }
 
     /// The content of `view` changed. A view that is not open needs no frame.
@@ -198,6 +211,7 @@ pub const Frame = struct {
 
     fn is_behind(frame: *const Frame, root: stdx.Handle) bool {
         if (frame.tree.marked_count > 0 or !frame.is_composed) return true;
+        if (frame.has_scrolled) return true;
         if (!std.meta.eql(frame.window, frame.window_laid_out)) return true;
         return !std.meta.eql(frame.tree.views[frame.tree.root].handle, root);
     }
@@ -221,6 +235,7 @@ pub const Frame = struct {
             .view_depth = frame.limits.view_depth,
             .text_maker = frame.text_maker,
             .focus = frame.focus.current,
+            .window_height = frame.window.height,
         }) catch |failure| switch (failure) {
             error.Refused => return update.refusal,
         };
@@ -246,8 +261,49 @@ pub const Frame = struct {
                 frame.add_repaint(tree.nodes.items(.owner)[node]);
             }
         }
+        frame.settle_scrolls(needs_layout);
+        frame.has_scrolled = false;
         frame.repaint(described_count);
         return frame.compose();
+    }
+
+    /// Now that everything has its size, brings each thing that scrolls inside its limits. A list
+    /// may have more rows without any change in those that are described.
+    fn settle_scrolls(frame: *Frame, is_laid_out: bool) void {
+        const tree = &frame.tree;
+        if (tree.scrolls.used_count == 0) return;
+        for (tree.scrolls.entries) |*entry| {
+            if (!entry.is_live) continue;
+            const padding = tree.nodes.items(.style)[entry.node].padding;
+            const height = frame.engine.rects[entry.node].height;
+            const viewport = @max(0, height - padding.top - padding.bottom);
+            const content = if (entry.scroll.rows) |rows|
+                rows.total()
+            else if (is_laid_out)
+                frame.content_height(entry.node) - padding.top
+            else
+                entry.content;
+            const moves = entry.settle(viewport, content, frame.pixels_per_unit);
+            if (moves) frame.add_repaint(tree.nodes.items(.owner)[entry.node]);
+            // It is taller than anybody expected. The rest of its rows come in the next frame.
+            if (entry.lacks_rows(frame.window.height)) frame.mark(entry.id.view);
+        }
+        const wish = frame.reveal_wish orelse return;
+        // If it is not here by now, it does not exist.
+        frame.reveal_wish = null;
+        if (tree.scrolls.find(wish.list) != null) frame.reveal_row(wish);
+    }
+
+    /// Down to the end of the last element inside.
+    fn content_height(frame: *const Frame, node: u32) f64 {
+        const nodes = frame.tree.nodes;
+        var end: f32 = 0;
+        var child = nodes.items(.first_child)[node];
+        while (child != none) : (child = nodes.items(.next_sibling)[child]) {
+            const rect = frame.engine.rects[child];
+            end = @max(end, rect.y + rect.height + nodes.items(.style)[child].margin.bottom);
+        }
+        return end;
     }
 
     fn add_repaint(frame: *Frame, slot: u32) void {
@@ -316,6 +372,7 @@ pub const Frame = struct {
             .target = target,
             .areas = if (pass == .write) frame.areas[0..frame.limits.hit_areas] else null,
             .stops = if (pass == .write) frame.stops[0..frame.limits.keys] else null,
+            .clip_scrolls = @splat(.nobody),
             .primitives_max = frame.limits.primitives,
             .areas_max = frame.limits.hit_areas,
         };
@@ -366,6 +423,7 @@ pub const Frame = struct {
         var part: scene.Scene = .{ .primitives = room, .clip_count = place.clip_depth };
         part.clips[place.clip_depth - 1] = place.clip;
         view_painter.target = &part;
+        view_painter.clip_scrolls[place.clip_depth - 1] = place.scroll;
         return view_painter.compose(&frame.tree, slot);
     }
 
@@ -468,6 +526,65 @@ pub const Frame = struct {
         return area.handler;
     }
 
+    // Scrolling (ADR 0021).
+
+    /// A wheel that turns at this point, over what the user is looking at. Positive is down.
+    pub fn scroll(frame: *Frame, x: f32, y: f32, distance: f32) void {
+        const area = frame.area_at(x, y) orelse return;
+        const entry = frame.tree.scrolls.move(area.scroll, distance) orelse return;
+        frame.scrolled(entry);
+    }
+
+    fn scrolled(frame: *Frame, entry: *const ScrollEntry) void {
+        frame.has_scrolled = true;
+        frame.has_changed = true;
+        if (entry.lacks_rows(frame.window.height)) frame.mark(entry.id.view);
+    }
+
+    /// Scrolls a list as little as possible to show one of its rows, now or in the first frame that
+    /// has the list.
+    pub fn reveal_row(frame: *Frame, wish: Reveal) void {
+        const entry = frame.tree.scrolls.find(wish.list) orelse {
+            frame.reveal_wish = wish;
+            return;
+        };
+        const rows = entry.scroll.rows orelse return;
+        const top = rows.top_of(wish.row);
+        if (entry.reveal(top, top + rows.height)) frame.scrolled(entry);
+    }
+
+    /// The same for an element, in everything that scrolls around it.
+    fn reveal_node(frame: *Frame, node: u32) void {
+        const nodes = frame.tree.nodes;
+        const height = frame.engine.rects[node].height;
+        var top: f64 = 0;
+        var at = node;
+        while (nodes.items(.parent)[at] != none) {
+            const parent = nodes.items(.parent)[at];
+            top += frame.engine.rects[at].y;
+            const slot = nodes.items(.scroll)[parent];
+            if (slot != none) {
+                const entry = &frame.tree.scrolls.entries[slot];
+                if (entry.scroll.rows) |rows| top += rows.top_of(rows.first);
+                const start = top - nodes.items(.style)[parent].padding.top;
+                if (entry.reveal(start, start + height)) frame.scrolled(entry);
+                top -= entry.offset;
+            }
+            at = parent;
+        }
+    }
+
+    fn node_of(frame: *const Frame, id: ElementId) ?u32 {
+        const slot = frame.tree.find(id.view) orelse return null;
+        const nodes = frame.tree.nodes;
+        var walk: Walk = .{ .tree = &frame.tree, .root = frame.tree.views[slot].root };
+        while (walk.next()) |node| {
+            if (nodes.items(.owner)[node] != slot or nodes.items(.keys)[node] == none) continue;
+            if (nodes.items(.key)[node] == id.key) return node;
+        }
+        return null;
+    }
+
     // The focus, always in what the user is looking at.
 
     fn stops_shown(frame: *const Frame) []const Stop {
@@ -486,6 +603,9 @@ pub const Frame = struct {
         const before = frame.focus.current;
         frame.focus.move(frame.stops_shown(), direction);
         frame.mark_focus(before);
+        const id = frame.focus.current orelse return;
+        // It may be gone already, in a frame that is on its way.
+        if (frame.node_of(id)) |node| frame.reveal_node(node);
     }
 
     /// A press at this point gives the focus to what is there, if it takes it.

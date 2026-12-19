@@ -104,6 +104,7 @@ pub const Ui = struct {
     ) error{SceneFull}!Wish {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const scale = scale_of(drawn.geometry);
+        ui.frame.pixels_per_unit = scale;
         ui.frame.resize(.{
             .width = @as(f32, @floatFromInt(drawn.geometry.size.width)) / scale,
             .height = @as(f32, @floatFromInt(drawn.geometry.size.height)) / scale,
@@ -128,11 +129,11 @@ pub const Ui = struct {
         const items = ui.frame.scene.items();
         const fonts = ui.fonts orelse {
             try target.add_scaled(items, scale);
-            return .rest;
+            return if (ui.frame.has_changed) .animate else .rest;
         };
         const is_late = try ink.paint(&fonts.composer.fonts, drawn.glyphs, items, scale, target);
         // Soon, the letters that did not arrive will be there.
-        return if (is_late) .animate else .rest;
+        return if (is_late or ui.frame.has_changed) .animate else .rest;
     }
 
     fn take_marks(ui: *Ui) void {
@@ -162,6 +163,7 @@ pub const Ui = struct {
     /// After something ran. Whether the window has to change.
     fn look(ui: *Ui) Reaction {
         if (ui.store.take_focus_wish()) |id| ui.frame.ask_focus(id);
+        if (ui.store.take_reveal_wish()) |wish| ui.frame.reveal_row(wish);
         ui.take_marks();
         return if (ui.frame.has_changed) .changed else .same;
     }
@@ -177,6 +179,9 @@ pub const Ui = struct {
             // What was held is cancelled, not finished.
             .pointer_left, .reset => ui.pressed = null,
             .key_pressed, .key_repeated => |press| ui.press_key(press),
+            .scrolled => |distance| if (event.state.pointer) |point| {
+                ui.frame.scroll(point.x, point.y, distance.y);
+            },
             else => {},
         }
         return ui.look();

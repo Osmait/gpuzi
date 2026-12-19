@@ -531,6 +531,8 @@ pub const FrameSystem = struct {
             .texts => .{ .refused_texts, false },
             .glyphs => .{ .refused_glyphs, false },
             .keys => .{ .refused_keys, false },
+            // `check_full` refused it already.
+            .scrolls => unreachable,
             .view_depth => .{ .refused_view_depth, false },
             .views => .{ .refused_views, false },
             .nodes => .{ .refused_nodes, false },

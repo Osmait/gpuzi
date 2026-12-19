@@ -9,7 +9,11 @@ const Handler = @import("handler.zig").Handler;
 const ElementId = @import("keys.zig").ElementId;
 const Keys = @import("keys.zig").Keys;
 const Pool = @import("limits.zig").Pool;
+const Rows = @import("scroll.zig").Rows;
+const Scroll = @import("scroll.zig").Scroll;
+const Scrolls = @import("scroll.zig").Scrolls;
 const Text = @import("texts.zig").Text;
+const rows_for = @import("scroll.zig").rows_for;
 const assert = stdx.assert;
 
 /// Deeper nesting than this inside one view is a mistake in the app.
@@ -31,6 +35,9 @@ pub const Element = struct {
     on_click: ?Handler = null,
     /// What it does with the keyboard. It is copied, so it may be a temporary.
     keys: ?*const Keys = null,
+    /// What does not fit in it can be scrolled up and down. Then it also clips, needs a `key`, and
+    /// what is inside keeps its height.
+    scroll: ?Scroll = null,
     /// What it writes inside its padding. Then it has nothing else inside.
     text: ?Text = null,
     /// The content is another view, which is described and marked by itself.
@@ -67,6 +74,9 @@ pub const Builder = struct {
     /// The view that is described now, and who has the focus.
     view: stdx.Handle = .{ .index = 0, .generation = 0 },
     focus: ?ElementId = null,
+    /// Where each list is, to know which rows it needs. Null when nobody knows.
+    scrolls: ?*const Scrolls = null,
+    window_height: f32 = 0,
     /// What ended when `open` failed.
     full: Pool = .descriptions,
     /// Where the description of the current view starts.
@@ -119,9 +129,37 @@ pub const Builder = struct {
         };
         builder.described[builder.count].element.text = text;
         builder.described[builder.count].element.keys = keys;
+        if (!is_root) {
+            const outer = &builder.described[builder.stack[builder.depth - 1]].element;
+            const item = &builder.described[builder.count].element;
+            if (outer.scroll != null) item.style.shrink = 0;
+        }
         builder.stack[builder.depth] = builder.count;
         builder.depth += 1;
         builder.count += 1;
+    }
+
+    pub const Range = struct { first: u32, end: u32 };
+
+    /// Opens a list with `count` rows, all of the same height, and says which ones to describe
+    /// inside, in order. `close` ends it. Each row should have a `key`, such as its number plus
+    /// one.
+    pub fn open_rows(
+        builder: *Builder,
+        element: Element,
+        list: struct { count: u32, row_height: f32 },
+    ) error{DescriptionFull}!Range {
+        const id: ElementId = .{ .view = builder.view, .key = element.key };
+        const entry = if (builder.scrolls) |scrolls| scrolls.find(id) else null;
+        const offset = if (entry) |known| known.offset else 0;
+        const window = builder.window_height;
+        const tallest = if (entry) |known| known.tallest(window) else window;
+        const rows = rows_for(list.count, list.row_height, offset, tallest);
+        var copy = element;
+        copy.scroll = element.scroll orelse Scroll{};
+        copy.scroll.?.rows = rows;
+        try builder.open(copy);
+        return .{ .first = rows.first, .end = rows.end };
     }
 
     fn keep(builder: *Builder, text: Text) error{DescriptionFull}!Text {

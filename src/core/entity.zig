@@ -15,6 +15,7 @@ const Function = @import("handler.zig").Function;
 const ElementId = @import("keys.zig").ElementId;
 const Handler = @import("handler.zig").Handler;
 const Typed = @import("keys.zig").Typed;
+const Reveal = @import("frame.zig").Reveal;
 const Source = @import("element.zig").Source;
 const TypeId = @import("entity_kind.zig").TypeId;
 const alignment_max = @import("entity_kind.zig").alignment_max;
@@ -115,6 +116,11 @@ pub fn Context(comptime T: type) type {
         /// The element of this view with that key gets the focus, as soon as it is on the screen.
         pub fn ask_focus(context: *Self, key: u64) void {
             context.store.ask_focus(context.entity, key);
+        }
+
+        /// The list of this view with that key moves as little as possible to show one row.
+        pub fn reveal_row(context: *Self, key: u64, row: u32) void {
+            context.store.reveal_row(context.entity, key, row);
         }
 
         pub fn on(context: *const Self, comptime name: @EnumLiteral()) Handler {
@@ -238,6 +244,7 @@ pub const Store = struct {
     dirty: []u64,
     dirty_count: u32 = 0,
     focus_wish: ?ElementId = null,
+    reveal_wish: ?Reveal = null,
     /// Grows with every `notify`, also of a view that was already marked. A frame that was refused
     /// is tried again when this has changed.
     notified_count: u64 = 0,
@@ -372,6 +379,17 @@ pub const Store = struct {
     pub fn ask_focus(store: *Store, entity: anytype, key: u64) void {
         comptime require_view(@TypeOf(entity).Target);
         store.focus_wish = .{ .view = entity.handle, .key = key };
+    }
+
+    /// A row of a list of `entity` is scrolled to where it can be seen.
+    pub fn reveal_row(store: *Store, entity: anytype, key: u64, row: u32) void {
+        comptime require_view(@TypeOf(entity).Target);
+        store.reveal_wish = .{ .list = .{ .view = entity.handle, .key = key }, .row = row };
+    }
+
+    pub fn take_reveal_wish(store: *Store) ?Reveal {
+        defer store.reveal_wish = null;
+        return store.reveal_wish;
     }
 
     /// The last wish, once.

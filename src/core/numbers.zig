@@ -24,6 +24,9 @@ pub fn are_right(element: *const Element) bool {
         if (!is_amount(shadow.blur) or shadow.blur > distance_max) return false;
     }
     if (element.text) |text| if (!is_right_text(text.style)) return false;
+    if (element.scroll) |scroll| if (scroll.rows) |rows| {
+        if (!is_amount(rows.height) or rows.height == 0) return false;
+    };
     return is_right_style(&element.style);
 }
 
