@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gpuzi phase 1</title>
+<meta name="claude:search" content="An interactive explainer of phase 1 of gpuzi, a UI framework for Linux written in Zig. The reader follows one picture from the program to the screen, also when the window changes size halfway, shapes a rectangle with sliders, and breaks 138 calls one by one. Dark violet page with a magenta frame, blue and green blocks, and monospaced headings.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16161f);--ink:light-dark(#191726,#eceaf6);--soft:light-dark(#57536b,#aba7c0);--field:light-dark(#ece9f8,#232333);--line:light-dark(#cdc8e0,#3c3b52);--hot:light-dark(#b8009f,#ff5cf0);--blue:light-dark(#2f5fd0,#6f9bff);--green:light-dark(#1d7f5c,#4fcf9c);--bad:light-dark(#b3261e,#ff8a75);--on:light-dark(#ffffff,#16161f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+section{padding:clamp(32px,5vw,64px) max(5vw,16px)}section>*{max-width:1160px;margin-inline:auto}
+.field{background:var(--field)}
+h1,h2,h3,button,.mono,th{font-family:"JetBrains Mono",ui-monospace,monospace}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin-block:0 16px;letter-spacing:-.03em}
+h2{font-size:clamp(24px,3.2vw,34px);line-height:1.15;margin-block:0 12px;letter-spacing:-.02em}
+h3{font-size:17px;margin:0 0 4px}
+p{margin-block:0 14px}section>p,.lead{max-width:70ch;margin-inline:0}
+.wide{max-width:1160px;margin-inline:auto}.wide>p{max-width:70ch}
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:24px;margin-top:24px}
+.three p{margin:0}
+.demo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:start;margin-top:24px}
+@media(max-width:760px){.demo{grid-template-columns:minmax(0,1fr)}}
+.window{border:6px solid var(--hot);border-radius:10px;background:var(--bg);padding:14px;transition:opacity .2s}
+button{font-size:15px;font-weight:700;min-height:44px;padding:8px 16px;border-radius:22px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--hot)}button:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+button[aria-pressed=true]{border-color:var(--hot);color:var(--hot)}button.go{background:var(--hot);border-color:var(--hot);color:var(--on)}
+button:disabled{opacity:.4;cursor:default}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+ol.steps{list-style:none;margin:0;padding:0}
+ol.steps li{padding:9px 14px;border-left:3px solid var(--line);color:var(--soft)}
+ol.steps li.on{border-color:var(--hot);color:var(--ink)}ol.steps li.done{border-color:var(--green)}ol.steps li.bad{border-color:var(--bad)}
+ol.steps b{display:block;font-family:"JetBrains Mono",monospace;font-size:15px}ol.steps span{display:none}ol.steps li.on span{display:block}
+.say{min-height:3.2em;font-weight:600}
+.chart{margin-top:18px;display:grid;gap:14px}.chart .lab{display:flex;justify-content:space-between;gap:12px;font-size:15px}.chart .lab b{font-family:"JetBrains Mono",monospace;white-space:nowrap}
+.track{height:22px;background:var(--bg);border-radius:5px;overflow:hidden;border:1px solid var(--line)}.track u{display:block;height:100%;background:var(--blue);min-width:2px;transition:width .35s}.track u.hot{background:var(--hot)}
+.ask{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:6px 28px;padding:18px 0;border-top:1px solid var(--line)}
+@media(max-width:700px){.ask{grid-template-columns:minmax(0,1fr)}}.ask p{margin:0}.ask h3{font-size:16px}
+.slot{display:grid;grid-template-columns:1fr 1fr;gap:14px}.card{border:2px solid var(--line);border-radius:10px;padding:14px;background:var(--bg);min-height:118px}.card.hit{border-color:var(--bad)}.card.good{border-color:var(--green)}.card small{color:var(--soft);font-size:14px;display:block}
+.big{display:flex;flex-wrap:wrap;gap:12px 48px;margin:20px 0}.big div b{display:block;font:700 44px/1 "JetBrains Mono",monospace}.big div:first-child b{color:var(--green)}
+ul{padding-left:20px;margin:0}li{margin-bottom:8px}a{color:var(--hot)}code{font-family:"JetBrains Mono",monospace;font-size:.9em;overflow-wrap:anywhere}
+.note{color:var(--soft);font-size:15px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.window{height:min(46vw,300px);min-height:240px;padding:0;position:relative;overflow:hidden;transition:width .3s}
+.window .s{position:absolute}.window.small{width:72%}.window .empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--soft);padding:20px;text-align:center}
+.window .torn{outline:2px dashed var(--hot)}
+.places{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.places div{border:2px dashed var(--line);border-radius:8px;padding:8px 12px;font-size:14px;color:var(--soft)}.places div.on{border:2px solid var(--blue);color:var(--ink)}.places b{display:block;color:var(--ink);font-family:"JetBrains Mono",monospace}
+.stage{height:280px;position:relative;border-radius:10px;background:var(--bg);border:1px solid var(--line);overflow:hidden}
+.cut{position:absolute;inset:0;overflow:hidden}.shape{position:absolute;left:50%;top:50%;width:170px;height:110px;margin:-55px 0 0 -85px;background:var(--blue);border-style:solid;border-color:var(--hot)}
+.edge{position:absolute;top:0;bottom:0;border-left:2px dashed var(--hot)}
+label{display:grid;grid-template-columns:minmax(0,1fr) auto;font-size:15px;margin-bottom:8px}label output{font-family:"JetBrains Mono",monospace;font-weight:700}input[type=range]{grid-column:1/-1;width:100%;height:32px;accent-color:var(--hot)}input:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.bytes{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:3px;margin-top:14px}.bytes div{border-radius:4px;background:var(--blue);color:var(--on);padding:8px;font-size:14px;line-height:1.35}.bytes div.b{background:var(--green)}.bytes div.c{background:var(--hot)}.bytes div.d{background:none;border:1px dashed var(--line);color:var(--soft)}.bytes b{display:block;font-family:"JetBrains Mono",monospace;overflow-wrap:anywhere}
+@media(max-width:600px){.bytes div{padding:6px;font-size:13px}}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(20px,1fr));gap:4px;margin:16px 0}.grid u{aspect-ratio:1;border-radius:4px;background:var(--line)}.grid u.ok{background:var(--green)}.grid u.now{background:var(--bad);outline:3px solid var(--ink)}
+</style></head><body>
+<section><div class="wide">
+<h1>A real window, drawn by the graphics card</h1>
+<p class="lead">Gpuzi will be a toolkit for writing desktop programs for Linux in the Zig language. In phase 1 it opens its first window. Your code says which shapes the window has, and gpuzi gets them to the screen.</p>
+<div class="demo">
+<div><div class="window" id="win" aria-live="polite"></div>
+<div class="places" id="places"></div></div>
+<div><div class="bar" style="margin-top:0"><button id="calm" aria-pressed="true">A normal frame</button><button id="resized" aria-pressed="false">You resize it halfway</button></div>
+<ol class="steps" id="steps"></ol>
+<div class="bar"><button id="back">Back</button><button id="next" class="go">Next step</button></div></div>
+</div>
+<p class="note" style="margin-top:20px">One picture, from the program to the screen. On a 165 Hz screen this happens up to 165 times a second. Your browser draws this copy; the steps are the ones that gpuzi follows.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>What it is for</h2>
+<p>Everything you see in a program is made of a few shapes: panels, buttons, outlines, shadows and text. Before there can be a button, something has to draw a rectangle well, every time, on any window size.</p>
+<div class="three">
+<div><h3>Panels and buttons</h3><p>Rectangles with round corners and a border, up to 8,192 shapes in a window.</p></div>
+<div><h3>Menus that float</h3><p>A soft shadow tells the eye what is in front.</p></div>
+<div><h3>Lists that scroll</h3><p>Clipping cuts whatever leaves its area, so half a row can show at the edge.</p></div>
+</div>
+<p style="margin-top:22px">There is no text, no buttons and no mouse yet. A program written with gpuzi today can show moving shapes, change its size and close.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>Every shape is a form with 64 bytes</h2>
+<p>The card does not receive a picture. It receives a list of filled-in forms, all the same size, and works out the color of each point by itself. Move the sliders and watch the form.</p>
+<div class="demo">
+<div class="stage"><div class="cut" id="cut"><div class="shape" id="shape"></div></div><div class="edge" id="edge"></div></div>
+<div id="sliders"></div></div>
+<div class="bytes" id="bytes"></div>
+<p class="note" style="margin-top:14px">A shadow is a second form with its own kind, placed before the rectangle in the list. One size for everything lets one drawing program do all the shapes in a single order to the card.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>It uses a small part of the time</h2>
+<p>A 165 Hz screen leaves 6.06 ms for each frame. We drew 1,000 moving rectangles, some with a shadow, and wrote all of them again on every frame. This is the worst of five runs of 30 seconds.</p>
+<div class="chart" id="time"></div>
+<p class="say" style="margin-top:16px">99 of every 100 frames took at most this long. With a still window, the program used no measurable processor time in 5 seconds.</p>
+<p class="note">One computer: RTX 5060 Ti, Hyprland, full screen at 1920 × 1080. The run that counts was made while the computer was still busy with other work; in three of the others the processor figure was 0.16 ms. Windows with a fractional scale were not measured.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>What happens when something fails</h2>
+<p>To open, draw, change its size and scale, and close, a small program calls the desktop and the card 138 times. Any of those calls can fail. We replaced both with imitations and made each one fail, one at a time.</p>
+<div class="grid" id="grid" aria-hidden="true"></div>
+<p class="say" id="callSay" aria-live="polite"></p>
+<div class="bar"><button id="one" class="go">Break the next call</button><button id="all">Break the rest</button><button id="again">Start again</button></div>
+<p>Each time, the program has to learn that something failed, and nothing may stay open. It found one real mistake: if memory ran out while starting, the window could open at the wrong scale without a word.</p>
+<p class="note">The names and their order come from the real test. Your browser only replays the result.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>Closing an old window size too early</h2>
+<p>When the size changes, gpuzi needs new images to draw into. The old ones cannot be thrown away at once, because the card or the desktop may still be reading them. Three messages decide, and they may arrive in any order:</p>
+<div class="three">
+<div><h3>Rendered</h3><p>The card has finished drawing, so the list of shapes can be written again.</p></div>
+<div><h3>Taken</h3><p>The desktop has used the picture and is ready for another.</p></div>
+<div><h3>Released</h3><p>Nobody reads the image any more. Only now can the old set be freed.</p></div>
+</div>
+<p style="margin-top:22px">The code that decides this never touches the card, so a simulator can send it the messages in random orders. To check the simulator, we put seven mistakes in that code on purpose. Two went unnoticed at first, because our imitation of the desktop was too polite. Now all seven are caught.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>How we know that it works</h2>
+<div id="asks"></div>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>What we still do not know</h2>
+<ul>
+<li>Windows have only been opened on one computer, with an NVIDIA card and Hyprland. Other cards and desktops are untested.</li>
+<li>The time until the picture reaches your eyes was not measured, only the work to make it.</li>
+<li>A window needs a recent driver feature that tells when an image is released. Without it, gpuzi refuses to open one.</li>
+<li>Screens with a fractional scale were tested with imitations, not measured.</li>
+</ul>
+<h2 style="margin-top:40px">Next: phase 2</h2>
+<p>Now each frame describes every shape again. Phase 2 adds the tree that remembers the window, works out where each thing goes, and touches only what changed.</p>
+</div></section>
+<script>
+{
+const $=i=>document.getElementById(i),st={mid:false,step:0,round:16,border:4,blur:24,clip:100,broken:0};
+const press=(a,b,v)=>{$(a).setAttribute('aria-pressed',!v);$(b).setAttribute('aria-pressed',v)};
+const start=[['The desktop asks','The last picture was used, so there is time for another. Gpuzi does not draw faster than the screen can show.'],['Your code lists the shapes','A panel, its shadow and three bars. Nothing is drawn yet: it is only a list.'],['The list goes to the card','Two places take turns. The card may still be reading one, so the new list goes to the other.']];
+const calm=[['The card draws all of it','One order is enough for every shape in the list.'],['The picture is handed over','The desktop puts it on the screen with the other windows.'],['Wait','If something is moving, the desktop will ask again. If not, the program sleeps and uses no processor.']];
+const mid=[['The window has another size','You dragged the edge. The picture was made for the old size, so it is refused.'],['The old picture stays','Nothing half drawn is shown. The desktop keeps the last good picture.'],['New images, same list of steps','Gpuzi makes images of the new size and draws again. The old ones are freed when nobody reads them.']];
+const pic=w=>{const s=(x,y,a,b,c,e='')=>`<div class="s" style="left:${x}%;top:${y}%;width:${a}%;height:${b}%;background:var(--${c});border-radius:8px;${e}"></div>`;
+ return s(10,14,80,72,'field','box-shadow:0 14px 34px #0006;border:2px solid var(--line)')+s(18,28,w,10,'blue')+s(18,46,w*.7,10,'green')+s(18,64,w*.45,10,'hot')};
+function one(){
+ const steps=start.concat(st.mid?mid:calm),s=st.step,w=$('win'),last=st.mid?5:4,fresh=s>=last;
+ w.className='window'+(st.mid&&s>=3?' small':'');
+ w.innerHTML=fresh?pic(64):pic(40);
+ const list=s>=2&&!(st.mid&&s==5)||fresh;
+ $('places').innerHTML=`<div class="on"><b>Place 1</b>${s<3?'the last list, maybe still in use':'free for the next frame'}</div><div class="${list?'on':''}"><b>Place 2</b>${list?'the new list, 5 shapes':'free'}</div>`;
+ $('steps').innerHTML=steps.map((x,i)=>`<li class="${i==s?'on':i<s?'done':''} ${st.mid&&i==3&&s>=3?'bad':''}"><b>${x[0]}</b><span>${x[1]}</span></li>`).join('');
+ $('back').disabled=!s;$('next').textContent=s==5?'Start again':'Next step';press('calm','resized',st.mid);
+}
+$('next').onclick=()=>{st.step=st.step==5?0:st.step+1;one()};$('back').onclick=()=>{st.step--;one()};
+$('calm').onclick=()=>{st.mid=false;st.step=0;one()};$('resized').onclick=()=>{st.mid=true;st.step=0;one()};
+const sl=[['round','Round corners',55,' px'],['border','Border',20,' px'],['blur','Shadow',60,' px'],['clip','Visible part',100,'%']];
+$('sliders').innerHTML=sl.map(([k,n,m,u])=>`<label for="${k}">${n}<output id="${k}Out" for="${k}"></output><input type="range" id="${k}" min="0" max="${m}"></label>`).join('');
+function two(){
+ for(const[k,,,u]of sl){$(k).value=st[k];$(k+'Out').textContent=st[k]+u}
+ const e=$('shape').style;e.borderRadius=st.round+'px';e.borderWidth=st.border+'px';e.boxShadow=st.blur?`0 10px ${st.blur}px #000a`:'none';
+ $('cut').style.clipPath=`inset(0 ${100-st.clip}% 0 0)`;$('edge').style.left=`calc(${st.clip}% - 2px)`;$('edge').style.display=st.clip==100?'none':'block';
+ $('bytes').innerHTML=[['',8,'16 bytes','Where it is and its size','170 × 110'],['',8,'16 bytes','The area that may show',st.clip+'% of the stage'],['b',8,'16 bytes','Corners and border, 8 spare',`${st.round} and ${st.border}`],['c',4,'8 bytes','Two colors','fill, border'],['d',4,'8 bytes','Kind, 4 spare','rectangle']].map(x=>`<div class="${x[0]}" style="grid-column:span ${x[1]}"><b>${x[4]}</b>${x[3]}<br>${x[2]}</div>`).join('');
+}
+$('sliders').oninput=e=>{st[e.target.id]=+e.target.value;two()};
+$('time').innerHTML=[['The whole frame',6.06],['Processor',.42,1],['Graphics card',.06,1]].map(([n,v,h])=>`<div><div class="lab"><span>${n}</span><b>${v.toFixed(2)} ms</b></div><div class="track"><u class="${h?'hot':''}" style="width:${v/6.06*100}%"></u></div></div>`).join('');
+const names=["wl_display_connect","wl_registry","wl_display_roundtrip","wl_compositor","xdg_wm_base","wp_viewporter","wp_fractional_scale_manager_v1","wl_surface","wp_viewport","wp_fractional_scale_v1","xdg_surface","xdg_toplevel","vkCreateInstance","vkEnumeratePhysicalDevices","vkCreateDevice","vkCreateWaylandSurfaceKHR","vkGetPhysicalDeviceSurfaceFormatsKHR","vkCreatePipelineLayout","vkCreateShaderModule","vkCreateGraphicsPipelines","vkCreateCommandPool","vkCreateQueryPool","vkCreateBuffer","vkAllocateMemory","vkBindBufferMemory","vkMapMemory","vkAllocateCommandBuffers","vkCreateFence","vkCreateSemaphore","wl_display_read_events","wl_display_dispatch_pending","vkGetPhysicalDeviceSurfaceCapabilitiesKHR","vkCreateSwapchainKHR","vkGetSwapchainImagesKHR","vkCreateImageView","vkAcquireNextImageKHR","wl_callback","vkBeginCommandBuffer","vkEndCommandBuffer","vkQueueSubmit2","vkQueuePresentKHR","vkGetFenceStatus","vkResetFences","vkGetQueryPoolResults","vkDeviceWaitIdle","vkWaitForFences"],order=[0,1,2,3,4,5,6,7,8,9,10,11,2,12,13,14,15,16,17,18,18,19,20,21,22,23,24,25,26,27,22,23,24,25,26,27,28,28,29,30,31,32,33,34,28,27,34,28,27,34,28,27,35,36,37,38,39,40,29,30,41,42,43,41,42,31,32,33,34,28,27,34,28,27,34,28,27,35,36,37,38,39,40,29,30,41,42,43,41,42,35,36,37,38,39,40,29,30,41,42,43,41,42,31,32,33,34,28,27,34,28,27,34,28,27,35,36,37,38,39,40,29,30,41,42,43,41,42,35,36,37,38,39,40,29,30,44,45];
+function three(){
+ const n=st.broken,t=order.length,name=n?names[order[n-1]]:'',closing=n>t-2;
+ $('grid').innerHTML=order.map((_,i)=>`<u class="${i==n-1&&n<t?'now':i<n?'ok':''}"></u>`).join('');
+ $('callSay').textContent=!n?'138 calls, all working. Break one.':n==t?'All 138 were broken, one at a time. 136 came back as an error. The last 2 fail while the program is closing, with nobody left to tell. Nothing stayed open in any of them.':`Call ${n} fails: ${name}, ${name.startsWith('vk')?'answered by the card':'answered by the desktop'}. `+(closing?'The program is already closing, so it goes on and frees everything.':'The program gets an error, and everything opened before is closed.');
+ $('one').disabled=$('all').disabled=n==t;
+}
+$('one').onclick=()=>{st.broken++;three()};$('all').onclick=()=>{st.broken=order.length;three()};$('again').onclick=()=>{st.broken=0;three()};
+$('asks').innerHTML=[['Does it draw what it should?','Seven reference images are compared on every check, with a version of the driver that runs without a card. The same scenes on the NVIDIA card differ by at most 2 of 255 levels of color.'],['Would those images notice a mistake?','We broke the drawing in three ways. All three were noticed.'],['Does the driver complain?','No. Its checking mode stayed silent through 1,731 changes of size in 8 seconds.'],['Does it look right to a person?','Yes. The maintainer looked at the window and saw nothing wrong. No tool can sign that.'],['Does it work on a clean computer?','Yes. The same command passes on a server that had never seen the project.']].map(a=>`<div class="ask"><h3>${a[0]}</h3><p>${a[1]}</p></div>`).join('');
+const draw=()=>{one();two();three()},hot=window.claude?.hot;
+hot?.snapshot?.(()=>st);const boot=d=>{for(const k in st)if(d&&typeof d[k]===typeof st[k])st[k]=d[k];draw()};
+draw();hot?.ready?.(boot);
+}
+</script></body></html>
