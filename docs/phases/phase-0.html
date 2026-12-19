@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Trazo phase 0</title>
-<meta name="claude:search" content="An interactive explainer of phase 0 of trazo, a UI framework for Linux written in Zig. The reader steps through one screen update, including one that is refused, compares measured times, and follows a late answer to a view that no longer exists. Dark violet page with a magenta frame, blue and green blocks, and monospaced headings.">
+<title>Gpuzi phase 0</title>
+<meta name="claude:search" content="An interactive explainer of phase 0 of gpuzi, a UI framework for Linux written in Zig. The reader steps through one screen update, including one that is refused, compares measured times, and follows a late answer to a view that no longer exists. Dark violet page with a magenta frame, blue and green blocks, and monospaced headings.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@500;700&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#16161f);--ink:light-dark(#191726,#eceaf6);--soft:light-dark(#57536b,#aba7c0);--field:light-dark(#ece9f8,#232333);--line:light-dark(#cdc8e0,#3c3b52);--hot:light-dark(#b8009f,#ff5cf0);--blue:light-dark(#2f5fd0,#6f9bff);--green:light-dark(#1d7f5c,#4fcf9c);--bad:light-dark(#b3261e,#ff8a75);--on:light-dark(#ffffff,#16161f)}
@@ -48,7 +48,7 @@ ul{padding-left:20px;margin:0}li{margin-bottom:8px}a{color:var(--hot)}code{font-
 </style></head><body>
 <section><div class="wide">
 <h1>A window that redraws only what changed</h1>
-<p class="lead">Trazo will be a toolkit for writing desktop programs for Linux in the Zig language. You write what a window shows. Trazo works out the little that has to be drawn again and hands it to the graphics card.</p>
+<p class="lead">Gpuzi will be a toolkit for writing desktop programs for Linux in the Zig language. You write what a window shows. Gpuzi works out the little that has to be drawn again and hands it to the graphics card.</p>
 <div class="demo">
 <div><div class="window" id="win" aria-live="polite"></div>
 <div class="under"><span id="poolText"></span><div class="slots" id="slots" aria-hidden="true"></div></div></div>
@@ -71,11 +71,11 @@ ul{padding-left:20px;margin:0}li{margin-bottom:8px}a{color:var(--hot)}code{font-
 
 <section><div class="wide">
 <h2>The cost follows the change, not the size</h2>
-<p>Many toolkits describe the whole window again on each frame. Trazo keeps the window as a tree in memory, called a <em>retained tree</em>, and touches only the part that was marked. Choose how long the list is.</p>
+<p>Many toolkits describe the whole window again on each frame. Gpuzi keeps the window as a tree in memory, called a <em>retained tree</em>, and touches only the part that was marked. Choose how long the list is.</p>
 <div class="bar" id="sizes"></div>
 <div class="chart" id="cost"></div>
 <p class="say" id="costSay" style="margin-top:16px"></p>
-<p class="note">Median times on one computer, for the algorithm alone: text and layout were simulated and no graphics card was involved. They show how the cost grows. They do not compare trazo with other toolkits.</p>
+<p class="note">Median times on one computer, for the algorithm alone: text and layout were simulated and no graphics card was involved. They show how the cost grows. They do not compare gpuzi with other toolkits.</p>
 </div></section>
 
 <section class="field"><div class="wide">
@@ -140,9 +140,9 @@ ul{padding-left:20px;margin:0}li{margin-bottom:8px}a{color:var(--hot)}code{font-
 const $=i=>document.getElementById(i),st={full:false,step:0,size:1,pointer:false,late:0,local:false};
 const press=(a,b,v)=>{$(a).setAttribute('aria-pressed',!v);$(b).setAttribute('aria-pressed',v)};
 const names=['Ada: the build is green','Lin: lunch at one?','Sam: sent the photos','Ivy: call me later'];
-const base=[['The event waits','The message goes into a queue. Nothing is drawn from inside a network callback.'],['The program changes its data','Your code adds the message to its list and marks that list as changed.'],['Only the marked part is described','Trazo asks for the rows of that list again. The rest of the window is not touched.'],['Compare','Four rows are the same as before. One is new.']];
+const base=[['The event waits','The message goes into a queue. Nothing is drawn from inside a network callback.'],['The program changes its data','Your code adds the message to its list and marks that list as changed.'],['Only the marked part is described','Gpuzi asks for the rows of that list again. The rest of the window is not touched.'],['Compare','Four rows are the same as before. One is new.']];
 const ok=[['Validate','The new row needs one place. There is one free, so it fits.'],['Commit','The row, its position and its click area are published together.'],['Present','The graphics card draws the new frame and the screen shows it.']];
-const no=[['Validate','The new row needs one place and there are none. The update is refused.'],['The old picture stays','Nothing was half written, so the window still looks right and still works.'],['Wait for a change','The message is safe in your data. Trazo warns you and tries again when something changes, not on every frame.']];
+const no=[['Validate','The new row needs one place and there are none. The update is refused.'],['The old picture stays','Nothing was half written, so the window still looks right and still works.'],['Wait for a change','The message is safe in your data. Gpuzi warns you and tries again when something changes, not on every frame.']];
 function one(){
  const steps=base.concat(st.full?no:ok),s=st.step,shown=!st.full&&s>=6;
  $('win').innerHTML=names.map(n=>`<div class="row"><i></i>${n}</div>`).join('')+(shown?'<div class="row new mark"><i></i>Max: are you there?</div>':'');

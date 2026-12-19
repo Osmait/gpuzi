@@ -5,7 +5,7 @@
 //! `--samples` writes PREFIX-cpu.txt and PREFIX-gpu.txt, with one integer of nanoseconds per line.
 
 const std = @import("std");
-const trazo = @import("trazo");
+const gpuzi = @import("gpuzi");
 
 const columns = 40;
 const rectangle_count = 1_000;
@@ -57,15 +57,15 @@ const Demo = struct {
     start_ns: ?u64 = null,
     warmup: u64 = 0,
     seconds: ?u64 = null,
-    size: ?trazo.Size = null,
+    size: ?gpuzi.Size = null,
     resized: bool = false,
-    app: *trazo.App,
+    app: *gpuzi.App,
 
     fn draw(
         context: *anyopaque,
-        frame: trazo.Frame,
-        scene: *trazo.Scene,
-    ) error{SceneFull}!trazo.Wish {
+        frame: gpuzi.Frame,
+        scene: *gpuzi.Scene,
+    ) error{SceneFull}!gpuzi.Wish {
         const demo: *Demo = @ptrCast(@alignCast(context));
         demo.follow_clock(frame);
         const phase = if (demo.still) 0 else seconds_of(frame.time_ns);
@@ -83,7 +83,7 @@ const Demo = struct {
     }
 
     /// Only frames after the warm-up count, and they must all have the same size.
-    fn follow_clock(demo: *Demo, frame: trazo.Frame) void {
+    fn follow_clock(demo: *Demo, frame: gpuzi.Frame) void {
         const start = demo.start_ns orelse frame.time_ns;
         demo.start_ns = start;
         const elapsed = frame.time_ns - start;
@@ -103,7 +103,7 @@ fn seconds_of(time_ns: u64) f32 {
     return @floatCast(@as(f64, @floatFromInt(time_ns % period_ns)) / std.time.ns_per_s);
 }
 
-fn draw_cards(scene: *trazo.Scene, width: f32, height: f32, phase: f32) error{SceneFull}!void {
+fn draw_cards(scene: *gpuzi.Scene, width: f32, height: f32, phase: f32) error{SceneFull}!void {
     const card_width = width / shadow_count;
     for (0..shadow_count) |index| {
         const step: f32 = @floatFromInt(index);
@@ -122,9 +122,9 @@ fn draw_cards(scene: *trazo.Scene, width: f32, height: f32, phase: f32) error{Sc
     }
 }
 
-fn draw_grid(scene: *trazo.Scene, width: f32, height: f32, phase: f32) error{SceneFull}!void {
+fn draw_grid(scene: *gpuzi.Scene, width: f32, height: f32, phase: f32) error{SceneFull}!void {
     const margin = frame_width * 2;
-    const inside: trazo.Rect = .{
+    const inside: gpuzi.Rect = .{
         .x = margin,
         .y = margin,
         .width = @max(0, width - margin * 2),
@@ -153,7 +153,7 @@ fn draw_grid(scene: *trazo.Scene, width: f32, height: f32, phase: f32) error{Sce
     }
 }
 
-fn on_frame(times: trazo.Times) void {
+fn on_frame(times: gpuzi.Times) void {
     if (!warm) return;
     cpu.add(times.cpu_ns);
     if (times.gpu_ns) |value| gpu.add(value);
@@ -199,7 +199,7 @@ pub fn main(init: std.process.Init) !void {
     const arguments = try parse(try init.minimal.args.toSlice(arena));
     const measures = arguments.report or arguments.samples != null;
     var complaints: u32 = 0;
-    var app: trazo.App = undefined;
+    var app: gpuzi.App = undefined;
     var demo: Demo = .{
         .app = &app,
         .still = arguments.still,
@@ -207,8 +207,8 @@ pub fn main(init: std.process.Init) !void {
         .seconds = arguments.seconds,
     };
     try app.init(init.gpa, .{
-        .title = "trazo rectangles",
-        .app_id = "dev.trazo.rectangles",
+        .title = "gpuzi rectangles",
+        .app_id = "dev.gpuzi.rectangles",
         .validation = arguments.validation,
         .complaints = &complaints,
         .on_frame = if (measures) &on_frame else null,

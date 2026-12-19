@@ -1,6 +1,6 @@
 # Plan: a UI framework in Zig, in the manner of GPUI and with TigerStyle
 
-Version 2.5 · December 18, 2026 · Provisional name: **trazo**
+Version 2.5 · December 18, 2026 · Name: **gpuzi**
 
 It brings together four sources: the research report "A GPUI for Zig: feasibility, pieces and route", the
 first version of this plan, an alternative plan with two reviews by its author, and five details of a
@@ -380,7 +380,7 @@ play with from start to end, and then the details.
 | 3 · Text → **0.1-alpha** | Shaping, atlas, fallback fonts, emoji, bidirectional, line breaking | "tiếng Việt", "مرحبا" and a line that mixes them look right [G3.1]; counter installed from an external project [G3.2] |
 | 4 · Interaction → **0.1** | Focus, actions and shortcuts validated at compile time, text field, dead keys, clipboard, scroll, virtualized list, experimental layer-shell | The search tool is used entirely by keyboard [G4.1]; the bar works daily on the maintainer's desktop [G4.2] |
 | 5 · Measurement → **0.2** | IME, undo, record and replay, gui-bench and the 9 GPUI scenarios | p99 below 1 ms of CPU in cursor and scroll with 3,000 rows, or the gap published and explained [G5.1] |
-| 6 · Desktop → **0.3** | Several windows; the main screen of Upkeep ported | Upkeep in daily use with trazo [G6.1] |
+| 6 · Desktop → **0.3** | Several windows; the main screen of Upkeep ported | Upkeep in daily use with gpuzi [G6.1] |
 | 7 · Tools → **0.4** | Memory per view, inspector with the origin in the code, hot reload, time travel | Reproduce a failure, fix it and see the fix without losing the session [G7.1] |
 | 8 · Road to **1.0** | AT-SPI with Orca, portals, documentation, stable API | Two real apps in use, one by somebody else [G8.1]; two versions in a row without breaking the API [G8.2] |
 
@@ -410,14 +410,14 @@ arrived with the simulator and `BENCHMARKS.md` arrives with the first measuremen
 before the first module would soon be out of date.
 
 ```
-trazo/
+gpuzi/
 ├── build.zig  build.zig.zon  README.md  LICENSE  CHANGELOG.md  AGENTS.md
 ├── CONTRIBUTING.md  SECURITY.md  CODE_OF_CONDUCT.md  THIRD_PARTY_NOTICES.md
 ├── PLAN.md    plan/  requirements.zon  layers.zon
 ├── docs/      STYLE.md  ARCHITECTURE.md  TESTING.md  adr/  budgets/  phases/
 ├── evidence/  measurements and statements that close criteria
 ├── src/       stdx/  layout/  text/  scene/  core/  elements/  runtime/
-│              platform/  gpu/  simulator/  trazo.zig
+│              platform/  gpu/  simulator/  gpuzi.zig
 ├── tools/     tidy, plan verifier, test runner, fault injector
 ├── shaders/   GLSL and its SPIR-V; CI checks that they match
 ├── examples/  counter  search  bar
@@ -453,8 +453,9 @@ After phase 0:
 
 1. **Who writes the framework code?** [O1] Decided: the assistant writes all of it, and explains each
    phase with a page when it closes (ADR 0006).
-2. **Name, license and when to publish.** [O2] Proposal: trazo, Apache 2.0 and on closing phase 1. They
-   are needed before publishing. The name was only searched for in Zig repositories on GitHub.
+2. **Name, license and when to publish.** [O2] The name is gpuzi, decided on December 18, 2026: no
+   repository with it was found on GitHub, nor a package in Arch or the AUR. Trademarks and domains were not
+   searched. Proposal for the rest: Apache 2.0, and publishing on closing phase 1.
 
 ## 12. What nobody has checked
 

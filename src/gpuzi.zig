@@ -22,6 +22,6 @@ pub const Wish = runtime.Wish;
 pub const version: std.SemanticVersion = std.SemanticVersion.parse(options.version) catch
     @compileError("build.zig.zon has a bad version");
 
-test "trazo: the version is the one of the package" {
+test "gpuzi: the version is the one of the package" {
     try std.testing.expectEqual(0, version.major);
 }

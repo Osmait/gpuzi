@@ -331,7 +331,7 @@
                 .gap_allowed = true,
             } },
         },
-        .{ .id = "G6.1", .lock = "11dd049a", .verification = .{ .attested = .{ .phase = 6 } } },
+        .{ .id = "G6.1", .lock = "0de95a75", .verification = .{ .attested = .{ .phase = 6 } } },
         .{ .id = "G7.1", .lock = "57993e19", .verification = .{ .attested = .{ .phase = 7 } } },
         .{ .id = "G8.1", .lock = "f8ba5cac", .verification = .{ .attested = .{ .phase = 8 } } },
         .{ .id = "G8.2", .lock = "f8ba5cac", .verification = .{ .attested = .{ .phase = 8 } } },

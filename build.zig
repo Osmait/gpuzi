@@ -20,15 +20,15 @@ const faults: []const registry.Fault = @import("tests/faults.zon");
 const zig_version = "0.17.1";
 comptime {
     if (!std.mem.eql(u8, builtin.zig_version_string, zig_version)) {
-        @compileError("trazo needs Zig " ++ zig_version ++ ", not " ++ builtin.zig_version_string);
+        @compileError("gpuzi needs Zig " ++ zig_version ++ ", not " ++ builtin.zig_version_string);
     }
 }
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const trazo = create_public_module(b, target, optimize);
-    add_example(b, trazo, target, optimize);
+    const gpuzi = create_public_module(b, target, optimize);
+    add_example(b, gpuzi, target, optimize);
 
     var harness: Harness = .{ .b = b, .target = b.graph.host, .checks = .empty };
     harness.add_format();
@@ -45,7 +45,7 @@ pub fn build(b: *std.Build) void {
 
 fn add_example(
     b: *std.Build,
-    trazo: *Module,
+    gpuzi: *Module,
     target: std.Build.ResolvedTarget,
     optimize: Optimize,
 ) void {
@@ -55,7 +55,7 @@ fn add_example(
             .root_source_file = b.path("examples/rectangles.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "trazo", .module = trazo }},
+            .imports = &.{.{ .name = "gpuzi", .module = gpuzi }},
         }),
     });
     const run = b.addRunArtifact(example);
@@ -72,8 +72,8 @@ fn create_public_module(
 ) *Module {
     const options = b.addOptions();
     options.addOption([]const u8, "version", manifest.version);
-    const module = b.addModule("trazo", .{
-        .root_source_file = b.path("src/trazo.zig"),
+    const module = b.addModule("gpuzi", .{
+        .root_source_file = b.path("src/gpuzi.zig"),
         .target = target,
         .optimize = optimize,
         .imports = create_all_layers(b, target, optimize, null),
@@ -261,9 +261,9 @@ const Harness = struct {
             const faults_module = harness.create_module(faults_root, optimize, layer_modules);
             faults_module.addImport("vulkan", vulkan_bindings(b));
             const public = harness.create_public(optimize, layer_modules);
-            faults_module.addImport("trazo", public);
+            faults_module.addImport("gpuzi", public);
             harness.add_test(step, "faults", faults_module);
-            harness.add_test(step, "trazo", public);
+            harness.add_test(step, "gpuzi", public);
         }
     }
 
@@ -274,7 +274,7 @@ const Harness = struct {
     ) *Module {
         const options = harness.b.addOptions();
         options.addOption([]const u8, "version", manifest.version);
-        const root = harness.b.path("src/trazo.zig");
+        const root = harness.b.path("src/gpuzi.zig");
         const module = harness.create_module(root, optimize, imports);
         module.addImport("options", options.createModule());
         return module;

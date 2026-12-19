@@ -1,5 +1,5 @@
-const trazo = @import("trazo");
+const gpuzi = @import("gpuzi");
 
 pub fn main() !void {
-    if (trazo.version.major != 0) return error.UnexpectedVersion;
+    if (gpuzi.version.major != 0) return error.UnexpectedVersion;
 }

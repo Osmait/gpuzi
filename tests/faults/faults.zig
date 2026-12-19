@@ -4,13 +4,13 @@
 const std = @import("std");
 const gpu = @import("gpu");
 const scene = @import("scene");
-const trazo = @import("trazo");
+const gpuzi = @import("gpuzi");
 const fake_driver = @import("fake_driver.zig");
 const fake_wayland = @import("fake_wayland.zig");
 const calls = &@import("calls.zig").calls;
 
-const white: trazo.Color = .{ .red = 255, .green = 255, .blue = 255 };
-const bounds: trazo.Rect = .{ .x = 0, .y = 0, .width = 4, .height = 4 };
+const white: gpuzi.Color = .{ .red = 255, .green = 255, .blue = 255 };
+const bounds: gpuzi.Rect = .{ .x = 0, .y = 0, .width = 4, .height = 4 };
 
 /// Whether an app whose swapchain could not be created tries once more.
 var retries = false;
@@ -31,14 +31,14 @@ fn creates_swapchain() bool {
 /// A window from opening to closing: six frames, with a change of size and one of scale.
 fn run_app(allocator: std.mem.Allocator) anyerror!void {
     var drawing: Drawing = .{};
-    var app: trazo.App = undefined;
+    var app: gpuzi.App = undefined;
     try app.init(allocator, .{
         .title = "faults",
-        .app_id = "dev.trazo.faults",
+        .app_id = "dev.gpuzi.faults",
         .limits = .{ .primitives_max = 4 },
         .loader = &fake_driver.loader,
     });
-    const view: trazo.View = .{ .context = &drawing, .draw = &Drawing.draw };
+    const view: gpuzi.View = .{ .context = &drawing, .draw = &Drawing.draw };
     const result = if (app.run(view)) |_| {} else |failure| retry: {
         if (!retries or !creates_swapchain()) break :retry failure;
         retried_count += 1;
@@ -59,9 +59,9 @@ const Drawing = struct {
 
     fn draw(
         context: *anyopaque,
-        frame: trazo.Frame,
-        target: *trazo.Scene,
-    ) error{SceneFull}!trazo.Wish {
+        frame: gpuzi.Frame,
+        target: *gpuzi.Scene,
+    ) error{SceneFull}!gpuzi.Wish {
         const drawing: *Drawing = @ptrCast(@alignCast(context));
         drawing.count += 1;
         drawing.width_last = frame.geometry.size.width;

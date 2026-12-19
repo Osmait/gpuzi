@@ -23,6 +23,6 @@ Closes: nothing.
 ## Consequences
 
 - On Zig 0.17 vulkan-zig comes from a compatibility branch. Moving to 0.18 means changing the pin.
-- Whoever builds trazo needs `glslc`, also when trazo is only a dependency of their project. If that
+- Whoever builds gpuzi needs `glslc`, also when gpuzi is only a dependency of their project. If that
   turns out to be a burden, publish the compiled shaders with each version.
 - Checking the images needs the Khronos validation layer and a software driver such as lavapipe.

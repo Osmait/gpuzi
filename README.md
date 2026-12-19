@@ -1,11 +1,11 @@
-# trazo
+# gpuzi
 
 A native UI framework for Linux, written in Zig and drawn with Vulkan. State lives in entities
 outside the tree, views are described in code, and the tree is retained: the work of a frame depends
 on what changed, not on the size of the window.
 
 **Status: phase 1.** It opens a window and draws rectangles, shadows and clips. There is no text, no
-input and no layout yet. The name is provisional and no license has been chosen.
+input and no layout yet. No license has been chosen.
 
 ```sh
 zig build ci      # every check; the same command that CI runs

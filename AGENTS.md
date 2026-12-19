@@ -1,4 +1,4 @@
-# Working on trazo
+# Working on gpuzi
 
 For people and for coding agents alike.
 

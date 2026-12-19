@@ -4,6 +4,6 @@
     .fingerprint = 0x9f5785d414b44eef,
     .minimum_zig_version = "0.17.1",
     // The build puts the package here, with only the files that it publishes.
-    .dependencies = .{ .trazo = .{ .path = "../package" } },
+    .dependencies = .{ .gpuzi = .{ .path = "../package" } },
     .paths = .{ "build.zig", "build.zig.zon", "src" },
 }
