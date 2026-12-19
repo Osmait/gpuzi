@@ -33,6 +33,7 @@ When two good ideas collide, the one higher up wins.
 | `TODO(#12)`, with its issue | `todo_issue` |
 | `stdx.assert`, never `std.debug.assert` | `debug_assert` |
 | No `@setFloatMode(.optimized)` | `float_mode` |
+| What the build runs says in which folder | `run_folder` |
 | Deterministic layers do not touch the clock, files, threads or addresses | `ambient_nondeterminism` |
 | Every file is used | `dead_file` |
 | Every directory of `src/` is a layer of the table | `unknown_layer` |

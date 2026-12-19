@@ -71,6 +71,7 @@ fn check_tokens(file: File, tree: *const Ast, report: *Report) void {
             report.add(.float_mode, file.path, line_of(tree, token), note);
         }
         check_silent_catch(file, tree, token, report);
+        check_run_folder(file, tree, token, report);
         if (file.deterministic) check_ambient(file, tree, token, report);
     }
 }
@@ -85,6 +86,19 @@ fn check_ambient(file: File, tree: *const Ast, token: Ast.TokenIndex, report: *R
         if (!follows(tree, token, &.{name})) continue;
         report.add(.ambient_nondeterminism, file.path, line, "differs between two runs");
     }
+}
+
+/// A program of the build reads the folder that it is started in. Without a word about it that is
+/// the one of whoever called `zig build`, which may be another copy of the repository.
+fn check_run_folder(file: File, tree: *const Ast, token: Ast.TokenIndex, report: *Report) void {
+    const runs = follows(tree, token, &.{ ".", "addRunArtifact", "(" }) or
+        follows(tree, token, &.{ ".", "addSystemCommand", "(" });
+    if (!runs) return;
+    var end = token;
+    while (end + 3 < tree.tokens.len and tree.tokenTag(end) != .semicolon) end += 1;
+    if (follows(tree, end + 2, &.{ ".", "setCwd", "(" })) return;
+    const note = "say in which folder it runs, with `setCwd` right after";
+    report.add(.run_folder, file.path, line_of(tree, token), note);
 }
 
 /// An error dropped without a comment on its line or right above.

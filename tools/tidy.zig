@@ -23,6 +23,7 @@ pub const Rule = enum {
     todo_issue,
     debug_assert,
     float_mode,
+    run_folder,
     ambient_nondeterminism,
     // The repository as a whole, in `tidy_tree.zig`.
     file_name,

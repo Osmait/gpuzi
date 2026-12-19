@@ -69,6 +69,11 @@ const samples = std.EnumArray(Rule, Sample).init(.{
         .bad = source("fn run() void {\n    @setFloatMode(.optimized);\n}\n"),
         .good = source("fn run() void {\n    @setFloatMode(.strict);\n}\n"),
     },
+    .run_folder = .{
+        .bad = source("fn add() void {\n    const run = b.addRunArtifact(a);\n}\n"),
+        .good = source("fn add() void {\n    const run = b.addRunArtifact(a);\n" ++
+            "    run.setCwd(b.path(\".\"));\n}\n"),
+    },
     .ambient_nondeterminism = .{
         .bad = source("const Thread = std.Thread;\n"),
         .good = source("const eql = std.mem.eql;\n"),

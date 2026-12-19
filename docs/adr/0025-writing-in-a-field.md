@@ -29,6 +29,14 @@ shows where one is.
    glyphs of each frame for that would cost more than it is worth.
 9. Two presses within 400 ms and 4 units are a double one.
 
+## Why
+
+- A letter is the change that happens most often, so it must touch as little as possible. With a view of its
+  own, a field of 60 letters answers in 0.03 ms.
+- An editor without a window can be tested with thousands of random steps, and that is how the two rules of
+  point 2 stay true.
+- If the field kept its text in the app, each app would have to write again the rules of the cursor.
+
 ## Consequences
 
 - The left arrow goes to the letter before, which in Arabic is on the right. Most toolkits for Linux go by

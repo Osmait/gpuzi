@@ -13,6 +13,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const run = b.addRunArtifact(consumer);
+    run.setCwd(b.path("."));
     run.addArg("--check");
     run.expectExitCode(0);
     b.getInstallStep().dependOn(&run.step);

@@ -93,7 +93,7 @@ fn add_examples(
                 .imports = &.{.{ .name = "gpuzi", .module = gpuzi }},
             }),
         });
-        const run = b.addRunArtifact(example);
+        const run = run_here(b, example);
         run.addPassthruArgs();
         b.step(each.name, each.help).dependOn(&run.step);
         all.dependOn(&b.addInstallArtifact(example, .{}).step);
@@ -245,11 +245,19 @@ fn add_headers(
     module.addImport("libraries", headers.createModule());
 }
 
+/// In this repository, also when `zig build --build-file` is called from another one.
+fn run_here(b: *std.Build, program: *std.Build.Step.Compile) *std.Build.Step.Run {
+    const run = b.addRunArtifact(program);
+    run.setCwd(b.path("."));
+    return run;
+}
+
 /// The bindings and the compiled shaders that `src/gpu` embeds.
 fn add_gpu_imports(b: *std.Build, module: *Module) void {
     module.addImport("vulkan", vulkan_bindings(b));
     for ([_][]const u8{ "primitive.vert", "primitive.frag" }) |name| {
         const compile = b.addSystemCommand(&.{"glslc"});
+        compile.setCwd(b.path("."));
         compile.addArgs(&.{ "--target-env=vulkan1.3", "-Werror", "-O", "-o" });
         const output = compile.addOutputFileArg(b.fmt("{s}.spv", .{name}));
         compile.addFileArg(b.path(b.fmt("src/gpu/shaders/{s}", .{name})));
@@ -408,7 +416,7 @@ const Harness = struct {
 
     fn add_tidy(harness: *Harness) void {
         const b = harness.b;
-        const run = b.addRunArtifact(harness.create_tool("tidy"));
+        const run = run_here(b, harness.create_tool("tidy"));
         // It reads the whole repository, which the build cannot see.
         run.has_side_effects = true;
         run.addArg("--layers");
@@ -463,7 +471,7 @@ const Harness = struct {
             .root_module = module,
             .test_runner = .{ .path = b.path("tools/test_runner.zig"), .mode = .simple },
         });
-        const run = b.addRunArtifact(tests);
+        const run = run_here(b, tests);
         run.addArgs(&.{ "--module", name, "--ledger" });
         harness.record(run.addOutputFileArg("tests"));
         step.dependOn(&run.step);
@@ -551,7 +559,7 @@ const Harness = struct {
                 .root_module = harness.create_module(root, optimize, imports),
             });
             for (cases) |case| {
-                const run = b.addRunArtifact(program);
+                const run = run_here(b, program);
                 run.addArg(case.name);
                 run.expectStdErrMatch(case.message);
                 run.addCheck(.{ .expect_term = .{ .signal = .ABRT } });
@@ -584,28 +592,28 @@ const Harness = struct {
                 .name = "simulator",
                 .root_module = harness.create_simulator(optimize, null, ""),
             });
-            const run = b.addRunArtifact(simulator);
+            const run = run_here(b, simulator);
             run.addArgs(&.{ "run", "--seeds", "200", "--digest" });
             digest.* = run.addOutputFileArg("digest");
             if (optimize == .debug) continue;
 
-            const long = b.addRunArtifact(simulator);
+            const long = run_here(b, simulator);
             // Ten million events of each system, because G2.1 asks for that many.
             long.addArgs(&.{ "run", "--seed", "1000", "--seeds", "10000" });
             long.addArgs(&.{ "--processes", "4", "--ledger" });
             harness.record(long.addOutputFileArg("simulation"));
 
-            const replay = b.addRunArtifact(simulator);
+            const replay = run_here(b, simulator);
             replay.has_side_effects = true;
             replay.addArgs(&.{ "replay", "tests/regressions", "--ledger" });
             harness.record(replay.addOutputFileArg("regressions"));
 
-            const manual = b.addRunArtifact(simulator);
+            const manual = run_here(b, simulator);
             manual.addPassthruArgs();
             const help = "Run the simulator: -- run --seed 1 --seeds 1000 --events 1000";
             b.step("simulate", help).dependOn(&manual.step);
         }
-        const same = b.addRunArtifact(harness.create_tool("same"));
+        const same = run_here(b, harness.create_tool("same"));
         for (digests) |digest| same.addFileArg(digest);
         same.addArgs(&.{ "--check", "simulation.same_in_both_modes", "--ledger" });
         harness.record(same.addOutputFileArg("same"));
@@ -617,7 +625,7 @@ const Harness = struct {
         const mutate = harness.create_tool("mutate");
         for (faults) |fault| {
             const directory = b.fmt("src/{s}", .{fault.layer});
-            const change = b.addRunArtifact(mutate);
+            const change = run_here(b, mutate);
             change.addFileArg(b.path(b.fmt("{s}/{s}", .{ directory, fault.file })));
             const changed = change.addOutputFileArg(fault.file);
             change.addArgs(&.{ fault.find, fault.replace });
@@ -635,7 +643,7 @@ const Harness = struct {
                     .root = root,
                 }, fault.system),
             });
-            const run = b.addRunArtifact(simulator);
+            const run = run_here(b, simulator);
             run.addArgs(&.{ "expect-failure", "--system", fault.system });
             run.addArgs(&.{ "--failure", fault.failure });
             run.addArgs(&.{ "--check", b.fmt("fault.{s}", .{fault.name}), "--ledger" });
@@ -652,13 +660,13 @@ const Harness = struct {
         });
         golden.root_module.link_libc = true;
         golden.root_module.linkSystemLibrary("vulkan", .{});
-        const check = b.addRunArtifact(golden);
+        const check = run_here(b, golden);
         // It depends on the installed driver and layer, which the build cannot see.
         check.has_side_effects = true;
         check.addArgs(&.{ "check", "tests/golden", "--device", "software", "--ledger" });
         harness.record(check.addOutputFileArg("golden"));
 
-        const run = b.addRunArtifact(golden);
+        const run = run_here(b, golden);
         run.has_side_effects = true;
         run.addPassthruArgs();
         const help = "Compare with the reference images: -- check tests/golden --device software";
@@ -683,7 +691,7 @@ const Harness = struct {
             .name = "taffy",
             .root_module = harness.create_taffy(.safe),
         });
-        const check = b.addRunArtifact(taffy);
+        const check = run_here(b, taffy);
         for ([_][]const u8{ "cases", "left_out", "exact" }) |name| {
             check.addFileArg(b.path(b.fmt("tests/taffy/{s}.zon", .{name})));
         }
@@ -691,7 +699,7 @@ const Harness = struct {
         harness.record(check.addOutputFileArg("taffy"));
         b.step("taffy", "Compare the layout with the cases of Taffy").dependOn(&check.step);
 
-        const update = b.addRunArtifact(harness.create_tool("taffy_cases"));
+        const update = run_here(b, harness.create_tool("taffy_cases"));
         update.has_side_effects = true;
         update.addPassthruArgs();
         const help = "Write the cases of Taffy again: -- DIRECTORY, with its repository";
@@ -723,7 +731,7 @@ const Harness = struct {
             const path = b.path(b.fmt("tools/{s}.zig", .{name}));
             conformance.root_module.addImport(name, harness.create_module(path, .safe, &.{}));
         }
-        const check = b.addRunArtifact(conformance);
+        const check = run_here(b, conformance);
         // The build sees the name of the directory, not what is in it.
         check.has_side_effects = true;
         check.addDirectoryArg(data);
@@ -736,12 +744,12 @@ const Harness = struct {
         const properties = b.path("src/text/properties.zig");
         const imported = harness.create_module(properties, .safe, &.{});
         tool.root_module.addImport("properties", imported);
-        const make = b.addRunArtifact(tool);
+        const make = run_here(b, tool);
         make.has_side_effects = true;
         make.addDirectoryArg(data);
         const name = "src/text/unicode_tables.zig";
         const made = make.addOutputFileArg("unicode_tables.zig");
-        const same = b.addRunArtifact(harness.create_tool("same"));
+        const same = run_here(b, harness.create_tool("same"));
         same.addFileArg(made);
         same.addFileArg(b.path(name));
         same.addArgs(&.{ "--check", "text.unicode_tables", "--ledger" });
@@ -764,7 +772,7 @@ const Harness = struct {
             .name = "bar-check",
             .root_module = harness.create_module(b.path("examples/bar.zig"), .safe, &.{gpuzi}),
         });
-        const run = b.addRunArtifact(program);
+        const run = run_here(b, program);
         run.addArg("--check");
         run.addFileArg(b.path("tests/fonts/latin.ttf"));
         run.expectExitCode(0);
@@ -786,7 +794,7 @@ const Harness = struct {
             .name = "search-check",
             .root_module = harness.create_module(b.path("examples/search.zig"), .safe, &.{gpuzi}),
         });
-        const run = b.addRunArtifact(program);
+        const run = run_here(b, program);
         run.addArg("--check");
         run.addFileArg(b.path("tests/fonts/latin.ttf"));
         run.expectExitCode(0);
@@ -809,8 +817,8 @@ const Harness = struct {
         _ = files.addCopyDirectory(b.path("tests/external_consumer"), "consumer", .{});
         _ = files.addCopyFile(b.path("tests/fonts/latin.ttf"), "consumer/src/font.ttf");
         const run = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "--cache-dir" });
-        _ = run.addOutputDirectoryArg("cache");
         run.setCwd(files.getDirectory().path(b, "consumer"));
+        _ = run.addOutputDirectoryArg("cache");
         run.has_side_effects = true;
         run.expectExitCode(0);
         harness.record_step(&run.step, "external_consumer");
@@ -858,7 +866,7 @@ const Harness = struct {
             }});
             module.addImport("search", search);
             const measure = b.addExecutable(.{ .name = tool.name, .root_module = module });
-            const run = b.addRunArtifact(measure);
+            const run = run_here(b, measure);
             run.has_side_effects = true;
             run.addPassthruArgs();
             b.step(tool.name, tool.help).dependOn(&run.step);
@@ -868,7 +876,7 @@ const Harness = struct {
     fn add_plan(harness: *Harness) void {
         const b = harness.b;
         const plan = harness.create_tool("plan");
-        const digest = b.addRunArtifact(plan);
+        const digest = run_here(b, plan);
         digest.addArg("digest");
         digest.has_side_effects = true;
         digest.stdio = .inherit;
@@ -880,7 +888,7 @@ const Harness = struct {
             .{ .name = "gate", .step = "gate", .help = "List what is missing to close the phase" },
         };
         for (commands) |command| {
-            const run = b.addRunArtifact(plan);
+            const run = run_here(b, plan);
             run.addArg(command.name);
             for (harness.checks.items) |ledger| {
                 run.addArg("--ledger");
