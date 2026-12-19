@@ -6,7 +6,7 @@
 .{
     .{ .name = "stdx", .phase = 0, .implemented = true, .deterministic = false, .imports = .{} },
     .{ .name = "layout", .phase = 2, .implemented = true, .deterministic = true, .imports = .{"stdx"} },
-    .{ .name = "text", .phase = 3, .implemented = false, .deterministic = true, .imports = .{"stdx"} },
+    .{ .name = "text", .phase = 3, .implemented = true, .deterministic = true, .imports = .{"stdx"} },
     .{ .name = "scene", .phase = 1, .implemented = true, .deterministic = true, .imports = .{"stdx"} },
     .{
         .name = "core",

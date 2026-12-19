@@ -51,13 +51,31 @@ pub const Shadow = struct {
     blur: f32,
 };
 
-pub const Kind = enum(u32) { rectangle = 0, shadow = 1 };
+/// A piece of an atlas, drawn at the size it has there.
+pub const Glyph = struct {
+    bounds: Rect,
+    /// Where it is in the atlas, in whole texels.
+    source: Rect,
+    /// Tints a letter. Of a picture only its alpha counts.
+    color: Color,
+    is_picture: bool = false,
+};
+
+pub const Kind = enum(u32) {
+    rectangle = 0,
+    shadow = 1,
+    /// One byte per texel says how much of it is covered. `color` is the ink.
+    letter = 2,
+    /// A glyph with its own colors, such as an emoji.
+    picture = 3,
+};
 
 /// The instance that the GPU reads. ADR 0004 fixes its size.
 pub const Primitive = extern struct {
     bounds: [4]f32,
     clip: Clip,
-    /// Rectangle: radius and border width. Shadow: radius and blur. A glyph will use all four.
+    /// Rectangle: radius and border width. Shadow: radius and blur. Letter and picture: the corner
+    /// and the size in the atlas, in texels.
     parameters: [4]f32,
     color: Color,
     border_color: Color,
@@ -178,6 +196,21 @@ pub const Scene = struct {
         });
     }
 
+    pub fn add_glyph(scene: *Scene, glyph: Glyph) error{SceneFull}!void {
+        glyph.bounds.check();
+        glyph.source.check();
+        assert(glyph.source.x >= 0);
+        assert(glyph.source.y >= 0);
+        try scene.add(.from(glyph.bounds), .{
+            .bounds = corner_and_size(glyph.bounds),
+            .clip = scene.current_clip(),
+            .parameters = corner_and_size(glyph.source),
+            .color = glyph.color,
+            .border_color = .transparent,
+            .kind = if (glyph.is_picture) .picture else .letter,
+        });
+    }
+
     /// Adds what another scene holds, `scale` times larger. The clips of this one do not cut it.
     pub fn add_scaled(scene: *Scene, others: []const Primitive, scale: f32) error{SceneFull}!void {
         assert(std.math.isFinite(scale));
@@ -185,6 +218,8 @@ pub const Scene = struct {
         assert(scene.clip_count == 0);
         if (others.len > scene.primitives.len - scene.count) return error.SceneFull;
         for (others, scene.primitives[scene.count..][0..others.len]) |other, *primitive| {
+            // A glyph has to be drawn again at its new size, not made larger.
+            assert(other.kind == .rectangle or other.kind == .shadow);
             primitive.* = other;
             for (&primitive.bounds) |*length| length.* *= scale;
             for (&primitive.parameters) |*length| length.* *= scale;
@@ -215,6 +250,24 @@ const white: Color = .{ .red = 255, .green = 255, .blue = 255 };
 
 fn square(x: f32, y: f32, side: f32) Rectangle {
     return .{ .bounds = .{ .x = x, .y = y, .width = side, .height = side }, .color = white };
+}
+
+test "scene: a glyph says where it goes and where it comes from" {
+    var scene: Scene = try .init(std.testing.allocator, 2);
+    defer scene.deinit(std.testing.allocator);
+    const bounds: Rect = .{ .x = 1, .y = 2, .width = 7, .height = 9 };
+    const source: Rect = .{ .x = 30, .y = 40, .width = 7, .height = 9 };
+    try scene.add_glyph(.{ .bounds = bounds, .source = source, .color = white });
+    try scene.add_glyph(.{
+        .bounds = bounds,
+        .source = source,
+        .color = white,
+        .is_picture = true,
+    });
+    try std.testing.expectEqual([4]f32{ 1, 2, 7, 9 }, scene.items()[0].bounds);
+    try std.testing.expectEqual([4]f32{ 30, 40, 7, 9 }, scene.items()[0].parameters);
+    try std.testing.expectEqual(.letter, scene.items()[0].kind);
+    try std.testing.expectEqual(.picture, scene.items()[1].kind);
 }
 
 test "scene: what another one holds is added larger, whole or not at all" {
