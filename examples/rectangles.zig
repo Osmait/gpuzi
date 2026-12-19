@@ -9,6 +9,9 @@ const gpuzi = @import("gpuzi");
 
 const columns = 40;
 const rectangle_count = 1_000;
+const no_desktop =
+    "No Wayland desktop answers. Is WAYLAND_DISPLAY set in this terminal? " ++
+    "`systemctl --user show-environment` may list its value.";
 const shadow_count = 10;
 const samples_max = 1 << 15;
 const frame_width = 6;
@@ -206,13 +209,16 @@ pub fn main(init: std.process.Init) !void {
         .warmup = arguments.warmup,
         .seconds = arguments.seconds,
     };
-    try app.init(init.gpa, .{
+    app.init(init.gpa, .{
         .title = "gpuzi rectangles",
         .app_id = "dev.gpuzi.rectangles",
         .validation = arguments.validation,
         .complaints = &complaints,
         .on_frame = if (measures) &on_frame else null,
-    });
+    }) catch |failure| {
+        if (failure == error.ConnectFailed) std.debug.print("{s}\n", .{no_desktop});
+        return failure;
+    };
     const result = app.run(.{ .context = &demo, .draw = &Demo.draw });
     app.deinit();
     try result;

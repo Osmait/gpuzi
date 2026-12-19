@@ -1,0 +1,9 @@
+.{
+    .commit = "1b15cf97e60ee6e3929bd382015c5a539464f252",
+    .source_digest = "7e9fdd9562a227603b14d841a6a26611",
+    .date = "2026-12-18",
+    .claim = .{ .attested = .{
+        .by = "Osmait",
+        .statement = "Asked whether the rectangles example, in a floating window on Hyprland 0.57.2, showed flicker, black areas, remains at the edges or deformed shapes while resizing it: it looks fine.",
+    } },
+}
