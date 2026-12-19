@@ -229,3 +229,26 @@ test "lines: a line without end is cut" {
     const longer = store.add(&glyphs);
     try testing.expectEqual(2, count(store.cursor(longer), 10));
 }
+
+test "lines: the width of a text is enough for it at every size of letter" {
+    var store: GlyphStore = try .init(testing.allocator, 64);
+    defer store.deinit(testing.allocator);
+    var glyphs: [40]Glyph = undefined;
+    for (&glyphs, 1..) |*glyph, index| glyph.* = .{
+        .name = .{ .index = 1, .font = 0 },
+        // Not a number that a float can have, so every sum is rounded.
+        .advance = 0.1 * @as(f32, @floatFromInt(index % 7 + 1)),
+        .x = 0,
+        .y = 0,
+        .flags = .{ .may_end = index % 5 == 0 },
+        .level = 0,
+    };
+    const start = store.cursor(store.add(&glyphs));
+    for (1..500) |number| {
+        const size = @as(f32, @floatFromInt(number)) / 7;
+        // To the units of the app, inside a box with padding, and back, as the layout does.
+        const padding = 3.3;
+        const box = widths(start).max * size + padding;
+        try testing.expectEqual(1, count(start, (box - padding) / size));
+    }
+}
