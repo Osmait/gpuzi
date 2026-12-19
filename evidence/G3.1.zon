@@ -1,0 +1,9 @@
+.{
+    .commit = "00c4ab06975c36641ea4e14ee8d335326d2d6b17",
+    .source_digest = "2b5f947b628994d8041ea543dee5b635",
+    .date = "2026-12-19",
+    .claim = .{ .attested = .{
+        .by = "Osmait",
+        .statement = "Asked whether \"tiếng Việt\", \"مرحبا\" and the line that mixes them look right in the counter example, on Hyprland 0.57.2 with screens of scale 1, and whether the letters look sharp or blurry: it looks fine.",
+    } },
+}
