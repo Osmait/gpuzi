@@ -4,6 +4,8 @@
 //! It answers like a compositor: configures the window, takes each frame, changes the size and the
 //! scale, and finally asks to close. A still app is asked to close after a while.
 //!
+//! Its mouse enters, presses and releases, turns the wheel, and is unplugged and plugged again.
+//!
 //! It can also be hostile: then it sends sizes and scales that make no sense, again and again.
 
 const std = @import("std");
@@ -14,6 +16,8 @@ const proxies_max = 128;
 const commits_before_resize = 2;
 const commits_before_scale = 4;
 const rounds_before_close = 60;
+/// Enough to finish before the app is asked to close.
+const mouse_turns_per_round = 2;
 /// Bits of a signed number: zero, one, the largest, the smallest and minus one.
 const hostile_sizes = [_]u32{ 0, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff };
 const hostile_scales = [_]u32{ 0, 0xffff_ffff, 1, 120 };
@@ -47,6 +51,8 @@ pub const Compositor = struct {
     width: u32 = 0,
     /// Since the last commit.
     rounds: u32 = 0,
+    /// How many of the turns of the mouse have passed.
+    mouse_turn: u32 = 0,
     hostile: bool = false,
     commits_before_close: u32 = 6,
 
@@ -97,6 +103,7 @@ fn send(proxy: *Proxy, opcode: u32, arguments: []const Argument) void {
 
 fn deliver() void {
     compositor.rounds += 1;
+    for (0..mouse_turns_per_round) |_| move_mouse();
     if (compositor.hostile) torment();
     if (!compositor.announced) {
         if (find("wl_registry")) |registry| announce(registry);
@@ -114,6 +121,38 @@ fn deliver() void {
     // The first commit has no content, so no frame belongs to it.
     if (compositor.commit_count > 1) {
         if (find("wl_callback")) |callback| send(callback, 0, &.{.{ .number = 0 }});
+    }
+}
+
+fn move_mouse() void {
+    const seat = find("wl_seat") orelse return;
+    const unplugged = 0;
+    const plugged = 1;
+    const left = 0x110;
+    defer compositor.mouse_turn += 1;
+    switch (compositor.mouse_turn) {
+        0, 8 => send(seat, 0, &.{.{ .number = plugged }}),
+        7 => send(seat, 0, &.{.{ .number = unplugged }}),
+        else => {},
+    }
+    const pointer = find("wl_pointer") orelse return;
+    const surface: Argument = .{ .pointer = pointer };
+    const serial: Argument = .{ .number = 1 };
+    const time: Argument = .{ .number = 0 };
+    // Numbers with 8 bits after the point.
+    const place: Argument = .{ .number = 2 * 256 + 128 };
+    switch (compositor.mouse_turn) {
+        1, 9 => send(pointer, 0, &.{ serial, surface, place, place }),
+        2 => send(pointer, 2, &.{ time, place, place }),
+        3, 4 => |turn| send(pointer, 3, &.{
+            serial, time, .{ .number = left }, .{ .number = @intFromBool(turn == 3) },
+        }),
+        // Both axes before the event that says that they belong together.
+        5 => for (0..2) |axis| {
+            send(pointer, 4, &.{ time, .{ .number = @intCast(axis) }, place });
+        },
+        6 => send(pointer, 5, &.{}),
+        else => {},
     }
 }
 
@@ -135,6 +174,7 @@ fn announce(registry: *Proxy) void {
         "xdg_wm_base",
         "wp_viewporter",
         "wp_fractional_scale_manager_v1",
+        "wp_cursor_shape_manager_v1",
     };
     for (globals, 1..) |name, number| send(registry, 0, &.{
         .{ .number = @intCast(number) },

@@ -45,7 +45,11 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
         .loader = &fake_driver.loader,
     });
     calls.running = true;
-    const view: gpuzi.View = .{ .context = &drawing, .draw = &Drawing.draw };
+    const view: gpuzi.View = .{
+        .context = &drawing,
+        .draw = &Drawing.draw,
+        .input = &Drawing.receive,
+    };
     const result = if (app.run(view)) |_| {} else |failure| retry: {
         if (!retries or !creates_swapchain()) break :retry failure;
         retried_count += 1;
@@ -60,9 +64,25 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
     if (fake_wayland.compositor.hostile or wish == .rest) return;
     if (drawing.count < 4) return error.AppDrewTooLittle;
     if (drawing.width_last != 450) return error.AppMissedTheSize;
+    try std.testing.expectEqualSlices(gpuzi.Input, &mouse_expected, drawing.heard_slice());
 }
 
+const place: gpuzi.Point = .{ .x = 2.5, .y = 2.5 };
+
+/// What the mouse of the fake compositor does, as the app should hear it.
+const mouse_expected = [_]gpuzi.Input{
+    .{ .pointer_entered = place },
+    .{ .pointer_moved = place },
+    .{ .button_pressed = .left },
+    .{ .button_released = .left },
+    .{ .scrolled = place },
+    .pointer_left,
+    .{ .pointer_entered = place },
+};
+
 const Drawing = struct {
+    heard: [16]gpuzi.Input = undefined,
+    heard_count: u32 = 0,
     count: u32 = 0,
     width_last: u32 = 0,
     size_max: u32 = 0,
@@ -80,6 +100,19 @@ const Drawing = struct {
         drawing.size_max = @max(drawing.size_max, size.width, size.height);
         try target.add_rectangle(.{ .bounds = bounds, .color = white });
         return drawing.wish;
+    }
+
+    fn receive(context: *anyopaque, event: gpuzi.InputEvent) gpuzi.Reaction {
+        const drawing: *Drawing = @ptrCast(@alignCast(context));
+        if (drawing.heard_count < drawing.heard.len) {
+            drawing.heard[drawing.heard_count] = event.input;
+            drawing.heard_count += 1;
+        }
+        return .same;
+    }
+
+    fn heard_slice(drawing: *const Drawing) []const gpuzi.Input {
+        return drawing.heard[0..drawing.heard_count];
     }
 };
 

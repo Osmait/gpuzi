@@ -132,10 +132,17 @@ fn add_platform_imports(b: *std.Build, module: *Module) void {
     scanner.addSystemProtocol("stable/xdg-shell/xdg-shell.xml");
     scanner.addSystemProtocol("stable/viewporter/viewporter.xml");
     scanner.addSystemProtocol("staging/fractional-scale/fractional-scale-v1.xml");
+    // The shapes of the cursor mention the tablets. Newer packages also have them as stable, and
+    // only this path is in all of them.
+    scanner.addSystemProtocol("unstable/tablet/tablet-unstable-v2.xml");
+    scanner.addSystemProtocol("staging/cursor-shape/cursor-shape-v1.xml");
     scanner.generate("wl_compositor", 4);
+    scanner.generate("wl_seat", 5);
     scanner.generate("xdg_wm_base", 1);
     scanner.generate("wp_viewporter", 1);
     scanner.generate("wp_fractional_scale_manager_v1", 1);
+    scanner.generate("zwp_tablet_manager_v2", 1);
+    scanner.generate("wp_cursor_shape_manager_v1", 1);
     const bindings = b.createModule(.{ .root_source_file = scanner.result });
     module.addImport("wayland", bindings);
     module.link_libc = true;

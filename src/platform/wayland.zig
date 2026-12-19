@@ -7,6 +7,7 @@ const stdx = @import("stdx");
 const Event = @import("event.zig").Event;
 const EventQueue = @import("event.zig").EventQueue;
 const Geometry = @import("event.zig").Geometry;
+const Pointer = @import("pointer.zig").Pointer;
 const Size = @import("event.zig").Size;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
@@ -24,6 +25,10 @@ pub const WaylandWindow = struct {
     wm_base: ?*xdg.WmBase = null,
     viewporter: ?*wp.Viewporter = null,
     scale_manager: ?*wp.FractionalScaleManagerV1 = null,
+    shapes: ?*wp.CursorShapeManagerV1 = null,
+    seat: ?*wl.Seat = null,
+    /// Owns the seat from the moment it exists. Null without one, and then nobody clicks.
+    pointer: ?Pointer = null,
     surface: ?*wl.Surface = null,
     viewport: ?*wp.Viewport = null,
     scale: ?*wp.FractionalScaleV1 = null,
@@ -61,12 +66,13 @@ pub const WaylandWindow = struct {
         window.registry = try display.getRegistry();
         window.registry.?.setListener(*WaylandWindow, on_registry, window);
         if (display.roundtrip() != .SUCCESS) return error.ConnectionLost;
-        if (window.out_of_memory) return error.OutOfMemory;
+        try window.check_memory();
         try window.init_surface(options);
         window.surface.?.commit();
         for (0..start_rounds_max) |_| {
             if (window.serial != null) return;
             if (display.roundtrip() != .SUCCESS) return error.ConnectionLost;
+            try window.check_memory();
         }
         return error.CompositorDoesNotAnswer;
     }
@@ -91,11 +97,18 @@ pub const WaylandWindow = struct {
         window.toplevel.?.setListener(*WaylandWindow, on_toplevel, window);
         window.toplevel.?.setTitle(options.title);
         window.toplevel.?.setAppId(options.app_id);
+        const seat = window.seat orelse return;
+        window.pointer = .{ .queue = window.queue, .seat = seat, .shapes = window.shapes };
+        window.seat = null;
+        window.pointer.?.listen();
     }
 
     /// Also cleans up an `init` that stopped half way. The inside goes before the outside.
     pub fn deinit(window: *WaylandWindow) void {
         if (window.frame) |frame| frame.destroy();
+        if (window.pointer) |*pointer| pointer.deinit();
+        if (window.seat) |seat| seat.release();
+        if (window.shapes) |shapes| shapes.destroy();
         if (window.toplevel) |toplevel| toplevel.destroy();
         if (window.xdg_surface) |xdg_surface| xdg_surface.destroy();
         if (window.scale) |scale| scale.destroy();
@@ -125,12 +138,20 @@ pub const WaylandWindow = struct {
         return asked.bounded().?;
     }
 
+    /// Callbacks cannot return an error, so whoever called them asks afterwards.
+    fn check_memory(window: *const WaylandWindow) !void {
+        if (window.out_of_memory) return error.OutOfMemory;
+        const pointer = window.pointer orelse return;
+        if (pointer.out_of_memory) return error.OutOfMemory;
+    }
+
     /// Returns once something arrives, or after the timeout. Null waits for as long as it takes.
     pub fn wait(window: *WaylandWindow, timeout_ms: ?u31) !void {
         const display = window.display;
         // Ends because each turn empties what is already here.
         while (!display.prepareRead()) {
             if (display.dispatchPending() != .SUCCESS) return error.ConnectionLost;
+            try window.check_memory();
             if (window.queue.count > 0) return;
         }
         // What does not fit now leaves with the next call.
@@ -148,6 +169,7 @@ pub const WaylandWindow = struct {
             display.cancelRead();
         }
         if (display.dispatchPending() != .SUCCESS) return error.ConnectionLost;
+        try window.check_memory();
     }
 
     /// What has to reach the screen together with the next frame. Presenting it commits.
@@ -182,9 +204,11 @@ pub const WaylandWindow = struct {
             .global_remove => return,
         };
         window.bind_global(registry, global, wl.Compositor, 4, &window.compositor);
+        window.bind_global(registry, global, wl.Seat, 5, &window.seat);
         window.bind_global(registry, global, xdg.WmBase, 1, &window.wm_base);
         window.bind_global(registry, global, wp.Viewporter, 1, &window.viewporter);
         window.bind_global(registry, global, wp.FractionalScaleManagerV1, 1, &window.scale_manager);
+        window.bind_global(registry, global, wp.CursorShapeManagerV1, 1, &window.shapes);
     }
 
     fn bind_global(
