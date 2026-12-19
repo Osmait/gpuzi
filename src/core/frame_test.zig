@@ -336,16 +336,16 @@ test "frame: every failed allocation of init is reported and leaks nothing" {
     try testing.checkAllAllocationFailures(testing.allocator, attempt.run, .{});
 }
 
-test "frame: the scene is inside the budget of the phase, and the rest grows no further" {
+test "frame: the default limits stay inside the budget" {
     var frame: Frame = try .init(testing.allocator, .{}, .{});
     defer frame.deinit(testing.allocator);
     try testing.expect(std.mem.sliceAsBytes(frame.scene.primitives).len <= 512 << 10);
-    // These two are NOT inside it: both should fit in 4 MiB, the nodes together with what the
-    // layout engine keeps. ADR 0014 has the numbers. This only stops them from getting worse.
-    try testing.expect(@sizeOf(@import("tree.zig").Node) <= 216);
+    const engine_bytes = 116;
+    const node_bytes = @sizeOf(@import("tree.zig").Node) + engine_bytes;
+    try testing.expect(node_bytes * @as(u64, frame.limits.nodes) <= 6 << 20);
     const described = std.mem.sliceAsBytes(frame.update.builder.described).len +
         std.mem.sliceAsBytes(frame.update.items).len;
-    try testing.expect(described <= 280 * @as(u64, frame.limits.descriptions));
+    try testing.expect(described <= 6 << 20);
 }
 
 test "frame: a wrong number refuses the frame, and correcting it goes on" {

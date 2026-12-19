@@ -8,8 +8,8 @@ belongs to `Limits`, so an app can ask for less.
 
 | Resource | How it is worked out | Estimate | Limit | Measured |
 | --- | --- | --- | --- | --- |
-| Retained nodes | 16,384 × 200 B | 3.1 MiB | 4 MiB | **5.9 MiB, over** |
-| Elements described in one frame | All the nodes in the worst case, 16,384 × 128 B | 2 MiB | 4 MiB | **4.4 MiB, over** |
+| Retained nodes | 16,384 × 200 B | 3.1 MiB | 6 MiB, was 4 | 5.2 MiB |
+| Elements described in one frame | All the nodes in the worst case, 16,384 × 128 B | 2 MiB | 6 MiB, was 4 | 4.4 MiB |
 | Shapes kept on our side | 8,192 × 64 B | 512 KiB | 512 KiB | 512 KiB |
 | Event queue | 1,024 × 64 B | 64 KiB | 64 KiB | 40 KiB |
 | Our memory after `init` | Nothing is reserved [G2.2] | 0 B | 0 B | 0 B |
@@ -30,9 +30,9 @@ nodes per row and 12,001 in all.
 
 ## What the measurements say
 
-- **Two rows are over their limit.** A style takes 152 bytes, and the estimate had 200 for the whole node.
-  The layout engine had a second copy of it. Without that copy a node went from 532 bytes to 380. ADR 0014
-  has the detail.
+- **Two rows passed their first limit, of 4 MiB.** It came from a guess of 200 bytes for a node, and the
+  style alone takes 152. On 2026-12-19 the maintainer agreed to 6 MiB. Before that, a node went from 532
+  bytes to 332, by not keeping styles twice and by packing them. ADR 0014 has the detail.
 - The budget did not foresee the copies of the hit areas, which take 1.5 MiB. A whole window reserves 14.8
   MiB with the default limits, without the GPU.
 - Nothing here was drawn. How long the GPU takes was measured in phase 1.

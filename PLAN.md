@@ -199,7 +199,7 @@ Worked out by hand for a large window, not measured:
 
 | Resource | Count | Memory |
 | --- | --- | --- |
-| Nodes | 16,384 × 200 B | 3.1 MiB |
+| Nodes, as measured in phase 2 | 16,384 × 332 B | 5.2 MiB |
 | Primitives | 65,536 × 64 B × 3 frames in flight | 12 MiB |
 | Glyph atlas | 2048 × 2048, 1 byte | 4 MiB |
 | Color atlas | 1024 × 1024, 4 bytes | 4 MiB |
