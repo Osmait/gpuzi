@@ -178,6 +178,26 @@ pub const Scene = struct {
         });
     }
 
+    /// Adds what another scene holds, `scale` times larger. The clips of this one do not cut it.
+    pub fn add_scaled(scene: *Scene, others: []const Primitive, scale: f32) error{SceneFull}!void {
+        assert(std.math.isFinite(scale));
+        assert(scale > 0);
+        assert(scene.clip_count == 0);
+        if (others.len > scene.primitives.len - scene.count) return error.SceneFull;
+        for (others, scene.primitives[scene.count..][0..others.len]) |other, *primitive| {
+            primitive.* = other;
+            for (&primitive.bounds) |*length| length.* *= scale;
+            for (&primitive.parameters) |*length| length.* *= scale;
+            primitive.clip = .{
+                .left = other.clip.left * scale,
+                .top = other.clip.top * scale,
+                .right = other.clip.right * scale,
+                .bottom = other.clip.bottom * scale,
+            };
+        }
+        scene.count += @intCast(others.len);
+    }
+
     /// `reach` is everything the primitive can paint. What cannot be seen takes no place.
     fn add(scene: *Scene, reach: Clip, primitive: Primitive) error{SceneFull}!void {
         if (reach.intersect(primitive.clip).is_empty()) return;
@@ -195,6 +215,31 @@ const white: Color = .{ .red = 255, .green = 255, .blue = 255 };
 
 fn square(x: f32, y: f32, side: f32) Rectangle {
     return .{ .bounds = .{ .x = x, .y = y, .width = side, .height = side }, .color = white };
+}
+
+test "scene: what another one holds is added larger, whole or not at all" {
+    var first: Scene = try .init(std.testing.allocator, 2);
+    defer first.deinit(std.testing.allocator);
+    first.push_clip(.{ .x = 0, .y = 1, .width = 10, .height = 10 });
+    try first.add_rectangle(.{
+        .bounds = .{ .x = 1, .y = 2, .width = 3, .height = 4 },
+        .color = white,
+        .radius = 2,
+        .border_width = 1,
+    });
+    first.pop_clip();
+    var second: Scene = try .init(std.testing.allocator, 3);
+    defer second.deinit(std.testing.allocator);
+    try second.add_rectangle(square(0, 0, 1));
+    try second.add_scaled(first.items(), 1.5);
+    const added = second.items()[1];
+    try std.testing.expectEqual([4]f32{ 1.5, 3, 4.5, 6 }, added.bounds);
+    try std.testing.expectEqual([4]f32{ 3, 1.5, 0, 0 }, added.parameters);
+    const clip: Clip = .{ .left = 0, .top = 1.5, .right = 15, .bottom = 16.5 };
+    try std.testing.expectEqual(clip, added.clip);
+    try second.add_scaled(first.items(), 1);
+    try std.testing.expectError(error.SceneFull, second.add_scaled(first.items(), 1));
+    try std.testing.expectEqual(3, second.items().len);
 }
 
 test "scene: empty, exactly full and one too many" {

@@ -42,6 +42,14 @@ pub const InputEvent = struct {
     state: *const platform.InputState,
 };
 
+/// What became of a frame that was drawn.
+pub const Outcome = enum {
+    /// The compositor took it. From now on it is what the user is looking at.
+    taken,
+    /// Nobody will see it, and `draw` is called again.
+    lost,
+};
+
 /// What the app draws and how it reacts. `context` is whatever it needs to do so.
 pub const View = struct {
     context: *anyopaque,
@@ -49,6 +57,9 @@ pub const View = struct {
     draw: *const fn (*anyopaque, Frame, *scene.Scene) error{SceneFull}!Wish,
     /// Null for an app that only shows something.
     input: ?*const fn (*anyopaque, InputEvent) Reaction = null,
+    /// Called once for each `draw`, before the next one. Only the last frame before closing may go
+    /// without it. For an app that has to know what is on the screen.
+    outcome: ?*const fn (*anyopaque, Outcome) void = null,
 };
 
 pub const Times = struct { cpu_ns: u64, gpu_ns: ?u64 };
@@ -72,6 +83,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         input: platform.InputState = .{},
         /// From showing a frame until the compositor takes it.
         frame_pending: bool = false,
+        /// The compositor also answers for a frame that was lost, and that is not news.
+        pending_is_lost: bool = false,
         needs_frame: bool = true,
         closing: bool = false,
 
@@ -118,6 +131,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     if (!loop.frame_pending) return;
                     loop.frame_pending = false;
                     loop.target.taken();
+                    if (!loop.pending_is_lost) tell(view, .taken);
                 },
                 .close_requested => loop.closing = true,
                 .input => |input| loop.handle_input(view, input),
@@ -147,12 +161,21 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             loop.frame_pending = true;
             const items = loop.content.items();
             const shown = try loop.target.finish(started, loop.background, items);
-            if (!shown) loop.window.commit();
+            loop.pending_is_lost = !shown;
+            if (!shown) {
+                loop.window.commit();
+                tell(view, .lost);
+            }
             loop.needs_frame = wish == .animate or !shown;
             if (loop.on_frame) |on_frame| on_frame(.{
                 .cpu_ns = loop.clock() - begin_ns,
                 .gpu_ns = loop.target.take_duration_ns(),
             });
+        }
+
+        fn tell(view: View, outcome: Outcome) void {
+            const hear = view.outcome orelse return;
+            hear(view.context, outcome);
         }
 
         fn clock(loop: *const Self) u64 {
@@ -180,6 +203,8 @@ const Harness = struct {
     recovery_count: u32 = 0,
     events_per_turn: u32 = events_per_turn_max,
     input_count: u32 = 0,
+    taken_count: u32 = 0,
+    lost_count: u32 = 0,
     /// How many events the app had seen when it drew each of its first frames.
     seen: [8]u32 = @splat(0),
 
@@ -208,7 +233,15 @@ const Harness = struct {
         };
         defer harness.shown_count = harness.target.frame_count;
         defer harness.recovery_count = harness.target.recovery_count;
-        try loop.run(.{ .context = harness, .draw = &draw, .input = &receive });
+        const view: View = .{
+            .context = harness,
+            .draw = &draw,
+            .input = &receive,
+            .outcome = &hear,
+        };
+        try loop.run(view);
+        const heard = harness.taken_count + harness.lost_count;
+        try std.testing.expect(harness.draw_count - heard <= 1);
         const last = harness.last orelse return error.NothingDrawn;
         // What was shown is what the app asked for, with the size it was told.
         try std.testing.expectEqual(1, harness.target.items().len);
@@ -222,6 +255,8 @@ const Harness = struct {
         if (harness.draw_count < harness.seen.len) {
             harness.seen[harness.draw_count] = harness.input_count;
         }
+        // The app knows what became of every earlier frame.
+        assert(harness.draw_count == harness.taken_count + harness.lost_count);
         harness.draw_count += 1;
         harness.last = frame;
         const width: f32 = @floatFromInt(frame.geometry.size.width);
@@ -230,6 +265,14 @@ const Harness = struct {
             .color = .{ .red = 1, .green = 2, .blue = 3 },
         });
         return harness.wish;
+    }
+
+    fn hear(context: *anyopaque, outcome: Outcome) void {
+        const harness: *Harness = @ptrCast(@alignCast(context));
+        switch (outcome) {
+            .taken => harness.taken_count += 1,
+            .lost => harness.lost_count += 1,
+        }
     }
 
     fn receive(context: *anyopaque, event: InputEvent) Reaction {
@@ -286,6 +329,8 @@ test "loop: a frame that was lost is drawn again, once" {
     try harness.run(&script);
     try std.testing.expectEqual(2, harness.draw_count);
     try std.testing.expectEqual(1, harness.shown_count);
+    try std.testing.expectEqual(1, harness.lost_count);
+    try std.testing.expectEqual(1, harness.taken_count);
 }
 
 test "loop: a turn handles a limited number of events, and draws before the rest" {
