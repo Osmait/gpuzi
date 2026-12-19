@@ -11,6 +11,7 @@ const extensions_max = 8;
 const messages_printed_max = 5;
 
 const validation_layer = "VK_LAYER_KHRONOS_validation";
+const layer_extensions_max = 32;
 const yes: vk.Bool32 = .true;
 /// Also look for commands that use the same memory without waiting for each other. Without the
 /// second one, what a shader reads does not count.
@@ -28,6 +29,12 @@ fn turned_on(name: [*:0]const u8) vk.LayerSettingEXT {
         .p_values = &yes,
     };
 }
+
+/// How older layers are asked for the same. They always count what a shader reads.
+const validation_features: vk.ValidationFeaturesEXT = .{
+    .enabled_validation_feature_count = 1,
+    .p_enabled_validation_features = &.{.synchronization_validation_ext},
+};
 
 /// `maintenance1` tells when the compositor is done with an image. Without it, one can only guess
 /// when a swapchain may be destroyed.
@@ -123,9 +130,13 @@ pub const Device = struct {
         const layers = [_][*:0]const u8{validation_layer};
         var extensions: [extensions_max][*:0]const u8 = undefined;
         var extension_count: u32 = 0;
+        const takes_settings = options.validation and try layer_takes_settings(&base);
         if (options.validation) {
             extensions[0] = vk.instance_extensions.ext_debug_utils.name;
-            extensions[1] = vk.instance_extensions.ext_layer_settings.name;
+            extensions[1] = if (takes_settings)
+                vk.instance_extensions.ext_layer_settings.name
+            else
+                vk.instance_extensions.ext_validation_features.name;
             extension_count += 2;
         }
         if (options.display != null) {
@@ -141,8 +152,11 @@ pub const Device = struct {
             .setting_count = validation_settings.len,
             .p_settings = &validation_settings,
         };
+        var features = validation_features;
+        features.p_next = &messenger;
+        const asked: *const anyopaque = if (takes_settings) &settings else &features;
         const handle = try base.createInstance(&.{
-            .p_next = if (options.validation) &settings else null,
+            .p_next = if (options.validation) asked else null,
             .p_application_info = &.{
                 .application_version = 0,
                 .engine_version = 0,
@@ -160,6 +174,18 @@ pub const Device = struct {
         if (options.validation) {
             device.messenger = try device.instance.createDebugUtilsMessengerEXT(&messenger, null);
         }
+    }
+
+    /// The layer of some distributions is from before `VK_EXT_layer_settings`.
+    fn layer_takes_settings(base: *const vk.BaseWrapper) !bool {
+        var list: [layer_extensions_max]vk.ExtensionProperties = undefined;
+        var count: u32 = list.len;
+        _ = try base.enumerateInstanceExtensionProperties(validation_layer, &count, &list);
+        const wanted = vk.instance_extensions.ext_layer_settings.name;
+        for (list[0..count]) |extension| {
+            if (std.mem.eql(u8, std.mem.sliceTo(&extension.extension_name, 0), wanted)) return true;
+        }
+        return false;
     }
 
     fn deinit_instance(device: *Device) void {

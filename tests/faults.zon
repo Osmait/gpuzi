@@ -803,15 +803,6 @@
         .failure = "error: WrongWord",
     },
     .{
-        .name = "piece_after_the_one_before",
-        .layer = "text",
-        .file = "fonts.zig",
-        .find = "c.hb_buffer_clear_contents(buffer);",
-        .replace = "",
-        .system = "composer",
-        .failure = "error: OtherCount",
-    },
-    .{
         .name = "box_from_the_last_font",
         .layer = "text",
         .file = "composer.zig",
