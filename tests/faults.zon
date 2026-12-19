@@ -809,6 +809,15 @@
         .find = "c.hb_buffer_clear_contents(buffer);",
         .replace = "",
         .system = "composer",
+        .failure = "error: OtherCount",
+    },
+    .{
+        .name = "box_from_the_last_font",
+        .layer = "text",
+        .file = "composer.zig",
+        .find = "answer.* = .{ .wanted = wanted, .font = composer.open_for(wanted) orelse first };\n        return answer.font;",
+        .replace = "_ = answer.font;\n        return composer.open_for(wanted) orelse composer.opened[composer.opened_count - 1].font;",
+        .system = "composer",
         .failure = "error: TextChangedByItself",
     },
     .{
