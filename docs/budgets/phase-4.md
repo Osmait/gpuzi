@@ -15,11 +15,11 @@ characters, and a bar that stays open for days. Every limit belongs to `Limits`,
 | Text that arrives from the clipboard | Read in pieces of 64 KiB. What is longer is refused, not cut | 1 MiB | 1 MiB | 1 MiB, reserved whole |
 | Texts copied here, until others ask for them | One for the clipboard and one for the middle button. Not in the first budget | None | 2 MiB | 2 MiB, reserved whole |
 | Rows of a list that exist | Those that can be seen and a few more, whatever the length of the list | 60 rows | 256 rows | Not measured. Twice the height of the window at most |
-| Our memory after `init` | Nothing is reserved. xkbcommon asks for some when the keyboard changes, which needs a written exception | 0 B | 0 B | |
+| Our memory after `init` | Nothing is reserved. xkbcommon asks for some when the keyboard changes, which needs a written exception | 0 B | 0 B | Not measured |
 | CPU, a letter in a field | Shaping one line of 60 letters and painting the window | Below 0.5 ms | 1 ms | 0.03 ms |
 | CPU, a letter in the search tool | The same, going over 3,000 records, and some 20 new rows | Below 1.5 ms | 6.06 ms | 0.49 ms |
 | CPU, one step of scroll in a list of 100,000 rows | S3 took 430 ns without real layout or text. One or two new rows, and the window is painted | Below 0.5 ms | 1 ms | 0.17 ms |
-| Processor of the bar at rest | It wakes up when the minute or the workspace changes | Below 0.1% | 1% | |
+| Processor of the bar at rest | It wakes up when the minute or the workspace changes | Below 0.1% | 1% | Below 0.01%, with the threads of the driver |
 
 The CPU times are the p99 of `zig build measure-typing` on 2026-12-19, from the event to the instances for the
 GPU, in a window of 1280 x 1080. Other programs were working on the computer.
@@ -32,6 +32,10 @@ GPU, in a window of 1280 x 1080. Other programs were working on the computer.
 | One row down in the search tool | 0.07 ms | 0.22 ms |
 | One step of the wheel, 100,000 rows | 0.08 ms | 0.17 ms |
 | A jump to rows that were never seen | 0.42 ms | 0.49 ms |
+
+The bar ran for 185 s on a screen without a monitor, in a Hyprland of its own, while the minute changed three
+times and nothing else did. Its thread used 1.5 ms of processor, and all those of the driver less than 8 ms
+since they started. It is one run, and not the protocol of K14.
 
 ## What the measurements say
 

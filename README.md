@@ -5,23 +5,26 @@ outside the tree, views are described in code, and the tree is retained: the wor
 on what changed, not on the size of the window.
 
 **Status: phase 4.** It opens a window, places boxes with the rules of flexbox, keeps the state of the
-app in entities, answers to the mouse and writes text in any direction. It hears
-the keyboard, and copies and pastes, but there is no field to write in yet.
+app in entities, answers to the mouse and the keyboard, and writes text in any direction. It
+has text fields, shortcuts, copy and paste, long lists that scroll, timers and bars for the desktop.
+It has no undo and no input method yet.
 
 ```sh
 zig build ci      # every check; the same command that CI runs
 zig build gate    # what is missing to close the current phase
 zig build counter                          # open examples/counter.zig, the smallest app with text
 zig build lights                           # open the game of examples/lights.zig
+zig build search                           # open the search tool of examples/search.zig, for the keyboard
 zig build bar                              # open the bar for Hyprland of examples/bar.zig
 zig build measure-rows                     # time a list of 3,000 rows
 zig build measure-text                     # time a window full of text
+zig build measure-typing                   # time the answer to a key and to the wheel
 zig build golden -- check tests/golden     # compare with the reference images
 ```
 
 It needs Linux, Zig 0.17.1, `glslc`, and the development files of Vulkan, Wayland,
-wayland-protocols, HarfBuzz, FreeType and Fontconfig. The examples need a Vulkan 1.3 driver. The images also need the Khronos validation
-layer and a driver in software, such as lavapipe.
+wayland-protocols, xkbcommon, HarfBuzz, FreeType and Fontconfig. The examples need a Vulkan 1.3
+driver. The images also need the Khronos validation layer and a driver in software, such as lavapipe.
 
 | Read | To learn |
 | --- | --- |

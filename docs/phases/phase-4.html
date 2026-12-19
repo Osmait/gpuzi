@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gpuzi phase 4</title>
+<meta name="claude:search" content="An interactive explainer of phase 4 of gpuzi, a UI framework for Linux written in Zig. The reader uses a small search tool with the keyboard and sees what happens with each key, moves through a list of 100,000 rows, and tries a desktop bar that only works when something changes. Violet and magenta, in light and dark.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16161f);--ink:light-dark(#191726,#eceaf6);--soft:light-dark(#57536b,#aba7c0);--field:light-dark(#ece9f8,#232333);--line:light-dark(#cdc8e0,#3c3b52);--hot:light-dark(#b8009f,#ff5cf0);--blue:light-dark(#2f5fd0,#6f9bff);--green:light-dark(#1d7f5c,#4fcf9c);--bad:light-dark(#b3261e,#ff8a75);--on:light-dark(#ffffff,#16161f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+section{padding:clamp(32px,5vw,64px) max(5vw,16px)}section>*{max-width:1160px;margin-inline:auto}
+.field{background:var(--field)}
+h1,h2,h3,button,.mono,th{font-family:"JetBrains Mono",ui-monospace,monospace}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin-block:0 16px;letter-spacing:-.03em}
+h2{font-size:clamp(24px,3.2vw,34px);line-height:1.15;margin-block:0 12px;letter-spacing:-.02em}
+h3{font-size:17px;margin:0 0 4px}
+p{margin-block:0 14px}section>p,.lead{max-width:70ch;margin-inline:0}
+.wide{max-width:1160px;margin-inline:auto}.wide>p{max-width:70ch}
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:24px;margin-top:24px}
+.three p{margin:0}
+.demo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:start;margin-top:24px}
+@media(max-width:760px){.demo{grid-template-columns:minmax(0,1fr)}}
+.window{border:6px solid var(--hot);border-radius:10px;background:var(--bg);padding:14px;transition:opacity .2s}
+button{font-size:15px;font-weight:700;min-height:44px;padding:8px 16px;border-radius:22px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--hot)}button:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+button[aria-pressed=true]{border-color:var(--hot);color:var(--hot)}button.go{background:var(--hot);border-color:var(--hot);color:var(--on)}
+button:disabled{opacity:.4;cursor:default}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+ol.steps{list-style:none;margin:0;padding:0}
+ol.steps li{padding:9px 14px;border-left:3px solid var(--line);color:var(--soft)}
+ol.steps li.on{border-color:var(--hot);color:var(--ink)}ol.steps li.done{border-color:var(--green)}ol.steps li.bad{border-color:var(--bad)}
+ol.steps b{display:block;font-family:"JetBrains Mono",monospace;font-size:15px}ol.steps span{display:none}ol.steps li.on span{display:block}
+.say{min-height:3.2em;font-weight:600}
+.chart{margin-top:18px;display:grid;gap:14px}.chart .lab{display:flex;justify-content:space-between;gap:12px;font-size:15px}.chart .lab b{font-family:"JetBrains Mono",monospace;white-space:nowrap}
+.track{height:22px;background:var(--bg);border-radius:5px;overflow:hidden;border:1px solid var(--line)}.track u{display:block;height:100%;background:var(--blue);min-width:2px;transition:width .35s}.track u.hot{background:var(--hot)}
+.ask{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:6px 28px;padding:18px 0;border-top:1px solid var(--line)}
+@media(max-width:700px){.ask{grid-template-columns:minmax(0,1fr)}}.ask p{margin:0}.ask h3{font-size:16px}
+.slot{display:grid;grid-template-columns:1fr 1fr;gap:14px}.card{border:2px solid var(--line);border-radius:10px;padding:14px;background:var(--bg);min-height:118px}.card.hit{border-color:var(--bad)}.card.good{border-color:var(--green)}.card small{color:var(--soft);font-size:14px;display:block}
+.big{display:flex;flex-wrap:wrap;gap:12px 48px;margin:20px 0}.big div b{display:block;font:700 44px/1 "JetBrains Mono",monospace}.big div:first-child b{color:var(--green)}
+ul{padding-left:20px;margin:0}li{margin-bottom:8px}a{color:var(--hot)}code{font-family:"JetBrains Mono",monospace;font-size:.9em;overflow-wrap:anywhere}
+.note{color:var(--soft);font-size:15px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+label{display:grid;grid-template-columns:minmax(0,1fr) auto;font-size:15px;margin-bottom:8px}label output{font-family:"JetBrains Mono",monospace;font-weight:700}input[type=range]{grid-column:1/-1;width:100%;height:32px;accent-color:var(--hot)}
+input:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.tool input{width:100%;font:500 17px/1.4 Inter,system-ui,sans-serif;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--ink)}
+.tool input:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+.rows{height:272px;overflow:auto;margin:12px 0;border-radius:10px;background:var(--field);position:relative}
+.rows div{position:absolute;left:0;right:0;height:34px;padding:0 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;white-space:nowrap}
+.rows div span:first-child{overflow:hidden;text-overflow:ellipsis}.rows small{color:var(--soft);font-size:14px}
+.rows div[aria-selected=true]{background:light-dark(#d5cff0,#3a3a55)}
+.foot{display:flex;justify-content:space-between;gap:12px;font-size:14px;color:var(--soft)}.foot b{color:var(--blue);font-weight:600}
+.reel{height:330px;border:1px solid var(--line);border-radius:12px;background:var(--bg);position:relative;overflow:hidden}
+.reel u{position:absolute;left:16px;width:calc(50% - 16px);height:5px;border-radius:3px;background:var(--line);opacity:.55}
+.reel u.in{background:var(--blue);opacity:1}
+.reel .glass{position:absolute;left:6px;width:calc(50% + 4px);top:136px;height:58px;border:4px solid var(--hot);border-radius:10px}
+.reel b{position:absolute;left:calc(50% + 24px);right:8px;font-size:15px;line-height:1.35}.reel b.m{color:var(--hot)}.reel b.e{color:var(--blue)}.reel b.n{color:var(--soft);font-weight:400}
+.desk{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:linear-gradient(light-dark(#d9d3f2,#2b2a48),light-dark(#f2dcec,#3d2440));min-height:210px;margin-top:20px}
+.strip{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:12px;background:#1e1e2e;color:#cdd6f4;padding:5px 8px;font-size:14px}
+.strip div{display:flex;gap:6px}.strip div:last-child{justify-content:flex-end}
+.strip button,.strip i{min-height:0;border:0;border-radius:12px;background:#313244;color:#cdd6f4;font:500 14px/1.4 Inter,system-ui,sans-serif;padding:3px 11px;font-style:normal;white-space:nowrap}
+.strip button[aria-pressed=true]{background:#89b4fa;color:#1e1e2e}
+.desk p{padding:22px;margin:0;max-width:none;font-weight:600}
+@media(max-width:560px){.strip span{display:none}.strip{grid-template-columns:minmax(0,1fr) auto}}
+</style></head><body>
+<section><div class="wide">
+<h1>Now it listens to the keyboard</h1>
+<p class="lead">Gpuzi will be a toolkit for writing desktop programs for Linux in the Zig language. In phase 4 its programs can be used: you can write in them, move through long lists, copy, paste and use shortcuts. This is a copy of the first one, a search tool. Try it without the mouse.</p>
+<div class="demo">
+<div class="window tool"><input type="text" id="find" aria-label="Search 3,000 records" placeholder="Search 3,000 records" autocomplete="off" spellcheck="false" role="combobox" aria-controls="rows" aria-expanded="true">
+<div class="rows" id="rows" role="listbox" aria-label="Records"></div>
+<div class="foot"><span id="found"></span><span id="opened">Enter opens, Esc clears</span></div></div>
+<div><h3 id="what" style="margin-bottom:14px"></h3><ol class="steps" id="steps"></ol>
+<div class="bar" id="keys"></div></div>
+</div>
+<p class="note" style="margin-top:20px">Your browser makes this copy. The steps are the ones that gpuzi follows, and the 3,000 records are the same.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>What it is for</h2>
+<p>Until now a program could only show things and notice clicks. With this phase you can build the small tools that people open a hundred times a day.</p>
+<div class="three">
+<div><h3>A launcher</h3><p>Write a few letters, press down twice and enter. The hands stay on the keyboard.</p></div>
+<div><h3>A box for a name or an address</h3><p>Select a word with two clicks, paste another one, and go to the next field with Tab.</p></div>
+<div><h3>A bar for the desktop</h3><p>The time, the workspaces and the title of the window, always at the edge of the screen.</p></div>
+</div>
+</div></section>
+
+<section><div class="wide">
+<h2>A hundred thousand rows, and only some exist</h2>
+<p>Making a row costs time, and the window shows only a few. So gpuzi makes the ones that you can see and some around them, and gives the rest only their place.</p>
+<div class="demo"><div class="reel" id="reel" aria-hidden="true"></div><div><label for="place">First row in the window<output id="placeOut" for="place"></output><input type="range" id="place" min="0" max="99994" step="1"></label>
+<div class="bar"><button id="less">One step up</button><button id="more">One step down</button></div>
+<p class="say" id="reelSay" aria-live="polite"></p>
+<p class="note">Rows are made in groups of 8, so most steps of the wheel make none.</p></div></div>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>A bar that sleeps</h2>
+<p>A bar is on the screen all day. If it asked many times each second whether something is new, it would use the battery for nothing. This one sleeps until the minute changes or the desktop tells it something.</p>
+<div class="desk"><div class="strip"><div id="spaces"></div><span id="winTitle"></span><div><i id="clock"></i></div></div><p id="deskSay" aria-live="polite"></p></div>
+<div class="bar"><button id="minute">A minute passes</button><button id="open">Open another window</button><button id="nothing">Nothing happens for an hour</button></div>
+<p class="say" style="min-height:0">We left the real one alone for three minutes. It used less than 0.01% of one processor.</p>
+<p class="note">Choose a workspace too: the bar does not change it by itself. It asks the desktop, and paints the answer.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>How long it takes</h2>
+<p>We measured from the key until everything was ready for the graphics card.</p>
+<div class="chart" id="time"></div>
+<p class="note" style="margin-top:16px">99 of each 100 samples took at most this long. One computer with a Ryzen processor, while other programs were working, and without drawing. At 165 Hz there are 6.06 ms between two pictures.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>How we know that it works</h2>
+<div id="asks"></div>
+</div></section>
+
+<section><div class="wide">
+<h2>What is not right yet</h2>
+<ul>
+<li>There is no undo, and no way to write Chinese or Japanese. Both belong to phase 5.</li>
+<li>A field has one line. With 10,000 letters in it, each new one takes 2.5 ms, because all of them are read again.</li>
+<li>In Arabic, the left arrow goes to the letter before, which is on the right. Other programs go by what is seen.</li>
+<li>The bar needs a desktop that lets programs place something at its edge. GNOME does not, for example.</li>
+<li>All of it has been used in Hyprland. In a second one, gamescope, we have only seen the search tool open and paint.</li>
+</ul>
+<h2 style="margin-top:40px">Next: phase 5</h2>
+<p>Measuring it against GPUI, the framework that gave us the idea, with the same programs on the same computer. Also undo, and writing in more languages.</p>
+</div></section>
+<script>
+{
+const $=i=>document.getElementById(i);
+const st={text:'',row:0,opened:-1,kind:'start',key:'',place:49990,space:1,minute:845,title:0,woke:1,say:''};
+const V=['Open','Review','Archive','Share','Rename','Export','Print','Compare','Restore','Sign'],
+S=['invoice','contract','blueprint','recipe','playlist','itinerary','men\u00fa','b\u00e1o c\u00e1o','r\u00e9sum\u00e9','rapport','schedule','manuscript'],
+P=['Atlas','Baltic','Cairo','Danube','Everest','Fuji','Ganges','Hanoi','Iguaz\u00fa','Jaipur','Kyoto','Lisbon','Mekong','Nairobi','Oslo','Porto','Quito','Rhine','Sahara','Tikal','Uppsala','Volga','Warsaw',"Xi'an",'Yukon'],
+K=['Document','Folder','Link','Note'];
+const R=Array.from({length:3000},(_,i)=>{const m=i*1357%3000;return V[m%10]+' '+S[Math.floor(m/10)%12]+' '+P[Math.floor(m/120)]});
+let hits=[];
+const filter=()=>{const w=st.text.toLowerCase().split(' ').filter(Boolean);hits=[];R.forEach((n,i)=>{const l=n.toLowerCase();if(w.every(x=>l.includes(x)))hits.push(i)});};
+const ROUTE={
+ start:['Press a key',0,'The field has the focus, so it is the one that hears you.'],
+ app:['',1,'The search tool has this shortcut. The field does not even hear of it.'],
+ field:['',2,'The tool does not use it, and the field has it among its own shortcuts.'],
+ write:['',3,'It is no shortcut, so it is a letter. The field keeps it and tells the tool, which searches again.'],
+ mouse:['You pressed a row',0,'The mouse is there too, but nothing in the tool needs it.']};
+const STEPS=['Who has the focus?','Is it a shortcut of the program?','Is it a shortcut of the field?','Then it is text'];
+function tool(){
+ const box=$('rows'),h=34,top=box.scrollTop,first=Math.max(0,Math.floor(top/h)-4),end=Math.min(hits.length,first+18);
+ let html='<p style="margin:0;height:'+hits.length*h+'px"></p>';
+ for(let i=first;i<end;i++)html+='<div role="option" id="r'+i+'" data-i="'+i+'" aria-selected="'+(i==st.row)+'" style="top:'+i*h+'px"><span>'+R[hits[i]]+'</span><small>'+K[hits[i]*7%4]+'</small></div>';
+ box.innerHTML=html;box.scrollTop=top;
+ $('found').textContent=hits.length+' of 3000';
+ $('opened').innerHTML=st.opened<0?'Enter opens, Esc clears':'<b>Opened '+R[st.opened]+'</b>';
+ $('find').setAttribute('aria-activedescendant',hits.length?'r'+st.row:'');
+}
+function route(){
+ const r=ROUTE[st.kind]||ROUTE.start;
+ $('what').textContent=r[0]||'You pressed '+st.key;
+ $('steps').innerHTML=STEPS.map((x,i)=>'<li class="'+(i==r[1]?'on':i<r[1]?'done':'')+'"><b>'+x+'</b><span>'+r[2]+'</span></li>').join('');
+}
+function reveal(){const b=$('rows'),y=st.row*34;if(y<b.scrollTop)b.scrollTop=y;else if(y+34>b.scrollTop+b.clientHeight)b.scrollTop=y+34-b.clientHeight}
+function act(name){
+ const last=Math.max(0,hits.length-1),go={Down:st.row+1,Up:st.row-1,'Page Down':st.row+10,'Page Up':st.row-10};
+ if(name in go)st.row=Math.min(last,Math.max(0,go[name]));
+ if(name=='Enter'&&hits.length)st.opened=hits[st.row];
+ if(name=='Escape'){st.text='';$('find').value='';filter();st.row=0}
+ st.kind=name=='Enter'?'field':'app';st.key=name;tool();reveal();tool();route();
+}
+const MAP={ArrowDown:'Down',ArrowUp:'Up',PageDown:'Page Down',PageUp:'Page Up',Enter:'Enter',Escape:'Escape'};
+const FIELD={Backspace:'Backspace',Delete:'Delete',Home:'Home',End:'End',ArrowLeft:'Left',ArrowRight:'Right'};
+$('find').onkeydown=e=>{
+ if(e.isComposing)return;
+ if(MAP[e.key]){e.preventDefault();return act(MAP[e.key])}
+ if(FIELD[e.key]||((e.ctrlKey||e.metaKey)&&'acvx'.includes(e.key.toLowerCase()))){st.kind='field';st.key=FIELD[e.key]||'Ctrl+'+e.key.toUpperCase();route()}
+ else if(e.key.length==1&&!e.ctrlKey&&!e.metaKey&&!e.altKey){st.kind='write';st.key=e.key==' '?'the space bar':e.key;route()}
+};
+$('find').oninput=e=>{st.text=e.target.value;filter();st.row=0;$('rows').scrollTop=0;tool()};
+$('rows').onscroll=tool;
+$('rows').onclick=e=>{const d=e.target.closest('[data-i]');if(!d)return;st.row=+d.dataset.i;st.opened=hits[st.row];st.kind='mouse';tool();route()};
+$('keys').innerHTML=['Down','Up','Enter','Escape','Write \u201chanoi\u201d'].map(k=>'<button data-k="'+k+'">'+k+'</button>').join('');
+$('keys').onclick=e=>{const b=e.target.closest('button');if(!b)return;const k=b.dataset.k;
+ if(MAP[k]||['Down','Up'].includes(k))return act(k);
+ st.text=$('find').value='hanoi';st.kind='write';st.key='five letters';filter();st.row=0;$('rows').scrollTop=0;tool();route()};
+
+const TOTAL=100000,SEEN=6;
+let made=null,step='';
+function reel(){
+ const p=st.place,first=Math.max(0,Math.floor(p/8)*8-8),end=Math.min(TOTAL,Math.ceil((p+SEEN)/8)*8+8);
+ const now=first+'-'+end,changed=made!==null&&made!=now;
+ let html='';for(let i=-18;i<24;i++){const r=p+i;if(r<0||r>=TOTAL)continue;html+='<u class="'+(r>=first&&r<end?'in':'')+'" style="top:'+(144+i*8)+'px"></u>'}
+ $('reel').innerHTML=html+'<div class="glass"></div><b class="n" style="top:10px">Only a place</b><b class="e" style="top:88px">Made, and ready to be seen</b><b class="m" style="top:154px">The window</b><b class="n" style="top:298px">Only a place</b>';
+ $('place').value=p;$('placeOut').textContent=(p+1).toLocaleString('en');
+ $('reelSay').textContent=(end-first)+' rows exist out of 100,000. '+(made===null?'':changed?'This step made another group.':'This step made nothing new.');
+ made=now;
+}
+$('place').oninput=e=>{st.place=+e.target.value;reel()};
+$('more').onclick=()=>{st.place=Math.min(TOTAL-SEEN,st.place+1);reel()};$('less').onclick=()=>{st.place=Math.max(0,st.place-1);reel()};
+
+const TITLES=['notes.txt','Holiday pictures','Inbox (3)','terminal'];
+function desk(){
+ $('spaces').innerHTML=[1,2,3].map(n=>'<button data-n="'+n+'" aria-pressed="'+(n==st.space)+'" aria-label="Workspace '+n+'">'+n+'</button>').join('');
+ $('winTitle').textContent=TITLES[st.title%4];
+ $('clock').textContent='Sat 19 Dec  '+String(Math.floor(st.minute/60)%24).padStart(2,'0')+':'+String(st.minute%60).padStart(2,'0');
+ $('deskSay').textContent=(st.say||'It told the time once when it started, and went to sleep.')+' It has painted '+st.woke+(st.woke==1?' time.':' times.');
+}
+const wake=(t,n=1)=>{st.woke+=n;st.say=t;desk()};
+$('spaces').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(+b.dataset.n==st.space){st.say='You are there already, so nothing changes.';return desk()}st.space=+b.dataset.n;wake('The desktop says that the workspace is another one.');$('spaces').children[st.space-1].focus()};
+$('minute').onclick=()=>{st.minute++;wake('The minute changed.')};
+$('open').onclick=()=>{st.title++;wake('The desktop says that there is another title.')};
+$('nothing').onclick=()=>{st.minute+=60;wake('In that hour it woke up 60 times, once for each minute, and slept the rest.',60)};
+
+$('time').innerHTML=[['A letter in a field',.030],['A key in the search tool, over 3,000 records',.49,1],['One step of the wheel, in 100,000 rows',.17],['A letter in a field that already has 10,000',2.5],['Time between two pictures',6.06]].map(([n,v,h])=>'<div><div class="lab"><span>'+n+'</span><b>'+v.toFixed(2)+' ms</b></div><div class="track"><u class="'+(h?'hot':'')+'" style="width:'+v/6.06*100+'%"></u></div></div>').join('');
+$('asks').innerHTML=[
+ ['Can it be used without a mouse?','A script uses the search tool with keys alone, on every check. It searches, goes past both ends of the list, opens a record, and after each key the chosen row has to be whole on the screen.'],
+ ['Does it work with a real keyboard?','We used it in a desktop apart from ours, with real windows, keys, wheel and clipboard, and with the checks of the graphics card on. There was no complaint.'],
+ ['Would it notice a mistake?','We put 129 mistakes in the code on purpose, one at a time, and it catches each one. That is tried again on every check.'],
+ ['Did we miss any?','Yes. Of ten other mistakes that we tried at the end, five went unnoticed, such as a list whose mark of where you are did not move. Each one has its own test now.'],
+ ['What if another program sends nonsense?','The bar hears names from any program. Lines that are too long, cut or with strange letters are part of the tests, and a name can never become an order.']
+].map(a=>'<div class="ask"><h3>'+a[0]+'</h3><p>'+a[1]+'</p></div>').join('');
+const draw=()=>{filter();st.row=Math.min(st.row,Math.max(0,hits.length-1));$('find').value=st.text;tool();route();made=null;reel();desk()},hot=window.claude?.hot;
+hot?.snapshot?.(()=>st);const boot=d=>{for(const k in st)if(d&&typeof d[k]===typeof st[k])st[k]=d[k];draw()};
+draw();hot?.ready?.(boot);
+}
+</script></body></html>
