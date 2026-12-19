@@ -21,7 +21,18 @@ pub const primitives_max = nodes_max * (2 + text_model.letters_max);
 const none = layout.none;
 
 /// Elements go in the order in which they are described. The depth says which ones are inside.
-pub const Part = struct { depth: u32, element: core.Element };
+pub const Part = struct {
+    depth: u32,
+    element: core.Element,
+    keys: ?core.Keys = null,
+
+    /// An element without a key cannot take the focus.
+    pub fn keys_said(part: *const Part) ?core.Keys {
+        var keys = part.keys orelse return null;
+        keys.takes_focus = keys.takes_focus and part.element.key != 0;
+        return keys;
+    }
+};
 
 pub const Entity = struct {
     is_alive: bool = false,
@@ -70,6 +81,8 @@ pub const Operation = enum {
     rewrite,
     clip,
     answer,
+    /// Says something else about keys, or nothing.
+    rekeys,
     replace,
     adopt,
     /// Puts a number that cannot be drawn in one element.
@@ -165,6 +178,7 @@ pub const Model = struct {
             const can_hold = before.element.text == null;
             const depth = prng.between(1, before.depth + @intFromBool(can_hold));
             entity.parts[entity.count] = .{ .depth = depth, .element = random_element(prng) };
+            if (prng.chance(25)) entity.parts[entity.count].keys = random_keys(prng);
             if (prng.chance(30)) {
                 entity.parts[entity.count].element.text = text_model.random(prng);
             }
@@ -203,6 +217,7 @@ pub const Model = struct {
             },
             .clip => element.clips = !element.clips,
             .answer => element.on_click = if (prng.chance(30)) null else answer(prng.below(1000)),
+            .rekeys => entity.parts[at].keys = if (prng.chance(40)) null else random_keys(&prng),
             .replace => {
                 for (entity.slice()) |part| if (part.element.view != null) return .{};
                 model.fill(index, &prng);
@@ -390,6 +405,18 @@ fn random_element(prng: *stdx.Prng) core.Element {
     return element;
 }
 
+fn random_keys(prng: *stdx.Prng) core.Keys {
+    return .{
+        .takes_focus = prng.chance(60),
+        .on_text = if (prng.chance(40)) answer(prng.below(1000)) else null,
+        .answers = if (prng.chance(40)) .{
+            .group = prng.below(3),
+            .actions = prng.next(),
+            .handler = answer(prng.below(1000)),
+        } else null,
+    };
+}
+
 fn spoil(element: *core.Element, prng: *stdx.Prng) void {
     switch (prng.below(3)) {
         0 => element.radius = -1,
@@ -444,7 +471,15 @@ fn quarters(prng: *stdx.Prng, count: u32) f32 {
 }
 
 /// A place where a click stops.
-pub const Area = struct { left: f32, top: f32, right: f32, bottom: f32, handler: ?core.Handler };
+pub const Area = struct {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    handler: ?core.Handler,
+    /// The closest one that says something about keys, in the order of the window, or `none`.
+    stop: u32,
+};
 
 /// What each pool has to hold for the whole window.
 pub const Needs = struct {
@@ -455,6 +490,7 @@ pub const Needs = struct {
     texts: u32 = 0,
     /// With all the places of their blocks.
     glyphs: u32 = 0,
+    keys: u32 = 0,
     clips: u32 = 0,
     primitives: u32 = 0,
     hit_areas: u32 = 0,
@@ -467,6 +503,8 @@ pub const Picture = struct {
     next_sibling: []u32,
     style: []layout.PackedStyle,
     element: []core.Element,
+    keys: []?core.Keys,
+    stops: []core.Stop,
     /// The entity that has the element, and the one shown inside it, or `none`.
     owner: []u32,
     inner: []u32,
@@ -486,6 +524,8 @@ pub const Picture = struct {
             .next_sibling = try arena.alloc(u32, nodes_max),
             .style = try arena.alloc(layout.PackedStyle, nodes_max),
             .element = try arena.alloc(core.Element, nodes_max),
+            .keys = try arena.alloc(?core.Keys, nodes_max),
+            .stops = try arena.alloc(core.Stop, nodes_max),
             .owner = try arena.alloc(u32, nodes_max),
             .inner = try arena.alloc(u32, nodes_max),
             .engine = try .init(arena, nodes_max),
@@ -549,6 +589,8 @@ pub const Picture = struct {
                 picture.needs.nodes += 1;
                 picture.style[node] = .from(&part.element.style);
                 picture.element[node] = part.element;
+                picture.keys[node] = part.keys_said();
+                picture.needs.keys += @intFromBool(part.keys != null);
                 picture.owner[node] = view.entity;
                 picture.inner[node] = none;
                 picture.parent[node] = around[part.depth];
@@ -562,7 +604,7 @@ pub const Picture = struct {
                 last[part.depth] = node;
                 last[part.depth + 1] = none;
                 around[part.depth + 1] = node;
-                shape_count += @intFromBool(matters(part.element));
+                shape_count += @intFromBool(part.keys != null or matters(part.element));
                 if (part.element.text) |text| {
                     picture.needs.texts += 1;
                     // Sixteen glyphs in a block, which no two texts share.
@@ -596,6 +638,7 @@ pub const Picture = struct {
         clip: [4]f32,
         clips: u32,
         handler: ?core.Handler,
+        stop: u32,
     };
 
     fn paint(picture: *Picture, window: layout.Size) void {
@@ -607,10 +650,23 @@ pub const Picture = struct {
             .clip = .{ 0, 0, window.width, window.height },
             .clips = 1,
             .handler = null,
+            .stop = none,
         };
+        var stop_count: u32 = 0;
         var count: u32 = 1;
         while (count > 0) {
             count -= 1;
+            if (picture.keys[stack[count].node]) |keys| {
+                const visit = &stack[count];
+                const view = picture.handles[picture.owner[visit.node]];
+                const id: core.ElementId = .{
+                    .view = view,
+                    .key = picture.element[visit.node].key,
+                };
+                picture.stops[stop_count] = .of(id, visit.stop, keys);
+                visit.stop = stop_count;
+                stop_count += 1;
+            }
             var inside = picture.paint_one(stack[count]);
             const first = count;
             var child = picture.first_child[inside.node];
@@ -659,6 +715,7 @@ pub const Picture = struct {
                 .right = cut[2],
                 .bottom = cut[3],
                 .handler = handler,
+                .stop = visit.stop,
             };
             picture.needs.hit_areas += 1;
         }

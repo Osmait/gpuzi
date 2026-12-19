@@ -5,19 +5,26 @@
 //! the last frame looks like. `resolve` answers clicks with what the user is looking at, which is
 //! the last frame presented and not the last one built.
 //!
+//! Keys go the same way: to the one that has the focus in the last frame presented (ADR 0020).
+//!
 //! What can be seen, `scene` and the hit areas, is replaced only by a frame that fits completely.
 
 const std = @import("std");
 const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const Action = @import("shortcuts.zig").Action;
+const ElementId = @import("keys.zig").ElementId;
+const Focus = @import("keys.zig").Focus;
 const Handler = @import("handler.zig").Handler;
 const HitArea = paint.HitArea;
 const Limits = @import("limits.zig").Limits;
 const Refusal = @import("limits.zig").Refusal;
 const Source = @import("element.zig").Source;
+const Stop = @import("keys.zig").Stop;
 const TextMaker = @import("texts.zig").TextMaker;
 const Tree = @import("tree.zig").Tree;
+const Typed = @import("keys.zig").Typed;
 const Update = @import("tree_update.zig").Update;
 const none = @import("tree.zig").none;
 const paint = @import("tree_paint.zig");
@@ -58,6 +65,8 @@ const Shot = struct {
     state: enum { free, submitted, presented } = .free,
     areas: []HitArea,
     area_count: u32 = 0,
+    stops: []Stop,
+    stop_count: u32 = 0,
 };
 
 const shots_count = submitted_max + 1;
@@ -72,6 +81,8 @@ pub const Frame = struct {
     scene: scene.Scene,
     areas: []HitArea,
     area_count: u32 = 0,
+    stops: []Stop,
+    stop_count: u32 = 0,
     shots: [shots_count]Shot,
     /// Views whose shapes may have changed in the frame being built.
     repaints: []u32,
@@ -91,6 +102,9 @@ pub const Frame = struct {
     is_owed: bool = false,
     /// Needed as soon as some element has a text.
     text_maker: ?TextMaker = null,
+    focus: Focus = .{},
+    /// The last frame that was built when somebody asked for the focus.
+    focus_asked: Number = 0,
     /// How the last frame was painted, for tests and measurements.
     painted: enum { nothing, some_views, everything } = .nothing,
 
@@ -112,9 +126,14 @@ pub const Frame = struct {
         errdefer allocator.free(repaints);
         // One list for the last frame built and one for each shot, in a single piece.
         const areas = try allocator.alloc(HitArea, (shots_count + 1) * limits.hit_areas);
+        errdefer allocator.free(areas);
+        const stops = try allocator.alloc(Stop, (shots_count + 1) * limits.keys);
         var shots: [shots_count]Shot = undefined;
         for (&shots, 1..) |*shot, position| {
-            shot.* = .{ .areas = areas[position * limits.hit_areas ..][0..limits.hit_areas] };
+            shot.* = .{
+                .areas = areas[position * limits.hit_areas ..][0..limits.hit_areas],
+                .stops = stops[position * limits.keys ..][0..limits.keys],
+            };
         }
         return .{
             .limits = limits,
@@ -123,6 +142,7 @@ pub const Frame = struct {
             .engine = engine,
             .scene = target,
             .areas = areas,
+            .stops = stops,
             .shots = shots,
             .repaints = repaints,
             .window = window,
@@ -135,6 +155,7 @@ pub const Frame = struct {
         frame.engine.deinit(allocator);
         frame.scene.deinit(allocator);
         allocator.free(frame.areas);
+        allocator.free(frame.stops);
         allocator.free(frame.repaints);
         frame.* = undefined;
     }
@@ -199,6 +220,7 @@ pub const Frame = struct {
             .root = root,
             .view_depth = frame.limits.view_depth,
             .text_maker = frame.text_maker,
+            .focus = frame.focus.current,
         }) catch |failure| switch (failure) {
             error.Refused => return update.refusal,
         };
@@ -268,27 +290,32 @@ pub const Frame = struct {
         probe.push_clip(window);
         const place = &frame.tree.views[root].place;
         place.* = .{ .clip = paint.clip_of(&probe), .clip_depth = 1 };
-        var counter = frame.painter(&probe, null);
+        var counter = frame.painter(&probe, .count);
         if (counter.compose(&frame.tree, root)) |refusal| return refusal;
 
         frame.scene.clear();
         frame.scene.push_clip(window);
-        var writer = frame.painter(&frame.scene, frame.areas[0..frame.limits.hit_areas]);
+        var writer = frame.painter(&frame.scene, .write);
         const refusal = writer.compose(&frame.tree, root);
         assert(refusal == null);
         assert(writer.primitive_count == counter.primitive_count);
         assert(writer.area_count == counter.area_count);
+        assert(writer.stop_count == counter.stop_count);
         frame.scene.pop_clip();
         frame.area_count = writer.area_count;
+        frame.stop_count = writer.stop_count;
         frame.is_composed = true;
         frame.painted = .everything;
         return null;
     }
 
-    fn painter(frame: *const Frame, target: *scene.Scene, areas: ?[]HitArea) paint.Painter {
+    const Pass = enum { count, write };
+
+    fn painter(frame: *const Frame, target: *scene.Scene, pass: Pass) paint.Painter {
         return .{
             .target = target,
-            .areas = areas,
+            .areas = if (pass == .write) frame.areas[0..frame.limits.hit_areas] else null,
+            .stops = if (pass == .write) frame.stops[0..frame.limits.keys] else null,
             .primitives_max = frame.limits.primitives,
             .areas_max = frame.limits.hit_areas,
         };
@@ -304,22 +331,25 @@ pub const Frame = struct {
         std.sort.insertion(u32, slots, &frame.tree, is_less_deep);
         for (slots) |slot| {
             var storage: [2]scene.Primitive = undefined;
-            var counter = frame.painter(undefined, null);
+            var counter = frame.painter(undefined, .count);
             if (frame.compose_view(&counter, slot, &storage) != null) return false;
             const place = frame.tree.views[slot].place;
             if (counter.primitive_count != place.primitive_count) return false;
             if (counter.area_count != place.area_count) return false;
+            if (counter.stop_count != place.stop_count) return false;
         }
         for (slots) |slot| {
             const place = frame.tree.views[slot].place;
             const room = frame.scene.primitives[place.primitive_first..][0..place.primitive_count];
-            var writer = frame.painter(undefined, frame.areas[0..frame.limits.hit_areas]);
+            var writer = frame.painter(undefined, .write);
             writer.primitive_first = place.primitive_first;
             writer.area_first = place.area_first;
+            writer.stop_first = place.stop_first;
             const refusal = frame.compose_view(&writer, slot, room);
             assert(refusal == null);
             assert(writer.primitive_count == place.primitive_count);
             assert(writer.area_count == place.area_count);
+            assert(writer.stop_count == place.stop_count);
         }
         return true;
     }
@@ -357,6 +387,8 @@ pub const Frame = struct {
         shot.state = .submitted;
         shot.area_count = frame.area_count;
         @memcpy(shot.areas[0..shot.area_count], frame.areas[0..frame.area_count]);
+        shot.stop_count = frame.stop_count;
+        @memcpy(shot.stops[0..shot.stop_count], frame.stops[0..frame.stop_count]);
         frame.prepared = null;
     }
 
@@ -375,6 +407,9 @@ pub const Frame = struct {
             if (shot.number < number) shot.state = .free;
         }
         shown.state = .presented;
+        const before = frame.focus.current;
+        frame.focus.settle(shown.stops[0..shown.stop_count], number > frame.focus_asked);
+        frame.mark_focus(before);
         return true;
     }
 
@@ -409,16 +444,84 @@ pub const Frame = struct {
         return null;
     }
 
+    /// What the user is looking at, or null before the first frame.
+    fn presented(frame: *const Frame) ?*const Shot {
+        return for (&frame.shots) |*shot| {
+            if (shot.state == .presented) break shot;
+        } else null;
+    }
+
+    fn area_at(frame: *const Frame, x: f32, y: f32) ?*const HitArea {
+        const shot = frame.presented() orelse return null;
+        // The last one drawn is on top.
+        var index = shot.area_count;
+        while (index > 0) {
+            index -= 1;
+            if (shot.areas[index].contains(x, y)) return &shot.areas[index];
+        }
+        return null;
+    }
+
     /// Who answers a click at this point of the window, in what the user is looking at.
     pub fn resolve(frame: *const Frame, x: f32, y: f32) ?Handler {
-        for (&frame.shots) |*shot| {
-            if (shot.state != .presented) continue;
-            // The last one drawn is on top.
-            var index = shot.area_count;
-            while (index > 0) {
-                index -= 1;
-                if (shot.areas[index].contains(x, y)) return shot.areas[index].handler;
-            }
+        const area = frame.area_at(x, y) orelse return null;
+        return area.handler;
+    }
+
+    // The focus, always in what the user is looking at.
+
+    fn stops_shown(frame: *const Frame) []const Stop {
+        const shot = frame.presented() orelse return &.{};
+        return shot.stops[0..shot.stop_count];
+    }
+
+    /// Both views are described again, because they may show who has it.
+    fn mark_focus(frame: *Frame, before: ?ElementId) void {
+        if (std.meta.eql(before, frame.focus.current)) return;
+        if (before) |id| frame.mark(id.view);
+        if (frame.focus.current) |id| frame.mark(id.view);
+    }
+
+    pub fn move_focus(frame: *Frame, direction: Focus.Direction) void {
+        const before = frame.focus.current;
+        frame.focus.move(frame.stops_shown(), direction);
+        frame.mark_focus(before);
+    }
+
+    /// A press at this point gives the focus to what is there, if it takes it.
+    pub fn press_focus(frame: *Frame, x: f32, y: f32) void {
+        const area = frame.area_at(x, y) orelse return;
+        const before = frame.focus.current;
+        frame.focus.press(frame.stops_shown(), area.stop);
+        frame.mark_focus(before);
+    }
+
+    /// For an element that may not be on the screen yet. It gets the focus in the first frame that
+    /// shows it.
+    pub fn ask_focus(frame: *Frame, id: ElementId) void {
+        const before = frame.focus.current;
+        frame.focus.ask(id);
+        frame.focus_asked = frame.newest;
+        // It may be there already, and then no other frame is needed.
+        frame.focus.settle(frame.stops_shown(), false);
+        frame.mark_focus(before);
+    }
+
+    pub fn answer(frame: *const Frame, action: Action) ?Handler {
+        return frame.focus.answer(frame.stops_shown(), action);
+    }
+
+    pub fn write(frame: *const Frame, typed: Typed) ?Handler {
+        return frame.focus.write(frame.stops_shown(), typed);
+    }
+
+    /// What a click on the element with the focus would run, for who presses it with a key.
+    pub fn click_focus(frame: *const Frame) ?Handler {
+        const shot = frame.presented() orelse return null;
+        const index = frame.focus.index_in(shot.stops[0..shot.stop_count]) orelse return null;
+        // Its own area comes before the ones inside it.
+        for (shot.areas[0..shot.area_count]) |area| {
+            if (area.stop == index) return area.handler;
         }
         return null;
     }

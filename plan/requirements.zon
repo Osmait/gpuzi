@@ -197,11 +197,10 @@
         .{
             .id = "K3",
             .verification = .{
-                .pending = .{
-                    .phase = 4,
-                    // `simulation.frame.incremental_equals_rebuild` is the other half, and runs already
-                    // for P6. Name both here when the focus exists.
-                    .checks = .{"simulation.focus.valid"},
+                .automatic = .{
+                    "simulation.frame.incremental_equals_rebuild",
+                    "simulation.focus.valid",
+                    "simulation.entities",
                 },
             },
         },

@@ -6,6 +6,8 @@ const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Handler = @import("handler.zig").Handler;
+const ElementId = @import("keys.zig").ElementId;
+const Keys = @import("keys.zig").Keys;
 const Pool = @import("limits.zig").Pool;
 const Text = @import("texts.zig").Text;
 const assert = stdx.assert;
@@ -27,6 +29,8 @@ pub const Element = struct {
     /// What leaves its box is not painted, and cannot be clicked.
     clips: bool = false,
     on_click: ?Handler = null,
+    /// What it does with the keyboard. It is copied, so it may be a temporary.
+    keys: ?*const Keys = null,
     /// What it writes inside its padding. Then it has nothing else inside.
     text: ?Text = null,
     /// The content is another view, which is described and marked by itself.
@@ -57,6 +61,12 @@ pub const Builder = struct {
     /// The bytes of the texts, because those of the app may be gone when they are read.
     bytes: []u8,
     bytes_count: u32 = 0,
+    /// Copies, for the same reason.
+    keys: []Keys,
+    keys_count: u32 = 0,
+    /// The view that is described now, and who has the focus.
+    view: stdx.Handle = .{ .index = 0, .generation = 0 },
+    focus: ?ElementId = null,
     /// What ended when `open` failed.
     full: Pool = .descriptions,
     /// Where the description of the current view starts.
@@ -64,26 +74,29 @@ pub const Builder = struct {
     stack: [depth_max]u32 = undefined,
     depth: u32 = 0,
 
-    pub fn init(
-        allocator: std.mem.Allocator,
-        capacity: u32,
-        text_size_max: u32,
-    ) std.mem.Allocator.Error!Builder {
-        assert(capacity > 0);
-        const described = try allocator.alloc(Described, capacity);
+    pub const Room = struct { elements: u32, text_size: u32 = 0, keys: u32 = 0 };
+
+    pub fn init(allocator: std.mem.Allocator, room: Room) std.mem.Allocator.Error!Builder {
+        assert(room.elements > 0);
+        const described = try allocator.alloc(Described, room.elements);
         errdefer allocator.free(described);
-        return .{ .described = described, .bytes = try allocator.alloc(u8, text_size_max) };
+        const bytes = try allocator.alloc(u8, room.text_size);
+        errdefer allocator.free(bytes);
+        const keys = try allocator.alloc(Keys, room.keys);
+        return .{ .described = described, .bytes = bytes, .keys = keys };
     }
 
     pub fn deinit(builder: *Builder, allocator: std.mem.Allocator) void {
         allocator.free(builder.described);
         allocator.free(builder.bytes);
+        allocator.free(builder.keys);
         builder.* = undefined;
     }
 
     pub fn clear(builder: *Builder) void {
         builder.count = 0;
         builder.bytes_count = 0;
+        builder.keys_count = 0;
         builder.first = 0;
         builder.depth = 0;
     }
@@ -98,12 +111,14 @@ pub const Builder = struct {
             builder.full = .descriptions;
             return error.DescriptionFull;
         }
-        const kept = if (element.text) |text| try builder.keep(text) else null;
+        const text = if (element.text) |text| try builder.keep(text) else null;
+        const keys = if (element.keys) |keys| try builder.keep_keys(keys) else null;
         builder.described[builder.count] = .{
             .element = element,
             .parent = if (is_root) none else builder.stack[builder.depth - 1],
         };
-        builder.described[builder.count].element.text = kept;
+        builder.described[builder.count].element.text = text;
+        builder.described[builder.count].element.keys = keys;
         builder.stack[builder.depth] = builder.count;
         builder.depth += 1;
         builder.count += 1;
@@ -120,6 +135,23 @@ pub const Builder = struct {
         return .{ .bytes = copy, .style = text.style };
     }
 
+    fn keep_keys(builder: *Builder, keys: *const Keys) error{DescriptionFull}!*const Keys {
+        if (builder.keys_count == builder.keys.len) {
+            builder.full = .keys;
+            return error.DescriptionFull;
+        }
+        const copy = &builder.keys[builder.keys_count];
+        copy.* = keys.*;
+        builder.keys_count += 1;
+        return copy;
+    }
+
+    /// Whether the element of this view with this key has the focus, to show it in some way.
+    pub fn has_focus(builder: *const Builder, key: u64) bool {
+        const focus = builder.focus orelse return false;
+        return focus.key == key and std.meta.eql(focus.view, builder.view);
+    }
+
     pub fn close(builder: *Builder) void {
         assert(builder.depth > 0);
         builder.depth -= 1;
@@ -133,7 +165,7 @@ pub const Builder = struct {
 };
 
 test "element: a description keeps its parents" {
-    var builder: Builder = try .init(std.testing.allocator, 4, 8);
+    var builder: Builder = try .init(std.testing.allocator, .{ .elements = 4 });
     defer builder.deinit(std.testing.allocator);
     try builder.open(.{});
     try builder.leaf(.{ .key = 7 });
@@ -149,7 +181,7 @@ test "element: a description keeps its parents" {
 }
 
 test "element: the bytes of a text are copied, up to the last one" {
-    var builder: Builder = try .init(std.testing.allocator, 8, 5);
+    var builder: Builder = try .init(std.testing.allocator, .{ .elements = 8, .text_size = 5 });
     defer builder.deinit(std.testing.allocator);
     var bytes = "abc".*;
     try builder.open(.{});

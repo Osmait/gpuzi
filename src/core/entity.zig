@@ -7,14 +7,18 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const Action = @import("shortcuts.zig").Action;
+const Answers = @import("keys.zig").Answers;
 const ArgumentOf = @import("handler.zig").ArgumentOf;
 const Builder = @import("element.zig").Builder;
 const Function = @import("handler.zig").Function;
 const Handler = @import("handler.zig").Handler;
+const Typed = @import("keys.zig").Typed;
 const Source = @import("element.zig").Source;
 const TypeId = @import("entity_kind.zig").TypeId;
 const alignment_max = @import("entity_kind.zig").alignment_max;
 const encode = @import("handler.zig").encode;
+const group_of = @import("shortcuts.zig").group_of;
 const is_view = @import("entity_kind.zig").is_view;
 const assert = stdx.assert;
 
@@ -53,6 +57,35 @@ pub fn Entity(comptime T: type) type {
                 .argument = encode(argument),
             };
         }
+
+        /// For a function that takes a `Typed`.
+        pub fn on_text(entity: Self, comptime name: @EnumLiteral()) Handler {
+            return entity.on_given(Typed, @tagName(name));
+        }
+
+        /// For some actions of an enum, with a function that takes a value of it.
+        pub fn answers(
+            entity: Self,
+            comptime Actions: type,
+            comptime actions: []const Actions,
+            comptime name: @EnumLiteral(),
+        ) Answers {
+            comptime var bits: u64 = 0;
+            inline for (actions) |action| bits |= 1 << Action.of(action).value;
+            return .{
+                .group = comptime group_of(Actions),
+                .actions = bits,
+                .handler = entity.on_given(Actions, @tagName(name)),
+            };
+        }
+
+        /// A function whose argument comes from the keyboard or the pointer.
+        fn on_given(entity: Self, comptime Given: type, comptime name: []const u8) Handler {
+            const Argument = ArgumentOf(T, name);
+            if (Argument != Given) @compileError(@typeName(T) ++ "." ++ name ++ " has to take a " ++
+                @typeName(Given));
+            return .{ .function = .of(T, name), .entity = entity.handle };
+        }
     };
 }
 
@@ -86,6 +119,19 @@ pub fn Context(comptime T: type) type {
             argument: ArgumentOf(T, @tagName(name)),
         ) Handler {
             return context.entity.on_with(name, argument);
+        }
+
+        pub fn on_text(context: *const Self, comptime name: @EnumLiteral()) Handler {
+            return context.entity.on_text(name);
+        }
+
+        pub fn answers(
+            context: *const Self,
+            comptime Actions: type,
+            comptime actions: []const Actions,
+            comptime name: @EnumLiteral(),
+        ) Answers {
+            return context.entity.answers(Actions, actions, name);
         }
 
         pub fn read(context: *const Self, entity: anytype) ?*const @TypeOf(entity).Target {

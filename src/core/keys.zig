@@ -1,0 +1,370 @@
+//! What an element does with the keyboard, and who has the focus (ADR 0020).
+//!
+//! Each frame has a list of the elements that say something about keys, in the order in which they
+//! are described. The focus is only on one of the list that the user is looking at.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const Action = @import("shortcuts.zig").Action;
+const Function = @import("handler.zig").Function;
+const Handler = @import("handler.zig").Handler;
+const assert = stdx.assert;
+
+pub const none = std.math.maxInt(u32);
+
+/// For the field `keys` of an element.
+pub const Keys = struct {
+    /// Tab and a click can give it the focus. Then the element needs a `key` of its own.
+    takes_focus: bool = false,
+    /// Gets what is written while the element has the focus: a function that takes a `Typed`.
+    on_text: ?Handler = null,
+    /// Gets some actions while the focus is on the element or inside it.
+    answers: ?Answers = null,
+};
+
+/// Some actions of one enum, for one function that takes the action.
+pub const Answers = struct {
+    group: u64,
+    /// One bit for each value of the enum.
+    actions: u64,
+    handler: Handler,
+};
+
+/// Some whole characters, as an argument of a handler. A longer text comes in several calls.
+pub const Typed = packed struct(u64) {
+    bytes: u56,
+    size: u8,
+
+    pub const size_max = 7;
+
+    pub fn of(text: []const u8) Typed {
+        assert(text.len > 0);
+        assert(text.len <= size_max);
+        var bytes: [size_max]u8 = @splat(0);
+        @memcpy(bytes[0..text.len], text);
+        return .{ .bytes = std.mem.readInt(u56, &bytes, .little), .size = @intCast(text.len) };
+    }
+
+    /// The text stays in `storage`.
+    pub fn slice(typed: Typed, storage: *[size_max]u8) []const u8 {
+        std.mem.writeInt(u56, storage, typed.bytes, .little);
+        // It may come from a recording.
+        return storage[0..@min(typed.size, size_max)];
+    }
+
+    /// How much of a text goes in the next call: no character is cut.
+    pub fn fitting(text: []const u8) u32 {
+        if (text.len <= size_max) return @intCast(text.len);
+        var size: u32 = size_max;
+        while (size > 1 and text[size] & 0xc0 == 0x80) size -= 1;
+        return size;
+    }
+};
+
+/// Names an element that has a key, also after a list changes its order.
+pub const ElementId = struct { view: stdx.Handle, key: u64 };
+
+/// One element of the list of a frame.
+pub const Stop = struct {
+    id: ElementId,
+    /// The closest one around it in the same list, or `none`.
+    outer: u32,
+    takes_focus: bool,
+    on_text: ?Target,
+    group: u64,
+    actions: u64,
+    on_action: Target,
+
+    /// A handler without its argument, which the key gives.
+    const Target = struct {
+        function: Function,
+        entity: stdx.Handle,
+
+        fn of(handler: Handler) Target {
+            return .{ .function = handler.function, .entity = handler.entity };
+        }
+
+        fn with(target: Target, argument: u64) Handler {
+            return .{
+                .function = target.function,
+                .entity = target.entity,
+                .argument = argument,
+            };
+        }
+    };
+
+    pub fn of(id: ElementId, outer: u32, keys: Keys) Stop {
+        const answers = keys.answers orelse Answers{
+            .group = 0,
+            .actions = 0,
+            .handler = .{
+                .function = @fromBackingInt(0),
+                .entity = .{ .index = 0, .generation = 0 },
+            },
+        };
+        return .{
+            .id = id,
+            .outer = outer,
+            .takes_focus = keys.takes_focus,
+            .on_text = if (keys.on_text) |handler| .of(handler) else null,
+            .group = answers.group,
+            .actions = answers.actions,
+            .on_action = .of(answers.handler),
+        };
+    }
+
+    fn answers_to(stop: *const Stop, action: Action) bool {
+        if (stop.actions == 0 or stop.group != action.group) return false;
+        return stop.actions >> @intCast(action.value) & 1 != 0;
+    }
+};
+
+/// How many elements around the focus are remembered, to go to one of them if it disappears.
+const trail_max = 16;
+
+pub const Focus = struct {
+    current: ?ElementId = null,
+    /// Those around it that can also have it, from the closest one outwards.
+    trail: [trail_max]ElementId = undefined,
+    trail_count: u32 = 0,
+    /// Somebody asked for it and no frame had it yet.
+    wanted: ?ElementId = null,
+
+    /// A frame with this list is now on the screen. `has_wanted` says that it was described after
+    /// `ask`, so if what was asked for is not here, it does not exist.
+    pub fn settle(focus: *Focus, stops: []const Stop, has_wanted: bool) void {
+        if (focus.wanted) |id| {
+            if (find(stops, id)) |index| {
+                focus.wanted = null;
+                return focus.put(stops, index);
+            }
+            if (has_wanted) focus.wanted = null;
+        }
+        const current = focus.current orelse return;
+        if (find(stops, current)) |index| return focus.put(stops, index);
+        for (focus.trail[0..focus.trail_count]) |id| {
+            if (find(stops, id)) |index| return focus.put(stops, index);
+        }
+        focus.* = .{ .wanted = focus.wanted };
+    }
+
+    fn put(focus: *Focus, stops: []const Stop, index: u32) void {
+        assert(stops[index].takes_focus);
+        focus.current = stops[index].id;
+        focus.trail_count = 0;
+        var outer = stops[index].outer;
+        while (outer != none and focus.trail_count < trail_max) : (outer = stops[outer].outer) {
+            // Those around come before in the list, so this ends.
+            assert(outer < index);
+            if (!stops[outer].takes_focus) continue;
+            focus.trail[focus.trail_count] = stops[outer].id;
+            focus.trail_count += 1;
+        }
+    }
+
+    /// For an element that may not be in any frame yet, such as the field of a dialog that opens.
+    pub fn ask(focus: *Focus, id: ElementId) void {
+        focus.wanted = id;
+    }
+
+    pub const Direction = enum { forward, backward };
+
+    pub fn index_in(focus: *const Focus, stops: []const Stop) ?u32 {
+        return find(stops, focus.current orelse return null);
+    }
+
+    /// To the next one that can have it, and from the last one to the first one.
+    pub fn move(focus: *Focus, stops: []const Stop, direction: Direction) void {
+        const count: u32 = @intCast(stops.len);
+        // From nobody, forward starts at the first one and backward at the last one.
+        var index: u32 = if (focus.current) |id| find(stops, id) orelse none else none;
+        for (0..count) |_| {
+            index = switch (direction) {
+                .forward => if (index == none or index + 1 == count) 0 else index + 1,
+                .backward => if (index == none or index == 0) count - 1 else index - 1,
+            };
+            if (!stops[index].takes_focus) continue;
+            focus.wanted = null;
+            return focus.put(stops, index);
+        }
+    }
+
+    /// The closest one that can have it, from this one outwards. If there is none it stays where it
+    /// was: pressing a button or the background does not stop anybody from writing.
+    pub fn press(focus: *Focus, stops: []const Stop, stop: u32) void {
+        var index = stop;
+        while (index != none) : (index = stops[index].outer) {
+            if (!stops[index].takes_focus) continue;
+            focus.wanted = null;
+            return focus.put(stops, index);
+        }
+    }
+
+    /// Who answers, from the focus outwards. Without a focus it is the window that is asked, which
+    /// is the first one of the list.
+    pub fn answer(focus: *const Focus, stops: []const Stop, action: Action) ?Handler {
+        assert(action.value < 64);
+        var index = focus.start(stops);
+        while (index != none) : (index = stops[index].outer) {
+            const stop = &stops[index];
+            if (stop.answers_to(action)) return stop.on_action.with(action.value);
+        }
+        return null;
+    }
+
+    /// Who writes: the one with the focus and nobody else.
+    pub fn write(focus: *const Focus, stops: []const Stop, typed: Typed) ?Handler {
+        const index = find(stops, focus.current orelse return null) orelse return null;
+        const target = stops[index].on_text orelse return null;
+        return target.with(@bitCast(typed));
+    }
+
+    fn start(focus: *const Focus, stops: []const Stop) u32 {
+        if (focus.current) |id| if (find(stops, id)) |index| return index;
+        return if (stops.len > 0 and stops[0].outer == none) 0 else none;
+    }
+};
+
+/// Only among those that can have the focus. There are few, and nobody asks in a loop.
+fn find(stops: []const Stop, id: ElementId) ?u32 {
+    for (stops, 0..) |stop, index| {
+        if (stop.takes_focus and std.meta.eql(stop.id, id)) return @intCast(index);
+    }
+    return null;
+}
+
+const expect_equal = std.testing.expectEqual;
+const view: stdx.Handle = .{ .index = 1, .generation = 1 };
+const Sample = enum { open, close };
+
+fn id_of(key: u64) ElementId {
+    return .{ .view = view, .key = key };
+}
+
+fn stop_of(key: u64, outer: u32, keys: Keys) Stop {
+    return .of(id_of(key), outer, keys);
+}
+
+fn handler_of(number: u64) Handler {
+    return .{ .function = @fromBackingInt(number), .entity = view };
+}
+
+fn answers_of(number: u64, actions: u64) Answers {
+    return .{
+        .group = Action.of(Sample.open).group,
+        .actions = actions,
+        .handler = handler_of(number),
+    };
+}
+
+/// A window that answers to `close`, a list inside that answers to `open`, two fields inside of the
+/// list and one outside.
+const window = [_]Stop{
+    stop_of(1, none, .{ .answers = answers_of(10, 0b10) }),
+    stop_of(2, 0, .{ .takes_focus = true, .answers = answers_of(20, 0b01) }),
+    stop_of(3, 1, .{ .takes_focus = true, .on_text = handler_of(30) }),
+    stop_of(4, 1, .{ .takes_focus = true }),
+    stop_of(5, 0, .{ .takes_focus = true }),
+};
+
+test "focus: tab goes around in order, in both directions" {
+    var focus: Focus = .{};
+    for ([_]u64{ 2, 3, 4, 5, 2 }) |key| {
+        focus.move(&window, .forward);
+        try expect_equal(id_of(key), focus.current.?);
+    }
+    for ([_]u64{ 5, 4, 3, 2 }) |key| {
+        focus.move(&window, .backward);
+        try expect_equal(id_of(key), focus.current.?);
+    }
+    var other: Focus = .{};
+    other.move(&window, .backward);
+    try expect_equal(id_of(5), other.current.?);
+    // With nobody that can have it, nothing happens.
+    var alone: Focus = .{};
+    alone.move(window[0..1], .forward);
+    alone.move(&.{}, .forward);
+    try expect_equal(null, alone.current);
+}
+
+test "focus: when its element goes away, the closest one around it has it" {
+    var focus: Focus = .{};
+    focus.press(&window, 3);
+    try expect_equal(id_of(4), focus.current.?);
+    focus.settle(window[0..3], true);
+    try expect_equal(id_of(2), focus.current.?);
+    focus.settle(window[0..1], true);
+    try expect_equal(null, focus.current);
+    // It does not come back by itself.
+    focus.settle(&window, true);
+    try expect_equal(null, focus.current);
+}
+
+test "focus: it follows its element when the order changes" {
+    var focus: Focus = .{};
+    focus.press(&window, 4);
+    const other = [_]Stop{
+        stop_of(5, none, .{ .takes_focus = true }),
+        stop_of(2, none, .{ .takes_focus = true }),
+    };
+    focus.settle(&other, true);
+    try expect_equal(id_of(5), focus.current.?);
+    focus.move(&other, .forward);
+    try expect_equal(id_of(2), focus.current.?);
+}
+
+test "focus: an action goes outwards to the first one that answers" {
+    var focus: Focus = .{};
+    const open: Action = .of(Sample.open);
+    const close: Action = .of(Sample.close);
+    // Without a focus only the window is asked.
+    try expect_equal(null, focus.answer(&window, open));
+    try expect_equal(@as(u64, 10), @backingInt(focus.answer(&window, close).?.function));
+    focus.press(&window, 2);
+    const found = focus.answer(&window, open).?;
+    try expect_equal(@as(u64, 20), @backingInt(found.function));
+    try expect_equal(@backingInt(Sample.open), found.argument);
+    try expect_equal(@as(u64, 10), @backingInt(focus.answer(&window, close).?.function));
+    // The same number of another enum is another action.
+    try expect_equal(null, focus.answer(&window, .{ .group = 9, .value = 0 }));
+}
+
+test "focus: only the one that has it is written in, and whole characters arrive" {
+    var focus: Focus = .{};
+    const typed: Typed = .of("é");
+    try expect_equal(null, focus.write(&window, typed));
+    focus.press(&window, 3);
+    try expect_equal(null, focus.write(&window, typed));
+    focus.press(&window, 2);
+    const handler = focus.write(&window, typed).?;
+    var storage: [Typed.size_max]u8 = undefined;
+    const arrived: Typed = @bitCast(handler.argument);
+    try std.testing.expectEqualStrings("é", arrived.slice(&storage));
+    try expect_equal(7, Typed.fitting("1234567"));
+    try expect_equal(6, Typed.fitting("123456é"));
+    try expect_equal(4, Typed.fitting("😀😀"));
+}
+
+test "focus: what was asked for waits for its frame, and not for ever" {
+    var focus: Focus = .{};
+    focus.ask(id_of(4));
+    // The frame was already on its way.
+    focus.settle(window[0..2], false);
+    try expect_equal(null, focus.current);
+    focus.settle(&window, true);
+    try expect_equal(id_of(4), focus.current.?);
+    focus.ask(id_of(99));
+    focus.settle(&window, true);
+    try expect_equal(id_of(4), focus.current.?);
+    try expect_equal(null, focus.wanted);
+}
+
+test "focus: pressing where nobody can have it changes nothing" {
+    var focus: Focus = .{};
+    focus.press(&window, 0);
+    try expect_equal(null, focus.current);
+    focus.press(&window, 4);
+    focus.press(&window, 0);
+    focus.press(&window, none);
+    try expect_equal(id_of(5), focus.current.?);
+}

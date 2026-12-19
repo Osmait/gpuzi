@@ -16,6 +16,7 @@ fn capacity_of(limits: core.FrameLimits, pool: core.FramePool) u32 {
         .text_size => limits.text_size,
         .texts => limits.texts,
         .glyphs => limits.glyphs,
+        .keys => limits.keys,
         .view_depth => limits.view_depth,
         .views => limits.views,
         .nodes => limits.nodes,
@@ -39,6 +40,7 @@ pub fn check_full(full: Full, needs: model_zig.Needs, limits: core.FrameLimits) 
         },
         .texts => needs.texts,
         .glyphs => needs.glyphs,
+        .keys => needs.keys,
         .view_depth => needs.view_depth,
         .views => needs.views,
         .nodes => needs.nodes,
@@ -59,6 +61,7 @@ pub fn check_fits(needs: model_zig.Needs, limits: core.FrameLimits) !void {
         needs.view_depth <= limits.view_depth and needs.blocks <= limits.blocks and
         needs.clips <= scene.clip_depth_max and needs.primitives <= limits.primitives and
         needs.hit_areas <= limits.hit_areas and needs.texts <= limits.texts and
+        needs.keys <= limits.keys and
         needs.glyphs <= limits.glyphs;
     if (!fits) return error.AcceptedWhenFull;
 }
@@ -75,8 +78,12 @@ pub fn check_seen(frame: *const core.Frame, picture: *const Picture) !void {
         const box = area.box;
         const is_same = box.left == expected.left and box.top == expected.top and
             box.right == expected.right and box.bottom == expected.bottom and
-            std.meta.eql(area.handler, expected.handler);
+            std.meta.eql(area.handler, expected.handler) and area.stop == expected.stop;
         if (!is_same) return error.WrongArea;
+    }
+    if (frame.stop_count != picture.needs.keys) return error.WrongStopCount;
+    for (frame.stops[0..frame.stop_count], picture.stops[0..frame.stop_count]) |stop, expected| {
+        if (!std.meta.eql(stop, expected)) return error.WrongStop;
     }
 }
 
@@ -87,6 +94,7 @@ pub fn check_tree(frame: *const core.Frame, picture: *const Picture) !void {
     if (tree.node_slots.used() != picture.needs.nodes) return error.NodesForgotten;
     if (tree.view_slots.used() != picture.needs.views) return error.ViewsForgotten;
     if (tree.block_slots.used() != picture.needs.blocks) return error.BlocksForgotten;
+    if (tree.keyed_slots.used() != picture.needs.keys) return error.KeysForgotten;
     if (tree.texts.slots.used() != picture.needs.texts) return error.TextsForgotten;
     if (tree.texts.blocks_used() * 16 != picture.needs.glyphs) return error.GlyphsForgotten;
 
@@ -150,5 +158,9 @@ pub fn check_same(frame: *const core.Frame, other: *const core.Frame) !void {
     const areas = other.areas[0..other.area_count];
     for (frame.areas[0..frame.area_count], areas) |area, rebuilt| {
         if (!std.meta.eql(area, rebuilt)) return error.DiffersFromRebuild;
+    }
+    if (frame.stop_count != other.stop_count) return error.DiffersFromRebuild;
+    for (frame.stops[0..frame.stop_count], other.stops[0..frame.stop_count]) |stop, rebuilt| {
+        if (!std.meta.eql(stop, rebuilt)) return error.DiffersFromRebuild;
     }
 }

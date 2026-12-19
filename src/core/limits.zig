@@ -18,6 +18,8 @@ pub const Limits = struct {
     /// Texts kept between frames, and the glyphs of all of them.
     texts: u32 = 8_192,
     glyphs: u32 = 131_072,
+    /// Elements that say something about the keyboard.
+    keys: u32 = 512,
     /// Each one holds `tree.shapes_per_block` shapes of one view.
     blocks: u32 = 6_144,
     /// What can be seen at the same time, in shapes of the scene.
@@ -31,6 +33,7 @@ pub const Pool = enum {
     text_size,
     texts,
     glyphs,
+    keys,
     view_depth,
     views,
     nodes,

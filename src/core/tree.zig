@@ -8,6 +8,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const Element = @import("element.zig").Element;
 const Handler = @import("handler.zig").Handler;
+const Keys = @import("keys.zig").Keys;
 const Limits = @import("limits.zig").Limits;
 const Texts = @import("texts.zig").Texts;
 const Shadow = @import("element.zig").Shadow;
@@ -43,11 +44,17 @@ pub const Look = struct {
         return look.border_width > 0 and look.border_color.alpha > 0;
     }
 
-    pub const Use = struct { has_handler: bool, has_view: bool, has_text: bool };
+    pub const Use = struct {
+        has_handler: bool,
+        has_view: bool,
+        has_text: bool,
+        has_keys: bool,
+    };
 
     /// What only groups others, without being seen or used, takes no shape.
     pub fn needs_shape(look: Look, use: Use) bool {
-        if (use.has_handler or use.has_view or use.has_text or look.clips) return true;
+        if (use.has_handler or use.has_view or use.has_text or use.has_keys) return true;
+        if (look.clips) return true;
         return look.paints_box() or look.shadow != null;
     }
 };
@@ -68,6 +75,16 @@ pub const Node = struct {
     on_click: ?Handler,
     /// Its place among the texts, or `none`.
     text: u32 = none,
+    /// Its place among those that say something about keys, or `none`.
+    keys: u32 = none,
+};
+
+/// What an element says about keys, and where it is in the last list that was painted.
+pub const Keyed = struct {
+    keys: Keys,
+    /// The closest node around it, in the same view, that also says something, or `none`.
+    outer: u32 = none,
+    index: u32 = 0,
 };
 
 /// Where something goes, in the coordinates of its view. How it looks stays in the node. The
@@ -78,6 +95,8 @@ pub const Shape = struct {
     node: u32 = none,
     /// The node of the same view that answers a click here, or `none`.
     handler: u32 = none,
+    /// The closest node of the same view that says something about keys, this one too, or `none`.
+    keyed: u32 = none,
     /// The first shape of the view that is not inside this one.
     end: u32 = 0,
 };
@@ -108,12 +127,16 @@ pub const Place = struct {
     clip_depth: u32 = 0,
     /// The node around the view that answers the clicks that nobody inside answers.
     handler: u32 = none,
+    /// The closest one around the view that says something about keys.
+    keyed: u32 = none,
     /// Where the view around it goes on.
     back: Cursor = .{},
     primitive_first: u32 = 0,
     primitive_count: u32 = 0,
     area_first: u32 = 0,
     area_count: u32 = 0,
+    stop_first: u32 = 0,
+    stop_count: u32 = 0,
 };
 
 pub const View = struct {
@@ -181,6 +204,8 @@ pub const Tree = struct {
     block_next: []u32,
     block_slots: Slots,
     texts: Texts,
+    keyed: []Keyed,
+    keyed_slots: Slots,
     /// The view of the window, or `none` before the first frame.
     root: u32 = none,
 
@@ -206,7 +231,11 @@ pub const Tree = struct {
         errdefer allocator.free(block_next);
         const block_slots: Slots = try .init(allocator, limits.blocks);
         errdefer allocator.free(block_slots.free);
-        const texts: Texts = try .init(allocator, limits);
+        var texts: Texts = try .init(allocator, limits);
+        errdefer texts.deinit(allocator);
+        const keyed = try allocator.alloc(Keyed, limits.keys);
+        errdefer allocator.free(keyed);
+        const keyed_slots: Slots = try .init(allocator, limits.keys);
         @memset(view_of_entity, none);
         // Painting compares with what was there, so it has to be something.
         @memset(shapes, .{});
@@ -221,6 +250,8 @@ pub const Tree = struct {
             .block_next = block_next,
             .block_slots = block_slots,
             .texts = texts,
+            .keyed = keyed,
+            .keyed_slots = keyed_slots,
         };
     }
 
@@ -235,6 +266,8 @@ pub const Tree = struct {
         allocator.free(tree.block_next);
         allocator.free(tree.block_slots.free);
         tree.texts.deinit(allocator);
+        allocator.free(tree.keyed);
+        allocator.free(tree.keyed_slots.free);
         tree.* = undefined;
     }
 
@@ -307,6 +340,8 @@ pub const Tree = struct {
             if (mounted != none) tree.close_view(mounted);
             const text = tree.nodes.items(.text)[node];
             if (text != none) tree.texts.release(text);
+            const keys = tree.nodes.items(.keys)[node];
+            if (keys != none) tree.keyed_slots.release(keys);
             // The walk still reads the links. They stay until somebody takes the slot.
             tree.node_slots.release(node);
         }

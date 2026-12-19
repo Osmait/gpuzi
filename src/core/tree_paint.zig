@@ -11,8 +11,10 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const depth_max = @import("element.zig").depth_max;
 const Handler = @import("handler.zig").Handler;
+const ElementId = @import("keys.zig").ElementId;
 const Full = @import("limits.zig").Full;
 const Refusal = @import("limits.zig").Refusal;
+const Stop = @import("keys.zig").Stop;
 const tree_zig = @import("tree.zig");
 const Cursor = tree_zig.Cursor;
 const Look = tree_zig.Look;
@@ -29,6 +31,8 @@ pub const HitArea = struct {
     /// Already cut by the clips around it.
     box: scene.Clip,
     handler: ?Handler,
+    /// The closest one that says something about keys, in the list of the same frame, or `none`.
+    stop: u32,
 
     pub fn contains(area: HitArea, x: f32, y: f32) bool {
         if (x < area.box.left or x >= area.box.right) return false;
@@ -41,9 +45,9 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
     const view = &tree.views[slot];
     const nodes = tree.nodes;
     // One element and the ones around it, up to the first one of the view.
-    const Level = struct { corner: Point, handler: u32, clip: ?*Shape };
+    const Level = struct { corner: Point, handler: u32, keyed: u32, clip: ?*Shape };
     var levels: [depth_max + 1]Level = undefined;
-    levels[0] = .{ .corner = .{}, .handler = none, .clip = null };
+    levels[0] = .{ .corner = .{}, .handler = none, .keyed = none, .clip = null };
     var depth: u32 = 1;
     var node = view.root;
     var cursor = tree.first_shape(slot);
@@ -57,8 +61,10 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
         levels[depth] = .{
             .corner = corner,
             .handler = if (use.has_handler) node else outer.handler,
+            .keyed = if (use.has_keys) node else outer.keyed,
             .clip = null,
         };
+        if (use.has_keys) tree.keyed[nodes.items(.keys)[node]].outer = outer.keyed;
         if (look.needs_shape(use)) {
             const shape = cursor.shape(tree);
             if (look.clips) levels[depth].clip = shape;
@@ -72,6 +78,7 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
                 },
                 .node = node,
                 .handler = levels[depth].handler,
+                .keyed = levels[depth].keyed,
                 // Right for what clips nothing. The others are corrected when they end.
                 .end = if (look.clips) shape.end else cursor.index,
             }) or changed;
@@ -109,6 +116,7 @@ fn use_of(tree: *const Tree, node: u32) Look.Use {
         .has_handler = tree.nodes.items(.on_click)[node] != null,
         .has_view = tree.nodes.items(.mounted)[node] != none,
         .has_text = tree.nodes.items(.text)[node] != none,
+        .has_keys = tree.nodes.items(.keys)[node] != none,
     };
 }
 
@@ -123,11 +131,15 @@ pub const Painter = struct {
     target: *scene.Scene,
     /// Null while counting.
     areas: ?[]HitArea,
+    /// Null while counting. There is room for every one that the tree can have.
+    stops: ?[]Stop,
     /// Where this view starts in the whole scene and in the whole list of areas.
     primitive_first: u32 = 0,
     area_first: u32 = 0,
+    stop_first: u32 = 0,
     primitive_count: u32 = 0,
     area_count: u32 = 0,
+    stop_count: u32 = 0,
     primitives_max: u32,
     areas_max: u32,
     /// For each clip of the scene, the first shape of its view that is outside.
@@ -170,10 +182,12 @@ pub const Painter = struct {
         place.clip = clip_of(painter.target);
         place.clip_depth = painter.target.clip_count;
         place.handler = if (shape.handler == none) outer.handler else shape.handler;
+        place.keyed = if (shape.keyed == none) outer.keyed else shape.keyed;
         place.back = back;
         if (painter.areas == null) return;
         place.primitive_first = painter.primitive_first + painter.primitive_count;
         place.area_first = painter.area_first + painter.area_count;
+        place.stop_first = painter.stop_first + painter.stop_count;
     }
 
     fn leave_view(painter: *const Painter, place: *Place) void {
@@ -182,6 +196,7 @@ pub const Painter = struct {
         const primitives = painter.primitive_first + painter.primitive_count;
         place.primitive_count = primitives - place.primitive_first;
         place.area_count = painter.area_first + painter.area_count - place.area_first;
+        place.stop_count = painter.stop_first + painter.stop_count - place.stop_first;
     }
 
     fn end_clips(painter: *Painter, depth: u32, index: u32) void {
@@ -191,7 +206,7 @@ pub const Painter = struct {
         }
     }
 
-    fn add(painter: *Painter, tree: *const Tree, place: Place, shape: Shape) ?Full {
+    fn add(painter: *Painter, tree: *Tree, place: Place, shape: Shape) ?Full {
         const look = tree.nodes.items(.look)[shape.node];
         const bounds: scene.Rect = .{
             .x = place.origin.x + shape.bounds.x,
@@ -211,11 +226,16 @@ pub const Painter = struct {
             .capacity = painter.primitives_max,
             .requested = painter.primitive_count,
         };
+        if (tree.nodes.items(.keys)[shape.node] != none) painter.add_stop(tree, place, shape.node);
         const text = tree.nodes.items(.text)[shape.node];
         const answers = tree.nodes.items(.on_click)[shape.node] != null;
         if (answers or look.paints_box() or text != none) {
             const node = if (shape.handler == none) place.handler else shape.handler;
-            painter.add_area(bounds, if (node == none) null else tree.nodes.items(.on_click)[node]);
+            const keyed = if (shape.keyed == none) place.keyed else shape.keyed;
+            painter.add_area(bounds, .{
+                .handler = if (node == none) null else tree.nodes.items(.on_click)[node],
+                .stop = index_of(tree, keyed),
+            });
         }
         if (painter.area_count > painter.areas_max) return .{
             .pool = .hit_areas,
@@ -291,7 +311,22 @@ pub const Painter = struct {
         }
     }
 
-    fn add_area(painter: *Painter, bounds: scene.Rect, handler: ?Handler) void {
+    /// What is around it is already in the list, because it is painted before.
+    fn add_stop(painter: *Painter, tree: *Tree, place: Place, node: u32) void {
+        const keyed = &tree.keyed[tree.nodes.items(.keys)[node]];
+        const index = painter.stop_first + painter.stop_count;
+        keyed.index = index;
+        painter.stop_count += 1;
+        const stops = painter.stops orelse return;
+        const outer = if (keyed.outer == none) place.keyed else keyed.outer;
+        const view = tree.views[slot_of(tree, node)].handle;
+        const id: ElementId = .{ .view = view, .key = tree.nodes.items(.key)[node] };
+        stops[index] = .of(id, index_of(tree, outer), keyed.keys);
+    }
+
+    const Answer = struct { handler: ?Handler, stop: u32 };
+
+    fn add_area(painter: *Painter, bounds: scene.Rect, answer: Answer) void {
         const clip = clip_of(painter.target);
         const box: scene.Clip = .{
             .left = @max(clip.left, bounds.x),
@@ -301,12 +336,21 @@ pub const Painter = struct {
         };
         if (box.left >= box.right or box.top >= box.bottom) return;
         if (painter.areas) |areas| {
-            const area: HitArea = .{ .box = box, .handler = handler };
+            const area: HitArea = .{ .box = box, .handler = answer.handler, .stop = answer.stop };
             areas[painter.area_first + painter.area_count] = area;
         }
         painter.area_count += 1;
     }
 };
+
+fn slot_of(tree: *const Tree, node: u32) u32 {
+    return tree.nodes.items(.owner)[node];
+}
+
+/// Its place in the list that is being painted.
+fn index_of(tree: *const Tree, node: u32) u32 {
+    return if (node == none) none else tree.keyed[tree.nodes.items(.keys)[node]].index;
+}
 
 pub fn clip_of(target: *const scene.Scene) scene.Clip {
     // The window is always a clip.
@@ -319,16 +363,18 @@ test "tree paint: the clip around it cuts a hit area on its four sides" {
     var target: scene.Scene = .{ .primitives = &storage };
     target.push_clip(.{ .x = 10, .y = 20, .width = 30, .height = 40 });
     var areas: [2]HitArea = undefined;
+    const nobody: Painter.Answer = .{ .handler = null, .stop = none };
     var painter: Painter = .{
         .target = &target,
         .areas = &areas,
+        .stops = null,
         .primitives_max = 1,
         .areas_max = 2,
     };
-    painter.add_area(.{ .x = 0, .y = 0, .width = 100, .height = 100 }, null);
-    painter.add_area(.{ .x = 12, .y = 22, .width = 1, .height = 1 }, null);
+    painter.add_area(.{ .x = 0, .y = 0, .width = 100, .height = 100 }, nobody);
+    painter.add_area(.{ .x = 12, .y = 22, .width = 1, .height = 1 }, nobody);
     // It only touches the border, so there is nothing to click.
-    painter.add_area(.{ .x = 0, .y = 30, .width = 10, .height = 10 }, null);
+    painter.add_area(.{ .x = 0, .y = 30, .width = 10, .height = 10 }, nobody);
     try std.testing.expectEqual(2, painter.area_count);
     const cut: scene.Clip = .{ .left = 10, .top = 20, .right = 40, .bottom = 60 };
     try std.testing.expectEqual(cut, areas[0].box);

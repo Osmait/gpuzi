@@ -29,6 +29,7 @@ const limits_ample: core.FrameLimits = .{
     .text_size = model_zig.nodes_max * 32,
     .texts = model_zig.nodes_max,
     .glyphs = model_zig.nodes_max * 32,
+    .keys = model_zig.nodes_max,
     .blocks = entities_max * 2,
     .primitives = model_zig.primitives_max,
     .hit_areas = model_zig.nodes_max,
@@ -69,6 +70,7 @@ pub const FrameSystem = struct {
         refused_text_size,
         refused_texts,
         refused_glyphs,
+        refused_keys,
         refused_view_depth,
         refused_views,
         refused_nodes,
@@ -150,6 +152,7 @@ pub const FrameSystem = struct {
         if (prng.chance(25)) limits.text_size = prng.between(1, 100);
         if (prng.chance(25)) limits.texts = prng.between(1, 8);
         if (prng.chance(25)) limits.glyphs = 16 * prng.between(1, 8);
+        if (prng.chance(25)) limits.keys = prng.between(1, 8);
         if (prng.chance(25)) limits.view_depth = prng.between(1, 4);
         if (prng.chance(25)) limits.views = prng.between(1, 8);
         if (prng.chance(25)) limits.nodes = prng.between(4, 40);
@@ -223,7 +226,8 @@ pub const FrameSystem = struct {
             64...67 => .rekey,
             68...73 => .restyle,
             74...79 => .rewrite,
-            80...85 => .relook,
+            80...82 => .rekeys,
+            83...85 => .relook,
             86...88 => .clip,
             89...92 => .answer,
             93...94 => .replace,
@@ -378,7 +382,10 @@ pub const FrameSystem = struct {
         var depth: u32 = 0;
         for (parts) |part| {
             while (depth > part.depth) : (depth -= 1) builder.close();
-            try builder.open(part.element);
+            var element = part.element;
+            const keys = part.keys_said();
+            if (keys) |*said| element.keys = said;
+            try builder.open(element);
             depth += 1;
         }
         while (depth > 0) : (depth -= 1) builder.close();
@@ -523,6 +530,7 @@ pub const FrameSystem = struct {
             .text_size => .{ .refused_text_size, false },
             .texts => .{ .refused_texts, false },
             .glyphs => .{ .refused_glyphs, false },
+            .keys => .{ .refused_keys, false },
             .view_depth => .{ .refused_view_depth, false },
             .views => .{ .refused_views, false },
             .nodes => .{ .refused_nodes, false },

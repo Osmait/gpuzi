@@ -45,7 +45,8 @@ pub fn ArgumentOf(comptime T: type, comptime name: []const u8) type {
     const parameters = @typeInfo(@TypeOf(@field(T, name))).@"fn".param_types;
     if (parameters.len == 2) return void;
     if (!fits(parameters[2].?)) @compileError(path ++ " takes a " ++ @typeName(parameters[2].?) ++
-        ". The argument of a handler is an unsigned integer, a bool, an enum or an Entity");
+        ". The argument of a handler is an unsigned integer, a packed struct, a bool, an enum " ++
+        "or an Entity");
     return parameters[2].?;
 }
 
@@ -67,7 +68,7 @@ fn fits(comptime Argument: type) bool {
         .bool => true,
         .int => |info| info.signedness == .unsigned and info.bits <= 64,
         .@"enum" => |info| fits_tag(info.tag_type),
-        .@"struct" => is_entity(Argument),
+        .@"struct" => |info| is_entity(Argument) or is_number(info),
         else => false,
     };
 }
@@ -75,6 +76,12 @@ fn fits(comptime Argument: type) bool {
 fn fits_tag(comptime Tag: type) bool {
     const info = @typeInfo(Tag).int;
     return info.signedness == .unsigned and info.bits <= 64;
+}
+
+/// A packed struct is an integer with names for its parts.
+fn is_number(comptime info: std.builtin.Type.Struct) bool {
+    const integer = info.backing_integer orelse return false;
+    return fits_tag(integer);
 }
 
 fn is_entity(comptime T: type) bool {
@@ -89,7 +96,11 @@ pub fn encode(argument: anytype) u64 {
         .bool => @intFromBool(argument),
         .int => argument,
         .@"enum" => @backingInt(argument),
-        else => @as(u64, argument.handle.generation) << 32 | argument.handle.index,
+        .@"struct" => |info| if (comptime is_number(info))
+            @as(info.backing_integer.?, @bitCast(argument))
+        else
+            @as(u64, argument.handle.generation) << 32 | argument.handle.index,
+        else => comptime unreachable,
     };
 }
 
@@ -102,10 +113,14 @@ pub fn decode(comptime Argument: type, number: u64) ?Argument {
         .bool => if (number <= 1) number == 1 else null,
         .int => std.math.cast(Argument, number),
         .@"enum" => std.enums.fromInt(Argument, number),
-        else => .{ .handle = .{
-            .index = @truncate(number),
-            .generation = @intCast(number >> 32),
-        } },
+        .@"struct" => |info| if (comptime is_number(info))
+            @bitCast(std.math.cast(info.backing_integer.?, number) orelse return null)
+        else
+            .{ .handle = .{
+                .index = @truncate(number),
+                .generation = @intCast(number >> 32),
+            } },
+        else => comptime unreachable,
     };
 }
 
@@ -116,10 +131,14 @@ test "handler: a name always gives the same number" {
 
 test "handler: an argument survives the trip, and a number without meaning is null" {
     const Option = enum(u8) { first = 3, second = 200 };
-    inline for (.{ true, @as(u8, 255), @as(u64, std.math.maxInt(u64)), Option.second }) |value| {
+    const Pair = packed struct(u16) { left: u4, right: u12 };
+    const pair: Pair = .{ .left = 15, .right = 4_000 };
+    const greatest: u64 = std.math.maxInt(u64);
+    inline for (.{ true, pair, @as(u8, 255), greatest, Option.second }) |value| {
         try std.testing.expectEqual(value, decode(@TypeOf(value), encode(value)).?);
     }
     try std.testing.expectEqual(null, decode(u8, 256));
     try std.testing.expectEqual(null, decode(bool, 2));
+    try std.testing.expectEqual(null, decode(Pair, 1 << 16));
     try std.testing.expectEqual(null, decode(Option, 4));
 }

@@ -13,6 +13,7 @@ const options = @import("options");
 const simulation = @import("simulation.zig");
 const ComposerSystem = @import("composer_system.zig").ComposerSystem;
 const EntitySystem = @import("entity_system.zig").EntitySystem;
+const FocusSystem = @import("focus_system.zig").FocusSystem;
 const FrameSystem = @import("frame_system.zig").FrameSystem;
 const GpuSystem = @import("gpu_system.zig").GpuSystem;
 const LayoutSystem = @import("layout_system.zig").LayoutSystem;
@@ -25,7 +26,7 @@ pub const panic = std.debug.FullPanic(isolation.on_panic);
 
 const systems_all = .{
     PoolSystem, GpuSystem,      LayoutSystem, EntitySystem, QueueSystem, FrameSystem,
-    TextSystem, ComposerSystem,
+    TextSystem, ComposerSystem, FocusSystem,
 };
 /// A build with a fault has only the system that must notice it. There are a hundred of them, and
 /// most of what each one takes is compiling.

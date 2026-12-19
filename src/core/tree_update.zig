@@ -15,7 +15,9 @@ const texts_zig = @import("texts.zig");
 const tree_zig = @import("tree.zig");
 const Builder = element_zig.Builder;
 const Element = element_zig.Element;
+const ElementId = @import("keys.zig").ElementId;
 const Full = @import("limits.zig").Full;
+const Keys = @import("keys.zig").Keys;
 const Limits = @import("limits.zig").Limits;
 const Look = tree_zig.Look;
 const Refusal = @import("limits.zig").Refusal;
@@ -88,12 +90,17 @@ pub const Update = struct {
         texts: u32 = 0,
         /// Of glyphs.
         text_blocks: u32 = 0,
+        keys: u32 = 0,
     };
 
     pub const Error = error{Refused};
 
     pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Update {
-        var builder: Builder = try .init(allocator, limits.descriptions, limits.text_size);
+        var builder: Builder = try .init(allocator, .{
+            .elements = limits.descriptions,
+            .text_size = limits.text_size,
+            .keys = limits.keys,
+        });
         errdefer builder.deinit(allocator);
         const items = try allocator.alloc(Item, limits.descriptions);
         errdefer allocator.free(items);
@@ -140,9 +147,15 @@ pub const Update = struct {
         update: *Update,
         tree: *Tree,
         source: Source,
-        options: struct { root: stdx.Handle, view_depth: u32, text_maker: ?TextMaker },
+        options: struct {
+            root: stdx.Handle,
+            view_depth: u32,
+            text_maker: ?TextMaker,
+            focus: ?ElementId,
+        },
     ) Error!void {
         update.builder.clear();
+        update.builder.focus = options.focus;
         update.views_count = 0;
         update.opening_count = 0;
         update.released_count = 0;
@@ -238,6 +251,7 @@ pub const Update = struct {
         const builder = &update.builder;
         assert(builder.depth == 0);
         builder.first = builder.count;
+        builder.view = view.handle;
         source.describe(source.context, view.handle, builder) catch |failure| switch (failure) {
             error.DescriptionFull => return update.refuse_description(view.handle),
         };
@@ -252,6 +266,7 @@ pub const Update = struct {
                 return error.Refused;
             }
             shape_count += @intFromBool(needs_shape(item.element));
+            check_keys(item.element);
             if (item.parent == none) continue;
             const outer = builder.described[item.parent].element;
             if (outer.view == null and outer.text == null) continue;
@@ -272,8 +287,11 @@ pub const Update = struct {
 
     fn refuse_description(update: *Update, view: stdx.Handle) Error {
         const builder = &update.builder;
-        const is_text = builder.full == .text_size;
-        const capacity = if (is_text) builder.bytes.len else builder.described.len;
+        const capacity = switch (builder.full) {
+            .text_size => builder.bytes.len,
+            .keys => builder.keys.len,
+            else => builder.described.len,
+        };
         return update.refuse_full(view, .{
             .pool = builder.full,
             .capacity = @intCast(capacity),
@@ -381,6 +399,7 @@ pub const Update = struct {
                 update.closing.texts += 1;
                 update.closing.text_blocks += tree.texts.blocks_of(text);
             }
+            update.closing.keys += @intFromBool(tree.nodes.items(.keys)[node] != none);
             const mounted = tree.nodes.items(.mounted)[node];
             if (mounted != none) update.close(tree, mounted);
         }
@@ -424,6 +443,29 @@ pub const Update = struct {
         assert(views <= tree.views.len);
         update.expected = .{ .nodes = nodes, .views = views, .blocks = blocks };
         try update.validate_texts(tree);
+        try update.validate_keys(tree);
+    }
+
+    fn validate_keys(update: *Update, tree: *const Tree) Error!void {
+        var count = tree.keyed_slots.used() - update.closing.keys;
+        for (update.described()) |view| {
+            for (update.items[view.first..][0..view.count]) |item| {
+                if (item.node == none) continue;
+                count -= @intFromBool(tree.nodes.items(.keys)[item.node] != none);
+            }
+        }
+        const capacity: u32 = @intCast(tree.keyed.len);
+        for (update.described()) |view| {
+            for (update.builder.described[view.first..][0..view.count]) |item| {
+                count += @intFromBool(item.element.keys != null);
+            }
+            if (count > capacity) return update.refuse_full(view.handle, .{
+                .pool = .keys,
+                .capacity = capacity,
+                .requested = count,
+            });
+        }
+        update.expected.keys = count;
     }
 
     fn validate_texts(update: *Update, tree: *const Tree) Error!void {
@@ -469,7 +511,7 @@ pub const Update = struct {
             const view = &tree.views[described_view.slot];
             const fewer = @min(view.shape_count, described_view.shape_count);
             tree.resize_shapes(view, fewer);
-            update.release_texts(tree, described_view);
+            update.release_parts(tree, described_view);
         }
 
         for (update.views[0..update.views_count]) |*view| {
@@ -484,12 +526,21 @@ pub const Update = struct {
         assert(tree.view_slots.used() == update.expected.views);
         assert(tree.block_slots.used() == update.expected.blocks);
         assert(tree.texts.slots.used() == update.expected.texts);
+        assert(tree.keyed_slots.used() == update.expected.keys);
         assert(tree.texts.blocks_used() == update.expected.text_blocks);
         return update.mark_layout(tree, engine);
     }
 
-    /// Those that end or change in the nodes that stay. The others went with their nodes.
-    fn release_texts(update: *Update, tree: *Tree, view: Described) void {
+    /// The texts that end or change and the keys that end, in the nodes that stay. The others went
+    /// with their nodes.
+    fn release_parts(update: *Update, tree: *Tree, view: Described) void {
+        const elements = update.builder.described[view.first..][0..view.count];
+        for (elements, update.items[view.first..][0..view.count]) |element, item| {
+            if (item.node == none or element.element.keys != null) continue;
+            const slot = &tree.nodes.items(.keys)[item.node];
+            if (slot.* != none) tree.keyed_slots.release(slot.*);
+            slot.* = none;
+        }
         for (update.items[view.first..][0..view.count]) |*item| {
             if (item.node == none or item.keeps_text) continue;
             const slot = &tree.nodes.items(.text)[item.node];
@@ -543,6 +594,7 @@ pub const Update = struct {
                 nodes.items(.on_click)[item.node] = element.on_click;
             }
             update.write_text(tree, @intCast(index));
+            if (element.keys) |keys| write_keys(tree, item.node, keys.*);
             if (index > view.first) {
                 const parent = &update.items[described_item.parent];
                 link_child(tree, parent, item.node);
@@ -560,6 +612,12 @@ pub const Update = struct {
             // What shows a view has that view as its child, whoever described it last.
             if (described_item.element.view == null) end_children(tree, item);
         }
+    }
+
+    fn write_keys(tree: *Tree, node: u32, keys: Keys) void {
+        const slot = &tree.nodes.items(.keys)[node];
+        if (slot.* == none) slot.* = tree.keyed_slots.acquire();
+        tree.keyed[slot.*].keys = keys;
     }
 
     fn create_node(tree: *Tree, owner: u32, element: Element) u32 {
@@ -619,7 +677,14 @@ fn needs_shape(element: Element) bool {
         .has_handler = element.on_click != null,
         .has_view = element.view != null,
         .has_text = element.text != null,
+        .has_keys = element.keys != null,
     });
+}
+
+/// The focus finds its element again by its key.
+fn check_keys(element: Element) void {
+    const keys = element.keys orelse return;
+    if (element.key == 0 and keys.takes_focus) @panic("what takes the focus has no key");
 }
 
 /// What makes an element the same one as in the previous description.
