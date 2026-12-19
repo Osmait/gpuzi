@@ -154,6 +154,25 @@ test "composer: lines end where they have to, and an empty one counts" {
     try expect_equal(4 * space.advance, tab.advance);
 }
 
+test "composer: two characters that share the place of their answers do not share the font" {
+    const place_of = @import("composer.zig").place_of;
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const arabic: FontSource.Wanted = .{ .family = 0, .code = 0x645, .is_emoji = false };
+    // Nobody has Chinese here, so it has to be the box of the first font.
+    var other = arabic;
+    for (0x4e00..0x9fff) |code| {
+        other.code = @intCast(code);
+        if (place_of(other) == place_of(arabic)) break;
+    } else return error.NoneShares;
+    var text: [6]u8 = "م".* ++ "漢1".*;
+    _ = try std.unicode.utf8Encode(other.code, text[2..5]);
+    const glyphs = case.compose(text[0..5]);
+    try expect(glyphs[0].name.font != 0);
+    try expect_equal(0, glyphs[glyphs.len - 1].name.font);
+}
+
 test "composer: a line with nothing but marks that nobody sees is a line" {
     var case: Case = .{};
     try case.init();

@@ -278,7 +278,7 @@ pub const Composer = struct {
         const first = composer.first_font(family);
         if (!wanted.is_emoji and composer.fonts.has_character(first, code)) return first;
 
-        const answer = &composer.answers[hash_of(wanted) % answers_count];
+        const answer = &composer.answers[place_of(wanted)];
         if (answer.wanted) |known| if (std.meta.eql(known, wanted)) return answer.font;
         answer.* = .{ .wanted = wanted, .font = composer.open_for(wanted) orelse first };
         return answer.font;
@@ -308,9 +308,10 @@ pub const Composer = struct {
     }
 };
 
-fn hash_of(wanted: FontSource.Wanted) u32 {
+/// Among the answers. Others may have the same one.
+pub fn place_of(wanted: FontSource.Wanted) u32 {
     const number = @as(u32, wanted.code) << 1 | @intFromBool(wanted.is_emoji);
-    return (number ^ @as(u32, wanted.family) << 24) *% 0x9e37_79b1 >> 16;
+    return (number ^ @as(u32, wanted.family) << 24) *% 0x9e37_79b1 >> 16 & (answers_count - 1);
 }
 
 /// As many bytes as possible, at least one character, and none cut in two.
