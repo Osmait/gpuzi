@@ -1,7 +1,7 @@
 // How each requirement of PLAN.md is verified. `tools/registry.zig` describes the fields, and
 // docs/TESTING.md explains how to change this file.
 .{
-    .phase_current = 3,
+    .phase_current = 4,
     .requirements = .{
         // Principles.
         .{ .id = "P1", .verification = .{ .review = "safety before speed, and speed before comfort" } },

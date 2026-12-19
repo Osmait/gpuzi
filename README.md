@@ -4,7 +4,7 @@ A native UI framework for Linux, written in Zig and drawn with Vulkan. State liv
 outside the tree, views are described in code, and the tree is retained: the work of a frame depends
 on what changed, not on the size of the window.
 
-**Status: phase 3.** It opens a window, places boxes with the rules of flexbox, keeps the state of the
+**Status: phase 4.** It opens a window, places boxes with the rules of flexbox, keeps the state of the
 app in entities, answers to the mouse and writes text in any direction. There is no keyboard yet.
 
 ```sh
