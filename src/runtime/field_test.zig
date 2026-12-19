@@ -13,6 +13,8 @@ const Ui = @import("ui.zig").Ui;
 const expect_equal = std.testing.expectEqual;
 const expect_text = std.testing.expectEqualStrings;
 
+const Action = enum { home };
+
 /// Shows the field and counts what it says.
 const Page = struct {
     const Context = core.Context(Page);
@@ -21,6 +23,7 @@ const Page = struct {
         field: core.Entity(TextField),
         changed: u32 = 0,
         submitted: u32 = 0,
+        went_home: u32 = 0,
         size_seen: u32 = 0,
     },
 
@@ -33,8 +36,14 @@ const Page = struct {
         page.state.submitted += 1;
     }
 
-    pub fn describe(page: *const Page, _: *const Context, builder: *core.Builder) !void {
-        try builder.open(.{});
+    pub fn go_home(page: *Page, _: *Context, _: Action) void {
+        page.state.went_home += 1;
+    }
+
+    pub fn describe(page: *const Page, context: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .keys = &.{
+            .answers = context.answers(Action, &.{.home}, .go_home),
+        } });
         try builder.leaf(.{ .view = page.state.field.view() });
         builder.close();
     }
@@ -232,4 +241,15 @@ test "field: a letter shapes one text, and only the field is described" {
     // Moving shapes nothing.
     try case.run(&.{ key("left"), key("shift+left"), key("end") });
     try expect_equal(before + 1, case.letters.count);
+}
+
+test "field: the shortcuts of the app go before those of the field" {
+    var case: Case = try .init(64);
+    defer case.deinit();
+    case.ui.shortcuts = core.shortcuts(Action, .{.{ "home", .home }});
+    try case.type_text("ab");
+    try case.run(&.{ key("home"), key("backspace") });
+    try expect_equal(1, case.ui.store.read(case.page).?.state.went_home);
+    // The cursor is still at the end.
+    try expect_text("a", case.text());
 }

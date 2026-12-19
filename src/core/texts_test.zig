@@ -5,6 +5,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const Builder = @import("element.zig").Builder;
 const Element = @import("element.zig").Element;
+const ElementId = @import("keys.zig").ElementId;
 const Frame = @import("frame.zig").Frame;
 const Limits = @import("limits.zig").Limits;
 const PlainText = @import("plain_text.zig").PlainText;
@@ -21,6 +22,8 @@ const limits: Limits = .{
     .text_size = 256,
     .texts = 3,
     .glyphs = 48,
+    .keys = 2,
+    .scrolls = 1,
     .blocks = 4,
     .primitives = 64,
     .hit_areas = 16,
@@ -32,6 +35,8 @@ const red: scene.Color = .{ .red = 255, .green = 0, .blue = 0 };
 const Window = struct {
     frame: Frame = undefined,
     plain: PlainText = .{},
+    /// Around all of them.
+    outer: Element = .{},
     elements: []const Element = &.{},
 
     fn init(window: *Window, width: f32) !void {
@@ -52,7 +57,7 @@ const Window = struct {
         builder: *Builder,
     ) error{DescriptionFull}!void {
         const window: *Window = @ptrCast(@alignCast(context));
-        try builder.open(.{});
+        try builder.open(window.outer);
         for (window.elements) |element| try builder.leaf(element);
         builder.close();
     }
@@ -327,4 +332,24 @@ test "texts: a point gives the closest place between two letters" {
     for (cases) |case| {
         try expect_equal(case.offset, texts.offset_at(slot, box, case.x, case.y));
     }
+}
+
+test "texts: the mouse finds a letter under what has scrolled and after the padding" {
+    var window: Window = .{ .outer = .{ .key = 2, .scroll = .{} } };
+    try window.init(100);
+    defer window.deinit();
+    var lines = written("0\n1\n2\n3\n4\n5\n6\n7\n8\n9\na\nb\nc\nd");
+    lines.key = 1;
+    lines.style.padding = .{ .left = 10, .top = 20 };
+    lines.keys = &.{ .on_point = .{ .function = @fromBackingInt(1), .entity = Window.view } };
+    try expect_equal(null, window.build(&.{lines}));
+    const id: ElementId = .{ .view = Window.view, .key = 1 };
+    // Each line is 10 tall, and takes a letter and its end.
+    try expect_equal(0, window.frame.point(id, 11, 5).?.offset);
+    try expect_equal(4, window.frame.point(id, 11, 45).?.offset);
+    try expect_equal(5, window.frame.point(id, 14, 45).?.offset);
+    window.frame.scroll(50, 50, 30);
+    try expect_equal(null, window.build(&.{lines}));
+    try expect_equal(2, window.frame.point(id, 11, 5).?.offset);
+    try expect_equal(10, window.frame.point(id, 11, 45).?.offset);
 }

@@ -178,6 +178,45 @@ test "entity: a counter counts its clicks and is described once for all of them"
     try expect_equal(1, try screen.frame());
 }
 
+/// Says things to itself, and writes down the order in which it hears them.
+const Teller = struct {
+    const Context = core.Context(Teller);
+
+    state: struct { heard: [8]u8 = undefined, count: u32 = 0 } = .{},
+
+    pub fn begin(teller: *Teller, context: *Context) void {
+        context.tell(context.on_with(.hear, @as(u8, 'a')));
+        context.tell(context.on_with(.pass_on, @as(u8, 'b')));
+        context.tell(context.on_with(.hear, @as(u8, 'c')));
+        teller.note('0');
+    }
+
+    pub fn hear(teller: *Teller, _: *Context, letter: u8) void {
+        teller.note(letter);
+    }
+
+    pub fn pass_on(teller: *Teller, context: *Context, letter: u8) void {
+        context.tell(context.on_with(.hear, letter + 2));
+        teller.note(letter);
+    }
+
+    fn note(teller: *Teller, letter: u8) void {
+        teller.state.heard[teller.state.count] = letter;
+        teller.state.count += 1;
+    }
+
+    pub fn describe(_: *const Teller, _: *const Context, _: *Builder) !void {}
+};
+
+test "entity: everything that is told runs once, in order and after who told it" {
+    var store: core.Store = try .init(std.testing.allocator, &.{.of(Teller, 1)});
+    defer store.deinit(std.testing.allocator);
+    const teller = try store.create(Teller, .{});
+    try expect_equal(.ran, store.dispatch(teller.on(.begin)));
+    const state = &store.read(teller).?.state;
+    try std.testing.expectEqualStrings("0abcd", state.heard[0..state.count]);
+}
+
 test "entity: the rows of a list are added, marked and removed by clicking" {
     var screen: Screen = try .init(2);
     defer screen.deinit();

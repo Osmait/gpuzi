@@ -123,6 +123,21 @@ test "scroll: a list of a hundred thousand only has what is seen" {
     try window.expect_rows(99_991, 100_000, 15);
 }
 
+test "scroll: the thumb goes from one end to the other" {
+    var window: Window = try .init(100_000);
+    defer window.deinit();
+    // Between 22 and 98, and 24 tall, which is the least that it can be.
+    for ([_]f32{ 0, 499_960, 9_999_999 }, [_]f32{ 22, 48, 74 }) |wheel, top| {
+        try window.show();
+        window.frame.scroll(50, 50, wheel);
+        try window.show();
+        const items = window.frame.scene.items();
+        const thumb = items[items.len - 1];
+        try expect_equal(99, thumb.color.alpha);
+        try expect_equal([4]f32{ 94, top, 4, 24 }, thumb.bounds);
+    }
+}
+
 test "scroll: a few steps of the wheel describe nothing" {
     var window: Window = try .init(1_000);
     defer window.deinit();
