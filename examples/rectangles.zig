@@ -1,6 +1,8 @@
 //! A thousand rectangles and ten shadows that move: the load of phase 1.
 //!
-//! rectangles [--seconds N] [--validation] [--still] [--report]
+//! rectangles [--seconds N] [--warmup N] [--samples PREFIX] [--validation] [--still] [--report]
+//!
+//! `--samples` writes PREFIX-cpu.txt and PREFIX-gpu.txt, with one integer of nanoseconds per line.
 
 const std = @import("std");
 const trazo = @import("trazo");
@@ -13,6 +15,7 @@ const frame_width = 6;
 
 var cpu: Samples = .{};
 var gpu: Samples = .{};
+var warm = false;
 
 const Samples = struct {
     values: [samples_max]u64 = undefined,
@@ -22,6 +25,17 @@ const Samples = struct {
         if (samples.count == samples_max) return;
         samples.values[samples.count] = value;
         samples.count += 1;
+    }
+
+    fn write(samples: *const Samples, io: std.Io, path: []const u8) !void {
+        const file = try std.Io.Dir.cwd().createFile(io, path, .{});
+        defer file.close(io);
+        var buffer: [4096]u8 = undefined;
+        var writer = file.writer(io, &buffer);
+        for (samples.values[0..samples.count]) |value| {
+            try writer.interface.print("{d}\n", .{value});
+        }
+        try writer.interface.flush();
     }
 
     fn report(samples: *Samples, name: []const u8) void {
@@ -40,8 +54,11 @@ const Samples = struct {
 
 const Demo = struct {
     still: bool = false,
-    end_ns: ?u64 = null,
+    start_ns: ?u64 = null,
+    warmup: u64 = 0,
     seconds: ?u64 = null,
+    size: ?trazo.Size = null,
+    resized: bool = false,
     app: *trazo.App,
 
     fn draw(
@@ -50,11 +67,7 @@ const Demo = struct {
         scene: *trazo.Scene,
     ) error{SceneFull}!trazo.Wish {
         const demo: *Demo = @ptrCast(@alignCast(context));
-        if (demo.seconds) |seconds| {
-            const end = demo.end_ns orelse frame.time_ns + seconds * std.time.ns_per_s;
-            demo.end_ns = end;
-            if (frame.time_ns >= end) demo.app.close();
-        }
+        demo.follow_clock(frame);
         const phase = if (demo.still) 0 else seconds_of(frame.time_ns);
         const width: f32 = @floatFromInt(frame.geometry.size.width);
         const height: f32 = @floatFromInt(frame.geometry.size.height);
@@ -67,6 +80,21 @@ const Demo = struct {
             .border_color = .{ .red = 255, .green = 0, .blue = 255 },
         });
         return if (demo.still) .rest else .animate;
+    }
+
+    /// Only frames after the warm-up count, and they must all have the same size.
+    fn follow_clock(demo: *Demo, frame: trazo.Frame) void {
+        const start = demo.start_ns orelse frame.time_ns;
+        demo.start_ns = start;
+        const elapsed = frame.time_ns - start;
+        warm = elapsed >= demo.warmup * std.time.ns_per_s;
+        if (warm) {
+            const size = demo.size orelse frame.geometry.size;
+            demo.size = size;
+            if (!std.meta.eql(size, frame.geometry.size)) demo.resized = true;
+        }
+        const seconds = demo.seconds orelse return;
+        if (elapsed >= (demo.warmup + seconds) * std.time.ns_per_s) demo.app.close();
     }
 };
 
@@ -126,39 +154,76 @@ fn draw_grid(scene: *trazo.Scene, width: f32, height: f32, phase: f32) error{Sce
 }
 
 fn on_frame(times: trazo.Times) void {
+    if (!warm) return;
     cpu.add(times.cpu_ns);
     if (times.gpu_ns) |value| gpu.add(value);
 }
 
-pub fn main(init: std.process.Init) !void {
-    const words = try init.minimal.args.toSlice(init.arena.allocator());
-    var options: trazo.Options = .{ .title = "trazo rectangles", .app_id = "dev.trazo.rectangles" };
-    var complaints: u32 = 0;
-    options.complaints = &complaints;
-    var app: trazo.App = undefined;
-    var demo: Demo = .{ .app = &app };
-    var reports = false;
+const Arguments = struct {
+    seconds: ?u64 = null,
+    warmup: u64 = 0,
+    samples: ?[]const u8 = null,
+    validation: bool = false,
+    still: bool = false,
+    report: bool = false,
+};
+
+fn parse(words: []const [:0]const u8) !Arguments {
+    var arguments: Arguments = .{};
     var index: u32 = 1;
     while (index < words.len) : (index += 1) {
-        const Flag = enum { @"--seconds", @"--validation", @"--still", @"--report" };
-        switch (std.meta.stringToEnum(Flag, words[index]) orelse return error.UnknownFlag) {
-            .@"--seconds" => {
+        const Flag = std.meta.FieldEnum(Arguments);
+        if (!std.mem.startsWith(u8, words[index], "--")) return error.UnknownFlag;
+        const flag = std.meta.stringToEnum(Flag, words[index][2..]) orelse return error.UnknownFlag;
+        switch (flag) {
+            .validation => arguments.validation = true,
+            .still => arguments.still = true,
+            .report => arguments.report = true,
+            .seconds, .warmup, .samples => {
                 index += 1;
                 if (index == words.len) return error.MissingValue;
-                demo.seconds = try std.fmt.parseInt(u64, words[index], 10);
+                const value = words[index];
+                switch (flag) {
+                    .seconds => arguments.seconds = try std.fmt.parseInt(u64, value, 10),
+                    .warmup => arguments.warmup = try std.fmt.parseInt(u64, value, 10),
+                    else => arguments.samples = value,
+                }
             },
-            .@"--validation" => options.validation = true,
-            .@"--still" => demo.still = true,
-            .@"--report" => reports = true,
         }
     }
-    if (reports) options.on_frame = &on_frame;
-    try app.init(init.gpa, options);
+    return arguments;
+}
+
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const arguments = try parse(try init.minimal.args.toSlice(arena));
+    const measures = arguments.report or arguments.samples != null;
+    var complaints: u32 = 0;
+    var app: trazo.App = undefined;
+    var demo: Demo = .{
+        .app = &app,
+        .still = arguments.still,
+        .warmup = arguments.warmup,
+        .seconds = arguments.seconds,
+    };
+    try app.init(init.gpa, .{
+        .title = "trazo rectangles",
+        .app_id = "dev.trazo.rectangles",
+        .validation = arguments.validation,
+        .complaints = &complaints,
+        .on_frame = if (measures) &on_frame else null,
+    });
     const result = app.run(.{ .context = &demo, .draw = &Demo.draw });
     app.deinit();
     try result;
+    if (arguments.samples) |prefix| {
+        if (demo.resized) return error.SizeChangedWhileMeasuring;
+        try cpu.write(init.io, try std.fmt.allocPrint(arena, "{s}-cpu.txt", .{prefix}));
+        try gpu.write(init.io, try std.fmt.allocPrint(arena, "{s}-gpu.txt", .{prefix}));
+    }
+    if (demo.size) |size| std.debug.print("size {d} x {d}\n", .{ size.width, size.height });
     cpu.report("cpu");
     gpu.report("gpu");
-    if (options.validation) std.debug.print("validation messages {d}\n", .{complaints});
+    if (arguments.validation) std.debug.print("validation messages {d}\n", .{complaints});
     if (complaints > 0) return error.ValidationComplained;
 }

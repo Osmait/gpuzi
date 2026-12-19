@@ -8,6 +8,7 @@ const stdx = @import("stdx");
 const Loop = @import("loop.zig").Loop;
 const to_pixels = @import("loop.zig").to_pixels;
 
+pub const Size = platform.Size;
 pub const Frame = @import("loop.zig").Frame;
 pub const Times = @import("loop.zig").Times;
 pub const View = @import("loop.zig").View;

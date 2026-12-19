@@ -14,6 +14,7 @@ pub const Rect = scene.Rect;
 pub const Rectangle = scene.Rectangle;
 pub const Scene = scene.Scene;
 pub const Shadow = scene.Shadow;
+pub const Size = runtime.Size;
 pub const Times = runtime.Times;
 pub const View = runtime.View;
 pub const Wish = runtime.Wish;
