@@ -213,7 +213,7 @@
                 .checks = .{ "faults.every_init_allocation", "faults.every_c_and_gpu_call" },
             } },
         },
-        .{ .id = "K6", .verification = .{ .pending = .{ .phase = 1, .checks = .{"golden.images"} } } },
+        .{ .id = "K6", .verification = .{ .automatic = .{"golden.images"} } },
         .{ .id = "K7", .verification = .{ .automatic = .{"external_consumer"} } },
         .{ .id = "K8", .verification = .{ .attested = .{ .phase = 4 } } },
         .{
@@ -235,7 +235,7 @@
             } },
         },
         .{ .id = "K11", .verification = .{ .automatic = .{"simulation.same_in_both_modes"} } },
-        .{ .id = "K12", .verification = .{ .pending = .{ .phase = 1, .checks = .{"golden.tolerance"} } } },
+        .{ .id = "K12", .verification = .{ .automatic = .{"golden.tolerance"} } },
         .{
             .id = "K13",
             .verification = .{ .pending = .{
@@ -282,9 +282,9 @@
                 "test.plan.plan: a closed phase has a page that explains it",
             } },
         },
-        .{ .id = "G1.1", .lock = "bbd05120", .verification = .{ .pending = .{ .phase = 1, .checks = .{"gpu.validation_clean"} } } },
+        .{ .id = "G1.1", .lock = "bbd05120", .verification = .{ .automatic = .{"gpu.validation_clean"} } },
         .{ .id = "G1.2", .lock = "bbd05120", .verification = .{ .attested = .{ .phase = 1 } } },
-        .{ .id = "G1.3", .lock = "bbd05120", .verification = .{ .pending = .{ .phase = 1, .checks = .{"gpu.no_leaks"} } } },
+        .{ .id = "G1.3", .lock = "bbd05120", .verification = .{ .automatic = .{"gpu.no_leaks"} } },
         .{
             .id = "G1.4",
             .lock = "bbd05120",

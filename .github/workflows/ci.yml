@@ -17,7 +17,8 @@ jobs:
       - name: Install libraries
         run: |
           sudo apt-get update
-          sudo apt-get install --yes glslc libvulkan-dev libwayland-dev wayland-protocols
+          sudo apt-get install --yes glslc libvulkan-dev libwayland-dev wayland-protocols \
+            mesa-vulkan-drivers vulkan-validationlayers
       - name: Install Zig 0.17.1
         run: |
           curl --fail --silent --show-error --location --output zig.tar.xz \

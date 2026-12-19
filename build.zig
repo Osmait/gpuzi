@@ -434,7 +434,7 @@ const Harness = struct {
         }
     }
 
-    /// Not part of `ci` yet: it needs a Vulkan driver in software.
+    /// A driver in software, so that every machine gives the same picture.
     fn add_golden(harness: *Harness) void {
         const b = harness.b;
         const golden = b.addExecutable(.{
@@ -443,6 +443,12 @@ const Harness = struct {
         });
         golden.root_module.link_libc = true;
         golden.root_module.linkSystemLibrary("vulkan", .{});
+        const check = b.addRunArtifact(golden);
+        // It depends on the installed driver and layer, which the build cannot see.
+        check.has_side_effects = true;
+        check.addArgs(&.{ "check", "tests/golden", "--device", "software", "--ledger" });
+        harness.record(check.addOutputFileArg("golden"));
+
         const run = b.addRunArtifact(golden);
         run.has_side_effects = true;
         run.addPassthruArgs();
