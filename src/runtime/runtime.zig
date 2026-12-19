@@ -7,7 +7,9 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const to_pixels = @import("loop.zig").to_pixels;
 
+pub const Arrival = platform.Arrival;
 pub const Button = platform.Button;
+pub const Channels = platform.Channels;
 pub const Clipboard = platform.Clipboard;
 pub const ClipboardAnswer = platform.ClipboardAnswer;
 pub const FontFamily = @import("app_fonts.zig").Family;
@@ -20,7 +22,9 @@ pub const InputState = platform.InputState;
 pub const Key = platform.Key;
 pub const KeyPress = platform.KeyPress;
 pub const KeyText = platform.KeyText;
+pub const Layer = platform.Layer;
 pub const Loop = @import("loop.zig").Loop;
+pub const Message = platform.Message;
 pub const Moment = platform.Moment;
 pub const Outcome = @import("loop.zig").Outcome;
 pub const Point = platform.Point;
@@ -28,6 +32,8 @@ pub const Reaction = @import("loop.zig").Reaction;
 pub const Reset = platform.Reset;
 pub const Selection = platform.Selection;
 pub const Size = platform.Size;
+pub const Sources = platform.Sources;
+pub const Timers = @import("loop.zig").Timers;
 pub const Times = @import("loop.zig").Times;
 pub const Ui = @import("ui.zig").Ui;
 pub const View = @import("loop.zig").View;
@@ -53,6 +59,10 @@ pub const Options = struct {
     title: [*:0]const u8,
     app_id: [*:0]const u8,
     size: platform.Size = .{ .width = 900, .height = 600 },
+    /// Instead of a window, a part of the desktop such as a bar, which has its own size. Without
+    /// the protocol for it `init` gives `LayerShellMissing`, and without the screen that it names,
+    /// `OutputMissing`. When its screen goes away `run` returns, as for a window that was closed.
+    layer: ?platform.Layer = null,
     background: scene.Color = .{ .red = 24, .green = 24, .blue = 37 },
     limits: Limits = .{},
     /// Needs the Khronos validation layer to be installed.
@@ -90,6 +100,7 @@ pub const App = struct {
             .title = options.title,
             .app_id = options.app_id,
             .size = options.size,
+            .layer = options.layer,
             .clipboard = &app.clipboard_memory,
         });
         errdefer app.window.deinit();
@@ -165,6 +176,7 @@ test {
     _ = @import("loop.zig");
     _ = @import("field_test.zig");
     _ = @import("keys_test.zig");
+    _ = @import("outside_test.zig");
     _ = @import("text_test.zig");
     _ = @import("ui_test.zig");
 }

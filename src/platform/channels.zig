@@ -1,0 +1,354 @@
+//! Conversations with other programs, through Unix sockets. Nothing here waits, and nothing here
+//! fails for the app: a socket that cannot be opened, or that breaks, is a channel that closes,
+//! and that arrives through the event queue. So what the app does depends only on its events.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const EventQueue = @import("event.zig").EventQueue;
+const Framing = @import("message.zig").Framing;
+const LineBuffer = @import("message.zig").LineBuffer;
+const Message = @import("message.zig").Message;
+const PollList = @import("poll_list.zig").PollList;
+const channels_max = @import("message.zig").channels_max;
+const now_ns = @import("wayland.zig").now_ns;
+const assert = stdx.assert;
+
+pub const Channels = struct {
+    links: [channels_max]Link = undefined,
+    count: u8,
+    /// In a test. Nothing is opened, the script speaks for the others, and `sent` tells what the
+    /// app said.
+    is_scripted: bool,
+
+    const Link = struct {
+        buffer: LineBuffer,
+        socket: ?std.c.fd_t = null,
+        /// In the list of the wait that goes on. Null when there is no room to read into.
+        place: ?PollList.Place = null,
+        /// From `open` until the app hears that it is closed.
+        is_open: bool = false,
+        sent_size: u32 = 0,
+    };
+
+    pub const Options = struct {
+        /// The room of each channel, which is also its longest line.
+        sizes: []const u32 = &.{},
+        is_scripted: bool = false,
+    };
+
+    pub fn init(allocator: std.mem.Allocator, options: Options) std.mem.Allocator.Error!Channels {
+        assert(options.sizes.len <= channels_max);
+        var channels: Channels = .{ .count = 0, .is_scripted = options.is_scripted };
+        errdefer channels.deinit(allocator);
+        for (options.sizes) |size| {
+            assert(size >= LineBuffer.size_min);
+            const bytes = try allocator.alloc(u8, size);
+            channels.links[channels.count] = .{ .buffer = .{ .bytes = bytes } };
+            channels.count += 1;
+        }
+        return channels;
+    }
+
+    pub fn deinit(channels: *Channels, allocator: std.mem.Allocator) void {
+        for (channels.links[0..channels.count]) |*link| {
+            disconnect(link);
+            allocator.free(link.buffer.bytes);
+        }
+        channels.* = undefined;
+    }
+
+    pub fn is_open(channels: *const Channels, channel: u8) bool {
+        assert(channel < channels.count);
+        return channels.links[channel].is_open;
+    }
+
+    /// A channel that the app still has open, or whose end it has not heard, cannot be opened.
+    pub fn open(channels: *Channels, channel: u8, path: []const u8, framing: Framing) void {
+        assert(channel < channels.count);
+        const link = &channels.links[channel];
+        assert(!link.is_open);
+        // A script may have closed it before the buffer knew.
+        link.buffer.stage = .over;
+        link.buffer.restart(framing);
+        link.is_open = true;
+        link.sent_size = 0;
+        if (channels.is_scripted) return;
+        link.socket = connect(path) orelse return link.buffer.end(.broken);
+    }
+
+    /// All or nothing. If it does not fit in the socket, nobody is reading there, and the channel
+    /// closes. Nothing happens when it has ended already, because the app is about to hear it.
+    pub fn send(channels: *Channels, channel: u8, bytes: []const u8) void {
+        assert(channel < channels.count);
+        const link = &channels.links[channel];
+        assert(link.is_open);
+        if (channels.is_scripted) return note_sent(link, bytes);
+        const socket = link.socket orelse return;
+        const flags = std.c.MSG.NOSIGNAL | std.c.MSG.DONTWAIT;
+        const size = std.c.send(socket, bytes.ptr, bytes.len, flags);
+        if (size == bytes.len) return;
+        disconnect(link);
+        link.buffer.end(.broken);
+    }
+
+    /// The app hears the end as if the other side had closed, after the lines that are on their
+    /// way.
+    pub fn close(channels: *Channels, channel: u8) void {
+        assert(channel < channels.count);
+        const link = &channels.links[channel];
+        if (!link.is_open) return;
+        disconnect(link);
+        if (link.buffer.stage == .open) link.buffer.end(.broken);
+    }
+
+    /// What the app said since it opened the channel. Only with a script.
+    pub fn sent(channels: *const Channels, channel: u8) []const u8 {
+        assert(channels.is_scripted);
+        assert(channel < channels.count);
+        const link = &channels.links[channel];
+        return link.buffer.bytes[0..link.sent_size];
+    }
+
+    fn note_sent(link: *Link, bytes: []const u8) void {
+        const room = link.buffer.bytes[link.sent_size..];
+        const size = @min(room.len, bytes.len);
+        @memcpy(room[0..size], bytes[0..size]);
+        link.sent_size += @intCast(size);
+    }
+
+    /// For a window that starts with an empty queue. An end that waited in the queue of the last
+    /// one would never arrive, and the app could not open that channel again.
+    pub fn start_again(channels: *Channels) void {
+        for (channels.links[0..channels.count]) |*link| {
+            if (link.is_open) link.buffer.end_again();
+        }
+    }
+
+    /// False for a message that comes after the end, which is for nobody.
+    pub fn hear(channels: *Channels, message: Message) bool {
+        if (message.channel >= channels.count) return false;
+        const link = &channels.links[message.channel];
+        if (!link.is_open) return false;
+        if (message.what == .closed) link.is_open = false;
+        return true;
+    }
+
+    /// Whether `tell` has something to tell without waiting for anybody.
+    pub fn is_behind(channels: *const Channels) bool {
+        for (channels.links[0..channels.count]) |link| if (link.buffer.is_behind) return true;
+        return false;
+    }
+
+    /// Only those with room. The bytes of the rest wait in the other program.
+    pub fn prepare_wait(channels: *Channels, list: *PollList, queue: *const EventQueue) void {
+        for (channels.links[0..channels.count], 0..) |*link, channel| {
+            link.place = null;
+            const socket = link.socket orelse continue;
+            if (link.buffer.room(queue.lines_waiting[channel]).len == 0) continue;
+            link.place = list.add(socket, .read);
+        }
+    }
+
+    /// Reads once from each channel, so that none of them keeps the others waiting.
+    pub fn after_wait(channels: *Channels, list: *const PollList, queue: *EventQueue) void {
+        for (channels.links[0..channels.count]) |*link| {
+            const place = link.place orelse continue;
+            link.place = null;
+            if (list.is_ready(place)) receive(link, link.socket.?);
+        }
+        channels.tell(now_ns(), queue);
+    }
+
+    /// What was read already. A script has its own clock.
+    pub fn tell(channels: *Channels, time_ns: u64, queue: *EventQueue) void {
+        for (channels.links[0..channels.count], 0..) |*link, channel| {
+            link.buffer.deliver(@intCast(channel), time_ns, queue);
+        }
+    }
+
+    fn receive(link: *Link, socket: std.c.fd_t) void {
+        // The list has only those with room, and nobody used it meanwhile.
+        const room = link.buffer.bytes[link.buffer.last..];
+        assert(room.len > 0);
+        const size = std.c.recv(socket, room.ptr, room.len, std.c.MSG.DONTWAIT);
+        if (size > 0) return link.buffer.fill(@intCast(size));
+        if (size < 0) switch (std.c.errno(size)) {
+            .AGAIN, .INTR => return,
+            else => {},
+        };
+        disconnect(link);
+        link.buffer.end(if (size == 0) .finished else .broken);
+    }
+
+    fn disconnect(link: *Link) void {
+        const socket = link.socket orelse return;
+        _ = std.c.close(socket);
+        link.socket = null;
+    }
+
+    /// Null when nobody listens there, or when the path is too long for the system.
+    fn connect(path: []const u8) ?std.c.fd_t {
+        var address: std.c.sockaddr.un = .{ .path = @splat(0) };
+        // One byte less, for the zero at the end.
+        if (path.len >= address.path.len) return null;
+        @memcpy(address.path[0..path.len], path);
+        const flags = std.c.SOCK.STREAM | std.c.SOCK.CLOEXEC | std.c.SOCK.NONBLOCK;
+        const socket = std.c.socket(std.c.AF.UNIX, flags, 0);
+        if (socket < 0) return null;
+        // With this kind of socket it is done at once, or it fails.
+        const size = @sizeOf(std.c.sockaddr.un);
+        if (std.c.connect(socket, @ptrCast(&address), size) == 0) return socket;
+        _ = std.c.close(socket);
+        return null;
+    }
+};
+
+const Program = struct {
+    listener: std.c.fd_t,
+    address: std.c.sockaddr.un,
+
+    /// Another program, in this one.
+    fn listen() !Program {
+        var program: Program = .{ .listener = -1, .address = .{ .path = @splat(0) } };
+        _ = std.fmt.bufPrint(&program.address.path, "/tmp/gpuzi-test-{d}", .{
+            std.c.getpid(),
+        }) catch unreachable;
+        _ = std.c.unlink(@ptrCast(&program.address.path));
+        const flags = std.c.SOCK.STREAM | std.c.SOCK.CLOEXEC;
+        program.listener = std.c.socket(std.c.AF.UNIX, flags, 0);
+        if (program.listener < 0) return error.NoSocket;
+        const address: *const std.c.sockaddr = @ptrCast(&program.address);
+        if (std.c.bind(program.listener, address, @sizeOf(std.c.sockaddr.un)) != 0) {
+            return error.NoAddress;
+        }
+        if (std.c.listen(program.listener, 4) != 0) return error.NobodyListens;
+        return program;
+    }
+
+    fn path(program: *const Program) []const u8 {
+        return std.mem.sliceTo(&program.address.path, 0);
+    }
+
+    fn accept(program: *const Program) !std.c.fd_t {
+        const socket = std.c.accept(program.listener, null, null);
+        return if (socket < 0) error.NobodyCalled else socket;
+    }
+
+    fn close(program: *const Program) void {
+        _ = std.c.unlink(@ptrCast(&program.address.path));
+        _ = std.c.close(program.listener);
+    }
+};
+
+const Desk = struct {
+    queue: EventQueue,
+    channels: Channels,
+
+    fn init() !Desk {
+        const allocator = std.testing.allocator;
+        var queue: EventQueue = try .init(allocator, 16);
+        errdefer queue.deinit(allocator);
+        queue.want(.{ .channels = 1 });
+        return .{ .queue = queue, .channels = try .init(allocator, .{ .sizes = &.{64} }) };
+    }
+
+    fn deinit(desk: *Desk) void {
+        desk.channels.deinit(std.testing.allocator);
+        desk.queue.deinit(std.testing.allocator);
+    }
+
+    /// As a window does it, without waiting.
+    fn next(desk: *Desk) ?Message {
+        var list: PollList = .{};
+        desk.channels.prepare_wait(&list, &desk.queue);
+        list.wait(0);
+        desk.channels.after_wait(&list, &desk.queue);
+        const entry = desk.queue.pop() orelse return null;
+        stdx.assert(desk.channels.hear(entry.event.message));
+        return entry.event.message;
+    }
+};
+
+test "channels: a conversation, and the end that always comes" {
+    var program: Program = try .listen();
+    defer program.close();
+    var desk: Desk = try .init();
+    defer desk.deinit();
+    for (0..2) |_| {
+        desk.channels.open(0, program.path(), .lines);
+        try std.testing.expectEqual(null, desk.next());
+        const other = try program.accept();
+        desk.channels.send(0, "hello");
+        var heard: [8]u8 = undefined;
+        try std.testing.expectEqual(5, std.c.recv(other, &heard, heard.len, 0));
+        try std.testing.expectEqualStrings("hello", heard[0..5]);
+        try std.testing.expectEqual(7, std.c.send(other, "one\ntwo", 7, 0));
+        try std.testing.expectEqualStrings("one", desk.next().?.bytes);
+        try std.testing.expectEqual(null, desk.next());
+        _ = std.c.close(other);
+        try std.testing.expectEqual(.closed, desk.next().?.what);
+        try std.testing.expect(!desk.channels.is_open(0));
+        try std.testing.expectEqual(null, desk.next());
+    }
+}
+
+test "channels: nobody there, a path too long and a closed door all end the same" {
+    var desk: Desk = try .init();
+    defer desk.deinit();
+    const long: [200]u8 = @splat('x');
+    for ([_][]const u8{ "", "/nowhere/at/all", &long }) |path| {
+        desk.channels.open(0, path, .whole);
+        desk.channels.send(0, "lost");
+        try std.testing.expect(desk.channels.is_behind());
+        try std.testing.expectEqual(.closed, desk.next().?.what);
+        try std.testing.expect(!desk.channels.is_behind());
+        try std.testing.expectEqual(null, desk.next());
+    }
+}
+
+test "channels: an end that is lost with its window is told to the next one" {
+    var desk: Desk = try .init();
+    defer desk.deinit();
+    desk.channels.open(0, "/nowhere/at/all", .lines);
+    desk.channels.tell(0, &desk.queue);
+    while (desk.queue.pop() != null) {}
+    try std.testing.expect(desk.channels.is_open(0));
+    desk.channels.start_again();
+    try std.testing.expect(desk.channels.is_behind());
+    try std.testing.expectEqual(.closed, desk.next().?.what);
+    // And only once.
+    desk.channels.start_again();
+    try std.testing.expectEqual(null, desk.next());
+}
+
+test "channels: closing lets the lines that are on their way arrive first" {
+    var program: Program = try .listen();
+    defer program.close();
+    var desk: Desk = try .init();
+    defer desk.deinit();
+    desk.channels.open(0, program.path(), .lines);
+    const other = try program.accept();
+    defer _ = std.c.close(other);
+    try std.testing.expectEqual(4, std.c.send(other, "a\nb\n", 4, 0));
+    try std.testing.expectEqualStrings("a", desk.next().?.bytes);
+    desk.channels.close(0);
+    desk.channels.close(0);
+    try std.testing.expect(desk.channels.is_open(0));
+    try std.testing.expectEqualStrings("b", desk.next().?.bytes);
+    try std.testing.expectEqual(.closed, desk.next().?.what);
+    desk.channels.close(0);
+    try std.testing.expectEqual(null, desk.next());
+}
+
+test "channels: with a script nothing is opened, and what was said is kept" {
+    const allocator = std.testing.allocator;
+    var channels: Channels = try .init(allocator, .{ .sizes = &.{16}, .is_scripted = true });
+    defer channels.deinit(allocator);
+    channels.open(0, "/nowhere/at/all", .lines);
+    channels.send(0, "twelve bytes");
+    channels.send(0, " and more");
+    try std.testing.expectEqualStrings("twelve bytes and", channels.sent(0));
+    try std.testing.expect(channels.hear(.{ .channel = 0, .what = .closed }));
+    try std.testing.expect(!channels.hear(.{ .channel = 0, .what = .line }));
+    try std.testing.expect(!channels.hear(.{ .channel = 1, .what = .line }));
+}

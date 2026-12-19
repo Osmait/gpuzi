@@ -348,3 +348,64 @@ test "entity: every failed allocation of init is reported and leaks nothing" {
     };
     try std.testing.checkAllAllocationFailures(std.testing.allocator, attempt.run, .{});
 }
+
+/// Told things by others and by the time.
+const Listener = struct {
+    const Context = core.Context(Listener);
+
+    state: struct { sum: u64 = 0, size_last: u32 = 0, timer: core.Timer = .none } = .{},
+
+    pub fn hear(listener: *Listener, context: *Context, number: u64) void {
+        listener.state.sum += number;
+        listener.state.size_last = @intCast(context.told().len);
+    }
+
+    pub fn stop(listener: *Listener, context: *Context) void {
+        stdx.assert(context.timers().cancel(listener.state.timer));
+    }
+
+    pub fn leave(_: *Listener, context: *Context) void {
+        stdx.assert(context.destroy(context.entity));
+    }
+};
+
+test "entity: what a handler is told is there while it runs, and not after" {
+    var store: core.Store = try .init(std.testing.allocator, &.{.of(Listener, 1)});
+    defer store.deinit(std.testing.allocator);
+    const listener = try store.create(Listener, .{});
+    try expect_equal(.ran, store.dispatch_told(listener.on_with(.hear, 1), "abc"));
+    try expect_equal(3, store.read(listener).?.state.size_last);
+    try expect_equal(.ran, store.dispatch(listener.on_with(.hear, 1)));
+    try expect_equal(0, store.read(listener).?.state.size_last);
+}
+
+test "entity: the timer of an entity that is gone is dropped once and counted" {
+    var store: core.Store = try .init(std.testing.allocator, &.{.of(Listener, 2)});
+    defer store.deinit(std.testing.allocator);
+    const stays = try store.create(Listener, .{});
+    const leaves = try store.create(Listener, .{});
+    _ = store.pass_time(0);
+    _ = try store.timers.every(leaves.on_with(.hear, 1), 10);
+    _ = try store.timers.every(stays.on_with(.hear, 1), 10);
+    _ = try store.timers.after(leaves.on(.leave), 15);
+    for ([_]u64{ 5, 10, 20, 30, 40 }) |time_ns| _ = store.pass_time(time_ns);
+    try expect_equal(null, store.read(leaves));
+    try expect_equal(4, store.read(stays).?.state.sum);
+    try expect_equal(1, store.dropped_destroyed_count);
+    try expect_equal(1, store.timers.count);
+}
+
+test "entity: a timer may be cancelled by another one that is due at the same time" {
+    var store: core.Store = try .init(std.testing.allocator, &.{.of(Listener, 1)});
+    defer store.deinit(std.testing.allocator);
+    const listener = try store.create(Listener, .{});
+    _ = store.pass_time(0);
+    _ = try store.timers.after(listener.on(.stop), 10);
+    const timer = try store.timers.after(listener.on_with(.hear, 1), 10);
+    var lease = store.lease(listener).?;
+    lease.value.state.timer = timer;
+    lease.release();
+    try expect(store.pass_time(10));
+    try expect_equal(0, store.read(listener).?.state.sum);
+    try expect(!store.pass_time(20));
+}

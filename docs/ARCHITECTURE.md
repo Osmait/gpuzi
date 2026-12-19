@@ -30,7 +30,7 @@ platform → wayland | headless        gpu → vulkan | recorder
 | `text` | `Composer`: from bytes to glyphs (ADR 0015 and 0017). `Lines` and `GlyphStore` (ADR 0018) |
 | `scene` | `Scene`: the list of shapes of a frame, in paint order (ADR 0004) |
 | `core` | `Store` with the entities (ADR 0012), `Frame` with the tree and what is seen (ADR 0014) |
-| `platform` | `EventQueue`, the windows `WaylandWindow` and `HeadlessWindow` (ADR 0013), `Clipboard` (ADR 0022) |
+| `platform` | `EventQueue`, the windows `WaylandWindow` and `HeadlessWindow` (ADR 0013), `Clipboard` (ADR 0022). `Sources`: the time of day and other programs (ADR 0023) |
 | `gpu` | `Window`, `Offscreen`, and `Recorder` for tests. Each has `Glyphs`, the atlases (ADR 0016) |
 | `runtime` | `App`, `Loop`, and `Ui`, which joins a `Store` and a `Frame` |
 | `elements` | Not started. It has the phase in which it may start |
@@ -79,6 +79,18 @@ When nothing changed, the loop sleeps and draws nothing.
    come with the next one.
 
 An app may bring its own fonts (`Ui.Options.fonts`). The fonts of the computer give what they lack.
+
+## From another program to the app
+
+`examples/bar.zig` speaks with Hyprland, and shows the time.
+
+1. `WaylandWindow` waits for the compositor, the clock and the sockets at once, until the next timer is due.
+2. `Channels` reads what there is into the room of each channel, and `LineBuffer` puts whole lines in the
+   `EventQueue`. If the queue is full, it stops reading.
+3. `Loop` takes the events in order. First it tells `Ui` what time it is, and the timers that were due run.
+4. `Ui` gives each line to the function that listens to its channel. It reads it with `context.told()`.
+
+With `.sources.is_scripted` nothing is opened, and a script says what would have come.
 
 ## Starting a layer
 

@@ -8,6 +8,9 @@
 //!
 //! Its mouse enters, presses and releases, turns the wheel, and is unplugged and plugged again.
 //!
+//! A surface may also be a layer. Then its size arrives in another way, and a screen can be asked
+//! for by its name.
+//!
 //! It can also be hostile: then it sends sizes and scales that make no sense, again and again.
 
 const std = @import("std");
@@ -19,6 +22,8 @@ const proxies_max = 256;
 const commits_before_resize = 2;
 const commits_before_scale = 4;
 const rounds_before_close = 60;
+/// The only screen that has a name of its own.
+pub const output_name = "FAKE-1";
 /// Enough to finish before the app is asked to close.
 const mouse_turns_per_round = 2;
 /// Bits of a signed number: zero, one, the largest, the smallest and minus one.
@@ -58,12 +63,29 @@ pub const Compositor = struct {
     mouse_turn: u32 = 0,
     hostile: bool = false,
     commits_before_close: u32 = 6,
+    /// An old or different compositor does not have every protocol.
+    lacks: []const u8 = "",
+    /// The screen goes away before the first size.
+    closes_at_once: bool = false,
+    /// What the app asked for its layer: the four numbers of the requests that matter.
+    layer: LayerAsked = .{},
 
     pub fn alive_count() u32 {
         var count: u32 = 0;
         for (compositor.proxies) |proxy| count += @intFromBool(proxy.alive);
         return count;
     }
+};
+
+pub const LayerAsked = struct {
+    depth: u32 = 0,
+    has_output: bool = false,
+    width: u32 = 0,
+    height: u32 = 0,
+    anchor: u32 = 0,
+    reserved: i32 = 0,
+    keyboard: u32 = 0,
+    acknowledged: u32 = 0,
 };
 
 pub var compositor: Compositor = .{};
@@ -115,13 +137,16 @@ fn deliver() void {
     }
     if (compositor.configures) {
         if (find("xdg_surface")) |surface| configure(surface);
+        if (find("zwlr_layer_surface_v1")) |surface| configure_layer(surface);
     }
+    if (find("wl_output")) |output| send(output, 4, &.{.{ .pointer = output_name }});
     if (compositor.commit_count == commits_before_scale) {
         if (find("wp_fractional_scale_v1")) |scale| send(scale, 0, &.{.{ .number = 180 }});
     }
     const tired = compositor.rounds > rounds_before_close;
     if (tired or compositor.commit_count >= compositor.commits_before_close) {
         if (find("xdg_toplevel")) |toplevel| send(toplevel, 1, &.{});
+        if (find("zwlr_layer_surface_v1")) |surface| send(surface, 1, &.{});
     }
     // The first commit has no content, so no frame belongs to it.
     if (compositor.commit_count > 1) {
@@ -181,14 +206,42 @@ fn announce(registry: *Proxy) void {
         "wp_viewporter",
         "wp_fractional_scale_manager_v1",
         "wp_cursor_shape_manager_v1",
+        "zwlr_layer_shell_v1",
+        "wl_output",
         "wl_data_device_manager",
         "zwp_primary_selection_device_manager_v1",
     };
-    for (globals, 1..) |name, number| send(registry, 0, &.{
-        .{ .number = @intCast(number) },
-        .{ .pointer = name },
-        .{ .number = 9 },
-    });
+    for (globals, 1..) |name, number| {
+        if (std.mem.eql(u8, std.mem.span(name), compositor.lacks)) continue;
+        send(registry, 0, &.{
+            .{ .number = @intCast(number) },
+            .{ .pointer = name },
+            .{ .number = 9 },
+        });
+    }
+}
+
+/// Numbers without a sign, so the hostile ones are larger than for a window.
+fn configure_layer(surface: *Proxy) void {
+    compositor.configures = false;
+    if (compositor.closes_at_once) return send(surface, 1, &.{});
+    const width: Argument = .{ .number = compositor.width };
+    send(surface, 0, &.{ .{ .number = 8 }, width, width });
+}
+
+fn note_layer(opcode: u32, arguments: [*]const Argument) void {
+    const asked = &compositor.layer;
+    switch (opcode) {
+        0 => {
+            asked.width = arguments[0].number;
+            asked.height = arguments[1].number;
+        },
+        1 => asked.anchor = arguments[0].number,
+        2 => asked.reserved = @bitCast(arguments[0].number),
+        4 => asked.keyboard = arguments[0].number,
+        6 => asked.acknowledged = arguments[0].number,
+        else => {},
+    }
 }
 
 fn configure(surface: *Proxy) void {
@@ -287,6 +340,14 @@ export fn wl_proxy_marshal_array_flags(
     arguments: ?[*]Argument,
 ) ?*Proxy {
     if (!proxy.alive) blame(proxy.name);
+    if (std.mem.eql(u8, proxy.name, "zwlr_layer_surface_v1")) {
+        if (arguments) |some| note_layer(opcode, some);
+    }
+    if (std.mem.eql(u8, proxy.name, "zwlr_layer_shell_v1") and opcode == 0) {
+        // The new object, its surface, the screen and the depth.
+        compositor.layer.has_output = arguments.?[2].pointer != null;
+        compositor.layer.depth = arguments.?[3].number;
+    }
     typist.hear(proxy, opcode, arguments);
     const surface_commit = 6;
     if (std.mem.eql(u8, proxy.name, "wl_surface") and opcode == surface_commit) commit();

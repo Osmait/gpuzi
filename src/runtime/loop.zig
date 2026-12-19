@@ -59,6 +59,14 @@ pub const View = struct {
     draw: *const fn (*anyopaque, Frame, *scene.Scene) error{SceneFull}!Wish,
     /// Null for an app that only shows something.
     input: ?*const fn (*anyopaque, InputEvent) Reaction = null,
+    /// What the app wants to hear besides its window. It has to stay while the app runs.
+    sources: ?*platform.Sources = null,
+    /// Called for what other programs say.
+    message: ?*const fn (*anyopaque, platform.Message) Reaction = null,
+    /// Called when the minute changes, with the seconds since 1970 where the user is.
+    time_of_day: ?*const fn (*anyopaque, u64) Reaction = null,
+    /// Null for an app without timers.
+    timers: ?Timers = null,
     /// Called with the answer to each `Clipboard.read`. A text in it stays until the next one.
     clipboard: ?*const fn (*anyopaque, platform.ClipboardAnswer) Reaction = null,
     /// Called before anything else when the app starts to run, with what copies and pastes.
@@ -67,6 +75,14 @@ pub const View = struct {
     /// without it. For an app that has to know what is on the screen. That may change what it
     /// shows.
     outcome: ?*const fn (*anyopaque, Outcome) Reaction = null,
+};
+
+pub const Timers = struct {
+    /// When the next one ends. Null when nothing waits.
+    deadline: *const fn (*anyopaque) ?u64,
+    /// Called with the time of each event, before the event itself. So what happens first runs
+    /// first, also when the app was busy.
+    pass: *const fn (*anyopaque, u64) Reaction,
 };
 
 pub const Times = struct { cpu_ns: u64, gpu_ns: ?u64 };
@@ -96,6 +112,10 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         closing: bool = false,
 
         pub fn run(loop: *Self, view: View) !void {
+            if (view.sources) |sources| {
+                loop.queue.want(sources.wanted());
+                sources.channels.start_again();
+            }
             while (!loop.closing) try loop.step(view);
         }
 
@@ -103,11 +123,12 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         /// most one frame, also when there are events left.
         pub fn step(loop: *Self, view: View) !void {
             assert(loop.events_per_turn > 0);
-            try loop.window.wait(loop.patience());
+            try loop.window.wait(loop.patience(view));
             for (0..loop.events_per_turn) |_| {
                 const entry = loop.queue.pop() orelse break;
                 assert(entry.time_ns >= loop.now_ns);
                 loop.now_ns = entry.time_ns;
+                if (view.timers) |timers| loop.react(timers.pass(view.context, entry.time_ns));
                 loop.handle(view, entry.event);
                 // What came after closing was for a window that is no longer there.
                 if (loop.closing) return;
@@ -118,8 +139,16 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             if (loop.target.is_rendering()) loop.needs_frame = !try loop.target.check();
         }
 
-        /// Null when only the compositor can bring something new.
-        fn patience(loop: *const Self) ?u31 {
+        fn patience(loop: *const Self, view: View) platform.Patience {
+            return .{
+                .timeout_ms = loop.timeout_ms(),
+                .deadline_ns = if (view.timers) |timers| timers.deadline(view.context) else null,
+                .sources = view.sources,
+            };
+        }
+
+        /// Null when only something from outside can change anything.
+        fn timeout_ms(loop: *const Self) ?u31 {
             if (loop.queue.count > 0) return 0;
             if (loop.frame_pending) return null;
             if (loop.needs_frame or loop.target.is_rendering()) return fence_interval_ms;
@@ -146,18 +175,28 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     if (hear(view.context, answer) == .changed) loop.needs_frame = true;
                 },
                 .input => |input| loop.handle_input(view, input),
+                .message => |message| if (view.message) |hear| {
+                    loop.react(hear(view.context, message));
+                },
+                .time_of_day => |seconds| if (view.time_of_day) |hear| {
+                    loop.react(hear(view.context, seconds));
+                },
+                .time_passed => {},
             }
+        }
+
+        fn react(loop: *Self, reaction: Reaction) void {
+            if (reaction == .changed) loop.needs_frame = true;
         }
 
         fn handle_input(loop: *Self, view: View, input: platform.Input) void {
             loop.input.apply(input);
-            const react = view.input orelse return;
-            const reaction = react(view.context, .{
+            const receive = view.input orelse return;
+            loop.react(receive(view.context, .{
                 .time_ns = loop.now_ns,
                 .input = input,
                 .state = &loop.input,
-            });
-            if (reaction == .changed) loop.needs_frame = true;
+            }));
         }
 
         fn draw(loop: *Self, view: View) !void {

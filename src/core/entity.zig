@@ -18,6 +18,7 @@ const Pointed = @import("keys.zig").Pointed;
 const Typed = @import("keys.zig").Typed;
 const Reveal = @import("frame.zig").Reveal;
 const Source = @import("element.zig").Source;
+const Timers = @import("timers.zig").Timers;
 const TypeId = @import("entity_kind.zig").TypeId;
 const alignment_max = @import("entity_kind.zig").alignment_max;
 const encode = @import("handler.zig").encode;
@@ -159,6 +160,11 @@ pub fn Context(comptime T: type) type {
             argument: ArgumentOf(T, @tagName(name)),
         ) Handler {
             return context.entity.on_with(name, argument);
+        }
+
+        /// For running a function later: `context.timers().after(context.on(.hide), delay_ns)`.
+        pub fn timers(context: *Self) *Timers {
+            return &context.store.timers;
         }
 
         pub fn on_text(context: *const Self, comptime name: @EnumLiteral()) Handler {
@@ -305,6 +311,7 @@ pub const Store = struct {
     dropped_destroyed_count: u64 = 0,
     /// Handlers whose function is not in the code, which only happens after loading other code.
     dropped_unknown_count: u64 = 0,
+    timers: Timers = .{},
     /// For the handler that runs now, beyond its argument.
     told: []const u8 = "",
 
@@ -523,6 +530,20 @@ pub const Store = struct {
         store.told = bytes;
         defer store.told = "";
         return store.dispatch(handler);
+    }
+
+    /// Runs what is due at this time. A timer whose handler cannot run is over, and is counted as
+    /// any other handler that was dropped. Says whether something ran.
+    pub fn pass_time(store: *Store, time_ns: u64) bool {
+        store.timers.advance(time_ns);
+        var ran = false;
+        while (store.timers.take_due()) |due| {
+            switch (store.dispatch(due.handler)) {
+                .ran => ran = true,
+                .entity_destroyed, .function_unknown => _ = store.timers.cancel(due.timer),
+            }
+        }
+        return ran;
     }
 
     /// What was copied, for who asked for it last.

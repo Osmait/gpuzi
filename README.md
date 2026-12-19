@@ -13,6 +13,7 @@ zig build ci      # every check; the same command that CI runs
 zig build gate    # what is missing to close the current phase
 zig build counter                          # open examples/counter.zig, the smallest app with text
 zig build lights                           # open the game of examples/lights.zig
+zig build bar                              # open the bar for Hyprland of examples/bar.zig
 zig build measure-rows                     # time a list of 3,000 rows
 zig build measure-text                     # time a window full of text
 zig build golden -- check tests/golden     # compare with the reference images

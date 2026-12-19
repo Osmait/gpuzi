@@ -9,13 +9,18 @@ const ClipboardMemory = @import("clipboard.zig").ClipboardMemory;
 const Event = @import("event.zig").Event;
 const EventQueue = @import("event.zig").EventQueue;
 const Geometry = @import("event.zig").Geometry;
+const Layer = @import("layer.zig").Layer;
+const Outputs = @import("layer.zig").Outputs;
+const Patience = @import("sources.zig").Patience;
 const PollList = @import("poll_list.zig").PollList;
 const Seat = @import("seat.zig").Seat;
 const Size = @import("event.zig").Size;
+const create_layer_surface = @import("layer.zig").create_surface;
 const WaylandClipboard = @import("wayland_clipboard.zig").WaylandClipboard;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const xdg = wayland.client.xdg;
+const zwlr = wayland.client.zwlr;
 const zwp = wayland.client.zwp;
 const assert = stdx.assert;
 
@@ -43,6 +48,11 @@ pub const WaylandWindow = struct {
     scale: ?*wp.FractionalScaleV1 = null,
     xdg_surface: ?*xdg.Surface = null,
     toplevel: ?*xdg.Toplevel = null,
+    layer_shell: ?*zwlr.LayerShellV1 = null,
+    /// Instead of the two of a window.
+    layer_surface: ?*zwlr.LayerSurfaceV1 = null,
+    /// Only while the one with the wanted name is looked for.
+    outputs: ?Outputs = null,
     frame: ?*wl.Callback = null,
 
     /// In units of the app.
@@ -50,6 +60,8 @@ pub const WaylandWindow = struct {
     scale_120: u32 = scale_unit,
     /// A configuration that the next commit has to acknowledge.
     serial: ?u32 = null,
+    /// The compositor took the surface away, or the user closed it.
+    is_closed: bool = false,
     queue: *EventQueue,
     /// Set by a callback, which cannot return an error.
     out_of_memory: bool = false,
@@ -57,10 +69,12 @@ pub const WaylandWindow = struct {
     pub const Options = struct {
         title: [*:0]const u8,
         app_id: [*:0]const u8,
-        /// The compositor may choose another.
+        /// The compositor may choose another. A layer has its own.
         size: Size,
         /// To copy and paste. It must outlive the window.
         clipboard: ?*ClipboardMemory = null,
+        /// Null for a normal window.
+        layer: ?Layer = null,
     };
 
     pub const Surface = struct { display: *anyopaque, surface: *anyopaque };
@@ -74,6 +88,14 @@ pub const WaylandWindow = struct {
         const display = try wl.Display.connect(null);
         window.* = .{ .display = display, .size = options.size, .queue = queue };
         errdefer window.deinit();
+        if (options.layer) |layer| {
+            // What reaches from edge to edge is told by the compositor before anything is drawn.
+            window.size = .{
+                .width = @max(1, layer.size.width),
+                .height = @max(1, layer.size.height),
+            };
+            if (layer.output != null) window.outputs = .{};
+        }
         window.registry = try display.getRegistry();
         window.registry.?.setListener(*WaylandWindow, on_registry, window);
         if (display.roundtrip() != .SUCCESS) return error.ConnectionLost;
@@ -82,6 +104,7 @@ pub const WaylandWindow = struct {
         window.surface.?.commit();
         for (0..start_rounds_max) |_| {
             if (window.serial != null) return;
+            if (window.is_closed) return error.SurfaceClosed;
             if (display.roundtrip() != .SUCCESS) return error.ConnectionLost;
             try window.check_memory();
         }
@@ -90,8 +113,6 @@ pub const WaylandWindow = struct {
 
     fn init_surface(window: *WaylandWindow, options: Options) !void {
         const compositor = window.compositor orelse return error.CompositorMissing;
-        const wm_base = window.wm_base orelse return error.XdgShellMissing;
-        wm_base.setListener(*WaylandWindow, on_wm_base, window);
         const surface = try compositor.createSurface();
         window.surface = surface;
         // Both or none: a scale is useless without a way to say the real size.
@@ -102,13 +123,41 @@ pub const WaylandWindow = struct {
                 window.scale.?.setListener(*WaylandWindow, on_scale, window);
             }
         }
-        window.xdg_surface = try wm_base.getXdgSurface(surface);
+        if (options.layer) |layer| {
+            try window.init_layer(layer, options.app_id);
+        } else {
+            try window.init_toplevel(options);
+        }
+        try window.init_person(options.clipboard);
+    }
+
+    fn init_toplevel(window: *WaylandWindow, options: Options) !void {
+        const wm_base = window.wm_base orelse return error.XdgShellMissing;
+        wm_base.setListener(*WaylandWindow, on_wm_base, window);
+        window.xdg_surface = try wm_base.getXdgSurface(window.surface.?);
         window.xdg_surface.?.setListener(*WaylandWindow, on_xdg_surface, window);
         window.toplevel = try window.xdg_surface.?.getToplevel();
         window.toplevel.?.setListener(*WaylandWindow, on_toplevel, window);
         window.toplevel.?.setTitle(options.title);
         window.toplevel.?.setAppId(options.app_id);
-        try window.init_person(options.clipboard);
+    }
+
+    fn init_layer(window: *WaylandWindow, layer: Layer, name: [*:0]const u8) !void {
+        // GNOME does not have it, for example.
+        const shell = window.layer_shell orelse return error.LayerShellMissing;
+        var output: ?*wl.Output = null;
+        if (layer.output) |wanted| {
+            // Their names arrive after being asked for.
+            if (window.display.roundtrip() != .SUCCESS) return error.ConnectionLost;
+            output = window.outputs.?.find(wanted) orelse return error.OutputMissing;
+        }
+        window.layer_surface = try create_layer_surface(shell, window.surface.?, output, .{
+            .layer = layer,
+            .name = name,
+        });
+        window.layer_surface.?.setListener(*WaylandWindow, on_layer_surface, window);
+        if (window.outputs) |*outputs| outputs.release_all();
+        window.outputs = null;
     }
 
     fn init_person(window: *WaylandWindow, memory: ?*ClipboardMemory) !void {
@@ -141,6 +190,8 @@ pub const WaylandWindow = struct {
         if (window.copying.copied) |manager| manager.destroy();
         if (window.copying.selected) |manager| manager.destroy();
         if (window.shapes) |shapes| shapes.destroy();
+        if (window.outputs) |*outputs| outputs.release_all();
+        if (window.layer_surface) |layer_surface| layer_surface.destroy();
         if (window.toplevel) |toplevel| toplevel.destroy();
         if (window.xdg_surface) |xdg_surface| xdg_surface.destroy();
         if (window.scale) |scale| scale.destroy();
@@ -148,6 +199,7 @@ pub const WaylandWindow = struct {
         if (window.surface) |surface| surface.destroy();
         if (window.scale_manager) |manager| manager.destroy();
         if (window.viewporter) |viewporter| viewporter.destroy();
+        if (window.layer_shell) |shell| shell.destroy();
         if (window.wm_base) |wm_base| wm_base.destroy();
         if (window.compositor) |compositor| compositor.destroy();
         if (window.registry) |registry| registry.destroy();
@@ -177,8 +229,8 @@ pub const WaylandWindow = struct {
         if (person.is_out_of_memory()) return error.OutOfMemory;
     }
 
-    /// Returns once something arrives, or after the timeout. Null waits for as long as it takes.
-    pub fn wait(window: *WaylandWindow, timeout_ms: ?u31) !void {
+    /// Returns once something arrives from anywhere, or when the patience ends.
+    pub fn wait(window: *WaylandWindow, patience: Patience) !void {
         const display = window.display;
         // Ends because each turn empties what is already here.
         while (!display.prepareRead()) {
@@ -191,7 +243,7 @@ pub const WaylandWindow = struct {
         var list: PollList = .{};
         const place = list.add(display.getFd(), .read);
         window.prepare_wait(&list);
-        list.wait(timeout_ms);
+        list.wait(patience.prepare_wait(&list, window.queue));
         if (list.is_ready(place)) {
             if (display.readEvents() != .SUCCESS) return error.ConnectionLost;
         } else {
@@ -202,6 +254,7 @@ pub const WaylandWindow = struct {
         if (display.dispatchPending() != .SUCCESS) return error.ConnectionLost;
         try window.check_memory();
         if (window.person) |*person| person.keyboard.after_wait();
+        try patience.after_wait(&list, window.queue);
     }
 
     /// Whoever waits for something else than the compositor says so here.
@@ -219,7 +272,11 @@ pub const WaylandWindow = struct {
         window.frame = try window.surface.?.frame();
         window.frame.?.setListener(*WaylandWindow, on_frame, window);
         if (window.serial) |serial| {
-            window.xdg_surface.?.ackConfigure(serial);
+            if (window.layer_surface) |layer_surface| {
+                layer_surface.ackConfigure(serial);
+            } else {
+                window.xdg_surface.?.ackConfigure(serial);
+            }
             window.serial = null;
         }
         if (window.viewport) |viewport| {
@@ -251,6 +308,13 @@ pub const WaylandWindow = struct {
         window.bind_global(registry, global, wl.DataDeviceManager, 3, &copying.copied);
         const Selected = zwp.PrimarySelectionDeviceManagerV1;
         window.bind_global(registry, global, Selected, 1, &copying.selected);
+        window.bind_global(registry, global, zwlr.LayerShellV1, 4, &window.layer_shell);
+        const outputs = if (window.outputs) |*some| some else return;
+        if (global.version < 4) return;
+        if (std.mem.orderZ(u8, global.interface, wl.Output.interface.name) != .eq) return;
+        outputs.add(registry, global.name) catch {
+            window.out_of_memory = true;
+        };
     }
 
     fn bind_global(
@@ -306,8 +370,32 @@ pub const WaylandWindow = struct {
                 if (configure.width > 0) window.size.width = @intCast(configure.width);
                 if (configure.height > 0) window.size.height = @intCast(configure.height);
             },
-            .close => window.push(.close_requested),
+            .close => window.close(),
         }
+    }
+
+    fn on_layer_surface(
+        _: *zwlr.LayerSurfaceV1,
+        event: zwlr.LayerSurfaceV1.Event,
+        window: *WaylandWindow,
+    ) void {
+        switch (event) {
+            .configure => |configure| {
+                window.serial = configure.serial;
+                // Zero means that the app chooses, and the last size is as good as any.
+                const size = &window.size;
+                if (configure.width > 0) size.width = @min(configure.width, Geometry.side_max);
+                if (configure.height > 0) size.height = @min(configure.height, Geometry.side_max);
+                window.push(.{ .geometry = window.geometry() });
+            },
+            // Its screen is gone, or the compositor wants the place back.
+            .closed => window.close(),
+        }
+    }
+
+    fn close(window: *WaylandWindow) void {
+        window.is_closed = true;
+        window.push(.close_requested);
     }
 
     fn on_frame(callback: *wl.Callback, event: wl.Callback.Event, window: *WaylandWindow) void {

@@ -19,6 +19,8 @@ const button_first = 0x110;
 const button_last = 0x117;
 const key_last = 767;
 const repeats_per_second_max = 1_000;
+/// Lines of other programs get one place in this many.
+const lines_share = 4;
 
 /// A place as a trace can write it, with the numbers that are not numbers by name.
 const Place = struct {
@@ -90,6 +92,12 @@ const Offer = union(enum) {
     reset: Place,
     /// The answer to somebody who pasted: a text of this size, or nothing.
     paste: u8,
+    /// Of this channel.
+    line: u8,
+    lost: u8,
+    closed: u8,
+    time_of_day: u32,
+    time_passed,
 };
 
 /// Something the app has still to hear.
@@ -101,6 +109,11 @@ const Waiting = struct {
         close,
         paste: platform.ClipboardAnswer,
         input: platform.Input,
+        line: u8,
+        /// Of a channel, and whether it is over or only lost something.
+        end: struct { channel: u8, is_closed: bool },
+        time_of_day: u64,
+        time_passed,
     },
 };
 
@@ -151,8 +164,8 @@ const SimulatedWindow = struct {
         window.queue.push(window.clock_ns, .{ .input = again });
     }
 
-    pub fn wait(window: *SimulatedWindow, timeout_ms: ?u31) !void {
-        if (window.queue.count > 0 and timeout_ms != 0) window.slept_with_work = true;
+    pub fn wait(window: *SimulatedWindow, patience: platform.Patience) !void {
+        if (window.queue.count > 0 and patience.timeout_ms != 0) window.slept_with_work = true;
     }
 
     pub fn prepare_commit(_: *SimulatedWindow) !void {}
@@ -195,6 +208,30 @@ const App = struct {
         return if (app.reacts) .changed else .same;
     }
 
+    fn hear_message(context: *anyopaque, message: platform.Message) runtime.Reaction {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.heard.appendAssumeCapacity(.{
+            .time_ns = app.loop.now_ns,
+            .what = switch (message.what) {
+                .line => .{ .line = message.channel },
+                .lost, .closed => .{ .end = .{
+                    .channel = message.channel,
+                    .is_closed = message.what == .closed,
+                } },
+            },
+        });
+        return if (app.reacts) .changed else .same;
+    }
+
+    fn hear_time(context: *anyopaque, seconds: u64) runtime.Reaction {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.heard.appendAssumeCapacity(.{
+            .time_ns = app.loop.now_ns,
+            .what = .{ .time_of_day = seconds },
+        });
+        return if (app.reacts) .changed else .same;
+    }
+
     fn draw(
         context: *anyopaque,
         frame: runtime.Frame,
@@ -229,6 +266,7 @@ pub const QueueSystem = struct {
     pub const checks = [_][]const u8{
         "bounded_turn",
         "overload_resets_input",
+        "ends_always_arrive",
         "hostile_input",
     };
     pub const Event = union(enum) {
@@ -247,7 +285,12 @@ pub const QueueSystem = struct {
         /// Another app, since the last one was closed.
         restart,
     };
-    pub const Options = struct { events_max: u32, events_per_turn: u32 };
+    pub const Options = struct {
+        events_max: u32,
+        events_per_turn: u32,
+        time_of_day: bool,
+        channels: u8,
+    };
     pub const Situation = enum {
         move_merged,
         move_not_merged,
@@ -273,6 +316,14 @@ pub const QueueSystem = struct {
         repetition_ended_by_loss,
         pasted_when_full,
         paste_replaced,
+        line_lost,
+        line_lost_by_its_share,
+        line_after_the_end,
+        closed_after_lost,
+        closed_when_channel_full,
+        nobody_asked,
+        time_of_day_replaced,
+        time_passed_without_room,
     };
 
     app: *App,
@@ -293,9 +344,13 @@ pub const QueueSystem = struct {
     situations: *std.EnumArray(Situation, u64),
 
     pub fn random_options(prng: *stdx.Prng) Options {
+        const channels: u8 = @intCast(prng.between(0, platform.channels_max));
         return .{
-            .events_max = prng.between(platform.EventQueue.events_min, 48),
+            // Every channel and the clock keep a room.
+            .events_max = prng.between(platform.EventQueue.events_min + channels + 1, 48),
             .events_per_turn = prng.between(1, 12),
+            .time_of_day = prng.chance(50),
+            .channels = channels,
         };
     }
 
@@ -320,6 +375,7 @@ pub const QueueSystem = struct {
                 .events_per_turn = options.events_per_turn,
             },
         };
+        app.queue.want(.{ .time_of_day = options.time_of_day, .channels = options.channels });
         // Far more than one turn, so that a turn without a limit is seen and not only a crash.
         try app.heard.ensureTotalCapacity(arena, options.events_max);
         return .{ .app = app, .options = options, .situations = situations };
@@ -368,6 +424,7 @@ pub const QueueSystem = struct {
     }
 
     fn random_offer(prng: *stdx.Prng) Offer {
+        if (prng.chance(25)) return random_message(prng);
         return switch (prng.below(102)) {
             100...101 => .{ .paste = @intCast(prng.below(letters.len + 1)) },
             0...9 => .{ .geometry = random_geometry(prng) },
@@ -385,6 +442,17 @@ pub const QueueSystem = struct {
             89...90 => .{ .key_again = random_press(prng) },
             91...98 => .{ .key_up = random_key(prng) },
             else => .{ .reset = random_place(prng) },
+        };
+    }
+
+    fn random_message(prng: *stdx.Prng) Offer {
+        const channel: u8 = @intCast(prng.between(0, platform.channels_max));
+        return switch (prng.below(100)) {
+            0...69 => .{ .line = channel },
+            70...74 => .{ .lost = channel },
+            75...82 => .{ .closed = channel },
+            83...90 => .{ .time_of_day = prng.below(100) },
+            else => .time_passed,
         };
     }
 
@@ -488,6 +556,9 @@ pub const QueueSystem = struct {
                 if (system.room_left() == 0) system.note(.pasted_when_full);
                 try system.expect_single(arena, .{ .paste = to_event(offer).clipboard });
             },
+            .line, .lost, .closed, .time_of_day, .time_passed => {
+                try system.expect_message(arena, offer);
+            },
             else => {
                 const input = system.understand(offer) orelse return;
                 try system.expect_input(arena, input);
@@ -570,6 +641,11 @@ pub const QueueSystem = struct {
                 .from = if (size % 2 == 0) .clipboard else .primary,
                 .result = if (size == 0) .nothing else .{ .text = letters[0..size] },
             } },
+            .line => |channel| return .{ .message = .{ .channel = channel, .what = .line } },
+            .lost => |channel| return .{ .message = .{ .channel = channel, .what = .lost } },
+            .closed => |channel| return .{ .message = .{ .channel = channel, .what = .closed } },
+            .time_of_day => |seconds| return .{ .time_of_day = seconds },
+            .time_passed => return .time_passed,
             .enter => |place| .{ .pointer_entered = place.point() },
             .move => |place| .{ .pointer_moved = place.point() },
             .leave => .pointer_left,
@@ -641,7 +717,58 @@ pub const QueueSystem = struct {
                 .focused = true,
             } },
             .geometry, .frame_taken, .close, .paste => unreachable,
+            .line, .lost, .closed, .time_of_day, .time_passed => unreachable,
         }
+    }
+
+    fn expect_message(system: *QueueSystem, arena: std.mem.Allocator, offer: Offer) !void {
+        switch (offer) {
+            .time_of_day => |seconds| {
+                if (!system.options.time_of_day) return system.note(.nobody_asked);
+                try system.expect_single(arena, .{ .time_of_day = seconds });
+            },
+            .time_passed => {
+                if (system.room_left() <= 0) return system.note(.time_passed_without_room);
+                const entry: Waiting = .{ .time_ns = system.time_last_ns, .what = .time_passed };
+                try system.waiting.append(arena, entry);
+            },
+            .line, .lost, .closed => |channel| {
+                if (channel >= system.options.channels) return system.note(.nobody_asked);
+                try system.expect_from(arena, channel, offer);
+            },
+            else => unreachable,
+        }
+    }
+
+    fn expect_from(
+        system: *QueueSystem,
+        arena: std.mem.Allocator,
+        channel: u8,
+        offer: Offer,
+    ) !void {
+        var lines: u32 = 0;
+        for (system.waiting.items) |*other| switch (other.what) {
+            .line => lines += 1,
+            .end => |*end| if (end.channel == channel) {
+                // Nothing else comes until the app hears it. Only the end is worse than a loss.
+                if (offer == .line) system.note(.line_after_the_end);
+                if (offer == .closed and !end.is_closed) system.note(.closed_after_lost);
+                if (offer == .closed) end.is_closed = true;
+                return;
+            },
+            else => {},
+        };
+        var entry: Waiting = .{ .time_ns = system.time_last_ns, .what = .{ .line = channel } };
+        const has_share = (lines + 1) * lines_share <= system.options.events_max;
+        const has_room = system.room_left() > 0;
+        if (offer != .line or !has_share or !has_room) {
+            if (offer == .closed and !has_room) system.note(.closed_when_channel_full);
+            if (offer == .line) {
+                system.note(if (has_room) .line_lost_by_its_share else .line_lost);
+            }
+            entry.what = .{ .end = .{ .channel = channel, .is_closed = offer == .closed } };
+        }
+        try system.waiting.append(arena, entry);
     }
 
     fn expect_single(
@@ -652,6 +779,7 @@ pub const QueueSystem = struct {
         for (system.waiting.items) |*other| {
             if (std.meta.activeTag(other.what) != std.meta.activeTag(what)) continue;
             if (what == .geometry) system.note(.geometry_replaced);
+            if (what == .time_of_day) system.note(.time_of_day_replaced);
             if (what == .paste) system.note(.paste_replaced);
             other.what = what;
             return;
@@ -705,11 +833,17 @@ pub const QueueSystem = struct {
     }
 
     /// Places that nobody took and that are not kept for a release, the size, the frame, the
-    /// close, the paste and the reset. Below zero when one of those would give up its place.
+    /// close, the paste and the reset, nor for the end of a channel and the time of day. Below
+    /// zero when one of those would have to give up its place.
     fn room_left(system: *const QueueSystem) i64 {
-        var kept: u64 = system.held.count() + 5;
+        var kept: u64 = system.held.count() + 5 + system.options.channels;
+        kept += @intFromBool(system.options.time_of_day);
         for (system.waiting.items) |other| {
-            const is_single = other.what != .input or other.what.input == .reset;
+            const is_single = switch (other.what) {
+                .geometry, .frame_taken, .close, .paste, .end, .time_of_day => true,
+                .input => |input| input == .reset,
+                .line, .time_passed => false,
+            };
             kept -= @intFromBool(is_single);
         }
         const places: i64 = system.options.events_max;
@@ -762,6 +896,8 @@ pub const QueueSystem = struct {
             .draw = &App.draw,
             .input = &App.receive,
             .clipboard = &App.paste,
+            .message = &App.hear_message,
+            .time_of_day = &App.hear_time,
         });
         if (app.window.slept_with_work) return error.SleptWithEventsWaiting;
         if (app.holds_after_reset) return error.HeldAfterReset;
@@ -792,7 +928,8 @@ pub const QueueSystem = struct {
                     system.frame_pending = false;
                 },
                 .close => system.closed = true,
-                .input, .paste => {
+                .time_passed => {},
+                .input, .paste, .line, .end, .time_of_day => {
                     if (heard_count == heard.len) return error.InputNotTold;
                     if (!std.meta.eql(expected, heard[heard_count])) return error.ToldWrong;
                     heard_count += 1;

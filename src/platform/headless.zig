@@ -6,9 +6,12 @@ const stdx = @import("stdx");
 const Event = @import("event.zig").Event;
 const EventQueue = @import("event.zig").EventQueue;
 const Geometry = @import("event.zig").Geometry;
+const Patience = @import("sources.zig").Patience;
 const assert = stdx.assert;
 
-/// One return of `wait`. Often it brings nothing, as in a real window.
+/// One return of `wait`. Often it brings nothing, as in a real window. Timers that end before its
+/// time run first, each one at its own time, so a script can skip a whole day. Only the first one
+/// comes before anybody knows what time it is, so a script with timers starts with an empty one.
 pub const Moment = struct {
     time_ns: u64,
     event: ?Event = null,
@@ -43,10 +46,18 @@ pub const HeadlessWindow = struct {
 
     /// Delivers the next moment of the script. After the last one it asks to close, so that a run
     /// always ends.
-    pub fn wait(window: *HeadlessWindow, _: ?u31) !void {
+    pub fn wait(window: *HeadlessWindow, patience: Patience) !void {
+        // Only what the app closed by itself. The script says the rest.
+        if (patience.sources) |sources| {
+            sources.channels.tell(window.now_ns, window.queue);
+        }
         if (window.frame_pending) {
             window.frame_pending = false;
             window.queue.push(window.now_ns, .frame_taken);
+        }
+        if (window.ends_before_the_next(patience)) |deadline_ns| {
+            window.now_ns = @max(window.now_ns, deadline_ns);
+            return window.queue.push(window.now_ns, .time_passed);
         }
         if (window.position == window.script.len) {
             window.queue.push(window.now_ns, .close_requested);
@@ -59,6 +70,13 @@ pub const HeadlessWindow = struct {
             if (moment.event) |event| window.queue.push(moment.time_ns, event);
             if (!moment.and_next) return;
         }
+    }
+
+    fn ends_before_the_next(window: *const HeadlessWindow, patience: Patience) ?u64 {
+        const deadline_ns = patience.deadline_ns orelse return null;
+        if (window.position == window.script.len) return null;
+        if (window.script[window.position].time_ns < deadline_ns) return null;
+        return deadline_ns;
     }
 
     pub fn prepare_commit(window: *HeadlessWindow) !void {
@@ -80,10 +98,10 @@ test "headless: the script arrives in order and the run ends" {
     defer window.deinit();
     try std.testing.expectEqual(0, queue.pop().?.time_ns);
     try window.prepare_commit();
-    try window.wait(null);
+    try window.wait(.{});
     try std.testing.expectEqual(.frame_taken, std.meta.activeTag(queue.pop().?.event));
     try std.testing.expectEqual(7, queue.pop().?.time_ns);
-    try window.wait(null);
+    try window.wait(.{});
     try std.testing.expectEqual(.close_requested, std.meta.activeTag(queue.pop().?.event));
 }
 
@@ -101,8 +119,27 @@ test "headless: input arrives like the rest, several at once if the script says 
     try window.init(&queue, .{ .geometry = size, .script = &script });
     defer window.deinit();
     _ = queue.pop();
-    try window.wait(null);
+    try window.wait(.{});
     try std.testing.expect(queue.pop().?.event.input == .focus_gained);
     try std.testing.expectEqual(4, queue.pop().?.time_ns);
     try std.testing.expectEqual(null, queue.pop());
+}
+
+test "headless: the time of a timer comes before the next moment" {
+    const size: Geometry = .{ .size = .{ .width = 4, .height = 4 }, .scale_120 = 120 };
+    const script = [_]Moment{.{ .time_ns = 10, .event = .{ .geometry = size } }};
+    var queue: EventQueue = try .init(std.testing.allocator, 8);
+    defer queue.deinit(std.testing.allocator);
+    var window: HeadlessWindow = undefined;
+    try window.init(&queue, .{ .geometry = size, .script = &script });
+    defer window.deinit();
+    _ = queue.pop();
+    for ([_]u64{ 4, 10 }) |deadline_ns| {
+        try window.wait(.{ .deadline_ns = deadline_ns });
+        const entry = queue.pop().?;
+        try std.testing.expectEqual(.time_passed, std.meta.activeTag(entry.event));
+        try std.testing.expectEqual(deadline_ns, entry.time_ns);
+    }
+    try window.wait(.{ .deadline_ns = 11 });
+    try std.testing.expectEqual(.geometry, std.meta.activeTag(queue.pop().?.event));
 }

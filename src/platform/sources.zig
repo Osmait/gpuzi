@@ -1,0 +1,122 @@
+//! What an app hears besides its window: the time of day and other programs.
+
+const std = @import("std");
+const Channels = @import("channels.zig").Channels;
+const EventQueue = @import("event.zig").EventQueue;
+const PollList = @import("poll_list.zig").PollList;
+const Wanted = @import("event.zig").Wanted;
+const WallClock = @import("wall_clock.zig").WallClock;
+const now_ns = @import("wayland.zig").now_ns;
+
+pub const Sources = struct {
+    /// Null when the app did not ask for it, and also with a script, which tells the time itself.
+    clock: ?WallClock = null,
+    tells_time: bool,
+    channels: Channels,
+
+    pub const Options = struct {
+        /// When the minute changes, and once at the start.
+        time_of_day: bool = false,
+        /// How many channels there are, and the longest line of each one.
+        channels: []const u32 = &.{},
+        /// For tests: nothing from outside is opened, and a script says what would have come.
+        is_scripted: bool = false,
+    };
+
+    pub const Error = std.mem.Allocator.Error || error{ClockUnavailable};
+
+    pub fn init(allocator: std.mem.Allocator, options: Options) Error!Sources {
+        var channels: Channels = try .init(allocator, .{
+            .sizes = options.channels,
+            .is_scripted = options.is_scripted,
+        });
+        errdefer channels.deinit(allocator);
+        const opens_clock = options.time_of_day and !options.is_scripted;
+        return .{
+            .clock = if (opens_clock) try .init() else null,
+            .tells_time = options.time_of_day,
+            .channels = channels,
+        };
+    }
+
+    pub fn deinit(sources: *Sources, allocator: std.mem.Allocator) void {
+        if (sources.clock) |*clock| clock.deinit();
+        sources.channels.deinit(allocator);
+        sources.* = undefined;
+    }
+
+    pub fn wanted(sources: *const Sources) Wanted {
+        return .{ .time_of_day = sources.tells_time, .channels = sources.channels.count };
+    }
+
+    /// Whether there is something to tell without waiting.
+    pub fn is_behind(sources: *const Sources) bool {
+        if (sources.clock) |clock| if (clock.is_behind) return true;
+        return sources.channels.is_behind();
+    }
+
+    fn prepare_wait(sources: *Sources, list: *PollList, queue: *const EventQueue) void {
+        if (sources.clock) |*clock| clock.prepare_wait(list);
+        sources.channels.prepare_wait(list, queue);
+    }
+
+    fn after_wait(
+        sources: *Sources,
+        list: *const PollList,
+        queue: *EventQueue,
+    ) error{ClockUnavailable}!void {
+        if (sources.clock) |*clock| try clock.after_wait(list, queue);
+        sources.channels.after_wait(list, queue);
+    }
+};
+
+/// How long a window may wait for something to happen.
+pub const Patience = struct {
+    /// Null for as long as it takes.
+    timeout_ms: ?u31 = null,
+    /// By then the queue gets a `time_passed`. Null when no timer waits.
+    deadline_ns: ?u64 = null,
+    sources: ?*Sources = null,
+
+    /// Returns the timeout for the wait of this list.
+    pub fn prepare_wait(patience: Patience, list: *PollList, queue: *const EventQueue) ?u31 {
+        if (patience.deadline_ns) |deadline_ns| list.wake_by(deadline_ns);
+        const sources = patience.sources orelse return patience.timeout_ms;
+        sources.prepare_wait(list, queue);
+        return if (sources.is_behind()) 0 else patience.timeout_ms;
+    }
+
+    pub fn after_wait(
+        patience: Patience,
+        list: *const PollList,
+        queue: *EventQueue,
+    ) error{ClockUnavailable}!void {
+        if (patience.sources) |sources| try sources.after_wait(list, queue);
+        const deadline_ns = patience.deadline_ns orelse return;
+        const time_ns = now_ns();
+        if (time_ns >= deadline_ns) queue.push(time_ns, .time_passed);
+    }
+};
+
+test "sources: nobody sleeps past a timer, nor with something to tell" {
+    const allocator = std.testing.allocator;
+    var queue: EventQueue = try .init(allocator, 16);
+    defer queue.deinit(allocator);
+    var sources: Sources = try .init(allocator, .{ .time_of_day = true, .channels = &.{16} });
+    defer sources.deinit(allocator);
+    const patient: Patience = .{ .sources = &sources };
+    const hasty: Patience = .{ .sources = &sources, .timeout_ms = 2, .deadline_ns = 8 };
+    var list: PollList = .{};
+    // The clock has something to tell from the start.
+    try std.testing.expectEqual(0, patient.prepare_wait(&list, &queue));
+    sources.clock.?.is_behind = false;
+    list = .{};
+    try std.testing.expectEqual(null, patient.prepare_wait(&list, &queue));
+    try std.testing.expectEqual(null, list.due_ns);
+    list = .{};
+    try std.testing.expectEqual(2, hasty.prepare_wait(&list, &queue));
+    try std.testing.expectEqual(8, list.due_ns);
+    sources.channels.open(0, "/nowhere/at/all", .lines);
+    list = .{};
+    try std.testing.expectEqual(0, hasty.prepare_wait(&list, &queue));
+}

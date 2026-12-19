@@ -31,6 +31,11 @@ pub const Ui = struct {
     on_refusal: *const fn (core.FrameRefusal) void,
     /// Given to the compositor, which has not taken it yet.
     on_its_way: ?core.FrameNumber = null,
+    /// What the app hears besides its window. Its functions open and close the channels here.
+    sources: platform.Sources,
+    /// Who hears each channel and the time of day.
+    listeners: [platform.channels_max]?core.Handler = @splat(null),
+    time_listener: ?core.Handler = null,
     /// What the button went down on. Letting it go somewhere else is not a click.
     pressed: ?core.Handler = null,
     /// The text where the button went down, while it is held.
@@ -45,6 +50,8 @@ pub const Ui = struct {
         limits: core.FrameLimits = .{},
         /// Null for an app without texts, which then starts faster.
         fonts: ?FontOptions = .{},
+        /// The time of day and other programs, for an app that asks for them.
+        sources: platform.Sources.Options = .{},
         /// From `core.shortcuts`. When several have the same keys, the first one that somebody
         /// answers.
         shortcuts: []const core.Shortcut = &.{},
@@ -52,7 +59,7 @@ pub const Ui = struct {
         on_refusal: *const fn (core.FrameRefusal) void = &complain,
     };
 
-    pub const Error = AppFonts.Error;
+    pub const Error = AppFonts.Error || platform.Sources.Error;
 
     /// To tell two presses that are one gesture.
     const LastPress = struct {
@@ -72,12 +79,15 @@ pub const Ui = struct {
         // The window says its size before the first frame.
         var frame: core.Frame = try .init(allocator, limits, .{ .width = 0, .height = 0 });
         errdefer frame.deinit(allocator);
+        var sources: platform.Sources = try .init(allocator, options.sources);
+        errdefer sources.deinit(allocator);
         const fonts = if (options.fonts) |wanted| try create_fonts(allocator, wanted) else null;
         if (fonts) |some| frame.text_maker = some.text_maker();
         return .{
             .store = store,
             .frame = frame,
             .fonts = fonts,
+            .sources = sources,
             .shortcuts = options.shortcuts,
             .on_refusal = options.on_refusal,
         };
@@ -97,6 +107,8 @@ pub const Ui = struct {
             allocator.destroy(fonts);
         }
         ui.store.deinit(allocator);
+        // Last, because the data of an entity may know it.
+        ui.sources.deinit(allocator);
         ui.* = undefined;
     }
 
@@ -105,12 +117,36 @@ pub const Ui = struct {
         ui.frame.set_root(root.view());
     }
 
+    /// The public function `name` of `entity` hears what arrives from this channel, as
+    /// `fn (*T, *Context(T), Arrival) void`. The line is in `context.told()`.
+    pub fn listen(
+        ui: *Ui,
+        channel: u8,
+        entity: anytype,
+        comptime name: @EnumLiteral(),
+    ) void {
+        assert(channel < ui.sources.channels.count);
+        ui.listeners[channel] = entity.on_with(name, platform.Arrival.line);
+    }
+
+    /// The public function `name` of `entity` is told when the minute changes, and once at the
+    /// start, as `fn (*T, *Context(T), u64) void`. The number is the seconds since 1970 where the
+    /// user is.
+    pub fn tell_time(ui: *Ui, entity: anytype, comptime name: @EnumLiteral()) void {
+        assert(ui.sources.tells_time);
+        ui.time_listener = entity.on_with(name, @as(u64, 0));
+    }
+
     /// For `App.run`. The interface must not move meanwhile.
     pub fn view(ui: *Ui) View {
         return .{
             .context = ui,
             .draw = &draw,
             .input = &receive,
+            .sources = &ui.sources,
+            .message = &hear_message,
+            .time_of_day = &hear_time,
+            .timers = .{ .deadline = &deadline, .pass = &pass_time },
             .clipboard = &hear_clipboard,
             .start = &start,
             .outcome = &hear,
@@ -217,6 +253,34 @@ pub const Ui = struct {
         if (ui.store.take_reveal_wish()) |wish| ui.frame.reveal_row(wish);
         ui.take_marks();
         return if (ui.frame.has_changed) .changed else .same;
+    }
+
+    fn deadline(context: *anyopaque) ?u64 {
+        const ui: *const Ui = @ptrCast(@alignCast(context));
+        return ui.store.timers.deadline();
+    }
+
+    fn pass_time(context: *anyopaque, time_ns: u64) Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        return if (ui.store.pass_time(time_ns)) ui.look() else .same;
+    }
+
+    fn hear_message(context: *anyopaque, message: platform.Message) Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        if (!ui.sources.channels.hear(message)) return .same;
+        var listener = ui.listeners[message.channel] orelse return .same;
+        listener.argument = @backingInt(message.what);
+        // What cannot run is counted there.
+        _ = ui.store.dispatch_told(listener, message.bytes);
+        return ui.look();
+    }
+
+    fn hear_time(context: *anyopaque, seconds: u64) Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        var listener = ui.time_listener orelse return .same;
+        listener.argument = seconds;
+        _ = ui.store.dispatch(listener);
+        return ui.look();
     }
 
     fn receive(context: *anyopaque, event: InputEvent) Reaction {

@@ -35,9 +35,12 @@ pub const Store = @import("entity.zig").Store;
 pub const Text = @import("texts.zig").Text;
 pub const TextAlignment = @import("texts.zig").Alignment;
 pub const TextMaker = @import("texts.zig").TextMaker;
+pub const Timer = @import("timers.zig").Timer;
+pub const Timers = @import("timers.zig").Timers;
 pub const Typed = @import("keys.zig").Typed;
 pub const shortcuts = @import("shortcuts.zig").shortcuts;
 pub const stroke = @import("shortcuts.zig").stroke_of;
+pub const timers_max = @import("timers.zig").timers_max;
 
 test {
     _ = @import("element.zig");
@@ -51,6 +54,7 @@ test {
     _ = @import("scroll_test.zig");
     _ = @import("shortcuts.zig");
     _ = @import("texts_test.zig");
+    _ = @import("timers.zig");
     _ = @import("tree.zig");
     _ = @import("tree_paint.zig");
     _ = @import("tree_update.zig");

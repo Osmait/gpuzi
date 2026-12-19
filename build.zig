@@ -42,6 +42,7 @@ pub fn build(b: *std.Build) void {
     harness.add_golden();
     harness.add_taffy();
     harness.add_unicode();
+    harness.add_example_checks();
     harness.add_search_check();
     harness.add_external_consumer();
     harness.add_measurements();
@@ -70,6 +71,11 @@ fn add_examples(
             .name = "counter",
             .root = "examples/counter.zig",
             .help = "Open the example of phase 3, a number and text in three directions",
+        },
+        .{
+            .name = "bar",
+            .root = "examples/bar.zig",
+            .help = "Open the bar for Hyprland, the first example of phase 4",
         },
         .{
             .name = "search",
@@ -183,6 +189,9 @@ fn add_platform_imports(
     // only this path is in all of them.
     scanner.addSystemProtocol("unstable/tablet/tablet-unstable-v2.xml");
     scanner.addSystemProtocol("staging/cursor-shape/cursor-shape-v1.xml");
+    // The system does not bring this one (src/platform/protocols/README.md).
+    const layer_shell = "src/platform/protocols/wlr-layer-shell-unstable-v1.xml";
+    scanner.addCustomProtocol(b.path(layer_shell));
     scanner.addSystemProtocol("unstable/primary-selection/primary-selection-unstable-v1.xml");
     scanner.generate("wl_compositor", 4);
     scanner.generate("wl_seat", 5);
@@ -191,6 +200,8 @@ fn add_platform_imports(
     scanner.generate("wp_fractional_scale_manager_v1", 1);
     scanner.generate("zwp_tablet_manager_v2", 1);
     scanner.generate("wp_cursor_shape_manager_v1", 1);
+    scanner.generate("wl_output", 4);
+    scanner.generate("zwlr_layer_shell_v1", 4);
     scanner.generate("wl_data_device_manager", 3);
     scanner.generate("zwp_primary_selection_device_manager_v1", 1);
     const bindings = b.createModule(.{ .root_source_file = scanner.result });
@@ -739,6 +750,29 @@ const Harness = struct {
         const update = b.addUpdateSourceFiles();
         update.addCopyFileToSource(made, name);
         b.step("unicode-tables", "Make the tables of Unicode again").dependOn(&update.step);
+    }
+
+    /// The examples that test themselves, without a desktop.
+    fn add_example_checks(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const gpuzi: Module.Import = .{
+            .name = "gpuzi",
+            .module = harness.create_public(.safe, imports),
+        };
+        const program = b.addExecutable(.{
+            .name = "bar-check",
+            .root_module = harness.create_module(b.path("examples/bar.zig"), .safe, &.{gpuzi}),
+        });
+        const run = b.addRunArtifact(program);
+        run.addArg("--check");
+        run.addFileArg(b.path("tests/fonts/latin.ttf"));
+        run.expectExitCode(0);
+        harness.record_step(&run.step, "examples.bar");
+        const step = b.step("check-examples", "Run the examples that test themselves");
+        step.dependOn(&run.step);
+        const view = b.path("examples/bar_view.zig");
+        harness.add_test(step, "bar", harness.create_module(view, .safe, &.{gpuzi}));
     }
 
     /// The search tool of G4.1, used only with keys.

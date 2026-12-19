@@ -9,6 +9,8 @@ const stdx = @import("stdx");
 const ClipboardAnswer = @import("clipboard.zig").ClipboardAnswer;
 const Input = @import("input.zig").Input;
 const InputState = @import("input.zig").InputState;
+const Message = @import("message.zig").Message;
+const channels_max = @import("message.zig").channels_max;
 const assert = stdx.assert;
 
 pub const Size = struct { width: u32, height: u32 };
@@ -45,6 +47,13 @@ pub const Event = union(enum) {
     /// A text that the app asked for, or why there is none. Recordings leave it out.
     clipboard: ClipboardAnswer,
     input: Input,
+    /// From another program.
+    message: Message,
+    /// Seconds since 1970 where the user is: their time zone is already in it. Only for showing
+    /// it, because it may go back.
+    time_of_day: u64,
+    /// Nothing happened but the time, which may be what a timer waits for.
+    time_passed,
 };
 
 pub const Entry = struct {
@@ -59,8 +68,33 @@ comptime {
 }
 
 /// Of these at most one waits in the queue, so each one always has its room.
-const Single = enum { geometry, frame_taken, close_requested, clipboard, reset };
-const single_count = @typeInfo(Single).@"enum".field_names.len;
+const Single = enum {
+    geometry,
+    frame_taken,
+    close_requested,
+    clipboard,
+    reset,
+    /// The rest have a room only when the app asks for them.
+    time_of_day,
+    end_0,
+    end_1,
+    end_2,
+    end_3,
+
+    /// What tells the app that a channel lost something or is over.
+    fn end_of(channel: u8) Single {
+        assert(channel < channels_max);
+        return @fromBackingInt(@intCast(@backingInt(Single.end_0) + channel));
+    }
+};
+const single_count = 5;
+
+/// What an app wants to hear besides its window. Anything else is dropped.
+pub const Wanted = struct { time_of_day: bool = false, channels: u8 = 0 };
+
+/// Messages may fill one part in this many, so that another program does not leave the user
+/// without room.
+const messages_share = 4;
 
 pub const EventQueue = struct {
     entries: []Entry,
@@ -71,6 +105,9 @@ pub const EventQueue = struct {
     /// What is held once the app has seen everything that waits here.
     state: InputState = .{},
     time_last_ns: u64 = 0,
+    wanted: Wanted = .{},
+    /// How many lines of each channel wait here.
+    lines_waiting: [channels_max]u32 = @splat(0),
 
     /// Enough for the single events and for a pointer that enters, and presses and releases.
     pub const events_min = single_count + 3;
@@ -83,6 +120,19 @@ pub const EventQueue = struct {
     pub fn deinit(queue: *EventQueue, allocator: std.mem.Allocator) void {
         allocator.free(queue.entries);
         queue.* = undefined;
+    }
+
+    /// Before anything that is wanted arrives. Asking for the same again changes nothing.
+    pub fn want(queue: *EventQueue, wanted: Wanted) void {
+        assert(wanted.channels <= channels_max);
+        const rooms = wanted.channels + @as(u32, @intFromBool(wanted.time_of_day));
+        assert(queue.entries.len >= events_min + rooms);
+        // An end that waits in a room that is no longer kept would break every count.
+        assert(wanted.channels >= queue.wanted.channels);
+        queue.wanted = .{
+            .time_of_day = wanted.time_of_day or queue.wanted.time_of_day,
+            .channels = wanted.channels,
+        };
     }
 
     /// Takes anything from anybody. What makes no sense is dropped here, and nowhere else.
@@ -102,6 +152,14 @@ pub const EventQueue = struct {
                 const input = queue.state.accept(offered) orelse return;
                 queue.push_input(input);
             },
+            .message => |message| queue.push_message(message),
+            .time_of_day => |seconds| if (queue.wanted.time_of_day) {
+                queue.push_single(.time_of_day, .{ .time_of_day = seconds });
+            },
+            // Whoever has a timer asks again, so this one does not need a room of its own.
+            .time_passed => if (queue.count + 1 + queue.room_reserved() <= queue.entries.len) {
+                _ = queue.append(.time_passed);
+            },
         }
         assert(queue.count + queue.room_reserved() <= queue.entries.len);
     }
@@ -112,6 +170,9 @@ pub const EventQueue = struct {
             if (single.* == queue.first) single.* = null;
         }
         const entry = queue.entries[queue.first];
+        if (entry.event == .message and entry.event.message.what == .line) {
+            queue.lines_waiting[entry.event.message.channel] -= 1;
+        }
         queue.first = (queue.first + 1) % queue.capacity();
         queue.count -= 1;
         return entry;
@@ -145,6 +206,39 @@ pub const EventQueue = struct {
         _ = queue.append(.{ .input = input });
     }
 
+    /// Whether a line of this channel would arrive. Who reads from outside asks first, and leaves
+    /// there what does not fit yet.
+    pub fn has_room_for_line(queue: *const EventQueue, channel: u8) bool {
+        if (channel >= queue.wanted.channels) return false;
+        // Until the app knows that it lost something, the rest would only confuse it.
+        if (queue.singles.get(.end_of(channel)) != null) return false;
+        var lines: u32 = 0;
+        for (queue.lines_waiting) |count| lines += count;
+        if (lines >= queue.entries.len / messages_share) return false;
+        return queue.count + 1 + queue.room_reserved() <= queue.entries.len;
+    }
+
+    /// A line that does not fit is lost, and the app hears that instead.
+    fn push_message(queue: *EventQueue, message: Message) void {
+        if (message.channel >= queue.wanted.channels) return;
+        const end: Single = .end_of(message.channel);
+        if (message.what == .line) {
+            if (queue.has_room_for_line(message.channel)) {
+                queue.lines_waiting[message.channel] += 1;
+                _ = queue.append(.{ .message = message });
+                return;
+            }
+        }
+        const is_over = if (queue.singles.get(end)) |index|
+            queue.entries[index].event.message.what == .closed
+        else
+            false;
+        queue.push_single(end, .{ .message = .{
+            .channel = message.channel,
+            .what = if (is_over or message.what == .closed) .closed else .lost,
+        } });
+    }
+
     /// Only two moves with nothing between them. Across a button, a key or the wheel the order
     /// would change, and a click would land somewhere else.
     fn merge_move(queue: *EventQueue, input: Input) bool {
@@ -175,8 +269,19 @@ pub const EventQueue = struct {
     /// For the single events that are not here yet, and to release everything that is held.
     fn room_reserved(queue: *const EventQueue) u32 {
         var room: u32 = queue.state.held_count;
-        for (queue.singles.values) |single| room += @intFromBool(single == null);
+        for (std.enums.values(Single)) |single| {
+            if (!queue.keeps_room(single)) continue;
+            room += @intFromBool(queue.singles.get(single) == null);
+        }
         return room;
+    }
+
+    fn keeps_room(queue: *const EventQueue, single: Single) bool {
+        return switch (single) {
+            .geometry, .frame_taken, .close_requested, .clipboard, .reset => true,
+            .time_of_day => queue.wanted.time_of_day,
+            else => @backingInt(single) - @backingInt(Single.end_0) < queue.wanted.channels,
+        };
     }
 
     fn append(queue: *EventQueue, event: Event) u32 {
@@ -315,4 +420,69 @@ test "event queue: no size, no scale and no clock can break it" {
     try std.testing.expectEqual(0, geometry.size.height);
     try std.testing.expectEqual(Geometry.scale_120_max, geometry.scale_120);
     try std.testing.expectEqual(std.math.maxInt(u64), queue.pop().?.time_ns);
+}
+
+fn line(channel: u8, bytes: []const u8) Event {
+    return .{ .message = .{ .channel = channel, .what = .line, .bytes = bytes } };
+}
+
+test "event queue: lines keep their order, and what nobody asked for is dropped" {
+    var queue: EventQueue = try .init(std.testing.allocator, 16);
+    defer queue.deinit(std.testing.allocator);
+    queue.push(1, line(0, "early"));
+    queue.push(1, .{ .time_of_day = 5 });
+    try std.testing.expectEqual(null, queue.pop());
+    queue.want(.{ .time_of_day = true, .channels = 2 });
+    queue.push(1, line(0, "a"));
+    queue.push(2, .{ .time_of_day = 6 });
+    queue.push(3, line(1, "b"));
+    queue.push(3, line(2, "nobody"));
+    queue.push(4, .{ .time_of_day = 7 });
+    try std.testing.expectEqualStrings("a", queue.pop().?.event.message.bytes);
+    try std.testing.expectEqual(7, queue.pop().?.event.time_of_day);
+    try std.testing.expectEqualStrings("b", queue.pop().?.event.message.bytes);
+    try std.testing.expectEqual(null, queue.pop());
+}
+
+test "event queue: lines have a share, and one too many is told once" {
+    var queue: EventQueue = try .init(std.testing.allocator, 16);
+    defer queue.deinit(std.testing.allocator);
+    queue.want(.{ .channels = 2 });
+    for (0..4) |_| {
+        try std.testing.expect(queue.has_room_for_line(0));
+        queue.push(0, line(0, "x"));
+    }
+    try std.testing.expect(!queue.has_room_for_line(0));
+    try std.testing.expect(!queue.has_room_for_line(1));
+    queue.push(0, line(0, "x"));
+    queue.push(0, line(0, "x"));
+    for (0..4) |_| try std.testing.expectEqual(.line, queue.pop().?.event.message.what);
+    // There is room again, and the app does not know yet that something is missing.
+    try std.testing.expect(!queue.has_room_for_line(0));
+    try std.testing.expect(queue.has_room_for_line(1));
+    try std.testing.expectEqual(.lost, queue.pop().?.event.message.what);
+    try std.testing.expectEqual(null, queue.pop());
+    try std.testing.expect(queue.has_room_for_line(0));
+}
+
+test "event queue: the end of a channel always fits, and nothing undoes it" {
+    var queue: EventQueue = try .init(std.testing.allocator, 15);
+    defer queue.deinit(std.testing.allocator);
+    queue.want(.{ .channels = 1 });
+    queue.push(0, .{ .input = .focus_gained });
+    // Places for a press and its release, until only the six that are kept are left.
+    for (1..5) |code| queue.push(0, key_event(@intCast(code), .down));
+    try std.testing.expectEqual(null, queue.singles.get(.reset));
+    try std.testing.expect(!queue.has_room_for_line(0));
+    queue.push(0, line(0, "x"));
+    queue.push(0, .{ .message = .{ .channel = 0, .what = .closed } });
+    queue.push(0, .{ .message = .{ .channel = 0, .what = .lost } });
+    queue.push(0, line(0, "x"));
+    var ends: u32 = 0;
+    while (queue.pop()) |entry| {
+        if (entry.event != .message) continue;
+        try std.testing.expectEqual(.closed, entry.event.message.what);
+        ends += 1;
+    }
+    try std.testing.expectEqual(1, ends);
 }

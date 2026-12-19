@@ -3,7 +3,9 @@
 //! Every kind of window has `init`, `deinit`, `geometry`, `wait`, `prepare_commit` and `commit`,
 //! and speaks through an `EventQueue`. `runtime` is written once for all of them.
 
+pub const Arrival = @import("message.zig").Arrival;
 pub const Button = @import("input.zig").Button;
+pub const Channels = @import("channels.zig").Channels;
 pub const Clipboard = @import("clipboard.zig").Clipboard;
 pub const ClipboardAnswer = @import("clipboard.zig").ClipboardAnswer;
 pub const ClipboardMemory = @import("clipboard.zig").ClipboardMemory;
@@ -13,6 +15,7 @@ pub const EventQueue = @import("event.zig").EventQueue;
 pub const FontFinder = @import("font_finder.zig").FontFinder;
 pub const FontCandidate = @import("font_finder.zig").Candidate;
 pub const FontFamily = @import("font_finder.zig").Family;
+pub const Framing = @import("message.zig").Framing;
 pub const Geometry = @import("event.zig").Geometry;
 pub const HeadlessWindow = @import("headless.zig").HeadlessWindow;
 pub const Input = @import("input.zig").Input;
@@ -22,15 +25,23 @@ pub const KeyPress = @import("input.zig").KeyPress;
 pub const KeyRepeat = @import("key_repeat.zig").KeyRepeat;
 pub const KeyText = @import("input.zig").KeyText;
 pub const MemoryClipboard = @import("clipboard.zig").MemoryClipboard;
+pub const Layer = @import("layer.zig").Layer;
+pub const LineBuffer = @import("message.zig").LineBuffer;
+pub const Message = @import("message.zig").Message;
 pub const Moment = @import("headless.zig").Moment;
+pub const Patience = @import("sources.zig").Patience;
 pub const Point = @import("input.zig").Point;
 pub const Reset = @import("input.zig").Reset;
 pub const Selection = @import("clipboard.zig").Selection;
 pub const Size = @import("event.zig").Size;
+pub const Sources = @import("sources.zig").Sources;
+pub const Wanted = @import("event.zig").Wanted;
 pub const WaylandWindow = @import("wayland.zig").WaylandWindow;
+pub const channels_max = @import("message.zig").channels_max;
 pub const now_ns = @import("wayland.zig").now_ns;
 
 test {
+    _ = @import("channels.zig");
     _ = @import("clipboard.zig");
     _ = @import("font_finder.zig");
     _ = @import("event.zig");
@@ -41,6 +52,10 @@ test {
     _ = @import("keymap_test.zig");
     _ = @import("poll_list.zig");
     _ = @import("text_transfer.zig");
+    _ = @import("layer.zig");
+    _ = @import("message.zig");
+    _ = @import("sources.zig");
+    _ = @import("wall_clock.zig");
     _ = @import("wayland.zig");
     _ = @import("wayland_clipboard.zig");
 }

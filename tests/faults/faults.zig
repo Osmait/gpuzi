@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const gpu = @import("gpu");
+const platform = @import("platform");
 const scene = @import("scene");
 const gpuzi = @import("gpuzi");
 const fake_driver = @import("fake_driver.zig");
@@ -182,7 +183,7 @@ fn start_again() void {
     fake_driver.driver = .{};
     fake_wayland.compositor = .{};
     fake_typist.start_again();
-    fake_system.system = .{};
+    fake_system.start_again();
     fake_xkbcommon.alive = .initFill(0);
     descriptors_before = fake_system.open_descriptors();
 }
@@ -192,8 +193,9 @@ fn expect_clean() !void {
         std.debug.print("{?s} failed and {s} was used after its end\n", .{ calls.failed, name });
         return error.ObjectMisused;
     }
-    // The other side of each pipe is not of the app.
+    // The other side of each pipe and of each socket is not of the app.
     fake_typist.start_again();
+    fake_system.hang_up();
     const descriptors = fake_system.open_descriptors();
     if (descriptors != descriptors_before) {
         std.debug.print("{?s} failed and left a file open\n", .{calls.failed});
@@ -413,6 +415,316 @@ test "faults: a compositor that sends nonsense does not stop the app" {
     start_again();
     fake_wayland.compositor.hostile = true;
     try run_app(std.testing.allocator);
+    try expect_clean();
+    try std.testing.expect(fake_wayland.compositor.commit_count >= 6);
+}
+
+/// The screen of the bar. Null takes any.
+var bar_output: ?[]const u8 = null;
+
+/// What a bar hears besides its surface.
+const Ears = struct {
+    channels: *gpuzi.Channels,
+    heard: [32]u8 = undefined,
+    size: u32 = 0,
+    closed_count: u32 = 0,
+    time_count: u32 = 0,
+    draw_count: u32 = 0,
+    size_max: u32 = 0,
+
+    fn draw(
+        context: *anyopaque,
+        frame: gpuzi.Frame,
+        target: *gpuzi.Scene,
+    ) error{SceneFull}!gpuzi.Wish {
+        const ears: *Ears = @ptrCast(@alignCast(context));
+        ears.draw_count += 1;
+        const size = frame.geometry.size;
+        ears.size_max = @max(ears.size_max, size.width, size.height);
+        try target.add_rectangle(.{ .bounds = bounds, .color = white });
+        return .animate;
+    }
+
+    fn hear(context: *anyopaque, message: gpuzi.Message) gpuzi.Reaction {
+        const ears: *Ears = @ptrCast(@alignCast(context));
+        if (!ears.channels.hear(message)) return .same;
+        switch (message.what) {
+            .line => {
+                @memcpy(ears.heard[ears.size..][0..message.bytes.len], message.bytes);
+                ears.size += @intCast(message.bytes.len);
+                // It may have hung up already, and then this goes nowhere.
+                ears.channels.send(0, "thanks");
+            },
+            .lost => {},
+            .closed => ears.closed_count += 1,
+        }
+        return .same;
+    }
+
+    fn tell_time(context: *anyopaque, _: u64) gpuzi.Reaction {
+        const ears: *Ears = @ptrCast(@alignCast(context));
+        ears.time_count += 1;
+        return .same;
+    }
+};
+
+/// A bar from opening to closing, with the time of day and another program.
+fn run_bar(allocator: std.mem.Allocator) anyerror!void {
+    var sources: gpuzi.Sources = try .init(allocator, .{
+        .time_of_day = true,
+        .channels = &.{32},
+    });
+    defer sources.deinit(allocator);
+    var ears: Ears = .{ .channels = &sources.channels };
+    sources.channels.open(0, "program", .lines);
+    var app: gpuzi.App = undefined;
+    try app.init(allocator, .{
+        .title = "bar",
+        .app_id = "dev.gpuzi.bar",
+        .layer = .{
+            .edge = .bottom,
+            .size = .{ .width = 0, .height = 32 },
+            .reserved = 40,
+            .depth = .overlay,
+            .keyboard = .on_demand,
+            .output = bar_output,
+        },
+        .limits = .{
+            .primitives_max = 4,
+            .glyphs = glyph_limits,
+            .clipboard_bytes_max = 16,
+        },
+        .loader = &fake_driver.loader,
+    });
+    calls.running = true;
+    const result = app.run(.{
+        .context = &ears,
+        .draw = &Ears.draw,
+        .sources = &sources,
+        .message = &Ears.hear,
+        .time_of_day = &Ears.tell_time,
+    });
+    calls.closing = true;
+    app.deinit();
+    try result;
+    // Whatever happened with the other program, the app hears the end, and only once.
+    try std.testing.expectEqual(1, ears.closed_count);
+    // Twice when the test runs across the minute.
+    try std.testing.expect(ears.time_count >= 1);
+    if (ears.size_max > side_max) return error.AppGotTheWrongSize;
+    if (calls.failed != null) return;
+    try std.testing.expectEqualStrings("hellogoodbye", ears.heard[0..ears.size]);
+    if (fake_wayland.compositor.hostile) return;
+    if (ears.draw_count < 4) return error.AppDrewTooLittle;
+    const bottom_left_right = 2 | 4 | 8;
+    const asked: fake_wayland.LayerAsked = .{
+        .depth = 3,
+        .has_output = bar_output != null,
+        .width = 0,
+        .height = 32,
+        .anchor = bottom_left_right,
+        .reserved = 40,
+        .keyboard = 2,
+        .acknowledged = 8,
+    };
+    try std.testing.expectEqual(asked, fake_wayland.compositor.layer);
+}
+
+/// A program that goes away is something that the app hears, and not an error.
+fn is_heard_instead() bool {
+    for ([_][]const u8{ "socket", "connect", "send", "recv" }) |name| {
+        if (std.mem.eql(u8, name, calls.failed.?)) return true;
+    }
+    return false;
+}
+
+test "faults: every call of a bar may fail, and another program never stops it" {
+    defer bar_output = null;
+    for ([_]?[]const u8{ null, fake_wayland.output_name }) |output| {
+        bar_output = output;
+        start_again();
+        try run_bar(std.testing.allocator);
+        try expect_clean();
+        const count = calls.count;
+        try std.testing.expect(count >= 100);
+        var heard_count: u32 = 0;
+        for (0..count) |call| {
+            start_again();
+            calls.fails_at = @intCast(call);
+            const result = run_bar(std.testing.allocator);
+            try expect_clean();
+            if (is_heard_instead()) {
+                heard_count += 1;
+                try result;
+                continue;
+            }
+            if (calls.failed_while_closing or typing.is_tolerated(calls.failed.?)) continue;
+            const reported = if (result) |_| false else |_| true;
+            if (reported) continue;
+            std.debug.print("{?s} failed and nobody noticed\n", .{calls.failed});
+            return error.FailureIgnored;
+        }
+        // One of each, and several reads.
+        try std.testing.expect(heard_count >= 6);
+    }
+}
+
+test "faults: every allocation of a bar may fail" {
+    const attempt = struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            start_again();
+            try run_bar(allocator);
+        }
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, attempt.run, .{});
+}
+
+test "faults: a compositor without layers, without the screen or that closes at once says so" {
+    const Case = struct {
+        lacks: []const u8 = "",
+        output: ?[]const u8 = null,
+        closes: bool = false,
+        failure: anyerror,
+    };
+    defer bar_output = null;
+    for ([_]Case{
+        .{ .lacks = "zwlr_layer_shell_v1", .failure = error.LayerShellMissing },
+        .{ .output = "OTHER-1", .failure = error.OutputMissing },
+        .{ .output = "", .failure = error.OutputMissing },
+        .{ .lacks = "wl_output", .output = "FAKE-1", .failure = error.OutputMissing },
+        .{ .closes = true, .failure = error.SurfaceClosed },
+    }) |case| {
+        start_again();
+        fake_wayland.compositor.lacks = case.lacks;
+        fake_wayland.compositor.closes_at_once = case.closes;
+        bar_output = case.output;
+        try std.testing.expectError(case.failure, run_bar(std.testing.allocator));
+        try expect_clean();
+    }
+    // A bar does not need what only windows use.
+    start_again();
+    bar_output = null;
+    fake_wayland.compositor.lacks = "xdg_wm_base";
+    try run_bar(std.testing.allocator);
+    try expect_clean();
+}
+
+test "faults: a window says that time has passed, at the moment and not before" {
+    start_again();
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.WaylandWindow = undefined;
+    try window.init(&queue, .{
+        .title = "bar",
+        .app_id = "dev.gpuzi.bar",
+        .size = .{ .width = 8, .height = 8 },
+    });
+    defer window.deinit();
+    const deadline_ns = platform.now_ns() + 50 * std.time.ns_per_ms;
+    // The compositor of this test always has something to read, so nothing here sleeps.
+    const passed_ns = passed: for (0..calls_for_a_moment) |_| {
+        try window.wait(.{ .deadline_ns = deadline_ns });
+        while (queue.pop()) |entry| if (entry.event == .time_passed) break :passed entry.time_ns;
+    } else return error.TimeStoodStill;
+    try std.testing.expect(passed_ns >= deadline_ns);
+    for (0..10) |_| try window.wait(.{});
+    while (queue.pop()) |entry| try std.testing.expect(entry.event != .time_passed);
+}
+
+/// Waits once, and returns the time of day that came.
+fn hear_time(window: *platform.WaylandWindow, sources: *platform.Sources) !i64 {
+    try window.wait(.{ .sources = sources });
+    var told: ?i64 = null;
+    while (window.queue.pop()) |entry| switch (entry.event) {
+        .time_of_day => |seconds| told = @intCast(seconds),
+        else => {},
+    };
+    return told orelse error.TimeNotTold;
+}
+
+fn real_seconds() i64 {
+    var time: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.REALTIME, &time);
+    return time.sec;
+}
+
+/// The alarm is for the end of this minute, or of the one before if it has just ended.
+fn expect_alarm_soon() !void {
+    const left_s = fake_system.system.alarm_s - real_seconds();
+    try std.testing.expect(left_s >= 0);
+    try std.testing.expect(left_s <= std.time.s_per_min);
+}
+
+const ClockCase = struct {
+    /// How many alarms in a row find that somebody set the clock.
+    sets: u32,
+    step_s: i64 = 0,
+    /// Whether the kernel says it.
+    is_told: bool = true,
+    /// Whether the alarm is right in the end.
+    is_calm: bool,
+};
+
+test "faults: whoever sets the clock while the alarm is set does not stop the time" {
+    const always = std.math.maxInt(u32);
+    // More than any time zone, so that the time which is told shows it.
+    const back_s = -2 * std.time.s_per_day;
+    for ([_]ClockCase{
+        .{ .sets = 1, .step_s = back_s, .is_calm = true },
+        .{ .sets = 1, .step_s = back_s, .is_told = false, .is_calm = true },
+        .{ .sets = always, .is_calm = false },
+        .{ .sets = always, .step_s = back_s, .is_calm = false },
+    }) |case| {
+        start_again();
+        try expect_time_told(case);
+        try expect_clean();
+    }
+}
+
+fn expect_time_told(case: ClockCase) !void {
+    const allocator = std.testing.allocator;
+    var sources: platform.Sources = try .init(allocator, .{ .time_of_day = true });
+    defer sources.deinit(allocator);
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    queue.want(sources.wanted());
+    var window: platform.WaylandWindow = undefined;
+    try window.init(&queue, .{
+        .title = "bar",
+        .app_id = "dev.gpuzi.bar",
+        .size = .{ .width = 8, .height = 8 },
+    });
+    defer window.deinit();
+    fake_system.system.clock_sets = case.sets;
+    fake_system.system.clock_step_s = case.step_s;
+    fake_system.system.is_clock_set_told = case.is_told;
+    const told = try hear_time(&window, &sources);
+    try std.testing.expect(@abs(told - real_seconds()) < std.time.s_per_day);
+    // An alarm that may be wrong is not left alone: the next wait does not sleep.
+    try std.testing.expectEqual(!case.is_calm, sources.is_behind());
+    if (case.is_calm or case.step_s == 0) try expect_alarm_soon();
+    if (case.is_calm) return;
+    fake_system.system.clock_sets = 0;
+    _ = try hear_time(&window, &sources);
+    try std.testing.expect(!sources.is_behind());
+    try expect_alarm_soon();
+}
+
+test "faults: a bar lives on while somebody sets the clock all the time" {
+    start_again();
+    fake_system.system.clock_sets = std.math.maxInt(u32);
+    try run_bar(std.testing.allocator);
+    try expect_clean();
+}
+
+/// Each question for the time takes a millisecond, and each wait asks at least once.
+const calls_for_a_moment = 60;
+
+test "faults: sizes that make no sense do not stop a bar" {
+    start_again();
+    fake_wayland.compositor.hostile = true;
+    try run_bar(std.testing.allocator);
     try expect_clean();
     try std.testing.expect(fake_wayland.compositor.commit_count >= 6);
 }

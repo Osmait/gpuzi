@@ -54,6 +54,7 @@ phase: make `gate` pass, write the page that explains it and the estimate of the
 | Reference images | Every case looks as it should in a software driver, within 2 of 255 per channel. Three of them are windows with text, from the description of a view, with the fonts of `tests/fonts`. Two frames at a time share an atlas whose glyphs come and go. The validation layer stays silent, also about what does not wait for something else, after proving that it listens |
 | Cases of Taffy | Hundreds of small trees get the same boxes as in a browser, also after changing each box and back. What the engine does not have is listed by name |
 | Rules of Unicode | All 889,335 cases that Unicode publishes for directions, lines, graphemes, words and emoji. The tables are made again and must come out equal |
+| Examples | The bar runs without a desktop. A script says what Hyprland and the user do, good and bad, twice, and both runs show the same |
 | External project | Somebody else builds a counter with only the published files and a font of their own. A script presses its button, and the number has to change |
 
 ## The simulator
