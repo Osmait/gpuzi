@@ -2,13 +2,22 @@
 //! nor the graphics card.
 
 pub const Builder = @import("element.zig").Builder;
+pub const Context = @import("entity.zig").Context;
 pub const Described = @import("element.zig").Described;
+pub const DirtyViews = @import("entity.zig").DirtyViews;
+pub const Dispatched = @import("entity.zig").Dispatched;
 pub const Element = @import("element.zig").Element;
+pub const Entity = @import("entity.zig").Entity;
 pub const Function = @import("handler.zig").Function;
 pub const Handler = @import("handler.zig").Handler;
+pub const Kind = @import("entity_kind.zig").Kind;
+pub const Lease = @import("entity.zig").Lease;
 pub const Shadow = @import("element.zig").Shadow;
 pub const Source = @import("element.zig").Source;
+pub const Store = @import("entity.zig").Store;
 
 test {
     _ = @import("element.zig");
+    _ = @import("entity_test.zig");
+    _ = @import("handler.zig");
 }

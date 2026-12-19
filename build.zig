@@ -36,6 +36,7 @@ pub fn build(b: *std.Build) void {
     harness.add_tests();
     harness.add_layers();
     harness.add_panics();
+    harness.add_compile_errors();
     harness.add_simulation();
     harness.add_faults();
     harness.add_golden();
@@ -361,6 +362,11 @@ const Harness = struct {
         const cases = [_]Case{
             .{ .name = "assert", .message = "assertion failed" },
             .{ .name = "allocation_after_init", .message = "allocation after init" },
+            .{ .name = "double_lease", .message = "panics.Counter 0 is already leased" },
+            .{ .name = "double_release", .message = "panics.Counter 0 was released twice" },
+            .{ .name = "repeated_kind", .message = "panics.Counter is twice in the list" },
+            .{ .name = "unlisted_kind", .message = "panics.Unfinished is not in the list" },
+            .{ .name = "unfinished_view", .message = "panics.Unfinished did not close" },
         };
         for (std.enums.values(Optimize)) |optimize| {
             const imports = harness.create_layers(optimize, null);
@@ -376,6 +382,66 @@ const Harness = struct {
                 run.addCheck(.{ .expect_term = .{ .signal = .ABRT } });
                 harness.record_step(&run.step, b.fmt("panics.{s}@{t}", .{ case.name, optimize }));
             }
+        }
+    }
+
+    /// Wrong uses that must not compile, each with an error that says what to change.
+    fn add_compile_errors(harness: *Harness) void {
+        const b = harness.b;
+        const Case = struct { name: []const u8, message: ?[]const u8 };
+        const cases = [_]Case{
+            // Proves that the others fail because of their mistake.
+            .{ .name = "none", .message = null },
+            .{
+                .name = "state_pointer",
+                .message = "compile_errors.Form.state.texts[].?.bytes is a pointer, " ++
+                    "and the state of an entity cannot have any: it is copied, saved and " ++
+                    "restored. Keep an Entity, or move the field to `data`",
+            },
+            .{
+                .name = "outside_state",
+                .message = "compile_errors.Loose.count is outside `state` and `data`. " ++
+                    "What is saved and restored goes in `state`, and what has its own memory " ++
+                    "goes in `data`",
+            },
+            .{
+                .name = "data_without_deinit",
+                .message = "compile_errors.Leak has data and no public `deinit` that frees it",
+            },
+            .{
+                .name = "unknown_handler",
+                .message = "compile_errors.Counter.incremet is not a public function",
+            },
+            .{
+                .name = "handler_shape",
+                .message = "compile_errors.Counter.reset cannot be a handler. It has to be " ++
+                    "`fn (*compile_errors.Counter, *Context(compile_errors.Counter)) void`, " ++
+                    "or have one argument more",
+            },
+            .{
+                .name = "handler_argument",
+                .message = "compile_errors.Counter.rename takes a []const u8. The argument of " ++
+                    "a handler is an unsigned integer, a bool, an enum or an Entity",
+            },
+            .{
+                .name = "not_a_view",
+                .message = "compile_errors.Counter is not a view: it has no public `describe`",
+            },
+            .{
+                .name = "change_while_describing",
+                .message = "error: expected type '*T', found '*const T'",
+            },
+        };
+        for (cases) |case| {
+            const imports = harness.create_layers(.debug, null);
+            const root = b.path("tests/compile_errors.zig");
+            const module = harness.create_module(root, .debug, imports);
+            const options = b.addOptions();
+            options.addOption([]const u8, "mistake", case.name);
+            module.addImport("options", options.createModule());
+            const compile = b.addObject(.{ .name = case.name, .root_module = module });
+            if (case.message) |message| compile.expect_errors = .{ .contains = message };
+            harness.record_step(&compile.step, b.fmt("compile_errors.{s}", .{case.name}));
         }
     }
 

@@ -129,7 +129,7 @@
         .{ .id = "D4", .verification = .{ .recorded = .{ .phase = 0, .adr = "0004" } } },
         .{ .id = "D5", .verification = .{ .recorded = .{ .phase = 1, .adr = "0008" } } },
         .{ .id = "D6", .verification = .{ .recorded = .{ .phase = 1, .adr = "0008" } } },
-        .{ .id = "D7", .verification = .{ .recorded = .{ .phase = 2 } } },
+        .{ .id = "D7", .verification = .{ .recorded = .{ .phase = 2, .adr = "0012" } } },
         .{ .id = "D8", .verification = .{ .recorded = .{ .phase = 0, .adr = "0002" } } },
         .{ .id = "D9", .verification = .{ .recorded = .{ .phase = 2, .adr = "0011" } } },
         .{ .id = "D10", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
@@ -165,7 +165,7 @@
         },
         .{
             .id = "T18",
-            .verification = .{ .pending = .{ .phase = 2, .checks = .{"panics.double_lease@fast"} } },
+            .verification = .{ .automatic = .{"panics.double_lease@fast"} },
         },
         .{
             .id = "T19",
@@ -258,7 +258,7 @@
         .{ .id = "S2", .lock = "74a76c3d", .verification = .{ .recorded = .{ .phase = 0, .adr = "0004" } } },
         .{ .id = "S3", .lock = "ce0b6cf4", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
         // It does not block phase 1, but it must be known before handlers are stored.
-        .{ .id = "S4", .lock = "f0536a01", .verification = .{ .recorded = .{ .phase = 2 } } },
+        .{ .id = "S4", .lock = "f0536a01", .verification = .{ .recorded = .{ .phase = 2, .adr = "0012" } } },
         .{ .id = "S5", .lock = "7ca70974", .verification = .{ .recorded = .{ .phase = 0, .adr = "0002" } } },
         // It only informs, and its numbers are needed when we compare.
         .{ .id = "S6", .lock = "30c0432c", .verification = .{ .recorded = .{ .phase = 5 } } },

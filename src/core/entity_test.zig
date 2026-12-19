@@ -1,0 +1,297 @@
+//! The smallest app that clicks: a counter, and a list of rows that can be marked, removed and
+//! added. They are written as an app would write them, to see whether that is comfortable.
+
+const std = @import("std");
+const core = @import("core.zig");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const hash = @import("handler.zig").hash;
+const Builder = core.Builder;
+const expect = std.testing.expect;
+const expect_equal = std.testing.expectEqual;
+
+const Counter = struct {
+    const Context = core.Context(Counter);
+
+    state: struct { count: u32 = 0 } = .{},
+
+    pub fn increment(counter: *Counter, context: *Context) void {
+        counter.state.count += 1;
+        context.notify();
+    }
+
+    pub fn add(counter: *Counter, context: *Context, amount: u32) void {
+        counter.state.count += amount;
+        context.notify();
+    }
+
+    pub fn describe(counter: *const Counter, context: *const Context, builder: *Builder) !void {
+        try builder.open(.{ .style = .{ .direction = .row, .gap = 4 } });
+        // There is no text yet, so the number is a bar.
+        const width: f32 = @floatFromInt(counter.state.count);
+        try builder.leaf(.{ .style = .{ .width = .{ .points = width } } });
+        try builder.leaf(.{ .on_click = context.on(.increment) });
+        try builder.leaf(.{ .on_click = context.on_with(.add, 10) });
+        builder.close();
+    }
+};
+
+const green: scene.Color = .{ .red = 64, .green = 160, .blue = 43 };
+
+const Row = struct {
+    const Context = core.Context(Row);
+
+    state: struct { list: core.Entity(List), is_done: bool = false },
+
+    pub fn toggle(row: *Row, context: *Context) void {
+        row.state.is_done = !row.state.is_done;
+        context.notify();
+    }
+
+    pub fn describe(row: *const Row, context: *const Context, builder: *Builder) !void {
+        try builder.open(.{
+            .fill = if (row.state.is_done) green else .transparent,
+            .on_click = context.on(.toggle),
+        });
+        try builder.leaf(.{ .on_click = row.state.list.on_with(.remove, context.entity) });
+        builder.close();
+    }
+};
+
+/// The rows belong to the list, so their handles are data: there may be any number of them.
+const List = struct {
+    const Context = core.Context(List);
+
+    state: struct { refused_count: u32 = 0 } = .{},
+    data: struct { allocator: std.mem.Allocator, rows: std.ArrayList(core.Entity(Row)) = .empty },
+
+    pub fn deinit(list: *List) void {
+        list.data.rows.deinit(list.data.allocator);
+    }
+
+    pub fn append(list: *List, context: *Context) void {
+        list.try_append(context) catch {
+            // The user sees a list that did not grow and a counter that did.
+            list.state.refused_count += 1;
+        };
+        context.notify();
+    }
+
+    fn try_append(list: *List, context: *Context) !void {
+        try list.data.rows.ensureUnusedCapacity(list.data.allocator, 1);
+        const row = try context.create(Row, .{ .state = .{ .list = context.entity } });
+        list.data.rows.appendAssumeCapacity(row);
+    }
+
+    pub fn finish_all(list: *List, context: *Context) void {
+        for (list.data.rows.items) |row| {
+            var lease = context.lease(row) orelse continue;
+            defer lease.release();
+            lease.value.state.is_done = true;
+            lease.context.notify();
+        }
+    }
+
+    pub fn remove(list: *List, context: *Context, row: core.Entity(Row)) void {
+        for (list.data.rows.items, 0..) |other, index| {
+            if (!std.meta.eql(other, row)) continue;
+            _ = list.data.rows.orderedRemove(index);
+            break;
+        }
+        _ = context.destroy(row);
+        context.notify();
+    }
+
+    pub fn describe(list: *const List, context: *const Context, builder: *Builder) !void {
+        try builder.open(.{});
+        try builder.leaf(.{ .on_click = context.on(.append) });
+        try builder.leaf(.{ .on_click = context.on(.finish_all) });
+        for (list.data.rows.items) |row| {
+            try builder.leaf(.{ .key = row.handle.index, .view = row.view() });
+        }
+        builder.close();
+    }
+};
+
+/// Stands in for the tree and the window.
+const Screen = struct {
+    store: core.Store,
+    builder: core.Builder,
+
+    fn init(rows_max: u32) !Screen {
+        const allocator = std.testing.allocator;
+        var store: core.Store = try .init(allocator, &.{
+            .of(Counter, 1),
+            .of(List, 1),
+            .of(Row, rows_max),
+        });
+        errdefer store.deinit(allocator);
+        return .{ .store = store, .builder = try .init(allocator, 16) };
+    }
+
+    fn deinit(screen: *Screen) void {
+        screen.store.deinit(std.testing.allocator);
+        screen.builder.deinit(std.testing.allocator);
+    }
+
+    fn describe(screen: *Screen, view: stdx.Handle) ![]const core.Described {
+        screen.builder.clear();
+        const source = screen.store.source();
+        try source.describe(source.context, view, &screen.builder);
+        return screen.builder.described[0..screen.builder.count];
+    }
+
+    /// Clicks on the `index`-th element of the view.
+    fn click(screen: *Screen, view: stdx.Handle, index: u32) !void {
+        const handler = (try screen.describe(view))[index].element.on_click.?;
+        try expect_equal(.ran, screen.store.dispatch(handler));
+    }
+
+    /// What a frame does with the marks. Returns how many there were.
+    fn frame(screen: *Screen) !u32 {
+        var count: u32 = 0;
+        var views = screen.store.dirty_views();
+        while (views.next()) |view| {
+            _ = try screen.describe(view);
+            try expect(screen.store.take_dirty(view));
+            count += 1;
+        }
+        try expect_equal(0, screen.store.dirty_count);
+        return count;
+    }
+};
+
+test "entity: a counter counts its clicks and is described once for all of them" {
+    var screen: Screen = try .init(1);
+    defer screen.deinit();
+    const counter = try screen.store.create(Counter, .{});
+    try expect_equal(1, try screen.frame());
+    try expect_equal(0, try screen.frame());
+
+    try screen.click(counter.view(), 2);
+    try screen.click(counter.view(), 2);
+    try screen.click(counter.view(), 3);
+    try expect_equal(12, screen.store.read(counter).?.state.count);
+    const bar = (try screen.describe(counter.view()))[1].element;
+    try expect_equal(12, bar.style.width.points);
+    try expect_equal(1, try screen.frame());
+}
+
+test "entity: the rows of a list are added, marked and removed by clicking" {
+    var screen: Screen = try .init(2);
+    defer screen.deinit();
+    const list = try screen.store.create(List, .{
+        .data = .{ .allocator = std.testing.allocator },
+    });
+    for (0..3) |_| try screen.click(list.view(), 1);
+    const rows = screen.store.read(list).?.data.rows.items;
+    try expect_equal(2, rows.len);
+    try expect_equal(1, screen.store.read(list).?.state.refused_count);
+
+    const first = rows[0];
+    const second = rows[1];
+    try screen.click(second.view(), 0);
+    try expect(screen.store.read(second).?.state.is_done);
+    try expect_equal(3, try screen.frame());
+
+    try screen.click(list.view(), 2);
+    try expect(screen.store.read(first).?.state.is_done);
+    // The list itself did not change, only its rows.
+    try expect_equal(2, try screen.frame());
+
+    // Clicking in the row changes the list, which destroys the row.
+    const stale = (try screen.describe(first.view()))[0].element.on_click.?;
+    try screen.click(first.view(), 1);
+    try expect_equal(null, screen.store.read(first));
+    try expect_equal(second, screen.store.read(list).?.data.rows.items[0]);
+    try expect_equal(.entity_destroyed, screen.store.dispatch(stale));
+    try expect_equal(1, screen.store.dropped_destroyed_count);
+    try expect_equal(1, try screen.frame());
+}
+
+test "entity: a view that is gone is described as an empty box" {
+    var screen: Screen = try .init(1);
+    defer screen.deinit();
+    const counter = try screen.store.create(Counter, .{});
+    try expect(screen.store.destroy(counter));
+    try expect(!screen.store.destroy(counter));
+    const described = try screen.describe(counter.view());
+    try expect_equal(1, described.len);
+    try expect_equal(core.Element{}, described[0].element);
+}
+
+test "entity: a function that the code does not have is dropped and counted" {
+    var screen: Screen = try .init(1);
+    defer screen.deinit();
+    const counter = try screen.store.create(Counter, .{});
+    const list = try screen.store.create(List, .{
+        .data = .{ .allocator = std.testing.allocator },
+    });
+    var handler = list.on(.append);
+    handler.entity = counter.handle;
+    try expect_equal(.function_unknown, screen.store.dispatch(handler));
+    // The right function with an amount that does not fit in its argument.
+    handler = counter.on_with(.add, 1);
+    handler.argument = 1 << 32;
+    try expect_equal(.function_unknown, screen.store.dispatch(handler));
+    try expect_equal(2, screen.store.dropped_unknown_count);
+    try expect_equal(0, screen.store.read(counter).?.state.count);
+}
+
+test "entity: a function is named by its type, its name and the type of its argument" {
+    // Spelled out: with another way to write the name, recordings would lose their handlers.
+    const increment = core.Function.of(Counter, "increment");
+    const add = core.Function.of(Counter, "add");
+    try expect_equal(hash("entity_test.Counter.increment(void)"), @backingInt(increment));
+    try expect_equal(hash("entity_test.Counter.add(u32)"), @backingInt(add));
+    const row: core.Entity(Row) = .{ .handle = .{ .index = 1, .generation = 1 } };
+    const other: core.Entity(Row) = .{ .handle = .{ .index = 2, .generation = 1 } };
+    try expect_equal(row.on(.toggle).function, other.on(.toggle).function);
+    try expect(!std.meta.eql(row.on(.toggle), other.on(.toggle)));
+    try expect_equal(24, @sizeOf(core.Handler));
+}
+
+/// Closes itself, which is what the button of a dialog does.
+const Dialog = struct {
+    const Context = core.Context(Dialog);
+
+    state: struct { closed_count: u32 = 0 } = .{},
+    data: struct { freed_count: *u32 },
+
+    pub fn deinit(dialog: *Dialog) void {
+        dialog.data.freed_count.* += 1;
+    }
+
+    pub fn close(dialog: *Dialog, context: *Context) void {
+        const destroyed = context.destroy(context.entity);
+        stdx.assert(destroyed);
+        stdx.assert(context.read(context.entity) == null);
+        stdx.assert(dialog.data.freed_count.* == 0);
+        dialog.state.closed_count += 1;
+        const refused = context.create(Dialog, dialog.*);
+        stdx.assert(refused == error.EntitiesFull);
+    }
+};
+
+test "entity: one that destroys itself keeps its memory until its function ends" {
+    var store: core.Store = try .init(std.testing.allocator, &.{.of(Dialog, 1)});
+    defer store.deinit(std.testing.allocator);
+    var freed_count: u32 = 0;
+    const dialog = try store.create(Dialog, .{ .data = .{ .freed_count = &freed_count } });
+    try expect_equal(.ran, store.dispatch(dialog.on(.close)));
+    try expect_equal(1, freed_count);
+    const next = try store.create(Dialog, .{ .data = .{ .freed_count = &freed_count } });
+    try expect_equal(null, store.lease(dialog));
+    try expect(store.destroy(next));
+    try expect_equal(2, freed_count);
+}
+
+test "entity: every failed allocation of init is reported and leaks nothing" {
+    const attempt = struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            var store: core.Store = try .init(allocator, &.{ .of(Counter, 3), .of(Row, 70) });
+            store.deinit(allocator);
+        }
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, attempt.run, .{});
+}

@@ -1,0 +1,412 @@
+//! Where the state of an app lives (ADR 0005, ADR 0012). Entities of one type share a block of
+//! memory reserved at the start, so an entity never moves while it lives.
+//!
+//! An entity is a struct with a `state` without pointers and, if it needs memory of its own, `data`
+//! with a `deinit`. With a public `describe` it is also a view. Its public functions of the shape
+//! `fn (*T, *Context(T)) void`, with one argument more at most, can be handlers.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const ArgumentOf = @import("handler.zig").ArgumentOf;
+const Builder = @import("element.zig").Builder;
+const Function = @import("handler.zig").Function;
+const Handler = @import("handler.zig").Handler;
+const Source = @import("element.zig").Source;
+const TypeId = @import("entity_kind.zig").TypeId;
+const alignment_max = @import("entity_kind.zig").alignment_max;
+const encode = @import("handler.zig").encode;
+const is_view = @import("entity_kind.zig").is_view;
+const assert = stdx.assert;
+
+pub const Kind = @import("entity_kind.zig").Kind;
+
+/// More types of entity than this in one app is a mistake.
+pub const kinds_max = 256;
+
+/// Names an entity that may be gone. It can be copied and kept anywhere, also in a `state`.
+pub fn Entity(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        pub const Target = T;
+
+        handle: stdx.Handle,
+
+        /// For the field `view` of an element.
+        pub fn view(entity: Self) stdx.Handle {
+            comptime require_view(T);
+            return entity.handle;
+        }
+
+        /// For `on_click`: calls the public function `name` of the entity.
+        pub fn on(entity: Self, comptime name: @EnumLiteral()) Handler {
+            return entity.on_with(name, {});
+        }
+
+        pub fn on_with(
+            entity: Self,
+            comptime name: @EnumLiteral(),
+            argument: ArgumentOf(T, @tagName(name)),
+        ) Handler {
+            return .{
+                .function = .of(T, @tagName(name)),
+                .entity = entity.handle,
+                .argument = encode(argument),
+            };
+        }
+    };
+}
+
+fn require_view(comptime T: type) void {
+    if (is_view(T)) return;
+    @compileError(@typeName(T) ++ " is not a view: it has no public `describe`");
+}
+
+/// What an entity may do while one of its functions runs. `describe` gets it as constant, and then
+/// only what changes nothing is left.
+pub fn Context(comptime T: type) type {
+    return struct {
+        const Self = @This();
+
+        store: *Store,
+        entity: Entity(T),
+
+        /// The view will be described again. Doing it twice is the same as once.
+        pub fn notify(context: *Self) void {
+            context.store.notify(context.entity);
+        }
+
+        pub fn on(context: *const Self, comptime name: @EnumLiteral()) Handler {
+            return context.entity.on(name);
+        }
+
+        /// With the argument that the function takes, checked while compiling.
+        pub fn on_with(
+            context: *const Self,
+            comptime name: @EnumLiteral(),
+            argument: ArgumentOf(T, @tagName(name)),
+        ) Handler {
+            return context.entity.on_with(name, argument);
+        }
+
+        pub fn read(context: *const Self, entity: anytype) ?*const @TypeOf(entity).Target {
+            return context.store.read(entity);
+        }
+
+        pub fn lease(context: *Self, entity: anytype) ?Lease(@TypeOf(entity).Target) {
+            return context.store.lease(entity);
+        }
+
+        pub fn create(
+            context: *Self,
+            comptime Other: type,
+            value: Other,
+        ) error{EntitiesFull}!Entity(Other) {
+            return context.store.create(Other, value);
+        }
+
+        /// An entity may destroy itself: it is gone for everybody else at once, and its memory
+        /// stays until the function that is running returns.
+        pub fn destroy(context: *Self, entity: anytype) bool {
+            return context.store.destroy(entity);
+        }
+    };
+}
+
+/// The right to change one entity. Nobody else can lease it until `release`.
+pub fn Lease(comptime T: type) type {
+    return struct {
+        value: *T,
+        context: Context(T),
+
+        pub fn release(lease: @This()) void {
+            lease.context.store.release(lease.context.entity.handle);
+        }
+    };
+}
+
+pub const Dispatched = enum { ran, entity_destroyed, function_unknown };
+
+const Slot = struct {
+    leased: bool = false,
+    /// Destroyed while leased. Nobody finds it, and whoever leased it still uses its memory.
+    doomed: bool = false,
+};
+
+/// The entities of one type. Their handles start at `first`, so a handle tells its type.
+const Storage = struct {
+    kind: Kind,
+    first: u32,
+    slots: stdx.Pool(Slot),
+    values: []align(alignment_max) u8,
+
+    fn init(allocator: std.mem.Allocator, kind: Kind, first: u32) std.mem.Allocator.Error!Storage {
+        const size = @as(u64, kind.size) * kind.entities_max;
+        const values = try allocator.alignedAlloc(u8, .fromByteUnits(alignment_max), size);
+        errdefer allocator.free(values);
+        const slots = try stdx.Pool(Slot).init(allocator, kind.entities_max);
+        return .{ .kind = kind, .first = first, .slots = slots, .values = values };
+    }
+
+    fn deinit(storage: *Storage, allocator: std.mem.Allocator) void {
+        for (storage.slots.generations, 0..) |generation, local| {
+            if (generation % 2 == 0) continue;
+            assert(!storage.slots.values[local].leased);
+            if (storage.kind.deinit) |deinit_value| deinit_value(storage.value_at(@intCast(local)));
+        }
+        storage.slots.deinit(allocator);
+        allocator.free(storage.values);
+        storage.* = undefined;
+    }
+
+    fn local_handle(storage: *const Storage, entity: stdx.Handle) stdx.Handle {
+        assert(entity.index >= storage.first);
+        return .{ .index = entity.index - storage.first, .generation = entity.generation };
+    }
+
+    /// Null once the entity is destroyed, even if somebody still has it leased.
+    fn live_slot(storage: *const Storage, entity: stdx.Handle) ?*Slot {
+        const slot = storage.slots.get(storage.local_handle(entity)) orelse return null;
+        return if (slot.doomed) null else slot;
+    }
+
+    fn value_at(storage: *const Storage, local: u32) *anyopaque {
+        assert(local < storage.kind.entities_max);
+        return &storage.values.ptr[@as(u64, local) * storage.kind.size];
+    }
+};
+
+pub const Store = struct {
+    storages: []Storage,
+    /// The storage of every possible index of a handle.
+    storage_of: []u8,
+    /// One bit for every index of a handle.
+    dirty: []u64,
+    dirty_count: u32 = 0,
+    /// Grows with every `notify`, also of a view that was already marked. A frame that was refused
+    /// is tried again when this has changed.
+    notified_count: u64 = 0,
+    /// Handlers that did not run because their entity was gone. It is normal, and worth a look when
+    /// it grows fast.
+    dropped_destroyed_count: u64 = 0,
+    /// Handlers whose function is not in the code, which only happens after loading other code.
+    dropped_unknown_count: u64 = 0,
+
+    /// Reserves everything. Each type appears once in `kinds`.
+    pub fn init(allocator: std.mem.Allocator, kinds: []const Kind) std.mem.Allocator.Error!Store {
+        assert(kinds.len > 0);
+        assert(kinds.len <= kinds_max);
+        const storages = try allocator.alloc(Storage, kinds.len);
+        errdefer allocator.free(storages);
+        var total: u32 = 0;
+        var ready: u32 = 0;
+        errdefer for (storages[0..ready]) |*storage| storage.deinit(allocator);
+        for (kinds, storages) |kind, *storage| {
+            for (storages[0..ready]) |other| if (other.kind.id == kind.id) {
+                std.debug.panic("{s} is twice in the list of entities", .{kind.name});
+            };
+            assert(kind.entities_max <= std.math.maxInt(u32) - 64 - total);
+            storage.* = try .init(allocator, kind, total);
+            ready += 1;
+            total += kind.entities_max;
+        }
+        const storage_of = try allocator.alloc(u8, total);
+        errdefer allocator.free(storage_of);
+        for (storages, 0..) |storage, position| {
+            @memset(storage_of[storage.first..][0..storage.kind.entities_max], @intCast(position));
+        }
+        const dirty = try allocator.alloc(u64, (total + 63) / 64);
+        @memset(dirty, 0);
+        return .{ .storages = storages, .storage_of = storage_of, .dirty = dirty };
+    }
+
+    /// Also frees the data of the entities that are left.
+    pub fn deinit(store: *Store, allocator: std.mem.Allocator) void {
+        for (store.storages) |*storage| storage.deinit(allocator);
+        allocator.free(store.storages);
+        allocator.free(store.storage_of);
+        allocator.free(store.dirty);
+        store.* = undefined;
+    }
+
+    /// When it fails, the data of `value` still belongs to the caller. A new view is dirty.
+    pub fn create(store: *Store, comptime T: type, value: T) error{EntitiesFull}!Entity(T) {
+        const storage = for (store.storages) |*storage| {
+            if (storage.kind.id == TypeId.of(T)) break storage;
+        } else @panic(@typeName(T) ++ " is not in the list of entities given to the store");
+        const local = storage.slots.create(.{}) catch return error.EntitiesFull;
+        const typed: *T = @ptrCast(@alignCast(storage.value_at(local.index)));
+        typed.* = value;
+        const entity: Entity(T) = .{ .handle = .{
+            .index = storage.first + local.index,
+            .generation = local.generation,
+        } };
+        if (comptime is_view(T)) store.notify(entity);
+        return entity;
+    }
+
+    /// The address is good while the entity lives. Null when it does not.
+    pub fn read(store: *const Store, entity: anytype) ?*const @TypeOf(entity).Target {
+        const T = @TypeOf(entity).Target;
+        const storage = store.storage_for(entity.handle);
+        assert(storage.kind.id == TypeId.of(T));
+        if (storage.live_slot(entity.handle) == null) return null;
+        const value = storage.value_at(storage.local_handle(entity.handle).index);
+        return @ptrCast(@alignCast(value));
+    }
+
+    /// Null when the entity is gone. Leasing one that is already leased ends the program: two
+    /// functions would be changing it at the same time, and no answer would help (T18).
+    pub fn lease(store: *Store, entity: anytype) ?Lease(@TypeOf(entity).Target) {
+        const T = @TypeOf(entity).Target;
+        const storage = store.storage_for(entity.handle);
+        assert(storage.kind.id == TypeId.of(T));
+        const value = take_lease(storage, entity.handle) orelse return null;
+        return .{
+            .value = @ptrCast(@alignCast(value)),
+            .context = .{ .store = store, .entity = entity },
+        };
+    }
+
+    fn take_lease(storage: *Storage, entity: stdx.Handle) ?*anyopaque {
+        const slot = storage.live_slot(entity) orelse return null;
+        if (slot.leased) std.debug.panic(
+            "{s} {d} is already leased: it was asked for again before one of its functions, " ++
+                "or whoever leased it, had finished",
+            .{ storage.kind.name, entity.index - storage.first },
+        );
+        slot.leased = true;
+        return storage.value_at(entity.index - storage.first);
+    }
+
+    fn release(store: *Store, entity: stdx.Handle) void {
+        const storage = store.storage_for(entity);
+        const slot = storage.slots.get(storage.local_handle(entity));
+        if (slot == null or !slot.?.leased) std.debug.panic(
+            "{s} {d} was released twice",
+            .{ storage.kind.name, entity.index - storage.first },
+        );
+        slot.?.leased = false;
+        if (slot.?.doomed) bury(storage, entity);
+    }
+
+    /// False when the entity was already gone.
+    pub fn destroy(store: *Store, entity: anytype) bool {
+        const handle: stdx.Handle = entity.handle;
+        const storage = store.storage_for(handle);
+        assert(storage.kind.id == TypeId.of(@TypeOf(entity).Target));
+        const slot = storage.live_slot(handle) orelse return false;
+        _ = store.take_dirty(handle);
+        slot.doomed = true;
+        if (!slot.leased) bury(storage, handle);
+        return true;
+    }
+
+    /// Frees the data first: afterwards the place may belong to another entity.
+    fn bury(storage: *Storage, entity: stdx.Handle) void {
+        const local = storage.local_handle(entity);
+        assert(storage.live_slot(entity) == null);
+        if (storage.kind.deinit) |deinit_value| deinit_value(storage.value_at(local.index));
+        const destroyed = storage.slots.destroy(local);
+        assert(destroyed);
+    }
+
+    /// Marks the view until `take_dirty`. Does nothing when it is gone.
+    pub fn notify(store: *Store, entity: anytype) void {
+        comptime require_view(@TypeOf(entity).Target);
+        const handle: stdx.Handle = entity.handle;
+        if (store.storage_for(handle).live_slot(handle) == null) return;
+        store.notified_count += 1;
+        const word = &store.dirty[handle.index / 64];
+        const bit = @as(u64, 1) << @intCast(handle.index % 64);
+        if (word.* & bit != 0) return;
+        word.* |= bit;
+        store.dirty_count += 1;
+    }
+
+    /// Removes the mark. False when there was none.
+    pub fn take_dirty(store: *Store, view: stdx.Handle) bool {
+        if (store.storage_for(view).live_slot(view) == null) return false;
+        const word = &store.dirty[view.index / 64];
+        const bit = @as(u64, 1) << @intCast(view.index % 64);
+        if (word.* & bit == 0) return false;
+        assert(store.dirty_count > 0);
+        word.* &= ~bit;
+        store.dirty_count -= 1;
+        return true;
+    }
+
+    /// In the order of their places, which is the same in every run. Marks may be taken meanwhile.
+    pub fn dirty_views(store: *const Store) DirtyViews {
+        return .{ .store = store };
+    }
+
+    /// Runs what the handler names, with its entity leased. What cannot run is dropped and counted.
+    pub fn dispatch(store: *Store, handler: Handler) Dispatched {
+        const storage = store.storage_for(handler.entity);
+        const value = take_lease(storage, handler.entity) orelse {
+            store.dropped_destroyed_count += 1;
+            return .entity_destroyed;
+        };
+        defer store.release(handler.entity);
+        if (storage.kind.find(handler.function)) |method| {
+            const ran = method.call(value, store, handler.entity, handler.argument);
+            if (ran) return .ran;
+        }
+        store.dropped_unknown_count += 1;
+        return .function_unknown;
+    }
+
+    /// For the tree. A view that is gone is described as an empty box, so there is always one root.
+    pub fn source(store: *Store) Source {
+        return .{ .context = store, .describe = describe };
+    }
+
+    fn describe(
+        context: *anyopaque,
+        view: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const store: *Store = @ptrCast(@alignCast(context));
+        assert(builder.depth == 0);
+        const storage = store.storage_for(view);
+        const slot = storage.live_slot(view) orelse return builder.leaf(.{});
+        assert(!slot.leased);
+        const name = storage.kind.name;
+        const describe_value = storage.kind.describe orelse
+            std.debug.panic("{s} is inside an element as a view, and has no `describe`", .{name});
+        const count = builder.count;
+        const value = storage.value_at(view.index - storage.first);
+        try describe_value(value, store, view, builder);
+        if (builder.count == count) std.debug.panic("{s} described nothing", .{name});
+        if (builder.depth != 0) std.debug.panic("{s} did not close all its elements", .{name});
+    }
+
+    fn storage_for(store: *const Store, entity: stdx.Handle) *Storage {
+        assert(entity.index < store.storage_of.len);
+        return &store.storages[store.storage_of[entity.index]];
+    }
+};
+
+pub const DirtyViews = struct {
+    store: *const Store,
+    /// The next index to look at.
+    index: u32 = 0,
+
+    pub fn next(views: *DirtyViews) ?stdx.Handle {
+        const words = views.store.dirty;
+        while (views.index < words.len * 64) {
+            const rest = words[views.index / 64] >> @intCast(views.index % 64);
+            if (rest == 0) {
+                views.index = (views.index / 64 + 1) * 64;
+                continue;
+            }
+            const index = views.index + @ctz(rest);
+            views.index = index + 1;
+            const storage = views.store.storage_for(.{ .index = index, .generation = 1 });
+            const generation = storage.slots.generations[index - storage.first];
+            assert(generation % 2 == 1);
+            return .{ .index = index, .generation = generation };
+        }
+        return null;
+    }
+};

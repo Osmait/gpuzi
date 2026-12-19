@@ -2,11 +2,22 @@
 //! every mode where that matters.
 
 const std = @import("std");
+const core = @import("core");
 const stdx = @import("stdx");
 
 pub fn main(init: std.process.Init) !void {
-    const arguments = try init.minimal.args.toSlice(init.arena.allocator());
-    const Case = enum { assert, allocation_after_init };
+    // Nothing is freed after a panic. Without it, a report of leaks would hide that it is missing.
+    const arena = init.arena.allocator();
+    const arguments = try init.minimal.args.toSlice(arena);
+    const Case = enum {
+        assert,
+        allocation_after_init,
+        double_lease,
+        double_release,
+        repeated_kind,
+        unlisted_kind,
+        unfinished_view,
+    };
     switch (std.meta.stringToEnum(Case, arguments[1]).?) {
         .assert => stdx.assert(arguments.len == 0),
         .allocation_after_init => {
@@ -14,5 +25,54 @@ pub fn main(init: std.process.Init) !void {
             phased.start_running();
             _ = try phased.allocator().alloc(u8, 1);
         },
+        .double_lease => {
+            var store: core.Store = try .init(arena, &.{.of(Counter, 1)});
+            const counter = try store.create(Counter, .{});
+            _ = store.dispatch(counter.on(.increment_twice));
+        },
+        .double_release => {
+            var store: core.Store = try .init(arena, &.{.of(Counter, 1)});
+            const lease = store.lease(try store.create(Counter, .{})).?;
+            lease.release();
+            lease.release();
+        },
+        .repeated_kind => {
+            _ = try core.Store.init(arena, &.{ .of(Counter, 1), .of(Counter, 2) });
+        },
+        .unlisted_kind => {
+            var store: core.Store = try .init(arena, &.{.of(Counter, 1)});
+            _ = try store.create(Unfinished, .{});
+        },
+        .unfinished_view => {
+            var store: core.Store = try .init(arena, &.{.of(Unfinished, 1)});
+            var builder: core.Builder = try .init(arena, 4);
+            const view = (try store.create(Unfinished, .{})).view();
+            const source = store.source();
+            try source.describe(source.context, view, &builder);
+        },
     }
 }
+
+const Counter = struct {
+    state: struct { count: u32 = 0 } = .{},
+
+    /// The mistake that is easiest to make: asking for itself while already changing itself.
+    pub fn increment_twice(counter: *Counter, context: *core.Context(Counter)) void {
+        const lease = context.lease(context.entity).?;
+        defer lease.release();
+        lease.value.state.count += 1;
+        counter.state.count += 1;
+    }
+};
+
+const Unfinished = struct {
+    state: struct {} = .{},
+
+    pub fn describe(
+        _: *const Unfinished,
+        _: *const core.Context(Unfinished),
+        builder: *core.Builder,
+    ) !void {
+        try builder.open(.{});
+    }
+};
