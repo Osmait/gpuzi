@@ -55,12 +55,14 @@ fn create_public_module(
     });
 }
 
+fn vulkan_bindings(b: *std.Build) *Module {
+    const registry_file = b.dependency("vulkan_headers", .{}).path("registry/vk.xml");
+    return b.dependency("vulkan", .{ .registry = registry_file }).module("vulkan-zig");
+}
+
 /// The bindings and the compiled shaders that `src/gpu` embeds.
 fn add_gpu_imports(b: *std.Build, module: *Module) void {
-    const vulkan = b.dependency("vulkan", .{
-        .registry = b.dependency("vulkan_headers", .{}).path("registry/vk.xml"),
-    });
-    module.addImport("vulkan", vulkan.module("vulkan-zig"));
+    module.addImport("vulkan", vulkan_bindings(b));
     for ([_][]const u8{ "primitive.vert", "primitive.frag" }) |name| {
         const compile = b.addSystemCommand(&.{"glslc"});
         compile.addArgs(&.{ "--target-env=vulkan1.3", "-Werror", "-O", "-o" });
@@ -197,6 +199,11 @@ const Harness = struct {
                 harness.add_test(step, name, harness.create_module(root, optimize, &.{}));
             }
             harness.add_test(step, "golden", harness.create_golden(optimize));
+            const layer_modules = harness.create_layers(optimize, null);
+            const faults_root = b.path("tests/faults/faults.zig");
+            const faults_module = harness.create_module(faults_root, optimize, layer_modules);
+            faults_module.addImport("vulkan", vulkan_bindings(b));
+            harness.add_test(step, "faults", faults_module);
             const options = b.addOptions();
             options.addOption([]const u8, "version", manifest.version);
             const imports = [_]Module.Import{
