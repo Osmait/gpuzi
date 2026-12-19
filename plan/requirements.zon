@@ -335,7 +335,7 @@
         .{ .id = "R5", .verification = .{ .automatic = .{"tidy.workflow_pinned"} } },
         .{ .id = "R6", .verification = .{ .automatic = .{"zig_version"} } },
         .{ .id = "R7", .verification = .{ .review = "a breaking change comes with its migration guide" } },
-        .{ .id = "O1", .verification = .{ .recorded = .{ .phase = 0 } } },
+        .{ .id = "O1", .verification = .{ .recorded = .{ .phase = 0, .adr = "0006" } } },
         .{ .id = "O2", .verification = .{ .recorded = .{ .phase = 1 } } },
     },
 }

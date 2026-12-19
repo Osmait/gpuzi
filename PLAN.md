@@ -448,8 +448,8 @@ After phase 0:
 
 ## 11. Open decisions
 
-1. **Who writes the framework code?** [O1] It blocks phase 1. Proposal: the assistant implements it in
-   small pull requests, and the maintainer writes the parts they want to learn.
+1. **Who writes the framework code?** [O1] Decided: the assistant writes all of it, and explains each
+   phase with a page when it closes (ADR 0006).
 2. **Name, license and when to publish.** [O2] Proposal: trazo, Apache 2.0 and on closing phase 1. They
    are needed before publishing. The name was only searched for in Zig repositories on GitHub.
 
