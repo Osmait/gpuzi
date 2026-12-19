@@ -52,7 +52,9 @@ pub const WaylandWindow = struct {
     /// In place, because Wayland keeps a pointer to the window. `queue` must outlive it.
     pub fn init(window: *WaylandWindow, queue: *EventQueue, options: Options) !void {
         assert(options.size.width > 0);
+        assert(options.size.width <= Geometry.side_max);
         assert(options.size.height > 0);
+        assert(options.size.height <= Geometry.side_max);
         const display = try wl.Display.connect(null);
         window.* = .{ .display = display, .size = options.size, .queue = queue };
         errdefer window.deinit();
@@ -113,13 +115,14 @@ pub const WaylandWindow = struct {
     }
 
     pub fn geometry(window: *const WaylandWindow) Geometry {
-        return .{
+        const asked: Geometry = .{
             .size = .{
                 .width = scaled(window.size.width, window.scale_120),
                 .height = scaled(window.size.height, window.scale_120),
             },
             .scale_120 = window.scale_120,
         };
+        return asked.bounded().?;
     }
 
     /// Returns once something arrives, or after the timeout. Null waits for as long as it takes.
@@ -148,6 +151,9 @@ pub const WaylandWindow = struct {
     }
 
     /// What has to reach the screen together with the next frame. Presenting it commits.
+    ///
+    /// It tells the newest size, which the app may not have taken from the queue yet. Then the
+    /// compositor stretches that one frame, and the next one is right.
     pub fn prepare_commit(window: *WaylandWindow) !void {
         assert(window.frame == null);
         window.frame = try window.surface.?.frame();
@@ -211,6 +217,7 @@ pub const WaylandWindow = struct {
     ) void {
         switch (event) {
             .preferred_scale => |preferred| {
+                // The last good one stays.
                 if (preferred.scale == 0) return;
                 window.scale_120 = preferred.scale;
                 window.push(.{ .geometry = window.geometry() });
@@ -248,8 +255,10 @@ pub const WaylandWindow = struct {
     }
 };
 
+/// The compositor chooses both numbers, so their product may not fit in 32 bits.
 fn scaled(length: u32, scale_120: u32) u32 {
-    return @max(1, (length * scale_120 + scale_unit / 2) / scale_unit);
+    const exact = (@as(u64, length) * scale_120 + scale_unit / 2) / scale_unit;
+    return @intCast(std.math.clamp(exact, 1, Geometry.side_max));
 }
 
 /// Monotonic, with no relation to the time of day.
@@ -265,4 +274,6 @@ test "wayland: lengths are rounded as the protocol says and never reach zero" {
     try std.testing.expectEqual(150, scaled(100, 180));
     try std.testing.expectEqual(126, scaled(101, 150));
     try std.testing.expectEqual(1, scaled(1, 1));
+    const most = std.math.maxInt(u32);
+    try std.testing.expectEqual(Geometry.side_max, scaled(most, most));
 }

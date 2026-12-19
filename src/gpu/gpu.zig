@@ -10,6 +10,7 @@ pub const Renderer = @import("renderer.zig").Renderer;
 pub const Size = @import("frame_schedule.zig").Size;
 pub const Window = @import("window.zig").Window;
 pub const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
+pub const recoveries_max = @import("frame_schedule.zig").recoveries_max;
 pub const swapchains_max = @import("frame_schedule.zig").swapchains_max;
 
 test {

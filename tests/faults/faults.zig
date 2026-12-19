@@ -1,5 +1,6 @@
 //! Makes each call to C and to the GPU fail, one at a time. Every failure must come back as an
-//! error, and leave nothing behind.
+//! error, and leave nothing behind. Only a lost device or surface is different: the app has to
+//! recover from it by itself.
 
 const std = @import("std");
 const gpu = @import("gpu");
@@ -12,9 +13,14 @@ const calls = &@import("calls.zig").calls;
 const white: gpuzi.Color = .{ .red = 255, .green = 255, .blue = 255 };
 const bounds: gpuzi.Rect = .{ .x = 0, .y = 0, .width = 4, .height = 4 };
 
+/// The largest window that an app hears about, written here again on purpose.
+const side_max = 16_384;
+
 /// Whether an app whose swapchain could not be created tries once more.
 var retries = false;
 var retried_count: u32 = 0;
+/// Whether the app draws all the time, or only when it has to.
+var wish: gpuzi.Wish = .animate;
 
 fn creates_swapchain() bool {
     const names = [_][]const u8{
@@ -30,7 +36,7 @@ fn creates_swapchain() bool {
 
 /// A window from opening to closing: six frames, with a change of size and one of scale.
 fn run_app(allocator: std.mem.Allocator) anyerror!void {
-    var drawing: Drawing = .{};
+    var drawing: Drawing = .{ .wish = wish };
     var app: gpuzi.App = undefined;
     try app.init(allocator, .{
         .title = "faults",
@@ -38,6 +44,7 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
         .limits = .{ .primitives_max = 4 },
         .loader = &fake_driver.loader,
     });
+    calls.running = true;
     const view: gpuzi.View = .{ .context = &drawing, .draw = &Drawing.draw };
     const result = if (app.run(view)) |_| {} else |failure| retry: {
         if (!retries or !creates_swapchain()) break :retry failure;
@@ -49,6 +56,8 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
     try result;
     // After a failure these would pass for the error that the app should have given.
     if (calls.failed != null) return;
+    if (drawing.size_max > side_max) return error.AppGotTheWrongSize;
+    if (fake_wayland.compositor.hostile or wish == .rest) return;
     if (drawing.count < 4) return error.AppDrewTooLittle;
     if (drawing.width_last != 450) return error.AppMissedTheSize;
 }
@@ -56,6 +65,8 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
 const Drawing = struct {
     count: u32 = 0,
     width_last: u32 = 0,
+    size_max: u32 = 0,
+    wish: gpuzi.Wish,
 
     fn draw(
         context: *anyopaque,
@@ -64,9 +75,11 @@ const Drawing = struct {
     ) error{SceneFull}!gpuzi.Wish {
         const drawing: *Drawing = @ptrCast(@alignCast(context));
         drawing.count += 1;
-        drawing.width_last = frame.geometry.size.width;
+        const size = frame.geometry.size;
+        drawing.width_last = size.width;
+        drawing.size_max = @max(drawing.size_max, size.width, size.height);
         try target.add_rectangle(.{ .bounds = bounds, .color = white });
-        return .animate;
+        return drawing.wish;
     }
 };
 
@@ -169,6 +182,121 @@ test "faults: a window that changes at the wrong moment is drawn again" {
         try run_app(std.testing.allocator);
         try expect_clean();
     }
+}
+
+/// Loses something at each call that can say so, in turn, and once more some calls later. Returns
+/// how many times the app recovered.
+fn lose_at_each_call(loss: fake_driver.Loss, again_after: ?u32) !u32 {
+    start_again();
+    fake_driver.driver.loss = loss;
+    try run_app(std.testing.allocator);
+    const count = fake_driver.driver.loss_calls;
+    var recovered_count: u32 = 0;
+    for (0..count) |call| {
+        start_again();
+        fake_driver.driver.loss = loss;
+        fake_driver.driver.loss_at = @intCast(call);
+        if (again_after) |calls_between| {
+            fake_driver.driver.loss_again_at = @as(u32, @intCast(call)) + calls_between;
+        }
+        const result = run_app(std.testing.allocator);
+        try std.testing.expect(calls.lost != null);
+        try expect_clean();
+        // Before the app runs there is nothing to recover.
+        if (calls.lost_while_starting) {
+            try std.testing.expectError(switch (loss) {
+                .device => error.DeviceLost,
+                .surface => error.SurfaceLostKHR,
+            }, result);
+            continue;
+        }
+        result catch |failure| {
+            std.debug.print("{?s} lost the {t}: {t}\n", .{ calls.lost, loss, failure });
+            return failure;
+        };
+        if (fake_driver.driver.devices_created == 1) continue;
+        recovered_count += 1;
+        // What is on the screen comes from the device that exists, so the scene was drawn again.
+        if (wish == .animate or calls.lost_while_closing) continue;
+        try std.testing.expect(fake_driver.driver.present_count > 0);
+    }
+    return recovered_count;
+}
+
+test "faults: an app recovers from a device or a surface lost in any call" {
+    defer wish = .animate;
+    for ([_]gpuzi.Wish{ .animate, .rest }) |each| {
+        wish = each;
+        for (std.enums.values(fake_driver.Loss)) |loss| {
+            const recovered_count = try lose_at_each_call(loss, null);
+            try std.testing.expect(recovered_count >= 4);
+        }
+    }
+}
+
+test "faults: a device lost again while recovering is recovered too" {
+    for (std.enums.values(fake_driver.Loss)) |loss| {
+        // Enough to go through a whole recovery and the first frame after it.
+        for (1..12) |calls_between| {
+            const recovered_count = try lose_at_each_call(loss, @intCast(calls_between));
+            try std.testing.expect(recovered_count >= 4);
+        }
+    }
+}
+
+test "faults: a device that is always lost is an error, after a few attempts" {
+    for (std.enums.values(fake_driver.Loss)) |loss| {
+        for (1..20) |call| {
+            start_again();
+            fake_driver.driver.loss = loss;
+            fake_driver.driver.loss_at = @intCast(call);
+            fake_driver.driver.loss_forever = true;
+            // Giving up has to come from the app, not from its window being closed.
+            fake_wayland.compositor.commits_before_close = std.math.maxInt(u32);
+            const result = run_app(std.testing.allocator);
+            try expect_clean();
+            if (result) |_| return error.LossIgnored else |failure| {
+                try std.testing.expect(failure == error.DeviceLost or
+                    failure == error.SurfaceLostKHR);
+            }
+            try std.testing.expect(fake_driver.driver.devices_created <= 1 + gpu.recoveries_max);
+        }
+    }
+}
+
+test "faults: a failure while recovering is still an error, and leaves nothing behind" {
+    start_again();
+    fake_driver.driver.loss = .device;
+    fake_driver.driver.loss_at = 12;
+    try run_app(std.testing.allocator);
+    try std.testing.expectEqual(2, fake_driver.driver.devices_created);
+    const count = calls.count;
+    for (0..count) |call| {
+        start_again();
+        fake_driver.driver.loss = .device;
+        fake_driver.driver.loss_at = 12;
+        calls.fails_at = @intCast(call);
+        const reported = if (run_app(std.testing.allocator)) |_| false else |_| true;
+        try std.testing.expect(reported or calls.failed_while_closing or calls.failed == null or
+            ignored_on_purpose());
+        try expect_clean();
+    }
+}
+
+/// A recovery waits for a device that is gone, and goes on whatever the answer is.
+fn ignored_on_purpose() bool {
+    for ([_][]const u8{ "vkDeviceWaitIdle", "vkWaitForFences" }) |name| {
+        if (std.mem.eql(u8, name, calls.failed.?)) return true;
+    }
+    return false;
+}
+
+test "faults: a compositor that sends nonsense does not stop the app" {
+    start_again();
+    fake_wayland.compositor.hostile = true;
+    try run_app(std.testing.allocator);
+    try expect_clean();
+    try std.testing.expect(fake_wayland.compositor.commit_count >= 6);
 }
 
 test {

@@ -39,11 +39,14 @@ pub const Device = struct {
     /// Null where the GPU cannot measure time.
     timestamp_period_ns: ?f32,
     name: [vk.MAX_PHYSICAL_DEVICE_NAME_SIZE]u8,
+    /// The longest side of an image.
+    side_max: u32,
     /// What the validation layer complained about. It may speak from any thread.
     message_count: std.atomic.Value(u32),
-    prints_messages: bool,
-    /// Null when drawing only offscreen.
-    display: ?*anyopaque,
+    /// To open it again after losing it.
+    options: Options,
+    /// False when opening it again did not work. Then nothing else here means anything.
+    is_open: bool,
 
     pub const Options = struct {
         loader: Loader,
@@ -60,18 +63,37 @@ pub const Device = struct {
     /// In place, because the proxies point to the wrappers and the driver points to the counter.
     pub fn init(device: *Device, options: Options) !void {
         device.message_count = .init(0);
-        device.prints_messages = options.prints_messages;
-        device.display = options.display;
-        try device.init_instance(options);
+        device.options = options;
+        device.is_open = false;
+        try device.open();
+    }
+
+    pub fn deinit(device: *Device) void {
+        if (device.is_open) device.close();
+    }
+
+    /// A lost device cannot be repaired, only replaced. Everything created from it must be gone.
+    /// The instance is replaced too, because the list of devices may have changed.
+    pub fn reopen(device: *Device) !void {
+        if (device.is_open) device.close();
+        try device.open();
+    }
+
+    fn open(device: *Device) !void {
+        assert(!device.is_open);
+        try device.init_instance(device.options);
         errdefer device.deinit_instance();
-        const choice = try device.choose(options.prefer);
+        const choice = try device.choose(device.options.prefer);
         device.physical = choice.physical;
         device.family = choice.family;
         device.memory = device.instance.getPhysicalDeviceMemoryProperties(device.physical);
         try device.init_handle();
+        device.is_open = true;
     }
 
-    pub fn deinit(device: *Device) void {
+    fn close(device: *Device) void {
+        assert(device.is_open);
+        device.is_open = false;
         device.handle.destroyDevice(null);
         device.deinit_instance();
     }
@@ -165,7 +187,7 @@ pub const Device = struct {
         for (families[0..count], 0..) |family, position| {
             if (!family.queue_flags.graphics) continue;
             const index: u32 = @intCast(position);
-            const display = device.display orelse return index;
+            const display = device.options.display orelse return index;
             const shows = device.instance.getPhysicalDeviceWaylandPresentationSupportKHR(
                 physical,
                 index,
@@ -180,7 +202,7 @@ pub const Device = struct {
         var maintenance: vk.PhysicalDeviceSwapchainMaintenance1FeaturesEXT = .{
             .swapchain_maintenance_1 = .true,
         };
-        const shows = device.display != null;
+        const shows = device.options.display != null;
         const features: vk.PhysicalDeviceVulkan13Features = .{
             .p_next = if (shows) &maintenance else null,
             .dynamic_rendering = .true,
@@ -204,6 +226,7 @@ pub const Device = struct {
         device.queue = device.handle.getDeviceQueue(device.family, 0);
         const properties = device.instance.getPhysicalDeviceProperties(device.physical);
         device.name = properties.device_name;
+        device.side_max = properties.limits.max_image_dimension_2d;
         const measures = properties.limits.timestamp_compute_and_graphics == .true;
         device.timestamp_period_ns = if (measures) properties.limits.timestamp_period else null;
     }
@@ -268,6 +291,14 @@ pub const Buffer = struct {
     }
 };
 
+/// Whether creating everything again may help. Any other failure is for the caller.
+pub fn is_lost(failure: anyerror) bool {
+    return switch (failure) {
+        error.DeviceLost, error.SurfaceLostKHR => true,
+        else => false,
+    };
+}
+
 pub const color_range: vk.ImageSubresourceRange = .{
     .aspect_mask = .{ .color = true },
     .base_mip_level = 0,
@@ -285,7 +316,7 @@ fn on_message(
     const device: *Device = @ptrCast(@alignCast(context.?));
     const before = device.message_count.fetchAdd(1, .monotonic);
     const message = if (data) |value| value.p_message orelse "" else "";
-    const prints = device.prints_messages and before < messages_printed_max;
+    const prints = device.options.prints_messages and before < messages_printed_max;
     if (prints) std.debug.print("vulkan: {s}\n", .{message});
     return .false;
 }

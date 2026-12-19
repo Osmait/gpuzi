@@ -5,11 +5,19 @@ const gpu = @import("gpu");
 const platform = @import("platform");
 const scene = @import("scene");
 const stdx = @import("stdx");
-const Loop = @import("loop.zig").Loop;
 const to_pixels = @import("loop.zig").to_pixels;
 
-pub const Size = platform.Size;
+pub const Button = platform.Button;
 pub const Frame = @import("loop.zig").Frame;
+pub const Input = platform.Input;
+pub const InputEvent = @import("loop.zig").InputEvent;
+pub const InputState = platform.InputState;
+pub const Key = platform.Key;
+pub const Loop = @import("loop.zig").Loop;
+pub const Point = platform.Point;
+pub const Reaction = @import("loop.zig").Reaction;
+pub const Reset = platform.Reset;
+pub const Size = platform.Size;
 pub const Times = @import("loop.zig").Times;
 pub const View = @import("loop.zig").View;
 pub const Wish = @import("loop.zig").Wish;
@@ -20,6 +28,9 @@ extern fn vkGetInstanceProcAddr() callconv(.c) void;
 pub const Limits = struct {
     /// 64 bytes each, three times: one in the scene and one for each frame in flight.
     primitives_max: u32 = 8_192,
+    /// Events that wait for their turn, up to 64 bytes each. When input does not fit, what is held
+    /// is released and the app gets a `reset`.
+    events_max: u32 = 1_024,
 };
 
 pub const Options = struct {
@@ -50,9 +61,11 @@ pub const App = struct {
     /// In place, because the parts point to each other.
     pub fn init(app: *App, allocator: std.mem.Allocator, options: Options) !void {
         app.memory = .{ .parent = allocator };
-        app.queue = .{};
         app.complaints = options.complaints;
-        app.content = try .init(app.memory.allocator(), options.limits.primitives_max);
+        const limits = options.limits;
+        app.queue = try .init(app.memory.allocator(), limits.events_max);
+        errdefer app.deinit_queue();
+        app.content = try .init(app.memory.allocator(), limits.primitives_max);
         errdefer app.deinit_content();
         try app.window.init(&app.queue, .{
             .title = options.title,
@@ -70,7 +83,7 @@ pub const App = struct {
         app.target = try .init(&app.device, .{
             .surface = handles.surface,
             .size = to_pixels(app.window.geometry()),
-            .primitives_max = options.limits.primitives_max,
+            .primitives_max = limits.primitives_max,
         });
         app.loop = .{
             .window = &app.window,
@@ -78,6 +91,7 @@ pub const App = struct {
             .target = &app.target,
             .content = &app.content,
             .background = options.background,
+            .geometry = app.window.geometry(),
             .on_frame = options.on_frame,
         };
         app.memory.start_running();
@@ -91,7 +105,12 @@ pub const App = struct {
         }
         app.window.deinit();
         app.deinit_content();
+        app.deinit_queue();
         app.* = undefined;
+    }
+
+    fn deinit_queue(app: *App) void {
+        app.queue.deinit(app.memory.allocator());
     }
 
     fn deinit_content(app: *App) void {

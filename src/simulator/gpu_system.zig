@@ -13,6 +13,7 @@ pub const GpuSystem = struct {
         "buffer_waits_for_fence",
         "swapchain_lifetime",
         "two_frames_pending",
+        "device_lost_recovers",
     };
     pub const Event = union(enum) {
         draw,
@@ -24,6 +25,12 @@ pub const GpuSystem = struct {
         reclaim,
         creation_fails,
         swapchain_turns_stale,
+        /// Some call says that the device is gone, and everything it had goes with it.
+        device_lost,
+        /// The same, while a frame that the compositor was promised was on its way to the GPU.
+        device_lost_while_drawing,
+        /// The device is lost again before everything was created.
+        recovery_fails,
         /// Everything in progress ends. Afterwards drawing has to be possible.
         settle,
     };
@@ -39,7 +46,16 @@ pub const GpuSystem = struct {
         creation_failed,
         stale,
         reclaimed,
+        recovered,
+        recovery_failed,
+        recovered_with_frame_waiting,
+        gave_up,
     };
+
+    /// Attempts in a row before saying that there is no device. Written here again on purpose.
+    const attempts_max = 3;
+    /// For a frame whose swapchain no longer exists.
+    const gone = std.math.maxInt(u32);
 
     const Frame = struct {
         slot: u32,
@@ -59,6 +75,9 @@ pub const GpuSystem = struct {
     /// The size of each swapchain that exists.
     swapchains: [gpu.swapchains_max]?gpu.Size = @splat(null),
     newest: ?u32 = null,
+    lost: bool = false,
+    /// Since the GPU last finished a frame.
+    attempt_count: u32 = 0,
     situations: *std.EnumArray(Situation, u64),
 
     pub fn random_options(prng: *stdx.Prng) Options {
@@ -84,7 +103,9 @@ pub const GpuSystem = struct {
 
     pub fn random_event(_: *const GpuSystem, prng: *stdx.Prng) Event {
         return switch (prng.below(100)) {
-            0...34 => .draw,
+            0...32 => .draw,
+            33 => .device_lost,
+            34 => if (prng.chance(50)) .device_lost_while_drawing else .recovery_fails,
             35...49 => .{ .resize = random_size(prng) },
             50...62 => .gpu_finishes,
             63...74 => .compositor_takes,
@@ -108,7 +129,12 @@ pub const GpuSystem = struct {
     pub fn apply(system: *GpuSystem, arena: std.mem.Allocator, event: Event) !u64 {
         switch (event) {
             .draw => try system.draw(arena, .works),
-            .creation_fails => try system.draw(arena, .fails),
+            .creation_fails, .recovery_fails => try system.draw(arena, .fails),
+            .device_lost => system.lose_device(),
+            .device_lost_while_drawing => {
+                if (system.schedule.next() == .draw) try system.draw(arena, .works);
+                system.lose_device();
+            },
             .resize => |size| {
                 system.window = size;
                 system.schedule.resize(size);
@@ -137,7 +163,10 @@ pub const GpuSystem = struct {
     ) !void {
         switch (system.schedule.next()) {
             .wait => return system.explain_wait(),
+            .recover => return system.recover(creation == .works),
+            .give_up => return system.give_up(),
             .create_swapchain => |request| {
+                if (system.lost) return error.UsedLostDevice;
                 if (system.window.is_empty()) return error.SwapchainWithoutSize;
                 if (system.swapchains[request.index] != null) return error.SwapchainOverwritten;
                 if (!std.meta.eql(request.old, system.newest)) return error.WrongOldSwapchain;
@@ -164,6 +193,7 @@ pub const GpuSystem = struct {
     }
 
     fn check_draw(system: *const GpuSystem, frame: gpu.Frame) !void {
+        if (system.lost) return error.UsedLostDevice;
         const size = system.swapchains[frame.swapchain] orelse return error.DrewWithoutSwapchain;
         if (!std.meta.eql(size, system.window)) return error.DrewWithWrongSize;
         if (frame.swapchain != system.newest) return error.DrewOnRetiredSwapchain;
@@ -175,7 +205,51 @@ pub const GpuSystem = struct {
         if (waiting >= 2) return error.TooManyFramesWaiting;
     }
 
+    /// The fences and the images are gone. The compositor still has what it was given.
+    fn lose_device(system: *GpuSystem) void {
+        system.schedule.device_lost();
+        system.lost = true;
+        for (system.frames.items) |*frame| {
+            frame.drawing = false;
+            frame.swapchain = gone;
+            if (frame.place != .waiting) frame.place = .gone;
+        }
+        system.swapchains = @splat(null);
+        system.newest = null;
+    }
+
+    fn recover(system: *GpuSystem, works: bool) !void {
+        if (!system.lost) return error.RecoveredWithoutLoss;
+        if (system.attempt_count == attempts_max) return error.RecoversForever;
+        system.attempt_count += 1;
+        system.schedule.recovery_started();
+        if (!works) return system.note(.recovery_failed);
+        system.schedule.recovered();
+        system.lost = false;
+        system.note(.recovered);
+        for (system.frames.items) |frame| {
+            if (frame.place == .waiting) return system.note(.recovered_with_frame_waiting);
+        }
+    }
+
+    /// Here an app would end with an error. The run goes on with a new one.
+    fn give_up(system: *GpuSystem) !void {
+        if (!system.lost) return error.GaveUpWithoutLoss;
+        if (system.attempt_count < attempts_max) return error.GaveUpTooSoon;
+        system.note(.gave_up);
+        system.* = .{
+            .schedule = .init(system.window),
+            .window = system.window,
+            .situations = system.situations,
+        };
+    }
+
+    fn note(system: *GpuSystem, situation: Situation) void {
+        system.situations.getPtr(situation).* += 1;
+    }
+
     fn explain_wait(system: *GpuSystem) !void {
+        if (system.lost) return error.StuckWithoutDevice;
         var drawing: u32 = 0;
         var waiting: u32 = 0;
         for (system.frames.items) |frame| {
@@ -215,6 +289,7 @@ pub const GpuSystem = struct {
         for (system.frames.items) |*frame| {
             if (!frame.drawing) continue;
             frame.drawing = false;
+            system.attempt_count = 0;
             system.schedule.rendered(frame.slot);
             return true;
         }
@@ -225,7 +300,7 @@ pub const GpuSystem = struct {
         for (system.frames.items) |*frame| {
             if (frame.place != .waiting) continue;
             if (frame.drawing) system.situations.getPtr(.taken_while_drawing).* += 1;
-            frame.place = place;
+            frame.place = if (frame.swapchain == gone) .gone else place;
             system.schedule.taken();
             return true;
         }
@@ -257,10 +332,19 @@ pub const GpuSystem = struct {
         system.swapchains[index] = null;
         // The index will be used again, and these frames belong to the one that is gone.
         for (system.frames.items) |*frame| {
-            if (frame.swapchain == index) frame.swapchain = std.math.maxInt(u32);
+            if (frame.swapchain == index) frame.swapchain = gone;
         }
         system.situations.getPtr(.reclaimed).* += 1;
         return true;
+    }
+
+    /// With a device that works, one step is enough.
+    fn recover_or_give_up(system: *GpuSystem) !void {
+        switch (system.schedule.next()) {
+            .recover => try system.recover(true),
+            .give_up => try system.give_up(),
+            else => return error.UsedLostDevice,
+        }
     }
 
     /// Nothing is forgotten: at rest, only the last image and the current swapchain remain.
@@ -269,6 +353,7 @@ pub const GpuSystem = struct {
         while (system.compositor_takes(.shown)) {}
         while (system.compositor_releases()) {}
         while (try system.reclaim()) {}
+        if (system.lost) try system.recover_or_give_up();
         if (system.swapchain_count() > 2) return error.SwapchainForgotten;
         const stuck = system.schedule.next() == .wait;
         if (stuck and !system.window.is_empty()) return error.StuckAtRest;

@@ -1,0 +1,234 @@
+//! What a person does with the pointer and the keyboard, and what is held at each moment. Nothing
+//! here waits or stores, so the simulator can drive it alone.
+//!
+//! The outside may say anything: a release without a press, a place that is not a number. `accept`
+//! turns it into something that follows the rules below, or into nothing.
+//!
+//! - The pointer enters before it moves, scrolls or presses. The focus comes before the keys.
+//! - What is held is not pressed again, and only what is held is released.
+//! - `pointer_left` ends every button, `focus_lost` every key, and `reset` both. No release
+//!   follows, because letting go somewhere else is not a click.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const assert = stdx.assert;
+
+/// In units of the app, from the corner of the window. It may be outside while a button is held.
+pub const Point = struct { x: f32, y: f32 };
+
+/// The numbers of the Linux kernel, which Wayland uses too.
+pub const Button = enum(u32) {
+    left = button_first,
+    right,
+    middle,
+    side,
+    extra,
+    forward,
+    back,
+    task,
+    _,
+};
+
+/// The place of a key on the keyboard, as the Linux kernel numbers it. What it writes depends on
+/// the layout of the keyboard, which arrives in phase 4.
+pub const Key = enum(u32) { _ };
+
+const button_first = 0x110;
+const button_count = 8;
+const key_count = 768;
+
+/// The most that Wayland can express. Beyond it an `f32` no longer tells one unit from the next.
+pub const coordinate_max = 1 << 23;
+
+/// Some input was lost. Nothing is held any more, and a drag or a composition in progress is
+/// cancelled, not finished. The rest says what is true now, since the events that said it may be
+/// among the lost ones.
+pub const Reset = struct {
+    lost_count: u32 = 0,
+    pointer: ?Point = null,
+    focused: bool = false,
+};
+
+pub const Input = union(enum) {
+    pointer_entered: Point,
+    pointer_moved: Point,
+    pointer_left,
+    button_pressed: Button,
+    button_released: Button,
+    /// How far, not where. Positive is down and to the right.
+    scrolled: Point,
+    focus_gained,
+    focus_lost,
+    key_pressed: Key,
+    key_released: Key,
+    reset: Reset,
+};
+
+pub const InputState = struct {
+    /// Null while the pointer is somewhere else.
+    pointer: ?Point = null,
+    focused: bool = false,
+    buttons: std.StaticBitSet(button_count) = .empty,
+    keys: std.StaticBitSet(key_count) = .empty,
+    /// How many buttons and keys are held. Each one will need a release.
+    held_count: u32 = 0,
+
+    /// What the app may be told after this state, or null when there is nothing to tell.
+    pub fn accept(state: *const InputState, offered: Input) ?Input {
+        switch (offered) {
+            .pointer_entered, .pointer_moved => |place| {
+                const point = bounded(place) orelse return null;
+                if (state.pointer != null) return .{ .pointer_moved = point };
+                return if (offered == .pointer_entered) .{ .pointer_entered = point } else null;
+            },
+            .pointer_left => if (state.pointer == null) return null,
+            .scrolled => |distance| {
+                if (state.pointer == null) return null;
+                return .{ .scrolled = bounded(distance) orelse return null };
+            },
+            .button_pressed => |button| {
+                if (state.pointer == null) return null;
+                const index = button_index(button) orelse return null;
+                if (state.buttons.isSet(index)) return null;
+            },
+            .button_released => |button| if (!state.holds_button(button)) return null,
+            .focus_gained => if (state.focused) return null,
+            .focus_lost => if (!state.focused) return null,
+            .key_pressed => |key| {
+                if (!state.focused) return null;
+                const index = key_index(key) orelse return null;
+                if (state.keys.isSet(index)) return null;
+            },
+            .key_released => |key| if (!state.holds_key(key)) return null,
+            .reset => |reset| return .{ .reset = .{
+                .lost_count = reset.lost_count,
+                .pointer = if (reset.pointer) |place| bounded(place) else null,
+                .focused = reset.focused,
+            } },
+        }
+        return offered;
+    }
+
+    /// Only what `accept` gave. Anything else is a mistake of ours, not of the outside.
+    pub fn apply(state: *InputState, input: Input) void {
+        switch (input) {
+            .pointer_entered => |point| {
+                assert(state.pointer == null);
+                state.pointer = point;
+            },
+            .pointer_moved => |point| {
+                assert(state.pointer != null);
+                state.pointer = point;
+            },
+            .pointer_left => {
+                state.pointer = null;
+                state.held_count -= @intCast(state.buttons.count());
+                state.buttons = .empty;
+            },
+            .button_pressed => |button| {
+                assert(!state.holds_button(button));
+                state.buttons.set(button_index(button).?);
+                state.held_count += 1;
+            },
+            .button_released => |button| {
+                assert(state.holds_button(button));
+                state.buttons.unset(button_index(button).?);
+                state.held_count -= 1;
+            },
+            .scrolled => assert(state.pointer != null),
+            .focus_gained => state.focused = true,
+            .focus_lost => {
+                state.focused = false;
+                state.held_count -= @intCast(state.keys.count());
+                state.keys = .empty;
+            },
+            .key_pressed => |key| {
+                assert(!state.holds_key(key));
+                state.keys.set(key_index(key).?);
+                state.held_count += 1;
+            },
+            .key_released => |key| {
+                assert(state.holds_key(key));
+                state.keys.unset(key_index(key).?);
+                state.held_count -= 1;
+            },
+            // From the start, so that whatever this state remembers one day is forgotten too.
+            .reset => |reset| state.* = .{ .pointer = reset.pointer, .focused = reset.focused },
+        }
+    }
+
+    pub fn holds_button(state: *const InputState, button: Button) bool {
+        return state.buttons.isSet(button_index(button) orelse return false);
+    }
+
+    pub fn holds_key(state: *const InputState, key: Key) bool {
+        return state.keys.isSet(key_index(key) orelse return false);
+    }
+};
+
+/// Null for what is not a place at all. Far away is a place, so it only gets closer.
+fn bounded(point: Point) ?Point {
+    if (!std.math.isFinite(point.x)) return null;
+    if (!std.math.isFinite(point.y)) return null;
+    return .{
+        .x = std.math.clamp(point.x, -coordinate_max, coordinate_max),
+        .y = std.math.clamp(point.y, -coordinate_max, coordinate_max),
+    };
+}
+
+/// Null for a button that nobody knows.
+fn button_index(button: Button) ?u32 {
+    const code = @backingInt(button);
+    if (code < button_first) return null;
+    if (code >= button_first + button_count) return null;
+    return code - button_first;
+}
+
+fn key_index(key: Key) ?u32 {
+    const code = @backingInt(key);
+    return if (code < key_count) code else null;
+}
+
+const origin: Point = .{ .x = 0, .y = 0 };
+
+test "input: what makes no sense becomes nothing" {
+    const nan = std.math.nan(f32);
+    var state: InputState = .{};
+    try std.testing.expectEqual(null, state.accept(.{ .pointer_moved = origin }));
+    try std.testing.expectEqual(null, state.accept(.{ .button_pressed = .left }));
+    try std.testing.expectEqual(null, state.accept(.{ .key_pressed = @fromBackingInt(1) }));
+    try std.testing.expectEqual(null, state.accept(.{ .pointer_entered = .{ .x = nan, .y = 0 } }));
+    state.apply(.{ .pointer_entered = origin });
+    state.apply(.focus_gained);
+    try std.testing.expectEqual(null, state.accept(.{ .button_released = .left }));
+    const unknown: Button = @fromBackingInt(button_first + button_count);
+    try std.testing.expectEqual(null, state.accept(.{ .button_pressed = unknown }));
+    const missing: Key = @fromBackingInt(key_count);
+    try std.testing.expectEqual(null, state.accept(.{ .key_pressed = missing }));
+    const last: Key = @fromBackingInt(key_count - 1);
+    state.apply(state.accept(.{ .key_pressed = last }).?);
+    try std.testing.expectEqual(null, state.accept(.{ .key_pressed = last }));
+    const far = state.accept(.{ .pointer_moved = .{ .x = 1e30, .y = -1e30 } }).?.pointer_moved;
+    try std.testing.expectEqual(coordinate_max, far.x);
+    try std.testing.expectEqual(-coordinate_max, far.y);
+}
+
+test "input: leaving, losing the focus and a reset end what was held" {
+    const key: Key = @fromBackingInt(30);
+    var state: InputState = .{};
+    for ([_]Input{ .{ .pointer_entered = origin }, .focus_gained }) |input| state.apply(input);
+    state.apply(.{ .button_pressed = .left });
+    state.apply(.{ .key_pressed = key });
+    try std.testing.expectEqual(2, state.held_count);
+    state.apply(.pointer_left);
+    try std.testing.expect(!state.holds_button(.left));
+    try std.testing.expect(state.holds_key(key));
+    state.apply(.focus_lost);
+    try std.testing.expectEqual(0, state.held_count);
+    state.apply(.focus_gained);
+    state.apply(.{ .key_pressed = key });
+    state.apply(.{ .reset = .{ .pointer = origin, .focused = true } });
+    try std.testing.expectEqual(0, state.held_count);
+    try std.testing.expect(!state.holds_key(key));
+    try std.testing.expect(state.focused);
+}

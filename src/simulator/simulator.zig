@@ -13,11 +13,12 @@ const EntitySystem = @import("entity_system.zig").EntitySystem;
 const GpuSystem = @import("gpu_system.zig").GpuSystem;
 const LayoutSystem = @import("layout_system.zig").LayoutSystem;
 const PoolSystem = @import("pool_system.zig").PoolSystem;
+const QueueSystem = @import("queue_system.zig").QueueSystem;
 const Simulation = simulation.Simulation;
 
 pub const panic = std.debug.FullPanic(isolation.on_panic);
 
-const systems = .{ PoolSystem, GpuSystem, LayoutSystem, EntitySystem };
+const systems = .{ PoolSystem, GpuSystem, LayoutSystem, EntitySystem, QueueSystem };
 const trace_size_max = 1 << 20;
 
 const Arguments = struct {

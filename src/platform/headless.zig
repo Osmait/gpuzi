@@ -9,13 +9,18 @@ const Geometry = @import("event.zig").Geometry;
 const assert = stdx.assert;
 
 /// One return of `wait`. Often it brings nothing, as in a real window.
-pub const Moment = struct { time_ns: u64, event: ?Event = null };
+pub const Moment = struct {
+    time_ns: u64,
+    event: ?Event = null,
+    /// The next moment arrives in the same return.
+    and_next: bool = false,
+};
 
 pub const HeadlessWindow = struct {
     queue: *EventQueue,
     script: []const Moment,
     position: u32 = 0,
-    last: Geometry,
+    start: Geometry,
     now_ns: u64 = 0,
     frame_pending: bool = false,
     commit_count: u32 = 0,
@@ -23,7 +28,7 @@ pub const HeadlessWindow = struct {
     pub const Options = struct { geometry: Geometry, script: []const Moment };
 
     pub fn init(window: *HeadlessWindow, queue: *EventQueue, options: Options) !void {
-        window.* = .{ .queue = queue, .script = options.script, .last = options.geometry };
+        window.* = .{ .queue = queue, .script = options.script, .start = options.geometry };
         queue.push(0, .{ .geometry = options.geometry });
     }
 
@@ -31,8 +36,9 @@ pub const HeadlessWindow = struct {
         window.* = undefined;
     }
 
+    /// The one to start with. Later ones arrive through the queue.
     pub fn geometry(window: *const HeadlessWindow) Geometry {
-        return window.last;
+        return window.start;
     }
 
     /// Delivers the next moment of the script. After the last one it asks to close, so that a run
@@ -46,13 +52,13 @@ pub const HeadlessWindow = struct {
             window.queue.push(window.now_ns, .close_requested);
             return;
         }
-        const moment = window.script[window.position];
-        window.position += 1;
-        assert(moment.time_ns >= window.now_ns);
-        window.now_ns = moment.time_ns;
-        const event = moment.event orelse return;
-        if (event == .geometry) window.last = event.geometry;
-        window.queue.push(moment.time_ns, event);
+        for (window.script[window.position..]) |moment| {
+            window.position += 1;
+            // Whatever the script says, as the outside would. Order is the business of the queue.
+            window.now_ns = moment.time_ns;
+            if (moment.event) |event| window.queue.push(moment.time_ns, event);
+            if (!moment.and_next) return;
+        }
     }
 
     pub fn prepare_commit(window: *HeadlessWindow) !void {
@@ -67,7 +73,8 @@ pub const HeadlessWindow = struct {
 test "headless: the script arrives in order and the run ends" {
     const size: Geometry = .{ .size = .{ .width = 4, .height = 4 }, .scale_120 = 120 };
     const script = [_]Moment{.{ .time_ns = 7, .event = .{ .geometry = size } }};
-    var queue: EventQueue = .{};
+    var queue: EventQueue = try .init(std.testing.allocator, 8);
+    defer queue.deinit(std.testing.allocator);
     var window: HeadlessWindow = undefined;
     try window.init(&queue, .{ .geometry = size, .script = &script });
     defer window.deinit();
@@ -78,4 +85,23 @@ test "headless: the script arrives in order and the run ends" {
     try std.testing.expectEqual(7, queue.pop().?.time_ns);
     try window.wait(null);
     try std.testing.expectEqual(.close_requested, std.meta.activeTag(queue.pop().?.event));
+}
+
+test "headless: input arrives like the rest, several at once if the script says so" {
+    const size: Geometry = .{ .size = .{ .width = 4, .height = 4 }, .scale_120 = 120 };
+    const script = [_]Moment{
+        .{ .time_ns = 3, .event = .{ .input = .focus_gained }, .and_next = true },
+        .{ .time_ns = 4, .event = .{ .input = .{ .key_pressed = @fromBackingInt(30) } } },
+        .{ .time_ns = 5 },
+    };
+    var queue: EventQueue = try .init(std.testing.allocator, 8);
+    defer queue.deinit(std.testing.allocator);
+    var window: HeadlessWindow = undefined;
+    try window.init(&queue, .{ .geometry = size, .script = &script });
+    defer window.deinit();
+    _ = queue.pop();
+    try window.wait(null);
+    try std.testing.expect(queue.pop().?.event.input == .focus_gained);
+    try std.testing.expectEqual(4, queue.pop().?.time_ns);
+    try std.testing.expectEqual(null, queue.pop());
 }

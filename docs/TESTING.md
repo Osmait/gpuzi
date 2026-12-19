@@ -49,7 +49,7 @@ phase: make `gate` pass, write the page that explains it and the estimate of the
 | Same in both modes | Debug and safe builds observe exactly the same |
 | Faults | Broken copies of the code are caught, each in the expected way |
 | Regressions | Every trace that failed once passes now |
-| Failures | A whole app runs against a fake driver and a fake compositor. Each call and each allocation fails once; the error must arrive and no object may stay |
+| Failures | A whole app runs against a fake driver and a fake compositor. Each call and each allocation fails once; the error must arrive and no object may stay. A lost device is the exception: the app recovers, and the error arrives only when it keeps happening |
 | Reference images | Every case looks as it should in a software driver, within 2 of 255 per channel. The validation layer stays silent, after proving that it listens |
 | External project | Somebody else can use the package with only its published files |
 

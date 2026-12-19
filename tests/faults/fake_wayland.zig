@@ -2,7 +2,9 @@
 //! linker prefers them to the real ones.
 //!
 //! It answers like a compositor: configures the window, takes each frame, changes the size and the
-//! scale, and finally asks to close.
+//! scale, and finally asks to close. A still app is asked to close after a while.
+//!
+//! It can also be hostile: then it sends sizes and scales that make no sense, again and again.
 
 const std = @import("std");
 const blame = @import("calls.zig").blame;
@@ -11,7 +13,10 @@ const fails = @import("calls.zig").fails;
 const proxies_max = 128;
 const commits_before_resize = 2;
 const commits_before_scale = 4;
-const commits_before_close = 6;
+const rounds_before_close = 60;
+/// Bits of a signed number: zero, one, the largest, the smallest and minus one.
+const hostile_sizes = [_]u32{ 0, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff };
+const hostile_scales = [_]u32{ 0, 0xffff_ffff, 1, 120 };
 
 const Interface = extern struct { name: [*:0]const u8, version: c_int };
 const Argument = extern union { number: u32, pointer: ?*const anyopaque };
@@ -40,6 +45,10 @@ pub const Compositor = struct {
     configures: bool = false,
     commit_count: u32 = 0,
     width: u32 = 0,
+    /// Since the last commit.
+    rounds: u32 = 0,
+    hostile: bool = false,
+    commits_before_close: u32 = 6,
 
     pub fn alive_count() u32 {
         var count: u32 = 0;
@@ -57,6 +66,7 @@ const no_states: [3]u64 = @splat(0);
 pub fn commit() void {
     if (compositor.commit_count == 0) compositor.configures = true;
     compositor.commit_count += 1;
+    compositor.rounds = 0;
     if (compositor.commit_count == commits_before_resize) {
         compositor.width = 300;
         compositor.configures = true;
@@ -86,6 +96,8 @@ fn send(proxy: *Proxy, opcode: u32, arguments: []const Argument) void {
 }
 
 fn deliver() void {
+    compositor.rounds += 1;
+    if (compositor.hostile) torment();
     if (!compositor.announced) {
         if (find("wl_registry")) |registry| announce(registry);
     }
@@ -95,13 +107,24 @@ fn deliver() void {
     if (compositor.commit_count == commits_before_scale) {
         if (find("wp_fractional_scale_v1")) |scale| send(scale, 0, &.{.{ .number = 180 }});
     }
-    if (compositor.commit_count >= commits_before_close) {
+    const tired = compositor.rounds > rounds_before_close;
+    if (tired or compositor.commit_count >= compositor.commits_before_close) {
         if (find("xdg_toplevel")) |toplevel| send(toplevel, 1, &.{});
     }
     // The first commit has no content, so no frame belongs to it.
     if (compositor.commit_count > 1) {
         if (find("wl_callback")) |callback| send(callback, 0, &.{.{ .number = 0 }});
     }
+}
+
+fn torment() void {
+    const commit_count = compositor.commit_count;
+    if (find("wp_fractional_scale_v1")) |scale| {
+        const number = hostile_scales[commit_count % hostile_scales.len];
+        send(scale, 0, &.{.{ .number = number }});
+    }
+    compositor.width = hostile_sizes[commit_count % hostile_sizes.len];
+    if (commit_count > 0) compositor.configures = true;
 }
 
 fn announce(registry: *Proxy) void {

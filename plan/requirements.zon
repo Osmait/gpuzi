@@ -70,7 +70,7 @@
         },
         .{
             .id = "A5",
-            .verification = .{ .pending = .{ .phase = 2, .checks = .{"simulation.queue.bounded_turn"} } },
+            .verification = .{ .automatic = .{"simulation.queue.bounded_turn"} },
         },
         .{
             .id = "A6",
@@ -111,11 +111,17 @@
         },
         .{
             .id = "A13",
-            .verification = .{ .pending = .{ .phase = 2, .checks = .{"simulation.gpu.device_lost_recovers"} } },
+            .verification = .{ .automatic = .{
+                "simulation.gpu.device_lost_recovers",
+                "test.runtime.loop: after a lost device the last scene is drawn again, also in a still app",
+                "test.faults.faults: an app recovers from a device or a surface lost in any call",
+                "test.faults.faults: a device lost again while recovering is recovered too",
+                "test.faults.faults: a device that is always lost is an error, after a few attempts",
+            } },
         },
         .{
             .id = "A14",
-            .verification = .{ .pending = .{ .phase = 2, .checks = .{"simulation.queue.overload_resets_input"} } },
+            .verification = .{ .automatic = .{"simulation.queue.overload_resets_input"} },
         },
         .{
             .id = "A15",
@@ -176,7 +182,10 @@
         },
         .{
             .id = "T20",
-            .verification = .{ .pending = .{ .phase = 2, .checks = .{"simulation.queue.hostile_input"} } },
+            .verification = .{ .automatic = .{
+                "simulation.queue.hostile_input",
+                "test.faults.faults: a compositor that sends nonsense does not stop the app",
+            } },
         },
         .{
             .id = "T21",

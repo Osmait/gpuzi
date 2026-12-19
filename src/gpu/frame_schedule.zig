@@ -4,6 +4,9 @@
 //! Three things are heard about a frame after it is submitted: the GPU finished drawing it
 //! (`rendered`), the compositor took it (`taken`) and its image was given back (`released`). They
 //! come from different places, so nothing here may depend on their order.
+//!
+//! The device may be lost at any moment (A13). Then everything that lived in it is forgotten. Only
+//! the compositor still owes an answer for the frames it has not taken.
 
 const std = @import("std");
 const stdx = @import("stdx");
@@ -12,6 +15,9 @@ const assert = stdx.assert;
 /// Also the most that may wait for the compositor. ADR 0002 says why it sets the pace.
 pub const frames_in_flight = 2;
 pub const swapchains_max = 8;
+/// Recoveries in a row without one finished frame between them. A device that only works for an
+/// instant counts as one that does not work.
+pub const recoveries_max = 3;
 
 pub const Size = struct {
     width: u32,
@@ -31,6 +37,10 @@ pub const Step = union(enum) {
     create_swapchain: struct { index: u32, old: ?u32 },
     /// Answer with `submitted`, or with `swapchain_stale` if it could not be drawn.
     draw: Frame,
+    /// The device is lost. Say `recovery_started`, create everything again and say `recovered`.
+    recover,
+    /// The device was lost too many times in a row.
+    give_up,
 };
 
 const Swapchain = struct {
@@ -49,6 +59,9 @@ pub const FrameSchedule = struct {
     slots: [frames_in_flight]?u32 = @splat(null),
     slot_next: u32 = 0,
     waiting_count: u32 = 0,
+    lost: bool = false,
+    /// Since the GPU last finished a frame.
+    recovery_count: u32 = 0,
 
     pub fn init(window: Size) FrameSchedule {
         return .{ .window = window };
@@ -60,6 +73,10 @@ pub const FrameSchedule = struct {
 
     /// What to do now to show a new frame. Asking again without doing it gives the same answer.
     pub fn next(schedule: *const FrameSchedule) Step {
+        // Before anything else, because the rest talks about things that no longer exist.
+        if (schedule.lost) {
+            return if (schedule.recovery_count < recoveries_max) .recover else .give_up;
+        }
         if (schedule.window.is_empty()) return .wait;
         // Waiting first, so a fast resize does not create swapchains that nobody will see.
         if (schedule.waiting_count == frames_in_flight) return .wait;
@@ -78,6 +95,7 @@ pub const FrameSchedule = struct {
     }
 
     pub fn swapchain_created(schedule: *FrameSchedule, index: u32) void {
+        assert(!schedule.lost);
         assert(!schedule.window.is_empty());
         assert(schedule.swapchains[index].state == .free);
         assert(schedule.swapchains[index].frames_held == 0);
@@ -120,6 +138,36 @@ pub const FrameSchedule = struct {
         const index = schedule.slots[slot].?;
         schedule.slots[slot] = null;
         schedule.swapchains[index].frames_rendering -= 1;
+        // The device works. Asking for less would let one that dies on every frame go on forever.
+        schedule.recovery_count = 0;
+    }
+
+    /// Whether the GPU still works on some frame, which is when it can be lost unnoticed.
+    pub fn is_rendering(schedule: *const FrameSchedule) bool {
+        for (schedule.slots) |slot| if (slot != null) return true;
+        return false;
+    }
+
+    /// Some call said so. From here until `recovered` nothing may be drawn.
+    pub fn device_lost(schedule: *FrameSchedule) void {
+        schedule.lost = true;
+    }
+
+    /// Before trying, so that a recovery that fails counts too.
+    pub fn recovery_started(schedule: *FrameSchedule) void {
+        assert(schedule.lost);
+        assert(schedule.recovery_count < recoveries_max);
+        schedule.recovery_count += 1;
+    }
+
+    /// Everything was created again, and nothing of what existed before is left.
+    pub fn recovered(schedule: *FrameSchedule) void {
+        assert(schedule.lost);
+        schedule.* = .{
+            .window = schedule.window,
+            .waiting_count = schedule.waiting_count,
+            .recovery_count = schedule.recovery_count,
+        };
     }
 
     /// The compositor took a frame, or dropped it for a newer one.
@@ -136,6 +184,8 @@ pub const FrameSchedule = struct {
 
     /// A swapchain that nobody uses any more. The caller destroys it before asking again.
     pub fn reclaim(schedule: *FrameSchedule) ?u32 {
+        // The recovery destroys all of them, whoever used them.
+        if (schedule.lost) return null;
         for (&schedule.swapchains, 0..) |*swapchain, index| {
             if (swapchain.state != .retired) continue;
             if (swapchain.frames_rendering > 0) continue;
@@ -164,4 +214,34 @@ test "frame schedule: a window without size draws nothing" {
     try std.testing.expectEqual(.wait, std.meta.activeTag(schedule.next()));
     schedule.resize(.{ .width = 1, .height = 1 });
     try std.testing.expectEqual(.create_swapchain, std.meta.activeTag(schedule.next()));
+}
+
+test "frame schedule: a lost device is recovered a few times, and then no more" {
+    var schedule: FrameSchedule = .init(.{ .width = 1, .height = 1 });
+    schedule.swapchain_created(schedule.next().create_swapchain.index);
+    schedule.submitted(schedule.next().draw);
+    for (0..recoveries_max) |_| {
+        schedule.device_lost();
+        try std.testing.expectEqual(.recover, std.meta.activeTag(schedule.next()));
+        schedule.recovery_started();
+        schedule.recovered();
+        // The frame that the compositor had not taken is still on its way.
+        try std.testing.expectEqual(1, schedule.waiting_count);
+        try std.testing.expect(!schedule.is_rendering());
+    }
+    schedule.device_lost();
+    try std.testing.expectEqual(.give_up, std.meta.activeTag(schedule.next()));
+}
+
+test "frame schedule: one finished frame forgives the losses before it" {
+    var schedule: FrameSchedule = .init(.{ .width = 1, .height = 1 });
+    schedule.device_lost();
+    schedule.recovery_started();
+    schedule.recovered();
+    schedule.swapchain_created(schedule.next().create_swapchain.index);
+    const frame = schedule.next().draw;
+    schedule.submitted(frame);
+    try std.testing.expectEqual(1, schedule.recovery_count);
+    schedule.rendered(frame.slot);
+    try std.testing.expectEqual(0, schedule.recovery_count);
 }

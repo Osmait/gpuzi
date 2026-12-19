@@ -13,6 +13,12 @@ pub const Calls = struct {
     /// Set by the test before closing. From then on an error has nobody to go to.
     closing: bool = false,
     failed_while_closing: bool = false,
+    /// The last call that said first that the device or the surface is lost.
+    lost: ?[]const u8 = null,
+    lost_while_closing: bool = false,
+    /// Set by the test once the app runs. Before that a loss is an error like any other.
+    running: bool = false,
+    lost_while_starting: bool = false,
     /// The first call that got an object that does not exist.
     misuse: ?[]const u8 = null,
 };

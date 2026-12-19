@@ -1,0 +1,642 @@
+//! Drives the real loop and its queue with everything a hostile outside may say, and compares what
+//! the app is told with a model. The model keeps a plain list of what the app has still to hear,
+//! and works out the rules of ADR 0013 from that list alone. It shares no code with the queue.
+
+const std = @import("std");
+const gpu = @import("gpu");
+const platform = @import("platform");
+const runtime = @import("runtime");
+const scene = @import("scene");
+const stdx = @import("stdx");
+
+/// What the model expects of the queue, written here again on purpose.
+const side_max = 16_384;
+const scale_120_max = 3_840;
+const coordinate_max = 8_388_608;
+const button_first = 0x110;
+const button_last = 0x117;
+const key_last = 767;
+
+/// A place as a trace can write it, with the numbers that are not numbers by name.
+const Place = struct {
+    x: i32 = 0,
+    y: i32 = 0,
+    nature: enum { plain, nan, infinite, far, smallest } = .plain,
+
+    fn point(place: Place) platform.Point {
+        return .{
+            .x = switch (place.nature) {
+                .plain => @floatFromInt(place.x),
+                .nan => std.math.nan(f32),
+                .infinite => -std.math.inf(f32),
+                .far => std.math.floatMax(f32),
+                .smallest => std.math.floatTrueMin(f32),
+            },
+            .y = @floatFromInt(place.y),
+        };
+    }
+
+    /// What the app should hear, or null when it is nowhere.
+    fn expected(place: Place) ?platform.Point {
+        return switch (place.nature) {
+            .nan, .infinite => null,
+            .far => .{ .x = coordinate_max, .y = place.point().y },
+            .plain, .smallest => place.point(),
+        };
+    }
+};
+
+const Offer = union(enum) {
+    geometry: platform.Geometry,
+    frame_taken,
+    close,
+    enter: Place,
+    move: Place,
+    leave,
+    scroll: Place,
+    button_down: u32,
+    button_up: u32,
+    focus,
+    unfocus,
+    key_down: u32,
+    key_up: u32,
+    reset: Place,
+};
+
+/// Something the app has still to hear.
+const Waiting = struct {
+    time_ns: u64,
+    what: union(enum) { geometry: platform.Geometry, frame_taken, close, input: platform.Input },
+};
+
+/// What is held, as plain lists of numbers.
+const Held = struct {
+    pointer: ?platform.Point = null,
+    focused: bool = false,
+    buttons: std.ArrayList(u32) = .empty,
+    keys: std.ArrayList(u32) = .empty,
+
+    fn count(held: *const Held) u64 {
+        return held.buttons.items.len + held.keys.items.len;
+    }
+
+    fn release_all(held: *Held) void {
+        held.buttons.clearRetainingCapacity();
+        held.keys.clearRetainingCapacity();
+    }
+};
+
+fn position_of(list: []const u32, code: u32) ?usize {
+    return std.mem.indexOfScalar(u32, list, code);
+}
+
+/// A window that only lives in the trace, which speaks for it.
+const SimulatedWindow = struct {
+    queue: *platform.EventQueue,
+    slept_with_work: bool = false,
+
+    pub fn wait(window: *SimulatedWindow, timeout_ms: ?u31) !void {
+        if (window.queue.count > 0 and timeout_ms != 0) window.slept_with_work = true;
+    }
+
+    pub fn prepare_commit(_: *SimulatedWindow) !void {}
+
+    pub fn commit(_: *SimulatedWindow) void {}
+};
+
+const SimulatedLoop = runtime.Loop(SimulatedWindow, gpu.Recorder);
+
+/// The app and everything under it. In one place, because the parts point to each other.
+const App = struct {
+    queue: platform.EventQueue,
+    window: SimulatedWindow,
+    target: gpu.Recorder,
+    content: scene.Scene,
+    loop: SimulatedLoop,
+    /// What it heard in this turn. The list has room for one turn.
+    heard: std.ArrayList(Waiting) = .empty,
+    draw_count: u32 = 0,
+    drawn: platform.Geometry = first_geometry,
+    reacts: bool = false,
+    holds_after_reset: bool = false,
+
+    fn receive(context: *anyopaque, event: runtime.InputEvent) runtime.Reaction {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.heard.appendAssumeCapacity(.{
+            .time_ns = event.time_ns,
+            .what = .{ .input = event.input },
+        });
+        if (event.input == .reset and holds_something(event.state)) app.holds_after_reset = true;
+        return if (app.reacts) .changed else .same;
+    }
+
+    fn draw(
+        context: *anyopaque,
+        frame: runtime.Frame,
+        _: *scene.Scene,
+    ) error{SceneFull}!runtime.Wish {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.draw_count += 1;
+        app.drawn = frame.geometry;
+        return .rest;
+    }
+};
+
+/// Asks one by one, because a count could be wrong.
+fn holds_something(state: *const platform.InputState) bool {
+    for (0..key_last + 1) |code| {
+        if (state.holds_key(@fromBackingInt(@as(u32, @intCast(code))))) return true;
+    }
+    for (button_first..button_last + 1) |code| {
+        if (state.holds_button(@fromBackingInt(@as(u32, @intCast(code))))) return true;
+    }
+    return false;
+}
+
+const first_geometry: platform.Geometry = .{
+    .size = .{ .width = 4, .height = 4 },
+    .scale_120 = 120,
+};
+
+pub const QueueSystem = struct {
+    pub const name = "queue";
+    /// What a passing run proves. Each one has a fault in `tests/faults.zon` that breaks it.
+    pub const checks = [_][]const u8{
+        "bounded_turn",
+        "overload_resets_input",
+        "hostile_input",
+    };
+    pub const Event = union(enum) {
+        offer: struct { time_ns: u64, what: Offer },
+        /// Keys that go down one after another, more than fit.
+        flood: struct { key_first: u32, count: u32 },
+        /// Whether the app wants a frame after each input.
+        reacts: bool,
+        turn,
+        /// As many turns as it takes to hear everything.
+        settle,
+        /// Another app, since the last one was closed.
+        restart,
+    };
+    pub const Options = struct { events_max: u32, events_per_turn: u32 };
+    pub const Situation = enum {
+        move_merged,
+        move_not_merged,
+        geometry_replaced,
+        overloaded,
+        lost_after_overload,
+        released_by_reset,
+        released_when_full,
+        closed_when_full,
+        turn_left_events,
+        frame_with_events_left,
+        time_went_back,
+        nowhere,
+        unknown_code,
+        release_without_press,
+        double_press,
+        closed_with_events_left,
+        frame_taken_for_nothing,
+        zero_scale,
+    };
+
+    app: *App,
+    options: Options,
+    waiting: std.ArrayList(Waiting) = .empty,
+    /// Once the app has heard everything that waits.
+    held: Held = .{},
+    /// As the app knows it now.
+    known: Held = .{},
+    time_last_ns: u64 = 0,
+    geometry: platform.Geometry = first_geometry,
+    needs_frame: bool = true,
+    frame_pending: bool = false,
+    closed: bool = false,
+    situations: *std.EnumArray(Situation, u64),
+
+    pub fn random_options(prng: *stdx.Prng) Options {
+        return .{
+            .events_max = prng.between(platform.EventQueue.events_min, 48),
+            .events_per_turn = prng.between(1, 12),
+        };
+    }
+
+    pub fn init(
+        arena: std.mem.Allocator,
+        options: Options,
+        situations: *std.EnumArray(Situation, u64),
+    ) !QueueSystem {
+        const app = try arena.create(App);
+        app.* = .{
+            .queue = try .init(arena, options.events_max),
+            .window = .{ .queue = &app.queue },
+            .target = try .init(arena, .{ .width = 4, .height = 4 }, 1),
+            .content = try .init(arena, 1),
+            .loop = .{
+                .window = &app.window,
+                .queue = &app.queue,
+                .target = &app.target,
+                .content = &app.content,
+                .background = .transparent,
+                .geometry = first_geometry,
+                .events_per_turn = options.events_per_turn,
+            },
+        };
+        // Far more than one turn, so that a turn without a limit is seen and not only a crash.
+        try app.heard.ensureTotalCapacity(arena, options.events_max);
+        return .{ .app = app, .options = options, .situations = situations };
+    }
+
+    pub fn random_event(system: *const QueueSystem, prng: *stdx.Prng) Event {
+        if (system.closed and prng.chance(50)) return .restart;
+        return switch (prng.below(100)) {
+            0...69 => .{ .offer = .{
+                .time_ns = random_time(system.time_last_ns, prng),
+                .what = random_offer(prng),
+            } },
+            70...73 => .{ .flood = .{ .key_first = prng.below(800), .count = prng.below(60) } },
+            74...75 => .{ .reacts = prng.chance(50) },
+            76...96 => .turn,
+            else => .settle,
+        };
+    }
+
+    fn random_time(last_ns: u64, prng: *stdx.Prng) u64 {
+        if (prng.chance(5)) return prng.below(100);
+        // Not the largest number, after which time would stand still for the rest of the run.
+        return last_ns + prng.below(1_000);
+    }
+
+    fn random_offer(prng: *stdx.Prng) Offer {
+        return switch (prng.below(100)) {
+            0...9 => .{ .geometry = random_geometry(prng) },
+            10...19 => .frame_taken,
+            20 => .close,
+            21...29 => .{ .enter = random_place(prng) },
+            30...49 => .{ .move = random_place(prng) },
+            50...51 => .leave,
+            52...56 => .{ .scroll = random_place(prng) },
+            57...65 => .{ .button_down = random_button(prng) },
+            66...73 => .{ .button_up = random_button(prng) },
+            74...79 => .focus,
+            80 => .unfocus,
+            81...90 => .{ .key_down = random_key(prng) },
+            91...98 => .{ .key_up = random_key(prng) },
+            else => .{ .reset = random_place(prng) },
+        };
+    }
+
+    fn random_geometry(prng: *stdx.Prng) platform.Geometry {
+        return .{
+            .size = .{ .width = random_length(prng), .height = random_length(prng) },
+            .scale_120 = if (prng.chance(80)) 120 else random_length(prng),
+        };
+    }
+
+    fn random_length(prng: *stdx.Prng) u32 {
+        return switch (prng.below(10)) {
+            0 => 0,
+            1 => std.math.maxInt(u32),
+            2 => side_max + prng.below(3) - 1,
+            3 => scale_120_max + prng.below(3) - 1,
+            else => prng.between(1, 4),
+        };
+    }
+
+    fn random_place(prng: *stdx.Prng) Place {
+        const natures = std.enums.values(@FieldType(Place, "nature"));
+        return .{
+            .x = @as(i32, @intCast(prng.below(9))) - 4,
+            .y = @as(i32, @intCast(prng.below(9))) - 4,
+            .nature = if (prng.chance(90)) .plain else natures[prng.below(natures.len)],
+        };
+    }
+
+    fn random_button(prng: *stdx.Prng) u32 {
+        if (prng.chance(5)) return @truncate(prng.next());
+        return prng.between(button_first - 1, button_last + 1);
+    }
+
+    fn random_key(prng: *stdx.Prng) u32 {
+        if (prng.chance(5)) return @truncate(prng.next());
+        if (prng.chance(5)) return prng.between(key_last - 1, key_last + 1);
+        return prng.below(6);
+    }
+
+    pub fn simpler(event: Event) ?Event {
+        return switch (event) {
+            .flood => |flood| if (flood.count == 0) null else .{ .flood = .{
+                .key_first = flood.key_first,
+                .count = flood.count - 1,
+            } },
+            else => null,
+        };
+    }
+
+    pub fn apply(system: *QueueSystem, arena: std.mem.Allocator, event: Event) !u64 {
+        switch (event) {
+            .offer => |offer| try system.offer_one(arena, offer.time_ns, offer.what),
+            .flood => |flood| for (0..flood.count) |offset| {
+                const key = flood.key_first +% @as(u32, @intCast(offset));
+                try system.offer_one(arena, system.time_last_ns, .{ .key_down = key });
+            },
+            .reacts => |reacts| system.app.reacts = reacts,
+            .turn => try system.turn(arena),
+            .settle => for (0..system.options.events_max) |_| {
+                if (system.waiting.items.len == 0) break;
+                try system.turn(arena);
+            } else if (system.waiting.items.len > 0 and !system.closed) return error.NeverSettles,
+            .restart => {
+                system.* = try .init(arena, system.options, system.situations);
+            },
+        }
+        return system.waiting.items.len << 32 | system.known.count() << 16 | system.app.draw_count;
+    }
+
+    /// The real queue and the model hear the same.
+    fn offer_one(
+        system: *QueueSystem,
+        arena: std.mem.Allocator,
+        time_ns: u64,
+        offer: Offer,
+    ) !void {
+        system.app.queue.push(time_ns, to_event(offer));
+        if (time_ns < system.time_last_ns) system.note(.time_went_back);
+        system.time_last_ns = @max(system.time_last_ns, time_ns);
+        switch (offer) {
+            .geometry => |geometry| {
+                if (geometry.scale_120 == 0) return system.note(.zero_scale);
+                try system.expect_single(arena, .{ .geometry = .{
+                    .size = .{
+                        .width = @min(geometry.size.width, side_max),
+                        .height = @min(geometry.size.height, side_max),
+                    },
+                    .scale_120 = @min(geometry.scale_120, scale_120_max),
+                } });
+            },
+            .frame_taken => try system.expect_single(arena, .frame_taken),
+            .close => {
+                if (system.room_left() == 0) system.note(.closed_when_full);
+                try system.expect_single(arena, .close);
+            },
+            else => {
+                const input = system.understand(offer) orelse return;
+                try system.expect_input(arena, input);
+            },
+        }
+        if (system.waiting.items.len != system.app.queue.count) return error.QueueCountDiffers;
+    }
+
+    fn note(system: *QueueSystem, situation: Situation) void {
+        system.situations.getPtr(situation).* += 1;
+    }
+
+    fn to_event(offer: Offer) platform.Event {
+        return .{ .input = switch (offer) {
+            .geometry => |geometry| return .{ .geometry = geometry },
+            .frame_taken => return .frame_taken,
+            .close => return .close_requested,
+            .enter => |place| .{ .pointer_entered = place.point() },
+            .move => |place| .{ .pointer_moved = place.point() },
+            .leave => .pointer_left,
+            .scroll => |place| .{ .scrolled = place.point() },
+            .button_down => |code| .{ .button_pressed = @fromBackingInt(code) },
+            .button_up => |code| .{ .button_released = @fromBackingInt(code) },
+            .focus => .focus_gained,
+            .unfocus => .focus_lost,
+            .key_down => |code| .{ .key_pressed = @fromBackingInt(code) },
+            .key_up => |code| .{ .key_released = @fromBackingInt(code) },
+            .reset => |place| .{ .reset = .{
+                .lost_count = 1,
+                .pointer = place.point(),
+                .focused = true,
+            } },
+        } };
+    }
+
+    /// What the offer means after everything that waits. Null when it means nothing.
+    fn understand(system: *QueueSystem, offer: Offer) ?platform.Input {
+        const held = &system.held;
+        const inside = held.pointer != null;
+        switch (offer) {
+            .enter, .move, .scroll => |place| {
+                const point = place.expected() orelse {
+                    system.note(.nowhere);
+                    return null;
+                };
+                if (offer == .enter and !inside) return .{ .pointer_entered = point };
+                if (!inside) return null;
+                if (offer == .scroll) return .{ .scrolled = point };
+                return .{ .pointer_moved = point };
+            },
+            .leave => return if (inside) .pointer_left else null,
+            .focus => return if (held.focused) null else .focus_gained,
+            .unfocus => return if (held.focused) .focus_lost else null,
+            .button_down, .key_down => |code| {
+                const is_key = offer == .key_down;
+                const last: u32 = if (is_key) key_last else button_last;
+                if (code > last or (!is_key and code < button_first)) {
+                    system.note(.unknown_code);
+                    return null;
+                }
+                if (!(if (is_key) held.focused else inside)) return null;
+                const list = if (is_key) held.keys.items else held.buttons.items;
+                if (position_of(list, code) != null) {
+                    system.note(.double_press);
+                    return null;
+                }
+                return to_event(offer).input;
+            },
+            .button_up, .key_up => |code| {
+                const list = if (offer == .key_up) held.keys.items else held.buttons.items;
+                if (position_of(list, code) != null) return to_event(offer).input;
+                system.note(.release_without_press);
+                return null;
+            },
+            .reset => |place| return .{ .reset = .{
+                .lost_count = 1,
+                .pointer = place.expected(),
+                .focused = true,
+            } },
+            .geometry, .frame_taken, .close => unreachable,
+        }
+    }
+
+    fn expect_single(
+        system: *QueueSystem,
+        arena: std.mem.Allocator,
+        what: @FieldType(Waiting, "what"),
+    ) !void {
+        for (system.waiting.items) |*other| {
+            if (std.meta.activeTag(other.what) != std.meta.activeTag(what)) continue;
+            if (what == .geometry) system.note(.geometry_replaced);
+            other.what = what;
+            return;
+        }
+        try system.waiting.append(arena, .{ .time_ns = system.time_last_ns, .what = what });
+    }
+
+    fn expect_input(
+        system: *QueueSystem,
+        arena: std.mem.Allocator,
+        input: platform.Input,
+    ) !void {
+        const waiting = &system.waiting;
+        for (waiting.items) |*other| {
+            if (other.what != .input or other.what.input != .reset) continue;
+            system.note(.lost_after_overload);
+            try change(&system.held, arena, input);
+            system.held.release_all();
+            other.what.input.reset.lost_count += 1;
+            other.what.input.reset.pointer = system.held.pointer;
+            other.what.input.reset.focused = system.held.focused;
+            return;
+        }
+        if (input == .pointer_moved and waiting.items.len > 0) {
+            const last = &waiting.items[waiting.items.len - 1];
+            if (last.what == .input and last.what.input == .pointer_moved) {
+                system.note(.move_merged);
+                system.held.pointer = input.pointer_moved;
+                last.* = .{ .time_ns = system.time_last_ns, .what = .{ .input = input } };
+                return;
+            }
+            system.note(.move_not_merged);
+        }
+        const is_release = input == .key_released or input == .button_released;
+        if (is_release and system.room_left() == 0) system.note(.released_when_full);
+        const held_before = system.held.count();
+        try change(&system.held, arena, input);
+        const entry: Waiting = .{ .time_ns = system.time_last_ns, .what = .{ .input = input } };
+        try waiting.append(arena, entry);
+        if (input == .reset or system.room_left() >= 0) return;
+        // It does not fit. What the app gets in its place is the truth after it.
+        if (is_release) return error.NoRoomForRelease;
+        system.note(.overloaded);
+        if (held_before > 0) system.note(.released_by_reset);
+        system.held.release_all();
+        waiting.items[waiting.items.len - 1].what = .{ .input = .{ .reset = .{
+            .lost_count = 1,
+            .pointer = system.held.pointer,
+            .focused = system.held.focused,
+        } } };
+    }
+
+    /// Places that nobody took and that are not kept for a release, the size, the frame, the close
+    /// and the reset. Below zero when one of those would have to give up its place.
+    fn room_left(system: *const QueueSystem) i64 {
+        var kept: u64 = system.held.count() + 4;
+        for (system.waiting.items) |other| {
+            const is_single = other.what != .input or other.what.input == .reset;
+            kept -= @intFromBool(is_single);
+        }
+        const places: i64 = system.options.events_max;
+        return places - @as(i64, @intCast(system.waiting.items.len + kept));
+    }
+
+    fn change(held: *Held, arena: std.mem.Allocator, input: platform.Input) !void {
+        switch (input) {
+            .pointer_entered, .pointer_moved => |point| held.pointer = point,
+            .pointer_left => {
+                held.pointer = null;
+                held.buttons.clearRetainingCapacity();
+            },
+            .button_pressed => |button| try held.buttons.append(arena, @backingInt(button)),
+            .button_released => |button| {
+                const index = position_of(held.buttons.items, @backingInt(button));
+                _ = held.buttons.swapRemove(index orelse return error.ReleasedWithoutPress);
+            },
+            .scrolled => {},
+            .focus_gained => held.focused = true,
+            .focus_lost => {
+                held.focused = false;
+                held.keys.clearRetainingCapacity();
+            },
+            .key_pressed => |key| try held.keys.append(arena, @backingInt(key)),
+            .key_released => |key| {
+                const index = position_of(held.keys.items, @backingInt(key));
+                _ = held.keys.swapRemove(index orelse return error.ReleasedWithoutPress);
+            },
+            .reset => |reset| {
+                held.release_all();
+                held.pointer = reset.pointer;
+                held.focused = reset.focused;
+            },
+        }
+    }
+
+    fn turn(system: *QueueSystem, arena: std.mem.Allocator) !void {
+        if (system.closed) return;
+        const app = system.app;
+        const count_before = app.queue.count;
+        const draws_before = app.draw_count;
+        app.heard.clearRetainingCapacity();
+        try app.loop.step(.{ .context = app, .draw = &App.draw, .input = &App.receive });
+        if (app.window.slept_with_work) return error.SleptWithEventsWaiting;
+        if (app.holds_after_reset) return error.HeldAfterReset;
+        if (count_before - app.queue.count > system.options.events_per_turn) {
+            return error.TurnWithoutEnd;
+        }
+        try system.hear(arena);
+        try system.check_frame(app.draw_count - draws_before);
+        try system.check_state();
+        if (system.waiting.items.len == 0) return;
+        system.note(if (system.closed) .closed_with_events_left else .turn_left_events);
+    }
+
+    /// Goes through what one turn should have handled, next to what the app heard.
+    fn hear(system: *QueueSystem, arena: std.mem.Allocator) !void {
+        const heard = system.app.heard.items;
+        var heard_count: u32 = 0;
+        for (0..system.options.events_per_turn) |_| {
+            if (system.waiting.items.len == 0 or system.closed) break;
+            const expected = system.waiting.orderedRemove(0);
+            switch (expected.what) {
+                .geometry => |geometry| {
+                    system.geometry = geometry;
+                    system.needs_frame = true;
+                },
+                .frame_taken => {
+                    if (!system.frame_pending) system.note(.frame_taken_for_nothing);
+                    system.frame_pending = false;
+                },
+                .close => system.closed = true,
+                .input => |input| {
+                    if (heard_count == heard.len) return error.InputNotTold;
+                    if (!std.meta.eql(expected, heard[heard_count])) return error.ToldWrong;
+                    heard_count += 1;
+                    try change(&system.known, arena, input);
+                    if (system.app.reacts) system.needs_frame = true;
+                },
+            }
+        }
+        if (heard_count != heard.len) return error.ToldTooMuch;
+    }
+
+    /// Events that are left never hold back a frame, and a frame never comes without a reason.
+    fn check_frame(system: *QueueSystem, draw_count: u32) !void {
+        const size = system.geometry.size;
+        const has_size = size.width > 0 and size.height > 0;
+        const draws = has_size and system.needs_frame and !system.frame_pending and !system.closed;
+        if (draw_count > @intFromBool(draws)) return error.DrewWithoutReason;
+        if (draw_count < @intFromBool(draws)) return error.FrameHeldBack;
+        if (!draws) return;
+        if (!std.meta.eql(system.app.drawn, system.geometry)) return error.DrewWithWrongGeometry;
+        system.needs_frame = false;
+        system.frame_pending = true;
+        if (system.waiting.items.len > 0) system.note(.frame_with_events_left);
+    }
+
+    fn check_state(system: *const QueueSystem) !void {
+        const state = &system.app.loop.input;
+        const known = &system.known;
+        if (!std.meta.eql(state.pointer, known.pointer)) return error.PointerDiffers;
+        if (state.focused != known.focused) return error.FocusDiffers;
+        if (state.held_count != known.count()) return error.HeldDiffers;
+        for (known.keys.items) |code| {
+            if (!state.holds_key(@fromBackingInt(code))) return error.HeldDiffers;
+        }
+        for (known.buttons.items) |code| {
+            if (!state.holds_button(@fromBackingInt(code))) return error.HeldDiffers;
+        }
+    }
+};

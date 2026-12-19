@@ -10,6 +10,9 @@ const assert = stdx.assert;
 
 /// While the GPU works, its fences are asked again this often. They cannot wake up `wait`.
 const fence_interval_ms = 1;
+/// More than an app gets between two frames, and few enough that handling them does not delay the
+/// next one. What is left waits in the queue, and the next turn starts with it (A5).
+pub const events_per_turn_max = 256;
 
 pub const Frame = struct {
     /// When the last event arrived. The only clock an app has.
@@ -24,10 +27,28 @@ pub const Wish = enum {
     animate,
 };
 
-/// What the app draws. `context` is whatever it needs to do so.
+pub const Reaction = enum {
+    /// The app looks as before, so there is nothing to draw.
+    same,
+    /// Something that can be seen changed.
+    changed,
+};
+
+/// One thing that happened, in the order in which it happened.
+pub const InputEvent = struct {
+    time_ns: u64,
+    input: platform.Input,
+    /// What is held after it.
+    state: *const platform.InputState,
+};
+
+/// What the app draws and how it reacts. `context` is whatever it needs to do so.
 pub const View = struct {
     context: *anyopaque,
+    /// Also called to draw the last scene again when the graphics device was lost.
     draw: *const fn (*anyopaque, Frame, *scene.Scene) error{SceneFull}!Wish,
+    /// Null for an app that only shows something.
+    input: ?*const fn (*anyopaque, InputEvent) Reaction = null,
 };
 
 pub const Times = struct { cpu_ns: u64, gpu_ns: ?u64 };
@@ -43,7 +64,12 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         background: scene.Color,
         /// For measuring. The clock is read only when this is set.
         on_frame: ?*const fn (Times) void = null,
+        events_per_turn: u32 = events_per_turn_max,
         now_ns: u64 = 0,
+        /// The last one taken from the queue, which the window may already have changed again.
+        geometry: platform.Geometry,
+        /// The same for the buttons and the keys.
+        input: platform.InputState = .{},
         /// From showing a frame until the compositor takes it.
         frame_pending: bool = false,
         needs_frame: bool = true,
@@ -53,39 +79,60 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             while (!loop.closing) try loop.step(view);
         }
 
-        /// Waits for something to happen and reacts to it. At most one frame.
+        /// Waits for something to happen and reacts to it: a limited number of events, and then at
+        /// most one frame, also when there are events left.
         pub fn step(loop: *Self, view: View) !void {
+            assert(loop.events_per_turn > 0);
             try loop.window.wait(loop.patience());
-            while (loop.queue.pop()) |entry| {
+            for (0..loop.events_per_turn) |_| {
+                const entry = loop.queue.pop() orelse break;
+                assert(entry.time_ns >= loop.now_ns);
                 loop.now_ns = entry.time_ns;
-                loop.handle(entry.event);
+                loop.handle(view, entry.event);
+                // What came after closing was for a window that is no longer there.
+                if (loop.closing) return;
             }
-            if (loop.closing) return;
-            if (!loop.needs_frame) return;
             if (loop.frame_pending) return;
-            try loop.draw(view);
+            if (loop.needs_frame) return loop.draw(view);
+            // Nobody else would notice that the last frame of a still app never got there.
+            if (loop.target.is_rendering()) loop.needs_frame = !try loop.target.check();
         }
 
         /// Null when only the compositor can bring something new.
         fn patience(loop: *const Self) ?u31 {
             if (loop.queue.count > 0) return 0;
-            if (loop.needs_frame and !loop.frame_pending) return fence_interval_ms;
+            if (loop.frame_pending) return null;
+            if (loop.needs_frame or loop.target.is_rendering()) return fence_interval_ms;
             return null;
         }
 
-        fn handle(loop: *Self, event: platform.Event) void {
+        fn handle(loop: *Self, view: View, event: platform.Event) void {
             switch (event) {
                 .geometry => |geometry| {
+                    loop.geometry = geometry;
                     loop.target.resize(to_pixels(geometry));
                     loop.needs_frame = true;
                 },
                 .frame_taken => {
-                    assert(loop.frame_pending);
+                    // Nobody asked, so it is not about a frame of ours.
+                    if (!loop.frame_pending) return;
                     loop.frame_pending = false;
                     loop.target.taken();
                 },
                 .close_requested => loop.closing = true,
+                .input => |input| loop.handle_input(view, input),
             }
+        }
+
+        fn handle_input(loop: *Self, view: View, input: platform.Input) void {
+            loop.input.apply(input);
+            const react = view.input orelse return;
+            const reaction = react(view.context, .{
+                .time_ns = loop.now_ns,
+                .input = input,
+                .state = &loop.input,
+            });
+            if (reaction == .changed) loop.needs_frame = true;
         }
 
         fn draw(loop: *Self, view: View) !void {
@@ -94,7 +141,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             loop.content.clear();
             const wish = try view.draw(view.context, .{
                 .time_ns = loop.now_ns,
-                .geometry = loop.window.geometry(),
+                .geometry = loop.geometry,
             }, loop.content);
             try loop.window.prepare_commit();
             loop.frame_pending = true;
@@ -120,7 +167,7 @@ pub fn to_pixels(geometry: platform.Geometry) gpu.Size {
 }
 
 const Harness = struct {
-    queue: platform.EventQueue = .{},
+    queue: platform.EventQueue = undefined,
     window: platform.HeadlessWindow = undefined,
     target: gpu.Recorder = undefined,
     content: scene.Scene = undefined,
@@ -128,17 +175,27 @@ const Harness = struct {
     draw_count: u32 = 0,
     shown_count: u32 = 0,
     last: ?Frame = null,
+    trouble: gpu.Recorder.Trouble = .window_changes,
+    trouble_count: u32 = 0,
+    recovery_count: u32 = 0,
+    events_per_turn: u32 = events_per_turn_max,
+    input_count: u32 = 0,
+    /// How many events the app had seen when it drew each of its first frames.
+    seen: [8]u32 = @splat(0),
 
     const TestLoop = Loop(platform.HeadlessWindow, gpu.Recorder);
 
-    fn run(harness: *Harness, loses_first: bool, script: []const platform.Moment) !void {
+    fn run(harness: *Harness, script: []const platform.Moment) !void {
         const allocator = std.testing.allocator;
         const start = wide(10);
+        harness.queue = try .init(allocator, 64);
+        defer harness.queue.deinit(allocator);
         harness.content = try .init(allocator, 4);
         defer harness.content.deinit(allocator);
         harness.target = try .init(allocator, to_pixels(start), 4);
         defer harness.target.deinit(allocator);
-        harness.target.loses_next = loses_first;
+        harness.target.trouble = harness.trouble;
+        harness.target.trouble_count = harness.trouble_count;
         try harness.window.init(&harness.queue, .{ .geometry = start, .script = script });
         var loop: TestLoop = .{
             .window = &harness.window,
@@ -146,9 +203,12 @@ const Harness = struct {
             .target = &harness.target,
             .content = &harness.content,
             .background = .transparent,
+            .geometry = start,
+            .events_per_turn = harness.events_per_turn,
         };
-        try loop.run(.{ .context = harness, .draw = &draw });
-        harness.shown_count = harness.target.frame_count;
+        defer harness.shown_count = harness.target.frame_count;
+        defer harness.recovery_count = harness.target.recovery_count;
+        try loop.run(.{ .context = harness, .draw = &draw, .input = &receive });
         const last = harness.last orelse return error.NothingDrawn;
         // What was shown is what the app asked for, with the size it was told.
         try std.testing.expectEqual(1, harness.target.items().len);
@@ -159,6 +219,9 @@ const Harness = struct {
 
     fn draw(context: *anyopaque, frame: Frame, target: *scene.Scene) error{SceneFull}!Wish {
         const harness: *Harness = @ptrCast(@alignCast(context));
+        if (harness.draw_count < harness.seen.len) {
+            harness.seen[harness.draw_count] = harness.input_count;
+        }
         harness.draw_count += 1;
         harness.last = frame;
         const width: f32 = @floatFromInt(frame.geometry.size.width);
@@ -167,6 +230,15 @@ const Harness = struct {
             .color = .{ .red = 1, .green = 2, .blue = 3 },
         });
         return harness.wish;
+    }
+
+    fn receive(context: *anyopaque, event: InputEvent) Reaction {
+        const harness: *Harness = @ptrCast(@alignCast(context));
+        harness.input_count += 1;
+        return switch (event.input) {
+            .key_pressed => |key| if (event.state.holds_key(key)) .changed else .same,
+            else => .same,
+        };
     }
 };
 
@@ -180,7 +252,7 @@ test "loop: a still app draws once for each change and not more" {
     const script = quiet ++ [_]platform.Moment{
         .{ .time_ns = 9, .event = .{ .geometry = wide(30) } },
     } ++ @as([20]platform.Moment, @splat(.{ .time_ns = 9 }));
-    try harness.run(false, &script);
+    try harness.run(&script);
     try std.testing.expectEqual(30, harness.last.?.geometry.size.width);
     try std.testing.expectEqual(9, harness.last.?.time_ns);
     try std.testing.expectEqual(2, harness.draw_count);
@@ -190,7 +262,7 @@ test "loop: a still app draws once for each change and not more" {
 test "loop: an animation draws one frame for each one the screen takes" {
     var harness: Harness = .{ .wish = .animate };
     const script: [20]platform.Moment = @splat(.{ .time_ns = 5 });
-    try harness.run(false, &script);
+    try harness.run(&script);
     try std.testing.expectEqual(20, harness.draw_count);
 }
 
@@ -203,15 +275,76 @@ test "loop: nothing is drawn while the window has no size" {
     const script = hidden ++ [_]platform.Moment{
         .{ .time_ns = 1, .event = .{ .geometry = wide(7) } },
     };
-    try harness.run(false, &script);
+    try harness.run(&script);
     try std.testing.expectEqual(7, harness.last.?.geometry.size.width);
     try std.testing.expectEqual(1, harness.draw_count);
 }
 
 test "loop: a frame that was lost is drawn again, once" {
-    var harness: Harness = .{};
+    var harness: Harness = .{ .trouble_count = 1 };
     const script: [20]platform.Moment = @splat(.{ .time_ns = 5 });
-    try harness.run(true, &script);
+    try harness.run(&script);
     try std.testing.expectEqual(2, harness.draw_count);
     try std.testing.expectEqual(1, harness.shown_count);
+}
+
+test "loop: a turn handles a limited number of events, and draws before the rest" {
+    var harness: Harness = .{ .events_per_turn = 4 };
+    var script: [21]platform.Moment = @splat(.{ .time_ns = 5 });
+    script[0] = .{ .time_ns = 1, .event = .{ .input = .focus_gained }, .and_next = true };
+    for (script[1..11], 0..) |*moment, index| {
+        const key: platform.Key = @fromBackingInt(@as(u32, @intCast(index)));
+        moment.event = .{ .input = .{ .key_pressed = key } };
+        moment.and_next = index < 9;
+    }
+    try harness.run(&script);
+    try std.testing.expectEqual(11, harness.input_count);
+    // The first turn has the size and three events. The second frame waits until the compositor
+    // takes the first one, and by then all the events were seen.
+    try std.testing.expectEqualSlices(u32, &.{ 3, 11 }, harness.seen[0..2]);
+    try std.testing.expectEqual(2, harness.draw_count);
+}
+
+test "loop: input that changes nothing draws nothing" {
+    var harness: Harness = .{};
+    var script: [20]platform.Moment = @splat(.{ .time_ns = 5 });
+    script[10].event = .{ .input = .focus_gained };
+    try harness.run(&script);
+    try std.testing.expectEqual(1, harness.input_count);
+    try std.testing.expectEqual(1, harness.draw_count);
+}
+
+test "loop: after a lost device the last scene is drawn again, also in a still app" {
+    for ([_]gpu.Recorder.Trouble{ .device_lost, .device_lost_later }) |trouble| {
+        var harness: Harness = .{ .trouble = trouble, .trouble_count = 1 };
+        const script: [20]platform.Moment = @splat(.{ .time_ns = 5 });
+        try harness.run(&script);
+        try std.testing.expectEqual(1, harness.recovery_count);
+        try std.testing.expectEqual(2, harness.draw_count);
+        try std.testing.expectEqual(1, harness.shown_count);
+    }
+}
+
+test "loop: a device that is always lost is an error, not a loop without end" {
+    for ([_]gpu.Recorder.Trouble{ .device_lost, .device_lost_later }) |trouble| {
+        var harness: Harness = .{ .trouble = trouble, .trouble_count = 100 };
+        const script: [50]platform.Moment = @splat(.{ .time_ns = 5 });
+        try std.testing.expectError(error.DeviceLost, harness.run(&script));
+        try std.testing.expectEqual(3, harness.recovery_count);
+        try std.testing.expectEqual(0, harness.shown_count);
+    }
+}
+
+test "loop: a script that goes back in time and repeats itself does no harm" {
+    var harness: Harness = .{};
+    const script = [_]platform.Moment{
+        .{ .time_ns = 9, .event = .frame_taken, .and_next = true },
+        .{ .time_ns = 3, .event = .frame_taken },
+        .{ .time_ns = 0, .event = .{ .geometry = wide(std.math.maxInt(u32)) } },
+        .{ .time_ns = 8, .event = .close_requested, .and_next = true },
+        .{ .time_ns = 8, .event = .{ .input = .focus_gained } },
+    };
+    try harness.run(&script);
+    try std.testing.expectEqual(9, harness.last.?.time_ns);
+    try std.testing.expectEqual(0, harness.input_count);
 }

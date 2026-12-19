@@ -1,5 +1,8 @@
 //! Shows frames in a window. `FrameSchedule` decides; this file does it and reports back what the
 //! GPU and the compositor say through fences.
+//!
+//! When the device or the surface is lost, all of it is created again (A13). The caller only sees
+//! that a frame was lost, unless it keeps happening.
 
 const std = @import("std");
 const vk = @import("vulkan");
@@ -11,6 +14,7 @@ const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
 const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("frame_schedule.zig").Size;
 const color_range = @import("device.zig").color_range;
+const is_lost = @import("device.zig").is_lost;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
 const swapchains_max = @import("frame_schedule.zig").swapchains_max;
 const assert = stdx.assert;
@@ -40,11 +44,12 @@ const Swapchain = struct {
 };
 
 pub const Window = struct {
-    device: *const Device,
-    surface: vk.SurfaceKHR = .null,
-    format: vk.SurfaceFormatKHR,
+    device: *Device,
+    options: Options,
     schedule: FrameSchedule,
-    renderer: Renderer,
+    surface: vk.SurfaceKHR = .null,
+    format: vk.SurfaceFormatKHR = undefined,
+    renderer: ?Renderer = null,
     swapchains: [swapchains_max]Swapchain = @splat(.{}),
     acquired: [frames_in_flight]vk.Semaphore = @splat(.null),
     durations: [frames_in_flight]?u64 = @splat(null),
@@ -59,56 +64,87 @@ pub const Window = struct {
     /// A frame that has its image and only needs its content.
     pub const Started = struct { frame: Frame, image: u32 };
 
-    pub fn init(device: *const Device, options: Options) !Window {
-        const surface = try device.instance.createWaylandSurfaceKHR(&.{
-            .display = @ptrCast(device.display.?),
-            .surface = @ptrCast(options.surface),
-        }, null);
-        errdefer device.instance.destroySurfaceKHR(surface, null);
-        const format = try choose_format(device, surface);
+    /// `device` is replaced when it is lost, so nothing else may be built on it.
+    pub fn init(device: *Device, options: Options) !Window {
         var window: Window = .{
             .device = device,
-            .format = format,
-            .schedule = .init(options.size),
-            .renderer = try .init(device, format.format, options.primitives_max),
+            .options = options,
+            .schedule = .init(limited(device, options.size)),
         };
-        // The surface has its own cleanup until the end of this function.
-        errdefer window.deinit_objects();
-        for (&window.acquired) |*semaphore| {
-            semaphore.* = try device.handle.createSemaphore(&.{}, null);
-        }
-        window.surface = surface;
+        try window.create_objects();
         return window;
     }
 
-    /// The only place where waiting for the whole GPU is right.
+    /// The only place, with a recovery, where waiting for the whole GPU is right.
     pub fn deinit(window: *Window) void {
-        // After a lost device nothing is in use either, so closing goes on.
-        window.device.handle.deviceWaitIdle() catch {};
-        for (&window.swapchains) |*swapchain| {
-            for (swapchain.images[0..swapchain.image_count]) |*image| {
-                if (image.held) window.wait_released(image);
-            }
-            window.destroy_swapchain(swapchain);
-        }
-        window.deinit_objects();
-        window.device.instance.destroySurfaceKHR(window.surface, null);
+        // After a recovery that failed there may be no device, and then no objects either.
+        if (window.device.is_open) window.destroy_objects();
         window.* = undefined;
     }
 
-    fn deinit_objects(window: *Window) void {
-        for (window.acquired) |semaphore| window.device.handle.destroySemaphore(semaphore, null);
-        window.renderer.deinit();
+    fn create_objects(window: *Window) !void {
+        assert(window.renderer == null);
+        const device = window.device;
+        errdefer window.destroy_objects();
+        window.surface = try device.instance.createWaylandSurfaceKHR(&.{
+            .display = @ptrCast(device.options.display.?),
+            .surface = @ptrCast(window.options.surface),
+        }, null);
+        window.format = try choose_format(device, window.surface);
+        window.renderer = try .init(device, window.format.format, window.options.primitives_max);
+        for (&window.acquired) |*semaphore| {
+            semaphore.* = try device.handle.createSemaphore(&.{}, null);
+        }
     }
 
-    fn wait_released(window: *const Window, image: *const Image) void {
-        const fences = [_]vk.Fence{image.released};
-        // If it never comes, destroying is still the best that can be done while closing.
-        _ = window.device.handle.waitForFences(&fences, .true, acquire_wait_max_ns) catch {};
+    /// Also after a `create_objects` that stopped half way, and when there is nothing to destroy.
+    fn destroy_objects(window: *Window) void {
+        const handle = window.device.handle;
+        // After a lost device nothing is in use either, so closing goes on.
+        handle.deviceWaitIdle() catch {};
+        window.wait_released();
+        for (&window.swapchains) |*swapchain| window.destroy_swapchain(swapchain);
+        for (&window.acquired) |*semaphore| {
+            handle.destroySemaphore(semaphore.*, null);
+            semaphore.* = .null;
+        }
+        if (window.renderer) |*renderer| renderer.deinit();
+        window.renderer = null;
+        window.device.instance.destroySurfaceKHR(window.surface, null);
+        window.surface = .null;
+        window.durations = @splat(null);
+    }
+
+    fn wait_released(window: *const Window) void {
+        for (window.swapchains) |swapchain| {
+            for (swapchain.images[0..swapchain.image_count]) |image| {
+                if (!image.held) continue;
+                const fences = [_]vk.Fence{image.released};
+                const handle = window.device.handle;
+                // The others were waiting during the same second, so they get no more time. Then
+                // destroying them is still the best that can be done.
+                const result = handle.waitForFences(&fences, .true, acquire_wait_max_ns) catch
+                    return;
+                if (result != .success) return;
+            }
+        }
+    }
+
+    /// Creates everything again, from the connection to the device on. After a failure there may be
+    /// no device left, and trying again is still possible.
+    fn recover(window: *Window) !void {
+        window.schedule.recovery_started();
+        if (window.device.is_open) window.destroy_objects();
+        try window.device.reopen();
+        try window.create_objects();
+        window.schedule.recovered();
+        window.schedule.resize(limited(window.device, window.options.size));
     }
 
     pub fn resize(window: *Window, size: Size) void {
-        window.schedule.resize(size);
+        window.options.size = size;
+        // Without a device its limit is unknown. The recovery looks at the size again.
+        if (window.device.is_open) window.schedule.resize(limited(window.device, size));
     }
 
     /// The compositor took a frame.
@@ -118,9 +154,21 @@ pub const Window = struct {
 
     /// Null when there is nothing to do yet. Otherwise `finish` must follow.
     pub fn start(window: *Window) !?Started {
-        try window.listen();
+        return window.try_start() catch |failure| {
+            if (!is_lost(failure)) return failure;
+            // After too many losses in a row the caller has to know.
+            if (window.schedule.next() == .give_up) return failure;
+            window.schedule.device_lost();
+            return null;
+        };
+    }
+
+    fn try_start(window: *Window) !?Started {
+        if (!window.schedule.lost) try window.listen();
         for (0..attempts_max) |_| switch (window.schedule.next()) {
             .wait => return null,
+            .recover => try window.recover(),
+            .give_up => return error.DeviceLost,
             .create_swapchain => |request| {
                 const old = if (request.old) |index| window.swapchains[index].handle else .null;
                 window.create_swapchain(request.index, old) catch |failure| {
@@ -140,8 +188,23 @@ pub const Window = struct {
         return null;
     }
 
-    /// Returns false if the window changed too late and the frame will not be seen.
+    /// Returns false if the frame will not be seen, because the window changed too late or the
+    /// device was lost.
     pub fn finish(
+        window: *Window,
+        started: Started,
+        background: scene.Color,
+        content: []const scene.Primitive,
+    ) !bool {
+        assert(!window.schedule.lost);
+        return window.try_finish(started, background, content) catch |failure| {
+            if (!is_lost(failure)) return failure;
+            window.schedule.device_lost();
+            return false;
+        };
+    }
+
+    fn try_finish(
         window: *Window,
         started: Started,
         background: scene.Color,
@@ -150,7 +213,9 @@ pub const Window = struct {
         const frame = started.frame;
         const swapchain = &window.swapchains[frame.swapchain];
         const image = &swapchain.images[started.image];
-        try window.renderer.draw(frame.slot, .{
+        // Whatever happens next, the compositor was already promised a frame and will answer.
+        window.schedule.submitted(frame);
+        try window.renderer.?.draw(frame.slot, .{
             .image = image.handle,
             .view = image.view,
             .size = swapchain.size,
@@ -159,7 +224,6 @@ pub const Window = struct {
                 .signal = image.rendered,
             } },
         }, background, content);
-        window.schedule.submitted(frame);
         image.held = true;
         const present_fence: vk.SwapchainPresentFenceInfoEXT = .{
             .swapchain_count = 1,
@@ -182,6 +246,23 @@ pub const Window = struct {
         return true;
     }
 
+    /// Whether the GPU still works on a frame. While it does, ask `check` from time to time.
+    pub fn is_rendering(window: *const Window) bool {
+        return window.schedule.is_rendering();
+    }
+
+    /// Hears about the frames in progress. Returns false if the device was lost, and with it
+    /// perhaps what is on the screen.
+    pub fn check(window: *Window) !bool {
+        if (window.schedule.lost) return false;
+        window.listen() catch |failure| {
+            if (!is_lost(failure)) return failure;
+            window.schedule.device_lost();
+            return false;
+        };
+        return true;
+    }
+
     /// How long the GPU took for a frame that finished since the last call.
     pub fn take_duration_ns(window: *Window) ?u64 {
         for (&window.durations) |*duration| {
@@ -197,8 +278,9 @@ pub const Window = struct {
         for (window.schedule.slots, 0..) |swapchain, index| {
             if (swapchain == null) continue;
             const slot: u32 = @intCast(index);
-            if (!try window.renderer.is_finished(slot)) continue;
-            window.durations[slot] = try window.renderer.duration_ns(slot);
+            const renderer = &window.renderer.?;
+            if (!try renderer.is_finished(slot)) continue;
+            window.durations[slot] = try renderer.duration_ns(slot);
             window.schedule.rendered(slot);
         }
         for (&window.swapchains, 0..) |*swapchain, index| {
@@ -316,6 +398,15 @@ pub const Window = struct {
         swapchain.* = .{};
     }
 };
+
+/// What the device can draw. A larger window shows it stretched, which is better than nothing.
+fn limited(device: *const Device, size: Size) Size {
+    assert(device.is_open);
+    return .{
+        .width = @min(size.width, device.side_max),
+        .height = @min(size.height, device.side_max),
+    };
+}
 
 /// Colors are blended as they are written, like browsers do, so the format must not convert them.
 fn choose_format(device: *const Device, surface: vk.SurfaceKHR) !vk.SurfaceFormatKHR {

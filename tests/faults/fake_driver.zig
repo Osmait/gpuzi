@@ -1,26 +1,96 @@
 //! A Vulkan driver that draws nothing. It remembers every object that exists, so it can tell when
-//! one is forgotten, destroyed twice or used after its end.
+//! one is forgotten, destroyed twice or used after its end, or when it outlives its device.
+//!
+//! It can also lose its device or its surface. As in a real one, every call that can say so keeps
+//! saying it until another device or another surface is created.
 
 const std = @import("std");
 const vk = @import("vulkan");
 const blame = @import("calls.zig").blame;
+const calls = &@import("calls.zig").calls;
 const fails = @import("calls.zig").fails;
 const fake_wayland = @import("fake_wayland.zig");
 
-const objects_max = 1024;
+const objects_max = 2048;
 const swapchain_images = 3;
 const memory_bytes = 1 << 20;
+pub const image_side_max = 8_192;
+const never = std.math.maxInt(u32);
+
+pub const Loss = enum {
+    device,
+    surface,
+
+    /// The calls that may report it, says the Vulkan registry. Of those that the app uses.
+    fn may_come_from(loss: Loss, name: []const u8) bool {
+        const names: []const []const u8 = switch (loss) {
+            .device => &.{
+                "vkCreateDevice",
+                "vkDeviceWaitIdle",
+                "vkGetFenceStatus",
+                "vkWaitForFences",
+                "vkGetQueryPoolResults",
+                "vkCreateSwapchainKHR",
+                "vkAcquireNextImageKHR",
+                "vkQueueSubmit2",
+                "vkQueuePresentKHR",
+            },
+            .surface => &.{
+                "vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
+                "vkGetPhysicalDeviceSurfaceFormatsKHR",
+                "vkCreateSwapchainKHR",
+                "vkAcquireNextImageKHR",
+                "vkQueuePresentKHR",
+            },
+        };
+        for (names) |other| if (std.mem.eql(u8, name, other)) return true;
+        return false;
+    }
+};
 
 pub const Driver = struct {
     alive: [objects_max]bool = @splat(false),
+    /// What each object was created from.
+    owners: [objects_max]u32 = @splat(0),
     /// Number 0 is the null handle.
     created: u32 = 1,
     /// Counting the calls that acquire and present: the one that finds that the window changed.
     outdated_at: ?u32 = null,
     window_calls: u32 = 0,
+    /// Null when nothing gets lost.
+    loss: ?Loss = null,
+    /// Counting the calls that may report it: the ones where it happens, first and again.
+    loss_at: u32 = never,
+    loss_again_at: u32 = never,
+    /// From the first one on, every call.
+    loss_forever: bool = false,
+    loss_calls: u32 = 0,
+    is_lost: bool = false,
+    devices_created: u32 = 0,
+    /// Since the newest device exists.
+    present_count: u32 = 0,
 
     fn may_fail(name: []const u8) vk.Result {
-        return if (fails(name)) .error_out_of_host_memory else .success;
+        if (fails(name)) return .error_out_of_host_memory;
+        const loss = driver.loss orelse return .success;
+        if (!loss.may_come_from(name)) return .success;
+        const call = driver.loss_calls;
+        driver.loss_calls += 1;
+        const is_chosen = call == driver.loss_at or call == driver.loss_again_at or
+            (driver.loss_forever and call > driver.loss_at);
+        if (is_chosen) {
+            calls.lost = name;
+            calls.lost_while_closing = calls.closing;
+            calls.lost_while_starting = !calls.running;
+            driver.is_lost = true;
+        }
+        if (!driver.is_lost) return .success;
+        // A new device does not care about the fate of the old one.
+        if (!is_chosen and std.mem.eql(u8, name, "vkCreateDevice")) return .success;
+        return switch (loss) {
+            .device => .error_device_lost,
+            .surface => .error_surface_lost_khr,
+        };
     }
 
     fn may_be_outdated(name: []const u8) vk.Result {
@@ -30,10 +100,17 @@ pub const Driver = struct {
         return may_fail(name);
     }
 
-    fn create(comptime Handle: type) Handle {
+    fn create(comptime Handle: type, owner: u32) Handle {
         const number = driver.created;
         driver.created += 1;
         driver.alive[number] = true;
+        driver.owners[number] = owner;
+        if (Handle == vk.Device) {
+            driver.devices_created += 1;
+            driver.present_count = 0;
+        }
+        if (Handle == vk.Device and driver.loss == .device) driver.is_lost = false;
+        if (Handle == vk.SurfaceKHR and driver.loss == .surface) driver.is_lost = false;
         return to_handle(Handle, number);
     }
 
@@ -42,10 +119,22 @@ pub const Driver = struct {
         if (number == 0) return;
         if (!driver.alive[number]) blame(name);
         driver.alive[number] = false;
+        for (driver.alive, driver.owners) |alive, owner| {
+            if (alive and owner == number) blame(name);
+        }
     }
 
+    /// The null handle is not alive either.
     fn check_alive(handle: anytype, name: []const u8) void {
-        if (!driver.alive[to_number(handle)]) blame(name);
+        const number = to_number(handle);
+        const owner = if (number > objects_max) number - objects_max else number;
+        if (!driver.alive[owner]) blame(name);
+    }
+
+    /// For what is not created but obtained: a queue, a command buffer, the image of a swapchain.
+    /// It exists for as long as its owner.
+    fn part_of(comptime Handle: type, owner: anytype) Handle {
+        return to_handle(Handle, objects_max + to_number(owner));
     }
 
     pub fn alive_count() u32 {
@@ -143,9 +232,9 @@ const table = [_]Entry{
     does_nothing("vkBindImageMemory", vk.PfnBindImageMemory),
     does_nothing("vkBeginCommandBuffer", vk.PfnBeginCommandBuffer),
     does_nothing("vkEndCommandBuffer", vk.PfnEndCommandBuffer),
-    does_nothing("vkQueueSubmit2", vk.PfnQueueSubmit2),
-    does_nothing("vkWaitForFences", vk.PfnWaitForFences),
-    does_nothing("vkResetFences", vk.PfnResetFences),
+    .{ "vkQueueSubmit2", @ptrCast(&submit) },
+    .{ "vkWaitForFences", @ptrCast(&wait_for_fences) },
+    .{ "vkResetFences", @ptrCast(&reset_fences) },
     does_nothing("vkGetQueryPoolResults", vk.PfnGetQueryPoolResults),
     does_nothing("vkCmdResetQueryPool", vk.PfnCmdResetQueryPool),
     does_nothing("vkCmdWriteTimestamp2", vk.PfnCmdWriteTimestamp2),
@@ -155,7 +244,7 @@ const table = [_]Entry{
     does_nothing("vkCmdSetViewport", vk.PfnCmdSetViewport),
     does_nothing("vkCmdSetScissor", vk.PfnCmdSetScissor),
     does_nothing("vkCmdPushConstants", vk.PfnCmdPushConstants),
-    does_nothing("vkCmdBindVertexBuffers", vk.PfnCmdBindVertexBuffers),
+    .{ "vkCmdBindVertexBuffers", @ptrCast(&bind_buffers) },
     does_nothing("vkCmdBindPipeline", vk.PfnCmdBindPipeline),
     does_nothing("vkCmdDraw", vk.PfnCmdDraw),
     does_nothing("vkCmdCopyImageToBuffer", vk.PfnCmdCopyImageToBuffer),
@@ -176,13 +265,20 @@ fn creates(comptime name: []const u8, comptime Function: type) Entry {
     const thunk = struct {
         fn call(
             owner: Owner,
-            _: Parameter(Function, 1),
+            info: Parameter(Function, 1),
             _: ?*const vk.AllocationCallbacks,
             out: *Handle,
         ) callconv(vk.vulkan_call_conv) vk.Result {
-            if (Owner == vk.Device) Driver.check_alive(owner, name);
+            Driver.check_alive(owner, name);
+            if (Handle == vk.SwapchainKHR) {
+                Driver.check_alive(info.surface, name);
+                const extent = info.image_extent;
+                if (extent.width == 0 or extent.width > image_side_max) blame(name);
+                if (extent.height == 0 or extent.height > image_side_max) blame(name);
+                if (info.old_swapchain != .null) Driver.check_alive(info.old_swapchain, name);
+            }
             const result = Driver.may_fail(name);
-            if (result == .success) out.* = Driver.create(Handle);
+            if (result == .success) out.* = Driver.create(Handle, owner_number(owner));
             return result;
         }
     };
@@ -214,44 +310,68 @@ fn DestroyOwner(comptime Handle: type, comptime name: []const u8) type {
     };
 }
 
-/// Only its result matters, if it has one.
+/// The instance is the owner of what a physical device creates.
+fn owner_number(owner: anytype) u32 {
+    const number = to_number(owner);
+    return if (number > objects_max) number - objects_max else number;
+}
+
+fn check_handles(values: anytype, name: []const u8) void {
+    inline for (values) |value| switch (@TypeOf(value)) {
+        vk.Device,
+        vk.Queue,
+        vk.CommandBuffer,
+        vk.Buffer,
+        vk.DeviceMemory,
+        vk.Fence,
+        vk.Image,
+        vk.Pipeline,
+        vk.PipelineLayout,
+        vk.QueryPool,
+        => Driver.check_alive(value, name),
+        else => {},
+    };
+}
+
+/// What it gets has to exist. Apart from that only its result matters, if it has one.
 fn does_nothing(comptime name: []const u8, comptime Function: type) Entry {
     const info = @typeInfo(@typeInfo(Function).pointer.child).@"fn";
     const Result = info.return_type.?;
     const P = info.param_types;
     const cc = vk.vulkan_call_conv;
     const thunk = struct {
-        fn answer() Result {
+        fn answer(values: anytype) Result {
+            check_handles(values, name);
             return if (Result == void) {} else Driver.may_fail(name);
         }
-        fn one(_: P[0].?) callconv(cc) Result {
-            return answer();
+        fn one(a: P[0].?) callconv(cc) Result {
+            return answer(.{a});
         }
-        fn two(_: P[0].?, _: P[1].?) callconv(cc) Result {
-            return answer();
+        fn two(a: P[0].?, b: P[1].?) callconv(cc) Result {
+            return answer(.{ a, b });
         }
-        fn three(_: P[0].?, _: P[1].?, _: P[2].?) callconv(cc) Result {
-            return answer();
+        fn three(a: P[0].?, b: P[1].?, c: P[2].?) callconv(cc) Result {
+            return answer(.{ a, b, c });
         }
-        fn four(_: P[0].?, _: P[1].?, _: P[2].?, _: P[3].?) callconv(cc) Result {
-            return answer();
+        fn four(a: P[0].?, b: P[1].?, c: P[2].?, _: P[3].?) callconv(cc) Result {
+            return answer(.{ a, b, c });
         }
-        fn five(_: P[0].?, _: P[1].?, _: P[2].?, _: P[3].?, _: P[4].?) callconv(cc) Result {
-            return answer();
+        fn five(a: P[0].?, b: P[1].?, c: P[2].?, _: P[3].?, _: P[4].?) callconv(cc) Result {
+            return answer(.{ a, b, c });
         }
         fn six(
-            _: P[0].?,
-            _: P[1].?,
+            a: P[0].?,
+            b: P[1].?,
             _: P[2].?,
-            _: P[3].?,
+            d: P[3].?,
             _: P[4].?,
             _: P[5].?,
         ) callconv(cc) Result {
-            return answer();
+            return answer(.{ a, b, d });
         }
         fn eight(
-            _: P[0].?,
-            _: P[1].?,
+            a: P[0].?,
+            b: P[1].?,
             _: P[2].?,
             _: P[3].?,
             _: P[4].?,
@@ -259,7 +379,7 @@ fn does_nothing(comptime name: []const u8, comptime Function: type) Entry {
             _: P[6].?,
             _: P[7].?,
         ) callconv(cc) Result {
-            return answer();
+            return answer(.{ a, b });
         }
     };
     return .{ name, switch (P.len) {
@@ -280,20 +400,21 @@ fn create_instance(
     out: *vk.Instance,
 ) callconv(vk.vulkan_call_conv) vk.Result {
     const result = Driver.may_fail("vkCreateInstance");
-    if (result == .success) out.* = Driver.create(vk.Instance);
+    if (result == .success) out.* = Driver.create(vk.Instance, 0);
     return result;
 }
 
 fn create_pipelines(
-    _: vk.Device,
+    device: vk.Device,
     _: vk.PipelineCache,
     _: u32,
     _: [*]const vk.GraphicsPipelineCreateInfo,
     _: ?*const vk.AllocationCallbacks,
     out: [*]vk.Pipeline,
 ) callconv(vk.vulkan_call_conv) vk.Result {
+    Driver.check_alive(device, "vkCreateGraphicsPipelines");
     const result = Driver.may_fail("vkCreateGraphicsPipelines");
-    if (result == .success) out[0] = Driver.create(vk.Pipeline);
+    if (result == .success) out[0] = Driver.create(vk.Pipeline, to_number(device));
     return result;
 }
 
@@ -305,7 +426,7 @@ fn allocate_commands(
 ) callconv(vk.vulkan_call_conv) vk.Result {
     Driver.check_alive(info.command_pool, "vkAllocateCommandBuffers");
     const result = Driver.may_fail("vkAllocateCommandBuffers");
-    if (result == .success) out[0] = to_handle(vk.CommandBuffer, objects_max);
+    if (result == .success) out[0] = Driver.part_of(vk.CommandBuffer, info.command_pool);
     return result;
 }
 
@@ -323,12 +444,12 @@ fn map_memory(
 }
 
 fn enumerate_physical_devices(
-    _: vk.Instance,
+    instance: vk.Instance,
     count: *u32,
     out: ?[*]vk.PhysicalDevice,
 ) callconv(vk.vulkan_call_conv) vk.Result {
     count.* = 1;
-    out.?[0] = to_handle(vk.PhysicalDevice, objects_max);
+    out.?[0] = Driver.part_of(vk.PhysicalDevice, instance);
     return Driver.may_fail("vkEnumeratePhysicalDevices");
 }
 
@@ -341,6 +462,7 @@ fn get_properties(
     out.device_type = .cpu;
     out.limits.timestamp_compute_and_graphics = .true;
     out.limits.timestamp_period = 1;
+    out.limits.max_image_dimension_2d = image_side_max;
 }
 
 fn get_memory_properties(
@@ -367,12 +489,12 @@ fn get_families(
 }
 
 fn get_queue(
-    _: vk.Device,
+    device: vk.Device,
     _: u32,
     _: u32,
     out: *vk.Queue,
 ) callconv(vk.vulkan_call_conv) void {
-    out.* = to_handle(vk.Queue, objects_max);
+    out.* = Driver.part_of(vk.Queue, device);
 }
 
 fn get_buffer_requirements(
@@ -439,7 +561,7 @@ fn get_images(
 ) callconv(vk.vulkan_call_conv) vk.Result {
     Driver.check_alive(swapchain, "vkGetSwapchainImagesKHR");
     count.* = swapchain_images;
-    for (out.?[0..swapchain_images]) |*image| image.* = to_handle(vk.Image, objects_max);
+    for (out.?[0..swapchain_images]) |*image| image.* = Driver.part_of(vk.Image, swapchain);
     return Driver.may_fail("vkGetSwapchainImagesKHR");
 }
 
@@ -458,11 +580,72 @@ fn acquire(
 }
 
 fn present(
-    _: vk.Queue,
+    queue: vk.Queue,
     info: *const vk.PresentInfoKHR,
 ) callconv(vk.vulkan_call_conv) vk.Result {
-    Driver.check_alive(info.p_swapchains[0], "vkQueuePresentKHR");
-    const result = Driver.may_be_outdated("vkQueuePresentKHR");
-    if (result == .success) fake_wayland.commit();
+    const name = "vkQueuePresentKHR";
+    Driver.check_alive(queue, name);
+    Driver.check_alive(info.p_swapchains[0], name);
+    Driver.check_alive(info.p_wait_semaphores.?[0], name);
+    const fences: *const vk.SwapchainPresentFenceInfoEXT = @ptrCast(@alignCast(info.p_next.?));
+    Driver.check_alive(fences.p_fences[0], name);
+    const result = Driver.may_be_outdated(name);
+    if (result != .success) return result;
+    driver.present_count += 1;
+    fake_wayland.commit();
     return result;
+}
+
+fn submit(
+    queue: vk.Queue,
+    count: u32,
+    list: ?[*]const vk.SubmitInfo2,
+    fence: vk.Fence,
+) callconv(vk.vulkan_call_conv) vk.Result {
+    const name = "vkQueueSubmit2";
+    Driver.check_alive(queue, name);
+    Driver.check_alive(fence, name);
+    for (list.?[0..count]) |info| {
+        Driver.check_alive(info.p_command_buffer_infos.?[0].command_buffer, name);
+        for (0..info.wait_semaphore_info_count) |index| {
+            Driver.check_alive(info.p_wait_semaphore_infos.?[index].semaphore, name);
+        }
+        for (0..info.signal_semaphore_info_count) |index| {
+            Driver.check_alive(info.p_signal_semaphore_infos.?[index].semaphore, name);
+        }
+    }
+    return Driver.may_fail(name);
+}
+
+fn wait_for_fences(
+    device: vk.Device,
+    count: u32,
+    fences: [*]const vk.Fence,
+    _: vk.Bool32,
+    _: u64,
+) callconv(vk.vulkan_call_conv) vk.Result {
+    Driver.check_alive(device, "vkWaitForFences");
+    for (fences[0..count]) |fence| Driver.check_alive(fence, "vkWaitForFences");
+    return Driver.may_fail("vkWaitForFences");
+}
+
+fn reset_fences(
+    device: vk.Device,
+    count: u32,
+    fences: [*]const vk.Fence,
+) callconv(vk.vulkan_call_conv) vk.Result {
+    Driver.check_alive(device, "vkResetFences");
+    for (fences[0..count]) |fence| Driver.check_alive(fence, "vkResetFences");
+    return Driver.may_fail("vkResetFences");
+}
+
+fn bind_buffers(
+    command: vk.CommandBuffer,
+    _: u32,
+    count: u32,
+    buffers: ?[*]const vk.Buffer,
+    _: ?[*]const vk.DeviceSize,
+) callconv(vk.vulkan_call_conv) void {
+    Driver.check_alive(command, "vkCmdBindVertexBuffers");
+    for (buffers.?[0..count]) |buffer| Driver.check_alive(buffer, "vkCmdBindVertexBuffers");
 }
