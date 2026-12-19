@@ -1,6 +1,6 @@
 //! Seeds in, a verdict out. Knows nothing about what is being simulated.
 //!
-//! A system provides `name`, `Event`, `Options`, `Situation`, `random_options`, `init`,
+//! A system provides `name`, `checks`, `Event`, `Options`, `Situation`, `random_options`, `init`,
 //! `random_event`, `simpler` and `apply`. `apply` must accept any event in any state: shrinking
 //! removes events that others relied on.
 
@@ -167,6 +167,7 @@ pub fn Simulation(comptime System: type) type {
 /// Fails on the third `add` after a `reset`, and by panicking, to prove both are handled.
 const CounterSystem = struct {
     pub const name = "counter";
+    pub const checks = [_][]const u8{};
     pub const Event = union(enum) { add: u32, reset, noise: u32 };
     pub const Options = struct { limit: u32 };
     pub const Situation = enum { reset };

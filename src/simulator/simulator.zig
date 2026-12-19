@@ -9,12 +9,13 @@ const std = @import("std");
 const isolation = @import("isolation.zig");
 const ledger = @import("ledger");
 const simulation = @import("simulation.zig");
+const GpuSystem = @import("gpu_system.zig").GpuSystem;
 const PoolSystem = @import("pool_system.zig").PoolSystem;
 const Simulation = simulation.Simulation;
 
 pub const panic = std.debug.FullPanic(isolation.on_panic);
 
-const systems = .{PoolSystem};
+const systems = .{ PoolSystem, GpuSystem };
 const trace_size_max = 1 << 20;
 
 const Arguments = struct {
@@ -87,6 +88,9 @@ fn run(arena: std.mem.Allocator, io: std.Io, arguments: Arguments) !void {
         switch (try Simulation(System).run(arena, arguments.batch)) {
             .passed => |passed| {
                 try checks.append(arena, "simulation." ++ System.name);
+                inline for (System.checks) |check| {
+                    try checks.append(arena, "simulation." ++ System.name ++ "." ++ check);
+                }
                 const format = System.name ++ " {x:0>16}";
                 try digests.append(arena, try std.fmt.allocPrint(arena, format, .{passed.digest}));
             },

@@ -6,6 +6,7 @@ const stdx = @import("stdx");
 
 pub const PoolSystem = struct {
     pub const name = "pool";
+    pub const checks = [_][]const u8{};
     /// Events refer to the n-th creation, so a trace still makes sense after removing events.
     pub const Event = union(enum) {
         create: u32,

@@ -95,7 +95,7 @@
         },
         .{
             .id = "A9",
-            .verification = .{ .pending = .{ .phase = 1, .checks = .{"simulation.gpu.buffer_waits_for_fence"} } },
+            .verification = .{ .automatic = .{"simulation.gpu.buffer_waits_for_fence"} },
         },
         .{
             .id = "A10",
@@ -107,7 +107,7 @@
         },
         .{
             .id = "A12",
-            .verification = .{ .pending = .{ .phase = 1, .checks = .{"simulation.gpu.swapchain_lifetime"} } },
+            .verification = .{ .automatic = .{"simulation.gpu.swapchain_lifetime"} },
         },
         .{
             .id = "A13",
@@ -119,7 +119,7 @@
         },
         .{
             .id = "A15",
-            .verification = .{ .pending = .{ .phase = 1, .checks = .{"simulation.gpu.two_frames_pending"} } },
+            .verification = .{ .automatic = .{"simulation.gpu.two_frames_pending"} },
         },
 
         // Decisions, each closed by a record in docs/adr.
