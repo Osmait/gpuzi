@@ -296,6 +296,8 @@ const Harness = struct {
         harness: *Harness,
         optimize: Optimize,
         replacement: ?Replacement,
+        /// Only this one, or all of them when it is empty.
+        system: []const u8,
     ) *Module {
         const b = harness.b;
         const imports = harness.create_layers(optimize, replacement);
@@ -307,6 +309,9 @@ const Harness = struct {
         const ledger = harness.create_module(b.path("tools/ledger.zig"), optimize, &.{});
         module.addImport("ledger", ledger);
         share_test_fonts(module, imports);
+        const options = b.addOptions();
+        options.addOption([]const u8, "system", system);
+        module.addImport("options", options.createModule());
         return module;
     }
 
@@ -340,7 +345,7 @@ const Harness = struct {
             for (harness.create_layers(optimize, null)) |layer| {
                 harness.add_test(step, layer.name, layer.module);
             }
-            harness.add_test(step, "simulator", harness.create_simulator(optimize, null));
+            harness.add_test(step, "simulator", harness.create_simulator(optimize, null, ""));
             for ([_][]const u8{ "tidy", "plan", "mutate", "taffy_cases" }) |name| {
                 const root = b.path(b.fmt("tools/{s}.zig", .{name}));
                 harness.add_test(step, name, harness.create_module(root, optimize, &.{}));
@@ -541,7 +546,7 @@ const Harness = struct {
         for (&digests, [_]Optimize{ .debug, .safe }) |*digest, optimize| {
             const simulator = b.addExecutable(.{
                 .name = "simulator",
-                .root_module = harness.create_simulator(optimize, null),
+                .root_module = harness.create_simulator(optimize, null, ""),
             });
             const run = b.addRunArtifact(simulator);
             run.addArgs(&.{ "run", "--seeds", "200", "--digest" });
@@ -592,7 +597,7 @@ const Harness = struct {
                 .root_module = harness.create_simulator(.debug, .{
                     .layer = fault.layer,
                     .root = root,
-                }),
+                }, fault.system),
             });
             const run = b.addRunArtifact(simulator);
             run.addArgs(&.{ "expect-failure", "--system", fault.system });

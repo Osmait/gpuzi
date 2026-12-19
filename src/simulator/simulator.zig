@@ -9,6 +9,7 @@
 const std = @import("std");
 const isolation = @import("isolation.zig");
 const ledger = @import("ledger");
+const options = @import("options");
 const simulation = @import("simulation.zig");
 const ComposerSystem = @import("composer_system.zig").ComposerSystem;
 const EntitySystem = @import("entity_system.zig").EntitySystem;
@@ -22,10 +23,19 @@ const Simulation = simulation.Simulation;
 
 pub const panic = std.debug.FullPanic(isolation.on_panic);
 
-const systems = .{
+const systems_all = .{
     PoolSystem, GpuSystem,      LayoutSystem, EntitySystem, QueueSystem, FrameSystem,
     TextSystem, ComposerSystem,
 };
+/// A build with a fault has only the system that must notice it. There are a hundred of them, and
+/// most of what each one takes is compiling.
+const systems = if (options.system.len == 0) systems_all else .{system_called(options.system)};
+
+fn system_called(comptime name: []const u8) type {
+    inline for (systems_all) |System| if (std.mem.eql(u8, System.name, name)) return System;
+    @compileError("there is no system called " ++ name);
+}
+
 const trace_size_max = 1 << 20;
 
 const Arguments = struct {
