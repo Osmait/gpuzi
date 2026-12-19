@@ -35,6 +35,7 @@ pub fn build(b: *std.Build) void {
     harness.add_panics();
     harness.add_simulation();
     harness.add_faults();
+    harness.add_golden();
     harness.add_external_consumer();
     harness.add_plan();
 }
@@ -52,6 +53,21 @@ fn create_public_module(
         .optimize = optimize,
         .imports = &.{.{ .name = "options", .module = options.createModule() }},
     });
+}
+
+/// The bindings and the compiled shaders that `src/gpu` embeds.
+fn add_gpu_imports(b: *std.Build, module: *Module) void {
+    const vulkan = b.dependency("vulkan", .{
+        .registry = b.dependency("vulkan_headers", .{}).path("registry/vk.xml"),
+    });
+    module.addImport("vulkan", vulkan.module("vulkan-zig"));
+    for ([_][]const u8{ "primitive.vert", "primitive.frag" }) |name| {
+        const compile = b.addSystemCommand(&.{"glslc"});
+        compile.addArgs(&.{ "--target-env=vulkan1.3", "-Werror", "-O", "-o" });
+        const output = compile.addOutputFileArg(b.fmt("{s}.spv", .{name}));
+        compile.addFileArg(b.path(b.fmt("src/gpu/shaders/{s}", .{name})));
+        module.addAnonymousImport(name, .{ .root_source_file = output });
+    }
 }
 
 const Harness = struct {
@@ -121,6 +137,7 @@ const Harness = struct {
                     if (std.mem.eql(u8, below.name, name)) module.addImport(name, below.module);
                 }
             }
+            if (std.mem.eql(u8, layer.name, "gpu")) add_gpu_imports(b, module);
             modules.append(b.graph.arena, .{ .name = layer.name, .module = module }) catch
                 @panic("OOM");
         }
@@ -179,6 +196,7 @@ const Harness = struct {
                 const root = b.path(b.fmt("tools/{s}.zig", .{name}));
                 harness.add_test(step, name, harness.create_module(root, optimize, &.{}));
             }
+            harness.add_test(step, "golden", harness.create_golden(optimize));
             const options = b.addOptions();
             options.addOption([]const u8, "version", manifest.version);
             const imports = [_]Module.Import{
@@ -351,6 +369,31 @@ const Harness = struct {
             run.addArgs(&.{ "--check", b.fmt("fault.{s}", .{fault.name}), "--ledger" });
             harness.record(run.addOutputFileArg("fault"));
         }
+    }
+
+    /// Not part of `ci` yet: it needs a Vulkan driver in software.
+    fn add_golden(harness: *Harness) void {
+        const b = harness.b;
+        const golden = b.addExecutable(.{
+            .name = "golden",
+            .root_module = harness.create_golden(.safe),
+        });
+        golden.root_module.link_libc = true;
+        golden.root_module.linkSystemLibrary("vulkan", .{});
+        const run = b.addRunArtifact(golden);
+        run.has_side_effects = true;
+        run.addPassthruArgs();
+        const help = "Compare with the reference images: -- check tests/golden --device software";
+        b.step("golden", help).dependOn(&run.step);
+    }
+
+    fn create_golden(harness: *Harness, optimize: Optimize) *Module {
+        const b = harness.b;
+        const imports = harness.create_layers(optimize, null);
+        const module = harness.create_module(b.path("tests/golden/golden.zig"), optimize, imports);
+        const ledger = harness.create_module(b.path("tools/ledger.zig"), optimize, &.{});
+        module.addImport("ledger", ledger);
+        return module;
     }
 
     /// Copies only the published files next to a small project, and builds that project.

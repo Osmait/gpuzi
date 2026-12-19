@@ -1,0 +1,285 @@
+//! Records and submits frames: one pipeline, one draw call, and an instance buffer for each frame
+//! in flight. Which frame may start is the business of `FrameSchedule`.
+
+const std = @import("std");
+const vk = @import("vulkan");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Buffer = @import("device.zig").Buffer;
+const Device = @import("device.zig").Device;
+const Size = @import("frame_schedule.zig").Size;
+const color_range = @import("device.zig").color_range;
+const create_pipeline = @import("pipeline.zig").create_pipeline;
+const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
+const assert = stdx.assert;
+
+/// A frame that takes longer than this means that the GPU hangs.
+const wait_max_ns = 2 * std.time.ns_per_s;
+const timestamps_per_frame = 2;
+
+/// ADR 0004: reading instances from the memory of the CPU was the slow part.
+const instance_memory = [_]vk.MemoryPropertyFlags{
+    .{ .device_local = true, .host_visible = true, .host_coherent = true },
+    .{ .host_visible = true, .host_coherent = true },
+};
+
+pub const Target = struct {
+    image: vk.Image,
+    view: vk.ImageView,
+    size: Size,
+    after: union(enum) { copy_to: vk.Buffer },
+};
+
+const FrameResources = struct {
+    instances: Buffer = .{},
+    command: ?vk.CommandBuffer = null,
+    fence: vk.Fence = .null,
+};
+
+pub const Renderer = struct {
+    device: *const Device,
+    layout: vk.PipelineLayout = .null,
+    pipeline: vk.Pipeline = .null,
+    commands: vk.CommandPool = .null,
+    queries: vk.QueryPool = .null,
+    frames: [frames_in_flight]FrameResources = @splat(.{}),
+
+    pub fn init(device: *const Device, format: vk.Format, capacity: u32) !Renderer {
+        assert(capacity > 0);
+        var renderer: Renderer = .{ .device = device };
+        errdefer renderer.deinit();
+        const handle = device.handle;
+        renderer.layout = try handle.createPipelineLayout(&.{
+            .push_constant_range_count = 1,
+            .p_push_constant_ranges = &.{.{
+                .stage_flags = .{ .vertex = true },
+                .offset = 0,
+                .size = @sizeOf([2]f32),
+            }},
+        }, null);
+        renderer.pipeline = try create_pipeline(device, renderer.layout, format);
+        renderer.commands = try handle.createCommandPool(&.{
+            .flags = .{ .reset_command_buffer = true },
+            .queue_family_index = device.family,
+        }, null);
+        if (device.timestamp_period_ns != null) {
+            renderer.queries = try handle.createQueryPool(&.{
+                .query_type = .timestamp,
+                .query_count = timestamps_per_frame * frames_in_flight,
+            }, null);
+        }
+        for (&renderer.frames) |*frame| try renderer.init_frame(frame, capacity);
+        return renderer;
+    }
+
+    fn init_frame(renderer: *Renderer, frame: *FrameResources, capacity: u32) !void {
+        const device = renderer.device;
+        const size = capacity * @sizeOf(scene.Primitive);
+        frame.instances = try .init(device, size, .{ .vertex_buffer = true }, &instance_memory);
+        var command: [1]vk.CommandBuffer = undefined;
+        try device.handle.allocateCommandBuffers(&.{
+            .command_pool = renderer.commands,
+            .level = .primary,
+            .command_buffer_count = 1,
+        }, &command);
+        frame.command = command[0];
+        frame.fence = try device.handle.createFence(&.{}, null);
+    }
+
+    /// The GPU must have finished. Also cleans up an `init` that stopped half way: Vulkan ignores
+    /// the handles that are still null.
+    pub fn deinit(renderer: *Renderer) void {
+        const handle = renderer.device.handle;
+        for (&renderer.frames) |*frame| {
+            handle.destroyFence(frame.fence, null);
+            frame.instances.deinit(renderer.device);
+        }
+        handle.destroyQueryPool(renderer.queries, null);
+        handle.destroyCommandPool(renderer.commands, null);
+        handle.destroyPipeline(renderer.pipeline, null);
+        handle.destroyPipelineLayout(renderer.layout, null);
+        renderer.* = undefined;
+    }
+
+    /// The slot must be free: its previous frame was seen finished by `wait`.
+    pub fn draw(
+        renderer: *Renderer,
+        slot: u32,
+        target: Target,
+        background: scene.Color,
+        content: []const scene.Primitive,
+    ) !void {
+        assert(!target.size.is_empty());
+        const frame = &renderer.frames[slot];
+        const bytes = std.mem.sliceAsBytes(content);
+        assert(bytes.len <= frame.instances.bytes.len);
+        @memcpy(frame.instances.bytes[0..bytes.len], bytes);
+
+        const handle = renderer.device.handle;
+        const command: vk.CommandBufferProxy = .init(frame.command.?, handle.wrapper);
+        try command.beginCommandBuffer(&.{ .flags = .{ .one_time_submit = true } });
+        const query = slot * timestamps_per_frame;
+        if (renderer.queries != .null) {
+            command.resetQueryPool(renderer.queries, query, timestamps_per_frame);
+            command.writeTimestamp2(.{ .top_of_pipe = true }, renderer.queries, query);
+        }
+        prepare_target(command, target.image);
+        renderer.record(command, frame, target, background, @intCast(content.len));
+        switch (target.after) {
+            .copy_to => |buffer| copy_target(command, target, buffer),
+        }
+        if (renderer.queries != .null) {
+            command.writeTimestamp2(.{ .bottom_of_pipe = true }, renderer.queries, query + 1);
+        }
+        try command.endCommandBuffer();
+        try handle.queueSubmit2(renderer.device.queue, &.{.{
+            .command_buffer_info_count = 1,
+            .p_command_buffer_infos = &.{.{ .command_buffer = command.handle, .device_mask = 0 }},
+        }}, frame.fence);
+    }
+
+    fn record(
+        renderer: *const Renderer,
+        command: vk.CommandBufferProxy,
+        frame: *const FrameResources,
+        target: Target,
+        background: scene.Color,
+        count: u32,
+    ) void {
+        const extent: vk.Extent2D = .{ .width = target.size.width, .height = target.size.height };
+        const area: vk.Rect2D = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent };
+        command.beginRendering(&.{
+            .render_area = area,
+            .layer_count = 1,
+            .view_mask = 0,
+            .color_attachment_count = 1,
+            .p_color_attachments = &.{.{
+                .image_view = target.view,
+                .image_layout = .color_attachment_optimal,
+                .resolve_mode = .{},
+                .resolve_image_layout = .undefined,
+                .load_op = .clear,
+                .store_op = .store,
+                .clear_value = .{ .color = .{ .float_32 = multiplied(background) } },
+            }},
+        });
+        const viewport: [2]f32 = .{ @floatFromInt(extent.width), @floatFromInt(extent.height) };
+        command.setViewport(0, &.{.{
+            .x = 0,
+            .y = 0,
+            .width = viewport[0],
+            .height = viewport[1],
+            .min_depth = 0,
+            .max_depth = 1,
+        }});
+        command.setScissor(0, &.{area});
+        if (count > 0) {
+            const stage: vk.ShaderStageFlags = .{ .vertex = true };
+            command.pushConstants(renderer.layout, stage, 0, @sizeOf([2]f32), &viewport);
+            command.bindVertexBuffers(0, &.{frame.instances.handle}, &.{0});
+            command.bindPipeline(.graphics, renderer.pipeline);
+            command.draw(4, count, 0, 0);
+        }
+        command.endRendering();
+    }
+
+    /// Blocks. Only for shutting down and for drawing offscreen; a window asks `is_finished`.
+    pub fn wait(renderer: *Renderer, slot: u32) !void {
+        const handle = renderer.device.handle;
+        const fence = renderer.frames[slot].fence;
+        const result = try handle.waitForFences(&.{fence}, .true, wait_max_ns);
+        if (result != .success) return error.GpuTimeout;
+        try handle.resetFences(&.{fence});
+    }
+
+    /// How long the GPU took to draw the last frame of a slot that finished.
+    pub fn duration_ns(renderer: *const Renderer, slot: u32) !?u64 {
+        const period = renderer.device.timestamp_period_ns orelse return null;
+        var ticks: [timestamps_per_frame]u64 = undefined;
+        const result = try renderer.device.handle.getQueryPoolResults(
+            renderer.queries,
+            slot * timestamps_per_frame,
+            timestamps_per_frame,
+            @sizeOf(@TypeOf(ticks)),
+            &ticks,
+            @sizeOf(u64),
+            .{ .@"64" = true },
+        );
+        if (result != .success) return null;
+        const elapsed: f64 = @floatFromInt(ticks[1] -% ticks[0]);
+        return @intFromFloat(elapsed * period);
+    }
+};
+
+fn multiplied(color: scene.Color) [4]f32 {
+    const alpha = @as(f32, @floatFromInt(color.alpha)) / 255;
+    return .{
+        @as(f32, @floatFromInt(color.red)) / 255 * alpha,
+        @as(f32, @floatFromInt(color.green)) / 255 * alpha,
+        @as(f32, @floatFromInt(color.blue)) / 255 * alpha,
+        alpha,
+    };
+}
+
+/// Its old content is not needed.
+fn prepare_target(command: vk.CommandBufferProxy, image: vk.Image) void {
+    command.pipelineBarrier2(&.{
+        .image_memory_barrier_count = 1,
+        .p_image_memory_barriers = &.{.{
+            .src_stage_mask = .{ .color_attachment_output = true },
+            .src_access_mask = .{},
+            .dst_stage_mask = .{ .color_attachment_output = true },
+            .dst_access_mask = .{ .color_attachment_write = true, .color_attachment_read = true },
+            .old_layout = .undefined,
+            .new_layout = .color_attachment_optimal,
+            .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .image = image,
+            .subresource_range = color_range,
+        }},
+    });
+}
+
+fn copy_target(command: vk.CommandBufferProxy, target: Target, buffer: vk.Buffer) void {
+    command.pipelineBarrier2(&.{
+        .image_memory_barrier_count = 1,
+        .p_image_memory_barriers = &.{.{
+            .src_stage_mask = .{ .color_attachment_output = true },
+            .src_access_mask = .{ .color_attachment_write = true },
+            .dst_stage_mask = .{ .copy = true },
+            .dst_access_mask = .{ .transfer_read = true },
+            .old_layout = .color_attachment_optimal,
+            .new_layout = .transfer_src_optimal,
+            .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .image = target.image,
+            .subresource_range = color_range,
+        }},
+    });
+    command.copyImageToBuffer(target.image, .transfer_src_optimal, buffer, &.{.{
+        .buffer_offset = 0,
+        .buffer_row_length = 0,
+        .buffer_image_height = 0,
+        .image_subresource = .{
+            .aspect_mask = .{ .color = true },
+            .mip_level = 0,
+            .base_array_layer = 0,
+            .layer_count = 1,
+        },
+        .image_offset = .{ .x = 0, .y = 0, .z = 0 },
+        .image_extent = .{
+            .width = target.size.width,
+            .height = target.size.height,
+            .depth = 1,
+        },
+    }});
+    command.pipelineBarrier2(&.{
+        .memory_barrier_count = 1,
+        .p_memory_barriers = &.{.{
+            .src_stage_mask = .{ .copy = true },
+            .src_access_mask = .{ .transfer_write = true },
+            .dst_stage_mask = .{ .host = true },
+            .dst_access_mask = .{ .host_read = true },
+        }},
+    });
+}

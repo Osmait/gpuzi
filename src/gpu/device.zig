@@ -1,0 +1,252 @@
+//! The connection to one GPU, and the few calls that everything else in this layer builds on.
+
+const std = @import("std");
+const vk = @import("vulkan");
+const stdx = @import("stdx");
+const assert = stdx.assert;
+
+const devices_max = 16;
+const families_max = 32;
+const extensions_max = 8;
+const messages_printed_max = 5;
+
+/// `vkGetInstanceProcAddr`. A parameter, so that tests can give a driver that fails on demand.
+pub const Loader = vk.PfnGetInstanceProcAddr;
+
+pub const Device = struct {
+    instance_wrapper: vk.InstanceWrapper,
+    device_wrapper: vk.DeviceWrapper,
+    instance: vk.InstanceProxy,
+    handle: vk.DeviceProxy,
+    messenger: vk.DebugUtilsMessengerEXT,
+    physical: vk.PhysicalDevice,
+    memory: vk.PhysicalDeviceMemoryProperties,
+    queue: vk.Queue,
+    family: u32,
+    /// Null where the GPU cannot measure time.
+    timestamp_period_ns: ?f32,
+    name: [vk.MAX_PHYSICAL_DEVICE_NAME_SIZE]u8,
+    /// What the validation layer complained about. It may speak from any thread.
+    message_count: std.atomic.Value(u32),
+    prints_messages: bool,
+
+    pub const Options = struct {
+        loader: Loader,
+        /// Needs the Khronos validation layer to be installed.
+        validation: bool = false,
+        prints_messages: bool = true,
+        prefer: enum { fastest, software } = .fastest,
+    };
+
+    const Choice = struct { physical: vk.PhysicalDevice, family: u32 };
+
+    /// In place, because the proxies point to the wrappers and the driver points to the counter.
+    pub fn init(device: *Device, options: Options) !void {
+        device.message_count = .init(0);
+        device.prints_messages = options.prints_messages;
+        try device.init_instance(options);
+        errdefer device.deinit_instance();
+        const choice = try device.choose(options.prefer);
+        device.physical = choice.physical;
+        device.family = choice.family;
+        device.memory = device.instance.getPhysicalDeviceMemoryProperties(device.physical);
+        try device.init_handle();
+    }
+
+    pub fn deinit(device: *Device) void {
+        device.handle.destroyDevice(null);
+        device.deinit_instance();
+    }
+
+    fn init_instance(device: *Device, options: Options) !void {
+        const base: vk.BaseWrapper = .load(options.loader);
+        if (base.dispatch.vkCreateInstance == null) return error.VulkanMissing;
+        const layers = [_][*:0]const u8{"VK_LAYER_KHRONOS_validation"};
+        var extensions: [extensions_max][*:0]const u8 = undefined;
+        var extension_count: u32 = 0;
+        if (options.validation) {
+            extensions[extension_count] = vk.instance_extensions.ext_debug_utils.name;
+            extension_count += 1;
+        }
+        const messenger = device.messenger_info();
+        const handle = try base.createInstance(&.{
+            // Also here, to hear about the instance itself.
+            .p_next = if (options.validation) &messenger else null,
+            .p_application_info = &.{
+                .application_version = 0,
+                .engine_version = 0,
+                .api_version = vk.API_VERSION_1_3.toU32(),
+            },
+            .enabled_layer_count = if (options.validation) layers.len else 0,
+            .pp_enabled_layer_names = &layers,
+            .enabled_extension_count = extension_count,
+            .pp_enabled_extension_names = &extensions,
+        }, null);
+        device.instance_wrapper = .load(handle, options.loader);
+        device.instance = .init(handle, &device.instance_wrapper);
+        errdefer device.instance.destroyInstance(null);
+        device.messenger = .null;
+        if (options.validation) {
+            device.messenger = try device.instance.createDebugUtilsMessengerEXT(&messenger, null);
+        }
+    }
+
+    fn deinit_instance(device: *Device) void {
+        if (device.messenger != .null) {
+            device.instance.destroyDebugUtilsMessengerEXT(device.messenger, null);
+        }
+        device.instance.destroyInstance(null);
+    }
+
+    fn messenger_info(device: *Device) vk.DebugUtilsMessengerCreateInfoEXT {
+        return .{
+            .message_severity = .{ .warning_ext = true, .error_ext = true },
+            .message_type = .{ .general_ext = true, .validation_ext = true },
+            .pfn_user_callback = &on_message,
+            .p_user_data = device,
+        };
+    }
+
+    fn choose(device: *const Device, prefer: @FieldType(Options, "prefer")) !Choice {
+        var list: [devices_max]vk.PhysicalDevice = undefined;
+        var count: u32 = list.len;
+        // With more devices than fit the rest are ignored, which Vulkan calls `incomplete`.
+        _ = try device.instance.enumeratePhysicalDevices(&count, &list);
+        var best: ?Choice = null;
+        var best_score: u32 = 0;
+        for (list[0..count]) |physical| {
+            const properties = device.instance.getPhysicalDeviceProperties(physical);
+            if (properties.api_version < vk.API_VERSION_1_3.toU32()) continue;
+            const family = device.find_family(physical) orelse continue;
+            const score: u32 = switch (prefer) {
+                .software => @intFromBool(properties.device_type == .cpu),
+                .fastest => switch (properties.device_type) {
+                    .discrete_gpu => 4,
+                    .integrated_gpu => 3,
+                    .virtual_gpu => 2,
+                    else => 1,
+                },
+            };
+            if (score <= best_score) continue;
+            best = .{ .physical = physical, .family = family };
+            best_score = score;
+        }
+        return best orelse error.NoSuitableDevice;
+    }
+
+    fn find_family(device: *const Device, physical: vk.PhysicalDevice) ?u32 {
+        var families: [families_max]vk.QueueFamilyProperties = undefined;
+        var count: u32 = families.len;
+        device.instance.getPhysicalDeviceQueueFamilyProperties(physical, &count, &families);
+        for (families[0..count], 0..) |family, index| {
+            if (family.queue_flags.graphics) return @intCast(index);
+        }
+        return null;
+    }
+
+    fn init_handle(device: *Device) !void {
+        const features: vk.PhysicalDeviceVulkan13Features = .{
+            .dynamic_rendering = .true,
+            .synchronization_2 = .true,
+        };
+        const priority: f32 = 1;
+        const handle = try device.instance.createDevice(device.physical, &.{
+            .p_next = &features,
+            .queue_create_info_count = 1,
+            .p_queue_create_infos = &.{.{
+                .queue_family_index = device.family,
+                .queue_count = 1,
+                .p_queue_priorities = @ptrCast(&priority),
+            }},
+        }, null);
+        const loader = device.instance_wrapper.dispatch.vkGetDeviceProcAddr.?;
+        device.device_wrapper = .load(handle, loader);
+        device.handle = .init(handle, &device.device_wrapper);
+        device.queue = device.handle.getDeviceQueue(device.family, 0);
+        const properties = device.instance.getPhysicalDeviceProperties(device.physical);
+        device.name = properties.device_name;
+        const measures = properties.limits.timestamp_compute_and_graphics == .true;
+        device.timestamp_period_ns = if (measures) properties.limits.timestamp_period else null;
+    }
+
+    /// The first kind of memory in `wishes` that the GPU has.
+    pub fn allocate(
+        device: *const Device,
+        requirements: vk.MemoryRequirements,
+        wishes: []const vk.MemoryPropertyFlags,
+    ) !vk.DeviceMemory {
+        assert(wishes.len > 0);
+        const types = device.memory.memory_types[0..device.memory.memory_type_count];
+        for (wishes) |wish| {
+            for (types, 0..) |kind, index| {
+                const bit = @as(u32, 1) << @intCast(index);
+                if (requirements.memory_type_bits & bit == 0) continue;
+                if (!kind.property_flags.contains(wish)) continue;
+                return device.handle.allocateMemory(&.{
+                    .allocation_size = requirements.size,
+                    .memory_type_index = @intCast(index),
+                }, null);
+            }
+        }
+        return error.NoSuitableMemory;
+    }
+};
+
+/// Memory that the CPU sees too, mapped for as long as it exists.
+pub const Buffer = struct {
+    handle: vk.Buffer = .null,
+    memory: vk.DeviceMemory = .null,
+    bytes: []u8 = &.{},
+
+    pub fn init(
+        device: *const Device,
+        size: u32,
+        usage: vk.BufferUsageFlags,
+        wishes: []const vk.MemoryPropertyFlags,
+    ) !Buffer {
+        assert(size > 0);
+        var buffer: Buffer = .{};
+        errdefer buffer.deinit(device);
+        buffer.handle = try device.handle.createBuffer(&.{
+            .size = size,
+            .usage = usage,
+            .sharing_mode = .exclusive,
+        }, null);
+        const requirements = device.handle.getBufferMemoryRequirements(buffer.handle);
+        buffer.memory = try device.allocate(requirements, wishes);
+        try device.handle.bindBufferMemory(buffer.handle, buffer.memory, 0);
+        const mapped = try device.handle.mapMemory(buffer.memory, 0, vk.WHOLE_SIZE, .{});
+        const bytes: [*]u8 = @ptrCast(mapped orelse return error.MemoryMapFailed);
+        buffer.bytes = bytes[0..size];
+        return buffer;
+    }
+
+    /// Freeing the memory also unmaps it.
+    pub fn deinit(buffer: *Buffer, device: *const Device) void {
+        device.handle.destroyBuffer(buffer.handle, null);
+        device.handle.freeMemory(buffer.memory, null);
+        buffer.* = .{};
+    }
+};
+
+pub const color_range: vk.ImageSubresourceRange = .{
+    .aspect_mask = .{ .color = true },
+    .base_mip_level = 0,
+    .level_count = 1,
+    .base_array_layer = 0,
+    .layer_count = 1,
+};
+
+fn on_message(
+    _: vk.DebugUtilsMessageSeverityFlagsEXT,
+    _: vk.DebugUtilsMessageTypeFlagsEXT,
+    data: ?*const vk.DebugUtilsMessengerCallbackDataEXT,
+    context: ?*anyopaque,
+) callconv(vk.vulkan_call_conv) vk.Bool32 {
+    const device: *Device = @ptrCast(@alignCast(context.?));
+    const before = device.message_count.fetchAdd(1, .monotonic);
+    const message = if (data) |value| value.p_message orelse "" else "";
+    const prints = device.prints_messages and before < messages_printed_max;
+    if (prints) std.debug.print("vulkan: {s}\n", .{message});
+    return .false;
+}

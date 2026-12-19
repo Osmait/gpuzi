@@ -1,0 +1,37 @@
+#version 460
+// One quad per instance. The fields are those of `scene.Primitive`, in the same order.
+layout(push_constant) uniform Constants { vec2 viewport; };
+layout(location = 0) in vec4 bounds;
+layout(location = 1) in vec4 clip;
+layout(location = 2) in vec4 parameters;
+layout(location = 3) in vec4 color;
+layout(location = 4) in vec4 border_color;
+layout(location = 5) in uint kind;
+
+layout(location = 0) out vec2 local;
+layout(location = 1) flat out vec2 half_size;
+layout(location = 2) flat out vec4 clip_out;
+layout(location = 3) flat out vec4 parameters_out;
+layout(location = 4) flat out vec4 color_out;
+layout(location = 5) flat out vec4 border_color_out;
+layout(location = 6) flat out uint kind_out;
+
+const uint kind_shadow = 1;
+
+void main() {
+    vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
+    // One more pixel than the shape, for its soft edge.
+    float margin = 1.0 + (kind == kind_shadow ? parameters.y : 0.0);
+    vec2 position = bounds.xy - margin + corner * (bounds.zw + 2.0 * margin);
+    // Nothing is painted outside the clip, so the quad does not need to reach further.
+    position = clamp(position, clip.xy - 1.0, clip.zw + 1.0);
+
+    half_size = bounds.zw * 0.5;
+    local = position - bounds.xy - half_size;
+    clip_out = clip;
+    parameters_out = parameters;
+    color_out = color;
+    border_color_out = border_color;
+    kind_out = kind;
+    gl_Position = vec4(position / viewport * 2.0 - 1.0, 0.0, 1.0);
+}
