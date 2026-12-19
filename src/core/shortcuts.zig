@@ -68,8 +68,9 @@ pub fn shortcuts(comptime Actions: type, comptime list: anytype) []const Shortcu
     };
 }
 
-fn stroke_of(comptime text: []const u8) Stroke {
-    return Stroke.parse(text) catch |failure| @compileError("\"" ++ text ++
+/// A key as a shortcut writes it, for scripts and tests. A wrong one does not compile.
+pub fn stroke_of(comptime text: []const u8) Stroke {
+    return comptime Stroke.parse(text) catch |failure| @compileError("\"" ++ text ++
         "\" is not a shortcut: " ++ switch (failure) {
         error.NoKey => "it has no key",
         error.UnknownKey => "there is no key called \"" ++ Stroke.key_name(text) ++ "\"",

@@ -42,6 +42,7 @@ pub fn build(b: *std.Build) void {
     harness.add_golden();
     harness.add_taffy();
     harness.add_unicode();
+    harness.add_search_check();
     harness.add_external_consumer();
     harness.add_measurements();
     harness.add_plan();
@@ -69,6 +70,11 @@ fn add_examples(
             .name = "counter",
             .root = "examples/counter.zig",
             .help = "Open the example of phase 3, a number and text in three directions",
+        },
+        .{
+            .name = "search",
+            .root = "examples/search.zig",
+            .help = "Open the search tool of phase 4, over 3,000 records",
         },
     };
     for (examples) |each| {
@@ -733,6 +739,24 @@ const Harness = struct {
         const update = b.addUpdateSourceFiles();
         update.addCopyFileToSource(made, name);
         b.step("unicode-tables", "Make the tables of Unicode again").dependOn(&update.step);
+    }
+
+    /// The search tool of G4.1, used only with keys.
+    fn add_search_check(harness: *Harness) void {
+        const b = harness.b;
+        const gpuzi: Module.Import = .{
+            .name = "gpuzi",
+            .module = harness.create_public(.safe, harness.create_layers(.safe, null)),
+        };
+        const program = b.addExecutable(.{
+            .name = "search-check",
+            .root_module = harness.create_module(b.path("examples/search.zig"), .safe, &.{gpuzi}),
+        });
+        const run = b.addRunArtifact(program);
+        run.addArg("--check");
+        run.addFileArg(b.path("tests/fonts/latin.ttf"));
+        run.expectExitCode(0);
+        harness.record_step(&run.step, "examples.search.keyboard_only");
     }
 
     /// Copies only the published files next to a small project, and builds that project.

@@ -255,8 +255,8 @@ pub const Texts = struct {
         }
         const letters_height = (entry.measures.ascent + entry.measures.descent) * size;
         return .{
-            // On a whole pixel it is sharp. Half of it is over each letter.
-            .x = @round(x - caret_width / 2),
+            // On a whole pixel it is sharp. Letters have some room before them, and none after.
+            .x = @round(x),
             .y = top + (entry.line_height() - letters_height) / 2,
             .width = caret_width,
             .height = letters_height,

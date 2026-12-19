@@ -37,6 +37,7 @@ pub const TextAlignment = @import("texts.zig").Alignment;
 pub const TextMaker = @import("texts.zig").TextMaker;
 pub const Typed = @import("keys.zig").Typed;
 pub const shortcuts = @import("shortcuts.zig").shortcuts;
+pub const stroke = @import("shortcuts.zig").stroke_of;
 
 test {
     _ = @import("element.zig");

@@ -317,7 +317,7 @@
         .{
             .id = "G4.1",
             .lock = "1b1fd76c",
-            .verification = .{ .pending = .{ .phase = 4, .checks = .{"examples.search.keyboard_only"} } },
+            .verification = .{ .automatic = .{"examples.search.keyboard_only"} },
         },
         .{ .id = "G4.2", .lock = "1b1fd76c", .verification = .{ .attested = .{ .phase = 4 } } },
         .{ .id = "G4.3", .lock = "1b1fd76c", .verification = .{ .attested = .{ .phase = 4 } } },

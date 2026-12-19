@@ -255,15 +255,15 @@ test "texts: the caret goes between letters, also in an empty text" {
     var window: Window = .{};
     try window.init(40);
     defer window.deinit();
-    for ([_]f32{ -1, 4, 9 }, 0..) |x, offset| {
+    for ([_]f32{ 0, 5, 10 }, 0..) |x, offset| {
         try expect_equal(null, window.build(&.{field("ab", &caret_at(@intCast(offset)))}));
         try expect_equal([4]f32{ x, 0, 2, 10 }, box_of(&window, blue).?);
     }
     try expect_equal(null, window.build(&.{field("", &caret_at(0))}));
-    try expect_equal([4]f32{ -1, 0, 2, 10 }, box_of(&window, blue).?);
+    try expect_equal([4]f32{ 0, 0, 2, 10 }, box_of(&window, blue).?);
     // After the spaces at the end, which take no room in any other text.
     try expect_equal(null, window.build(&.{field("a  ", &caret_at(3))}));
-    try expect_equal(14, box_of(&window, blue).?[0]);
+    try expect_equal(15, box_of(&window, blue).?[0]);
 }
 
 test "texts: a long text moves to show the caret, and no more than needed" {
@@ -273,10 +273,10 @@ test "texts: a long text moves to show the caret, and no more than needed" {
     const long = "0123456789abcdef";
     // Sixteen letters of 5 in a box of 40.
     const cases = [_]struct { offset: u32, caret: f32 }{
-        .{ .offset = 0, .caret = -1 },
+        .{ .offset = 0, .caret = 0 },
         .{ .offset = 8, .caret = 38 },
         .{ .offset = 16, .caret = 38 },
-        .{ .offset = 12, .caret = 19 },
+        .{ .offset = 12, .caret = 20 },
         .{ .offset = 2, .caret = 0 },
         .{ .offset = 5, .caret = 15 },
     };
@@ -286,7 +286,7 @@ test "texts: a long text moves to show the caret, and no more than needed" {
     }
     // A shorter one leaves no gap.
     try expect_equal(null, window.build(&.{field("012", &caret_at(3))}));
-    try expect_equal(14, box_of(&window, blue).?[0]);
+    try expect_equal(15, box_of(&window, blue).?[0]);
 }
 
 test "texts: what is selected has a box behind its letters" {

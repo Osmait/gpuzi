@@ -54,6 +54,7 @@ pub const Ui = runtime.Ui;
 pub const View = runtime.View;
 pub const Wish = runtime.Wish;
 pub const shortcuts = core.shortcuts;
+pub const stroke = core.stroke;
 pub const text_shortcuts = elements.text_shortcuts;
 
 pub const version: std.SemanticVersion = std.SemanticVersion.parse(options.version) catch
