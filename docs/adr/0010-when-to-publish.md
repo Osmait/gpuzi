@@ -1,6 +1,7 @@
 # ADR 0010: public with the first alpha
 
-Status: accepted, 2026-12-18. Evidence: none; it is a decision of the maintainer.
+Status: accepted, 2026-12-18, and changed by ADR 0019. Evidence: none; it is a decision of the
+maintainer.
 Closes: O2.
 
 ## Decision
