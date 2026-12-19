@@ -318,6 +318,9 @@ const keypad = [_][2]u32{
     .{ c.XKB_KEY_ISO_Left_Tab, c.XKB_KEY_Tab },
 };
 
+/// The last dead key. Version 1.6 of xkbcommon, which Ubuntu 24.04 has, does not give it a name.
+const dead_last = 0xfe93;
+
 /// A character has one number here, also when X11 gave it an older one.
 fn symbol_of(symbol: u32) ?stdx.Symbol {
     switch (symbol) {
@@ -326,7 +329,7 @@ fn symbol_of(symbol: u32) ?stdx.Symbol {
         },
         c.XKB_KEY_Shift_L...c.XKB_KEY_Hyper_R => return null,
         c.XKB_KEY_ISO_Lock...c.XKB_KEY_ISO_Level5_Lock => return null,
-        c.XKB_KEY_dead_grave...c.XKB_KEY_dead_longsolidusoverlay => return null,
+        c.XKB_KEY_dead_grave...dead_last => return null,
         else => {},
     }
     for (keypad) |pair| if (pair[0] == symbol) return @fromBackingInt(pair[1]);
