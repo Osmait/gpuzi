@@ -1,0 +1,231 @@
+//! Breaks a text in lines, and puts the glyphs of a line in the order in which they are seen.
+//! Lengths are in em.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const glyph_store = @import("glyph_store.zig");
+const Chain = glyph_store.Chain;
+const Cursor = glyph_store.Cursor;
+const Glyph = glyph_store.Glyph;
+const GlyphStore = glyph_store.GlyphStore;
+const assert = stdx.assert;
+
+/// A line with more glyphs than this ends there. It would be wider than any screen.
+pub const line_glyphs_max = 4_096;
+
+/// Asking for exactly the width of a text must give one line, also when the number comes back from
+/// the layout with other roundings. At 14 pixels this is a hundredth of one.
+const tolerance = 0.001;
+
+pub const Line = struct {
+    start: Cursor,
+    /// Without the spaces at its end, which take no room.
+    count: u32,
+    width: f32,
+    is_right_to_left: bool,
+};
+
+pub const Lines = struct {
+    cursor: Cursor,
+    width: f32,
+
+    pub fn init(cursor: Cursor, width: f32) Lines {
+        assert(width >= 0);
+        return .{ .cursor = cursor, .width = width };
+    }
+
+    /// Takes as many words as fit. A word that does not fit alone sticks out, as in CSS.
+    pub fn next(lines: *Lines) ?Line {
+        var line: Line = .{
+            .start = lines.cursor,
+            .count = 0,
+            .width = 0,
+            .is_right_to_left = false,
+        };
+        // The line as it would be if it ended at the last place where it can, and what follows.
+        var ended: ?struct { line: Line, rest: Cursor } = null;
+        var cursor = lines.cursor;
+        var width: f32 = 0;
+        for (0..line_glyphs_max) |index| {
+            const glyph = cursor.next() orelse {
+                lines.cursor = cursor;
+                return if (index == 0) null else line;
+            };
+            line.is_right_to_left = glyph.flags.is_right_to_left;
+            width += glyph.advance;
+            if (!glyph.flags.is_space) {
+                if (width > lines.width + tolerance) if (ended) |before| {
+                    lines.cursor = before.rest;
+                    return before.line;
+                };
+                line.count = @intCast(index + 1);
+                line.width = width;
+            }
+            if (glyph.flags.must_end) break;
+            if (glyph.flags.may_end) ended = .{ .line = line, .rest = cursor };
+        }
+        lines.cursor = cursor;
+        return line;
+    }
+};
+
+pub const Widths = struct { min: f32, max: f32 };
+
+/// The widest piece that cannot be cut, and the widest line when nothing has to be cut.
+pub fn widths(start: Cursor) Widths {
+    var result: Widths = .{ .min = 0, .max = 0 };
+    for ([_]f32{ 0, std.math.floatMax(f32) }, [_]*f32{ &result.min, &result.max }) |limit, widest| {
+        var lines: Lines = .init(start, limit);
+        while (lines.next()) |line| widest.* = @max(widest.*, line.width);
+    }
+    return result;
+}
+
+pub fn count(start: Cursor, width: f32) u32 {
+    var lines: Lines = .init(start, width);
+    var result: u32 = 0;
+    while (lines.next()) |_| result += 1;
+    return result;
+}
+
+/// The glyphs of a line from left to right: rule L2 of the algorithm for directions of Unicode.
+/// The result is good while `storage` does not change.
+pub fn visual(line: Line, storage: *[line_glyphs_max]Glyph) []const Glyph {
+    const glyphs = storage[0..line.count];
+    var cursor = line.start;
+    var highest: u8 = 0;
+    var lowest_odd: u8 = std.math.maxInt(u8);
+    for (glyphs) |*glyph| {
+        glyph.* = cursor.next().?.*;
+        highest = @max(highest, glyph.level);
+        if (glyph.level % 2 == 1) lowest_odd = @min(lowest_odd, glyph.level);
+    }
+    if (lowest_odd > highest) return glyphs;
+    var level = highest;
+    while (level >= lowest_odd) : (level -= 1) reverse_from(glyphs, level);
+    return glyphs;
+}
+
+/// Turns around every stretch with this level or a higher one.
+fn reverse_from(glyphs: []Glyph, level: u8) void {
+    assert(level > 0);
+    var first: ?u32 = null;
+    for (glyphs, 0..) |glyph, index| {
+        if (glyph.level >= level) {
+            if (first == null) first = @intCast(index);
+            continue;
+        }
+        if (first) |start| std.mem.reverse(Glyph, glyphs[start..index]);
+        first = null;
+    }
+    if (first) |start| std.mem.reverse(Glyph, glyphs[start..]);
+}
+
+const testing = std.testing;
+
+/// Each letter is a glyph of width 1. After a space or a hyphen a line may end, and after `|` it
+/// has to. Capital letters are read from right to left, and digits among them are not.
+const Sample = struct {
+    store: GlyphStore,
+    chain: Chain,
+
+    fn init(text: []const u8) !Sample {
+        var store: GlyphStore = try .init(testing.allocator, 200);
+        var glyphs: [200]Glyph = undefined;
+        for (text, glyphs[0..text.len]) |letter, *glyph| glyph.* = .{
+            .name = .{ .index = letter, .font = 0 },
+            .advance = 1,
+            .x = 0,
+            .y = 0,
+            .flags = .{
+                .is_space = letter == ' ' or letter == '|',
+                .may_end = letter == ' ' or letter == '-',
+                .must_end = letter == '|',
+            },
+            .level = switch (letter) {
+                'A'...'Z' => 1,
+                '0'...'9' => 2,
+                else => 0,
+            },
+        };
+        return .{ .chain = store.add(glyphs[0..text.len]), .store = store };
+    }
+
+    fn deinit(sample: *Sample) void {
+        sample.store.deinit(testing.allocator);
+    }
+
+    fn expect_lines(sample: *const Sample, width: f32, expected: []const []const u8) !void {
+        var lines: Lines = .init(sample.store.cursor(sample.chain), width);
+        var storage: [line_glyphs_max]Glyph = undefined;
+        for (expected) |text| {
+            const line = lines.next() orelse return error.TooFewLines;
+            const glyphs = visual(line, &storage);
+            try testing.expectEqual(text.len, glyphs.len);
+            for (text, glyphs) |letter, glyph| try testing.expectEqual(letter, glyph.name.index);
+            try testing.expectEqual(@as(f32, @floatFromInt(text.len)), line.width);
+        }
+        try testing.expectEqual(null, lines.next());
+        try testing.expectEqual(expected.len, count(sample.store.cursor(sample.chain), width));
+    }
+};
+
+test "lines: words go to the next line, and spaces at the end take no room" {
+    var sample: Sample = try .init("one two  three-four");
+    defer sample.deinit();
+    try sample.expect_lines(100, &.{"one two  three-four"});
+    try sample.expect_lines(13, &.{ "one two", "three-four" });
+    try sample.expect_lines(7, &.{ "one two", "three-", "four" });
+    try sample.expect_lines(6.99, &.{ "one", "two", "three-", "four" });
+    // Less than any word: each one sticks out alone.
+    try sample.expect_lines(0, &.{ "one", "two", "three-", "four" });
+}
+
+test "lines: the widths are those of the widest word and of the widest line" {
+    var sample: Sample = try .init("one two|a  lonely  |b");
+    defer sample.deinit();
+    const result = widths(sample.store.cursor(sample.chain));
+    try testing.expectEqual(Widths{ .min = 6, .max = 9 }, result);
+    try sample.expect_lines(result.max, &.{ "one two", "a  lonely", "b" });
+    var nothing: Sample = try .init("");
+    defer nothing.deinit();
+    const empty = widths(nothing.store.cursor(nothing.chain));
+    try testing.expectEqual(Widths{ .min = 0, .max = 0 }, empty);
+    try nothing.expect_lines(5, &.{});
+}
+
+test "lines: an empty line in the middle is a line" {
+    var sample: Sample = try .init("a||b|");
+    defer sample.deinit();
+    try sample.expect_lines(5, &.{ "a", "", "b" });
+}
+
+test "lines: what is read from right to left is turned around inside each line" {
+    var sample: Sample = try .init("ab CD EF gh");
+    defer sample.deinit();
+    try sample.expect_lines(100, &.{"ab DC FE gh"});
+    try sample.expect_lines(5, &.{ "ab DC", "FE gh" });
+    // A number keeps its order among them.
+    var number: Sample = try .init("xAB12CDy");
+    defer number.deinit();
+    try number.expect_lines(100, &.{"xDC12BAy"});
+}
+
+test "lines: a line without end is cut" {
+    var store: GlyphStore = try .init(testing.allocator, line_glyphs_max + 16);
+    defer store.deinit(testing.allocator);
+    const letter: Glyph = .{
+        .name = .{ .index = 1, .font = 0 },
+        .advance = 0,
+        .x = 0,
+        .y = 0,
+        .flags = .{},
+        .level = 0,
+    };
+    const glyphs: [line_glyphs_max + 1]Glyph = @splat(letter);
+    const exact = store.add(glyphs[0..line_glyphs_max]);
+    try testing.expectEqual(1, count(store.cursor(exact), 10));
+    store.release(exact);
+    const longer = store.add(&glyphs);
+    try testing.expectEqual(2, count(store.cursor(longer), 10));
+}
