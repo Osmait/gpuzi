@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trazo phase 0</title>
+<meta name="claude:search" content="An interactive explainer of phase 0 of trazo, a UI framework for Linux written in Zig. The reader steps through one screen update, including one that is refused, compares measured times, and follows a late answer to a view that no longer exists. Dark violet page with a magenta frame, blue and green blocks, and monospaced headings.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16161f);--ink:light-dark(#191726,#eceaf6);--soft:light-dark(#57536b,#aba7c0);--field:light-dark(#ece9f8,#232333);--line:light-dark(#cdc8e0,#3c3b52);--hot:light-dark(#b8009f,#ff5cf0);--blue:light-dark(#2f5fd0,#6f9bff);--green:light-dark(#1d7f5c,#4fcf9c);--bad:light-dark(#b3261e,#ff8a75);--on:light-dark(#ffffff,#16161f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+section{padding:clamp(32px,5vw,64px) max(5vw,16px)}section>*{max-width:1160px;margin-inline:auto}
+.field{background:var(--field)}
+h1,h2,h3,button,.mono,th{font-family:"JetBrains Mono",ui-monospace,monospace}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin-block:0 16px;letter-spacing:-.03em}
+h2{font-size:clamp(24px,3.2vw,34px);line-height:1.15;margin-block:0 12px;letter-spacing:-.02em}
+h3{font-size:17px;margin:0 0 4px}
+p{margin-block:0 14px}section>p,.lead{max-width:70ch;margin-inline:0}
+.wide{max-width:1160px;margin-inline:auto}.wide>p{max-width:70ch}
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:24px;margin-top:24px}
+.three p{margin:0}
+.demo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:start;margin-top:24px}
+@media(max-width:760px){.demo{grid-template-columns:minmax(0,1fr)}}
+.window{border:6px solid var(--hot);border-radius:10px;background:var(--bg);padding:14px;transition:opacity .2s}
+.window .row{display:flex;gap:10px;align-items:center;padding:9px 12px;border-radius:6px;background:var(--field);margin-bottom:6px;font-size:14px}
+.row i{flex:none;width:12px;height:12px;border-radius:3px;background:var(--blue)}
+.row.mark{outline:2px dashed var(--hot)}.row.new i{background:var(--green)}
+.under{margin-top:18px}.slots{display:flex;gap:6px;margin:6px 0}
+.slots b{flex:1;height:26px;border-radius:5px;background:var(--blue)}.slots b.free{background:none;border:2px dashed var(--line)}.slots b.new{background:var(--green)}
+button{font-size:15px;font-weight:700;min-height:44px;padding:8px 16px;border-radius:22px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--hot)}button:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+button[aria-pressed=true]{border-color:var(--hot);color:var(--hot)}button.go{background:var(--hot);border-color:var(--hot);color:var(--on)}
+button:disabled{opacity:.4;cursor:default}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+ol.steps{list-style:none;margin:0;padding:0}
+ol.steps li{padding:9px 14px;border-left:3px solid var(--line);color:var(--soft)}
+ol.steps li.on{border-color:var(--hot);color:var(--ink)}ol.steps li.done{border-color:var(--green)}ol.steps li.bad{border-color:var(--bad)}
+ol.steps b{display:block;font-family:"JetBrains Mono",monospace;font-size:15px}ol.steps span{display:none}ol.steps li.on span{display:block}
+.say{min-height:3.2em;font-weight:600}
+.chart{margin-top:18px;display:grid;gap:14px}.chart .lab{display:flex;justify-content:space-between;gap:12px;font-size:15px}.chart .lab b{font-family:"JetBrains Mono",monospace;white-space:nowrap}
+.track{height:22px;background:var(--bg);border-radius:5px;overflow:hidden;border:1px solid var(--line)}.track u{display:block;height:100%;background:var(--blue);min-width:2px;transition:width .35s}.track u.hot{background:var(--hot)}
+.ask{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:6px 28px;padding:18px 0;border-top:1px solid var(--line)}
+@media(max-width:700px){.ask{grid-template-columns:minmax(0,1fr)}}.ask p{margin:0}.ask h3{font-size:16px}
+.slot{display:grid;grid-template-columns:1fr 1fr;gap:14px}.card{border:2px solid var(--line);border-radius:10px;padding:14px;background:var(--bg);min-height:118px}.card.hit{border-color:var(--bad)}.card.good{border-color:var(--green)}.card small{color:var(--soft);font-size:14px;display:block}
+.big{display:flex;flex-wrap:wrap;gap:12px 48px;margin:20px 0}.big div b{display:block;font:700 44px/1 "JetBrains Mono",monospace}.big div:first-child b{color:var(--green)}
+ul{padding-left:20px;margin:0}li{margin-bottom:8px}a{color:var(--hot)}code{font-family:"JetBrains Mono",monospace;font-size:.9em;overflow-wrap:anywhere}
+.note{color:var(--soft);font-size:15px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<section><div class="wide">
+<h1>A window that redraws only what changed</h1>
+<p class="lead">Trazo will be a toolkit for writing desktop programs for Linux in the Zig language. You write what a window shows. Trazo works out the little that has to be drawn again and hands it to the graphics card.</p>
+<div class="demo">
+<div><div class="window" id="win" aria-live="polite"></div>
+<div class="under"><span id="poolText"></span><div class="slots" id="slots" aria-hidden="true"></div></div></div>
+<div><div class="bar" style="margin-top:0"><button id="room" aria-pressed="true">There is room</button><button id="full" aria-pressed="false">No room left</button></div>
+<ol class="steps" id="steps"></ol>
+<div class="bar"><button id="back">Back</button><button id="next" class="go">Next step</button></div></div>
+</div>
+<p class="note" style="margin-top:20px">A message arrives and the list has to grow by one row. Try it in both situations. This is the design: phase 0 proved steps 3 to 6 with simulated text. Nothing draws this list for real yet.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>What it is for</h2>
+<p>Any program with a window has the same problem. Something small changes, such as a clock, a cursor or one row, and the screen has to follow at once without wasting battery.</p>
+<div class="three">
+<div><h3>A search tool</h3><p>3,000 records, filtered while you type, used without touching the mouse.</p></div>
+<div><h3>A desktop bar</h3><p>Always visible and nearly always still, so it should cost nothing while nothing changes.</p></div>
+<div><h3>What phase 0 made</h3><p>No framework. Six answers to risky questions, and a tool that checks that the plan is followed.</p></div>
+</div>
+</div></section>
+
+<section><div class="wide">
+<h2>The cost follows the change, not the size</h2>
+<p>Many toolkits describe the whole window again on each frame. Trazo keeps the window as a tree in memory, called a <em>retained tree</em>, and touches only the part that was marked. Choose how long the list is.</p>
+<div class="bar" id="sizes"></div>
+<div class="chart" id="cost"></div>
+<p class="say" id="costSay" style="margin-top:16px"></p>
+<p class="note">Median times on one computer, for the algorithm alone: text and layout were simulated and no graphics card was involved. They show how the cost grows. They do not compare trazo with other toolkits.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>All of it, or nothing</h2>
+<p>Memory is reserved when the program starts, so it can run out. A half-applied update would leave the window broken. That is why an update has three parts:</p>
+<div class="three">
+<div><h3>Prepare</h3><p>Work out the new rows and texts, away from what is on screen. It may fail.</p></div>
+<div><h3>Validate</h3><p>Count everything the last part will need, in the same order. It may fail.</p></div>
+<div><h3>Commit</h3><p>Write it. It cannot fail, because the count already said that it fits.</p></div>
+</div>
+<p style="margin-top:22px">We tried 2.4 million random steps with pools that were too small on purpose. A refused update never changed the picture.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>An answer for a window that is gone</h2>
+<p>You ask the network for something and close the view before the answer arrives. Another view takes its place in memory. Who gets the answer?</p>
+<div class="bar"><button id="useHandle" aria-pressed="true">With a handle</button><button id="usePointer" aria-pressed="false">With a pointer</button></div>
+<div class="slot"><div class="card" id="place"></div><div class="card" id="ticket"></div></div>
+<p class="say" id="lateSay" style="margin-top:16px"></p>
+<div class="bar"><button id="lateBack">Back</button><button id="lateNext" class="go">Next step</button></div>
+<p>A pointer is only an address. A <em>handle</em> is a place plus a <em>generation</em>, a number that changes each time the place is emptied or filled. If the numbers differ, the answer is dropped. The programmer does not have to remember to cancel anything.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>The slow part was not where it seemed</h2>
+<p>Rectangles and letters can share one drawing program, a <em>pipeline</em>, or have one each. Sharing is simpler because the order is kept for free. It had to be no more than 0.30 ms slower. With 33,000 shapes it was 0.35 ms slower, so it lost.</p>
+<p>Then we looked for the reason. The shapes lived in the computer's memory, and the graphics card spent its time fetching them.</p>
+<div class="bar"><button id="host" aria-pressed="true">Computer memory</button><button id="local" aria-pressed="false">Graphics card memory</button></div>
+<div class="chart" id="pipe"></div>
+<p class="say" id="pipeSay" style="margin-top:16px"></p>
+<p class="note">Time on an RTX 5060 Ti that 99 of every 100 frames stay under, 1,000 frames per bar. All versions draw exactly the same image. Writing to the card's memory costs the processor about three times as much, so only what changed is written.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>The questions, and what they changed</h2>
+<p>Each one had its passing mark written down before measuring. Two designs failed the first time, and the design changed instead of the mark.</p>
+<div id="asks"></div>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>The plan checks itself</h2>
+<p>Every rule in the plan has a code, such as <code>T3</code> for "functions of at most 70 lines". One command runs all the checks. Each check writes down what really ran, and a last program compares that with the plan. A rule without a check makes it fail.</p>
+<div class="big"><div><b>46</b>proven by a check or a decision</div><div><b>50</b>waiting for a later phase</div><div><b>13</b>that only a person can judge</div></div>
+<p>To see whether it can be fooled, we broke the project in 19 ways: a weaker limit, a deleted test, a bug in the code, a phase started early. It noticed all 19.</p>
+<p>It has a limit. It can tell that somebody signed "the text looks right", but not whether that is true.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>What we still do not know</h2>
+<ul>
+<li>Everything ran on one computer with an NVIDIA card and Hyprland.</li>
+<li>While a window is being resized, its right and bottom edges lag by a few pixels, much like those of other toolkits.</li>
+<li>Real text, the hardest part, starts in phase 3.</li>
+<li>Reloading code without closing the program, and comparing with other toolkits, are still to be tried. Neither blocks the next phase.</li>
+<li>"Comfortable to program" was judged by counting lines. Somebody has to write a real program to know.</li>
+</ul>
+<h2 style="margin-top:40px">Next: phase 1</h2>
+<p>A real window with rectangles, shadows and clipping, no leaks and no warnings from the graphics driver. A frame has to fit in 6.06 ms, which is what a 165 Hz screen allows.</p>
+</div></section>
+<script>
+{
+const $=i=>document.getElementById(i),st={full:false,step:0,size:1,pointer:false,late:0,local:false};
+const press=(a,b,v)=>{$(a).setAttribute('aria-pressed',!v);$(b).setAttribute('aria-pressed',v)};
+const names=['Ada: the build is green','Lin: lunch at one?','Sam: sent the photos','Ivy: call me later'];
+const base=[['The event waits','The message goes into a queue. Nothing is drawn from inside a network callback.'],['The program changes its data','Your code adds the message to its list and marks that list as changed.'],['Only the marked part is described','Trazo asks for the rows of that list again. The rest of the window is not touched.'],['Compare','Four rows are the same as before. One is new.']];
+const ok=[['Validate','The new row needs one place. There is one free, so it fits.'],['Commit','The row, its position and its click area are published together.'],['Present','The graphics card draws the new frame and the screen shows it.']];
+const no=[['Validate','The new row needs one place and there are none. The update is refused.'],['The old picture stays','Nothing was half written, so the window still looks right and still works.'],['Wait for a change','The message is safe in your data. Trazo warns you and tries again when something changes, not on every frame.']];
+function one(){
+ const steps=base.concat(st.full?no:ok),s=st.step,shown=!st.full&&s>=6;
+ $('win').innerHTML=names.map(n=>`<div class="row"><i></i>${n}</div>`).join('')+(shown?'<div class="row new mark"><i></i>Max: are you there?</div>':'');
+ $('win').classList.toggle('busy',s>0);
+ const total=st.full?4:5,used=4+(!st.full&&s>=5?1:0);
+ $('poolText').textContent=`Places reserved for rows: ${used} of ${total} in use`;
+ $('slots').innerHTML=Array.from({length:total},(_,i)=>`<b class="${i>=used?'free':i==4?'new':''}"></b>`).join('');
+ $('steps').innerHTML=steps.map((x,i)=>`<li class="${i==s?'on':i<s?'done':''} ${st.full&&i==4&&s>=4?'bad':''}"><b>${x[0]}</b><span>${x[1]}</span></li>`).join('');
+ $('back').disabled=!s;$('next').textContent=s==6?'Start again':'Next step';press('room','full',st.full);
+}
+$('next').onclick=()=>{st.step=st.step==6?0:st.step+1;one()};$('back').onclick=()=>{st.step--;one()};
+$('room').onclick=()=>{st.full=false;st.step=0;one()};$('full').onclick=()=>{st.full=true;st.step=0;one()};
+const bars=(id,list,max)=>$(id).innerHTML=list.map(([n,v,t,h])=>`<div><div class="lab"><span>${n}</span><b>${t}</b></div><div class="track"><u class="${h?'hot':''}" style="width:${v/max*100}%"></u></div></div>`).join('');
+const cost=[['100 rows',.18,15,'180 ns','15 µs','80'],['3,000 rows',.2,495,'200 ns','495 µs','2,500'],['10,000 rows',.21,1650,'210 ns','1,650 µs','7,900']];
+$('sizes').innerHTML=cost.map((c,i)=>`<button data-i="${i}">${c[0]}</button>`).join('');
+function two(){const c=cost[st.size];bars('cost',[['Change the color of one row',c[1],c[3],1],['Build everything again',c[2],c[4]]],1650);
+ $('costSay').textContent=`Changing one row is about ${c[5]} times cheaper than building everything again.`;
+ document.querySelectorAll('#sizes button').forEach((b,i)=>b.setAttribute('aria-pressed',i==st.size))}
+$('sizes').onclick=e=>{const i=e.target.dataset.i;if(i){st.size=+i;two()}};
+const late=[['View A',1,0,'','View A opens in place 7.'],['View A, waiting',1,1,'','View A asks the network. The request remembers who asked.'],['Empty',2,1,'','You close view A. Its place is free again.'],['View B',3,1,'','View B opens and gets the same place 7.'],['View B',3,2,'','']];
+function three(){const l=late[st.late],end=st.late==4,bad=end&&st.pointer;
+ $('place').className='card '+(bad?'hit':end?'good':'');$('ticket').className='card '+(end?(bad?'hit':'good'):'');
+ $('place').innerHTML=`<small>Place 7 in memory</small><h3>${l[0]}</h3>${st.pointer?'':`<small>generation ${l[1]}</small>`}${bad?'<p>Shows the answer meant for A</p>':''}`;
+ $('ticket').innerHTML=l[2]?`<small>The request</small><h3>for place 7</h3>${st.pointer?'<small>an address, nothing else</small>':'<small>generation 1</small>'}${end?`<p>${bad?'Delivered':'1 is not 3: dropped'}</p>`:''}`:'<small>No request yet</small>';
+ $('lateSay').textContent=end?(st.pointer?'The answer arrives and is written into view B. With a place that was not reused, it would damage memory that belongs to nobody.':'The answer arrives. The numbers differ, so it is dropped and view B is untouched.'):l[4];
+ $('lateBack').disabled=!st.late;$('lateNext').textContent=end?'Start again':'Next step';press('useHandle','usePointer',st.pointer)}
+$('lateNext').onclick=()=>{st.late=st.late==4?0:st.late+1;three()};$('lateBack').onclick=()=>{st.late--;three()};
+$('useHandle').onclick=()=>{st.pointer=false;three()};$('usePointer').onclick=()=>{st.pointer=true;three()};
+function four(){const v=st.local?[107,111,102]:[800,534,425];
+ bars('pipe',[['One pipeline, 96 bytes per shape',v[0],(v[0]/1000).toFixed(2)+' ms'],['One pipeline, 64 bytes per shape: chosen',v[1],(v[1]/1000).toFixed(2)+' ms',1],['One pipeline for each kind',v[2],(v[2]/1000).toFixed(2)+' ms']],800);
+ $('pipeSay').textContent=st.local?'The difference is gone. The simple design wins, with small shapes kept in the memory of the card.':'Fewer bytes per shape, less time. That was the clue.';press('host','local',st.local)}
+$('host').onclick=()=>{st.local=false;four()};$('local').onclick=()=>{st.local=true;four()};
+$('asks').innerHTML=[['Does a window resize cleanly on this desktop?','Yes, with no driver warnings and no flicker in about 1,600 recorded frames. The pace has to come from the desktop: left alone, 286 frames piled up and the program froze.'],['One pipeline or several?','One, after a first failure. Shapes went from 96 to 64 bytes and moved to the memory of the card.'],['Does the cost follow the change?','Yes. One row among 3,000 costs 1.1 times what it costs among 100. The limit was 2.'],['Do the two libraries that connect Zig with the system work?','Yes, with the current version of Zig, pinned to an exact version.'],['Is state without pointers comfortable?','Yes, after a first failure. Data with its own memory now sits beside the state. The three examples take 0%, 3% more and 24% fewer lines.'],['Can an update be refused without copying the tree?','Yes, by counting first. Nothing has to be undone.']].map(a=>`<div class="ask"><h3>${a[0]}</h3><p>${a[1]}</p></div>`).join('');
+const draw=()=>{one();two();three();four()},hot=window.claude?.hot;
+hot?.snapshot?.(()=>st);const start=d=>{for(const k in st)if(d&&typeof d[k]===typeof st[k])st[k]=d[k];draw()};
+draw();hot?.ready?.(start);
+}
+</script></body></html>

@@ -107,7 +107,8 @@ fn read_input(repository: Repository, arguments: []const [:0]const u8) !plan_rul
         .evidence = try read_evidence(repository),
         .layers = try repository.read_zon([]const registry.Layer, "plan/layers.zon"),
         .layers_present = try repository.list("src", .directory),
-        .budgets = try read_budgets(repository),
+        .budgets = try read_phases(repository, "docs/budgets", ".md"),
+        .explained = try read_phases(repository, "docs/phases", ".html"),
         .source_digest = try source_digest(repository),
     };
 }
@@ -154,13 +155,17 @@ fn read_runs(repository: Repository, names: []const []const u8) ![]const []const
     return runs;
 }
 
-fn read_budgets(repository: Repository) ![]const u32 {
+/// The numbers of the files called `phase-N`.
+fn read_phases(
+    repository: Repository,
+    directory: []const u8,
+    suffix: []const u8,
+) ![]const u32 {
     var phases: std.ArrayList(u32) = .empty;
-    for (try repository.list("docs/budgets", .file)) |name| {
+    for (try repository.list(directory, .file)) |name| {
         const prefix = "phase-";
-        const suffix = ".md";
-        if (!std.mem.startsWith(u8, name, prefix)) return error.UnknownBudget;
-        if (!std.mem.endsWith(u8, name, suffix)) return error.UnknownBudget;
+        if (!std.mem.startsWith(u8, name, prefix)) return error.UnknownPhaseFile;
+        if (!std.mem.endsWith(u8, name, suffix)) return error.UnknownPhaseFile;
         const digits = name[prefix.len .. name.len - suffix.len];
         try phases.append(repository.arena, try std.fmt.parseInt(u32, digits, 10));
     }

@@ -1,7 +1,7 @@
 // How each requirement of PLAN.md is verified. `tools/registry.zig` describes the fields, and
 // docs/TESTING.md explains how to change this file.
 .{
-    .phase_current = 0,
+    .phase_current = 1,
     .requirements = .{
         // Principles.
         .{ .id = "P1", .verification = .{ .review = "safety before speed, and speed before comfort" } },
@@ -274,6 +274,12 @@
             .verification = .{ .automatic = .{
                 "test.plan.plan: a layer cannot start before its phase, nor a phase without its budget",
                 "tidy.unknown_layer",
+            } },
+        },
+        .{
+            .id = "F3",
+            .verification = .{ .automatic = .{
+                "test.plan.plan: a closed phase has a page that explains it",
             } },
         },
         .{ .id = "G1.1", .lock = "bbd05120", .verification = .{ .pending = .{ .phase = 1, .checks = .{"gpu.validation_clean"} } } },

@@ -35,6 +35,7 @@ fn one(comptime id: []const u8, verification: Verification) Input {
         .layers = &.{},
         .layers_present = &.{},
         .budgets = &.{},
+        .explained = &.{ 0, 1 },
         .source_digest = "now",
     };
 }
@@ -139,6 +140,16 @@ test "plan: a layer cannot start before its phase, nor a phase without its budge
     input.registry.phase_current = 1;
     try expect(input, .{ .problem = "docs/budgets/phase-1.md is missing" });
     input.budgets = &.{1};
+    try expect(input, .{});
+}
+
+test "plan: a closed phase has a page that explains it" {
+    var input = one("T1", .{ .review = "the reviewer reads the names" });
+    input.registry.phase_current = 1;
+    input.budgets = &.{1};
+    input.explained = &.{};
+    try expect(input, .{ .problem = "docs/phases/phase-0.html is missing" });
+    input.explained = &.{0};
     try expect(input, .{});
 }
 

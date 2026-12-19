@@ -29,11 +29,12 @@ bar looks right.
 - Something due in a phase that has ended.
 - An acceptance criterion whose words changed without its `.lock`.
 - A ✔ in the plan without the work behind it.
-- A layer before its phase, or a phase without its estimate in `docs/budgets`.
+- A layer before its phase, a phase without its estimate in `docs/budgets`, or a closed one without its
+  page in `docs/phases`.
 - A measurement outside the protocol or over its limit.
 
 `zig build gate` also fails while the current phase has something missing, and lists it. To close a
-phase: make `gate` pass, write `docs/budgets/phase-N.md` for the next one, and raise
+phase: make `gate` pass, write the page that explains it and the estimate of the next one, and raise
 `phase_current`.
 
 ## The checks

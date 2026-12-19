@@ -37,6 +37,8 @@ pub const Input = struct {
     layers_present: []const []const u8,
     /// Phases with a file in `docs/budgets`.
     budgets: []const u32,
+    /// Phases with a page in `docs/phases`.
+    explained: []const u32,
     source_digest: []const u8,
 };
 
@@ -87,6 +89,7 @@ pub fn judge_plan(arena: std.mem.Allocator, input: Input) !Result {
     try check_identifiers(&judge);
     try check_layers(&judge);
     try check_budgets(&judge);
+    try check_explained(&judge);
     try check_decisions(&judge);
     try check_stray_evidence(&judge);
     for (input.registry.requirements) |requirement| try check_requirement(&judge, requirement);
@@ -187,6 +190,14 @@ fn check_budgets(judge: *Judge) !void {
     for (1..judge.input.registry.phase_current + 1) |phase| {
         const found = std.mem.indexOfScalar(u32, judge.input.budgets, @intCast(phase));
         if (found == null) try judge.problem("docs/budgets/phase-{d}.md is missing", .{phase});
+    }
+}
+
+/// Each phase ends by explaining what it built.
+fn check_explained(judge: *Judge) !void {
+    for (0..judge.input.registry.phase_current) |phase| {
+        const found = std.mem.indexOfScalar(u32, judge.input.explained, @intCast(phase));
+        if (found == null) try judge.problem("docs/phases/phase-{d}.html is missing", .{phase});
     }
 }
 

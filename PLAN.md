@@ -370,6 +370,9 @@ person full time, with no data behind it and a different scope.
 CPU per frame of what will be built. On closing it, the calculation is compared with the measurements
 and the difference is noted.
 
+**After each phase** a page in `docs/phases/` explains it [F3]: what it is, what it is for, an example to
+play with from start to end, and then the details.
+
 | Phase | Delivers | Criterion to close it |
 | --- | --- | --- |
 | 1 · Window and scene | CI, `tidy`, ADR, window, rectangles, shadows, clipping | Zero validation warnings [G1.1], visual corruption [G1.2] and leaks [G1.3]; with 1,000 rectangles, CPU [G1.4] and GPU [G1.5] below 6.06 ms at p99, each one; **public repository** [G1.6] |
@@ -411,7 +414,7 @@ trazo/
 ├── build.zig  build.zig.zon  README.md  LICENSE  CHANGELOG.md  AGENTS.md
 ├── CONTRIBUTING.md  SECURITY.md  CODE_OF_CONDUCT.md  THIRD_PARTY_NOTICES.md
 ├── PLAN.md    plan/  requirements.zon  layers.zon
-├── docs/      STYLE.md  ARCHITECTURE.md  TESTING.md  adr/  budgets/
+├── docs/      STYLE.md  ARCHITECTURE.md  TESTING.md  adr/  budgets/  phases/
 ├── evidence/  measurements and statements that close criteria
 ├── src/       stdx/  layout/  text/  scene/  core/  elements/  runtime/
 │              platform/  gpu/  simulator/  trazo.zig
