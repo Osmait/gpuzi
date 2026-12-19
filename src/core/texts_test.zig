@@ -143,6 +143,17 @@ test "texts: it goes to the middle or to the end, inside its padding" {
     try window.expect_letters(&.{ .{ 'a', 27, 10.5 }, .{ 'b', 32, 10.5 } });
 }
 
+test "texts: the room of a line that is left over goes half above and half below" {
+    var window: Window = .{};
+    try window.init(100);
+    defer window.deinit();
+    var element = written("a\nb");
+    element.text.?.style.line_height = 2;
+    try expect_equal(null, window.build(&.{element}));
+    // Letters of 10 in lines of 20, so 5 above them, and they stand 7.5 further down.
+    try window.expect_letters(&.{ .{ 'a', 0, 12.5 }, .{ 'b', 0, 32.5 } });
+}
+
 test "texts: without wrapping only a line break starts a line" {
     var window: Window = .{};
     try window.init(10);

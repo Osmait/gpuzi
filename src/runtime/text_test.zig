@@ -102,6 +102,8 @@ test "text: a click changes one letter, and only that one is drawn again" {
     const before = case.app.shown()[0..2].*;
     const glyphs = &case.app.target.glyphs;
     const count_before = glyphs.atlas_of(.letter).count;
+    // The space has no picture, and not even that has to be found out twice.
+    try expect_equal(3, count_before);
     try case.run(&(quiet ++ click(5, 10) ++ quiet));
     try expect_equal(8, case.ui.store.read(case.number).?.state.value);
     const after = case.app.shown();
