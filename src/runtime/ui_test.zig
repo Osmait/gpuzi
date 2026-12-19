@@ -236,7 +236,7 @@ test "ui: a click is for what the user sees, not for what comes next" {
     const hear = view.outcome.?;
     var state: platform.InputState = .{};
     _ = try draw_once(&desk);
-    hear(view.context, .taken);
+    _ = hear(view.context, .taken);
     var panel = desk.ui.store.lease(desk.panel).?;
     panel.value.state.switches = .{ desk.switches[1], desk.switches[0] };
     panel.context.notify();
@@ -253,7 +253,7 @@ test "ui: a click is for what the user sees, not for what comes next" {
     }
     try expect(desk.ui.store.read(desk.switches[0]).?.state.is_on);
     try expect(!desk.ui.store.read(desk.switches[1]).?.state.is_on);
-    hear(view.context, .taken);
+    _ = hear(view.context, .taken);
 }
 
 fn draw_once(desk: *Desk) !void {

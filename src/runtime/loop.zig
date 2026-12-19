@@ -60,8 +60,9 @@ pub const View = struct {
     /// Null for an app that only shows something.
     input: ?*const fn (*anyopaque, InputEvent) Reaction = null,
     /// Called once for each `draw`, before the next one. Only the last frame before closing may go
-    /// without it. For an app that has to know what is on the screen.
-    outcome: ?*const fn (*anyopaque, Outcome) void = null,
+    /// without it. For an app that has to know what is on the screen. That may change what it
+    /// shows.
+    outcome: ?*const fn (*anyopaque, Outcome) Reaction = null,
 };
 
 pub const Times = struct { cpu_ns: u64, gpu_ns: ?u64 };
@@ -133,7 +134,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     if (!loop.frame_pending) return;
                     loop.frame_pending = false;
                     loop.target.taken();
-                    if (!loop.pending_is_lost) tell(view, .taken);
+                    if (!loop.pending_is_lost) loop.tell(view, .taken);
                 },
                 .close_requested => loop.closing = true,
                 .input => |input| loop.handle_input(view, input),
@@ -167,7 +168,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             loop.pending_is_lost = !shown;
             if (!shown) {
                 loop.window.commit();
-                tell(view, .lost);
+                loop.tell(view, .lost);
             }
             loop.needs_frame = wish == .animate or !shown;
             if (loop.on_frame) |on_frame| on_frame(.{
@@ -176,9 +177,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             });
         }
 
-        fn tell(view: View, outcome: Outcome) void {
+        fn tell(loop: *Self, view: View, outcome: Outcome) void {
             const hear = view.outcome orelse return;
-            hear(view.context, outcome);
+            if (hear(view.context, outcome) == .changed) loop.needs_frame = true;
         }
 
         fn clock(loop: *const Self) u64 {
@@ -270,12 +271,13 @@ const Harness = struct {
         return harness.wish;
     }
 
-    fn hear(context: *anyopaque, outcome: Outcome) void {
+    fn hear(context: *anyopaque, outcome: Outcome) Reaction {
         const harness: *Harness = @ptrCast(@alignCast(context));
         switch (outcome) {
             .taken => harness.taken_count += 1,
             .lost => harness.lost_count += 1,
         }
+        return .same;
     }
 
     fn receive(context: *anyopaque, event: InputEvent) Reaction {

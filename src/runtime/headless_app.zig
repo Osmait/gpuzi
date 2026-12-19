@@ -51,6 +51,9 @@ pub const HeadlessApp = struct {
 
     /// Does what the script says and closes the window. The app may run again after it.
     pub fn run(app: *HeadlessApp, view: View, script: []const platform.Moment) !void {
+        // Another window: nothing waits for it and nothing is held.
+        while (app.queue.pop()) |_| {}
+        app.queue.state = .{};
         var window: platform.HeadlessWindow = undefined;
         try window.init(&app.queue, .{ .geometry = app.geometry, .script = script });
         defer window.deinit();

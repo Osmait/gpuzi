@@ -139,6 +139,7 @@ pub const App = struct {
 
 test {
     _ = @import("loop.zig");
+    _ = @import("keys_test.zig");
     _ = @import("text_test.zig");
     _ = @import("ui_test.zig");
 }

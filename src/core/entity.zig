@@ -12,6 +12,7 @@ const Answers = @import("keys.zig").Answers;
 const ArgumentOf = @import("handler.zig").ArgumentOf;
 const Builder = @import("element.zig").Builder;
 const Function = @import("handler.zig").Function;
+const ElementId = @import("keys.zig").ElementId;
 const Handler = @import("handler.zig").Handler;
 const Typed = @import("keys.zig").Typed;
 const Source = @import("element.zig").Source;
@@ -70,8 +71,11 @@ pub fn Entity(comptime T: type) type {
             comptime actions: []const Actions,
             comptime name: @EnumLiteral(),
         ) Answers {
-            comptime var bits: u64 = 0;
-            inline for (actions) |action| bits |= 1 << Action.of(action).value;
+            const bits = comptime bits: {
+                var bits: u64 = 0;
+                for (actions) |action| bits |= 1 << Action.of(action).value;
+                break :bits bits;
+            };
             return .{
                 .group = comptime group_of(Actions),
                 .actions = bits,
@@ -106,6 +110,11 @@ pub fn Context(comptime T: type) type {
         /// The view will be described again. Doing it twice is the same as once.
         pub fn notify(context: *Self) void {
             context.store.notify(context.entity);
+        }
+
+        /// The element of this view with that key gets the focus, as soon as it is on the screen.
+        pub fn ask_focus(context: *Self, key: u64) void {
+            context.store.ask_focus(context.entity, key);
         }
 
         pub fn on(context: *const Self, comptime name: @EnumLiteral()) Handler {
@@ -228,6 +237,7 @@ pub const Store = struct {
     /// One bit for every index of a handle.
     dirty: []u64,
     dirty_count: u32 = 0,
+    focus_wish: ?ElementId = null,
     /// Grows with every `notify`, also of a view that was already marked. A frame that was refused
     /// is tried again when this has changed.
     notified_count: u64 = 0,
@@ -357,6 +367,19 @@ pub const Store = struct {
     }
 
     /// Marks the view until `take_dirty`. Does nothing when it is gone.
+    /// An element of `entity` gets the focus, now or in the first frame that shows it. `key` is
+    /// the one of the element.
+    pub fn ask_focus(store: *Store, entity: anytype, key: u64) void {
+        comptime require_view(@TypeOf(entity).Target);
+        store.focus_wish = .{ .view = entity.handle, .key = key };
+    }
+
+    /// The last wish, once.
+    pub fn take_focus_wish(store: *Store) ?ElementId {
+        defer store.focus_wish = null;
+        return store.focus_wish;
+    }
+
     pub fn notify(store: *Store, entity: anytype) void {
         comptime require_view(@TypeOf(entity).Target);
         const handle: stdx.Handle = entity.handle;

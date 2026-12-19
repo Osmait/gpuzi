@@ -142,7 +142,7 @@ const Bench = struct {
         bench.glyphs_count = bench.app.content.count;
         const is_shown = try target.finish(started, .transparent, bench.app.content.items());
         if (!is_shown) return error.FrameLost;
-        view.outcome.?(view.context, .taken);
+        _ = view.outcome.?(view.context, .taken);
         target.taken();
         return wish == .animate;
     }

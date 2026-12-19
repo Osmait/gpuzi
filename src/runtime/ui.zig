@@ -26,6 +26,7 @@ pub const Ui = struct {
     frame: core.Frame,
     /// Null in an app that writes nothing.
     fonts: ?*AppFonts,
+    shortcuts: []const core.Shortcut,
     on_refusal: *const fn (core.FrameRefusal) void,
     /// Given to the compositor, which has not taken it yet.
     on_its_way: ?core.FrameNumber = null,
@@ -39,6 +40,9 @@ pub const Ui = struct {
         limits: core.FrameLimits = .{},
         /// Null for an app without texts, which then starts faster.
         fonts: ?FontOptions = .{},
+        /// From `core.shortcuts`. When several have the same keys, the first one that somebody
+        /// answers.
+        shortcuts: []const core.Shortcut = &.{},
         /// Called when a change does not fit. The window stays as it was.
         on_refusal: *const fn (core.FrameRefusal) void = &complain,
     };
@@ -61,6 +65,7 @@ pub const Ui = struct {
             .store = store,
             .frame = frame,
             .fonts = fonts,
+            .shortcuts = options.shortcuts,
             .on_refusal = options.on_refusal,
         };
     }
@@ -140,16 +145,25 @@ pub const Ui = struct {
         }
     }
 
-    fn hear(context: *anyopaque, outcome: loop_zig.Outcome) void {
+    fn hear(context: *anyopaque, outcome: loop_zig.Outcome) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         // Drawn with nothing new, so what it shows has a number already.
-        const number = ui.on_its_way orelse return;
+        const number = ui.on_its_way orelse return .same;
         ui.on_its_way = null;
         const is_known = switch (outcome) {
             .taken => ui.frame.present(number),
             .lost => ui.frame.discard(number),
         };
         assert(is_known);
+        // The focus may be somewhere else now.
+        return ui.look();
+    }
+
+    /// After something ran. Whether the window has to change.
+    fn look(ui: *Ui) Reaction {
+        if (ui.store.take_focus_wish()) |id| ui.frame.ask_focus(id);
+        ui.take_marks();
+        return if (ui.frame.has_changed) .changed else .same;
     }
 
     fn receive(context: *anyopaque, event: InputEvent) Reaction {
@@ -157,14 +171,53 @@ pub const Ui = struct {
         switch (event.input) {
             .button_pressed => |button| if (button == .left) {
                 ui.pressed = ui.handler_at(event.state);
+                if (event.state.pointer) |point| ui.frame.press_focus(point.x, point.y);
             },
             .button_released => |button| if (button == .left) ui.release(event.state),
             // What was held is cancelled, not finished.
             .pointer_left, .reset => ui.pressed = null,
+            .key_pressed, .key_repeated => |press| ui.press_key(press),
             else => {},
         }
-        ui.take_marks();
-        return if (ui.frame.has_changed) .changed else .same;
+        return ui.look();
+    }
+
+    /// Shortcuts go first, then what every window does, and what is left is writing (ADR 0020).
+    fn press_key(ui: *Ui, press: platform.KeyPress) void {
+        if (press.stroke) |stroke| {
+            for (ui.shortcuts) |shortcut| {
+                if (!std.meta.eql(shortcut.stroke, stroke)) continue;
+                const handler = ui.frame.answer(shortcut.action) orelse continue;
+                _ = ui.store.dispatch(handler);
+                return;
+            }
+            if (stroke.symbol == .tab) {
+                const modifiers = stroke.modifiers;
+                if (std.meta.eql(modifiers, .{})) return ui.frame.move_focus(.forward);
+                if (std.meta.eql(modifiers, .{ .shift = true })) {
+                    return ui.frame.move_focus(.backward);
+                }
+            }
+        }
+        if (ui.write(press.text.slice())) return;
+        const stroke = press.stroke orelse return;
+        // As a click on what has the focus. If it writes, these are letters like any other.
+        const space: stdx.Symbol = .of(' ');
+        const is_press = stroke.symbol == .enter or stroke.symbol == space;
+        if (!is_press or !std.meta.eql(stroke.modifiers, .{})) return;
+        if (ui.frame.click_focus()) |handler| _ = ui.store.dispatch(handler);
+    }
+
+    /// False when nobody writes.
+    fn write(ui: *Ui, text: []const u8) bool {
+        var rest = text;
+        while (rest.len > 0) {
+            const size = core.Typed.fitting(rest);
+            const handler = ui.frame.write(.of(rest[0..size])) orelse return false;
+            _ = ui.store.dispatch(handler);
+            rest = rest[size..];
+        }
+        return text.len > 0;
     }
 
     fn release(ui: *Ui, state: *const platform.InputState) void {
