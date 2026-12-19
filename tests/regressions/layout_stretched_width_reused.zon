@@ -1,0 +1,35 @@
+.{
+    .system = "layout",
+    .failure = "error: IncrementalDiffers",
+    .options = .{ .capacity = 16 },
+    .events = .{
+        .{ .insert = .{ .parent = 0, .position = 0 } },
+        .{ .set = .{
+            .node = 1,
+            .field = .direction,
+            .choice = 5,
+        } },
+        .{ .insert = .{ .parent = 0, .position = 0 } },
+        .{ .insert = .{ .parent = 1, .position = 0 } },
+        .{ .set = .{
+            .node = 2,
+            .field = .min_width,
+            .choice = 19,
+        } },
+        .{ .insert = .{ .parent = 1, .position = 0 } },
+        .{ .set = .{
+            .node = 0,
+            .field = .wrap,
+            .choice = 1,
+        } },
+        .{ .resize = .{ .width = 0, .height = 6 } },
+        .{ .set = .{
+            .node = 1,
+            .field = .wrap,
+            .choice = 9,
+        } },
+        .compute,
+        .{ .resize = .{ .width = 6, .height = 0 } },
+        .compute,
+    },
+}

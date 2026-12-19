@@ -89,6 +89,8 @@ const Queue = struct {
 };
 
 const queues_count = 5;
+/// No box is this wide, so its children have to be worked out.
+const width_unknown = -1;
 
 pub const Engine = struct {
     rects: []Rect,
@@ -207,17 +209,16 @@ pub const Engine = struct {
         var index: u32 = 0;
         while (index < engine.marked.count) : (index += 1) {
             const node = engine.marked.nodes[index];
+            if (!engine.hangs_from(tree, node, root)) {
+                // Nor does anything below it, so its children are not worth a look.
+                engine.forget_path(tree, node);
+                continue;
+            }
+            engine.add_dirty_path(tree, node, root);
             var child = tree.first_child[node];
             while (child != none) : (child = tree.next_sibling[child]) {
                 engine.visited_count += 1;
                 if (!engine.nodes[child].flags.known) engine.enlist(child);
-            }
-        }
-        for (engine.marked.nodes[0..engine.marked.count]) |node| {
-            if (engine.hangs_from(tree, node, root)) {
-                engine.add_dirty_path(tree, node, root);
-            } else {
-                engine.forget_path(tree, node);
             }
         }
     }
@@ -513,7 +514,12 @@ pub const Engine = struct {
             if (given.flags.dirty or given.width != child_width or !settled) {
                 engine.sizing.push(child);
             }
-            given.width = child_width;
+            if (given.width != child_width) {
+                given.width = child_width;
+                // `height` belongs to the old width, also when its children were already stretched
+                // to the new one.
+                given.width_arranged = width_unknown;
+            }
         }
     }
 
