@@ -54,8 +54,10 @@ pub const Report = struct {
 };
 
 const file_size_max = 1 << 20;
-/// `experiments` holds another branch, checked out for convenience.
-const skipped = [_][]const u8{ ".git", ".zig-cache", "zig-out", "zig-pkg", "experiments" };
+/// `experiments` and `.claude` hold other branches, checked out for convenience.
+const skipped = [_][]const u8{
+    ".claude", ".git", ".zig-cache", "experiments", "zig-out", "zig-pkg",
+};
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
