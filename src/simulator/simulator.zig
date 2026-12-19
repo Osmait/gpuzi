@@ -10,12 +10,13 @@ const isolation = @import("isolation.zig");
 const ledger = @import("ledger");
 const simulation = @import("simulation.zig");
 const GpuSystem = @import("gpu_system.zig").GpuSystem;
+const LayoutSystem = @import("layout_system.zig").LayoutSystem;
 const PoolSystem = @import("pool_system.zig").PoolSystem;
 const Simulation = simulation.Simulation;
 
 pub const panic = std.debug.FullPanic(isolation.on_panic);
 
-const systems = .{ PoolSystem, GpuSystem };
+const systems = .{ PoolSystem, GpuSystem, LayoutSystem };
 const trace_size_max = 1 << 20;
 
 const Arguments = struct {

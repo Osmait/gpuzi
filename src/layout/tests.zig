@@ -1,0 +1,342 @@
+//! Values worked out by hand, and how much work a change costs.
+
+const std = @import("std");
+const Engine = @import("engine.zig").Engine;
+const Rect = @import("style.zig").Rect;
+const Sample = @import("sample.zig").Sample;
+const Size = @import("style.zig").Size;
+const Style = @import("style.zig").Style;
+const extent_max = @import("style.zig").extent_max;
+const none = @import("tree.zig").none;
+
+const expectEqual = std.testing.expectEqual;
+const expectEqualSlices = std.testing.expectEqualSlices;
+const allocator = std.testing.allocator;
+
+fn leaf(width: f32, height: f32) Style {
+    return .{ .content = .{ .width = width, .height = height } };
+}
+
+/// A box of exactly this size, which neither grows nor shrinks.
+fn fixed(width: f32, height: f32) Style {
+    return .{ .width = .{ .points = width }, .height = .{ .points = height }, .shrink = 0 };
+}
+
+fn expect_rects(expected: []const Rect, sample: anytype, available: Size) !void {
+    var engine: Engine = try .init(allocator, sample.parent.len);
+    defer engine.deinit(allocator);
+    engine.compute(sample.tree(), 0, available);
+    try expectEqualSlices(Rect, expected, engine.rects[0..expected.len]);
+}
+
+test "layout: a column of two rows" {
+    var sample: Sample(4) = .{};
+    const root = sample.add(none, .{ .padding = .all(2), .gap = 3, .align_items = .start });
+    _ = sample.add(root, leaf(10, 5));
+    const row = sample.add(root, .{ .direction = .row, .padding = .all(1) });
+    var narrow = leaf(9, 4);
+    narrow.width = .{ .points = 7 };
+    _ = sample.add(row, narrow);
+    try expect_rects(&.{
+        .{ .x = 0, .y = 0, .width = 100, .height = 50 },
+        .{ .x = 2, .y = 2, .width = 10, .height = 5 },
+        .{ .x = 2, .y = 10, .width = 9, .height = 6 },
+        .{ .x = 1, .y = 1, .width = 7, .height = 4 },
+    }, &sample, .{ .width = 100, .height = 50 });
+}
+
+test "layout: growing shares the free space by factor" {
+    var sample: Sample(3) = .{};
+    const root = sample.add(none, .{ .direction = .row, .gap = 10 });
+    var one = leaf(20, 5);
+    one.grow = 1;
+    _ = sample.add(root, one);
+    one.grow = 2;
+    _ = sample.add(root, one);
+    // 100 - 10 - 20 - 20 = 50 are free in the first case; here 110, so 20 + 20 and 20 + 40.
+    try expect_rects(&.{
+        .{ .width = 110, .height = 30 },
+        .{ .x = 0, .width = 40, .height = 30 },
+        .{ .x = 50, .width = 60, .height = 30 },
+    }, &sample, .{ .width = 110, .height = 30 });
+}
+
+test "layout: shrinking weighs the factor by the size and stops at the content" {
+    var sample: Sample(3) = .{};
+    const root = sample.add(none, .{ .direction = .row });
+    var wide = leaf(10, 5);
+    wide.width = .{ .points = 90 };
+    _ = sample.add(root, wide);
+    var stubborn = leaf(28, 5);
+    stubborn.width = .{ .points = 30 };
+    _ = sample.add(root, stubborn);
+    // 40 are missing. By size they would be 60 and 20, but the second needs 28, so 52 and 28.
+    try expect_rects(&.{
+        .{ .width = 80, .height = 30 },
+        .{ .x = 0, .width = 52, .height = 30 },
+        .{ .x = 52, .width = 28, .height = 30 },
+    }, &sample, .{ .width = 80, .height = 30 });
+}
+
+test "layout: lines, their spacing and what stretches in them" {
+    var sample: Sample(4) = .{};
+    const root = sample.add(none, .{ .direction = .row, .wrap = true, .gap = 4 });
+    _ = sample.add(root, leaf(30, 10));
+    _ = sample.add(root, leaf(26, 20));
+    _ = sample.add(root, leaf(40, 10));
+    // 30 + 4 + 26 fill 60 exactly. The lines are 20 and 10 tall, and share 60 - 34 = 26.
+    try expect_rects(&.{
+        .{ .width = 60, .height = 60 },
+        .{ .x = 0, .y = 0, .width = 30, .height = 33 },
+        .{ .x = 34, .y = 0, .width = 26, .height = 33 },
+        .{ .x = 0, .y = 37, .width = 40, .height = 23 },
+    }, &sample, .{ .width = 60, .height = 60 });
+}
+
+test "layout: an absolute box does not push its siblings" {
+    var sample: Sample(3) = .{};
+    const root = sample.add(none, .{ .padding = .all(10) });
+    var floating = leaf(20, 10);
+    floating.position = .absolute;
+    floating.inset = .{ .right = .{ .points = 5 }, .bottom = .{ .percent = 10 } };
+    _ = sample.add(root, floating);
+    _ = sample.add(root, leaf(30, 15));
+    // The insets count from the edges, not from the padding.
+    try expect_rects(&.{
+        .{ .width = 100, .height = 100 },
+        .{ .x = 75, .y = 80, .width = 20, .height = 10 },
+        .{ .x = 10, .y = 10, .width = 80, .height = 15 },
+    }, &sample, .{ .width = 100, .height = 100 });
+}
+
+test "layout: a taller text moves what is below the box that has it" {
+    var sample: Sample(5) = .{};
+    const root = sample.add(none, .{ .align_items = .start });
+    const row = sample.add(root, .{ .direction = .row, .padding = .all(1) });
+    const text = sample.add(row, leaf(10, 10));
+    const below = sample.add(root, leaf(5, 5));
+    const bar = sample.add(row, .{ .width = .{ .points = 3 } });
+    var engine: Engine = try .init(allocator, 5);
+    defer engine.deinit(allocator);
+    const available: Size = .{ .width = 50, .height = 90 };
+    engine.compute(sample.tree(), root, available);
+    sample.style[text].content.height = 14;
+    engine.mark(sample.tree(), text);
+    engine.compute(sample.tree(), root, available);
+    try expectEqual(Rect{ .width = 15, .height = 16 }, engine.rects[row]);
+    try expectEqual(16, engine.rects[below].y);
+    try expectEqual(14, engine.rects[bar].height);
+    try expectEqual(4, engine.changed_count);
+}
+
+test "layout: stretching the lines of a column arranges its items again" {
+    var sample: Sample(5) = .{};
+    const root = sample.add(none, .{ .wrap = true });
+    _ = sample.add(root, leaf(20, 40));
+    const row = sample.add(root, .{ .direction = .row });
+    var growing = leaf(15, 30);
+    growing.grow = 1;
+    _ = sample.add(row, growing);
+    _ = sample.add(row, leaf(5, 10));
+    // Two lines, 20 and 20 wide, share the other 60. Inside the second, the first item grows.
+    try expect_rects(&.{
+        .{ .width = 100, .height = 60 },
+        .{ .x = 0, .width = 50, .height = 40 },
+        .{ .x = 50, .width = 50, .height = 30 },
+        .{ .x = 0, .width = 45, .height = 30 },
+        .{ .x = 45, .width = 5, .height = 30 },
+    }, &sample, .{ .width = 100, .height = 60 });
+}
+
+test "layout: a zero has no sign" {
+    var sample: Sample(2) = .{};
+    const root = sample.add(none, .{ .align_items = .start });
+    var empty = fixed(-0.0, -0.0);
+    empty.position = .absolute;
+    empty.inset = .{ .right = .{ .points = 10 }, .top = .{ .points = -0.0 } };
+    _ = sample.add(root, empty);
+    var engine: Engine = try .init(allocator, 2);
+    defer engine.deinit(allocator);
+    engine.rects[1] = .{ .x = 1, .y = 1, .width = 1, .height = 1 };
+    engine.compute(sample.tree(), 0, .{ .width = 10, .height = 10 });
+    const zeros = std.mem.zeroes(Rect);
+    try expectEqualSlices(u8, std.mem.asBytes(&zeros), std.mem.asBytes(&engine.rects[1]));
+}
+
+test "layout: a box as wide as its content does not wrap it because of rounding" {
+    for (0..64) |step| {
+        const part: f32 = 0.37 * @as(f32, @floatFromInt(step));
+        var sample: Sample(5) = .{};
+        const root = sample.add(none, .{ .align_items = .start });
+        const row = sample.add(root, .{
+            .direction = .row,
+            .wrap = true,
+            .gap = 0.3,
+            .padding = .all(part + 0.1),
+        });
+        for (0..3) |_| _ = sample.add(row, leaf(10.1 + part, 5));
+        var engine: Engine = try .init(allocator, 5);
+        defer engine.deinit(allocator);
+        engine.compute(sample.tree(), root, .{ .width = 500, .height = 50 });
+        for (engine.rects[2..5]) |rect| {
+            try expectEqual(part + 0.1, rect.y);
+            try expectEqual(10.1 + part, rect.width);
+        }
+    }
+}
+
+test "layout: enormous requests stay finite" {
+    var sample: Sample(4) = .{};
+    const huge = std.math.floatMax(f32);
+    const root = sample.add(none, .{ .direction = .row, .gap = huge });
+    const row = sample.add(root, .{
+        .width = .{ .percent = huge },
+        .grow = huge,
+        .margin = .{ .left = -huge },
+        .padding = .all(huge),
+    });
+    _ = sample.add(row, leaf(huge, huge));
+    _ = sample.add(root, .{ .basis = .{ .points = huge }, .shrink = huge });
+    var engine: Engine = try .init(allocator, 4);
+    defer engine.deinit(allocator);
+    engine.compute(sample.tree(), 0, .{ .width = huge, .height = huge });
+    for (engine.rects) |rect| {
+        try std.testing.expect(std.math.isFinite(rect.x) and std.math.isFinite(rect.y));
+        try std.testing.expect(rect.width <= 2 * extent_max and rect.height <= 2 * extent_max);
+    }
+}
+
+test "layout: nothing marked is no work, and only what moved is reported" {
+    var sample: Sample(5) = .{};
+    const root = sample.add(none, .{});
+    for (0..3) |_| _ = sample.add(root, fixed(10, 10));
+    var engine: Engine = try .init(allocator, 5);
+    defer engine.deinit(allocator);
+    const available: Size = .{ .width = 50, .height = 50 };
+    engine.compute(sample.tree(), root, available);
+    try expectEqual(4, engine.changed_count);
+
+    engine.compute(sample.tree(), root, available);
+    try expectEqual(0, engine.changed_count);
+    try expectEqual(0, engine.visited_count);
+
+    sample.style[2].height = .{ .points = 12 };
+    engine.mark(sample.tree(), 2);
+    engine.compute(sample.tree(), root, available);
+    try expectEqualSlices(u32, &.{ 2, 3 }, engine.changed[0..engine.changed_count]);
+    try expectEqual(22, engine.rects[3].y);
+}
+
+test "layout: slots are reused, and removed nodes stay out" {
+    var sample: Sample(5) = .{};
+    const root = sample.add(none, .{});
+    const first = sample.add(root, .{});
+    const second = sample.add(root, .{});
+    const inner = sample.add(first, fixed(10, 10));
+    var engine: Engine = try .init(allocator, 5);
+    defer engine.deinit(allocator);
+    const available: Size = .{ .width = 50, .height = 50 };
+    engine.compute(sample.tree(), root, available);
+    try expectEqual(10, engine.rects[second].y);
+
+    // Marked and then removed in the same frame. Its old links still point into the tree.
+    sample.style[inner].height = .{ .points = 99 };
+    engine.mark(sample.tree(), inner);
+    sample.remove(first);
+    engine.mark(sample.tree(), root);
+    engine.compute(sample.tree(), root, available);
+    try expectEqualSlices(u32, &.{second}, engine.changed[0..engine.changed_count]);
+
+    // The slot of `first` is now a child of `second`.
+    sample.first_child[first] = none;
+    sample.style[first] = fixed(7, 8);
+    sample.append(second, first);
+    engine.reset(first);
+    engine.mark(sample.tree(), second);
+    engine.compute(sample.tree(), root, available);
+    try expectEqual(Rect{ .width = 7, .height = 8 }, engine.rects[first]);
+    try expectEqual(8, engine.rects[second].height);
+    try expectEqual(2, engine.changed_count);
+}
+
+const Measured = struct { recolor: u32, text: u32, taller: u32, all: u32 };
+
+/// A window with a sidebar and a list of `count` rows of fixed height, each one with a text.
+fn measure_rows(comptime count: u32) !Measured {
+    const nodes_max = 2 * count + 3;
+    const sample = try allocator.create(Sample(nodes_max));
+    defer allocator.destroy(sample);
+    sample.* = .{};
+    const root = sample.add(none, .{ .direction = .row });
+    _ = sample.add(root, .{ .width = .{ .points = 200 }, .shrink = 0 });
+    const list = sample.add(root, .{ .grow = 1 });
+    for (0..count) |index| {
+        const row = sample.add(list, .{
+            .direction = .row,
+            .height = .{ .points = 24 },
+            .shrink = 0,
+        });
+        // One text is wider than the rest, so the width of the list does not depend on the others.
+        _ = sample.add(row, leaf(if (index == 0) 300 else 100, 14));
+    }
+    var engine: Engine = try .init(allocator, nodes_max);
+    defer engine.deinit(allocator);
+    const tree = sample.tree();
+    const available: Size = .{ .width = 800, .height = 600 };
+    engine.compute(tree, root, available);
+    var result: Measured = undefined;
+    result.all = engine.visited_count;
+    try expectEqual(sample.count, engine.changed_count);
+    try expectEqual(24 * (count - 1), engine.rects[sample.count - 2].y);
+
+    // A row in the middle: its leaf has the index after its own.
+    const row = 3 + 2 * (count / 2);
+    // Marked although nothing that matters here changed.
+    engine.mark(tree, row + 1);
+    engine.compute(tree, root, available);
+    try expectEqual(0, engine.changed_count);
+    result.recolor = engine.visited_count;
+
+    sample.style[row + 1].content.width = 120;
+    engine.mark(tree, row + 1);
+    engine.compute(tree, root, available);
+    try expectEqualSlices(u32, &.{row + 1}, engine.changed[0..engine.changed_count]);
+    result.text = engine.visited_count;
+
+    sample.style[row].height = .{ .points = 30 };
+    engine.mark(tree, row);
+    engine.compute(tree, root, available);
+    // The row, its stretched text and every row below it.
+    try expectEqual(2 + (count - count / 2 - 1), engine.changed_count);
+    result.taller = engine.visited_count;
+    return result;
+}
+
+test "layout: work follows the change and not the number of siblings" {
+    const few = try measure_rows(100);
+    const many = try measure_rows(3_000);
+    try expectEqual(few.recolor, many.recolor);
+    try expectEqual(few.text, many.text);
+    try std.testing.expect(many.text <= 40);
+    // A taller row moves its siblings, so here the work has to grow.
+    try std.testing.expect(many.taller > 3_000);
+    try std.testing.expect(many.taller < many.all / 2);
+}
+
+test "layout: a leaf of fixed size among 3,000 leaves" {
+    const count = 3_000;
+    const sample = try allocator.create(Sample(count + 1));
+    defer allocator.destroy(sample);
+    sample.* = .{};
+    const root = sample.add(none, .{});
+    for (0..count) |_| _ = sample.add(root, fixed(100, 20));
+    var engine: Engine = try .init(allocator, count + 1);
+    defer engine.deinit(allocator);
+    const available: Size = .{ .width = 800, .height = 600 };
+    engine.compute(sample.tree(), root, available);
+    sample.style[1_500].content = .{ .width = 30, .height = 10 };
+    engine.mark(sample.tree(), 1_500);
+    engine.compute(sample.tree(), root, available);
+    try expectEqual(0, engine.changed_count);
+    try std.testing.expect(engine.visited_count <= 20);
+}
