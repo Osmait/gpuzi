@@ -197,6 +197,13 @@ pub const InputState = struct {
         return state.buttons.isSet(button_index(button) orelse return false);
     }
 
+    /// Whatever the layout is, these two keys are there.
+    pub fn holds_shift(state: *const InputState) bool {
+        const left = 42;
+        const right = 54;
+        return state.keys.isSet(left) or state.keys.isSet(right);
+    }
+
     pub fn holds_key(state: *const InputState, key: Key) bool {
         return state.keys.isSet(key_index(key) orelse return false);
     }

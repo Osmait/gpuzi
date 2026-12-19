@@ -18,7 +18,7 @@
     .{
         .name = "elements",
         .phase = 2,
-        .implemented = false,
+        .implemented = true,
         .deterministic = true,
         .imports = .{ "stdx", "layout", "text", "scene", "core" },
     },

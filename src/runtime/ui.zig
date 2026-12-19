@@ -11,6 +11,7 @@ const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const platform = @import("platform");
+const elements = @import("elements");
 const AppFonts = @import("app_fonts.zig").AppFonts;
 const FontOptions = @import("app_fonts.zig").Options;
 const ink = @import("ink.zig");
@@ -32,6 +33,10 @@ pub const Ui = struct {
     on_its_way: ?core.FrameNumber = null,
     /// What the button went down on. Letting it go somewhere else is not a click.
     pressed: ?core.Handler = null,
+    /// The text where the button went down, while it is held.
+    pointing: ?core.ElementId = null,
+    last_press: LastPress = .{},
+    clipboard: ?platform.Clipboard = null,
 
     pub const Options = struct {
         /// Every type of entity with how many may live at the same time.
@@ -48,6 +53,14 @@ pub const Ui = struct {
     };
 
     pub const Error = AppFonts.Error;
+
+    /// To tell two presses that are one gesture.
+    const LastPress = struct {
+        time_ns: u64 = 0,
+        x: f32 = 0,
+        y: f32 = 0,
+        count: u32 = 0,
+    };
 
     /// Reserves everything. Nothing is reserved later.
     pub fn init(allocator: std.mem.Allocator, options: Options) Error!Ui {
@@ -94,7 +107,14 @@ pub const Ui = struct {
 
     /// For `App.run`. The interface must not move meanwhile.
     pub fn view(ui: *Ui) View {
-        return .{ .context = ui, .draw = &draw, .input = &receive, .outcome = &hear };
+        return .{
+            .context = ui,
+            .draw = &draw,
+            .input = &receive,
+            .clipboard = &hear_clipboard,
+            .start = &start,
+            .outcome = &hear,
+        };
     }
 
     fn draw(
@@ -146,6 +166,37 @@ pub const Ui = struct {
         }
     }
 
+    /// The interface stays in its place from here on, so others may point to it.
+    fn start(context: *anyopaque, clipboard: platform.Clipboard) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.clipboard = clipboard;
+        ui.store.clipboard = .{ .context = ui, .copy = &copy, .ask = &ask };
+    }
+
+    fn copy(context: *anyopaque, bytes: []const u8) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        // It may be a password, so the message says nothing of it.
+        ui.clipboard.?.write(.clipboard, bytes) catch |failure| {
+            std.log.warn("nothing was copied: {t}", .{failure});
+        };
+    }
+
+    fn ask(context: *anyopaque) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        // If another answer is on its way, it is the one that will be pasted.
+        _ = ui.clipboard.?.read(.clipboard);
+    }
+
+    fn hear_clipboard(context: *anyopaque, answer: platform.ClipboardAnswer) Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        switch (answer.result) {
+            .text => |bytes| ui.store.paste(bytes),
+            // There is nothing to paste, whatever the reason.
+            else => ui.store.paste_listener = null,
+        }
+        return ui.look();
+    }
+
     fn hear(context: *anyopaque, outcome: loop_zig.Outcome) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         // Drawn with nothing new, so what it shows has a number already.
@@ -173,11 +224,23 @@ pub const Ui = struct {
         switch (event.input) {
             .button_pressed => |button| if (button == .left) {
                 ui.pressed = ui.handler_at(event.state);
-                if (event.state.pointer) |point| ui.frame.press_focus(point.x, point.y);
+                if (event.state.pointer) |point| {
+                    ui.frame.press_focus(point.x, point.y);
+                    ui.press_text(point, event);
+                }
             },
-            .button_released => |button| if (button == .left) ui.release(event.state),
+            .button_released => |button| if (button == .left) {
+                ui.pointing = null;
+                ui.release(event.state);
+            },
+            .pointer_moved => |point| if (ui.pointing) |id| {
+                ui.point_text(id, point, .{ .offset = 0, .what = .drag, .extends = true });
+            },
             // What was held is cancelled, not finished.
-            .pointer_left, .reset => ui.pressed = null,
+            .pointer_left, .reset => {
+                ui.pressed = null;
+                ui.pointing = null;
+            },
             .key_pressed, .key_repeated => |press| ui.press_key(press),
             .scrolled => |distance| if (event.state.pointer) |point| {
                 ui.frame.scroll(point.x, point.y, distance.y);
@@ -190,11 +253,9 @@ pub const Ui = struct {
     /// Shortcuts go first, then what every window does, and what is left is writing (ADR 0020).
     fn press_key(ui: *Ui, press: platform.KeyPress) void {
         if (press.stroke) |stroke| {
-            for (ui.shortcuts) |shortcut| {
-                if (!std.meta.eql(shortcut.stroke, stroke)) continue;
-                const handler = ui.frame.answer(shortcut.action) orelse continue;
-                _ = ui.store.dispatch(handler);
-                return;
+            // The app may give other keys to the fields, or use theirs for something else.
+            for ([_][]const core.Shortcut{ ui.shortcuts, elements.text_shortcuts }) |list| {
+                if (ui.try_shortcuts(list, stroke)) return;
             }
             if (stroke.symbol == .tab) {
                 const modifiers = stroke.modifiers;
@@ -213,6 +274,17 @@ pub const Ui = struct {
         if (ui.frame.click_focus()) |handler| _ = ui.store.dispatch(handler);
     }
 
+    /// False when nobody answers.
+    fn try_shortcuts(ui: *Ui, list: []const core.Shortcut, stroke: stdx.Stroke) bool {
+        for (list) |shortcut| {
+            if (!std.meta.eql(shortcut.stroke, stroke)) continue;
+            const handler = ui.frame.answer(shortcut.action) orelse continue;
+            _ = ui.store.dispatch(handler);
+            return true;
+        }
+        return false;
+    }
+
     /// False when nobody writes.
     fn write(ui: *Ui, text: []const u8) bool {
         var rest = text;
@@ -223,6 +295,41 @@ pub const Ui = struct {
             rest = rest[size..];
         }
         return text.len > 0;
+    }
+
+    /// Two presses in the same place are a double one, and a third one a triple one.
+    fn press_text(ui: *Ui, point: platform.Point, event: InputEvent) void {
+        const between_ns = 400 * std.time.ns_per_ms;
+        const last = &ui.last_press;
+        const is_same = event.time_ns - last.time_ns <= between_ns and
+            @abs(point.x - last.x) <= 4 and @abs(point.y - last.y) <= 4;
+        const count = if (is_same) last.count % 3 + 1 else 1;
+        last.* = .{ .time_ns = event.time_ns, .x = point.x, .y = point.y, .count = count };
+        ui.pointing = ui.frame.pointed_at(point.x, point.y);
+        const id = ui.pointing orelse return;
+        ui.point_text(id, point, .{
+            .offset = 0,
+            .what = switch (count) {
+                1 => .press,
+                2 => .double_press,
+                else => .triple_press,
+            },
+            .extends = event.state.holds_shift(),
+        });
+    }
+
+    fn point_text(
+        ui: *Ui,
+        id: core.ElementId,
+        point: platform.Point,
+        given: core.Pointed,
+    ) void {
+        const found = ui.frame.point(id, point.x, point.y) orelse return;
+        var pointed = given;
+        pointed.offset = found.offset;
+        var handler = found.handler;
+        handler.argument = @bitCast(pointed);
+        _ = ui.store.dispatch(handler);
     }
 
     fn release(ui: *Ui, state: *const platform.InputState) void {

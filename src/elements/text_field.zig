@@ -1,0 +1,250 @@
+//! A field of one line where a person writes: an entity with its own view, so a letter only
+//! describes and shapes the field again.
+//!
+//! It answers to the actions of `TextAction`, which `shortcuts` gives the usual keys. An app that
+//! wants other ones gives its own list for the same actions.
+
+const std = @import("std");
+const core = @import("core");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Editor = @import("editor.zig").Editor;
+const Motion = @import("editor.zig").Motion;
+const assert = stdx.assert;
+
+pub const TextAction = enum {
+    left,
+    right,
+    word_left,
+    word_right,
+    start,
+    end,
+    select_left,
+    select_right,
+    select_word_left,
+    select_word_right,
+    select_start,
+    select_end,
+    select_all,
+    delete_left,
+    delete_right,
+    delete_word_left,
+    delete_word_right,
+    copy,
+    cut,
+    paste,
+    submit,
+
+    const all = std.enums.values(TextAction);
+};
+
+pub const shortcuts = core.shortcuts(TextAction, .{
+    .{ "left", .left },
+    .{ "right", .right },
+    .{ "ctrl+left", .word_left },
+    .{ "ctrl+right", .word_right },
+    .{ "home", .start },
+    .{ "end", .end },
+    .{ "shift+left", .select_left },
+    .{ "shift+right", .select_right },
+    .{ "ctrl+shift+left", .select_word_left },
+    .{ "ctrl+shift+right", .select_word_right },
+    .{ "shift+home", .select_start },
+    .{ "shift+end", .select_end },
+    .{ "ctrl+a", .select_all },
+    .{ "backspace", .delete_left },
+    .{ "shift+backspace", .delete_left },
+    .{ "delete", .delete_right },
+    .{ "ctrl+backspace", .delete_word_left },
+    .{ "ctrl+delete", .delete_word_right },
+    .{ "ctrl+c", .copy },
+    .{ "ctrl+insert", .copy },
+    .{ "ctrl+x", .cut },
+    .{ "shift+delete", .cut },
+    .{ "ctrl+v", .paste },
+    .{ "shift+insert", .paste },
+    .{ "enter", .submit },
+});
+
+pub const TextField = struct {
+    pub const Context = core.Context(TextField);
+
+    state: struct {
+        /// Run after the text changed, and after `enter`.
+        on_change: ?core.Handler = null,
+        on_submit: ?core.Handler = null,
+    } = .{},
+    data: Data,
+
+    const Data = struct {
+        allocator: std.mem.Allocator,
+        editor: Editor,
+        options: Options,
+    };
+
+    /// The key of its only element, for `ask_focus`.
+    pub const key = 1;
+
+    pub const Options = struct {
+        /// How long the text may be.
+        bytes_max: u32 = 64 << 10,
+        /// Shown while nothing is written. It has to stay.
+        placeholder: []const u8 = "",
+        text: core.Text.Style = .{},
+        placeholder_color: scene.Color = .{ .red = 128, .green = 128, .blue = 128 },
+        caret_color: scene.Color = .{ .red = 0, .green = 0, .blue = 0 },
+        selection_color: scene.Color = .{ .red = 120, .green = 160, .blue = 255, .alpha = 110 },
+        /// Its box. With `border_focused` it shows that it has the focus.
+        box: core.Element = .{},
+        border_focused: ?scene.Color = null,
+    };
+
+    /// Reserves all that it will ever need.
+    pub fn init(
+        allocator: std.mem.Allocator,
+        options: Options,
+    ) std.mem.Allocator.Error!TextField {
+        assert(options.bytes_max > 0);
+        assert(options.box.text == null);
+        assert(options.box.view == null);
+        return .{ .data = .{
+            .allocator = allocator,
+            .editor = .{ .room = try allocator.alloc(u8, options.bytes_max) },
+            .options = options,
+        } };
+    }
+
+    pub fn deinit(field: *TextField) void {
+        field.data.allocator.free(field.data.editor.room);
+        field.* = undefined;
+    }
+
+    /// What is written. It stays until the field changes.
+    pub fn text(field: *const TextField) []const u8 {
+        return field.data.editor.bytes();
+    }
+
+    /// Writes something else, with the cursor at its end, and tells nobody.
+    pub fn set_text(field: *TextField, context: *Context, given: []const u8) error{TooLong}!void {
+        const editor = &field.data.editor;
+        const before = editor.*;
+        editor.select_all();
+        editor.insert(given) catch |failure| {
+            editor.* = before;
+            return failure;
+        };
+        context.notify();
+    }
+
+    pub fn write(field: *TextField, context: *Context, typed: core.Typed) void {
+        var storage: [core.Typed.size_max]u8 = undefined;
+        field.insert(context, typed.slice(&storage));
+    }
+
+    /// What the clipboard had, if it had a text.
+    pub fn pasted(field: *TextField, context: *Context) void {
+        field.insert(context, context.told());
+    }
+
+    /// A text that does not fit is left out whole. There is nobody to tell.
+    fn insert(field: *TextField, context: *Context, given: []const u8) void {
+        if (given.len == 0) return;
+        field.data.editor.insert(given) catch return;
+        field.changed(context);
+    }
+
+    fn changed(field: *TextField, context: *Context) void {
+        context.notify();
+        if (field.state.on_change) |handler| context.tell(handler);
+    }
+
+    pub fn act(field: *TextField, context: *Context, action: TextAction) void {
+        const editor = &field.data.editor;
+        switch (action) {
+            .left => editor.move(.left, false),
+            .right => editor.move(.right, false),
+            .word_left => editor.move(.word_left, false),
+            .word_right => editor.move(.word_right, false),
+            .start => editor.move(.start, false),
+            .end => editor.move(.end, false),
+            .select_left => editor.move(.left, true),
+            .select_right => editor.move(.right, true),
+            .select_word_left => editor.move(.word_left, true),
+            .select_word_right => editor.move(.word_right, true),
+            .select_start => editor.move(.start, true),
+            .select_end => editor.move(.end, true),
+            .select_all => editor.select_all(),
+            .delete_left => return field.delete(context, .left),
+            .delete_right => return field.delete(context, .right),
+            .delete_word_left => return field.delete(context, .word_left),
+            .delete_word_right => return field.delete(context, .word_right),
+            .copy => return context.copy(editor.selected()),
+            .cut => {
+                if (editor.selection() == null) return;
+                context.copy(editor.selected());
+                return field.delete(context, .left);
+            },
+            .paste => return context.ask_paste(context.on(.pasted)),
+            .submit => {
+                if (field.state.on_submit) |handler| context.tell(handler);
+                return;
+            },
+        }
+        context.notify();
+    }
+
+    fn delete(field: *TextField, context: *Context, motion: Motion) void {
+        if (field.data.editor.delete(motion)) field.changed(context);
+    }
+
+    pub fn point(field: *TextField, context: *Context, pointed: core.Pointed) void {
+        const editor = &field.data.editor;
+        switch (pointed.what) {
+            .press => editor.press(pointed.offset, pointed.extends),
+            .drag => editor.press(pointed.offset, true),
+            .double_press => editor.select_word(pointed.offset),
+            .triple_press => editor.select_all(),
+        }
+        context.notify();
+    }
+
+    pub fn describe(
+        field: *const TextField,
+        context: *const Context,
+        builder: *core.Builder,
+    ) !void {
+        const editor = &field.data.editor;
+        const options = &field.data.options;
+        const is_focused = builder.has_focus(key);
+        const is_empty = editor.size == 0;
+        var marks: core.Text.Marks = .{};
+        if (is_focused) marks.caret = .{
+            // Before the placeholder, which is not there for whoever writes.
+            .offset = if (is_empty) 0 else editor.cursor,
+            .color = options.caret_color,
+        };
+        if (editor.selection()) |range| marks.selection = .{
+            .start = range.start,
+            .end = range.end,
+            .color = options.selection_color,
+        };
+        var element = options.box;
+        element.key = key;
+        element.clips = true;
+        if (is_focused) element.border_color = options.border_focused orelse element.border_color;
+        element.text = .{
+            .bytes = if (is_empty) options.placeholder else editor.bytes(),
+            .style = options.text,
+            .marks = &marks,
+        };
+        element.text.?.style.wraps = false;
+        if (is_empty) element.text.?.style.color = options.placeholder_color;
+        element.keys = &.{
+            .takes_focus = true,
+            .on_text = context.on_text(.write),
+            .on_point = context.on_point(.point),
+            .answers = context.answers(TextAction, TextAction.all, .act),
+        };
+        try builder.leaf(element);
+    }
+};

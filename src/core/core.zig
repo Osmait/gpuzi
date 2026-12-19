@@ -3,6 +3,7 @@
 
 pub const Action = @import("shortcuts.zig").Action;
 pub const Builder = @import("element.zig").Builder;
+pub const ClipboardAccess = @import("entity.zig").ClipboardAccess;
 pub const Context = @import("entity.zig").Context;
 pub const Described = @import("element.zig").Described;
 pub const DirtyViews = @import("entity.zig").DirtyViews;

@@ -73,6 +73,7 @@ pub const HeadlessApp = struct {
 
     /// Does what the script says and closes the window. The app may run again after it.
     pub fn run(app: *HeadlessApp, view: View, script: []const platform.Moment) !void {
+        if (view.start) |start| start(view.context, app.clipboard());
         // Another window: nothing waits for it and nothing is held.
         while (app.queue.pop()) |_| {}
         app.queue.state = .{};

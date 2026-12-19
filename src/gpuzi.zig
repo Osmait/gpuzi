@@ -2,11 +2,13 @@
 
 const std = @import("std");
 const core = @import("core");
+const elements = @import("elements");
 const layout = @import("layout");
 const options = @import("options");
 const runtime = @import("runtime");
 const scene = @import("scene");
 
+pub const Action = core.Action;
 pub const App = runtime.App;
 pub const Builder = core.Builder;
 pub const Button = runtime.Button;
@@ -27,9 +29,10 @@ pub const InputState = runtime.InputState;
 pub const Key = runtime.Key;
 pub const KeyPress = runtime.KeyPress;
 pub const KeyText = runtime.KeyText;
+pub const Keys = core.Keys;
 pub const Limits = runtime.Limits;
-pub const Options = runtime.Options;
 pub const Moment = runtime.Moment;
+pub const Options = runtime.Options;
 pub const Outcome = runtime.Outcome;
 pub const Point = runtime.Point;
 pub const Reaction = runtime.Reaction;
@@ -37,15 +40,21 @@ pub const Rect = scene.Rect;
 pub const Rectangle = scene.Rectangle;
 pub const Reset = runtime.Reset;
 pub const Scene = scene.Scene;
+pub const Scroll = core.Scroll;
 pub const Selection = runtime.Selection;
 pub const Shadow = scene.Shadow;
+pub const Shortcut = core.Shortcut;
 pub const Size = runtime.Size;
 pub const Style = layout.Style;
 pub const Text = core.Text;
+pub const TextField = elements.TextField;
 pub const Times = runtime.Times;
+pub const Typed = core.Typed;
 pub const Ui = runtime.Ui;
 pub const View = runtime.View;
 pub const Wish = runtime.Wish;
+pub const shortcuts = core.shortcuts;
+pub const text_shortcuts = elements.text_shortcuts;
 
 pub const version: std.SemanticVersion = std.SemanticVersion.parse(options.version) catch
     @compileError("build.zig.zon has a bad version");

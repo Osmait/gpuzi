@@ -61,6 +61,8 @@ pub const View = struct {
     input: ?*const fn (*anyopaque, InputEvent) Reaction = null,
     /// Called with the answer to each `Clipboard.read`. A text in it stays until the next one.
     clipboard: ?*const fn (*anyopaque, platform.ClipboardAnswer) Reaction = null,
+    /// Called before anything else when the app starts to run, with what copies and pastes.
+    start: ?*const fn (*anyopaque, platform.Clipboard) void = null,
     /// Called once for each `draw`, before the next one. Only the last frame before closing may go
     /// without it. For an app that has to know what is on the screen. That may change what it
     /// shows.

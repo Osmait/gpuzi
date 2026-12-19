@@ -129,6 +129,25 @@ pub fn Context(comptime T: type) type {
             context.store.reveal_row(context.entity, key, row);
         }
 
+        /// Runs a handler of another entity, or of this one, when this function has returned.
+        pub fn tell(context: *Self, handler: Handler) void {
+            context.store.tell(handler);
+        }
+
+        /// For other programs too. An empty text changes nothing.
+        pub fn copy(context: *Self, bytes: []const u8) void {
+            const clipboard = context.store.clipboard orelse return;
+            if (bytes.len > 0) clipboard.copy(clipboard.context, bytes);
+        }
+
+        /// Asks for what was copied last. If it is a text, `handler` runs later with it in
+        /// `told()`. Only the last one that asked gets it.
+        pub fn ask_paste(context: *Self, handler: Handler) void {
+            const clipboard = context.store.clipboard orelse return;
+            context.store.paste_listener = handler;
+            clipboard.ask(clipboard.context);
+        }
+
         pub fn on(context: *const Self, comptime name: @EnumLiteral()) Handler {
             return context.entity.on(name);
         }
@@ -157,6 +176,12 @@ pub fn Context(comptime T: type) type {
             comptime name: @EnumLiteral(),
         ) Answers {
             return context.entity.answers(Actions, actions, name);
+        }
+
+        /// The bytes that came with the call, such as a line from another program. They are gone
+        /// when the function returns.
+        pub fn told(context: *const Self) []const u8 {
+            return context.store.told;
         }
 
         pub fn read(context: *const Self, entity: anytype) ?*const @TypeOf(entity).Target {
@@ -246,6 +271,16 @@ const Storage = struct {
     }
 };
 
+/// How copying and pasting gets out of here. `ask` is answered later, with `Store.paste`.
+pub const ClipboardAccess = struct {
+    context: *anyopaque,
+    copy: *const fn (*anyopaque, []const u8) void,
+    ask: *const fn (*anyopaque) void,
+};
+
+/// Handlers that one handler may start, also through the ones that it starts. More is a circle.
+const told_max = 32;
+
 pub const Store = struct {
     storages: []Storage,
     /// The storage of every possible index of a handle.
@@ -255,6 +290,13 @@ pub const Store = struct {
     dirty_count: u32 = 0,
     focus_wish: ?ElementId = null,
     reveal_wish: ?Reveal = null,
+    /// Null where there is nothing to copy to, and then nothing is copied.
+    clipboard: ?ClipboardAccess = null,
+    /// Who gets the text that was asked for last.
+    paste_listener: ?Handler = null,
+    /// Run right after the handler that runs now.
+    telling: [told_max]Handler = undefined,
+    telling_count: u32 = 0,
     /// Grows with every `notify`, also of a view that was already marked. A frame that was refused
     /// is tried again when this has changed.
     notified_count: u64 = 0,
@@ -263,6 +305,8 @@ pub const Store = struct {
     dropped_destroyed_count: u64 = 0,
     /// Handlers whose function is not in the code, which only happens after loading other code.
     dropped_unknown_count: u64 = 0,
+    /// For the handler that runs now, beyond its argument.
+    told: []const u8 = "",
 
     /// Reserves everything. Each type appears once in `kinds`.
     pub fn init(allocator: std.mem.Allocator, kinds: []const Kind) std.mem.Allocator.Error!Store {
@@ -439,6 +483,25 @@ pub const Store = struct {
 
     /// Runs what the handler names, with its entity leased. What cannot run is dropped and counted.
     pub fn dispatch(store: *Store, handler: Handler) Dispatched {
+        // What was told during the last one is over.
+        assert(store.telling_count == 0);
+        defer store.telling_count = 0;
+        const result = store.run(handler);
+        var done: u32 = 0;
+        // They may tell something too, at the end of the same list.
+        while (done < store.telling_count) : (done += 1) _ = store.run(store.telling[done]);
+        return result;
+    }
+
+    /// Runs `handler` when the one that runs now has returned, so it may change what that one was
+    /// changing. It is how a field says that its text is another one.
+    pub fn tell(store: *Store, handler: Handler) void {
+        if (store.telling_count == told_max) @panic("handlers tell each other without end");
+        store.telling[store.telling_count] = handler;
+        store.telling_count += 1;
+    }
+
+    fn run(store: *Store, handler: Handler) Dispatched {
         const storage = store.storage_for(handler.entity);
         const value = take_lease(storage, handler.entity) orelse {
             store.dropped_destroyed_count += 1;
@@ -451,6 +514,22 @@ pub const Store = struct {
         }
         store.dropped_unknown_count += 1;
         return .function_unknown;
+    }
+
+    /// The same, for a handler that also gets some bytes.
+    pub fn dispatch_told(store: *Store, handler: Handler, bytes: []const u8) Dispatched {
+        // One handler never runs inside another.
+        assert(store.told.len == 0);
+        store.told = bytes;
+        defer store.told = "";
+        return store.dispatch(handler);
+    }
+
+    /// What was copied, for who asked for it last.
+    pub fn paste(store: *Store, bytes: []const u8) void {
+        const listener = store.paste_listener orelse return;
+        store.paste_listener = null;
+        _ = store.dispatch_told(listener, bytes);
     }
 
     /// For the tree. A view that is gone is described as an empty box, so there is always one root.
