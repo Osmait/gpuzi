@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gpuzi phase 3</title>
+<meta name="claude:search" content="An interactive explainer of phase 3 of gpuzi, a UI framework for Linux written in Zig. The reader writes any text, in any language, and follows it from bytes to the screen in five steps, breaks it in lines with a slider, and counts how few drawings a text needs. Dark violet page with magenta accents, and samples in Vietnamese and Arabic.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16161f);--ink:light-dark(#191726,#eceaf6);--soft:light-dark(#57536b,#aba7c0);--field:light-dark(#ece9f8,#232333);--line:light-dark(#cdc8e0,#3c3b52);--hot:light-dark(#b8009f,#ff5cf0);--blue:light-dark(#2f5fd0,#6f9bff);--green:light-dark(#1d7f5c,#4fcf9c);--bad:light-dark(#b3261e,#ff8a75);--on:light-dark(#ffffff,#16161f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+section{padding:clamp(32px,5vw,64px) max(5vw,16px)}section>*{max-width:1160px;margin-inline:auto}
+.field{background:var(--field)}
+h1,h2,h3,button,.mono,th{font-family:"JetBrains Mono",ui-monospace,monospace}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin-block:0 16px;letter-spacing:-.03em}
+h2{font-size:clamp(24px,3.2vw,34px);line-height:1.15;margin-block:0 12px;letter-spacing:-.02em}
+h3{font-size:17px;margin:0 0 4px}
+p{margin-block:0 14px}section>p,.lead{max-width:70ch;margin-inline:0}
+.wide{max-width:1160px;margin-inline:auto}.wide>p{max-width:70ch}
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:24px;margin-top:24px}
+.three p{margin:0}
+.demo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:start;margin-top:24px}
+@media(max-width:760px){.demo{grid-template-columns:minmax(0,1fr)}}
+.window{border:6px solid var(--hot);border-radius:10px;background:var(--bg);padding:14px;transition:opacity .2s}
+button{font-size:15px;font-weight:700;min-height:44px;padding:8px 16px;border-radius:22px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--hot)}button:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+button[aria-pressed=true]{border-color:var(--hot);color:var(--hot)}button.go{background:var(--hot);border-color:var(--hot);color:var(--on)}
+button:disabled{opacity:.4;cursor:default}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+ol.steps{list-style:none;margin:0;padding:0}
+ol.steps li{padding:9px 14px;border-left:3px solid var(--line);color:var(--soft)}
+ol.steps li.on{border-color:var(--hot);color:var(--ink)}ol.steps li.done{border-color:var(--green)}ol.steps li.bad{border-color:var(--bad)}
+ol.steps b{display:block;font-family:"JetBrains Mono",monospace;font-size:15px}ol.steps span{display:none}ol.steps li.on span{display:block}
+.say{min-height:3.2em;font-weight:600}
+.chart{margin-top:18px;display:grid;gap:14px}.chart .lab{display:flex;justify-content:space-between;gap:12px;font-size:15px}.chart .lab b{font-family:"JetBrains Mono",monospace;white-space:nowrap}
+.track{height:22px;background:var(--bg);border-radius:5px;overflow:hidden;border:1px solid var(--line)}.track u{display:block;height:100%;background:var(--blue);min-width:2px;transition:width .35s}.track u.hot{background:var(--hot)}
+.ask{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:6px 28px;padding:18px 0;border-top:1px solid var(--line)}
+@media(max-width:700px){.ask{grid-template-columns:minmax(0,1fr)}}.ask p{margin:0}.ask h3{font-size:16px}
+.slot{display:grid;grid-template-columns:1fr 1fr;gap:14px}.card{border:2px solid var(--line);border-radius:10px;padding:14px;background:var(--bg);min-height:118px}.card.hit{border-color:var(--bad)}.card.good{border-color:var(--green)}.card small{color:var(--soft);font-size:14px;display:block}
+.big{display:flex;flex-wrap:wrap;gap:12px 48px;margin:20px 0}.big div b{display:block;font:700 44px/1 "JetBrains Mono",monospace}.big div:first-child b{color:var(--green)}
+ul{padding-left:20px;margin:0}li{margin-bottom:8px}a{color:var(--hot)}code{font-family:"JetBrains Mono",monospace;font-size:.9em;overflow-wrap:anywhere}
+.note{color:var(--soft);font-size:15px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+label{display:grid;grid-template-columns:minmax(0,1fr) auto;font-size:15px;margin-bottom:8px}label output{font-family:"JetBrains Mono",monospace;font-weight:700}input[type=range]{grid-column:1/-1;width:100%;height:32px;accent-color:var(--hot)}
+input:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+input[type=text]{width:100%;font:600 20px/1.4 "Noto Sans",Inter,system-ui,sans-serif;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.view{min-height:190px;padding:18px;border-radius:12px;border:1px solid var(--line);background:var(--bg);display:flex;flex-wrap:wrap;gap:8px;align-content:flex-start;overflow:hidden}
+.view i{font-style:normal;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font:500 15px/1.4 "JetBrains Mono",monospace}
+.view i.c{font:500 26px/1.4 "Noto Sans",Inter,system-ui,sans-serif;min-width:20px;text-align:center}
+.view i.p{font:500 24px/1.5 "Noto Sans",Inter,system-ui,sans-serif;border-width:2px;padding:6px 12px}.view i.p small{display:block;font:500 14px/1.4 "JetBrains Mono",monospace;color:var(--soft)}
+.view i.p.r{border-color:var(--green)}.view i.p.e{border-color:var(--hot)}.view i.p.l{border-color:var(--blue)}
+.view p{margin:0;font:500 30px/1.5 "Noto Sans",Inter,system-ui,sans-serif;width:100%;overflow-wrap:break-word}
+.forms{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:16px;margin-top:20px}.forms div{border:1px solid var(--line);border-radius:10px;padding:16px;background:var(--bg)}.forms b{display:block;font:500 44px/1.3 "Noto Sans",Inter,system-ui,sans-serif}.forms span{color:var(--soft);font-size:15px}
+.paper{border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:16px;font:500 20px/1.5 "Noto Sans",Inter,system-ui,sans-serif;max-width:100%}
+.sheet{display:grid;grid-template-columns:repeat(auto-fill,38px);gap:4px;min-height:84px}.sheet u{height:38px;display:grid;place-items:center;text-decoration:none;border:1px solid var(--line);border-radius:5px;background:var(--bg);font:500 20px "Noto Sans",Inter,system-ui,sans-serif}
+</style></head><body>
+<section><div class="wide">
+<h1>Now it can write, in any language</h1>
+<p class="lead">Gpuzi will be a toolkit for writing desktop programs for Linux in the Zig language. In phase 3 it learns to write text. A program gives it some words, and gpuzi finds the fonts, joins the letters, breaks the lines and draws them.</p>
+<div class="demo">
+<div><label for="own" style="display:block">Write something, or choose one</label><input type="text" id="own" maxlength="60" autocomplete="off" dir="auto">
+<div class="bar" id="samples"></div>
+<div class="view" id="view" aria-live="polite"></div></div>
+<div><ol class="steps" id="steps"></ol><div class="bar"><button id="back">Back</button><button id="next" class="go">Next step</button></div></div>
+</div>
+<p class="note" style="margin-top:20px">Your browser makes this copy with its own fonts and rules. The steps are the ones that gpuzi follows.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>What it is for</h2>
+<p>Almost everything in a window is text: buttons, menus, messages, names of files. And those names are not always in English.</p>
+<div class="three">
+<div><h3>A message with an emoji</h3><p>The letters come from one font and the picture from another, in the same line.</p></div>
+<div><h3>A name in Arabic</h3><p>It reads from right to left, also in the middle of an English sentence.</p></div>
+<div><h3>A narrow column</h3><p>Words go to the next line without cutting any of them, and what is below moves down.</p></div>
+</div>
+<p style="margin-top:22px">A program can show text, and react to clicks. It cannot receive text yet: there is no keyboard.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>A letter is not always one shape</h2>
+<p>If text were a row of pictures, one for each letter, half of the world could not read it.</p>
+<div class="forms">
+<div><b lang="vi">e + ◌̂ + ◌́ = ế</b><span>In Vietnamese, a letter may carry two marks. They have to be drawn as one.</span></div>
+<div><b lang="ar" dir="rtl">ع ععع</b><span>In Arabic, the same letter changes when it has neighbours. Here it is alone, and three times in a row.</span></div>
+<div><b>👍 + 🏽 = 👍🏽</b><span>Two codes, one picture. The cursor must never stop in the middle.</span></div>
+</div>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>Lines end where they may</h2>
+<p>After a space or a hyphen, but not between a word and its comma. Unicode has the rules for every language, and gpuzi follows them.</p>
+<div class="demo"><div class="paper" id="paper"></div><div><label for="width">Width of the column<output id="widthOut" for="width"></output><input type="range" id="width" min="25" max="100"></label>
+<p class="note">Thai, Lao, Khmer and Burmese do not put spaces between words. They need a dictionary, and gpuzi does not have one: it only ends their lines at spaces.</p></div></div>
+</div></section>
+
+<section><div class="wide">
+<h2>Each letter is drawn once</h2>
+<p>Drawing a letter from its curves is slow work. So gpuzi does it once, keeps the small picture in the memory of the graphics card, and uses it again every time.</p>
+<div class="sheet" id="sheet"></div>
+<p class="say" id="sheetSay" aria-live="polite" style="margin-top:16px"></p>
+<p class="note">These are the letters of what you wrote above. The real sheet also has up to four versions of each one, a quarter of a pixel apart, so that the spaces between letters look even.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>How long it takes</h2>
+<p>A window of 60 long lines has about 12,000 letters. We measured from the change in the program until everything was ready for the graphics card.</p>
+<div class="chart" id="time"></div>
+<p class="note" style="margin-top:16px">Half of the samples took at most this long. One computer with a Ryzen processor, without drawing. At 165 Hz there are 6.06 ms between two pictures. The first time, the letters also have to be drawn from their curves, which took 3.4 ms in all.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>How we know that it works</h2>
+<div id="asks"></div>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>What is not right yet</h2>
+<ul>
+<li>Letters are a little softer than in other programs on screens with large pixels. Making them sharper asks for memory that we do not control. We chose the soft ones for now.</li>
+<li>Emoji are pictures of one size made smaller. Some systems only have them as drawings, and those would not show.</li>
+<li>A font installed while the program runs is not seen until it starts again.</li>
+<li>It has only been seen on one computer, with an NVIDIA card and Hyprland.</li>
+</ul>
+<h2 style="margin-top:40px">Next: phase 4</h2>
+<p>The keyboard: text fields, shortcuts, copy and paste, and moving through long lists.</p>
+</div></section>
+<script>
+{
+const $=i=>document.getElementById(i),SAMPLES=['tiếng Việt','مرحبا','One line with مرحبا and Việt 👍🏽'];
+const st={text:SAMPLES[2],step:0,width:60};
+const esc=t=>t.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const chars=t=>window.Intl&&Intl.Segmenter?[...new Intl.Segmenter('en',{granularity:'grapheme'}).segment(t)].map(x=>x.segment):[...t];
+const kind=c=>/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(c)?'e':/[\u0590-\u08ff\ufb1d-\ufefc]/.test(c)?'r':/^\s+$/.test(c)?'':'l';
+function pieces(t){const out=[];for(const c of chars(t)){const k=kind(c),last=out[out.length-1];if(last&&(!k||k==last.k))last.t+=c;else out.push({k:k||'l',t:c})}return out}
+const STEPS=[
+ ['The program gives bytes',t=>`Numbers in memory: ${new TextEncoder().encode(t).length} of them. They may come from anywhere, so wrong ones are allowed and become a \ufffd.`],
+ ['Find what a person sees',t=>`${chars(t).length} characters. Marks stay with their letter, and an emoji made of several codes is one.`],
+ ['Split it in pieces',t=>{const n=pieces(t).length;return `${n} ${n==1?'piece':'pieces'}. A new one starts where the direction, the writing or the font changes.`}],
+ ['Join the letters of each piece',()=>'The font knows which shapes go together, and how much room each one takes.'],
+ ['Put them on the screen',()=>'Pieces go in the order in which they are read. Each letter uses the picture that was drawn the first time.']
+];
+const NAMES={l:'left to right',r:'right to left',e:'emoji font'};
+function one(){
+ const t=st.text,s=st.step,v=$('view');
+ if(!t)v.innerHTML='<p>Write something above.</p>';
+ else if(s==0)v.innerHTML=[...new TextEncoder().encode(t)].map(b=>`<i>${b.toString(16).padStart(2,'0')}</i>`).join('');
+ else if(s==1)v.innerHTML=chars(t).map(c=>`<i class="c">${esc(c)==' '?'&nbsp;':esc(c)}</i>`).join('');
+ else if(s<4)v.innerHTML=pieces(t).map(p=>`<i class="p ${p.k}" dir="${p.k=='r'?'rtl':'ltr'}">${s==2?chars(p.t).map(esc).join('\u200c'):esc(p.t)}<small dir="ltr">${NAMES[p.k]}</small></i>`).join('');
+ else v.innerHTML=`<p dir="auto">${esc(t)}</p>`;
+ $('steps').innerHTML=STEPS.map((x,i)=>`<li class="${i==s?'on':i<s?'done':''}"><b>${x[0]}</b><span>${esc(x[1](t))}</span></li>`).join('');
+ $('back').disabled=!s;$('next').textContent=s==4?'Start again':'Next step';
+ if($('own').value!=t)$('own').value=t;
+ [...$('samples').children].forEach((b,i)=>b.setAttribute('aria-pressed',SAMPLES[i]==t));
+ const all=chars(t).filter(c=>c.trim()),set=[...new Set(all)];
+ $('sheet').innerHTML=set.map(c=>`<u>${esc(c)}</u>`).join('');
+ $('sheetSay').textContent=all.length?`${all.length} ${all.length==1?'letter':'letters'}, ${set.length} ${set.length==1?'drawing':'drawings'}.`:'Nothing to draw yet.';
+}
+$('samples').innerHTML=SAMPLES.map((t,i)=>`<button data-i="${i}" dir="auto">${['Vietnamese','Arabic','Everything in one line'][i]}</button>`).join('');
+$('samples').onclick=e=>{const b=e.target.closest('button');if(!b)return;st.text=SAMPLES[+b.dataset.i];one()};
+$('own').oninput=e=>{st.text=e.target.value;one()};
+$('next').onclick=()=>{st.step=st.step==4?0:st.step+1;one()};$('back').onclick=()=>{st.step--;one()};
+$('paper').textContent='A well-known rule: words are never cut, and "quotes" stay with them. It costs $1,000.50 (more or less).';
+function two(){$('width').value=st.width;$('widthOut').textContent=st.width+'%';$('paper').style.width=st.width+'%'}
+$('width').oninput=e=>{st.width=+e.target.value;two()};
+$('time').innerHTML=[['Change every letter of the window',1.95,1],['Show the same window again',0.21],['Change one label in a list of 3,000',0.24],['Time between two pictures',6.06]].map(([n,v,h])=>`<div><div class="lab"><span>${n}</span><b>${v.toFixed(2)} ms</b></div><div class="track"><u class="${h?'hot':''}" style="width:${v/6.06*100}%"></u></div></div>`).join('');
+$('asks').innerHTML=[
+ ['Does it follow the rules of Unicode?','Unicode publishes the right answers for its rules. We run all of them on every check: 889,335 cases, and none is left out.'],
+ ['Do the letters end up where they should?','Three windows with text are compared, pixel by pixel, with images that a person looked at.'],
+ ['Would it notice a mistake?','We put 95 mistakes in the code on purpose, one at a time, and it catches each one. That is tried again on every check.'],
+ ['What if a text is broken or made to do harm?','It becomes letters anyway. Random bytes, hundreds of nested directions and a letter with two thousand marks are part of the tests.'],
+ ['Can somebody else use it?','A separate project installs the package, brings its own font and builds a counter. A script presses its button, and the number has to change.']
+].map(a=>`<div class="ask"><h3>${a[0]}</h3><p>${a[1]}</p></div>`).join('');
+const draw=()=>{one();two()},hot=window.claude?.hot;
+hot?.snapshot?.(()=>st);const boot=d=>{for(const k in st)if(d&&typeof d[k]===typeof st[k])st[k]=d[k];draw()};
+draw();hot?.ready?.(boot);
+}
+</script></body></html>
