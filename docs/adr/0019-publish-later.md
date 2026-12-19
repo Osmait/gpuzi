@@ -1,6 +1,6 @@
 # ADR 0019: public when the keyboard works
 
-Status: accepted, 2026-12-19. Evidence: none; it is a decision of the maintainer.
+Status: accepted, 2026-12-19, and changed by ADR 0026. Evidence: none; it is a decision of the maintainer.
 Closes: nothing.
 
 ## Decision

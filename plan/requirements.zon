@@ -316,11 +316,10 @@
         },
         .{
             .id = "G4.1",
-            .lock = "1b1fd76c",
+            .lock = "946b4556",
             .verification = .{ .automatic = .{"examples.search.keyboard_only"} },
         },
-        .{ .id = "G4.2", .lock = "1b1fd76c", .verification = .{ .attested = .{ .phase = 4 } } },
-        .{ .id = "G4.3", .lock = "1b1fd76c", .verification = .{ .attested = .{ .phase = 4 } } },
+        .{ .id = "G4.2", .lock = "946b4556", .verification = .{ .attested = .{ .phase = 4 } } },
         .{
             .id = "G5.1",
             .lock = "61a4b708",
@@ -333,8 +332,9 @@
         },
         .{ .id = "G6.1", .lock = "0de95a75", .verification = .{ .attested = .{ .phase = 6 } } },
         .{ .id = "G7.1", .lock = "57993e19", .verification = .{ .attested = .{ .phase = 7 } } },
-        .{ .id = "G8.1", .lock = "f8ba5cac", .verification = .{ .attested = .{ .phase = 8 } } },
-        .{ .id = "G8.2", .lock = "f8ba5cac", .verification = .{ .attested = .{ .phase = 8 } } },
+        .{ .id = "G8.1", .lock = "b9922c1e", .verification = .{ .attested = .{ .phase = 8 } } },
+        .{ .id = "G8.2", .lock = "b9922c1e", .verification = .{ .attested = .{ .phase = 8 } } },
+        .{ .id = "G8.3", .lock = "b9922c1e", .verification = .{ .attested = .{ .phase = 8 } } },
 
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },
