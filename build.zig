@@ -28,7 +28,7 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const gpuzi = create_public_module(b, target, optimize);
-    add_example(b, gpuzi, target, optimize);
+    add_examples(b, gpuzi, target, optimize);
 
     var harness: Harness = .{ .b = b, .target = b.graph.host, .checks = .empty };
     harness.add_format();
@@ -41,29 +41,44 @@ pub fn build(b: *std.Build) void {
     harness.add_faults();
     harness.add_golden();
     harness.add_external_consumer();
+    harness.add_measurements();
     harness.add_plan();
 }
 
-fn add_example(
+fn add_examples(
     b: *std.Build,
     gpuzi: *Module,
     target: std.Build.ResolvedTarget,
     optimize: Optimize,
 ) void {
-    const example = b.addExecutable(.{
-        .name = "rectangles",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("examples/rectangles.zig"),
-            .target = target,
-            .optimize = optimize,
-            .imports = &.{.{ .name = "gpuzi", .module = gpuzi }},
-        }),
-    });
-    const run = b.addRunArtifact(example);
-    run.addPassthruArgs();
-    b.step("rectangles", "Open the example of phase 1").dependOn(&run.step);
-    const install = b.addInstallArtifact(example, .{});
-    b.step("examples", "Build the examples into zig-out/bin").dependOn(&install.step);
+    const all = b.step("examples", "Build the examples into zig-out/bin");
+    const examples = [_]struct { name: []const u8, root: []const u8, help: []const u8 }{
+        .{
+            .name = "rectangles",
+            .root = "examples/rectangles.zig",
+            .help = "Open the example of phase 1",
+        },
+        .{
+            .name = "lights",
+            .root = "examples/lights.zig",
+            .help = "Open the example of phase 2, a game of putting out lights",
+        },
+    };
+    for (examples) |each| {
+        const example = b.addExecutable(.{
+            .name = each.name,
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(each.root),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{.{ .name = "gpuzi", .module = gpuzi }},
+            }),
+        });
+        const run = b.addRunArtifact(example);
+        run.addPassthruArgs();
+        b.step(each.name, each.help).dependOn(&run.step);
+        all.dependOn(&b.addInstallArtifact(example, .{}).step);
+    }
 }
 
 fn create_public_module(
@@ -570,6 +585,20 @@ const Harness = struct {
         run.has_side_effects = true;
         run.expectExitCode(0);
         harness.record_step(&run.step, "external_consumer");
+    }
+
+    /// Not a check: how long things take depends on the computer and on what else it does.
+    fn add_measurements(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.fast, null);
+        const root = b.path("tools/measure_rows.zig");
+        const rows = b.addExecutable(.{
+            .name = "measure-rows",
+            .root_module = harness.create_module(root, .fast, imports),
+        });
+        const run = b.addRunArtifact(rows);
+        run.has_side_effects = true;
+        b.step("measure-rows", "Time the core with a list of 3,000 rows").dependOn(&run.step);
     }
 
     fn add_plan(harness: *Harness) void {

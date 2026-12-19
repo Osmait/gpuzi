@@ -1,20 +1,28 @@
 //! The public interface: what an application sees. It grows with each phase of PLAN.md.
 
 const std = @import("std");
+const core = @import("core");
+const layout = @import("layout");
 const options = @import("options");
 const runtime = @import("runtime");
 const scene = @import("scene");
 
 pub const App = runtime.App;
+pub const Builder = core.Builder;
 pub const Button = runtime.Button;
 pub const Color = scene.Color;
+pub const Context = core.Context;
+pub const Element = core.Element;
+pub const Entity = core.Entity;
 pub const Frame = runtime.Frame;
+pub const Handler = core.Handler;
 pub const Input = runtime.Input;
 pub const InputEvent = runtime.InputEvent;
 pub const InputState = runtime.InputState;
 pub const Key = runtime.Key;
 pub const Limits = runtime.Limits;
 pub const Options = runtime.Options;
+pub const Outcome = runtime.Outcome;
 pub const Point = runtime.Point;
 pub const Reaction = runtime.Reaction;
 pub const Rect = scene.Rect;
@@ -23,7 +31,9 @@ pub const Reset = runtime.Reset;
 pub const Scene = scene.Scene;
 pub const Shadow = scene.Shadow;
 pub const Size = runtime.Size;
+pub const Style = layout.Style;
 pub const Times = runtime.Times;
+pub const Ui = runtime.Ui;
 pub const View = runtime.View;
 pub const Wish = runtime.Wish;
 

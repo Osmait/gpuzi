@@ -1,0 +1,175 @@
+//! An app made of entities: joins the store, the retained tree and the loop.
+//!
+//! A click is resolved against the frame that the user is looking at, which is the last one that
+//! the compositor took (A3). What its handler changes is described again in the next frame, and
+//! when nothing changed there is no frame (A4).
+
+const std = @import("std");
+const builtin = @import("builtin");
+const core = @import("core");
+const layout = @import("layout");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const platform = @import("platform");
+const loop_zig = @import("loop.zig");
+const InputEvent = loop_zig.InputEvent;
+const Reaction = loop_zig.Reaction;
+const View = loop_zig.View;
+const Wish = loop_zig.Wish;
+const assert = stdx.assert;
+
+pub const Ui = struct {
+    store: core.Store,
+    frame: core.Frame,
+    on_refusal: *const fn (core.FrameRefusal) void,
+    /// Given to the compositor, which has not taken it yet.
+    on_its_way: ?core.FrameNumber = null,
+    /// What the button went down on. Letting it go somewhere else is not a click.
+    pressed: ?core.Handler = null,
+
+    pub const Options = struct {
+        /// Every type of entity with how many may live at the same time.
+        entities: []const core.Kind,
+        /// How many entities there may be comes from the list above.
+        limits: core.FrameLimits = .{},
+        /// Called when a change does not fit. The window stays as it was.
+        on_refusal: *const fn (core.FrameRefusal) void = &complain,
+    };
+
+    /// Reserves everything. Nothing is reserved later.
+    pub fn init(allocator: std.mem.Allocator, options: Options) std.mem.Allocator.Error!Ui {
+        var store: core.Store = try .init(allocator, options.entities);
+        errdefer store.deinit(allocator);
+        var limits = options.limits;
+        limits.entities = 0;
+        for (options.entities) |kind| limits.entities += kind.entities_max;
+        return .{
+            .store = store,
+            // The window says its size before the first frame.
+            .frame = try .init(allocator, limits, .{ .width = 0, .height = 0 }),
+            .on_refusal = options.on_refusal,
+        };
+    }
+
+    pub fn deinit(ui: *Ui, allocator: std.mem.Allocator) void {
+        ui.frame.deinit(allocator);
+        ui.store.deinit(allocator);
+        ui.* = undefined;
+    }
+
+    /// Fills the window with this entity.
+    pub fn show(ui: *Ui, root: anytype) void {
+        ui.frame.set_root(root.view());
+    }
+
+    /// For `App.run`. The interface must not move meanwhile.
+    pub fn view(ui: *Ui) View {
+        return .{ .context = ui, .draw = &draw, .input = &receive, .outcome = &hear };
+    }
+
+    fn draw(
+        context: *anyopaque,
+        drawn: loop_zig.Frame,
+        target: *scene.Scene,
+    ) error{SceneFull}!Wish {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        const scale = scale_of(drawn.geometry);
+        ui.frame.resize(.{
+            .width = @as(f32, @floatFromInt(drawn.geometry.size.width)) / scale,
+            .height = @as(f32, @floatFromInt(drawn.geometry.size.height)) / scale,
+        });
+        ui.take_marks();
+        var result = ui.frame.build(ui.store.source());
+        if (result == .refused) {
+            ui.on_refusal(result.refused);
+            // A frame that was lost before may still be owed.
+            result = ui.frame.build(ui.store.source());
+        }
+        switch (result) {
+            .prepared => |number| {
+                assert(ui.on_its_way == null);
+                ui.frame.submit(number);
+                ui.on_its_way = number;
+            },
+            // The window needs its content again, for example after losing the graphics device.
+            .nothing => {},
+            .refused => unreachable,
+        }
+        try target.add_scaled(ui.frame.scene.items(), scale);
+        return .rest;
+    }
+
+    fn take_marks(ui: *Ui) void {
+        var views = ui.store.dirty_views();
+        while (views.next()) |marked| {
+            ui.frame.mark(marked);
+            // Also when it is not open: whoever opens it will ask for its content anyway.
+            const was_marked = ui.store.take_dirty(marked);
+            assert(was_marked);
+        }
+    }
+
+    fn hear(context: *anyopaque, outcome: loop_zig.Outcome) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        // Drawn with nothing new, so what it shows has a number already.
+        const number = ui.on_its_way orelse return;
+        ui.on_its_way = null;
+        const is_known = switch (outcome) {
+            .taken => ui.frame.present(number),
+            .lost => ui.frame.discard(number),
+        };
+        assert(is_known);
+    }
+
+    fn receive(context: *anyopaque, event: InputEvent) Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        switch (event.input) {
+            .button_pressed => |button| if (button == .left) {
+                ui.pressed = ui.handler_at(event.state);
+            },
+            .button_released => |button| if (button == .left) ui.release(event.state),
+            // What was held is cancelled, not finished.
+            .pointer_left, .reset => ui.pressed = null,
+            else => {},
+        }
+        ui.take_marks();
+        return if (ui.frame.has_changed) .changed else .same;
+    }
+
+    fn release(ui: *Ui, state: *const platform.InputState) void {
+        const pressed = ui.pressed orelse return;
+        ui.pressed = null;
+        const under = ui.handler_at(state) orelse return;
+        if (!std.meta.eql(pressed, under)) return;
+        // What cannot run is counted there, and the window will show why soon.
+        _ = ui.store.dispatch(pressed);
+    }
+
+    fn handler_at(ui: *const Ui, state: *const platform.InputState) ?core.Handler {
+        const point = state.pointer orelse return null;
+        return ui.frame.resolve(point.x, point.y);
+    }
+};
+
+/// Units of the app to pixels of the screen.
+fn scale_of(geometry: platform.Geometry) f32 {
+    assert(geometry.scale_120 > 0);
+    return @as(f32, @floatFromInt(geometry.scale_120)) / 120;
+}
+
+/// Says what is wrong. While developing it also stops, because a limit or the app has to change.
+fn complain(refusal: core.FrameRefusal) void {
+    const view = refusal.view.index;
+    switch (refusal.cause) {
+        .full => |full| report(
+            "view {d} does not fit: it needs {d} {t} and there are {d}",
+            .{ view, full.requested, full.pool, full.capacity },
+        ),
+        .wrong_number => report("view {d} has a size or a place that makes no sense", .{view}),
+    }
+}
+
+fn report(comptime format: []const u8, values: anytype) void {
+    if (builtin.mode == .debug) std.debug.panic(format, values);
+    std.log.warn(format ++ ". The window stays as it was", values);
+}

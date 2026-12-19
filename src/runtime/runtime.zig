@@ -14,11 +14,13 @@ pub const InputEvent = @import("loop.zig").InputEvent;
 pub const InputState = platform.InputState;
 pub const Key = platform.Key;
 pub const Loop = @import("loop.zig").Loop;
+pub const Outcome = @import("loop.zig").Outcome;
 pub const Point = platform.Point;
 pub const Reaction = @import("loop.zig").Reaction;
 pub const Reset = platform.Reset;
 pub const Size = platform.Size;
 pub const Times = @import("loop.zig").Times;
+pub const Ui = @import("ui.zig").Ui;
 pub const View = @import("loop.zig").View;
 pub const Wish = @import("loop.zig").Wish;
 
@@ -130,4 +132,5 @@ pub const App = struct {
 
 test {
     _ = @import("loop.zig");
+    _ = @import("ui_test.zig");
 }
