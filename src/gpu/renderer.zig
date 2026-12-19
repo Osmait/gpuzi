@@ -27,7 +27,10 @@ pub const Target = struct {
     image: vk.Image,
     view: vk.ImageView,
     size: Size,
-    after: union(enum) { copy_to: vk.Buffer },
+    after: union(enum) {
+        copy_to: vk.Buffer,
+        present: struct { wait: vk.Semaphore, signal: vk.Semaphore },
+    },
 };
 
 const FrameResources = struct {
@@ -127,15 +130,13 @@ pub const Renderer = struct {
         renderer.record(command, frame, target, background, @intCast(content.len));
         switch (target.after) {
             .copy_to => |buffer| copy_target(command, target, buffer),
+            .present => prepare_present(command, target.image),
         }
         if (renderer.queries != .null) {
             command.writeTimestamp2(.{ .bottom_of_pipe = true }, renderer.queries, query + 1);
         }
         try command.endCommandBuffer();
-        try handle.queueSubmit2(renderer.device.queue, &.{.{
-            .command_buffer_info_count = 1,
-            .p_command_buffer_infos = &.{.{ .command_buffer = command.handle, .device_mask = 0 }},
-        }}, frame.fence);
+        try submit(renderer.device, command, target, frame.fence);
     }
 
     fn record(
@@ -183,6 +184,15 @@ pub const Renderer = struct {
         command.endRendering();
     }
 
+    /// Whether the last frame of a slot left the GPU. Asked once for each frame.
+    pub fn is_finished(renderer: *Renderer, slot: u32) !bool {
+        const handle = renderer.device.handle;
+        const fence = renderer.frames[slot].fence;
+        if (try handle.getFenceStatus(fence) != .success) return false;
+        try handle.resetFences(&.{fence});
+        return true;
+    }
+
     /// Blocks. Only for shutting down and for drawing offscreen; a window asks `is_finished`.
     pub fn wait(renderer: *Renderer, slot: u32) !void {
         const handle = renderer.device.handle;
@@ -211,6 +221,39 @@ pub const Renderer = struct {
     }
 };
 
+fn submit(
+    device: *const Device,
+    command: vk.CommandBufferProxy,
+    target: Target,
+    fence: vk.Fence,
+) !void {
+    const stage: vk.PipelineStageFlags2 = .{ .color_attachment_output = true };
+    var wait: vk.SemaphoreSubmitInfo = .{
+        .semaphore = .null,
+        .value = 0,
+        .stage_mask = stage,
+        .device_index = 0,
+    };
+    var signal = wait;
+    var semaphore_count: u32 = 0;
+    switch (target.after) {
+        .copy_to => {},
+        .present => |semaphores| {
+            wait.semaphore = semaphores.wait;
+            signal.semaphore = semaphores.signal;
+            semaphore_count = 1;
+        },
+    }
+    try device.handle.queueSubmit2(device.queue, &.{.{
+        .wait_semaphore_info_count = semaphore_count,
+        .p_wait_semaphore_infos = @ptrCast(&wait),
+        .command_buffer_info_count = 1,
+        .p_command_buffer_infos = &.{.{ .command_buffer = command.handle, .device_mask = 0 }},
+        .signal_semaphore_info_count = semaphore_count,
+        .p_signal_semaphore_infos = @ptrCast(&signal),
+    }}, fence);
+}
+
 fn multiplied(color: scene.Color) [4]f32 {
     const alpha = @as(f32, @floatFromInt(color.alpha)) / 255;
     return .{
@@ -232,6 +275,25 @@ fn prepare_target(command: vk.CommandBufferProxy, image: vk.Image) void {
             .dst_access_mask = .{ .color_attachment_write = true, .color_attachment_read = true },
             .old_layout = .undefined,
             .new_layout = .color_attachment_optimal,
+            .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .image = image,
+            .subresource_range = color_range,
+        }},
+    });
+}
+
+fn prepare_present(command: vk.CommandBufferProxy, image: vk.Image) void {
+    command.pipelineBarrier2(&.{
+        .image_memory_barrier_count = 1,
+        .p_image_memory_barriers = &.{.{
+            .src_stage_mask = .{ .color_attachment_output = true },
+            .src_access_mask = .{ .color_attachment_write = true },
+            // The semaphore that follows covers the rest.
+            .dst_stage_mask = .{ .color_attachment_output = true },
+            .dst_access_mask = .{},
+            .old_layout = .color_attachment_optimal,
+            .new_layout = .present_src_khr,
             .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
             .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
             .image = image,

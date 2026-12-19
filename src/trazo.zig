@@ -2,6 +2,21 @@
 
 const std = @import("std");
 const options = @import("options");
+const runtime = @import("runtime");
+const scene = @import("scene");
+
+pub const App = runtime.App;
+pub const Color = scene.Color;
+pub const Frame = runtime.Frame;
+pub const Limits = runtime.Limits;
+pub const Options = runtime.Options;
+pub const Rect = scene.Rect;
+pub const Rectangle = scene.Rectangle;
+pub const Scene = scene.Scene;
+pub const Shadow = scene.Shadow;
+pub const Times = runtime.Times;
+pub const View = runtime.View;
+pub const Wish = runtime.Wish;
 
 pub const version: std.SemanticVersion = std.SemanticVersion.parse(options.version) catch
     @compileError("build.zig.zon has a bad version");

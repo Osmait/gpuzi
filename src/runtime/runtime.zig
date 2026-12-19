@@ -1,0 +1,113 @@
+//! Joins a window, a scene and the GPU into a running app. The only layer that knows all of them.
+
+const std = @import("std");
+const gpu = @import("gpu");
+const platform = @import("platform");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Loop = @import("loop.zig").Loop;
+const to_pixels = @import("loop.zig").to_pixels;
+
+pub const Frame = @import("loop.zig").Frame;
+pub const Times = @import("loop.zig").Times;
+pub const View = @import("loop.zig").View;
+pub const Wish = @import("loop.zig").Wish;
+
+extern fn vkGetInstanceProcAddr() callconv(.c) void;
+
+/// Everything that is reserved at the start (D5). Nothing grows later.
+pub const Limits = struct {
+    /// 64 bytes each, three times: one in the scene and one for each frame in flight.
+    primitives_max: u32 = 8_192,
+};
+
+pub const Options = struct {
+    title: [*:0]const u8,
+    app_id: [*:0]const u8,
+    size: platform.Size = .{ .width = 900, .height = 600 },
+    background: scene.Color = .{ .red = 24, .green = 24, .blue = 37 },
+    limits: Limits = .{},
+    /// Needs the Khronos validation layer to be installed.
+    validation: bool = false,
+    loader: ?gpu.Loader = null,
+    /// Gets how many times the validation layer complained, counted after closing everything.
+    complaints: ?*u32 = null,
+    /// Called after each frame, for measuring.
+    on_frame: ?*const fn (Times) void = null,
+};
+
+pub const App = struct {
+    memory: stdx.PhasedAllocator,
+    queue: platform.EventQueue,
+    window: platform.WaylandWindow,
+    device: gpu.Device,
+    target: gpu.Window,
+    content: scene.Scene,
+    loop: Loop(platform.WaylandWindow, gpu.Window),
+    complaints: ?*u32,
+
+    /// In place, because the parts point to each other.
+    pub fn init(app: *App, allocator: std.mem.Allocator, options: Options) !void {
+        app.memory = .{ .parent = allocator };
+        app.queue = .{};
+        app.complaints = options.complaints;
+        app.content = try .init(app.memory.allocator(), options.limits.primitives_max);
+        errdefer app.deinit_content();
+        try app.window.init(&app.queue, .{
+            .title = options.title,
+            .app_id = options.app_id,
+            .size = options.size,
+        });
+        errdefer app.window.deinit();
+        const handles = app.window.handles();
+        try app.device.init(.{
+            .loader = options.loader orelse @ptrCast(&vkGetInstanceProcAddr),
+            .validation = options.validation,
+            .display = handles.display,
+        });
+        errdefer app.device.deinit();
+        app.target = try .init(&app.device, .{
+            .surface = handles.surface,
+            .size = to_pixels(app.window.geometry()),
+            .primitives_max = options.limits.primitives_max,
+        });
+        app.loop = .{
+            .window = &app.window,
+            .queue = &app.queue,
+            .target = &app.target,
+            .content = &app.content,
+            .background = options.background,
+            .on_frame = options.on_frame,
+        };
+        app.memory.start_running();
+    }
+
+    pub fn deinit(app: *App) void {
+        app.target.deinit();
+        app.device.deinit();
+        if (app.complaints) |complaints| {
+            complaints.* = app.device.message_count.load(.monotonic);
+        }
+        app.window.deinit();
+        app.deinit_content();
+        app.* = undefined;
+    }
+
+    fn deinit_content(app: *App) void {
+        app.memory.start_deinit();
+        app.content.deinit(app.memory.allocator());
+    }
+
+    /// Returns when the window is closed.
+    pub fn run(app: *App, view: View) !void {
+        try app.loop.run(view);
+    }
+
+    pub fn close(app: *App) void {
+        app.loop.closing = true;
+    }
+};
+
+test {
+    _ = @import("loop.zig");
+}

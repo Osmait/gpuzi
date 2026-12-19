@@ -22,12 +22,12 @@
         .deterministic = true,
         .imports = .{ "stdx", "layout", "text", "scene", "core" },
     },
-    .{ .name = "platform", .phase = 1, .implemented = false, .deterministic = false, .imports = .{"stdx"} },
+    .{ .name = "platform", .phase = 1, .implemented = true, .deterministic = false, .imports = .{"stdx"} },
     .{ .name = "gpu", .phase = 1, .implemented = true, .deterministic = false, .imports = .{ "stdx", "scene" } },
     .{
         .name = "runtime",
         .phase = 1,
-        .implemented = false,
+        .implemented = true,
         .deterministic = false,
         .imports = .{
             "stdx",

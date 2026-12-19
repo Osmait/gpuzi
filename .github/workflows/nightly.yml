@@ -14,7 +14,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install --yes glslc
+      - name: Install libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes glslc libvulkan-dev libwayland-dev wayland-protocols
       - name: Install Zig 0.17.1
         run: |
           curl --fail --silent --show-error --location --output zig.tar.xz \

@@ -10,6 +10,19 @@ const families_max = 32;
 const extensions_max = 8;
 const messages_printed_max = 5;
 
+/// `maintenance1` tells when the compositor is done with an image. Without it, one can only guess
+/// when a swapchain may be destroyed.
+const window_instance_extensions = [_][*:0]const u8{
+    vk.instance_extensions.khr_surface.name,
+    vk.instance_extensions.khr_wayland_surface.name,
+    vk.instance_extensions.khr_get_surface_capabilities_2.name,
+    vk.instance_extensions.ext_surface_maintenance_1.name,
+};
+const window_device_extensions = [_][*:0]const u8{
+    vk.device_extensions.khr_swapchain.name,
+    vk.device_extensions.ext_swapchain_maintenance_1.name,
+};
+
 /// `vkGetInstanceProcAddr`. A parameter, so that tests can give a driver that fails on demand.
 pub const Loader = vk.PfnGetInstanceProcAddr;
 
@@ -29,12 +42,16 @@ pub const Device = struct {
     /// What the validation layer complained about. It may speak from any thread.
     message_count: std.atomic.Value(u32),
     prints_messages: bool,
+    /// Null when drawing only offscreen.
+    display: ?*anyopaque,
 
     pub const Options = struct {
         loader: Loader,
         /// Needs the Khronos validation layer to be installed.
         validation: bool = false,
         prints_messages: bool = true,
+        /// The `wl_display` of the windows. Without it, only offscreen drawing works.
+        display: ?*anyopaque = null,
         prefer: enum { fastest, software } = .fastest,
     };
 
@@ -44,6 +61,7 @@ pub const Device = struct {
     pub fn init(device: *Device, options: Options) !void {
         device.message_count = .init(0);
         device.prints_messages = options.prints_messages;
+        device.display = options.display;
         try device.init_instance(options);
         errdefer device.deinit_instance();
         const choice = try device.choose(options.prefer);
@@ -67,6 +85,12 @@ pub const Device = struct {
         if (options.validation) {
             extensions[extension_count] = vk.instance_extensions.ext_debug_utils.name;
             extension_count += 1;
+        }
+        if (options.display != null) {
+            for (window_instance_extensions) |extension| {
+                extensions[extension_count] = extension;
+                extension_count += 1;
+            }
         }
         const messenger = device.messenger_info();
         const handle = try base.createInstance(&.{
@@ -138,14 +162,27 @@ pub const Device = struct {
         var families: [families_max]vk.QueueFamilyProperties = undefined;
         var count: u32 = families.len;
         device.instance.getPhysicalDeviceQueueFamilyProperties(physical, &count, &families);
-        for (families[0..count], 0..) |family, index| {
-            if (family.queue_flags.graphics) return @intCast(index);
+        for (families[0..count], 0..) |family, position| {
+            if (!family.queue_flags.graphics) continue;
+            const index: u32 = @intCast(position);
+            const display = device.display orelse return index;
+            const shows = device.instance.getPhysicalDeviceWaylandPresentationSupportKHR(
+                physical,
+                index,
+                @ptrCast(display),
+            );
+            if (shows == .true) return index;
         }
         return null;
     }
 
     fn init_handle(device: *Device) !void {
+        var maintenance: vk.PhysicalDeviceSwapchainMaintenance1FeaturesEXT = .{
+            .swapchain_maintenance_1 = .true,
+        };
+        const shows = device.display != null;
         const features: vk.PhysicalDeviceVulkan13Features = .{
+            .p_next = if (shows) &maintenance else null,
             .dynamic_rendering = .true,
             .synchronization_2 = .true,
         };
@@ -158,6 +195,8 @@ pub const Device = struct {
                 .queue_count = 1,
                 .p_queue_priorities = @ptrCast(&priority),
             }},
+            .enabled_extension_count = if (shows) window_device_extensions.len else 0,
+            .pp_enabled_extension_names = &window_device_extensions,
         }, null);
         const loader = device.instance_wrapper.dispatch.vkGetDeviceProcAddr.?;
         device.device_wrapper = .load(handle, loader);

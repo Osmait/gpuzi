@@ -7,6 +7,8 @@ const builtin = @import("builtin");
 const manifest = @import("build.zig.zon");
 const registry = @import("tools/registry.zig");
 
+const Scanner = @import("wayland").Scanner;
+
 const LazyPath = std.Build.LazyPath;
 const Module = std.Build.Module;
 const Optimize = std.builtin.Optimize;
@@ -25,7 +27,8 @@ comptime {
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    _ = create_public_module(b, target, optimize);
+    const trazo = create_public_module(b, target, optimize);
+    add_example(b, trazo, target, optimize);
 
     var harness: Harness = .{ .b = b, .target = b.graph.host, .checks = .empty };
     harness.add_format();
@@ -40,6 +43,28 @@ pub fn build(b: *std.Build) void {
     harness.add_plan();
 }
 
+fn add_example(
+    b: *std.Build,
+    trazo: *Module,
+    target: std.Build.ResolvedTarget,
+    optimize: Optimize,
+) void {
+    const example = b.addExecutable(.{
+        .name = "rectangles",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/rectangles.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "trazo", .module = trazo }},
+        }),
+    });
+    const run = b.addRunArtifact(example);
+    run.addPassthruArgs();
+    b.step("rectangles", "Open the example of phase 1").dependOn(&run.step);
+    const install = b.addInstallArtifact(example, .{});
+    b.step("examples", "Build the examples into zig-out/bin").dependOn(&install.step);
+}
+
 fn create_public_module(
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -47,17 +72,73 @@ fn create_public_module(
 ) *Module {
     const options = b.addOptions();
     options.addOption([]const u8, "version", manifest.version);
-    return b.addModule("trazo", .{
+    const module = b.addModule("trazo", .{
         .root_source_file = b.path("src/trazo.zig"),
         .target = target,
         .optimize = optimize,
-        .imports = &.{.{ .name = "options", .module = options.createModule() }},
+        .imports = create_all_layers(b, target, optimize, null),
     });
+    module.addImport("options", options.createModule());
+    return module;
 }
 
 fn vulkan_bindings(b: *std.Build) *Module {
     const registry_file = b.dependency("vulkan_headers", .{}).path("registry/vk.xml");
     return b.dependency("vulkan", .{ .registry = registry_file }).module("vulkan-zig");
+}
+
+/// Stands in for the real source of one layer.
+const Replacement = struct { layer: []const u8, root: LazyPath };
+
+/// The modules of every layer that exists, each one seeing only what the table allows.
+fn create_all_layers(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: Optimize,
+    replacement: ?Replacement,
+) []const Module.Import {
+    var modules: std.ArrayList(Module.Import) = .empty;
+    for (layers) |layer| {
+        if (!layer.implemented) continue;
+        const replaced = replacement != null and
+            std.mem.eql(u8, replacement.?.layer, layer.name);
+        const root = if (replaced)
+            replacement.?.root
+        else
+            b.path(b.fmt("src/{s}/{s}.zig", .{ layer.name, layer.name }));
+        const module = b.createModule(.{
+            .root_source_file = root,
+            .target = target,
+            .optimize = optimize,
+        });
+        for (layer.imports) |name| {
+            // The table goes from bottom to top, so what is below already exists.
+            for (modules.items) |below| {
+                if (std.mem.eql(u8, below.name, name)) module.addImport(name, below.module);
+            }
+        }
+        if (std.mem.eql(u8, layer.name, "gpu")) add_gpu_imports(b, module);
+        if (std.mem.eql(u8, layer.name, "platform")) add_platform_imports(b, module);
+        if (std.mem.eql(u8, layer.name, "runtime")) module.linkSystemLibrary("vulkan", .{});
+        modules.append(b.graph.arena, .{ .name = layer.name, .module = module }) catch
+            @panic("OOM");
+    }
+    return modules.items;
+}
+
+fn add_platform_imports(b: *std.Build, module: *Module) void {
+    const scanner = Scanner.create(b, .{});
+    scanner.addSystemProtocol("stable/xdg-shell/xdg-shell.xml");
+    scanner.addSystemProtocol("stable/viewporter/viewporter.xml");
+    scanner.addSystemProtocol("staging/fractional-scale/fractional-scale-v1.xml");
+    scanner.generate("wl_compositor", 4);
+    scanner.generate("xdg_wm_base", 1);
+    scanner.generate("wp_viewporter", 1);
+    scanner.generate("wp_fractional_scale_manager_v1", 1);
+    const bindings = b.createModule(.{ .root_source_file = scanner.result });
+    module.addImport("wayland", bindings);
+    module.link_libc = true;
+    module.linkSystemLibrary("wayland-client", .{});
 }
 
 /// The bindings and the compiled shaders that `src/gpu` embeds.
@@ -77,8 +158,6 @@ const Harness = struct {
     target: std.Build.ResolvedTarget,
     /// The ledgers of every check.
     checks: std.ArrayList(LazyPath),
-
-    const Replacement = struct { layer: []const u8, root: LazyPath };
 
     fn record(harness: *Harness, ledger: LazyPath) void {
         harness.checks.append(harness.b.graph.arena, ledger) catch @panic("OOM");
@@ -116,34 +195,12 @@ const Harness = struct {
         });
     }
 
-    /// The modules of every layer that exists, each one seeing only what the table allows.
     fn create_layers(
         harness: *Harness,
         optimize: Optimize,
         replacement: ?Replacement,
     ) []const Module.Import {
-        const b = harness.b;
-        var modules: std.ArrayList(Module.Import) = .empty;
-        for (layers) |layer| {
-            if (!layer.implemented) continue;
-            const replaced = replacement != null and
-                std.mem.eql(u8, replacement.?.layer, layer.name);
-            const root = if (replaced)
-                replacement.?.root
-            else
-                b.path(b.fmt("src/{s}/{s}.zig", .{ layer.name, layer.name }));
-            const module = harness.create_module(root, optimize, &.{});
-            for (layer.imports) |name| {
-                // The table goes from bottom to top, so what is below already exists.
-                for (modules.items) |below| {
-                    if (std.mem.eql(u8, below.name, name)) module.addImport(name, below.module);
-                }
-            }
-            if (std.mem.eql(u8, layer.name, "gpu")) add_gpu_imports(b, module);
-            modules.append(b.graph.arena, .{ .name = layer.name, .module = module }) catch
-                @panic("OOM");
-        }
-        return modules.items;
+        return create_all_layers(harness.b, harness.target, optimize, replacement);
     }
 
     fn create_simulator(
@@ -166,7 +223,7 @@ const Harness = struct {
     fn add_format(harness: *Harness) void {
         const b = harness.b;
         const files = [_][]const u8{ "build.zig", "build.zig.zon" };
-        const paths = files ++ [_][]const u8{ "plan", "src", "tests", "tools" };
+        const paths = files ++ [_][]const u8{ "examples", "plan", "src", "tests", "tools" };
         var list: [paths.len]LazyPath = undefined;
         for (&list, paths) |*item, path| item.* = b.path(path);
         const format = b.addFmt(.{ .paths = &list, .check = true });
@@ -206,11 +263,10 @@ const Harness = struct {
             harness.add_test(step, "faults", faults_module);
             const options = b.addOptions();
             options.addOption([]const u8, "version", manifest.version);
-            const imports = [_]Module.Import{
-                .{ .name = "options", .module = options.createModule() },
-            };
             const root = b.path("src/trazo.zig");
-            harness.add_test(step, "trazo", harness.create_module(root, optimize, &imports));
+            const public = harness.create_module(root, optimize, layer_modules);
+            public.addImport("options", options.createModule());
+            harness.add_test(step, "trazo", public);
         }
     }
 
