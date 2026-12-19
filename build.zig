@@ -260,14 +260,24 @@ const Harness = struct {
             const faults_root = b.path("tests/faults/faults.zig");
             const faults_module = harness.create_module(faults_root, optimize, layer_modules);
             faults_module.addImport("vulkan", vulkan_bindings(b));
+            const public = harness.create_public(optimize, layer_modules);
+            faults_module.addImport("trazo", public);
             harness.add_test(step, "faults", faults_module);
-            const options = b.addOptions();
-            options.addOption([]const u8, "version", manifest.version);
-            const root = b.path("src/trazo.zig");
-            const public = harness.create_module(root, optimize, layer_modules);
-            public.addImport("options", options.createModule());
             harness.add_test(step, "trazo", public);
         }
+    }
+
+    fn create_public(
+        harness: *Harness,
+        optimize: Optimize,
+        imports: []const Module.Import,
+    ) *Module {
+        const options = harness.b.addOptions();
+        options.addOption([]const u8, "version", manifest.version);
+        const root = harness.b.path("src/trazo.zig");
+        const module = harness.create_module(root, optimize, imports);
+        module.addImport("options", options.createModule());
+        return module;
     }
 
     fn add_test(harness: *Harness, step: *Step, name: []const u8, module: *Module) void {

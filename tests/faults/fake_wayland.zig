@@ -1,0 +1,226 @@
+//! A compositor that lives in this process. It defines the functions of libwayland-client, and the
+//! linker prefers them to the real ones.
+//!
+//! It answers like a compositor: configures the window, takes each frame, changes the size and the
+//! scale, and finally asks to close.
+
+const std = @import("std");
+const blame = @import("calls.zig").blame;
+const fails = @import("calls.zig").fails;
+
+const proxies_max = 128;
+const commits_before_resize = 2;
+const commits_before_scale = 4;
+const commits_before_close = 6;
+
+const Interface = extern struct { name: [*:0]const u8, version: c_int };
+const Argument = extern union { number: u32, pointer: ?*const anyopaque };
+const Dispatcher = fn (
+    implementation: ?*const anyopaque,
+    proxy: *Proxy,
+    opcode: u32,
+    message: ?*const anyopaque,
+    arguments: [*]Argument,
+) callconv(.c) c_int;
+
+const Proxy = struct {
+    name: []const u8 = "",
+    alive: bool = false,
+    dispatcher: ?*const Dispatcher = null,
+    implementation: ?*const anyopaque = null,
+    data: ?*anyopaque = null,
+};
+
+pub const Compositor = struct {
+    proxies: [proxies_max]Proxy = @splat(.{}),
+    /// The first one is the display.
+    used: u32 = 0,
+    descriptor: std.c.fd_t = -1,
+    announced: bool = false,
+    configures: bool = false,
+    commit_count: u32 = 0,
+    width: u32 = 0,
+
+    pub fn alive_count() u32 {
+        var count: u32 = 0;
+        for (compositor.proxies) |proxy| count += @intFromBool(proxy.alive);
+        return count;
+    }
+};
+
+pub var compositor: Compositor = .{};
+
+/// An empty `wl_array`: two sizes and a pointer, all zero.
+const no_states: [3]u64 = @splat(0);
+
+/// Also called when the fake driver presents, because that is what a real one does.
+pub fn commit() void {
+    if (compositor.commit_count == 0) compositor.configures = true;
+    compositor.commit_count += 1;
+    if (compositor.commit_count == commits_before_resize) {
+        compositor.width = 300;
+        compositor.configures = true;
+    }
+}
+
+fn create(name: []const u8) *Proxy {
+    const proxy = &compositor.proxies[compositor.used];
+    compositor.used += 1;
+    proxy.* = .{ .name = name, .alive = true };
+    return proxy;
+}
+
+fn find(name: []const u8) ?*Proxy {
+    for (&compositor.proxies) |*proxy| {
+        if (!proxy.alive) continue;
+        if (proxy.dispatcher == null) continue;
+        if (std.mem.eql(u8, proxy.name, name)) return proxy;
+    }
+    return null;
+}
+
+fn send(proxy: *Proxy, opcode: u32, arguments: []const Argument) void {
+    var list: [4]Argument = undefined;
+    @memcpy(list[0..arguments.len], arguments);
+    _ = proxy.dispatcher.?(proxy.implementation, proxy, opcode, null, &list);
+}
+
+fn deliver() void {
+    if (!compositor.announced) {
+        if (find("wl_registry")) |registry| announce(registry);
+    }
+    if (compositor.configures) {
+        if (find("xdg_surface")) |surface| configure(surface);
+    }
+    if (compositor.commit_count == commits_before_scale) {
+        if (find("wp_fractional_scale_v1")) |scale| send(scale, 0, &.{.{ .number = 180 }});
+    }
+    if (compositor.commit_count >= commits_before_close) {
+        if (find("xdg_toplevel")) |toplevel| send(toplevel, 1, &.{});
+    }
+    // The first commit has no content, so no frame belongs to it.
+    if (compositor.commit_count > 1) {
+        if (find("wl_callback")) |callback| send(callback, 0, &.{.{ .number = 0 }});
+    }
+}
+
+fn announce(registry: *Proxy) void {
+    compositor.announced = true;
+    const globals = [_][*:0]const u8{
+        "wl_compositor",
+        "wl_seat",
+        "xdg_wm_base",
+        "wp_viewporter",
+        "wp_fractional_scale_manager_v1",
+    };
+    for (globals, 1..) |name, number| send(registry, 0, &.{
+        .{ .number = @intCast(number) },
+        .{ .pointer = name },
+        .{ .number = 9 },
+    });
+}
+
+fn configure(surface: *Proxy) void {
+    compositor.configures = false;
+    const width: Argument = .{ .number = compositor.width };
+    const states: Argument = .{ .pointer = &no_states };
+    if (find("xdg_toplevel")) |toplevel| {
+        send(toplevel, 0, &.{ width, width, states });
+    }
+    send(surface, 0, &.{.{ .number = 7 }});
+}
+
+export fn wl_display_connect(_: ?[*:0]const u8) ?*Proxy {
+    if (fails("wl_display_connect")) return null;
+    // Always ready to be read, so waiting returns at once.
+    compositor.descriptor = std.c.open("/dev/zero", .{});
+    return create("wl_display");
+}
+
+export fn wl_display_disconnect(display: *Proxy) void {
+    if (!display.alive) blame("wl_display_disconnect");
+    display.alive = false;
+    _ = std.c.close(compositor.descriptor);
+}
+
+export fn wl_display_get_fd(_: *Proxy) c_int {
+    return compositor.descriptor;
+}
+
+/// The real one fails when the socket is full, and trying later is the right answer.
+export fn wl_display_flush(_: *Proxy) c_int {
+    return 0;
+}
+
+export fn wl_display_prepare_read(_: *Proxy) c_int {
+    return 0;
+}
+
+export fn wl_display_cancel_read(_: *Proxy) void {}
+
+export fn wl_display_read_events(_: *Proxy) c_int {
+    return if (fails("wl_display_read_events")) lose_connection() else 0;
+}
+
+export fn wl_display_dispatch_pending(_: *Proxy) c_int {
+    if (fails("wl_display_dispatch_pending")) return lose_connection();
+    deliver();
+    return 0;
+}
+
+/// The reason is left in `errno`, where the bindings look for it.
+fn lose_connection() c_int {
+    std.c._errno().* = @backingInt(std.c.E.PIPE);
+    return -1;
+}
+
+export fn wl_display_roundtrip(_: *Proxy) c_int {
+    if (fails("wl_display_roundtrip")) return lose_connection();
+    deliver();
+    return 0;
+}
+
+export fn wl_proxy_add_dispatcher(
+    proxy: *Proxy,
+    dispatcher: *const Dispatcher,
+    implementation: ?*const anyopaque,
+    data: ?*anyopaque,
+) c_int {
+    if (!proxy.alive) blame("wl_proxy_add_dispatcher");
+    proxy.dispatcher = dispatcher;
+    proxy.implementation = implementation;
+    proxy.data = data;
+    return 0;
+}
+
+export fn wl_proxy_get_user_data(proxy: *Proxy) ?*anyopaque {
+    return proxy.data;
+}
+
+export fn wl_proxy_get_version(_: *Proxy) u32 {
+    return 1;
+}
+
+export fn wl_proxy_destroy(proxy: *Proxy) void {
+    if (!proxy.alive) blame("wl_proxy_destroy");
+    proxy.alive = false;
+}
+
+/// Every request goes through here. With an interface it creates an object.
+export fn wl_proxy_marshal_array_flags(
+    proxy: *Proxy,
+    opcode: u32,
+    interface: ?*const Interface,
+    _: u32,
+    flags: u32,
+    _: ?[*]Argument,
+) ?*Proxy {
+    if (!proxy.alive) blame(proxy.name);
+    const surface_commit = 6;
+    if (std.mem.eql(u8, proxy.name, "wl_surface") and opcode == surface_commit) commit();
+    const destroys = 1;
+    if (flags & destroys != 0) proxy.alive = false;
+    const wanted = interface orelse return null;
+    if (fails(std.mem.span(wanted.name))) return null;
+    return create(std.mem.span(wanted.name));
+}

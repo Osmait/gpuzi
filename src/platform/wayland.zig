@@ -37,6 +37,8 @@ pub const WaylandWindow = struct {
     /// A configuration that the next commit has to acknowledge.
     serial: ?u32 = null,
     queue: *EventQueue,
+    /// Set by a callback, which cannot return an error.
+    out_of_memory: bool = false,
 
     pub const Options = struct {
         title: [*:0]const u8,
@@ -57,6 +59,7 @@ pub const WaylandWindow = struct {
         window.registry = try display.getRegistry();
         window.registry.?.setListener(*WaylandWindow, on_registry, window);
         if (display.roundtrip() != .SUCCESS) return error.ConnectionLost;
+        if (window.out_of_memory) return error.OutOfMemory;
         try window.init_surface(options);
         window.surface.?.commit();
         for (0..start_rounds_max) |_| {
@@ -172,13 +175,14 @@ pub const WaylandWindow = struct {
             .global => |global| global,
             .global_remove => return,
         };
-        bind_global(registry, global, wl.Compositor, 4, &window.compositor);
-        bind_global(registry, global, xdg.WmBase, 1, &window.wm_base);
-        bind_global(registry, global, wp.Viewporter, 1, &window.viewporter);
-        bind_global(registry, global, wp.FractionalScaleManagerV1, 1, &window.scale_manager);
+        window.bind_global(registry, global, wl.Compositor, 4, &window.compositor);
+        window.bind_global(registry, global, xdg.WmBase, 1, &window.wm_base);
+        window.bind_global(registry, global, wp.Viewporter, 1, &window.viewporter);
+        window.bind_global(registry, global, wp.FractionalScaleManagerV1, 1, &window.scale_manager);
     }
 
     fn bind_global(
+        window: *WaylandWindow,
         registry: *wl.Registry,
         global: anytype,
         comptime Global: type,
@@ -188,8 +192,10 @@ pub const WaylandWindow = struct {
         if (target.* != null) return;
         if (global.version < version) return;
         if (std.mem.orderZ(u8, global.interface, Global.interface.name) != .eq) return;
-        // Left as missing, which `init_surface` reports if it matters.
-        target.* = registry.bind(global.name, Global, version) catch null;
+        target.* = registry.bind(global.name, Global, version) catch {
+            window.out_of_memory = true;
+            return;
+        };
     }
 
     fn on_wm_base(wm_base: *xdg.WmBase, event: xdg.WmBase.Event, _: *WaylandWindow) void {

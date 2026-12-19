@@ -208,9 +208,12 @@
         .{ .id = "K4", .verification = .{ .pending = .{ .phase = 1, .checks = .{"nightly.random_seeds"} } } },
         .{
             .id = "K5",
-            .verification = .{ .pending = .{
-                .phase = 1,
-                .checks = .{ "faults.every_init_allocation", "faults.every_c_and_gpu_call" },
+            .verification = .{ .automatic = .{
+                "test.faults.faults: every allocation of the start may fail",
+                "test.faults.faults: every call of an app with a window may fail",
+                "test.faults.faults: every call of an image without a window may fail",
+                "test.faults.faults: an app goes on after a swapchain that could not be created",
+                "test.faults.faults: a window that changes at the wrong moment is drawn again",
             } },
         },
         .{ .id = "K6", .verification = .{ .automatic = .{"golden.images"} } },

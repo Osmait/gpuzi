@@ -1,28 +1,33 @@
-//! A Vulkan driver that draws nothing. It fails the call it is told to, and remembers every object
-//! that exists, so it can tell when one is forgotten, destroyed twice or used after its end.
+//! A Vulkan driver that draws nothing. It remembers every object that exists, so it can tell when
+//! one is forgotten, destroyed twice or used after its end.
 
 const std = @import("std");
 const vk = @import("vulkan");
+const blame = @import("calls.zig").blame;
+const fails = @import("calls.zig").fails;
+const fake_wayland = @import("fake_wayland.zig");
 
-const objects_max = 256;
+const objects_max = 1024;
+const swapchain_images = 3;
 const memory_bytes = 1 << 20;
 
 pub const Driver = struct {
-    /// Counting from zero, only the calls that may fail. Null to let them all work.
-    fails_at: ?u32 = null,
-    calls: u32 = 0,
-    failed: ?[]const u8 = null,
     alive: [objects_max]bool = @splat(false),
     /// Number 0 is the null handle.
     created: u32 = 1,
-    misuse: ?[]const u8 = null,
+    /// Counting the calls that acquire and present: the one that finds that the window changed.
+    outdated_at: ?u32 = null,
+    window_calls: u32 = 0,
 
     fn may_fail(name: []const u8) vk.Result {
-        const call = driver.calls;
-        driver.calls += 1;
-        if (driver.fails_at != call) return .success;
-        driver.failed = name;
-        return .error_out_of_host_memory;
+        return if (fails(name)) .error_out_of_host_memory else .success;
+    }
+
+    fn may_be_outdated(name: []const u8) vk.Result {
+        const call = driver.window_calls;
+        driver.window_calls += 1;
+        if (driver.outdated_at == call) return .error_out_of_date_khr;
+        return may_fail(name);
     }
 
     fn create(comptime Handle: type) Handle {
@@ -35,12 +40,12 @@ pub const Driver = struct {
     fn destroy(handle: anytype, name: []const u8) void {
         const number = to_number(handle);
         if (number == 0) return;
-        if (!driver.alive[number]) driver.misuse = name;
+        if (!driver.alive[number]) blame(name);
         driver.alive[number] = false;
     }
 
     fn check_alive(handle: anytype, name: []const u8) void {
-        if (!driver.alive[to_number(handle)]) driver.misuse = name;
+        if (!driver.alive[to_number(handle)]) blame(name);
     }
 
     pub fn alive_count() u32 {
@@ -100,6 +105,20 @@ const table = [_]Entry{
     .{ "vkCreateInstance", @ptrCast(&create_instance) },
     .{ "vkDestroyInstance", @ptrCast(&DestroyOwner(vk.Instance, "vkDestroyInstance").call) },
     .{ "vkDestroyDevice", @ptrCast(&DestroyOwner(vk.Device, "vkDestroyDevice").call) },
+    .{ "vkDestroySurfaceKHR", @ptrCast(&destroy_surface) },
+    .{ "vkGetPhysicalDeviceWaylandPresentationSupportKHR", @ptrCast(&get_support) },
+    .{ "vkGetPhysicalDeviceSurfaceCapabilitiesKHR", @ptrCast(&get_capabilities) },
+    .{ "vkGetPhysicalDeviceSurfaceFormatsKHR", @ptrCast(&get_formats) },
+    .{ "vkGetSwapchainImagesKHR", @ptrCast(&get_images) },
+    .{ "vkAcquireNextImageKHR", @ptrCast(&acquire) },
+    .{ "vkQueuePresentKHR", @ptrCast(&present) },
+    creates("vkCreateWaylandSurfaceKHR", vk.PfnCreateWaylandSurfaceKHR),
+    creates("vkCreateSwapchainKHR", vk.PfnCreateSwapchainKHR),
+    creates("vkCreateSemaphore", vk.PfnCreateSemaphore),
+    destroys("vkDestroySwapchainKHR", vk.SwapchainKHR),
+    destroys("vkDestroySemaphore", vk.Semaphore),
+    does_nothing("vkDeviceWaitIdle", vk.PfnDeviceWaitIdle),
+    does_nothing("vkGetFenceStatus", vk.PfnGetFenceStatus),
     creates("vkCreateDevice", vk.PfnCreateDevice),
     creates("vkAllocateMemory", vk.PfnAllocateMemory),
     creates("vkCreateBuffer", vk.PfnCreateBuffer),
@@ -370,4 +389,80 @@ fn get_image_requirements(
     out: *vk.MemoryRequirements,
 ) callconv(vk.vulkan_call_conv) void {
     out.* = .{ .size = 4096, .alignment = 64, .memory_type_bits = 1 };
+}
+
+fn destroy_surface(
+    _: vk.Instance,
+    handle: vk.SurfaceKHR,
+    _: ?*const vk.AllocationCallbacks,
+) callconv(vk.vulkan_call_conv) void {
+    Driver.destroy(handle, "vkDestroySurfaceKHR");
+}
+
+fn get_support(
+    _: vk.PhysicalDevice,
+    _: u32,
+    _: *vk.wl_display,
+) callconv(vk.vulkan_call_conv) vk.Bool32 {
+    return .true;
+}
+
+fn get_capabilities(
+    _: vk.PhysicalDevice,
+    surface: vk.SurfaceKHR,
+    out: *vk.SurfaceCapabilitiesKHR,
+) callconv(vk.vulkan_call_conv) vk.Result {
+    Driver.check_alive(surface, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+    out.* = std.mem.zeroes(vk.SurfaceCapabilitiesKHR);
+    out.min_image_count = swapchain_images;
+    return Driver.may_fail("vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+}
+
+fn get_formats(
+    _: vk.PhysicalDevice,
+    _: vk.SurfaceKHR,
+    count: *u32,
+    out: ?[*]vk.SurfaceFormatKHR,
+) callconv(vk.vulkan_call_conv) vk.Result {
+    count.* = 2;
+    out.?[0] = .{ .format = .b8g8r8a8_srgb, .color_space = .srgb_nonlinear_khr };
+    out.?[1] = .{ .format = .b8g8r8a8_unorm, .color_space = .srgb_nonlinear_khr };
+    return Driver.may_fail("vkGetPhysicalDeviceSurfaceFormatsKHR");
+}
+
+/// Not counted as objects: their swapchain owns them.
+fn get_images(
+    _: vk.Device,
+    swapchain: vk.SwapchainKHR,
+    count: *u32,
+    out: ?[*]vk.Image,
+) callconv(vk.vulkan_call_conv) vk.Result {
+    Driver.check_alive(swapchain, "vkGetSwapchainImagesKHR");
+    count.* = swapchain_images;
+    for (out.?[0..swapchain_images]) |*image| image.* = to_handle(vk.Image, objects_max);
+    return Driver.may_fail("vkGetSwapchainImagesKHR");
+}
+
+fn acquire(
+    _: vk.Device,
+    swapchain: vk.SwapchainKHR,
+    _: u64,
+    semaphore: vk.Semaphore,
+    _: vk.Fence,
+    out: *u32,
+) callconv(vk.vulkan_call_conv) vk.Result {
+    Driver.check_alive(swapchain, "vkAcquireNextImageKHR");
+    Driver.check_alive(semaphore, "vkAcquireNextImageKHR");
+    out.* = driver.window_calls % swapchain_images;
+    return Driver.may_be_outdated("vkAcquireNextImageKHR");
+}
+
+fn present(
+    _: vk.Queue,
+    info: *const vk.PresentInfoKHR,
+) callconv(vk.vulkan_call_conv) vk.Result {
+    Driver.check_alive(info.p_swapchains[0], "vkQueuePresentKHR");
+    const result = Driver.may_be_outdated("vkQueuePresentKHR");
+    if (result == .success) fake_wayland.commit();
+    return result;
 }
