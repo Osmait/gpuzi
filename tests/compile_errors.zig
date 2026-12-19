@@ -15,6 +15,9 @@ const Mistake = enum {
     handler_argument,
     not_a_view,
     change_while_describing,
+    unknown_action,
+    unknown_key,
+    repeated_shortcut,
 };
 
 const mistake = std.meta.stringToEnum(Mistake, options.mistake).?;
@@ -52,6 +55,8 @@ const Eager = struct {
     }
 };
 
+const Action = enum { open, quit };
+
 /// Exported, because otherwise nobody would compile it.
 export fn make_mistake() void {
     const counter: core.Entity(Counter) = .{ .handle = .{ .index = 0, .generation = 1 } };
@@ -65,5 +70,11 @@ export fn make_mistake() void {
         .handler_argument => _ = counter.on_with(.rename, "new"),
         .not_a_view => _ = counter.view(),
         .change_while_describing => _ = core.Kind.of(Eager, 1),
+        .unknown_action => _ = core.shortcuts(Action, .{.{ "ctrl+q", .quitt }}),
+        .unknown_key => _ = core.shortcuts(Action, .{.{ "ctrl+entr", .open }}),
+        .repeated_shortcut => _ = core.shortcuts(Action, .{
+            .{ "ctrl+shift+q", .quit },
+            .{ "shift+ctrl+Q", .open },
+        }),
     }
 }

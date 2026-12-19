@@ -237,6 +237,66 @@ fn add_gpu_imports(b: *std.Build, module: *Module) void {
     }
 }
 
+const Mistake = struct { name: []const u8, message: ?[]const u8 };
+/// Programs that must not compile, and what the compiler has to say.
+const mistakes = [_]Mistake{
+    // Proves that the others fail because of their mistake.
+    .{ .name = "none", .message = null },
+    .{
+        .name = "state_pointer",
+        .message = "compile_errors.Form.state.texts[].?.bytes is a pointer, " ++
+            "and the state of an entity cannot have any: it is copied, saved and " ++
+            "restored. Keep an Entity, or move the field to `data`",
+    },
+    .{
+        .name = "outside_state",
+        .message = "compile_errors.Loose.count is outside `state` and `data`. " ++
+            "What is saved and restored goes in `state`, and what has its own memory " ++
+            "goes in `data`",
+    },
+    .{
+        .name = "data_without_deinit",
+        .message = "compile_errors.Leak has data and no public `deinit` that frees it",
+    },
+    .{
+        .name = "unknown_handler",
+        .message = "compile_errors.Counter.incremet is not a public function",
+    },
+    .{
+        .name = "handler_shape",
+        .message = "compile_errors.Counter.reset cannot be a handler. It has to be " ++
+            "`fn (*compile_errors.Counter, *Context(compile_errors.Counter)) void`, " ++
+            "or have one argument more",
+    },
+    .{
+        .name = "handler_argument",
+        .message = "compile_errors.Counter.rename takes a []const u8. The argument of " ++
+            "a handler is an unsigned integer, a bool, an enum or an Entity",
+    },
+    .{
+        .name = "not_a_view",
+        .message = "compile_errors.Counter is not a view: it has no public `describe`",
+    },
+    .{
+        .name = "change_while_describing",
+        .message = "error: expected type '*T', found '*const T'",
+    },
+    .{
+        .name = "unknown_action",
+        .message = "the shortcut \"ctrl+q\" is for compile_errors.Action.quitt, " ++
+            "which does not exist",
+    },
+    .{
+        .name = "unknown_key",
+        .message = "\"ctrl+entr\" is not a shortcut: there is no key called " ++
+            "\"entr\"",
+    },
+    .{
+        .name = "repeated_shortcut",
+        .message = "the shortcut \"shift+ctrl+Q\" is there twice",
+    },
+};
+
 const Harness = struct {
     b: *std.Build,
     target: std.Build.ResolvedTarget,
@@ -483,51 +543,7 @@ const Harness = struct {
     /// Wrong uses that must not compile, each with an error that says what to change.
     fn add_compile_errors(harness: *Harness) void {
         const b = harness.b;
-        const Case = struct { name: []const u8, message: ?[]const u8 };
-        const cases = [_]Case{
-            // Proves that the others fail because of their mistake.
-            .{ .name = "none", .message = null },
-            .{
-                .name = "state_pointer",
-                .message = "compile_errors.Form.state.texts[].?.bytes is a pointer, " ++
-                    "and the state of an entity cannot have any: it is copied, saved and " ++
-                    "restored. Keep an Entity, or move the field to `data`",
-            },
-            .{
-                .name = "outside_state",
-                .message = "compile_errors.Loose.count is outside `state` and `data`. " ++
-                    "What is saved and restored goes in `state`, and what has its own memory " ++
-                    "goes in `data`",
-            },
-            .{
-                .name = "data_without_deinit",
-                .message = "compile_errors.Leak has data and no public `deinit` that frees it",
-            },
-            .{
-                .name = "unknown_handler",
-                .message = "compile_errors.Counter.incremet is not a public function",
-            },
-            .{
-                .name = "handler_shape",
-                .message = "compile_errors.Counter.reset cannot be a handler. It has to be " ++
-                    "`fn (*compile_errors.Counter, *Context(compile_errors.Counter)) void`, " ++
-                    "or have one argument more",
-            },
-            .{
-                .name = "handler_argument",
-                .message = "compile_errors.Counter.rename takes a []const u8. The argument of " ++
-                    "a handler is an unsigned integer, a bool, an enum or an Entity",
-            },
-            .{
-                .name = "not_a_view",
-                .message = "compile_errors.Counter is not a view: it has no public `describe`",
-            },
-            .{
-                .name = "change_while_describing",
-                .message = "error: expected type '*T', found '*const T'",
-            },
-        };
-        for (cases) |case| {
+        for (mistakes) |case| {
             const imports = harness.create_layers(.debug, null);
             const root = b.path("tests/compile_errors.zig");
             const module = harness.create_module(root, .debug, imports);

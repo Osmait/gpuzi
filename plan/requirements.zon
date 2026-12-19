@@ -152,7 +152,7 @@
         },
         .{
             .id = "T17",
-            .verification = .{ .pending = .{ .phase = 4, .checks = .{"compile_errors.unknown_action"} } },
+            .verification = .{ .automatic = .{ "compile_errors.unknown_action", "compile_errors.unknown_key" } },
         },
         .{
             .id = "T18",

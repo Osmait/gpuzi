@@ -1,6 +1,7 @@
 //! The retained core: entities, descriptions, the tree and the frame. It knows neither the window
 //! nor the graphics card.
 
+pub const Action = @import("shortcuts.zig").Action;
 pub const Builder = @import("element.zig").Builder;
 pub const Context = @import("entity.zig").Context;
 pub const Described = @import("element.zig").Described;
@@ -22,11 +23,13 @@ pub const Kind = @import("entity_kind.zig").Kind;
 pub const Lease = @import("entity.zig").Lease;
 pub const PlainText = @import("plain_text.zig").PlainText;
 pub const Shadow = @import("element.zig").Shadow;
+pub const Shortcut = @import("shortcuts.zig").Shortcut;
 pub const Source = @import("element.zig").Source;
 pub const Store = @import("entity.zig").Store;
 pub const Text = @import("texts.zig").Text;
 pub const TextAlignment = @import("texts.zig").Alignment;
 pub const TextMaker = @import("texts.zig").TextMaker;
+pub const shortcuts = @import("shortcuts.zig").shortcuts;
 
 test {
     _ = @import("element.zig");
@@ -35,6 +38,7 @@ test {
     _ = @import("frame_test.zig");
     _ = @import("handler.zig");
     _ = @import("numbers.zig");
+    _ = @import("shortcuts.zig");
     _ = @import("texts_test.zig");
     _ = @import("tree.zig");
     _ = @import("tree_paint.zig");
