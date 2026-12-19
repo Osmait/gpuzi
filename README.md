@@ -4,7 +4,7 @@ A native UI framework for Linux, written in Zig and drawn with Vulkan. State liv
 outside the tree, views are described in code, and the tree is retained: the work of a frame depends
 on what changed, not on the size of the window.
 
-**Status: phase 1.** It opens a window and draws rectangles, shadows and clips. There is no text, no
+**Status: phase 2.** It opens a window and draws rectangles, shadows and clips. There is no text, no
 input and no layout yet.
 
 ```sh
