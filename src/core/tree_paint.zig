@@ -52,15 +52,14 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
         const outer = levels[depth - 1];
         const rect = rects[node];
         const corner: Point = .{ .x = outer.corner.x + rect.x, .y = outer.corner.y + rect.y };
-        const has_handler = nodes.items(.on_click)[node] != null;
-        const has_view = nodes.items(.mounted)[node] != none;
         const look = nodes.items(.look)[node];
+        const use = use_of(tree, node);
         levels[depth] = .{
             .corner = corner,
-            .handler = if (has_handler) node else outer.handler,
+            .handler = if (use.has_handler) node else outer.handler,
             .clip = null,
         };
-        if (look.needs_shape(.{ .has_handler = has_handler, .has_view = has_view })) {
+        if (look.needs_shape(use)) {
             const shape = cursor.shape(tree);
             if (look.clips) levels[depth].clip = shape;
             cursor.advance(tree);
@@ -77,7 +76,7 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
                 .end = if (look.clips) shape.end else cursor.index,
             }) or changed;
         }
-        const child = if (has_view) none else nodes.items(.first_child)[node];
+        const child = if (use.has_view) none else nodes.items(.first_child)[node];
         if (child != none) {
             node = child;
             depth += 1;
@@ -103,6 +102,14 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
             depth -= 1;
         }
     }
+}
+
+fn use_of(tree: *const Tree, node: u32) Look.Use {
+    return .{
+        .has_handler = tree.nodes.items(.on_click)[node] != null,
+        .has_view = tree.nodes.items(.mounted)[node] != none,
+        .has_text = tree.nodes.items(.text)[node] != none,
+    };
 }
 
 fn write_shape(shape: *Shape, wanted: Shape) bool {
@@ -196,13 +203,17 @@ pub const Painter = struct {
             // It was counted with this same code, and nothing has changed since.
             error.SceneFull => @panic("the scene is full after counting"),
         };
+        painter.add_text(tree, shape.node, bounds) catch |failure| switch (failure) {
+            error.SceneFull => @panic("the scene is full after counting"),
+        };
         if (painter.primitive_count > painter.primitives_max) return .{
             .pool = .primitives,
             .capacity = painter.primitives_max,
             .requested = painter.primitive_count,
         };
+        const text = tree.nodes.items(.text)[shape.node];
         const answers = tree.nodes.items(.on_click)[shape.node] != null;
-        if (answers or look.paints_box()) {
+        if (answers or look.paints_box() or text != none) {
             const node = if (shape.handler == none) place.handler else shape.handler;
             painter.add_area(bounds, if (node == none) null else tree.nodes.items(.on_click)[node]);
         }
@@ -253,6 +264,31 @@ pub const Painter = struct {
         });
         painter.primitive_count += painter.target.count - before;
         if (painter.areas == null) painter.target.count = 0;
+    }
+
+    /// What is far from the clip around it is not even counted.
+    fn add_text(
+        painter: *Painter,
+        tree: *const Tree,
+        node: u32,
+        bounds: scene.Rect,
+    ) error{SceneFull}!void {
+        const slot = tree.nodes.items(.text)[node];
+        if (slot == none) return;
+        const padding = tree.nodes.items(.style)[node].padding;
+        const box: scene.Rect = .{
+            .x = bounds.x + padding.left,
+            .y = bounds.y + padding.top,
+            .width = @max(0, bounds.width - padding.left - padding.right),
+            .height = @max(0, bounds.height - padding.top - padding.bottom),
+        };
+        var glyphs = tree.texts.glyphs_in(slot, box, clip_of(painter.target));
+        while (glyphs.next()) |glyph| {
+            const before = painter.target.count;
+            try painter.target.add_named_glyph(glyph);
+            painter.primitive_count += painter.target.count - before;
+            if (painter.areas == null) painter.target.count = 0;
+        }
     }
 
     fn add_area(painter: *Painter, bounds: scene.Rect, handler: ?Handler) void {

@@ -95,21 +95,19 @@ pub const Style = struct {
     /// Only for `absolute`.
     inset: Insets = .{},
     /// What a leaf needs by itself, such as an icon. Ignored when there are children.
-    /// Text will need to ask by width in phase 3: see `leaf_widths` and `leaf_height`.
     content: Size = .{},
 };
 
 pub const Range = struct { min: f32 = 0, max: f32 = 0 };
 
-/// How narrow a leaf can be, and how wide it wants to be. For text they will be its longest word
-/// and its longest line.
+/// How narrow a leaf can be, and how wide it wants to be.
 pub fn leaf_widths(style: *const Style) Range {
     const width = @min(style.content.width, extent_max);
     return .{ .min = width, .max = width };
 }
 
-/// The place for asking text how tall it is when it wraps at `width`. The engine asks once for
-/// each width that it tries, and remembers the answer until the leaf is marked.
+/// The engine asks once for each width that it tries, and remembers the answer until the leaf is
+/// marked.
 pub fn leaf_height(style: *const Style, width: f32) f32 {
     assert(width >= 0);
     return @min(style.content.height, extent_max);

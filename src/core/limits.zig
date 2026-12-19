@@ -13,16 +13,24 @@ pub const Limits = struct {
     entities: u32 = 16_384,
     /// Elements described in one frame. Enough for all the nodes at once.
     descriptions: u32 = 16_384,
+    /// Bytes of the texts described in one frame, all together.
+    text_size: u32 = 1 << 20,
+    /// Texts kept between frames, and the glyphs of all of them.
+    texts: u32 = 8_192,
+    glyphs: u32 = 131_072,
     /// Each one holds `tree.shapes_per_block` shapes of one view.
     blocks: u32 = 6_144,
     /// What can be seen at the same time, in shapes of the scene.
-    primitives: u32 = 8_192,
+    primitives: u32 = 32_768,
     /// What can be seen and stops a click, whether or not it answers.
     hit_areas: u32 = 8_192,
 };
 
 pub const Pool = enum {
     descriptions,
+    text_size,
+    texts,
+    glyphs,
     view_depth,
     views,
     nodes,

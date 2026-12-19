@@ -1,0 +1,217 @@
+//! Texts in a window, with letters that are easy to count.
+
+const std = @import("std");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Builder = @import("element.zig").Builder;
+const Element = @import("element.zig").Element;
+const Frame = @import("frame.zig").Frame;
+const Limits = @import("limits.zig").Limits;
+const PlainText = @import("plain_text.zig").PlainText;
+const Text = @import("texts.zig").Text;
+const expect = std.testing.expect;
+const expect_equal = std.testing.expectEqual;
+
+const limits: Limits = .{
+    .nodes = 16,
+    .views = 4,
+    .view_depth = 2,
+    .entities = 4,
+    .descriptions = 16,
+    .text_size = 256,
+    .texts = 3,
+    .glyphs = 48,
+    .blocks = 4,
+    .primitives = 64,
+    .hit_areas = 16,
+};
+
+const red: scene.Color = .{ .red = 255, .green = 0, .blue = 0 };
+
+/// A column with some elements.
+const Window = struct {
+    frame: Frame = undefined,
+    plain: PlainText = .{},
+    elements: []const Element = &.{},
+
+    fn init(window: *Window, width: f32) !void {
+        window.frame = try .init(std.testing.allocator, limits, .{ .width = width, .height = 100 });
+        window.frame.text_maker = window.plain.maker();
+        window.frame.set_root(view);
+    }
+
+    fn deinit(window: *Window) void {
+        window.frame.deinit(std.testing.allocator);
+    }
+
+    const view: stdx.Handle = .{ .index = 0, .generation = 1 };
+
+    fn describe(
+        context: *anyopaque,
+        _: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const window: *Window = @ptrCast(@alignCast(context));
+        try builder.open(.{});
+        for (window.elements) |element| try builder.leaf(element);
+        builder.close();
+    }
+
+    fn build(window: *Window, elements: []const Element) @FieldType(Frame, "refusal") {
+        window.elements = elements;
+        window.frame.mark(view);
+        return switch (window.frame.build(.{ .context = window, .describe = &describe })) {
+            .prepared => |number| {
+                window.frame.submit(number);
+                _ = window.frame.present(number);
+                return null;
+            },
+            .nothing => null,
+            .refused => |refusal| refusal,
+        };
+    }
+
+    /// Each letter with its place, in the order in which they are drawn.
+    fn expect_letters(window: *const Window, expected: []const Letter) !void {
+        const primitives = window.frame.scene.items();
+        try expect_equal(expected.len, primitives.len);
+        for (expected, primitives) |letter, primitive| {
+            try expect_equal(.named_glyph, primitive.kind);
+            try expect_equal(letter[0], primitive.name);
+            try expect_equal([2]f32{ letter[1], letter[2] }, primitive.bounds[0..2].*);
+        }
+    }
+
+    const Letter = struct { u8, f32, f32 };
+};
+
+/// Letters of 10 x 10, each line right below the one before.
+fn written(bytes: []const u8) Element {
+    return .{
+        .text = .{ .bytes = bytes, .style = .{ .size = 10, .line_height = 1, .color = red } },
+    };
+}
+
+test "texts: letters follow each other, words go to the next line, and what is below moves" {
+    var window: Window = .{};
+    try window.init(20);
+    defer window.deinit();
+    try expect_equal(null, window.build(&.{ written("ab cd"), written("e") }));
+    // Five wide in all, and four fit. They stand at three quarters of each line.
+    try window.expect_letters(&.{
+        .{ 'a', 0, 7.5 },  .{ 'b', 5, 7.5 },  .{ 'c', 0, 17.5 },
+        .{ 'd', 5, 17.5 }, .{ 'e', 0, 27.5 },
+    });
+    try expect_equal(red, window.frame.scene.items()[0].color);
+}
+
+test "texts: only a text that changed is turned into glyphs again" {
+    var window: Window = .{};
+    try window.init(100);
+    defer window.deinit();
+    var one = written("one");
+    try expect_equal(null, window.build(&.{ one, written("two") }));
+    try expect_equal(2, window.plain.count);
+    try expect_equal(null, window.build(&.{ one, written("six") }));
+    try expect_equal(3, window.plain.count);
+    // Another color and another size are the same glyphs.
+    one.text.?.style.color.blue = 9;
+    one.text.?.style.size = 20;
+    try expect_equal(null, window.build(&.{ one, written("six") }));
+    try expect_equal(3, window.plain.count);
+    try window.expect_letters(&.{
+        .{ 'o', 0, 15 },   .{ 'n', 10, 15 },  .{ 'e', 20, 15 },
+        .{ 's', 0, 27.5 }, .{ 'i', 5, 27.5 }, .{ 'x', 10, 27.5 },
+    });
+    // Another family is not.
+    one.text.?.style.family = 1;
+    try expect_equal(null, window.build(&.{ one, written("six") }));
+    try expect_equal(4, window.plain.count);
+}
+
+test "texts: it goes to the middle or to the end, inside its padding" {
+    var window: Window = .{};
+    try window.init(40);
+    defer window.deinit();
+    var element = written("ab");
+    element.style.padding = .all(3);
+    element.text.?.style.alignment = .center;
+    try expect_equal(null, window.build(&.{element}));
+    try window.expect_letters(&.{ .{ 'a', 15, 10.5 }, .{ 'b', 20, 10.5 } });
+    element.text.?.style.alignment = .end;
+    try expect_equal(null, window.build(&.{element}));
+    try window.expect_letters(&.{ .{ 'a', 27, 10.5 }, .{ 'b', 32, 10.5 } });
+}
+
+test "texts: without wrapping only a line break starts a line" {
+    var window: Window = .{};
+    try window.init(10);
+    defer window.deinit();
+    var element = written("a b\nc");
+    element.text.?.style.wraps = false;
+    try expect_equal(null, window.build(&.{element}));
+    // The space is drawn as any other: it is the picture of the glyph what is empty.
+    const primitives = window.frame.scene.items();
+    try expect_equal(4, primitives.len);
+    try expect_equal([2]f32{ 10, 7.5 }, primitives[2].bounds[0..2].*);
+    try expect_equal([2]f32{ 0, 17.5 }, primitives[3].bounds[0..2].*);
+}
+
+test "texts: exactly full and one too many, of texts, of glyphs and of bytes" {
+    var window: Window = .{};
+    try window.init(100);
+    defer window.deinit();
+    const block = "0123456789abcdef";
+    const full = [_]Element{ written(block), written(block), written(block) };
+    try expect_equal(null, window.build(&full));
+    const before = window.frame.scene.items().len;
+
+    var refusal = window.build(&(full ++ .{written("")})).?;
+    try expect_equal(.texts, refusal.cause.full.pool);
+    refusal = window.build(&.{ written(block), written(block), written(block ++ "x") }).?;
+    try expect_equal(.glyphs, refusal.cause.full.pool);
+    try expect_equal(48, refusal.cause.full.capacity);
+    refusal = window.build(&.{written(&@as([257]u8, @splat('y')))}).?;
+    try expect_equal(.text_size, refusal.cause.full.pool);
+    // The window is as it was, and the next change that fits is shown.
+    try expect_equal(before, window.frame.scene.items().len);
+    try expect_equal(null, window.build(&.{ written(block ++ block ++ block), written("") }));
+    try expect_equal(null, window.build(&.{}));
+    try expect_equal(0, window.frame.scene.items().len);
+    try expect_equal(0, window.frame.tree.texts.slots.used());
+    try expect_equal(0, window.frame.tree.texts.blocks_used());
+}
+
+test "texts: lines outside of what is seen are not drawn" {
+    var window: Window = .{};
+    try window.init(100);
+    defer window.deinit();
+    const lines = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no";
+    var element = written(lines);
+    element.style.shrink = 0;
+    element.style.margin.top = -30;
+    try expect_equal(null, window.build(&.{element}));
+    // Fifteen lines of 10 in a window of 100, moved 30 up, and one more on each side because
+    // letters may leave their line.
+    const primitives = window.frame.scene.items();
+    try expect(primitives.len >= 10 and primitives.len <= 15);
+    // 'm' is the last one inside, and 'n' the one after it.
+    try expect_equal('n', primitives[primitives.len - 1].name);
+    for (primitives) |primitive| try expect(primitive.bounds[1] > -10);
+}
+
+test "texts: a size that makes no sense refuses the frame" {
+    var window: Window = .{};
+    try window.init(100);
+    defer window.deinit();
+    for ([_]Text.Style{
+        .{ .size = 0 },
+        .{ .size = std.math.nan(f32) },
+        .{ .size = 1e9 },
+        .{ .line_height = -1 },
+        .{ .line_height = std.math.inf(f32) },
+    }) |style| {
+        const refusal = window.build(&.{.{ .text = .{ .bytes = "a", .style = style } }}).?;
+        try expect_equal(.wrong_number, refusal.cause);
+    }
+}

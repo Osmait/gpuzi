@@ -13,6 +13,9 @@ const Full = @FieldType(@FieldType(core.FrameRefusal, "cause"), "full");
 fn capacity_of(limits: core.FrameLimits, pool: core.FramePool) u32 {
     return switch (pool) {
         .descriptions => limits.descriptions,
+        .text_size => limits.text_size,
+        .texts => limits.texts,
+        .glyphs => limits.glyphs,
         .view_depth => limits.view_depth,
         .views => limits.views,
         .nodes => limits.nodes,
@@ -24,16 +27,18 @@ fn capacity_of(limits: core.FrameLimits, pool: core.FramePool) u32 {
 }
 
 /// The refusal has to be true: that pool, with that capacity, and no more asked for than what the
-/// window needs. False for descriptions, which only who describes can judge: the frame stops
-/// asking when there is no more room, so the total is not known.
+/// window needs. False for descriptions and their bytes, which only who describes can judge: the
+/// frame stops asking when there is no more room, so the total is not known.
 pub fn check_full(full: Full, needs: model_zig.Needs, limits: core.FrameLimits) !bool {
     const capacity = capacity_of(limits, full.pool);
     if (full.capacity != capacity) return error.RefusalWithWrongCapacity;
     const needed = switch (full.pool) {
-        .descriptions => {
+        .descriptions, .text_size => {
             if (full.requested != capacity + 1) return error.RefusalWithWrongRequest;
             return false;
         },
+        .texts => needs.texts,
+        .glyphs => needs.glyphs,
         .view_depth => needs.view_depth,
         .views => needs.views,
         .nodes => needs.nodes,
@@ -53,7 +58,8 @@ pub fn check_fits(needs: model_zig.Needs, limits: core.FrameLimits) !void {
     const fits = needs.nodes <= limits.nodes and needs.views <= limits.views and
         needs.view_depth <= limits.view_depth and needs.blocks <= limits.blocks and
         needs.clips <= scene.clip_depth_max and needs.primitives <= limits.primitives and
-        needs.hit_areas <= limits.hit_areas;
+        needs.hit_areas <= limits.hit_areas and needs.texts <= limits.texts and
+        needs.glyphs <= limits.glyphs;
     if (!fits) return error.AcceptedWhenFull;
 }
 
@@ -81,6 +87,8 @@ pub fn check_tree(frame: *const core.Frame, picture: *const Picture) !void {
     if (tree.node_slots.used() != picture.needs.nodes) return error.NodesForgotten;
     if (tree.view_slots.used() != picture.needs.views) return error.ViewsForgotten;
     if (tree.block_slots.used() != picture.needs.blocks) return error.BlocksForgotten;
+    if (tree.texts.slots.used() != picture.needs.texts) return error.TextsForgotten;
+    if (tree.texts.blocks_used() * 16 != picture.needs.glyphs) return error.GlyphsForgotten;
 
     const Pair = struct { node: u32, expected: u32 };
     var waiting: [model_zig.nodes_max]Pair = undefined;

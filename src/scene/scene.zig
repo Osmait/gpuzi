@@ -61,6 +61,18 @@ pub const Glyph = struct {
     is_picture: bool = false,
 };
 
+/// A glyph before it has a picture. Whoever knows the scale of the screen gives it one, and changes
+/// it for a `Glyph`.
+pub const NamedGlyph = struct {
+    /// On the line where the letters stand.
+    x: f32,
+    y: f32,
+    size: f32,
+    /// The font and the glyph. The scene does not look inside.
+    name: u32,
+    color: Color,
+};
+
 pub const Kind = enum(u32) {
     rectangle = 0,
     shadow = 1,
@@ -68,6 +80,8 @@ pub const Kind = enum(u32) {
     letter = 2,
     /// A glyph with its own colors, such as an emoji.
     picture = 3,
+    /// Never reaches the graphics card.
+    named_glyph = 4,
 };
 
 /// The instance that the GPU reads. ADR 0004 fixes its size.
@@ -80,7 +94,8 @@ pub const Primitive = extern struct {
     color: Color,
     border_color: Color,
     kind: Kind,
-    reserved: u32 = 0,
+    /// Of a `NamedGlyph`.
+    name: u32 = 0,
 
     comptime {
         assert(@sizeOf(Primitive) == 64);
@@ -208,6 +223,29 @@ pub const Scene = struct {
             .color = glyph.color,
             .border_color = .transparent,
             .kind = if (glyph.is_picture) .picture else .letter,
+        });
+    }
+
+    /// Nobody knows yet how far its picture reaches, so it counts as seen when some part of three
+    /// times its size around it is.
+    pub fn add_named_glyph(scene: *Scene, glyph: NamedGlyph) error{SceneFull}!void {
+        assert(std.math.isFinite(glyph.x));
+        assert(std.math.isFinite(glyph.y));
+        assert(glyph.size > 0);
+        const reach: Clip = .{
+            .left = glyph.x - glyph.size,
+            .top = glyph.y - 2 * glyph.size,
+            .right = glyph.x + 2 * glyph.size,
+            .bottom = glyph.y + glyph.size,
+        };
+        try scene.add(reach, .{
+            .bounds = .{ glyph.x, glyph.y, glyph.size, 0 },
+            .clip = scene.current_clip(),
+            .parameters = @splat(0),
+            .color = glyph.color,
+            .border_color = .transparent,
+            .kind = .named_glyph,
+            .name = glyph.name,
         });
     }
 

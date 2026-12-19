@@ -10,11 +10,14 @@ const core = @import("core");
 const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const text_model = @import("text_model.zig");
 const assert = stdx.assert;
 
 pub const entities_max = 24;
 pub const elements_max = 10;
 pub const nodes_max = entities_max * elements_max;
+/// An element has a shadow, a box and the letters of a text at most.
+pub const primitives_max = nodes_max * (2 + text_model.letters_max);
 const none = layout.none;
 
 /// Elements go in the order in which they are described. The depth says which ones are inside.
@@ -63,6 +66,8 @@ pub const Operation = enum {
     rekey,
     restyle,
     relook,
+    /// Writes something else in an element, or nothing.
+    rewrite,
     clip,
     answer,
     replace,
@@ -151,9 +156,18 @@ pub const Model = struct {
         const entity = &model.entities[index];
         entity.parts[0] = .{ .depth = 0, .element = random_element(prng) };
         entity.count = 1;
-        for (0..prng.below(4)) |_| {
-            const depth = prng.between(1, entity.parts[entity.count - 1].depth + 1);
+        const others = prng.below(4);
+        if (others == 0 and prng.chance(50)) {
+            entity.parts[0].element.text = text_model.random(prng);
+        }
+        for (0..others) |_| {
+            const before = entity.parts[entity.count - 1];
+            const can_hold = before.element.text == null;
+            const depth = prng.between(1, before.depth + @intFromBool(can_hold));
             entity.parts[entity.count] = .{ .depth = depth, .element = random_element(prng) };
+            if (prng.chance(30)) {
+                entity.parts[entity.count].element.text = text_model.random(prng);
+            }
             entity.count += 1;
         }
     }
@@ -182,6 +196,11 @@ pub const Model = struct {
                 element.border_color = other.border_color;
                 element.shadow = other.shadow;
             },
+            .rewrite => {
+                const is_leaf = entity.end_of(at) == at + 1 and element.view == null;
+                if (!is_leaf) return .{};
+                element.text = if (prng.chance(20)) null else text_model.random(&prng);
+            },
             .clip => element.clips = !element.clips,
             .answer => element.on_click = if (prng.chance(30)) null else answer(prng.below(1000)),
             .replace => {
@@ -200,15 +219,16 @@ pub const Model = struct {
         const entity = &model.entities[index];
         if (entity.count == elements_max) return false;
         // A view may be only another view, and then there is nowhere to put anything.
-        if (entity.parts[0].element.view != null) return false;
+        if (!can_have_parts(entity)) return false;
         var element = random_element(prng);
         if (kind == .nest) {
             const inner = model.create() orelse return false;
             model.fill(inner, prng);
             element.view = model.handle_of(inner);
         }
-        // What shows a view has nothing else inside.
-        const can_hold = entity.parts[at].element.view == null;
+        // What shows a view or a text has nothing else inside.
+        const outer = entity.parts[at].element;
+        const can_hold = outer.view == null and outer.text == null;
         const deepest = entity.parts[at].depth + @intFromBool(can_hold);
         const lowest = if (at + 1 < entity.count) entity.parts[at + 1].depth else 1;
         const depth = prng.between(@min(lowest, deepest), deepest);
@@ -253,7 +273,7 @@ pub const Model = struct {
     /// A view of another entity moves to this one, with its state.
     fn adopt(model: *Model, index: u32, prng: *stdx.Prng) Edited {
         if (model.entities[index].count == elements_max) return .{};
-        if (model.entities[index].parts[0].element.view != null) return .{};
+        if (!can_have_parts(&model.entities[index])) return .{};
         const giver = model.pick(prng.below(entities_max));
         if (giver == index) return .{};
         const from = &model.entities[giver];
@@ -319,6 +339,7 @@ pub const Model = struct {
                 model.entities[new].parts[0] = .{ .depth = 0, .element = element };
                 model.entities[new].count = 1;
             } else {
+                model.entities[new].parts[0].element.text = null;
                 model.entities[new].insert(1, .{ .depth = 1, .element = element });
             }
             return true;
@@ -333,6 +354,11 @@ pub const Model = struct {
         return true;
     }
 };
+
+fn can_have_parts(entity: *const Entity) bool {
+    const first = entity.parts[0].element;
+    return first.view == null and first.text == null;
+}
 
 const FunctionTag = @typeInfo(core.Function).@"enum".tag_type;
 
@@ -426,6 +452,9 @@ pub const Needs = struct {
     views: u32 = 0,
     view_depth: u32 = 0,
     blocks: u32 = 0,
+    texts: u32 = 0,
+    /// With all the places of their blocks.
+    glyphs: u32 = 0,
     clips: u32 = 0,
     primitives: u32 = 0,
     hit_areas: u32 = 0,
@@ -460,8 +489,7 @@ pub const Picture = struct {
             .owner = try arena.alloc(u32, nodes_max),
             .inner = try arena.alloc(u32, nodes_max),
             .engine = try .init(arena, nodes_max),
-            // An element has a shadow and a box at most.
-            .primitives = try arena.alloc(scene.Primitive, nodes_max * 2),
+            .primitives = try arena.alloc(scene.Primitive, primitives_max),
             .areas = try arena.alloc(Area, nodes_max),
         };
     }
@@ -487,7 +515,18 @@ pub const Picture = struct {
             .first_child = picture.first_child,
             .next_sibling = picture.next_sibling,
             .style = picture.style,
+            .leaves = .{ .context = picture, .widths = &text_widths, .height = &text_height },
         };
+    }
+
+    fn text_widths(context: *const anyopaque, node: u32) ?layout.Range {
+        const picture: *const Picture = @ptrCast(@alignCast(context));
+        return text_model.widths(picture.element[node].text orelse return null);
+    }
+
+    fn text_height(context: *const anyopaque, node: u32, width: f32) ?f32 {
+        const picture: *const Picture = @ptrCast(@alignCast(context));
+        return text_model.height(picture.element[node].text orelse return null, width);
     }
 
     /// View after view, not from top to bottom: the numbers mean nothing, only the links do.
@@ -524,6 +563,11 @@ pub const Picture = struct {
                 last[part.depth + 1] = none;
                 around[part.depth + 1] = node;
                 shape_count += @intFromBool(matters(part.element));
+                if (part.element.text) |text| {
+                    picture.needs.texts += 1;
+                    // Sixteen glyphs in a block, which no two texts share.
+                    picture.needs.glyphs += (@as(u32, @intCast(text.bytes.len)) + 15) / 16 * 16;
+                }
                 const inner = part.element.view orelse continue;
                 picture.inner[node] = inner.index;
                 waiting[waiting_count] = .{
@@ -541,7 +585,7 @@ pub const Picture = struct {
     /// Whether the element can be seen or used, or changes what others can.
     fn matters(element: core.Element) bool {
         return element.on_click != null or element.view != null or element.clips or
-            element.shadow != null or has_box(element);
+            element.shadow != null or element.text != null or has_box(element);
     }
 
     const Visit = struct {
@@ -606,7 +650,8 @@ pub const Picture = struct {
         });
         const handler = element.on_click orelse visit.handler;
         const cut = intersect(visit.clip, .{ x, y, x + rect.width, y + rect.height });
-        const stops_clicks = has_box(element) or element.on_click != null;
+        picture.paint_text(visit.clip, element, bounds);
+        const stops_clicks = has_box(element) or element.on_click != null or element.text != null;
         if (stops_clicks and cut[0] < cut[2] and cut[1] < cut[3]) {
             picture.areas[picture.needs.hit_areas] = .{
                 .left = cut[0],
@@ -632,14 +677,49 @@ pub const Picture = struct {
         return inside;
     }
 
+    fn paint_text(picture: *Picture, clip: [4]f32, element: core.Element, bounds: [4]f32) void {
+        const text = element.text orelse return;
+        const padding = element.style.padding;
+        const width = @max(0, bounds[2] - padding.left - padding.right);
+        const box = [3]f32{ bounds[0] + padding.left, bounds[1] + padding.top, width };
+        const size = text.style.size;
+        const lines = text_model.lines_of(text, width);
+        for (lines.slice(), 0..) |line, index| {
+            const place = text_model.place(text, line, index, box);
+            // Letters may leave their line by as much as their size, and no more is looked at.
+            if (place.top - size >= clip[3]) break;
+            if (place.top + text.style.line_height * size + size <= clip[1]) continue;
+            var x = place.x;
+            for (text.bytes[line.first..line.end]) |letter| {
+                const y = place.baseline;
+                picture.add_in(clip, .{ x - size, y - 2 * size, x + 2 * size, y + size }, .{
+                    .bounds = .{ x, y, size, 0 },
+                    .clip = undefined,
+                    .parameters = @splat(0),
+                    .color = text.style.color,
+                    .border_color = .transparent,
+                    .kind = .named_glyph,
+                    // The family that PlainText writes as the font, above the 24 bits of the glyph.
+                    .name = @as(u32, text.style.family) << 24 | letter,
+                });
+                x += 0.5 * size;
+            }
+        }
+    }
+
     fn add(picture: *Picture, clip: [4]f32, spread: f32, primitive: scene.Primitive) void {
         const bounds = primitive.bounds;
-        const seen = intersect(clip, .{
+        picture.add_in(clip, .{
             bounds[0] - spread,
             bounds[1] - spread,
             bounds[0] + bounds[2] + spread,
             bounds[1] + bounds[3] + spread,
-        });
+        }, primitive);
+    }
+
+    /// `reach` is everything that it could paint.
+    fn add_in(picture: *Picture, clip: [4]f32, reach: [4]f32, primitive: scene.Primitive) void {
+        const seen = intersect(clip, reach);
         if (seen[0] >= seen[2] or seen[1] >= seen[3]) return;
         const added = &picture.primitives[picture.needs.primitives];
         added.* = primitive;

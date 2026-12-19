@@ -16,6 +16,7 @@ const HitArea = paint.HitArea;
 const Limits = @import("limits.zig").Limits;
 const Refusal = @import("limits.zig").Refusal;
 const Source = @import("element.zig").Source;
+const TextMaker = @import("texts.zig").TextMaker;
 const Tree = @import("tree.zig").Tree;
 const Update = @import("tree_update.zig").Update;
 const none = @import("tree.zig").none;
@@ -88,6 +89,8 @@ pub const Frame = struct {
     prepared: ?Number = null,
     /// What `scene` holds will not reach the screen unless it gets another frame.
     is_owed: bool = false,
+    /// Needed as soon as some element has a text.
+    text_maker: ?TextMaker = null,
     /// How the last frame was painted, for tests and measurements.
     painted: enum { nothing, some_views, everything } = .nothing,
 
@@ -195,6 +198,7 @@ pub const Frame = struct {
         update.prepare(tree, source, .{
             .root = root,
             .view_depth = frame.limits.view_depth,
+            .text_maker = frame.text_maker,
         }) catch |failure| switch (failure) {
             error.Refused => return update.refusal,
         };

@@ -126,7 +126,7 @@ const Screen = struct {
             .of(Row, rows_max),
         });
         errdefer store.deinit(allocator);
-        return .{ .store = store, .builder = try .init(allocator, 16) };
+        return .{ .store = store, .builder = try .init(allocator, 16, 64) };
     }
 
     fn deinit(screen: *Screen) void {

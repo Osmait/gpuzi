@@ -9,6 +9,7 @@ const stdx = @import("stdx");
 const Element = @import("element.zig").Element;
 const Handler = @import("handler.zig").Handler;
 const Limits = @import("limits.zig").Limits;
+const Texts = @import("texts.zig").Texts;
 const Shadow = @import("element.zig").Shadow;
 const assert = stdx.assert;
 
@@ -42,9 +43,11 @@ pub const Look = struct {
         return look.border_width > 0 and look.border_color.alpha > 0;
     }
 
+    pub const Use = struct { has_handler: bool, has_view: bool, has_text: bool };
+
     /// What only groups others, without being seen or used, takes no shape.
-    pub fn needs_shape(look: Look, use: struct { has_handler: bool, has_view: bool }) bool {
-        if (use.has_handler or use.has_view or look.clips) return true;
+    pub fn needs_shape(look: Look, use: Use) bool {
+        if (use.has_handler or use.has_view or use.has_text or look.clips) return true;
         return look.paints_box() or look.shadow != null;
     }
 };
@@ -63,6 +66,8 @@ pub const Node = struct {
     style: layout.PackedStyle,
     look: Look,
     on_click: ?Handler,
+    /// Its place among the texts, or `none`.
+    text: u32 = none,
 };
 
 /// Where something goes, in the coordinates of its view. How it looks stays in the node. The
@@ -175,6 +180,7 @@ pub const Tree = struct {
     shapes: []Shape,
     block_next: []u32,
     block_slots: Slots,
+    texts: Texts,
     /// The view of the window, or `none` before the first frame.
     root: u32 = none,
 
@@ -199,6 +205,8 @@ pub const Tree = struct {
         const block_next = try allocator.alloc(u32, limits.blocks);
         errdefer allocator.free(block_next);
         const block_slots: Slots = try .init(allocator, limits.blocks);
+        errdefer allocator.free(block_slots.free);
+        const texts: Texts = try .init(allocator, limits);
         @memset(view_of_entity, none);
         // Painting compares with what was there, so it has to be something.
         @memset(shapes, .{});
@@ -212,6 +220,7 @@ pub const Tree = struct {
             .shapes = shapes,
             .block_next = block_next,
             .block_slots = block_slots,
+            .texts = texts,
         };
     }
 
@@ -225,6 +234,7 @@ pub const Tree = struct {
         allocator.free(tree.shapes);
         allocator.free(tree.block_next);
         allocator.free(tree.block_slots.free);
+        tree.texts.deinit(allocator);
         tree.* = undefined;
     }
 
@@ -235,7 +245,20 @@ pub const Tree = struct {
             .first_child = tree.nodes.items(.first_child),
             .next_sibling = tree.nodes.items(.next_sibling),
             .style = tree.nodes.items(.style),
+            .leaves = .{ .context = tree, .widths = &text_widths, .height = &text_height },
         };
+    }
+
+    fn text_widths(context: *const anyopaque, node: u32) ?layout.Range {
+        const tree: *const Tree = @ptrCast(@alignCast(context));
+        const slot = tree.nodes.items(.text)[node];
+        return if (slot == none) null else tree.texts.widths(slot);
+    }
+
+    fn text_height(context: *const anyopaque, node: u32, width: f32) ?f32 {
+        const tree: *const Tree = @ptrCast(@alignCast(context));
+        const slot = tree.nodes.items(.text)[node];
+        return if (slot == none) null else tree.texts.height(slot, width);
     }
 
     /// Null when the view is not open, which is normal: not everything that changes is on screen.
@@ -282,6 +305,8 @@ pub const Tree = struct {
         while (walk.next()) |node| {
             const mounted = tree.nodes.items(.mounted)[node];
             if (mounted != none) tree.close_view(mounted);
+            const text = tree.nodes.items(.text)[node];
+            if (text != none) tree.texts.release(text);
             // The walk still reads the links. They stay until somebody takes the slot.
             tree.node_slots.release(node);
         }

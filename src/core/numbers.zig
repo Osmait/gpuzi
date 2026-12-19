@@ -7,9 +7,14 @@ const layout = @import("layout");
 const stdx = @import("stdx");
 const Element = @import("element.zig").Element;
 const Shadow = @import("element.zig").Shadow;
+const Text = texts.Text;
+const texts = @import("texts.zig");
 
 /// Positions further away than this would lose whole pixels, and adding many could overflow.
 const distance_max = layout.extent_max;
+/// Smaller letters cannot be seen, and dividing by their size would overflow.
+const text_size_min = 0.1;
+const line_height_max = 100;
 
 pub fn are_right(element: *const Element) bool {
     if (!is_amount(element.radius) or !is_amount(element.border_width)) return false;
@@ -18,7 +23,16 @@ pub fn are_right(element: *const Element) bool {
         if (!is_distance(shadow.x) or !is_distance(shadow.y)) return false;
         if (!is_amount(shadow.blur) or shadow.blur > distance_max) return false;
     }
+    if (element.text) |text| if (!is_right_text(text.style)) return false;
     return is_right_style(&element.style);
+}
+
+fn is_right_text(style: Text.Style) bool {
+    comptime expect_fields(Text.Style, 6);
+    if (!std.math.isFinite(style.size) or style.size < text_size_min) return false;
+    // Cut to the size of the atlas, a larger letter would look as a mistake of ours.
+    if (style.size > texts.size_max) return false;
+    return is_amount(style.line_height) and style.line_height <= line_height_max;
 }
 
 fn is_right_style(style: *const layout.Style) bool {

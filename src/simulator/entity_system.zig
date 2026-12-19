@@ -134,7 +134,7 @@ pub const EntitySystem = struct {
                 .of(Model, options.models_max),
                 .of(Note, options.notes_max),
             }),
-            .builder = try .init(arena, 4),
+            .builder = try .init(arena, 4, 1),
             .freed = freed,
             .options = options,
             .situations = situations,

@@ -10,6 +10,8 @@ const layout = @import("layout");
 const stdx = @import("stdx");
 const element_zig = @import("element.zig");
 const numbers = @import("numbers.zig");
+const text_zig = @import("text");
+const texts_zig = @import("texts.zig");
 const tree_zig = @import("tree.zig");
 const Builder = element_zig.Builder;
 const Element = element_zig.Element;
@@ -18,6 +20,7 @@ const Limits = @import("limits.zig").Limits;
 const Look = tree_zig.Look;
 const Refusal = @import("limits.zig").Refusal;
 const Source = element_zig.Source;
+const TextMaker = texts_zig.TextMaker;
 const Tree = tree_zig.Tree;
 const Walk = tree_zig.Walk;
 const assert = stdx.assert;
@@ -35,6 +38,11 @@ const Item = struct {
     /// The old children with an identity are in the table, because the order changed.
     is_indexed: bool = false,
     needs_layout: bool = false,
+    /// The glyphs of its text are the ones it had.
+    keeps_text: bool = false,
+    /// If not, they are here, among the new ones.
+    glyphs_first: u32 = 0,
+    glyphs_count: u32 = 0,
 };
 
 /// One view described in this frame.
@@ -61,6 +69,10 @@ pub const Update = struct {
     released: []u32,
     released_count: u32 = 0,
     table: Table,
+    text_maker: ?TextMaker = null,
+    /// The glyphs of the texts that changed. Never more than those that may be kept.
+    glyphs: []text_zig.Glyph,
+    glyphs_count: u32 = 0,
     /// What freeing the above gives back.
     closing: Amounts = .{},
     /// What must be free when `commit` ends, so that a wrong count does not go unnoticed.
@@ -69,12 +81,19 @@ pub const Update = struct {
     epoch: u64 = 0,
     refusal: Refusal = undefined,
 
-    const Amounts = struct { nodes: u32 = 0, views: u32 = 0, blocks: u32 = 0 };
+    const Amounts = struct {
+        nodes: u32 = 0,
+        views: u32 = 0,
+        blocks: u32 = 0,
+        texts: u32 = 0,
+        /// Of glyphs.
+        text_blocks: u32 = 0,
+    };
 
     pub const Error = error{Refused};
 
     pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Update {
-        var builder: Builder = try .init(allocator, limits.descriptions);
+        var builder: Builder = try .init(allocator, limits.descriptions, limits.text_size);
         errdefer builder.deinit(allocator);
         const items = try allocator.alloc(Item, limits.descriptions);
         errdefer allocator.free(items);
@@ -82,13 +101,16 @@ pub const Update = struct {
         errdefer allocator.free(views);
         const released = try allocator.alloc(u32, limits.nodes);
         errdefer allocator.free(released);
-        const table: Table = try .init(allocator, limits.nodes);
+        var table: Table = try .init(allocator, limits.nodes);
+        errdefer table.deinit(allocator);
+        const glyphs = try allocator.alloc(text_zig.Glyph, limits.glyphs);
         return .{
             .builder = builder,
             .items = items,
             .views = views,
             .released = released,
             .table = table,
+            .glyphs = glyphs,
         };
     }
 
@@ -98,6 +120,7 @@ pub const Update = struct {
         allocator.free(update.views);
         allocator.free(update.released);
         update.table.deinit(allocator);
+        allocator.free(update.glyphs);
         update.* = undefined;
     }
 
@@ -117,13 +140,15 @@ pub const Update = struct {
         update: *Update,
         tree: *Tree,
         source: Source,
-        options: struct { root: stdx.Handle, view_depth: u32 },
+        options: struct { root: stdx.Handle, view_depth: u32, text_maker: ?TextMaker },
     ) Error!void {
         update.builder.clear();
         update.views_count = 0;
         update.opening_count = 0;
         update.released_count = 0;
         update.closing = .{};
+        update.glyphs_count = 0;
+        update.text_maker = options.text_maker;
         update.epoch += 1;
 
         const root_stays = tree.root != none and
@@ -155,6 +180,38 @@ pub const Update = struct {
             update.match_view(tree, update.views[update.views_count - 1]);
         }
         try update.describe_new(tree, source, options.view_depth);
+        for (update.described()) |view| try update.prepare_texts(tree, view);
+    }
+
+    /// Once it is known which node each element had. Only what is written in another way is turned
+    /// into glyphs again.
+    fn prepare_texts(update: *Update, tree: *const Tree, view: Described) Error!void {
+        const elements = update.builder.described[view.first..][0..view.count];
+        for (elements, update.items[view.first..][0..view.count]) |element, *item| {
+            const slot = if (item.node == none) none else tree.nodes.items(.text)[item.node];
+            const written = element.element.text;
+            if (slot != none) {
+                if (written) |text| {
+                    item.keeps_text = tree.texts.is_same(slot, .of(text));
+                    if (item.keeps_text) continue;
+                }
+                update.closing.texts += 1;
+                update.closing.text_blocks += tree.texts.blocks_of(slot);
+            }
+            const text = written orelse continue;
+            const maker = update.text_maker orelse @panic("a text was described without fonts");
+            const room = update.glyphs[update.glyphs_count..];
+            const family = text.style.family;
+            item.glyphs_first = update.glyphs_count;
+            item.glyphs_count = maker.compose(maker.context, text.bytes, family, room) catch
+                return update.refuse_full(view.handle, .{
+                    .pool = .glyphs,
+                    .capacity = @intCast(update.glyphs.len),
+                    .requested = @intCast(update.glyphs.len + 1),
+                });
+            assert(item.glyphs_count <= room.len);
+            update.glyphs_count += item.glyphs_count;
+        }
     }
 
     fn is_less_deep(tree: *Tree, left: u32, right: u32) bool {
@@ -181,13 +238,8 @@ pub const Update = struct {
         const builder = &update.builder;
         assert(builder.depth == 0);
         builder.first = builder.count;
-        const capacity: u32 = @intCast(builder.described.len);
         source.describe(source.context, view.handle, builder) catch |failure| switch (failure) {
-            error.DescriptionFull => return update.refuse_full(view.handle, .{
-                .pool = .descriptions,
-                .capacity = capacity,
-                .requested = capacity + 1,
-            }),
+            error.DescriptionFull => return update.refuse_description(view.handle),
         };
         assert(builder.depth == 0);
         // A view has one root, even when it shows nothing.
@@ -201,8 +253,9 @@ pub const Update = struct {
             }
             shape_count += @intFromBool(needs_shape(item.element));
             if (item.parent == none) continue;
-            if (builder.described[item.parent].element.view == null) continue;
-            @panic("an element that shows a view has other content too");
+            const outer = builder.described[item.parent].element;
+            if (outer.view == null and outer.text == null) continue;
+            @panic("an element that shows a view or a text has other content too");
         }
         @memset(update.items[builder.first..builder.count], .{});
         update.views[update.views_count] = .{
@@ -215,6 +268,17 @@ pub const Update = struct {
             .shape_count = shape_count,
         };
         update.views_count += 1;
+    }
+
+    fn refuse_description(update: *Update, view: stdx.Handle) Error {
+        const builder = &update.builder;
+        const is_text = builder.full == .text_size;
+        const capacity = if (is_text) builder.bytes.len else builder.described.len;
+        return update.refuse_full(view, .{
+            .pool = builder.full,
+            .capacity = @intCast(capacity),
+            .requested = @intCast(capacity + 1),
+        });
     }
 
     /// Views shown for the first time by the ones described so far, and by those in turn.
@@ -312,6 +376,11 @@ pub const Update = struct {
         var walk: Walk = .{ .tree = tree, .root = root };
         while (walk.next()) |node| {
             update.closing.nodes += 1;
+            const text = tree.nodes.items(.text)[node];
+            if (text != none) {
+                update.closing.texts += 1;
+                update.closing.text_blocks += tree.texts.blocks_of(text);
+            }
             const mounted = tree.nodes.items(.mounted)[node];
             if (mounted != none) update.close(tree, mounted);
         }
@@ -354,6 +423,34 @@ pub const Update = struct {
         }
         assert(views <= tree.views.len);
         update.expected = .{ .nodes = nodes, .views = views, .blocks = blocks };
+        try update.validate_texts(tree);
+    }
+
+    fn validate_texts(update: *Update, tree: *const Tree) Error!void {
+        var texts = tree.texts.slots.used() - update.closing.texts;
+        var blocks = tree.texts.blocks_used() - update.closing.text_blocks;
+        const texts_max: u32 = @intCast(tree.texts.entries.len);
+        const blocks_max: u32 = @intCast(tree.texts.glyphs.blocks.len);
+        for (update.described()) |view| {
+            const elements = update.builder.described[view.first..][0..view.count];
+            for (elements, update.items[view.first..][0..view.count]) |element, item| {
+                if (element.element.text == null or item.keeps_text) continue;
+                texts += 1;
+                blocks += text_zig.blocks_for(item.glyphs_count);
+            }
+            if (texts > texts_max) return update.refuse_full(view.handle, .{
+                .pool = .texts,
+                .capacity = texts_max,
+                .requested = texts,
+            });
+            if (blocks > blocks_max) return update.refuse_full(view.handle, .{
+                .pool = .glyphs,
+                .capacity = blocks_max * text_zig.glyphs_per_block,
+                .requested = blocks * text_zig.glyphs_per_block,
+            });
+        }
+        update.expected.texts = texts;
+        update.expected.text_blocks = blocks;
     }
 
     // Commit: cannot fail.
@@ -372,6 +469,7 @@ pub const Update = struct {
             const view = &tree.views[described_view.slot];
             const fewer = @min(view.shape_count, described_view.shape_count);
             tree.resize_shapes(view, fewer);
+            update.release_texts(tree, described_view);
         }
 
         for (update.views[0..update.views_count]) |*view| {
@@ -385,7 +483,41 @@ pub const Update = struct {
         assert(tree.node_slots.used() == update.expected.nodes);
         assert(tree.view_slots.used() == update.expected.views);
         assert(tree.block_slots.used() == update.expected.blocks);
+        assert(tree.texts.slots.used() == update.expected.texts);
+        assert(tree.texts.blocks_used() == update.expected.text_blocks);
         return update.mark_layout(tree, engine);
+    }
+
+    /// Those that end or change in the nodes that stay. The others went with their nodes.
+    fn release_texts(update: *Update, tree: *Tree, view: Described) void {
+        for (update.items[view.first..][0..view.count]) |*item| {
+            if (item.node == none or item.keeps_text) continue;
+            const slot = &tree.nodes.items(.text)[item.node];
+            if (slot.* == none) continue;
+            tree.texts.release(slot.*);
+            slot.* = none;
+            item.needs_layout = true;
+        }
+    }
+
+    /// The text of one element, once its node is known.
+    fn write_text(update: *const Update, tree: *Tree, index: u32) void {
+        const text = update.builder.described[index].element.text orelse return;
+        const item = &update.items[index];
+        const slot = &tree.nodes.items(.text)[item.node];
+        if (item.keeps_text) {
+            if (tree.texts.restyle(slot.*, text.style)) item.needs_layout = true;
+            return;
+        }
+        assert(slot.* == none);
+        const maker = update.text_maker.?;
+        slot.* = tree.texts.add(.{
+            .fingerprint = .of(text),
+            .style = text.style,
+            .glyphs = update.glyphs[item.glyphs_first..][0..item.glyphs_count],
+            .measures = maker.measures(maker.context, text.style.family),
+        });
+        item.needs_layout = true;
     }
 
     fn write_view(update: *Update, tree: *Tree, engine: *layout.Engine, view: Described) void {
@@ -410,6 +542,7 @@ pub const Update = struct {
                 nodes.items(.look)[item.node] = .from(element);
                 nodes.items(.on_click)[item.node] = element.on_click;
             }
+            update.write_text(tree, @intCast(index));
             if (index > view.first) {
                 const parent = &update.items[described_item.parent];
                 link_child(tree, parent, item.node);
@@ -485,6 +618,7 @@ fn needs_shape(element: Element) bool {
     return Look.from(element).needs_shape(.{
         .has_handler = element.on_click != null,
         .has_view = element.view != null,
+        .has_text = element.text != null,
     });
 }
 

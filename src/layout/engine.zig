@@ -397,7 +397,7 @@ pub const Engine = struct {
 
     fn sum_range(engine: *Engine, tree: Tree, node: u32) Range {
         const style = &tree.style_of(node);
-        if (tree.first_child[node] == none) return style_rules.leaf_widths(style);
+        if (tree.first_child[node] == none) return tree.leaf_widths(node);
         const gap = @min(style.gap, style_rules.extent_max);
         var range: Range = .{};
         var min_row: f32 = 0;
@@ -675,7 +675,7 @@ pub const Engine = struct {
         if (tree.first_child[node] == none) {
             const padding = Side.of(style, .horizontal).padding;
             const width = @max(engine.nodes[node].width_arranged - padding, 0);
-            return style_rules.leaf_height(style, width);
+            return tree.leaf_height(node, width);
         }
         const gap = @min(style.gap, style_rules.extent_max);
         var sum: f32 = 0;

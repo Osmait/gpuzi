@@ -26,8 +26,11 @@ const limits_ample: core.FrameLimits = .{
     .view_depth = entities_max,
     .entities = entities_max,
     .descriptions = model_zig.nodes_max,
+    .text_size = model_zig.nodes_max * 32,
+    .texts = model_zig.nodes_max,
+    .glyphs = model_zig.nodes_max * 32,
     .blocks = entities_max * 2,
-    .primitives = model_zig.nodes_max * 2,
+    .primitives = model_zig.primitives_max,
     .hit_areas = model_zig.nodes_max,
 };
 
@@ -63,6 +66,9 @@ pub const FrameSystem = struct {
     pub const Options = struct { limits: core.FrameLimits, seed: u32 };
     pub const Situation = enum {
         refused_descriptions,
+        refused_text_size,
+        refused_texts,
+        refused_glyphs,
         refused_view_depth,
         refused_views,
         refused_nodes,
@@ -104,6 +110,7 @@ pub const FrameSystem = struct {
     };
 
     phased: *stdx.PhasedAllocator,
+    plain_text: *core.PlainText,
     frame: core.Frame,
     limits: core.FrameLimits,
     model: Model,
@@ -140,6 +147,9 @@ pub const FrameSystem = struct {
     pub fn random_options(prng: *stdx.Prng) Options {
         var limits = limits_ample;
         if (prng.chance(25)) limits.descriptions = prng.between(4, 40);
+        if (prng.chance(25)) limits.text_size = prng.between(1, 100);
+        if (prng.chance(25)) limits.texts = prng.between(1, 8);
+        if (prng.chance(25)) limits.glyphs = 16 * prng.between(1, 8);
         if (prng.chance(25)) limits.view_depth = prng.between(1, 4);
         if (prng.chance(25)) limits.views = prng.between(1, 8);
         if (prng.chance(25)) limits.nodes = prng.between(4, 40);
@@ -163,14 +173,17 @@ pub const FrameSystem = struct {
         }
         var system: FrameSystem = .{
             .phased = phased,
+            .plain_text = try arena.create(core.PlainText),
             .frame = try .init(phased.allocator(), options.limits, model.window),
             .limits = options.limits,
             .model = model,
             .pictures = .{ try .init(arena), try .init(arena), try .init(arena) },
-            .scratch = try arena.alloc(u8, 1 << 20),
+            .scratch = try arena.alloc(u8, 3 << 20),
             .shots = shots,
             .situations = situations,
         };
+        system.plain_text.* = .{};
+        system.frame.text_maker = system.plain_text.maker();
         // From here on, asking for memory ends the program.
         phased.start_running();
         system.frame.set_root(model.handle_of(model.root));
@@ -208,8 +221,9 @@ pub const FrameSystem = struct {
             48...55 => .swap,
             56...63 => .to_front,
             64...67 => .rekey,
-            68...75 => .restyle,
-            76...85 => .relook,
+            68...73 => .restyle,
+            74...79 => .rewrite,
+            80...85 => .relook,
             86...88 => .clip,
             89...92 => .answer,
             93...94 => .replace,
@@ -459,6 +473,7 @@ pub const FrameSystem = struct {
     fn check_rebuild(system: *FrameSystem) !void {
         var memory: std.heap.FixedBufferAllocator = .init(system.scratch);
         var other: core.Frame = try .init(memory.allocator(), limits_ample, system.model.window);
+        other.text_maker = system.plain_text.maker();
         other.set_root(system.model.handle_of(system.model.root));
         system.asked = @splat(false);
         // To this one every view is new.
@@ -505,6 +520,9 @@ pub const FrameSystem = struct {
             // Too deep to be reached at random. src/core/frame_test.zig goes there on purpose.
             .clips => return true,
             .descriptions => .{ .refused_descriptions, false },
+            .text_size => .{ .refused_text_size, false },
+            .texts => .{ .refused_texts, false },
+            .glyphs => .{ .refused_glyphs, false },
             .view_depth => .{ .refused_view_depth, false },
             .views => .{ .refused_views, false },
             .nodes => .{ .refused_nodes, false },
