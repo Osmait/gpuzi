@@ -135,6 +135,9 @@ pub const Orders = struct {
         is_sorted: bool = false,
         shown: [data.Status.all.len]bool = @splat(true),
         count: u32,
+        /// Its page is the one that is seen. Otherwise it filters when it is.
+        is_seen: bool = true,
+        is_stale: bool = false,
     },
     data: struct { rows: []const gpuzi.Entity(Row), visible: []u32 },
 
@@ -147,8 +150,16 @@ pub const Orders = struct {
         orders.filter(context);
     }
 
+    pub fn show(orders: *Orders, context: *Context, is_seen: bool) void {
+        orders.state.is_seen = is_seen;
+        if (is_seen and orders.state.is_stale) orders.filter(context);
+    }
+
     /// The text, the statuses or the order changed.
     pub fn filter(orders: *Orders, context: *Context) void {
+        // Who types on another page does not wait for orders that nobody sees.
+        orders.state.is_stale = !orders.state.is_seen;
+        if (orders.state.is_stale) return;
         const wanted = context.read(orders.state.field).?.text();
         var count: u32 = 0;
         for (0..orders.data.rows.len) |index| {

@@ -29,6 +29,10 @@ pub const Shell = struct {
         defer lease.release();
         lease.value.state.item = item;
         lease.context.notify();
+        const orders = context.read(shell.state.overview).?.state.orders;
+        var orders_lease = context.lease(orders).?;
+        defer orders_lease.release();
+        orders_lease.value.show(&orders_lease.context, item == 0);
     }
 
     pub fn toggle_menu(shell: *Shell, context: *Context) void {
