@@ -20,8 +20,9 @@ sends it real input and times every frame.
 - **Memory** is the largest PSS at rest.
 - **Each number** is the median of three rounds. The order of the apps turns in each round.
 
-The computer is a Ryzen 5 5600X with an RTX 5060 Ti, NVIDIA 620.85 and Linux 7.3, with the governor
-`powersave` that the bench asks for.
+The computer is a Ryzen 5 5600X with an RTX 5060 Ti, NVIDIA 620.85 and Linux 7.3. Its CPU governor
+was `powersave`, and the bench warns that then the compositor wakes late and its reports are not
+valid. The final table is taken with `performance`.
 
 ## Who wrote each app
 
@@ -82,8 +83,9 @@ scrolling, a new size and values that change by themselves.
 - **zui needs about 30 MB less.** The app of zui keeps the data and draws it; gpuzi keeps a tree of
   33,228 elements with their layout. The bench asks for those elements, but an app drawn by hand
   does not need them.
-- **dvui draws the whole app again on each frame.** That costs it about 20 ms, also at rest. Its app
-  uses no cache, and an edition with one is missing.
+- **dvui draws the whole app again on each frame.** That costs it about 20 ms, also at rest. Its cache
+  keeps a part of the window as a texture, but the table of 3,000 rows is some 156,000 px tall, far
+  more than a texture can be, and the table is where the time goes. So there is no tuned edition.
 - **GPUI takes over 200 ms in most steps** with 3,000 rows, in both editions.
 
 ## Missing for the final table
@@ -91,7 +93,6 @@ scrolling, a new size and values that change by themselves.
 1. All six apps in one session, three rounds in turns, with nothing else running.
 2. The list scenario, a virtual list of 10,000 and of 1,000,000 rows, for all six. gpuzi
    now takes up to 1,000,000 rows there; before, it stopped at 100,000.
-3. dvui with its cache, as a second edition, as GPUI has.
 
 ## Repeating it
 
