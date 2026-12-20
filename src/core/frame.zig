@@ -74,6 +74,11 @@ const Shot = struct {
 };
 
 const shots_count = submitted_max + 1;
+/// One for each shot, one for the last frame built and one to write the next one.
+const lists_count = shots_count + 2;
+
+/// Where a whole frame is written. It takes the place of what is seen only if all of it fits.
+const Next = struct { scene: scene.Scene, areas: []HitArea, stops: []Stop };
 
 /// Who wants to know where its text is pressed, and where that is, in bytes.
 pub const PointedAt = struct { handler: Handler, offset: u32 };
@@ -110,6 +115,10 @@ pub const Frame = struct {
     area_count: u32 = 0,
     stops: []Stop,
     stop_count: u32 = 0,
+    next: Next,
+    /// Where all the lists of areas and stops are.
+    areas_all: []HitArea,
+    stops_all: []Stop,
     shots: [shots_count]Shot,
     /// Views whose shapes may have changed in the frame being built.
     repaints: []u32,
@@ -171,17 +180,18 @@ pub const Frame = struct {
         errdefer engine.deinit(allocator);
         var target: scene.Scene = try .init(allocator, limits.primitives);
         errdefer target.deinit(allocator);
+        var target_next: scene.Scene = try .init(allocator, limits.primitives);
+        errdefer target_next.deinit(allocator);
         const repaints = try allocator.alloc(u32, limits.views);
         errdefer allocator.free(repaints);
         // One inside the other, so there is at most one for each depth.
         const lit = try allocator.alloc(stdx.Handle, limits.view_depth);
         errdefer allocator.free(lit);
-        // One list for the last frame built and one for each shot, in a single piece.
-        const areas = try allocator.alloc(HitArea, (shots_count + 1) * limits.hit_areas);
+        const areas = try allocator.alloc(HitArea, lists_count * limits.hit_areas);
         errdefer allocator.free(areas);
-        const stops = try allocator.alloc(Stop, (shots_count + 1) * limits.keys);
+        const stops = try allocator.alloc(Stop, lists_count * limits.keys);
         var shots: [shots_count]Shot = undefined;
-        for (&shots, 1..) |*shot, position| {
+        for (&shots, 2..) |*shot, position| {
             shot.* = .{
                 .areas = areas[position * limits.hit_areas ..][0..limits.hit_areas],
                 .stops = stops[position * limits.keys ..][0..limits.keys],
@@ -193,8 +203,15 @@ pub const Frame = struct {
             .update = update,
             .engine = engine,
             .scene = target,
-            .areas = areas,
-            .stops = stops,
+            .areas = areas[0..limits.hit_areas],
+            .stops = stops[0..limits.keys],
+            .next = .{
+                .scene = target_next,
+                .areas = areas[limits.hit_areas..][0..limits.hit_areas],
+                .stops = stops[limits.keys..][0..limits.keys],
+            },
+            .areas_all = areas,
+            .stops_all = stops,
             .shots = shots,
             .repaints = repaints,
             .lit = lit,
@@ -207,8 +224,9 @@ pub const Frame = struct {
         frame.update.deinit(allocator);
         frame.engine.deinit(allocator);
         frame.scene.deinit(allocator);
-        allocator.free(frame.areas);
-        allocator.free(frame.stops);
+        frame.next.scene.deinit(allocator);
+        allocator.free(frame.areas_all);
+        allocator.free(frame.stops_all);
         allocator.free(frame.repaints);
         allocator.free(frame.lit);
         frame.* = undefined;
@@ -398,7 +416,7 @@ pub const Frame = struct {
         frame.repaints_count = kept;
     }
 
-    /// The only step after `commit` that may refuse, and it does before it writes anything.
+    /// The only step after `commit` that may refuse. What is seen stays as it was then.
     fn compose(frame: *Frame) ?Refusal {
         if (frame.is_composed and frame.compose_alone()) {
             frame.epoch_seen = frame.update.epoch;
@@ -414,27 +432,25 @@ pub const Frame = struct {
             .width = frame.window.width,
             .height = frame.window.height,
         };
-        var storage: [2]scene.Primitive = undefined;
-        var probe: scene.Scene = .{ .primitives = &storage };
-        probe.push_clip(window);
+        const next = &frame.next;
+        next.scene.clip_count = 0;
+        next.scene.clear();
+        next.scene.push_clip(window);
         const place = &frame.tree.views[root].place;
         place.* = .{
-            .clip = paint.clip_of(&probe),
+            .clip = paint.clip_of(&next.scene),
             .clip_depth = 1,
             .whole = frame.wholes_count,
         };
-        var counter = frame.painter(&probe, .count);
-        if (counter.compose(&frame.tree, root)) |refusal| return refusal;
-
-        frame.scene.clear();
-        frame.scene.push_clip(window);
-        var writer = frame.painter(&frame.scene, .write);
-        const refusal = writer.compose(&frame.tree, root);
-        assert(refusal == null);
-        assert(writer.primitive_count == counter.primitive_count);
-        assert(writer.area_count == counter.area_count);
-        assert(writer.stop_count == counter.stop_count);
-        frame.scene.pop_clip();
+        var writer = frame.painter(&next.scene, .write);
+        writer.areas = next.areas;
+        writer.stops = next.stops;
+        if (writer.compose(&frame.tree, root)) |refusal| return refusal;
+        assert(writer.primitive_count == next.scene.count);
+        next.scene.pop_clip();
+        std.mem.swap(scene.Scene, &frame.scene, &next.scene);
+        std.mem.swap([]HitArea, &frame.areas, &next.areas);
+        std.mem.swap([]Stop, &frame.stops, &next.stops);
         frame.area_count = writer.area_count;
         frame.stop_count = writer.stop_count;
         frame.unseen_count = writer.unseen_count;
@@ -450,12 +466,10 @@ pub const Frame = struct {
     fn painter(frame: *const Frame, target: *scene.Scene, pass: Pass) paint.Painter {
         return .{
             .target = target,
-            .areas = if (pass == .write) frame.areas[0..frame.limits.hit_areas] else null,
-            .stops = if (pass == .write) frame.stops[0..frame.limits.keys] else null,
+            .areas = if (pass == .write) frame.areas else null,
+            .stops = if (pass == .write) frame.stops else null,
             .clip_scrolls = @splat(.nobody),
             .whole = frame.wholes_count,
-            .primitives_max = frame.limits.primitives,
-            .areas_max = frame.limits.hit_areas,
         };
     }
 

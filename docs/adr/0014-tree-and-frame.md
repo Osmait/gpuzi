@@ -3,6 +3,8 @@
 Status: accepted, 2026-12-18. Evidence: the system `frame` of the simulator and `src/core/frame_test.zig`.
 Closes: nothing.
 
+ADR 0035 changes "When the scene is full": a whole frame is written once, to a second scene.
+
 ADR 0001 decided how the tree is kept and that a frame is prepared, validated and committed. This one
 has what was missing to build it.
 

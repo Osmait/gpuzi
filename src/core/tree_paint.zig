@@ -2,8 +2,8 @@
 //!
 //! `repaint` writes the shapes of one view, in its own coordinates. `Painter.compose` goes through
 //! the shapes of a view and of the ones inside it, and writes what can be seen to the scene and to
-//! the hit areas. It runs twice with the same code: first it only counts, so when it writes there
-//! is room.
+//! the hit areas. The whole window is written to a scene that nobody sees yet. One view alone is
+//! written over what is seen, so the same code runs before and only counts (ADR 0035).
 
 const std = @import("std");
 const layout = @import("layout");
@@ -220,8 +220,6 @@ pub const Painter = struct {
     unseen_blocks_count: u32 = 0,
     /// Written in the place of every view that this one comes by.
     whole: u64,
-    primitives_max: u32,
-    areas_max: u32,
     /// For each clip of the scene, the first shape of its view that is outside.
     clip_ends: [scene.clip_depth_max]u32 = undefined,
     /// And the closest thing that scrolls, which may be the one that clips.
@@ -340,10 +338,8 @@ pub const Painter = struct {
             .bounds = thumb,
             .color = entry.scroll.thumb,
             .radius = thumb.width / 2,
-        }) catch |failure| switch (failure) {
-            error.SceneFull => @panic("the scene is full after counting"),
-        };
-        return painter.check_room();
+        }) catch return painter.no_room();
+        return null;
     }
 
     fn add_box(painter: *Painter, box: scene.Rectangle) error{SceneFull}!void {
@@ -353,13 +349,10 @@ pub const Painter = struct {
         if (painter.areas == null) painter.target.count = 0;
     }
 
-    fn check_room(painter: *const Painter) ?Full {
-        if (painter.primitive_count <= painter.primitives_max) return null;
-        return .{
-            .pool = .primitives,
-            .capacity = painter.primitives_max,
-            .requested = painter.primitive_count,
-        };
+    /// The scene took all that it could, so at least one more was asked for.
+    fn no_room(painter: *const Painter) Full {
+        const capacity: u32 = @intCast(painter.target.primitives.len);
+        return .{ .pool = .primitives, .capacity = capacity, .requested = capacity + 1 };
     }
 
     fn add(painter: *Painter, tree: *Tree, place: Place, shape: Shape) ?Full {
@@ -371,14 +364,8 @@ pub const Painter = struct {
             .width = shape.bounds.width,
             .height = shape.bounds.height,
         };
-        painter.add_look(look, bounds) catch |failure| switch (failure) {
-            // It was counted with this same code, and nothing has changed since.
-            error.SceneFull => @panic("the scene is full after counting"),
-        };
-        painter.add_text(tree, shape.node, bounds) catch |failure| switch (failure) {
-            error.SceneFull => @panic("the scene is full after counting"),
-        };
-        if (painter.check_room()) |refused| return refused;
+        painter.add_look(look, bounds) catch return painter.no_room();
+        painter.add_text(tree, shape.node, bounds) catch return painter.no_room();
         if (tree.nodes.items(.keys)[shape.node] != none) painter.add_stop(tree, place, shape.node);
         const text = tree.nodes.items(.text)[shape.node];
         const answers = tree.nodes.items(.on_click)[shape.node] != null;
@@ -388,18 +375,18 @@ pub const Painter = struct {
         if (answers or look.needs_area() or text != none or slot != none) {
             const node = if (shape.handler == none) place.handler else shape.handler;
             const keyed = if (shape.keyed == none) place.keyed else shape.keyed;
-            painter.add_area(bounds, .{
+            const is_full = !painter.add_area(bounds, .{
                 .handler = if (node == none) null else tree.nodes.items(.on_click)[node],
                 .stop = index_of(tree, keyed),
                 .scroll = scroll,
                 .hovered = if (shape.hovered == none) place.hovered else shape.hovered,
             });
+            if (is_full) return .{
+                .pool = .hit_areas,
+                .capacity = painter.area_count,
+                .requested = painter.area_count + 1,
+            };
         }
-        if (painter.area_count > painter.areas_max) return .{
-            .pool = .hit_areas,
-            .capacity = painter.areas_max,
-            .requested = painter.area_count,
-        };
         if (!look.clips) return null;
         if (painter.target.clip_count == scene.clip_depth_max) return .{
             .pool = .clips,
@@ -503,7 +490,8 @@ pub const Painter = struct {
 
     const Answer = struct { handler: ?Handler, stop: u32, scroll: ScrollRef, hovered: u32 };
 
-    fn add_area(painter: *Painter, bounds: scene.Rect, answer: Answer) void {
+    /// False when there is no room for it.
+    fn add_area(painter: *Painter, bounds: scene.Rect, answer: Answer) bool {
         const clip = clip_of(painter.target);
         const box: scene.Clip = .{
             .left = @max(clip.left, bounds.x),
@@ -511,8 +499,10 @@ pub const Painter = struct {
             .right = @min(clip.right, bounds.x + bounds.width),
             .bottom = @min(clip.bottom, bounds.y + bounds.height),
         };
-        if (box.left >= box.right or box.top >= box.bottom) return;
+        if (box.left >= box.right or box.top >= box.bottom) return true;
         if (painter.areas) |areas| {
+            const index = painter.area_first + painter.area_count;
+            if (index == areas.len) return false;
             const area: HitArea = .{
                 .box = box,
                 .handler = answer.handler,
@@ -520,9 +510,10 @@ pub const Painter = struct {
                 .scroll = answer.scroll,
                 .hovered = answer.hovered,
             };
-            areas[painter.area_first + painter.area_count] = area;
+            areas[index] = area;
         }
         painter.area_count += 1;
+        return true;
     }
 };
 
@@ -557,18 +548,20 @@ test "tree paint: the clip around it cuts a hit area on its four sides" {
         .areas = &areas,
         .stops = null,
         .whole = 1,
-        .primitives_max = 1,
-        .areas_max = 2,
     };
-    painter.add_area(.{ .x = 0, .y = 0, .width = 100, .height = 100 }, nobody);
-    painter.add_area(.{ .x = 12, .y = 22, .width = 1, .height = 1 }, nobody);
+    const expect = std.testing.expect;
+    const large: scene.Rect = .{ .x = 0, .y = 0, .width = 100, .height = 100 };
+    try expect(painter.add_area(large, nobody));
+    try expect(painter.add_area(.{ .x = 12, .y = 22, .width = 1, .height = 1 }, nobody));
     // It only touches the border, so there is nothing to click.
-    painter.add_area(.{ .x = 0, .y = 30, .width = 10, .height = 10 }, nobody);
+    try expect(painter.add_area(.{ .x = 0, .y = 30, .width = 10, .height = 10 }, nobody));
+    // There is no room for another one that can be clicked.
+    try expect(!painter.add_area(large, nobody));
     try std.testing.expectEqual(2, painter.area_count);
     const cut: scene.Clip = .{ .left = 10, .top = 20, .right = 40, .bottom = 60 };
     try std.testing.expectEqual(cut, areas[0].box);
     const whole: scene.Clip = .{ .left = 12, .top = 22, .right = 13, .bottom = 23 };
     try std.testing.expectEqual(whole, areas[1].box);
-    try std.testing.expect(areas[0].contains(10, 20));
-    try std.testing.expect(!areas[0].contains(40, 30));
+    try expect(areas[0].contains(10, 20));
+    try expect(!areas[0].contains(40, 30));
 }
