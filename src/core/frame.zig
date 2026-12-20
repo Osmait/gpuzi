@@ -143,6 +143,8 @@ pub const Frame = struct {
     unseen_count: u32 = 0,
     /// And the blocks of shapes that it left out in the others.
     unseen_blocks_count: u32 = 0,
+    /// How many times the whole window was put together.
+    wholes_count: u64 = 0,
     /// The views where something looks as if the mouse was over it.
     lit: []stdx.Handle,
     lit_count: u32 = 0,
@@ -392,6 +394,7 @@ pub const Frame = struct {
             frame.repaints[kept] = slot;
             kept += 1;
         }
+        for (frame.repaints[0..frame.repaints_count]) |slot| paint.spread_reach(&frame.tree, slot);
         frame.repaints_count = kept;
     }
 
@@ -403,6 +406,7 @@ pub const Frame = struct {
             return null;
         }
         frame.is_composed = false;
+        frame.wholes_count += 1;
         const root = frame.tree.root;
         const window: scene.Rect = .{
             .x = 0,
@@ -414,7 +418,11 @@ pub const Frame = struct {
         var probe: scene.Scene = .{ .primitives = &storage };
         probe.push_clip(window);
         const place = &frame.tree.views[root].place;
-        place.* = .{ .clip = paint.clip_of(&probe), .clip_depth = 1 };
+        place.* = .{
+            .clip = paint.clip_of(&probe),
+            .clip_depth = 1,
+            .whole = frame.wholes_count,
+        };
         var counter = frame.painter(&probe, .count);
         if (counter.compose(&frame.tree, root)) |refusal| return refusal;
 
@@ -445,6 +453,7 @@ pub const Frame = struct {
             .areas = if (pass == .write) frame.areas[0..frame.limits.hit_areas] else null,
             .stops = if (pass == .write) frame.stops[0..frame.limits.keys] else null,
             .clip_scrolls = @splat(.nobody),
+            .whole = frame.wholes_count,
             .primitives_max = frame.limits.primitives,
             .areas_max = frame.limits.hit_areas,
         };
@@ -460,8 +469,13 @@ pub const Frame = struct {
         std.sort.insertion(u32, slots, &frame.tree, is_less_deep);
         for (slots) |slot| {
             var storage: [2]scene.Primitive = undefined;
+            // It was skipped together with others, so nobody knows where it is now.
+            if (frame.tree.views[slot].place.whole != frame.wholes_count) return false;
             var counter = frame.painter(undefined, .count);
             if (frame.compose_view(&counter, slot, &storage) != null) return false;
+            // The views in those blocks would go on believing that they are where they were.
+            const skips_views = counter.unseen_blocks_count > 0;
+            if (skips_views and frame.tree.views[slot].inner_count > 0) return false;
             const place = frame.tree.views[slot].place;
             if (counter.primitive_count != place.primitive_count) return false;
             if (counter.area_count != place.area_count) return false;

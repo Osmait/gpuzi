@@ -400,6 +400,68 @@ test "frame: what comes after a clip is seen although what the clip cuts is not"
     try testing.expectEqual(blue, seen[seen.len - 1].color);
 }
 
+/// Rows that are views, in a window where only the first five are seen.
+const Table = struct {
+    order: [rows]u32,
+    changed: ?u32 = null,
+
+    const rows = 100;
+    const limits: Limits = .{ .views = 128, .nodes = 512, .blocks = 256 };
+
+    fn init() Table {
+        var table: Table = .{ .order = undefined };
+        for (&table.order, 1..) |*row, number| row.* = @intCast(number);
+        return table;
+    }
+
+    fn source(table: *Table) Source {
+        return .{ .context = table, .describe = describe };
+    }
+
+    fn describe(
+        context: *anyopaque,
+        view: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const table: *const Table = @ptrCast(@alignCast(context));
+        const color = if (table.changed == view.index) blue else red;
+        if (view.index > 0) return builder.leaf(solid(100, 20, color));
+        try builder.open(.{ .style = .{ .direction = .column } });
+        for (table.order) |row| try builder.leaf(.{ .view = view_of(row) });
+        builder.close();
+    }
+};
+
+test "frame: the rows that nobody sees are not even asked, also when they are views" {
+    var frame: Frame = try .init(testing.allocator, Table.limits, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var table: Table = .init();
+    frame.set_root(view_of(0));
+    try testing.expect(frame.build(table.source()) == .prepared);
+    try testing.expectEqual(5, frame.scene.items().len);
+    try testing.expect(frame.unseen_count < tree_zig.shapes_per_block);
+    try testing.expect(frame.unseen_blocks_count > Table.rows / tree_zig.shapes_per_block - 3);
+}
+
+test "frame: a row that went where nobody sees it paints nothing where it was" {
+    var frame: Frame = try .init(testing.allocator, Table.limits, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var table: Table = .init();
+    frame.set_root(view_of(0));
+    try testing.expect(frame.build(table.source()) == .prepared);
+    std.mem.swap(u32, &table.order[0], &table.order[50]);
+    frame.mark(view_of(0));
+    try testing.expect(frame.build(table.source()) == .prepared);
+    table.changed = 1;
+    frame.mark(view_of(1));
+    try testing.expect(frame.build(table.source()) == .prepared);
+    for (frame.scene.items()) |shape| try testing.expectEqual(red, shape.color);
+    table.changed = 51;
+    frame.mark(view_of(51));
+    try testing.expect(frame.build(table.source()) == .prepared);
+    try testing.expectEqual(blue, frame.scene.items()[0].color);
+}
+
 test "frame: an element that takes the place of another one is new for the layout too" {
     var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
     defer frame.deinit(testing.allocator);

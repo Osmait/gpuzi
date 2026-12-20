@@ -85,11 +85,11 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
         if (look.needs_shape(use)) {
             const shape = cursor.shape(tree);
             const reach = reach_of(tree, node, corner.y, rect);
-            const block_reach = &tree.block_reach[cursor.block];
-            if (cursor.index % shapes_per_block == 0) block_reach.* = .nowhere;
-            block_reach.add(reach.top, reach.bottom);
+            if (cursor.index % shapes_per_block == 0) tree.block_reach[cursor.block] = .nowhere;
+            tree.block_reach[cursor.block].add(reach.top, reach.bottom);
             view.reach.add(reach.top, reach.bottom);
             if (look.clips) levels[depth].clip = shape;
+            if (use.has_view) tree.views[nodes.items(.mounted)[node]].mount_shape = cursor.place();
             cursor.advance(tree);
             changed = write_shape(shape, .{
                 .bounds = box_at(corner, rect),
@@ -129,6 +129,22 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
     }
 }
 
+/// Tells the ones around a view how far it reaches now. After painting again all that changed,
+/// because the shapes of the ones around it must be the new ones. What reaches less than before is
+/// not told: they correct that when they are painted again themselves.
+pub fn spread_reach(tree: *Tree, slot: u32) void {
+    var inner = &tree.views[slot];
+    // Every turn goes one view out.
+    while (inner.mount != none) {
+        const block = inner.mount_shape / shapes_per_block;
+        const reach = inner.reach.moved(tree.shapes[inner.mount_shape].bounds.y);
+        if (tree.block_reach[block].holds(reach)) return;
+        tree.block_reach[block].add(reach.top, reach.bottom);
+        inner = &tree.views[tree.nodes.items(.owner)[inner.mount]];
+        inner.reach.add(reach.top, reach.bottom);
+    }
+}
+
 fn box_at(corner: Point, rect: layout.Rect) layout.Rect {
     return .{ .x = corner.x, .y = corner.y, .width = rect.width, .height = rect.height };
 }
@@ -139,12 +155,16 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
     const look = nodes.items(.look)[node];
     const use = use_of(tree, node);
     // The keyboard also goes to what is not seen, and clips are counted there too.
-    if (use.has_view or use.has_keys or look.clips) return .everywhere;
+    if (use.has_keys or look.clips) return .everywhere;
     if (nodes.items(.scroll)[node] != none) return .everywhere;
     var reach: Reach = .{ .top = top, .bottom = top + rect.height };
     if (look.shadow) |shadow| {
         const above = top + shadow.y - shadow.blur;
         reach.add(above, above + rect.height + 2 * shadow.blur);
+    }
+    if (use.has_view) {
+        const inner = tree.views[nodes.items(.mounted)[node]].reach.moved(top);
+        reach.add(inner.top, inner.bottom);
     }
     if (!use.has_text) return reach;
     const slot = nodes.items(.text)[node];
@@ -198,6 +218,8 @@ pub const Painter = struct {
     unseen_count: u32 = 0,
     /// Blocks of shapes that were skipped inside the others.
     unseen_blocks_count: u32 = 0,
+    /// Written in the place of every view that this one comes by.
+    whole: u64,
     primitives_max: u32,
     areas_max: u32,
     /// For each clip of the scene, the first shape of its view that is outside.
@@ -271,6 +293,7 @@ pub const Painter = struct {
         place.scroll = painter.innermost();
         place.back = back;
         if (painter.areas == null) return;
+        place.whole = painter.whole;
         place.primitive_first = painter.primitive_first + painter.primitive_count;
         place.area_first = painter.area_first + painter.area_count;
         place.stop_first = painter.stop_first + painter.stop_count;
@@ -533,6 +556,7 @@ test "tree paint: the clip around it cuts a hit area on its four sides" {
         .target = &target,
         .areas = &areas,
         .stops = null,
+        .whole = 1,
         .primitives_max = 1,
         .areas_max = 2,
     };

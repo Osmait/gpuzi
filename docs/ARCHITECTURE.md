@@ -55,7 +55,8 @@ When nothing changed, the loop sleeps and draws nothing. An element may have ano
 (`hovered_fill`, ADR 0029). Then `Frame` only paints again the views where that changes, without asking the
 app.
 
-When the whole window has to be put together again, the views that nobody sees are skipped (ADR 0030).
+When the whole window has to be put together again, the views that nobody sees are skipped (ADR 0030),
+eight at a time when they are one after the other (ADR 0033).
 
 A view that nobody shows any more is kept with all that it has inside, while there is room for it. If
 something shows it again it goes back to its place without being asked (ADR 0031).

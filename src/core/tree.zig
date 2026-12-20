@@ -128,8 +128,12 @@ pub const Cursor = struct {
     index: u32 = 0,
 
     pub fn shape(cursor: Cursor, tree: *const Tree) *Shape {
+        return &tree.shapes[cursor.place()];
+    }
+
+    pub fn place(cursor: Cursor) u32 {
         assert(cursor.block != none);
-        return &tree.shapes[cursor.block * shapes_per_block + cursor.index % shapes_per_block];
+        return cursor.block * shapes_per_block + cursor.index % shapes_per_block;
     }
 
     pub fn advance(cursor: *Cursor, tree: *const Tree) void {
@@ -168,6 +172,9 @@ pub const Place = struct {
     area_count: u32 = 0,
     stop_first: u32 = 0,
     stop_count: u32 = 0,
+    /// The last time that the whole window was put together and somebody came by here. The rest of
+    /// the place is from then.
+    whole: u64 = 0,
 };
 
 pub const View = struct {
@@ -175,6 +182,8 @@ pub const View = struct {
     root: u32 = none,
     /// The node of another view that shows this one, or `none` for the view of the window.
     mount: u32 = none,
+    /// The shape of that node in `Tree.shapes`.
+    mount_shape: u32 = none,
     depth: u32,
     block_first: u32 = none,
     block_count: u32 = 0,
@@ -199,7 +208,8 @@ pub const View = struct {
     returning: u64 = 0,
     /// The last frame that had to look at its shapes again.
     repainted: u64 = 0,
-    reach: Reach = .everywhere,
+    /// With all the views inside it. It is never less than what they paint, and it may be more.
+    reach: Reach = .nowhere,
     place: Place = .{},
 };
 
@@ -217,6 +227,15 @@ pub const Reach = struct {
     pub fn add(reach: *Reach, top: f32, bottom: f32) void {
         reach.top = @min(reach.top, top);
         reach.bottom = @max(reach.bottom, bottom);
+    }
+
+    /// The same seen from a corner that is `distance` further up.
+    pub fn moved(reach: Reach, distance: f32) Reach {
+        return .{ .top = reach.top + distance, .bottom = reach.bottom + distance };
+    }
+
+    pub fn holds(reach: Reach, other: Reach) bool {
+        return reach.top <= other.top and reach.bottom >= other.bottom;
     }
 
     /// False when there is any doubt. A far corner leaves fewer digits for the rest.
