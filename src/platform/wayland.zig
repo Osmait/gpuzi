@@ -329,6 +329,11 @@ pub const WaylandWindow = struct {
         if (window.method) |*method| method.tell(writing);
     }
 
+    /// The shape of the pointer over what is under it now.
+    pub fn tell_pointer(window: *WaylandWindow, shape: stdx.PointerShape) void {
+        if (window.person) |*person| person.pointer.choose(shape);
+    }
+
     fn push(window: *WaylandWindow, event: Event) void {
         window.queue.push(now_ns(), event);
     }

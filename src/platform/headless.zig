@@ -31,6 +31,9 @@ pub const HeadlessWindow = struct {
     commit_count: u32 = 0,
     /// What an input method would know now.
     writing: ?Writing = null,
+    pointer_shape: stdx.PointerShape = .default,
+    /// How many times the shape was asked for, as a compositor would hear it.
+    pointer_changes: u32 = 0,
 
     pub const Options = struct { geometry: Geometry, script: []const Moment };
 
@@ -92,6 +95,12 @@ pub const HeadlessWindow = struct {
 
     pub fn tell_writing(window: *HeadlessWindow, writing: ?Writing) void {
         window.writing = writing;
+    }
+
+    pub fn tell_pointer(window: *HeadlessWindow, shape: stdx.PointerShape) void {
+        if (window.pointer_shape == shape) return;
+        window.pointer_shape = shape;
+        window.pointer_changes += 1;
     }
 };
 

@@ -153,7 +153,13 @@ pub const Ui = struct {
             .is_private = &is_private,
             .composed = &hear_composed,
             .writing = &writing,
+            .pointer_shape = &pointer_shape,
         };
+    }
+
+    fn pointer_shape(context: *anyopaque) stdx.PointerShape {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        return ui.frame.pointer_shape();
     }
 
     fn is_private(context: *anyopaque) bool {

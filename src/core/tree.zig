@@ -30,6 +30,7 @@ pub const Look = struct {
     border_color: scene.Color,
     shadow: ?Shadow,
     clips: bool,
+    pointer: stdx.PointerShape,
 
     pub fn from(element: Element) Look {
         return .{
@@ -40,6 +41,7 @@ pub const Look = struct {
             .border_color = element.border_color,
             .shadow = element.shadow,
             .clips = element.clips or element.scroll != null,
+            .pointer = element.pointer,
         };
     }
 
@@ -53,7 +55,13 @@ pub const Look = struct {
         return look.paints_box() or look.hears_mouse();
     }
 
+    /// It changes under the mouse, or says the shape of the pointer over it.
     pub fn hears_mouse(look: Look) bool {
+        return look.is_lit() or look.pointer != .default;
+    }
+
+    /// It has another fill under the mouse.
+    pub fn is_lit(look: Look) bool {
         return look.hovered_fill.alpha > 0;
     }
 
@@ -391,7 +399,7 @@ pub const Tree = struct {
     pub fn find_lit(tree: *const Tree, node: u32) u32 {
         var at = node;
         while (at != none) : (at = tree.nodes.items(.parent)[at]) {
-            if (tree.nodes.items(.look)[at].hears_mouse()) return at;
+            if (tree.nodes.items(.look)[at].is_lit()) return at;
         }
         return none;
     }

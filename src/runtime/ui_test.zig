@@ -21,7 +21,11 @@ const hovered: scene.Color = .{ .red = 60, .green = 60, .blue = 60 };
 const Switch = struct {
     const Context = core.Context(Switch);
 
-    state: struct { is_on: bool = false, hears: bool = false } = .{},
+    state: struct {
+        is_on: bool = false,
+        hears: bool = false,
+        shape: stdx.PointerShape = .default,
+    } = .{},
 
     pub fn flip(it: *Switch, context: *Context) void {
         it.state.is_on = !it.state.is_on;
@@ -33,6 +37,7 @@ const Switch = struct {
             .style = .{ .width = .{ .points = 10 }, .height = .{ .points = 10 } },
             .fill = if (it.state.is_on) on else off,
             .hovered_fill = if (it.state.hears) hovered else .transparent,
+            .pointer = it.state.shape,
             .on_click = context.on(.flip),
         });
     }
@@ -291,5 +296,32 @@ test "ui: what is under the mouse has another fill, until the mouse goes away" {
             try expect_equal(color, primitive.color);
         }
         try expect_equal(case.frames, desk.window.commit_count);
+    }
+}
+
+test "ui: the pointer takes the shape of what is under it, and nothing is drawn for it" {
+    const Case = struct { last: [2]platform.Moment, shape: stdx.PointerShape, changes: u32 };
+    const cases = [_]Case{
+        // The second move stays over the same one, so the shape is asked for once.
+        .{ .last = .{ at(5, 5), at(6, 5) }, .shape = .pointer, .changes = 1 },
+        .{ .last = .{ at(5, 5), at(15, 5) }, .shape = .text, .changes = 2 },
+        .{ .last = .{ at(15, 5), at(50, 25) }, .shape = .default, .changes = 2 },
+        .{ .last = .{ at(5, 5), input(.pointer_left) }, .shape = .default, .changes = 2 },
+    };
+    for (cases) |case| {
+        var desk: Desk = try .init();
+        defer desk.deinit();
+        const shapes = [_]stdx.PointerShape{ .pointer, .text };
+        for (desk.switches, shapes) |each, shape| {
+            var lease = desk.ui.store.lease(each).?;
+            defer lease.release();
+            lease.value.state.shape = shape;
+        }
+        const far = input(.{ .pointer_entered = .{ .x = 50, .y = 25 } });
+        try desk.run(&(quiet ++ .{far} ++ quiet ++ case.last ++ quiet));
+        try expect_equal(case.shape, desk.window.pointer_shape);
+        try expect_equal(case.changes, desk.window.pointer_changes);
+        // A shape is not a fill: only the first frame was drawn.
+        try expect_equal(1, desk.window.commit_count);
     }
 }

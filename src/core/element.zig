@@ -28,6 +28,8 @@ pub const Element = struct {
     fill: scene.Color = .transparent,
     /// The fill while the mouse is over it, or over what is inside it. Transparent is no change.
     hovered_fill: scene.Color = .transparent,
+    /// The shape of the pointer over it, and over what is inside it that does not say another.
+    pointer: stdx.PointerShape = .default,
     radius: f32 = 0,
     border_width: f32 = 0,
     border_color: scene.Color = .transparent,

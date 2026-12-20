@@ -4,6 +4,7 @@ pub const BoundedHeap = @import("bounded_heap.zig").BoundedHeap;
 pub const Composed = @import("composed.zig").Composed;
 pub const Handle = @import("pool.zig").Handle;
 pub const PhasedAllocator = @import("phased_allocator.zig").PhasedAllocator;
+pub const PointerShape = @import("pointer_shape.zig").PointerShape;
 pub const Pool = @import("pool.zig").Pool;
 pub const Modifiers = @import("stroke.zig").Modifiers;
 pub const Prng = @import("prng.zig").Prng;
@@ -17,6 +18,7 @@ test {
     _ = @import("bounded_heap.zig");
     _ = @import("composed.zig");
     _ = @import("phased_allocator.zig");
+    _ = @import("pointer_shape.zig");
     _ = @import("pool.zig");
     _ = @import("prng.zig");
     _ = @import("stroke.zig");

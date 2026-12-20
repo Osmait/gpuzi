@@ -182,6 +182,10 @@ const SimulatedWindow = struct {
     pub fn tell_writing(window: *SimulatedWindow, _: ?platform.Writing) void {
         if (window.queue.count > 0) window.told_too_soon = true;
     }
+
+    pub fn tell_pointer(window: *SimulatedWindow, _: stdx.PointerShape) void {
+        if (window.queue.count > 0) window.told_too_soon = true;
+    }
 };
 
 const SimulatedLoop = runtime.Loop(SimulatedWindow, gpu.Recorder);

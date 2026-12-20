@@ -357,7 +357,7 @@ pub const Painter = struct {
 
     fn add(painter: *Painter, tree: *Tree, place: Place, shape: Shape) ?Full {
         var look = tree.nodes.items(.look)[shape.node];
-        if (look.hears_mouse() and tree.is_hovered(shape.node)) look.fill = look.hovered_fill;
+        if (look.is_lit() and tree.is_hovered(shape.node)) look.fill = look.hovered_fill;
         const bounds: scene.Rect = .{
             .x = place.origin.x + shape.bounds.x,
             .y = place.origin.y + shape.bounds.y,

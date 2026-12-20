@@ -191,6 +191,8 @@ const SimulatedWindow = struct {
     pub fn commit(_: *SimulatedWindow) void {}
 
     pub fn tell_writing(_: *SimulatedWindow, _: ?platform.Writing) void {}
+
+    pub fn tell_pointer(_: *SimulatedWindow, _: stdx.PointerShape) void {}
 };
 
 /// The parts point to each other, so they stay in one place.

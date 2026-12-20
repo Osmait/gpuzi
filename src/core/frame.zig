@@ -382,7 +382,7 @@ pub const Frame = struct {
         frame.lit_count = 0;
         var at = tree.hovered;
         while (at != none) : (at = tree.nodes.items(.parent)[at]) {
-            if (!tree.nodes.items(.look)[at].hears_mouse()) continue;
+            if (!tree.nodes.items(.look)[at].is_lit()) continue;
             const slot = tree.nodes.items(.owner)[at];
             if (frame.has_hovered) frame.add_repaint(slot);
             const view = tree.views[slot].handle;
@@ -647,6 +647,18 @@ pub const Frame = struct {
         if (frame.tree.find_lit(now) == frame.tree.find_lit(before)) return;
         frame.has_hovered = true;
         frame.has_changed = true;
+    }
+
+    /// The shape of the pointer over what the user is looking at: the one of the closest node that
+    /// says one.
+    pub fn pointer_shape(frame: *const Frame) stdx.PointerShape {
+        const nodes = frame.tree.nodes;
+        var at = frame.tree.hovered;
+        while (at != none) : (at = nodes.items(.parent)[at]) {
+            const shape = nodes.items(.look)[at].pointer;
+            if (shape != .default) return shape;
+        }
+        return .default;
     }
 
     fn find_hovered(frame: *const Frame) u32 {

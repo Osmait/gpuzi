@@ -2,6 +2,7 @@
 //! what happened. The queue decides what makes sense.
 
 const std = @import("std");
+const stdx = @import("stdx");
 const wayland = @import("wayland");
 const Button = @import("input.zig").Button;
 const EventQueue = @import("event.zig").EventQueue;
@@ -19,6 +20,10 @@ pub const Pointer = struct {
     shapes: ?*wp.CursorShapeManagerV1,
     pointer: ?*wl.Pointer = null,
     shape: ?*wp.CursorShapeDeviceV1 = null,
+    /// What the app wants over its window. It is asked for again each time that the pointer enters.
+    chosen: stdx.PointerShape = .default,
+    /// The serial of the last enter, while the pointer is over the window.
+    entered: ?u32 = null,
     /// What the wheel moved since the last `frame`. The two axes arrive one after the other.
     scrolled: Point = .{ .x = 0, .y = 0 },
     /// Set by a callback, which cannot return an error.
@@ -39,17 +44,23 @@ pub const Pointer = struct {
         if (pointer.pointer) |object| object.release();
         pointer.shape = null;
         pointer.pointer = null;
+        pointer.entered = null;
         pointer.scrolled = .{ .x = 0, .y = 0 };
     }
 
     fn on_pointer(_: *wl.Pointer, event: wl.Pointer.Event, pointer: *Pointer) void {
         switch (event) {
             .enter => |enter| {
-                // Until an app chooses one, the shape over its window is whatever was there.
-                if (pointer.shape) |shape| shape.setShape(enter.serial, .default);
+                // Otherwise the shape over the window would be whatever was there.
+                pointer.entered = enter.serial;
+                const chosen = wayland_shape(pointer.chosen);
+                if (pointer.shape) |shape| shape.setShape(enter.serial, chosen);
                 pointer.push(.{ .pointer_entered = point_of(enter.surface_x, enter.surface_y) });
             },
-            .leave => pointer.push(.pointer_left),
+            .leave => {
+                pointer.entered = null;
+                pointer.push(.pointer_left);
+            },
             .motion => |motion| pointer.push(.{
                 .pointer_moved = point_of(motion.surface_x, motion.surface_y),
             }),
@@ -77,6 +88,14 @@ pub const Pointer = struct {
         }
     }
 
+    /// Asks the compositor only when the shape changes, and only while the pointer is inside.
+    pub fn choose(pointer: *Pointer, wanted: stdx.PointerShape) void {
+        if (pointer.chosen == wanted) return;
+        pointer.chosen = wanted;
+        const serial = pointer.entered orelse return;
+        if (pointer.shape) |shape| shape.setShape(serial, wayland_shape(wanted));
+    }
+
     fn push(pointer: *Pointer, input: Input) void {
         pointer.queue.push(now_ns(), .{ .input = input });
     }
@@ -89,4 +108,10 @@ fn point_of(x: wl.Fixed, y: wl.Fixed) Point {
 
 fn length_of(value: wl.Fixed) f32 {
     return @floatCast(value.toDouble());
+}
+
+fn wayland_shape(shape: stdx.PointerShape) wp.CursorShapeDeviceV1.Shape {
+    return switch (shape) {
+        inline else => |each| @field(wp.CursorShapeDeviceV1.Shape, @tagName(each)),
+    };
 }

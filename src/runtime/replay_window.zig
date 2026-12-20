@@ -4,6 +4,7 @@
 const std = @import("std");
 const gpu = @import("gpu");
 const platform = @import("platform");
+const stdx = @import("stdx");
 const Loaded = @import("recording.zig").Loaded;
 const Reader = @import("recording.zig").Reader;
 
@@ -42,4 +43,6 @@ pub const ReplayWindow = struct {
 
     /// What the input method answered is in the recording too.
     pub fn tell_writing(_: *ReplayWindow, _: ?platform.Writing) void {}
+
+    pub fn tell_pointer(_: *ReplayWindow, _: stdx.PointerShape) void {}
 };

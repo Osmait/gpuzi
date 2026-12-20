@@ -77,6 +77,8 @@ pub const View = struct {
     composed: ?*const fn (*anyopaque, stdx.Composed) Reaction = null,
     /// Where somebody writes now, for the input method. Null when nobody does.
     writing: ?*const fn (*anyopaque) ?platform.Writing = null,
+    /// The shape of the pointer over what is under it now. Null for the arrow everywhere.
+    pointer_shape: ?*const fn (*anyopaque) stdx.PointerShape = null,
     /// Called before anything else when the app starts to run, with what copies and pastes.
     start: ?*const fn (*anyopaque, platform.Clipboard) void = null,
     /// Called once for each `draw`, before the next one. Only the last frame before closing may go
@@ -146,6 +148,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             // What is left may say that another field has the focus.
             if (loop.closing or loop.queue.count > 0) return;
             loop.window.tell_writing(if (view.writing) |ask| ask(view.context) else null);
+            loop.window.tell_pointer(if (view.pointer_shape) |ask| ask(view.context) else .default);
         }
 
         fn turn(loop: *Self, view: View) !Shown {
