@@ -33,7 +33,7 @@ platform → wayland | headless        gpu → vulkan | recorder
 | `platform` | `EventQueue`, the windows `WaylandWindow` and `HeadlessWindow` (ADR 0013), `Clipboard` (ADR 0022). `Sources`: the time of day and other programs (ADR 0023) |
 | `gpu` | `Window`, `Offscreen`, and `Recorder` for tests. Each has `Glyphs`, the atlases (ADR 0016) |
 | `runtime` | `App`, `Loop`, and `Ui`, which joins a `Store` and a `Frame` |
-| `elements` | Not started. It has the phase in which it may start |
+| `elements` | `TextField` and `Editor`, with `History` to undo (ADR 0025). Built only with what any app has |
 
 `layout`, `text`, `scene`, `core` and `elements` are deterministic: the same events give the same
 result. Time, input, tasks and chance reach them only through the event queue.
@@ -47,7 +47,9 @@ result. Time, input, tasks and chance reach them only through the event queue.
    finds a `Handler`. Letting the button go over the same handler is a click. Anything else cancels it.
 3. `Store` runs that function of that entity. It changes entities and marks their views.
 4. `Frame` describes only the marked views, compares them with the tree, and lays out and paints what
-   changed. If something does not fit, the window stays as it was and the app is told.
+   changed. A whole window is written once, to a second scene that takes the place of the first only if
+   everything fitted (ADR 0035). If something does not fit, the window stays as it was and the app is
+   told.
 5. The scene goes to the GPU. The frame starts to answer clicks when the compositor takes it. If it was
    lost, it is drawn again.
 

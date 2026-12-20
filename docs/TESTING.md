@@ -75,6 +75,11 @@ A hang is not detected; it ends with the time limit of CI.
 To simulate something new, write a system like `src/simulator/pool_system.zig` and add it to
 `systems`. Its model must not share code with what it checks.
 
+## Comparing with other frameworks
+
+It is not a check: the numbers depend on the computer. `docs/BENCHMARKS.md` has the table, who wrote
+each app, and how to measure it again.
+
 ## Evidence
 
 One file per requirement, `evidence/<code>.zon`. `zig build source-digest` gives the digest, which
