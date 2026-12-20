@@ -30,10 +30,7 @@ const Desk = struct {
 
     fn write(desk: *Desk, comptime text: []const u8) !void {
         var keys: [text.len]gpuzi.KeyPress = undefined;
-        for (&keys, text) |*key, letter| key.* = .{
-            .key = @fromBackingInt(30),
-            .text = gpuzi.KeyText.of(&.{letter}).?,
-        };
+        for (&keys, text) |*key, byte| key.* = letter(byte);
         try desk.press(&keys);
     }
 
@@ -62,6 +59,10 @@ const Desk = struct {
         return error.RowNotSeen;
     }
 };
+
+fn letter(byte: u8) gpuzi.KeyPress {
+    return .{ .key = @fromBackingInt(30), .text = gpuzi.KeyText.of(&.{byte}).? };
+}
 
 fn stroke(comptime text: []const u8) gpuzi.KeyPress {
     return .{ .key = @fromBackingInt(31), .stroke = gpuzi.stroke(text) };
@@ -118,6 +119,33 @@ pub fn check(init: std.process.Init, font_path: []const u8) !void {
     try desk.press(&.{ stroke("down"), stroke("enter"), stroke("ctrl+backspace") });
     try desk.expect(search_zig.records_count, 0);
     if (desk.state().state.opened != opened) return error.OpenedNothing;
+    try check_replay(init, font);
+}
+
+/// What was recorded in one tool ends the same in another one.
+fn check_replay(init: std.process.Init, font: []const u8) !void {
+    const gpa = init.gpa;
+    const arena = init.arena.allocator();
+    var recording: gpuzi.Recording = try .init(arena, 1 << 16);
+    var shown: [2][]const gpuzi.Primitive = undefined;
+    for (&shown, 0..) |*primitives, round| {
+        const tool = try arena.create(Tool);
+        try tool.init(gpa, .{ .families = &.{.{ .name = "sans", .bytes = font }} });
+        defer tool.deinit(gpa);
+        var desk: Desk = .{ .tool = tool, .app = try .init(gpa, .{
+            .size = .{ .width = 640, .height = 520 },
+        }) };
+        defer desk.app.deinit(gpa);
+        if (round == 0) {
+            desk.app.recording = &recording;
+            const keys = [_]gpuzi.KeyPress{ letter('h'), letter('a'), stroke("down") };
+            try desk.press(&keys);
+        } else try desk.app.replay(tool.ui.view(), try .load(recording.contents()));
+        if (desk.state().state.selected != 1) return error.OtherRow;
+        primitives.* = try arena.dupe(gpuzi.Primitive, desk.app.shown());
+    }
+    const bytes = std.mem.sliceAsBytes(shown[0]);
+    if (!std.mem.eql(u8, bytes, std.mem.sliceAsBytes(shown[1]))) return error.OtherPicture;
 }
 
 /// Looks at every record, without the tool.

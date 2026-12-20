@@ -6,6 +6,8 @@ const gpu = @import("gpu");
 const platform = @import("platform");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const Recording = @import("recording.zig").Recording;
+const Shown = @import("recording.zig").Shown;
 const assert = stdx.assert;
 
 /// While the GPU works, its fences are asked again this often. They cannot wake up `wait`.
@@ -75,6 +77,8 @@ pub const View = struct {
     /// without it. For an app that has to know what is on the screen. That may change what it
     /// shows.
     outcome: ?*const fn (*anyopaque, Outcome) Reaction = null,
+    /// Whether what is written now goes to a field that nobody may record. Null when there is none.
+    is_private: ?*const fn (*anyopaque) bool = null,
 };
 
 pub const Timers = struct {
@@ -99,6 +103,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         /// For measuring. The clock is read only when this is set.
         on_frame: ?*const fn (Times) void = null,
         events_per_turn: u32 = events_per_turn_max,
+        /// Gets all that the app hears, when somebody asked for it.
+        recording: ?*Recording = null,
         now_ns: u64 = 0,
         /// The last one taken from the queue, which the window may already have changed again.
         geometry: platform.Geometry,
@@ -116,6 +122,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 loop.queue.want(sources.wanted());
                 sources.channels.start_again();
             }
+            if (loop.recording) |recording| recording.start(loop.geometry);
             while (!loop.closing) try loop.step(view);
         }
 
@@ -124,19 +131,30 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         pub fn step(loop: *Self, view: View) !void {
             assert(loop.events_per_turn > 0);
             try loop.window.wait(loop.patience(view));
+            const shown = try loop.turn(view);
+            if (loop.recording) |recording| recording.end_turn(shown);
+        }
+
+        fn turn(loop: *Self, view: View) !Shown {
             for (0..loop.events_per_turn) |_| {
                 const entry = loop.queue.pop() orelse break;
                 assert(entry.time_ns >= loop.now_ns);
                 loop.now_ns = entry.time_ns;
+                // Before it is handled, so that the one that breaks the app is there too.
+                if (loop.recording) |recording| {
+                    const ask = view.is_private;
+                    recording.add(entry, if (ask) |is_private| is_private(view.context) else false);
+                }
                 if (view.timers) |timers| loop.react(timers.pass(view.context, entry.time_ns));
                 loop.handle(view, entry.event);
                 // What came after closing was for a window that is no longer there.
-                if (loop.closing) return;
+                if (loop.closing) return .nothing;
             }
-            if (loop.frame_pending) return;
+            if (loop.frame_pending) return .nothing;
             if (loop.needs_frame) return loop.draw(view);
             // Nobody else would notice that the last frame of a still app never got there.
             if (loop.target.is_rendering()) loop.needs_frame = !try loop.target.check();
+            return .nothing;
         }
 
         fn patience(loop: *const Self, view: View) platform.Patience {
@@ -199,8 +217,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             }));
         }
 
-        fn draw(loop: *Self, view: View) !void {
-            const started = try loop.target.start() orelse return;
+        fn draw(loop: *Self, view: View) !Shown {
+            const started = try loop.target.start() orelse return .nothing;
             const begin_ns = loop.clock();
             loop.content.clear();
             const wish = try view.draw(view.context, .{
@@ -222,6 +240,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 .cpu_ns = loop.clock() - begin_ns,
                 .gpu_ns = loop.target.take_duration_ns(),
             });
+            return if (shown) .shown else .lost;
         }
 
         fn tell(loop: *Self, view: View, outcome: Outcome) void {

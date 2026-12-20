@@ -36,5 +36,5 @@ For people and for coding agents alike.
 | `tools/` | `tidy`, the plan verifier, the test runner, the fault injector |
 | `tests/` | Faults, regressions, panics, an external project |
 
-Useful while working: `zig build test`, `zig build tidy`,
+Useful while working: `zig build test`, `zig build test -Dmodule=runtime`,`zig build tidy`,
 `zig build simulate -- run --seed 1 --seeds 1000`.

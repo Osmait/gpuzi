@@ -2,14 +2,20 @@
 //! 0.1 (PLAN.md).
 //!
 //! search [--validation]
+//! search --record FILE
+//! search --replay FILE
 //! search --check FONT
 //!
-//! With `--check` it opens no window: a script uses it only with keys, and looks at what is shown.
+//! With `--record` the file gets all that was done, also what was written, for `--replay` to do it
+//! again. With `--check` it opens no window: a script uses it only with keys, and looks at what is
+//! shown.
 
 const std = @import("std");
 const gpuzi = @import("gpuzi");
 const Records = @import("search_records.zig").Records;
 const check = @import("search_check.zig").check;
+const recording_bytes_max = @import("search_replay.zig").bytes_max;
+const replay = @import("search_replay.zig").replay;
 
 pub const records_count = 3_000;
 pub const row_height = 34;
@@ -251,8 +257,13 @@ pub fn main(init: std.process.Init) !void {
         if (words.len != 3) return error.NoFont;
         return check(init, words[2]);
     }
+    const records = std.mem.eql(u8, first, "--record");
+    const replays = std.mem.eql(u8, first, "--replay");
+    if ((records or replays) and words.len != 3) return error.NoFile;
+    if (replays) return replay(init, words[2]);
     const validation = std.mem.eql(u8, first, "--validation");
-    if (words.len > 1 and !validation) return error.UnknownFlag;
+    if (words.len > 1 and !validation and !records) return error.UnknownFlag;
+    var recording: gpuzi.Recording = try .init(init.arena.allocator(), recording_bytes_max);
     const tool = try init.arena.allocator().create(Tool);
     try tool.init(init.gpa, .{});
     defer tool.deinit(init.gpa);
@@ -265,9 +276,15 @@ pub fn main(init: std.process.Init) !void {
         .background = base,
         .validation = validation,
         .complaints = &complaints,
+        .recording = if (records) &recording else null,
     });
     const result = app.run(tool.ui.view());
     app.deinit();
+    // Also when it ended badly, which is when somebody wants it.
+    if (records) try std.Io.Dir.cwd().writeFile(init.io, .{
+        .sub_path = words[2],
+        .data = recording.contents(),
+    });
     try result;
     if (complaints > 0) return error.ValidationComplained;
 }

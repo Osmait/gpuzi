@@ -49,14 +49,14 @@ const Page = struct {
     }
 };
 
-const Case = struct {
+pub const Case = struct {
     ui: Ui,
     app: HeadlessApp,
     page: core.Entity(Page),
     field: core.Entity(TextField),
     letters: *core.PlainText,
 
-    fn init(bytes_max: u32) !Case {
+    pub fn init(bytes_max: u32) !Case {
         const allocator = std.testing.allocator;
         var ui: Ui = try .init(allocator, .{
             .entities = &.{ .of(Page, 1), .of(TextField, 1) },
@@ -92,14 +92,14 @@ const Case = struct {
         return .{ .ui = ui, .app = app, .page = page, .field = field, .letters = letters };
     }
 
-    fn deinit(case: *Case) void {
+    pub fn deinit(case: *Case) void {
         const allocator = std.testing.allocator;
         case.app.deinit(allocator);
         case.ui.deinit(allocator);
         allocator.destroy(case.letters);
     }
 
-    fn run(case: *Case, events: []const platform.Input) !void {
+    pub fn run(case: *Case, events: []const platform.Input) !void {
         var script: [256]platform.Moment = undefined;
         // Long enough after the last run for its presses to be over.
         const start_ns = case.app.queue.time_last_ns + std.time.ns_per_s;
@@ -116,7 +116,7 @@ const Case = struct {
         try case.app.run(case.ui.view(), script[0 .. 6 + 3 * events.len]);
     }
 
-    fn type_text(case: *Case, comptime written: []const u8) !void {
+    pub fn type_text(case: *Case, comptime written: []const u8) !void {
         var events: [64]platform.Input = undefined;
         var count: u32 = 0;
         var letters = (std.unicode.Utf8View.init(written) catch unreachable).iterator();
@@ -129,16 +129,24 @@ const Case = struct {
         try case.run(events[0..count]);
     }
 
-    fn text(case: *const Case) []const u8 {
+    /// Before anything is written, and shown in the next frame.
+    pub fn set_private(case: *Case, is_private: bool) void {
+        var lease = case.ui.store.lease(case.field).?;
+        defer lease.release();
+        lease.value.data.options.is_private = is_private;
+        lease.context.notify();
+    }
+
+    pub fn text(case: *const Case) []const u8 {
         return case.ui.store.read(case.field).?.text();
     }
 
-    fn selected(case: *const Case) []const u8 {
+    pub fn selected(case: *const Case) []const u8 {
         return case.ui.store.read(case.field).?.data.editor.selected();
     }
 };
 
-fn key(comptime stroke: []const u8) platform.Input {
+pub fn key(comptime stroke: []const u8) platform.Input {
     return .{ .key_pressed = .{
         .key = @fromBackingInt(31),
         .stroke = comptime stdx.Stroke.parse(stroke) catch unreachable,

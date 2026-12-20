@@ -30,7 +30,13 @@ pub fn build(b: *std.Build) void {
     const gpuzi = create_public_module(b, target, optimize);
     add_examples(b, gpuzi, target, optimize);
 
-    var harness: Harness = .{ .b = b, .target = b.graph.host, .checks = .empty };
+    const help = "With `zig build test`, only this module, such as runtime";
+    var harness: Harness = .{
+        .b = b,
+        .target = b.graph.host,
+        .checks = .empty,
+        .module = b.option([]const u8, "module", help),
+    };
     harness.add_format();
     harness.add_tidy();
     harness.add_tests();
@@ -330,6 +336,8 @@ const Harness = struct {
     target: std.Build.ResolvedTarget,
     /// The ledgers of every check.
     checks: std.ArrayList(LazyPath),
+    /// To finish sooner while working. The plan then misses the other ones, and says so.
+    module: ?[]const u8,
 
     fn record(harness: *Harness, ledger: LazyPath) void {
         harness.checks.append(harness.b.graph.arena, ledger) catch @panic("OOM");
@@ -466,6 +474,7 @@ const Harness = struct {
 
     fn add_test(harness: *Harness, step: *Step, name: []const u8, module: *Module) void {
         const b = harness.b;
+        if (harness.module) |only| if (!std.mem.eql(u8, only, name)) return;
         const tests = b.addTest(.{
             .name = name,
             .root_module = module,

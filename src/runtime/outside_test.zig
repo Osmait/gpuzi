@@ -65,13 +65,15 @@ const Diary = struct {
     }
 };
 
-const Desk = struct {
+pub const Desk = struct {
+    pub const State = @FieldType(Diary, "state");
+
     ui: Ui,
     app: HeadlessApp,
     diary: core.Entity(Diary) = undefined,
 
     /// In place, because the diary keeps a pointer to the channels.
-    fn init(desk: *Desk) !void {
+    pub fn init(desk: *Desk) !void {
         const allocator = std.testing.allocator;
         desk.ui = try .init(allocator, .{
             .entities = &.{.of(Diary, 1)},
@@ -92,14 +94,18 @@ const Desk = struct {
         desk.ui.tell_time(desk.diary, .tell_time);
     }
 
-    fn deinit(desk: *Desk) void {
+    pub fn deinit(desk: *Desk) void {
         desk.app.deinit(std.testing.allocator);
         desk.ui.deinit(std.testing.allocator);
     }
 
+    pub fn state(desk: *const Desk) State {
+        return desk.ui.store.read(desk.diary).?.state;
+    }
+
     fn expect_notes(desk: *const Desk, expected: []const u8) !void {
-        const state = &desk.ui.store.read(desk.diary).?.state;
-        try expect_strings(expected, state.notes[0..state.size]);
+        const heard = desk.state();
+        try expect_strings(expected, heard.notes[0..heard.size]);
     }
 };
 

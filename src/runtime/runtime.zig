@@ -23,12 +23,15 @@ pub const Key = platform.Key;
 pub const KeyPress = platform.KeyPress;
 pub const KeyText = platform.KeyText;
 pub const Layer = platform.Layer;
+pub const LoadError = @import("recording.zig").LoadError;
+pub const Loaded = @import("recording.zig").Loaded;
 pub const Loop = @import("loop.zig").Loop;
 pub const Message = platform.Message;
 pub const Moment = platform.Moment;
 pub const Outcome = @import("loop.zig").Outcome;
 pub const Point = platform.Point;
 pub const Reaction = @import("loop.zig").Reaction;
+pub const Recording = @import("recording.zig").Recording;
 pub const Reset = platform.Reset;
 pub const Selection = platform.Selection;
 pub const Size = platform.Size;
@@ -72,6 +75,9 @@ pub const Options = struct {
     complaints: ?*u32 = null,
     /// Called after each frame, for measuring.
     on_frame: ?*const fn (Times) void = null,
+    /// Gets all that the app hears, to do it again with `HeadlessApp.replay`. It is made with the
+    /// room that it may take, and it stays until the app ends.
+    recording: ?*Recording = null,
 };
 
 pub const App = struct {
@@ -125,6 +131,7 @@ pub const App = struct {
             .background = options.background,
             .geometry = app.window.geometry(),
             .on_frame = options.on_frame,
+            .recording = options.recording,
         };
         app.memory.start_running();
     }
@@ -177,6 +184,7 @@ test {
     _ = @import("field_test.zig");
     _ = @import("keys_test.zig");
     _ = @import("outside_test.zig");
+    _ = @import("recording_test.zig");
     _ = @import("text_test.zig");
     _ = @import("ui_test.zig");
 }

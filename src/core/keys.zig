@@ -23,6 +23,8 @@ pub const Keys = struct {
     on_point: ?Handler = null,
     /// Gets some actions while the focus is on the element or inside it.
     answers: ?Answers = null,
+    /// What is written here is never recorded, only how long it is. For a password.
+    is_private: bool = false,
 };
 
 /// A place between two letters of a text, and what the button did there.
@@ -85,6 +87,7 @@ pub const Stop = struct {
     /// The closest one around it in the same list, or `none`.
     outer: u32,
     takes_focus: bool,
+    is_private: bool,
     on_text: ?Target,
     group: u64,
     actions: u64,
@@ -121,6 +124,7 @@ pub const Stop = struct {
             .id = id,
             .outer = outer,
             .takes_focus = keys.takes_focus,
+            .is_private = keys.is_private,
             .on_text = if (keys.on_text) |handler| .of(handler) else null,
             .group = answers.group,
             .actions = answers.actions,

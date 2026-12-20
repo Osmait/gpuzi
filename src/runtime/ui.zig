@@ -150,7 +150,13 @@ pub const Ui = struct {
             .clipboard = &hear_clipboard,
             .start = &start,
             .outcome = &hear,
+            .is_private = &is_private,
         };
+    }
+
+    fn is_private(context: *anyopaque) bool {
+        const ui: *const Ui = @ptrCast(@alignCast(context));
+        return ui.frame.is_focus_private();
     }
 
     fn draw(

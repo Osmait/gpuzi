@@ -92,6 +92,15 @@ An app may bring its own fonts (`Ui.Options.fonts`). The fonts of the computer g
 
 With `.sources.is_scripted` nothing is opened, and a script says what would have come.
 
+## Doing again what somebody did
+
+`Options.recording` gets all that the loop takes from its queue, and what became of each frame. After closing,
+`Recording.contents` gives the bytes for a file. `HeadlessApp.replay` does the same again without a screen, in an
+app that starts as that one did. Try it with `search --record FILE` and `search --replay FILE`.
+
+What is pasted is not there, nor what is written in a private field. The rest is, also what other programs say
+(ADR 0027).
+
 ## Starting a layer
 
 1. Its phase has to be the current one.

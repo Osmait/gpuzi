@@ -73,10 +73,7 @@
         },
         .{
             .id = "A8",
-            .verification = .{ .pending = .{
-                .phase = 5,
-                .checks = .{"test.runtime.recording: another version is refused"},
-            } },
+            .verification = .{ .automatic = .{"test.runtime.recording: another version is refused"} },
         },
         .{
             .id = "A9",
@@ -241,10 +238,7 @@
         .{ .id = "K12", .verification = .{ .automatic = .{"golden.tolerance"} } },
         .{
             .id = "K13",
-            .verification = .{ .pending = .{
-                .phase = 5,
-                .checks = .{"test.runtime.recording: the clipboard is left out"},
-            } },
+            .verification = .{ .automatic = .{"test.runtime.recording: the clipboard is left out"} },
         },
         .{
             .id = "K14",

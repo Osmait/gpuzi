@@ -98,6 +98,8 @@ pub const TextField = struct {
         /// Its box. With `border_focused` it shows that it has the focus.
         box: core.Element = .{},
         border_focused: ?scene.Color = null,
+        /// What is written is left out of recordings. It is still shown.
+        is_private: bool = false,
     };
 
     /// Reserves all that it will ever need.
@@ -246,6 +248,7 @@ pub const TextField = struct {
             .on_text = context.on_text(.write),
             .on_point = context.on_point(.point),
             .answers = context.answers(TextAction, TextAction.all, .act),
+            .is_private = options.is_private,
         };
         try builder.leaf(element);
     }

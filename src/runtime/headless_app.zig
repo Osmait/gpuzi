@@ -9,7 +9,10 @@ const stdx = @import("stdx");
 const Frame = @import("loop.zig").Frame;
 const InputEvent = @import("loop.zig").InputEvent;
 const Loop = @import("loop.zig").Loop;
+const Loaded = @import("recording.zig").Loaded;
 const Reaction = @import("loop.zig").Reaction;
+const Recording = @import("recording.zig").Recording;
+const ReplayWindow = @import("replay_window.zig").ReplayWindow;
 const View = @import("loop.zig").View;
 const Wish = @import("loop.zig").Wish;
 const to_pixels = @import("loop.zig").to_pixels;
@@ -24,6 +27,8 @@ pub const HeadlessApp = struct {
     kept: platform.MemoryClipboard = .{ .queue = undefined, .memory = undefined },
     /// Frames shown in all the runs.
     frame_count: u32 = 0,
+    /// Gets all that the app hears in each run. The last one is forgotten.
+    recording: ?*Recording = null,
 
     pub const Options = struct {
         size: platform.Size = .{ .width = 900, .height = 600 },
@@ -73,20 +78,40 @@ pub const HeadlessApp = struct {
 
     /// Does what the script says and closes the window. The app may run again after it.
     pub fn run(app: *HeadlessApp, view: View, script: []const platform.Moment) !void {
-        if (view.start) |start| start(view.context, app.clipboard());
-        // Another window: nothing waits for it and nothing is held.
-        while (app.queue.pop()) |_| {}
-        app.queue.state = .{};
+        app.start(view);
         var window: platform.HeadlessWindow = undefined;
         try window.init(&app.queue, .{ .geometry = app.geometry, .script = script });
         defer window.deinit();
-        var loop: Loop(platform.HeadlessWindow, gpu.Recorder) = .{
-            .window = &window,
+        try app.drive(view, &window);
+    }
+
+    /// Does again what was recorded, in an app that is as that one was when it started. The time
+    /// is the one of the recording too.
+    pub fn replay(app: *HeadlessApp, view: View, loaded: Loaded) !void {
+        app.start(view);
+        app.geometry = loaded.geometry;
+        app.target.resize(to_pixels(loaded.geometry));
+        defer app.target.is_busy = false;
+        var window: ReplayWindow = .init(&app.queue, &app.target, loaded);
+        try app.drive(view, &window);
+    }
+
+    fn start(app: *HeadlessApp, view: View) void {
+        if (view.start) |tell| tell(view.context, app.clipboard());
+        // Another window: nothing waits for it and nothing is held.
+        while (app.queue.pop()) |_| {}
+        app.queue.state = .{};
+    }
+
+    fn drive(app: *HeadlessApp, view: View, window: anytype) !void {
+        var loop: Loop(@TypeOf(window.*), gpu.Recorder) = .{
+            .window = window,
             .queue = &app.queue,
             .target = &app.target,
             .content = &app.content,
             .background = .transparent,
             .geometry = app.geometry,
+            .recording = app.recording,
         };
         try loop.run(view);
         app.frame_count += window.commit_count;

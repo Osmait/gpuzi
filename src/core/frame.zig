@@ -691,6 +691,13 @@ pub const Frame = struct {
         return frame.focus.write(frame.stops_shown(), typed);
     }
 
+    /// Whether the element with the focus asked that nobody records what is written in it.
+    pub fn is_focus_private(frame: *const Frame) bool {
+        const stops = frame.stops_shown();
+        const index = frame.focus.index_in(stops) orelse return false;
+        return stops[index].is_private;
+    }
+
     /// What a click on the element with the focus would run, for who presses it with a key.
     pub fn click_focus(frame: *const Frame) ?Handler {
         const shot = frame.presented() orelse return null;

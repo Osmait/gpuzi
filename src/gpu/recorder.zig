@@ -26,6 +26,11 @@ pub const Recorder = struct {
     /// What goes wrong with the next frames, and with how many.
     trouble: Trouble = .window_changes,
     trouble_count: u32 = 0,
+    /// No frame can start, as when the graphics card still has the last ones.
+    is_busy: bool = false,
+    /// The same for one frame in this many. Zero for none.
+    busy_every: u32 = 0,
+    start_count: u32 = 0,
 
     pub const Started = Frame;
     pub const Trouble = enum {
@@ -72,6 +77,11 @@ pub const Recorder = struct {
 
     pub fn start(recorder: *Recorder) !?Started {
         _ = try recorder.check();
+        if (recorder.is_busy) return null;
+        recorder.start_count +%= 1;
+        if (recorder.busy_every > 0) {
+            if (recorder.start_count % recorder.busy_every == 0) return null;
+        }
         // Recover, create a swapchain and draw.
         for (0..3) |_| switch (recorder.schedule.next()) {
             .wait => return null,
