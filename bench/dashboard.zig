@@ -20,7 +20,9 @@ pub const Scenario = enum { app, list };
 pub const Arguments = struct { scenario: Scenario = .app, rows: u32 = 100 };
 
 /// Each row of the table is a view, and no app has more than this.
-const rows_max = 100_000;
+const app_rows_max: u32 = 100_000;
+/// Only the rows that are seen exist. It is the longest list that gui-bench asks for.
+const list_rows_max: u32 = 1_000_000;
 
 fn parse(words: []const [:0]const u8) !Arguments {
     var arguments: Arguments = .{};
@@ -39,9 +41,13 @@ fn parse(words: []const [:0]const u8) !Arguments {
                 return error.UnknownScenario;
         } else if (std.mem.eql(u8, name, "--rows")) {
             arguments.rows = try std.fmt.parseInt(u32, value, 10);
-            if (arguments.rows > rows_max) return error.TooManyRows;
         } else return error.UnknownFlag;
     }
+    const rows_max = switch (arguments.scenario) {
+        .app => app_rows_max,
+        .list => list_rows_max,
+    };
+    if (arguments.rows > rows_max) return error.TooManyRows;
     return arguments;
 }
 
@@ -197,5 +203,12 @@ test "dashboard: the flags are the ones of the others" {
     try expect_equal(list, try parse(&.{ "x", "--scenario", "list", "--rows=30" }));
     try expect_equal(error.NoValue, parse(&.{ "x", "--rows" }));
     try expect_equal(error.UnknownFlag, parse(&.{ "x", "--row", "3" }));
+    // The flags come in any order, and each scenario has its own limit.
+    const long: Arguments = .{ .scenario = .list, .rows = list_rows_max };
+    try expect_equal(long, try parse(&.{ "x", "--rows=1000000", "--scenario=list" }));
+    try expect_equal(error.TooManyRows, parse(&.{ "x", "--rows=1000001", "--scenario=list" }));
+    try expect_equal(error.TooManyRows, parse(&.{ "x", "--rows=100001" }));
+    const widest: Arguments = .{ .rows = app_rows_max };
+    try expect_equal(widest, try parse(&.{ "x", "--rows=100000" }));
     _ = data;
 }

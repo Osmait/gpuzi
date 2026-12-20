@@ -1,8 +1,8 @@
 # Benchmarks
 
-**Provisional.** The numbers below come from passes on different days, and two of the six apps have
-gaps. The final table measures all six apps in one session, with nothing else running, and replaces
-this one. It is what closes S6.
+**Provisional.** The numbers below come from passes on different days, and the list scenario is
+still missing. The final table measures all six apps, in both scenarios, in one session, with nothing else
+running, and replaces this one. It is what closes S6.
 
 ## What is measured
 
@@ -40,34 +40,37 @@ meaning to be. The code of the dvui and gooey apps is in the branch `phase-0`, i
 
 ## Results
 
-In milliseconds; lower is better. A dash is a step that did not run.
+In milliseconds; lower is better. The rows cover the nine kinds of step of gui-bench, the scenarios
+that phase 5 of the plan names: start, rest, the mouse over something, clicks, keys, a new page,
+scrolling, a new size and values that change by themselves.
 
 | Step | gpuzi | zui | dvui | gooey | GPUI | GPUI tuned |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Mouse over a row | 0.23 | 0.22 | 22.5 | 17.2 | 227 | 215 |
-| Mouse over the menu | 0.24 | 0.19 | 23.0 | 17.1 | 224 | 9.0 |
-| Sort | **1.41** | 2.33 | 23.4 | 15.3 | 224 | 241 |
-| Filter | **1.17** | 3.60 | 20.4 | 14.7 | 298 | 201 |
-| Chart switch | 0.30 | 0.26 | 43.6 | 16.8 | 340 | 219 |
-| Export menu | 0.30 | 0.21 | 33.6 | — | 216 | 225 |
-| A key | 0.33 | 0.22 | 44.7 | — | 40.2 | 138 |
-| Search | **0.94** | 2.10 | 47.7 | — | 211 | 122 |
-| To the messages | **1.27** | 2.96 | 35.4 | — | 283 | 208 |
-| To the orders | **0.61** | 2.92 | 35.0 | — | 260 | 207 |
-| Scroll, CPU per frame | 0.17 | 0.14 | 20.8 | — | 233 | 113 |
-| Wheel, CPU per frame | 0.23 | 0.22 | 22.1 | — | 230 | 239 |
-| Fling, CPU per frame | 0.18 | 0.14 | 20.8 | — | 249 | 249 |
-| Live values, CPU per frame | 0.14 | 0.12 | 20.5 | — | 243 | 7.1 |
-| New size | **1.92** | 3.55 | 32.1 | — | 344 | 352 |
-| At rest, CPU ms per second | 0.04 | 0.04 | 16.1 | 11.4 | 151 | 161 |
-| At rest, memory (MB) | 130 | **98** | 157 | 236 | 395 | 396 |
-| Start, to the first full frame | 221 | **205** | 331 | 240 | 1,303 | 1,301 |
+| Mouse over a row | 0.23 | 0.22 | 22.5 | 19.2 | 227 | 215 |
+| Mouse over the menu | 0.24 | 0.19 | 23.0 | 18.2 | 224 | 9.0 |
+| Sort | **1.41** | 2.33 | 23.4 | 21.2 | 224 | 241 |
+| Filter | **1.17** | 3.60 | 20.4 | 17.2 | 298 | 201 |
+| Chart switch | 0.30 | 0.26 | 43.6 | 22.1 | 340 | 219 |
+| Export menu | 0.30 | 0.21 | 33.6 | 19.4 | 216 | 225 |
+| A key | 0.33 | 0.22 | 44.7 | 17.0 | 40.2 | 138 |
+| Search | **0.94** | 2.10 | 47.7 | 13.7 | 211 | 122 |
+| To the messages | **1.27** | 2.96 | 35.4 | 20.5 | 283 | 208 |
+| To the orders | **0.61** | 2.92 | 35.0 | 17.9 | 260 | 207 |
+| Scroll, CPU per frame | 0.17 | 0.14 | 20.8 | 18.9 | 233 | 113 |
+| Wheel, CPU per frame | 0.23 | 0.22 | 22.1 | 20.7 | 230 | 239 |
+| Fling, CPU per frame | 0.18 | 0.14 | 20.8 | 19.2 | 249 | 249 |
+| Live values, CPU per frame | 0.14 | 0.12 | 20.5 | 18.0 | 243 | 7.1 |
+| New size | **1.92** | 3.55 | 32.1 | 11.6 | 344 | 352 |
+| New size, on the messages | **3.74** | 4.32 | 66.3 | 6.18 | 236 | 225 |
+| At rest, CPU ms per second | 0.04 | 0.04 | 16.1 | 12.3 | 151 | 161 |
+| At rest, memory (MB) | 130 | **98** | 157 | 251 | 395 | 396 |
+| Start, to the first full frame | 221 | **205** | 331 | 260 | 1,303 | 1,301 |
 
 **Where the numbers come from:**
 - **gpuzi and zui:** the same session of 2026-12-20, at the commit `4396354` of gpuzi.
 - **dvui:** a session of 2026-12-20 with an older gpuzi.
 - **GPUI:** a session of 2026-12-19.
-- **gooey:** a short pass of 2026-12-20. Its responses after the menu did not run.
+- **gooey:** one short pass of 2026-12-20, not three rounds.
 
 ## What they say
 
@@ -86,7 +89,8 @@ In milliseconds; lower is better. A dash is a step that did not run.
 ## Missing for the final table
 
 1. All six apps in one session, three rounds in turns, with nothing else running.
-2. The complete pass of gooey, now that its menu closes when the button is pressed again.
+2. The list scenario, a virtual list of 10,000 and of 1,000,000 rows, for all six. gpuzi
+   now takes up to 1,000,000 rows there; before, it stopped at 100,000.
 3. dvui with its cache, as a second edition, as GPUI has.
 
 ## Repeating it
