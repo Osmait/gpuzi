@@ -34,6 +34,7 @@ driver. The images also need the Khronos validation layer and a driver in softwa
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The layers and what each may use |
 | [docs/STYLE.md](docs/STYLE.md) | How the code is written |
 | [docs/TESTING.md](docs/TESTING.md) | How every rule of the plan is verified |
+| [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | How gpuzi compares with other frameworks, and who wrote each app |
 | [docs/phases](docs/phases) | A page for each finished phase, with examples to play with |
 | [docs/adr](docs/adr) | Decisions, with their evidence |
 | [AGENTS.md](AGENTS.md) | The steps of a change, for people and for coding agents |
