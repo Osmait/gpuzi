@@ -510,7 +510,10 @@ test "frame: every failed allocation of init is reported and leaks nothing" {
 test "frame: the default limits stay inside the budget" {
     var frame: Frame = try .init(testing.allocator, .{}, .{});
     defer frame.deinit(testing.allocator);
-    try testing.expect(std.mem.sliceAsBytes(frame.scene.primitives).len <= 2 << 20);
+    // Two scenes: the one that is seen and the one where a whole frame is written (ADR 0035).
+    const scenes = std.mem.sliceAsBytes(frame.scene.primitives).len +
+        std.mem.sliceAsBytes(frame.next.scene.primitives).len;
+    try testing.expect(scenes <= 4 << 20);
     const glyphs = std.mem.sliceAsBytes(frame.tree.texts.glyphs.blocks).len;
     try testing.expect(glyphs <= 2 << 20);
     const engine_bytes = 116;

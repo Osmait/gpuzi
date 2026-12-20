@@ -1,6 +1,6 @@
 # ADR 0035: a whole frame is written once
 
-Status: proposed, 2026-12-20. Evidence: the system `frame` of the simulator and gui-bench.
+Status: accepted, 2026-12-20. Evidence: the system `frame` of the simulator and gui-bench.
 Closes: nothing.
 
 This takes the place of "When the scene is full" in ADR 0014, and of what it says about a second scene.
@@ -24,6 +24,8 @@ ADR 0014 said no to this because of the memory, when a scene was 512 KiB and the
 takes now, with the default limits:
 
 - **Reserved:** 2 MiB more for the scene and 0.4 for the hit areas.
+- **Agreed:** the maintainer accepted it on 2026-12-20. The budget test allows 4 MiB for both scenes, where
+  it allowed 2 for one.
 - **Used:** only what is written, because the system gives a page when somebody touches it. The window of
   gui-bench shows 666 shapes, which are 42 KiB.
 
