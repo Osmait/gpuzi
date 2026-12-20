@@ -70,7 +70,8 @@ pub const Lines = struct {
                     return before.line;
                 };
                 line.count = @intCast(index + 1);
-                line.width = width;
+                // A glyph may go back, and then the line is as wide as before it.
+                line.width = @max(line.width, width);
             }
             line.count_whole = @intCast(index + 1);
             if (glyph.flags.must_end) break;
@@ -84,14 +85,27 @@ pub const Lines = struct {
     }
 };
 
-pub const Widths = struct { min: f32, max: f32 };
+pub const Widths = struct {
+    min: f32,
+    max: f32,
+    /// How many lines there are when nothing has to be cut.
+    lines: u32,
+
+    /// Whether `Lines` cuts nothing at this width. No line is wider than `max` at any point.
+    pub fn have_room(of: Widths, width: f32) bool {
+        return of.max <= width + tolerance;
+    }
+};
 
 /// The widest piece that cannot be cut, and the widest line when nothing has to be cut.
 pub fn widths(start: Cursor) Widths {
-    var result: Widths = .{ .min = 0, .max = 0 };
-    for ([_]f32{ 0, std.math.floatMax(f32) }, [_]*f32{ &result.min, &result.max }) |limit, widest| {
-        var lines: Lines = .init(start, limit);
-        while (lines.next()) |line| widest.* = @max(widest.*, line.width);
+    var result: Widths = .{ .min = 0, .max = 0, .lines = 0 };
+    var narrow: Lines = .init(start, 0);
+    while (narrow.next()) |line| result.min = @max(result.min, line.width);
+    var wide: Lines = .init(start, std.math.floatMax(f32));
+    while (wide.next()) |line| {
+        result.max = @max(result.max, line.width);
+        result.lines += 1;
     }
     return result;
 }
@@ -206,13 +220,40 @@ test "lines: the widths are those of the widest word and of the widest line" {
     var sample: Sample = try .init("one two|a  lonely  |b");
     defer sample.deinit();
     const result = widths(sample.store.cursor(sample.chain));
-    try testing.expectEqual(Widths{ .min = 6, .max = 9 }, result);
+    try testing.expectEqual(Widths{ .min = 6, .max = 9, .lines = 3 }, result);
     try sample.expect_lines(result.max, &.{ "one two", "a  lonely", "b" });
     var nothing: Sample = try .init("");
     defer nothing.deinit();
     const empty = widths(nothing.store.cursor(nothing.chain));
-    try testing.expectEqual(Widths{ .min = 0, .max = 0 }, empty);
+    try testing.expectEqual(Widths{ .min = 0, .max = 0, .lines = 0 }, empty);
     try nothing.expect_lines(5, &.{});
+}
+
+test "lines: a text that has room has the lines that were counted before" {
+    const advances = [_]f32{ 1, 1, 1, -2.5, 1, 1, 1, 1, 1, 1 };
+    var store: GlyphStore = try .init(testing.allocator, 16);
+    defer store.deinit(testing.allocator);
+    var glyphs: [advances.len]Glyph = undefined;
+    for (&glyphs, advances, 0..) |*glyph, advance, index| glyph.* = .{
+        .name = .{ .index = 1, .font = 0 },
+        .advance = advance,
+        .x = 0,
+        .y = 0,
+        .flags = .{ .may_end = index % 2 == 1, .must_end = index == 4 },
+        .level = 0,
+    };
+    const start = store.cursor(store.add(&glyphs));
+    const result = widths(start);
+    // The fourth glyph goes back over the others, and they still need their room.
+    try testing.expectEqual(5, result.max);
+    var seen: [2]u32 = @splat(0);
+    for (0..80) |step| {
+        const width = @as(f32, @floatFromInt(step)) / 10;
+        const has_room = result.have_room(width);
+        seen[@intFromBool(has_room)] += 1;
+        if (has_room) try testing.expectEqual(result.lines, count(start, width));
+    }
+    for (seen) |times| try testing.expect(times > 0);
 }
 
 test "lines: an empty line in the middle is a line" {

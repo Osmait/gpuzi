@@ -21,6 +21,7 @@ const Step = enum {
     /// Beside the messages, which do not change.
     key_type,
     scroll,
+    resize,
 };
 
 const Point = struct { x: f32, y: f32 };
@@ -63,6 +64,10 @@ fn take(desk: *Desk, step: Step, index: usize) !u64 {
             break :time_ns click(desk, places.overview);
         },
         .scroll => desk.measure(.{ .scrolled = .{ .x = 0, .y = if (is_even) 40 else -40 } }),
+        .resize => desk.resize(.{
+            .width = if (is_even) 1_272 else 1_280,
+            .height = if (is_even) 792 else 800,
+        }),
     };
 }
 

@@ -29,7 +29,8 @@ pub const Tree = struct {
     /// For leaves whose size depends on the width, as that of a text. Null when there are none.
     leaves: ?Leaves = null,
 
-    pub fn style_of(tree: Tree, node: u32) Style {
+    /// Inline for the same reason as `PackedStyle.unpack`.
+    pub inline fn style_of(tree: Tree, node: u32) Style {
         return tree.style[node].unpack();
     }
 

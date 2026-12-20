@@ -212,7 +212,12 @@ pub const Texts = struct {
 
     pub fn height(texts: *const Texts, slot: u32, width: f32) f32 {
         const entry = &texts.entries[slot];
-        const count = text.count(texts.glyphs.cursor(entry.chain), entry.limit(width));
+        const limit = entry.limit(width);
+        // Almost every text of an app has all the room that it wants.
+        const count = if (entry.widths.have_room(limit))
+            entry.widths.lines
+        else
+            text.count(texts.glyphs.cursor(entry.chain), limit);
         return @as(f32, @floatFromInt(count)) * entry.line_height();
     }
 

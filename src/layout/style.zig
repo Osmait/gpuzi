@@ -190,7 +190,8 @@ pub const Side = struct {
     inset_before: Length,
     inset_after: Length,
 
-    pub fn of(style: *const Style, axis: Axis) Side {
+    /// Inline for the same reason as `PackedStyle.unpack`.
+    pub inline fn of(style: *const Style, axis: Axis) Side {
         return switch (axis) {
             .horizontal => .{
                 .size = style.width,

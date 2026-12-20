@@ -87,7 +87,9 @@ pub const PackedStyle = struct {
         };
     }
 
-    pub fn unpack(kept: *const PackedStyle) Style {
+    /// Inline, so that whoever wants one field does not pay for the other 21. In a window that
+    /// changes its size that was a third of the time.
+    pub inline fn unpack(kept: *const PackedStyle) Style {
         const choices = kept.choices;
         return .{
             .direction = choices.direction,
@@ -120,7 +122,7 @@ pub const PackedStyle = struct {
         };
     }
 
-    fn length_at(kept: *const PackedStyle, index: u32) Length {
+    inline fn length_at(kept: *const PackedStyle, index: u32) Length {
         const number = kept.numbers[index];
         const unit: u2 = @truncate(kept.choices.units >> shift_of(index));
         return switch (@as(Unit, @fromBackingInt(unit))) {

@@ -41,6 +41,14 @@ pub const Desk = struct {
         return input_ns + draw_ns;
     }
 
+    /// The time to have what to draw after the window changes its size.
+    pub fn resize(desk: *Desk, size: platform.Size) !u64 {
+        desk.app.geometry.size = size;
+        const time_ns = try desk.show();
+        if (desk.ui.frame.has_changed) _ = try desk.show();
+        return time_ns;
+    }
+
     fn show(desk: *Desk) !u64 {
         const target = &desk.app.target;
         const size = desk.app.geometry.size;
