@@ -85,6 +85,7 @@ pub const FrameSystem = struct {
         painted_alone,
         painted_everything,
         skipped_unseen_views,
+        skipped_unseen_blocks,
         reordered,
         destroyed_views,
         adopted,
@@ -461,6 +462,7 @@ pub const FrameSystem = struct {
             .nothing => return error.PaintedNothing,
         });
         if (system.frame.unseen_count > 0) system.note(.skipped_unseen_views);
+        if (system.frame.unseen_blocks_count > 0) system.note(.skipped_unseen_blocks);
         system.hold(now);
         system.seen = now;
         system.is_refused = false;

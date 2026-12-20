@@ -24,8 +24,10 @@ const Reach = tree_zig.Reach;
 const Point = tree_zig.Point;
 const Shape = tree_zig.Shape;
 const Tree = tree_zig.Tree;
+const View = tree_zig.View;
 const assert = stdx.assert;
 const none = tree_zig.none;
+const shapes_per_block = tree_zig.shapes_per_block;
 
 /// A place where a click stops. What is drawn later covers what was drawn before, also when it
 /// answers nothing: what looks covered is not used.
@@ -66,7 +68,7 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
     var node = view.root;
     var cursor = tree.first_shape(slot);
     var changed = false;
-    view.reach = .{};
+    view.reach = .nowhere;
     while (true) {
         const outer = levels[depth - 1];
         const rect = rects[node];
@@ -80,9 +82,13 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
             .hovered = if (look.hears_mouse()) node else outer.hovered,
         };
         if (use.has_keys) tree.keyed[nodes.items(.keys)[node]].outer = outer.keyed;
-        add_reach(tree, &view.reach, node, corner.y, rect);
         if (look.needs_shape(use)) {
             const shape = cursor.shape(tree);
+            const reach = reach_of(tree, node, corner.y, rect);
+            const block_reach = &tree.block_reach[cursor.block];
+            if (cursor.index % shapes_per_block == 0) block_reach.* = .nowhere;
+            block_reach.add(reach.top, reach.bottom);
+            view.reach.add(reach.top, reach.bottom);
             if (look.clips) levels[depth].clip = shape;
             cursor.advance(tree);
             changed = write_shape(shape, .{
@@ -127,36 +133,31 @@ fn box_at(corner: Point, rect: layout.Rect) layout.Rect {
     return .{ .x = corner.x, .y = corner.y, .width = rect.width, .height = rect.height };
 }
 
-/// Adds what `Painter.add` would paint for a node. The rules for what is far are the same ones.
-fn add_reach(tree: *const Tree, reach: *?Reach, node: u32, top: f32, rect: layout.Rect) void {
-    const some = if (reach.*) |*some| some else return;
+/// Where `Painter.add` would paint for a node. The rules for what is far are the same ones.
+fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
     const nodes = tree.nodes;
     const look = nodes.items(.look)[node];
     const use = use_of(tree, node);
     // The keyboard also goes to what is not seen, and clips are counted there too.
-    if (use.has_view or use.has_keys or look.clips or nodes.items(.scroll)[node] != none) {
-        reach.* = null;
-        return;
-    }
-    some.add(top, top + rect.height);
+    if (use.has_view or use.has_keys or look.clips) return .everywhere;
+    if (nodes.items(.scroll)[node] != none) return .everywhere;
+    var reach: Reach = .{ .top = top, .bottom = top + rect.height };
     if (look.shadow) |shadow| {
         const above = top + shadow.y - shadow.blur;
-        some.add(above, above + rect.height + 2 * shadow.blur);
+        reach.add(above, above + rect.height + 2 * shadow.blur);
     }
-    if (!use.has_text) return;
+    if (!use.has_text) return reach;
     const slot = nodes.items(.text)[node];
     const entry = &tree.texts.entries[slot];
-    if (entry.marks.caret != null or entry.marks.selection != null or
-        entry.marks.underline != null)
-    {
-        reach.* = null;
-        return;
-    }
+    const marks = entry.marks;
+    const is_marked = marks.caret != null or marks.selection != null or marks.underline != null;
+    if (is_marked) return .everywhere;
     const padding = nodes.items(.style)[node].padding;
     const width = @max(0, rect.width - padding.left - padding.right);
     const above = top + padding.top - entry.style.size;
     const height = tree.texts.height(slot, width);
-    some.add(above, above + height + 2 * entry.style.size);
+    reach.add(above, above + height + 2 * entry.style.size);
+    return reach;
 }
 
 fn shift_of(tree: *const Tree, node: u32) f32 {
@@ -195,6 +196,8 @@ pub const Painter = struct {
     stop_count: u32 = 0,
     /// Views that were skipped because nobody sees them.
     unseen_count: u32 = 0,
+    /// Blocks of shapes that were skipped inside the others.
+    unseen_blocks_count: u32 = 0,
     primitives_max: u32,
     areas_max: u32,
     /// For each clip of the scene, the first shape of its view that is outside.
@@ -220,6 +223,11 @@ pub const Painter = struct {
                 slot = tree.nodes.items(.owner)[view.mount];
                 continue;
             }
+            if (painter.is_block_unseen(tree, view, cursor)) {
+                cursor.skip_block(tree, view.shape_count);
+                painter.unseen_blocks_count += 1;
+                continue;
+            }
             const shape = cursor.shape(tree).*;
             cursor.advance(tree);
             if (painter.add(tree, view.place, shape)) |refused| {
@@ -229,14 +237,25 @@ pub const Painter = struct {
             if (mounted == none) continue;
             const inner = &tree.views[mounted];
             painter.enter_view(&inner.place, view.place, shape, cursor);
-            if (inner.reach) |reach| if (reach.is_outside(inner.place.origin.y, inner.place.clip)) {
+            if (inner.reach.is_outside(inner.place.origin.y, inner.place.clip)) {
                 painter.leave_view(&inner.place);
                 painter.unseen_count += 1;
                 continue;
-            };
+            }
             slot = mounted;
             cursor = tree.first_shape(slot);
         }
+    }
+
+    /// Only at the first shape of a block, and when the same clip is for all of it.
+    fn is_block_unseen(painter: *const Painter, tree: *Tree, view: *const View, at: Cursor) bool {
+        if (at.index % shapes_per_block != 0) return false;
+        if (painter.target.clip_count > view.place.clip_depth) {
+            const end = @min(at.index + shapes_per_block, view.shape_count);
+            if (painter.clip_ends[painter.target.clip_count - 1] < end) return false;
+        }
+        const reach = tree.block_reach[at.block];
+        return reach.is_outside(view.place.origin.y, clip_of(painter.target));
     }
 
     fn enter_view(painter: *Painter, place: *Place, outer: Place, shape: Shape, back: Cursor) void {

@@ -141,6 +141,8 @@ pub const Frame = struct {
     has_hovered: bool = false,
     /// The views that the last whole frame left out, because nobody sees them.
     unseen_count: u32 = 0,
+    /// And the blocks of shapes that it left out in the others.
+    unseen_blocks_count: u32 = 0,
     /// The views where something looks as if the mouse was over it.
     lit: []stdx.Handle,
     lit_count: u32 = 0,
@@ -428,6 +430,7 @@ pub const Frame = struct {
         frame.area_count = writer.area_count;
         frame.stop_count = writer.stop_count;
         frame.unseen_count = writer.unseen_count;
+        frame.unseen_blocks_count = writer.unseen_blocks_count;
         frame.is_composed = true;
         frame.epoch_seen = frame.update.epoch;
         frame.painted = .everything;

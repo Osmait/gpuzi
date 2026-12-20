@@ -18,6 +18,8 @@ const Step = enum {
     key_search,
     page_messages,
     page_overview,
+    /// Beside the messages, which do not change.
+    key_type,
     scroll,
 };
 
@@ -49,7 +51,9 @@ fn take(desk: *Desk, step: Step, index: usize) !u64 {
         .click_filter => click(desk, .{ .x = 949, .y = 384 }),
         .click_compare => click(desk, .{ .x = 1_216, .y = 426 }),
         .click_menu => click(desk, .{ .x = 1_148, .y = 32 }),
-        .key_search => if (is_even) desk.letter("l") else desk.stroke("backspace"),
+        // No customer has it, so it hides every order.
+        .key_search => if (is_even) desk.letter("z") else desk.stroke("backspace"),
+        .key_type => if (is_even) desk.letter("a") else desk.stroke("backspace"),
         .page_messages => time_ns: {
             _ = try click(desk, places.overview);
             break :time_ns click(desk, places.messages);
@@ -77,6 +81,10 @@ pub fn main(init: std.process.Init) !void {
     for (std.enums.values(Step)) |step| {
         if (only) |wanted| if (step != wanted) continue;
         if (step == .key_search) _ = try click(&desk, places.search);
+        if (step == .key_type) {
+            _ = try click(&desk, places.messages);
+            _ = try click(&desk, places.search);
+        }
         if (step == .scroll) _ = try move(&desk, .{ .x = 760, .y = 720 });
         // The pages take long enough to be told apart from the noise with fewer.
         const count: usize = if (step == .page_messages or step == .page_overview) 50 else 200;
@@ -84,6 +92,6 @@ pub fn main(init: std.process.Init) !void {
             sample.* = try take(&desk, step, index);
         }
         desk.report(@tagName(step), count);
-        if (step == .page_messages) _ = try click(&desk, places.overview);
+        if (step == .page_messages or step == .key_type) _ = try click(&desk, places.overview);
     }
 }

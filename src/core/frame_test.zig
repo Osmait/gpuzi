@@ -11,6 +11,7 @@ const Handler = @import("handler.zig").Handler;
 const Limits = @import("limits.zig").Limits;
 const Source = @import("element.zig").Source;
 const testing = std.testing;
+const tree_zig = @import("tree.zig");
 
 const red: scene.Color = .{ .red = 255, .green = 0, .blue = 0 };
 const blue: scene.Color = .{ .red = 0, .green = 0, .blue = 255 };
@@ -326,6 +327,32 @@ test "frame: clips that are too deep are refused also where nobody sees them" {
     below.depth += 1;
     frame.mark(view_of(1));
     try testing.expectEqual(.clips, frame.build(source).refused.cause.full.pool);
+}
+
+test "frame: what comes after a clip is seen although what the clip cuts is not" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    const Cut = struct {
+        fn describe(_: *anyopaque, _: stdx.Handle, builder: *Builder) error{DescriptionFull}!void {
+            try builder.open(.{});
+            var clip = box(10, 10, red);
+            clip.clips = true;
+            try builder.open(clip);
+            // The last ones share their block with what is after the clip.
+            for (0..tree_zig.shapes_per_block + 1) |_| try builder.leaf(solid(10, 10, red));
+            builder.close();
+            var after = solid(10, 10, blue);
+            after.style.margin.top = 20;
+            try builder.leaf(after);
+            builder.close();
+        }
+    };
+    var nothing: u8 = 0;
+    frame.set_root(view_of(0));
+    const source: Source = .{ .context = &nothing, .describe = Cut.describe };
+    try testing.expect(frame.build(source) == .prepared);
+    const seen = frame.scene.items();
+    try testing.expectEqual(blue, seen[seen.len - 1].color);
 }
 
 test "frame: an element that takes the place of another one is new for the layout too" {

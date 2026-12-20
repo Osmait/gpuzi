@@ -136,6 +136,14 @@ pub const Cursor = struct {
         cursor.index += 1;
         if (cursor.index % shapes_per_block == 0) cursor.block = tree.block_next[cursor.block];
     }
+
+    /// To the first shape of the next block, or to the end.
+    pub fn skip_block(cursor: *Cursor, tree: *const Tree, shape_count: u32) void {
+        assert(cursor.index % shapes_per_block == 0);
+        assert(cursor.index < shape_count);
+        cursor.index = @min(cursor.index + shapes_per_block, shape_count);
+        cursor.block = tree.block_next[cursor.block];
+    }
 };
 
 /// What painting a view needs to know about what is around it, as of the last time it was painted.
@@ -176,16 +184,20 @@ pub const View = struct {
     closing: u64 = 0,
     /// The last frame that had to look at its shapes again.
     repainted: u64 = 0,
-    /// Null when it has to be painted also where nobody sees it.
-    reach: ?Reach = null,
+    reach: Reach = .everywhere,
     place: Place = .{},
 };
 
-/// How far up and down a view paints, from its own corner. It may be more than its box: a shadow
-/// and the letters of a low line leave it.
+/// How far up and down a view or a block of its shapes paints, from the corner of the view. It may
+/// be more than its box: a shadow and the letters of a low line leave it.
 pub const Reach = struct {
-    top: f32 = std.math.floatMax(f32),
-    bottom: f32 = -std.math.floatMax(f32),
+    top: f32,
+    bottom: f32,
+
+    const far = std.math.floatMax(f32);
+    pub const nowhere: Reach = .{ .top = far, .bottom = -far };
+    /// Of what has to be painted also where nobody sees it.
+    pub const everywhere: Reach = .{ .top = -far, .bottom = far };
 
     pub fn add(reach: *Reach, top: f32, bottom: f32) void {
         reach.top = @min(reach.top, top);
@@ -246,6 +258,8 @@ pub const Tree = struct {
     marked_count: u32 = 0,
     shapes: []Shape,
     block_next: []u32,
+    /// Of the shapes that each block holds.
+    block_reach: []Reach,
     block_slots: Slots,
     texts: Texts,
     keyed: []Keyed,
@@ -276,6 +290,8 @@ pub const Tree = struct {
         errdefer allocator.free(shapes);
         const block_next = try allocator.alloc(u32, limits.blocks);
         errdefer allocator.free(block_next);
+        const block_reach = try allocator.alloc(Reach, limits.blocks);
+        errdefer allocator.free(block_reach);
         const block_slots: Slots = try .init(allocator, limits.blocks);
         errdefer allocator.free(block_slots.free);
         var texts: Texts = try .init(allocator, limits);
@@ -297,6 +313,7 @@ pub const Tree = struct {
             .marked = marked,
             .shapes = shapes,
             .block_next = block_next,
+            .block_reach = block_reach,
             .block_slots = block_slots,
             .texts = texts,
             .keyed = keyed,
@@ -314,6 +331,7 @@ pub const Tree = struct {
         allocator.free(tree.marked);
         allocator.free(tree.shapes);
         allocator.free(tree.block_next);
+        allocator.free(tree.block_reach);
         allocator.free(tree.block_slots.free);
         tree.texts.deinit(allocator);
         allocator.free(tree.keyed);
