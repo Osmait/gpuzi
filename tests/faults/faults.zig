@@ -294,6 +294,8 @@ test "faults: a window that changes at the wrong moment is drawn again" {
     try run_app(std.testing.allocator);
     const count = fake_driver.driver.window_calls;
     try std.testing.expect(count >= 8);
+    // After the change of size its images have room, so the compositor is told what to show.
+    try std.testing.expect(fake_wayland.compositor.part_count > 0);
     for (0..count) |call| {
         start_again();
         fake_driver.driver.outdated_at = @intCast(call);
@@ -658,7 +660,7 @@ test "faults: a configuration with the same size is answered at once, and nothin
     compositor.configures = true;
     try std.testing.expect(!try is_told_size(&window));
     try std.testing.expectEqual(0, compositor.layer.acknowledged);
-    try window.prepare_commit();
+    try window.prepare_commit(.{ .width = 8, .height = 8 });
     try std.testing.expect(compositor.layer.acknowledged > 0);
 
     // The compositor changes the size after that frame, and then says the same again. Only the
@@ -669,7 +671,7 @@ test "faults: a configuration with the same size is answered at once, and nothin
     compositor.configures = true;
     try std.testing.expect(!try is_told_size(&window));
     try std.testing.expectEqual(0, compositor.layer.acknowledged);
-    try window.prepare_commit();
+    try window.prepare_commit(.{ .width = 8, .height = 8 });
     try std.testing.expect(compositor.layer.acknowledged > 0);
     window.commit();
 

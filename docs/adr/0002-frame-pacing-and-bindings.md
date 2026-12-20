@@ -3,6 +3,8 @@
 Status: proposed, 2026-12-18. Evidence: `s1_s5_window` in the `phase-0` branch.
 Closes: S1, S5, D8.
 
+ADR 0034 changes point 3: one swapchain serves several sizes.
+
 ## Decision
 
 1. Generate the Vulkan and Wayland bindings at build time with vulkan-zig and zig-wayland, pinned to

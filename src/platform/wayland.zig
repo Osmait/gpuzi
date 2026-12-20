@@ -62,6 +62,10 @@ pub const WaylandWindow = struct {
 
     /// In units of the app.
     size: Size,
+    /// The part of its image that the last frame uses, in pixels.
+    part: ?Size = null,
+    /// The same for the one before, which is what is seen if the last one gets lost.
+    part_before: ?Size = null,
     scale_120: u32 = scale_unit,
     /// A configuration that the next commit has to acknowledge.
     serial: ?u32 = null,
@@ -283,7 +287,9 @@ pub const WaylandWindow = struct {
     ///
     /// It tells the newest size, which the app may not have taken from the queue yet. Then the
     /// compositor stretches that one frame, and the next one is right.
-    pub fn prepare_commit(window: *WaylandWindow) !void {
+    ///
+    /// The image may be larger than `drawn`, which is what is shown of it, from the first corner.
+    pub fn prepare_commit(window: *WaylandWindow, drawn: Size) !void {
         // About a frame that is replaced the answer would come with the one of the new frame.
         if (window.frame) |replaced| replaced.destroy();
         window.frame = null;
@@ -293,11 +299,28 @@ pub const WaylandWindow = struct {
         if (window.serial) |serial| window.acknowledge(serial);
         if (window.viewport) |viewport| {
             viewport.setDestination(@intCast(window.size.width), @intCast(window.size.height));
+            show_part(viewport, drawn);
         }
+        window.part_before = window.part;
+        window.part = drawn;
+    }
+
+    fn show_part(viewport: *wp.Viewport, part: Size) void {
+        const width: wl.Fixed = .fromInt(@intCast(part.width));
+        const height: wl.Fixed = .fromInt(@intCast(part.height));
+        viewport.setSource(.fromInt(0), .fromInt(0), width, height);
     }
 
     /// For when the frame was lost after `prepare_commit`. Otherwise its answer would never come.
     pub fn commit(window: *WaylandWindow) void {
+        // Nobody knows which of the two images the compositor has now, and to ask for more than
+        // there is would end the connection. This much is in both.
+        if (window.viewport) |viewport| if (window.part_before) |before| {
+            const part = &window.part.?;
+            part.width = @min(part.width, before.width);
+            part.height = @min(part.height, before.height);
+            show_part(viewport, part.*);
+        };
         window.surface.?.commit();
     }
 

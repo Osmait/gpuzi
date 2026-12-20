@@ -34,7 +34,10 @@ const staging_memory = [_]vk.MemoryPropertyFlags{
 pub const Target = struct {
     image: vk.Image,
     view: vk.ImageView,
+    /// What is drawn, from the first corner.
     size: Size,
+    /// The rest gets the background. Null when there is no rest.
+    whole: ?Size = null,
     after: union(enum) {
         copy_to: vk.Buffer,
         present: struct { wait: vk.Semaphore, signal: vk.Semaphore },
@@ -181,10 +184,9 @@ pub const Renderer = struct {
         background: scene.Color,
         count: u32,
     ) void {
-        const extent: vk.Extent2D = .{ .width = target.size.width, .height = target.size.height };
-        const area: vk.Rect2D = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent };
+        const extent = target.size;
         command.beginRendering(&.{
-            .render_area = area,
+            .render_area = area_of(target.whole orelse extent),
             .layer_count = 1,
             .view_mask = 0,
             .color_attachment_count = 1,
@@ -207,7 +209,7 @@ pub const Renderer = struct {
             .min_depth = 0,
             .max_depth = 1,
         }});
-        command.setScissor(0, &.{area});
+        command.setScissor(0, &.{area_of(extent)});
         if (count > 0) {
             const stage: vk.ShaderStageFlags = .{ .vertex = true };
             command.pushConstants(renderer.layout, stage, 0, @sizeOf([2]f32), &viewport);
@@ -297,6 +299,13 @@ fn multiplied(color: scene.Color) [4]f32 {
         @as(f32, @floatFromInt(color.green)) / 255 * alpha,
         @as(f32, @floatFromInt(color.blue)) / 255 * alpha,
         alpha,
+    };
+}
+
+fn area_of(size: Size) vk.Rect2D {
+    return .{
+        .offset = .{ .x = 0, .y = 0 },
+        .extent = .{ .width = size.width, .height = size.height },
     };
 }
 

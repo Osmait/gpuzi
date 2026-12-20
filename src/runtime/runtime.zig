@@ -122,6 +122,7 @@ pub const App = struct {
         app.target = try .init(app.memory.allocator(), &app.device, .{
             .surface = handles.surface,
             .size = to_pixels(app.window.geometry()),
+            .crops = app.window.viewport != null,
             .primitives_max = limits.primitives_max,
             .glyphs = limits.glyphs,
         });

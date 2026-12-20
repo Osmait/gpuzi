@@ -184,7 +184,7 @@ const SimulatedWindow = struct {
         window.frame_pending = false;
     }
 
-    pub fn prepare_commit(window: *SimulatedWindow) !void {
+    pub fn prepare_commit(window: *SimulatedWindow, _: platform.Size) !void {
         window.frame_pending = true;
     }
 

@@ -21,6 +21,8 @@ pub const GpuSystem = struct {
         "device_lost_recovers",
         "glyph_in_flight_stays",
         "destruction_is_bounded",
+        "window_fits_in_its_image",
+        "image_room_is_bounded",
     };
     pub const Event = union(enum) {
         draw: Text,
@@ -42,7 +44,12 @@ pub const GpuSystem = struct {
         /// not change has to be as complete as it can be after a few frames.
         settle: Text,
     };
-    pub const Options = struct { window: gpu.Size, glyphs: gpu.Glyphs.Limits };
+    pub const Options = struct {
+        window: gpu.Size,
+        /// When the compositor can show a part of an image.
+        side_max: ?u32,
+        glyphs: gpu.Glyphs.Limits,
+    };
     pub const Situation = enum {
         waited_for_gpu,
         taken_while_drawing,
@@ -53,6 +60,7 @@ pub const GpuSystem = struct {
         retired_while_shown,
         creation_failed,
         stale,
+        drew_on_larger_image,
         reclaimed,
         recovered,
         recovery_failed,
@@ -78,6 +86,11 @@ pub const GpuSystem = struct {
     /// Swapchains that nobody draws to any more and that cannot be destroyed yet (A11). Nothing
     /// else is destroyed while the GPU works. Written here again on purpose.
     const pending_destructions_max = 7;
+    const side_small_max = 4;
+    const side_window_max = 500;
+    /// What an image may have over what the window needs. Written here again on purpose.
+    const room_least = 192;
+
     /// For a text that stays the same: it loses room to old frames, or brings its glyphs little by
     /// little.
     const frames_to_settle_max = 20;
@@ -98,6 +111,7 @@ pub const GpuSystem = struct {
 
     schedule: gpu.FrameSchedule,
     window: gpu.Size,
+    side_max: ?u32,
     frames: std.ArrayList(Frame) = .empty,
     /// The size of each swapchain that exists.
     swapchains: [gpu.swapchains_max]?gpu.Size = @splat(null),
@@ -109,12 +123,16 @@ pub const GpuSystem = struct {
     situations: *std.EnumArray(Situation, u64),
 
     pub fn random_options(prng: *stdx.Prng) Options {
-        return .{ .window = random_size(prng), .glyphs = GlyphModel.random_limits(prng) };
+        return .{
+            .window = random_size(prng, side_small_max),
+            .glyphs = GlyphModel.random_limits(prng),
+            .side_max = if (prng.chance(50)) prng.between(side_window_max, 600) else null,
+        };
     }
 
-    fn random_size(prng: *stdx.Prng) gpu.Size {
+    fn random_size(prng: *stdx.Prng, most: u32) gpu.Size {
         if (prng.chance(5)) return .{ .width = 0, .height = prng.below(3) };
-        return .{ .width = prng.between(1, 4), .height = prng.between(1, 4) };
+        return .{ .width = prng.between(1, most), .height = prng.between(1, most) };
     }
 
     pub fn init(
@@ -122,15 +140,20 @@ pub const GpuSystem = struct {
         options: Options,
         situations: *std.EnumArray(Situation, u64),
     ) !GpuSystem {
+        var schedule: gpu.FrameSchedule = .init(options.window);
+        schedule.side_max = options.side_max;
         return .{
             .glyphs = try .init(arena, options.glyphs, situations),
-            .schedule = .init(options.window),
+            .schedule = schedule,
             .window = options.window,
+            .side_max = options.side_max,
             .situations = situations,
         };
     }
 
-    pub fn random_event(_: *const GpuSystem, prng: *stdx.Prng) Event {
+    pub fn random_event(system: *const GpuSystem, prng: *stdx.Prng) Event {
+        // Without room the sizes have to repeat.
+        const most: u32 = if (system.side_max == null) side_small_max else side_window_max;
         return switch (prng.below(100)) {
             0...32 => .{ .draw = .random(prng) },
             33 => .device_lost,
@@ -138,7 +161,7 @@ pub const GpuSystem = struct {
                 .{ .device_lost_while_drawing = .random(prng) }
             else
                 .recovery_fails,
-            35...49 => .{ .resize = random_size(prng) },
+            35...49 => .{ .resize = random_size(prng, most) },
             50...62 => .gpu_finishes,
             63...74 => .compositor_takes,
             75...77 => .compositor_drops,
@@ -221,7 +244,8 @@ pub const GpuSystem = struct {
                     system.situations.getPtr(.creation_failed).* += 1;
                     return;
                 }
-                system.swapchains[request.index] = system.window;
+                try system.check_room(request.size);
+                system.swapchains[request.index] = request.size;
                 system.newest = request.index;
                 system.schedule.swapchain_created(request.index);
                 system.note_retired(request.old);
@@ -231,6 +255,8 @@ pub const GpuSystem = struct {
             },
             .draw => |frame| {
                 try system.check_draw(frame);
+                const image = system.swapchains[frame.swapchain].?;
+                if (!std.meta.eql(image, system.window)) system.note(.drew_on_larger_image);
                 // The app gave up, so this same frame is still to be drawn.
                 if (!try system.glyphs.draw(text, frame.slot)) return;
                 try system.frames.append(arena, .{
@@ -245,7 +271,7 @@ pub const GpuSystem = struct {
     fn check_draw(system: *const GpuSystem, frame: gpu.Frame) !void {
         if (system.lost) return error.UsedLostDevice;
         const size = system.swapchains[frame.swapchain] orelse return error.DrewWithoutSwapchain;
-        if (!std.meta.eql(size, system.window)) return error.DrewWithWrongSize;
+        try system.check_room(size);
         if (frame.swapchain != system.newest) return error.DrewOnRetiredSwapchain;
         var waiting: u32 = 0;
         for (system.frames.items) |other| {
@@ -253,6 +279,21 @@ pub const GpuSystem = struct {
             waiting += @intFromBool(other.place == .waiting);
         }
         if (waiting >= 2) return error.TooManyFramesWaiting;
+    }
+
+    /// The whole window has to be in the image. What is left over is memory that nobody uses.
+    fn check_room(system: *const GpuSystem, image: gpu.Size) !void {
+        const window = system.window;
+        if (system.side_max) |side_max| {
+            if (image.width > side_max or image.height > side_max) return error.ImageTooLarge;
+        } else if (!std.meta.eql(image, window)) return error.DrewWithWrongSize;
+        for ([_][2]u32{
+            .{ image.width, window.width },
+            .{ image.height, window.height },
+        }) |side| {
+            if (side[0] < side[1]) return error.DrewWithWrongSize;
+            if (side[0] > side[1] + @max(room_least, side[1])) return error.TooMuchRoom;
+        }
     }
 
     /// The fences and the images are gone. The compositor still has what it was given.
@@ -276,6 +317,7 @@ pub const GpuSystem = struct {
         try system.glyphs.forget();
         if (!works) return system.note(.recovery_failed);
         system.schedule.recovered();
+        system.schedule.side_max = system.side_max;
         system.lost = false;
         system.note(.recovered);
         for (system.frames.items) |frame| {
@@ -289,12 +331,15 @@ pub const GpuSystem = struct {
         if (system.attempt_count < attempts_max) return error.GaveUpTooSoon;
         system.note(.gave_up);
         try system.glyphs.forget();
+        const side_max = system.side_max;
         system.* = .{
             .schedule = .init(system.window),
             .window = system.window,
+            .side_max = side_max,
             .glyphs = system.glyphs,
             .situations = system.situations,
         };
+        system.schedule.side_max = side_max;
     }
 
     fn note(system: *GpuSystem, situation: Situation) void {

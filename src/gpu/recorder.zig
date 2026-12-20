@@ -72,6 +72,10 @@ pub const Recorder = struct {
         recorder.schedule.resize(size);
     }
 
+    pub fn frame_size(recorder: *const Recorder) Size {
+        return recorder.schedule.window;
+    }
+
     pub fn taken(recorder: *Recorder) void {
         recorder.schedule.taken();
     }
@@ -134,7 +138,7 @@ pub const Recorder = struct {
         try recorder.glyphs.check_drawn(content);
         @memcpy(recorder.primitives[0..content.len], content);
         recorder.count = @intCast(content.len);
-        recorder.size = recorder.schedule.window;
+        recorder.size = recorder.frame_size();
         recorder.schedule.submitted(frame);
         recorder.glyphs.submitted(frame.slot);
         if (recorder.trouble_count > 0) {

@@ -66,6 +66,8 @@ pub const Window = struct {
         /// The `wl_surface`. It must outlive the window.
         surface: *anyopaque,
         size: Size,
+        /// The compositor can show only a part of an image, which is `frame_size`.
+        crops: bool = false,
         primitives_max: u32,
         glyphs: Glyphs.Limits = .{},
     };
@@ -83,6 +85,7 @@ pub const Window = struct {
             .schedule = .init(limited(device, options.size)),
             .glyphs = glyphs,
         };
+        window.allow_room();
         try window.create_objects();
         return window;
     }
@@ -156,7 +159,18 @@ pub const Window = struct {
         try window.device.reopen();
         try window.create_objects();
         window.schedule.recovered();
+        window.allow_room();
         window.schedule.resize(limited(window.device, window.options.size));
+    }
+
+    /// Another device may have another limit.
+    fn allow_room(window: *Window) void {
+        window.schedule.side_max = if (window.options.crops) window.device.side_max else null;
+    }
+
+    /// The part of its image that the next frame draws, from the first corner.
+    pub fn frame_size(window: *const Window) Size {
+        return window.schedule.window;
     }
 
     pub fn resize(window: *Window, size: Size) void {
@@ -195,7 +209,7 @@ pub const Window = struct {
             .give_up => return error.DeviceLost,
             .create_swapchain => |request| {
                 const old = if (request.old) |index| window.swapchains[index].handle else .null;
-                window.create_swapchain(request.index, old) catch |failure| {
+                window.create_swapchain(request.index, request.size, old) catch |failure| {
                     window.schedule.swapchain_failed();
                     return failure;
                 };
@@ -243,7 +257,8 @@ pub const Window = struct {
         try window.renderer.?.draw(frame.slot, .{
             .image = image.handle,
             .view = image.view,
-            .size = swapchain.size,
+            .size = window.frame_size(),
+            .whole = swapchain.size,
             .after = .{ .present = .{
                 .wait = window.acquired[frame.slot],
                 .signal = image.rendered,
@@ -363,7 +378,12 @@ pub const Window = struct {
         return acquired.image_index;
     }
 
-    fn create_swapchain(window: *Window, index: u32, old: vk.SwapchainKHR) !void {
+    fn create_swapchain(
+        window: *Window,
+        index: u32,
+        size: Size,
+        old: vk.SwapchainKHR,
+    ) !void {
         const device = window.device;
         const swapchain = &window.swapchains[index];
         assert(swapchain.handle == .null);
@@ -377,7 +397,6 @@ pub const Window = struct {
         else
             @min(images_max, capabilities.max_image_count);
         const wanted: u32 = if (window.can_replace()) images_replacing else images_wanted;
-        const size = window.schedule.window;
         errdefer window.destroy_swapchain(swapchain);
         swapchain.size = size;
         swapchain.handle = try device.handle.createSwapchainKHR(&.{

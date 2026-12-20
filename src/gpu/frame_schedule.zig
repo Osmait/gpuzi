@@ -34,7 +34,7 @@ pub const Step = union(enum) {
     /// Nothing to do until the window, the GPU or the compositor say something.
     wait,
     /// Answer with `swapchain_created` or `swapchain_failed`.
-    create_swapchain: struct { index: u32, old: ?u32 },
+    create_swapchain: struct { index: u32, old: ?u32, size: Size },
     /// Answer with `submitted`, or with `swapchain_stale` if it could not be drawn.
     draw: Frame,
     /// The device is lost. Say `recovery_started`, create everything again and say `recovered`.
@@ -53,6 +53,11 @@ const Swapchain = struct {
 
 pub const FrameSchedule = struct {
     window: Size,
+    /// The longest side of an image, when the window can show only a part of it. Null when it
+    /// shows all of it, and then each size needs its own images.
+    side_max: ?u32 = null,
+    /// The window changed its size once, so it will probably do it again.
+    has_resized: bool = false,
     swapchains: [swapchains_max]Swapchain = @splat(.{}),
     current: ?u32 = null,
     /// The swapchain that each slot is drawing to, until the GPU finishes.
@@ -68,6 +73,9 @@ pub const FrameSchedule = struct {
     }
 
     pub fn resize(schedule: *FrameSchedule, window: Size) void {
+        if (schedule.current != null and !std.meta.eql(schedule.window, window)) {
+            schedule.has_resized = true;
+        }
         schedule.window = window;
     }
 
@@ -82,16 +90,41 @@ pub const FrameSchedule = struct {
         if (schedule.waiting_count == frames_in_flight) return .wait;
         if (schedule.slots[schedule.slot_next] != null) return .wait;
         if (schedule.current) |index| {
-            if (std.meta.eql(schedule.swapchains[index].size, schedule.window)) {
+            if (schedule.fits(schedule.swapchains[index].size)) {
                 return .{ .draw = .{ .slot = schedule.slot_next, .swapchain = index } };
             }
         }
         for (schedule.swapchains, 0..) |swapchain, index| {
             if (swapchain.state != .free) continue;
-            const old = schedule.current;
-            return .{ .create_swapchain = .{ .index = @intCast(index), .old = old } };
+            return .{ .create_swapchain = .{
+                .index = @intCast(index),
+                .old = schedule.current,
+                .size = schedule.image_size(),
+            } };
         }
         return .wait;
+    }
+
+    /// Creating images takes longer than drawing them, so while somebody pulls from a corner they
+    /// have room for the next sizes (ADR 0034). Most windows never change, and get no more than
+    /// what they need.
+    fn image_size(schedule: *const FrameSchedule) Size {
+        const window = schedule.window;
+        const side_max = schedule.side_max orelse return window;
+        if (!schedule.has_resized) return window;
+        return .{
+            .width = @max(window.width, @min(side_max, with_room(window.width))),
+            .height = @max(window.height, @min(side_max, with_room(window.height))),
+        };
+    }
+
+    /// Whether an image is enough for the window, and not so large that it wastes memory.
+    fn fits(schedule: *const FrameSchedule, image: Size) bool {
+        const window = schedule.window;
+        if (schedule.side_max == null) return std.meta.eql(image, window);
+        if (image.width < window.width or image.height < window.height) return false;
+        return image.width <= with_room(window.width) + 2 * room_step(window.width) and
+            image.height <= with_room(window.height) + 2 * room_step(window.height);
     }
 
     pub fn swapchain_created(schedule: *FrameSchedule, index: u32) void {
@@ -100,7 +133,7 @@ pub const FrameSchedule = struct {
         assert(schedule.swapchains[index].state == .free);
         assert(schedule.swapchains[index].frames_held == 0);
         schedule.retire_current();
-        schedule.swapchains[index] = .{ .state = .current, .size = schedule.window };
+        schedule.swapchains[index] = .{ .state = .current, .size = schedule.image_size() };
         schedule.current = index;
     }
 
@@ -160,7 +193,8 @@ pub const FrameSchedule = struct {
         schedule.recovery_count += 1;
     }
 
-    /// Everything was created again, and nothing of what existed before is left.
+    /// Everything was created again, and nothing of what existed before is left. The caller says
+    /// the `side_max` of the new device.
     pub fn recovered(schedule: *FrameSchedule) void {
         assert(schedule.lost);
         schedule.* = .{
@@ -196,6 +230,45 @@ pub const FrameSchedule = struct {
         return null;
     }
 };
+
+/// At most a quarter of the side, unless it is a short one.
+fn room_step(side: u32) u32 {
+    assert(side > 0);
+    const power = std.math.ceilPowerOfTwoAssert(u32, side);
+    return @max(64, power / 8);
+}
+
+fn with_room(side: u32) u32 {
+    return std.mem.alignForward(u32, side, room_step(side));
+}
+
+test "frame schedule: a window that grows little by little creates images a few times" {
+    const steps = 80;
+    for ([_]?u32{ null, 2_000 }, [_]u32{ steps, 5 }) |side_max, created_max| {
+        var schedule: FrameSchedule = .init(.{ .width = 640, .height = 480 });
+        schedule.side_max = side_max;
+        var created_count: u32 = 0;
+        for (0..steps) |step| {
+            const more: u32 = @intCast(step * 8);
+            schedule.resize(.{ .width = 640 + more, .height = 480 });
+            switch (schedule.next()) {
+                .draw => {},
+                .create_swapchain => |request| {
+                    // The first images are for a window that nobody has touched.
+                    if (created_count == 0) try std.testing.expectEqual(640, request.size.width);
+                    try std.testing.expect(request.size.width >= 640 + more);
+                    try std.testing.expect(request.size.width <= side_max orelse 640 + more);
+                    schedule.swapchain_created(request.index);
+                    while (schedule.reclaim()) |_| {}
+                    created_count += 1;
+                },
+                else => return error.TestUnexpectedResult,
+            }
+        }
+        try std.testing.expect(created_count <= created_max);
+        try std.testing.expect(created_count > 1);
+    }
+}
 
 test "frame schedule: two frames may wait, and no more" {
     var schedule: FrameSchedule = .init(.{ .width = 10, .height = 10 });

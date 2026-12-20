@@ -67,6 +67,9 @@ The frame callback of the compositor sets the pace: one frame for each refresh (
 that changes something does not wait behind a frame that has not been shown yet. Its answer takes the place of
 that frame, once for each refresh (ADR 0032).
 
+A window that changes its size asks for images with room for the next sizes, and the compositor shows the
+part that is drawn (ADR 0034).
+
 ## From a key to the app
 
 1. `Keyboard` hears the place of the key. `Keymap` turns it into a stroke, for shortcuts, and a text, with

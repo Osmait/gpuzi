@@ -34,7 +34,7 @@ pub const ReplayWindow = struct {
         window.queue.push(window.turns.time_last_ns, .close_requested);
     }
 
-    pub fn prepare_commit(window: *ReplayWindow) !void {
+    pub fn prepare_commit(window: *ReplayWindow, _: platform.Size) !void {
         window.commit_count += 1;
     }
 

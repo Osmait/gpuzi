@@ -69,6 +69,11 @@ pub const Compositor = struct {
     closes_at_once: bool = false,
     /// What the app asked for its layer: the four numbers of the requests that matter.
     layer: LayerAsked = .{},
+    /// Width and height of the last image that was shown, and of the part of it to show.
+    image: ?[2]u32 = null,
+    part: ?[2]u32 = null,
+    /// How many frames showed only a part of their image.
+    part_count: u32 = 0,
 
     pub fn alive_count() u32 {
         var count: u32 = 0;
@@ -95,6 +100,7 @@ const no_states: [3]u64 = @splat(0);
 
 /// Also called when the fake driver presents, because that is what a real one does.
 pub fn commit() void {
+    check_part();
     if (compositor.commit_count == 0) compositor.configures = true;
     compositor.commit_count += 1;
     compositor.rounds = 0;
@@ -102,6 +108,14 @@ pub fn commit() void {
         compositor.width = 300;
         compositor.configures = true;
     }
+}
+
+/// A real compositor ends the connection when the part leaves the image.
+fn check_part() void {
+    const image = compositor.image orelse return;
+    const part = compositor.part orelse return;
+    if (part[0] > image[0] or part[1] > image[1]) blame("wp_viewport");
+    if (part[0] < image[0] or part[1] < image[1]) compositor.part_count += 1;
 }
 
 pub fn create(name: []const u8) *Proxy {
@@ -348,6 +362,11 @@ export fn wl_proxy_marshal_array_flags(
         // The new object, its surface, the screen and the depth.
         compositor.layer.has_output = arguments.?[2].pointer != null;
         compositor.layer.depth = arguments.?[3].number;
+    }
+    const set_source = 1;
+    if (std.mem.eql(u8, proxy.name, "wp_viewport") and opcode == set_source) {
+        // With eight bits after the point.
+        compositor.part = .{ arguments.?[2].number >> 8, arguments.?[3].number >> 8 };
     }
     typist.hear(proxy, opcode, arguments);
     const surface_commit = 6;

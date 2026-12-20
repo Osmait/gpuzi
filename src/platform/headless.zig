@@ -6,6 +6,7 @@ const stdx = @import("stdx");
 const Event = @import("event.zig").Event;
 const EventQueue = @import("event.zig").EventQueue;
 const Geometry = @import("event.zig").Geometry;
+const Size = @import("event.zig").Size;
 const Patience = @import("sources.zig").Patience;
 const Writing = @import("writing.zig").Writing;
 const assert = stdx.assert;
@@ -82,7 +83,7 @@ pub const HeadlessWindow = struct {
         return deadline_ns;
     }
 
-    pub fn prepare_commit(window: *HeadlessWindow) !void {
+    pub fn prepare_commit(window: *HeadlessWindow, _: Size) !void {
         window.frame_pending = true;
         window.commit_count += 1;
     }
@@ -103,7 +104,7 @@ test "headless: the script arrives in order and the run ends" {
     try window.init(&queue, .{ .geometry = size, .script = &script });
     defer window.deinit();
     try std.testing.expectEqual(0, queue.pop().?.time_ns);
-    try window.prepare_commit();
+    try window.prepare_commit(size.size);
     try window.wait(.{});
     try std.testing.expectEqual(.frame_taken, std.meta.activeTag(queue.pop().?.event));
     try std.testing.expectEqual(7, queue.pop().?.time_ns);

@@ -259,7 +259,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 .geometry = loop.geometry,
                 .glyphs = &loop.target.glyphs,
             }, loop.content);
-            try loop.window.prepare_commit();
+            const drawn = loop.target.frame_size();
+            try loop.window.prepare_commit(.{ .width = drawn.width, .height = drawn.height });
             loop.frame_pending = true;
             const items = loop.content.items();
             const shown = try loop.target.finish(started, loop.background, items);

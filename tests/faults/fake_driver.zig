@@ -55,6 +55,8 @@ pub const Driver = struct {
     owners: [objects_max]u32 = @splat(0),
     /// The side of an image, and the bytes of a buffer.
     sizes: [objects_max]u32 = @splat(0),
+    /// Of the images of each swapchain.
+    extents: [objects_max]vk.Extent2D = @splat(.{ .width = 0, .height = 0 }),
     /// Which images got something from a buffer.
     copied: [objects_max]bool = @splat(false),
     /// Number 0 is the null handle.
@@ -299,6 +301,7 @@ fn creates(comptime name: []const u8, comptime Function: type) Entry {
             out.* = Driver.create(Handle, owner_number(owner));
             const size = &driver.sizes[to_number(out.*)];
             if (Handle == vk.Image) size.* = info.extent.width;
+            if (Handle == vk.SwapchainKHR) driver.extents[to_number(out.*)] = info.image_extent;
             if (Handle == vk.Buffer) size.* = @intCast(info.size);
             return result;
         }
@@ -715,6 +718,8 @@ fn present(
     const result = Driver.may_be_outdated(name);
     if (result != .success) return result;
     driver.present_count += 1;
+    const extent = driver.extents[to_number(info.p_swapchains[0])];
+    fake_wayland.compositor.image = .{ extent.width, extent.height };
     fake_wayland.commit();
     return result;
 }

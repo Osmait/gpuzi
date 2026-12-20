@@ -175,7 +175,7 @@ const SimulatedWindow = struct {
         if (window.queue.count > 0 and patience.timeout_ms != 0) window.slept_with_work = true;
     }
 
-    pub fn prepare_commit(_: *SimulatedWindow) !void {}
+    pub fn prepare_commit(_: *SimulatedWindow, _: platform.Size) !void {}
 
     pub fn commit(_: *SimulatedWindow) void {}
 
