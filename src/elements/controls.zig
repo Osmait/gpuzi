@@ -314,6 +314,115 @@ pub const RadioGroup = struct {
     }
 };
 
+/// A number between two others, in steps. The arrows move it one step, page up and page down ten,
+/// and home and end to the ends. A press on it puts the value there, and it follows the pointer
+/// while the button is held.
+pub const Slider = struct {
+    pub const Context = core.Context(Slider);
+
+    state: struct {
+        value: f32 = 0,
+        min: f32 = 0,
+        max: f32 = 1,
+        /// Zero is no steps.
+        step: f32 = 0,
+        /// Run after the value changed.
+        on_change: ?core.Handler = null,
+        enabled: bool = true,
+    } = .{},
+    data: struct {
+        width: f32 = 200,
+        theme: Theme = .{},
+    } = .{},
+
+    pub fn deinit(slider: *Slider) void {
+        slider.* = undefined;
+    }
+
+    /// Kept between the ends and on a step.
+    fn put(slider: *Slider, context: *Context, wanted: f32) void {
+        const state = &slider.state;
+        assert(state.min < state.max);
+        assert(state.step >= 0);
+        if (!state.enabled or !std.math.isFinite(wanted)) return;
+        var value = std.math.clamp(wanted, state.min, state.max);
+        if (state.step > 0) {
+            const steps = @round((value - state.min) / state.step);
+            value = @min(state.max, state.min + steps * state.step);
+        }
+        if (value == state.value) return;
+        state.value = value;
+        context.notify();
+        if (state.on_change) |handler| context.tell(handler);
+    }
+
+    pub fn act(slider: *Slider, context: *Context, action: ControlAction) void {
+        const state = slider.state;
+        const step = if (state.step > 0) state.step else (state.max - state.min) / 100;
+        slider.put(context, switch (action) {
+            .previous => state.value - step,
+            .next => state.value + step,
+            .page_previous => state.value - 10 * step,
+            .page_next => state.value + 10 * step,
+            .first => state.min,
+            .last => state.max,
+            .close => return,
+        });
+    }
+
+    pub fn dragged(slider: *Slider, context: *Context, where: core.Dragged) void {
+        const state = slider.state;
+        slider.put(context, state.min + where.fraction_x() * (state.max - state.min));
+    }
+
+    pub fn describe(slider: *const Slider, context: *const Context, builder: *core.Builder) !void {
+        const theme = &slider.data.theme;
+        const state = slider.state;
+        const width = slider.data.width;
+        const knob = theme.mark;
+        const done = (state.value - state.min) / (state.max - state.min);
+        try builder.open(.{
+            .key = key,
+            .style = .{ .width = .{ .points = width }, .height = .{ .points = knob } },
+            .pointer = if (state.enabled) .pointer else .default,
+            .keys = if (state.enabled) &.{
+                .takes_focus = true,
+                .answers = context.answers(ControlAction, ControlAction.all, .act),
+                .on_drag = context.on_drag(.dragged),
+            } else null,
+        });
+        const track = knob / 4;
+        const middle = (knob - track) / 2;
+        try builder.leaf(.{
+            .style = absolute(0, middle, width, track),
+            .fill = theme.surface,
+            .radius = track / 2,
+        });
+        try builder.leaf(.{
+            .style = absolute(0, middle, width * done, track),
+            .fill = if (state.enabled) theme.accent else theme.disabled,
+            .radius = track / 2,
+        });
+        try builder.leaf(.{
+            .style = absolute((width - knob) * done, 0, knob, knob),
+            .fill = theme.text.color,
+            .radius = knob / 2,
+            .border_width = 2,
+            .border_color = if (builder.has_focus(key)) theme.focus else theme.surface,
+        });
+        builder.close();
+    }
+};
+
+fn absolute(x: f32, y: f32, width: f32, height: f32) layout.Style {
+    return .{
+        .position = .absolute,
+        .inset = .{ .left = .{ .points = x }, .top = .{ .points = y } },
+        .width = .{ .points = width },
+        .height = .{ .points = height },
+    };
+}
+
 /// How much of something is done, from 0 to 1. It only shows, so it is not an entity.
 pub const ProgressBar = struct {
     done: f32,

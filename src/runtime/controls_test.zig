@@ -23,6 +23,7 @@ const Page = struct {
         check_box: core.Entity(elements.CheckBox),
         switch_: core.Entity(elements.Switch),
         radio: core.Entity(elements.RadioGroup),
+        slider: core.Entity(elements.Slider),
         pressed: u32 = 0,
         changed: u32 = 0,
     },
@@ -42,6 +43,7 @@ const Page = struct {
         try builder.leaf(.{ .view = page.state.switch_.view() });
         try builder.leaf(.{ .view = page.state.radio.view() });
         try elements.ProgressBar.add(.{ .done = 0.5, .width = 40 }, builder);
+        try builder.leaf(.{ .view = page.state.slider.view() });
         builder.close();
     }
 };
@@ -62,6 +64,7 @@ const Case = struct {
                 .of(elements.CheckBox, 1),
                 .of(elements.Switch, 1),
                 .of(elements.RadioGroup, 1),
+                .of(elements.Slider, 1),
             },
             .limits = .{ .nodes = 64, .text_size = 256, .glyphs = 256, .keys = 8 },
             .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
@@ -88,11 +91,16 @@ const Case = struct {
             .options = &.{ "Low", "Mid", "High" },
             .theme = theme,
         } });
+        const slider = try store.create(elements.Slider, .{
+            .state = .{ .value = 50, .min = 0, .max = 100, .step = 5 },
+            .data = .{ .width = 100, .theme = theme },
+        });
         const page = try store.create(Page, .{ .state = .{
             .button = button,
             .check_box = check_box,
             .switch_ = switch_,
             .radio = radio,
+            .slider = slider,
         } });
         inline for (.{ "check_box", "switch_", "radio" }) |name| {
             var lease = store.lease(@field(store.read(page).?.state, name)).?;
@@ -239,4 +247,34 @@ test "controls: what cannot be used now takes neither the focus nor clicks" {
     try case.click(10, 11);
     try case.run(&.{ key("tab"), key("space") });
     try case.expect(.{ .pressed = 0, .check_box = true, .switch_ = false, .changed = 1 });
+}
+
+test "controls: a slider moves by steps with keys, and follows the mouse while it is held" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const slider = case.page_state().slider;
+    const tab = key("tab");
+    try case.run(&.{ tab, tab, tab, tab, tab, key("right"), key("right"), key("left") });
+    try expect_equal(55, case.ui.store.read(slider).?.state.value);
+    try case.run(&.{ key("page_down"), key("home") });
+    try expect_equal(0, case.ui.store.read(slider).?.state.value);
+    try case.run(&.{ key("end"), key("right") });
+    try expect_equal(100, case.ui.store.read(slider).?.state.value);
+    // Under the bar of progress, which is 6 tall. A press puts the value, and so does each move,
+    // also beyond its ends, until the button is let go.
+    const y = 134 + 9;
+    try case.run(&.{
+        .{ .pointer_entered = .{ .x = 31, .y = y } },
+        .{ .button_pressed = .left },
+        .{ .button_released = .left },
+    });
+    try expect_equal(30, case.ui.store.read(slider).?.state.value);
+    try case.run(&.{
+        .{ .pointer_entered = .{ .x = 31, .y = y } },
+        .{ .button_pressed = .left },
+        .{ .pointer_moved = .{ .x = 300, .y = 2 } },
+        .{ .button_released = .left },
+        .{ .pointer_moved = .{ .x = 10, .y = y } },
+    });
+    try expect_equal(100, case.ui.store.read(slider).?.state.value);
 }

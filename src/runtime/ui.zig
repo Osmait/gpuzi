@@ -40,6 +40,8 @@ pub const Ui = struct {
     pressed: ?core.Handler = null,
     /// The text where the button went down, while it is held.
     pointing: ?core.ElementId = null,
+    /// What hears the pointer while the button is held, such as a slider.
+    dragging: ?core.ElementId = null,
     last_press: LastPress = .{},
     clipboard: ?platform.Clipboard = null,
 
@@ -327,19 +329,29 @@ pub const Ui = struct {
                 if (event.state.pointer) |point| {
                     ui.frame.press_focus(point.x, point.y);
                     ui.press_text(point, event);
+                    // Text that is pointed at is not dragged as well.
+                    ui.dragging = null;
+                    if (ui.pointing == null) ui.dragging = ui.frame.dragged_at(point.x, point.y);
+                    ui.drag(point, .press);
                 }
             },
             .button_released => |button| if (button == .left) {
                 ui.pointing = null;
+                if (event.state.pointer) |point| ui.drag(point, .release);
+                ui.dragging = null;
                 ui.release(event.state);
             },
-            .pointer_moved => |point| if (ui.pointing) |id| {
-                ui.point_text(id, point, .{ .offset = 0, .what = .drag, .extends = true });
+            .pointer_moved => |point| {
+                if (ui.pointing) |id| {
+                    ui.point_text(id, point, .{ .offset = 0, .what = .drag, .extends = true });
+                }
+                ui.drag(point, .drag);
             },
             // What was held is cancelled, not finished.
             .pointer_left, .reset => {
                 ui.pressed = null;
                 ui.pointing = null;
+                ui.dragging = null;
                 if (event.input == .reset) ui.frame.end_composition();
             },
             .focus_lost => ui.frame.end_composition(),
@@ -439,6 +451,12 @@ pub const Ui = struct {
         pointed.offset = found.offset;
         var handler = found.handler;
         handler.argument = @bitCast(pointed);
+        _ = ui.store.dispatch(handler);
+    }
+
+    fn drag(ui: *Ui, point: platform.Point, what: core.Dragged.What) void {
+        const id = ui.dragging orelse return;
+        const handler = ui.frame.drag(id, point.x, point.y, what) orelse return;
         _ = ui.store.dispatch(handler);
     }
 

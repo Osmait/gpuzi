@@ -7,6 +7,7 @@ pub const Editor = @import("editor.zig").Editor;
 pub const Line = @import("line.zig").Line;
 pub const ProgressBar = @import("controls.zig").ProgressBar;
 pub const RadioGroup = @import("controls.zig").RadioGroup;
+pub const Slider = @import("controls.zig").Slider;
 pub const Switch = @import("controls.zig").Switch;
 pub const TextAction = @import("text_field.zig").TextAction;
 pub const TextField = @import("text_field.zig").TextField;

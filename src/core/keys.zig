@@ -4,6 +4,7 @@
 //! are described. The focus is only on one of the list that the user is looking at.
 
 const std = @import("std");
+const scene = @import("scene");
 const stdx = @import("stdx");
 const Action = @import("shortcuts.zig").Action;
 const Function = @import("handler.zig").Function;
@@ -25,6 +26,42 @@ pub const Keys = struct {
     answers: ?Answers = null,
     /// What is written here is never recorded, only how long it is. For a password.
     is_private: bool = false,
+    /// Gets the press of the left button over the element, each move while it is held, also far
+    /// from it, and letting it go: a function that takes a `Dragged`. For a slider.
+    on_drag: ?Handler = null,
+};
+
+/// Where the pointer is, as a part of the width and of the height of the element, and what the
+/// button did. Outside of the element it is still a part from 0 to 1, of the nearest edge.
+pub const Dragged = packed struct(u64) {
+    /// From 0 at the left to `whole` at the right.
+    x: u16,
+    /// From 0 at the top to `whole` at the bottom.
+    y: u16,
+    what: What,
+    _: u24 = 0,
+
+    pub const whole = std.math.maxInt(u16);
+
+    pub const What = enum(u8) { press, drag, release };
+
+    pub fn of(box: scene.Rect, x: f32, y: f32, what: What) Dragged {
+        return .{ .x = part(x - box.x, box.width), .y = part(y - box.y, box.height), .what = what };
+    }
+
+    pub fn fraction_x(dragged: Dragged) f32 {
+        return @as(f32, @floatFromInt(dragged.x)) / whole;
+    }
+
+    pub fn fraction_y(dragged: Dragged) f32 {
+        return @as(f32, @floatFromInt(dragged.y)) / whole;
+    }
+
+    fn part(distance: f32, length: f32) u16 {
+        if (!(length > 0)) return 0;
+        const fraction = std.math.clamp(distance / length, 0, 1);
+        return @intFromFloat(@round(fraction * whole));
+    }
 };
 
 /// A place between two letters of a text, and what the button did there.

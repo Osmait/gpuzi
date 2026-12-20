@@ -14,6 +14,7 @@ const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Action = @import("shortcuts.zig").Action;
+const Dragged = @import("keys.zig").Dragged;
 const ElementId = @import("keys.zig").ElementId;
 const Focus = @import("keys.zig").Focus;
 const Handler = @import("handler.zig").Handler;
@@ -742,6 +743,26 @@ pub const Frame = struct {
         const node = frame.node_of(id) orelse return null;
         const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
         return if (keys.on_point == null) null else id;
+    }
+
+    /// The element under a point that wants to hear the pointer while the button is held.
+    pub fn dragged_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
+        const area = frame.area_at(x, y) orelse return null;
+        if (area.stop == none) return null;
+        const id = frame.stops_shown()[area.stop].id;
+        const node = frame.node_of(id) orelse return null;
+        const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
+        return if (keys.on_drag == null) null else id;
+    }
+
+    /// Who wants to hear where the pointer is, with where it is in the element now. The element
+    /// may be one frame ahead of what is seen, or gone.
+    pub fn drag(frame: *const Frame, id: ElementId, x: f32, y: f32, what: Dragged.What) ?Handler {
+        const node = frame.node_of(id) orelse return null;
+        const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
+        var handler = keys.on_drag orelse return null;
+        handler.argument = @bitCast(Dragged.of(frame.bounds_of(node), x, y, what));
+        return handler;
     }
 
     /// Which place of its text is closest to a point, which may be outside of it, and who wants to
