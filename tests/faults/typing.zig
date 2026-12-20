@@ -2,10 +2,12 @@
 
 const std = @import("std");
 const gpuzi = @import("gpuzi");
+const stdx = @import("stdx");
 const fake_driver = @import("fake_driver.zig");
 const fake_system = @import("fake_system.zig");
 const fake_typist = @import("fake_typist.zig");
 const calls = &@import("calls.zig").calls;
+const assert = stdx.assert;
 
 /// Enough for the texts of the typist and not for `text_long`.
 const clipboard_bytes_max = 16;
@@ -14,16 +16,22 @@ const text_selected = "exactly sixteen!";
 const text_long = "seventeen letters";
 
 /// Everything that the app should hear, in order: what is written, and what is pasted between < >.
-/// A dot is a key that repeats what it wrote.
+/// A dot is a key that repeats what it wrote. Between [ ] is what an input method composes, with a
+/// bar where the caret is, or two around what is being chosen.
+/// The plus is a long text.
 const story =
     "a..á" ++
     "<copied here>" ++ "a" ++ "<copied here>" ++ "<exactly sixteen!>" ++ "<from outside>" ++
     "<too_slow>" ++ "<nothing>" ++ "<nothing>" ++
-    "a" ++ "<more>" ++ "a" ++ "aф.";
+    "a" ++ "<more>" ++ "a" ++ "aф." ++
+    "[に|ほ|]" ++ "[に|ほ|]" ++ "日本" ++ "[||ご]" ++ "#" ++ "+" ++ "[||]" ++ "[x||]" ++ "[||]";
+
+/// What is left of it when it is cut between two letters.
+const long_size = 3_071;
 
 pub const Typing = struct {
     clipboard: gpuzi.Clipboard,
-    heard: [256]u8 = undefined,
+    heard: [512]u8 = undefined,
     heard_size: u32 = 0,
     /// The last thing that could not be copied.
     failure: ?anyerror = null,
@@ -31,6 +39,9 @@ pub const Typing = struct {
     long_refused: u32 = 0,
     focus_gained: u32 = 0,
     focus_lost: u32 = 0,
+    /// Another field each time that a text of an input method arrives whole.
+    session: u32 = 0,
+    written_size: u32 = 0,
 
     fn draw(_: *anyopaque, _: gpuzi.Frame, _: *gpuzi.Scene) error{SceneFull}!gpuzi.Wish {
         return .rest;
@@ -59,11 +70,48 @@ pub const Typing = struct {
             .button_pressed => |button| {
                 if (button == .middle) _ = typing.clipboard.read(.primary);
             },
+            .text_written => |text| typing.hear_written(text.slice()),
             .focus_gained => typing.focus_gained += 1,
             .focus_lost => typing.focus_lost += 1,
             else => {},
         }
         return .same;
+    }
+
+    /// A long one is only counted.
+    fn hear_written(typing: *Typing, text: []const u8) void {
+        assert(std.unicode.utf8ValidateSlice(text));
+        typing.written_size += @intCast(text.len);
+        if (typing.written_size <= 6) typing.note(text);
+        if (typing.written_size == 6) typing.session += 1;
+        if (typing.written_size == 6 + long_size) typing.note("+");
+    }
+
+    fn compose(context: *anyopaque, composed: gpuzi.Composed) gpuzi.Reaction {
+        const typing: *Typing = @ptrCast(@alignCast(context));
+        const caret = composed.caret orelse return .same;
+        const text = composed.text;
+        if (!std.unicode.utf8ValidateSlice(text)) {
+            // As much of it as fits, with the caret inside.
+            assert(text.len == gpuzi.Composed.size_max and caret.end == text.len);
+            typing.note("#");
+            return .same;
+        }
+        for ([_][]const u8{
+            "[", text[0..caret.start], "|", text[caret.start..caret.end],
+            "|", text[caret.end..],    "]",
+        }) |part| typing.note(part);
+        return .same;
+    }
+
+    fn writing(context: *anyopaque) ?gpuzi.Writing {
+        const typing: *const Typing = @ptrCast(@alignCast(context));
+        if (typing.focus_gained == 0) return null;
+        return .{
+            .session = typing.session,
+            .is_private = typing.session == 0,
+            .place = .{ .x = -3, .y = 4, .width = 2, .height = @intCast(typing.written_size) },
+        };
     }
 
     fn copy(typing: *Typing, to: gpuzi.Selection, text: []const u8) void {
@@ -111,11 +159,25 @@ pub const Typing = struct {
         // Opening, twice to another window and back, and the keyboard that was unplugged.
         try std.testing.expectEqual(4, typing.focus_gained);
         try std.testing.expectEqual(3, typing.focus_lost);
+        try expect_method(&fake_typist.typist.method);
         // The app sleeps when nothing is held, and never when something is.
         try std.testing.expectEqual(0, fake_system.system.endless_held);
         try std.testing.expect(fake_system.system.endless_idle > 0);
     }
 };
+
+/// The first field is private and the second one is not. The place moves with each letter.
+fn expect_method(method: anytype) !void {
+    try std.testing.expect(!method.spoke_to_nobody);
+    try std.testing.expectEqual(2, method.enabled_count);
+    try std.testing.expectEqual(3, method.place_count);
+    try std.testing.expectEqual([4]i32{ -3, 4, 2, 6 + long_size }, method.place);
+    try std.testing.expect(method.is_first_private);
+    try std.testing.expectEqual(0, method.hint);
+    try std.testing.expectEqual(0, method.purpose);
+    // Enabled, not and enabled again, and one more for the last place.
+    try std.testing.expectEqual(4, method.commits);
+}
 
 /// From opening to closing. The compositor must already have its typist.
 pub fn run(allocator: std.mem.Allocator) anyerror!void {
@@ -132,6 +194,8 @@ pub fn run(allocator: std.mem.Allocator) anyerror!void {
         .draw = &Typing.draw,
         .input = &Typing.receive,
         .clipboard = &Typing.paste,
+        .composed = &Typing.compose,
+        .writing = &Typing.writing,
     });
     calls.closing = true;
     app.deinit();

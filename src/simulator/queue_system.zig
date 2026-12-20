@@ -92,6 +92,10 @@ const Offer = union(enum) {
     reset: Place,
     /// The answer to somebody who pasted: a text of this size, or nothing.
     paste: u8,
+    /// What an input method is composing, of this size.
+    compose: u8,
+    /// What it wrote.
+    write: u8,
     /// Of this channel.
     line: u8,
     lost: u8,
@@ -108,6 +112,7 @@ const Waiting = struct {
         frame_taken,
         close,
         paste: platform.ClipboardAnswer,
+        compose: stdx.Composed,
         input: platform.Input,
         line: u8,
         /// Of a channel, and whether it is over or only lost something.
@@ -142,6 +147,8 @@ fn position_of(list: []const u32, code: u32) ?usize {
 const SimulatedWindow = struct {
     queue: *platform.EventQueue,
     slept_with_work: bool = false,
+    /// The input method heard of a field, and what waits may give the focus to another one.
+    told_too_soon: bool = false,
     repeat: platform.KeyRepeat = .{},
     /// What the key that repeats says.
     pressed: Press = .{ .key = 0 },
@@ -171,6 +178,10 @@ const SimulatedWindow = struct {
     pub fn prepare_commit(_: *SimulatedWindow) !void {}
 
     pub fn commit(_: *SimulatedWindow) void {}
+
+    pub fn tell_writing(window: *SimulatedWindow, _: ?platform.Writing) void {
+        if (window.queue.count > 0) window.told_too_soon = true;
+    }
 };
 
 const SimulatedLoop = runtime.Loop(SimulatedWindow, gpu.Recorder);
@@ -204,6 +215,15 @@ const App = struct {
         app.heard.appendAssumeCapacity(.{
             .time_ns = app.loop.now_ns,
             .what = .{ .paste = answer },
+        });
+        return if (app.reacts) .changed else .same;
+    }
+
+    fn compose(context: *anyopaque, composed: stdx.Composed) runtime.Reaction {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.heard.appendAssumeCapacity(.{
+            .time_ns = app.loop.now_ns,
+            .what = .{ .compose = composed },
         });
         return if (app.reacts) .changed else .same;
     }
@@ -316,6 +336,9 @@ pub const QueueSystem = struct {
         repetition_ended_by_loss,
         pasted_when_full,
         paste_replaced,
+        composed_when_full,
+        composed_replaced,
+        written,
         line_lost,
         line_lost_by_its_share,
         line_after_the_end,
@@ -425,7 +448,9 @@ pub const QueueSystem = struct {
 
     fn random_offer(prng: *stdx.Prng) Offer {
         if (prng.chance(25)) return random_message(prng);
-        return switch (prng.below(102)) {
+        return switch (prng.below(108)) {
+            102...104 => .{ .compose = @intCast(prng.below(letters.len + 1)) },
+            105...107 => .{ .write = @intCast(prng.below(letters.len + 1)) },
             100...101 => .{ .paste = @intCast(prng.below(letters.len + 1)) },
             0...9 => .{ .geometry = random_geometry(prng) },
             10...19 => .frame_taken,
@@ -556,6 +581,10 @@ pub const QueueSystem = struct {
                 if (system.room_left() == 0) system.note(.pasted_when_full);
                 try system.expect_single(arena, .{ .paste = to_event(offer).clipboard });
             },
+            .compose => {
+                if (system.room_left() == 0) system.note(.composed_when_full);
+                try system.expect_single(arena, .{ .compose = to_event(offer).composed });
+            },
             .line, .lost, .closed, .time_of_day, .time_passed => {
                 try system.expect_message(arena, offer);
             },
@@ -641,6 +670,11 @@ pub const QueueSystem = struct {
                 .from = if (size % 2 == 0) .clipboard else .primary,
                 .result = if (size == 0) .nothing else .{ .text = letters[0..size] },
             } },
+            .compose => |size| return .{ .composed = .{
+                .text = letters[0..size],
+                .caret = if (size % 2 == 0) null else .{ .start = 0, .end = size },
+            } },
+            .write => |size| .{ .text_written = platform.KeyText.of(letters[0..size]).? },
             .line => |channel| return .{ .message = .{ .channel = channel, .what = .line } },
             .lost => |channel| return .{ .message = .{ .channel = channel, .what = .lost } },
             .closed => |channel| return .{ .message = .{ .channel = channel, .what = .closed } },
@@ -683,6 +717,11 @@ pub const QueueSystem = struct {
             .leave => return if (inside) .pointer_left else null,
             .focus => return if (held.focused) null else .focus_gained,
             .unfocus => return if (held.focused) .focus_lost else null,
+            .write => |size| {
+                if (!held.focused or size == 0) return null;
+                system.note(.written);
+                return to_event(offer).input;
+            },
             .button_down, .key_down => {
                 const is_key = offer == .key_down;
                 const code = if (is_key) offer.key_down.key else offer.button_down;
@@ -716,7 +755,7 @@ pub const QueueSystem = struct {
                 .pointer = place.expected(),
                 .focused = true,
             } },
-            .geometry, .frame_taken, .close, .paste => unreachable,
+            .geometry, .frame_taken, .close, .paste, .compose => unreachable,
             .line, .lost, .closed, .time_of_day, .time_passed => unreachable,
         }
     }
@@ -781,6 +820,7 @@ pub const QueueSystem = struct {
             if (what == .geometry) system.note(.geometry_replaced);
             if (what == .time_of_day) system.note(.time_of_day_replaced);
             if (what == .paste) system.note(.paste_replaced);
+            if (what == .compose) system.note(.composed_replaced);
             other.what = what;
             return;
         }
@@ -833,14 +873,15 @@ pub const QueueSystem = struct {
     }
 
     /// Places that nobody took and that are not kept for a release, the size, the frame, the
-    /// close, the paste and the reset, nor for the end of a channel and the time of day. Below
-    /// zero when one of those would have to give up its place.
+    /// close, the paste, what is composed and the reset, nor for the end of a channel and the time
+    /// of day. Below zero when one of those would have to give up its place.
     fn room_left(system: *const QueueSystem) i64 {
-        var kept: u64 = system.held.count() + 5 + system.options.channels;
+        var kept: u64 = system.held.count() + 6 + system.options.channels;
         kept += @intFromBool(system.options.time_of_day);
         for (system.waiting.items) |other| {
             const is_single = switch (other.what) {
-                .geometry, .frame_taken, .close, .paste, .end, .time_of_day => true,
+                .geometry, .frame_taken, .close, .paste, .compose => true,
+                .end, .time_of_day => true,
                 .input => |input| input == .reset,
                 .line, .time_passed => false,
             };
@@ -863,6 +904,7 @@ pub const QueueSystem = struct {
                 _ = held.buttons.swapRemove(index orelse return error.ReleasedWithoutPress);
             },
             .scrolled => {},
+            .text_written => if (!held.focused) return error.WrittenWithoutFocus,
             .focus_gained => held.focused = true,
             .focus_lost => {
                 held.focused = false;
@@ -896,11 +938,13 @@ pub const QueueSystem = struct {
             .draw = &App.draw,
             .input = &App.receive,
             .clipboard = &App.paste,
+            .composed = &App.compose,
             .message = &App.hear_message,
             .time_of_day = &App.hear_time,
         });
         if (app.window.slept_with_work) return error.SleptWithEventsWaiting;
         if (app.holds_after_reset) return error.HeldAfterReset;
+        if (app.window.told_too_soon) return error.ToldTooSoon;
         if (count_before - app.queue.count > system.options.events_per_turn) {
             return error.TurnWithoutEnd;
         }
@@ -929,7 +973,7 @@ pub const QueueSystem = struct {
                 },
                 .close => system.closed = true,
                 .time_passed => {},
-                .input, .paste, .line, .end, .time_of_day => {
+                .input, .paste, .compose, .line, .end, .time_of_day => {
                     if (heard_count == heard.len) return error.InputNotTold;
                     if (!std.meta.eql(expected, heard[heard_count])) return error.ToldWrong;
                     heard_count += 1;

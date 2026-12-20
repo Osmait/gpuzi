@@ -16,7 +16,9 @@ const PollList = @import("poll_list.zig").PollList;
 const Seat = @import("seat.zig").Seat;
 const Size = @import("event.zig").Size;
 const create_layer_surface = @import("layer.zig").create_surface;
+const InputMethod = @import("input_method.zig").InputMethod;
 const WaylandClipboard = @import("wayland_clipboard.zig").WaylandClipboard;
+const Writing = @import("writing.zig").Writing;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const xdg = wayland.client.xdg;
@@ -37,12 +39,15 @@ pub const WaylandWindow = struct {
     scale_manager: ?*wp.FractionalScaleManagerV1 = null,
     shapes: ?*wp.CursorShapeManagerV1 = null,
     copying: WaylandClipboard.Managers = .{ .copied = null, .selected = null },
+    /// Null in a desktop without input methods.
+    text_inputs: ?*zwp.TextInputManagerV3 = null,
     /// Only until `person` takes it.
     seat: ?*wl.Seat = null,
     /// Null without a seat, and then nobody clicks or writes.
     person: ?Seat = null,
     /// Null without a person, or when the app did not reserve its memory.
     clipboard: ?WaylandClipboard = null,
+    method: ?InputMethod = null,
     surface: ?*wl.Surface = null,
     viewport: ?*wp.Viewport = null,
     scale: ?*wp.FractionalScaleV1 = null,
@@ -166,6 +171,11 @@ pub const WaylandWindow = struct {
         window.person = @as(Seat, undefined);
         const person = &window.person.?;
         person.init(window.queue, seat, window.shapes);
+        if (window.text_inputs) |manager| {
+            const object = try manager.getTextInput(seat);
+            window.method = .{ .queue = window.queue, .object = object };
+            window.method.?.listen();
+        }
         const reserved = memory orelse return;
         window.clipboard = @as(WaylandClipboard, undefined);
         try window.clipboard.?.init(.{
@@ -185,10 +195,12 @@ pub const WaylandWindow = struct {
     pub fn deinit(window: *WaylandWindow) void {
         if (window.frame) |frame| frame.destroy();
         if (window.clipboard) |*clipboard| clipboard.deinit();
+        if (window.method) |*method| method.deinit();
         if (window.person) |*person| person.deinit();
         if (window.seat) |seat| seat.release();
         if (window.copying.copied) |manager| manager.destroy();
         if (window.copying.selected) |manager| manager.destroy();
+        if (window.text_inputs) |manager| manager.destroy();
         if (window.shapes) |shapes| shapes.destroy();
         if (window.outputs) |*outputs| outputs.release_all();
         if (window.layer_surface) |layer_surface| layer_surface.destroy();
@@ -289,6 +301,11 @@ pub const WaylandWindow = struct {
         window.surface.?.commit();
     }
 
+    /// Where somebody writes, for the input method. Null when nobody does.
+    pub fn tell_writing(window: *WaylandWindow, writing: ?Writing) void {
+        if (window.method) |*method| method.tell(writing);
+    }
+
     fn push(window: *WaylandWindow, event: Event) void {
         window.queue.push(now_ns(), event);
     }
@@ -308,6 +325,7 @@ pub const WaylandWindow = struct {
         window.bind_global(registry, global, wl.DataDeviceManager, 3, &copying.copied);
         const Selected = zwp.PrimarySelectionDeviceManagerV1;
         window.bind_global(registry, global, Selected, 1, &copying.selected);
+        window.bind_global(registry, global, zwp.TextInputManagerV3, 1, &window.text_inputs);
         window.bind_global(registry, global, zwlr.LayerShellV1, 4, &window.layer_shell);
         const outputs = if (window.outputs) |*some| some else return;
         if (global.version < 4) return;

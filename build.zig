@@ -199,6 +199,7 @@ fn add_platform_imports(
     const layer_shell = "src/platform/protocols/wlr-layer-shell-unstable-v1.xml";
     scanner.addCustomProtocol(b.path(layer_shell));
     scanner.addSystemProtocol("unstable/primary-selection/primary-selection-unstable-v1.xml");
+    scanner.addSystemProtocol("unstable/text-input/text-input-unstable-v3.xml");
     scanner.generate("wl_compositor", 4);
     scanner.generate("wl_seat", 5);
     scanner.generate("xdg_wm_base", 1);
@@ -210,6 +211,7 @@ fn add_platform_imports(
     scanner.generate("zwlr_layer_shell_v1", 4);
     scanner.generate("wl_data_device_manager", 3);
     scanner.generate("zwp_primary_selection_device_manager_v1", 1);
+    scanner.generate("zwp_text_input_manager_v3", 1);
     const bindings = b.createModule(.{ .root_source_file = scanner.result });
     module.addImport("wayland", bindings);
     module.link_libc = true;
@@ -852,6 +854,11 @@ const Harness = struct {
                 .name = "measure-typing",
                 .root = "tools/measure_typing.zig",
                 .help = "Time the answer to a key and to the wheel",
+            },
+            .{
+                .name = "measure-frames",
+                .root = "tools/measure_frames.zig",
+                .help = "Time whole frames in a window: -- cursor, row or scroll",
             },
             .{
                 .name = "measure-unicode",

@@ -92,6 +92,18 @@ An app may bring its own fonts (`Ui.Options.fonts`). The fonts of the computer g
 
 With `.sources.is_scripted` nothing is opened, and a script says what would have come.
 
+## Writing with an input method
+
+In Chinese, Japanese and Korean another program sits between the keyboard and the app. The desktop joins them.
+
+1. At the end of a turn, `Loop` asks `Ui` where somebody writes, and `WaylandWindow` tells the desktop. `Frame`
+   answers with the place of the caret, so that the words to choose from appear next to it.
+2. What is being composed comes back as `Event.composed`. `Frame` keeps it for the element with the focus, and
+   `TextField` shows it underlined. The text of the field has not changed.
+3. What was written comes as `Input.text_written`, and goes the same way as the letters of a key.
+
+When the focus goes to another field, what was being composed is gone, and the input method starts again (ADR 0028).
+
 ## Doing again what somebody did
 
 `Options.recording` gets all that the loop takes from its queue, and what became of each frame. After closing,

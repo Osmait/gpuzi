@@ -51,6 +51,34 @@ pub const Editor = struct {
         return editor.replace(range, given);
     }
 
+    /// The text with what an input method is composing in it, and where that is.
+    pub const Joined = struct { bytes: []const u8, start: u32, end: u32, caret: ?Range };
+
+    /// As if it were written, but it is not. Null when there is nothing, and when it would not fit.
+    /// `storage` is at least as long as `room`.
+    pub fn join(editor: *const Editor, composed: stdx.Composed, storage: []u8) ?Joined {
+        const range = editor.selection() orelse Range{
+            .start = editor.cursor,
+            .end = editor.cursor,
+        };
+        const left = editor.size - (range.end - range.start);
+        const size: u32 = @intCast(clean_size(composed.text));
+        if (size == 0 or size > editor.room.len - left) return null;
+        const end = range.start + size;
+        @memcpy(storage[0..range.start], editor.room[0..range.start]);
+        write_clean(composed.text, storage[range.start..end]);
+        @memcpy(storage[end..][0 .. editor.size - range.end], editor.room[range.end..editor.size]);
+        return .{
+            .bytes = storage[0 .. left + size],
+            .start = range.start,
+            .end = end,
+            .caret = if (composed.caret) |caret| .{
+                .start = range.start + @min(size, place_of(composed.text, caret.start)),
+                .end = range.start + @min(size, place_of(composed.text, caret.end)),
+            } else null,
+        };
+    }
+
     fn replace(editor: *Editor, range: Range, given: []const u8) error{TooLong}!void {
         const left = editor.size - (range.end - range.start);
         const size_wanted = clean_size(given);
@@ -262,6 +290,11 @@ fn clean_size(given: []const u8) usize {
     while (cleaner.next()) |code| size += std.unicode.utf8CodepointSequenceLength(code) catch
         unreachable;
     return size;
+}
+
+/// Where this place is once the text is clean.
+fn place_of(given: []const u8, offset: u32) u32 {
+    return @intCast(clean_size(given[0..@min(offset, given.len)]));
 }
 
 fn write_clean(given: []const u8, target: []u8) void {
@@ -489,6 +522,56 @@ test "editor: undoing selects again what was selected" {
     try testing.expectEqualStrings("one ", editor.bytes());
     try testing.expect(editor.undo());
     try expect(&editor, "one two", 7);
+}
+
+test "editor: what is being composed goes where it would be written, and nothing is written" {
+    const Case = struct {
+        composed: stdx.Composed,
+        bytes: []const u8 = "",
+        end: u32 = 0,
+        caret: ?Editor.Range = null,
+    };
+    var room: [8]u8 = undefined;
+    var editor = editor_of(&room, "abcd");
+    editor.press(1, false);
+    editor.press(3, true);
+    for ([_]Case{
+        .{ .composed = .{} },
+        .{
+            .composed = .{ .text = "漢", .caret = .{ .start = 0, .end = 3 } },
+            .bytes = "a漢d",
+            .end = 4,
+            .caret = .{ .start = 1, .end = 4 },
+        },
+        .{ .composed = .{ .text = "xyzuvw", .caret = null }, .bytes = "axyzuvwd", .end = 7 },
+        .{ .composed = .{ .text = "xyzuvwt", .caret = null } },
+        // Clean as anything else that is written, and the caret is where it was between them.
+        .{
+            .composed = .{ .text = "\x01x\r\ny", .caret = .{ .start = 4, .end = 900 } },
+            .bytes = "ax yd",
+            .end = 4,
+            .caret = .{ .start = 3, .end = 4 },
+        },
+        // In the middle of a letter.
+        .{
+            .composed = .{ .text = "漢", .caret = .{ .start = 1, .end = 2 } },
+            .bytes = "a漢d",
+            .end = 4,
+            .caret = .{ .start = 4, .end = 4 },
+        },
+    }) |case| {
+        var storage: [8]u8 = undefined;
+        const joined = editor.join(case.composed, &storage) orelse {
+            try testing.expectEqualStrings("", case.bytes);
+            continue;
+        };
+        try testing.expectEqualStrings(case.bytes, joined.bytes);
+        try testing.expectEqual(1, joined.start);
+        try testing.expectEqual(case.end, joined.end);
+        try testing.expectEqual(case.caret, joined.caret);
+    }
+    try testing.expectEqualStrings("abcd", editor.bytes());
+    try testing.expectEqualStrings("bc", editor.selected());
 }
 
 test "editor: erasing and then writing are two steps" {

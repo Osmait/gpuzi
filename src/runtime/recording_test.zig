@@ -14,7 +14,9 @@ const expect_error = std.testing.expectError;
 const expect_text = std.testing.expectEqualStrings;
 
 const allocator = std.testing.allocator;
+const compose = @import("field_test.zig").compose;
 const key = @import("field_test.zig").key;
+const commit = @import("field_test.zig").commit;
 
 const geometry: platform.Geometry = .{
     .size = .{ .width = 100, .height = 20 },
@@ -43,6 +45,10 @@ const everything = [_]platform.Event{
     } } },
     .{ .input = .{ .key_repeated = .{ .key = @fromBackingInt(30) } } },
     .{ .input = .{ .key_released = @fromBackingInt(30) } },
+    .{ .composed = .{ .text = "にほ", .caret = .{ .start = 3, .end = 6 } } },
+    .{ .composed = .{ .text = "に", .caret = null } },
+    .{ .composed = .{} },
+    .{ .input = .{ .text_written = platform.KeyText.of("日本").? } },
     .{ .input = .focus_lost },
     .{ .input = .{ .reset = .{
         .lost_count = 7,
@@ -101,9 +107,9 @@ test "recording: the format does not change without its version" {
     defer recording.deinit(allocator);
     record_everything(&recording);
     // If this fails, what people recorded cannot be read any more: change `version` too.
-    try expect_equal(1, version);
+    try expect_equal(2, version);
     const digest = std.hash.Wyhash.hash(0, recording.contents());
-    try expect_equal(7227900643690342798, digest);
+    try expect_equal(7791499006975339409, digest);
 }
 
 test "recording: the clipboard is left out" {
@@ -173,6 +179,30 @@ fn letter(code: u32, text: []const u8) platform.Input {
         .key = @fromBackingInt(code),
         .text = platform.KeyText.of(text).?,
     } };
+}
+
+test "recording: an input method is heard again, and in a private field only how long it was" {
+    for ([_]bool{ false, true }) |is_private| {
+        var recording: Recording = try .init(allocator, 1 << 16);
+        defer recording.deinit(allocator);
+        var case: Case = try .init(64);
+        defer case.deinit();
+        case.set_private(is_private);
+        case.app.recording = &recording;
+        try case.hear(&.{ compose("にほ", 3, 6), commit("日本"), compose("ご", 0, 0) });
+        try expect_text("日本", case.text());
+        var other: Case = try .init(64);
+        defer other.deinit();
+        other.set_private(is_private);
+        try other.app.replay(other.ui.view(), try .load(recording.contents()));
+        try expect_text(if (is_private) "xx" else "日本", other.text());
+        const composed = other.ui.frame.composition.composed().text;
+        try expect_text(if (is_private) "x" else "ご", composed);
+        for ([_][]const u8{ "に", "ほ", "日", "本", "ご" }) |secret| {
+            const found = std.mem.indexOf(u8, recording.contents(), secret);
+            try expect_equal(is_private, found == null);
+        }
+    }
 }
 
 /// Anything that a person could do in a field, and nothing that comes from outside.

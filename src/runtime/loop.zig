@@ -71,6 +71,10 @@ pub const View = struct {
     timers: ?Timers = null,
     /// Called with the answer to each `Clipboard.read`. A text in it stays until the next one.
     clipboard: ?*const fn (*anyopaque, platform.ClipboardAnswer) Reaction = null,
+    /// Called with what an input method is composing, each time that it changes.
+    composed: ?*const fn (*anyopaque, stdx.Composed) Reaction = null,
+    /// Where somebody writes now, for the input method. Null when nobody does.
+    writing: ?*const fn (*anyopaque) ?platform.Writing = null,
     /// Called before anything else when the app starts to run, with what copies and pastes.
     start: ?*const fn (*anyopaque, platform.Clipboard) void = null,
     /// Called once for each `draw`, before the next one. Only the last frame before closing may go
@@ -133,6 +137,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             try loop.window.wait(loop.patience(view));
             const shown = try loop.turn(view);
             if (loop.recording) |recording| recording.end_turn(shown);
+            // What is left may say that another field has the focus.
+            if (loop.closing or loop.queue.count > 0) return;
+            loop.window.tell_writing(if (view.writing) |ask| ask(view.context) else null);
         }
 
         fn turn(loop: *Self, view: View) !Shown {
@@ -191,6 +198,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 .clipboard => |answer| {
                     const hear = view.clipboard orelse return;
                     if (hear(view.context, answer) == .changed) loop.needs_frame = true;
+                },
+                .composed => |composed| if (view.composed) |hear| {
+                    loop.react(hear(view.context, composed));
                 },
                 .input => |input| loop.handle_input(view, input),
                 .message => |message| if (view.message) |hear| {

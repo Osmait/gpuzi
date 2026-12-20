@@ -77,6 +77,8 @@ pub const Builder = struct {
     /// The view that is described now, and who has the focus.
     view: stdx.Handle = .{ .index = 0, .generation = 0 },
     focus: ?ElementId = null,
+    /// In the one with the focus.
+    composing: stdx.Composed = .{},
     /// Where each list is, to know which rows it needs. Null when nobody knows.
     scrolls: ?*const Scrolls = null,
     window_height: f32 = 0,
@@ -207,6 +209,13 @@ pub const Builder = struct {
     pub fn has_focus(builder: *const Builder, key: u64) bool {
         const focus = builder.focus orelse return false;
         return focus.key == key and std.meta.eql(focus.view, builder.view);
+    }
+
+    /// What an input method is composing in the element of this view with this key. Null when there
+    /// is nothing.
+    pub fn composed(builder: *const Builder, key: u64) ?stdx.Composed {
+        if (builder.composing.text.len == 0 or !builder.has_focus(key)) return null;
+        return builder.composing;
     }
 
     pub fn close(builder: *Builder) void {

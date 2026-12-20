@@ -7,6 +7,7 @@ const Event = @import("event.zig").Event;
 const EventQueue = @import("event.zig").EventQueue;
 const Geometry = @import("event.zig").Geometry;
 const Patience = @import("sources.zig").Patience;
+const Writing = @import("writing.zig").Writing;
 const assert = stdx.assert;
 
 /// One return of `wait`. Often it brings nothing, as in a real window. Timers that end before its
@@ -27,6 +28,8 @@ pub const HeadlessWindow = struct {
     now_ns: u64 = 0,
     frame_pending: bool = false,
     commit_count: u32 = 0,
+    /// What an input method would know now.
+    writing: ?Writing = null,
 
     pub const Options = struct { geometry: Geometry, script: []const Moment };
 
@@ -86,12 +89,16 @@ pub const HeadlessWindow = struct {
     }
 
     pub fn commit(_: *HeadlessWindow) void {}
+
+    pub fn tell_writing(window: *HeadlessWindow, writing: ?Writing) void {
+        window.writing = writing;
+    }
 };
 
 test "headless: the script arrives in order and the run ends" {
     const size: Geometry = .{ .size = .{ .width = 4, .height = 4 }, .scale_120 = 120 };
     const script = [_]Moment{.{ .time_ns = 7, .event = .{ .geometry = size } }};
-    var queue: EventQueue = try .init(std.testing.allocator, 8);
+    var queue: EventQueue = try .init(std.testing.allocator, 16);
     defer queue.deinit(std.testing.allocator);
     var window: HeadlessWindow = undefined;
     try window.init(&queue, .{ .geometry = size, .script = &script });
@@ -113,7 +120,7 @@ test "headless: input arrives like the rest, several at once if the script says 
         .{ .time_ns = 4, .event = press },
         .{ .time_ns = 5 },
     };
-    var queue: EventQueue = try .init(std.testing.allocator, 8);
+    var queue: EventQueue = try .init(std.testing.allocator, 16);
     defer queue.deinit(std.testing.allocator);
     var window: HeadlessWindow = undefined;
     try window.init(&queue, .{ .geometry = size, .script = &script });
@@ -128,7 +135,7 @@ test "headless: input arrives like the rest, several at once if the script says 
 test "headless: the time of a timer comes before the next moment" {
     const size: Geometry = .{ .size = .{ .width = 4, .height = 4 }, .scale_120 = 120 };
     const script = [_]Moment{.{ .time_ns = 10, .event = .{ .geometry = size } }};
-    var queue: EventQueue = try .init(std.testing.allocator, 8);
+    var queue: EventQueue = try .init(std.testing.allocator, 16);
     defer queue.deinit(std.testing.allocator);
     var window: HeadlessWindow = undefined;
     try window.init(&queue, .{ .geometry = size, .script = &script });

@@ -47,6 +47,13 @@ pub const KeyText = struct {
         return result;
     }
 
+    /// The letters that fit, and leaves the others in `rest`. Never half of one.
+    pub fn take(rest: *[]const u8) KeyText {
+        const size = stdx.fitting(rest.*, size_max);
+        defer rest.* = rest.*[size..];
+        return of(rest.*[0..size]).?;
+    }
+
     pub fn slice(text: *const KeyText) []const u8 {
         return text.bytes[0..text.size];
     }
@@ -93,6 +100,8 @@ pub const Input = union(enum) {
     /// of a text that did not fit in one event.
     key_repeated: KeyPress,
     key_released: Key,
+    /// What an input method wrote, with no key of its own. A long text comes in several.
+    text_written: KeyText,
     reset: Reset,
 };
 
@@ -134,6 +143,7 @@ pub const InputState = struct {
             },
             .key_repeated => |press| if (!state.holds_key(press.key)) return null,
             .key_released => |key| if (!state.holds_key(key)) return null,
+            .text_written => |text| if (!state.focused or text.size == 0) return null,
             .reset => |reset| return .{ .reset = .{
                 .lost_count = reset.lost_count,
                 .pointer = if (reset.pointer) |place| bounded(place) else null,
@@ -177,6 +187,7 @@ pub const InputState = struct {
                 state.keys = .empty;
             },
             .key_repeated => |press| assert(state.holds_key(press.key)),
+            .text_written => assert(state.focused),
             .key_pressed => |press| {
                 const key = press.key;
                 assert(!state.holds_key(key));
@@ -241,9 +252,13 @@ test "input: what makes no sense becomes nothing" {
     try std.testing.expectEqual(null, state.accept(.{ .button_pressed = .left }));
     const early: KeyPress = .{ .key = @fromBackingInt(1) };
     try std.testing.expectEqual(null, state.accept(.{ .key_pressed = early }));
+    const written: Input = .{ .text_written = KeyText.of("漢").? };
+    try std.testing.expectEqual(null, state.accept(written));
     try std.testing.expectEqual(null, state.accept(.{ .pointer_entered = .{ .x = nan, .y = 0 } }));
     state.apply(.{ .pointer_entered = origin });
     state.apply(.focus_gained);
+    try std.testing.expect(state.accept(written) != null);
+    try std.testing.expectEqual(null, state.accept(.{ .text_written = .{} }));
     try std.testing.expectEqual(null, state.accept(.{ .button_released = .left }));
     const unknown: Button = @fromBackingInt(button_first + button_count);
     try std.testing.expectEqual(null, state.accept(.{ .button_pressed = unknown }));

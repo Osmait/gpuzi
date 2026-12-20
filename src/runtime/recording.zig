@@ -10,7 +10,7 @@ const stdx = @import("stdx");
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 1;
+pub const version = 2;
 const magic = "gpuzi recording\n";
 
 /// What became of the frame at the end of a turn of the loop.
@@ -25,6 +25,7 @@ const Kind = enum(u8) {
     message = 4,
     time_of_day = 5,
     time_passed = 6,
+    composed = 7,
     pointer_entered = 16,
     pointer_moved = 17,
     pointer_left = 18,
@@ -37,6 +38,7 @@ const Kind = enum(u8) {
     key_repeated = 25,
     key_released = 26,
     reset = 27,
+    text_written = 28,
 };
 
 /// What is being recorded. All its room is reserved before the app starts.
@@ -86,6 +88,14 @@ pub const Recording = struct {
         switch (entry.event) {
             // Whoever does this again gets only what that same run copied.
             .clipboard => return,
+            .composed => |composed| if (is_private) {
+                const letters: [stdx.Composed.size_max]u8 = @splat('x');
+                const count: u32 = @intCast(count_letters(composed.text));
+                return recording.write(entry.time_ns, .{ .composed = .{
+                    .text = letters[0..count],
+                    .caret = .{ .start = count, .end = count },
+                } });
+            },
             .input => |input| if (recording.hide(entry.time_ns, input, is_private)) return,
             else => {},
         }
@@ -118,15 +128,11 @@ pub const Recording = struct {
                 if (@backingInt(press.key) < keys_max) {
                     recording.hidden.set(@backingInt(press.key));
                 }
-                const text = press.text.slice();
-                const count = std.unicode.utf8CountCodepoints(text) catch text.len;
-                if (count == 0) return true;
-                const letters: [platform.KeyText.size_max]u8 = @splat('x');
+                const text = hidden_text(&press.text);
+                if (text.size == 0) return true;
                 const key: platform.Key = @fromBackingInt(0);
-                recording.write(time_ns, .{ .input = .{ .key_pressed = .{
-                    .key = key,
-                    .text = platform.KeyText.of(letters[0..count]).?,
-                } } });
+                const pressed: platform.KeyPress = .{ .key = key, .text = text };
+                recording.write(time_ns, .{ .input = .{ .key_pressed = pressed } });
                 recording.write(time_ns, .{ .input = .{ .key_released = key } });
                 return true;
             },
@@ -134,6 +140,11 @@ pub const Recording = struct {
                 const code = @backingInt(key);
                 if (code >= keys_max or !recording.hidden.isSet(code)) return false;
                 recording.hidden.unset(code);
+                return true;
+            },
+            .text_written => |text| {
+                if (!is_private) return false;
+                recording.write(time_ns, .{ .input = .{ .text_written = hidden_text(&text) } });
                 return true;
             },
             .focus_lost, .reset => recording.hidden = .empty,
@@ -159,6 +170,15 @@ pub const Recording = struct {
                 recording.put_bytes(message.bytes);
             },
             .time_of_day => |seconds| recording.put(u64, seconds),
+            .composed => |composed| {
+                recording.put(u32, @intCast(composed.text.len));
+                recording.put_bytes(composed.text);
+                recording.put(u8, @intFromBool(composed.caret != null));
+                if (composed.caret) |caret| {
+                    recording.put(u32, caret.start);
+                    recording.put(u32, caret.end);
+                }
+            },
         }
         recording.end_one(before);
         if (recording.is_cut) return;
@@ -189,9 +209,9 @@ pub const Recording = struct {
                     recording.put(u32, @backingInt(stroke.symbol));
                     recording.put(u8, @bitCast(stroke.modifiers));
                 }
-                recording.put(u8, press.text.size);
-                recording.put_bytes(press.text.slice());
+                recording.put_text(&press.text);
             },
+            .text_written => |text| recording.put_text(&text),
             .reset => |reset| {
                 recording.put(u32, reset.lost_count);
                 recording.put(u8, @intFromBool(reset.focused));
@@ -199,6 +219,11 @@ pub const Recording = struct {
                 if (reset.pointer) |point| recording.put_point(point);
             },
         }
+    }
+
+    fn put_text(recording: *Recording, text: *const platform.KeyText) void {
+        recording.put(u8, text.size);
+        recording.put_bytes(text.slice());
     }
 
     fn put_geometry(recording: *Recording, geometry: platform.Geometry) void {
@@ -225,6 +250,16 @@ pub const Recording = struct {
         recording.size += @intCast(bytes.len);
     }
 };
+
+/// As many as there are, and none of them.
+fn hidden_text(text: *const platform.KeyText) platform.KeyText {
+    const letters: [platform.KeyText.size_max]u8 = @splat('x');
+    return platform.KeyText.of(letters[0..count_letters(text.slice())]).?;
+}
+
+fn count_letters(text: []const u8) usize {
+    return std.unicode.utf8CountCodepoints(text) catch text.len;
+}
 
 fn kind_of(event: platform.Event) Kind {
     return switch (event) {
@@ -302,8 +337,19 @@ pub const Reader = struct {
                 const bytes = try reader.take(try reader.int(u32));
                 return .{ .message = .{ .channel = channel, .what = what, .bytes = bytes } };
             },
+            .composed => .{ .composed = try reader.composed() },
             else => .{ .input = try reader.input(kind) },
         };
+    }
+
+    fn composed(reader: *Reader) LoadError!stdx.Composed {
+        const bytes = try reader.take(try reader.int(u32));
+        if (bytes.len > stdx.Composed.size_max) return error.Broken;
+        if (!try reader.flag()) return .{ .text = bytes, .caret = null };
+        const start = try reader.int(u32);
+        const end = try reader.int(u32);
+        if (start > end or end > bytes.len) return error.Broken;
+        return .{ .text = bytes, .caret = .{ .start = start, .end = end } };
     }
 
     fn input(reader: *Reader, kind: Kind) LoadError!platform.Input {
@@ -319,6 +365,7 @@ pub const Reader = struct {
             .key_released => .{ .key_released = @fromBackingInt(try reader.int(u32)) },
             .key_pressed => .{ .key_pressed = try reader.press() },
             .key_repeated => .{ .key_repeated = try reader.press() },
+            .text_written => .{ .text_written = try reader.text() },
             .reset => .{ .reset = .{
                 .lost_count = try reader.int(u32),
                 .focused = try reader.flag(),
@@ -334,12 +381,12 @@ pub const Reader = struct {
             .symbol = @fromBackingInt(try reader.int(u32)),
             .modifiers = @bitCast(try reader.int(u8)),
         } else null;
-        const text = try reader.take(try reader.int(u8));
-        return .{
-            .key = key,
-            .stroke = stroke,
-            .text = platform.KeyText.of(text) orelse return error.Broken,
-        };
+        return .{ .key = key, .stroke = stroke, .text = try reader.text() };
+    }
+
+    fn text(reader: *Reader) LoadError!platform.KeyText {
+        const bytes = try reader.take(try reader.int(u8));
+        return platform.KeyText.of(bytes) orelse error.Broken;
     }
 
     /// As a window would give it.

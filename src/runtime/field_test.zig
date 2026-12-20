@@ -99,6 +99,18 @@ pub const Case = struct {
         allocator.destroy(case.letters);
     }
 
+    /// What an input method says, one thing in each turn.
+    pub fn hear(case: *Case, events: []const platform.Event) !void {
+        var script: [64]platform.Moment = undefined;
+        const start_ns = case.app.queue.time_last_ns + std.time.ns_per_s;
+        for (&script, 1..) |*moment, number| {
+            moment.* = .{ .time_ns = start_ns + number * std.time.ns_per_ms };
+        }
+        script[2].event = .{ .input = .focus_gained };
+        for (events, 0..) |event, index| script[4 + 2 * index].event = event;
+        try case.app.run(case.ui.view(), script[0 .. 8 + 2 * events.len]);
+    }
+
     pub fn run(case: *Case, events: []const platform.Input) !void {
         var script: [256]platform.Moment = undefined;
         // Long enough after the last run for its presses to be over.
@@ -278,4 +290,91 @@ test "field: the shortcuts of the app go before those of the field" {
     try expect_equal(1, case.ui.store.read(case.page).?.state.went_home);
     // The cursor is still at the end.
     try expect_text("a", case.text());
+}
+
+pub fn compose(text: []const u8, start: u32, end: u32) platform.Event {
+    return .{ .composed = .{ .text = text, .caret = .{ .start = start, .end = end } } };
+}
+
+pub fn commit(comptime text: []const u8) platform.Event {
+    return .{ .input = .{ .text_written = platform.KeyText.of(text).? } };
+}
+
+/// The boxes of a frame, without the letters.
+fn expect_boxes(case: *const Case, expected: []const [4]f32) !void {
+    var count: u32 = 0;
+    for (case.app.shown()) |primitive| {
+        if (primitive.kind != .rectangle) continue;
+        if (count == expected.len) return error.TooManyBoxes;
+        try expect_equal(expected[count], primitive.bounds);
+        count += 1;
+    }
+    try expect_equal(expected.len, count);
+}
+
+test "field: what is being composed is shown underlined, and only counts once it is written" {
+    var case: Case = try .init(64);
+    defer case.deinit();
+    try case.type_text("ab");
+    try case.run(&.{key("left")});
+    const before = case.ui.store.read(case.page).?.state.changed;
+    // The second letter is being chosen.
+    try case.hear(&.{ compose("xyz", 0, 0), compose("xyz", 1, 2) });
+    try expect_text("ab", case.text());
+    try expect_equal(before, case.ui.store.read(case.page).?.state.changed);
+    try expect_boxes(&case, &.{ .{ 10, 0, 5, 10 }, .{ 5, 9, 15, 1 }, .{ 15, 0, 2, 10 } });
+    const place: platform.Writing.Place = .{ .x = 15, .y = 0, .width = 2, .height = 10 };
+    try expect_equal(place, case.app.writing.?.place);
+    try case.hear(&.{ commit("漢字"), .{ .composed = .{} } });
+    try expect_text("a漢字b", case.text());
+    try expect_equal(before + 1, case.ui.store.read(case.page).?.state.changed);
+    // One of these letters is as wide as its bytes.
+    try expect_boxes(&case, &.{.{ 35, 0, 2, 10 }});
+}
+
+test "field: what was being composed goes away with the focus, with a press and with a loss" {
+    var case: Case = try .init(64);
+    defer case.deinit();
+    try case.type_text("ab");
+    for ([_]platform.Input{
+        .focus_lost,
+        .{ .reset = .{ .lost_count = 1, .focused = true } },
+        .{ .button_pressed = .left },
+        key("tab"),
+    }) |input| {
+        const session = case.app.writing.?.session;
+        const enter: platform.Event = .{ .input = .{ .pointer_entered = .{ .x = 10, .y = 5 } } };
+        try case.hear(&.{ enter, compose("xyz", 3, 3) });
+        try expect_equal(3, case.ui.frame.composition.size);
+        try case.hear(&.{ enter, compose("xyz", 3, 3), .{ .input = input } });
+        if (input == .key_pressed) continue;
+        try expect_equal(0, case.ui.frame.composition.size);
+        // So that the input method forgets it too.
+        try std.testing.expect(session != case.app.writing.?.session);
+    }
+    try expect_text("ab", case.text());
+}
+
+test "field: nothing is composed where nobody writes, nor when it does not fit" {
+    var case: Case = try .init(8);
+    defer case.deinit();
+    try case.type_text("abcdef");
+    try case.hear(&.{compose("xyz", 3, 3)});
+    try expect_boxes(&case, &.{.{ 30, 0, 2, 10 }});
+    case.ui.frame.focus.current = null;
+    case.ui.frame.composition = .{};
+    try case.hear(&.{ compose("xyz", 3, 3), commit("x") });
+    try expect_equal(0, case.ui.frame.composition.size);
+    try expect_equal(null, case.app.writing);
+    try expect_text("abcdef", case.text());
+}
+
+test "field: an input method knows when the text is private" {
+    var case: Case = try .init(64);
+    defer case.deinit();
+    try case.type_text("a");
+    try expect_equal(false, case.app.writing.?.is_private);
+    case.set_private(true);
+    try case.type_text("b");
+    try expect_equal(true, case.app.writing.?.is_private);
 }

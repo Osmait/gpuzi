@@ -105,6 +105,30 @@ pub const TextField = struct {
         border_focused: ?scene.Color = null,
         /// What is written is left out of recordings. It is still shown.
         is_private: bool = false,
+
+        /// For what an input method is composing: underlined, with the part that is being chosen as
+        /// if it were selected.
+        fn marks_of(options: *const Options, joined: *const Editor.Joined) core.Text.Marks {
+            const end: Editor.Range = .{ .start = joined.end, .end = joined.end };
+            const caret = joined.caret orelse end;
+            return .{
+                // Also when it is hidden, because the text moves to show where it is.
+                .caret = .{
+                    .offset = caret.end,
+                    .color = if (joined.caret == null) .transparent else options.caret_color,
+                },
+                .selection = .{
+                    .start = caret.start,
+                    .end = caret.end,
+                    .color = options.selection_color,
+                },
+                .underline = .{
+                    .start = joined.start,
+                    .end = joined.end,
+                    .color = options.text.color,
+                },
+            };
+        }
     };
 
     /// Reserves all that it will ever need.
@@ -226,6 +250,23 @@ pub const TextField = struct {
         context.notify();
     }
 
+    fn marks_of_written(field: *const TextField, is_focused: bool) core.Text.Marks {
+        const editor = &field.data.editor;
+        const options = &field.data.options;
+        var result: core.Text.Marks = .{};
+        if (is_focused) result.caret = .{
+            // Before the placeholder, which is not there for whoever writes.
+            .offset = if (editor.size == 0) 0 else editor.cursor,
+            .color = options.caret_color,
+        };
+        if (editor.selection()) |range| result.selection = .{
+            .start = range.start,
+            .end = range.end,
+            .color = options.selection_color,
+        };
+        return result;
+    }
+
     pub fn describe(
         field: *const TextField,
         context: *const Context,
@@ -233,25 +274,25 @@ pub const TextField = struct {
     ) !void {
         const editor = &field.data.editor;
         const options = &field.data.options;
+        var storage: [line_glyphs_max]u8 = undefined;
+        const joined = if (builder.composed(key)) |composed|
+            editor.join(composed, &storage)
+        else
+            null;
         const is_focused = builder.has_focus(key);
-        const is_empty = editor.size == 0;
-        var marks: core.Text.Marks = .{};
-        if (is_focused) marks.caret = .{
-            // Before the placeholder, which is not there for whoever writes.
-            .offset = if (is_empty) 0 else editor.cursor,
-            .color = options.caret_color,
-        };
-        if (editor.selection()) |range| marks.selection = .{
-            .start = range.start,
-            .end = range.end,
-            .color = options.selection_color,
-        };
+        const is_empty = editor.size == 0 and joined == null;
+        const marks = if (joined) |some|
+            options.marks_of(&some)
+        else
+            field.marks_of_written(is_focused);
         var element = options.box;
         element.key = key;
         element.clips = true;
         if (is_focused) element.border_color = options.border_focused orelse element.border_color;
         element.text = .{
-            .bytes = if (is_empty) options.placeholder else editor.bytes(),
+            .bytes = if (joined) |some|
+                some.bytes
+            else if (is_empty) options.placeholder else editor.bytes(),
             .style = options.text,
             .marks = &marks,
         };

@@ -1,7 +1,7 @@
 //! The operating system as the app sees it: windows, events and time.
 //!
-//! Every kind of window has `init`, `deinit`, `geometry`, `wait`, `prepare_commit` and `commit`,
-//! and speaks through an `EventQueue`. `runtime` is written once for all of them.
+//! Every kind of window has `init`, `deinit`, `geometry`, `wait`, `prepare_commit`, `commit` and
+//! `tell_writing`, and speaks through an `EventQueue`. `runtime` is written once for all of them.
 
 pub const Arrival = @import("message.zig").Arrival;
 pub const Button = @import("input.zig").Button;
@@ -37,7 +37,9 @@ pub const Size = @import("event.zig").Size;
 pub const Sources = @import("sources.zig").Sources;
 pub const Wanted = @import("event.zig").Wanted;
 pub const WaylandWindow = @import("wayland.zig").WaylandWindow;
+pub const Writing = @import("writing.zig").Writing;
 pub const channels_max = @import("message.zig").channels_max;
+pub const coordinate_max = @import("input.zig").coordinate_max;
 pub const now_ns = @import("wayland.zig").now_ns;
 
 test {

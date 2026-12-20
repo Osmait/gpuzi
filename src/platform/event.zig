@@ -46,6 +46,9 @@ pub const Event = union(enum) {
     close_requested,
     /// A text that the app asked for, or why there is none. Recordings leave it out.
     clipboard: ClipboardAnswer,
+    /// What an input method shows now, instead of what it showed before. Its bytes stay until
+    /// the next one.
+    composed: stdx.Composed,
     input: Input,
     /// From another program.
     message: Message,
@@ -73,6 +76,7 @@ const Single = enum {
     frame_taken,
     close_requested,
     clipboard,
+    composed,
     reset,
     /// The rest have a room only when the app asks for them.
     time_of_day,
@@ -87,7 +91,7 @@ const Single = enum {
         return @fromBackingInt(@intCast(@backingInt(Single.end_0) + channel));
     }
 };
-const single_count = 5;
+const single_count = 6;
 
 /// What an app wants to hear besides its window. Anything else is dropped.
 pub const Wanted = struct { time_of_day: bool = false, channels: u8 = 0 };
@@ -148,6 +152,8 @@ pub const EventQueue = struct {
             .close_requested => queue.push_single(.close_requested, .close_requested),
             // With a place of its own: whoever asked waits for it, also after an overload.
             .clipboard => |answer| queue.push_single(.clipboard, .{ .clipboard = answer }),
+            // Only the last one counts, wherever it waits: it says nothing of what is written.
+            .composed => |composed| queue.push_single(.composed, .{ .composed = composed }),
             .input => |offered| {
                 const input = queue.state.accept(offered) orelse return;
                 queue.push_input(input);
@@ -278,7 +284,8 @@ pub const EventQueue = struct {
 
     fn keeps_room(queue: *const EventQueue, single: Single) bool {
         return switch (single) {
-            .geometry, .frame_taken, .close_requested, .clipboard, .reset => true,
+            .geometry, .frame_taken, .close_requested => true,
+            .clipboard, .composed, .reset => true,
             .time_of_day => queue.wanted.time_of_day,
             else => @backingInt(single) - @backingInt(Single.end_0) < queue.wanted.channels,
         };
@@ -319,7 +326,7 @@ fn key_event(code: u32, way: enum { down, up }) Event {
 }
 
 test "event queue: keeps the order and only the last geometry" {
-    var queue: EventQueue = try .init(std.testing.allocator, 8);
+    var queue: EventQueue = try .init(std.testing.allocator, EventQueue.events_min);
     defer queue.deinit(std.testing.allocator);
     try std.testing.expectEqual(null, queue.pop());
     queue.push(1, geometry_of(10));
@@ -336,7 +343,7 @@ test "event queue: keeps the order and only the last geometry" {
 }
 
 test "event queue: a long resize never fills it" {
-    var queue: EventQueue = try .init(std.testing.allocator, 8);
+    var queue: EventQueue = try .init(std.testing.allocator, EventQueue.events_min);
     defer queue.deinit(std.testing.allocator);
     for (0..1_000) |index| {
         queue.push(index, geometry_of(@intCast(index + 1)));
@@ -365,10 +372,10 @@ test "event queue: moves merge, but never across a button" {
 }
 
 test "event queue: exactly full, one too many, and the room that was kept" {
-    var queue: EventQueue = try .init(std.testing.allocator, 13);
+    var queue: EventQueue = try .init(std.testing.allocator, 14);
     defer queue.deinit(std.testing.allocator);
     queue.push(0, .{ .input = .focus_gained });
-    // 13 = 5 single events + 1 for the focus + 3 keys that go down and up, and one place left.
+    // 14 = 6 single events + 1 for the focus + 3 keys that go down and up, and one place left.
     for (1..4) |code| queue.push(0, key_event(@intCast(code), .down));
     try std.testing.expectEqual(4, queue.count);
     queue.push(0, key_event(4, .down));
@@ -380,6 +387,7 @@ test "event queue: exactly full, one too many, and the room that was kept" {
     queue.push(0, geometry_of(1));
     queue.push(0, .frame_taken);
     queue.push(0, nothing_copied);
+    for ([_][]const u8{ "に", "にほ" }) |text| queue.push(0, .{ .composed = .{ .text = text } });
     try std.testing.expect(queue.has_answer());
     for (0..4) |_| try std.testing.expect(queue.pop().?.event.input != .reset);
     const reset = queue.pop().?.event.input.reset;
@@ -390,12 +398,14 @@ test "event queue: exactly full, one too many, and the room that was kept" {
     queue.push(0, key_event(1, .down));
     for (0..4) |_| _ = queue.pop();
     try std.testing.expect(!queue.has_answer());
+    // In the place that was kept for it, and only the last one.
+    try std.testing.expectEqualStrings("にほ", queue.pop().?.event.composed.text);
     try std.testing.expect(queue.pop().?.event.input == .key_pressed);
     try std.testing.expectEqual(null, queue.pop());
 }
 
 test "event queue: a release always fits" {
-    var queue: EventQueue = try .init(std.testing.allocator, 14);
+    var queue: EventQueue = try .init(std.testing.allocator, 15);
     defer queue.deinit(std.testing.allocator);
     queue.push(0, .{ .input = .focus_gained });
     for (1..5) |code| queue.push(0, key_event(@intCast(code), .down));
@@ -409,7 +419,7 @@ test "event queue: a release always fits" {
 
 test "event queue: no size, no scale and no clock can break it" {
     const most = std.math.maxInt(u32);
-    var queue: EventQueue = try .init(std.testing.allocator, 8);
+    var queue: EventQueue = try .init(std.testing.allocator, EventQueue.events_min);
     defer queue.deinit(std.testing.allocator);
     const huge: Size = .{ .width = most, .height = 0 };
     queue.push(9, .{ .geometry = .{ .size = huge, .scale_120 = most } });
@@ -466,11 +476,11 @@ test "event queue: lines have a share, and one too many is told once" {
 }
 
 test "event queue: the end of a channel always fits, and nothing undoes it" {
-    var queue: EventQueue = try .init(std.testing.allocator, 15);
+    var queue: EventQueue = try .init(std.testing.allocator, 16);
     defer queue.deinit(std.testing.allocator);
     queue.want(.{ .channels = 1 });
     queue.push(0, .{ .input = .focus_gained });
-    // Places for a press and its release, until only the six that are kept are left.
+    // Places for a press and its release, until only the seven that are kept are left.
     for (1..5) |code| queue.push(0, key_event(@intCast(code), .down));
     try std.testing.expectEqual(null, queue.singles.get(.reset));
     try std.testing.expect(!queue.has_room_for_line(0));

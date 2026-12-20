@@ -76,6 +76,22 @@ const shots_count = submitted_max + 1;
 /// Who wants to know where its text is pressed, and where that is, in bytes.
 pub const PointedAt = struct { handler: Handler, offset: u32 };
 
+/// What an input method is composing in the element with the focus. Nobody has written it yet.
+const Composition = struct {
+    storage: [stdx.Composed.size_max]u8 = undefined,
+    size: u32 = 0,
+    caret: ?stdx.Composed.Range = null,
+    /// How many times it was put to an end. The input method starts again each time.
+    session: u32 = 0,
+
+    pub fn composed(composition: *const Composition) stdx.Composed {
+        return .{
+            .text = composition.storage[0..composition.size],
+            .caret = composition.caret,
+        };
+    }
+};
+
 pub const Reveal = struct { list: ElementId, row: u32 };
 
 pub const Frame = struct {
@@ -110,6 +126,7 @@ pub const Frame = struct {
     /// Needed as soon as some element has a text.
     text_maker: ?TextMaker = null,
     focus: Focus = .{},
+    composition: Composition = .{},
     /// The last frame that was built when somebody asked for the focus.
     focus_asked: Number = 0,
     /// Something has scrolled since the last attempt.
@@ -238,6 +255,7 @@ pub const Frame = struct {
             .view_depth = frame.limits.view_depth,
             .text_maker = frame.text_maker,
             .focus = frame.focus.current,
+            .composed = frame.composition.composed(),
             .window_height = frame.window.height,
         }) catch |failure| switch (failure) {
             error.Refused => return update.refusal,
@@ -608,15 +626,20 @@ pub const Frame = struct {
         const handler = frame.tree.keyed[nodes.items(.keys)[node]].keys.on_point orelse return null;
         const slot = nodes.items(.text)[node];
         if (slot == none) return null;
-        const padding = nodes.items(.style)[node].padding;
+        const box = frame.text_box_of(node, slot);
+        return .{ .handler = handler, .offset = frame.tree.texts.offset_at(slot, box, x, y) };
+    }
+
+    /// In the window, where its text is painted.
+    fn text_box_of(frame: *const Frame, node: u32, slot: u32) scene.Rect {
+        const padding = frame.tree.nodes.items(.style)[node].padding;
         const bounds = frame.bounds_of(node);
-        const box: scene.Rect = .{
+        return .{
             .x = bounds.x + padding.left - frame.tree.texts.entries[slot].shift,
             .y = bounds.y + padding.top,
             .width = @max(0, bounds.width - padding.left - padding.right),
             .height = @max(0, bounds.height - padding.top - padding.bottom),
         };
-        return .{ .handler = handler, .offset = frame.tree.texts.offset_at(slot, box, x, y) };
     }
 
     /// In the window, with everything that has scrolled around it.
@@ -651,6 +674,9 @@ pub const Frame = struct {
     /// Both views are described again, because they may show who has it.
     fn mark_focus(frame: *Frame, before: ?ElementId) void {
         if (std.meta.eql(before, frame.focus.current)) return;
+        // It was about the other one.
+        frame.composition.size = 0;
+        frame.composition.session +%= 1;
         if (before) |id| frame.mark(id.view);
         if (frame.focus.current) |id| frame.mark(id.view);
     }
@@ -689,6 +715,46 @@ pub const Frame = struct {
 
     pub fn write(frame: *const Frame, typed: Typed) ?Handler {
         return frame.focus.write(frame.stops_shown(), typed);
+    }
+
+    /// Whether the element with the focus takes what is written.
+    fn is_writing(frame: *const Frame) bool {
+        const stops = frame.stops_shown();
+        const index = frame.focus.index_in(stops) orelse return false;
+        return stops[index].on_text != null;
+    }
+
+    /// What an input method shows now. Without anybody who writes there is no place for it.
+    pub fn show_composition(frame: *Frame, composed: stdx.Composed) void {
+        if (!frame.is_writing()) return;
+        const composition = &frame.composition;
+        const is_same = std.mem.eql(u8, composed.text, composition.composed().text) and
+            std.meta.eql(composed.caret, composition.caret);
+        if (is_same) return;
+        composition.size = @intCast(composed.text.len);
+        @memcpy(composition.storage[0..composition.size], composed.text);
+        composition.caret = composed.caret;
+        frame.mark(frame.focus.current.?.view);
+    }
+
+    /// For when the text goes on somewhere else. What was being composed is not written.
+    pub fn end_composition(frame: *Frame) void {
+        if (frame.composition.size == 0) return;
+        frame.composition.size = 0;
+        frame.composition.session +%= 1;
+        frame.mark(frame.focus.current.?.view);
+    }
+
+    /// Where somebody writes, in the window: around the caret if there is one. Null when nobody
+    /// does.
+    pub fn writing_place(frame: *Frame) ?scene.Rect {
+        if (!frame.is_writing()) return null;
+        // It may be gone already, in a frame that is on its way.
+        const node = frame.node_of(frame.focus.current.?) orelse return null;
+        const slot = frame.tree.nodes.items(.text)[node];
+        if (slot == none) return frame.bounds_of(node);
+        const box = frame.text_box_of(node, slot);
+        return frame.tree.texts.caret_in(slot, box) orelse frame.bounds_of(node);
     }
 
     /// Whether the element with the focus asked that nobody records what is written in it.

@@ -34,9 +34,29 @@ pub const Typist = struct {
     full_used: u32 = 0,
     /// What came out of one of them, after what filled it.
     read_late: enum { not_read, nothing, something } = .not_read,
+    method: Method = .{},
 
     /// One more than the app serves at once.
     const full_count = 9;
+};
+
+/// What an input method knows of the app.
+const Method = struct {
+    commits: u32 = 0,
+    /// Before they are committed, and after.
+    wants: bool = false,
+    is_enabled: bool = false,
+    enabled_count: u32 = 0,
+    /// Set again without another field.
+    place_count: u32 = 0,
+    place: [4]i32 = @splat(0),
+    hint: u32 = 0,
+    purpose: u32 = 0,
+    /// What the first field said is a password that nobody may keep nor show.
+    is_first_private: bool = false,
+    /// The app said something while the window did not have the focus, or before enabling.
+    spoke_to_nobody: bool = false,
+    has_focus: bool = false,
 };
 
 pub var typist: Typist = .{};
@@ -104,6 +124,17 @@ const Turn = enum {
     plug_again,
     come_back_held,
     copy_without_layout,
+    method_comes,
+    compose_at_first,
+    compose,
+    compose_the_same,
+    choose,
+    late_answer,
+    compose_nonsense,
+    write_a_lot,
+    compose_again,
+    method_leaves,
+    answer_after_leaving,
 };
 
 /// Called by the compositor each time that it is heard.
@@ -136,6 +167,18 @@ pub fn act() void {
             say("more");
             hang_up();
         },
+        .method_comes,
+        .compose_at_first,
+        .compose,
+        .compose_the_same,
+        .choose,
+        .late_answer,
+        .compose_nonsense,
+        .write_a_lot,
+        .compose_again,
+        .method_leaves,
+        .answer_after_leaving,
+        => write_with_method(turn),
         .others_are_slow => system.now_ns += 11 * std.time.ns_per_s,
         .others_still_slow => hang_up(),
         else => type_keys(turn),
@@ -370,8 +413,117 @@ fn hang_up() void {
     typist.asked = null;
 }
 
+/// Letters that are cut where the app cannot take them, and some that are no letters.
+const much = "ab" ++ @as([3 * 1_400]u8, @bitCast(@as([1_400][3]u8, @splat("漢".*))));
+const nonsense: [400:0]u8 = @splat(0x80);
+
+fn write_with_method(turn: Turn) void {
+    const input = find("zwp_text_input_v3") orelse return;
+    const method = &typist.method;
+    const surface: Argument = .{ .pointer = input };
+    switch (turn) {
+        .method_comes => {
+            // Nobody has asked for it yet, so it is for nobody.
+            compose(input, "early", 0, 0);
+            answer(input, 0);
+            send(input, 0, &.{surface});
+            method.has_focus = true;
+        },
+        .compose_at_first, .compose => {
+            compose(input, "にほ", 3, 6);
+            if (turn == .compose) answer(input, method.commits);
+        },
+        .compose_the_same => {
+            compose(input, "に", -1, -1);
+            compose(input, "にほ", 3, 6);
+            answer(input, method.commits);
+        },
+        .choose => {
+            // In this order, which is not the one in which they count.
+            compose(input, "ご", 0, 0);
+            write(input, "日本");
+            answer(input, method.commits);
+        },
+        // To what it knew of the last field, and to what nobody has said yet.
+        .late_answer => for ([_]u32{ method.commits -% 2, method.commits +% 1, 0 }) |old| {
+            compose(input, "late", 0, 0);
+            write(input, "late");
+            answer(input, old);
+        },
+        .compose_nonsense => {
+            const lowest = std.math.minInt(i32);
+            compose(input, &nonsense, std.math.maxInt(i32), lowest);
+            send(input, 4, &.{ .{ .number = 9 }, .{ .number = 9 } });
+            answer(input, method.commits);
+        },
+        .write_a_lot => {
+            write(input, much);
+            answer(input, method.commits);
+        },
+        .compose_again => {
+            compose(input, "x", 1, 1);
+            answer(input, method.commits);
+        },
+        .method_leaves => {
+            send(input, 1, &.{surface});
+            method.has_focus = false;
+            method.is_enabled = false;
+        },
+        .answer_after_leaving => {
+            write(input, "late");
+            answer(input, method.commits);
+        },
+        else => unreachable,
+    }
+}
+
+fn compose(input: *Proxy, text: [*:0]const u8, start: i32, end: i32) void {
+    const places = [2]Argument{ .{ .number = @bitCast(start) }, .{ .number = @bitCast(end) } };
+    send(input, 2, &.{ .{ .pointer = text }, places[0], places[1] });
+}
+
+fn write(input: *Proxy, text: [*:0]const u8) void {
+    send(input, 3, &.{.{ .pointer = text }});
+}
+
+fn answer(input: *Proxy, commits: u32) void {
+    send(input, 5, &.{.{ .number = commits }});
+}
+
+fn hear_method(opcode: u32, arguments: ?[*]Argument) void {
+    const method = &typist.method;
+    if (opcode == 0) return;
+    if (!method.has_focus) method.spoke_to_nobody = true;
+    switch (opcode) {
+        1, 2 => {
+            method.wants = opcode == 1;
+            method.enabled_count += @intFromBool(method.wants);
+        },
+        5 => {
+            if (!method.wants) method.spoke_to_nobody = true;
+            method.hint = arguments.?[0].number;
+            method.purpose = arguments.?[1].number;
+            if (method.enabled_count != 1) return;
+            method.is_first_private = method.hint == 0x40 | 0x80 and method.purpose == 8;
+        },
+        6 => {
+            if (!method.wants) method.spoke_to_nobody = true;
+            for (&method.place, 0..) |*number, index| {
+                number.* = @bitCast(arguments.?[index].number);
+            }
+            method.place_count += 1;
+        },
+        7 => {
+            method.commits += 1;
+            method.is_enabled = method.wants;
+        },
+        else => method.spoke_to_nobody = true,
+    }
+}
+
 /// What the app asks for. Nothing is answered before the next turn, as in a real desktop.
 pub fn hear(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
+    if (std.mem.eql(u8, proxy.name, "zwp_text_input_v3")) hear_method(opcode, arguments);
     if (std.mem.eql(u8, proxy.name, "wl_data_device") and opcode == 1) {
         if (arguments.?[1].number != typist.serial) typist.copied_without_proof = true;
         typist.copied = @ptrCast(@alignCast(@constCast(arguments.?[0].pointer)));

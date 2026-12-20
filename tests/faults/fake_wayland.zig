@@ -21,7 +21,7 @@ const typist = @import("fake_typist.zig");
 const proxies_max = 256;
 const commits_before_resize = 2;
 const commits_before_scale = 4;
-const rounds_before_close = 60;
+const rounds_before_close = 72;
 /// The only screen that has a name of its own.
 pub const output_name = "FAKE-1";
 /// Enough to finish before the app is asked to close.
@@ -210,6 +210,7 @@ fn announce(registry: *Proxy) void {
         "wl_output",
         "wl_data_device_manager",
         "zwp_primary_selection_device_manager_v1",
+        "zwp_text_input_manager_v3",
     };
     for (globals, 1..) |name, number| {
         if (std.mem.eql(u8, std.mem.span(name), compositor.lacks)) continue;

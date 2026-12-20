@@ -32,6 +32,8 @@ pub const Text = struct {
         /// A text that does not wrap moves inside its box to show it.
         caret: ?Caret = null,
         selection: ?Selection = null,
+        /// What an input method is still composing.
+        underline: ?Selection = null,
     };
 
     /// Places are in bytes from the start of the text.
@@ -287,9 +289,24 @@ pub const Texts = struct {
         return entry.shift;
     }
 
-    /// What is selected, piece by piece. Letters that go in two directions make several.
-    pub fn selected_in(texts: *Texts, slot: u32, box: scene.Rect) Selected {
-        return .{ .texts = texts, .rows = texts.rows_of(slot, box) };
+    /// Where a part of the text is, piece by piece. Letters that go in two directions make several.
+    pub fn pieces_in(texts: *Texts, slot: u32, box: scene.Rect, range: Text.Selection) Pieces {
+        return .{ .texts = texts, .rows = texts.rows_of(slot, box), .range = range };
+    }
+
+    /// The line under a piece, halfway between the letters and the lowest that they reach.
+    pub fn under(texts: *const Texts, slot: u32, piece: scene.Rect) scene.Rect {
+        const entry = &texts.entries[slot];
+        const size = entry.style.size;
+        const measures = entry.measures;
+        const letters_height = (measures.ascent + measures.descent) * size;
+        const top = piece.y + (entry.line_height() - letters_height) / 2;
+        return .{
+            .x = piece.x,
+            .y = @round(top + letters_height - measures.descent / 2 * size),
+            .width = piece.width,
+            .height = 1,
+        };
     }
 
     /// The byte that is closest to a point, between two letters.
@@ -338,27 +355,28 @@ const Rows = struct {
     }
 };
 
-pub const Selected = struct {
+pub const Pieces = struct {
     texts: *Texts,
     rows: Rows,
+    range: Text.Selection,
     row: Row = undefined,
     letters: []const text.Letters = &.{},
 
-    pub fn next(selected: *Selected) ?scene.Rect {
-        const entry = selected.rows.entry;
-        const range = entry.marks.selection orelse return null;
+    pub fn next(pieces: *Pieces) ?scene.Rect {
+        const entry = pieces.rows.entry;
+        const range = pieces.range;
         if (range.start >= range.end) return null;
         while (true) {
-            if (selected.letters.len == 0) {
-                selected.row = selected.rows.next() orelse return null;
-                if (selected.row.line.offset >= range.end) return null;
-                selected.letters = text.letters_of(selected.row.line, selected.texts.letters);
-                if (selected.letters.len == 0) continue;
+            if (pieces.letters.len == 0) {
+                pieces.row = pieces.rows.next() orelse return null;
+                if (pieces.row.line.offset >= range.end) return null;
+                pieces.letters = text.letters_of(pieces.row.line, pieces.texts.letters);
+                if (pieces.letters.len == 0) continue;
             }
-            const piece = selected.take_piece(range) orelse continue;
+            const piece = pieces.take_piece(range) orelse continue;
             return .{
-                .x = selected.row.left + piece[0] * entry.style.size,
-                .y = selected.row.top,
+                .x = pieces.row.left + piece[0] * entry.style.size,
+                .y = pieces.row.top,
                 .width = (piece[1] - piece[0]) * entry.style.size,
                 .height = entry.line_height(),
             };
@@ -367,15 +385,15 @@ pub const Selected = struct {
 
     /// The next letters that are selected and touch each other, from edge to edge in em. Null when
     /// the line has no more.
-    fn take_piece(selected: *Selected, range: Text.Selection) ?[2]f32 {
+    fn take_piece(pieces: *Pieces, range: Text.Selection) ?[2]f32 {
         var piece: ?[2]f32 = null;
-        while (selected.letters.len > 0) {
-            const letters = selected.letters[0];
+        while (pieces.letters.len > 0) {
+            const letters = pieces.letters[0];
             const start = @max(range.start, letters.offset);
             const end = @min(range.end, letters.offset + letters.size);
             if (start >= end) {
                 if (piece != null) return piece;
-                selected.letters = selected.letters[1..];
+                pieces.letters = pieces.letters[1..];
                 continue;
             }
             const edges = [2]f32{ letters.edge(start), letters.edge(end) };
@@ -386,7 +404,7 @@ pub const Selected = struct {
                 if (left > open[1] + 0.001) return piece;
                 open[1] = right;
             } else piece = .{ left, right };
-            selected.letters = selected.letters[1..];
+            pieces.letters = pieces.letters[1..];
         }
         return piece;
     }

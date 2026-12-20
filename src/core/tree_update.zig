@@ -154,11 +154,13 @@ pub const Update = struct {
             view_depth: u32,
             text_maker: ?TextMaker,
             focus: ?ElementId,
+            composed: stdx.Composed,
             window_height: f32,
         },
     ) Error!void {
         update.builder.clear();
         update.builder.focus = options.focus;
+        update.builder.composing = options.composed;
         update.builder.scrolls = &tree.scrolls;
         update.builder.window_height = options.window_height;
         update.views_count = 0;

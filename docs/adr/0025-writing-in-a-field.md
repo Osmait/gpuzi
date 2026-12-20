@@ -46,7 +46,7 @@ shows where one is.
 - The left arrow goes to the letter before, which in Arabic is on the right. Most toolkits for Linux go by
   what is seen. It can change without touching anything else.
 - The cursor does not blink.
-- There is no input method for Chinese or Japanese yet.
+- Chinese, Japanese and Korean are written with an input method (ADR 0028).
 - A field is one line with up to 16 KiB. An editor of several lines will need to keep its lines: with 10,000
   letters, one more takes 2.5 ms.
 - The middle button does not paste yet, although `platform` can.

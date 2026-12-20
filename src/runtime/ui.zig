@@ -151,12 +151,35 @@ pub const Ui = struct {
             .start = &start,
             .outcome = &hear,
             .is_private = &is_private,
+            .composed = &hear_composed,
+            .writing = &writing,
         };
     }
 
     fn is_private(context: *anyopaque) bool {
         const ui: *const Ui = @ptrCast(@alignCast(context));
         return ui.frame.is_focus_private();
+    }
+
+    fn hear_composed(context: *anyopaque, composed: stdx.Composed) Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.frame.show_composition(composed);
+        return ui.look();
+    }
+
+    fn writing(context: *anyopaque) ?platform.Writing {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        const place = ui.frame.writing_place() orelse return null;
+        return .{
+            .session = ui.frame.composition.session,
+            .is_private = ui.frame.is_focus_private(),
+            .place = .{
+                .x = whole(@floor(place.x)),
+                .y = whole(@floor(place.y)),
+                .width = whole(@ceil(place.width)),
+                .height = whole(@ceil(place.height)),
+            },
+        };
     }
 
     fn draw(
@@ -310,7 +333,10 @@ pub const Ui = struct {
             .pointer_left, .reset => {
                 ui.pressed = null;
                 ui.pointing = null;
+                if (event.input == .reset) ui.frame.end_composition();
             },
+            .focus_lost => ui.frame.end_composition(),
+            .text_written => |text| _ = ui.write(text.slice()),
             .key_pressed, .key_repeated => |press| ui.press_key(press),
             .scrolled => |distance| if (event.state.pointer) |point| {
                 ui.frame.scroll(point.x, point.y, distance.y);
@@ -377,6 +403,8 @@ pub const Ui = struct {
         last.* = .{ .time_ns = event.time_ns, .x = point.x, .y = point.y, .count = count };
         ui.pointing = ui.frame.pointed_at(point.x, point.y);
         const id = ui.pointing orelse return;
+        // The caret goes somewhere else.
+        ui.frame.end_composition();
         ui.point_text(id, point, .{
             .offset = 0,
             .what = switch (count) {
@@ -416,6 +444,11 @@ pub const Ui = struct {
         return ui.frame.resolve(point.x, point.y);
     }
 };
+
+/// Far away is as good as outside of the window.
+fn whole(length: f32) i32 {
+    return @intFromFloat(std.math.clamp(length, -platform.coordinate_max, platform.coordinate_max));
+}
 
 /// Units of the app to pixels of the screen.
 fn scale_of(geometry: platform.Geometry) f32 {

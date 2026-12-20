@@ -7,11 +7,18 @@ const Builder = @import("element.zig").Builder;
 const Element = @import("element.zig").Element;
 const ElementId = @import("keys.zig").ElementId;
 const Frame = @import("frame.zig").Frame;
+const Function = @import("handler.zig").Function;
+const Handler = @import("handler.zig").Handler;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
 
 const view: stdx.Handle = .{ .index = 0, .generation = 1 };
 const list_key = 7;
+/// It is never run.
+const nobody: Handler = .{
+    .function = @fromBackingInt(@as(@typeInfo(Function).@"enum".tag_type, 1)),
+    .entity = view,
+};
 
 fn color_of(row: u32) scene.Color {
     return .{
@@ -71,7 +78,11 @@ const Window = struct {
                 .key = row + 1,
                 .style = .{ .height = .{ .points = 10 } },
                 .fill = color_of(row),
-                .keys = if (window.with_stops) &.{ .takes_focus = true } else null,
+                .keys = if (window.with_stops) &.{
+                    .takes_focus = true,
+                    // Every other row writes.
+                    .on_text = if (row % 2 == 1) nobody else null,
+                } else null,
             });
         }
         builder.close();
@@ -200,4 +211,38 @@ test "scroll: the focus brings its element to where it can be seen" {
     }
     try expect_equal(12, window.frame.focus.current.?.key);
     try window.expect_rows(4, 12, 20);
+}
+
+test "scroll: what is being composed is of one row, and the input method goes where it is seen" {
+    var window: Window = try .init(30);
+    defer window.deinit();
+    window.with_stops = true;
+    try window.show();
+    const frame = &window.frame;
+    const composed: stdx.Composed = .{ .text = "にほ" };
+    // Nobody, and then the first row, which does not write.
+    for (0..2) |_| {
+        frame.show_composition(composed);
+        try expect_equal(0, frame.composition.size);
+        try expect_equal(null, frame.writing_place());
+        frame.move_focus(.forward);
+        try window.show();
+    }
+    frame.show_composition(composed);
+    try std.testing.expectEqualStrings(composed.text, frame.composition.composed().text);
+    try std.testing.expect(frame.has_changed);
+    try window.show();
+    // The same again is nothing new.
+    frame.show_composition(composed);
+    try std.testing.expect(!frame.has_changed);
+    const session = frame.composition.session;
+    for (0..10) |_| {
+        frame.move_focus(.forward);
+        try expect_equal(0, frame.composition.size);
+        try window.show();
+    }
+    try expect_equal(session + 10, frame.composition.session);
+    try expect_equal(12, frame.focus.current.?.key);
+    // Row 11, where the list has scrolled to.
+    try expect_equal(90, frame.writing_place().?.y);
 }

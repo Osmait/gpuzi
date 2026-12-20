@@ -6,8 +6,9 @@ on what changed, not on the size of the window.
 
 **Status: phase 4.** It opens a window, places boxes with the rules of flexbox, keeps the state of the
 app in entities, answers to the mouse and the keyboard, and writes text in any direction. It
-has text fields, shortcuts, copy and paste, long lists that scroll, timers and bars for the desktop.
-It has no input method yet.
+has text fields with undo and with input methods for Chinese, Japanese and Korean, shortcuts, copy and
+paste, long lists that scroll, timers and bars for the desktop. What somebody did can be recorded and
+done again without a screen.
 
 ```sh
 zig build ci      # every check; the same command that CI runs
@@ -19,6 +20,7 @@ zig build bar                              # open the bar for Hyprland of exampl
 zig build measure-rows                     # time a list of 3,000 rows
 zig build measure-text                     # time a window full of text
 zig build measure-typing                   # time the answer to a key and to the wheel
+zig build measure-frames -- scroll          # time whole frames on the screen; also cursor and row
 zig build golden -- check tests/golden     # compare with the reference images
 ```
 

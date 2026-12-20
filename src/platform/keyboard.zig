@@ -123,14 +123,14 @@ pub const Keyboard = struct {
     /// A long text goes in several events. Only the first one can be a shortcut.
     fn tell(keyboard: *Keyboard, key: Key, meaning: Meaning, time: enum { first, again }) void {
         var rest = meaning.text;
-        const first = take_piece(&rest);
+        const first = KeyText.take(&rest);
         keyboard.push(switch (time) {
             .first => .{ .key_pressed = .{ .key = key, .stroke = meaning.stroke, .text = first } },
             .again => .{ .key_repeated = .{ .key = key, .stroke = meaning.stroke, .text = first } },
         });
         // Ends because each piece has at least one letter. After a loss the queue drops them.
         while (rest.len > 0) {
-            keyboard.push(.{ .key_repeated = .{ .key = key, .text = take_piece(&rest) } });
+            keyboard.push(.{ .key_repeated = .{ .key = key, .text = KeyText.take(&rest) } });
         }
     }
 
@@ -138,17 +138,6 @@ pub const Keyboard = struct {
         keyboard.queue.push(now_ns(), .{ .input = input });
     }
 };
-
-/// The letters that fit, and leaves the others. Never half of one.
-fn take_piece(rest: *[]const u8) KeyText {
-    var size = @min(rest.len, KeyText.size_max);
-    if (size < rest.len) {
-        // The first byte of a letter is the only one that does not start with "10".
-        while (rest.*[size] & 0xc0 == 0x80) size -= 1;
-    }
-    defer rest.* = rest.*[size..];
-    return KeyText.of(rest.*[0..size]).?;
-}
 
 test "keyboard: a text goes in pieces that never cut a letter" {
     const Case = struct { text: []const u8, pieces: []const []const u8 };
@@ -161,7 +150,7 @@ test "keyboard: a text goes in pieces that never cut a letter" {
     }) |case| {
         var rest = case.text;
         for (case.pieces) |piece| {
-            try std.testing.expectEqualStrings(piece, take_piece(&rest).slice());
+            try std.testing.expectEqualStrings(piece, KeyText.take(&rest).slice());
         }
         try std.testing.expectEqual(0, rest.len);
     }

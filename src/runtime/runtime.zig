@@ -12,6 +12,7 @@ pub const Button = platform.Button;
 pub const Channels = platform.Channels;
 pub const Clipboard = platform.Clipboard;
 pub const ClipboardAnswer = platform.ClipboardAnswer;
+pub const Composed = @import("stdx").Composed;
 pub const FontFamily = @import("app_fonts.zig").Family;
 pub const FontOptions = @import("app_fonts.zig").Options;
 pub const Frame = @import("loop.zig").Frame;
@@ -41,6 +42,7 @@ pub const Times = @import("loop.zig").Times;
 pub const Ui = @import("ui.zig").Ui;
 pub const View = @import("loop.zig").View;
 pub const Wish = @import("loop.zig").Wish;
+pub const Writing = platform.Writing;
 
 extern fn vkGetInstanceProcAddr() callconv(.c) void;
 

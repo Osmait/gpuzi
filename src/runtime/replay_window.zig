@@ -39,4 +39,7 @@ pub const ReplayWindow = struct {
     }
 
     pub fn commit(_: *ReplayWindow) void {}
+
+    /// What the input method answered is in the recording too.
+    pub fn tell_writing(_: *ReplayWindow, _: ?platform.Writing) void {}
 };

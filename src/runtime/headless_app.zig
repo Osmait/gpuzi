@@ -29,6 +29,8 @@ pub const HeadlessApp = struct {
     frame_count: u32 = 0,
     /// Gets all that the app hears in each run. The last one is forgotten.
     recording: ?*Recording = null,
+    /// What an input method would know at the end of the last run.
+    writing: ?platform.Writing = null,
 
     pub const Options = struct {
         size: platform.Size = .{ .width = 900, .height = 600 },
@@ -83,6 +85,7 @@ pub const HeadlessApp = struct {
         try window.init(&app.queue, .{ .geometry = app.geometry, .script = script });
         defer window.deinit();
         try app.drive(view, &window);
+        app.writing = window.writing;
     }
 
     /// Does again what was recorded, in an app that is as that one was when it started. The time

@@ -373,7 +373,7 @@ pub const Painter = struct {
         const entry = &tree.texts.entries[slot];
         box.x -= tree.texts.follow_caret(slot, box);
         if (entry.marks.selection) |selection| {
-            var pieces = tree.texts.selected_in(slot, box);
+            var pieces = tree.texts.pieces_in(slot, box, selection);
             while (pieces.next()) |piece| {
                 try painter.add_box(.{ .bounds = piece, .color = selection.color });
             }
@@ -384,6 +384,13 @@ pub const Painter = struct {
             try painter.target.add_named_glyph(glyph);
             painter.primitive_count += painter.target.count - before;
             if (painter.areas == null) painter.target.count = 0;
+        }
+        if (entry.marks.underline) |underline| {
+            var pieces = tree.texts.pieces_in(slot, box, underline);
+            while (pieces.next()) |piece| {
+                const line = tree.texts.under(slot, piece);
+                try painter.add_box(.{ .bounds = line, .color = underline.color });
+            }
         }
         if (tree.texts.caret_in(slot, box)) |caret| {
             try painter.add_box(.{ .bounds = caret, .color = entry.marks.caret.?.color });

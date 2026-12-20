@@ -21,6 +21,7 @@ queue (D6), so writing that down is enough to do it again.
    when it is done again, because the copy happens again too.
 7. **A field can be private** (`Keys.is_private`). Each letter is written as an `x`, without its key, so the
    recording has the length of a password and nothing else.
+8. **What an input method composes and writes is there too**, since version 2 (ADR 0028).
 
 ## Why
 

@@ -1,6 +1,7 @@
 //! The bottom layer: what every other layer may use. It imports nothing of ours.
 
 pub const BoundedHeap = @import("bounded_heap.zig").BoundedHeap;
+pub const Composed = @import("composed.zig").Composed;
 pub const Handle = @import("pool.zig").Handle;
 pub const PhasedAllocator = @import("phased_allocator.zig").PhasedAllocator;
 pub const Pool = @import("pool.zig").Pool;
@@ -9,10 +10,12 @@ pub const Prng = @import("prng.zig").Prng;
 pub const Stroke = @import("stroke.zig").Stroke;
 pub const Symbol = @import("stroke.zig").Symbol;
 pub const assert = @import("assert.zig").assert;
+pub const fitting = @import("composed.zig").fitting;
 
 test {
     _ = @import("assert.zig");
     _ = @import("bounded_heap.zig");
+    _ = @import("composed.zig");
     _ = @import("phased_allocator.zig");
     _ = @import("pool.zig");
     _ = @import("prng.zig");
