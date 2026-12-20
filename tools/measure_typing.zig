@@ -189,9 +189,37 @@ fn measure_scroll(gpa: std.mem.Allocator) !void {
     desk.report("a jump to rows that were never seen");
 }
 
+/// An hour in which the mouse moves in a third of the frames, as docs/budgets/phase-5.md says.
+fn measure_recording(gpa: std.mem.Allocator) !void {
+    const moves_count = 72_000;
+    const frame_ns = std.time.ns_per_s / 60;
+    var recording: runtime.Recording = try .init(gpa, 16 << 20);
+    defer recording.deinit(gpa);
+    recording.start(.{ .size = window, .scale_120 = 120 });
+    const begin_ns = platform.now_ns();
+    for (0..moves_count) |index| {
+        recording.add(.{
+            .time_ns = index * 3 * frame_ns,
+            .event = .{ .input = .{ .pointer_moved = .{
+                .x = @floatFromInt(index % 1_280),
+                .y = 40,
+            } } },
+        }, false);
+        recording.end_turn(.shown);
+    }
+    const time_ns = platform.now_ns() - begin_ns;
+    if (recording.is_cut) return error.RecordingTooSmall;
+    std.debug.print("an hour of the mouse in a recording: {d} B, {d} B and {d} ns per move\n", .{
+        recording.size,
+        recording.size / moves_count,
+        time_ns / moves_count,
+    });
+}
+
 pub fn main(init: std.process.Init) !void {
     try measure_field(init.gpa, "a letter in a field with 60", 60);
     try measure_field(init.gpa, "a letter in a field with 10,000", 10_000);
     try measure_search(init.gpa);
     try measure_scroll(init.gpa);
+    try measure_recording(init.gpa);
 }

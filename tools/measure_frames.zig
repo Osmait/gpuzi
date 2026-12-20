@@ -15,7 +15,6 @@ const files = @import("test_fonts");
 const platform = @import("platform");
 const runtime = @import("runtime");
 const scene = @import("scene");
-const stdx = @import("stdx");
 
 const rows_count = 3_000;
 const row_height = 24;
@@ -105,9 +104,11 @@ const Bench = struct {
     ) error{SceneFull}!runtime.Wish {
         const bench: *Bench = @ptrCast(@alignCast(context));
         bench.follow_clock(frame);
+        const begin_ns = platform.now_ns();
         bench.step(frame.time_ns);
         const inner = bench.ui.view();
         _ = try inner.draw(inner.context, frame, target);
+        update_ns = platform.now_ns() - begin_ns;
         return .animate;
     }
 
@@ -186,14 +187,53 @@ fn triangle(count: u32, most: u32) u32 {
     return if (place <= most) place else 2 * most - place;
 }
 
+const Samples = struct {
+    values: [samples_max]u64 = undefined,
+    count: u32 = 0,
+
+    fn add(samples: *Samples, value: u64) void {
+        if (samples.count == samples_max) return;
+        samples.values[samples.count] = value;
+        samples.count += 1;
+    }
+
+    fn write(samples: *const Samples, io: std.Io, path: []const u8) !void {
+        const file = try std.Io.Dir.cwd().createFile(io, path, .{});
+        defer file.close(io);
+        var buffer: [4096]u8 = undefined;
+        var writer = file.writer(io, &buffer);
+        for (samples.values[0..samples.count]) |value| {
+            try writer.interface.print("{d}\n", .{value});
+        }
+        try writer.interface.flush();
+    }
+
+    fn report(samples: *Samples, name: []const u8) void {
+        const values = samples.values[0..samples.count];
+        if (values.len == 0) return;
+        std.mem.sort(u64, values, {}, std.sort.asc(u64));
+        std.debug.print("  {s}: p50 {d} p99 {d} max {d} us\n", .{
+            name,
+            values[values.len / 2] / 1_000,
+            values[values.len * 99 / 100] / 1_000,
+            values[values.len - 1] / 1_000,
+        });
+    }
+};
+
 var is_warm = false;
-var samples: [samples_max]u64 = undefined;
-var samples_count: u32 = 0;
+/// The step of work and what it changes in the tree, up to the instances.
+var update_ns: u64 = 0;
+var updates: Samples = .{};
+/// From there to the compositor, which is mostly the driver.
+var deliveries: Samples = .{};
+var frames: Samples = .{};
 
 fn on_frame(times: runtime.Times) void {
-    if (!is_warm or samples_count == samples_max) return;
-    samples[samples_count] = times.cpu_ns;
-    samples_count += 1;
+    if (!is_warm) return;
+    frames.add(times.cpu_ns);
+    updates.add(update_ns);
+    deliveries.add(times.cpu_ns - update_ns);
 }
 
 const Arguments = struct {
@@ -274,32 +314,16 @@ pub fn main(init: std.process.Init) !void {
     app.deinit();
     try result;
     if (bench.is_resized) return error.SizeChangedWhileMeasuring;
-    if (arguments.samples) |path| try write(init.io, path);
-    report(&bench);
-}
-
-fn write(io: std.Io, path: []const u8) !void {
-    const file = try std.Io.Dir.cwd().createFile(io, path, .{});
-    defer file.close(io);
-    var buffer: [4096]u8 = undefined;
-    var writer = file.writer(io, &buffer);
-    for (samples[0..samples_count]) |sample| try writer.interface.print("{d}\n", .{sample});
-    try writer.interface.flush();
-}
-
-fn report(bench: *const Bench) void {
-    const size = bench.size orelse return std.debug.print("nothing was measured\n", .{});
-    const values = samples[0..samples_count];
-    stdx.assert(values.len > 0);
-    std.mem.sort(u64, values, {}, std.sort.asc(u64));
-    std.debug.print("{t}, {d} x {d} pixels at {d}/120: p50 {d} p99 {d} max {d} us, {d} frames\n", .{
+    if (arguments.samples) |path| try frames.write(init.io, path);
+    const size = bench.size orelse return error.NothingWasMeasured;
+    std.debug.print("{t}, {d} x {d} pixels at {d}/120, {d} frames\n", .{
         bench.work,
         size.width,
         size.height,
         bench.scale_120,
-        values[values.len / 2] / 1_000,
-        values[values.len * 99 / 100] / 1_000,
-        values[values.len - 1] / 1_000,
-        values.len,
+        frames.count,
     });
+    updates.report("to update the interface");
+    deliveries.report("to hand it over");
+    frames.report("all");
 }
