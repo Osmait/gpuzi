@@ -33,9 +33,11 @@ this branch.
 3. Build each app with `zig build -Doptimize=ReleaseFast` and copy the binary to
    `apps/NAME/target/release/NAME-bench`. For zui, `Benchmark/build.sh` leaves it in
    `Benchmark/target/release`. For gpuzi, `zig build dashboard-app` in its repository.
-4. Measure with nothing else running:
+4. Measure with nothing else running. The repeats of the bench stay even: a hover goes in and out, and an
+   odd count leaves the next step waiting for a change that never comes.
 
 ```sh
-./run.sh ~/gui-bench final 3000 3 gpuzi zui dvui gooey gpui-kit gpui-kit-tuned
-python3 table.py 3000 ~/gui-bench/results/final:gpuzi ~/gui-bench/results/final:zui ...
+./run.sh ~/gui-bench final 3 gpuzi zui dvui gooey gpui-kit gpui-kit-tuned
+python3 table.py app 3000 ~/gui-bench/results/final:gpuzi ~/gui-bench/results/final:zui ...
+python3 table.py list 1000000 ~/gui-bench/results/final:gpuzi ...
 ```
