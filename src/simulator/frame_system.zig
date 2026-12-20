@@ -86,9 +86,17 @@ pub const FrameSystem = struct {
         painted_everything,
         skipped_unseen_views,
         skipped_unseen_blocks,
+        kept_views,
+        forgot_kept_views,
+        brought_views_back,
+        /// And something inside had changed while nobody showed it.
+        brought_changed_views_back,
+        moved_a_whole_view,
         reordered,
         destroyed_views,
         adopted,
+        hidden,
+        shown,
         root_changed,
         window_without_size,
         frame_replaced,
@@ -220,7 +228,10 @@ pub const FrameSystem = struct {
     /// Mostly small changes: after removing half of the window there is little left to get wrong.
     fn random_operation(prng: *stdx.Prng) model_zig.Operation {
         return switch (prng.below(100)) {
-            0...21 => .insert,
+            0...10 => .insert,
+            11...14 => .hide,
+            15...18 => .show,
+            19...21 => .adopt,
             22...33 => .nest,
             34...47 => .remove,
             48...55 => .swap,
@@ -306,6 +317,8 @@ pub const FrameSystem = struct {
             .reordered => system.note(.reordered),
             .destroyed_views => system.note(.destroyed_views),
             .adopted => system.note(.adopted),
+            .hidden => system.note(.hidden),
+            .shown => system.note(.shown),
         }
     }
 
@@ -463,9 +476,25 @@ pub const FrameSystem = struct {
         });
         if (system.frame.unseen_count > 0) system.note(.skipped_unseen_views);
         if (system.frame.unseen_blocks_count > 0) system.note(.skipped_unseen_blocks);
+        system.note_kept();
         system.hold(now);
         system.seen = now;
         system.is_refused = false;
+    }
+
+    fn note_kept(system: *FrameSystem) void {
+        const tree = &system.frame.tree;
+        const update = &system.frame.update;
+        if (tree.kept_oldest != layout.none) system.note(.kept_views);
+        if (update.forgotten_count > 0) system.note(.forgot_kept_views);
+        for (update.returning[0..update.returning_count]) |back| {
+            system.note(.brought_views_back);
+            if (tree.views[back.slot].leaving == update.epoch) system.note(.moved_a_whole_view);
+            var inside = tree.views_inside(back.slot);
+            while (inside.next()) |slot| for (update.described()) |view| {
+                if (view.slot == slot) system.note(.brought_changed_views_back);
+            };
+        }
     }
 
     /// The tree has taken everything that was described.
@@ -521,7 +550,11 @@ pub const FrameSystem = struct {
         } else if (system.frame.scene.items().len > 0) return error.SceneChanged;
         if (system.held) |held| {
             try checks_zig.check_tree(&system.frame, &system.pictures[held]);
-        } else if (system.frame.tree.node_slots.used() > 0) return error.NodesForgotten;
+        } else {
+            const kept = try checks_zig.count_kept(&system.frame);
+            const used = system.frame.tree.node_slots.used();
+            if (used != kept.nodes) return error.NodesForgotten;
+        }
     }
 
     /// True when only the painting did not fit. That is known after the layout, so the tree already

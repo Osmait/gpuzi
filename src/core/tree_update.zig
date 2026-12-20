@@ -16,6 +16,7 @@ const tree_zig = @import("tree.zig");
 const Builder = element_zig.Builder;
 const Element = element_zig.Element;
 const ElementId = @import("keys.zig").ElementId;
+const FramePool = @import("limits.zig").Pool;
 const Full = @import("limits.zig").Full;
 const Keys = @import("keys.zig").Keys;
 const Limits = @import("limits.zig").Limits;
@@ -59,7 +60,12 @@ pub const Described = struct {
     first: u32,
     count: u32,
     shape_count: u32 = 0,
+    inner_count: u32 = 0,
+    is_tied: bool = false,
 };
+
+/// A view that comes back, and the described element that shows it.
+const Returning = struct { slot: u32, mount: u32 };
 
 pub const Update = struct {
     builder: Builder,
@@ -71,6 +77,15 @@ pub const Update = struct {
     /// Nodes that nobody describes any more. What is below them goes too.
     released: []u32,
     released_count: u32 = 0,
+    /// Views that nobody shows any more, each one with the ones inside it. They are kept if there
+    /// is room (ADR 0031).
+    leaving: []u32,
+    leaving_count: u32 = 0,
+    returning: []Returning,
+    returning_count: u32 = 0,
+    /// Views kept from before that go now.
+    forgotten: []u32,
+    forgotten_count: u32 = 0,
     table: Table,
     text_maker: ?TextMaker = null,
     /// The glyphs of the texts that changed. Never more than those that may be kept.
@@ -93,6 +108,18 @@ pub const Update = struct {
         text_blocks: u32 = 0,
         keys: u32 = 0,
         scrolls: u32 = 0,
+
+        fn add(amounts: *Amounts, other: Amounts) void {
+            inline for (@typeInfo(Amounts).@"struct".field_names) |name| {
+                @field(amounts, name) += @field(other, name);
+            }
+        }
+
+        fn subtract(amounts: *Amounts, other: Amounts) void {
+            inline for (@typeInfo(Amounts).@"struct".field_names) |name| {
+                @field(amounts, name) -= @field(other, name);
+            }
+        }
     };
 
     pub const Error = error{Refused};
@@ -110,6 +137,12 @@ pub const Update = struct {
         errdefer allocator.free(views);
         const released = try allocator.alloc(u32, limits.nodes);
         errdefer allocator.free(released);
+        const leaving = try allocator.alloc(u32, limits.views);
+        errdefer allocator.free(leaving);
+        const returning = try allocator.alloc(Returning, limits.views);
+        errdefer allocator.free(returning);
+        const forgotten = try allocator.alloc(u32, limits.views);
+        errdefer allocator.free(forgotten);
         var table: Table = try .init(allocator, limits.nodes);
         errdefer table.deinit(allocator);
         const glyphs = try allocator.alloc(text_zig.Glyph, limits.glyphs);
@@ -118,6 +151,9 @@ pub const Update = struct {
             .items = items,
             .views = views,
             .released = released,
+            .leaving = leaving,
+            .returning = returning,
+            .forgotten = forgotten,
             .table = table,
             .glyphs = glyphs,
         };
@@ -128,6 +164,9 @@ pub const Update = struct {
         allocator.free(update.items);
         allocator.free(update.views);
         allocator.free(update.released);
+        allocator.free(update.leaving);
+        allocator.free(update.returning);
+        allocator.free(update.forgotten);
         update.table.deinit(allocator);
         allocator.free(update.glyphs);
         update.* = undefined;
@@ -166,6 +205,9 @@ pub const Update = struct {
         update.views_count = 0;
         update.opening_count = 0;
         update.released_count = 0;
+        update.leaving_count = 0;
+        update.returning_count = 0;
+        update.forgotten_count = 0;
         update.closing = .{};
         update.glyphs_count = 0;
         update.text_maker = options.text_maker;
@@ -176,6 +218,7 @@ pub const Update = struct {
         if (!root_stays) {
             if (tree.root != none) update.leave_out(tree, tree.views[tree.root].root);
             if (tree.root != none) update.close(tree, tree.root);
+            update.forget_if_away(tree, options.root);
             try update.describe(tree, source, .{
                 .handle = options.root,
                 .slot = none,
@@ -190,7 +233,7 @@ pub const Update = struct {
         std.sort.pdq(u32, marked, tree, is_less_deep);
         for (marked) |slot| {
             const view = tree.views[slot];
-            if (view.closing == update.epoch) continue;
+            if (view.closing == update.epoch or view.leaving == update.epoch) continue;
             try update.describe(tree, source, .{
                 .handle = view.handle,
                 .slot = slot,
@@ -244,11 +287,14 @@ pub const Update = struct {
 
     const Request = struct { handle: stdx.Handle, slot: u32, mount: u32, depth: u32 };
 
-    fn describe(update: *Update, tree: *const Tree, source: Source, view: Request) Error!void {
+    fn describe(update: *Update, tree: *Tree, source: Source, view: Request) Error!void {
         const is_new = view.slot == none;
         update.opening_count += @intFromBool(is_new);
-        const views_open = tree.view_slots.used() - update.closing.views + update.opening_count;
         const views_max: u32 = @intCast(tree.views.len);
+        var views_open = tree.view_slots.used() - update.closing.views + update.opening_count;
+        while (views_open > views_max) {
+            views_open -= (update.forget_next(tree) orelse break).views;
+        }
         if (views_open > views_max) return update.refuse_full(view.handle, .{
             .pool = .views,
             .capacity = views_max,
@@ -267,12 +313,16 @@ pub const Update = struct {
         assert(builder.count > builder.first);
 
         var shape_count: u32 = 0;
+        var inner_count: u32 = 0;
+        var is_tied = false;
         for (builder.described[builder.first..builder.count]) |*item| {
             if (!numbers.are_right(&item.element)) {
                 update.refusal = .{ .view = view.handle, .cause = .wrong_number };
                 return error.Refused;
             }
             shape_count += @intFromBool(needs_shape(item.element));
+            inner_count += @intFromBool(item.element.view != null);
+            is_tied = is_tied or ties(item.element);
             check_use(item.element);
             if (item.parent == none) continue;
             const outer = builder.described[item.parent].element;
@@ -288,6 +338,8 @@ pub const Update = struct {
             .first = builder.first,
             .count = builder.count - builder.first,
             .shape_count = shape_count,
+            .inner_count = inner_count,
+            .is_tied = is_tied,
         };
         update.views_count += 1;
     }
@@ -307,7 +359,7 @@ pub const Update = struct {
     }
 
     /// Views shown for the first time by the ones described so far, and by those in turn.
-    fn describe_new(update: *Update, tree: *const Tree, source: Source, depth_max: u32) Error!void {
+    fn describe_new(update: *Update, tree: *Tree, source: Source, depth_max: u32) Error!void {
         var position: u32 = 0;
         // `describe` adds to both lists while this goes through them. Their capacity ends it.
         while (position < update.views_count) : (position += 1) {
@@ -320,6 +372,11 @@ pub const Update = struct {
                     .capacity = depth_max,
                     .requested = depth_max + 1,
                 });
+                if (update.find_away(tree, handle, outer.depth + 1)) |slot| {
+                    const back: Returning = .{ .slot = slot, .mount = @intCast(index) };
+                    try update.bring_back(tree, source, back);
+                    continue;
+                }
                 try update.describe(tree, source, .{
                     .handle = handle,
                     .slot = none,
@@ -328,6 +385,107 @@ pub const Update = struct {
                 });
             }
         }
+    }
+
+    /// A view that is kept, or that has just been left out, and that can go on at that depth. If it
+    /// is there but cannot be used, it is forgotten, so that it can be opened again.
+    fn find_away(update: *Update, tree: *Tree, handle: stdx.Handle, depth: u32) ?u32 {
+        const slot = tree.find(handle) orelse return null;
+        const view = tree.views[slot];
+        if (!update.is_away(view)) return null;
+        // Inside another one that is away, it would be in two places if that one came back.
+        const is_outermost = update.outermost(tree, slot) == slot;
+        if (is_outermost and view.depth == depth) return slot;
+        update.forget_if_away(tree, handle);
+        return null;
+    }
+
+    fn is_away(update: *const Update, view: tree_zig.View) bool {
+        if (view.closing == update.epoch or view.returning == update.epoch) return false;
+        return view.is_kept or view.leaving == update.epoch;
+    }
+
+    /// The one that left, or was kept, with this one inside.
+    fn outermost(update: *const Update, tree: *const Tree, start: u32) u32 {
+        var slot = start;
+        while (tree.views[slot].leaves != update.epoch and tree.views[slot].mount != none) {
+            slot = tree.nodes.items(.owner)[tree.views[slot].mount];
+        }
+        return slot;
+    }
+
+    /// Only what changed while nobody showed it is described, from the outside in.
+    fn bring_back(update: *Update, tree: *Tree, source: Source, back: Returning) Error!void {
+        update.returning[update.returning_count] = back;
+        update.returning_count += 1;
+        var stamping = tree.views_inside(back.slot);
+        while (stamping.next()) |slot| tree.views[slot].returning = update.epoch;
+        var inside = tree.views_inside(back.slot);
+        while (inside.next()) |slot| {
+            const view = tree.views[slot];
+            // Not one that was left out by another one described here.
+            if (!view.is_marked or view.returning != update.epoch) continue;
+            try update.describe(tree, source, .{
+                .handle = view.handle,
+                .slot = slot,
+                .mount = none,
+                .depth = view.depth,
+            });
+            update.match_view(tree, update.views[update.views_count - 1]);
+        }
+    }
+
+    /// True when the view can be kept, with all that it has inside.
+    fn leave(update: *Update, tree: *Tree, slot: u32) bool {
+        var looking = tree.views_inside(slot);
+        while (looking.next()) |inner| if (tree.views[inner].is_tied) return false;
+        var inside = tree.views_inside(slot);
+        while (inside.next()) |inner| {
+            tree.views[inner].leaving = update.epoch;
+            tree.views[inner].returning = 0;
+        }
+        tree.views[slot].leaves = update.epoch;
+        update.leaving[update.leaving_count] = slot;
+        update.leaving_count += 1;
+        return true;
+    }
+
+    fn forget_if_away(update: *Update, tree: *Tree, handle: stdx.Handle) void {
+        const slot = tree.find(handle) orelse return;
+        if (!update.is_away(tree.views[slot])) return;
+        _ = update.forget(tree, update.outermost(tree, slot));
+    }
+
+    /// The one that nobody shows since longest ago. Null when there is none left.
+    fn forget_next(update: *Update, tree: *Tree) ?Amounts {
+        var slot = tree.kept_oldest;
+        while (slot != none) : (slot = tree.views[slot].newer) {
+            if (update.is_away(tree.views[slot])) return update.forget(tree, slot);
+        }
+        for (update.leaving[0..update.leaving_count]) |left| {
+            if (update.is_away(tree.views[left])) return update.forget(tree, left);
+        }
+        return null;
+    }
+
+    /// What that gives back.
+    fn forget(update: *Update, tree: *Tree, slot: u32) Amounts {
+        const before = update.closing;
+        // One that has just been left out is still in its place, and goes with what was around it.
+        if (tree.views[slot].leaves != update.epoch) {
+            update.forgotten[update.forgotten_count] = slot;
+            update.forgotten_count += 1;
+        }
+        update.close(tree, slot);
+        var walk: Walk = .{ .tree = tree, .root = tree.views[slot].root };
+        while (walk.next()) |node| {
+            update.count_closing(tree, node);
+            const mounted = tree.nodes.items(.mounted)[node];
+            if (mounted != none) update.close(tree, mounted);
+        }
+        var freed = update.closing;
+        freed.subtract(before);
+        return freed;
     }
 
     /// Finds the node of each element of a view that was already open, and what nobody claims.
@@ -400,17 +558,23 @@ pub const Update = struct {
         update.released_count += 1;
         var walk: Walk = .{ .tree = tree, .root = root };
         while (walk.next()) |node| {
-            update.closing.nodes += 1;
-            const text = tree.nodes.items(.text)[node];
-            if (text != none) {
-                update.closing.texts += 1;
-                update.closing.text_blocks += tree.texts.blocks_of(text);
-            }
-            update.closing.keys += @intFromBool(tree.nodes.items(.keys)[node] != none);
-            update.closing.scrolls += @intFromBool(tree.nodes.items(.scroll)[node] != none);
+            update.count_closing(tree, node);
             const mounted = tree.nodes.items(.mounted)[node];
-            if (mounted != none) update.close(tree, mounted);
+            if (mounted == none) continue;
+            walk.skips = update.leave(tree, mounted);
+            if (!walk.skips) update.close(tree, mounted);
         }
+    }
+
+    fn count_closing(update: *Update, tree: *const Tree, node: u32) void {
+        update.closing.nodes += 1;
+        const text = tree.nodes.items(.text)[node];
+        if (text != none) {
+            update.closing.texts += 1;
+            update.closing.text_blocks += tree.texts.blocks_of(text);
+        }
+        update.closing.keys += @intFromBool(tree.nodes.items(.keys)[node] != none);
+        update.closing.scrolls += @intFromBool(tree.nodes.items(.scroll)[node] != none);
     }
 
     fn close(update: *Update, tree: *Tree, slot: u32) void {
@@ -423,110 +587,121 @@ pub const Update = struct {
 
     // Validate: everything is freed before anything is taken, so only the totals matter.
 
-    pub fn validate(update: *Update, tree: *const Tree) Error!void {
-        var nodes = tree.node_slots.used() - update.closing.nodes;
-        const views = tree.view_slots.used() - update.closing.views + update.opening_count;
-        var blocks = tree.block_slots.used() - update.closing.blocks;
+    pub fn validate(update: *Update, tree: *Tree) Error!void {
+        update.expected = .{
+            .nodes = tree.node_slots.used(),
+            .views = tree.view_slots.used(),
+            .blocks = tree.block_slots.used(),
+            .texts = tree.texts.slots.used(),
+            .text_blocks = tree.texts.blocks_used(),
+            .keys = tree.keyed_slots.used(),
+            .scrolls = tree.scrolls.used_count,
+        };
+        update.expected.subtract(update.closing);
+        update.expected.views += update.opening_count;
+        assert(update.expected.views <= tree.views.len);
         for (update.described()) |view| {
-            if (view.slot != none) blocks -= tree.views[view.slot].block_count;
+            if (view.slot != none) update.expected.blocks -= tree.views[view.slot].block_count;
         }
-        const nodes_max: u32 = @intCast(tree.nodes.len);
-        const blocks_max: u32 = @intCast(tree.block_next.len);
         for (update.described()) |view| {
             for (update.items[view.first..][0..view.count]) |item| {
-                nodes += @intFromBool(item.node == none);
+                update.expected.nodes += @intFromBool(item.node == none);
             }
-            blocks += tree_zig.blocks_for(view.shape_count);
-            if (nodes > nodes_max) return update.refuse_full(view.handle, .{
-                .pool = .nodes,
-                .capacity = nodes_max,
-                .requested = nodes,
-            });
-            if (blocks > blocks_max) return update.refuse_full(view.handle, .{
-                .pool = .blocks,
-                .capacity = blocks_max,
-                .requested = blocks,
-            });
+            update.expected.blocks += tree_zig.blocks_for(view.shape_count);
+            try update.fit(tree, view.handle, .nodes);
+            try update.fit(tree, view.handle, .blocks);
         }
-        assert(views <= tree.views.len);
-        update.expected = .{ .nodes = nodes, .views = views, .blocks = blocks };
         try update.validate_texts(tree);
-        update.expected.keys = try update.validate_few(tree, .keys, .{
-            .used = tree.keyed_slots.used() - update.closing.keys,
-            .capacity = @intCast(tree.keyed.len),
+        try update.validate_few(tree, .keys);
+        try update.validate_few(tree, .scroll);
+    }
+
+    /// Forgets views that nobody shows until there is room. If there is none without them either,
+    /// the frame is refused.
+    fn fit(
+        update: *Update,
+        tree: *Tree,
+        view: stdx.Handle,
+        comptime pool: std.meta.FieldEnum(Amounts),
+    ) Error!void {
+        const scale = if (pool == .text_blocks) text_zig.glyphs_per_block else 1;
+        const capacity: u32 = @intCast(switch (pool) {
+            .nodes => tree.nodes.len,
+            .views => tree.views.len,
+            .blocks => tree.block_next.len,
+            .texts => tree.texts.entries.len,
+            .text_blocks => tree.texts.glyphs.blocks.len,
+            .keys => tree.keyed.len,
+            .scrolls => tree.scrolls.entries.len,
         });
-        update.expected.scrolls = try update.validate_few(tree, .scroll, .{
-            .used = tree.scrolls.used_count - update.closing.scrolls,
-            .capacity = @intCast(tree.scrolls.entries.len),
-        });
+        const requested = &@field(update.expected, @tagName(pool));
+        while (requested.* > capacity) {
+            const freed = update.forget_next(tree) orelse return update.refuse_full(view, .{
+                .pool = if (pool == .text_blocks) .glyphs else @field(FramePool, @tagName(pool)),
+                .capacity = capacity * scale,
+                .requested = requested.* * scale,
+            });
+            update.expected.subtract(freed);
+        }
     }
 
     /// Of something that few elements have. `field` is its name, both in a node and in an element.
     fn validate_few(
         update: *Update,
-        tree: *const Tree,
+        tree: *Tree,
         comptime field: enum { keys, scroll },
-        pool: struct { used: u32, capacity: u32 },
-    ) Error!u32 {
+    ) Error!void {
         const name = @tagName(field);
         const nodes = tree.nodes.items(@field(std.meta.FieldEnum(tree_zig.Node), name));
-        var count = pool.used;
+        const count = if (field == .keys) &update.expected.keys else &update.expected.scrolls;
         for (update.described()) |view| {
             for (update.items[view.first..][0..view.count]) |item| {
-                if (item.node != none) count -= @intFromBool(nodes[item.node] != none);
+                if (item.node != none) count.* -= @intFromBool(nodes[item.node] != none);
             }
         }
         for (update.described()) |view| {
             for (update.builder.described[view.first..][0..view.count]) |item| {
-                count += @intFromBool(@field(item.element, name) != null);
+                count.* += @intFromBool(@field(item.element, name) != null);
             }
-            if (count > pool.capacity) return update.refuse_full(view.handle, .{
-                .pool = if (field == .keys) .keys else .scrolls,
-                .capacity = pool.capacity,
-                .requested = count,
-            });
+            try update.fit(tree, view.handle, if (field == .keys) .keys else .scrolls);
         }
-        return count;
     }
 
-    fn validate_texts(update: *Update, tree: *const Tree) Error!void {
-        var texts = tree.texts.slots.used() - update.closing.texts;
-        var blocks = tree.texts.blocks_used() - update.closing.text_blocks;
-        const texts_max: u32 = @intCast(tree.texts.entries.len);
-        const blocks_max: u32 = @intCast(tree.texts.glyphs.blocks.len);
+    fn validate_texts(update: *Update, tree: *Tree) Error!void {
         for (update.described()) |view| {
             const elements = update.builder.described[view.first..][0..view.count];
             for (elements, update.items[view.first..][0..view.count]) |element, item| {
                 if (element.element.text == null or item.keeps_text) continue;
-                texts += 1;
-                blocks += text_zig.blocks_for(item.glyphs_count);
+                update.expected.texts += 1;
+                update.expected.text_blocks += text_zig.blocks_for(item.glyphs_count);
             }
-            if (texts > texts_max) return update.refuse_full(view.handle, .{
-                .pool = .texts,
-                .capacity = texts_max,
-                .requested = texts,
-            });
-            if (blocks > blocks_max) return update.refuse_full(view.handle, .{
-                .pool = .glyphs,
-                .capacity = blocks_max * text_zig.glyphs_per_block,
-                .requested = blocks * text_zig.glyphs_per_block,
-            });
+            try update.fit(tree, view.handle, .texts);
+            try update.fit(tree, view.handle, .text_blocks);
         }
-        update.expected.texts = texts;
-        update.expected.text_blocks = blocks;
     }
 
     // Commit: cannot fail.
 
     /// True when something has to be laid out again.
     pub fn commit(update: *Update, tree: *Tree, engine: *layout.Engine) bool {
-        for (tree.marked[0..tree.marked_count]) |slot| tree.views[slot].is_marked = false;
+        for (tree.marked[0..tree.marked_count]) |slot| {
+            const view = &tree.views[slot];
+            // What leaves without having been asked is asked when it comes back.
+            if (!update.is_away(view.*)) view.is_marked = false;
+        }
         tree.marked_count = 0;
+        for (update.described()) |view| {
+            if (view.slot != none) tree.views[view.slot].is_marked = false;
+        }
+        for (update.leaving[0..update.leaving_count]) |slot| {
+            if (tree.views[slot].closing != update.epoch) tree.detach(slot);
+        }
         const root_closes = tree.root != none and tree.views[tree.root].closing == update.epoch;
         const root_old = tree.root;
         for (update.released[0..update.released_count]) |node| tree.release_subtree(node);
         // The view of the window has no node around it that closes it.
         if (root_closes) tree.close_view(root_old);
+        for (update.forgotten[0..update.forgotten_count]) |slot| tree.forget_kept(slot);
         for (update.described()) |described_view| {
             if (described_view.slot == none) continue;
             const view = &tree.views[described_view.slot];
@@ -542,6 +717,14 @@ pub const Update = struct {
             }
             update.write_view(tree, engine, view.*);
             tree.resize_shapes(&tree.views[view.slot], view.shape_count);
+            tree.views[view.slot].inner_count = view.inner_count;
+            tree.views[view.slot].is_tied = view.is_tied;
+        }
+        for (update.returning[0..update.returning_count]) |back| {
+            tree.attach(back.slot, update.items[back.mount].node);
+        }
+        for (update.leaving[0..update.leaving_count]) |slot| {
+            if (update.is_away(tree.views[slot])) tree.keep_view(slot);
         }
         assert(tree.node_slots.used() == update.expected.nodes);
         assert(tree.view_slots.used() == update.expected.views);
@@ -718,6 +901,14 @@ fn needs_shape(element: Element) bool {
         .has_text = element.text != null,
         .has_keys = element.keys != null,
     });
+}
+
+/// What the element has would come back with it: where it was, who has the focus, the caret.
+fn ties(element: Element) bool {
+    if (element.keys != null or element.scroll != null) return true;
+    const text = element.text orelse return false;
+    const marks = text.marks orelse return false;
+    return marks.caret != null;
 }
 
 /// The focus and the scroll find their element again by its key.

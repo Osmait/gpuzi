@@ -57,6 +57,9 @@ app.
 
 When the whole window has to be put together again, the views that nobody sees are skipped (ADR 0030).
 
+A view that nobody shows any more is kept with all that it has inside, while there is room for it. If
+something shows it again it goes back to its place without being asked (ADR 0031).
+
 ## From a key to the app
 
 1. `Keyboard` hears the place of the key. `Keymap` turns it into a stroke, for shortcuts, and a text, with

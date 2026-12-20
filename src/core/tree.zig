@@ -180,8 +180,23 @@ pub const View = struct {
     block_count: u32 = 0,
     shape_count: u32 = 0,
     is_marked: bool = false,
-    /// The last frame in preparation that leaves it out.
+    /// How many views it shows.
+    inner_count: u32 = 0,
+    /// It scrolls or hears the keyboard, so it is not kept when nobody shows it (ADR 0031).
+    is_tied: bool = false,
+    /// Nobody shows it now. It may come back.
+    is_kept: bool = false,
+    /// The ones kept just before and just after. Only for a view that is in no other one.
+    older: u32 = none,
+    newer: u32 = none,
+    /// The last frame in preparation that forgets it.
     closing: u64 = 0,
+    /// The last one that no longer shows it, and that may keep it.
+    leaving: u64 = 0,
+    /// As `leaving`, but only for the outermost one of those that leave together.
+    leaves: u64 = 0,
+    /// The last one that shows it again.
+    returning: u64 = 0,
     /// The last frame that had to look at its shapes again.
     repainted: u64 = 0,
     reach: Reach = .everywhere,
@@ -269,6 +284,9 @@ pub const Tree = struct {
     hovered: u32 = none,
     /// The view of the window, or `none` before the first frame.
     root: u32 = none,
+    /// The views that nobody shows, in the order in which they were left out (ADR 0031).
+    kept_oldest: u32 = none,
+    kept_newest: u32 = none,
 
     pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Tree {
         var nodes: Nodes = .empty;
@@ -390,10 +408,21 @@ pub const Tree = struct {
         return if (std.meta.eql(tree.views[slot].handle, handle)) slot else null;
     }
 
-    /// The content of the view changed. False when it is not open.
+    /// As `find`, but a view that is only kept is nowhere.
+    pub fn find_shown(tree: *const Tree, handle: stdx.Handle) ?u32 {
+        const slot = tree.find(handle) orelse return null;
+        return if (tree.views[slot].is_kept) null else slot;
+    }
+
+    /// The content of the view changed. False when nobody shows it.
     pub fn mark(tree: *Tree, handle: stdx.Handle) bool {
         const slot = tree.find(handle) orelse return false;
         const view = &tree.views[slot];
+        // It is asked when it comes back.
+        if (view.is_kept) {
+            view.is_marked = true;
+            return false;
+        }
         if (view.is_marked) return true;
         view.is_marked = true;
         tree.marked[tree.marked_count] = slot;
@@ -450,6 +479,90 @@ pub const Tree = struct {
         tree.view_slots.release(slot);
     }
 
+    /// Takes a view out of the one that showed it. It keeps all that it has.
+    pub fn detach(tree: *Tree, slot: u32) void {
+        const view = &tree.views[slot];
+        const mount = view.mount;
+        assert(mount != none);
+        // The one around it, which is kept, may be the one that leaves it out.
+        if (view.is_kept) tree.set_kept(slot, false);
+        // What is around it is still under the mouse.
+        if (tree.is_hovered_inside(view.root)) tree.hovered = mount;
+        tree.nodes.items(.mounted)[mount] = none;
+        tree.nodes.items(.first_child)[mount] = none;
+        tree.nodes.items(.parent)[view.root] = none;
+        view.mount = none;
+    }
+
+    fn is_hovered_inside(tree: *const Tree, root: u32) bool {
+        var at = tree.hovered;
+        while (at != none) : (at = tree.nodes.items(.parent)[at]) {
+            if (at == root) return true;
+        }
+        return false;
+    }
+
+    /// Shows in `mount` a view that was taken out of another place.
+    pub fn attach(tree: *Tree, slot: u32, mount: u32) void {
+        const view = &tree.views[slot];
+        assert(view.mount == none);
+        assert(tree.nodes.items(.mounted)[mount] == none);
+        assert(view.depth == tree.views[tree.nodes.items(.owner)[mount]].depth + 1);
+        if (view.is_kept) {
+            tree.unlink_kept(slot);
+            tree.set_kept(slot, false);
+        }
+        tree.nodes.items(.mounted)[mount] = slot;
+        tree.nodes.items(.first_child)[mount] = view.root;
+        tree.nodes.items(.parent)[view.root] = mount;
+        view.mount = mount;
+    }
+
+    /// As the last one that has to go when there is no room.
+    pub fn keep_view(tree: *Tree, slot: u32) void {
+        const view = &tree.views[slot];
+        assert(view.mount == none);
+        assert(slot != tree.root);
+        tree.set_kept(slot, true);
+        view.older = tree.kept_newest;
+        view.newer = none;
+        if (tree.kept_newest == none) {
+            tree.kept_oldest = slot;
+        } else tree.views[tree.kept_newest].newer = slot;
+        tree.kept_newest = slot;
+    }
+
+    fn set_kept(tree: *Tree, slot: u32, is_kept: bool) void {
+        var inside = tree.views_inside(slot);
+        while (inside.next()) |each| tree.views[each].is_kept = is_kept;
+    }
+
+    /// Frees a view that was kept, and the ones inside it.
+    pub fn forget_kept(tree: *Tree, slot: u32) void {
+        assert(tree.views[slot].is_kept);
+        assert(tree.views[slot].mount == none);
+        tree.unlink_kept(slot);
+        tree.release_subtree(tree.views[slot].root);
+        tree.close_view(slot);
+    }
+
+    fn unlink_kept(tree: *Tree, slot: u32) void {
+        const view = &tree.views[slot];
+        const before = if (view.older == none) &tree.kept_oldest else &tree.views[view.older].newer;
+        const after = if (view.newer == none) &tree.kept_newest else &tree.views[view.newer].older;
+        assert(before.* == slot);
+        assert(after.* == slot);
+        before.* = view.newer;
+        after.* = view.older;
+        view.older = none;
+        view.newer = none;
+    }
+
+    /// The view and all that are inside it, the outer ones first.
+    pub fn views_inside(tree: *const Tree, slot: u32) ViewWalk {
+        return .{ .nodes = .{ .tree = tree, .root = tree.views[slot].root }, .first = slot };
+    }
+
     pub fn resize_shapes(tree: *Tree, view: *View, shape_count: u32) void {
         const target = blocks_for(shape_count);
         while (view.block_count > target) : (view.block_count -= 1) {
@@ -479,6 +592,8 @@ pub const Walk = struct {
     tree: *const Tree,
     root: u32,
     at: u32 = none,
+    /// Set by who walks: what is below the last node is left out.
+    skips: bool = false,
 
     pub fn next(walk: *Walk) ?u32 {
         if (walk.at == none) {
@@ -487,10 +602,11 @@ pub const Walk = struct {
         }
         const nodes = walk.tree.nodes;
         const child = nodes.items(.first_child)[walk.at];
-        if (child != none) {
+        if (child != none and !walk.skips) {
             walk.at = child;
             return child;
         }
+        walk.skips = false;
         while (walk.at != walk.root) {
             const sibling = nodes.items(.next_sibling)[walk.at];
             if (sibling != none) {
@@ -498,6 +614,29 @@ pub const Walk = struct {
                 return sibling;
             }
             walk.at = nodes.items(.parent)[walk.at];
+        }
+        return null;
+    }
+};
+
+/// Looks at the nodes only of the views that show others.
+pub const ViewWalk = struct {
+    nodes: Walk,
+    first: u32,
+    has_started: bool = false,
+
+    pub fn next(walk: *ViewWalk) ?u32 {
+        const tree = walk.nodes.tree;
+        if (!walk.has_started) {
+            walk.has_started = true;
+            return walk.first;
+        }
+        if (tree.views[walk.first].inner_count == 0) return null;
+        while (walk.nodes.next()) |node| {
+            const mounted = tree.nodes.items(.mounted)[node];
+            if (mounted == none) continue;
+            walk.nodes.skips = tree.views[mounted].inner_count == 0;
+            return mounted;
         }
         return null;
     }

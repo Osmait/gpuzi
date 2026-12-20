@@ -262,6 +262,51 @@ test "frame: only the view that changes is asked and painted" {
     try testing.expectEqual(blue, frame.scene.items()[0].color);
 }
 
+test "frame: a view that comes back is only asked if it changed, and the oldest one makes room" {
+    var limits = small;
+    // The one of the window has two, and each of the others two more.
+    limits.nodes = 6;
+    var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    for (1..4) |index| content.views[index] = &.{ .{}, box(10, 10, red) };
+    frame.set_root(view_of(0));
+    const pages = [4][2]Element{
+        .{ .{}, .{ .view = view_of(0) } },
+        .{ .{}, .{ .view = view_of(1) } },
+        .{ .{}, .{ .view = view_of(2) } },
+        .{ .{}, .{ .view = view_of(3) } },
+    };
+    const Step = struct { page: u32, asked: u32 };
+    // The third one does not fit with both, so the first one goes. The second one stays.
+    const steps = [_]Step{
+        .{ .page = 1, .asked = 2 },
+        .{ .page = 2, .asked = 2 },
+        .{ .page = 1, .asked = 1 },
+        .{ .page = 2, .asked = 1 },
+        .{ .page = 3, .asked = 2 },
+        .{ .page = 2, .asked = 1 },
+        .{ .page = 1, .asked = 2 },
+    };
+    for (steps) |step| {
+        content.views[0] = &pages[step.page];
+        content.asked = 0;
+        frame.mark(view_of(0));
+        try show(&frame, &content);
+        try testing.expectEqual(step.asked, content.asked);
+        try testing.expectEqual(red, frame.scene.items()[0].color);
+    }
+
+    // The second one changes while nobody shows it. That asks for nothing until it is back.
+    content.views[2] = &.{ .{}, box(10, 10, blue) };
+    frame.mark(view_of(2));
+    try testing.expect(frame.build(content.source()) == .nothing);
+    content.views[0] = &pages[2];
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(blue, frame.scene.items()[0].color);
+}
+
 test "frame: clips inside clips have a limit, and passing it is a refusal" {
     var limits = small;
     limits.nodes = 64;

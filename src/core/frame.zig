@@ -356,7 +356,7 @@ pub const Frame = struct {
         const tree = &frame.tree;
         if (frame.has_hovered) {
             for (frame.lit[0..frame.lit_count]) |view| {
-                if (tree.find(view)) |slot| frame.add_repaint(slot);
+                if (tree.find_shown(view)) |slot| frame.add_repaint(slot);
             }
         }
         frame.lit_count = 0;
@@ -626,7 +626,10 @@ pub const Frame = struct {
         const shot = frame.presented() orelse return none;
         const area = frame.area_at(pointer.x, pointer.y) orelse return none;
         if (area.hovered == none) return none;
-        const made = frame.tree.nodes.items(.made)[area.hovered];
+        const nodes = frame.tree.nodes;
+        // Also when nobody shows it any more.
+        if (frame.tree.views[nodes.items(.owner)[area.hovered]].is_kept) return none;
+        const made = nodes.items(.made)[area.hovered];
         return if (made <= shot.epoch) area.hovered else none;
     }
 
@@ -679,7 +682,7 @@ pub const Frame = struct {
     }
 
     fn node_of(frame: *const Frame, id: ElementId) ?u32 {
-        const slot = frame.tree.find(id.view) orelse return null;
+        const slot = frame.tree.find_shown(id.view) orelse return null;
         const nodes = frame.tree.nodes;
         var walk: Walk = .{ .tree = &frame.tree, .root = frame.tree.views[slot].root };
         while (walk.next()) |node| {

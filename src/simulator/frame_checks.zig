@@ -94,12 +94,16 @@ pub fn check_seen(frame: *const core.Frame, picture: *const Picture) !void {
 /// blocks and no others.
 pub fn check_tree(frame: *const core.Frame, picture: *const Picture) !void {
     const tree = &frame.tree;
-    if (tree.node_slots.used() != picture.needs.nodes) return error.NodesForgotten;
-    if (tree.view_slots.used() != picture.needs.views) return error.ViewsForgotten;
-    if (tree.block_slots.used() != picture.needs.blocks) return error.BlocksForgotten;
-    if (tree.keyed_slots.used() != picture.needs.keys) return error.KeysForgotten;
-    if (tree.texts.slots.used() != picture.needs.texts) return error.TextsForgotten;
-    if (tree.texts.blocks_used() * 16 != picture.needs.glyphs) return error.GlyphsForgotten;
+    const kept = try count_kept(frame);
+    const needs = picture.needs;
+    if (tree.node_slots.used() != needs.nodes + kept.nodes) return error.NodesForgotten;
+    if (tree.view_slots.used() != needs.views + kept.views) return error.ViewsForgotten;
+    if (tree.block_slots.used() != needs.blocks + kept.blocks) return error.BlocksForgotten;
+    // What hears the keyboard is never kept.
+    if (tree.keyed_slots.used() != needs.keys) return error.KeysForgotten;
+    if (tree.texts.slots.used() != needs.texts + kept.texts) return error.TextsForgotten;
+    const glyphs = (tree.texts.blocks_used() - kept.text_blocks) * 16;
+    if (glyphs != needs.glyphs) return error.GlyphsForgotten;
 
     const Pair = struct { node: u32, expected: u32 };
     var waiting: [model_zig.nodes_max]Pair = undefined;
@@ -146,9 +150,60 @@ fn check_node(frame: *const core.Frame, node: u32, picture: *const Picture, at: 
     if (mounted == none) return;
     const inner = frame.tree.views[mounted];
     if (!std.meta.eql(inner.handle, picture.handles[picture.inner[at]])) return error.WrongView;
-    if (inner.mount != node) return error.WrongView;
+    if (inner.mount != node or inner.is_kept) return error.WrongView;
     if (inner.root != nodes.items(.first_child)[node]) return error.WrongView;
     if (frame.tree.find(inner.handle) != mounted) return error.WrongView;
+}
+
+const Kept = struct {
+    nodes: u32 = 0,
+    views: u32 = 0,
+    blocks: u32 = 0,
+    texts: u32 = 0,
+    text_blocks: u32 = 0,
+};
+
+/// What the views that nobody shows have, one node after another.
+pub fn count_kept(frame: *const core.Frame) !Kept {
+    const tree = &frame.tree;
+    const nodes = tree.nodes;
+    var kept: Kept = .{};
+    var before: u32 = none;
+    var first = tree.kept_oldest;
+    while (first != none) : (first = tree.views[first].newer) {
+        if (tree.views[first].older != before) return error.WrongKeptOrder;
+        if (tree.views[first].mount != none) return error.KeptAndShown;
+        before = first;
+        var waiting: [model_zig.nodes_max]u32 = undefined;
+        waiting[0] = tree.views[first].root;
+        var count: u32 = 1;
+        try add_kept(&kept, &tree.views[first]);
+        while (count > 0) {
+            count -= 1;
+            const node = waiting[count];
+            kept.nodes += 1;
+            const text = nodes.items(.text)[node];
+            if (text != none) {
+                kept.texts += 1;
+                kept.text_blocks += tree.texts.blocks_of(text);
+            }
+            const mounted = nodes.items(.mounted)[node];
+            if (mounted != none) try add_kept(&kept, &tree.views[mounted]);
+            var child = nodes.items(.first_child)[node];
+            while (child != none) : (child = nodes.items(.next_sibling)[child]) {
+                waiting[count] = child;
+                count += 1;
+            }
+        }
+    }
+    if (tree.kept_newest != before) return error.WrongKeptOrder;
+    return kept;
+}
+
+fn add_kept(kept: *Kept, view: anytype) !void {
+    if (!view.is_kept) return error.KeptAndShown;
+    kept.views += 1;
+    kept.blocks += view.block_count;
 }
 
 /// Two frames that show the same, however each one got there.

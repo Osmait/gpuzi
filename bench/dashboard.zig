@@ -45,16 +45,17 @@ fn parse(words: []const [:0]const u8) !Arguments {
     return arguments;
 }
 
-/// Room for all the rows and messages, which are there also when they are not seen.
+/// Room for all the rows and messages, which are there also when they are not seen. The page that
+/// is not shown is kept if it fits too, so that going back to it is quick (ADR 0031).
 fn limits_for(rows: u32) @FieldType(gpuzi.Ui.Options, "limits") {
     return .{
-        .nodes = 1_024 + 16 * rows,
+        .nodes = 1_024 + 24 * rows,
         .views = 16 + rows,
         .descriptions = 1_024 + 16 * rows,
         .text_size = (64 << 10) + 512 * rows,
-        .texts = 512 + 8 * rows,
-        .glyphs = 16 * (512 + 32 * rows),
-        .blocks = 512 + 4 * rows,
+        .texts = 512 + 12 * rows,
+        .glyphs = 16 * (512 + 48 * rows),
+        .blocks = 512 + 6 * rows,
         .hit_areas = 4_096,
     };
 }

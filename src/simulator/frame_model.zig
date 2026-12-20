@@ -85,6 +85,9 @@ pub const Operation = enum {
     rekeys,
     replace,
     adopt,
+    /// Nobody shows it any more, but it is still alive and may change.
+    hide,
+    show,
     /// Puts a number that cannot be drawn in one element.
     spoil,
     /// Takes all of them away.
@@ -97,7 +100,7 @@ pub const Edit = struct { entity: u32, operation: Operation, at: u32, value: u32
 pub const Edited = struct {
     /// Entities whose content changed.
     changed: [2]?u32 = .{ null, null },
-    kind: enum { nothing, edited, reordered, destroyed_views, adopted } = .nothing,
+    kind: enum { nothing, edited, reordered, destroyed_views, adopted, hidden, shown } = .nothing,
 };
 
 pub const Model = struct {
@@ -223,6 +226,8 @@ pub const Model = struct {
                 model.fill(index, &prng);
             },
             .adopt => return model.adopt(index, &prng),
+            .hide => return model.hide(index, at),
+            .show => return model.show(index, &prng),
             .spoil => spoil(element, &prng),
             .heal => return model.heal(),
         }
@@ -289,7 +294,8 @@ pub const Model = struct {
     fn adopt(model: *Model, index: u32, prng: *stdx.Prng) Edited {
         if (model.entities[index].count == elements_max) return .{};
         if (!can_have_parts(&model.entities[index])) return .{};
-        const giver = model.pick(prng.below(entities_max));
+        const any = model.pick(prng.below(entities_max));
+        const giver = if (prng.chance(50)) any else model.find_hidden_holder() orelse any;
         if (giver == index) return .{};
         const from = &model.entities[giver];
         const at = for (from.slice(), 0..) |part, position| {
@@ -300,6 +306,46 @@ pub const Model = struct {
         from.cut(@intCast(at), @intCast(at + 1));
         model.entities[index].insert(1, .{ .depth = 1, .element = part.element });
         return .{ .changed = .{ giver, index }, .kind = .adopted };
+    }
+
+    /// One that nobody shows and that shows another one.
+    fn find_hidden_holder(model: *const Model) ?u32 {
+        for (&model.entities, 0..) |*entity, index| {
+            if (!entity.is_alive or index == model.root) continue;
+            if (model.parent_of(@intCast(index)) != null) continue;
+            for (entity.slice(), 0..) |part, position| {
+                if (position > 0 and part.element.view != null) return @intCast(index);
+            }
+        }
+        return null;
+    }
+
+    /// The first view from `at` on. What is inside it stays inside.
+    fn hide(model: *Model, index: u32, at: u32) Edited {
+        const entity = &model.entities[index];
+        for (entity.slice(), 0..) |part, position| {
+            if (position == 0 or position < at or part.element.view == null) continue;
+            entity.cut(@intCast(position), @intCast(position + 1));
+            return .{ .changed = .{ index, null }, .kind = .hidden };
+        }
+        return .{};
+    }
+
+    /// One of the hidden ones, at any depth.
+    fn show(model: *Model, index: u32, prng: *stdx.Prng) Edited {
+        if (model.entities[index].count == elements_max) return .{};
+        if (!can_have_parts(&model.entities[index])) return .{};
+        const first = prng.below(entities_max);
+        for (0..entities_max) |step| {
+            const hidden: u32 = @intCast((first + step) % entities_max);
+            if (!model.entities[hidden].is_alive or hidden == model.root) continue;
+            if (model.parent_of(hidden) != null or model.is_inside(index, hidden)) continue;
+            var element = random_element(prng);
+            element.view = model.handle_of(hidden);
+            model.entities[index].insert(1, .{ .depth = 1, .element = element });
+            return .{ .changed = .{ index, null }, .kind = .shown };
+        }
+        return .{};
     }
 
     /// In the first view that needs it, because an edit changes two at most.
