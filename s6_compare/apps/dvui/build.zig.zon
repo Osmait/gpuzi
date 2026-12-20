@@ -1,0 +1,8 @@
+.{
+    .name = .dvui_bench,
+    .fingerprint = 0x1f834efbbca76953,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.0",
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+    .dependencies = .{ .dvui = .{ .path = "../../../dvui" } },
+}

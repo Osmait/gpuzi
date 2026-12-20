@@ -1,0 +1,8 @@
+.{
+    .name = .gooey_bench,
+    .fingerprint = 0xd87b6e20ac16571,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.0",
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+    .dependencies = .{ .gooey = .{ .path = "../../../gooey" } },
+}

@@ -1,0 +1,78 @@
+diff --git a/runner/src/frameworks.rs b/runner/src/frameworks.rs
+index 657ff94..67b697e 100644
+--- a/runner/src/frameworks.rs
++++ b/runner/src/frameworks.rs
+@@ -36,6 +36,26 @@ pub struct Framework {
+     pub flags: &'static [(&'static str, &'static str)],
+ }
+ 
++const GPUZI: &[(&str, &str)] = &[
++    ("switch", "no switch or checkbox: the app builds them from boxes"),
++    ("menu", "no menu: the app places an absolute box under the button"),
++    ("spinner", "nothing rotates: the app moves 25 circles that together make the square"),
++];
++const ZUI: &[(&str, &str)] = &[(
++    "app",
++    "the app comes from the repository of zui, not from gui-bench",
++)];
++const DVUI: &[(&str, &str)] = &[
++    ("app", "the app was written by the author of gpuzi, not by the one of gui-bench"),
++    ("switch", "no switch: the app builds it from boxes"),
++    ("spinner", "boxes do not rotate: the app paints the turned square as a path"),
++];
++const GOOEY: &[(&str, &str)] = &[
++    ("app", "the app was written by the author of gpuzi, not by the one of gui-bench"),
++    ("switch", "the switch of gooey is taller: the app builds one from boxes"),
++    ("spinner", "boxes do not rotate: the app paints the turned square as triangles"),
++    ("chart", "the bars are painted by hand, as the charts of gooey do"),
++];
+ const NO_FLAGS: &[(&str, &str)] = &[];
+ const EGUI: &[(&str, &str)] = &[(
+     "switch",
+@@ -131,6 +151,46 @@ pub const ALL: &[Framework] = &[
+         full: false,
+         flags: NO_FLAGS,
+     },
++    Framework {
++        name: "gpuzi",
++        app: "gpuzi",
++        package: "gpuzi",
++        build: "",
++        marks: false,
++        default: false,
++        full: false,
++        flags: GPUZI,
++    },
++    Framework {
++        name: "zui",
++        app: "zui",
++        package: "zui",
++        build: "",
++        marks: false,
++        default: false,
++        full: false,
++        flags: ZUI,
++    },
++    Framework {
++        name: "gooey",
++        app: "gooey",
++        package: "gooey",
++        build: "",
++        marks: false,
++        default: false,
++        full: false,
++        flags: GOOEY,
++    },
++    Framework {
++        name: "dvui",
++        app: "dvui",
++        package: "dvui",
++        build: "",
++        marks: false,
++        default: false,
++        full: false,
++        flags: DVUI,
++    },
+     Framework {
+         name: "gpui-kit",
+         app: "gpui-kit",
