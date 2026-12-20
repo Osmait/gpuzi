@@ -863,6 +863,11 @@ const Harness = struct {
                 .help = "Time whole frames in a window: -- cursor, row or scroll",
             },
             .{
+                .name = "measure-dashboard",
+                .root = "tools/measure_dashboard.zig",
+                .help = "Time the app of gui-bench without a screen: -- 3000 click_menu",
+            },
+            .{
                 .name = "measure-unicode",
                 .root = "tools/measure_unicode.zig",
                 .help = "Time the rules of Unicode with a window full of text",
@@ -883,6 +888,11 @@ const Harness = struct {
                 .module = harness.create_public(.fast, imports),
             }});
             module.addImport("search", search);
+            const dashboard = harness.create_module(b.path("bench/dashboard.zig"), .fast, &.{.{
+                .name = "gpuzi",
+                .module = harness.create_public(.fast, imports),
+            }});
+            module.addImport("dashboard", dashboard);
             const measure = b.addExecutable(.{ .name = tool.name, .root_module = module });
             const run = run_here(b, measure);
             run.has_side_effects = true;

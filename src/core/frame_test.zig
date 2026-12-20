@@ -291,6 +291,43 @@ test "frame: clips inside clips have a limit, and passing it is a refusal" {
     try testing.expectEqual(.clips, frame.build(source).refused.cause.full.pool);
 }
 
+test "frame: clips that are too deep are refused also where nobody sees them" {
+    var limits = small;
+    limits.nodes = 64;
+    limits.descriptions = 64;
+    var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    const Below = struct {
+        depth: u32,
+
+        fn describe(
+            context: *anyopaque,
+            view: stdx.Handle,
+            builder: *Builder,
+        ) error{DescriptionFull}!void {
+            const below: *@This() = @ptrCast(@alignCast(context));
+            if (view.index == 0) {
+                try builder.open(.{ .style = .{ .direction = .column } });
+                try builder.leaf(solid(10, 500, red));
+                try builder.leaf(.{ .view = view_of(1) });
+                return builder.close();
+            }
+            for (0..below.depth) |_| try builder.open(.{ .clips = true });
+            try builder.leaf(box(10, 10, blue));
+            for (0..below.depth) |_| builder.close();
+        }
+    };
+    var below: Below = .{ .depth = scene.clip_depth_max - 1 };
+    const source: Source = .{ .context = &below, .describe = Below.describe };
+    frame.set_root(view_of(0));
+    try testing.expect(frame.build(source) == .prepared);
+    // Only what is above is seen.
+    try testing.expectEqual(1, frame.scene.items().len);
+    below.depth += 1;
+    frame.mark(view_of(1));
+    try testing.expectEqual(.clips, frame.build(source).refused.cause.full.pool);
+}
+
 test "frame: an element that takes the place of another one is new for the layout too" {
     var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
     defer frame.deinit(testing.allocator);

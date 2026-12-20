@@ -139,6 +139,8 @@ pub const Frame = struct {
     pointer: ?Pointer = null,
     /// Something else is under the mouse since the last attempt.
     has_hovered: bool = false,
+    /// The views that the last whole frame left out, because nobody sees them.
+    unseen_count: u32 = 0,
     /// The views where something looks as if the mouse was over it.
     lit: []stdx.Handle,
     lit_count: u32 = 0,
@@ -425,6 +427,7 @@ pub const Frame = struct {
         frame.scene.pop_clip();
         frame.area_count = writer.area_count;
         frame.stop_count = writer.stop_count;
+        frame.unseen_count = writer.unseen_count;
         frame.is_composed = true;
         frame.epoch_seen = frame.update.epoch;
         frame.painted = .everything;

@@ -84,6 +84,7 @@ pub const FrameSystem = struct {
         marked_without_being_open,
         painted_alone,
         painted_everything,
+        skipped_unseen_views,
         reordered,
         destroyed_views,
         adopted,
@@ -459,6 +460,7 @@ pub const FrameSystem = struct {
             .everything => .painted_everything,
             .nothing => return error.PaintedNothing,
         });
+        if (system.frame.unseen_count > 0) system.note(.skipped_unseen_views);
         system.hold(now);
         system.seen = now;
         system.is_refused = false;

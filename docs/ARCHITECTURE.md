@@ -55,6 +55,8 @@ When nothing changed, the loop sleeps and draws nothing. An element may have ano
 (`hovered_fill`, ADR 0029). Then `Frame` only paints again the views where that changes, without asking the
 app.
 
+When the whole window has to be put together again, the views that nobody sees are skipped (ADR 0030).
+
 ## From a key to the app
 
 1. `Keyboard` hears the place of the key. `Keymap` turns it into a stroke, for shortcuts, and a text, with

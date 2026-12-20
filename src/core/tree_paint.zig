@@ -20,6 +20,7 @@ const tree_zig = @import("tree.zig");
 const Cursor = tree_zig.Cursor;
 const Look = tree_zig.Look;
 const Place = tree_zig.Place;
+const Reach = tree_zig.Reach;
 const Point = tree_zig.Point;
 const Shape = tree_zig.Shape;
 const Tree = tree_zig.Tree;
@@ -65,6 +66,7 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
     var node = view.root;
     var cursor = tree.first_shape(slot);
     var changed = false;
+    view.reach = .{};
     while (true) {
         const outer = levels[depth - 1];
         const rect = rects[node];
@@ -78,17 +80,13 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
             .hovered = if (look.hears_mouse()) node else outer.hovered,
         };
         if (use.has_keys) tree.keyed[nodes.items(.keys)[node]].outer = outer.keyed;
+        add_reach(tree, &view.reach, node, corner.y, rect);
         if (look.needs_shape(use)) {
             const shape = cursor.shape(tree);
             if (look.clips) levels[depth].clip = shape;
             cursor.advance(tree);
             changed = write_shape(shape, .{
-                .bounds = .{
-                    .x = corner.x,
-                    .y = corner.y,
-                    .width = rect.width,
-                    .height = rect.height,
-                },
+                .bounds = box_at(corner, rect),
                 .node = node,
                 .handler = levels[depth].handler,
                 .keyed = levels[depth].keyed,
@@ -125,6 +123,42 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
     }
 }
 
+fn box_at(corner: Point, rect: layout.Rect) layout.Rect {
+    return .{ .x = corner.x, .y = corner.y, .width = rect.width, .height = rect.height };
+}
+
+/// Adds what `Painter.add` would paint for a node. The rules for what is far are the same ones.
+fn add_reach(tree: *const Tree, reach: *?Reach, node: u32, top: f32, rect: layout.Rect) void {
+    const some = if (reach.*) |*some| some else return;
+    const nodes = tree.nodes;
+    const look = nodes.items(.look)[node];
+    const use = use_of(tree, node);
+    // The keyboard also goes to what is not seen, and clips are counted there too.
+    if (use.has_view or use.has_keys or look.clips or nodes.items(.scroll)[node] != none) {
+        reach.* = null;
+        return;
+    }
+    some.add(top, top + rect.height);
+    if (look.shadow) |shadow| {
+        const above = top + shadow.y - shadow.blur;
+        some.add(above, above + rect.height + 2 * shadow.blur);
+    }
+    if (!use.has_text) return;
+    const slot = nodes.items(.text)[node];
+    const entry = &tree.texts.entries[slot];
+    if (entry.marks.caret != null or entry.marks.selection != null or
+        entry.marks.underline != null)
+    {
+        reach.* = null;
+        return;
+    }
+    const padding = nodes.items(.style)[node].padding;
+    const width = @max(0, rect.width - padding.left - padding.right);
+    const above = top + padding.top - entry.style.size;
+    const height = tree.texts.height(slot, width);
+    some.add(above, above + height + 2 * entry.style.size);
+}
+
 fn shift_of(tree: *const Tree, node: u32) f32 {
     const scroll = tree.nodes.items(.scroll)[node];
     return if (scroll == none) 0 else tree.scrolls.entries[scroll].shift;
@@ -159,6 +193,8 @@ pub const Painter = struct {
     primitive_count: u32 = 0,
     area_count: u32 = 0,
     stop_count: u32 = 0,
+    /// Views that were skipped because nobody sees them.
+    unseen_count: u32 = 0,
     primitives_max: u32,
     areas_max: u32,
     /// For each clip of the scene, the first shape of its view that is outside.
@@ -191,7 +227,13 @@ pub const Painter = struct {
             }
             const mounted = tree.nodes.items(.mounted)[shape.node];
             if (mounted == none) continue;
-            painter.enter_view(&tree.views[mounted].place, view.place, shape, cursor);
+            const inner = &tree.views[mounted];
+            painter.enter_view(&inner.place, view.place, shape, cursor);
+            if (inner.reach) |reach| if (reach.is_outside(inner.place.origin.y, inner.place.clip)) {
+                painter.leave_view(&inner.place);
+                painter.unseen_count += 1;
+                continue;
+            };
             slot = mounted;
             cursor = tree.first_shape(slot);
         }

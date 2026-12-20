@@ -15,9 +15,9 @@ const shell_zig = @import("dashboard_shell.zig");
 const Orders = orders_zig.Orders;
 const Row = orders_zig.Row;
 
-const Scenario = enum { app, list };
+pub const Scenario = enum { app, list };
 
-const Arguments = struct { scenario: Scenario = .app, rows: u32 = 100 };
+pub const Arguments = struct { scenario: Scenario = .app, rows: u32 = 100 };
 
 /// Each row of the table is a view, and no app has more than this.
 const rows_max = 100_000;
@@ -137,13 +137,16 @@ fn show_list(ui: *gpuzi.Ui, arena: std.mem.Allocator, count: u32) !void {
     ui.show(try ui.store.create(orders_zig.List, .{ .data = .{ .sorted = sorted } }));
 }
 
-pub fn main(init: std.process.Init) !void {
-    const arena = init.arena.allocator();
-    const arguments = try parse(try init.minimal.args.toSlice(arena));
+/// The interface alone. What its views point to goes to `arena`.
+pub fn create_ui(
+    arena: std.mem.Allocator,
+    gpa: std.mem.Allocator,
+    arguments: Arguments,
+) !*gpuzi.Ui {
     const is_app = arguments.scenario == .app;
     const rows = if (is_app) arguments.rows else 0;
     const ui = try arena.create(gpuzi.Ui);
-    ui.* = try .init(init.gpa, .{
+    ui.* = try .init(gpa, .{
         .entities = &.{
             .of(Row, @max(rows, 1)),
             .of(gpuzi.TextField, 1),
@@ -162,10 +165,19 @@ pub fn main(init: std.process.Init) !void {
         .fonts = .{ .families = &parts.families },
         .shortcuts = gpuzi.text_shortcuts,
     });
-    defer ui.deinit(init.gpa);
+    errdefer ui.deinit(gpa);
     if (is_app) {
-        try show_app(ui, arena, init.gpa, rows);
+        try show_app(ui, arena, gpa, rows);
     } else try show_list(ui, arena, arguments.rows);
+    return ui;
+}
+
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const arguments = try parse(try init.minimal.args.toSlice(arena));
+    const is_app = arguments.scenario == .app;
+    const ui = try create_ui(arena, init.gpa, arguments);
+    defer ui.deinit(init.gpa);
     const app = try arena.create(gpuzi.App);
     try app.init(init.gpa, .{
         .title = if (is_app) "gui-bench app" else "gui-bench list",

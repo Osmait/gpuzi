@@ -176,7 +176,28 @@ pub const View = struct {
     closing: u64 = 0,
     /// The last frame that had to look at its shapes again.
     repainted: u64 = 0,
+    /// Null when it has to be painted also where nobody sees it.
+    reach: ?Reach = null,
     place: Place = .{},
+};
+
+/// How far up and down a view paints, from its own corner. It may be more than its box: a shadow
+/// and the letters of a low line leave it.
+pub const Reach = struct {
+    top: f32 = std.math.floatMax(f32),
+    bottom: f32 = -std.math.floatMax(f32),
+
+    pub fn add(reach: *Reach, top: f32, bottom: f32) void {
+        reach.top = @min(reach.top, top);
+        reach.bottom = @max(reach.bottom, bottom);
+    }
+
+    /// False when there is any doubt. A far corner leaves fewer digits for the rest.
+    pub fn is_outside(reach: Reach, origin: f32, clip: scene.Clip) bool {
+        const doubt = 1 + @abs(origin) * 1e-6;
+        return origin + reach.bottom + doubt < clip.top or
+            origin + reach.top - doubt > clip.bottom;
+    }
 };
 
 /// Indices that are free. The last one given back is the first one to be used again.
