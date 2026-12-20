@@ -336,13 +336,28 @@ pub const HoverSystem = struct {
         _ = system.look_under();
     }
 
-    /// True when the mouse is over something else than before.
+    /// True when the mouse is over something else than before, and it is seen.
     fn look_under(system: *HoverSystem) bool {
         const now = system.find_under();
-        if (std.meta.eql(now, system.over)) return false;
+        const before = system.over;
         system.over = now;
+        if (std.meta.eql(system.find_lit(now), system.find_lit(before))) return false;
         system.is_moved = true;
         return true;
+    }
+
+    /// The innermost thing that looks different because of the mouse, when it is over this one.
+    fn find_lit(system: *const HoverSystem, over: Thing) Thing {
+        const under: Thing = if (system.held.changes) .page else .nothing;
+        const id = switch (over) {
+            .nothing => return .nothing,
+            .page => return under,
+            .row => |id| id,
+            .button => |button| button.row,
+        };
+        const row = system.held.find(id) orelse return under;
+        if (over == .button and row.button_changes) return over;
+        return if (row.changes) .{ .row = id } else under;
     }
 
     fn find_under(system: *HoverSystem) Thing {

@@ -606,9 +606,11 @@ pub const Frame = struct {
     /// What is under the mouse in what the user is looking at. The tree may be ahead of it: then
     /// what is already gone does not count, nor what took its place.
     fn settle_hover(frame: *Frame) void {
+        const before = frame.tree.hovered;
         const now = frame.find_hovered();
-        if (frame.tree.hovered == now) return;
         frame.tree.hovered = now;
+        // Over something else that looks the same, such as a button that does not answer anymore.
+        if (frame.tree.find_lit(now) == frame.tree.find_lit(before)) return;
         frame.has_hovered = true;
         frame.has_changed = true;
     }

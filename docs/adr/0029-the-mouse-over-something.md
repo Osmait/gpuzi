@@ -16,6 +16,8 @@ Closes: nothing.
 5. **The tree may be ahead of that frame.** A node knows when it was made. One that is newer than the frame
    has taken the place of what the user sees, so it is not lit. When something that was lit goes away, what
    was around it stays lit.
+6. **A frame is drawn only if something looks different.** An element may stop answering while the mouse is
+   over it, such as an item of a menu that was chosen. That alone asks for nothing.
 
 ## Why
 

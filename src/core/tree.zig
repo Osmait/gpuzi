@@ -310,6 +310,16 @@ pub const Tree = struct {
         return false;
     }
 
+    /// The innermost one that looks different because the mouse is over this node, or `none`. The
+    /// ones around it are then always the same.
+    pub fn find_lit(tree: *const Tree, node: u32) u32 {
+        var at = node;
+        while (at != none) : (at = tree.nodes.items(.parent)[at]) {
+            if (tree.nodes.items(.look)[at].hears_mouse()) return at;
+        }
+        return none;
+    }
+
     /// What the layout engine reads.
     pub fn links(tree: *const Tree) layout.Tree {
         return .{

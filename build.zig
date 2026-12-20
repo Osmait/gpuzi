@@ -52,6 +52,7 @@ pub fn build(b: *std.Build) void {
     harness.add_search_check();
     harness.add_external_consumer();
     harness.add_measurements();
+    harness.add_comparison();
     harness.add_plan();
 }
 
@@ -416,7 +417,8 @@ const Harness = struct {
     fn add_format(harness: *Harness) void {
         const b = harness.b;
         const files = [_][]const u8{ "build.zig", "build.zig.zon" };
-        const paths = files ++ [_][]const u8{ "examples", "plan", "src", "tests", "tools" };
+        const folders = [_][]const u8{ "bench", "examples", "plan", "src", "tests", "tools" };
+        const paths = files ++ folders;
         var list: [paths.len]LazyPath = undefined;
         for (&list, paths) |*item, path| item.* = b.path(path);
         const format = b.addFmt(.{ .paths = &list, .check = true });
@@ -887,6 +889,31 @@ const Harness = struct {
             run.addPassthruArgs();
             b.step(tool.name, tool.help).dependOn(&run.step);
         }
+    }
+
+    /// The app of gui-bench, which compares frameworks. Always as fast as it can be.
+    fn add_comparison(harness: *Harness) void {
+        const b = harness.b;
+        const program = b.addExecutable(.{
+            .name = "gpuzi-bench",
+            .root_module = harness.create_dashboard(.fast),
+        });
+        const run = run_here(b, program);
+        run.addPassthruArgs();
+        b.step("dashboard", "Open the app of gui-bench: -- --scenario list --rows 1000")
+            .dependOn(&run.step);
+        b.step("dashboard-app", "Build the app of gui-bench into zig-out/bin")
+            .dependOn(&b.addInstallArtifact(program, .{}).step);
+        const step = b.step("check-dashboard", "Test the app of gui-bench");
+        harness.add_test(step, "dashboard", harness.create_dashboard(.safe));
+    }
+
+    fn create_dashboard(harness: *Harness, optimize: Optimize) *Module {
+        const imports = harness.create_layers(optimize, null);
+        return harness.create_module(harness.b.path("bench/dashboard.zig"), optimize, &.{.{
+            .name = "gpuzi",
+            .module = harness.create_public(optimize, imports),
+        }});
     }
 
     fn add_plan(harness: *Harness) void {
