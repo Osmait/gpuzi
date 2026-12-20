@@ -60,6 +60,12 @@ When the whole window has to be put together again, the views that nobody sees a
 A view that nobody shows any more is kept with all that it has inside, while there is room for it. If
 something shows it again it goes back to its place without being asked (ADR 0031).
 
+## From a key to the screen
+
+The frame callback of the compositor sets the pace: one frame for each refresh (ADR 0002). A key or a button
+that changes something does not wait behind a frame that has not been shown yet. Its answer takes the place of
+that frame, once for each refresh (ADR 0032).
+
 ## From a key to the app
 
 1. `Keyboard` hears the place of the key. `Keymap` turns it into a stroke, for shortcuts, and a text, with

@@ -269,7 +269,7 @@ pub const Ui = struct {
         ui.on_its_way = null;
         const is_known = switch (outcome) {
             .taken => ui.frame.present(number),
-            .lost => ui.frame.discard(number),
+            .lost, .replaced => ui.frame.discard(number),
         };
         assert(is_known);
         // The focus may be somewhere else now.

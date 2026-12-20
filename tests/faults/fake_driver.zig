@@ -38,6 +38,7 @@ pub const Loss = enum {
             .surface => &.{
                 "vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
                 "vkGetPhysicalDeviceSurfaceFormatsKHR",
+                "vkGetPhysicalDeviceSurfacePresentModesKHR",
                 "vkCreateSwapchainKHR",
                 "vkAcquireNextImageKHR",
                 "vkQueuePresentKHR",
@@ -209,6 +210,7 @@ const table = [_]Entry{
     .{ "vkGetPhysicalDeviceWaylandPresentationSupportKHR", @ptrCast(&get_support) },
     .{ "vkGetPhysicalDeviceSurfaceCapabilitiesKHR", @ptrCast(&get_capabilities) },
     .{ "vkGetPhysicalDeviceSurfaceFormatsKHR", @ptrCast(&get_formats) },
+    .{ "vkGetPhysicalDeviceSurfacePresentModesKHR", @ptrCast(&get_present_modes) },
     .{ "vkGetSwapchainImagesKHR", @ptrCast(&get_images) },
     .{ "vkAcquireNextImageKHR", @ptrCast(&acquire) },
     .{ "vkQueuePresentKHR", @ptrCast(&present) },
@@ -659,6 +661,18 @@ fn get_formats(
     out.?[0] = .{ .format = .b8g8r8a8_srgb, .color_space = .srgb_nonlinear_khr };
     out.?[1] = .{ .format = .b8g8r8a8_unorm, .color_space = .srgb_nonlinear_khr };
     return Driver.may_fail("vkGetPhysicalDeviceSurfaceFormatsKHR");
+}
+
+fn get_present_modes(
+    _: vk.PhysicalDevice,
+    surface: vk.SurfaceKHR,
+    count: *u32,
+    out: ?[*]vk.PresentModeKHR,
+) callconv(vk.vulkan_call_conv) vk.Result {
+    Driver.check_alive(surface, "vkGetPhysicalDeviceSurfacePresentModesKHR");
+    count.* = 2;
+    out.?[0..2].* = .{ .fifo_khr, .mailbox_khr };
+    return Driver.may_fail("vkGetPhysicalDeviceSurfacePresentModesKHR");
 }
 
 /// Not counted as objects: their swapchain owns them.

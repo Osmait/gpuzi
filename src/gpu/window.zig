@@ -21,8 +21,12 @@ const swapchains_max = @import("frame_schedule.zig").swapchains_max;
 const assert = stdx.assert;
 
 const formats_max = 64;
+const present_modes_max = 16;
 const images_max = 8;
 const images_wanted = 3;
+/// On the screen, leaving it, waiting for it, and the one that takes the place of that one. With
+/// less, replacing a frame could wait for the compositor.
+const images_replacing = 4;
 const acquire_wait_max_ns = std.time.ns_per_s;
 /// The window may change again while a swapchain is being created. Then the frame waits.
 const attempts_max = 3;
@@ -50,6 +54,7 @@ pub const Window = struct {
     schedule: FrameSchedule,
     surface: vk.SurfaceKHR = .null,
     format: vk.SurfaceFormatKHR = undefined,
+    present_mode: vk.PresentModeKHR = .fifo_khr,
     renderer: ?Renderer = null,
     /// What the app asks between `start` and `finish`. Outlives the device, but not its content.
     glyphs: Glyphs,
@@ -99,6 +104,7 @@ pub const Window = struct {
             .surface = @ptrCast(window.options.surface),
         }, null);
         window.format = try choose_format(device, window.surface);
+        window.present_mode = try choose_present_mode(device, window.surface);
         window.renderer = try .init(device, window.format.format, .{
             .primitives_max = window.options.primitives_max,
             .glyphs = window.options.glyphs,
@@ -159,7 +165,13 @@ pub const Window = struct {
         if (window.device.is_open) window.schedule.resize(limited(window.device, size));
     }
 
-    /// The compositor took a frame.
+    /// Whether a new frame takes the place of the one that waits to be shown (ADR 0032). If not,
+    /// it would only wait behind it.
+    pub fn can_replace(window: *const Window) bool {
+        return window.present_mode == .mailbox_khr;
+    }
+
+    /// The compositor took a frame, or a newer one takes its place.
     pub fn taken(window: *Window) void {
         window.schedule.taken();
     }
@@ -364,12 +376,13 @@ pub const Window = struct {
             images_max
         else
             @min(images_max, capabilities.max_image_count);
+        const wanted: u32 = if (window.can_replace()) images_replacing else images_wanted;
         const size = window.schedule.window;
         errdefer window.destroy_swapchain(swapchain);
         swapchain.size = size;
         swapchain.handle = try device.handle.createSwapchainKHR(&.{
             .surface = window.surface,
-            .min_image_count = @min(most, @max(images_wanted, capabilities.min_image_count)),
+            .min_image_count = @min(most, @max(wanted, capabilities.min_image_count)),
             .image_format = window.format.format,
             .image_color_space = window.format.color_space,
             .image_extent = .{ .width = size.width, .height = size.height },
@@ -378,7 +391,7 @@ pub const Window = struct {
             .image_sharing_mode = .exclusive,
             .pre_transform = capabilities.current_transform,
             .composite_alpha = .{ .opaque_khr = true },
-            .present_mode = .fifo_khr,
+            .present_mode = window.present_mode,
             .clipped = .true,
             .old_swapchain = old,
         }, null);
@@ -442,4 +455,20 @@ fn choose_format(device: *const Device, surface: vk.SurfaceKHR) !vk.SurfaceForma
         }
     }
     return error.NoSuitableFormat;
+}
+
+/// The frame callback paces the frames in both (ADR 0002), so neither draws more than the other.
+fn choose_present_mode(device: *const Device, surface: vk.SurfaceKHR) !vk.PresentModeKHR {
+    var modes: [present_modes_max]vk.PresentModeKHR = undefined;
+    var count: u32 = modes.len;
+    const instance = device.instance;
+    _ = try instance.getPhysicalDeviceSurfacePresentModesKHR(
+        device.physical,
+        surface,
+        &count,
+        &modes,
+    );
+    for (modes[0..count]) |mode| if (mode == .mailbox_khr) return mode;
+    // The only one that every driver has.
+    return .fifo_khr;
 }

@@ -103,6 +103,16 @@ pub const Input = union(enum) {
     /// What an input method wrote, with no key of its own. A long text comes in several.
     text_written: KeyText,
     reset: Reset,
+
+    /// Whether somebody did it once and looks for what it did. Moving and scrolling go on, and the
+    /// next frame has where they are by then.
+    pub fn wants_answer(input: Input) bool {
+        return switch (input) {
+            .button_pressed, .button_released => true,
+            .key_pressed, .key_released, .text_written => true,
+            else => false,
+        };
+    }
 };
 
 pub const InputState = struct {

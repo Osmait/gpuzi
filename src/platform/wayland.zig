@@ -280,7 +280,9 @@ pub const WaylandWindow = struct {
     /// It tells the newest size, which the app may not have taken from the queue yet. Then the
     /// compositor stretches that one frame, and the next one is right.
     pub fn prepare_commit(window: *WaylandWindow) !void {
-        assert(window.frame == null);
+        // About a frame that is replaced the answer would come with the one of the new frame.
+        if (window.frame) |replaced| replaced.destroy();
+        window.frame = null;
         window.frame = try window.surface.?.frame();
         window.frame.?.setListener(*WaylandWindow, on_frame, window);
         if (window.serial) |serial| {

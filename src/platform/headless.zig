@@ -83,7 +83,6 @@ pub const HeadlessWindow = struct {
     }
 
     pub fn prepare_commit(window: *HeadlessWindow) !void {
-        assert(!window.frame_pending);
         window.frame_pending = true;
         window.commit_count += 1;
     }

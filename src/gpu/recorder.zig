@@ -31,6 +31,7 @@ pub const Recorder = struct {
     /// The same for one frame in this many. Zero for none.
     busy_every: u32 = 0,
     start_count: u32 = 0,
+    replaces: bool = true,
 
     pub const Started = Frame;
     pub const Trouble = enum {
@@ -73,6 +74,10 @@ pub const Recorder = struct {
 
     pub fn taken(recorder: *Recorder) void {
         recorder.schedule.taken();
+    }
+
+    pub fn can_replace(recorder: *const Recorder) bool {
+        return recorder.replaces;
     }
 
     pub fn start(recorder: *Recorder) !?Started {

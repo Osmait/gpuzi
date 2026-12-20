@@ -198,6 +198,9 @@ const App = struct {
     draw_count: u32 = 0,
     drawn: platform.Geometry = first_geometry,
     reacts: bool = false,
+    /// What it was told about its frames in this turn.
+    taken_count: u32 = 0,
+    replaced_count: u32 = 0,
     holds_after_reset: bool = false,
 
     fn receive(context: *anyopaque, event: runtime.InputEvent) runtime.Reaction {
@@ -252,6 +255,17 @@ const App = struct {
         return if (app.reacts) .changed else .same;
     }
 
+    fn hear_outcome(context: *anyopaque, outcome: runtime.Outcome) runtime.Reaction {
+        const app: *App = @ptrCast(@alignCast(context));
+        switch (outcome) {
+            .taken => app.taken_count += 1,
+            .replaced => app.replaced_count += 1,
+            // Nothing goes wrong with the target of this system.
+            .lost => unreachable,
+        }
+        return .same;
+    }
+
     fn draw(
         context: *anyopaque,
         frame: runtime.Frame,
@@ -288,6 +302,7 @@ pub const QueueSystem = struct {
         "overload_resets_input",
         "ends_always_arrive",
         "hostile_input",
+        "prompt_answer",
     };
     pub const Event = union(enum) {
         offer: struct { time_ns: u64, what: Offer },
@@ -310,6 +325,8 @@ pub const QueueSystem = struct {
         events_per_turn: u32,
         time_of_day: bool,
         channels: u8,
+        /// Whether a frame may take the place of another.
+        replaces: bool,
     };
     pub const Situation = enum {
         move_merged,
@@ -347,6 +364,8 @@ pub const QueueSystem = struct {
         nobody_asked,
         time_of_day_replaced,
         time_passed_without_room,
+        frame_replaced,
+        replaced_once_already,
     };
 
     app: *App,
@@ -363,6 +382,11 @@ pub const QueueSystem = struct {
     geometry: platform.Geometry = first_geometry,
     needs_frame: bool = true,
     frame_pending: bool = false,
+    pending_replaced: bool = false,
+    /// The app changed because of a key or a button, and no frame was drawn since.
+    owes_answer: bool = false,
+    /// How many frames the screen took in this turn.
+    taken_count: u32 = 0,
     closed: bool = false,
     situations: *std.EnumArray(Situation, u64),
 
@@ -374,6 +398,7 @@ pub const QueueSystem = struct {
             .events_per_turn = prng.between(1, 12),
             .time_of_day = prng.chance(50),
             .channels = channels,
+            .replaces = prng.chance(75),
         };
     }
 
@@ -398,6 +423,7 @@ pub const QueueSystem = struct {
                 .events_per_turn = options.events_per_turn,
             },
         };
+        app.target.replaces = options.replaces;
         app.queue.want(.{ .time_of_day = options.time_of_day, .channels = options.channels });
         // Far more than one turn, so that a turn without a limit is seen and not only a crash.
         try app.heard.ensureTotalCapacity(arena, options.events_max);
@@ -933,6 +959,9 @@ pub const QueueSystem = struct {
         const count_before = app.queue.count;
         const draws_before = app.draw_count;
         app.heard.clearRetainingCapacity();
+        app.taken_count = 0;
+        app.replaced_count = 0;
+        system.taken_count = 0;
         try app.loop.step(.{
             .context = app,
             .draw = &App.draw,
@@ -941,6 +970,7 @@ pub const QueueSystem = struct {
             .composed = &App.compose,
             .message = &App.hear_message,
             .time_of_day = &App.hear_time,
+            .outcome = &App.hear_outcome,
         });
         if (app.window.slept_with_work) return error.SleptWithEventsWaiting;
         if (app.holds_after_reset) return error.HeldAfterReset;
@@ -969,7 +999,9 @@ pub const QueueSystem = struct {
                 },
                 .frame_taken => {
                     if (!system.frame_pending) system.note(.frame_taken_for_nothing);
+                    system.taken_count += @intFromBool(system.frame_pending);
                     system.frame_pending = false;
+                    system.pending_replaced = false;
                 },
                 .close => system.closed = true,
                 .time_passed => {},
@@ -980,23 +1012,48 @@ pub const QueueSystem = struct {
                     if (expected.what == .input) {
                         try change(&system.known, arena, expected.what.input);
                     }
-                    if (system.app.reacts) system.needs_frame = true;
+                    if (!system.app.reacts) continue;
+                    system.needs_frame = true;
+                    if (expected.what != .input) continue;
+                    if (is_pressing(expected.what.input)) system.owes_answer = true;
                 },
             }
         }
         if (heard_count != heard.len) return error.ToldTooMuch;
     }
 
+    fn is_pressing(input: platform.Input) bool {
+        return switch (input) {
+            .button_pressed, .button_released, .key_pressed, .key_released, .text_written => true,
+            .pointer_entered, .pointer_moved, .pointer_left, .scrolled => false,
+            .focus_gained, .focus_lost, .key_repeated, .reset => false,
+        };
+    }
+
+    /// Whether the frame that waits for the screen may give its place to one with an answer.
+    fn replaces(system: *QueueSystem) bool {
+        if (!system.options.replaces or !system.owes_answer) return false;
+        if (system.pending_replaced) system.note(.replaced_once_already);
+        return !system.pending_replaced and system.waiting.items.len == 0;
+    }
+
     /// Events that are left never hold back a frame, and a frame never comes without a reason.
     fn check_frame(system: *QueueSystem, draw_count: u32) !void {
         const size = system.geometry.size;
         const has_size = size.width > 0 and size.height > 0;
-        const draws = has_size and system.needs_frame and !system.frame_pending and !system.closed;
+        const may_draw = !system.frame_pending or system.replaces();
+        const draws = has_size and system.needs_frame and may_draw and !system.closed;
         if (draw_count > @intFromBool(draws)) return error.DrewWithoutReason;
         if (draw_count < @intFromBool(draws)) return error.FrameHeldBack;
+        const gives_way = draws and system.frame_pending;
+        if (system.app.taken_count != system.taken_count) return error.WrongOutcome;
+        if (system.app.replaced_count != @intFromBool(gives_way)) return error.WrongOutcome;
         if (!draws) return;
+        if (gives_way) system.note(.frame_replaced);
         if (!std.meta.eql(system.app.drawn, system.geometry)) return error.DrewWithWrongGeometry;
         system.needs_frame = false;
+        system.owes_answer = false;
+        system.pending_replaced = gives_way;
         system.frame_pending = true;
         if (system.waiting.items.len > 0) system.note(.frame_with_events_left);
     }

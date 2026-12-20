@@ -52,6 +52,8 @@ pub const Outcome = enum {
     taken,
     /// Nobody will see it, and `draw` is called again.
     lost,
+    /// A newer one is about to take its place, before the screen showed it.
+    replaced,
 };
 
 /// What the app draws and how it reacts. `context` is whatever it needs to do so.
@@ -118,6 +120,10 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         frame_pending: bool = false,
         /// The compositor also answers for a frame that was lost, and that is not news.
         pending_is_lost: bool = false,
+        /// The pending one took the place of another, so it stays until it is shown (ADR 0032).
+        pending_replaced: bool = false,
+        /// A key or a button changed something that no frame shows yet.
+        owes_answer: bool = false,
         needs_frame: bool = true,
         closing: bool = false,
 
@@ -157,11 +163,22 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 // What came after closing was for a window that is no longer there.
                 if (loop.closing) return .nothing;
             }
-            if (loop.frame_pending) return .nothing;
+            if (loop.frame_pending and !loop.may_replace()) return .nothing;
             if (loop.needs_frame) return loop.draw(view);
             // Nobody else would notice that the last frame of a still app never got there.
             if (loop.target.is_rendering()) loop.needs_frame = !try loop.target.check();
             return .nothing;
+        }
+
+        /// Who presses something gets the answer in the next refresh, also when a frame that does
+        /// not have it is already waiting for that refresh. Once for each refresh, so that no
+        /// input makes the app draw more than twice what the screen shows.
+        fn may_replace(loop: *const Self) bool {
+            assert(loop.frame_pending);
+            if (!loop.owes_answer or loop.pending_replaced) return false;
+            // What is left in the queue may say that the screen took the pending one.
+            if (loop.pending_is_lost or loop.queue.count > 0) return false;
+            return loop.target.can_replace();
         }
 
         fn patience(loop: *const Self, view: View) platform.Patience {
@@ -191,6 +208,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     // Nobody asked, so it is not about a frame of ours.
                     if (!loop.frame_pending) return;
                     loop.frame_pending = false;
+                    loop.pending_replaced = false;
                     loop.target.taken();
                     if (!loop.pending_is_lost) loop.tell(view, .taken);
                 },
@@ -220,16 +238,21 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         fn handle_input(loop: *Self, view: View, input: platform.Input) void {
             loop.input.apply(input);
             const receive = view.input orelse return;
-            loop.react(receive(view.context, .{
+            const reaction = receive(view.context, .{
                 .time_ns = loop.now_ns,
                 .input = input,
                 .state = &loop.input,
-            }));
+            });
+            loop.react(reaction);
+            if (reaction == .changed and input.wants_answer()) loop.owes_answer = true;
         }
 
         fn draw(loop: *Self, view: View) !Shown {
             const started = try loop.target.start() orelse return .nothing;
             const begin_ns = loop.clock();
+            loop.pending_replaced = loop.frame_pending;
+            if (loop.frame_pending) loop.give_up_pending(view);
+            loop.owes_answer = false;
             loop.content.clear();
             const wish = try view.draw(view.context, .{
                 .time_ns = loop.now_ns,
@@ -251,6 +274,12 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 .gpu_ns = loop.target.take_duration_ns(),
             });
             return if (shown) .shown else .lost;
+        }
+
+        /// A new frame takes the place of the one that waits, which no longer counts.
+        fn give_up_pending(loop: *Self, view: View) void {
+            loop.target.taken();
+            loop.tell(view, .replaced);
         }
 
         fn tell(loop: *Self, view: View, outcome: Outcome) void {
@@ -352,6 +381,8 @@ const Harness = struct {
         switch (outcome) {
             .taken => harness.taken_count += 1,
             .lost => harness.lost_count += 1,
+            // The window of these tests takes each frame before anything else happens.
+            .replaced => unreachable,
         }
         return .same;
     }
