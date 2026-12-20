@@ -324,11 +324,38 @@
                 .gap_allowed = true,
             } },
         },
-        .{ .id = "G6.1", .lock = "0de95a75", .verification = .{ .attested = .{ .phase = 6 } } },
-        .{ .id = "G7.1", .lock = "57993e19", .verification = .{ .attested = .{ .phase = 7 } } },
-        .{ .id = "G8.1", .lock = "b9922c1e", .verification = .{ .attested = .{ .phase = 8 } } },
-        .{ .id = "G8.2", .lock = "b9922c1e", .verification = .{ .attested = .{ .phase = 8 } } },
-        .{ .id = "G8.3", .lock = "b9922c1e", .verification = .{ .attested = .{ .phase = 8 } } },
+        .{
+            .id = "G6.1",
+            .lock = "a73e1ab3",
+            .verification = .{ .pending = .{
+                .phase = 6,
+                .checks = .{ "gallery.keyboard_only", "gallery.mouse_only", "golden.gallery" },
+            } },
+        },
+        .{ .id = "G7.1", .lock = "deac79e1", .verification = .{ .attested = .{ .phase = 7 } } },
+        .{ .id = "G8.1", .lock = "59cbbd14", .verification = .{ .attested = .{ .phase = 8 } } },
+        .{ .id = "G9.1", .lock = "65abde71", .verification = .{ .attested = .{ .phase = 9 } } },
+        .{ .id = "G9.2", .lock = "65abde71", .verification = .{ .attested = .{ .phase = 9 } } },
+        .{ .id = "G9.3", .lock = "65abde71", .verification = .{ .attested = .{ .phase = 9 } } },
+
+        // What an app needs (ADR 0036). Each name is reserved for the check that proves it.
+        .{ .id = "U1", .verification = .{ .pending = .{
+            .phase = 6,
+            .checks = .{ "images.png_suite", "golden.decoded_images", "faults.images" },
+        } } },
+        .{ .id = "U2", .verification = .{ .pending = .{
+            .phase = 6,
+            .checks = .{ "controls.keyboard_only", "controls.mouse_only", "golden.controls" },
+        } } },
+        .{ .id = "U3", .verification = .{ .pending = .{ .phase = 6, .checks = .{"simulation.popup"} } } },
+        .{ .id = "U4", .verification = .{ .pending = .{ .phase = 6, .checks = .{"pointer.shapes"} } } },
+        .{ .id = "U5", .verification = .{ .pending = .{
+            .phase = 6,
+            .checks = .{ "animation.replay", "animation.sleeps" },
+        } } },
+        .{ .id = "U6", .verification = .{ .pending = .{ .phase = 6, .checks = .{"golden.lines"} } } },
+        .{ .id = "U7", .verification = .{ .pending = .{ .phase = 6, .checks = .{"text_area.random"} } } },
+        .{ .id = "U8", .verification = .{ .pending = .{ .phase = 9, .checks = .{"drag_and_drop.apps"} } } },
 
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },

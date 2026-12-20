@@ -380,17 +380,40 @@ play with from start to end, and then the details.
 | 3 · Text → **0.1-alpha** | Shaping, atlas, fallback fonts, emoji, bidirectional, line breaking | "tiếng Việt", "مرحبا" and a line that mixes them look right [G3.1]; counter installed from an external project [G3.2] |
 | 4 · Interaction → **0.1** | Focus, actions and shortcuts validated at compile time, text field, dead keys, clipboard, scroll, virtualized list, experimental layer-shell | The search tool is used entirely by keyboard [G4.1]; the bar works daily on the maintainer's desktop [G4.2] |
 | 5 · Measurement → **0.2** | IME, undo, record and replay, gui-bench and the 9 GPUI scenarios | p99 below 1 ms of CPU in cursor and scroll with 3,000 rows, or the gap published and explained [G5.1] |
-| 6 · Desktop → **0.3** | Several windows; the main screen of Upkeep ported | Upkeep in daily use with gpuzi [G6.1] |
-| 7 · Tools → **0.4** | Memory per view, inspector with the origin in the code, hot reload, time travel | Reproduce a failure, fix it and see the fix without losing the session [G7.1] |
-| 8 · Road to **1.0** | AT-SPI with Orca, portals, documentation, stable API | Two real apps in use, one by somebody else [G8.1]; two versions in a row without breaking the API [G8.2]; **public repository** [G8.3] |
+| 6 · Widgets → **0.3** | Images, controls, popups, pointer shapes, animation, lines and rotation, text area | A gallery of every control is used only with the keyboard and only with the mouse, and looks right in the reference images [G6.1] |
+| 7 · Desktop → **0.4** | Several windows; the main screen of Upkeep ported | Upkeep in daily use with gpuzi [G7.1] |
+| 8 · Tools → **0.5** | Memory per view, inspector with the origin in the code, hot reload, time travel | Reproduce a failure, fix it and see the fix without losing the session [G8.1] |
+| 9 · Road to **1.0** | AT-SPI with Orca, portals, drag and drop between apps, documentation, stable API | Two real apps in use, one by somebody else [G9.1]; two versions in a row without breaking the API [G9.2]; **public repository** [G9.3] |
 
 Notes:
 
-- Role, name and accessible state are in the API from phase 4, although AT-SPI arrives in phase 8.
+- Role, name and accessible state are in the API from phase 4, although AT-SPI arrives in phase 9.
 - Layer-shell in 0.1 is a single surface. If it delays the search tool, it moves to 0.2.
 - Dead keys are in 0.1 because "á" cannot be typed without them. xkbcommon resolves them.
 - Hot reload compares the fingerprint of the structs but does not trust it alone: it requires an ABI
   version and explicit migration, and keeps the previous version if loading fails.
+- Phase 6 was added on 2026-12-20, before the desktop, because porting Upkeep needs it (ADR 0036). The
+  later phases moved one number, and so did their codes.
+
+### Phase 6: widgets
+
+What an app needs and phase 5 did not have. Seven controls are not the large widget library that is
+out of scope until 1.0: they are the ones that nearly every app draws.
+
+- **Images [U1].** PNG decoded in Zig with `std.compress.flate`, with no new library, and icons found
+  by name and size with the freedesktop rules. SVG is left out: the themes also carry PNG.
+- **Controls [U2].** Button, checkbox, switch, radio, progress bar, slider and select, built in
+  `elements` with the public interface only, each with its role and its keys.
+- **Popups [U3].** Menus, the list of a select and tooltips in `xdg_popup` surfaces, which may leave the
+  window. A click outside closes them.
+- **Pointer shapes [U4].** Each element may say the shape of the pointer over it, through
+  `wp_cursor_shape_v1`, and the arrow when the compositor lacks it.
+- **Animation [U5].** Transitions of fill, opacity and position, paced by the frame callback. Their time
+  comes through the queue, so a replay shows the same frames, and the window sleeps when nothing moves.
+- **Lines and rotation [U6].** A line of many points for charts, and a turn for any box.
+- **Text area [U7].** The editor with many lines, with the same undo, input methods and selection.
+
+Drag and drop between apps [U8] waits for phase 9, with the portals.
 
 ## 8. Open source project
 
