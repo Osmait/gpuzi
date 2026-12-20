@@ -632,6 +632,53 @@ test "faults: a window says that time has passed, at the moment and not before" 
     while (queue.pop()) |entry| try std.testing.expect(entry.event != .time_passed);
 }
 
+fn is_told_size(window: *platform.WaylandWindow) !bool {
+    try window.wait(.{});
+    var told = false;
+    while (window.queue.pop()) |entry| told = told or entry.event == .geometry;
+    return told;
+}
+
+test "faults: a configuration with the same size is answered at once, and nothing is drawn" {
+    start_again();
+    const compositor = &fake_wayland.compositor;
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.WaylandWindow = undefined;
+    try window.init(&queue, .{
+        .title = "bar",
+        .app_id = "dev.gpuzi.bar",
+        .size = .{ .width = 8, .height = 8 },
+        .layer = .{ .size = .{ .width = 8, .height = 8 } },
+    });
+    defer window.deinit();
+    // The first one waits for the first frame, also when the app knew the size.
+    try std.testing.expect(try is_told_size(&window));
+    compositor.configures = true;
+    try std.testing.expect(!try is_told_size(&window));
+    try std.testing.expectEqual(0, compositor.layer.acknowledged);
+    try window.prepare_commit();
+    try std.testing.expect(compositor.layer.acknowledged > 0);
+
+    // The compositor changes the size after that frame, and then says the same again. Only the
+    // next frame has the new one, so the answer waits for it.
+    compositor.layer.acknowledged = 0;
+    window.commit();
+    try std.testing.expect(try is_told_size(&window));
+    compositor.configures = true;
+    try std.testing.expect(!try is_told_size(&window));
+    try std.testing.expectEqual(0, compositor.layer.acknowledged);
+    try window.prepare_commit();
+    try std.testing.expect(compositor.layer.acknowledged > 0);
+    window.commit();
+
+    compositor.layer.acknowledged = 0;
+    compositor.configures = true;
+    try std.testing.expect(!try is_told_size(&window));
+    try std.testing.expect(compositor.layer.acknowledged > 0);
+}
+
 /// Waits once, and returns the time of day that came.
 fn hear_time(window: *platform.WaylandWindow, sources: *platform.Sources) !i64 {
     try window.wait(.{ .sources = sources });

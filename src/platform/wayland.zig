@@ -65,6 +65,10 @@ pub const WaylandWindow = struct {
     scale_120: u32 = scale_unit,
     /// A configuration that the next commit has to acknowledge.
     serial: ?u32 = null,
+    /// What the app knows about its size.
+    told: ?Geometry = null,
+    /// There was a first frame. Until then the window is not on the screen.
+    has_committed: bool = false,
     /// The compositor took the surface away, or the user closed it.
     is_closed: bool = false,
     queue: *EventQueue,
@@ -285,14 +289,8 @@ pub const WaylandWindow = struct {
         window.frame = null;
         window.frame = try window.surface.?.frame();
         window.frame.?.setListener(*WaylandWindow, on_frame, window);
-        if (window.serial) |serial| {
-            if (window.layer_surface) |layer_surface| {
-                layer_surface.ackConfigure(serial);
-            } else {
-                window.xdg_surface.?.ackConfigure(serial);
-            }
-            window.serial = null;
-        }
+        window.has_committed = true;
+        if (window.serial) |serial| window.acknowledge(serial);
         if (window.viewport) |viewport| {
             viewport.setDestination(@intCast(window.size.width), @intCast(window.size.height));
         }
@@ -370,16 +368,43 @@ pub const WaylandWindow = struct {
                 // The last good one stays.
                 if (preferred.scale == 0) return;
                 window.scale_120 = preferred.scale;
-                window.push(.{ .geometry = window.geometry() });
+                _ = window.tell_geometry();
             },
         }
     }
 
     fn on_xdg_surface(_: *xdg.Surface, event: xdg.Surface.Event, window: *WaylandWindow) void {
         switch (event) {
-            .configure => |configure| window.serial = configure.serial,
+            .configure => |configure| window.configured(configure.serial),
         }
-        window.push(.{ .geometry = window.geometry() });
+    }
+
+    /// Compositors also send a configuration when the window loses the focus or is hidden. Then
+    /// there is nothing to draw, so the answer cannot wait for a commit.
+    fn configured(window: *WaylandWindow, serial: u32) void {
+        const needs_frame = window.serial != null or !window.has_committed;
+        window.serial = serial;
+        const is_news = window.tell_geometry();
+        if (!is_news and !needs_frame) window.acknowledge(serial);
+    }
+
+    /// Everything up to this configuration is known.
+    fn acknowledge(window: *WaylandWindow, serial: u32) void {
+        if (window.layer_surface) |layer_surface| {
+            layer_surface.ackConfigure(serial);
+        } else {
+            window.xdg_surface.?.ackConfigure(serial);
+        }
+        window.serial = null;
+    }
+
+    /// False when the app already knows it.
+    fn tell_geometry(window: *WaylandWindow) bool {
+        const now = window.geometry();
+        if (window.told) |told| if (std.meta.eql(told, now)) return false;
+        window.told = now;
+        window.push(.{ .geometry = now });
+        return true;
     }
 
     /// Takes effect with the `configure` of the surface, which always follows.
@@ -401,12 +426,11 @@ pub const WaylandWindow = struct {
     ) void {
         switch (event) {
             .configure => |configure| {
-                window.serial = configure.serial;
                 // Zero means that the app chooses, and the last size is as good as any.
                 const size = &window.size;
                 if (configure.width > 0) size.width = @min(configure.width, Geometry.side_max);
                 if (configure.height > 0) size.height = @min(configure.height, Geometry.side_max);
-                window.push(.{ .geometry = window.geometry() });
+                window.configured(configure.serial);
             },
             // Its screen is gone, or the compositor wants the place back.
             .closed => window.close(),
