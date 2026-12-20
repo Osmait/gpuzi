@@ -357,7 +357,12 @@ pub const Ui = struct {
     fn press_key(ui: *Ui, press: platform.KeyPress) void {
         if (press.stroke) |stroke| {
             // The app may give other keys to the fields, or use theirs for something else.
-            for ([_][]const core.Shortcut{ ui.shortcuts, elements.text_shortcuts }) |list| {
+            const lists = [_][]const core.Shortcut{
+                ui.shortcuts,
+                elements.text_shortcuts,
+                elements.control_shortcuts,
+            };
+            for (lists) |list| {
                 if (ui.try_shortcuts(list, stroke)) return;
             }
             if (stroke.symbol == .tab) {

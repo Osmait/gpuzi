@@ -1,12 +1,22 @@
 //! Ready-made pieces of an interface, built only with what any app has.
 
+pub const Button = @import("controls.zig").Button;
+pub const CheckBox = @import("controls.zig").CheckBox;
+pub const ControlAction = @import("controls.zig").ControlAction;
 pub const Editor = @import("editor.zig").Editor;
 pub const Line = @import("line.zig").Line;
+pub const ProgressBar = @import("controls.zig").ProgressBar;
+pub const RadioGroup = @import("controls.zig").RadioGroup;
+pub const Switch = @import("controls.zig").Switch;
 pub const TextAction = @import("text_field.zig").TextAction;
 pub const TextField = @import("text_field.zig").TextField;
+pub const Theme = @import("controls.zig").Theme;
+pub const control_shortcuts = @import("controls.zig").shortcuts;
+pub const controls_key = @import("controls.zig").key;
 pub const text_shortcuts = @import("text_field.zig").shortcuts;
 
 test {
+    _ = @import("controls.zig");
     _ = @import("editor.zig");
     _ = @import("line.zig");
     _ = @import("text_field.zig");

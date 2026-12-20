@@ -1,0 +1,358 @@
+//! The controls that every app has (ADR 0036). Each one but the progress bar is an entity with its
+//! own view, as `TextField` is, so using one describes only that one again. Each takes the focus
+//! with tab, answers the keys that a person expects, works with the mouse alone, and tells the app
+//! through a handler.
+//!
+//! Enter and space press what has the focus, as a click would. The arrows and the other keys of a
+//! group or a slider are the actions of `ControlAction`, which `shortcuts` gives the usual keys.
+
+const std = @import("std");
+const core = @import("core");
+const layout = @import("layout");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Line = @import("line.zig").Line;
+const assert = stdx.assert;
+
+pub const ControlAction = enum {
+    previous,
+    next,
+    first,
+    last,
+    page_previous,
+    page_next,
+    close,
+
+    pub const all = std.enums.values(ControlAction);
+};
+
+pub const shortcuts = core.shortcuts(ControlAction, .{
+    .{ "left", .previous },
+    .{ "up", .previous },
+    .{ "right", .next },
+    .{ "down", .next },
+    .{ "home", .first },
+    .{ "end", .last },
+    .{ "page_up", .page_previous },
+    .{ "page_down", .page_next },
+    .{ "escape", .close },
+});
+
+/// The colors and sizes that the controls share. An app gives its own to match its look.
+pub const Theme = struct {
+    text: core.Text.Style = .{ .size = 14, .color = .{ .red = 205, .green = 214, .blue = 244 } },
+    surface: scene.Color = .{ .red = 49, .green = 50, .blue = 68 },
+    hovered: scene.Color = .{ .red = 69, .green = 71, .blue = 90 },
+    border: scene.Color = .{ .red = 88, .green = 91, .blue = 112 },
+    accent: scene.Color = .{ .red = 137, .green = 180, .blue = 250 },
+    /// Over the accent, such as the mark of a check box.
+    on_accent: scene.Color = .{ .red = 30, .green = 30, .blue = 46 },
+    /// Around what has the focus.
+    focus: scene.Color = .{ .red = 180, .green = 190, .blue = 254 },
+    /// The text of what cannot be used now.
+    disabled: scene.Color = .{ .red = 108, .green = 112, .blue = 134 },
+    radius: f32 = 6,
+    /// Of a box, a circle or the knob of a switch.
+    mark: f32 = 18,
+    gap: f32 = 8,
+    padding: layout.Edges = .{ .left = 12, .top = 6, .right = 12, .bottom = 6 },
+
+    fn text_of(theme: *const Theme, enabled: bool) core.Text.Style {
+        var style = theme.text;
+        if (!enabled) style.color = theme.disabled;
+        style.wraps = false;
+        return style;
+    }
+
+    fn border_of(theme: *const Theme, focused: bool) scene.Color {
+        return if (focused) theme.focus else theme.border;
+    }
+};
+
+/// The key of the element that takes the focus in each control, for `ask_focus`.
+pub const key = 1;
+
+/// What a control shows besides its state. It is not saved with the state, so it has to stay.
+pub const Labeled = struct {
+    label: []const u8,
+    theme: Theme = .{},
+};
+
+pub const Button = struct {
+    pub const Context = core.Context(Button);
+
+    state: struct {
+        on_press: ?core.Handler = null,
+        enabled: bool = true,
+    } = .{},
+    data: Labeled,
+
+    /// The label belongs to the app, so there is nothing to free.
+    pub fn deinit(button: *Button) void {
+        button.* = undefined;
+    }
+
+    pub fn press(button: *Button, context: *Context) void {
+        if (!button.state.enabled) return;
+        if (button.state.on_press) |handler| context.tell(handler);
+    }
+
+    pub fn describe(button: *const Button, context: *const Context, builder: *core.Builder) !void {
+        const theme = &button.data.theme;
+        const enabled = button.state.enabled;
+        try builder.leaf(.{
+            .key = key,
+            .style = .{ .padding = theme.padding, .align_self = .start },
+            .fill = theme.surface,
+            .hovered_fill = if (enabled) theme.hovered else .transparent,
+            .pointer = if (enabled) .pointer else .default,
+            .radius = theme.radius,
+            .border_width = 1,
+            .border_color = theme.border_of(builder.has_focus(key)),
+            .on_click = if (enabled) context.on(.press) else null,
+            .keys = if (enabled) &.{ .takes_focus = true } else null,
+            .text = .{ .bytes = button.data.label, .style = theme.text_of(enabled) },
+        });
+    }
+};
+
+pub const ToggleLook = enum { check_box, switch_ };
+
+/// Something that is on or off, with a label beside it. A click anywhere on it, enter or space
+/// turns it over.
+pub fn Toggle(comptime look: ToggleLook) type {
+    return struct {
+        const Self = @This();
+        pub const Context = core.Context(Self);
+
+        state: struct {
+            on: bool = false,
+            /// Run after it turned over.
+            on_change: ?core.Handler = null,
+            enabled: bool = true,
+        } = .{},
+        data: Labeled,
+
+        /// The label belongs to the app, so there is nothing to free.
+        pub fn deinit(toggle: *Self) void {
+            toggle.* = undefined;
+        }
+
+        pub fn flip(toggle: *Self, context: *Context) void {
+            if (!toggle.state.enabled) return;
+            toggle.state.on = !toggle.state.on;
+            context.notify();
+            if (toggle.state.on_change) |handler| context.tell(handler);
+        }
+
+        pub fn describe(
+            toggle: *const Self,
+            context: *const Context,
+            builder: *core.Builder,
+        ) !void {
+            const theme = &toggle.data.theme;
+            const enabled = toggle.state.enabled;
+            try builder.open(.{
+                .key = key,
+                .style = .{ .direction = .row, .align_items = .center, .gap = theme.gap },
+                .pointer = if (enabled) .pointer else .default,
+                .on_click = if (enabled) context.on(.flip) else null,
+                .keys = if (enabled) &.{ .takes_focus = true } else null,
+            });
+            const focused = builder.has_focus(key);
+            switch (look) {
+                .check_box => try add_check_box(builder, theme, toggle.state.on, focused),
+                .switch_ => try add_switch(builder, theme, toggle.state.on, focused),
+            }
+            try builder.leaf(.{
+                .text = .{ .bytes = toggle.data.label, .style = theme.text_of(enabled) },
+            });
+            builder.close();
+        }
+    };
+}
+
+pub const CheckBox = Toggle(.check_box);
+pub const Switch = Toggle(.switch_);
+
+fn add_check_box(builder: *core.Builder, theme: *const Theme, on: bool, focused: bool) !void {
+    const side = theme.mark;
+    try builder.open(.{
+        .style = .{ .width = .{ .points = side }, .height = .{ .points = side } },
+        .fill = if (on) theme.accent else theme.surface,
+        .radius = theme.radius / 2,
+        .border_width = if (on and !focused) 0 else 1.5,
+        .border_color = theme.border_of(focused),
+    });
+    // A tick of two strokes, in the same place at any size.
+    if (on) try (Line{
+        .points = &.{
+            .{ side * 0.24, side * 0.52 },
+            .{ side * 0.42, side * 0.70 },
+            .{ side * 0.76, side * 0.32 },
+        },
+        .width = side / 8,
+        .color = theme.on_accent,
+    }).add(builder);
+    builder.close();
+}
+
+fn add_switch(builder: *core.Builder, theme: *const Theme, on: bool, focused: bool) !void {
+    const height = theme.mark;
+    const knob = height - 6;
+    try builder.open(.{
+        .style = .{
+            .width = .{ .points = height * 1.8 },
+            .height = .{ .points = height },
+            .padding = .all(3),
+            .direction = .row,
+            .justify_content = if (on) .end else .start,
+        },
+        .fill = if (on) theme.accent else theme.surface,
+        .radius = height / 2,
+        .border_width = 1,
+        .border_color = theme.border_of(focused),
+    });
+    try builder.leaf(.{
+        .style = .{ .width = .{ .points = knob }, .height = .{ .points = knob } },
+        .fill = if (on) theme.on_accent else theme.text.color,
+        .radius = knob / 2,
+    });
+    builder.close();
+}
+
+/// One choice among a few, all of them in sight. The group is one stop of tab, and the arrows move
+/// the choice, as in every desktop.
+pub const RadioGroup = struct {
+    pub const Context = core.Context(RadioGroup);
+
+    state: struct {
+        chosen: u32 = 0,
+        /// Run after the choice changed.
+        on_change: ?core.Handler = null,
+        enabled: bool = true,
+    } = .{},
+    data: struct {
+        /// They have to stay. At least one.
+        options: []const []const u8,
+        theme: Theme = .{},
+    },
+
+    /// The options belong to the app, so there is nothing to free.
+    pub fn deinit(group: *RadioGroup) void {
+        group.* = undefined;
+    }
+
+    pub fn choose(group: *RadioGroup, context: *Context, index: u32) void {
+        assert(group.data.options.len > 0);
+        if (!group.state.enabled) return;
+        const chosen = @min(index, group.data.options.len - 1);
+        if (chosen == group.state.chosen) return;
+        group.state.chosen = @intCast(chosen);
+        context.notify();
+        if (group.state.on_change) |handler| context.tell(handler);
+    }
+
+    pub fn act(group: *RadioGroup, context: *Context, action: ControlAction) void {
+        const last: u32 = @intCast(group.data.options.len - 1);
+        const chosen = group.state.chosen;
+        group.choose(context, switch (action) {
+            .previous => if (chosen == 0) last else chosen - 1,
+            .next => if (chosen == last) 0 else chosen + 1,
+            .first, .page_previous => 0,
+            .last, .page_next => last,
+            .close => return,
+        });
+    }
+
+    pub fn describe(
+        group: *const RadioGroup,
+        context: *const Context,
+        builder: *core.Builder,
+    ) !void {
+        const theme = &group.data.theme;
+        const enabled = group.state.enabled;
+        try builder.open(.{
+            .key = key,
+            .style = .{ .gap = theme.gap, .align_items = .start },
+            .keys = if (enabled) &.{
+                .takes_focus = true,
+                .answers = context.answers(ControlAction, ControlAction.all, .act),
+            } else null,
+        });
+        const focused = builder.has_focus(key);
+        for (group.data.options, 0..) |option, index| {
+            const is_chosen = index == group.state.chosen;
+            try builder.open(.{
+                .key = 2 + index,
+                .style = .{ .direction = .row, .align_items = .center, .gap = theme.gap },
+                .pointer = if (enabled) .pointer else .default,
+                .on_click = if (enabled) context.on_with(.choose, @intCast(index)) else null,
+            });
+            const side = theme.mark;
+            try builder.open(.{
+                .style = .{
+                    .width = .{ .points = side },
+                    .height = .{ .points = side },
+                    .padding = .all(side / 4),
+                },
+                .fill = theme.surface,
+                .radius = side / 2,
+                .border_width = 1.5,
+                .border_color = if (is_chosen) theme.accent else theme.border_of(focused),
+            });
+            if (is_chosen) try builder.leaf(.{
+                .style = .{ .grow = 1 },
+                .fill = theme.accent,
+                .radius = side / 4,
+            });
+            builder.close();
+            try builder.leaf(.{ .text = .{ .bytes = option, .style = theme.text_of(enabled) } });
+            builder.close();
+        }
+        builder.close();
+    }
+};
+
+/// How much of something is done, from 0 to 1. It only shows, so it is not an entity.
+pub const ProgressBar = struct {
+    done: f32,
+    width: f32 = 200,
+    height: f32 = 6,
+    theme: Theme = .{},
+
+    pub fn add(bar: ProgressBar, builder: *core.Builder) error{DescriptionFull}!void {
+        assert(std.math.isFinite(bar.done));
+        const done = std.math.clamp(bar.done, 0, 1);
+        try builder.open(.{
+            .style = .{
+                .direction = .row,
+                .width = .{ .points = bar.width },
+                .height = .{ .points = bar.height },
+            },
+            .fill = bar.theme.surface,
+            .radius = bar.height / 2,
+            .clips = true,
+        });
+        if (done > 0) try builder.leaf(.{
+            .style = .{ .width = .{ .percent = done * 100 } },
+            .fill = bar.theme.accent,
+            .radius = bar.height / 2,
+        });
+        builder.close();
+    }
+};
+
+test "controls: a progress bar is as full as what is done, and never more" {
+    var builder: core.Builder = try .init(std.testing.allocator, .{ .elements = 8 });
+    defer builder.deinit(std.testing.allocator);
+    for ([_]f32{ 0, 0.25, 2 }, [_]u32{ 1, 2, 2 }) |done, count| {
+        builder.clear();
+        try (ProgressBar{ .done = done }).add(&builder);
+        try std.testing.expectEqual(count, builder.count);
+        if (count == 2) {
+            const percent = builder.described[1].element.style.width.percent;
+            try std.testing.expectEqual(@min(done, 1) * 100, percent);
+        }
+    }
+}

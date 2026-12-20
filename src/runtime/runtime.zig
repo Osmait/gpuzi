@@ -184,6 +184,7 @@ pub const App = struct {
 test {
     _ = @import("headless_app.zig");
     _ = @import("loop.zig");
+    _ = @import("controls_test.zig");
     _ = @import("field_test.zig");
     _ = @import("keys_test.zig");
     _ = @import("outside_test.zig");
