@@ -15,12 +15,13 @@ const expect_equal = std.testing.expectEqual;
 
 const off: scene.Color = .{ .red = 10, .green = 10, .blue = 10 };
 const on: scene.Color = .{ .red = 200, .green = 200, .blue = 10 };
+const hovered: scene.Color = .{ .red = 60, .green = 60, .blue = 60 };
 
 /// A square of 10 units that changes color when clicked.
 const Switch = struct {
     const Context = core.Context(Switch);
 
-    state: struct { is_on: bool = false, described_count: u32 = 0 } = .{},
+    state: struct { is_on: bool = false, hears: bool = false } = .{},
 
     pub fn flip(it: *Switch, context: *Context) void {
         it.state.is_on = !it.state.is_on;
@@ -31,6 +32,7 @@ const Switch = struct {
         try builder.leaf(.{
             .style = .{ .width = .{ .points = 10 }, .height = .{ .points = 10 } },
             .fill = if (it.state.is_on) on else off,
+            .hovered_fill = if (it.state.hears) hovered else .transparent,
             .on_click = context.on(.flip),
         });
     }
@@ -264,4 +266,30 @@ fn draw_once(desk: *Desk) !void {
         .geometry = .{ .size = .{ .width = 60, .height = 30 }, .scale_120 = 120 },
         .glyphs = &desk.target.glyphs,
     }, &desk.content);
+}
+
+test "ui: what is under the mouse has another fill, until the mouse goes away" {
+    const Case = struct { last: [2]platform.Moment, colors: [2]scene.Color, frames: u32 };
+    const cases = [_]Case{
+        // The second move stays over the same one.
+        .{ .last = .{ at(5, 5), at(6, 5) }, .colors = .{ hovered, off }, .frames = 2 },
+        .{ .last = .{ at(15, 5), at(15, 6) }, .colors = .{ off, hovered }, .frames = 2 },
+        .{ .last = .{ at(15, 5), input(.pointer_left) }, .colors = .{ off, off }, .frames = 3 },
+    };
+    for (cases) |case| {
+        var desk: Desk = try .init();
+        defer desk.deinit();
+        for (desk.switches) |each| {
+            var lease = desk.ui.store.lease(each).?;
+            defer lease.release();
+            lease.value.state.hears = true;
+        }
+        // The mouse enters where there is nothing.
+        const far = input(.{ .pointer_entered = .{ .x = 50, .y = 25 } });
+        try desk.run(&(quiet ++ .{far} ++ quiet ++ case.last ++ quiet));
+        for (desk.target.items(), case.colors) |primitive, color| {
+            try expect_equal(color, primitive.color);
+        }
+        try expect_equal(case.frames, desk.window.commit_count);
+    }
 }

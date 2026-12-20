@@ -69,6 +69,8 @@ const Shot = struct {
     area_count: u32 = 0,
     stops: []Stop,
     stop_count: u32 = 0,
+    /// When what it shows was prepared. The nodes that were made later are not in it.
+    epoch: u64 = 0,
 };
 
 const shots_count = submitted_max + 1;
@@ -91,6 +93,8 @@ const Composition = struct {
         };
     }
 };
+
+pub const Pointer = struct { x: f32, y: f32 };
 
 pub const Reveal = struct { list: ElementId, row: u32 };
 
@@ -131,6 +135,15 @@ pub const Frame = struct {
     focus_asked: Number = 0,
     /// Something has scrolled since the last attempt.
     has_scrolled: bool = false,
+    /// Where the mouse is, or null when it is somewhere else.
+    pointer: ?Pointer = null,
+    /// Something else is under the mouse since the last attempt.
+    has_hovered: bool = false,
+    /// The views where something looks as if the mouse was over it.
+    lit: []stdx.Handle,
+    lit_count: u32 = 0,
+    /// When what `scene` shows was prepared.
+    epoch_seen: u64 = 0,
     /// A row of a list that was not in any frame yet.
     reveal_wish: ?Reveal = null,
     /// Of the screen, for what may only move in whole ones.
@@ -154,6 +167,9 @@ pub const Frame = struct {
         errdefer target.deinit(allocator);
         const repaints = try allocator.alloc(u32, limits.views);
         errdefer allocator.free(repaints);
+        // One inside the other, so there is at most one for each depth.
+        const lit = try allocator.alloc(stdx.Handle, limits.view_depth);
+        errdefer allocator.free(lit);
         // One list for the last frame built and one for each shot, in a single piece.
         const areas = try allocator.alloc(HitArea, (shots_count + 1) * limits.hit_areas);
         errdefer allocator.free(areas);
@@ -175,6 +191,7 @@ pub const Frame = struct {
             .stops = stops,
             .shots = shots,
             .repaints = repaints,
+            .lit = lit,
             .window = window,
         };
     }
@@ -187,6 +204,7 @@ pub const Frame = struct {
         allocator.free(frame.areas);
         allocator.free(frame.stops);
         allocator.free(frame.repaints);
+        allocator.free(frame.lit);
         frame.* = undefined;
     }
 
@@ -231,7 +249,7 @@ pub const Frame = struct {
 
     fn is_behind(frame: *const Frame, root: stdx.Handle) bool {
         if (frame.tree.marked_count > 0 or !frame.is_composed) return true;
-        if (frame.has_scrolled) return true;
+        if (frame.has_scrolled or frame.has_hovered) return true;
         if (!std.meta.eql(frame.window, frame.window_laid_out)) return true;
         return !std.meta.eql(frame.tree.views[frame.tree.root].handle, root);
     }
@@ -274,6 +292,7 @@ pub const Frame = struct {
 
         frame.repaints_count = 0;
         for (update.described()) |view| frame.add_repaint(view.slot);
+        frame.light();
         const described_count = frame.repaints_count;
         if (needs_layout) {
             const root_node = tree.views[tree.root].root;
@@ -327,6 +346,30 @@ pub const Frame = struct {
         return end;
     }
 
+    /// The views that no longer have anything under the mouse, and the ones that have it now. The
+    /// shapes stay where they were, so they are painted again as if they had been described.
+    fn light(frame: *Frame) void {
+        const tree = &frame.tree;
+        if (frame.has_hovered) {
+            for (frame.lit[0..frame.lit_count]) |view| {
+                if (tree.find(view)) |slot| frame.add_repaint(slot);
+            }
+        }
+        frame.lit_count = 0;
+        var at = tree.hovered;
+        while (at != none) : (at = tree.nodes.items(.parent)[at]) {
+            if (!tree.nodes.items(.look)[at].hears_mouse()) continue;
+            const slot = tree.nodes.items(.owner)[at];
+            if (frame.has_hovered) frame.add_repaint(slot);
+            const view = tree.views[slot].handle;
+            const count = frame.lit_count;
+            if (count > 0 and std.meta.eql(frame.lit[count - 1], view)) continue;
+            frame.lit[count] = view;
+            frame.lit_count += 1;
+        }
+        frame.has_hovered = false;
+    }
+
     fn add_repaint(frame: *Frame, slot: u32) void {
         const view = &frame.tree.views[slot];
         if (view.repainted == frame.update.epoch) return;
@@ -351,6 +394,7 @@ pub const Frame = struct {
     /// The only step after `commit` that may refuse, and it does before it writes anything.
     fn compose(frame: *Frame) ?Refusal {
         if (frame.is_composed and frame.compose_alone()) {
+            frame.epoch_seen = frame.update.epoch;
             frame.painted = .some_views;
             return null;
         }
@@ -382,6 +426,7 @@ pub const Frame = struct {
         frame.area_count = writer.area_count;
         frame.stop_count = writer.stop_count;
         frame.is_composed = true;
+        frame.epoch_seen = frame.update.epoch;
         frame.painted = .everything;
         return null;
     }
@@ -464,6 +509,7 @@ pub const Frame = struct {
         } else @panic("no room for the areas of a frame");
         shot.number = number;
         shot.state = .submitted;
+        shot.epoch = frame.epoch_seen;
         shot.area_count = frame.area_count;
         @memcpy(shot.areas[0..shot.area_count], frame.areas[0..frame.area_count]);
         shot.stop_count = frame.stop_count;
@@ -489,6 +535,8 @@ pub const Frame = struct {
         const before = frame.focus.current;
         frame.focus.settle(shown.stops[0..shown.stop_count], number > frame.focus_asked);
         frame.mark_focus(before);
+        // Something else may have come under a mouse that is still.
+        frame.settle_hover();
         return true;
     }
 
@@ -545,6 +593,33 @@ pub const Frame = struct {
     pub fn resolve(frame: *const Frame, x: f32, y: f32) ?Handler {
         const area = frame.area_at(x, y) orelse return null;
         return area.handler;
+    }
+
+    // The mouse over something (ADR 0029).
+
+    /// Where the mouse is now, or null when it left.
+    pub fn hover(frame: *Frame, pointer: ?Pointer) void {
+        frame.pointer = pointer;
+        frame.settle_hover();
+    }
+
+    /// What is under the mouse in what the user is looking at. The tree may be ahead of it: then
+    /// what is already gone does not count, nor what took its place.
+    fn settle_hover(frame: *Frame) void {
+        const now = frame.find_hovered();
+        if (frame.tree.hovered == now) return;
+        frame.tree.hovered = now;
+        frame.has_hovered = true;
+        frame.has_changed = true;
+    }
+
+    fn find_hovered(frame: *const Frame) u32 {
+        const pointer = frame.pointer orelse return none;
+        const shot = frame.presented() orelse return none;
+        const area = frame.area_at(pointer.x, pointer.y) orelse return none;
+        if (area.hovered == none) return none;
+        const made = frame.tree.nodes.items(.made)[area.hovered];
+        return if (made <= shot.epoch) area.hovered else none;
     }
 
     // Scrolling (ADR 0021).

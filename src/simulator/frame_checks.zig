@@ -160,7 +160,10 @@ pub fn check_same(frame: *const core.Frame, other: *const core.Frame) !void {
     if (frame.area_count != other.area_count) return error.DiffersFromRebuild;
     const areas = other.areas[0..other.area_count];
     for (frame.areas[0..frame.area_count], areas) |area, rebuilt| {
-        if (!std.meta.eql(area, rebuilt)) return error.DiffersFromRebuild;
+        // Each one has its own nodes, and the system `hover` looks at who is under the mouse.
+        var other_area = rebuilt;
+        other_area.hovered = area.hovered;
+        if (!std.meta.eql(area, other_area)) return error.DiffersFromRebuild;
     }
     if (frame.stop_count != other.stop_count) return error.DiffersFromRebuild;
     for (frame.stops[0..frame.stop_count], other.stops[0..frame.stop_count]) |stop, rebuilt| {

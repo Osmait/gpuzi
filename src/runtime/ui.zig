@@ -314,6 +314,7 @@ pub const Ui = struct {
 
     fn receive(context: *anyopaque, event: InputEvent) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.frame.hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
         switch (event.input) {
             .button_pressed => |button| if (button == .left) {
                 ui.pressed = ui.handler_at(event.state);

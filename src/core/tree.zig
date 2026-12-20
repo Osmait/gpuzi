@@ -24,6 +24,7 @@ pub const shapes_per_block = 8;
 /// The part of an element that changes how it looks and nothing else.
 pub const Look = struct {
     fill: scene.Color,
+    hovered_fill: scene.Color,
     radius: f32,
     border_width: f32,
     border_color: scene.Color,
@@ -33,6 +34,7 @@ pub const Look = struct {
     pub fn from(element: Element) Look {
         return .{
             .fill = element.fill,
+            .hovered_fill = element.hovered_fill,
             .radius = element.radius,
             .border_width = element.border_width,
             .border_color = element.border_color,
@@ -46,6 +48,15 @@ pub const Look = struct {
         return look.border_width > 0 and look.border_color.alpha > 0;
     }
 
+    /// Whether a click stops here even if nobody answers it.
+    pub fn needs_area(look: Look) bool {
+        return look.paints_box() or look.hears_mouse();
+    }
+
+    pub fn hears_mouse(look: Look) bool {
+        return look.hovered_fill.alpha > 0;
+    }
+
     pub const Use = struct {
         has_handler: bool,
         has_view: bool,
@@ -56,7 +67,7 @@ pub const Look = struct {
     /// What only groups others, without being seen or used, takes no shape.
     pub fn needs_shape(look: Look, use: Use) bool {
         if (use.has_handler or use.has_view or use.has_text or use.has_keys) return true;
-        if (look.clips) return true;
+        if (look.clips or look.hears_mouse()) return true;
         return look.paints_box() or look.shadow != null;
     }
 };
@@ -72,6 +83,8 @@ pub const Node = struct {
     key: u64,
     /// The last frame in preparation that found it again in a description.
     kept: u64 = 0,
+    /// The frame in preparation that created it. After it is gone, later than any frame.
+    made: u64 = std.math.maxInt(u64),
     style: layout.PackedStyle,
     look: Look,
     on_click: ?Handler,
@@ -101,6 +114,8 @@ pub const Shape = struct {
     handler: u32 = none,
     /// The closest node of the same view that says something about keys, this one too, or `none`.
     keyed: u32 = none,
+    /// The closest one of the same view that changes under the mouse, this one too, or `none`.
+    hovered: u32 = none,
     /// The first shape of the view that is not inside this one.
     end: u32 = 0,
 };
@@ -133,6 +148,8 @@ pub const Place = struct {
     handler: u32 = none,
     /// The closest one around the view that says something about keys.
     keyed: u32 = none,
+    /// The closest one around the view that changes under the mouse.
+    hovered: u32 = none,
     /// The closest thing around the view that scrolls.
     scroll: ScrollRef = .nobody,
     /// Where the view around it goes on.
@@ -213,6 +230,8 @@ pub const Tree = struct {
     keyed: []Keyed,
     keyed_slots: Slots,
     scrolls: Scrolls,
+    /// The node under the mouse, or the closest one around it that changes. Or `none`.
+    hovered: u32 = none,
     /// The view of the window, or `none` before the first frame.
     root: u32 = none,
 
@@ -280,6 +299,15 @@ pub const Tree = struct {
         allocator.free(tree.keyed_slots.free);
         tree.scrolls.deinit(allocator);
         tree.* = undefined;
+    }
+
+    /// Whether the mouse is over this node or over what is inside it.
+    pub fn is_hovered(tree: *const Tree, node: u32) bool {
+        var at = tree.hovered;
+        while (at != none) : (at = tree.nodes.items(.parent)[at]) {
+            if (at == node) return true;
+        }
+        return false;
     }
 
     /// What the layout engine reads.
@@ -356,6 +384,9 @@ pub const Tree = struct {
             const scroll = tree.nodes.items(.scroll)[node];
             if (scroll != none) tree.scrolls.release(scroll);
             // The walk still reads the links. They stay until somebody takes the slot.
+            tree.nodes.items(.made)[node] = std.math.maxInt(u64);
+            // What is around it is still under the mouse.
+            if (tree.hovered == node) tree.hovered = tree.nodes.items(.parent)[root];
             tree.node_slots.release(node);
         }
     }

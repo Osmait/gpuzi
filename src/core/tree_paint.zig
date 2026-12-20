@@ -36,6 +36,8 @@ pub const HitArea = struct {
     stop: u32,
     /// What a wheel moves here, or nobody.
     scroll: ScrollRef,
+    /// The closest node that changes under the mouse, or `none`.
+    hovered: u32,
 
     pub fn contains(area: HitArea, x: f32, y: f32) bool {
         if (x < area.box.left or x >= area.box.right) return false;
@@ -45,10 +47,11 @@ pub const HitArea = struct {
 
 const Level = struct {
     /// Where the ones inside start, which is further up when it has scrolled.
-    inside: Point,
-    handler: u32,
-    keyed: u32,
-    clip: ?*Shape,
+    inside: Point = .{},
+    handler: u32 = none,
+    keyed: u32 = none,
+    hovered: u32 = none,
+    clip: ?*Shape = null,
 };
 
 /// Writes the shapes of a view again. False when all of them were already like that.
@@ -57,7 +60,7 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
     const nodes = tree.nodes;
     // One element and the ones around it, up to the first one of the view.
     var levels: [depth_max + 1]Level = undefined;
-    levels[0] = .{ .inside = .{}, .handler = none, .keyed = none, .clip = null };
+    levels[0] = .{};
     var depth: u32 = 1;
     var node = view.root;
     var cursor = tree.first_shape(slot);
@@ -72,7 +75,7 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
             .inside = .{ .x = corner.x, .y = corner.y - shift_of(tree, node) },
             .handler = if (use.has_handler) node else outer.handler,
             .keyed = if (use.has_keys) node else outer.keyed,
-            .clip = null,
+            .hovered = if (look.hears_mouse()) node else outer.hovered,
         };
         if (use.has_keys) tree.keyed[nodes.items(.keys)[node]].outer = outer.keyed;
         if (look.needs_shape(use)) {
@@ -89,6 +92,7 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
                 .node = node,
                 .handler = levels[depth].handler,
                 .keyed = levels[depth].keyed,
+                .hovered = levels[depth].hovered,
                 // Right for what clips nothing. The others are corrected when they end.
                 .end = if (look.clips) shape.end else cursor.index,
             }) or changed;
@@ -202,6 +206,7 @@ pub const Painter = struct {
         place.clip_depth = painter.target.clip_count;
         place.handler = if (shape.handler == none) outer.handler else shape.handler;
         place.keyed = if (shape.keyed == none) outer.keyed else shape.keyed;
+        place.hovered = if (shape.hovered == none) outer.hovered else shape.hovered;
         place.scroll = painter.innermost();
         place.back = back;
         if (painter.areas == null) return;
@@ -274,7 +279,8 @@ pub const Painter = struct {
     }
 
     fn add(painter: *Painter, tree: *Tree, place: Place, shape: Shape) ?Full {
-        const look = tree.nodes.items(.look)[shape.node];
+        var look = tree.nodes.items(.look)[shape.node];
+        if (look.hears_mouse() and tree.is_hovered(shape.node)) look.fill = look.hovered_fill;
         const bounds: scene.Rect = .{
             .x = place.origin.x + shape.bounds.x,
             .y = place.origin.y + shape.bounds.y,
@@ -295,13 +301,14 @@ pub const Painter = struct {
         const slot = tree.nodes.items(.scroll)[shape.node];
         const scroll = if (slot == none) painter.innermost() else tree.scrolls.ref_of(slot);
         if (slot != none) tree.scrolls.entries[slot].outer = painter.innermost();
-        if (answers or look.paints_box() or text != none or slot != none) {
+        if (answers or look.needs_area() or text != none or slot != none) {
             const node = if (shape.handler == none) place.handler else shape.handler;
             const keyed = if (shape.keyed == none) place.keyed else shape.keyed;
             painter.add_area(bounds, .{
                 .handler = if (node == none) null else tree.nodes.items(.on_click)[node],
                 .stop = index_of(tree, keyed),
                 .scroll = scroll,
+                .hovered = if (shape.hovered == none) place.hovered else shape.hovered,
             });
         }
         if (painter.area_count > painter.areas_max) return .{
@@ -410,7 +417,7 @@ pub const Painter = struct {
         stops[index] = .of(id, index_of(tree, outer), keyed.keys);
     }
 
-    const Answer = struct { handler: ?Handler, stop: u32, scroll: ScrollRef };
+    const Answer = struct { handler: ?Handler, stop: u32, scroll: ScrollRef, hovered: u32 };
 
     fn add_area(painter: *Painter, bounds: scene.Rect, answer: Answer) void {
         const clip = clip_of(painter.target);
@@ -427,6 +434,7 @@ pub const Painter = struct {
                 .handler = answer.handler,
                 .stop = answer.stop,
                 .scroll = answer.scroll,
+                .hovered = answer.hovered,
             };
             areas[painter.area_first + painter.area_count] = area;
         }
@@ -454,7 +462,12 @@ test "tree paint: the clip around it cuts a hit area on its four sides" {
     var target: scene.Scene = .{ .primitives = &storage };
     target.push_clip(.{ .x = 10, .y = 20, .width = 30, .height = 40 });
     var areas: [2]HitArea = undefined;
-    const nobody: Painter.Answer = .{ .handler = null, .stop = none, .scroll = .nobody };
+    const nobody: Painter.Answer = .{
+        .handler = null,
+        .stop = none,
+        .scroll = .nobody,
+        .hovered = none,
+    };
     var painter: Painter = .{
         .target = &target,
         .areas = &areas,

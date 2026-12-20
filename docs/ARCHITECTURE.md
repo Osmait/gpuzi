@@ -51,7 +51,9 @@ result. Time, input, tasks and chance reach them only through the event queue.
 5. The scene goes to the GPU. The frame starts to answer clicks when the compositor takes it. If it was
    lost, it is drawn again.
 
-When nothing changed, the loop sleeps and draws nothing.
+When nothing changed, the loop sleeps and draws nothing. An element may have another fill under the mouse
+(`hovered_fill`, ADR 0029). Then `Frame` only paints again the views where that changes, without asking the
+app.
 
 ## From a key to the app
 

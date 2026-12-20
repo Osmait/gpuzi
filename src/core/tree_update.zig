@@ -607,7 +607,7 @@ pub const Update = struct {
             const element = described_item.element;
             const is_new = item.node == none;
             if (is_new) {
-                item.node = create_node(tree, view.slot, element);
+                item.node = create_node(tree, view.slot, element, update.epoch);
                 engine.reset(item.node);
                 item.needs_layout = true;
             } else {
@@ -658,12 +658,13 @@ pub const Update = struct {
         tree.scrolls.entries[slot.*].scroll = scroll;
     }
 
-    fn create_node(tree: *Tree, owner: u32, element: Element) u32 {
+    fn create_node(tree: *Tree, owner: u32, element: Element, made: u64) u32 {
         const node = tree.node_slots.acquire();
         tree.nodes.set(node, .{
             .parent = none,
             .owner = owner,
             .key = element.key,
+            .made = made,
             .style = .from(&element.style),
             .look = .from(element),
             .on_click = element.on_click,

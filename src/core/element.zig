@@ -26,6 +26,8 @@ pub const Element = struct {
     key: u64 = 0,
     style: layout.Style = .{},
     fill: scene.Color = .transparent,
+    /// The fill while the mouse is over it, or over what is inside it. Transparent is no change.
+    hovered_fill: scene.Color = .transparent,
     radius: f32 = 0,
     border_width: f32 = 0,
     border_color: scene.Color = .transparent,
