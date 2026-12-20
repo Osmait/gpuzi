@@ -7,6 +7,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const text = @import("text");
+const History = @import("history.zig").History;
 const assert = stdx.assert;
 
 pub const Motion = enum { left, right, word_left, word_right, start, end };
@@ -18,6 +19,8 @@ pub const Editor = struct {
     cursor: u32 = 0,
     /// The other end of what is selected. The same as the cursor when nothing is.
     anchor: u32 = 0,
+    /// Without room, nothing can be undone.
+    history: History = .{},
 
     pub const Range = struct { start: u32, end: u32 };
 
@@ -45,41 +48,92 @@ pub const Editor = struct {
             .start = editor.cursor,
             .end = editor.cursor,
         };
+        return editor.replace(range, given);
+    }
+
+    fn replace(editor: *Editor, range: Range, given: []const u8) error{TooLong}!void {
         const left = editor.size - (range.end - range.start);
         const size_wanted = clean_size(given);
         if (size_wanted > editor.room.len - left) return error.TooLong;
         const size: u32 = @intCast(size_wanted);
-        const rest = editor.room[range.end..editor.size];
-        const target = editor.room[range.start + size ..][0..rest.len];
-        if (range.start + size > range.end) {
-            std.mem.copyBackwards(u8, target, rest);
-        } else {
-            std.mem.copyForwards(u8, target, rest);
-        }
-        write_clean(given, editor.room[range.start..][0..size]);
-        editor.size = left + size;
+        if (size == 0 and range.start == range.end) return;
+        const kept = editor.history.add(.{
+            .start = range.start,
+            .removed_size = range.end - range.start,
+            .inserted_size = size,
+            .cursor = editor.cursor,
+            .anchor = editor.anchor,
+        }, editor.room[range.start..range.end]);
+        const room = editor.make_room(range, size);
+        write_clean(given, room);
+        if (kept.len > 0) @memcpy(kept, room);
+        // Undoing goes word by word.
+        if (size > 0 and room[size - 1] == ' ') editor.history.close();
         // A mark that was written may have joined the letter after it.
         editor.put_cursor(editor.boundary_from(range.start + size), false);
+    }
+
+    /// Changes the size of a piece of the text, and returns it for somebody to write.
+    fn make_room(editor: *Editor, range: Range, size: u32) []u8 {
+        const rest = editor.room[range.end..editor.size];
+        @memmove(editor.room[range.start + size ..][0..rest.len], rest);
+        editor.size = editor.size - (range.end - range.start) + size;
+        return editor.room[range.start..][0..size];
+    }
+
+    /// What was selected before is selected again. False when there was nothing to undo.
+    pub fn undo(editor: *Editor) bool {
+        const change = editor.history.undo() orelse return false;
+        const step = change.step;
+        const range: Range = .{ .start = step.start, .end = step.start + step.inserted_size };
+        @memcpy(editor.make_room(range, step.removed_size), change.removed);
+        editor.cursor = step.cursor;
+        editor.anchor = step.anchor;
+        return true;
+    }
+
+    /// Does again what was undone last. False when nothing was, or when something else was written
+    /// after it.
+    pub fn redo(editor: *Editor) bool {
+        const change = editor.history.redo() orelse return false;
+        const step = change.step;
+        const range: Range = .{ .start = step.start, .end = step.start + step.removed_size };
+        @memcpy(editor.make_room(range, step.inserted_size), change.inserted);
+        editor.put_cursor(editor.boundary_from(step.start + step.inserted_size), false);
+        return true;
     }
 
     /// Takes away what is selected, or from the cursor to where it would go. False when there was
     /// nothing.
     pub fn delete(editor: *Editor, motion: Motion) bool {
-        if (editor.selection() == null) editor.move(motion, true);
-        if (editor.selection() == null) return false;
-        editor.insert("") catch unreachable;
+        // One letter after another is undone at once, and anything larger alone.
+        const is_letter = editor.selection() == null and (motion == .left or motion == .right);
+        if (!is_letter) editor.history.close();
+        const target = editor.target_of(motion);
+        const range = editor.selection() orelse Range{
+            .start = @min(editor.cursor, target),
+            .end = @max(editor.cursor, target),
+        };
+        if (range.start == range.end) return false;
+        editor.replace(range, "") catch unreachable;
+        if (!is_letter) editor.history.close();
         return true;
     }
 
     /// With `extends`, what is between the old place and the new one is selected too.
     pub fn move(editor: *Editor, motion: Motion, extends: bool) void {
+        editor.history.close();
         if (!extends) if (editor.selection()) |range| switch (motion) {
             // To the edge of what was selected, as everywhere else.
             .left => return editor.put_cursor(range.start, false),
             .right => return editor.put_cursor(range.end, false),
             else => {},
         };
-        const target = switch (motion) {
+        editor.put_cursor(editor.target_of(motion), extends);
+    }
+
+    fn target_of(editor: *const Editor, motion: Motion) u32 {
+        return switch (motion) {
             .left => editor.boundary_before(editor.cursor),
             .right => editor.boundary_after(editor.cursor),
             .word_left => editor.word_before(editor.cursor),
@@ -87,21 +141,23 @@ pub const Editor = struct {
             .start => 0,
             .end => editor.size,
         };
-        editor.put_cursor(target, extends);
     }
 
     pub fn select_all(editor: *Editor) void {
+        editor.history.close();
         editor.anchor = 0;
         editor.cursor = editor.size;
     }
 
     /// Where the mouse pressed. Any byte, also one that is not there any more.
     pub fn press(editor: *Editor, offset: u32, extends: bool) void {
+        editor.history.close();
         editor.put_cursor(editor.boundary_from(@min(offset, editor.size)), extends);
     }
 
     /// What is between two places where a word may start or end.
     pub fn select_word(editor: *Editor, offset: u32) void {
+        editor.history.close();
         const place = @min(offset, editor.size);
         var words: text.Words = .init(editor.bytes());
         while (words.next()) |word| {
@@ -355,5 +411,158 @@ test "editor: whatever is done, the text is good and the cursor is between two c
             try testing.expect(editor.anchor <= editor.size);
             try testing.expectEqual(editor.anchor, editor.boundary_from(editor.anchor));
         }
+    }
+}
+
+/// The texts that an editor had, one after another.
+const Seen = struct {
+    texts: [256][40]u8 = undefined,
+    sizes: [256]u32 = undefined,
+    count: u32 = 0,
+
+    fn add(seen: *Seen, editor: *const Editor) void {
+        @memcpy(seen.texts[seen.count][0..editor.size], editor.bytes());
+        seen.sizes[seen.count] = editor.size;
+        seen.count += 1;
+    }
+
+    fn at(seen: *const Seen, index: u32) []const u8 {
+        return seen.texts[index][0..seen.sizes[index]];
+    }
+};
+
+/// Goes back to the start, always to a text that was there before, and to the end again.
+fn undo_all(editor: *Editor, seen: *const Seen) !void {
+    var count: u32 = 0;
+    var place = seen.count;
+    while (editor.undo()) : (count += 1) {
+        while (place > 0) {
+            place -= 1;
+            if (std.mem.eql(u8, seen.at(place), editor.bytes())) break;
+        } else return error.NeverSeen;
+        try testing.expectEqual(editor.cursor, editor.boundary_from(editor.cursor));
+        try testing.expectEqual(editor.anchor, editor.boundary_from(editor.anchor));
+    }
+    for (0..count) |_| try testing.expect(editor.redo());
+    try testing.expect(!editor.redo());
+    try testing.expectEqualStrings(seen.at(seen.count - 1), editor.bytes());
+}
+
+test "editor: undoing goes word by word, and redoing too" {
+    var room: [64]u8 = undefined;
+    var editor: Editor = .{ .room = &room, .history = try .init(testing.allocator, 64) };
+    defer editor.history.deinit(testing.allocator);
+    for ("one two three") |letter| try editor.insert(&.{letter});
+    for ([_][]const u8{ "one two ", "one ", "" }) |written| {
+        try testing.expect(editor.undo());
+        try testing.expectEqualStrings(written, editor.bytes());
+    }
+    try testing.expect(!editor.undo());
+    try testing.expect(editor.redo());
+    try testing.expect(editor.redo());
+    try expect(&editor, "one two ", 8);
+    // Writing something else forgets what was undone.
+    try editor.insert("x");
+    try testing.expect(!editor.redo());
+    try testing.expectEqualStrings("one two x", editor.bytes());
+}
+
+test "editor: undoing selects again what was selected" {
+    var room: [64]u8 = undefined;
+    var editor: Editor = .{ .room = &room, .history = try .init(testing.allocator, 64) };
+    defer editor.history.deinit(testing.allocator);
+    try editor.insert("one two");
+    editor.select_word(0);
+    try editor.insert("a");
+    try editor.insert("b");
+    try expect(&editor, "ab two", 2);
+    try testing.expect(editor.undo());
+    try testing.expectEqualStrings("one two", editor.bytes());
+    try testing.expectEqualStrings("one", editor.selected());
+    // Letters that are erased one by one come back at once, from either side.
+    editor.move(.end, false);
+    for (0..3) |_| _ = editor.delete(.left);
+    editor.move(.start, false);
+    for (0..3) |_| _ = editor.delete(.right);
+    try testing.expectEqualStrings(" ", editor.bytes());
+    try testing.expect(editor.undo());
+    try testing.expectEqualStrings("one ", editor.bytes());
+    try testing.expect(editor.undo());
+    try expect(&editor, "one two", 7);
+}
+
+test "editor: erasing and then writing are two steps" {
+    var room: [64]u8 = undefined;
+    var editor: Editor = .{ .room = &room, .history = try .init(testing.allocator, 64) };
+    defer editor.history.deinit(testing.allocator);
+    try editor.insert("abc");
+    _ = editor.delete(.left);
+    try editor.insert("x");
+    try testing.expect(editor.undo());
+    try testing.expectEqualStrings("ab", editor.bytes());
+    try testing.expect(editor.undo());
+    try testing.expectEqualStrings("abc", editor.bytes());
+}
+
+test "editor: when there is no more room, only the oldest steps are forgotten" {
+    var room: [64]u8 = undefined;
+    for ([_]struct { steps: u32, bytes: u32 }{
+        .{ .steps = 5, .bytes = 64 }, .{ .steps = 64, .bytes = 10 },
+    }) |limits| {
+        var steps: [64]@import("history.zig").Step = undefined;
+        var bytes: [64]u8 = undefined;
+        var editor: Editor = .{ .room = &room, .history = .{
+            .steps = steps[0..limits.steps],
+            .bytes = bytes[0..limits.bytes],
+        } };
+        // Each one is a step of two bytes.
+        for (0..12) |_| for ("a ") |letter| try editor.insert(&.{letter});
+        for (0..5) |_| try testing.expect(editor.undo());
+        try testing.expect(!editor.undo());
+        try testing.expectEqual(2 * (12 - 5), editor.size);
+    }
+}
+
+test "editor: whatever is done can be undone, also when it is full" {
+    const parts = [_][]const u8{
+        "a",
+        "ñ",
+        " ",
+        "e\u{301}",
+        "\u{301}",
+        "👍🏽",
+        "\n",
+        "word",
+        "漢漢漢漢",
+    };
+    for (0..200) |seed| {
+        var prng: stdx.Prng = .init(seed);
+        var room: [40]u8 = undefined;
+        var steps: [64]@import("history.zig").Step = undefined;
+        var bytes: [80]u8 = undefined;
+        var editor: Editor = .{
+            .room = &room,
+            .history = .{
+                // So that sometimes the steps run out first, and sometimes the bytes.
+                .steps = if (prng.chance(50)) steps[0..8] else &steps,
+                .bytes = &bytes,
+            },
+        };
+        var seen: Seen = .{};
+        seen.add(&editor);
+        for (0..100) |_| {
+            const motion: Motion = @fromBackingInt(@as(u3, @intCast(prng.below(6))));
+            switch (prng.below(8)) {
+                // One that does not fit changes nothing.
+                0...2 => editor.insert(parts[prng.below(parts.len)]) catch {},
+                3, 4 => _ = editor.delete(motion),
+                5 => editor.move(motion, prng.chance(40)),
+                6 => editor.select_word(prng.below(50)),
+                else => _ = if (prng.chance(50)) editor.undo() else editor.redo(),
+            }
+            seen.add(&editor);
+        }
+        while (editor.redo()) seen.add(&editor);
+        try undo_all(&editor, &seen);
     }
 }

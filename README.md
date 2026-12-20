@@ -7,7 +7,7 @@ on what changed, not on the size of the window.
 **Status: phase 4.** It opens a window, places boxes with the rules of flexbox, keeps the state of the
 app in entities, answers to the mouse and the keyboard, and writes text in any direction. It
 has text fields, shortcuts, copy and paste, long lists that scroll, timers and bars for the desktop.
-It has no undo and no input method yet.
+It has no input method yet.
 
 ```sh
 zig build ci      # every check; the same command that CI runs

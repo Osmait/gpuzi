@@ -34,6 +34,8 @@ pub const TextAction = enum {
     copy,
     cut,
     paste,
+    undo,
+    redo,
     submit,
 
     const all = std.enums.values(TextAction);
@@ -64,6 +66,9 @@ pub const shortcuts = core.shortcuts(TextAction, .{
     .{ "shift+delete", .cut },
     .{ "ctrl+v", .paste },
     .{ "shift+insert", .paste },
+    .{ "ctrl+z", .undo },
+    .{ "ctrl+shift+z", .redo },
+    .{ "ctrl+y", .redo },
     .{ "enter", .submit },
 });
 
@@ -111,14 +116,17 @@ pub const TextField = struct {
         assert(options.bytes_max <= line_glyphs_max);
         assert(options.box.text == null);
         assert(options.box.view == null);
+        const room = try allocator.alloc(u8, options.bytes_max);
+        errdefer allocator.free(room);
         return .{ .data = .{
             .allocator = allocator,
-            .editor = .{ .room = try allocator.alloc(u8, options.bytes_max) },
+            .editor = .{ .room = room, .history = try .init(allocator, options.bytes_max) },
             .options = options,
         } };
     }
 
     pub fn deinit(field: *TextField) void {
+        field.data.editor.history.deinit(field.data.allocator);
         field.data.allocator.free(field.data.editor.room);
         field.* = undefined;
     }
@@ -128,7 +136,8 @@ pub const TextField = struct {
         return field.data.editor.bytes();
     }
 
-    /// Writes something else, with the cursor at its end, and tells nobody.
+    /// Writes something else, with the cursor at its end, and tells nobody. What was written before
+    /// cannot be brought back with undo, because it may be about another thing.
     pub fn set_text(field: *TextField, context: *Context, given: []const u8) error{TooLong}!void {
         const editor = &field.data.editor;
         const before = editor.*;
@@ -137,6 +146,7 @@ pub const TextField = struct {
             editor.* = before;
             return failure;
         };
+        editor.history.clear();
         context.notify();
     }
 
@@ -147,7 +157,9 @@ pub const TextField = struct {
 
     /// What the clipboard had, if it had a text.
     pub fn pasted(field: *TextField, context: *Context) void {
+        field.data.editor.history.close();
         field.insert(context, context.told());
+        field.data.editor.history.close();
     }
 
     /// A text that does not fit is left out whole. There is nobody to tell.
@@ -189,6 +201,8 @@ pub const TextField = struct {
                 return field.delete(context, .left);
             },
             .paste => return context.ask_paste(context.on(.pasted)),
+            .undo => return if (editor.undo()) field.changed(context),
+            .redo => return if (editor.redo()) field.changed(context),
             .submit => {
                 if (field.state.on_submit) |handler| context.tell(handler);
                 return;

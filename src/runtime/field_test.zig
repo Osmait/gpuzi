@@ -185,6 +185,24 @@ test "field: copy, cut and paste" {
     try expect_text("twoone two", case.text());
 }
 
+test "field: undo and redo, and the app hears of both" {
+    var case: Case = try .init(64);
+    defer case.deinit();
+    try case.type_text("one two");
+    try case.run(&.{ key("ctrl+a"), key("ctrl+c"), key("end"), key("ctrl+v"), key("ctrl+v") });
+    try expect_text("one twoone twoone two", case.text());
+    const before = case.ui.store.read(case.page).?.state.changed;
+    try case.run(&.{ key("ctrl+z"), key("ctrl+z"), key("ctrl+z") });
+    try expect_text("one ", case.text());
+    try expect_equal(before + 3, case.ui.store.read(case.page).?.state.changed);
+    try case.run(&.{ key("ctrl+shift+z"), key("ctrl+y") });
+    try expect_text("one twoone two", case.text());
+    // With nothing to undo nobody hears anything.
+    try case.run(&.{ key("ctrl+z"), key("ctrl+z"), key("ctrl+z"), key("ctrl+z") });
+    try expect_text("", case.text());
+    try expect_equal(before + 8, case.ui.store.read(case.page).?.state.changed);
+}
+
 test "field: the mouse puts the cursor, selects, and selects words" {
     var case: Case = try .init(64);
     defer case.deinit();

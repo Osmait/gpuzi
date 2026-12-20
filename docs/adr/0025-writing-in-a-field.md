@@ -28,6 +28,10 @@ shows where one is.
    to A3: the place may be wrong by one letter if the text changed within the last frame, and keeping the
    glyphs of each frame for that would cost more than it is worth.
 9. Two presses within 400 ms and 4 units are a double one.
+10. **A field remembers its last 64 steps** (`History`, added in phase 5). A step is a word that was written, some
+   letters erased one by one, or one thing done at once, such as pasting. It keeps the bytes that left and the
+   ones that came, in a room of twice the size of the text, so any step fits. When it is full the oldest are
+   forgotten. If the app writes the text itself, there is nothing to undo.
 
 ## Why
 
@@ -42,7 +46,7 @@ shows where one is.
 - The left arrow goes to the letter before, which in Arabic is on the right. Most toolkits for Linux go by
   what is seen. It can change without touching anything else.
 - The cursor does not blink.
-- There is no undo until phase 5, and no input method for Chinese or Japanese.
+- There is no input method for Chinese or Japanese yet.
 - A field is one line with up to 16 KiB. An editor of several lines will need to keep its lines: with 10,000
   letters, one more takes 2.5 ms.
 - The middle button does not paste yet, although `platform` can.
