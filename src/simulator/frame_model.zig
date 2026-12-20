@@ -212,6 +212,8 @@ pub const Model = struct {
                 element.border_width = other.border_width;
                 element.border_color = other.border_color;
                 element.shadow = other.shadow;
+                element.turn = other.turn;
+                element.pointer = other.pointer;
             },
             .rewrite => {
                 const is_leaf = entity.end_of(at) == at + 1 and element.view == null;
@@ -448,6 +450,11 @@ fn random_element(prng: *stdx.Prng) core.Element {
     };
     element.clips = prng.chance(15);
     if (prng.chance(30)) element.on_click = answer(prng.below(1000));
+    // From a copy, so that the elements of seeds older than these two fields stay the same.
+    var copy = prng.*;
+    var extra = stdx.Prng.init(copy.next() ^ 0x9e37_79b9_7f4a_7c15);
+    if (extra.chance(10)) element.turn = quarters(&extra, 8) - 1;
+    if (extra.chance(10)) element.pointer = .text;
     return element;
 }
 
@@ -673,7 +680,8 @@ pub const Picture = struct {
     /// Whether the element can be seen or used, or changes what others can.
     fn matters(element: core.Element) bool {
         return element.on_click != null or element.view != null or element.clips or
-            element.shadow != null or element.text != null or has_box(element);
+            element.shadow != null or element.text != null or has_box(element) or
+            element.pointer != .default;
     }
 
     const Visit = struct {
@@ -737,7 +745,7 @@ pub const Picture = struct {
         if (element.shadow) |shadow| picture.add(visit.clip, shadow.blur, .{
             .bounds = .{ x + shadow.x, y + shadow.y, rect.width, rect.height },
             .clip = undefined,
-            .parameters = .{ element.radius, shadow.blur, 0, 0 },
+            .parameters = .{ element.radius, shadow.blur, element.turn, 0 },
             .color = shadow.color,
             .border_color = .transparent,
             .kind = if (shadow.blur > 0) .shadow else .rectangle,
@@ -745,7 +753,7 @@ pub const Picture = struct {
         if (has_box(element)) picture.add(visit.clip, 0, .{
             .bounds = bounds,
             .clip = undefined,
-            .parameters = .{ element.radius, element.border_width, 0, 0 },
+            .parameters = .{ element.radius, element.border_width, element.turn, 0 },
             .color = element.fill,
             .border_color = element.border_color,
             .kind = .rectangle,
@@ -753,7 +761,9 @@ pub const Picture = struct {
         const handler = element.on_click orelse visit.handler;
         const cut = intersect(visit.clip, .{ x, y, x + rect.width, y + rect.height });
         picture.paint_text(visit.clip, element, bounds);
-        const stops_clicks = has_box(element) or element.on_click != null or element.text != null;
+        const hears_mouse = element.pointer != .default;
+        const stops_clicks = has_box(element) or element.on_click != null or element.text != null or
+            hears_mouse;
         if (stops_clicks and cut[0] < cut[2] and cut[1] < cut[3]) {
             picture.areas[picture.needs.hit_areas] = .{
                 .left = cut[0],
@@ -812,11 +822,27 @@ pub const Picture = struct {
 
     fn add(picture: *Picture, clip: [4]f32, spread: f32, primitive: scene.Primitive) void {
         const bounds = primitive.bounds;
-        picture.add_in(clip, .{
+        // A turned box reaches as far as its corners do.
+        const turn = primitive.parameters[2];
+        const cosine = @abs(@cos(turn));
+        const sine = @abs(@sin(turn));
+        const half = [2]f32{ bounds[2] / 2, bounds[3] / 2 };
+        const reach = [2]f32{
+            cosine * half[0] + sine * half[1] + spread,
+            sine * half[0] + cosine * half[1] + spread,
+        };
+        const center = [2]f32{ bounds[0] + half[0], bounds[1] + half[1] };
+        if (turn == 0) return picture.add_in(clip, .{
             bounds[0] - spread,
             bounds[1] - spread,
             bounds[0] + bounds[2] + spread,
             bounds[1] + bounds[3] + spread,
+        }, primitive);
+        picture.add_in(clip, .{
+            center[0] - reach[0],
+            center[1] - reach[1],
+            center[0] + reach[0],
+            center[1] + reach[1],
         }, primitive);
     }
 

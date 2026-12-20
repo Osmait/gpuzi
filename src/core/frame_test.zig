@@ -563,3 +563,20 @@ test "frame: a view marked before it is shown asks for no frames, and is not out
     try testing.expectEqual(blue, frame.scene.items()[0].color);
     try testing.expectEqual(.nothing, frame.build(content.source()));
 }
+
+test "frame: a turned element turns its box and its shadow, and nothing else" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var turned = box(40, 20, red);
+    turned.turn = 0.5;
+    turned.shadow = .{ .y = 2, .blur = 3, .color = blue };
+    var content: Content = .{};
+    content.views[0] = &.{ box(100, 100, .transparent), turned, box(10, 10, blue) };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    const items = frame.scene.items();
+    try testing.expectEqual(3, items.len);
+    try testing.expectEqual(0.5, items[0].parameters[2]);
+    try testing.expectEqual(0.5, items[1].parameters[2]);
+    try testing.expectEqual(0, items[2].parameters[2]);
+}

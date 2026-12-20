@@ -31,6 +31,7 @@ pub const Look = struct {
     shadow: ?Shadow,
     clips: bool,
     pointer: stdx.PointerShape,
+    turn: f32,
 
     pub fn from(element: Element) Look {
         return .{
@@ -42,6 +43,7 @@ pub const Look = struct {
             .shadow = element.shadow,
             .clips = element.clips or element.scroll != null,
             .pointer = element.pointer,
+            .turn = element.turn,
         };
     }
 

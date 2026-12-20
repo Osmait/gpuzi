@@ -34,6 +34,9 @@ pub const Element = struct {
     border_width: f32 = 0,
     border_color: scene.Color = .transparent,
     shadow: ?Shadow = null,
+    /// Turns its box and its shadow around their center, in radians, clockwise. What is inside, its
+    /// clip and where it is clicked stay upright.
+    turn: f32 = 0,
     /// What leaves its box is not painted, and cannot be clicked.
     clips: bool = false,
     on_click: ?Handler = null,

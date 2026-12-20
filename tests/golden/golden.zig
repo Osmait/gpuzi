@@ -57,6 +57,7 @@ pub fn main(init: std.process.Init) !void {
     if (arguments.ledger) |path| {
         const checks = [_][]const u8{
             "golden.images",
+            "golden.lines",
             "golden.glyphs_in_flight",
             "golden.tolerance",
             "gpu.no_leaks",

@@ -157,11 +157,20 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
     // The keyboard also goes to what is not seen, and clips are counted there too.
     if (use.has_keys or look.clips) return .everywhere;
     if (nodes.items(.scroll)[node] != none) return .everywhere;
-    var reach: Reach = .{ .top = top, .bottom = top + rect.height };
-    if (look.shadow) |shadow| {
-        const above = top + shadow.y - shadow.blur;
-        reach.add(above, above + rect.height + 2 * shadow.blur);
+    var highest = top;
+    var tall = rect.height;
+    if (look.turn != 0) {
+        // As high and as low as its corners, around the same center.
+        tall = @abs(@sin(look.turn)) * rect.width + @abs(@cos(look.turn)) * rect.height;
+        highest = top + rect.height / 2 - tall / 2;
     }
+    var reach: Reach = .{ .top = highest, .bottom = highest + tall };
+    if (look.shadow) |shadow| {
+        const above = highest + shadow.y - shadow.blur;
+        reach.add(above, above + tall + 2 * shadow.blur);
+    }
+    // Where it is clicked does not turn.
+    if (look.turn != 0) reach.add(top, top + rect.height);
     if (use.has_view) {
         const inner = tree.views[nodes.items(.mounted)[node]].reach.moved(top);
         reach.add(inner.top, inner.bottom);
@@ -411,6 +420,7 @@ pub const Painter = struct {
                     .color = shadow.color,
                     .radius = look.radius,
                     .blur = shadow.blur,
+                    .turn = look.turn,
                 });
             } else {
                 // A shadow that does not fade is a box like any other.
@@ -418,6 +428,7 @@ pub const Painter = struct {
                     .bounds = caster,
                     .color = shadow.color,
                     .radius = look.radius,
+                    .turn = look.turn,
                 });
             }
         }
@@ -427,6 +438,7 @@ pub const Painter = struct {
             .radius = look.radius,
             .border_width = look.border_width,
             .border_color = look.border_color,
+            .turn = look.turn,
         });
         painter.primitive_count += painter.target.count - before;
         if (painter.areas == null) painter.target.count = 0;

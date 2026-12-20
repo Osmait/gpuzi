@@ -32,12 +32,22 @@ void main() {
         // One more pixel than the shape, for its soft edge.
         float margin = 1.0 + (kind == kind_shadow ? parameters.y : 0.0);
         origin = bounds.xy + half_size;
-        position = bounds.xy - margin + corner * (bounds.zw + 2.0 * margin);
+        // A turned shape gets the upright quad around it.
+        vec2 reach = half_size + margin;
+        vec2 turn = abs(vec2(cos(parameters.z), sin(parameters.z)));
+        reach = vec2(turn.x * reach.x + turn.y * reach.y, turn.y * reach.x + turn.x * reach.y);
+        position = origin - reach + corner * 2.0 * reach;
     }
     // Nothing is painted outside the clip, so the quad does not need to reach further.
     position = clamp(position, clip.xy - 1.0, clip.zw + 1.0);
 
     local = position - origin;
+    if (kind < kind_letter && parameters.z != 0.0) {
+        // Back to the shape as it is before it turns, which is linear, so it can be interpolated.
+        float cosine = cos(parameters.z);
+        float sine = sin(parameters.z);
+        local = vec2(cosine * local.x + sine * local.y, cosine * local.y - sine * local.x);
+    }
     clip_out = clip;
     parameters_out = parameters;
     color_out = color;

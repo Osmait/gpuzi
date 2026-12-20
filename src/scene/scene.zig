@@ -40,6 +40,8 @@ pub const Rectangle = struct {
     radius: f32 = 0,
     border_width: f32 = 0,
     border_color: Color = .transparent,
+    /// Around its center, in radians, clockwise on the screen.
+    turn: f32 = 0,
 };
 
 pub const Shadow = struct {
@@ -49,7 +51,29 @@ pub const Shadow = struct {
     radius: f32 = 0,
     /// How far it fades, outwards and inwards.
     blur: f32,
+    /// Around its center, in radians, clockwise on the screen.
+    turn: f32 = 0,
 };
+
+/// A piece of a line from one point to another, with round ends so that the pieces of a line of
+/// many points meet without gaps.
+pub fn segment(from: [2]f32, to: [2]f32, width: f32, color: Color) Rectangle {
+    assert(width > 0);
+    const dx = to[0] - from[0];
+    const dy = to[1] - from[1];
+    const length = @sqrt(dx * dx + dy * dy) + width;
+    return .{
+        .bounds = .{
+            .x = (from[0] + to[0] - length) / 2,
+            .y = (from[1] + to[1] - width) / 2,
+            .width = length,
+            .height = width,
+        },
+        .color = color,
+        .radius = width / 2,
+        .turn = std.math.atan2(dy, dx),
+    };
+}
 
 /// A piece of an atlas, drawn at the size it has there.
 pub const Glyph = struct {
@@ -88,8 +112,8 @@ pub const Kind = enum(u32) {
 pub const Primitive = extern struct {
     bounds: [4]f32,
     clip: Clip,
-    /// Rectangle: radius and border width. Shadow: radius and blur. Letter and picture: the corner
-    /// and the size in the atlas, in texels.
+    /// Rectangle: radius, border width and turn. Shadow: radius, blur and turn. Letter and
+    /// picture: the corner and the size in the atlas, in texels.
     parameters: [4]f32,
     color: Color,
     border_color: Color,
@@ -182,10 +206,11 @@ pub const Scene = struct {
         rectangle.bounds.check();
         assert(rectangle.radius >= 0);
         assert(rectangle.border_width >= 0);
-        try scene.add(.from(rectangle.bounds), .{
+        assert(std.math.isFinite(rectangle.turn));
+        try scene.add(turned(.from(rectangle.bounds), rectangle.turn), .{
             .bounds = corner_and_size(rectangle.bounds),
             .clip = scene.current_clip(),
-            .parameters = .{ rectangle.radius, rectangle.border_width, 0, 0 },
+            .parameters = .{ rectangle.radius, rectangle.border_width, rectangle.turn, 0 },
             .color = rectangle.color,
             .border_color = rectangle.border_color,
             .kind = .rectangle,
@@ -196,7 +221,8 @@ pub const Scene = struct {
         shadow.bounds.check();
         assert(shadow.radius >= 0);
         assert(shadow.blur > 0);
-        var reach: Clip = .from(shadow.bounds);
+        assert(std.math.isFinite(shadow.turn));
+        var reach: Clip = turned(.from(shadow.bounds), shadow.turn);
         reach.left -= shadow.blur;
         reach.top -= shadow.blur;
         reach.right += shadow.blur;
@@ -204,7 +230,7 @@ pub const Scene = struct {
         try scene.add(reach, .{
             .bounds = corner_and_size(shadow.bounds),
             .clip = scene.current_clip(),
-            .parameters = .{ shadow.radius, shadow.blur, 0, 0 },
+            .parameters = .{ shadow.radius, shadow.blur, shadow.turn, 0 },
             .color = shadow.color,
             .border_color = .transparent,
             .kind = .shadow,
@@ -265,7 +291,8 @@ pub const Scene = struct {
             assert(other.kind == .rectangle or other.kind == .shadow);
             primitive.* = other;
             for (&primitive.bounds) |*length| length.* *= scale;
-            for (&primitive.parameters) |*length| length.* *= scale;
+            // The last two are a turn and nothing, which do not grow.
+            for (primitive.parameters[0..2]) |*length| length.* *= scale;
             primitive.clip = .{
                 .left = other.clip.left * scale,
                 .top = other.clip.top * scale,
@@ -284,6 +311,25 @@ pub const Scene = struct {
         scene.count += 1;
     }
 };
+
+/// The upright box around a box turned around its center.
+fn turned(box: Clip, turn: f32) Clip {
+    if (turn == 0) return box;
+    const half_width = (box.right - box.left) / 2;
+    const half_height = (box.bottom - box.top) / 2;
+    const cosine = @abs(@cos(turn));
+    const sine = @abs(@sin(turn));
+    const reach_x = cosine * half_width + sine * half_height;
+    const reach_y = sine * half_width + cosine * half_height;
+    const center_x = box.left + half_width;
+    const center_y = box.top + half_height;
+    return .{
+        .left = center_x - reach_x,
+        .top = center_y - reach_y,
+        .right = center_x + reach_x,
+        .bottom = center_y + reach_y,
+    };
+}
 
 fn corner_and_size(rect: Rect) [4]f32 {
     return .{ rect.x, rect.y, rect.width, rect.height };

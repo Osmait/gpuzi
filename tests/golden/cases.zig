@@ -1,5 +1,6 @@
 //! The scenes that have a reference image. Small, and each one about a single thing.
 
+const std = @import("std");
 const scene = @import("scene");
 const Color = scene.Color;
 const Scene = scene.Scene;
@@ -25,6 +26,7 @@ pub const all = [_]Case{
     .{ .name = "shadows", .build = shadows },
     .{ .name = "clipping", .build = clipping },
     .{ .name = "thousand", .build = thousand },
+    .{ .name = "lines", .build = lines },
 };
 
 fn rect(x: f32, y: f32, rect_width: f32, rect_height: f32) scene.Rect {
@@ -134,6 +136,40 @@ fn thousand(target: *Scene) error{SceneFull}!void {
                 .blue = @truncate(index * 7),
             },
             .radius = 1,
+        });
+    }
+}
+
+/// Segments of a chart, thin and thick, and boxes, borders and shadows that turn around their
+/// center.
+fn lines(target: *Scene) error{SceneFull}!void {
+    const points = [_][2]f32{
+        .{ 8, 50 },  .{ 24, 20 },  .{ 40, 38 }, .{ 56, 12 },  .{ 72, 44 },
+        .{ 88, 30 }, .{ 104, 34 }, .{ 120, 8 }, .{ 152, 26 },
+    };
+    for (points[0 .. points.len - 1], points[1..]) |from, to| {
+        try target.add_rectangle(scene.segment(from, to, 1.5, white));
+    }
+    try target.add_rectangle(scene.segment(.{ 10, 64 }, .{ 70, 70 }, 6, green));
+    try target.add_rectangle(scene.segment(.{ 80, 70 }, .{ 82, 58 }, 4, red));
+    const turns = [_]f32{ std.math.pi / 6.0, std.math.pi / 4.0, -std.math.pi / 3.0 };
+    for (turns, 0..) |turn, index| {
+        const step: f32 = @floatFromInt(index);
+        const box = rect(14 + step * 48, 84, 28, 20);
+        try target.add_shadow(.{
+            .bounds = rect(box.x, box.y + 3, box.width, box.height),
+            .color = with_alpha(black, 160),
+            .radius = 4,
+            .blur = 4,
+            .turn = turn,
+        });
+        try target.add_rectangle(.{
+            .bounds = box,
+            .color = blue,
+            .radius = step * 4,
+            .border_width = 2,
+            .border_color = white,
+            .turn = turn,
         });
     }
 }
