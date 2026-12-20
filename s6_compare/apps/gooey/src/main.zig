@@ -836,8 +836,8 @@ fn show_list(cx: *Cx) void {
         components.List(ListRow){
             .key = "orders",
             .count = @intCast(cx.state(State).order.len),
-            .gap = 1,
-            .style = .{ .background = c(data.row_rule), .padding = .symmetric(0, 1) },
+            // Whole pixels, as gooey asks of a list this long: each row brings its own line.
+            .style = .{ .background = c(data.row_rule), .padding = .{ .top = 1 } },
         },
     }));
 }
@@ -845,12 +845,16 @@ fn show_list(cx: *Cx) void {
 const ListRow = struct {
     index: u32,
 
-    pub const row_height = 51;
+    pub const row_height = 52;
 
     pub fn render(list_row: ListRow, cx: *Cx) void {
         const state = cx.state(State);
         const index = state.order[list_row.index];
-        cx.render(ui.box(.{ .style = .{ .width = .fill, .grid = .{ .columns = &columns } } }, .{
+        cx.render(ui.box(.{ .style = .{
+            .width = .fill,
+            .height = .{ .fixed = ListRow.row_height },
+            .grid = .{ .columns = &columns },
+        } }, .{
             Line{ .row = &state.rows[index], .index = index },
         }));
     }

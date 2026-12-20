@@ -33,7 +33,8 @@ this branch.
 3. Build each app with `zig build -Doptimize=ReleaseFast` and copy the binary to
    `apps/NAME/target/release/NAME-bench`. For zui, `Benchmark/build.sh` leaves it in
    `Benchmark/target/release`. For gpuzi, `zig build dashboard-app` in its repository.
-4. Measure with nothing else running. The repeats of the bench stay even: a hover goes in and out, and an
+4. Set the CPU governor to `performance`, or the bench says that its reports are not valid. Measure
+   with nothing else running. The repeats of the bench stay even: a hover goes in and out, and an
    odd count leaves the next step waiting for a change that never comes.
 
 ```sh
