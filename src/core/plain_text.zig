@@ -12,21 +12,26 @@ pub const PlainText = struct {
     pub const measures: text.Measures = .{ .ascent = 0.75, .descent = 0.25, .line_gap = 0 };
 
     pub fn maker(plain: *PlainText) TextMaker {
-        return .{ .context = plain, .compose = &compose, .measures = &measures_of };
+        return .{
+            .context = plain,
+            .compose = &compose,
+            .ellipsis = &ellipsis,
+            .measures = &measures_of,
+        };
     }
 
     fn compose(
         context: *anyopaque,
-        bytes: []const u8,
-        family: u8,
+        written: text.Written,
         storage: []text.Glyph,
     ) error{GlyphsFull}!u32 {
         const plain: *PlainText = @ptrCast(@alignCast(context));
         plain.count += 1;
+        const bytes = written.bytes;
         if (bytes.len > storage.len) return error.GlyphsFull;
-        for (bytes, storage[0..bytes.len]) |byte, *glyph| glyph.* = .{
-            .name = .{ .index = byte, .font = family },
-            .advance = advance,
+        for (bytes, storage[0..bytes.len], 0..) |byte, *glyph, offset| glyph.* = .{
+            .name = .{ .index = byte, .font = look_at(written, offset)[0] },
+            .advance = advance * look_at(written, offset)[1],
             .x = 0,
             .y = 0,
             .flags = .{
@@ -39,6 +44,25 @@ pub const PlainText = struct {
             .size = 1,
         };
         return @intCast(bytes.len);
+    }
+
+    fn look_at(written: text.Written, offset: usize) struct { u8, f32 } {
+        for (written.spans) |span| {
+            if (offset >= span.start and offset < span.end) return .{ span.family, span.scale };
+        }
+        return .{ written.family, 1 };
+    }
+
+    /// As wide as any other letter.
+    fn ellipsis(_: *anyopaque, family: u8) text.Glyph {
+        return .{
+            .name = .{ .index = '~', .font = family },
+            .advance = advance,
+            .x = 0,
+            .y = 0,
+            .flags = .{},
+            .level = 0,
+        };
     }
 
     fn measures_of(_: *anyopaque, _: u8) text.Measures {

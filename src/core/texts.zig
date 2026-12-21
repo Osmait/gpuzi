@@ -6,6 +6,7 @@ const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const text = @import("text");
+const Handler = @import("handler.zig").Handler;
 const Limits = @import("limits.zig").Limits;
 const Slots = @import("tree.zig").Slots;
 const assert = stdx.assert;
@@ -27,6 +28,30 @@ pub const Text = struct {
     style: Style = .{},
     /// For a text that somebody is writing. It is copied, so it may be a temporary.
     marks: ?*const Marks = null,
+    /// What looks different inside it. They go in order, and none starts inside another. The list
+    /// is copied too.
+    parts: []const Part = &.{},
+
+    /// Some of its letters. What it does not say is as in the rest of the text.
+    pub const Part = struct {
+        /// In bytes of the text, where characters start.
+        start: u32,
+        end: u32,
+        family: ?u8 = null,
+        /// Of its letters, in times the size of the text. A line is as tall as its largest part.
+        scale: f32 = 1,
+        color: ?scene.Color = null,
+        /// Behind its letters.
+        fill: scene.Color = .transparent,
+        is_underlined: bool = false,
+        is_struck: bool = false,
+        /// Its letters are clicked apart from the rest of the text, and the pointer shows it.
+        on_click: ?Handler = null,
+
+        fn is_shaped_apart(part: *const Part) bool {
+            return part.family != null or part.scale != 1;
+        }
+    };
 
     pub const Marks = struct {
         /// A text that does not wrap moves inside its box to show it.
@@ -51,6 +76,9 @@ pub const Text = struct {
         alignment: Alignment = .start,
         /// Goes on in the next line when it does not fit. If not, only a line break starts one.
         wraps: bool = true,
+        /// A line that does not fit ends in "…". Only for a text that does not wrap and has no
+        /// caret. It may then be as narrow as the "…".
+        has_ellipsis: bool = false,
     };
 };
 
@@ -60,10 +88,10 @@ pub const TextMaker = struct {
     /// How many glyphs it wrote in `storage`. The same bytes always give the same ones.
     compose: *const fn (
         context: *anyopaque,
-        bytes: []const u8,
-        family: u8,
+        written: text.Written,
         storage: []text.Glyph,
     ) error{GlyphsFull}!u32,
+    ellipsis: *const fn (context: *anyopaque, family: u8) text.Glyph,
     measures: *const fn (context: *anyopaque, family: u8) text.Measures,
 };
 
@@ -73,14 +101,25 @@ pub const Fingerprint = struct {
     hash: u64,
     size: u32,
     family: u8,
+    /// Of the parts with other glyphs. Zero without any.
+    looks: u64 = 0,
 
     pub fn hash_of(bytes: []const u8) u64 {
         return std.hash.Wyhash.hash(0, bytes);
     }
 
     pub fn of(written: Text) Fingerprint {
+        var looks: u64 = 0;
+        for (written.parts) |*part| {
+            // The rest of a part does not change the glyphs.
+            if (!part.is_shaped_apart()) continue;
+            const family = part.family orelse written.style.family;
+            const said = [_]u32{ part.start, part.end, family, @bitCast(part.scale) };
+            looks = std.hash.Wyhash.hash(looks, std.mem.asBytes(&said));
+        }
         return .{
             .hash = hash_of(written.bytes),
+            .looks = looks,
             .size = @intCast(written.bytes.len),
             .family = written.style.family,
         };
@@ -96,6 +135,37 @@ const Entry = struct {
     chain: text.Chain,
     widths: text.Widths,
     measures: text.Measures,
+    parts: PartChain = .{},
+    /// Some line may have another height.
+    has_scales: bool = false,
+    /// Of its largest letters.
+    scale_max: f32 = 1,
+    ellipsis: ?text.Glyph = null,
+
+    fn is_cut(entry: *const Entry) bool {
+        return entry.style.has_ellipsis and !entry.style.wraps and entry.marks.caret == null;
+    }
+
+    /// Where the letters of a line stand. The room that is left over goes half above them and half
+    /// below.
+    fn baseline_of(entry: *const Entry, top: f32, scale: f32) f32 {
+        const size = entry.style.size * scale;
+        const letters = (entry.measures.ascent + entry.measures.descent) * size;
+        const height = entry.line_height() * scale;
+        return top + (height - letters) / 2 + entry.measures.ascent * size;
+    }
+
+    /// The top and the height of what letters can cover, whatever they are.
+    fn letters_box(entry: *const Entry, baseline: f32, scale: f32) [2]f32 {
+        const size = entry.style.size * scale;
+        const height = (entry.measures.ascent + entry.measures.descent) * size;
+        return .{ baseline - entry.measures.ascent * size, height };
+    }
+
+    /// How far letters may leave their lines, up and down.
+    pub fn reach(entry: *const Entry) f32 {
+        return entry.style.size * entry.scale_max;
+    }
 
     fn line_height(entry: *const Entry) f32 {
         return entry.style.line_height * entry.style.size;
@@ -117,9 +187,114 @@ const Entry = struct {
     }
 };
 
+const PartChain = struct { first: u32 = none, count: u32 = 0 };
+
+/// The parts of every text, each one with the next of the same text.
+const PartStore = struct {
+    parts: []Text.Part,
+    next: []u32,
+    free_first: u32,
+    free_count: u32,
+
+    fn init(allocator: std.mem.Allocator, count: u32) std.mem.Allocator.Error!PartStore {
+        assert(count < unstyled);
+        const parts = try allocator.alloc(Text.Part, count);
+        errdefer allocator.free(parts);
+        const next = try allocator.alloc(u32, count);
+        for (next, 1..) |*link, index| link.* = if (index == count) none else @intCast(index);
+        return .{
+            .parts = parts,
+            .next = next,
+            .free_first = if (count == 0) none else 0,
+            .free_count = count,
+        };
+    }
+
+    fn deinit(store: *PartStore, allocator: std.mem.Allocator) void {
+        allocator.free(store.parts);
+        allocator.free(store.next);
+        store.* = undefined;
+    }
+
+    fn add(store: *PartStore, parts: []const Text.Part) PartChain {
+        assert(parts.len <= store.free_count);
+        var chain: PartChain = .{ .count = @intCast(parts.len) };
+        var link: *u32 = &chain.first;
+        for (parts) |part| {
+            const index = store.free_first;
+            store.free_first = store.next[index];
+            store.parts[index] = part;
+            link.* = index;
+            link = &store.next[index];
+            link.* = none;
+        }
+        store.free_count -= chain.count;
+        return chain;
+    }
+
+    fn release(store: *PartStore, chain: PartChain) void {
+        var index = chain.first;
+        for (0..chain.count) |_| {
+            const next = store.next[index];
+            store.next[index] = store.free_first;
+            store.free_first = index;
+            index = next;
+        }
+        assert(index == none);
+        store.free_count += chain.count;
+    }
+
+    fn walk(store: *const PartStore, chain: PartChain) PartWalk {
+        return .{ .store = store, .index = chain.first };
+    }
+};
+
+/// A letter of no part.
+const unstyled = std.math.maxInt(u16);
+
+/// Goes over the parts of a text from the first one to the last one.
+pub const PartWalk = struct {
+    store: *const PartStore,
+    index: u32,
+
+    pub fn next(walk: *PartWalk) ?*const Text.Part {
+        if (walk.index == none) return null;
+        defer walk.index = walk.store.next[walk.index];
+        return &walk.store.parts[walk.index];
+    }
+
+    /// Which part has this byte, or `unstyled`. Only for bytes that do not go back.
+    fn at(walk: *PartWalk, offset: u32) u16 {
+        while (walk.index != none and walk.store.parts[walk.index].end <= offset) {
+            walk.index = walk.store.next[walk.index];
+        }
+        if (walk.index == none or walk.store.parts[walk.index].start > offset) return unstyled;
+        return @intCast(walk.index);
+    }
+
+    /// Of the largest letters in some bytes, which do not go back either.
+    fn scale_in(walk: *PartWalk, start: u32, end: u32) f32 {
+        var place = start;
+        var largest: f32 = 0;
+        while (place < end) {
+            const found = walk.at(place);
+            if (found != unstyled) {
+                const part = &walk.store.parts[found];
+                largest = @max(largest, part.scale);
+                place = part.end;
+                continue;
+            }
+            largest = @max(largest, 1);
+            place = if (walk.index == none) end else walk.store.parts[walk.index].start;
+        }
+        return if (largest == 0) 1 else largest;
+    }
+};
+
 pub const Texts = struct {
     entries: []Entry,
     slots: Slots,
+    parts: PartStore,
     glyphs: text.GlyphStore,
     /// One line, while its glyphs are put in order.
     line: *[text.line_glyphs_max]text.Glyph,
@@ -135,11 +310,14 @@ pub const Texts = struct {
         errdefer allocator.free(slots.free);
         var glyphs: text.GlyphStore = try .init(allocator, limits.glyphs);
         errdefer glyphs.deinit(allocator);
+        var parts: PartStore = try .init(allocator, limits.text_parts);
+        errdefer parts.deinit(allocator);
         const line = try allocator.create([text.line_glyphs_max]text.Glyph);
         errdefer allocator.destroy(line);
         return .{
             .entries = entries,
             .slots = slots,
+            .parts = parts,
             .glyphs = glyphs,
             .line = line,
             .letters = try allocator.create(text.LettersStorage),
@@ -149,6 +327,7 @@ pub const Texts = struct {
     pub fn deinit(texts: *Texts, allocator: std.mem.Allocator) void {
         allocator.free(texts.entries);
         allocator.free(texts.slots.free);
+        texts.parts.deinit(allocator);
         texts.glyphs.deinit(allocator);
         allocator.destroy(texts.line);
         allocator.destroy(texts.letters);
@@ -163,6 +342,18 @@ pub const Texts = struct {
         return text.blocks_for(texts.entries[slot].chain.count);
     }
 
+    pub fn parts_of(texts: *const Texts, slot: u32) u32 {
+        return texts.entries[slot].parts.count;
+    }
+
+    pub fn parts_used(texts: *const Texts) u32 {
+        return @as(u32, @intCast(texts.parts.parts.len)) - texts.parts.free_count;
+    }
+
+    pub fn walk_parts(texts: *const Texts, slot: u32) PartWalk {
+        return texts.parts.walk(texts.entries[slot].parts);
+    }
+
     pub fn blocks_used(texts: *const Texts) u32 {
         return @as(u32, @intCast(texts.glyphs.blocks.len)) - texts.glyphs.free_count;
     }
@@ -171,6 +362,8 @@ pub const Texts = struct {
         written: Text,
         glyphs: []const text.Glyph,
         measures: text.Measures,
+        /// Only for a text that asks for it.
+        ellipsis: ?text.Glyph,
     };
 
     /// Whoever calls has counted before that there is room.
@@ -185,23 +378,49 @@ pub const Texts = struct {
             .chain = chain,
             .widths = text.widths(texts.glyphs.cursor(chain)),
             .measures = new.measures,
+            .ellipsis = new.ellipsis,
         };
+        texts.write_parts(slot, written.parts);
         return slot;
     }
 
+    fn write_parts(texts: *Texts, slot: u32, parts: []const Text.Part) void {
+        const entry = &texts.entries[slot];
+        assert(entry.parts.count == 0);
+        entry.parts = texts.parts.add(parts);
+        entry.has_scales = false;
+        entry.scale_max = 1;
+        for (parts) |*part| {
+            if (part.scale != 1) entry.has_scales = true;
+            entry.scale_max = @max(entry.scale_max, part.scale);
+        }
+    }
+
+    /// Before `restyle`, once for every text that stays, so that they do not need room twice.
+    pub fn release_parts(texts: *Texts, slot: u32) void {
+        const entry = &texts.entries[slot];
+        texts.parts.release(entry.parts);
+        entry.parts = .{};
+    }
+
     pub fn release(texts: *Texts, slot: u32) void {
+        texts.release_parts(slot);
         texts.glyphs.release(texts.entries[slot].chain);
         texts.slots.release(slot);
     }
 
-    /// True when it takes another room than before.
-    pub fn restyle(texts: *Texts, slot: u32, written: Text) bool {
+    /// True when it takes another room than before. `ellipsis` as in `New`.
+    pub fn restyle(texts: *Texts, slot: u32, written: Text, ellipsis: ?text.Glyph) bool {
         const entry = &texts.entries[slot];
         const before = entry.style;
+        const was_cut = entry.is_cut();
         const style = written.style;
         entry.style = style;
         entry.marks = marks_of(written);
         assert(before.family == style.family);
+        entry.ellipsis = ellipsis;
+        texts.write_parts(slot, written.parts);
+        if (was_cut != entry.is_cut()) return true;
         if (before.size != style.size or before.line_height != style.line_height) return true;
         return before.wraps != style.wraps;
     }
@@ -210,6 +429,9 @@ pub const Texts = struct {
         const entry = &texts.entries[slot];
         const size = entry.style.size;
         const widest = entry.widths.max * size;
+        if (entry.is_cut()) {
+            return .{ .min = @min(widest, entry.ellipsis.?.advance * size), .max = widest };
+        }
         const narrowest = if (entry.style.wraps) entry.widths.min * size else widest;
         return .{ .min = narrowest, .max = widest };
     }
@@ -217,6 +439,10 @@ pub const Texts = struct {
     pub fn height(texts: *const Texts, slot: u32, width: f32) f32 {
         const entry = &texts.entries[slot];
         const limit = entry.limit(width);
+        if (entry.has_scales) {
+            const box: scene.Rect = .{ .x = 0, .y = 0, .width = width, .height = 0 };
+            return texts.height_of(slot, box);
+        }
         // Almost every text of an app has all the room that it wants.
         const count = if (entry.widths.have_room(limit))
             entry.widths.lines
@@ -242,6 +468,7 @@ pub const Texts = struct {
             .entry = entry,
             .box = box,
             .lines = .init(texts.glyphs.cursor(entry.chain), entry.limit(box.width)),
+            .parts = texts.parts.walk(entry.parts),
             .top = box.y,
         };
     }
@@ -251,6 +478,27 @@ pub const Texts = struct {
         var rows = texts.rows_of(slot, box);
         while (rows.next()) |_| {}
         return rows.top - box.y;
+    }
+
+    /// The middle of the line that is `count` lines below the one at `y`, or above it when that is
+    /// negative. Outside of the text there are lines too, as tall as a usual one.
+    pub fn y_after(texts: *const Texts, slot: u32, box: scene.Rect, y: f32, count: i32) f32 {
+        const entry = &texts.entries[slot];
+        const usual = entry.line_height();
+        if (!entry.has_scales) return y + @as(f32, @floatFromInt(count)) * usual;
+        var rows = texts.rows_of(slot, box);
+        var index: i32 = 0;
+        while (rows.next()) |row| : (index += 1) {
+            if (y < row.top + row.height) break;
+        }
+        const wanted = index + count;
+        if (wanted < 0) return box.y - usual / 2;
+        rows = texts.rows_of(slot, box);
+        index = 0;
+        while (rows.next()) |row| : (index += 1) {
+            if (index == wanted) return row.top + row.height / 2;
+        }
+        return rows.top + usual / 2;
     }
 
     /// Where the caret goes, or null when there is none.
@@ -264,26 +512,31 @@ pub const Texts = struct {
         const entry = &texts.entries[slot];
         const size = entry.style.size;
         var x = box.x + entry.left_of(box.width, 0, false);
-        var top = box.y;
+        var baseline = entry.baseline_of(box.y, 1);
+        // It is as tall as the letter that was written last.
+        var scale: f32 = 1;
         var rows = texts.rows_of(slot, box);
         while (rows.next()) |row| {
             if (row.line.offset > offset) break;
             const letters = text.letters_of(row.line, texts.letters);
             x = row.left + text.x_of(letters, offset) * size;
-            top = row.top;
+            baseline = row.baseline;
+            scale = texts.scale_at(slot, if (offset > row.line.offset) offset - 1 else offset);
             const is_after = offset == rows.lines.offset and text.ends_with_break(row.line);
             if (!is_after) continue;
             x = box.x + entry.left_of(box.width, 0, false);
-            top = rows.top;
+            baseline = entry.baseline_of(rows.top, 1);
+            scale = 1;
         }
-        const letters_height = (entry.measures.ascent + entry.measures.descent) * size;
-        return .{
-            // On a whole pixel it is sharp. Letters have some room before them, and none after.
-            .x = @round(x),
-            .y = top + (entry.line_height() - letters_height) / 2,
-            .width = caret_width,
-            .height = letters_height,
-        };
+        const letters = entry.letters_box(baseline, scale);
+        // On a whole pixel it is sharp. Letters have some room before them, and none after.
+        return .{ .x = @round(x), .y = letters[0], .width = caret_width, .height = letters[1] };
+    }
+
+    fn scale_at(texts: *const Texts, slot: u32, offset: u32) f32 {
+        var parts = texts.walk_parts(slot);
+        const found = parts.at(offset);
+        return if (found == unstyled) 1 else texts.parts.parts[found].scale;
     }
 
     /// Moves a text that does not wrap as little as possible to show its caret. The result is how
@@ -315,19 +568,22 @@ pub const Texts = struct {
         return .{ .texts = texts, .rows = texts.rows_of(slot, box), .range = range };
     }
 
-    /// The line under a piece, halfway between the letters and the lowest that they reach.
-    pub fn under(texts: *const Texts, slot: u32, piece: scene.Rect) scene.Rect {
-        const entry = &texts.entries[slot];
-        const size = entry.style.size;
-        const measures = entry.measures;
-        const letters_height = (measures.ascent + measures.descent) * size;
-        const top = piece.y + (entry.line_height() - letters_height) / 2;
-        return .{
-            .x = piece.x,
-            .y = @round(top + letters_height - measures.descent / 2 * size),
-            .width = piece.width,
-            .height = 1,
+    /// Of a part of the text. The spaces at the end of a line have no line under them and no fill,
+    /// as they are not seen.
+    pub fn part_pieces_in(
+        texts: *Texts,
+        slot: u32,
+        box: scene.Rect,
+        part: *const Text.Part,
+    ) Pieces {
+        const range: Text.Selection = .{
+            .start = part.start,
+            .end = part.end,
+            .color = .transparent,
         };
+        var pieces = texts.pieces_in(slot, box, range);
+        pieces.has_last_spaces = false;
+        return pieces;
     }
 
     /// The byte that is closest to a point, between two letters.
@@ -372,22 +628,59 @@ fn marks_of(written: Text) Text.Marks {
 }
 
 /// A line in its place.
-const Row = struct { line: text.Line, left: f32, top: f32 };
+const Row = struct {
+    /// Only what is seen of it.
+    line: text.Line,
+    left: f32,
+    top: f32,
+    height: f32,
+    /// Where its letters stand.
+    baseline: f32,
+    /// Where the "…" goes, if it does not fit.
+    ellipsis: ?f32 = null,
+};
 
 /// Goes over the lines from the first one to the last one.
 const Rows = struct {
     entry: *const Entry,
     box: scene.Rect,
     lines: text.Lines,
+    parts: PartWalk,
     /// Of the next line.
     top: f32,
 
     fn next(rows: *Rows) ?Row {
+        const entry = rows.entry;
         const line = rows.lines.next() orelse return null;
+        const scale = if (entry.has_scales)
+            rows.parts.scale_in(line.offset, rows.lines.offset)
+        else
+            1;
         const top = rows.top;
-        rows.top += rows.entry.line_height();
-        const left = rows.entry.left_of(rows.box.width, line.width, line.is_right_to_left);
-        return .{ .line = line, .left = rows.box.x + left, .top = top };
+        const height = entry.line_height() * scale;
+        rows.top += height;
+        var row: Row = .{
+            .line = line,
+            .left = undefined,
+            .top = top,
+            .height = height,
+            .baseline = entry.baseline_of(top, scale),
+        };
+        const size = entry.style.size;
+        const width = rows.box.width;
+        const is_right_to_left = line.is_right_to_left;
+        // What comes back from the layout may have another rounding.
+        if (!entry.is_cut() or line.width * size <= width + 0.01) {
+            row.left = rows.box.x + entry.left_of(width, line.width, is_right_to_left);
+            return row;
+        }
+        const advance = entry.ellipsis.?.advance;
+        row.line = text.shortened(line, @max(0, width / size - advance));
+        const whole = row.line.width + advance;
+        const left = rows.box.x + entry.left_of(width, whole, is_right_to_left);
+        row.left = if (is_right_to_left) left + advance * size else left;
+        row.ellipsis = if (is_right_to_left) left else left + row.line.width * size;
+        return row;
     }
 };
 
@@ -395,6 +688,7 @@ pub const Pieces = struct {
     texts: *Texts,
     rows: Rows,
     range: Text.Selection,
+    has_last_spaces: bool = true,
     row: Row = undefined,
     letters: []const text.Letters = &.{},
 
@@ -406,6 +700,8 @@ pub const Pieces = struct {
             if (pieces.letters.len == 0) {
                 pieces.row = pieces.rows.next() orelse return null;
                 if (pieces.row.line.offset >= range.end) return null;
+                const line = &pieces.row.line;
+                if (!pieces.has_last_spaces) line.count_whole = line.count;
                 pieces.letters = text.letters_of(pieces.row.line, pieces.texts.letters);
                 if (pieces.letters.len == 0) continue;
             }
@@ -414,9 +710,38 @@ pub const Pieces = struct {
                 .x = pieces.row.left + piece[0] * entry.style.size,
                 .y = pieces.row.top,
                 .width = (piece[1] - piece[0]) * entry.style.size,
-                .height = entry.line_height(),
+                .height = pieces.row.height,
             };
         }
+    }
+
+    /// Behind the letters of the last piece, when they are `scale` times as large as the text.
+    pub fn behind(pieces: *const Pieces, piece: scene.Rect, scale: f32) scene.Rect {
+        const letters = pieces.rows.entry.letters_box(pieces.row.baseline, scale);
+        return .{ .x = piece.x, .y = letters[0], .width = piece.width, .height = letters[1] };
+    }
+
+    /// The line under the letters of the last piece, halfway to the lowest that they reach.
+    pub fn under(pieces: *const Pieces, piece: scene.Rect, scale: f32) scene.Rect {
+        const entry = pieces.rows.entry;
+        const depth = entry.measures.descent / 2 * entry.style.size * scale;
+        return pieces.line_at(piece, pieces.row.baseline + depth, scale);
+    }
+
+    /// The line through them, at half of the height of the small ones.
+    pub fn through(pieces: *const Pieces, piece: scene.Rect, scale: f32) scene.Rect {
+        const height = pieces.rows.entry.style.size * scale * 0.25;
+        return pieces.line_at(piece, pieces.row.baseline - height, scale);
+    }
+
+    fn line_at(pieces: *const Pieces, piece: scene.Rect, y: f32, scale: f32) scene.Rect {
+        const size = pieces.rows.entry.style.size * scale;
+        return .{
+            .x = piece.x,
+            .y = @round(y),
+            .width = piece.width,
+            .height = @max(1, @round(size / 16)),
+        };
     }
 
     /// The next letters that are selected and touch each other, from edge to edge in em. Null when
@@ -453,21 +778,41 @@ pub const Seen = struct {
     rows: Rows,
     glyphs: []const text.Glyph = &.{},
     x: f32 = 0,
-    baseline: f32 = 0,
+    row: Row = .{ .line = undefined, .left = 0, .top = 0, .height = 0, .baseline = 0 },
 
     pub fn next(seen: *Seen) ?scene.NamedGlyph {
-        while (seen.glyphs.len == 0) if (!seen.next_line()) return null;
-        const glyph = seen.glyphs[0];
+        const style = &seen.entry.style;
+        while (seen.glyphs.len == 0) {
+            if (seen.row.ellipsis) |x| {
+                seen.row.ellipsis = null;
+                return seen.place(&seen.entry.ellipsis.?, x, style.size, style.color);
+            }
+            if (!seen.next_line()) return null;
+        }
+        const glyph = &seen.glyphs[0];
         seen.glyphs = seen.glyphs[1..];
-        const size = seen.entry.style.size;
-        const per_part = size / text.parts_per_em;
-        defer seen.x += glyph.advance * size;
+        defer seen.x += glyph.advance * style.size;
+        const number = if (seen.entry.parts.count == 0) unstyled else glyph.size;
+        if (number == unstyled) return seen.place(glyph, seen.x, style.size, style.color);
+        const part = &seen.texts.parts.parts[number];
+        const color = part.color orelse style.color;
+        return seen.place(glyph, seen.x, style.size * part.scale, color);
+    }
+
+    fn place(
+        seen: *const Seen,
+        glyph: *const text.Glyph,
+        x: f32,
+        size: f32,
+        color: scene.Color,
+    ) scene.NamedGlyph {
+        const per_part = seen.entry.style.size / text.parts_per_em;
         return .{
-            .x = seen.x + @as(f32, @floatFromInt(glyph.x)) * per_part,
-            .y = seen.baseline - @as(f32, @floatFromInt(glyph.y)) * per_part,
+            .x = x + @as(f32, @floatFromInt(glyph.x)) * per_part,
+            .y = seen.row.baseline - @as(f32, @floatFromInt(glyph.y)) * per_part,
             .size = size,
             .name = @bitCast(glyph.name),
-            .color = seen.entry.style.color,
+            .color = color,
         };
     }
 
@@ -476,16 +821,37 @@ pub const Seen = struct {
         const entry = seen.entry;
         // Letters may leave a line that is low for them. Lines go downwards, so after one that is
         // below, nothing can be seen either.
-        if (seen.rows.top - entry.style.size >= seen.clip.bottom) return false;
+        const reach = entry.reach();
+        if (seen.rows.top - reach >= seen.clip.bottom) return false;
         const row = seen.rows.next() orelse return false;
-        if (seen.rows.top + entry.style.size <= seen.clip.top) return true;
-        const size = entry.style.size;
-        const measures = entry.measures;
-        const letters = (measures.ascent + measures.descent) * size;
-        // The room that is left over goes half above and half below.
-        seen.baseline = row.top + (entry.line_height() - letters) / 2 + measures.ascent * size;
+        seen.row = row;
+        if (seen.rows.top + reach <= seen.clip.top) {
+            seen.row.ellipsis = null;
+            return true;
+        }
         seen.x = row.left;
-        seen.glyphs = text.visual(row.line, seen.texts.line);
+        seen.glyphs = if (entry.parts.count == 0)
+            text.visual(row.line, seen.texts.line)
+        else
+            seen.with_parts(row.line);
         return true;
+    }
+
+    /// The glyphs from left to right, each one with the number of its part instead of its size.
+    fn with_parts(seen: *const Seen, line: text.Line) []const text.Glyph {
+        const glyphs = seen.texts.line[0..line.count];
+        var parts = seen.texts.parts.walk(seen.entry.parts);
+        var cursor = line.start;
+        var offset = line.offset;
+        var number: u16 = unstyled;
+        for (glyphs) |*glyph| {
+            glyph.* = cursor.next().?.*;
+            // One without bytes is a mark of the letter before it.
+            if (glyph.size > 0) number = parts.at(offset);
+            offset += glyph.size;
+            glyph.size = number;
+        }
+        text.reorder(text.Glyph, glyphs);
+        return glyphs;
     }
 };

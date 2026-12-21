@@ -70,7 +70,7 @@ const Window = struct {
         const rows = try builder.open_rows(.{
             .key = list_key,
             .style = .{ .grow = 1, .basis = .{ .points = 0 }, .min_height = .{ .points = 0 } },
-            .scroll = .{ .thumb = .{ .red = 9, .green = 9, .blue = 9, .alpha = 99 } },
+            .scroll = &.{ .thumb = .{ .red = 9, .green = 9, .blue = 9, .alpha = 99 } },
         }, .{ .count = window.count, .row_height = 10 });
         for (rows.first..rows.end) |index| {
             const row: u32 = @intCast(index);

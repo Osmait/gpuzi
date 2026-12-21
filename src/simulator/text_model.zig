@@ -6,6 +6,7 @@
 const std = @import("std");
 const core = @import("core");
 const layout = @import("layout");
+const scene = @import("scene");
 const stdx = @import("stdx");
 const assert = stdx.assert;
 
@@ -16,16 +17,57 @@ pub const samples = [_][]const u8{
     "\n\nthird", "--", "x ",       "sixteen it", "seventeen letters", "four\nshort\nlines\n",
 };
 pub const letters_max = 18;
+pub const parts_max = 3;
 const advance = core.PlainText.advance;
 const measures = core.PlainText.measures;
 /// As in the code: what comes back from the layout may have another rounding.
 const tolerance = 0.001;
 
+/// Changes of look for each sample. They live as long as the program, as the bytes do.
+const parts_of_samples = blk: {
+    @setEvalBranchQuota(200_000);
+    var prng = stdx.Prng.init(12);
+    var lists: [samples.len][8][parts_max]core.Text.Part = undefined;
+    for (samples, &lists) |sample, *of_sample| for (of_sample) |*list| {
+        for (list, 0..) |*part, index| {
+            // Each one inside its share of the letters, and often next to the one before it.
+            const share = @max(1, sample.len / parts_max);
+            const start: u32 = @intCast(index * share);
+            part.* = random_part(&prng, start, @intCast(prng.between(start + 1, start + share)));
+        }
+    };
+    break :blk lists;
+};
+
+fn random_part(prng: *stdx.Prng, start: u32, end: u32) core.Text.Part {
+    const scales = [_]f32{ 1, 1, 0.5, 1.5, 2 };
+    const color: scene.Color = .{ .red = @truncate(prng.next()), .green = 1, .blue = 0 };
+    return .{
+        .start = start,
+        .end = end,
+        .family = if (prng.chance(30)) @intCast(prng.below(3)) else null,
+        .scale = scales[prng.below(scales.len)],
+        .color = if (prng.chance(50)) color else null,
+        .fill = if (prng.chance(30)) color else .transparent,
+        .is_underlined = prng.chance(30),
+        .is_struck = prng.chance(20),
+        .on_click = if (prng.chance(40)) .{
+            .function = @fromBackingInt(1),
+            .entity = .{ .index = 0, .generation = 1 },
+            .argument = 5_000 + start,
+        } else null,
+    };
+}
+
 pub fn random(prng: *stdx.Prng) core.Text {
     const sizes = [_]f32{ 8, 10, 12, 16 };
     const line_heights = [_]f32{ 0.5, 1, 1.25, 1.5 };
+    const sample = prng.below(samples.len);
+    const list = &parts_of_samples[sample][prng.below(8)];
+    const parts_count = if (samples[sample].len < parts_max) 0 else prng.below(parts_max + 1);
     return .{
-        .bytes = samples[prng.below(samples.len)],
+        .bytes = samples[sample],
+        .parts = if (prng.chance(50)) list[0..parts_count] else &.{},
         .style = .{
             .family = @intCast(prng.below(2)),
             .size = sizes[prng.below(sizes.len)],
@@ -33,6 +75,7 @@ pub fn random(prng: *stdx.Prng) core.Text {
             .color = .{ .red = @truncate(prng.next()), .green = 0, .blue = 0 },
             .alignment = @fromBackingInt(@as(u2, @intCast(prng.below(3)))),
             .wraps = prng.chance(75),
+            .has_ellipsis = prng.chance(50),
         },
     };
 }
@@ -41,9 +84,18 @@ pub fn random(prng: *stdx.Prng) core.Text {
 pub const Line = struct {
     first: u32,
     end: u32,
+    /// Where the next one starts.
+    next: u32 = 0,
 
-    fn width(line: Line) f32 {
-        return @as(f32, @floatFromInt(line.end - line.first)) * advance;
+    fn width(line: Line, text: core.Text) f32 {
+        return width_between(text, line.first, line.end);
+    }
+
+    /// Of its largest letter, with the ones that are not seen.
+    pub fn scale(line: Line, text: core.Text) f32 {
+        var largest: f32 = 0;
+        for (line.first..line.next) |at| largest = @max(largest, scale_at(text, at));
+        return largest;
     }
 };
 
@@ -55,6 +107,33 @@ pub const Lines = struct {
         return lines.list[0..lines.count];
     }
 };
+
+pub fn part_at(text: core.Text, at: usize) ?*const core.Text.Part {
+    return for (text.parts) |*part| {
+        if (at >= part.start and at < part.end) break part;
+    } else null;
+}
+
+fn scale_at(text: core.Text, at: usize) f32 {
+    return if (part_at(text, at)) |part| part.scale else 1;
+}
+
+pub fn width_between(text: core.Text, first: usize, end: usize) f32 {
+    var width: f32 = 0;
+    for (first..end) |at| width += advance * scale_at(text, at);
+    return width;
+}
+
+/// Where a line that does not fit is cut, and null when nothing is.
+pub fn cut_of(text: core.Text, line: Line, width: f32) ?u32 {
+    const size = text.style.size;
+    if (text.style.wraps or !text.style.has_ellipsis) return null;
+    if (line.width(text) * size <= width + 0.01) return null;
+    const room = @max(0, width / size - advance) + tolerance;
+    var end = line.end;
+    while (width_between(text, line.first, end) > room) end -= 1;
+    return trimmed(text.bytes, line.first, end).end;
+}
 
 pub fn lines_of(text: core.Text, width: f32) Lines {
     const bytes = text.bytes;
@@ -68,13 +147,14 @@ pub fn lines_of(text: core.Text, width: f32) Lines {
             const is_last = end == bytes.len or bytes[end - 1] == '\n';
             if (!is_last and bytes[end - 1] != ' ' and bytes[end - 1] != '-') continue;
             const line = trimmed(bytes, first, @intCast(end));
-            const fits = line.width() <= limit + tolerance;
+            const fits = line.width(text) <= limit + tolerance;
             // More spaces after a word that does not fit change nothing: they go with it.
             const is_same = best != null and trimmed(bytes, first, best.?).end == line.end;
             if (best == null or fits or is_same) best = @intCast(end);
             if (is_last) break;
         }
         lines.list[lines.count] = trimmed(bytes, first, best.?);
+        lines.list[lines.count].next = best.?;
         lines.count += 1;
         first = best.?;
     }
@@ -90,40 +170,70 @@ fn trimmed(bytes: []const u8, first: u32, end: u32) Line {
 pub fn widths(text: core.Text) layout.Range {
     var unlimited = text;
     unlimited.style.wraps = false;
-    const widest = widest_of(lines_of(unlimited, 0)) * text.style.size;
-    if (!text.style.wraps) return .{ .min = widest, .max = widest };
-    return .{ .min = widest_of(lines_of(text, 0)) * text.style.size, .max = widest };
+    const size = text.style.size;
+    const widest = widest_of(text, lines_of(unlimited, 0)) * size;
+    if (!text.style.wraps) return .{
+        .min = if (text.style.has_ellipsis) @min(widest, advance * size) else widest,
+        .max = widest,
+    };
+    return .{ .min = widest_of(text, lines_of(text, 0)) * size, .max = widest };
 }
 
-fn widest_of(lines: Lines) f32 {
+fn widest_of(text: core.Text, lines: Lines) f32 {
     var widest: f32 = 0;
-    for (lines.slice()) |line| widest = @max(widest, line.width());
+    for (lines.slice()) |line| widest = @max(widest, line.width(text));
     return widest;
 }
 
 pub fn height(text: core.Text, width: f32) f32 {
-    const count: f32 = @floatFromInt(lines_of(text, width).count);
-    return count * (text.style.line_height * text.style.size);
+    var total: f32 = 0;
+    const lines = lines_of(text, width);
+    for (lines.slice()) |line| total += height_of(text, line);
+    return total;
 }
 
-pub const Place = struct { x: f32, baseline: f32, top: f32 };
+fn height_of(text: core.Text, line: Line) f32 {
+    return text.style.line_height * text.style.size * line.scale(text);
+}
+
+pub const Place = struct {
+    x: f32,
+    baseline: f32,
+    top: f32,
+    height: f32,
+    /// The last letter that is seen, and where the "…" goes after it.
+    end: u32,
+    ellipsis: ?f32 = null,
+};
 
 /// Where the first letter of a line goes, in a box that starts at `x` and `y`.
-pub fn place(text: core.Text, line: Line, index: usize, box: [3]f32) Place {
+pub fn place(text: core.Text, lines: *const Lines, index: usize, box: [3]f32) Place {
     const size = text.style.size;
-    const line_height = text.style.line_height * size;
+    const line = lines.list[index];
+    const line_height = height_of(text, line);
     var top = box[1];
     // Added one by one, as whoever goes down line by line does: a product rounds in another way.
-    for (0..index) |_| top += line_height;
-    const free = box[2] - line.width() * size;
+    for (lines.slice()[0..index]) |before| top += height_of(text, before);
+    const cut = cut_of(text, line, box[2]);
+    const seen: Line = .{ .first = line.first, .end = cut orelse line.end };
+    const more: f32 = if (cut != null) advance else 0;
+    const whole = seen.width(text) + more;
+    const free = box[2] - whole * size;
     const x = switch (text.style.alignment) {
         .start => box[0] + free * 0,
         .center => box[0] + free * 0.5,
         .end => box[0] + free * 1,
     };
-    const letters = (measures.ascent + measures.descent) * size;
-    const baseline = top + (line_height - letters) / 2 + measures.ascent * size;
-    return .{ .x = x, .baseline = baseline, .top = top };
+    const largest = size * line.scale(text);
+    const letters = (measures.ascent + measures.descent) * largest;
+    return .{
+        .x = x,
+        .baseline = top + (line_height - letters) / 2 + measures.ascent * largest,
+        .top = top,
+        .height = line_height,
+        .end = seen.end,
+        .ellipsis = if (cut != null) x + seen.width(text) * size else null,
+    };
 }
 
 test "text model: lines as a person would break them" {

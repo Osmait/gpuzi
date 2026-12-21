@@ -41,6 +41,8 @@ pub const HitArea = struct {
     scroll: ScrollRef,
     /// The closest node that changes under the mouse, or `none`.
     hovered: u32,
+    /// Some letters of a text that are clicked apart.
+    is_link: bool,
 
     pub fn contains(area: HitArea, x: f32, y: f32) bool {
         if (x < area.box.left or x >= area.box.right) return false;
@@ -184,9 +186,9 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
     if (is_marked) return .everywhere;
     const padding = nodes.items(.style)[node].padding;
     const width = @max(0, rect.width - padding.left - padding.right);
-    const above = top + padding.top - entry.style.size;
+    const above = top + padding.top - entry.reach();
     const height = tree.texts.height(slot, width);
-    reach.add(above, above + height + 2 * entry.style.size);
+    reach.add(above, above + height + 2 * entry.reach());
     return reach;
 }
 
@@ -455,13 +457,18 @@ pub const Painter = struct {
         if (answers or hears or look.needs_area() or text != none or slot != none) {
             const node = if (shape.handler == none) place.handler else shape.handler;
             const keyed = if (shape.keyed == none) place.keyed else shape.keyed;
-            const is_full = !painter.add_area(bounds, .{
+            const answer: Answer = .{
                 .handler = if (node == none) null else tree.nodes.items(.on_click)[node],
                 .stop = index_of(tree, keyed),
                 .scroll = scroll,
                 .hovered = if (shape.hovered == none) place.hovered else shape.hovered,
-            });
-            if (is_full) return .{
+            };
+            const has_room = painter.add_area(bounds, answer);
+            // A letter that its clip hides is not clicked either.
+            if (look.clips) painter.target.push_clip(bounds);
+            const has_links = has_room and painter.add_links(tree, shape.node, bounds, answer);
+            if (look.clips) painter.target.pop_clip();
+            if (!has_links) return .{
                 .pool = .hit_areas,
                 .capacity = painter.area_count,
                 .requested = painter.area_count + 1,
@@ -556,6 +563,7 @@ pub const Painter = struct {
                 try painter.add_box(.{ .bounds = piece, .color = painter.faded(selection.color) });
             }
         }
+        if (entry.parts.count > 0) try painter.add_part_boxes(tree, slot, box, .behind);
         var glyphs = tree.texts.glyphs_in(slot, box, clip_of(painter.target));
         while (glyphs.next()) |glyph| {
             const before = painter.target.count;
@@ -565,10 +573,11 @@ pub const Painter = struct {
             painter.primitive_count += painter.target.count - before;
             if (painter.areas == null) painter.target.count = 0;
         }
+        if (entry.parts.count > 0) try painter.add_part_boxes(tree, slot, box, .over);
         if (entry.marks.underline) |underline| {
             var pieces = tree.texts.pieces_in(slot, box, underline);
             while (pieces.next()) |piece| {
-                const line = tree.texts.under(slot, piece);
+                const line = pieces.under(piece, 1);
                 try painter.add_box(.{ .bounds = line, .color = painter.faded(underline.color) });
             }
         }
@@ -576,6 +585,67 @@ pub const Painter = struct {
             const color = painter.faded(entry.marks.caret.?.color);
             try painter.add_box(.{ .bounds = caret, .color = color });
         }
+    }
+
+    const LineUse = enum { behind, over };
+
+    /// The fill of each part of a text before its letters, and the lines under and through them
+    /// after.
+    fn add_part_boxes(
+        painter: *Painter,
+        tree: *Tree,
+        slot: u32,
+        box: scene.Rect,
+        use: LineUse,
+    ) error{SceneFull}!void {
+        const color_usual = tree.texts.entries[slot].style.color;
+        var parts = tree.texts.walk_parts(slot);
+        while (parts.next()) |part| {
+            const is_seen = switch (use) {
+                .behind => part.fill.alpha > 0,
+                .over => part.is_underlined or part.is_struck,
+            };
+            if (!is_seen) continue;
+            const color = painter.faded(part.color orelse color_usual);
+            var pieces = tree.texts.part_pieces_in(slot, box, part);
+            while (pieces.next()) |piece| switch (use) {
+                .behind => try painter.add_box(.{
+                    .bounds = pieces.behind(piece, part.scale),
+                    .color = painter.faded(part.fill),
+                }),
+                .over => {
+                    const under = pieces.under(piece, part.scale);
+                    const through = pieces.through(piece, part.scale);
+                    if (part.is_underlined) {
+                        try painter.add_box(.{ .bounds = under, .color = color });
+                    }
+                    if (part.is_struck) try painter.add_box(.{ .bounds = through, .color = color });
+                },
+            };
+        }
+    }
+
+    /// Over the area of the whole text. False when there is no room for them.
+    fn add_links(
+        painter: *Painter,
+        tree: *Tree,
+        node: u32,
+        bounds: scene.Rect,
+        whole: Answer,
+    ) bool {
+        const slot = tree.nodes.items(.text)[node];
+        if (slot == none or tree.texts.entries[slot].parts.count == 0) return true;
+        var box = inside_padding(bounds, tree.nodes.items(.style)[node].padding);
+        box.x -= tree.texts.entries[slot].shift;
+        var parts = tree.texts.walk_parts(slot);
+        while (parts.next()) |part| {
+            var answer = whole;
+            answer.handler = part.on_click orelse continue;
+            answer.is_link = true;
+            var pieces = tree.texts.part_pieces_in(slot, box, part);
+            while (pieces.next()) |piece| if (!painter.add_area(piece, answer)) return false;
+        }
+        return true;
     }
 
     /// What is around it is already in the list, because it is painted before.
@@ -591,7 +661,13 @@ pub const Painter = struct {
         stops[index] = .of(id, index_of(tree, outer), keyed.keys);
     }
 
-    const Answer = struct { handler: ?Handler, stop: u32, scroll: ScrollRef, hovered: u32 };
+    const Answer = struct {
+        handler: ?Handler,
+        stop: u32,
+        scroll: ScrollRef,
+        hovered: u32,
+        is_link: bool = false,
+    };
 
     /// False when there is no room for it.
     fn add_area(painter: *Painter, bounds: scene.Rect, answer: Answer) bool {
@@ -612,6 +688,7 @@ pub const Painter = struct {
                 .stop = answer.stop,
                 .scroll = answer.scroll,
                 .hovered = answer.hovered,
+                .is_link = answer.is_link,
             };
             areas[index] = area;
         }

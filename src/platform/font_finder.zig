@@ -14,6 +14,7 @@ pub const Family = struct {
     name: [:0]const u8,
     /// From 100, thin, to 900, black. 400 is the usual one.
     weight: u16 = 400,
+    is_italic: bool = false,
 };
 
 /// One font of one list.
@@ -84,8 +85,10 @@ pub const FontFinder = struct {
         const pattern = c.FcPatternCreate() orelse return error.OutOfMemory;
         defer c.FcPatternDestroy(pattern);
         const weight = c.FcWeightFromOpenType(family.weight);
+        const slant: c_int = if (family.is_italic) c.FC_SLANT_ITALIC else c.FC_SLANT_ROMAN;
         const is_added = c.FcPatternAddString(pattern, c.FC_FAMILY, family.name.ptr) != 0 and
-            c.FcPatternAddInteger(pattern, c.FC_WEIGHT, weight) != 0;
+            c.FcPatternAddInteger(pattern, c.FC_WEIGHT, weight) != 0 and
+            c.FcPatternAddInteger(pattern, c.FC_SLANT, slant) != 0;
         if (!is_added) return error.OutOfMemory;
         if (c.FcConfigSubstitute(config, pattern, c.FcMatchPattern) == 0) return error.OutOfMemory;
         c.FcDefaultSubstitute(pattern);
@@ -157,8 +160,12 @@ fn map_file(path: [*:0]const u8) ?Map {
 
 test "font finder: it finds letters, skips the previous one and opens the file" {
     // Depends on the fonts of this computer, so it asks only for what any desktop has.
-    const families = [_]Family{ .{ .name = "sans" }, .{ .name = "monospace", .weight = 700 } };
-    const options: FontFinder.Options = .{ .families = &families, .files_max = 2 };
+    const families = [_]Family{
+        .{ .name = "sans" },
+        .{ .name = "monospace", .weight = 700 },
+        .{ .name = "serif", .is_italic = true },
+    };
+    const options: FontFinder.Options = .{ .families = &families, .files_max = 3 };
     var finder: FontFinder = FontFinder.init(std.testing.allocator, options) catch |failure| {
         // A machine without fonts is right to say so.
         try std.testing.expectEqual(error.NoFonts, failure);
@@ -175,7 +182,7 @@ test "font finder: it finds letters, skips the previous one and opens the file" 
         // Nobody has a character that does not exist.
         try std.testing.expectEqual(null, finder.find(@intCast(family), 0x10ffff, null));
     }
-    // There is no place for a third file.
+    // There is no place for another file.
     const again = finder.find(0, 'a', null).?;
     try std.testing.expectEqual(null, finder.open(again));
 }

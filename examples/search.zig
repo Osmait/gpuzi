@@ -139,7 +139,7 @@ pub const Search = struct {
             .style = .{ .grow = 1, .basis = .{ .points = 0 }, .min_height = .{ .points = 0 } },
             .fill = mantle,
             .radius = 10,
-            .scroll = .{ .thumb = surface },
+            .scroll = &.{ .thumb = surface },
         }, .{ .count = search.state.matches_count, .row_height = row_height });
         for (rows.first..rows.end) |index| {
             const row: u32 = @intCast(index);

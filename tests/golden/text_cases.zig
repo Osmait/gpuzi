@@ -15,6 +15,7 @@ pub const all = [_]Case{
     .{ .name = "text_scripts", .build = scripts },
     .{ .name = "text_larger_screen", .build = larger_screen },
     .{ .name = "text_lines", .build = lines },
+    .{ .name = "styles", .build = styles },
 };
 
 const white: Color = .{ .red = 240, .green = 240, .blue = 250 };
@@ -22,7 +23,9 @@ const black: Color = .{ .red = 20, .green = 20, .blue = 30 };
 const green: Color = .{ .red = 120, .green = 210, .blue = 140 };
 const gray: Color = .{ .red = 70, .green = 70, .blue = 90 };
 
-const Contents = enum { scripts, lines };
+const yellow: Color = .{ .red = 230, .green = 200, .blue = 90 };
+
+const Contents = enum { scripts, lines, styles };
 
 const Window = struct {
     state: struct { contents: Contents },
@@ -57,6 +60,7 @@ const Window = struct {
                     try builder.leaf(box);
                 }
             },
+            .styles => try write_styles(builder),
         }
         builder.close();
     }
@@ -66,8 +70,50 @@ const Window = struct {
     }
 };
 
+/// A paragraph with everything that a part may say, and two lines that are cut.
+fn write_styles(builder: *core.Builder) !void {
+    const phrase = "Small, large and a link, marked or struck out";
+    var parts = [_]core.Text.Part{
+        part_of(phrase, "large"),
+        part_of(phrase, "a link"),
+        part_of(phrase, "marked"),
+        part_of(phrase, "struck out"),
+    };
+    parts[0].scale = 1.8;
+    parts[1].color = green;
+    parts[1].is_underlined = true;
+    parts[2].color = black;
+    parts[2].fill = yellow;
+    parts[3].is_struck = true;
+    parts[3].scale = 0.8;
+    var paragraph = Window.write(phrase, .{ .size = 11, .color = white, .line_height = 1.2 });
+    paragraph.text.?.parts = &parts;
+    paragraph.style.width = .{ .points = 120 };
+    try builder.leaf(paragraph);
+    for ([_][]const u8{ "A name that does not fit", "مرحبا العالم مرحبا" }) |name| {
+        var line = Window.write(name, .{
+            .size = 11,
+            .color = white,
+            .wraps = false,
+            .has_ellipsis = true,
+        });
+        line.fill = gray;
+        line.style.width = .{ .points = 70 };
+        try builder.leaf(line);
+    }
+}
+
+fn part_of(phrase: []const u8, words: []const u8) core.Text.Part {
+    const start: u32 = @intCast(std.mem.find(u8, phrase, words).?);
+    return .{ .start = start, .end = start + @as(u32, @intCast(words.len)) };
+}
+
 fn scripts(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     try draw(.scripts, 120, target, glyphs);
+}
+
+fn styles(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
+    try draw(.styles, 120, target, glyphs);
 }
 
 /// The same on a screen where everything is a quarter larger.

@@ -90,6 +90,8 @@ pub const Update = struct {
     text_maker: ?TextMaker = null,
     /// The glyphs of the texts that changed. Never more than those that may be kept.
     glyphs: []text_zig.Glyph,
+    /// Of the text that is being prepared.
+    spans: []text_zig.Span,
     glyphs_count: u32 = 0,
     /// What freeing the above gives back.
     closing: Amounts = .{},
@@ -106,6 +108,7 @@ pub const Update = struct {
         texts: u32 = 0,
         /// Of glyphs.
         text_blocks: u32 = 0,
+        text_parts: u32 = 0,
         keys: u32 = 0,
         scrolls: u32 = 0,
 
@@ -129,6 +132,8 @@ pub const Update = struct {
             .elements = limits.descriptions,
             .text_size = limits.text_size,
             .keys = limits.keys,
+            .text_parts = limits.text_parts,
+            .scrolls = limits.scrolls,
         });
         errdefer builder.deinit(allocator);
         const items = try allocator.alloc(Item, limits.descriptions);
@@ -146,6 +151,8 @@ pub const Update = struct {
         var table: Table = try .init(allocator, limits.nodes);
         errdefer table.deinit(allocator);
         const glyphs = try allocator.alloc(text_zig.Glyph, limits.glyphs);
+        errdefer allocator.free(glyphs);
+        const spans = try allocator.alloc(text_zig.Span, limits.text_parts);
         return .{
             .builder = builder,
             .items = items,
@@ -156,6 +163,7 @@ pub const Update = struct {
             .forgotten = forgotten,
             .table = table,
             .glyphs = glyphs,
+            .spans = spans,
         };
     }
 
@@ -169,6 +177,7 @@ pub const Update = struct {
         allocator.free(update.forgotten);
         update.table.deinit(allocator);
         allocator.free(update.glyphs);
+        allocator.free(update.spans);
         update.* = undefined;
     }
 
@@ -254,6 +263,7 @@ pub const Update = struct {
             const slot = if (item.node == none) none else tree.nodes.items(.text)[item.node];
             const written = element.element.text;
             if (slot != none) {
+                update.closing.text_parts += tree.texts.parts_of(slot);
                 if (written) |text| {
                     item.keeps_text = tree.texts.is_same(slot, .of(text));
                     if (item.keeps_text) continue;
@@ -264,9 +274,9 @@ pub const Update = struct {
             const text = written orelse continue;
             const maker = update.text_maker orelse @panic("a text was described without fonts");
             const room = update.glyphs[update.glyphs_count..];
-            const family = text.style.family;
+            const composed = update.composed_of(text);
             item.glyphs_first = update.glyphs_count;
-            item.glyphs_count = maker.compose(maker.context, text.bytes, family, room) catch
+            item.glyphs_count = maker.compose(maker.context, composed, room) catch
                 return update.refuse_full(view.handle, .{
                     .pool = .glyphs,
                     .capacity = @intCast(update.glyphs.len),
@@ -275,6 +285,23 @@ pub const Update = struct {
             assert(item.glyphs_count <= room.len);
             update.glyphs_count += item.glyphs_count;
         }
+    }
+
+    /// Only what changes the glyphs.
+    fn composed_of(update: *Update, text: texts_zig.Text) text_zig.Written {
+        const family = text.style.family;
+        // There are as many spans as parts may be described.
+        for (text.parts, update.spans[0..text.parts.len]) |part, *span| span.* = .{
+            .start = part.start,
+            .end = part.end,
+            .family = part.family orelse family,
+            .scale = part.scale,
+        };
+        return .{
+            .bytes = text.bytes,
+            .family = family,
+            .spans = update.spans[0..text.parts.len],
+        };
     }
 
     fn is_less_deep(tree: *Tree, left: u32, right: u32) bool {
@@ -349,6 +376,8 @@ pub const Update = struct {
         const capacity = switch (builder.full) {
             .text_size => builder.bytes.len,
             .keys => builder.keys.len,
+            .text_parts => builder.parts.len,
+            .scrolls => builder.scrolling.len,
             else => builder.described.len,
         };
         return update.refuse_full(view, .{
@@ -572,6 +601,7 @@ pub const Update = struct {
         if (text != none) {
             update.closing.texts += 1;
             update.closing.text_blocks += tree.texts.blocks_of(text);
+            update.closing.text_parts += tree.texts.parts_of(text);
         }
         update.closing.keys += @intFromBool(tree.nodes.items(.keys)[node] != none);
         update.closing.scrolls += @intFromBool(tree.nodes.items(.scroll)[node] != none);
@@ -594,6 +624,7 @@ pub const Update = struct {
             .blocks = tree.block_slots.used(),
             .texts = tree.texts.slots.used(),
             .text_blocks = tree.texts.blocks_used(),
+            .text_parts = tree.texts.parts_used(),
             .keys = tree.keyed_slots.used(),
             .scrolls = tree.scrolls.used_count,
         };
@@ -631,6 +662,7 @@ pub const Update = struct {
             .blocks => tree.block_next.len,
             .texts => tree.texts.entries.len,
             .text_blocks => tree.texts.glyphs.blocks.len,
+            .text_parts => tree.texts.parts.parts.len,
             .keys => tree.keyed.len,
             .scrolls => tree.scrolls.entries.len,
         });
@@ -671,12 +703,15 @@ pub const Update = struct {
         for (update.described()) |view| {
             const elements = update.builder.described[view.first..][0..view.count];
             for (elements, update.items[view.first..][0..view.count]) |element, item| {
-                if (element.element.text == null or item.keeps_text) continue;
+                const text = element.element.text orelse continue;
+                update.expected.text_parts += @intCast(text.parts.len);
+                if (item.keeps_text) continue;
                 update.expected.texts += 1;
                 update.expected.text_blocks += text_zig.blocks_for(item.glyphs_count);
             }
             try update.fit(tree, view.handle, .texts);
             try update.fit(tree, view.handle, .text_blocks);
+            try update.fit(tree, view.handle, .text_parts);
         }
     }
 
@@ -733,6 +768,7 @@ pub const Update = struct {
         assert(tree.keyed_slots.used() == update.expected.keys);
         assert(tree.scrolls.used_count == update.expected.scrolls);
         assert(tree.texts.blocks_used() == update.expected.text_blocks);
+        assert(tree.texts.parts_used() == update.expected.text_parts);
         return update.mark_layout(tree, engine);
     }
 
@@ -754,9 +790,13 @@ pub const Update = struct {
             }
         }
         for (update.items[view.first..][0..view.count]) |*item| {
-            if (item.node == none or item.keeps_text) continue;
+            if (item.node == none) continue;
             const slot = &tree.nodes.items(.text)[item.node];
             if (slot.* == none) continue;
+            if (item.keeps_text) {
+                tree.texts.release_parts(slot.*);
+                continue;
+            }
             tree.texts.release(slot.*);
             slot.* = none;
             item.needs_layout = true;
@@ -768,16 +808,20 @@ pub const Update = struct {
         const text = update.builder.described[index].element.text orelse return;
         const item = &update.items[index];
         const slot = &tree.nodes.items(.text)[item.node];
+        const maker = update.text_maker.?;
+        const family = text.style.family;
+        const is_cut = text.style.has_ellipsis;
+        const ellipsis = if (is_cut) maker.ellipsis(maker.context, family) else null;
         if (item.keeps_text) {
-            if (tree.texts.restyle(slot.*, text)) item.needs_layout = true;
+            if (tree.texts.restyle(slot.*, text, ellipsis)) item.needs_layout = true;
             return;
         }
         assert(slot.* == none);
-        const maker = update.text_maker.?;
         slot.* = tree.texts.add(.{
             .written = text,
             .glyphs = update.glyphs[item.glyphs_first..][0..item.glyphs_count],
-            .measures = maker.measures(maker.context, text.style.family),
+            .measures = maker.measures(maker.context, family),
+            .ellipsis = ellipsis,
         });
         item.needs_layout = true;
     }
@@ -835,10 +879,10 @@ pub const Update = struct {
         tree.keyed[slot.*].keys = keys;
     }
 
-    fn write_scroll(tree: *Tree, node: u32, id: ElementId, scroll: Scroll) void {
+    fn write_scroll(tree: *Tree, node: u32, id: ElementId, scroll: *const Scroll) void {
         const slot = &tree.nodes.items(.scroll)[node];
         if (slot.* == none) slot.* = tree.scrolls.acquire(id, node);
-        tree.scrolls.entries[slot.*].scroll = scroll;
+        tree.scrolls.entries[slot.*].scroll = scroll.*;
     }
 
     fn create_node(tree: *Tree, owner: u32, element: Element, made: u64) u32 {

@@ -17,7 +17,11 @@ pub const entities_max = 24;
 pub const elements_max = 10;
 pub const nodes_max = entities_max * elements_max;
 /// An element has a shadow, a box and the letters of a text at most.
-pub const primitives_max = nodes_max * (2 + text_model.letters_max);
+/// A box, a shadow, letters, a "…", and up to three boxes for each letter of a part.
+pub const primitives_max = nodes_max * (3 + 3 * text_model.letters_max);
+pub const parts_max = text_model.parts_max;
+/// The box of each one, and the letters of a text that are clicked apart.
+pub const areas_max = nodes_max * (2 + text_model.letters_max);
 const none = layout.none;
 /// What a float is cut by, as `scene.Clip.everywhere`.
 const everywhere: f32 = 1 << 24;
@@ -559,6 +563,7 @@ pub const Needs = struct {
     texts: u32 = 0,
     /// With all the places of their blocks.
     glyphs: u32 = 0,
+    text_parts: u32 = 0,
     keys: u32 = 0,
     clips: u32 = 0,
     primitives: u32 = 0,
@@ -604,7 +609,7 @@ pub const Picture = struct {
             .inner = try arena.alloc(u32, nodes_max),
             .engine = try .init(arena, nodes_max),
             .primitives = try arena.alloc(scene.Primitive, primitives_max),
-            .areas = try arena.alloc(Area, nodes_max),
+            .areas = try arena.alloc(Area, areas_max),
         };
     }
 
@@ -681,6 +686,7 @@ pub const Picture = struct {
                 shape_count += @intFromBool(part.keys != null or matters(part.element));
                 if (part.element.text) |text| {
                     picture.needs.texts += 1;
+                    picture.needs.text_parts += @intCast(text.parts.len);
                     // Sixteen glyphs in a block, which no two texts share.
                     picture.needs.glyphs += (@as(u32, @intCast(text.bytes.len)) + 15) / 16 * 16;
                 }
@@ -853,16 +859,9 @@ pub const Picture = struct {
         const hears_mouse = element.pointer != .default;
         const stops_clicks = has_box(element) or element.on_click != null or element.text != null or
             hears_mouse;
-        if (stops_clicks and cut[0] < cut[2] and cut[1] < cut[3]) {
-            picture.areas[picture.needs.hit_areas] = .{
-                .left = cut[0],
-                .top = cut[1],
-                .right = cut[2],
-                .bottom = cut[3],
-                .handler = handler,
-                .stop = visit.stop,
-            };
-            picture.needs.hit_areas += 1;
+        if (stops_clicks) {
+            picture.add_area(cut, handler, visit.stop);
+            picture.add_links(visit, bounds, cut);
         }
         var inside = visit;
         inside.handler = handler;
@@ -921,27 +920,154 @@ pub const Picture = struct {
         const box = [3]f32{ bounds[0] + padding.left, bounds[1] + padding.top, width };
         const size = text.style.size;
         const lines = text_model.lines_of(text, width);
+        picture.paint_parts(clip, text, &lines, box, opacity, .behind);
+        // Letters may leave their line by as much as their size, and no more is looked at.
+        var reach = size;
+        for (text.parts) |part| reach = @max(reach, size * part.scale);
         for (lines.slice(), 0..) |line, index| {
-            const place = text_model.place(text, line, index, box);
-            // Letters may leave their line by as much as their size, and no more is looked at.
-            if (place.top - size >= clip[3]) break;
-            if (place.top + text.style.line_height * size + size <= clip[1]) continue;
+            const place = text_model.place(text, &lines, index, box);
+            if (place.top - reach >= clip[3]) break;
+            if (place.top + place.height + reach <= clip[1]) continue;
             var x = place.x;
-            for (text.bytes[line.first..line.end]) |letter| {
-                const y = place.baseline;
-                picture.add_in(clip, .{ x - size, y - 2 * size, x + 2 * size, y + size }, .{
-                    .bounds = .{ x, y, size, 0 },
-                    .clip = undefined,
-                    .parameters = @splat(0),
-                    .color = faded(text.style.color, opacity),
-                    .border_color = .transparent,
-                    .kind = .named_glyph,
-                    // The family that PlainText writes as the font, above the 24 bits of the glyph.
-                    .name = @as(u32, text.style.family) << 24 | letter,
+            for (line.first..place.end) |at| {
+                const part = text_model.part_at(text, at);
+                const scale = if (part) |known| known.scale else 1;
+                const color = (if (part) |known| known.color else null) orelse text.style.color;
+                const family = (if (part) |known| known.family else null) orelse text.style.family;
+                picture.add_letter(clip, .{ x, place.baseline }, size * scale, .{
+                    .color = faded(color, opacity),
+                    // The family that PlainText writes as the font, above the glyph.
+                    .name = @as(u32, family) << 24 | text.bytes[at],
                 });
-                x += 0.5 * size;
+                x += 0.5 * scale * size;
+            }
+            if (place.ellipsis) |left| picture.add_letter(clip, .{ left, place.baseline }, size, .{
+                .color = faded(text.style.color, opacity),
+                .name = @as(u32, text.style.family) << 24 | '~',
+            });
+        }
+        picture.paint_parts(clip, text, &lines, box, opacity, .over);
+    }
+
+    fn add_letter(
+        picture: *Picture,
+        clip: [4]f32,
+        at: [2]f32,
+        size: f32,
+        look: struct { color: scene.Color, name: u32 },
+    ) void {
+        const x, const y = at;
+        picture.add_in(clip, .{ x - size, y - 2 * size, x + 2 * size, y + size }, .{
+            .bounds = .{ x, y, size, 0 },
+            .clip = undefined,
+            .parameters = @splat(0),
+            .color = look.color,
+            .border_color = .transparent,
+            .kind = .named_glyph,
+            .name = look.name,
+        });
+    }
+
+    /// The letters of a part in one line, from the left edge to the right one.
+    fn piece_of(
+        text: core.Text,
+        line: text_model.Line,
+        place: text_model.Place,
+        part: *const core.Text.Part,
+    ) ?[2]f32 {
+        const first = @max(part.start, line.first);
+        const end = @min(part.end, place.end);
+        if (first >= end) return null;
+        const size = text.style.size;
+        const left = text_model.width_between(text, line.first, first);
+        const width = text_model.width_between(text, first, end);
+        return .{ place.x + left * size, width * size };
+    }
+
+    /// The fills before the letters of the text, and the lines after them.
+    fn paint_parts(
+        picture: *Picture,
+        clip: [4]f32,
+        text: core.Text,
+        lines: *const text_model.Lines,
+        box: [3]f32,
+        opacity: f32,
+        use: enum { behind, over },
+    ) void {
+        const measures = core.PlainText.measures;
+        for (text.parts) |*part| for (lines.slice(), 0..) |line, index| {
+            const place = text_model.place(text, lines, index, box);
+            const x, const width = piece_of(text, line, place, part) orelse continue;
+            const size = text.style.size * part.scale;
+            const thick = @max(1, @round(size / 16));
+            const y = place.baseline;
+            const color = part.color orelse text.style.color;
+            if (use == .behind) {
+                const height = (measures.ascent + measures.descent) * size;
+                const top = y - measures.ascent * size;
+                picture.add_plain(clip, .{ x, top, width, height }, part.fill, opacity);
+                continue;
+            }
+            const under = @round(y + measures.descent / 2 * size);
+            const through = @round(y - 0.25 * size);
+            const line_color: scene.Color = if (part.is_underlined) color else .transparent;
+            picture.add_plain(clip, .{ x, under, width, thick }, line_color, opacity);
+            const struck_color: scene.Color = if (part.is_struck) color else .transparent;
+            picture.add_plain(clip, .{ x, through, width, thick }, struck_color, opacity);
+        };
+    }
+
+    /// Nothing when it is transparent.
+    fn add_plain(
+        picture: *Picture,
+        clip: [4]f32,
+        bounds: [4]f32,
+        color: scene.Color,
+        opacity: f32,
+    ) void {
+        if (color.alpha == 0) return;
+        picture.add(clip, 0, .{
+            .bounds = bounds,
+            .clip = undefined,
+            .parameters = @splat(0),
+            .color = faded(color, opacity),
+            .border_color = .transparent,
+            .kind = .rectangle,
+        });
+    }
+
+    /// Over the area of the whole text, the letters that are clicked apart.
+    fn add_links(picture: *Picture, visit: Visit, bounds: [4]f32, cut: [4]f32) void {
+        const element = picture.element[visit.node];
+        const text = element.text orelse return;
+        const padding = element.style.padding;
+        const width = @max(0, bounds[2] - padding.left - padding.right);
+        const box = [3]f32{ bounds[0] + padding.left, bounds[1] + padding.top, width };
+        const clip = if (element.clips) cut else visit.clip;
+        const lines = text_model.lines_of(text, width);
+        for (text.parts) |*part| {
+            if (part.on_click == null) continue;
+            for (lines.slice(), 0..) |line, index| {
+                const place = text_model.place(text, &lines, index, box);
+                const x, const wide = piece_of(text, line, place, part) orelse continue;
+                const bottom = place.top + place.height;
+                const seen = intersect(clip, .{ x, place.top, x + wide, bottom });
+                picture.add_area(seen, part.on_click, visit.stop);
             }
         }
+    }
+
+    fn add_area(picture: *Picture, seen: [4]f32, handler: ?core.Handler, stop: u32) void {
+        if (seen[0] >= seen[2] or seen[1] >= seen[3]) return;
+        picture.areas[picture.needs.hit_areas] = .{
+            .left = seen[0],
+            .top = seen[1],
+            .right = seen[2],
+            .bottom = seen[3],
+            .handler = handler,
+            .stop = stop,
+        };
+        picture.needs.hit_areas += 1;
     }
 
     fn add(picture: *Picture, clip: [4]f32, spread: f32, primitive: scene.Primitive) void {

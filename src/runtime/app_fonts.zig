@@ -12,6 +12,7 @@ pub const Family = struct {
     name: [:0]const u8,
     /// From 100, thin, to 900, black. 400 is the usual one.
     weight: u16 = 400,
+    is_italic: bool = false,
     /// A font that comes with the app, such as `@embedFile("inter.ttf")`. They have to stay. The
     /// computer gives only the characters that it lacks.
     bytes: ?[]const u8 = null,
@@ -75,7 +76,11 @@ pub const AppFonts = struct {
         const families = try allocator.alloc(platform.FontFamily, count + 1);
         defer allocator.free(families);
         for (options.families, families[0..count]) |family, *wanted| {
-            wanted.* = .{ .name = family.name, .weight = family.weight };
+            wanted.* = .{
+                .name = family.name,
+                .weight = family.weight,
+                .is_italic = family.is_italic,
+            };
         }
         families[count] = .{ .name = "emoji" };
         return .init(allocator, .{
@@ -94,17 +99,26 @@ pub const AppFonts = struct {
 
     /// For `core.Frame`.
     pub fn text_maker(fonts: *AppFonts) core.TextMaker {
-        return .{ .context = fonts, .compose = &compose, .measures = &measures };
+        return .{
+            .context = fonts,
+            .compose = &compose,
+            .ellipsis = &ellipsis,
+            .measures = &measures,
+        };
     }
 
     fn compose(
         context: *anyopaque,
-        bytes: []const u8,
-        family: u8,
+        written: text.Written,
         storage: []text.Glyph,
     ) error{GlyphsFull}!u32 {
         const fonts: *AppFonts = @ptrCast(@alignCast(context));
-        return fonts.composer.compose(bytes, family, storage);
+        return fonts.composer.compose(written, storage);
+    }
+
+    fn ellipsis(context: *anyopaque, family: u8) text.Glyph {
+        const fonts: *AppFonts = @ptrCast(@alignCast(context));
+        return fonts.composer.ellipsis(family);
     }
 
     fn measures(context: *anyopaque, family: u8) text.Measures {

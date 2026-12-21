@@ -85,6 +85,34 @@ pub const Lines = struct {
     }
 };
 
+/// As many letters of a line as fit in `width`, from its start and without the spaces after them.
+/// No letter is cut between its glyphs.
+pub fn shortened(line: Line, width: f32) Line {
+    var result = line;
+    result.count = 0;
+    result.width = 0;
+    // What there is up to the letter that is being read.
+    var whole: struct { count: u32 = 0, width: f32 = 0 } = .{};
+    var cursor = line.start;
+    var reached: f32 = 0;
+    for (0..line.count) |index| {
+        const glyph = cursor.next().?;
+        if (glyph.size > 0) {
+            result.count = whole.count;
+            result.width = whole.width;
+        }
+        reached += glyph.advance;
+        if (reached > width + tolerance) break;
+        if (glyph.flags.is_space) continue;
+        whole = .{ .count = @intCast(index + 1), .width = @max(whole.width, reached) };
+    } else {
+        result.count = whole.count;
+        result.width = whole.width;
+    }
+    result.count_whole = result.count;
+    return result;
+}
+
 pub const Widths = struct {
     min: f32,
     max: f32,
@@ -271,6 +299,28 @@ test "lines: what is read from right to left is turned around inside each line" 
     var number: Sample = try .init("xAB12CDy");
     defer number.deinit();
     try number.expect_lines(100, &.{"xDC12BAy"});
+}
+
+test "lines: a line is shortened to whole letters, without the spaces after them" {
+    var sample: Sample = try .init("one two");
+    defer sample.deinit();
+    var lines: Lines = .init(sample.store.cursor(sample.chain), 100);
+    const line = lines.next().?;
+    for ([_]u32{ 0, 1, 2, 3, 3, 5, 6, 7, 7 }, 0..) |expected, width| {
+        const short = shortened(line, @floatFromInt(width));
+        try testing.expectEqual(expected, short.count);
+        try testing.expectEqual(@as(f32, @floatFromInt(expected)), short.width);
+    }
+    // The second glyph is a mark of the first one, and goes with it.
+    var glyphs: [3]Glyph = @splat(sample.store.blocks[0].glyphs[0]);
+    glyphs[1].size = 0;
+    var store: GlyphStore = try .init(testing.allocator, 16);
+    defer store.deinit(testing.allocator);
+    lines = .init(store.cursor(store.add(&glyphs)), 100);
+    const marked = lines.next().?;
+    for ([_]u32{ 0, 0, 2, 3 }, 0..) |expected, width| {
+        try testing.expectEqual(expected, shortened(marked, @floatFromInt(width)).count);
+    }
 }
 
 test "lines: a line without end is cut" {

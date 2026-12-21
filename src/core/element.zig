@@ -52,8 +52,8 @@ pub const Element = struct {
     /// What it does with the keyboard. It is copied, so it may be a temporary.
     keys: ?*const Keys = null,
     /// What does not fit in it can be scrolled up and down. Then it also clips, needs a `key`, and
-    /// what is inside keeps its height.
-    scroll: ?Scroll = null,
+    /// what is inside keeps its height. It is copied too.
+    scroll: ?*const Scroll = null,
     /// What it writes inside its padding. Then it has nothing else inside.
     text: ?Text = null,
     /// The content is another view, which is described and marked by itself.
@@ -115,6 +115,10 @@ pub const Builder = struct {
     /// As many as keys: who shows where one writes wants to hear what is written.
     marks: []Text.Marks,
     marks_count: u32 = 0,
+    parts: []Text.Part,
+    parts_count: u32 = 0,
+    scrolling: []Scroll,
+    scrolling_count: u32 = 0,
     /// The view that is described now, and who has the focus.
     view: stdx.Handle = .{ .index = 0, .generation = 0 },
     focus: ?ElementId = null,
@@ -130,7 +134,13 @@ pub const Builder = struct {
     stack: [depth_max]u32 = undefined,
     depth: u32 = 0,
 
-    pub const Room = struct { elements: u32, text_size: u32 = 0, keys: u32 = 0 };
+    pub const Room = struct {
+        elements: u32,
+        text_size: u32 = 0,
+        keys: u32 = 0,
+        text_parts: u32 = 0,
+        scrolls: u32 = 0,
+    };
 
     pub fn init(allocator: std.mem.Allocator, room: Room) std.mem.Allocator.Error!Builder {
         assert(room.elements > 0);
@@ -141,7 +151,17 @@ pub const Builder = struct {
         const keys = try allocator.alloc(Keys, room.keys);
         errdefer allocator.free(keys);
         const marks = try allocator.alloc(Text.Marks, room.keys);
-        return .{ .described = described, .bytes = bytes, .keys = keys, .marks = marks };
+        errdefer allocator.free(marks);
+        const parts = try allocator.alloc(Text.Part, room.text_parts);
+        errdefer allocator.free(parts);
+        return .{
+            .described = described,
+            .bytes = bytes,
+            .keys = keys,
+            .marks = marks,
+            .parts = parts,
+            .scrolling = try allocator.alloc(Scroll, room.scrolls),
+        };
     }
 
     pub fn deinit(builder: *Builder, allocator: std.mem.Allocator) void {
@@ -149,6 +169,8 @@ pub const Builder = struct {
         allocator.free(builder.bytes);
         allocator.free(builder.keys);
         allocator.free(builder.marks);
+        allocator.free(builder.parts);
+        allocator.free(builder.scrolling);
         builder.* = undefined;
     }
 
@@ -157,6 +179,8 @@ pub const Builder = struct {
         builder.bytes_count = 0;
         builder.keys_count = 0;
         builder.marks_count = 0;
+        builder.parts_count = 0;
+        builder.scrolling_count = 0;
         builder.first = 0;
         builder.depth = 0;
     }
@@ -173,12 +197,14 @@ pub const Builder = struct {
         }
         const text = if (element.text) |text| try builder.keep(text) else null;
         const keys = if (element.keys) |keys| try builder.keep_keys(keys) else null;
+        const scroll = if (element.scroll) |scroll| try builder.keep_scroll(scroll) else null;
         builder.described[builder.count] = .{
             .element = element,
             .parent = if (is_root) none else builder.stack[builder.depth - 1],
         };
         builder.described[builder.count].element.text = text;
         builder.described[builder.count].element.keys = keys;
+        builder.described[builder.count].element.scroll = scroll;
         const item = &builder.described[builder.count].element;
         assert(!std.math.isNan(element.opacity));
         item.opacity = std.math.clamp(element.opacity, 0, 1);
@@ -209,8 +235,9 @@ pub const Builder = struct {
         const tallest = if (entry) |known| known.tallest(window) else window;
         const rows = rows_for(list.count, list.row_height, offset, tallest);
         var copy = element;
-        copy.scroll = element.scroll orelse Scroll{};
-        copy.scroll.?.rows = rows;
+        var scroll: Scroll = if (element.scroll) |scroll| scroll.* else .{};
+        scroll.rows = rows;
+        copy.scroll = &scroll;
         try builder.open(copy);
         return .{ .first = rows.first, .end = rows.end };
     }
@@ -235,6 +262,14 @@ pub const Builder = struct {
             builder.marks_count += 1;
             kept.marks = copied;
         }
+        if (text.parts.len > builder.parts.len - builder.parts_count) {
+            builder.full = .text_parts;
+            return error.DescriptionFull;
+        }
+        const parts = builder.parts[builder.parts_count..][0..text.parts.len];
+        @memcpy(parts, text.parts);
+        builder.parts_count += @intCast(parts.len);
+        kept.parts = parts;
         return kept;
     }
 
@@ -246,6 +281,17 @@ pub const Builder = struct {
         const copy = &builder.keys[builder.keys_count];
         copy.* = keys.*;
         builder.keys_count += 1;
+        return copy;
+    }
+
+    fn keep_scroll(builder: *Builder, scroll: *const Scroll) error{DescriptionFull}!*const Scroll {
+        if (builder.scrolling_count == builder.scrolling.len) {
+            builder.full = .scrolls;
+            return error.DescriptionFull;
+        }
+        const copy = &builder.scrolling[builder.scrolling_count];
+        copy.* = scroll.*;
+        builder.scrolling_count += 1;
         return copy;
     }
 

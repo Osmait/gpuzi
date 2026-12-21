@@ -29,10 +29,11 @@ const limits_ample: core.FrameLimits = .{
     .text_size = model_zig.nodes_max * 32,
     .texts = model_zig.nodes_max,
     .glyphs = model_zig.nodes_max * 32,
+    .text_parts = model_zig.nodes_max * model_zig.parts_max,
     .keys = model_zig.nodes_max,
     .blocks = entities_max * 2,
     .primitives = model_zig.primitives_max,
-    .hit_areas = model_zig.nodes_max,
+    .hit_areas = model_zig.areas_max,
 };
 
 pub const FrameSystem = struct {
@@ -46,6 +47,7 @@ pub const FrameSystem = struct {
         "refusal_changes_nothing",
         "refusal_waits_for_a_change",
         "no_allocation",
+        "styles",
     };
     pub const milestones = [_]simulation.Milestone{
         .{ .check = "ten_million_events", .events = 10_000_000 },
@@ -70,6 +72,7 @@ pub const FrameSystem = struct {
         refused_text_size,
         refused_texts,
         refused_glyphs,
+        refused_text_parts,
         refused_keys,
         refused_view_depth,
         refused_views,
@@ -111,6 +114,8 @@ pub const FrameSystem = struct {
         /// Outside of every view that floats, which are told.
         pressed_outside_floats,
         image_seen,
+        letters_of_several_styles,
+        line_cut_short,
     };
 
     /// One prepared, two submitted and one presented, and as many that are gone.
@@ -167,6 +172,7 @@ pub const FrameSystem = struct {
         if (prng.chance(25)) limits.text_size = prng.between(1, 100);
         if (prng.chance(25)) limits.texts = prng.between(1, 8);
         if (prng.chance(25)) limits.glyphs = 16 * prng.between(1, 8);
+        if (prng.chance(25)) limits.text_parts = prng.between(1, 6);
         if (prng.chance(25)) limits.keys = prng.between(1, 8);
         if (prng.chance(25)) limits.view_depth = prng.between(1, 4);
         if (prng.chance(25)) limits.views = prng.between(1, 8);
@@ -196,7 +202,7 @@ pub const FrameSystem = struct {
             .limits = options.limits,
             .model = model,
             .pictures = .{ try .init(arena), try .init(arena), try .init(arena) },
-            .scratch = try arena.alloc(u8, 3 << 20),
+            .scratch = try arena.alloc(u8, 8 << 20),
             .shots = shots,
             .situations = situations,
         };
@@ -476,6 +482,12 @@ pub const FrameSystem = struct {
         for (system.frame.scene.items()) |primitive| {
             if (primitive.kind == .named_image) break system.note(.image_seen);
         }
+        if (picture.needs.text_parts > 0) system.note(.letters_of_several_styles);
+        for (system.frame.scene.items()) |primitive| {
+            // What `PlainText` writes for a "…".
+            const is_letter = primitive.kind == .named_glyph;
+            if (is_letter and primitive.name & 0xff == '~') break system.note(.line_cut_short);
+        }
         if (system.is_refused) system.note(.refused_and_then_fitted);
         system.note(switch (system.frame.painted) {
             .some_views => .painted_alone,
@@ -575,6 +587,7 @@ pub const FrameSystem = struct {
             .text_size => .{ .refused_text_size, false },
             .texts => .{ .refused_texts, false },
             .glyphs => .{ .refused_glyphs, false },
+            .text_parts => .{ .refused_text_parts, false },
             .keys => .{ .refused_keys, false },
             // `check_full` refused it already.
             .scrolls => unreachable,

@@ -52,7 +52,7 @@ const Case = struct {
     }
 
     fn compose(case: *Case, text: []const u8) []Glyph {
-        const count = case.composer.compose(text, 0, &case.storage) catch unreachable;
+        const count = case.composer.compose(.{ .bytes = text }, &case.storage) catch unreachable;
         return case.storage[0..count];
     }
 
@@ -205,10 +205,10 @@ test "composer: exactly full and one too many" {
     var case: Case = .{};
     try case.init();
     defer case.deinit();
-    try expect_equal(5, try case.composer.compose("gpuzi", 0, case.storage[0..5]));
-    const result = case.composer.compose("gpuzi!", 0, case.storage[0..5]);
+    try expect_equal(5, try case.composer.compose(.{ .bytes = "gpuzi" }, case.storage[0..5]));
+    const result = case.composer.compose(.{ .bytes = "gpuzi!" }, case.storage[0..5]);
     try std.testing.expectError(error.GlyphsFull, result);
-    try expect_equal(0, try case.composer.compose("", 0, case.storage[0..0]));
+    try expect_equal(0, try case.composer.compose(.{ .bytes = "" }, case.storage[0..0]));
 }
 
 test "composer: a paragraph longer than the limit is cut, and nothing of it is lost" {
@@ -219,7 +219,7 @@ test "composer: a paragraph longer than the limit is cut, and nothing of it is l
     defer composer.deinit(std.testing.allocator);
     const text: [5_000]u8 = @splat('x');
     var storage: [5_000]Glyph = undefined;
-    try expect_equal(5_000, try composer.compose(&text, 0, &storage));
+    try expect_equal(5_000, try composer.compose(.{ .bytes = &text }, &storage));
 }
 
 test "composer: any bytes become glyphs" {

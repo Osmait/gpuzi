@@ -412,7 +412,7 @@ fn Writable(comptime has_lines: bool) type {
             if (!has_lines) return builder.leaf(element);
             var box = options.box;
             box.key = box_key;
-            box.scroll = box.scroll orelse .{};
+            box.scroll = box.scroll orelse &.{};
             box.border_color = border orelse box.border_color;
             box.keys = &.{ .answers = context.answers(AreaAction, AreaAction.all, .act_area) };
             try builder.open(box);

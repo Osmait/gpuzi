@@ -25,19 +25,31 @@ pub fn are_right(element: *const Element) bool {
         if (!is_distance(shadow.x) or !is_distance(shadow.y)) return false;
         if (!is_amount(shadow.blur) or shadow.blur > distance_max) return false;
     }
-    if (element.text) |text| if (!is_right_text(text.style)) return false;
+    if (element.text) |text| if (!is_right_text(text)) return false;
     if (element.scroll) |scroll| if (scroll.rows) |rows| {
         if (!is_amount(rows.height) or rows.height == 0) return false;
     };
     return is_right_style(&element.style);
 }
 
-fn is_right_text(style: Text.Style) bool {
-    comptime expect_fields(Text.Style, 6);
+fn is_right_text(text: Text) bool {
+    const style = text.style;
+    comptime expect_fields(Text.Style, 7);
     if (!std.math.isFinite(style.size) or style.size < text_size_min) return false;
     // Cut to the size of the atlas, a larger letter would look as a mistake of ours.
     if (style.size > texts.size_max) return false;
-    return is_amount(style.line_height) and style.line_height <= line_height_max;
+    if (!is_amount(style.line_height) or style.line_height > line_height_max) return false;
+    // Where a part is may come from a file too, such as the changes of color of some code.
+    comptime expect_fields(Text.Part, 9);
+    var end: u32 = 0;
+    for (text.parts) |part| {
+        if (part.start < end or part.end <= part.start or part.end > text.bytes.len) return false;
+        end = part.end;
+        if (!std.math.isFinite(part.scale)) return false;
+        const size = style.size * part.scale;
+        if (size < text_size_min or size > texts.size_max) return false;
+    }
+    return true;
 }
 
 fn is_right_style(style: *const layout.Style) bool {
@@ -105,6 +117,14 @@ test "numbers: each kind of wrong number is found, and the odd ones that are rig
         .{ .style = .{ .gap = -1 } },
         .{ .style = .{ .shrink = nan } },
         .{ .style = .{ .content = .{ .height = -1 } } },
+        .{ .text = .{ .bytes = "abc", .parts = &.{.{ .start = 1, .end = 4 }} } },
+        .{ .text = .{ .bytes = "abc", .parts = &.{.{ .start = 1, .end = 1 }} } },
+        .{ .text = .{ .bytes = "abc", .parts = &.{.{ .start = 0, .end = 1, .scale = nan }} } },
+        .{ .text = .{ .bytes = "abc", .parts = &.{.{ .start = 0, .end = 1, .scale = 0 }} } },
+        .{ .text = .{ .bytes = "abc", .parts = &.{
+            .{ .start = 0, .end = 2 },
+            .{ .start = 1, .end = 3 },
+        } } },
     };
     for (&wrong) |*element| try std.testing.expect(!are_right(element));
     const right = [_]Element{

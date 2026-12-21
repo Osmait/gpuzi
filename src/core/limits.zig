@@ -18,6 +18,8 @@ pub const Limits = struct {
     /// Texts kept between frames, and the glyphs of all of them.
     texts: u32 = 8_192,
     glyphs: u32 = 131_072,
+    /// Letters that look different from the rest of their text, all texts together.
+    text_parts: u32 = 4_096,
     /// Elements that say something about the keyboard.
     keys: u32 = 512,
     /// Elements that scroll.
@@ -35,6 +37,7 @@ pub const Pool = enum {
     text_size,
     texts,
     glyphs,
+    text_parts,
     keys,
     scrolls,
     view_depth,

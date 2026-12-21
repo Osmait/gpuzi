@@ -855,6 +855,9 @@ pub const Frame = struct {
     /// The shape of the pointer over what the user is looking at: the one of the closest node that
     /// says one.
     pub fn pointer_shape(frame: *const Frame) stdx.PointerShape {
+        if (frame.pointer) |pointer| if (frame.area_at(pointer.x, pointer.y)) |area| {
+            if (area.is_link) return .pointer;
+        };
         const nodes = frame.tree.nodes;
         var at = frame.tree.hovered;
         while (at != none) : (at = nodes.items(.parent)[at]) {
@@ -964,8 +967,7 @@ pub const Frame = struct {
                 std.meta.eql(goal.text, entry.fingerprint) and goal.offset == wish.from;
             if (is_kept) x = goal.x;
         }
-        const row_height = entry.style.line_height * entry.style.size;
-        const y = middle_of(caret) + @as(f32, @floatFromInt(wish.rows)) * row_height;
+        const y = texts.y_after(slot, box, middle_of(caret), wish.rows);
         const offset = if (y < box.y)
             0
         else if (y >= box.y + texts.height_of(slot, box))
@@ -993,7 +995,7 @@ pub const Frame = struct {
         frame.followed = seen;
         const box = frame.text_box_of(node, slot);
         const caret = texts.caret_in(slot, box).?;
-        const row_height = entry.style.line_height * entry.style.size;
+        const row_height = @max(caret.height, entry.style.line_height * entry.style.size);
         const row_top = caret.y - (row_height - caret.height) / 2;
         frame.reveal_part(node, row_top - frame.bounds_of(node).y, row_height);
     }

@@ -42,7 +42,7 @@ const Page = struct {
         const list: core.Element = .{
             .key = list_key,
             .style = .{ .grow = 1, .basis = .{ .points = 0 }, .min_height = .{ .points = 0 } },
-            .scroll = .{},
+            .scroll = &.{},
         };
         if (page.state.is_whole) {
             try builder.open(list);

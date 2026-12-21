@@ -337,7 +337,7 @@ test "texts: a point gives the closest place between two letters" {
 }
 
 test "texts: the mouse finds a letter under what has scrolled and after the padding" {
-    var window: Window = .{ .outer = .{ .key = 2, .scroll = .{} } };
+    var window: Window = .{ .outer = .{ .key = 2, .scroll = &.{} } };
     try window.init(100);
     defer window.deinit();
     var lines = written("0\n1\n2\n3\n4\n5\n6\n7\n8\n9\na\nb\nc\nd");
@@ -442,7 +442,7 @@ test "texts: below a line break at the end is the end, where a new line starts" 
 }
 
 test "texts: what scrolls around the focus shows its caret when it moves, and only then" {
-    var window: Window = .{ .outer = .{ .key = 2, .scroll = .{} } };
+    var window: Window = .{ .outer = .{ .key = 2, .scroll = &.{} } };
     try window.init(100);
     defer window.deinit();
     var lines = written("0\n1\n2\n3\n4\n5\n6\n7\n8\n9\na\nb\nc\nd");

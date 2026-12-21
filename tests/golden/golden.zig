@@ -63,6 +63,7 @@ pub fn main(init: std.process.Init) !void {
             "golden.images",
             "golden.controls",
             "golden.menus",
+            "golden.styles",
             "golden.decoded_images",
             "golden.gallery",
             "golden.lines",

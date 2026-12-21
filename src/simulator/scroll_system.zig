@@ -277,7 +277,7 @@ pub const ScrollSystem = struct {
             try builder.open(.{
                 .key = page_key,
                 .style = .{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } },
-                .scroll = .{},
+                .scroll = &.{},
             });
             try builder.leaf(.{ .style = .{ .height = .{ .points = page.header } } });
             try builder.leaf(.{

@@ -16,6 +16,7 @@ fn capacity_of(limits: core.FrameLimits, pool: core.FramePool) u32 {
         .text_size => limits.text_size,
         .texts => limits.texts,
         .glyphs => limits.glyphs,
+        .text_parts => limits.text_parts,
         .keys => limits.keys,
         .scrolls => limits.scrolls,
         .view_depth => limits.view_depth,
@@ -41,6 +42,7 @@ pub fn check_full(full: Full, needs: model_zig.Needs, limits: core.FrameLimits) 
         },
         .texts => needs.texts,
         .glyphs => needs.glyphs,
+        .text_parts => needs.text_parts,
         .keys => needs.keys,
         // Nothing scrolls in that app. The system `scroll` does it.
         .scrolls => return error.RefusedWithRoom,
@@ -65,7 +67,7 @@ pub fn check_fits(needs: model_zig.Needs, limits: core.FrameLimits) !void {
         needs.clips <= scene.clip_depth_max and needs.primitives <= limits.primitives and
         needs.hit_areas <= limits.hit_areas and needs.texts <= limits.texts and
         needs.keys <= limits.keys and
-        needs.glyphs <= limits.glyphs;
+        needs.glyphs <= limits.glyphs and needs.text_parts <= limits.text_parts;
     if (!fits) return error.AcceptedWhenFull;
 }
 
@@ -104,6 +106,8 @@ pub fn check_tree(frame: *const core.Frame, picture: *const Picture) !void {
     if (tree.texts.slots.used() != needs.texts + kept.texts) return error.TextsForgotten;
     const glyphs = (tree.texts.blocks_used() - kept.text_blocks) * 16;
     if (glyphs != needs.glyphs) return error.GlyphsForgotten;
+    const parts = tree.texts.parts_used() - kept.text_parts;
+    if (parts != needs.text_parts) return error.PartsForgotten;
 
     const Pair = struct { node: u32, expected: u32 };
     var waiting: [model_zig.nodes_max]Pair = undefined;
@@ -163,6 +167,7 @@ const Kept = struct {
     blocks: u32 = 0,
     texts: u32 = 0,
     text_blocks: u32 = 0,
+    text_parts: u32 = 0,
 };
 
 /// What the views that nobody shows have, one node after another.
@@ -188,6 +193,7 @@ pub fn count_kept(frame: *const core.Frame) !Kept {
             if (text != none) {
                 kept.texts += 1;
                 kept.text_blocks += tree.texts.blocks_of(text);
+                kept.text_parts += tree.texts.parts_of(text);
             }
             const mounted = nodes.items(.mounted)[node];
             if (mounted != none) try add_kept(&kept, &tree.views[mounted]);

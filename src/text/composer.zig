@@ -48,6 +48,41 @@ pub const Limits = struct {
     characters: u32 = 16_384,
 };
 
+/// Letters inside of a text that are of another family or of another size.
+pub const Span = struct {
+    /// In bytes of the text.
+    start: u32,
+    end: u32,
+    family: u8,
+    /// In times the size of the text.
+    scale: f32,
+};
+
+/// What is turned into glyphs. The spans go in order and none starts inside another. A character
+/// belongs to the span where it starts.
+pub const Written = struct {
+    bytes: []const u8,
+    family: u8 = 0,
+    spans: []const Span = &.{},
+};
+
+const Look = struct { family: u8, scale: f32 = 1 };
+
+/// Which look each letter has, going forwards.
+const Looks = struct {
+    plain: Look,
+    spans: []const Span,
+    /// Where the paragraph starts in the text.
+    base: u32 = 0,
+
+    fn at(looks: *Looks, offset: u32) Look {
+        const place = looks.base + offset;
+        while (looks.spans.len > 0 and looks.spans[0].end <= place) looks.spans = looks.spans[1..];
+        if (looks.spans.len == 0 or looks.spans[0].start > place) return looks.plain;
+        return .{ .family = looks.spans[0].family, .scale = looks.spans[0].scale };
+    }
+};
+
 const Opened = struct { candidate: u32, font: FontId };
 const Answer = struct { wanted: ?FontSource.Wanted = null, font: FontId = undefined };
 
@@ -58,6 +93,7 @@ const Piece = struct {
     level: u8,
     script: [4]u8,
     font: FontId,
+    look: Look,
 };
 
 pub const Composer = struct {
@@ -128,19 +164,42 @@ pub const Composer = struct {
     /// Writes the glyphs in the order in which they are read, and returns how many.
     pub fn compose(
         composer: *Composer,
-        bytes: []const u8,
-        family: u8,
+        written: Written,
         storage: []Glyph,
     ) error{GlyphsFull}!u32 {
-        assert(bytes.len <= std.math.maxInt(u32));
+        assert(written.bytes.len <= std.math.maxInt(u32));
         var writer: Writer = .{ .storage = storage };
-        var rest = bytes;
+        var looks: Looks = .{ .plain = .{ .family = written.family }, .spans = written.spans };
+        var rest = written.bytes;
         while (rest.len > 0) {
             const paragraph = composer.next_paragraph(rest);
-            try composer.compose_paragraph(paragraph, family, &writer);
+            try composer.compose_paragraph(paragraph, &looks, &writer);
             rest = rest[paragraph.len..];
+            looks.base += @intCast(paragraph.len);
         }
         return writer.count;
+    }
+
+    /// What is drawn after a text that was cut.
+    pub fn ellipsis(composer: *Composer, family: u8) Glyph {
+        const bytes = "…";
+        const whole: Grapheme = .{ .offset = 0, .size = bytes.len };
+        const font = composer.choose(bytes, whole, family, null);
+        const glyph = composer.fonts.shape(font, .{
+            .text = bytes,
+            .offset = 0,
+            .size = bytes.len,
+            .direction = .left_to_right,
+            .script = "Zyyy".*,
+        }).glyph(0);
+        return .{
+            .name = .{ .index = @intCast(glyph.index), .font = @backingInt(font) },
+            .advance = glyph.advance,
+            .x = to_parts(glyph.x),
+            .y = to_parts(glyph.y),
+            .flags = .{},
+            .level = 0,
+        };
     }
 
     /// The first paragraph, or as much of it as fits. `bidi` is then about it.
@@ -160,33 +219,35 @@ pub const Composer = struct {
     fn compose_paragraph(
         composer: *Composer,
         paragraph: []const u8,
-        family: u8,
+        looks: *Looks,
         writer: *Writer,
     ) error{GlyphsFull}!void {
         var walk: Walk = .init(&composer.bidi, paragraph);
         writer.start(paragraph, composer.bidi.paragraph.level);
         var piece: ?Piece = null;
         while (walk.next()) |part| {
+            const look = looks.at(part.grapheme.offset);
             const control = control_at(paragraph, part.grapheme.offset);
             if (control) |kind| {
-                if (piece) |ended| try composer.shape(paragraph, ended, family, writer);
+                if (piece) |ended| try composer.shape(paragraph, ended, writer);
                 piece = null;
-                const space = composer.space_of(family);
+                const space = composer.space_of(look);
                 try writer.add_control(space, kind, part.grapheme.offset, part.level);
                 continue;
             }
-            const before = if (piece) |open| open.font else null;
-            const font = composer.choose(paragraph, part.grapheme, family, before);
+            const is_alike = if (piece) |open| std.meta.eql(open.look, look) else false;
+            const before = if (is_alike) piece.?.font else null;
+            const font = composer.choose(paragraph, part.grapheme, look.family, before);
             if (piece) |*open| {
                 const size = open.size + part.grapheme.size;
-                const goes_on = open.font == font and open.level == part.level and
+                const goes_on = is_alike and open.font == font and open.level == part.level and
                     std.mem.eql(u8, &open.script, &part.script) and
                     size <= fonts_zig.piece_size_max;
                 if (goes_on) {
                     open.size = size;
                     continue;
                 }
-                try composer.shape(paragraph, open.*, family, writer);
+                try composer.shape(paragraph, open.*, writer);
             }
             piece = .{
                 .offset = part.grapheme.offset,
@@ -194,9 +255,10 @@ pub const Composer = struct {
                 .level = part.level,
                 .script = part.script,
                 .font = font,
+                .look = look,
             };
         }
-        if (piece) |ended| try composer.shape(paragraph, ended, family, writer);
+        if (piece) |ended| try composer.shape(paragraph, ended, writer);
         writer.end();
     }
 
@@ -205,7 +267,6 @@ pub const Composer = struct {
         composer: *Composer,
         paragraph: []const u8,
         piece: Piece,
-        family: u8,
         writer: *Writer,
     ) error{GlyphsFull}!void {
         var offset = piece.offset;
@@ -224,7 +285,7 @@ pub const Composer = struct {
             const count = shaped.count();
             if (count == 0) {
                 // Marks that nobody sees, in a font without a space. Their line exists anyway.
-                const space = composer.space_of(family);
+                const space = composer.space_of(piece.look);
                 try writer.add_control(space, .invisible, offset, piece.level);
             }
             for (0..count) |index| {
@@ -232,15 +293,15 @@ pub const Composer = struct {
                 // They come as they are seen, and are kept as they are read.
                 const seen = if (is_right_to_left) count - 1 - position else position;
                 const glyph = shaped.glyph(seen);
-                try writer.add(glyph, piece.font, piece.level);
+                try writer.add(glyph, piece);
             }
             offset += size;
         }
     }
 
     /// The glyph of a space, for what takes room and shows nothing.
-    fn space_of(composer: *Composer, family: u8) Space {
-        const font = composer.first_font(family);
+    fn space_of(composer: *Composer, look: Look) Space {
+        const font = composer.first_font(look.family);
         const shaped = composer.fonts.shape(font, .{
             .text = " ",
             .offset = 0,
@@ -250,7 +311,7 @@ pub const Composer = struct {
         });
         // A font without a space gives an empty box, which is not drawn either.
         const glyph = shaped.glyph(0);
-        return .{ .font = font, .index = glyph.index, .advance = glyph.advance };
+        return .{ .font = font, .index = glyph.index, .advance = glyph.advance * look.scale };
     }
 
     // Which font draws a character.
@@ -411,16 +472,16 @@ const Writer = struct {
         writer.is_right_to_left = level % 2 == 1;
     }
 
-    fn add(writer: *Writer, shaped: fonts_zig.Glyph, font: FontId, level: u8) !void {
+    fn add(writer: *Writer, shaped: fonts_zig.Glyph, piece: Piece) error{GlyphsFull}!void {
         assert(shaped.cluster < writer.paragraph.len);
         var reader: Utf8 = .init(writer.paragraph[shaped.cluster..]);
         try writer.put(shaped.cluster, .{
-            .name = .{ .index = @intCast(shaped.index), .font = @backingInt(font) },
-            .advance = shaped.advance,
-            .x = to_parts(shaped.x),
-            .y = to_parts(shaped.y),
+            .name = .{ .index = @intCast(shaped.index), .font = @backingInt(piece.font) },
+            .advance = shaped.advance * piece.look.scale,
+            .x = to_parts(shaped.x * piece.look.scale),
+            .y = to_parts(shaped.y * piece.look.scale),
             .flags = .{ .is_space = is_space(reader.next().?.code) },
-            .level = level,
+            .level = piece.level,
         });
     }
 

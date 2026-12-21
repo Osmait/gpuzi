@@ -18,6 +18,7 @@ const bytes_max = parts_max * (repeats_max * part_size_max + 1);
 /// A letter may give several glyphs.
 const glyphs_max = 4 * bytes_max;
 const remembered_max = 16;
+const spans_max = 3 * parts_max;
 
 /// Pieces of real words, because the letters of the other list almost never join.
 const words = [_][]const u8{
@@ -55,6 +56,7 @@ pub const ComposerSystem = struct {
         "paragraphs_do_not_mix",
         "lines_end_where_they_must",
         "room_is_counted_right",
+        "styles",
     };
     /// Each one shapes hundreds of letters, twice.
     pub const events_divisor = 20;
@@ -76,6 +78,8 @@ pub const ComposerSystem = struct {
         several_paragraphs,
         paragraph_too_long,
         composed_again,
+        letters_of_another_size,
+        letters_of_another_family,
     };
 
     composer: *text.Composer,
@@ -87,6 +91,8 @@ pub const ComposerSystem = struct {
     bytes: [bytes_max]u8 = undefined,
     glyphs: []text.Glyph,
     others: []text.Glyph,
+    spans: [spans_max]text.Span = undefined,
+    spans_count: u32 = 0,
 
     pub fn random_options(prng: *stdx.Prng) Options {
         return .{
@@ -105,7 +111,7 @@ pub const ComposerSystem = struct {
         kept.* = options;
         const composer = try arena.create(text.Composer);
         try composer.init(arena, .{ .context = kept, .find = &find, .load = &load }, .{
-            .families = 1,
+            .families = 2,
             .limits = .{ .characters = options.characters },
         });
         return .{
@@ -124,7 +130,8 @@ pub const ComposerSystem = struct {
     }
 
     fn find(_: *anyopaque, wanted: text.FontSource.Wanted, previous: ?u32) ?u32 {
-        return files.find(wanted.code, wanted.is_emoji, previous);
+        // The second family has the same files in another order.
+        return files.find(wanted.code, wanted.is_emoji or wanted.family == 1, previous);
     }
 
     fn load(context: *anyopaque, candidate: u32) ?text.FontFile {
@@ -178,33 +185,47 @@ pub const ComposerSystem = struct {
         var prng: stdx.Prng = .init(written.seed);
         var size: u32 = 0;
         var count: u32 = 0;
+        system.spans_count = 0;
         for (0..written.parts) |index| {
             const start = size;
             size += write(system.bytes[size..], &prng, index + 1 < written.parts);
             const part = system.bytes[start..size];
-            const part_glyphs = try system.composer.compose(part, 0, system.others[count..]);
+            const spans = system.write_spans(part.len, &prng);
+            const part_glyphs = try system.composer.compose(
+                .{ .bytes = part, .spans = spans },
+                system.others[count..],
+            );
+            // From here on, where they are in the whole text.
+            for (spans) |*span| {
+                span.start += start;
+                span.end += start;
+            }
             try system.check_lines(part, system.others[count..][0..part_glyphs]);
             count += part_glyphs;
         }
-        const whole = system.bytes[0..size];
+        const whole: text.Written = .{
+            .bytes = system.bytes[0..size],
+            .spans = system.spans[0..system.spans_count],
+        };
         const glyphs = system.glyphs[0..count];
         // Exactly as many as there is room for, and one less.
-        const result = system.composer.compose(whole, 0, glyphs) catch return error.OtherCount;
+        const result = system.composer.compose(whole, glyphs) catch return error.OtherCount;
         if (result != count) return error.OtherCount;
         if (!std.mem.eql(u8, bytes_of(glyphs), bytes_of(system.others[0..count]))) {
             return error.ParagraphsMix;
         }
         if (count > 0) {
             const short = system.others[0 .. count - 1];
-            const refused = if (system.composer.compose(whole, 0, short)) |_| false else |_| true;
-            if (!refused) return error.WroteTooMuch;
+            const written_short = system.composer.compose(whole, short);
+            if (written_short != error.GlyphsFull) return error.WroteTooMuch;
         }
         try system.check_glyphs(glyphs);
+        try system.check_styles(whole, glyphs);
         // Each byte belongs to one glyph, and no letter is cut between two.
         var bytes_count: u32 = 0;
         for (glyphs) |glyph| {
-            if (glyph.size > 0 and whole[bytes_count] & 0xc0 == 0x80) {
-                if (std.unicode.utf8ValidateSlice(whole)) return error.LetterCut;
+            if (glyph.size > 0 and whole.bytes[bytes_count] & 0xc0 == 0x80) {
+                if (std.unicode.utf8ValidateSlice(whole.bytes)) return error.LetterCut;
             }
             bytes_count += glyph.size;
         }
@@ -216,6 +237,77 @@ pub const ComposerSystem = struct {
             .digest = std.hash.Wyhash.hash(count, bytes_of(glyphs)),
             .count = count,
         };
+    }
+
+    /// Up to three in each paragraph. They may start anywhere, also inside a letter.
+    fn write_spans(system: *ComposerSystem, size: usize, prng: *stdx.Prng) []text.Span {
+        const first = system.spans_count;
+        const scales = [_]f32{ 1, 0.5, 1.5, 3 };
+        var end: u32 = 0;
+        for (0..prng.below(4)) |_| {
+            const start = end + prng.below(12);
+            end = start + prng.between(1, 40);
+            if (end > size) break;
+            system.spans[system.spans_count] = .{
+                .start = start,
+                .end = end,
+                .family = @intCast(prng.below(2)),
+                .scale = scales[prng.below(scales.len)],
+            };
+            system.spans_count += 1;
+        }
+        return system.spans[first..system.spans_count];
+    }
+
+    fn span_at(spans: []const text.Span, offset: u32) ?text.Span {
+        return for (spans) |span| {
+            if (offset >= span.start and offset < span.end) break span;
+        } else null;
+    }
+
+    /// The same text again with every size almost the same: the fonts and the glyphs have to be the
+    /// same ones, and each advance is as much larger as its letter is.
+    fn check_styles(
+        system: *ComposerSystem,
+        whole: text.Written,
+        glyphs: []const text.Glyph,
+    ) !void {
+        var spans: [spans_max]text.Span = undefined;
+        for (whole.spans, spans[0..whole.spans.len]) |span, *flat| {
+            flat.* = span;
+            // Still another size, so that the text is cut into the same pieces.
+            if (span.scale != 1) flat.scale = 1 + span.scale * 1e-5;
+        }
+        const flat = system.others[0..glyphs.len];
+        const count = system.composer.compose(.{
+            .bytes = whole.bytes,
+            .spans = spans[0..whole.spans.len],
+        }, flat) catch return error.OtherCount;
+        if (count != glyphs.len) return error.OtherCount;
+        var offset: u32 = 0;
+        var scale: f32 = 1;
+        var graphemes: text.Graphemes = .init(whole.bytes);
+        var end: u32 = 0;
+        // A paragraph that is too long may be cut inside a character, which then has two styles.
+        const is_cut = whole.bytes.len > system.options.characters;
+        for (glyphs, flat) |glyph, other| {
+            if (!std.meta.eql(glyph.name, other.name)) return error.WrongStyle;
+            if (glyph.size != other.size) return error.WrongStyle;
+            // All of a character looks as its start, whatever is in it.
+            if (offset == end and glyph.size > 0) {
+                const grapheme = graphemes.next().?;
+                end = grapheme.offset + grapheme.size;
+                const span = span_at(whole.spans, grapheme.offset);
+                scale = if (span) |known| known.scale else 1;
+                if (scale != 1) system.note(.letters_of_another_size);
+                if (span != null and span.?.family == 1) system.note(.letters_of_another_family);
+            }
+            offset += glyph.size;
+            // One glyph may draw several characters.
+            while (end < offset) end += graphemes.next().?.size;
+            const expected = other.advance * scale;
+            if (!is_cut and @abs(glyph.advance - expected) > 1e-3) return error.WrongStyle;
+        }
     }
 
     fn bytes_of(glyphs: []const text.Glyph) []const u8 {

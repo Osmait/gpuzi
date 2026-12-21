@@ -378,13 +378,11 @@
             "test.runtime.menus: a tooltip waits, follows the element and goes away",
             "golden.menus",
         } } },
-        .{ .id = "U12", .verification = .{ .pending = .{
-            .phase = 8,
-            .checks = .{
-                "test.runtime.styles: a part of a text is styled, clicked and selected",
-                "simulation.text.styles",
-                "golden.styles",
-            },
+        .{ .id = "U12", .verification = .{ .automatic = .{
+            "test.runtime.styles: a part of a text is styled, clicked and selected",
+            "simulation.composer.styles",
+            "simulation.frame.styles",
+            "golden.styles",
         } } },
         .{ .id = "U13", .verification = .{ .pending = .{
             .phase = 8,
