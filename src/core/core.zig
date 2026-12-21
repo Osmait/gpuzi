@@ -41,6 +41,8 @@ pub const Text = @import("texts.zig").Text;
 pub const TextAlignment = @import("texts.zig").Alignment;
 pub const TextMaker = @import("texts.zig").TextMaker;
 pub const Timer = @import("timers.zig").Timer;
+pub const Transition = @import("transition.zig").Transition;
+pub const Easing = @import("transition.zig").Easing;
 pub const Timers = @import("timers.zig").Timers;
 pub const Typed = @import("keys.zig").Typed;
 pub const floats_max = @import("tree_paint.zig").Painter.floats_max;
@@ -52,6 +54,7 @@ test {
     _ = @import("element.zig");
     _ = @import("entity_test.zig");
     _ = @import("frame.zig");
+    _ = @import("transition.zig");
     _ = @import("frame_test.zig");
     _ = @import("handler.zig");
     _ = @import("keys.zig");

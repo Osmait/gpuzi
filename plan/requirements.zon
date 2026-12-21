@@ -358,10 +358,7 @@
         .{ .id = "U4", .verification = .{ .automatic = .{
             "test.runtime.ui: the pointer takes the shape of what is under it, and nothing is drawn for it",
         } } },
-        .{ .id = "U5", .verification = .{ .pending = .{
-            .phase = 6,
-            .checks = .{ "animation.replay", "animation.sleeps" },
-        } } },
+        .{ .id = "U5", .verification = .{ .automatic = .{ "animation.replay", "animation.sleeps" } } },
         .{ .id = "U6", .verification = .{ .automatic = .{"golden.lines"} } },
         .{ .id = "U7", .verification = .{ .pending = .{ .phase = 6, .checks = .{"text_area.random"} } } },
         .{ .id = "U8", .verification = .{ .pending = .{ .phase = 9, .checks = .{"drag_and_drop.apps"} } } },

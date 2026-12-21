@@ -126,6 +126,17 @@ pub fn Context(comptime T: type) type {
             context.store.notify(context.entity);
         }
 
+        /// The time of the last event, which is the only clock of an app (ADR 0023).
+        pub fn now_ns(context: *const Self) u64 {
+            return context.store.timers.now_ns;
+        }
+
+        /// Describes this view again in the next frame, for something that moves (ADR 0039). It is
+        /// asked while describing, for as long as it moves.
+        pub fn next_frame(context: *const Self) void {
+            context.store.next_frame(context.entity);
+        }
+
         /// The element of this view with that key gets the focus, as soon as it is on the screen.
         pub fn ask_focus(context: *Self, key: u64) void {
             context.store.ask_focus(context.entity, key);
@@ -304,6 +315,10 @@ pub const Store = struct {
     /// One bit for every index of a handle.
     dirty: []u64,
     dirty_count: u32 = 0,
+    /// One bit for every index of a handle: the views that asked to be described again in the
+    /// next frame, because something in them moves (ADR 0039).
+    moving: []u64,
+    moving_count: u32 = 0,
     focus_wish: ?ElementId = null,
     reveal_wish: ?Reveal = null,
     /// Null where there is nothing to copy to, and then nothing is copied.
@@ -349,8 +364,16 @@ pub const Store = struct {
             @memset(storage_of[storage.first..][0..storage.kind.entities_max], @intCast(position));
         }
         const dirty = try allocator.alloc(u64, (total + 63) / 64);
+        errdefer allocator.free(dirty);
         @memset(dirty, 0);
-        return .{ .storages = storages, .storage_of = storage_of, .dirty = dirty };
+        const moving = try allocator.alloc(u64, dirty.len);
+        @memset(moving, 0);
+        return .{
+            .storages = storages,
+            .storage_of = storage_of,
+            .dirty = dirty,
+            .moving = moving,
+        };
     }
 
     /// Also frees the data of the entities that are left.
@@ -358,6 +381,7 @@ pub const Store = struct {
         for (store.storages) |*storage| storage.deinit(allocator);
         allocator.free(store.storages);
         allocator.free(store.storage_of);
+        allocator.free(store.moving);
         allocator.free(store.dirty);
         store.* = undefined;
     }
@@ -429,6 +453,7 @@ pub const Store = struct {
         const storage = store.storage_for(handle);
         assert(storage.kind.id == TypeId.of(@TypeOf(entity).Target));
         const slot = storage.live_slot(handle) orelse return false;
+        store.stop_moving(handle);
         _ = store.take_dirty(handle);
         slot.doomed = true;
         if (!slot.leased) bury(storage, handle);
@@ -471,7 +496,51 @@ pub const Store = struct {
 
     pub fn notify(store: *Store, entity: anytype) void {
         comptime require_view(@TypeOf(entity).Target);
+        store.mark(entity.handle);
+    }
+
+    /// The view is described again in the next frame, and the window asks for that frame instead
+    /// of waiting for an event. Asking twice is the same as once.
+    pub fn next_frame(store: *Store, entity: anytype) void {
+        comptime require_view(@TypeOf(entity).Target);
         const handle: stdx.Handle = entity.handle;
+        if (store.storage_for(handle).live_slot(handle) == null) return;
+        const word = &store.moving[handle.index / 64];
+        const bit = @as(u64, 1) << @intCast(handle.index % 64);
+        const is_moving = word.* & bit != 0;
+        if (is_moving) return;
+        word.* |= bit;
+        store.moving_count += 1;
+    }
+
+    /// The views that asked for this frame are marked, to be described in it with its time.
+    pub fn wake_moving(store: *Store) void {
+        if (store.moving_count == 0) return;
+        for (store.moving, 0..) |*word, position| {
+            var bits = word.*;
+            word.* = 0;
+            while (bits != 0) : (bits &= bits - 1) {
+                const index: u32 = @intCast(position * 64 + @ctz(bits));
+                const storage = store.storage_for(.{ .index = index, .generation = 1 });
+                const generation = storage.slots.generations[index - storage.first];
+                // A destroyed view stopped moving then.
+                assert(generation % 2 == 1);
+                store.mark(.{ .index = index, .generation = generation });
+            }
+        }
+        store.moving_count = 0;
+    }
+
+    fn stop_moving(store: *Store, handle: stdx.Handle) void {
+        const word = &store.moving[handle.index / 64];
+        const bit = @as(u64, 1) << @intCast(handle.index % 64);
+        if (word.* & bit == 0) return;
+        assert(store.moving_count > 0);
+        word.* &= ~bit;
+        store.moving_count -= 1;
+    }
+
+    fn mark(store: *Store, handle: stdx.Handle) void {
         if (store.storage_for(handle).live_slot(handle) == null) return;
         store.notified_count += 1;
         const word = &store.dirty[handle.index / 64];

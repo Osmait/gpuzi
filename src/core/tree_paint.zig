@@ -234,6 +234,8 @@ pub const Painter = struct {
     clip_ends: [scene.clip_depth_max]u32 = undefined,
     /// And the closest thing that scrolls, which may be the one that clips.
     clip_scrolls: [scene.clip_depth_max]ScrollRef = undefined,
+    /// Of the element that is painted now, and of those around it in its view.
+    opacity: f32 = 1,
     /// Views that float, put aside to be composed after the rest, in the order in which they were
     /// met. One more than this is composed in its place.
     floats: [floats_max]Float = undefined,
@@ -430,6 +432,7 @@ pub const Painter = struct {
             .width = shape.bounds.width,
             .height = shape.bounds.height,
         };
+        painter.opacity = look.opacity;
         painter.add_look(look, bounds) catch return painter.no_room();
         painter.add_image(tree, shape.node, look, bounds) catch return painter.no_room();
         painter.add_text(tree, shape.node, bounds) catch return painter.no_room();
@@ -466,6 +469,15 @@ pub const Painter = struct {
         return null;
     }
 
+    /// Of the element that is painted now.
+    fn faded(painter: *const Painter, color: scene.Color) scene.Color {
+        if (painter.opacity == 1) return color;
+        var result = color;
+        const alpha: f32 = @floatFromInt(color.alpha);
+        result.alpha = @intFromFloat(@round(alpha * painter.opacity));
+        return result;
+    }
+
     fn add_look(painter: *Painter, look: Look, bounds: scene.Rect) error{SceneFull}!void {
         const before = painter.target.count;
         if (look.shadow) |shadow| {
@@ -475,7 +487,7 @@ pub const Painter = struct {
             if (shadow.blur > 0) {
                 try painter.target.add_shadow(.{
                     .bounds = caster,
-                    .color = shadow.color,
+                    .color = painter.faded(shadow.color),
                     .radius = look.radius,
                     .blur = shadow.blur,
                     .turn = look.turn,
@@ -484,7 +496,7 @@ pub const Painter = struct {
                 // A shadow that does not fade is a box like any other.
                 try painter.target.add_rectangle(.{
                     .bounds = caster,
-                    .color = shadow.color,
+                    .color = painter.faded(shadow.color),
                     .radius = look.radius,
                     .turn = look.turn,
                 });
@@ -492,10 +504,10 @@ pub const Painter = struct {
         }
         if (look.paints_box()) try painter.target.add_rectangle(.{
             .bounds = bounds,
-            .color = look.fill,
+            .color = painter.faded(look.fill),
             .radius = look.radius,
             .border_width = look.border_width,
-            .border_color = look.border_color,
+            .border_color = painter.faded(look.border_color),
             .turn = look.turn,
         });
         painter.primitive_count += painter.target.count - before;
@@ -512,7 +524,11 @@ pub const Painter = struct {
         const image = look.image orelse return;
         const box = inside_padding(bounds, tree.nodes.items(.style)[node].padding);
         const before = painter.target.count;
-        try painter.target.add_named_image(.{ .bounds = box, .name = @backingInt(image) });
+        try painter.target.add_named_image(.{
+            .bounds = box,
+            .name = @backingInt(image),
+            .color = painter.faded(.{ .red = 255, .green = 255, .blue = 255 }),
+        });
         painter.primitive_count += painter.target.count - before;
         if (painter.areas == null) painter.target.count = 0;
     }
@@ -532,13 +548,15 @@ pub const Painter = struct {
         if (entry.marks.selection) |selection| {
             var pieces = tree.texts.pieces_in(slot, box, selection);
             while (pieces.next()) |piece| {
-                try painter.add_box(.{ .bounds = piece, .color = selection.color });
+                try painter.add_box(.{ .bounds = piece, .color = painter.faded(selection.color) });
             }
         }
         var glyphs = tree.texts.glyphs_in(slot, box, clip_of(painter.target));
         while (glyphs.next()) |glyph| {
             const before = painter.target.count;
-            try painter.target.add_named_glyph(glyph);
+            var seen = glyph;
+            seen.color = painter.faded(glyph.color);
+            try painter.target.add_named_glyph(seen);
             painter.primitive_count += painter.target.count - before;
             if (painter.areas == null) painter.target.count = 0;
         }
@@ -546,11 +564,12 @@ pub const Painter = struct {
             var pieces = tree.texts.pieces_in(slot, box, underline);
             while (pieces.next()) |piece| {
                 const line = tree.texts.under(slot, piece);
-                try painter.add_box(.{ .bounds = line, .color = underline.color });
+                try painter.add_box(.{ .bounds = line, .color = painter.faded(underline.color) });
             }
         }
         if (tree.texts.caret_in(slot, box)) |caret| {
-            try painter.add_box(.{ .bounds = caret, .color = entry.marks.caret.?.color });
+            const color = painter.faded(entry.marks.caret.?.color);
+            try painter.add_box(.{ .bounds = caret, .color = color });
         }
     }
 

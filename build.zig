@@ -47,6 +47,7 @@ pub fn build(b: *std.Build) void {
     harness.add_faults();
     harness.add_golden();
     harness.add_images();
+    harness.add_animation();
     harness.add_taffy();
     harness.add_unicode();
     harness.add_example_checks();
@@ -703,6 +704,21 @@ const Harness = struct {
         const check = run_here(b, images);
         check.addArg("--ledger");
         harness.record(check.addOutputFileArg("images"));
+    }
+
+    /// Animation in an app without a screen: replayed, and asleep when nothing moves (U5).
+    fn add_animation(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const root = b.path("tests/animation/animation.zig");
+        const module = harness.create_module(root, .safe, imports);
+        const ledger = harness.create_module(b.path("tools/ledger.zig"), .safe, &.{});
+        module.addImport("ledger", ledger);
+        const animation = b.addExecutable(.{ .name = "animation", .root_module = module });
+        const check = run_here(b, animation);
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("animation"));
+        b.step("animation", "Check that animation replays and sleeps").dependOn(&check.step);
     }
 
     fn create_golden(harness: *Harness, optimize: Optimize) *Module {

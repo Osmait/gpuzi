@@ -218,6 +218,7 @@ pub const Model = struct {
                 element.pointer = other.pointer;
                 element.floats = other.floats;
                 element.image = other.image;
+                element.opacity = other.opacity;
             },
             .rewrite => {
                 const is_leaf = entity.end_of(at) == at + 1 and element.view == null;
@@ -437,6 +438,14 @@ pub fn answer(argument: u32) core.Handler {
     };
 }
 
+/// The same rule as `Painter.faded`.
+fn faded(color: scene.Color, opacity: f32) scene.Color {
+    if (opacity == 1) return color;
+    var result = color;
+    result.alpha = @intFromFloat(@round(@as(f32, @floatFromInt(color.alpha)) * opacity));
+    return result;
+}
+
 fn random_element(prng: *stdx.Prng) core.Element {
     var element: core.Element = .{ .style = random_style(prng) };
     if (prng.chance(50)) element.key = prng.next();
@@ -461,6 +470,7 @@ fn random_element(prng: *stdx.Prng) core.Element {
     if (extra.chance(10)) element.pointer = .text;
     element.floats = extra.chance(20);
     if (extra.chance(10)) element.image = @fromBackingInt(@intCast(extra.below(4)));
+    if (extra.chance(15)) element.opacity = @as(f32, @floatFromInt(extra.below(5))) / 4;
     return element;
 }
 
@@ -692,7 +702,7 @@ pub const Picture = struct {
     fn matters(element: core.Element) bool {
         return element.on_click != null or element.view != null or element.clips or
             element.shadow != null or element.text != null or has_box(element) or
-            element.pointer != .default or element.image != null;
+            element.pointer != .default or element.image != .none;
     }
 
     const Visit = struct {
@@ -704,6 +714,8 @@ pub const Picture = struct {
         clips: u32,
         handler: ?core.Handler,
         stop: u32,
+        /// Of the elements around it in its view.
+        opacity: f32 = 1,
     };
 
     fn paint(picture: *Picture, window: layout.Size) void {
@@ -784,6 +796,8 @@ pub const Picture = struct {
             .clips = 1,
             .handler = null,
             .stop = visit.stop,
+            // A view inside has its own.
+            .opacity = 1,
         };
     }
 
@@ -808,6 +822,8 @@ pub const Picture = struct {
     /// Returns what its children start from.
     fn paint_one(picture: *Picture, visit: Visit) Visit {
         const element = picture.element[visit.node];
+        // In the same order as `Builder.open`, so that rounding is the same.
+        const opacity = std.math.clamp(element.opacity, 0, 1) * visit.opacity;
         const rect = picture.engine.rects[visit.node];
         const offset = [2]f32{ visit.offset[0] + rect.x, visit.offset[1] + rect.y };
         const x = visit.origin[0] + offset[0];
@@ -817,7 +833,7 @@ pub const Picture = struct {
             .bounds = .{ x + shadow.x, y + shadow.y, rect.width, rect.height },
             .clip = undefined,
             .parameters = .{ element.radius, shadow.blur, element.turn, 0 },
-            .color = shadow.color,
+            .color = faded(shadow.color, opacity),
             .border_color = .transparent,
             .kind = if (shadow.blur > 0) .shadow else .rectangle,
         });
@@ -825,14 +841,14 @@ pub const Picture = struct {
             .bounds = bounds,
             .clip = undefined,
             .parameters = .{ element.radius, element.border_width, element.turn, 0 },
-            .color = element.fill,
-            .border_color = element.border_color,
+            .color = faded(element.fill, opacity),
+            .border_color = faded(element.border_color, opacity),
             .kind = .rectangle,
         });
         const handler = element.on_click orelse visit.handler;
         const cut = intersect(visit.clip, .{ x, y, x + rect.width, y + rect.height });
-        picture.paint_image(visit.clip, element, bounds);
-        picture.paint_text(visit.clip, element, bounds);
+        picture.paint_image(visit.clip, element, bounds, opacity);
+        picture.paint_text(visit.clip, element, bounds, opacity);
         const hears_mouse = element.pointer != .default;
         const stops_clicks = has_box(element) or element.on_click != null or element.text != null or
             hears_mouse;
@@ -850,9 +866,11 @@ pub const Picture = struct {
         var inside = visit;
         inside.handler = handler;
         inside.offset = offset;
+        inside.opacity = opacity;
         if (picture.inner[visit.node] != none) {
             inside.origin = .{ x, y };
             inside.offset = .{ 0, 0 };
+            inside.opacity = 1;
         }
         if (element.clips) {
             inside.clip = cut;
@@ -863,8 +881,15 @@ pub const Picture = struct {
     }
 
     /// Inside the padding, as the text.
-    fn paint_image(picture: *Picture, clip: [4]f32, element: core.Element, bounds: [4]f32) void {
-        const image = element.image orelse return;
+    fn paint_image(
+        picture: *Picture,
+        clip: [4]f32,
+        element: core.Element,
+        bounds: [4]f32,
+        opacity: f32,
+    ) void {
+        const image = element.image;
+        if (image == .none) return;
         const padding = element.style.padding;
         const x = bounds[0] + padding.left;
         const y = bounds[1] + padding.top;
@@ -875,14 +900,20 @@ pub const Picture = struct {
             .bounds = .{ x, y, width, height },
             .clip = undefined,
             .parameters = @splat(0),
-            .color = .{ .red = 255, .green = 255, .blue = 255, .alpha = 255 },
+            .color = faded(.{ .red = 255, .green = 255, .blue = 255, .alpha = 255 }, opacity),
             .border_color = .transparent,
             .kind = .named_image,
             .name = @backingInt(image),
         });
     }
 
-    fn paint_text(picture: *Picture, clip: [4]f32, element: core.Element, bounds: [4]f32) void {
+    fn paint_text(
+        picture: *Picture,
+        clip: [4]f32,
+        element: core.Element,
+        bounds: [4]f32,
+        opacity: f32,
+    ) void {
         const text = element.text orelse return;
         const padding = element.style.padding;
         const width = @max(0, bounds[2] - padding.left - padding.right);
@@ -901,7 +932,7 @@ pub const Picture = struct {
                     .bounds = .{ x, y, size, 0 },
                     .clip = undefined,
                     .parameters = @splat(0),
-                    .color = text.style.color,
+                    .color = faded(text.style.color, opacity),
                     .border_color = .transparent,
                     .kind = .named_glyph,
                     // The family that PlainText writes as the font, above the 24 bits of the glyph.

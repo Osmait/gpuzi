@@ -228,6 +228,7 @@ pub const Ui = struct {
             .width = @as(f32, @floatFromInt(drawn.geometry.size.width)) / scale,
             .height = @as(f32, @floatFromInt(drawn.geometry.size.height)) / scale,
         });
+        ui.store.wake_moving();
         ui.take_marks();
         var result = ui.frame.build(ui.store.source());
         if (result == .refused) {
@@ -270,8 +271,9 @@ pub const Ui = struct {
                 .count = target.count - first,
             };
         }
-        // Soon, the letters that did not arrive will be there.
-        return if (is_late or ui.frame.has_changed) .animate else .rest;
+        // Soon, the letters that did not arrive will be there. What moves wants the next frame.
+        const wants_more = is_late or ui.frame.has_changed or ui.store.moving_count > 0;
+        return if (wants_more) .animate else .rest;
     }
 
     /// Returns whether letters or images are missing.

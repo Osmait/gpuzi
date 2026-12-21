@@ -36,7 +36,10 @@ pub const Element = struct {
     shadow: ?Shadow = null,
     /// Fills its box inside the padding, over its fill and under its text. It is stretched to
     /// that box, so an element keeps the proportions of its image by its own size.
-    image: ?Image = null,
+    image: Image = .none,
+    /// From 0, unseen, to 1. It fades what this element paints and every element inside it in the
+    /// same view; a view shown inside keeps its own (ADR 0039). It is still clicked.
+    opacity: f32 = 1,
     /// Turns its box and its shadow around their center, in radians, clockwise. What is inside, its
     /// clip and where it is clicked stay upright.
     turn: f32 = 0,
@@ -61,7 +64,11 @@ pub const Element = struct {
 };
 
 /// An image that the app loaded, such as with `Ui.load_image`. The core only passes it on.
-pub const Image = enum(u32) { _ };
+pub const Image = enum(u32) {
+    /// Without the flag of an optional, an element stays smaller.
+    none = std.math.maxInt(u32),
+    _,
+};
 
 pub const Shadow = struct { x: f32 = 0, y: f32 = 0, blur: f32, color: scene.Color };
 
@@ -157,10 +164,13 @@ pub const Builder = struct {
         };
         builder.described[builder.count].element.text = text;
         builder.described[builder.count].element.keys = keys;
+        const item = &builder.described[builder.count].element;
+        assert(!std.math.isNan(element.opacity));
+        item.opacity = std.math.clamp(element.opacity, 0, 1);
         if (!is_root) {
             const outer = &builder.described[builder.stack[builder.depth - 1]].element;
-            const item = &builder.described[builder.count].element;
             if (outer.scroll != null) item.style.shrink = 0;
+            item.opacity *= outer.opacity;
         }
         builder.stack[builder.depth] = builder.count;
         builder.depth += 1;

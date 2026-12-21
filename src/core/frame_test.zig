@@ -657,3 +657,33 @@ test "frame: an image fills the box inside the padding, over the fill" {
     try testing.expectEqual(8, items[2].name);
     try testing.expectEqual([4]f32{ 0, 30, 10, 10 }, items[2].bounds);
 }
+
+test "frame: opacity fades what an element paints and what is inside it, but not another view" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var outer = box(60, 60, red);
+    outer.opacity = 0.5;
+    var inner = box(10, 10, red);
+    inner.opacity = 0.5;
+    inner.border_width = 1;
+    inner.border_color = red;
+    inner.shadow = .{ .color = red, .blur = 2 };
+    var shown = box(10, 10, .transparent);
+    shown.view = view_of(1);
+    content.views[0] = &.{ outer, inner, shown };
+    content.views[1] = &.{box(10, 10, red)};
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    const items = frame.scene.items();
+    try testing.expectEqual(4, items.len);
+    try testing.expectEqual(128, items[0].color.alpha);
+    // The shadow, the box and its border of a half inside a half.
+    try testing.expectEqual(.shadow, items[1].kind);
+    try testing.expectEqual(64, items[1].color.alpha);
+    try testing.expectEqual(64, items[2].color.alpha);
+    try testing.expectEqual(64, items[2].border_color.alpha);
+    try testing.expectEqual(255, items[3].color.alpha);
+    // Seen through it or not, the same things are clicked.
+    try testing.expectEqual(3, frame.area_count);
+}

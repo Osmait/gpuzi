@@ -31,6 +31,8 @@ pub const Look = struct {
     border_color: scene.Color,
     shadow: ?Shadow,
     image: ?Image,
+    /// Of this element, and of the elements around it in the same view.
+    opacity: f32,
     clips: bool,
     pointer: stdx.PointerShape,
     turn: f32,
@@ -44,7 +46,8 @@ pub const Look = struct {
             .border_width = element.border_width,
             .border_color = element.border_color,
             .shadow = element.shadow,
-            .image = element.image,
+            .image = if (element.image == .none) null else element.image,
+            .opacity = element.opacity,
             .clips = element.clips or element.scroll != null,
             .pointer = element.pointer,
             .turn = element.turn,
