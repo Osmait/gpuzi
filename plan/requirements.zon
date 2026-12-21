@@ -364,6 +364,7 @@
         .{ .id = "U6", .verification = .{ .automatic = .{"golden.lines"} } },
         .{ .id = "U7", .verification = .{ .automatic = .{"text_area.random"} } },
         .{ .id = "U8", .verification = .{ .pending = .{ .phase = 9, .checks = .{"drag_and_drop.apps"} } } },
+        .{ .id = "U9", .verification = .{ .pending = .{ .phase = 7, .checks = .{"windows.script"} } } },
 
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },
