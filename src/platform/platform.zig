@@ -13,6 +13,8 @@ pub const Entry = @import("event.zig").Entry;
 pub const Event = @import("event.zig").Event;
 pub const EventQueue = @import("event.zig").EventQueue;
 pub const FontFinder = @import("font_finder.zig").FontFinder;
+pub const IconFinder = @import("icons.zig").IconFinder;
+pub const IconPath = @import("icons.zig").Path;
 pub const FontCandidate = @import("font_finder.zig").Candidate;
 pub const FontFamily = @import("font_finder.zig").Family;
 pub const Framing = @import("message.zig").Framing;
@@ -50,6 +52,7 @@ test {
     _ = @import("clipboard.zig");
     _ = @import("popups.zig");
     _ = @import("font_finder.zig");
+    _ = @import("icons.zig");
     _ = @import("event.zig");
     _ = @import("headless.zig");
     _ = @import("input.zig");
