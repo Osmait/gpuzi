@@ -343,9 +343,13 @@
             .phase = 6,
             .checks = .{ "images.png_suite", "golden.decoded_images", "faults.images" },
         } } },
-        .{ .id = "U2", .verification = .{ .pending = .{
-            .phase = 6,
-            .checks = .{ "controls.keyboard_only", "controls.mouse_only", "golden.controls" },
+        .{ .id = "U2", .verification = .{ .automatic = .{
+            "test.runtime.controls: every one of them is used with the keyboard alone",
+            "test.runtime.controls: every one of them is used with the mouse alone",
+            "test.runtime.controls: a slider moves by steps with keys, and follows the mouse while it is held",
+            "test.runtime.controls: a select opens its list with the keyboard, and the arrows move in it",
+            "test.runtime.controls: a select opens its list with the mouse, over the rest, and a click chooses",
+            "golden.controls",
         } } },
         .{ .id = "U3", .verification = .{ .pending = .{ .phase = 6, .checks = .{"simulation.popup"} } } },
         .{ .id = "U4", .verification = .{ .automatic = .{

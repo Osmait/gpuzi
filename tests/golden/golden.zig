@@ -12,6 +12,7 @@ const cases = @import("cases.zig");
 const flight = @import("flight.zig");
 const glyph_cases = @import("glyph_cases.zig");
 const png = @import("png.zig");
+const control_cases = @import("control_cases.zig");
 const text_cases = @import("text_cases.zig");
 
 extern fn vkGetInstanceProcAddr() callconv(.c) void;
@@ -57,6 +58,7 @@ pub fn main(init: std.process.Init) !void {
     if (arguments.ledger) |path| {
         const checks = [_][]const u8{
             "golden.images",
+            "golden.controls",
             "golden.lines",
             "golden.glyphs_in_flight",
             "golden.tolerance",
@@ -139,7 +141,7 @@ fn draw_all(
         const pixels = try offscreen.draw(cases.background, content.items());
         failures += @intFromBool(!try album.take(arguments.command, case.name, pixels));
     }
-    for (glyph_cases.all ++ text_cases.all) |case| {
+    for (glyph_cases.all ++ text_cases.all ++ control_cases.all) |case| {
         content.clear();
         _ = offscreen.start();
         // Each case uses the same keys for its own glyphs.
