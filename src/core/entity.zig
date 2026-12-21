@@ -36,6 +36,9 @@ pub const WindowAsked = struct {
     /// It asks something of the first window, which is its parent: the desktop keeps it over it
     /// and of this size, instead of placing it as another window.
     dialog: bool = false,
+    title_bar: stdx.TitleBarBy = .desktop,
+    /// In units of the app. Zero for no limit. A dialog has one size only.
+    size_min: [2]u32 = .{ 0, 0 },
 };
 
 /// What the app asked of its windows since the last time somebody looked.
@@ -45,6 +48,8 @@ const window_wishes_max = 8;
 pub const WindowWish = union(enum) {
     open: struct { window: u8, root: stdx.Handle, asked: WindowAsked },
     close: u8,
+    /// Null for the window whose input is being answered.
+    command: struct { window: ?u8, what: stdx.WindowCommand },
 };
 const Source = @import("element.zig").Source;
 const Timers = @import("timers.zig").Timers;
@@ -209,6 +214,26 @@ pub fn Context(comptime T: type) type {
 
         pub fn close_window(context: *Self, window: u8) void {
             context.store.close_window(window);
+        }
+
+        /// How the desktop shows the window that is described or answered now. A view that reads it
+        /// is described again when it changes.
+        pub fn window_state(context: *const Self) stdx.WindowState {
+            context.store.window_readers.add(context.store.live(context.entity.handle) orelse
+                return .{});
+            return context.store.window_state;
+        }
+
+        /// Asks the desktop for something, for the window whose input is being answered.
+        pub fn ask_window(context: *Self, command: stdx.WindowCommand) void {
+            const wish: WindowWish = .{ .command = .{ .window = null, .what = command } };
+            context.store.wish_window(wish);
+        }
+
+        /// The same for any window, for what does not answer input.
+        pub fn ask_window_in(context: *Self, window: u8, command: stdx.WindowCommand) void {
+            const wish: WindowWish = .{ .command = .{ .window = window, .what = command } };
+            context.store.wish_window(wish);
         }
 
         pub fn move_rows(context: *Self, key: u64, move: RowsAsked) void {
@@ -401,6 +426,41 @@ pub const ClipboardAccess = struct {
     ask: *const fn (*anyopaque) void,
 };
 
+/// One bit for every index of a handle.
+const ViewSet = struct {
+    words: []u64,
+    count: u32 = 0,
+
+    fn init(allocator: std.mem.Allocator, words: usize) std.mem.Allocator.Error!ViewSet {
+        const set: ViewSet = .{ .words = try allocator.alloc(u64, words) };
+        @memset(set.words, 0);
+        return set;
+    }
+
+    fn deinit(set: ViewSet, allocator: std.mem.Allocator) void {
+        allocator.free(set.words);
+    }
+
+    /// Whoever calls knows that it is alive. Twice is the same as once.
+    fn add(set: *ViewSet, view: stdx.Handle) void {
+        const word = &set.words[view.index / 64];
+        const bit = @as(u64, 1) << @intCast(view.index % 64);
+        const is_there = word.* & bit != 0;
+        if (is_there) return;
+        word.* |= bit;
+        set.count += 1;
+    }
+
+    fn remove(set: *ViewSet, view: stdx.Handle) void {
+        const word = &set.words[view.index / 64];
+        const bit = @as(u64, 1) << @intCast(view.index % 64);
+        if (word.* & bit == 0) return;
+        assert(set.count > 0);
+        word.* &= ~bit;
+        set.count -= 1;
+    }
+};
+
 /// Handlers that one handler may start, also through the ones that it starts. More is a circle.
 const told_max = 32;
 
@@ -411,10 +471,13 @@ pub const Store = struct {
     /// One bit for every index of a handle.
     dirty: []u64,
     dirty_count: u32 = 0,
-    /// One bit for every index of a handle: the views that asked to be described again in the
-    /// next frame, because something in them moves (ADR 0039).
-    moving: []u64,
-    moving_count: u32 = 0,
+    /// The views that asked to be described again in the next frame, because something in them
+    /// moves (ADR 0039).
+    moving: ViewSet,
+    /// The ones that read `window_state` the last time that they were described.
+    window_readers: ViewSet,
+    /// Of the window that is described or answered now, from whoever has the windows.
+    window_state: stdx.WindowState = .{},
     focus_wish: ?ElementId = null,
     reveal_wish: ?Reveal = null,
     row_move: ?RowMove = null,
@@ -469,13 +532,15 @@ pub const Store = struct {
         const dirty = try allocator.alloc(u64, (total + 63) / 64);
         errdefer allocator.free(dirty);
         @memset(dirty, 0);
-        const moving = try allocator.alloc(u64, dirty.len);
-        @memset(moving, 0);
+        const moving: ViewSet = try .init(allocator, dirty.len);
+        errdefer moving.deinit(allocator);
+        const window_readers: ViewSet = try .init(allocator, dirty.len);
         return .{
             .storages = storages,
             .storage_of = storage_of,
             .dirty = dirty,
             .moving = moving,
+            .window_readers = window_readers,
         };
     }
 
@@ -484,7 +549,8 @@ pub const Store = struct {
         for (store.storages) |*storage| storage.deinit(allocator);
         allocator.free(store.storages);
         allocator.free(store.storage_of);
-        allocator.free(store.moving);
+        store.moving.deinit(allocator);
+        store.window_readers.deinit(allocator);
         allocator.free(store.dirty);
         store.* = undefined;
     }
@@ -556,7 +622,8 @@ pub const Store = struct {
         const storage = store.storage_for(handle);
         assert(storage.kind.id == TypeId.of(@TypeOf(entity).Target));
         const slot = storage.live_slot(handle) orelse return false;
-        store.stop_moving(handle);
+        store.moving.remove(handle);
+        store.window_readers.remove(handle);
         _ = store.take_dirty(handle);
         slot.doomed = true;
         if (!slot.leased) bury(storage, handle);
@@ -653,41 +720,39 @@ pub const Store = struct {
     /// of waiting for an event. Asking twice is the same as once.
     pub fn next_frame(store: *Store, entity: anytype) void {
         comptime require_view(@TypeOf(entity).Target);
-        const handle: stdx.Handle = entity.handle;
-        if (store.storage_for(handle).live_slot(handle) == null) return;
-        const word = &store.moving[handle.index / 64];
-        const bit = @as(u64, 1) << @intCast(handle.index % 64);
-        const is_moving = word.* & bit != 0;
-        if (is_moving) return;
-        word.* |= bit;
-        store.moving_count += 1;
+        store.moving.add(store.live(entity.handle) orelse return);
+    }
+
+    fn live(store: *Store, handle: stdx.Handle) ?stdx.Handle {
+        return if (store.storage_for(handle).live_slot(handle) == null) null else handle;
     }
 
     /// The views that asked for this frame are marked, to be described in it with its time.
     pub fn wake_moving(store: *Store) void {
-        if (store.moving_count == 0) return;
-        for (store.moving, 0..) |*word, position| {
+        store.wake(&store.moving);
+    }
+
+    /// The window that is about to be described is shown in another way than the last time.
+    pub fn wake_window_readers(store: *Store) void {
+        store.wake(&store.window_readers);
+    }
+
+    /// Marks all of them and leaves the set empty. Being described puts them in it again.
+    fn wake(store: *Store, views: *ViewSet) void {
+        if (views.count == 0) return;
+        for (views.words, 0..) |*word, position| {
             var bits = word.*;
             word.* = 0;
             while (bits != 0) : (bits &= bits - 1) {
                 const index: u32 = @intCast(position * 64 + @ctz(bits));
                 const storage = store.storage_for(.{ .index = index, .generation = 1 });
                 const generation = storage.slots.generations[index - storage.first];
-                // A destroyed view stopped moving then.
+                // A destroyed view left the set then.
                 assert(generation % 2 == 1);
                 store.mark(.{ .index = index, .generation = generation });
             }
         }
-        store.moving_count = 0;
-    }
-
-    fn stop_moving(store: *Store, handle: stdx.Handle) void {
-        const word = &store.moving[handle.index / 64];
-        const bit = @as(u64, 1) << @intCast(handle.index % 64);
-        if (word.* & bit == 0) return;
-        assert(store.moving_count > 0);
-        word.* &= ~bit;
-        store.moving_count -= 1;
+        views.count = 0;
     }
 
     fn mark(store: *Store, handle: stdx.Handle) void {

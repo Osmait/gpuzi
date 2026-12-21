@@ -44,6 +44,14 @@ pub const HeadlessApp = struct {
     recording: ?*Recording = null,
     /// What an input method would know at the end of the last run.
     writing: ?platform.Writing = null,
+    /// What a maximized window measures.
+    screen: platform.Size,
+    /// What the app asked for its windows in the last run, in order. The rest was not kept.
+    commands: [commands_max]Asked = undefined,
+    command_count: u32 = 0,
+
+    pub const Asked = struct { window: u8, what: stdx.WindowCommand };
+    const commands_max = 16;
 
     pub const Options = struct {
         size: platform.Size = .{ .width = 900, .height = 600 },
@@ -58,6 +66,9 @@ pub const HeadlessApp = struct {
         /// How many of them are open from the start, besides the first one. Null for all.
         open_at_start: ?u8 = null,
         other_size: platform.Size = .{ .width = 320, .height = 240 },
+        screen: platform.Size = .{ .width = 1_920, .height = 1_080 },
+        /// Without it the app has its own title bar, as in GNOME.
+        has_title_bars: bool = true,
     };
 
     /// A window after the first one.
@@ -98,12 +109,15 @@ pub const HeadlessApp = struct {
     };
 
     /// Opens and closes the other windows while a run lasts.
-    fn Driver(comptime RunLoop: type) type {
+    fn Driver(comptime Window: type) type {
         return struct {
             const Self = @This();
+            const RunLoop = Loop(Window, gpu.Recorder);
 
             app: *HeadlessApp,
             loop: *RunLoop,
+            /// The size of each window before it was as large as the screen.
+            free: [windows_max]?platform.Size = @splat(null),
 
             fn open(context: *anyopaque, which: u8, options: WindowOptions) OpenError!void {
                 const driver: *Self = @ptrCast(@alignCast(context));
@@ -112,7 +126,8 @@ pub const HeadlessApp = struct {
                 const other = &(app.others[which - 1] orelse return error.OpenFailed);
                 if (other.is_open) return error.WindowOpen;
                 other.is_open = true;
-                other.geometry = .{ .size = options.size, .scale_120 = app.geometry.scale_120 };
+                other.geometry = app.geometry;
+                other.geometry.size = options.size;
                 other.target.resize(to_pixels(other.geometry));
                 app.queue.push_in(driver.loop.now_ns, which, .{ .geometry = other.geometry });
                 driver.loop.open(which, .{
@@ -126,6 +141,34 @@ pub const HeadlessApp = struct {
             fn close(context: *anyopaque, which: u8) void {
                 const driver: *Self = @ptrCast(@alignCast(context));
                 if (driver.loop.is_open(which)) driver.loop.close(which);
+            }
+
+            /// As a desktop that does everything that it is asked for.
+            fn control(context: *anyopaque, which: u8, command: stdx.WindowCommand) void {
+                const driver: *Self = @ptrCast(@alignCast(context));
+                const app = driver.app;
+                if (app.command_count < commands_max) {
+                    app.commands[app.command_count] = .{ .window = which, .what = command };
+                    app.command_count += 1;
+                }
+                // What the desktop did is in the recording.
+                if (Window == ReplayWindow) return;
+                const part = &(driver.loop.parts[which] orelse return);
+                const now_ns = driver.loop.now_ns;
+                var geometry = part.geometry;
+                switch (command) {
+                    .close => return app.queue.push_in(now_ns, which, .close_requested),
+                    .maximize => |is_on| geometry.state.is_maximized = is_on,
+                    .full_screen => |is_on| geometry.state.is_full_screen = is_on,
+                    else => return,
+                }
+                const state = &geometry.state;
+                const is_large = state.is_maximized or state.is_full_screen;
+                const free = driver.free[which] orelse geometry.size;
+                driver.free[which] = if (is_large) free else null;
+                geometry.size = if (is_large) app.screen else free;
+                state.has_own_edges = !state.has_title_bar and !is_large;
+                app.queue.push_in(now_ns, which, .{ .geometry = geometry });
             }
 
             /// Its target stays, for when it opens again.
@@ -142,6 +185,10 @@ pub const HeadlessApp = struct {
         const geometry: platform.Geometry = .{
             .size = options.size,
             .scale_120 = options.scale_120,
+            .state = .{
+                .has_title_bar = options.has_title_bars,
+                .has_own_edges = !options.has_title_bars,
+            },
         };
         var queue: platform.EventQueue = try .init(allocator, 1_024);
         errdefer queue.deinit(allocator);
@@ -162,6 +209,7 @@ pub const HeadlessApp = struct {
             other.* = try .init(allocator, .{
                 .size = options.other_size,
                 .scale_120 = options.scale_120,
+                .state = geometry.state,
             }, options.primitives_max);
             other.*.?.is_open = index < open_count;
         }
@@ -172,6 +220,7 @@ pub const HeadlessApp = struct {
             .geometry = geometry,
             .others = others,
             .has_popups = options.has_popups,
+            .screen = options.screen,
             .clipboard_memory = clipboard_memory,
         };
     }
@@ -229,10 +278,12 @@ pub const HeadlessApp = struct {
         // Another window: nothing waits for it and nothing is held.
         while (app.queue.pop()) |_| {}
         app.queue.state = .{};
+        app.command_count = 0;
     }
 
     fn drive(app: *HeadlessApp, view: View, window: anytype) !void {
-        const RunLoop = Loop(@TypeOf(window.*), gpu.Recorder);
+        const Window = @TypeOf(window.*);
+        const RunLoop = Loop(Window, gpu.Recorder);
         var loop: RunLoop = .init(.{
             .window = window,
             .queue = &app.queue,
@@ -246,12 +297,13 @@ pub const HeadlessApp = struct {
             if (!some.is_open) continue;
             loop.open(@intCast(index), some.part());
         };
-        var driver: Driver(RunLoop) = .{ .app = app, .loop = &loop };
-        loop.closer = .{ .context = &driver, .close = &Driver(RunLoop).closed };
+        var driver: Driver(Window) = .{ .app = app, .loop = &loop };
+        loop.closer = .{ .context = &driver, .close = &Driver(Window).closed };
         if (view.windows) |tell| tell(view.context, .{
             .context = &driver,
-            .open = &Driver(RunLoop).open,
-            .close = &Driver(RunLoop).close,
+            .open = &Driver(Window).open,
+            .close = &Driver(Window).close,
+            .control = &Driver(Window).control,
         });
         try loop.run(view);
         for (&app.others, loop.parts[1..]) |*other, part| if (other.*) |*some| {

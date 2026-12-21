@@ -221,9 +221,10 @@ fn add_platform_imports(
     scanner.addCustomProtocol(b.path(layer_shell));
     scanner.addSystemProtocol("unstable/primary-selection/primary-selection-unstable-v1.xml");
     scanner.addSystemProtocol("unstable/text-input/text-input-unstable-v3.xml");
+    scanner.addSystemProtocol("unstable/xdg-decoration/xdg-decoration-unstable-v1.xml");
     scanner.generate("wl_compositor", 4);
     scanner.generate("wl_seat", 5);
-    scanner.generate("xdg_wm_base", 1);
+    scanner.generate("xdg_wm_base", 2);
     scanner.generate("wp_viewporter", 1);
     scanner.generate("wp_fractional_scale_manager_v1", 1);
     scanner.generate("zwp_tablet_manager_v2", 1);
@@ -233,6 +234,7 @@ fn add_platform_imports(
     scanner.generate("wl_data_device_manager", 3);
     scanner.generate("zwp_primary_selection_device_manager_v1", 1);
     scanner.generate("zwp_text_input_manager_v3", 1);
+    scanner.generate("zxdg_decoration_manager_v1", 1);
     const bindings = b.createModule(.{ .root_source_file = scanner.result });
     module.addImport("wayland", bindings);
     module.link_libc = true;
@@ -763,6 +765,7 @@ const Harness = struct {
         const b = harness.b;
         const imports = harness.create_layers(.safe, null);
         const module = harness.create_module(b.path("tests/windows/windows.zig"), .safe, imports);
+        share_test_fonts(module, imports);
         const ledger = harness.create_module(b.path("tools/ledger.zig"), .safe, &.{});
         module.addImport("ledger", ledger);
         const program = b.addExecutable(.{ .name = "windows", .root_module = module });

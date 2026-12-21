@@ -28,6 +28,7 @@ const wp = wayland.client.wp;
 const xdg = wayland.client.xdg;
 const zwlr = wayland.client.zwlr;
 const zwp = wayland.client.zwp;
+const zxdg = wayland.client.zxdg;
 const assert = stdx.assert;
 
 const scale_unit = 120;
@@ -55,6 +56,8 @@ pub const WaylandWindow = struct {
     clipboard: ?WaylandClipboard = null,
     method: ?InputMethod = null,
     layer_shell: ?*zwlr.LayerShellV1 = null,
+    /// Null in a desktop that never draws title bars, such as GNOME.
+    decorations: ?*zxdg.DecorationManagerV1 = null,
     /// Only while the one with the wanted name is looked for.
     outputs: ?Outputs = null,
     /// One for each window that is open. The first one is the app.
@@ -74,6 +77,9 @@ pub const WaylandWindow = struct {
         clipboard: ?*ClipboardMemory = null,
         /// Null for a normal window.
         layer: ?Layer = null,
+        title_bar: stdx.TitleBarBy = .desktop,
+        /// Zero for no limit.
+        size_min: Size = .{ .width = 0, .height = 0 },
     };
 
     /// Another window of the same app, which is always a normal one.
@@ -83,6 +89,8 @@ pub const WaylandWindow = struct {
         size: Size,
         /// A child of the first window, of a fixed size, which compositors keep over it.
         dialog: bool = false,
+        title_bar: stdx.TitleBarBy = .desktop,
+        size_min: Size = .{ .width = 0, .height = 0 },
     };
 
     pub const Surface = struct { display: *anyopaque, surface: *anyopaque };
@@ -113,6 +121,8 @@ pub const WaylandWindow = struct {
             .title = options.title,
             .app_id = options.app_id,
             .size = options.size,
+            .title_bar = options.title_bar,
+            .size_min = options.size_min,
         });
         if (options.dialog) window.make_dialog(which, options.size);
         try window.wait_configured(which);
@@ -129,6 +139,7 @@ pub const WaylandWindow = struct {
     /// Before its first commit, so that the compositor places it as one.
     fn make_dialog(window: *WaylandWindow, which: u8, size: Size) void {
         const toplevel = window.surfaces[which].?.toplevel orelse return;
+        window.surfaces[which].?.is_fixed = true;
         const parent = if (window.surfaces[0]) |*first| first.toplevel else null;
         toplevel.setParent(parent);
         const width: i32 = @intCast(size.width);
@@ -219,6 +230,7 @@ pub const WaylandWindow = struct {
         if (window.scale_manager) |manager| manager.destroy();
         if (window.viewporter) |viewporter| viewporter.destroy();
         if (window.layer_shell) |shell| shell.destroy();
+        if (window.decorations) |manager| manager.destroy();
         if (window.wm_base) |wm_base| wm_base.destroy();
         if (window.compositor) |compositor| compositor.destroy();
         if (window.registry) |registry| registry.destroy();
@@ -338,6 +350,46 @@ pub const WaylandWindow = struct {
         if (window.method) |*method| method.tell(writing);
     }
 
+    /// What the app asks for one of its windows. A bar of the desktop is not one that moves.
+    pub fn control(window: *WaylandWindow, which: u8, command: stdx.WindowCommand) void {
+        const surface = if (window.surfaces[which]) |*open_one| open_one else return;
+        if (command == .close) return surface.push(.close_requested);
+        const toplevel = surface.toplevel orelse return;
+        switch (command) {
+            .close => unreachable,
+            .title => |title| toplevel.setTitle(title),
+            .size_min => |size| {
+                // A dialog has the size that it opened with.
+                if (surface.is_fixed) return;
+                toplevel.setMinSize(whole(size[0]), whole(size[1]));
+                // It counts from the next commit, and a window at rest has none.
+                if (surface.has_committed) surface.surface.commit();
+            },
+            .minimize => toplevel.setMinimized(),
+            .maximize => |is_on| {
+                surface.wants_maximized = is_on;
+                if (is_on) toplevel.setMaximized() else toplevel.unsetMaximized();
+            },
+            .full_screen => |is_on| if (is_on)
+                toplevel.setFullscreen(null)
+            else
+                toplevel.unsetFullscreen(),
+            .move, .pull, .show_menu => {
+                const person = if (window.person) |*person| person else return;
+                // The desktop only believes who was just pressed.
+                const serial = person.serial orelse return;
+                switch (command) {
+                    .move => toplevel.move(person.seat, serial),
+                    .pull => |edge| toplevel.resize(person.seat, serial, wayland_edge(edge)),
+                    .show_menu => |at| {
+                        toplevel.showWindowMenu(person.seat, serial, at[0], at[1]);
+                    },
+                    else => unreachable,
+                }
+            },
+        }
+    }
+
     /// The shape of the pointer over what is under it now.
     pub fn tell_pointer(window: *WaylandWindow, shape: stdx.PointerShape) void {
         if (window.person) |*person| person.pointer.choose(shape);
@@ -350,6 +402,8 @@ pub const WaylandWindow = struct {
         };
         window.bind_global(registry, global, wl.Compositor, 4, &window.compositor);
         window.bind_global(registry, global, wl.Seat, 5, &window.seat);
+        // The second version says which edges are against something.
+        window.bind_global(registry, global, xdg.WmBase, 2, &window.wm_base);
         window.bind_global(registry, global, xdg.WmBase, 1, &window.wm_base);
         window.bind_global(registry, global, wp.Viewporter, 1, &window.viewporter);
         window.bind_global(registry, global, wp.FractionalScaleManagerV1, 1, &window.scale_manager);
@@ -360,6 +414,8 @@ pub const WaylandWindow = struct {
         window.bind_global(registry, global, Selected, 1, &copying.selected);
         window.bind_global(registry, global, zwp.TextInputManagerV3, 1, &window.text_inputs);
         window.bind_global(registry, global, zwlr.LayerShellV1, 4, &window.layer_shell);
+        const Decorations = zxdg.DecorationManagerV1;
+        window.bind_global(registry, global, Decorations, 1, &window.decorations);
         const outputs = if (window.outputs) |*some| some else return;
         if (global.version < 4) return;
         if (std.mem.orderZ(u8, global.interface, wl.Output.interface.name) != .eq) return;
@@ -402,6 +458,7 @@ const WindowSurface = struct {
     scale: ?*wp.FractionalScaleV1 = null,
     xdg_surface: ?*xdg.Surface = null,
     toplevel: ?*xdg.Toplevel = null,
+    decoration: ?*zxdg.ToplevelDecorationV1 = null,
     /// Instead of the two of a window.
     layer_surface: ?*zwlr.LayerSurfaceV1 = null,
     frame: ?*wl.Callback = null,
@@ -409,6 +466,15 @@ const WindowSurface = struct {
     popups: Popups = .{},
     /// In units of the app.
     size: Size,
+    /// The one that it had before it was maximized or took the whole screen.
+    size_free: Size = .{ .width = 0, .height = 0 },
+    state: stdx.WindowState = .{},
+    /// A dialog, which has one size.
+    is_fixed: bool = false,
+    /// Every edge is against something, so none is pulled.
+    is_tiled: bool = false,
+    /// What the app asked for last.
+    wants_maximized: bool = false,
     /// The part of its image that the last frame uses, in pixels.
     part: ?Size = null,
     /// The same for the one before, which is what is seen if the last one gets lost.
@@ -458,6 +524,20 @@ const WindowSurface = struct {
         surface.toplevel.?.setListener(*WindowSurface, on_toplevel, surface);
         surface.toplevel.?.setTitle(options.title);
         surface.toplevel.?.setAppId(options.app_id);
+        surface.size_free = options.size;
+        const least = options.size_min;
+        if (least.width > 0 or least.height > 0) {
+            surface.toplevel.?.setMinSize(whole(least.width), whole(least.height));
+        }
+        // Without somebody to ask, nobody else draws it.
+        surface.state.has_title_bar = false;
+        // Some desktops answer that they draw it to whoever asks, also for the one of the app. The
+        // protocol leaves it to the app when it does not ask.
+        if (options.title_bar == .app) return;
+        const manager = surface.owner.decorations orelse return;
+        surface.decoration = try manager.getToplevelDecoration(surface.toplevel.?);
+        surface.decoration.?.setListener(*WindowSurface, on_decoration, surface);
+        surface.decoration.?.setMode(.server_side);
     }
 
     fn init_layer(surface: *WindowSurface, layer: Layer, name: [*:0]const u8) !void {
@@ -484,6 +564,7 @@ const WindowSurface = struct {
         if (surface.frame) |frame| frame.destroy();
         surface.popups.deinit();
         if (surface.layer_surface) |layer_surface| layer_surface.destroy();
+        if (surface.decoration) |decoration| decoration.destroy();
         if (surface.toplevel) |toplevel| toplevel.destroy();
         if (surface.xdg_surface) |xdg_surface| xdg_surface.destroy();
         if (surface.scale) |scale| scale.destroy();
@@ -499,8 +580,20 @@ const WindowSurface = struct {
                 .height = scaled(surface.size.height, surface.scale_120),
             },
             .scale_120 = surface.scale_120,
+            .state = surface.state_now(),
         };
         return asked.bounded().?;
+    }
+
+    fn state_now(surface: *const WindowSurface) stdx.WindowState {
+        var state = surface.state;
+        // Hyprland says of all its windows that they are tiled and maximized. There only what was
+        // asked for tells them apart, or the app could never ask to maximize one.
+        if (surface.is_tiled) state.is_maximized = state.is_maximized and surface.wants_maximized;
+        const is_held = state.is_maximized or state.is_full_screen or
+            surface.is_tiled or surface.is_fixed;
+        state.has_own_edges = surface.toplevel != null and !state.has_title_bar and !is_held;
+        return state;
     }
 
     /// It tells the newest size, which the app may not have taken from the queue yet. Then the
@@ -592,11 +685,39 @@ const WindowSurface = struct {
     fn on_toplevel(_: *xdg.Toplevel, event: xdg.Toplevel.Event, surface: *WindowSurface) void {
         switch (event) {
             .configure => |configure| {
-                // Zero means that the app chooses.
+                const state = &surface.state;
+                const was_large = state.is_maximized or state.is_full_screen;
+                state.is_maximized = false;
+                state.is_full_screen = false;
+                var tiled_edges: u32 = 0;
+                for (configure.states.slice(xdg.Toplevel.State)) |each| switch (each) {
+                    .maximized => state.is_maximized = true,
+                    .fullscreen => state.is_full_screen = true,
+                    .tiled_left, .tiled_right, .tiled_top, .tiled_bottom => tiled_edges += 1,
+                    else => {},
+                };
+                surface.is_tiled = tiled_edges == 4;
+                const is_large = state.is_maximized or state.is_full_screen;
+                // Zero means that the app chooses: the size of before, if it was larger than that.
+                if (was_large and !is_large) surface.size = surface.size_free;
                 if (configure.width > 0) surface.size.width = @intCast(configure.width);
                 if (configure.height > 0) surface.size.height = @intCast(configure.height);
+                if (!is_large) surface.size_free = surface.size;
             },
             .close => surface.mark_closed(),
+        }
+    }
+
+    /// Takes effect with the `configure` of the surface too.
+    fn on_decoration(
+        _: *zxdg.ToplevelDecorationV1,
+        event: zxdg.ToplevelDecorationV1.Event,
+        surface: *WindowSurface,
+    ) void {
+        switch (event) {
+            .configure => |configure| {
+                surface.state.has_title_bar = configure.mode == .server_side;
+            },
         }
     }
 
@@ -638,6 +759,17 @@ fn show_part(viewport: *wp.Viewport, part: Size) void {
     const width: wl.Fixed = .fromInt(@intCast(part.width));
     const height: wl.Fixed = .fromInt(@intCast(part.height));
     viewport.setSource(.fromInt(0), .fromInt(0), width, height);
+}
+
+fn wayland_edge(edge: stdx.WindowEdge) xdg.Toplevel.ResizeEdge {
+    return switch (edge) {
+        inline else => |each| @field(xdg.Toplevel.ResizeEdge, @tagName(each)),
+    };
+}
+
+/// An app may ask for more than any screen has.
+fn whole(length: u32) i32 {
+    return @intCast(@min(length, Geometry.side_max));
 }
 
 /// The compositor chooses both numbers, so their product may not fit in 32 bits.

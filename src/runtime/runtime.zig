@@ -73,6 +73,10 @@ pub const Options = struct {
     /// the protocol for it `init` gives `LayerShellMissing`, and without the screen that it names,
     /// `OutputMissing`. When its screen goes away `run` returns, as for a window that was closed.
     layer: ?platform.Layer = null,
+    /// Who draws the title bar of the first window, where the desktop can.
+    title_bar: stdx.TitleBarBy = .desktop,
+    /// The user cannot make it smaller. Zero for no limit.
+    size_min: platform.Size = .{ .width = 0, .height = 0 },
     background: scene.Color = .{ .red = 24, .green = 24, .blue = 37 },
     limits: Limits = .{},
     /// Needs the Khronos validation layer to be installed.
@@ -157,6 +161,8 @@ pub const App = struct {
             .app_id = options.app_id,
             .size = options.size,
             .layer = options.layer,
+            .title_bar = options.title_bar,
+            .size_min = options.size_min,
             .clipboard = &app.clipboard_memory,
         });
         errdefer app.window.deinit();
@@ -241,6 +247,7 @@ pub const App = struct {
             .context = app,
             .open = &open_window,
             .close = &close_window,
+            .control = &control_window,
         });
         try app.loop.run(view);
     }
@@ -256,6 +263,8 @@ pub const App = struct {
             .app_id = app.app_id,
             .size = options.size,
             .dialog = options.dialog,
+            .title_bar = options.title_bar,
+            .size_min = options.size_min,
         }) catch |failure| {
             std.log.warn("the desktop did not open window {d}: {t}", .{ which, failure });
             return error.OpenFailed;
@@ -284,6 +293,11 @@ pub const App = struct {
     fn close_window(context: *anyopaque, which: u8) void {
         const app: *App = @ptrCast(@alignCast(context));
         if (app.loop.is_open(which)) app.loop.close(which);
+    }
+
+    fn control_window(context: *anyopaque, which: u8, command: stdx.WindowCommand) void {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.window.control(which, command);
     }
 
     /// The target goes before its surface, and its glyphs stay for the next time.

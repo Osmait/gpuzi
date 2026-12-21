@@ -20,6 +20,8 @@ pub const Geometry = struct {
     size: Size,
     /// How many 120ths of a pixel a unit of the app takes: 120 is 1x and 180 is 1.5x.
     scale_120: u32,
+    /// How the desktop shows it, which it says with the size.
+    state: stdx.WindowState = .{},
 
     /// Larger than any screen. The graphics card may allow less.
     pub const side_max = 16_384;
@@ -35,6 +37,7 @@ pub const Geometry = struct {
                 .height = @min(geometry.size.height, side_max),
             },
             .scale_120 = @min(geometry.scale_120, scale_120_max),
+            .state = geometry.state,
         };
     }
 };

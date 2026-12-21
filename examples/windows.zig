@@ -1,7 +1,10 @@
 //! Two windows of one app (ADR 0041). The first one counts and opens the second, which shows the
 //! same count, adds to it, and closes itself. Closing the first one ends the app.
 //!
-//! windows [--validation]
+//! Each one has a title bar of its own, seen where the desktop draws none, such as GNOME. With
+//! `--own-title-bar` the first one always shows it.
+//!
+//! windows [--validation] [--own-title-bar]
 
 const std = @import("std");
 const gpuzi = @import("gpuzi");
@@ -38,6 +41,7 @@ const Main = struct {
         more: gpuzi.Entity(gpuzi.Button),
         open: gpuzi.Entity(gpuzi.Button),
         details: gpuzi.Entity(Details),
+        bar: gpuzi.Entity(gpuzi.TitleBar),
         is_open: bool = false,
     },
 
@@ -52,7 +56,7 @@ const Main = struct {
             context.open_window(1, first.state.details, .{
                 .title = "gpuzi details",
                 .width = 260,
-                .height = 200,
+                .height = 234,
             });
         }
         first.state.is_open = !first.state.is_open;
@@ -67,6 +71,9 @@ const Main = struct {
 
     pub fn describe(first: *const Main, _: *const Context, builder: *gpuzi.Builder) !void {
         const state = &first.state;
+        try builder.open(.{});
+        defer builder.close();
+        try builder.leaf(.{ .view = state.bar.view() });
         try builder.open(.{ .style = .{ .padding = .all(24), .gap = 14, .align_items = .start } });
         try builder.leaf(label("Main window"));
         try builder.leaf(.{ .view = state.count.view() });
@@ -91,6 +98,7 @@ const Details = struct {
         count: gpuzi.Entity(Count),
         more: gpuzi.Entity(gpuzi.Button),
         close: gpuzi.Entity(gpuzi.Button),
+        bar: gpuzi.Entity(gpuzi.TitleBar),
         /// Which hears that it closed.
         main: ?gpuzi.Entity(Main) = null,
     },
@@ -109,6 +117,9 @@ const Details = struct {
 
     pub fn describe(details: *const Details, _: *const Context, builder: *gpuzi.Builder) !void {
         const state = &details.state;
+        try builder.open(.{});
+        defer builder.close();
+        try builder.leaf(.{ .view = state.bar.view() });
         try builder.open(.{ .style = .{ .padding = .all(20), .gap = 12, .align_items = .start } });
         try builder.leaf(label("Second window"));
         try builder.leaf(.{ .view = state.count.view() });
@@ -122,10 +133,23 @@ const Details = struct {
 
 pub fn main(init: std.process.Init) !void {
     const words = try init.minimal.args.toSlice(init.arena.allocator());
-    const validation = words.len > 1 and std.mem.eql(u8, words[1], "--validation");
-    if (words.len > 1 and !validation) return error.UnknownFlag;
+    var validation = false;
+    var title_bar: gpuzi.TitleBarBy = .desktop;
+    for (words[1..]) |word| {
+        if (std.mem.eql(u8, word, "--validation")) {
+            validation = true;
+        } else if (std.mem.eql(u8, word, "--own-title-bar")) {
+            title_bar = .app;
+        } else return error.UnknownFlag;
+    }
     var ui: gpuzi.Ui = try .init(init.gpa, .{
-        .entities = &.{ .of(Main, 1), .of(Details, 1), .of(Count, 1), .of(gpuzi.Button, 4) },
+        .entities = &.{
+            .of(Main, 1),
+            .of(Details, 1),
+            .of(Count, 1),
+            .of(gpuzi.Button, 4),
+            .of(gpuzi.TitleBar, 2),
+        },
         .windows = 2,
     });
     defer ui.deinit(init.gpa);
@@ -135,12 +159,14 @@ pub fn main(init: std.process.Init) !void {
         .count = count,
         .more = try store.create(gpuzi.Button, .{ .data = .{ .label = "Add one" } }),
         .close = try store.create(gpuzi.Button, .{ .data = .{ .label = "Close" } }),
+        .bar = try store.create(gpuzi.TitleBar, .{ .data = .{ .title = "gpuzi details" } }),
     } });
     const main_view = try store.create(Main, .{ .state = .{
         .count = count,
         .more = try store.create(gpuzi.Button, .{ .data = .{ .label = "Add one" } }),
         .open = try store.create(gpuzi.Button, .{ .data = .{ .label = "Other window" } }),
         .details = details,
+        .bar = try store.create(gpuzi.TitleBar, .{ .data = .{ .title = "gpuzi windows" } }),
     } });
     tie(store, main_view, details);
     ui.show(main_view);
@@ -150,7 +176,9 @@ pub fn main(init: std.process.Init) !void {
     try app.init(init.gpa, .{
         .title = "gpuzi windows",
         .app_id = "dev.gpuzi.windows",
-        .size = .{ .width = 320, .height = 220 },
+        .size = .{ .width = 320, .height = 254 },
+        .title_bar = title_bar,
+        .size_min = .{ .width = 260, .height = 200 },
         .background = background,
         .validation = validation,
         .complaints = &complaints,

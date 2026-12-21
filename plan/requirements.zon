@@ -388,11 +388,9 @@
             "simulation.scroll.both_axes",
             "test.runtime.bars: a wheel with shift goes sideways, and a bar is dragged without a click",
         } } },
-        .{ .id = "U14", .verification = .{ .pending = .{
-            .phase = 8,
-            .checks = .{
-                "windows.controls",
-            },
+        .{ .id = "U14", .verification = .{ .automatic = .{
+            "windows.controls",
+            "golden.title_bar",
         } } },
         .{ .id = "U15", .verification = .{ .pending = .{
             .phase = 8,

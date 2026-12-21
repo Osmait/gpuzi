@@ -10,6 +10,10 @@ pub const Modifiers = @import("stroke.zig").Modifiers;
 pub const Prng = @import("prng.zig").Prng;
 pub const Stroke = @import("stroke.zig").Stroke;
 pub const Symbol = @import("stroke.zig").Symbol;
+pub const TitleBarBy = @import("window.zig").TitleBarBy;
+pub const WindowCommand = @import("window.zig").WindowCommand;
+pub const WindowEdge = @import("window.zig").WindowEdge;
+pub const WindowState = @import("window.zig").WindowState;
 pub const assert = @import("assert.zig").assert;
 pub const fitting = @import("composed.zig").fitting;
 pub const zlib = @import("zlib.zig");
@@ -23,5 +27,6 @@ test {
     _ = @import("pool.zig");
     _ = @import("prng.zig");
     _ = @import("stroke.zig");
+    _ = @import("window.zig");
     _ = @import("zlib.zig");
 }

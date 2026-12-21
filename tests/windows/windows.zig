@@ -7,6 +7,8 @@
 
 const std = @import("std");
 const core = @import("core");
+const elements = @import("elements");
+const files = @import("test_fonts");
 const ledger = @import("ledger");
 const platform = @import("platform");
 const runtime = @import("runtime");
@@ -223,6 +225,18 @@ fn enter(x: f32, y: f32) platform.Input {
 }
 
 const Failure = error{
+    NotMaximized,
+    NotRestored,
+    StateNotShown,
+    TitleNotChanged,
+    NotMinimized,
+    MovedTooSoon,
+    NotMoved,
+    NotPulled,
+    EdgeAlsoClicked,
+    MenuNotShown,
+    ButtonMovedTheWindow,
+    BarWhereTheDesktopHasOne,
     ClickInTheOtherWindow,
     ChangeNotInBothWindows,
     KeyInTheOtherWindow,
@@ -313,6 +327,170 @@ fn open_and_close(case: *Case) !void {
     try expect(case.app.frames_in[2] == shut_frames, error.NotClosedByTheApp);
 }
 
+/// An app with its own title bar, over a box that a click paints and that renames the window.
+const Framed = struct {
+    const Context = core.Context(Framed);
+
+    state: struct { bar: core.Entity(elements.TitleBar), clicks: u32 = 0 },
+
+    pub fn rename(framed: *Framed, context: *Context) void {
+        framed.state.clicks += 1;
+        context.ask_window_in(0, .{ .title = "renamed" });
+        context.notify();
+    }
+
+    pub fn describe(framed: *const Framed, context: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{});
+        try builder.leaf(.{ .view = framed.state.bar.view() });
+        // As wide as the window, and it says how the window is.
+        const is_maximized = context.window_state().is_maximized;
+        try builder.leaf(.{
+            .style = .{ .grow = 1 },
+            .fill = .{ .red = if (is_maximized) 200 else 100, .green = 0, .blue = mark },
+            .on_click = context.on(.rename),
+        });
+        builder.close();
+    }
+};
+
+const FramedCase = struct {
+    ui: runtime.Ui,
+    app: runtime.HeadlessApp,
+    page: core.Entity(Framed),
+    time_ns: u64 = 0,
+
+    const size: platform.Size = .{ .width = 300, .height = 200 };
+    const screen: platform.Size = .{ .width = 800, .height = 600 };
+
+    fn init(case: *FramedCase, allocator: std.mem.Allocator, has_title_bars: bool) !void {
+        case.time_ns = 0;
+        case.ui = try .init(allocator, .{
+            .entities = &.{ .of(Framed, 1), .of(elements.TitleBar, 1) },
+            .limits = .{ .nodes = 32, .keys = 8 },
+            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        });
+        errdefer case.ui.deinit(allocator);
+        const bar = try case.ui.store.create(elements.TitleBar, .{ .data = .{ .title = "" } });
+        case.page = try case.ui.store.create(Framed, .{ .state = .{ .bar = bar } });
+        case.ui.show(case.page);
+        case.app = try .init(allocator, .{
+            .size = size,
+            .screen = screen,
+            .has_title_bars = has_title_bars,
+        });
+    }
+
+    fn deinit(case: *FramedCase, allocator: std.mem.Allocator) void {
+        case.app.deinit(allocator);
+        case.ui.deinit(allocator);
+    }
+
+    /// Returns what the app asked of the desktop meanwhile.
+    fn run(case: *FramedCase, inputs: []const platform.Input) ![]const runtime.HeadlessApp.Asked {
+        var script: [32]platform.Moment = undefined;
+        for (script[0 .. inputs.len + 4], 0..) |*moment, index| {
+            case.time_ns += 10 * std.time.ns_per_ms;
+            moment.* = .{ .time_ns = case.time_ns };
+            if (index < inputs.len) moment.event = .{ .input = inputs[index] };
+        }
+        try case.app.run(case.ui.view(), script[0 .. inputs.len + 4]);
+        // Far enough that the next press is not the second one of these.
+        case.time_ns += std.time.ns_per_s;
+        return case.app.commands[0..case.app.command_count];
+    }
+
+    /// The box under the bar in the last frame: how wide it is and what it says.
+    fn box(case: *const FramedCase) ?scene.Primitive {
+        for (case.app.shown()) |primitive| {
+            if (primitive.color.blue == mark and primitive.color.green == 0) return primitive;
+        }
+        return null;
+    }
+};
+
+fn move(x: f32, y: f32) platform.Input {
+    return .{ .pointer_moved = .{ .x = x, .y = y } };
+}
+
+fn is_same(asked: stdx.WindowCommand, wanted: stdx.WindowCommand) bool {
+    return std.meta.eql(asked, wanted);
+}
+
+fn check_controls(allocator: std.mem.Allocator) !void {
+    var case: FramedCase = undefined;
+    try case.init(allocator, false);
+    defer case.deinit(allocator);
+    const bar_y: f32 = elements.TitleBar.height / 2;
+    const button_width: f32 = elements.TitleBar.height + 4;
+    const right: f32 = FramedCase.size.width;
+    const right_large: f32 = FramedCase.screen.width;
+    // Pressed twice in the same place, the window takes the whole screen, and the view that shows
+    // how the window is changes in the same frame as its size.
+    const twice = [_]platform.Input{ enter(50, bar_y), press, release, press, release };
+    const large = try case.run(&twice);
+    try expect(large.len == 1, error.NotMaximized);
+    try expect(is_same(large[0].what, .{ .maximize = true }), error.NotMaximized);
+    const box = case.box() orelse return error.StateNotShown;
+    try expect(box.bounds[2] == FramedCase.screen.width, error.NotMaximized);
+    try expect(box.color.red == 200, error.StateNotShown);
+    // And back, with the button of the bar, in the same run: each run opens the window again.
+    const both = try case.run(&(twice ++ [_]platform.Input{
+        move(right_large - 1.5 * button_width, bar_y), press, release,
+    }));
+    try expect(both.len == 2 and is_same(both[1].what, .{ .maximize = false }), error.NotRestored);
+    const small = case.box() orelse return error.NotRestored;
+    try expect(small.bounds[2] == right and small.color.red == 100, error.NotRestored);
+    // A little is the hand that shakes, and more than that pulls the window, once.
+    const still = try case.run(&.{ enter(50, bar_y), press, move(52, bar_y), release });
+    try expect(still.len == 0, error.MovedTooSoon);
+    const pulled = try case.run(&.{
+        enter(50, bar_y), press, move(60, bar_y), move(90, bar_y), release,
+    });
+    try expect(pulled.len == 1 and pulled[0].what == .move, error.NotMoved);
+    // A press on a button of the bar does not pull the window, wherever it goes then.
+    const minimize_x = right - 2.5 * button_width;
+    const missed = try case.run(&.{ enter(minimize_x, bar_y), press, move(50, bar_y), release });
+    try expect(missed.len == 0, error.ButtonMovedTheWindow);
+    const minimized = try case.run(&.{ enter(minimize_x, bar_y), press, release });
+    try expect(minimized.len == 1 and minimized[0].what == .minimize, error.NotMinimized);
+    try check_edges(&case);
+    // Where the desktop has its own bar there is none of the app, and the edges are not its own.
+    var other: FramedCase = undefined;
+    try other.init(allocator, true);
+    defer other.deinit(allocator);
+    const none = try other.run(&.{ enter(right - 1, bar_y), press, release });
+    try expect(none.len == 1 and none[0].what == .title, error.BarWhereTheDesktopHasOne);
+}
+
+fn check_edges(case: *FramedCase) !void {
+    const right: f32 = FramedCase.size.width;
+    const bottom: f32 = FramedCase.size.height;
+    const clicks = case.ui.store.read(case.page).?.state.clicks;
+    const Edge = struct { x: f32, y: f32, edge: stdx.WindowEdge };
+    for ([_]Edge{
+        .{ .x = 100, .y = 1, .edge = .top },
+        .{ .x = 100, .y = bottom - 1, .edge = .bottom },
+        .{ .x = 1, .y = 100, .edge = .left },
+        .{ .x = right - 1, .y = 100, .edge = .right },
+        .{ .x = 10, .y = 1, .edge = .top_left },
+        .{ .x = right - 1, .y = 10, .edge = .top_right },
+        .{ .x = 1, .y = bottom - 10, .edge = .bottom_left },
+        .{ .x = right - 10, .y = bottom - 1, .edge = .bottom_right },
+    }) |each| {
+        const asked = try case.run(&.{ enter(each.x, each.y), press, release });
+        const wanted: stdx.WindowCommand = .{ .pull = each.edge };
+        try expect(asked.len == 1 and is_same(asked[0].what, wanted), error.NotPulled);
+    }
+    const now = case.ui.store.read(case.page).?.state.clicks;
+    try expect(now == clicks, error.EdgeAlsoClicked);
+    const menu = try case.run(&.{ enter(50, 17), .{ .button_pressed = .right } });
+    const wanted: stdx.WindowCommand = .{ .show_menu = .{ 50, 17 } };
+    try expect(menu.len == 1 and is_same(menu[0].what, wanted), error.MenuNotShown);
+    const renamed = try case.run(&.{ enter(100, 100), press, release });
+    try expect(renamed.len == 1 and renamed[0].what == .title, error.TitleNotChanged);
+    try expect(std.mem.eql(u8, renamed[0].what.title, "renamed"), error.TitleNotChanged);
+}
+
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const words = try init.minimal.args.toSlice(arena);
@@ -325,7 +503,12 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("windows: {s}\n", .{@errorName(failure)});
         return failure;
     };
+    check_controls(debug.allocator()) catch |failure| {
+        std.debug.print("windows: controls: {s}\n", .{@errorName(failure)});
+        return failure;
+    };
     if (debug.deinit() == .leak) return error.MemoryLeaked;
     std.debug.print("windows: each window hears its own input, shares changes and rests\n", .{});
-    if (ledger_path) |path| try ledger.write(init.io, path, &.{"windows.script"});
+    const checks = [_][]const u8{ "windows.script", "windows.controls" };
+    if (ledger_path) |path| try ledger.write(init.io, path, &checks);
 }

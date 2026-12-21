@@ -10,7 +10,7 @@ const stdx = @import("stdx");
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 4;
+pub const version = 5;
 const magic = "gpuzi recording\n";
 
 /// What became of the frame at the end of a turn of the loop.
@@ -241,6 +241,11 @@ pub const Recording = struct {
         recording.put(u32, geometry.size.width);
         recording.put(u32, geometry.size.height);
         recording.put(u32, geometry.scale_120);
+        const state = geometry.state;
+        recording.put(u8, @intFromBool(state.is_maximized));
+        recording.put(u8, @intFromBool(state.is_full_screen));
+        recording.put(u8, @intFromBool(state.has_title_bar));
+        recording.put(u8, @intFromBool(state.has_own_edges));
     }
 
     fn put_point(recording: *Recording, point: platform.Point) void {
@@ -424,6 +429,12 @@ pub const Reader = struct {
         const found: platform.Geometry = .{
             .size = .{ .width = try reader.int(u32), .height = try reader.int(u32) },
             .scale_120 = try reader.int(u32),
+            .state = .{
+                .is_maximized = try reader.flag(),
+                .is_full_screen = try reader.flag(),
+                .has_title_bar = try reader.flag(),
+                .has_own_edges = try reader.flag(),
+            },
         };
         const bounded = found.bounded() orelse return error.Broken;
         return if (std.meta.eql(found, bounded)) found else error.Broken;

@@ -61,6 +61,10 @@ pub const Ui = struct {
     dragging: ?core.ElementId = null,
     /// The bar of something that scrolls, while the button holds it.
     thumb: ?core.GrabbedThumb = null,
+    /// Where the button went down on a title bar, until the pointer moves enough to pull it.
+    grip: ?platform.Point = null,
+    /// How the desktop shows each window, as it was drawn last.
+    window_states: [windows_max]stdx.WindowState = @splat(.{}),
     /// Where the floats of the last scene of each window are in what it drew, for the popups
     /// (ADR 0038).
     float_ranges: [windows_max][platform.popups_max]loop_zig.Float = undefined,
@@ -278,6 +282,8 @@ pub const Ui = struct {
                     .title = asked.title,
                     .size = size,
                     .dialog = asked.dialog,
+                    .title_bar = asked.title_bar,
+                    .size_min = .{ .width = asked.size_min[0], .height = asked.size_min[1] },
                 };
                 opener.open(opener.context, window, options) catch |failure| {
                     std.log.warn("window {d} did not open: {t}", .{ window, failure });
@@ -289,7 +295,14 @@ pub const Ui = struct {
                 const opener = ui.opener orelse continue;
                 opener.close(opener.context, window);
             },
+            .command => |command| ui.control(command.window orelse ui.at, command.what),
         };
+    }
+
+    fn control(ui: *Ui, window: u8, command: stdx.WindowCommand) void {
+        assert(window < windows_max);
+        const opener = ui.opener orelse return;
+        opener.control(opener.context, window, command);
     }
 
     fn changed(context: *anyopaque) u8 {
@@ -317,7 +330,14 @@ pub const Ui = struct {
 
     fn pointer_shape(context: *anyopaque, window: u8) stdx.PointerShape {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        return ui.frame_of(window).pointer_shape();
+        const frame = ui.frame_of(window);
+        if (frame.pointer) |at| if (ui.edge_at(window, at.x, at.y)) |edge| return switch (edge) {
+            .top, .bottom => .ns_resize,
+            .left, .right => .ew_resize,
+            .top_left, .bottom_right => .nwse_resize,
+            .top_right, .bottom_left => .nesw_resize,
+        };
+        return frame.pointer_shape();
     }
 
     fn is_private(context: *anyopaque) bool {
@@ -362,6 +382,12 @@ pub const Ui = struct {
             .height = @as(f32, @floatFromInt(drawn.geometry.size.height)) / scale,
         });
         ui.store.wake_moving();
+        const state = drawn.geometry.state;
+        if (!std.meta.eql(ui.window_states[window], state)) {
+            ui.window_states[window] = state;
+            ui.store.wake_window_readers();
+        }
+        ui.store.window_state = state;
         ui.take_marks();
         var result = frame.build(ui.store.source());
         if (result == .refused) {
@@ -405,7 +431,7 @@ pub const Ui = struct {
             };
         }
         // Soon, the letters that did not arrive will be there. What moves wants the next frame.
-        const wants_more = is_late or frame.has_changed or ui.store.moving_count > 0;
+        const wants_more = is_late or frame.has_changed or ui.store.moving.count > 0;
         return if (wants_more) .animate else .rest;
     }
 
@@ -569,6 +595,7 @@ pub const Ui = struct {
         ui.at = event.window;
         ui.focus_window = event.state.focus_window;
         ui.store.modifiers = event.state.modifiers;
+        ui.store.window_state = ui.window_states[event.window];
         defer ui.store.modifiers = .{};
         ui.here().hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
         switch (event.input) {
@@ -581,12 +608,21 @@ pub const Ui = struct {
             .button_released => |button| if (button == .left) {
                 ui.pointing = null;
                 ui.thumb = null;
+                ui.grip = null;
                 if (event.state.pointer) |point| ui.drag(point, .release);
                 ui.dragging = null;
                 ui.release(event.state);
             },
             .pointer_moved => |point| {
                 if (ui.thumb) |thumb| ui.here().drag_thumb(thumb, point.x, point.y);
+                if (ui.grip) |grip| {
+                    const is_pull = @abs(point.x - grip.x) > pull_min or
+                        @abs(point.y - grip.y) > pull_min;
+                    if (is_pull) {
+                        ui.grip = null;
+                        ui.control(ui.at, .move);
+                    }
+                }
                 if (ui.pointing) |id| {
                     ui.point_text(id, point, .{ .offset = 0, .what = .drag, .extends = true });
                 }
@@ -598,6 +634,7 @@ pub const Ui = struct {
                 ui.pointing = null;
                 ui.dragging = null;
                 ui.thumb = null;
+                ui.grip = null;
                 if (event.input == .reset) ui.here().end_composition();
             },
             .focus_lost => {
@@ -622,8 +659,13 @@ pub const Ui = struct {
     }
 
     fn press_left(ui: *Ui, event: InputEvent) void {
-        ui.pressed = ui.handler_at(event.state);
+        ui.pressed = null;
         const point = event.state.pointer orelse return;
+        // Over whatever is painted there, or the window could not be pulled from that side.
+        if (ui.edge_at(ui.at, point.x, point.y)) |edge| {
+            return ui.control(ui.at, .{ .pull = edge });
+        }
+        ui.pressed = ui.handler_at(event.state);
         // It is of the window, so the focus stays where it was.
         ui.thumb = ui.here().thumb_at(point.x, point.y);
         if (ui.thumb != null) return;
@@ -633,6 +675,38 @@ pub const Ui = struct {
         ui.dragging = null;
         if (ui.pointing == null) ui.dragging = ui.here().dragged_at(point.x, point.y);
         ui.drag(point, .press);
+        const is_taken = ui.pressed != null or ui.pointing != null or ui.dragging != null;
+        ui.grip = null;
+        if (is_taken or !ui.here().moves_window(point.x, point.y)) return;
+        if (ui.last_press.count == 2) {
+            ui.control(ui.at, .{ .maximize = !ui.window_states[ui.at].is_maximized });
+        } else {
+            // Not yet: a window that starts to move takes the second press of a double one.
+            ui.grip = point;
+        }
+    }
+
+    /// The edge or the corner of the window that is at a point, when pulling it is up to the app.
+    fn edge_at(ui: *Ui, window: u8, x: f32, y: f32) ?stdx.WindowEdge {
+        if (!ui.window_states[window].has_own_edges) return null;
+        const size = ui.frame_of(window).window;
+        const thickness = 5;
+        // Corners reach further along the edges, or nobody would hit one.
+        const corner = 14;
+        const is_near = x < thickness or y < thickness or
+            x >= size.width - thickness or y >= size.height - thickness;
+        if (!is_near) return null;
+        const is_left = x < corner;
+        const is_right = x >= size.width - corner;
+        if (y < corner) return if (is_left) .top_left else if (is_right) .top_right else top: {
+            break :top if (y < thickness) .top else null;
+        };
+        if (y >= size.height - corner) {
+            if (is_left) return .bottom_left;
+            if (is_right) return .bottom_right;
+            return if (y >= size.height - thickness) .bottom else null;
+        }
+        return if (x < thickness) .left else .right;
     }
 
     fn press_other(ui: *Ui, button: platform.Button, state: *const platform.InputState) void {
@@ -645,7 +719,10 @@ pub const Ui = struct {
             .extra, .forward => .forward,
             else => .other,
         };
-        const handler = ui.here().press(point.x, point.y, what) orelse return;
+        const handler = ui.here().press(point.x, point.y, what) orelse {
+            if (what != .right or !ui.here().moves_window(point.x, point.y)) return;
+            return ui.control(ui.at, .{ .show_menu = .{ whole(point.x), whole(point.y) } });
+        };
         _ = ui.store.dispatch(handler);
     }
 
@@ -768,6 +845,9 @@ pub const Ui = struct {
         return ui.here().resolve(point.x, point.y);
     }
 };
+
+/// How far a title bar is pulled before the window moves with it.
+const pull_min = 4;
 
 /// Far away is as good as outside of the window.
 fn whole(length: f32) i32 {

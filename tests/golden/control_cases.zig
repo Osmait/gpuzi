@@ -7,6 +7,7 @@ const files = @import("test_fonts");
 const gpu = @import("gpu");
 const runtime = @import("runtime");
 const scene = @import("scene");
+const stdx = @import("stdx");
 const text = @import("text");
 const Case = @import("glyph_cases.zig").Case;
 const cases = @import("cases.zig");
@@ -114,12 +115,23 @@ fn controls(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
 }
 
 pub fn draw(ui: *runtime.Ui, target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
+    return draw_as(ui, .{}, target, glyphs);
+}
+
+/// The same in a window that the desktop shows in another way.
+pub fn draw_as(
+    ui: *runtime.Ui,
+    state: stdx.WindowState,
+    target: *scene.Scene,
+    glyphs: *gpu.Glyphs,
+) !void {
     const view = ui.view();
     const wish = try view.draw(view.context, .{
         .time_ns = 0,
         .geometry = .{
             .size = .{ .width = cases.width, .height = cases.height },
             .scale_120 = 120,
+            .state = state,
         },
         .glyphs = glyphs,
     }, target);

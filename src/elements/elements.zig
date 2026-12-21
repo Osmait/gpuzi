@@ -25,6 +25,7 @@ pub const TextAction = @import("text_field.zig").TextAction;
 pub const TextArea = @import("text_field.zig").TextArea;
 pub const TextField = @import("text_field.zig").TextField;
 pub const Theme = @import("controls.zig").Theme;
+pub const TitleBar = @import("title_bar.zig").TitleBar;
 pub const control_shortcuts = @import("controls.zig").shortcuts;
 pub const controls_key = @import("controls.zig").key;
 pub const area_shortcuts = @import("text_field.zig").area_shortcuts;
@@ -36,4 +37,5 @@ test {
     _ = @import("line.zig");
     _ = @import("menus.zig");
     _ = @import("text_field.zig");
+    _ = @import("title_bar.zig");
 }

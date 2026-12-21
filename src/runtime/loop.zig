@@ -103,8 +103,8 @@ pub const View = struct {
     /// A window that is not the first one was closed, because the user asked. Closing the first
     /// one ends `run`. Null when the app has one window.
     closed: ?*const fn (*anyopaque, u8) Reaction = null,
-    /// Called when the app starts to run, with what opens and closes its other windows. Null
-    /// when the app has one window.
+    /// Called when the app starts to run, with what opens, closes and controls its windows. Null
+    /// for an app that does none of it.
     windows: ?*const fn (*anyopaque, Opener) void = null,
 };
 
@@ -115,6 +115,8 @@ pub const Opener = struct {
     /// queue, and its first frame follows.
     open: *const fn (*anyopaque, u8, WindowOptions) OpenError!void,
     close: *const fn (*anyopaque, u8) void,
+    /// For any window, also the first one. What cannot be done is not.
+    control: *const fn (*anyopaque, u8, stdx.WindowCommand) void,
 };
 
 pub const WindowOptions = struct {
@@ -124,6 +126,8 @@ pub const WindowOptions = struct {
     size: platform.Size,
     /// Over the first window, as `core.WindowAsked.dialog` says.
     dialog: bool = false,
+    title_bar: stdx.TitleBarBy = .desktop,
+    size_min: platform.Size = .{ .width = 0, .height = 0 },
 };
 
 /// The window is not there, and the app goes on with the others.

@@ -1100,6 +1100,22 @@ pub const Frame = struct {
         return handler;
     }
 
+    /// Whether the window is pulled from here: the element under the point, or one around it, says
+    /// so.
+    pub fn moves_window(frame: *const Frame, x: f32, y: f32) bool {
+        const area = frame.area_at(x, y) orelse return false;
+        const stops = frame.stops_shown();
+        var index = area.stop;
+        while (index != none) : (index = stops[index].outer) {
+            // Those around come before in the list, so this ends.
+            assert(stops[index].outer == none or stops[index].outer < index);
+            const node = frame.node_of(stops[index].id) orelse continue;
+            const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
+            if (keys.moves_window) return true;
+        }
+        return false;
+    }
+
     /// Who hears a button that is not the left one: the closest element that asks, from the one
     /// under the point outwards.
     pub fn press(frame: *const Frame, x: f32, y: f32, button: Pressed.Button) ?Handler {

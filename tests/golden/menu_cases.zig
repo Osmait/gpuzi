@@ -1,4 +1,5 @@
-//! A menu with one inside it, as they are after resting on an entry, and the text of a tooltip.
+//! A menu with one inside it, as they are after resting on an entry, and the text of a tooltip. And
+//! the title bar of a window whose title does not fit.
 
 const std = @import("std");
 const core = @import("core");
@@ -13,6 +14,7 @@ const theme = control_cases.theme;
 
 pub const all = [_]Case{
     .{ .name = "menus", .build = menus },
+    .{ .name = "title_bar", .build = title_bar },
 };
 
 const more: []const elements.MenuEntry = &.{
@@ -110,4 +112,44 @@ fn menus(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
         }),
     } }));
     try control_cases.draw(&ui, target, glyphs);
+}
+
+/// Two of them, as in a window and in a dialog.
+const Framed = struct {
+    state: struct { bars: [2]core.Entity(elements.TitleBar) },
+
+    pub fn describe(
+        framed: *const Framed,
+        _: *const core.Context(Framed),
+        builder: *core.Builder,
+    ) !void {
+        try builder.open(.{ .style = .{ .gap = 20 } });
+        for (framed.state.bars) |bar| try builder.leaf(.{ .view = bar.view() });
+        builder.close();
+    }
+};
+
+fn title_bar(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
+    const gpa = std.heap.page_allocator;
+    var nothing: u8 = 0;
+    var ui: runtime.Ui = try .init(gpa, .{
+        .entities = &.{ .of(Framed, 1), .of(elements.TitleBar, 2) },
+        .limits = .{ .nodes = 32, .glyphs = 256 },
+        .fonts = .{ .source = .{
+            .context = &nothing,
+            .find = &control_cases.find,
+            .load = &control_cases.load,
+        } },
+    });
+    defer ui.deinit(gpa);
+    const long: elements.TitleBar.Data = .{ .title = "Notes of today", .theme = theme };
+    const short: elements.TitleBar.Data = .{ .title = "Ask", .theme = theme };
+    ui.show(try ui.store.create(Framed, .{ .state = .{ .bars = .{
+        try ui.store.create(elements.TitleBar, .{ .data = long }),
+        try ui.store.create(elements.TitleBar, .{
+            .state = .{ .only_closes = true },
+            .data = short,
+        }),
+    } } }));
+    try control_cases.draw_as(&ui, .{ .has_title_bar = false }, target, glyphs);
 }

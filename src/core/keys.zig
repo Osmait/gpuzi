@@ -43,10 +43,14 @@ pub const Keys = struct {
     /// it, and that it went away or pressed a button: a function that takes a `Hovered`. The
     /// element needs a `key` of its own.
     on_hover: ?Handler = null,
+    /// The window follows the pointer when it is pulled from here, a double press maximizes it and
+    /// the right button opens the menu of the desktop. For a title bar. What is clicked, written in
+    /// or dragged inside of it goes first. The element needs a `key` of its own.
+    moves_window: bool = false,
 
     /// Whether it has to be found under the pointer, also when it paints nothing.
     pub fn hears_pointer(keys: *const Keys) bool {
-        return keys.on_press != null or keys.on_hover != null;
+        return keys.on_press != null or keys.on_hover != null or keys.moves_window;
     }
 };
 
