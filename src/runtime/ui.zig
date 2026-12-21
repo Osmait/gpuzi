@@ -46,6 +46,8 @@ pub const Ui = struct {
     changed_windows: u8 = 0,
     /// Who hears that a window other than the first one was closed by the user.
     close_listeners: [windows_max]?core.Handler = @splat(null),
+    /// What opens and closes the other windows, from whoever runs the app.
+    opener: ?loop_zig.Opener = null,
     /// What the app hears besides its window. Its functions open and close the channels here.
     sources: platform.Sources,
     /// Who hears each channel and the time of day.
@@ -238,6 +240,38 @@ pub const Ui = struct {
             .floats = &floats,
             .changed = &changed,
             .closed = &closed,
+            .windows = &take_opener,
+        };
+    }
+
+    fn take_opener(context: *anyopaque, opener: loop_zig.Opener) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.opener = opener;
+    }
+
+    /// What the app asked of its windows. A window that cannot open is told as a warning, and the
+    /// others go on.
+    fn open_and_close(ui: *Ui) void {
+        for (ui.store.take_window_wishes()) |wish| switch (wish) {
+            .open => |open| {
+                const window = open.window;
+                assert(window < windows_max);
+                assert(ui.others[window - 1] != null);
+                ui.frame_of(window).set_root(open.root);
+                const opener = ui.opener orelse continue;
+                const asked = open.asked;
+                const size: platform.Size = .{ .width = asked.width, .height = asked.height };
+                const options: loop_zig.WindowOptions = .{ .title = asked.title, .size = size };
+                opener.open(opener.context, window, options) catch |failure| {
+                    std.log.warn("window {d} did not open: {t}", .{ window, failure });
+                };
+            },
+            .close => |window| {
+                ui.on_its_way[window] = null;
+                ui.float_counts[window] = 0;
+                const opener = ui.opener orelse continue;
+                opener.close(opener.context, window);
+            },
         };
     }
 
@@ -438,6 +472,7 @@ pub const Ui = struct {
         if (ui.store.take_focus_wish()) |id| ui.frame_showing(id.view).ask_focus(id);
         if (ui.store.take_reveal_wish()) |wish| ui.frame_showing(wish.list.view).reveal_row(wish);
         if (ui.store.take_row_move()) |wish| ui.move_rows(wish);
+        ui.open_and_close();
         ui.take_marks();
         ui.changed_windows = @intFromBool(ui.frame.has_changed);
         for (ui.others, 1..) |other, window| {

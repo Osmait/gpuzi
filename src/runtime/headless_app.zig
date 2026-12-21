@@ -7,6 +7,8 @@ const platform = @import("platform");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Frame = @import("loop.zig").Frame;
+const OpenError = @import("loop.zig").OpenError;
+const WindowOptions = @import("loop.zig").WindowOptions;
 const InputEvent = @import("loop.zig").InputEvent;
 const Loop = @import("loop.zig").Loop;
 const Loaded = @import("recording.zig").Loaded;
@@ -51,8 +53,10 @@ pub const HeadlessApp = struct {
         /// The longest text that can be copied or pasted.
         clipboard_bytes_max: u32 = 1 << 20,
         has_popups: bool = false,
-        /// How many windows are open from the start, the others with `other_size`.
+        /// How many windows the app may have, the others with `other_size`.
         windows: u8 = 1,
+        /// How many of them are open from the start, besides the first one. Null for all.
+        open_at_start: ?u8 = null,
         other_size: platform.Size = .{ .width = 320, .height = 240 },
     };
 
@@ -82,7 +86,55 @@ pub const HeadlessApp = struct {
             other.target.deinit(allocator);
             other.content.deinit(allocator);
         }
+
+        fn part(other: *Other) Loop(platform.HeadlessWindow, gpu.Recorder).Part {
+            return .{
+                .target = &other.target,
+                .content = &other.content,
+                .background = .transparent,
+                .geometry = other.geometry,
+            };
+        }
     };
+
+    /// Opens and closes the other windows while a run lasts.
+    fn Driver(comptime RunLoop: type) type {
+        return struct {
+            const Self = @This();
+
+            app: *HeadlessApp,
+            loop: *RunLoop,
+
+            fn open(context: *anyopaque, which: u8, options: WindowOptions) OpenError!void {
+                const driver: *Self = @ptrCast(@alignCast(context));
+                const app = driver.app;
+                if (which == 0 or which >= windows_max) return error.OpenFailed;
+                const other = &(app.others[which - 1] orelse return error.OpenFailed);
+                if (other.is_open) return error.WindowOpen;
+                other.is_open = true;
+                other.geometry = .{ .size = options.size, .scale_120 = app.geometry.scale_120 };
+                other.target.resize(to_pixels(other.geometry));
+                app.queue.push_in(driver.loop.now_ns, which, .{ .geometry = other.geometry });
+                driver.loop.open(which, .{
+                    .target = &other.target,
+                    .content = &other.content,
+                    .background = .transparent,
+                    .geometry = other.geometry,
+                });
+            }
+
+            fn close(context: *anyopaque, which: u8) void {
+                const driver: *Self = @ptrCast(@alignCast(context));
+                if (driver.loop.is_open(which)) driver.loop.close(which);
+            }
+
+            /// Its target stays, for when it opens again.
+            fn closed(context: *anyopaque, which: u8) void {
+                const driver: *Self = @ptrCast(@alignCast(context));
+                driver.app.others[which - 1].?.is_open = false;
+            }
+        };
+    }
 
     pub fn init(allocator: std.mem.Allocator, options: Options) !HeadlessApp {
         assert(options.windows >= 1);
@@ -104,11 +156,14 @@ pub const HeadlessApp = struct {
         errdefer target.deinit(allocator);
         var others: [windows_max - 1]?Other = @splat(null);
         errdefer for (&others) |*other| if (other.*) |*some| some.deinit(allocator);
-        for (others[0 .. options.windows - 1]) |*other| {
+        const open_count = options.open_at_start orelse options.windows - 1;
+        assert(open_count < options.windows);
+        for (others[0 .. options.windows - 1], 0..) |*other, index| {
             other.* = try .init(allocator, .{
                 .size = options.other_size,
                 .scale_120 = options.scale_120,
             }, options.primitives_max);
+            other.*.?.is_open = index < open_count;
         }
         return .{
             .queue = queue,
@@ -177,7 +232,8 @@ pub const HeadlessApp = struct {
     }
 
     fn drive(app: *HeadlessApp, view: View, window: anytype) !void {
-        var loop: Loop(@TypeOf(window.*), gpu.Recorder) = .init(.{
+        const RunLoop = Loop(@TypeOf(window.*), gpu.Recorder);
+        var loop: RunLoop = .init(.{
             .window = window,
             .queue = &app.queue,
             .target = &app.target,
@@ -188,13 +244,15 @@ pub const HeadlessApp = struct {
         });
         for (&app.others, 1..) |*other, index| if (other.*) |*some| {
             if (!some.is_open) continue;
-            loop.open(@intCast(index), .{
-                .target = &some.target,
-                .content = &some.content,
-                .background = .transparent,
-                .geometry = some.geometry,
-            });
+            loop.open(@intCast(index), some.part());
         };
+        var driver: Driver(RunLoop) = .{ .app = app, .loop = &loop };
+        loop.closer = .{ .context = &driver, .close = &Driver(RunLoop).closed };
+        if (view.windows) |tell| tell(view.context, .{
+            .context = &driver,
+            .open = &Driver(RunLoop).open,
+            .close = &Driver(RunLoop).close,
+        });
         try loop.run(view);
         for (&app.others, loop.parts[1..]) |*other, part| if (other.*) |*some| {
             if (part == null) some.is_open = false;

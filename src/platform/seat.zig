@@ -69,7 +69,11 @@ pub const Seat = struct {
         }
     }
 
+    /// What leaves is of the window that the pointer or the focus is in.
     fn push(seat: *Seat, input: Input) void {
-        seat.pointer.queue.push(now_ns(), .{ .input = input });
+        const queue = seat.pointer.queue;
+        const state = &queue.state;
+        const window = if (input == .pointer_left) state.pointer_window else state.focus_window;
+        queue.push_in(now_ns(), window, .{ .input = input });
     }
 };

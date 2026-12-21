@@ -10,6 +10,7 @@ const Input = @import("input.zig").Input;
 const Point = @import("input.zig").Point;
 const Popups = @import("popups.zig").Popups;
 const now_ns = @import("wayland.zig").now_ns;
+const windows_max = @import("event.zig").windows_max;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 
@@ -25,8 +26,10 @@ pub const Pointer = struct {
     chosen: stdx.PointerShape = .default,
     /// The serial of the last enter, while the pointer is over the window.
     entered: ?u32 = null,
-    /// Whose surfaces are part of the window too. Null until the window says so.
+    /// Whose surfaces are part of the first window too. Null until the window says so.
     popups: ?*const Popups = null,
+    /// The surface of each window of the app, to tell which one the pointer enters (ADR 0041).
+    windows: ?*const [windows_max]?*wl.Surface = null,
     /// Where the surface under the pointer starts in the window.
     offset: Point = .{ .x = 0, .y = 0 },
     /// What the wheel moved since the last `frame`. The two axes arrive one after the other.
@@ -66,7 +69,9 @@ pub const Pointer = struct {
                     pointer.offset = .{ .x = @floatFromInt(at[0]), .y = @floatFromInt(at[1]) };
                 };
                 const point = pointer.point_of(enter.surface_x, enter.surface_y);
-                pointer.push(.{ .pointer_entered = point });
+                const window = window_of(pointer.windows, enter.surface);
+                const entered: Input = .{ .pointer_entered = point };
+                pointer.queue.push_in(now_ns(), window, .{ .input = entered });
             },
             .leave => {
                 pointer.entered = null;
@@ -107,8 +112,10 @@ pub const Pointer = struct {
         if (pointer.shape) |shape| shape.setShape(serial, wayland_shape(wanted));
     }
 
+    /// Of the window that the pointer is in.
     fn push(pointer: *Pointer, input: Input) void {
-        pointer.queue.push(now_ns(), .{ .input = input });
+        const queue = pointer.queue;
+        queue.push_in(now_ns(), queue.state.pointer_window, .{ .input = input });
     }
 
     /// In the coordinates of the window, also over a popup. Wayland speaks in units of the app
@@ -117,6 +124,16 @@ pub const Pointer = struct {
         return .{ .x = pointer.offset.x + length_of(x), .y = pointer.offset.y + length_of(y) };
     }
 };
+
+/// The window of a surface. A popup, or one that is gone, counts as the first window.
+pub fn window_of(windows: ?*const [windows_max]?*wl.Surface, surface: ?*wl.Surface) u8 {
+    const all = windows orelse return 0;
+    const wanted = surface orelse return 0;
+    for (all, 0..) |each, index| {
+        if (each == wanted) return @intCast(index);
+    }
+    return 0;
+}
 
 fn length_of(value: wl.Fixed) f32 {
     return @floatCast(value.toDouble());

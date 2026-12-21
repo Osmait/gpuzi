@@ -43,6 +43,15 @@ Closes: nothing.
 - A frame per window keeps the incremental painting of each one as it is today (ADR 0001): a change in
   one window describes nothing in the other.
 
+## Limits for now
+
+- **A lost device ends an app with more than one window open.** A window that recovers opens the
+  device again, and the other windows would be left with objects of the device that is gone. With one
+  window open it recovers as before; with more, `run` returns `error.DeviceLost`.
+- **Only the first window has popups.** The other windows show what floats inside them.
+- **A window opens from a handler.** `Context.open_window` asks, and the window opens after the
+  handler, with a few round trips to the compositor.
+
 ## Rejected
 
 - **A thread for each window.** The store, the queue and the recording are made for one thread, and

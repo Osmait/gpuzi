@@ -5,6 +5,7 @@ const gpu = @import("gpu");
 const platform = @import("platform");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const assert = stdx.assert;
 const to_pixels = @import("loop.zig").to_pixels;
 
 pub const Arrival = platform.Arrival;
@@ -84,7 +85,17 @@ pub const Options = struct {
     /// Gets all that the app hears, to do it again with `HeadlessApp.replay`. It is made with the
     /// room that it may take, and it stays until the app ends.
     recording: ?*Recording = null,
+    /// How many windows the app may have open at once. The room of each one is reserved now, and
+    /// a window opens with `Context.open_window` (ADR 0041).
+    windows: u8 = 1,
+    /// The atlases of the other windows, which are often small.
+    other_glyphs: gpu.Glyphs.Limits = .{ .letters_side = 1_024, .pictures_side = 512 },
 };
+
+const windows_max = platform.windows_max;
+
+const OpenError = @import("loop.zig").OpenError;
+const WindowOptions = @import("loop.zig").WindowOptions;
 
 pub const App = struct {
     memory: stdx.PhasedAllocator,
@@ -96,14 +107,47 @@ pub const App = struct {
     content: scene.Scene,
     loop: Loop(platform.WaylandWindow, gpu.Window),
     complaints: ?*u32,
+    /// The windows after the first one, reserved in `init`.
+    others: [windows_max - 1]?Other = @splat(null),
+    app_id: [*:0]const u8,
+    background: scene.Color,
+    primitives_max: u32,
+    other_glyphs: gpu.Glyphs.Limits,
+
+    /// A window after the first one: what it draws, and its target while it is open.
+    const Other = struct {
+        content: scene.Scene,
+        /// While it is closed, ready for the next time.
+        glyphs: ?gpu.Glyphs,
+        target: ?gpu.Window = null,
+    };
 
     /// In place, because the parts point to each other.
     pub fn init(app: *App, allocator: std.mem.Allocator, options: Options) !void {
+        assert(options.windows >= 1);
+        assert(options.windows <= windows_max);
         app.memory = .{ .parent = allocator };
         app.complaints = options.complaints;
+        app.others = @splat(null);
+        app.app_id = options.app_id;
+        app.background = options.background;
+        app.primitives_max = options.limits.primitives_max;
+        app.other_glyphs = options.other_glyphs;
         const limits = options.limits;
-        app.queue = try .init(app.memory.allocator(), limits.events_max);
+        const events_min = platform.EventQueue.events_min_for(options.windows);
+        const events_max = @max(limits.events_max, events_min);
+        app.queue = try .init(app.memory.allocator(), events_max);
         errdefer app.deinit_queue();
+        app.queue.want(.{ .windows = options.windows });
+        errdefer app.deinit_others();
+        for (app.others[0 .. options.windows - 1]) |*other| {
+            const allocator_now = app.memory.allocator();
+            var content: scene.Scene = try .init(allocator_now, limits.primitives_max);
+            errdefer content.deinit(allocator_now);
+            // Made before, because a failure in the middle would leave half of it in its place.
+            const glyphs: gpu.Glyphs = try .init(allocator_now, options.other_glyphs);
+            other.* = .{ .content = content, .glyphs = glyphs };
+        }
         app.content = try .init(app.memory.allocator(), limits.primitives_max);
         errdefer app.deinit_content();
         app.clipboard_memory = try .init(app.memory.allocator(), limits.clipboard_bytes_max);
@@ -126,7 +170,7 @@ pub const App = struct {
         app.target = try .init(app.memory.allocator(), &app.device, .{
             .surface = handles.surface,
             .size = to_pixels(app.window.geometry()),
-            .crops = app.window.viewport != null,
+            .crops = app.window.crops(0),
             .primitives_max = limits.primitives_max,
             .glyphs = limits.glyphs,
         });
@@ -140,11 +184,17 @@ pub const App = struct {
             .on_frame = options.on_frame,
             .recording = options.recording,
         });
+        app.loop.closer = .{ .context = app, .close = &release_window };
         app.memory.start_running();
     }
 
     pub fn deinit(app: *App) void {
         app.memory.start_deinit();
+        // Their surfaces outlive their targets.
+        for (&app.others, 1..) |*other, which| if (other.*) |*some| {
+            if (some.target != null) release_window(app, @intCast(which));
+        };
+        app.deinit_others();
         app.target.deinit(app.memory.allocator());
         app.device.deinit();
         if (app.complaints) |complaints| {
@@ -155,6 +205,16 @@ pub const App = struct {
         app.deinit_content();
         app.deinit_queue();
         app.* = undefined;
+    }
+
+    fn deinit_others(app: *App) void {
+        const allocator = app.memory.allocator();
+        for (&app.others) |*other| if (other.*) |*some| {
+            assert(some.target == null);
+            if (some.glyphs) |*glyphs| glyphs.deinit(allocator);
+            some.content.deinit(allocator);
+            other.* = null;
+        };
     }
 
     fn deinit_queue(app: *App) void {
@@ -174,10 +234,65 @@ pub const App = struct {
         return app.window.clipboard_access();
     }
 
-    /// Returns when the window is closed.
+    /// Returns when the first window is closed.
     pub fn run(app: *App, view: View) !void {
         if (view.start) |start| start(view.context, app.clipboard());
+        if (view.windows) |tell| tell(view.context, .{
+            .context = app,
+            .open = &open_window,
+            .close = &close_window,
+        });
         try app.loop.run(view);
+    }
+
+    /// Its surface, and a target with the room that was reserved for it.
+    fn open_window(context: *anyopaque, which: u8, options: WindowOptions) OpenError!void {
+        const app: *App = @ptrCast(@alignCast(context));
+        if (which == 0 or which >= windows_max) return error.OpenFailed;
+        const other = &(app.others[which - 1] orelse return error.OpenFailed);
+        if (other.target != null) return error.WindowOpen;
+        app.window.open(which, .{
+            .title = options.title,
+            .app_id = app.app_id,
+            .size = options.size,
+        }) catch |failure| {
+            std.log.warn("the desktop did not open window {d}: {t}", .{ which, failure });
+            return error.OpenFailed;
+        };
+        const geometry = app.window.geometry_of(which);
+        other.target = gpu.Window.attach(&app.device, .{
+            .surface = app.window.handles_of(which).surface,
+            .size = to_pixels(geometry),
+            .crops = app.window.crops(which),
+            .primitives_max = app.primitives_max,
+            .glyphs = app.other_glyphs,
+        }, other.glyphs.?) catch |failure| {
+            std.log.warn("the GPU did not take window {d}: {t}", .{ which, failure });
+            app.window.close_window(which);
+            return error.OpenFailed;
+        };
+        other.glyphs = null;
+        app.loop.open(which, .{
+            .target = &other.target.?,
+            .content = &other.content,
+            .background = app.background,
+            .geometry = geometry,
+        });
+    }
+
+    fn close_window(context: *anyopaque, which: u8) void {
+        const app: *App = @ptrCast(@alignCast(context));
+        if (app.loop.is_open(which)) app.loop.close(which);
+    }
+
+    /// The target goes before its surface, and its glyphs stay for the next time.
+    fn release_window(context: *anyopaque, which: u8) void {
+        const app: *App = @ptrCast(@alignCast(context));
+        const other = &app.others[which - 1].?;
+        const target = &(other.target orelse return);
+        other.glyphs = target.detach();
+        other.target = null;
+        app.window.close_window(which);
     }
 
     pub fn close(app: *App) void {

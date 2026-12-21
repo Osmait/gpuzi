@@ -84,6 +84,11 @@ pub const Window = struct {
     pub fn init(allocator: std.mem.Allocator, device: *Device, options: Options) !Window {
         var glyphs: Glyphs = try .init(allocator, options.glyphs);
         errdefer glyphs.deinit(allocator);
+        return .attach(device, options, glyphs);
+    }
+
+    /// With glyphs reserved before, for a window that opens while the app runs (ADR 0041).
+    pub fn attach(device: *Device, options: Options, glyphs: Glyphs) !Window {
         var window: Window = .{
             .device = device,
             .options = options,
@@ -92,15 +97,26 @@ pub const Window = struct {
         };
         window.allow_room();
         try window.create_objects();
+        device.windows_count += 1;
         return window;
+    }
+
+    /// Ends the objects of a window that closes, before its surface goes. Its glyphs are given
+    /// back for the next one.
+    pub fn detach(window: *Window) Glyphs {
+        // After a recovery that failed there may be no device, and then no objects either.
+        if (window.device.is_open) window.destroy_objects();
+        window.device.windows_count -= 1;
+        var glyphs = window.glyphs;
+        glyphs.forget_all();
+        window.* = undefined;
+        return glyphs;
     }
 
     /// The only place, with a recovery, where waiting for the whole GPU is right.
     pub fn deinit(window: *Window, allocator: std.mem.Allocator) void {
-        // After a recovery that failed there may be no device, and then no objects either.
-        if (window.device.is_open) window.destroy_objects();
-        window.glyphs.deinit(allocator);
-        window.* = undefined;
+        var glyphs = window.detach();
+        glyphs.deinit(allocator);
     }
 
     fn create_objects(window: *Window) !void {
@@ -159,6 +175,8 @@ pub const Window = struct {
     /// Creates everything again, from the connection to the device on. After a failure there may be
     /// no device left, and trying again is still possible.
     fn recover(window: *Window) !void {
+        // The other windows would keep objects of the device that is gone.
+        if (window.device.windows_count > 1) return error.DeviceLost;
         window.schedule.recovery_started();
         window.glyphs.forget_all();
         if (window.device.is_open) window.destroy_objects();

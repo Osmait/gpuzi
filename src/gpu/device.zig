@@ -73,6 +73,9 @@ pub const Device = struct {
     options: Options,
     /// False when opening it again did not work. Then nothing else here means anything.
     is_open: bool,
+    /// How many windows draw with it. Opening it again would leave the others with objects of the
+    /// device that is gone, so then it is not done (ADR 0041).
+    windows_count: u32 = 0,
 
     pub const Options = struct {
         loader: Loader,
@@ -91,6 +94,7 @@ pub const Device = struct {
         device.message_count = .init(0);
         device.options = options;
         device.is_open = false;
+        device.windows_count = 0;
         try device.open();
     }
 

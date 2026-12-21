@@ -23,6 +23,24 @@ const Fingerprint = @import("texts.zig").Fingerprint;
 
 /// Up or down from a place in a text, by rows as they are seen.
 pub const RowsAsked = struct { rows: i32, extends: bool, from: u32, bytes: []const u8 };
+
+/// How another window of the app looks when it opens (ADR 0041).
+pub const WindowAsked = struct {
+    /// It has to stay while the window is open.
+    title: [:0]const u8,
+    /// In units of the app. The desktop may choose another.
+    width: u32,
+    height: u32,
+};
+
+/// What the app asked of its windows since the last time somebody looked.
+/// Each window may open and close in the same turn, and four is the most an app has.
+const window_wishes_max = 8;
+
+pub const WindowWish = union(enum) {
+    open: struct { window: u8, root: stdx.Handle, asked: WindowAsked },
+    close: u8,
+};
 const Source = @import("element.zig").Source;
 const Timers = @import("timers.zig").Timers;
 const TypeId = @import("entity_kind.zig").TypeId;
@@ -149,6 +167,15 @@ pub fn Context(comptime T: type) type {
 
         /// The caret of the text of the element with that key goes up or down by rows, as they are
         /// seen, and its `on_point` hears where, as from a press.
+        /// Window `window`, which is not the first one, opens showing `root`.
+        pub fn open_window(context: *Self, window: u8, root: anytype, asked: WindowAsked) void {
+            context.store.open_window(window, root, asked);
+        }
+
+        pub fn close_window(context: *Self, window: u8) void {
+            context.store.close_window(window);
+        }
+
         pub fn move_rows(context: *Self, key: u64, move: RowsAsked) void {
             context.store.move_rows(context.entity, key, move);
         }
@@ -333,6 +360,9 @@ pub const Store = struct {
     focus_wish: ?ElementId = null,
     reveal_wish: ?Reveal = null,
     row_move: ?RowMove = null,
+    /// Of the windows after the first one, in the order asked. Few are asked at once.
+    window_wishes: [window_wishes_max]WindowWish = undefined,
+    window_wish_count: u8 = 0,
     /// Null where there is nothing to copy to, and then nothing is copied.
     clipboard: ?ClipboardAccess = null,
     /// Who gets the text that was asked for last.
@@ -509,6 +539,32 @@ pub const Store = struct {
             .text_hash = Fingerprint.hash_of(move.bytes),
             .text_size = @intCast(move.bytes.len),
         };
+    }
+
+    /// Window `window` shows `root`, an entity with a view, and opens. The first window is the app,
+    /// so it is not one of them.
+    pub fn open_window(store: *Store, window: u8, root: anytype, asked: WindowAsked) void {
+        comptime require_view(@TypeOf(root).Target);
+        assert(window > 0);
+        store.wish_window(.{ .open = .{ .window = window, .root = root.handle, .asked = asked } });
+    }
+
+    pub fn close_window(store: *Store, window: u8) void {
+        assert(window > 0);
+        store.wish_window(.{ .close = window });
+    }
+
+    /// More than fit in one turn is a mistake of the app.
+    fn wish_window(store: *Store, wish: WindowWish) void {
+        assert(store.window_wish_count < window_wishes_max);
+        store.window_wishes[store.window_wish_count] = wish;
+        store.window_wish_count += 1;
+    }
+
+    /// All of them, once, in order.
+    pub fn take_window_wishes(store: *Store) []const WindowWish {
+        defer store.window_wish_count = 0;
+        return store.window_wishes[0..store.window_wish_count];
     }
 
     pub fn take_row_move(store: *Store) ?RowMove {

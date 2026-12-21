@@ -12,6 +12,8 @@ const Keymap = @import("keymap.zig").Keymap;
 const Meaning = @import("keymap.zig").Meaning;
 const PollList = @import("poll_list.zig").PollList;
 const now_ns = @import("wayland.zig").now_ns;
+const window_of = @import("pointer.zig").window_of;
+const windows_max = @import("event.zig").windows_max;
 const wl = wayland.client.wl;
 
 pub const Keyboard = struct {
@@ -24,6 +26,8 @@ pub const Keyboard = struct {
     repeat: KeyRepeat = .{},
     /// How many times the user went to another window. The clipboard asks.
     leave_count: u32 = 0,
+    /// The surface of each window of the app, to tell which one gets the focus (ADR 0041).
+    windows: ?*const [windows_max]?*wl.Surface = null,
     /// Set by a callback, which cannot return an error.
     out_of_memory: bool = false,
 
@@ -73,7 +77,8 @@ pub const Keyboard = struct {
             // What is already held was for another window, so it is not told, and never repeats.
             .enter => |enter| {
                 keyboard.serial.* = enter.serial;
-                keyboard.push(.focus_gained);
+                const window = window_of(keyboard.windows, enter.surface);
+                keyboard.queue.push_in(now_ns(), window, .{ .input = .focus_gained });
             },
             .leave => {
                 keymap.cancel();
@@ -134,8 +139,10 @@ pub const Keyboard = struct {
         }
     }
 
+    /// Of the window that has the focus.
     fn push(keyboard: *Keyboard, input: Input) void {
-        keyboard.queue.push(now_ns(), .{ .input = input });
+        const queue = keyboard.queue;
+        queue.push_in(now_ns(), queue.state.focus_window, .{ .input = input });
     }
 };
 

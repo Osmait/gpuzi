@@ -1,7 +1,7 @@
 //! Checks several windows (U9, ADR 0041) in an app without a screen: two windows that show the
-//! same counter, each with a box that adds to it. Each window gets only its own input, a change
-//! reaches every window that shows it, a window at rest draws nothing, and closing the second one
-//! leaves the first one working.
+//! same counter, each with a box that adds to it, and a third one that the app opens and closes
+//! while it runs. Each window gets only its own input, a change reaches every window that shows
+//! it, a window at rest draws nothing, and closing one leaves the others working.
 //!
 //! windows [--ledger FILE]
 
@@ -45,10 +45,20 @@ const Page = struct {
 
     state: struct {
         counter: core.Entity(Counter),
+        /// Shown in the third window, which the app opens.
+        third: core.Entity(Dialog),
         added: u32 = 0,
         is_lit: bool = false,
         dialog_closed: bool = false,
     },
+
+    pub fn open_third(page: *Page, context: *Context) void {
+        context.open_window(2, page.state.third, .{ .title = "third", .width = 40, .height = 40 });
+    }
+
+    pub fn close_third(_: *Page, context: *Context) void {
+        context.close_window(2);
+    }
 
     pub fn add(page: *Page, context: *Context) void {
         page.state.added += 1;
@@ -72,6 +82,8 @@ const Page = struct {
         var lit = button(3, context.on(.light));
         lit.fill = if (page.state.is_lit) .{ .red = 255, .green = 255, .blue = 0 } else lit.fill;
         try builder.leaf(lit);
+        try builder.leaf(button(4, context.on(.open_third)));
+        try builder.leaf(button(5, context.on(.close_third)));
         builder.close();
     }
 };
@@ -116,21 +128,26 @@ const Case = struct {
 
     fn init(case: *Case, allocator: std.mem.Allocator) !void {
         case.ui = try .init(allocator, .{
-            .entities = &.{ .of(Page, 1), .of(Dialog, 1), .of(Counter, 1) },
+            .entities = &.{ .of(Page, 1), .of(Dialog, 2), .of(Counter, 1) },
             .limits = .{ .nodes = 16, .keys = 8 },
             .fonts = null,
-            .windows = 2,
+            .windows = 3,
         });
         errdefer case.ui.deinit(allocator);
         case.counter = try case.ui.store.create(Counter, .{ .state = .{} });
-        case.page = try case.ui.store.create(Page, .{ .state = .{ .counter = case.counter } });
         case.dialog = try case.ui.store.create(Dialog, .{ .state = .{ .counter = case.counter } });
+        const third = try case.ui.store.create(Dialog, .{ .state = .{ .counter = case.counter } });
+        case.page = try case.ui.store.create(Page, .{ .state = .{
+            .counter = case.counter,
+            .third = third,
+        } });
         case.ui.show(case.page);
         case.ui.show_in(1, case.dialog);
         case.ui.tell_closed(1, case.page, .dialog_closed);
         case.app = try .init(allocator, .{
             .size = .{ .width = 100, .height = 100 },
-            .windows = 2,
+            .windows = 3,
+            .open_at_start = 1,
             .other_size = .{ .width = 60, .height = 60 },
         });
     }
@@ -214,6 +231,8 @@ const Failure = error{
     CloseNotHeard,
     FirstWindowStopped,
     ClosedWindowDrew,
+    NotOpened,
+    NotClosedByTheApp,
 };
 
 fn expect(is_true: bool, failure: Failure) Failure!void {
@@ -276,6 +295,22 @@ fn check(allocator: std.mem.Allocator) !void {
     const closed_frames = case.app.frames_in;
     try case.run(&.{input(0, enter(side / 2, below))});
     try expect(case.app.frames_in[1] == closed_frames[1], error.ClosedWindowDrew);
+    try open_and_close(&case);
+}
+
+/// The app opens the third window while it runs, and it shows the counter as it is. Then the app
+/// closes it, and it draws no more.
+fn open_and_close(case: *Case) !void {
+    try expect(case.app.frames_in[2] == 0, error.NotOpened);
+    const open_box = 3 * side + side / 2;
+    const shut_box = 4 * side + side / 2;
+    try case.run(&.{ input(0, enter(side / 2, open_box)), input(0, press), input(0, release) });
+    try expect(case.app.frames_in[2] > 0, error.NotOpened);
+    try expect(case.shows_count(2, case.count()), error.NotOpened);
+    try case.run(&.{ input(0, enter(side / 2, shut_box)), input(0, press), input(0, release) });
+    const shut_frames = case.app.frames_in[2];
+    try case.run(&.{input(0, enter(side / 2, side + side / 2))});
+    try expect(case.app.frames_in[2] == shut_frames, error.NotClosedByTheApp);
 }
 
 pub fn main(init: std.process.Init) !void {

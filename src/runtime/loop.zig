@@ -103,6 +103,34 @@ pub const View = struct {
     /// A window that is not the first one was closed, because the user asked. Closing the first
     /// one ends `run`. Null when the app has one window.
     closed: ?*const fn (*anyopaque, u8) Reaction = null,
+    /// Called when the app starts to run, with what opens and closes its other windows. Null
+    /// when the app has one window.
+    windows: ?*const fn (*anyopaque, Opener) void = null,
+};
+
+/// Opens and closes the windows after the first one, for whoever runs the app (ADR 0041).
+pub const Opener = struct {
+    context: *anyopaque,
+    /// The surface, its target and its part in the loop. The window says its size through the
+    /// queue, and its first frame follows.
+    open: *const fn (*anyopaque, u8, WindowOptions) OpenError!void,
+    close: *const fn (*anyopaque, u8) void,
+};
+
+pub const WindowOptions = struct {
+    /// It has to stay while the window is open.
+    title: [:0]const u8,
+    /// In units of the app. The desktop may choose another.
+    size: platform.Size,
+};
+
+/// The window is not there, and the app goes on with the others.
+pub const OpenError = error{ OpenFailed, WindowOpen };
+
+/// Told when a window closes, so that its surface and its target go too.
+pub const Closer = struct {
+    context: *anyopaque,
+    close: *const fn (*anyopaque, u8) void,
 };
 
 pub const Timers = struct {
@@ -144,6 +172,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         /// The same for the buttons and the keys.
         input: platform.InputState = .{},
         closing: bool = false,
+        /// Who ends the surface and the target of a window that closes.
+        closer: ?Closer = null,
 
         /// What a window has of its own.
         pub const Part = struct {
@@ -209,12 +239,16 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             loop.parts[window] = part;
         }
 
-        /// Its frames end here, and the platform closes its surface.
+        /// Its frames end here, and whoever opened it closes its surface and its target.
         pub fn close(loop: *Self, window: u8) void {
             assert(window > 0);
             assert(loop.parts[window] != null);
             loop.parts[window] = null;
-            if (comptime @hasDecl(Window, "close")) loop.window.close(window);
+            if (loop.closer) |closer| closer.close(closer.context, window);
+        }
+
+        pub fn is_open(loop: *const Self, window: u8) bool {
+            return loop.parts[window] != null;
         }
 
         pub fn run(loop: *Self, view: View) !void {
