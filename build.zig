@@ -99,6 +99,11 @@ fn add_examples(
             .root = "examples/gallery.zig",
             .help = "Open the controls of phase 6, with a select whose list is a popup",
         },
+        .{
+            .name = "windows",
+            .root = "examples/windows.zig",
+            .help = "Open the example of phase 7, two windows that share a count",
+        },
     };
     for (examples) |each| {
         const example = b.addExecutable(.{
@@ -757,7 +762,7 @@ const Harness = struct {
         const check = run_here(b, program);
         check.addArg("--ledger");
         harness.record(check.addOutputFileArg("windows"));
-        b.step("windows", "Check that each window of an app hears its own input and rests")
+        b.step("windows-check", "Check that each window of an app hears its own input and rests")
             .dependOn(&check.step);
     }
 
