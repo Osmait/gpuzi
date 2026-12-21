@@ -65,6 +65,9 @@ pub const Result = union(enum) {
 /// next to it already belong to a later one.
 const Shot = struct {
     number: Number = 0,
+    /// Where each view that floats is, and who is told of a press outside of all of them.
+    floats: [paint.Painter.floats_max]Float = undefined,
+    float_count: u32 = 0,
     state: enum { free, submitted, presented } = .free,
     areas: []HitArea,
     area_count: u32 = 0,
@@ -77,6 +80,14 @@ const Shot = struct {
 const shots_count = submitted_max + 1;
 /// One for each shot, one for the last frame built and one to write the next one.
 const lists_count = shots_count + 2;
+
+const Float = struct { box: scene.Rect, on_outside: ?Handler };
+
+/// The views that floated in a frame that a press fell outside of.
+pub const Outside = struct {
+    handlers: [paint.Painter.floats_max]Handler = undefined,
+    count: u32 = 0,
+};
 
 /// Where a whole frame is written. It takes the place of what is seen only if all of it fits.
 const Next = struct { scene: scene.Scene, areas: []HitArea, stops: []Stop };
@@ -158,6 +169,8 @@ pub const Frame = struct {
     /// The views that floated in the last whole frame. Their primitives are after all the others.
     floats: [paint.Painter.floats_max]u32 = undefined,
     float_count: u32 = 0,
+    /// And where they were then.
+    float_places: [paint.Painter.floats_max]Float = undefined,
     /// The views where something looks as if the mouse was over it.
     lit: []stdx.Handle,
     lit_count: u32 = 0,
@@ -425,6 +438,7 @@ pub const Frame = struct {
         if (frame.is_composed and frame.compose_alone()) {
             frame.epoch_seen = frame.update.epoch;
             frame.painted = .some_views;
+            frame.place_floats();
             return null;
         }
         frame.is_composed = false;
@@ -467,6 +481,7 @@ pub const Frame = struct {
         frame.is_composed = true;
         frame.epoch_seen = frame.update.epoch;
         frame.painted = .everything;
+        frame.place_floats();
         return null;
     }
 
@@ -569,6 +584,8 @@ pub const Frame = struct {
         shot.number = number;
         shot.state = .submitted;
         shot.epoch = frame.epoch_seen;
+        shot.float_count = frame.float_count;
+        @memcpy(shot.floats[0..shot.float_count], frame.float_places[0..frame.float_count]);
         shot.area_count = frame.area_count;
         @memcpy(shot.areas[0..shot.area_count], frame.areas[0..frame.area_count]);
         shot.stop_count = frame.stop_count;
@@ -646,6 +663,48 @@ pub const Frame = struct {
             if (shot.areas[index].contains(x, y)) return &shot.areas[index];
         }
         return null;
+    }
+
+    /// Who is told of a press at this point, in what the user is looking at: when there are views
+    /// that float, and it is outside of all of them, the elements that float them.
+    pub fn outside_floats(frame: *const Frame, x: f32, y: f32) Outside {
+        var outside: Outside = .{};
+        const shot = frame.presented() orelse return outside;
+        for (shot.floats[0..shot.float_count]) |float| {
+            const box = float.box;
+            const inside = x >= box.x and x < box.x + box.width and
+                y >= box.y and y < box.y + box.height;
+            if (inside) return .{};
+        }
+        for (shot.floats[0..shot.float_count]) |float| {
+            const handler = float.on_outside orelse continue;
+            outside.handlers[outside.count] = handler;
+            outside.count += 1;
+        }
+        return outside;
+    }
+
+    fn place_floats(frame: *Frame) void {
+        const tree = &frame.tree;
+        for (frame.floats[0..frame.float_count], 0..) |slot, index| {
+            const view = &tree.views[slot];
+            assert(view.mount != none);
+            var box: scene.Rect = .{ .x = 0, .y = 0, .width = 0, .height = 0 };
+            if (view.root != none) {
+                // From where it was painted, as the painter did.
+                const rect = frame.engine.rects[view.root];
+                box = .{
+                    .x = view.place.origin.x + rect.x,
+                    .y = view.place.origin.y + rect.y,
+                    .width = rect.width,
+                    .height = rect.height,
+                };
+            }
+            frame.float_places[index] = .{
+                .box = box,
+                .on_outside = tree.nodes.items(.on_click)[view.mount],
+            };
+        }
     }
 
     /// Who answers a click at this point of the window, in what the user is looking at.

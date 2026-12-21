@@ -108,6 +108,8 @@ pub const FrameSystem = struct {
         clicked_nothing,
         /// The frame on screen and the last one built give different answers.
         clicked_with_another_answer_coming,
+        /// Outside of every view that floats, which are told.
+        pressed_outside_floats,
     };
 
     /// One prepared, two submitted and one presented, and as many that are gone.
@@ -119,6 +121,8 @@ pub const FrameSystem = struct {
         state: core.FrameState = .gone,
         areas: []model_zig.Area,
         area_count: u32 = 0,
+        floats: [core.floats_max]model_zig.Picture.Float = undefined,
+        float_count: u32 = 0,
     };
 
     phased: *stdx.PhasedAllocator,
@@ -601,6 +605,8 @@ pub const FrameSystem = struct {
         const picture = &system.pictures[system.seen.?];
         shot.number = number;
         shot.state = .prepared;
+        shot.float_count = picture.float_count;
+        @memcpy(shot.floats[0..shot.float_count], picture.floats[0..picture.float_count]);
         shot.area_count = picture.needs.hit_areas;
         @memcpy(shot.areas[0..shot.area_count], picture.areas[0..shot.area_count]);
         try system.check_states();
@@ -673,13 +679,23 @@ pub const FrameSystem = struct {
     fn click(system: *FrameSystem, x: f32, y: f32) !u64 {
         var expected: ?core.Handler = null;
         var coming: ?core.Handler = null;
+        var outside: core.Outside = .{};
         for (system.shots) |shot| {
             const answer = model_zig.resolve(shot.areas[0..shot.area_count], x, y);
-            if (shot.state == .presented) expected = answer;
+            if (shot.state == .presented) {
+                expected = answer;
+                outside = model_zig.outside_floats(shot.floats[0..shot.float_count], x, y);
+            }
             if (shot.number == system.newest) coming = answer;
         }
         const found = system.frame.resolve(x, y);
         if (!std.meta.eql(found, expected)) return error.ClickWentElsewhere;
+        const told = system.frame.outside_floats(x, y);
+        if (told.count != outside.count) return error.OutsideToldWrong;
+        for (told.handlers[0..told.count], outside.handlers[0..outside.count]) |one, other| {
+            if (!std.meta.eql(one, other)) return error.OutsideToldWrong;
+        }
+        if (outside.count > 0) system.note(.pressed_outside_floats);
         system.note(if (found == null) .clicked_nothing else .clicked_handler);
         const differs = !std.meta.eql(expected, coming);
         if (differs) system.note(.clicked_with_another_answer_coming);

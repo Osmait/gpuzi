@@ -292,9 +292,8 @@ pub const Painter = struct {
         const nodes = tree.nodes;
         const mounted = nodes.items(.mounted)[shape.node];
         if (mounted == none or !nodes.items(.look)[shape.node].floats) return false;
-        // Keys and clicks are not part of how it looks, so they are asked here.
+        // Keys are not part of how it looks, so they are asked here.
         if (nodes.items(.keys)[shape.node] != none) return false;
-        if (nodes.items(.on_click)[shape.node] != null) return false;
         if (painter.float_count == floats_max) return false;
         painter.floats[painter.float_count] = .{
             .slot = mounted,

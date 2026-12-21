@@ -553,6 +553,8 @@ pub const Needs = struct {
 
 /// The window as it should be, with all the views in one tree.
 pub const Picture = struct {
+    pub const Float = struct { box: [4]f32, on_outside: ?core.Handler };
+
     parent: []u32,
     first_child: []u32,
     next_sibling: []u32,
@@ -569,6 +571,9 @@ pub const Picture = struct {
     primitives: []scene.Primitive,
     areas: []Area,
     needs: Needs = .{},
+    /// Where each view that floats is, and who a press outside of all of them tells.
+    floats: [core.floats_max]Float = undefined,
+    float_count: u32 = 0,
     /// Some element cannot be drawn. Then only the needs of the tree are known.
     is_wrong: bool = false,
 
@@ -723,7 +728,9 @@ pub const Picture = struct {
             }
             count -= 1;
             if (picture.is_floating(stack[count].node) and float_count < floats.len) {
-                floats[float_count] = picture.floating(stack[count], window_clip);
+                const float = picture.floating(stack[count], window_clip);
+                floats[float_count] = float;
+                picture.floats[float_count] = picture.float_place(float);
                 float_count += 1;
                 continue;
             }
@@ -740,6 +747,7 @@ pub const Picture = struct {
             }
             count = picture.push_children(&stack, count, picture.paint_one(stack[count]));
         }
+        picture.float_count = float_count;
     }
 
     /// Returns how many wait now. The first child is visited first.
@@ -776,11 +784,22 @@ pub const Picture = struct {
         };
     }
 
+    /// Where its view is: the box of the first element in it, from where the view starts.
+    fn float_place(picture: *const Picture, float: Visit) Float {
+        const on_outside = picture.element[float.node].on_click;
+        const root = picture.first_child[float.node];
+        if (root == none) return .{ .box = @splat(0), .on_outside = on_outside };
+        const rect = picture.engine.rects[root];
+        return .{
+            .box = .{ float.origin[0] + rect.x, float.origin[1] + rect.y, rect.width, rect.height },
+            .on_outside = on_outside,
+        };
+    }
+
     /// The same rule as `Look.from`.
     fn is_floating(picture: *const Picture, node: u32) bool {
         const element = picture.element[node];
-        return element.floats and picture.inner[node] != none and picture.keys[node] == null and
-            element.on_click == null;
+        return element.floats and picture.inner[node] != none and picture.keys[node] == null;
     }
 
     /// Returns what its children start from.
@@ -928,4 +947,18 @@ pub fn resolve(areas: []const Area, x: f32, y: f32) ?core.Handler {
         if (is_inside) found = area.handler;
     }
     return found;
+}
+
+/// Who a press at this point tells, as `Frame.outside_floats` does.
+pub fn outside_floats(floats: []const Picture.Float, x: f32, y: f32) core.Outside {
+    var outside: core.Outside = .{};
+    for (floats) |float| {
+        const box = float.box;
+        if (x >= box[0] and x < box[0] + box[2] and y >= box[1] and y < box[1] + box[3]) return .{};
+    }
+    for (floats) |float| {
+        outside.handlers[outside.count] = float.on_outside orelse continue;
+        outside.count += 1;
+    }
+    return outside;
 }

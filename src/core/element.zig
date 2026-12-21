@@ -51,8 +51,9 @@ pub const Element = struct {
     view: ?stdx.Handle = null,
     /// Its view is painted over everything else, gets the clicks first, and only the window cuts
     /// it. For menus and lists that open. It needs `view`, and shows only that view: an element
-    /// with `keys` or `on_click` does not float, and its own fill, border and shadow are not
-    /// painted. It usually has `position = .absolute`, so it takes no room.
+    /// with `keys` does not float, and its own fill, border and shadow are not painted. Its
+    /// `on_click` is told of a press outside of every view that floats, which does nothing else,
+    /// so that it closes. It usually has `position = .absolute`, so it takes no room.
     floats: bool = false,
 };
 

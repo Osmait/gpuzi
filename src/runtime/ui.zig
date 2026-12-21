@@ -324,7 +324,8 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.frame.hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
         switch (event.input) {
-            .button_pressed => |button| if (button == .left) {
+            // A press outside of what floats only closes it, with any button.
+            .button_pressed => |button| if (!ui.close_floats(event.state) and button == .left) {
                 ui.pressed = ui.handler_at(event.state);
                 if (event.state.pointer) |point| {
                     ui.frame.press_focus(point.x, point.y);
@@ -452,6 +453,14 @@ pub const Ui = struct {
         var handler = found.handler;
         handler.argument = @bitCast(pointed);
         _ = ui.store.dispatch(handler);
+    }
+
+    /// Whether the press was outside of the views that float, which were told.
+    fn close_floats(ui: *Ui, state: *const platform.InputState) bool {
+        const point = state.pointer orelse return false;
+        const outside = ui.frame.outside_floats(point.x, point.y);
+        for (outside.handlers[0..outside.count]) |handler| _ = ui.store.dispatch(handler);
+        return outside.count > 0;
     }
 
     fn drag(ui: *Ui, point: platform.Point, what: core.Dragged.What) void {

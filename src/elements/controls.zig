@@ -314,6 +314,231 @@ pub const RadioGroup = struct {
     }
 };
 
+/// One choice among many, shown as the one chosen, with a list that opens under it over everything
+/// else. Closed, the arrows change the choice at once. Open, they move the one that enter or space
+/// chooses, and escape closes it as it was. A click on it opens the list, a click on an option
+/// chooses it, and a click anywhere else closes it as it was.
+///
+/// The open list is a `SelectList` of its own, made when it opens and destroyed when it closes, so
+/// an app gives room for as many lists as selects may be open at once. Destroy a select closed.
+pub const Select = struct {
+    pub const Context = core.Context(Select);
+
+    state: struct {
+        chosen: u32 = 0,
+        /// The one that enter chooses while it is open.
+        highlighted: u32 = 0,
+        list: ?core.Entity(SelectList) = null,
+        /// Run after the choice changed.
+        on_change: ?core.Handler = null,
+        enabled: bool = true,
+    } = .{},
+    data: struct {
+        /// They have to stay. At least one.
+        options: []const []const u8,
+        width: f32 = 160,
+        theme: Theme = .{},
+    },
+
+    /// The options belong to the app, so there is nothing to free.
+    pub fn deinit(select: *Select) void {
+        select.* = undefined;
+    }
+
+    /// A click, enter or space: opens it, or chooses what is highlighted.
+    pub fn toggle(select: *Select, context: *Context) void {
+        if (!select.state.enabled) return;
+        if (select.state.list != null) {
+            select.choose(context, select.state.highlighted);
+            return;
+        }
+        // Without room for its list it stays closed, and the arrows still change the choice.
+        const list = context.create(SelectList, .{
+            .state = .{
+                .highlighted = select.state.chosen,
+                .chosen = select.state.chosen,
+                .pick = context.on_with(.choose, 0),
+            },
+            .data = .{
+                .options = select.data.options,
+                .width = select.data.width,
+                .theme = select.data.theme,
+            },
+        }) catch return;
+        select.state.list = list;
+        select.state.highlighted = select.state.chosen;
+        context.notify();
+    }
+
+    pub fn choose(select: *Select, context: *Context, index: u32) void {
+        assert(select.data.options.len > 0);
+        select.close(context);
+        if (!select.state.enabled) return;
+        const chosen: u32 = @intCast(@min(index, select.data.options.len - 1));
+        if (chosen == select.state.chosen) return;
+        select.state.chosen = chosen;
+        context.notify();
+        if (select.state.on_change) |handler| context.tell(handler);
+    }
+
+    pub fn act(select: *Select, context: *Context, action: ControlAction) void {
+        const last: u32 = @intCast(select.data.options.len - 1);
+        const list = select.state.list orelse {
+            const chosen = select.state.chosen;
+            select.choose(context, switch (action) {
+                .previous => chosen -| 1,
+                .next => chosen + 1,
+                .first, .page_previous => 0,
+                .last, .page_next => last,
+                .close => return,
+            });
+            return;
+        };
+        const at = select.state.highlighted;
+        select.state.highlighted = switch (action) {
+            .previous => at -| 1,
+            .next => @min(at + 1, last),
+            .first, .page_previous => 0,
+            .last, .page_next => last,
+            .close => {
+                select.close(context);
+                return;
+            },
+        };
+        if (context.lease(list)) |leased| {
+            var lease = leased;
+            defer lease.release();
+            lease.value.state.highlighted = select.state.highlighted;
+            lease.context.notify();
+        }
+    }
+
+    /// A press outside of the open list.
+    pub fn dismiss(select: *Select, context: *Context) void {
+        select.close(context);
+    }
+
+    fn close(select: *Select, context: *Context) void {
+        const list = select.state.list orelse return;
+        _ = context.destroy(list);
+        select.state.list = null;
+        context.notify();
+    }
+
+    pub fn describe(select: *const Select, context: *const Context, builder: *core.Builder) !void {
+        const theme = &select.data.theme;
+        const enabled = select.state.enabled;
+        try builder.open(.{
+            .key = key,
+            .style = .{
+                .direction = .row,
+                .align_items = .center,
+                .gap = theme.gap,
+                .padding = theme.padding,
+                .width = .{ .points = select.data.width },
+            },
+            .fill = theme.surface,
+            .hovered_fill = if (enabled) theme.hovered else .transparent,
+            .pointer = if (enabled) .pointer else .default,
+            .radius = theme.radius,
+            .border_width = 1,
+            .border_color = theme.border_of(builder.has_focus(key)),
+            .on_click = if (enabled) context.on(.toggle) else null,
+            .keys = if (enabled) &.{
+                .takes_focus = true,
+                .answers = context.answers(ControlAction, ControlAction.all, .act),
+            } else null,
+        });
+        try builder.leaf(.{
+            .style = .{ .grow = 1 },
+            .text = .{
+                .bytes = select.data.options[select.state.chosen],
+                .style = theme.text_of(enabled),
+            },
+        });
+        // A small arrow that points down.
+        const side = theme.text.size * 0.6;
+        try builder.open(.{
+            .style = .{ .width = .{ .points = side }, .height = .{ .points = side } },
+        });
+        try (Line{
+            .points = &.{ .{ 0, side * 0.3 }, .{ side * 0.5, side * 0.75 }, .{ side, side * 0.3 } },
+            .width = side / 6,
+            .color = theme.text_of(enabled).color,
+        }).add(builder);
+        builder.close();
+        if (select.state.list) |list| {
+            const padding = theme.padding;
+            const tall = padding.top + padding.bottom + theme.text.size * theme.text.line_height;
+            try builder.leaf(.{
+                .view = list.view(),
+                .floats = true,
+                .on_click = context.on(.dismiss),
+                .style = .{
+                    .position = .absolute,
+                    .inset = .{ .left = .{ .points = 0 }, .top = .{ .points = tall } },
+                },
+            });
+        }
+        builder.close();
+    }
+};
+
+/// The list of a `Select` while it is open. Only the select makes one.
+pub const SelectList = struct {
+    pub const Context = core.Context(SelectList);
+
+    state: struct {
+        highlighted: u32,
+        chosen: u32,
+        /// What a click on an option tells, with the index of the option.
+        pick: core.Handler,
+    },
+    data: struct {
+        options: []const []const u8,
+        width: f32,
+        theme: Theme,
+    },
+
+    /// The options belong to the app, so there is nothing to free.
+    pub fn deinit(list: *SelectList) void {
+        list.* = undefined;
+    }
+
+    pub fn describe(list: *const SelectList, _: *const Context, builder: *core.Builder) !void {
+        const theme = &list.data.theme;
+        try builder.open(.{
+            .style = .{ .width = .{ .points = list.data.width }, .padding = .all(4) },
+            .fill = theme.surface,
+            .radius = theme.radius,
+            .border_width = 1,
+            .border_color = theme.border,
+            .shadow = .{
+                .y = 2,
+                .blur = 8,
+                .color = .{ .red = 0, .green = 0, .blue = 0, .alpha = 96 },
+            },
+        });
+        for (list.data.options, 0..) |option, index| {
+            var pick = list.state.pick;
+            pick.argument = index;
+            var style = theme.text_of(true);
+            if (index == list.state.chosen) style.color = theme.accent;
+            try builder.leaf(.{
+                .key = 2 + index,
+                .style = .{ .padding = theme.padding },
+                .fill = if (index == list.state.highlighted) theme.hovered else .transparent,
+                .hovered_fill = theme.hovered,
+                .radius = theme.radius / 2,
+                .pointer = .pointer,
+                .on_click = pick,
+                .text = .{ .bytes = option, .style = style },
+            });
+        }
+        builder.close();
+    }
+};
+
 /// A number between two others, in steps. The arrows move it one step, page up and page down ten,
 /// and home and end to the ends. A press on it puts the value there, and it follows the pointer
 /// while the button is held.

@@ -24,6 +24,7 @@ pub const HitArea = @import("tree_paint.zig").HitArea;
 pub const Keys = @import("keys.zig").Keys;
 pub const Kind = @import("entity_kind.zig").Kind;
 pub const Lease = @import("entity.zig").Lease;
+pub const Outside = @import("frame.zig").Outside;
 pub const PlainText = @import("plain_text.zig").PlainText;
 pub const Dragged = @import("keys.zig").Dragged;
 pub const Pointed = @import("keys.zig").Pointed;

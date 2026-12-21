@@ -588,6 +588,8 @@ test "frame: what floats is painted over the rest, is clicked first, and only th
     const menu: Element = .{
         .view = view_of(1),
         .floats = true,
+        // Told of a press outside of it.
+        .on_click = answer(9),
         .style = .{
             .position = .absolute,
             .inset = .{ .left = .{ .points = 10 }, .top = .{ .points = 10 } },
@@ -613,6 +615,13 @@ test "frame: what floats is painted over the rest, is clicked first, and only th
     try testing.expectEqual(100, items[1].clip.right);
     try testing.expectEqual(7, frame.resolve(40, 15).?.argument);
     try testing.expectEqual(2, frame.resolve(40, 45).?.argument);
+    // A press on it closes nothing, and one anywhere else tells it.
+    try testing.expectEqual(0, frame.outside_floats(40, 15).count);
+    try testing.expectEqual(0, frame.outside_floats(11, 29).count);
+    const outside = frame.outside_floats(40, 45);
+    try testing.expectEqual(1, outside.count);
+    try testing.expectEqual(9, outside.handlers[0].argument);
+    try testing.expectEqual(1, frame.outside_floats(61, 15).count);
 
     // Alone, it is painted again over its own place.
     item.fill = blue;
@@ -622,4 +631,5 @@ test "frame: what floats is painted over the rest, is clicked first, and only th
     try testing.expectEqual(.some_views, frame.painted);
     try testing.expectEqual(blue, frame.scene.items()[1].color);
     try testing.expectEqual(7, frame.resolve(40, 15).?.argument);
+    try testing.expectEqual(1, frame.outside_floats(40, 45).count);
 }

@@ -1520,7 +1520,7 @@
         .find = "if (counter.float_count > 0 or frame.float_count > 1) return false;",
         .replace = "if (counter.float_count > 0) return false;",
         .system = "frame",
-        .failure = "error: DiffersFromRebuild",
+        .failure = "panic: assertion failed",
     },
     .{
         .name = "float_cut_with_its_block",
@@ -1530,5 +1530,23 @@
         .replace = "if (use.has_keys or look.clips) return .everywhere;",
         .system = "frame",
         .failure = "error: WrongPrimitiveCount",
+    },
+    .{
+        .name = "press_inside_a_float_closes_it",
+        .layer = "core",
+        .file = "frame.zig",
+        .find = "if (inside) return .{};",
+        .replace = "_ = inside;",
+        .system = "frame",
+        .failure = "error: OutsideToldWrong",
+    },
+    .{
+        .name = "float_told_nobody",
+        .layer = "core",
+        .file = "frame.zig",
+        .find = ".on_outside = tree.nodes.items(.on_click)[view.mount],",
+        .replace = ".on_outside = null,",
+        .system = "frame",
+        .failure = "error: OutsideToldWrong",
     },
 }

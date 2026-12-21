@@ -24,6 +24,7 @@ const Page = struct {
         switch_: core.Entity(elements.Switch),
         radio: core.Entity(elements.RadioGroup),
         slider: core.Entity(elements.Slider),
+        select: core.Entity(elements.Select),
         pressed: u32 = 0,
         changed: u32 = 0,
     },
@@ -44,6 +45,7 @@ const Page = struct {
         try builder.leaf(.{ .view = page.state.radio.view() });
         try elements.ProgressBar.add(.{ .done = 0.5, .width = 40 }, builder);
         try builder.leaf(.{ .view = page.state.slider.view() });
+        try builder.leaf(.{ .view = page.state.select.view() });
         builder.close();
     }
 };
@@ -65,6 +67,8 @@ const Case = struct {
                 .of(elements.Switch, 1),
                 .of(elements.RadioGroup, 1),
                 .of(elements.Slider, 1),
+                .of(elements.Select, 1),
+                .of(elements.SelectList, 1),
             },
             .limits = .{ .nodes = 64, .text_size = 256, .glyphs = 256, .keys = 8 },
             .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
@@ -95,14 +99,20 @@ const Case = struct {
             .state = .{ .value = 50, .min = 0, .max = 100, .step = 5 },
             .data = .{ .width = 100, .theme = theme },
         });
+        const select = try store.create(elements.Select, .{ .data = .{
+            .options = &.{ "Red", "Green", "Blue" },
+            .width = 80,
+            .theme = theme,
+        } });
         const page = try store.create(Page, .{ .state = .{
             .button = button,
             .check_box = check_box,
             .switch_ = switch_,
             .radio = radio,
             .slider = slider,
+            .select = select,
         } });
-        inline for (.{ "check_box", "switch_", "radio" }) |name| {
+        inline for (.{ "check_box", "switch_", "radio", "select" }) |name| {
             var lease = store.lease(@field(store.read(page).?.state, name)).?;
             defer lease.release();
             lease.value.state.on_change = page.on(.changed);
@@ -113,7 +123,7 @@ const Case = struct {
             lease.value.state.on_press = page.on(.pressed);
         }
         ui.show(page);
-        const size: platform.Size = .{ .width = 120, .height = 160 };
+        const size: platform.Size = .{ .width = 120, .height = 260 };
         const app: HeadlessApp = try .init(allocator, .{ .size = size });
         return .{ .ui = ui, .app = app, .page = page, .letters = letters };
     }
@@ -277,4 +287,62 @@ test "controls: a slider moves by steps with keys, and follows the mouse while i
         .{ .pointer_moved = .{ .x = 10, .y = y } },
     });
     try expect_equal(100, case.ui.store.read(slider).?.state.value);
+}
+
+/// Where the select and its list are: the select is under the slider, 22 tall, and the list opens
+/// under it, with 4 around the options and each one 22 tall.
+const select_y = 152 + 11;
+fn select_state(case: *const Case) @FieldType(elements.Select, "state") {
+    return case.ui.store.read(case.page_state().select).?.state;
+}
+
+fn option_y(index: f32) f32 {
+    return 152 + 22 + 4 + 22 * index + 11;
+}
+
+test "controls: a select opens its list with the keyboard, and the arrows move in it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const tab = key("tab");
+    // Closed, the arrows change the choice at once.
+    try case.run(&.{ tab, tab, tab, tab, tab, tab, key("down"), key("down"), key("down") });
+    try expect_equal(2, select_state(&case).chosen);
+    try expect_equal(2, case.page_state().changed);
+    try case.run(&.{ key("home"), key("enter") });
+    try expect_equal(true, select_state(&case).list != null);
+    // Open, they only move what enter would choose, and escape leaves the choice as it was.
+    try case.run(&.{ key("down"), key("escape") });
+    try expect_equal(null, select_state(&case).list);
+    try expect_equal(0, select_state(&case).chosen);
+    try case.run(&.{ key("space"), key("end"), key("up"), key("enter") });
+    try expect_equal(null, select_state(&case).list);
+    try expect_equal(1, select_state(&case).chosen);
+    try expect_equal(4, case.page_state().changed);
+}
+
+test "controls: a select opens its list with the mouse, over the rest, and a click chooses" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&.{.{ .pointer_entered = .{ .x = 110, .y = 250 } }});
+    try case.click(20, select_y);
+    try expect_equal(true, select_state(&case).list != null);
+    try case.click(20, option_y(2));
+    try expect_equal(null, select_state(&case).list);
+    try expect_equal(2, select_state(&case).chosen);
+    // A click on the select closes it again, as a click anywhere but on the list does.
+    try case.click(20, select_y);
+    try case.click(20, select_y);
+    try expect_equal(null, select_state(&case).list);
+    try expect_equal(2, select_state(&case).chosen);
+    try expect_equal(1, case.page_state().changed);
+    // Closed, there is nothing to click under it.
+    try case.click(20, option_y(0));
+    try expect_equal(2, select_state(&case).chosen);
+    // Open, a click on anything else only closes it.
+    try case.click(20, select_y);
+    try case.click(10, 11);
+    try expect_equal(null, select_state(&case).list);
+    try expect_equal(0, case.page_state().pressed);
+    try case.click(10, 11);
+    try expect_equal(1, case.page_state().pressed);
 }
