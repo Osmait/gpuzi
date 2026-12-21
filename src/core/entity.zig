@@ -15,6 +15,7 @@ const Function = @import("handler.zig").Function;
 const ElementId = @import("keys.zig").ElementId;
 const Handler = @import("handler.zig").Handler;
 const Dragged = @import("keys.zig").Dragged;
+const Pressed = @import("keys.zig").Pressed;
 const Pointed = @import("keys.zig").Pointed;
 const Typed = @import("keys.zig").Typed;
 const Reveal = @import("frame.zig").Reveal;
@@ -102,6 +103,11 @@ pub fn Entity(comptime T: type) type {
         /// For a function that takes a `Dragged`.
         pub fn on_drag(entity: Self, comptime name: @EnumLiteral()) Handler {
             return entity.on_given(Dragged, @tagName(name));
+        }
+
+        /// For a function that takes a `Pressed`.
+        pub fn on_press(entity: Self, comptime name: @EnumLiteral()) Handler {
+            return entity.on_given(Pressed, @tagName(name));
         }
 
         /// For some actions of an enum, with a function that takes a value of it.
@@ -241,6 +247,10 @@ pub fn Context(comptime T: type) type {
 
         pub fn on_drag(context: *const Self, comptime name: @EnumLiteral()) Handler {
             return context.entity.on_drag(name);
+        }
+
+        pub fn on_press(context: *const Self, comptime name: @EnumLiteral()) Handler {
+            return context.entity.on_press(name);
         }
 
         pub fn answers(

@@ -558,16 +558,8 @@ pub const Ui = struct {
         ui.here().hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
         switch (event.input) {
             // A press outside of what floats only closes it, with any button.
-            .button_pressed => |button| if (!ui.close_floats(event.state) and button == .left) {
-                ui.pressed = ui.handler_at(event.state);
-                if (event.state.pointer) |point| {
-                    ui.here().press_focus(point.x, point.y);
-                    ui.press_text(point, event);
-                    // Text that is pointed at is not dragged as well.
-                    ui.dragging = null;
-                    if (ui.pointing == null) ui.dragging = ui.here().dragged_at(point.x, point.y);
-                    ui.drag(point, .press);
-                }
+            .button_pressed => |button| if (!ui.close_floats(event.state)) {
+                if (button == .left) ui.press_left(event) else ui.press_other(button, event.state);
             },
             .button_released => |button| if (button == .left) {
                 ui.pointing = null;
@@ -602,6 +594,31 @@ pub const Ui = struct {
             else => {},
         }
         return ui.look();
+    }
+
+    fn press_left(ui: *Ui, event: InputEvent) void {
+        ui.pressed = ui.handler_at(event.state);
+        const point = event.state.pointer orelse return;
+        ui.here().press_focus(point.x, point.y);
+        ui.press_text(point, event);
+        // Text that is pointed at is not dragged as well.
+        ui.dragging = null;
+        if (ui.pointing == null) ui.dragging = ui.here().dragged_at(point.x, point.y);
+        ui.drag(point, .press);
+    }
+
+    fn press_other(ui: *Ui, button: platform.Button, state: *const platform.InputState) void {
+        const point = state.pointer orelse return;
+        // The kernel calls `side` what every desktop uses to go back.
+        const what: core.Pressed.Button = switch (button) {
+            .right => .right,
+            .middle => .middle,
+            .side, .back => .back,
+            .extra, .forward => .forward,
+            else => .other,
+        };
+        const handler = ui.here().press(point.x, point.y, what) orelse return;
+        _ = ui.store.dispatch(handler);
     }
 
     /// Shortcuts go first, then what every window does, and what is left is writing (ADR 0020).

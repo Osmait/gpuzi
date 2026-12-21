@@ -27,6 +27,9 @@ const Switch = struct {
         shape: stdx.PointerShape = .default,
         /// Whether ctrl was held at the last click.
         with_ctrl: bool = false,
+        takes_presses: bool = false,
+        takes_focus: bool = false,
+        pressed: ?core.Pressed = null,
     } = .{},
 
     pub fn flip(it: *Switch, context: *Context) void {
@@ -35,8 +38,20 @@ const Switch = struct {
         context.notify();
     }
 
+    pub fn note(it: *Switch, _: *Context, pressed: core.Pressed) void {
+        it.state.pressed = pressed;
+    }
+
     pub fn describe(it: *const Switch, context: *const Context, builder: *core.Builder) !void {
+        const takes = it.state.takes_presses;
+        const keys: core.Keys = .{
+            .takes_focus = it.state.takes_focus,
+            .on_press = if (takes) context.on_press(.note) else null,
+        };
+        const has_keys = takes or it.state.takes_focus;
         try builder.leaf(.{
+            .key = if (has_keys) 1 else 0,
+            .keys = if (has_keys) &keys else null,
             .style = .{ .width = .{ .points = 10 }, .height = .{ .points = 10 } },
             .fill = if (it.state.is_on) on else off,
             .hovered_fill = if (it.state.hears) hovered else .transparent,
@@ -50,10 +65,24 @@ const Switch = struct {
 const Panel = struct {
     const Context = core.Context(Panel);
 
-    state: struct { switches: [2]core.Entity(Switch), extra: u32 = 0 },
+    state: struct {
+        switches: [2]core.Entity(Switch),
+        extra: u32 = 0,
+        takes_presses: bool = false,
+        pressed: ?core.Pressed = null,
+    },
 
-    pub fn describe(panel: *const Panel, _: *const Context, builder: *core.Builder) !void {
-        try builder.open(.{ .style = .{ .direction = .row, .align_items = .start } });
+    pub fn note(panel: *Panel, _: *Context, pressed: core.Pressed) void {
+        panel.state.pressed = pressed;
+    }
+
+    pub fn describe(panel: *const Panel, context: *const Context, builder: *core.Builder) !void {
+        const takes = panel.state.takes_presses;
+        try builder.open(.{
+            .key = if (takes) 1 else 0,
+            .keys = if (takes) &.{ .on_press = context.on_press(.note) } else null,
+            .style = .{ .direction = .row, .align_items = .start },
+        });
         for (panel.state.switches) |each| try builder.leaf(.{ .view = each.view() });
         for (0..panel.state.extra) |_| try builder.leaf(.{});
         builder.close();
@@ -199,6 +228,65 @@ test "ui: a click sees the modifiers held with it, and none after the focus left
     try expect(!again.with_ctrl);
     // Outside of input, nothing is held.
     try expect_equal(stdx.Modifiers{}, desk.ui.store.modifiers);
+}
+
+test "ui: the other buttons reach the closest element that hears them, and say where" {
+    const Case = struct {
+        x: f32,
+        y: f32,
+        button: platform.Button = .right,
+        /// Which of the two switches hears them, besides the panel around both.
+        switches: [2]bool = .{ false, false },
+        /// The switches have the keyboard, and do not hear the buttons for it.
+        takes_focus: bool = false,
+        /// Who heard it: the panel is 2, and nobody is null.
+        who: ?u32,
+        where: [2]f32 = .{ 0, 0 },
+        what: core.Pressed.Button = .right,
+    };
+    const cases = [_]Case{
+        // Nobody closer hears it, so it goes outwards to the panel, which paints nothing.
+        .{ .x = 15, .y = 5, .who = 2, .where = .{ 15, 5 } },
+        .{ .x = 15, .y = 5, .takes_focus = true, .who = 2, .where = .{ 15, 5 } },
+        .{ .x = 50.25, .y = 25.5, .who = 2, .where = .{ 50.25, 25.5 } },
+        // The place is the one in who hears it.
+        .{ .x = 15, .y = 5, .switches = .{ true, true }, .who = 1, .where = .{ 5, 5 } },
+        .{ .x = 15, .y = 5, .switches = .{ true, false }, .who = 2, .where = .{ 15, 5 } },
+        .{ .x = 3, .y = 4, .button = .middle, .who = 2, .where = .{ 3, 4 }, .what = .middle },
+        .{ .x = 3, .y = 4, .button = .side, .who = 2, .where = .{ 3, 4 }, .what = .back },
+        .{ .x = 3, .y = 4, .button = .extra, .who = 2, .where = .{ 3, 4 }, .what = .forward },
+        // The left one is a click, and says so elsewhere.
+        .{ .x = 3, .y = 4, .button = .left, .who = null },
+    };
+    for (cases) |case| {
+        var desk: Desk = try .init();
+        defer desk.deinit();
+        var panel = desk.ui.store.lease(desk.panel).?;
+        panel.value.state.takes_presses = true;
+        panel.release();
+        for (desk.switches, case.switches) |each, takes| {
+            var lease = desk.ui.store.lease(each).?;
+            defer lease.release();
+            lease.value.state.takes_presses = takes;
+            lease.value.state.takes_focus = case.takes_focus;
+        }
+        const pressed = input(.{ .button_pressed = case.button });
+        const released = input(.{ .button_released = case.button });
+        try desk.run(&(quiet ++ .{ enter, at(case.x, case.y), pressed, released } ++ quiet));
+        const heard = [_]?core.Pressed{
+            desk.ui.store.read(desk.switches[0]).?.state.pressed,
+            desk.ui.store.read(desk.switches[1]).?.state.pressed,
+            desk.ui.store.read(desk.panel).?.state.pressed,
+        };
+        for (heard, 0..) |maybe, who| {
+            try expect_equal(case.who == @as(u32, @intCast(who)), maybe != null);
+            const it = maybe orelse continue;
+            try expect_equal(case.where, .{ it.x_points(), it.y_points() });
+            try expect_equal(case.what, it.button);
+        }
+        // Only the left button clicks.
+        try expect_equal(case.button == .left, desk.ui.store.read(desk.switches[0]).?.state.is_on);
+    }
 }
 
 test "ui: letting the button go somewhere else is not a click, and draws nothing" {

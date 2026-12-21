@@ -370,11 +370,8 @@
             "windows.script",
             "simulation.queue.input_of_its_window",
         } } },
-        .{ .id = "U10", .verification = .{ .pending = .{
-            .phase = 8,
-            .checks = .{
-                "test.runtime.ui: the other buttons reach the closest element that hears them, and say where",
-            },
+        .{ .id = "U10", .verification = .{ .automatic = .{
+            "test.runtime.ui: the other buttons reach the closest element that hears them, and say where",
         } } },
         .{ .id = "U11", .verification = .{ .pending = .{
             .phase = 8,

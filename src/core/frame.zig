@@ -15,6 +15,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const Action = @import("shortcuts.zig").Action;
 const Dragged = @import("keys.zig").Dragged;
+const Pressed = @import("keys.zig").Pressed;
 const ElementId = @import("keys.zig").ElementId;
 const Focus = @import("keys.zig").Focus;
 const Handler = @import("handler.zig").Handler;
@@ -954,6 +955,24 @@ pub const Frame = struct {
         var handler = keys.on_drag orelse return null;
         handler.argument = @bitCast(Dragged.of(frame.bounds_of(node), x, y, what));
         return handler;
+    }
+
+    /// Who hears a button that is not the left one: the closest element that asks, from the one
+    /// under the point outwards.
+    pub fn press(frame: *const Frame, x: f32, y: f32, button: Pressed.Button) ?Handler {
+        const area = frame.area_at(x, y) orelse return null;
+        const stops = frame.stops_shown();
+        var index = area.stop;
+        while (index != none) : (index = stops[index].outer) {
+            // Those around come before in the list, so this ends.
+            assert(stops[index].outer == none or stops[index].outer < index);
+            const node = frame.node_of(stops[index].id) orelse continue;
+            const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
+            var handler = keys.on_press orelse continue;
+            handler.argument = @bitCast(Pressed.of(frame.bounds_of(node), x, y, button));
+            return handler;
+        }
+        return null;
     }
 
     /// Which place of its text is closest to a point, which may be outside of it, and who wants to

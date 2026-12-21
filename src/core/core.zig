@@ -31,6 +31,7 @@ pub const PlainText = @import("plain_text.zig").PlainText;
 pub const Dragged = @import("keys.zig").Dragged;
 pub const Pointed = @import("keys.zig").Pointed;
 pub const PointerShape = @import("stdx").PointerShape;
+pub const Pressed = @import("keys.zig").Pressed;
 pub const RowMove = @import("frame.zig").RowMove;
 pub const RowsAsked = @import("entity.zig").RowsAsked;
 pub const WindowAsked = @import("entity.zig").WindowAsked;

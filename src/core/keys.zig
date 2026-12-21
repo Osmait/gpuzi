@@ -33,6 +33,42 @@ pub const Keys = struct {
     /// Gets the press of the left button over the element, each move while it is held, also far
     /// from it, and letting it go: a function that takes a `Dragged`. For a slider.
     on_drag: ?Handler = null,
+    /// Gets the press of any button but the left one over the element, or over something inside it
+    /// that does not hear them: a function that takes a `Pressed`. For a menu that opens where the
+    /// right button was pressed. The element needs a `key` of its own, and paints nothing for it.
+    on_press: ?Handler = null,
+};
+
+/// A button other than the left one, and where the pointer was, from the corner of the element.
+pub const Pressed = packed struct(u64) {
+    /// In parts of a point, `parts` in each.
+    x: i24,
+    y: i24,
+    button: Button,
+    _: u8 = 0,
+
+    const parts = 64;
+
+    /// `back` and `forward` are those at the side of a mouse.
+    pub const Button = enum(u8) { right, middle, back, forward, other };
+
+    pub fn of(box: scene.Rect, x: f32, y: f32, button: Button) Pressed {
+        return .{ .x = whole(x - box.x), .y = whole(y - box.y), .button = button };
+    }
+
+    pub fn x_points(pressed: Pressed) f32 {
+        return @as(f32, @floatFromInt(pressed.x)) / parts;
+    }
+
+    pub fn y_points(pressed: Pressed) f32 {
+        return @as(f32, @floatFromInt(pressed.y)) / parts;
+    }
+
+    /// Far away is as good as the edge of what a window can have.
+    fn whole(distance: f32) i24 {
+        const far = std.math.maxInt(i24);
+        return @intFromFloat(@round(std.math.clamp(distance * parts, -far, far)));
+    }
 };
 
 /// Where the pointer is, as a part of the width and of the height of the element, and what the

@@ -920,6 +920,7 @@ fn check_use(element: Element) void {
     }
     const keys = element.keys orelse return;
     if (element.key == 0 and keys.takes_focus) @panic("what takes the focus has no key");
+    if (element.key == 0 and keys.on_press != null) @panic("what hears the buttons has no key");
 }
 
 /// What makes an element the same one as in the previous description.

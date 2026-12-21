@@ -54,6 +54,7 @@ pub const Options = runtime.Options;
 pub const Outcome = runtime.Outcome;
 pub const Point = runtime.Point;
 pub const PointerShape = core.PointerShape;
+pub const Pressed = core.Pressed;
 pub const Primitive = scene.Primitive;
 pub const ProgressBar = elements.ProgressBar;
 pub const RadioGroup = elements.RadioGroup;
