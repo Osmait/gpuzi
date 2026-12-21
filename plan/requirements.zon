@@ -334,10 +334,12 @@
             } },
         },
         .{ .id = "G7.1", .lock = "deac79e1", .verification = .{ .attested = .{ .phase = 7 } } },
-        .{ .id = "G8.1", .lock = "59cbbd14", .verification = .{ .attested = .{ .phase = 8 } } },
-        .{ .id = "G9.1", .lock = "65abde71", .verification = .{ .attested = .{ .phase = 9 } } },
-        .{ .id = "G9.2", .lock = "65abde71", .verification = .{ .attested = .{ .phase = 9 } } },
-        .{ .id = "G9.3", .lock = "65abde71", .verification = .{ .attested = .{ .phase = 9 } } },
+        .{ .id = "G8.1", .lock = "7924ea96", .verification = .{ .attested = .{ .phase = 8 } } },
+        .{ .id = "G9.1", .lock = "c0c6843f", .verification = .{ .attested = .{ .phase = 9 } } },
+        .{ .id = "G10.1", .lock = "44cb47f3", .verification = .{ .attested = .{ .phase = 10 } } },
+        .{ .id = "G11.1", .lock = "ec0c34e9", .verification = .{ .attested = .{ .phase = 11 } } },
+        .{ .id = "G11.2", .lock = "ec0c34e9", .verification = .{ .attested = .{ .phase = 11 } } },
+        .{ .id = "G11.3", .lock = "ec0c34e9", .verification = .{ .attested = .{ .phase = 11 } } },
 
         // What an app needs (ADR 0036). Each name is reserved for the check that proves it.
         .{ .id = "U1", .verification = .{ .automatic = .{
@@ -367,6 +369,90 @@
         .{ .id = "U9", .verification = .{ .automatic = .{
             "windows.script",
             "simulation.queue.input_of_its_window",
+        } } },
+        .{ .id = "U10", .verification = .{ .pending = .{
+            .phase = 8,
+            .checks = .{
+                "test.runtime.ui: the other buttons reach the closest element that hears them, and say where",
+            },
+        } } },
+        .{ .id = "U11", .verification = .{ .pending = .{
+            .phase = 8,
+            .checks = .{
+                "test.runtime.menus: a menu is used with the keyboard alone, and with the mouse alone",
+                "test.runtime.menus: a tooltip waits, follows the element and goes away",
+                "golden.menus",
+            },
+        } } },
+        .{ .id = "U12", .verification = .{ .pending = .{
+            .phase = 8,
+            .checks = .{
+                "test.runtime.styles: a part of a text is styled, clicked and selected",
+                "simulation.text.styles",
+                "golden.styles",
+            },
+        } } },
+        .{ .id = "U13", .verification = .{ .pending = .{
+            .phase = 8,
+            .checks = .{
+                "simulation.scroll.both_axes",
+            },
+        } } },
+        .{ .id = "U14", .verification = .{ .pending = .{
+            .phase = 8,
+            .checks = .{
+                "windows.controls",
+            },
+        } } },
+        .{ .id = "U15", .verification = .{ .pending = .{
+            .phase = 8,
+            .checks = .{
+                "golden.fills",
+            },
+        } } },
+        .{ .id = "U16", .verification = .{ .pending = .{
+            .phase = 8,
+            .checks = .{
+                "test.layout.grid: it agrees with a browser",
+                "simulation.layout.grid",
+            },
+        } } },
+        .{ .id = "U17", .verification = .{ .pending = .{
+            .phase = 8,
+            .checks = .{
+                "golden.svg",
+                "faults.svg",
+            },
+        } } },
+        .{ .id = "U18", .verification = .{ .pending = .{
+            .phase = 9,
+            .checks = .{
+                "accessibility.gallery",
+            },
+        } } },
+        .{ .id = "U19", .verification = .{ .pending = .{
+            .phase = 9,
+            .checks = .{
+                "portals.dialogs",
+            },
+        } } },
+        .{ .id = "U20", .verification = .{ .pending = .{
+            .phase = 9,
+            .checks = .{
+                "portals.notifications",
+            },
+        } } },
+        .{ .id = "U21", .verification = .{ .pending = .{
+            .phase = 9,
+            .checks = .{
+                "clipboard.pictures",
+            },
+        } } },
+        .{ .id = "U22", .verification = .{ .pending = .{
+            .phase = 9,
+            .checks = .{
+                "test.runtime.touch: a finger clicks, scrolls and drags",
+            },
         } } },
 
         // The open-source project.

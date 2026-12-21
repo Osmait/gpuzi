@@ -382,8 +382,10 @@ play with from start to end, and then the details.
 | 5 · Measurement → **0.2** | IME, undo, record and replay, gui-bench and the 9 GPUI scenarios | p99 below 1 ms of CPU in cursor and scroll with 3,000 rows, or the gap published and explained [G5.1] |
 | 6 · Widgets → **0.3** | Images, controls, popups, pointer shapes, animation, lines and rotation, text area | A gallery of every control is used only with the keyboard and only with the mouse, and looks right in the reference images [G6.1] |
 | 7 · Desktop → **0.4** | Several windows; the main screen of Upkeep ported | Upkeep in daily use with gpuzi [G7.1] |
-| 8 · Tools → **0.5** | Memory per view, inspector with the origin in the code, hot reload, time travel | Reproduce a failure, fix it and see the fix without losing the session [G8.1] |
-| 9 · Road to **1.0** | AT-SPI with Orca, portals, drag and drop between apps, documentation, stable API | Two real apps in use, one by somebody else [G9.1]; two versions in a row without breaking the API [G9.2]; **public repository** [G9.3] |
+| 8 · Features → **0.5** | The other mouse buttons, menus and tooltips, text of several styles, scroll on both axes, control of the window, richer fills, grid, SVG | An editor of notes with menus, styled text and a title bar of its own is used only with the keyboard and only with the mouse, and looks right in the reference images [G8.1] |
+| 9 · Integration → **0.6** | AT-SPI with Orca, portals, drag and drop between apps, notifications, pictures in the clipboard, touch | Orca reads the gallery and its controls answer to it, and a file goes from a file manager to an app of gpuzi and back [G9.1] |
+| 10 · Tools → **0.7** | Memory per view, inspector with the origin in the code, hot reload, time travel | Reproduce a failure, fix it and see the fix without losing the session [G10.1] |
+| 11 · Road to **1.0** | Measurement and tuning, documentation, stable API | Two real apps in use, one by somebody else [G11.1]; two versions in a row without breaking the API [G11.2]; **public repository** [G11.3] |
 
 Notes:
 
@@ -392,6 +394,8 @@ Notes:
 - Dead keys are in 0.1 because "á" cannot be typed without them. xkbcommon resolves them.
 - Hot reload compares the fingerprint of the structs but does not trust it alone: it requires an ABI
   version and explicit migration, and keeps the previous version if loading fails.
+- Phases 8 and 9 were added on 2026-12-21, so that every feature comes before the tools (ADR 0042). The
+  tools and the road to 1.0 moved two numbers, and so did their codes.
 - Phase 6 was added on 2026-12-20, before the desktop, because porting Upkeep needs it (ADR 0036). The
   later phases moved one number, and so did their codes.
 
@@ -413,13 +417,45 @@ out of scope until 1.0: they are the ones that nearly every app draws.
 - **Lines and rotation [U6].** A line of many points for charts, and a turn for any box.
 - **Text area [U7].** The editor with many lines, with the same undo, input methods and selection.
 
-Drag and drop between apps [U8] waits for phase 9, with the portals.
+Drag and drop between apps waits for phase 9, with the portals.
 
 ### Phase 7: desktop
 
 - **Several windows [U9].** Up to four windows in one app, which share one connection and one store
   (ADR 0041). Each one gets only its own input, a change reaches every window that shows it, and a
   window at rest asks for no frame. Added on 2026-12-21, as the maintainer agreed.
+
+### Phase 8: features
+
+What an ordinary app needs and gpuzi does not have. It comes before the tools, which show and reload
+what the public interface has (ADR 0042).
+
+- **The other mouse buttons [U10].** An element may answer to the right and the middle button, and knows
+  where it was pressed.
+- **Menus and tooltips [U11].** Built in `elements` over the popups of U3: a menu under a button or where
+  the right button was pressed, with separators, shortcuts, disabled entries and submenus, and a short
+  text that appears when the pointer rests.
+- **Text of several styles [U12].** Weight, slant, color, underline, family and size may change inside a
+  paragraph, a part of it may be clicked, and a text that does not fit may end in an ellipsis.
+- **Scroll on both axes [U13].** Also with a bar that can be dragged.
+- **Control of the window [U14].** Maximize, minimize, full screen, smallest size and a title that
+  changes. The app draws its own title bar where the compositor draws none, and it moves and resizes the
+  window.
+- **Fills [U15].** Gradients, a radius for each corner and a border for each side.
+- **Grid [U16].** Rows and columns in the layout engine, compared with a browser as flex was.
+- **SVG [U17].** Icons and simple drawings. Whether with a reader of our own or a library is decided in
+  its own ADR, with numbers.
+
+### Phase 9: integration
+
+What an app shares with the rest of the desktop.
+
+- **Screen readers [U18].** AT-SPI, with the roles, names and states that elements have since phase 4.
+- **Portals [U19].** The dialogs to open and save files, opening a link, and the light or dark preference.
+- **Drag and drop between apps [U8].**
+- **Notifications [U20].**
+- **Pictures in the clipboard [U21].**
+- **Touch [U22].** A finger clicks, scrolls and drags.
 
 ## 8. Open source project
 
