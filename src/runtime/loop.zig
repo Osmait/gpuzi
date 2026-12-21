@@ -122,6 +122,8 @@ pub const WindowOptions = struct {
     title: [:0]const u8,
     /// In units of the app. The desktop may choose another.
     size: platform.Size,
+    /// Over the first window, as `core.WindowAsked.dialog` says.
+    dialog: bool = false,
 };
 
 /// The window is not there, and the app goes on with the others.

@@ -255,6 +255,7 @@ pub const App = struct {
             .title = options.title,
             .app_id = app.app_id,
             .size = options.size,
+            .dialog = options.dialog,
         }) catch |failure| {
             std.log.warn("the desktop did not open window {d}: {t}", .{ which, failure });
             return error.OpenFailed;

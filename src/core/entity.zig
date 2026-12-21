@@ -31,6 +31,9 @@ pub const WindowAsked = struct {
     /// In units of the app. The desktop may choose another.
     width: u32,
     height: u32,
+    /// It asks something of the first window, which is its parent: the desktop keeps it over it
+    /// and of this size, instead of placing it as another window.
+    dialog: bool = false,
 };
 
 /// What the app asked of its windows since the last time somebody looked.

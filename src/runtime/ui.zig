@@ -272,7 +272,11 @@ pub const Ui = struct {
                 const opener = ui.opener orelse continue;
                 const asked = open.asked;
                 const size: platform.Size = .{ .width = asked.width, .height = asked.height };
-                const options: loop_zig.WindowOptions = .{ .title = asked.title, .size = size };
+                const options: loop_zig.WindowOptions = .{
+                    .title = asked.title,
+                    .size = size,
+                    .dialog = asked.dialog,
+                };
                 opener.open(opener.context, window, options) catch |failure| {
                     std.log.warn("window {d} did not open: {t}", .{ window, failure });
                 };

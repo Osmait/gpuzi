@@ -81,6 +81,8 @@ pub const WaylandWindow = struct {
         title: [*:0]const u8,
         app_id: [*:0]const u8,
         size: Size,
+        /// A child of the first window, of a fixed size, which compositors keep over it.
+        dialog: bool = false,
     };
 
     pub const Surface = struct { display: *anyopaque, surface: *anyopaque };
@@ -112,6 +114,7 @@ pub const WaylandWindow = struct {
             .app_id = options.app_id,
             .size = options.size,
         });
+        if (options.dialog) window.make_dialog(which, options.size);
         try window.wait_configured(which);
     }
 
@@ -121,6 +124,17 @@ pub const WaylandWindow = struct {
         if (window.surfaces[which]) |*surface| surface.deinit();
         window.surfaces[which] = null;
         window.wl_surfaces[which] = null;
+    }
+
+    /// Before its first commit, so that the compositor places it as one.
+    fn make_dialog(window: *WaylandWindow, which: u8, size: Size) void {
+        const toplevel = window.surfaces[which].?.toplevel orelse return;
+        const parent = if (window.surfaces[0]) |*first| first.toplevel else null;
+        toplevel.setParent(parent);
+        const width: i32 = @intCast(size.width);
+        const height: i32 = @intCast(size.height);
+        toplevel.setMinSize(width, height);
+        toplevel.setMaxSize(width, height);
     }
 
     fn open_surface(window: *WaylandWindow, which: u8, options: Options) !void {
