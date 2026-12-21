@@ -970,13 +970,28 @@ pub const Frame = struct {
     /// In the window, where its text is painted.
     fn text_box_of(frame: *const Frame, node: u32, slot: u32) scene.Rect {
         const padding = frame.tree.nodes.items(.style)[node].padding;
-        const bounds = frame.bounds_of(node);
+        const outer = frame.bounds_of(node);
         return .{
-            .x = bounds.x + padding.left - frame.tree.texts.entries[slot].shift,
-            .y = bounds.y + padding.top,
-            .width = @max(0, bounds.width - padding.left - padding.right),
-            .height = @max(0, bounds.height - padding.top - padding.bottom),
+            .x = outer.x + padding.left - frame.tree.texts.entries[slot].shift,
+            .y = outer.y + padding.top,
+            .width = @max(0, outer.width - padding.left - padding.right),
+            .height = @max(0, outer.height - padding.top - padding.bottom),
         };
+    }
+
+    /// Where an element is in the window as it was laid out last, with everything that scrolled
+    /// around it: the first one of its view with that key. Null when it is not there. For what
+    /// goes next to it, and for checks that click.
+    pub fn bounds(frame: *const Frame, id: ElementId) ?scene.Rect {
+        assert(id.key != 0);
+        const slot = frame.tree.find_shown(id.view) orelse return null;
+        const nodes = frame.tree.nodes;
+        var walk: Walk = .{ .tree = &frame.tree, .root = frame.tree.views[slot].root };
+        while (walk.next()) |node| {
+            if (nodes.items(.owner)[node] != slot) continue;
+            if (nodes.items(.key)[node] == id.key) return frame.bounds_of(node);
+        }
+        return null;
     }
 
     /// In the window, with everything that has scrolled around it.

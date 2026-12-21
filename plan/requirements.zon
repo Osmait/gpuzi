@@ -327,9 +327,10 @@
         .{
             .id = "G6.1",
             .lock = "a73e1ab3",
-            .verification = .{ .pending = .{
-                .phase = 6,
-                .checks = .{ "gallery.keyboard_only", "gallery.mouse_only", "golden.gallery" },
+            .verification = .{ .automatic = .{
+                "gallery.keyboard_only",
+                "gallery.mouse_only",
+                "golden.gallery",
             } },
         },
         .{ .id = "G7.1", .lock = "deac79e1", .verification = .{ .attested = .{ .phase = 7 } } },

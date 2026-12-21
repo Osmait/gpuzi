@@ -246,3 +246,19 @@ test "scroll: what is being composed is of one row, and the input method goes wh
     // Row 11, where the list has scrolled to.
     try expect_equal(90, frame.writing_place().?.y);
 }
+
+test "scroll: the bounds of an element are where it is seen, after what scrolled" {
+    var window: Window = try .init(100);
+    defer window.deinit();
+    try window.show();
+    const row: ElementId = .{ .view = view, .key = 4 };
+    const expected: scene.Rect = .{ .x = 0, .y = 50, .width = 100, .height = 10 };
+    try expect_equal(expected, window.frame.bounds(row).?);
+    window.frame.scroll(50, 50, 25);
+    try window.show();
+    try expect_equal(25, window.frame.bounds(row).?.y);
+    // Scrolled away, it is not there.
+    window.frame.scroll(50, 50, 500);
+    try window.show();
+    try expect_equal(null, window.frame.bounds(row));
+}

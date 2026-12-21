@@ -75,6 +75,7 @@ pub const Sources = runtime.Sources;
 pub const Style = layout.Style;
 pub const Switch = elements.Switch;
 pub const Text = core.Text;
+pub const TextArea = elements.TextArea;
 pub const TextField = elements.TextField;
 pub const Theme = elements.Theme;
 pub const Timer = core.Timer;
@@ -89,6 +90,7 @@ pub const control_shortcuts = elements.control_shortcuts;
 pub const controls_key = elements.controls_key;
 pub const shortcuts = core.shortcuts;
 pub const stroke = core.stroke;
+pub const area_shortcuts = elements.area_shortcuts;
 pub const text_shortcuts = elements.text_shortcuts;
 
 pub const version: std.SemanticVersion = std.SemanticVersion.parse(options.version) catch

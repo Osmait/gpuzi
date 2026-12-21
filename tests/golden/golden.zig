@@ -13,6 +13,7 @@ const flight = @import("flight.zig");
 const glyph_cases = @import("glyph_cases.zig");
 const png = @import("png.zig");
 const control_cases = @import("control_cases.zig");
+const gallery_case = @import("gallery_case.zig");
 const image_cases = @import("image_cases.zig");
 const text_cases = @import("text_cases.zig");
 
@@ -60,6 +61,7 @@ pub fn main(init: std.process.Init) !void {
         const checks = [_][]const u8{
             "golden.images",
             "golden.controls",
+            "golden.gallery",
             "golden.lines",
             "golden.glyphs_in_flight",
             "golden.tolerance",
@@ -153,7 +155,29 @@ fn draw_all(
         const pixels = try offscreen.draw(cases.background, content.items());
         failures += @intFromBool(!try album.take(arguments.command, case.name, pixels));
     }
+    failures += @intFromBool(!try draw_gallery(arena, device, album, arguments.command));
     return failures;
+}
+
+/// At the size of its own window, with a target of its own.
+fn draw_gallery(
+    arena: std.mem.Allocator,
+    device: *const gpu.Device,
+    album: Album,
+    command: @FieldType(Arguments, "command"),
+) !bool {
+    const size: gpu.Size = .{ .width = gallery_case.width, .height = gallery_case.height };
+    var offscreen: gpu.Offscreen = try .init(arena, device, .{
+        .size = size,
+        .primitives_max = cases.primitives_max,
+    });
+    defer offscreen.deinit(arena);
+    var content: scene.Scene = try .init(arena, cases.primitives_max);
+    _ = offscreen.start();
+    try gallery_case.build(&content, &offscreen.glyphs);
+    try offscreen.glyphs.check_drawn(content.items());
+    const pixels = try offscreen.draw(gallery_case.background, content.items());
+    return album.take_sized(command, gallery_case.name, pixels, size);
 }
 
 const Album = struct {
@@ -168,12 +192,23 @@ const Album = struct {
         case: []const u8,
         pixels: []const u8,
     ) !bool {
+        const size: gpu.Size = .{ .width = cases.width, .height = cases.height };
+        return album.take_sized(command, case, pixels, size);
+    }
+
+    fn take_sized(
+        album: Album,
+        command: @FieldType(Arguments, "command"),
+        case: []const u8,
+        pixels: []const u8,
+        size: gpu.Size,
+    ) !bool {
         const arena = album.arena;
         const io = album.io;
         const directory = album.directory;
         const image: png.Image = .{
-            .width = cases.width,
-            .height = cases.height,
+            .width = size.width,
+            .height = size.height,
             .pixels = pixels,
         };
         const name = try std.fmt.allocPrint(arena, "{s}.png", .{case});
