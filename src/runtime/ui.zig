@@ -437,6 +437,13 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.clipboard = clipboard;
         ui.store.clipboard = .{ .context = ui, .copy = &copy, .ask = &ask };
+        ui.store.measure = .{ .context = ui, .size_of = &size_of };
+    }
+
+    fn size_of(context: *anyopaque, id: core.ElementId) ?[2]f32 {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        const bounds = ui.frame_showing(id.view).bounds(id) orelse return null;
+        return .{ bounds.width, bounds.height };
     }
 
     fn copy(context: *anyopaque, bytes: []const u8) void {

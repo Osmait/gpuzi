@@ -307,6 +307,7 @@ test {
     _ = @import("controls_test.zig");
     _ = @import("field_test.zig");
     _ = @import("images_test.zig");
+    _ = @import("measure_test.zig");
     _ = @import("keys_test.zig");
     _ = @import("outside_test.zig");
     _ = @import("recording_test.zig");

@@ -17,6 +17,10 @@ pub const none = std.math.maxInt(u32);
 pub const Keys = struct {
     /// Tab and a click can give it the focus. Then the element needs a `key` of its own.
     takes_focus: bool = false,
+    /// Its view is described again when the layout gives it another size, and reads that size
+    /// with `Context.size_of`. For what lays itself out by its size, such as a chart. That size
+    /// must not depend on what the view describes inside it, or it would never rest.
+    measures_size: bool = false,
     /// Gets what is written while the element has the focus: a function that takes a `Typed`.
     on_text: ?Handler = null,
     /// Gets the press and the drag of the left button over the text of the element: a function that

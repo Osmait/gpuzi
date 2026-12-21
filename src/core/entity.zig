@@ -253,6 +253,14 @@ pub fn Context(comptime T: type) type {
             return context.store.read(entity);
         }
 
+        /// Width and height of the element of this view with that key, as the last layout gave
+        /// them. Null before the first one. Its `Keys.measures_size` describes the view again
+        /// when they change.
+        pub fn size_of(context: *const Self, key: u64) ?[2]f32 {
+            const measure = context.store.measure orelse return null;
+            return measure.size_of(measure.context, .{ .view = context.entity.handle, .key = key });
+        }
+
         pub fn lease(context: *Self, entity: anytype) ?Lease(@TypeOf(entity).Target) {
             return context.store.lease(entity);
         }
@@ -337,6 +345,12 @@ const Storage = struct {
 };
 
 /// How copying and pasting gets out of here. `ask` is answered later, with `Store.paste`.
+/// What the last layout said of the size of an element, from whoever has the frames.
+pub const Measure = struct {
+    context: *anyopaque,
+    size_of: *const fn (*anyopaque, ElementId) ?[2]f32,
+};
+
 pub const ClipboardAccess = struct {
     context: *anyopaque,
     copy: *const fn (*anyopaque, []const u8) void,
@@ -365,6 +379,7 @@ pub const Store = struct {
     window_wish_count: u8 = 0,
     /// Null where there is nothing to copy to, and then nothing is copied.
     clipboard: ?ClipboardAccess = null,
+    measure: ?Measure = null,
     /// Who gets the text that was asked for last.
     paste_listener: ?Handler = null,
     /// Run right after the handler that runs now.

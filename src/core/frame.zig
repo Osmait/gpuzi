@@ -373,6 +373,7 @@ pub const Frame = struct {
             frame.engine.compute(tree.links(), root_node, frame.window);
             for (frame.engine.changed[0..frame.engine.changed_count]) |node| {
                 frame.add_repaint(tree.nodes.items(.owner)[node]);
+                frame.mark_measured(node);
             }
         }
         frame.follow_caret();
@@ -977,6 +978,16 @@ pub const Frame = struct {
             .width = @max(0, outer.width - padding.left - padding.right),
             .height = @max(0, outer.height - padding.top - padding.bottom),
         };
+    }
+
+    /// A view that measures this element lays itself out by its size, which changed.
+    fn mark_measured(frame: *Frame, node: u32) void {
+        const tree = &frame.tree;
+        const keyed = tree.nodes.items(.keys)[node];
+        if (keyed == none) return;
+        if (!tree.keyed[keyed].keys.measures_size) return;
+        const owner = tree.nodes.items(.owner)[node];
+        frame.mark(tree.views[owner].handle);
     }
 
     /// Where an element is in the window as it was laid out last, with everything that scrolled

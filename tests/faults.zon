@@ -438,7 +438,7 @@
         .layer = "core",
         .file = "frame.zig",
         .find = "frame.add_repaint(tree.nodes.items(.owner)[node]);",
-        .replace = "_ = node;",
+        .replace = "{}",
         .system = "frame",
         .failure = "error: DiffersFromRebuild",
     },
