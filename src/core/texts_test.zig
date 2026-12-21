@@ -9,6 +9,8 @@ const ElementId = @import("keys.zig").ElementId;
 const Frame = @import("frame.zig").Frame;
 const Limits = @import("limits.zig").Limits;
 const PlainText = @import("plain_text.zig").PlainText;
+const Pointed = @import("keys.zig").Pointed;
+const Fingerprint = @import("texts.zig").Fingerprint;
 const Text = @import("texts.zig").Text;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
@@ -352,4 +354,114 @@ test "texts: the mouse finds a letter under what has scrolled and after the padd
     try expect_equal(null, window.build(&.{lines}));
     try expect_equal(2, window.frame.point(id, 11, 5).?.offset);
     try expect_equal(10, window.frame.point(id, 11, 45).?.offset);
+}
+
+/// Where `move_rows` sends the caret, for a text with it at `offset`.
+fn moved(window: *Window, base: Element, offset: u32, rows: i32) !u32 {
+    var element = base;
+    const marks: Text.Marks = .{ .caret = .{ .offset = offset, .color = red } };
+    element.text.?.marks = &marks;
+    try expect_equal(null, window.build(&.{element}));
+    return moved_from(window, element.text.?.bytes, offset, rows);
+}
+
+/// From a caret that the frame may not have.
+fn moved_from(window: *Window, bytes: []const u8, offset: u32, rows: i32) !u32 {
+    const handler = try window.frame.move_rows(.{
+        .id = .{ .view = Window.view, .key = 1 },
+        .rows = rows,
+        .extends = rows > 5,
+        .from = offset,
+        .text_hash = Fingerprint.hash_of(bytes),
+        .text_size = @intCast(bytes.len),
+    }) orelse return error.NotMoved;
+    const pointed: Pointed = @bitCast(handler.argument);
+    try expect_equal(.press, pointed.what);
+    try expect_equal(rows > 5, pointed.extends);
+    return pointed.offset;
+}
+
+test "texts: up and down keep the column of the caret, past a short line" {
+    var window: Window = .{};
+    try window.init(100);
+    defer window.deinit();
+    var lines = written("abcd\nab\nabcdef");
+    lines.key = 1;
+    lines.keys = &.{ .on_point = .{ .function = @fromBackingInt(1), .entity = Window.view } };
+    // After `c`, 15 from the left. The short line has nothing there, so its end.
+    try expect_equal(7, try moved(&window, lines, 3, 1));
+    // From there the column is still the one of `c`.
+    try expect_equal(11, try moved(&window, lines, 7, 1));
+    try expect_equal(7, try moved(&window, lines, 11, -1));
+    try expect_equal(3, try moved(&window, lines, 7, -1));
+    // Above the first line is its start, and below the last one is the end of all.
+    try expect_equal(0, try moved(&window, lines, 3, -1));
+    try expect_equal(14, try moved(&window, lines, 0, 9));
+    // A caret that moved by other means starts its own column.
+    try expect_equal(9, try moved(&window, lines, 6, 1));
+    // Moves before a frame shows the caret go from where the app has it.
+    try expect_equal(7, try moved(&window, lines, 3, 1));
+    try expect_equal(11, try moved_from(&window, lines.text.?.bytes, 7, 1));
+    try expect_equal(3, try moved_from(&window, lines.text.?.bytes, 0, 9) - 11);
+    // For a text that was not laid out, nobody knows where its rows are.
+    const other = moved_from(&window, "abcd\nab", 3, 1);
+    try std.testing.expectError(error.NotLaidOut, other);
+}
+
+test "texts: up and down go by the rows that are seen, also inside a line that wraps" {
+    var window: Window = .{};
+    try window.init(20);
+    defer window.deinit();
+    var words = written("ab cd ef");
+    words.key = 1;
+    words.keys = &.{ .on_point = .{ .function = @fromBackingInt(1), .entity = Window.view } };
+    try expect_equal(4, try moved(&window, words, 1, 1));
+    try expect_equal(7, try moved(&window, words, 4, 1));
+    try expect_equal(1, try moved(&window, words, 7, -2));
+    // Where a row wraps, its last place is before the space: after it is the next row.
+    const id: ElementId = .{ .view = Window.view, .key = 1 };
+    try expect_equal(2, window.frame.point(id, 19, 5).?.offset);
+    try expect_equal(5, window.frame.point(id, 19, 15).?.offset);
+    try expect_equal(8, window.frame.point(id, 19, 25).?.offset);
+}
+
+test "texts: below a line break at the end is the end, where a new line starts" {
+    var window: Window = .{};
+    try window.init(100);
+    defer window.deinit();
+    var lines = written("ab\n");
+    lines.key = 1;
+    lines.keys = &.{ .on_point = .{ .function = @fromBackingInt(1), .entity = Window.view } };
+    try expect_equal(null, window.build(&.{lines}));
+    const id: ElementId = .{ .view = Window.view, .key = 1 };
+    try expect_equal(2, window.frame.point(id, 90, 5).?.offset);
+    try expect_equal(3, window.frame.point(id, 0, 15).?.offset);
+    try expect_equal(3, window.frame.point(id, 90, 95).?.offset);
+    try expect_equal(0, try moved(&window, lines, 3, -1));
+    try expect_equal(3, try moved(&window, lines, 2, 1));
+}
+
+test "texts: what scrolls around the focus shows its caret when it moves, and only then" {
+    var window: Window = .{ .outer = .{ .key = 2, .scroll = .{} } };
+    try window.init(100);
+    defer window.deinit();
+    var lines = written("0\n1\n2\n3\n4\n5\n6\n7\n8\n9\na\nb\nc\nd");
+    lines.key = 1;
+    lines.keys = &.{ .takes_focus = true };
+    var marks: Text.Marks = .{ .caret = .{ .offset = 27, .color = red } };
+    lines.text.?.marks = &marks;
+    try expect_equal(null, window.build(&.{lines}));
+    const id: ElementId = .{ .view = Window.view, .key = 1 };
+    window.frame.ask_focus(id);
+    try expect_equal(null, window.build(&.{lines}));
+    const list = window.frame.tree.scrolls.find(.{ .view = Window.view, .key = 2 }).?;
+    // Fourteen lines of 10 in 100: the last one is seen.
+    try expect_equal(40, list.offset);
+    // Scrolled away by the mouse, it stays there while the caret stays.
+    window.frame.scroll(50, 50, -30);
+    try expect_equal(null, window.build(&.{lines}));
+    try expect_equal(10, list.offset);
+    marks.caret.?.offset = 1;
+    try expect_equal(null, window.build(&.{lines}));
+    try expect_equal(0, list.offset);
 }

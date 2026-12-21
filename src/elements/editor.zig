@@ -1,8 +1,8 @@
 //! A text that somebody writes: its bytes, where the cursor is and what is selected. It knows
 //! nothing of windows, so it can be tested with the keyboard of the tests and nothing else.
 //!
-//! The text is always UTF-8 on one line, whatever it is given, and the cursor is never in the
-//! middle of what a person takes for one character.
+//! The text is always UTF-8, whatever it is given, on one line unless it `has_lines`, and the
+//! cursor is never in the middle of what a person takes for one character.
 
 const std = @import("std");
 const stdx = @import("stdx");
@@ -10,7 +10,7 @@ const text = @import("text");
 const History = @import("history.zig").History;
 const assert = stdx.assert;
 
-pub const Motion = enum { left, right, word_left, word_right, start, end };
+pub const Motion = enum { left, right, word_left, word_right, start, end, line_start, line_end };
 
 pub const Editor = struct {
     /// Reserved once. A text that does not fit is refused whole.
@@ -21,6 +21,8 @@ pub const Editor = struct {
     anchor: u32 = 0,
     /// Without room, nothing can be undone.
     history: History = .{},
+    /// Keeps line breaks, each as one `\n`. Without them, they become spaces.
+    has_lines: bool = false,
 
     pub const Range = struct { start: u32, end: u32 };
 
@@ -36,13 +38,18 @@ pub const Editor = struct {
         };
     }
 
+    fn before_cursor(editor: *const Editor) []const u8 {
+        return editor.room[0..editor.cursor];
+    }
+
     pub fn selected(editor: *const Editor) []const u8 {
         const range = editor.selection() orelse return "";
         return editor.room[range.start..range.end];
     }
 
-    /// Puts a text where the cursor is, instead of what is selected. Line breaks and tabs become
-    /// spaces, other control characters go away, and what is not UTF-8 becomes U+FFFD.
+    /// Puts a text where the cursor is, instead of what is selected. Tabs become spaces, and so do
+    /// line breaks unless it `has_lines`. Other control characters go away, and what is not UTF-8
+    /// becomes U+FFFD.
     pub fn insert(editor: *Editor, given: []const u8) error{TooLong}!void {
         const range = editor.selection() orelse Range{
             .start = editor.cursor,
@@ -62,26 +69,26 @@ pub const Editor = struct {
             .end = editor.cursor,
         };
         const left = editor.size - (range.end - range.start);
-        const size: u32 = @intCast(clean_size(composed.text));
+        const size: u32 = @intCast(clean_size(composed.text, editor.has_lines));
         if (size == 0 or size > editor.room.len - left) return null;
         const end = range.start + size;
         @memcpy(storage[0..range.start], editor.room[0..range.start]);
-        write_clean(composed.text, storage[range.start..end]);
+        write_clean(composed.text, storage[range.start..end], editor.has_lines);
         @memcpy(storage[end..][0 .. editor.size - range.end], editor.room[range.end..editor.size]);
         return .{
             .bytes = storage[0 .. left + size],
             .start = range.start,
             .end = end,
             .caret = if (composed.caret) |caret| .{
-                .start = range.start + @min(size, place_of(composed.text, caret.start)),
-                .end = range.start + @min(size, place_of(composed.text, caret.end)),
+                .start = range.start + @min(size, editor.place_of(composed.text, caret.start)),
+                .end = range.start + @min(size, editor.place_of(composed.text, caret.end)),
             } else null,
         };
     }
 
     fn replace(editor: *Editor, range: Range, given: []const u8) error{TooLong}!void {
         const left = editor.size - (range.end - range.start);
-        const size_wanted = clean_size(given);
+        const size_wanted = clean_size(given, editor.has_lines);
         if (size_wanted > editor.room.len - left) return error.TooLong;
         const size: u32 = @intCast(size_wanted);
         if (size == 0 and range.start == range.end) return;
@@ -93,7 +100,7 @@ pub const Editor = struct {
             .anchor = editor.anchor,
         }, editor.room[range.start..range.end]);
         const room = editor.make_room(range, size);
-        write_clean(given, room);
+        write_clean(given, room, editor.has_lines);
         if (kept.len > 0) @memcpy(kept, room);
         // Undoing goes word by word.
         if (size > 0 and room[size - 1] == ' ') editor.history.close();
@@ -168,6 +175,14 @@ pub const Editor = struct {
             .word_right => editor.word_after(editor.cursor),
             .start => 0,
             .end => editor.size,
+            .line_start => if (std.mem.lastIndexOfScalar(u8, editor.before_cursor(), '\n')) |at|
+                @intCast(at + 1)
+            else
+                0,
+            .line_end => if (std.mem.indexOfScalarPos(u8, editor.bytes(), editor.cursor, '\n')) |at|
+                @intCast(at)
+            else
+                editor.size,
         };
     }
 
@@ -195,6 +210,11 @@ pub const Editor = struct {
             editor.cursor = end;
             return;
         }
+    }
+
+    /// Where this place is once the text is clean.
+    fn place_of(editor: *const Editor, given: []const u8, offset: u32) u32 {
+        return @intCast(clean_size(given[0..@min(offset, given.len)], editor.has_lines));
     }
 
     fn put_cursor(editor: *Editor, offset: u32, extends: bool) void {
@@ -259,18 +279,20 @@ fn is_word(piece: []const u8) bool {
     } else false;
 }
 
-/// What a letter becomes on one line, or nothing.
-fn clean(code: u21) ?u21 {
+/// What a letter becomes, or nothing.
+fn clean(code: u21, has_lines: bool) ?u21 {
     return switch (code) {
-        '\t', '\n', '\r', 0x2028, 0x2029, 0x85 => ' ',
+        '\n', '\r', 0x2028, 0x2029, 0x85 => if (has_lines) '\n' else ' ',
+        '\t' => ' ',
         0...8, 0xb, 0xc, 0xe...0x1f, 0x7f...0x84, 0x86...0x9f => null,
         else => code,
     };
 }
 
-/// Goes over the letters that stay. A line break of two letters is one space.
+/// Goes over the letters that stay. A line break of two letters is one.
 const Cleaner = struct {
     reader: text.Utf8,
+    has_lines: bool,
     after_return: bool = false,
 
     fn next(cleaner: *Cleaner) ?u21 {
@@ -278,27 +300,22 @@ const Cleaner = struct {
             const is_second = cleaner.after_return and character.code == '\n';
             cleaner.after_return = character.code == '\r';
             if (is_second) continue;
-            return clean(character.code) orelse continue;
+            return clean(character.code, cleaner.has_lines) orelse continue;
         }
         return null;
     }
 };
 
-fn clean_size(given: []const u8) usize {
-    var cleaner: Cleaner = .{ .reader = .init(given) };
+fn clean_size(given: []const u8, has_lines: bool) usize {
+    var cleaner: Cleaner = .{ .reader = .init(given), .has_lines = has_lines };
     var size: usize = 0;
     while (cleaner.next()) |code| size += std.unicode.utf8CodepointSequenceLength(code) catch
         unreachable;
     return size;
 }
 
-/// Where this place is once the text is clean.
-fn place_of(given: []const u8, offset: u32) u32 {
-    return @intCast(clean_size(given[0..@min(offset, given.len)]));
-}
-
-fn write_clean(given: []const u8, target: []u8) void {
-    var cleaner: Cleaner = .{ .reader = .init(given) };
+fn write_clean(given: []const u8, target: []u8, has_lines: bool) void {
+    var cleaner: Cleaner = .{ .reader = .init(given), .has_lines = has_lines };
     var size: usize = 0;
     while (cleaner.next()) |code| size += std.unicode.utf8Encode(code, target[size..]) catch
         unreachable;
@@ -648,4 +665,48 @@ test "editor: whatever is done can be undone, also when it is full" {
         while (editor.redo()) seen.add(&editor);
         try undo_all(&editor, &seen);
     }
+}
+
+test "editor: with lines, every kind of line break is one, and a tab is a space" {
+    var room: [32]u8 = undefined;
+    var editor: Editor = .{ .room = &room, .has_lines = true };
+    try editor.insert("a\r\nb\rc\u{2028}d\te\x01");
+    try expect(&editor, "a\nb\nc\nd e", 9);
+    // Without lines, the same as always.
+    var flat: Editor = .{ .room = &room };
+    try flat.insert("a\nb");
+    try expect(&flat, "a b", 3);
+}
+
+test "editor: home and end stay in their line, and the start and the end are of all" {
+    var room: [32]u8 = undefined;
+    var editor: Editor = .{
+        .room = &room,
+        .history = try .init(testing.allocator, 64),
+        .has_lines = true,
+    };
+    defer editor.history.deinit(testing.allocator);
+    try editor.insert("one\ntwo\nthree");
+    editor.press(5, false);
+    editor.move(.line_start, false);
+    try testing.expectEqual(4, editor.cursor);
+    editor.move(.line_end, true);
+    try testing.expectEqualStrings("two", editor.selected());
+    // At the end of a line already, it stays.
+    editor.move(.line_end, false);
+    try testing.expectEqual(7, editor.cursor);
+    editor.move(.start, false);
+    try testing.expectEqual(0, editor.cursor);
+    editor.move(.line_start, false);
+    try testing.expectEqual(0, editor.cursor);
+    editor.move(.end, false);
+    try testing.expectEqual(13, editor.cursor);
+    editor.move(.line_start, false);
+    try testing.expectEqual(8, editor.cursor);
+    // Undo brings back a line break like any letter.
+    editor.move(.end, false);
+    try editor.insert("\n");
+    try expect(&editor, "one\ntwo\nthree\n", 14);
+    try testing.expect(editor.undo());
+    try expect(&editor, "one\ntwo\nthree", 13);
 }

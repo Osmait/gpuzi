@@ -18,6 +18,11 @@ const Dragged = @import("keys.zig").Dragged;
 const Pointed = @import("keys.zig").Pointed;
 const Typed = @import("keys.zig").Typed;
 const Reveal = @import("frame.zig").Reveal;
+const RowMove = @import("frame.zig").RowMove;
+const Fingerprint = @import("texts.zig").Fingerprint;
+
+/// Up or down from a place in a text, by rows as they are seen.
+pub const RowsAsked = struct { rows: i32, extends: bool, from: u32, bytes: []const u8 };
 const Source = @import("element.zig").Source;
 const Timers = @import("timers.zig").Timers;
 const TypeId = @import("entity_kind.zig").TypeId;
@@ -140,6 +145,12 @@ pub fn Context(comptime T: type) type {
         /// The element of this view with that key gets the focus, as soon as it is on the screen.
         pub fn ask_focus(context: *Self, key: u64) void {
             context.store.ask_focus(context.entity, key);
+        }
+
+        /// The caret of the text of the element with that key goes up or down by rows, as they are
+        /// seen, and its `on_point` hears where, as from a press.
+        pub fn move_rows(context: *Self, key: u64, move: RowsAsked) void {
+            context.store.move_rows(context.entity, key, move);
         }
 
         /// The list of this view with that key moves as little as possible to show one row.
@@ -321,6 +332,7 @@ pub const Store = struct {
     moving_count: u32 = 0,
     focus_wish: ?ElementId = null,
     reveal_wish: ?Reveal = null,
+    row_move: ?RowMove = null,
     /// Null where there is nothing to copy to, and then nothing is copied.
     clipboard: ?ClipboardAccess = null,
     /// Who gets the text that was asked for last.
@@ -481,6 +493,27 @@ pub const Store = struct {
     pub fn reveal_row(store: *Store, entity: anytype, key: u64, row: u32) void {
         comptime require_view(@TypeOf(entity).Target);
         store.reveal_wish = .{ .list = .{ .view = entity.handle, .key = key }, .row = row };
+    }
+
+    /// The caret of the text of an element of `entity` goes up or down by rows, as they are seen,
+    /// and its `on_point` hears where. `bytes` is the text that the view has now, and `from` its
+    /// caret. The last wish counts.
+    pub fn move_rows(store: *Store, entity: anytype, key: u64, move: RowsAsked) void {
+        comptime require_view(@TypeOf(entity).Target);
+        assert(move.from <= move.bytes.len);
+        store.row_move = .{
+            .id = .{ .view = entity.handle, .key = key },
+            .rows = move.rows,
+            .extends = move.extends,
+            .from = move.from,
+            .text_hash = Fingerprint.hash_of(move.bytes),
+            .text_size = @intCast(move.bytes.len),
+        };
+    }
+
+    pub fn take_row_move(store: *Store) ?RowMove {
+        defer store.row_move = null;
+        return store.row_move;
     }
 
     pub fn take_reveal_wish(store: *Store) ?Reveal {

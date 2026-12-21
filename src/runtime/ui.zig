@@ -353,8 +353,25 @@ pub const Ui = struct {
     fn look(ui: *Ui) Reaction {
         if (ui.store.take_focus_wish()) |id| ui.frame.ask_focus(id);
         if (ui.store.take_reveal_wish()) |wish| ui.frame.reveal_row(wish);
+        if (ui.store.take_row_move()) |wish| ui.move_rows(wish);
         ui.take_marks();
         return if (ui.frame.has_changed) .changed else .same;
+    }
+
+    /// Keys may come faster than frames. Then what the app has now is laid out first, in a frame
+    /// that nobody sees, and the next one shows it.
+    fn move_rows(ui: *Ui, wish: core.RowMove) void {
+        const handler = ui.frame.move_rows(wish) catch laid_out: {
+            ui.take_marks();
+            switch (ui.frame.build(ui.store.source())) {
+                .prepared => |number| assert(ui.frame.discard(number)),
+                .nothing => {},
+                .refused => |refusal| return ui.on_refusal(refusal),
+            }
+            // Not even now: it shows something else, such as what an input method composes.
+            break :laid_out ui.frame.move_rows(wish) catch null;
+        };
+        if (handler) |found| _ = ui.store.dispatch(found);
     }
 
     fn deadline(context: *anyopaque) ?u64 {
@@ -443,6 +460,7 @@ pub const Ui = struct {
             const lists = [_][]const core.Shortcut{
                 ui.shortcuts,
                 elements.text_shortcuts,
+                elements.area_shortcuts,
                 elements.control_shortcuts,
             };
             for (lists) |list| {

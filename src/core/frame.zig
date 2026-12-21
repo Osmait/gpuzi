@@ -18,6 +18,8 @@ const Dragged = @import("keys.zig").Dragged;
 const ElementId = @import("keys.zig").ElementId;
 const Focus = @import("keys.zig").Focus;
 const Handler = @import("handler.zig").Handler;
+const Pointed = @import("keys.zig").Pointed;
+const Fingerprint = @import("texts.zig").Fingerprint;
 const HitArea = paint.HitArea;
 const Limits = @import("limits.zig").Limits;
 const Refusal = @import("limits.zig").Refusal;
@@ -117,6 +119,30 @@ pub const Pointer = struct { x: f32, y: f32 };
 
 pub const Reveal = struct { list: ElementId, row: u32 };
 
+/// The caret of a text goes up or down by rows as they are seen, also where a line wraps.
+pub const RowMove = struct {
+    id: ElementId,
+    /// Down when more than zero.
+    rows: i32,
+    /// What is selected grows up to there.
+    extends: bool,
+    /// The caret of the app, which the frame may not have seen yet.
+    from: u32,
+    /// The text of the app: `Fingerprint.hash` and size. When the frame has another one, it has to
+    /// be laid out first.
+    text_hash: u64,
+    text_size: u32,
+};
+
+fn middle_of(rect: scene.Rect) f32 {
+    return rect.y + rect.height / 2;
+}
+
+/// Where the last move of rows left a caret, and the column it keeps.
+const RowGoal = struct { id: ElementId, text: Fingerprint, x: f32, offset: u32 };
+
+const Followed = struct { id: ElementId, offset: u32, text: Fingerprint };
+
 pub const Frame = struct {
     limits: Limits,
     /// Goes ahead of what is seen when a frame fits here and then not in the scene.
@@ -180,6 +206,11 @@ pub const Frame = struct {
     epoch_seen: u64 = 0,
     /// A row of a list that was not in any frame yet.
     reveal_wish: ?Reveal = null,
+    /// Where a caret that goes up and down wants to be, so that after a short line it comes back
+    /// to its column. It counts while the caret is where the last move left it.
+    row_goal: ?RowGoal = null,
+    /// The caret of the focus when it was last shown, so that it is followed only when it moves.
+    followed: ?Followed = null,
     /// Of the screen, for what may only move in whole ones.
     pixels_per_unit: f32 = 1,
     /// How the last frame was painted, for tests and measurements.
@@ -344,6 +375,7 @@ pub const Frame = struct {
                 frame.add_repaint(tree.nodes.items(.owner)[node]);
             }
         }
+        frame.follow_caret();
         frame.settle_scrolls(needs_layout);
         frame.has_scrolled = false;
         frame.repaint(described_count);
@@ -800,9 +832,13 @@ pub const Frame = struct {
 
     /// The same for an element, in everything that scrolls around it.
     fn reveal_node(frame: *Frame, node: u32) void {
+        frame.reveal_part(node, 0, frame.engine.rects[node].height);
+    }
+
+    /// The same for a part of it, from its top.
+    fn reveal_part(frame: *Frame, node: u32, part_top: f32, height: f32) void {
         const nodes = frame.tree.nodes;
-        const height = frame.engine.rects[node].height;
-        var top: f64 = 0;
+        var top: f64 = part_top;
         var at = node;
         while (nodes.items(.parent)[at] != none) {
             const parent = nodes.items(.parent)[at];
@@ -831,6 +867,63 @@ pub const Frame = struct {
     }
 
     // The mouse inside of a text.
+
+    /// The handler that puts the caret one or more rows above or below, at the same column.
+    /// Null when the element is not there. Where the rows are is known only for the text that was
+    /// laid out last: for another one it refuses, and a frame has to be built.
+    pub fn move_rows(frame: *Frame, wish: RowMove) error{NotLaidOut}!?Handler {
+        const node = frame.node_of(wish.id) orelse return null;
+        const nodes = frame.tree.nodes;
+        var handler = frame.tree.keyed[nodes.items(.keys)[node]].keys.on_point orelse return null;
+        const slot = nodes.items(.text)[node];
+        if (slot == none) return error.NotLaidOut;
+        const texts = &frame.tree.texts;
+        const entry = &texts.entries[slot];
+        const is_same = entry.fingerprint.hash == wish.text_hash and
+            entry.fingerprint.size == wish.text_size;
+        if (!is_same) return error.NotLaidOut;
+        assert(wish.from <= wish.text_size);
+        const box = frame.text_box_of(node, slot);
+        const caret = texts.caret_at(slot, box, wish.from);
+        var x = caret.x;
+        if (frame.row_goal) |goal| {
+            const is_kept = std.meta.eql(goal.id, wish.id) and
+                std.meta.eql(goal.text, entry.fingerprint) and goal.offset == wish.from;
+            if (is_kept) x = goal.x;
+        }
+        const row_height = entry.style.line_height * entry.style.size;
+        const y = middle_of(caret) + @as(f32, @floatFromInt(wish.rows)) * row_height;
+        const offset = if (y < box.y)
+            0
+        else if (y >= box.y + texts.height_of(slot, box))
+            entry.fingerprint.size
+        else
+            texts.offset_at(slot, box, x, y);
+        frame.row_goal = .{ .id = wish.id, .text = entry.fingerprint, .x = x, .offset = offset };
+        const pointed: Pointed = .{ .offset = offset, .what = .press, .extends = wish.extends };
+        handler.argument = @bitCast(pointed);
+        return handler;
+    }
+
+    /// Scrolls whatever is around the focus to show the row of its caret, when the caret or the
+    /// text changed. Scrolled away by other means, it stays away until then.
+    fn follow_caret(frame: *Frame) void {
+        const id = frame.focus.current orelse return;
+        const node = frame.node_of(id) orelse return;
+        const slot = frame.tree.nodes.items(.text)[node];
+        if (slot == none) return;
+        const texts = &frame.tree.texts;
+        const entry = &texts.entries[slot];
+        const at = entry.marks.caret orelse return;
+        const seen: Followed = .{ .id = id, .offset = at.offset, .text = entry.fingerprint };
+        if (std.meta.eql(frame.followed, seen)) return;
+        frame.followed = seen;
+        const box = frame.text_box_of(node, slot);
+        const caret = texts.caret_in(slot, box).?;
+        const row_height = entry.style.line_height * entry.style.size;
+        const row_top = caret.y - (row_height - caret.height) / 2;
+        frame.reveal_part(node, row_top - frame.bounds_of(node).y, row_height);
+    }
 
     /// The element at this point that wants to know where in its text it is pressed.
     pub fn pointed_at(frame: *const Frame, x: f32, y: f32) ?ElementId {

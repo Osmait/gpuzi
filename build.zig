@@ -48,6 +48,7 @@ pub fn build(b: *std.Build) void {
     harness.add_golden();
     harness.add_images();
     harness.add_animation();
+    harness.add_text_area();
     harness.add_taffy();
     harness.add_unicode();
     harness.add_example_checks();
@@ -719,6 +720,21 @@ const Harness = struct {
         check.addArg("--ledger");
         harness.record(check.addOutputFileArg("animation"));
         b.step("animation", "Check that animation replays and sleeps").dependOn(&check.step);
+    }
+
+    fn add_text_area(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const root = b.path("tests/text_area/text_area.zig");
+        const module = harness.create_module(root, .safe, imports);
+        const ledger = harness.create_module(b.path("tools/ledger.zig"), .safe, &.{});
+        module.addImport("ledger", ledger);
+        const program = b.addExecutable(.{ .name = "text_area", .root_module = module });
+        const check = run_here(b, program);
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("text_area"));
+        b.step("text_area", "Check the text area with random keys against a model")
+            .dependOn(&check.step);
     }
 
     fn create_golden(harness: *Harness, optimize: Optimize) *Module {

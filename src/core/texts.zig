@@ -74,9 +74,13 @@ pub const Fingerprint = struct {
     size: u32,
     family: u8,
 
+    pub fn hash_of(bytes: []const u8) u64 {
+        return std.hash.Wyhash.hash(0, bytes);
+    }
+
     pub fn of(written: Text) Fingerprint {
         return .{
-            .hash = std.hash.Wyhash.hash(0, written.bytes),
+            .hash = hash_of(written.bytes),
             .size = @intCast(written.bytes.len),
             .family = written.style.family,
         };
@@ -242,20 +246,32 @@ pub const Texts = struct {
         };
     }
 
+    /// From the top of its box to the end of its last row.
+    pub fn height_of(texts: *const Texts, slot: u32, box: scene.Rect) f32 {
+        var rows = texts.rows_of(slot, box);
+        while (rows.next()) |_| {}
+        return rows.top - box.y;
+    }
+
     /// Where the caret goes, or null when there is none.
     pub fn caret_in(texts: *Texts, slot: u32, box: scene.Rect) ?scene.Rect {
+        const caret = texts.entries[slot].marks.caret orelse return null;
+        return texts.caret_at(slot, box, caret.offset);
+    }
+
+    /// Where a caret at this byte would go.
+    pub fn caret_at(texts: *Texts, slot: u32, box: scene.Rect, offset: u32) scene.Rect {
         const entry = &texts.entries[slot];
-        const caret = entry.marks.caret orelse return null;
         const size = entry.style.size;
         var x = box.x + entry.left_of(box.width, 0, false);
         var top = box.y;
         var rows = texts.rows_of(slot, box);
         while (rows.next()) |row| {
-            if (row.line.offset > caret.offset) break;
+            if (row.line.offset > offset) break;
             const letters = text.letters_of(row.line, texts.letters);
-            x = row.left + text.x_of(letters, caret.offset) * size;
+            x = row.left + text.x_of(letters, offset) * size;
             top = row.top;
-            const is_after = caret.offset == rows.lines.offset and text.ends_with_break(row.line);
+            const is_after = offset == rows.lines.offset and text.ends_with_break(row.line);
             if (!is_after) continue;
             x = box.x + entry.left_of(box.width, 0, false);
             top = rows.top;
@@ -322,19 +338,34 @@ pub const Texts = struct {
         while (rows.next()) |row| {
             const letters = text.letters_of(row.line, texts.letters);
             found = row.line.offset;
+            const has_break = text.ends_with_break(row.line);
             if (letters.len > 0) {
                 found = text.offset_at(letters, (x - row.left) / entry.style.size);
-                // After a line break one is on the next line.
-                const is_past = found == rows.lines.offset and text.ends_with_break(row.line);
-                if (is_past and y < rows.top) found -= 1;
+                // The offset where the next line starts is shown there, so on this one the
+                // cursor stays before what ends it: a line break, or a space where it wraps.
+                const is_next = has_break or rows.lines.offset < entry.fingerprint.size;
+                const is_past = found == rows.lines.offset and is_next;
+                if (is_past and y < rows.top) found = before_end(letters, found);
             }
             if (y < rows.top) break;
+            // Below a break at the very end is a line with nothing yet.
+            if (has_break and rows.lines.offset == entry.fingerprint.size) {
+                found = entry.fingerprint.size;
+            }
         }
         return found;
     }
 };
 
 const caret_width = 2;
+
+/// Where the letters that end at `end` start.
+fn before_end(letters: []const text.Letters, end: u32) u32 {
+    for (letters) |each| {
+        if (each.offset + each.size == end) return each.offset;
+    }
+    unreachable;
+}
 
 fn marks_of(written: Text) Text.Marks {
     return if (written.marks) |marks| marks.* else .{};

@@ -11,11 +11,14 @@ pub const Select = @import("controls.zig").Select;
 pub const SelectList = @import("controls.zig").SelectList;
 pub const Slider = @import("controls.zig").Slider;
 pub const Switch = @import("controls.zig").Switch;
+pub const AreaAction = @import("text_field.zig").AreaAction;
 pub const TextAction = @import("text_field.zig").TextAction;
+pub const TextArea = @import("text_field.zig").TextArea;
 pub const TextField = @import("text_field.zig").TextField;
 pub const Theme = @import("controls.zig").Theme;
 pub const control_shortcuts = @import("controls.zig").shortcuts;
 pub const controls_key = @import("controls.zig").key;
+pub const area_shortcuts = @import("text_field.zig").area_shortcuts;
 pub const text_shortcuts = @import("text_field.zig").shortcuts;
 
 test {
