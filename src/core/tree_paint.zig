@@ -435,7 +435,15 @@ pub const Painter = struct {
         painter.opacity = look.opacity;
         painter.add_look(look, bounds) catch return painter.no_room();
         painter.add_image(tree, shape.node, look, bounds) catch return painter.no_room();
+        if (look.clips and painter.target.clip_count == scene.clip_depth_max) return .{
+            .pool = .clips,
+            .capacity = scene.clip_depth_max,
+            .requested = scene.clip_depth_max + 1,
+        };
+        // What it writes is inside it, as its children are, so its own clip cuts it too.
+        if (look.clips) painter.target.push_clip(bounds);
         painter.add_text(tree, shape.node, bounds) catch return painter.no_room();
+        if (look.clips) painter.target.pop_clip();
         if (tree.nodes.items(.keys)[shape.node] != none) painter.add_stop(tree, place, shape.node);
         const text = tree.nodes.items(.text)[shape.node];
         const answers = tree.nodes.items(.on_click)[shape.node] != null;
@@ -458,11 +466,6 @@ pub const Painter = struct {
             };
         }
         if (!look.clips) return null;
-        if (painter.target.clip_count == scene.clip_depth_max) return .{
-            .pool = .clips,
-            .capacity = scene.clip_depth_max,
-            .requested = scene.clip_depth_max + 1,
-        };
         painter.clip_ends[painter.target.clip_count] = shape.end;
         painter.clip_scrolls[painter.target.clip_count] = scroll;
         painter.target.push_clip(bounds);

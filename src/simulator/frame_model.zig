@@ -849,7 +849,7 @@ pub const Picture = struct {
         const handler = element.on_click orelse visit.handler;
         const cut = intersect(visit.clip, .{ x, y, x + rect.width, y + rect.height });
         picture.paint_image(visit.clip, element, bounds, opacity);
-        picture.paint_text(visit.clip, element, bounds, opacity);
+        picture.paint_text(if (element.clips) cut else visit.clip, element, bounds, opacity);
         const hears_mouse = element.pointer != .default;
         const stops_clicks = has_box(element) or element.on_click != null or element.text != null or
             hears_mouse;

@@ -465,3 +465,22 @@ test "texts: what scrolls around the focus shows its caret when it moves, and on
     try expect_equal(null, window.build(&.{lines}));
     try expect_equal(0, list.offset);
 }
+
+test "texts: what clips also cuts its own text, and not its box" {
+    var window: Window = .{};
+    try window.init(100);
+    defer window.deinit();
+    var narrow = written("abcdefgh");
+    narrow.text.?.style.wraps = false;
+    narrow.style.width = .{ .points = 20 };
+    narrow.fill = red;
+    try expect_equal(null, window.build(&.{narrow}));
+    // Its box and eight letters, five wide each: those past 20 stick out.
+    try expect_equal(9, window.frame.scene.items().len);
+    narrow.clips = true;
+    try expect_equal(null, window.build(&.{narrow}));
+    const seen = window.frame.scene.items();
+    try expect_equal(true, seen.len < 9);
+    try expect_equal([4]f32{ 0, 0, 20, 10 }, seen[0].bounds);
+    for (seen[1..]) |letter| try expect_equal(20, letter.clip.right);
+}

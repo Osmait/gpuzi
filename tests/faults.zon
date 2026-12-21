@@ -1523,6 +1523,15 @@
         .failure = "panic: assertion failed",
     },
     .{
+        .name = "text_not_cut_by_its_own_clip",
+        .layer = "core",
+        .file = "tree_paint.zig",
+        .find = "if (look.clips) painter.target.push_clip(bounds);",
+        .replace = "if (look.clips) painter.target.push_clip(.{ .x = -1e6, .y = -1e6, .width = 2e6, .height = 2e6 });",
+        .system = "frame",
+        .failure = "error: WrongPrimitive",
+    },
+    .{
         .name = "float_cut_with_its_block",
         .layer = "core",
         .file = "tree_paint.zig",
