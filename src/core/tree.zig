@@ -32,6 +32,7 @@ pub const Look = struct {
     clips: bool,
     pointer: stdx.PointerShape,
     turn: f32,
+    floats: bool,
 
     pub fn from(element: Element) Look {
         return .{
@@ -44,6 +45,7 @@ pub const Look = struct {
             .clips = element.clips or element.scroll != null,
             .pointer = element.pointer,
             .turn = element.turn,
+            .floats = element.floats and element.view != null,
         };
     }
 

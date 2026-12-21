@@ -154,8 +154,9 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
     const nodes = tree.nodes;
     const look = nodes.items(.look)[node];
     const use = use_of(tree, node);
-    // The keyboard also goes to what is not seen, and clips are counted there too.
-    if (use.has_keys or look.clips) return .everywhere;
+    // The keyboard also goes to what is not seen, and clips are counted there too. What floats
+    // leaves every clip around it.
+    if (use.has_keys or look.clips or look.floats) return .everywhere;
     if (nodes.items(.scroll)[node] != none) return .everywhere;
     var highest = top;
     var tall = rect.height;
@@ -233,6 +234,14 @@ pub const Painter = struct {
     clip_ends: [scene.clip_depth_max]u32 = undefined,
     /// And the closest thing that scrolls, which may be the one that clips.
     clip_scrolls: [scene.clip_depth_max]ScrollRef = undefined,
+    /// Views that float, put aside to be composed after the rest, in the order in which they were
+    /// met. One more than this is composed in its place.
+    floats: [floats_max]Float = undefined,
+    float_count: u32 = 0,
+
+    pub const floats_max = 4;
+
+    pub const Float = struct { slot: u32, origin: Point, keyed: u32 };
 
     /// `start` must have its place, and `target` the clip around it. Null when everything fitted.
     pub fn compose(painter: *Painter, tree: *Tree, start: u32) ?Refusal {
@@ -259,6 +268,7 @@ pub const Painter = struct {
             }
             const shape = cursor.shape(tree).*;
             cursor.advance(tree);
+            if (painter.put_aside(tree, view.place, shape)) continue;
             if (painter.add(tree, view.place, shape)) |refused| {
                 return .{ .view = view.handle, .cause = .{ .full = refused } };
             }
@@ -274,6 +284,51 @@ pub const Painter = struct {
             slot = mounted;
             cursor = tree.first_shape(slot);
         }
+    }
+
+    /// A view that floats waits until the rest is composed. False when the shape does not mount
+    /// one, or there is no room to put it aside.
+    fn put_aside(painter: *Painter, tree: *const Tree, outer: Place, shape: Shape) bool {
+        const nodes = tree.nodes;
+        const mounted = nodes.items(.mounted)[shape.node];
+        if (mounted == none or !nodes.items(.look)[shape.node].floats) return false;
+        // Keys and clicks are not part of how it looks, so they are asked here.
+        if (nodes.items(.keys)[shape.node] != none) return false;
+        if (nodes.items(.on_click)[shape.node] != null) return false;
+        if (painter.float_count == floats_max) return false;
+        painter.floats[painter.float_count] = .{
+            .slot = mounted,
+            .origin = .{
+                .x = outer.origin.x + shape.bounds.x,
+                .y = outer.origin.y + shape.bounds.y,
+            },
+            .keyed = if (shape.keyed == none) outer.keyed else shape.keyed,
+        };
+        painter.float_count += 1;
+        return true;
+    }
+
+    /// Composes the views that were put aside, and the ones put aside inside them, over the rest.
+    /// The scene has only the clip of the window.
+    pub fn compose_floats(painter: *Painter, tree: *Tree) ?Refusal {
+        assert(painter.target.clip_count == 1);
+        var index: u32 = 0;
+        while (index < painter.float_count) : (index += 1) {
+            const float = painter.floats[index];
+            const place = &tree.views[float.slot].place;
+            place.* = .{
+                .origin = float.origin,
+                .clip = clip_of(painter.target),
+                .clip_depth = 1,
+                .keyed = float.keyed,
+                .whole = painter.whole,
+                .primitive_first = painter.primitive_first + painter.primitive_count,
+                .area_first = painter.area_first + painter.area_count,
+                .stop_first = painter.stop_first + painter.stop_count,
+            };
+            if (painter.compose(tree, float.slot)) |refusal| return refusal;
+        }
+        return null;
     }
 
     /// Only at the first shape of a block, and when the same clip is for all of it.

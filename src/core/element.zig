@@ -49,6 +49,11 @@ pub const Element = struct {
     text: ?Text = null,
     /// The content is another view, which is described and marked by itself.
     view: ?stdx.Handle = null,
+    /// Its view is painted over everything else, gets the clicks first, and only the window cuts
+    /// it. For menus and lists that open. It needs `view`, and shows only that view: an element
+    /// with `keys` or `on_click` does not float, and its own fill, border and shadow are not
+    /// painted. It usually has `position = .absolute`, so it takes no room.
+    floats: bool = false,
 };
 
 pub const Shadow = struct { x: f32 = 0, y: f32 = 0, blur: f32, color: scene.Color };

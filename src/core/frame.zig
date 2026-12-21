@@ -155,6 +155,9 @@ pub const Frame = struct {
     unseen_blocks_count: u32 = 0,
     /// How many times the whole window was put together.
     wholes_count: u64 = 0,
+    /// The views that floated in the last whole frame. Their primitives are after all the others.
+    floats: [paint.Painter.floats_max]u32 = undefined,
+    float_count: u32 = 0,
     /// The views where something looks as if the mouse was over it.
     lit: []stdx.Handle,
     lit_count: u32 = 0,
@@ -447,6 +450,7 @@ pub const Frame = struct {
         writer.areas = next.areas;
         writer.stops = next.stops;
         if (writer.compose(&frame.tree, root)) |refusal| return refusal;
+        if (writer.compose_floats(&frame.tree)) |refusal| return refusal;
         assert(writer.primitive_count == next.scene.count);
         next.scene.pop_clip();
         std.mem.swap(scene.Scene, &frame.scene, &next.scene);
@@ -454,6 +458,10 @@ pub const Frame = struct {
         std.mem.swap([]Stop, &frame.stops, &next.stops);
         frame.area_count = writer.area_count;
         frame.stop_count = writer.stop_count;
+        frame.float_count = writer.float_count;
+        for (writer.floats[0..writer.float_count], 0..) |float, index| {
+            frame.floats[index] = float.slot;
+        }
         frame.unseen_count = writer.unseen_count;
         frame.unseen_blocks_count = writer.unseen_blocks_count;
         frame.is_composed = true;
@@ -491,6 +499,11 @@ pub const Frame = struct {
             // The views in those blocks would go on believing that they are where they were.
             const skips_views = counter.unseen_blocks_count > 0;
             if (skips_views and frame.tree.views[slot].inner_count > 0) return false;
+            // What floats inside may have moved with it, or be gone, and its primitives are after
+            // everything else. With one float, only what is inside of it is painted alone. With
+            // more, one may be inside another, and nothing is.
+            if (counter.float_count > 0 or frame.float_count > 1) return false;
+            if (frame.float_count == 1 and !frame.is_inside_float(slot)) return false;
             const place = frame.tree.views[slot].place;
             if (counter.primitive_count != place.primitive_count) return false;
             if (counter.area_count != place.area_count) return false;
@@ -526,6 +539,17 @@ pub const Frame = struct {
         view_painter.target = &part;
         view_painter.clip_scrolls[place.clip_depth - 1] = place.scroll;
         return view_painter.compose(&frame.tree, slot);
+    }
+
+    fn is_inside_float(frame: *const Frame, slot: u32) bool {
+        const tree = &frame.tree;
+        var at = slot;
+        while (true) {
+            for (frame.floats[0..frame.float_count]) |float| if (float == at) return true;
+            const mount = tree.views[at].mount;
+            if (mount == none) return false;
+            at = tree.nodes.items(.owner)[mount];
+        }
     }
 
     fn is_less_deep(tree: *Tree, left: u32, right: u32) bool {

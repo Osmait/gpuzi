@@ -214,6 +214,7 @@ pub const Model = struct {
                 element.shadow = other.shadow;
                 element.turn = other.turn;
                 element.pointer = other.pointer;
+                element.floats = other.floats;
             },
             .rewrite => {
                 const is_leaf = entity.end_of(at) == at + 1 and element.view == null;
@@ -455,6 +456,7 @@ fn random_element(prng: *stdx.Prng) core.Element {
     var extra = stdx.Prng.init(copy.next() ^ 0x9e37_79b9_7f4a_7c15);
     if (extra.chance(10)) element.turn = quarters(&extra, 8) - 1;
     if (extra.chance(10)) element.pointer = .text;
+    element.floats = extra.chance(20);
     return element;
 }
 
@@ -697,19 +699,34 @@ pub const Picture = struct {
 
     fn paint(picture: *Picture, window: layout.Size) void {
         var stack: [nodes_max]Visit = undefined;
+        const window_clip = [4]f32{ 0, 0, window.width, window.height };
         stack[0] = .{
             .node = 0,
             .origin = .{ 0, 0 },
             .offset = .{ 0, 0 },
-            .clip = .{ 0, 0, window.width, window.height },
+            .clip = window_clip,
             .clips = 1,
             .handler = null,
             .stop = none,
         };
         var stop_count: u32 = 0;
         var count: u32 = 1;
-        while (count > 0) {
+        // What floats waits until everything else is painted, as `Painter.put_aside` does.
+        var floats: [core.floats_max]Visit = undefined;
+        var float_count: u32 = 0;
+        var float_next: u32 = 0;
+        while (count > 0 or float_next < float_count) {
+            if (count == 0) {
+                count = picture.push_children(&stack, count, floats[float_next]);
+                float_next += 1;
+                continue;
+            }
             count -= 1;
+            if (picture.is_floating(stack[count].node) and float_count < floats.len) {
+                floats[float_count] = picture.floating(stack[count], window_clip);
+                float_count += 1;
+                continue;
+            }
             if (picture.keys[stack[count].node]) |keys| {
                 const visit = &stack[count];
                 const view = picture.handles[picture.owner[visit.node]];
@@ -721,17 +738,49 @@ pub const Picture = struct {
                 visit.stop = stop_count;
                 stop_count += 1;
             }
-            var inside = picture.paint_one(stack[count]);
-            const first = count;
-            var child = picture.first_child[inside.node];
-            while (child != none) : (child = picture.next_sibling[child]) {
-                inside.node = child;
-                stack[count] = inside;
-                count += 1;
-            }
-            // The last one pushed is the first one visited.
-            std.mem.reverse(Visit, stack[first..count]);
+            count = picture.push_children(&stack, count, picture.paint_one(stack[count]));
         }
+    }
+
+    /// Returns how many wait now. The first child is visited first.
+    fn push_children(picture: *const Picture, stack: []Visit, start: u32, parent: Visit) u32 {
+        var count = start;
+        var inside = parent;
+        var child = picture.first_child[parent.node];
+        while (child != none) : (child = picture.next_sibling[child]) {
+            inside.node = child;
+            stack[count] = inside;
+            count += 1;
+        }
+        // The last one pushed is the first one visited.
+        std.mem.reverse(Visit, stack[start..count]);
+        return count;
+    }
+
+    /// What the view of a node that floats starts from: where the node is, and only the window
+    /// around it.
+    fn floating(picture: *const Picture, visit: Visit, window_clip: [4]f32) Visit {
+        const rect = picture.engine.rects[visit.node];
+        return .{
+            .node = visit.node,
+            // In the same order as `paint_one`, so that rounding is the same.
+            .origin = .{
+                visit.origin[0] + (visit.offset[0] + rect.x),
+                visit.origin[1] + (visit.offset[1] + rect.y),
+            },
+            .offset = .{ 0, 0 },
+            .clip = window_clip,
+            .clips = 1,
+            .handler = null,
+            .stop = visit.stop,
+        };
+    }
+
+    /// The same rule as `Look.from`.
+    fn is_floating(picture: *const Picture, node: u32) bool {
+        const element = picture.element[node];
+        return element.floats and picture.inner[node] != none and picture.keys[node] == null and
+            element.on_click == null;
     }
 
     /// Returns what its children start from.

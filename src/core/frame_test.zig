@@ -580,3 +580,46 @@ test "frame: a turned element turns its box and its shadow, and nothing else" {
     try testing.expectEqual(0.5, items[1].parameters[2]);
     try testing.expectEqual(0, items[2].parameters[2]);
 }
+
+test "frame: what floats is painted over the rest, is clicked first, and only the window cuts it" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    const menu: Element = .{
+        .view = view_of(1),
+        .floats = true,
+        .style = .{
+            .position = .absolute,
+            .inset = .{ .left = .{ .points = 10 }, .top = .{ .points = 10 } },
+        },
+    };
+    // A narrow box that clips holds the menu, and a wide one comes after it.
+    var holder = box(30, 30, .transparent);
+    holder.clips = true;
+    var cover = box(100, 60, blue);
+    cover.on_click = answer(2);
+    content.views[2] = &.{ holder, menu };
+    holder.view = view_of(2);
+    content.views[0] = &.{ .{}, holder, cover };
+    var item = box(50, 20, red);
+    item.on_click = answer(7);
+    content.views[1] = &.{ .{}, item };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    const items = frame.scene.items();
+    try testing.expectEqual(2, items.len);
+    try testing.expectEqual(blue, items[0].color);
+    try testing.expectEqual(red, items[1].color);
+    try testing.expectEqual(100, items[1].clip.right);
+    try testing.expectEqual(7, frame.resolve(40, 15).?.argument);
+    try testing.expectEqual(2, frame.resolve(40, 45).?.argument);
+
+    // Alone, it is painted again over its own place.
+    item.fill = blue;
+    content.views[1] = &.{ .{}, item };
+    frame.mark(view_of(1));
+    try show(&frame, &content);
+    try testing.expectEqual(.some_views, frame.painted);
+    try testing.expectEqual(blue, frame.scene.items()[1].color);
+    try testing.expectEqual(7, frame.resolve(40, 15).?.argument);
+}
