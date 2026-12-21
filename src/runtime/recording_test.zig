@@ -49,11 +49,13 @@ const everything = [_]platform.Event{
     .{ .composed = .{ .text = "に", .caret = null } },
     .{ .composed = .{} },
     .{ .input = .{ .text_written = platform.KeyText.of("日本").? } },
+    .{ .input = .{ .modifiers_changed = .{ .ctrl = true, .super = true } } },
     .{ .input = .focus_lost },
     .{ .input = .{ .reset = .{
         .lost_count = 7,
         .focused = true,
         .pointer = .{ .x = 1, .y = 2 },
+        .modifiers = .{ .shift = true },
     } } },
     .{ .input = .{ .reset = .{} } },
     .close_requested,
@@ -107,9 +109,9 @@ test "recording: the format does not change without its version" {
     defer recording.deinit(allocator);
     record_everything(&recording);
     // If this fails, what people recorded cannot be read any more: change `version` too.
-    try expect_equal(3, version);
+    try expect_equal(4, version);
     const digest = std.hash.Wyhash.hash(0, recording.contents());
-    try expect_equal(14810077679527372884, digest);
+    try expect_equal(15033759524710940830, digest);
 }
 
 test "recording: the clipboard is left out" {

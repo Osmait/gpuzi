@@ -94,12 +94,16 @@ pub const Keyboard = struct {
                     _ => {},
                 }
             },
-            .modifiers => |masks| keymap.set_modifiers(.{
-                .depressed = masks.mods_depressed,
-                .latched = masks.mods_latched,
-                .locked = masks.mods_locked,
-                .group = masks.group,
-            }),
+            .modifiers => |masks| {
+                keymap.set_modifiers(.{
+                    .depressed = masks.mods_depressed,
+                    .latched = masks.mods_latched,
+                    .locked = masks.mods_locked,
+                    .group = masks.group,
+                });
+                // The queue keeps it only when it is news.
+                keyboard.push(.{ .modifiers_changed = keymap.held() });
+            },
             .repeat_info => |speed| keyboard.repeat.configure(speed.rate, speed.delay),
         }
     }

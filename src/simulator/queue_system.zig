@@ -91,6 +91,8 @@ const Offer = union(enum) {
     key_down: Press,
     key_again: Press,
     key_up: u32,
+    /// The four bits of what is held, which may be the same as before.
+    modifiers: u8,
     reset: Place,
     /// The answer to somebody who pasted: a text of this size, or nothing.
     paste: u8,
@@ -136,6 +138,8 @@ const Held = struct {
     focus_window: u8 = 0,
     buttons: std.ArrayList(u32) = .empty,
     keys: std.ArrayList(u32) = .empty,
+    /// They are not released one by one: a reset says them again.
+    modifiers: stdx.Modifiers = .{},
 
     fn count(held: *const Held) u64 {
         return held.buttons.items.len + held.keys.items.len;
@@ -388,6 +392,8 @@ pub const QueueSystem = struct {
         focused_another_window,
         late_leave,
         window_not_open,
+        /// The keyboard said again what was held already, which is no news.
+        modifiers_same,
     };
 
     app: *App,
@@ -525,7 +531,8 @@ pub const QueueSystem = struct {
 
     fn random_offer(prng: *stdx.Prng) Offer {
         if (prng.chance(25)) return random_message(prng);
-        return switch (prng.below(110)) {
+        return switch (prng.below(113)) {
+            110...112 => .{ .modifiers = @intCast(prng.below(1 << 4)) },
             108...109 => .popups,
             102...104 => .{ .compose = @intCast(prng.below(letters.len + 1)) },
             105...107 => .{ .write = @intCast(prng.below(letters.len + 1)) },
@@ -812,6 +819,7 @@ pub const QueueSystem = struct {
             .key_down => |press| .{ .key_pressed = press.event() },
             .key_again => |press| .{ .key_repeated = press.event() },
             .key_up => |code| .{ .key_released = @fromBackingInt(code) },
+            .modifiers => |bits| .{ .modifiers_changed = @bitCast(bits) },
             .reset => |place| .{ .reset = .{
                 .lost_count = 1,
                 .pointer = place.point(),
@@ -847,6 +855,7 @@ pub const QueueSystem = struct {
                 system.note(.written);
                 return to_event(offer, 0).input;
             },
+            .modifiers => |bits| return system.understand_modifiers(@bitCast(bits)),
             .button_down, .key_down => {
                 const is_key = offer == .key_down;
                 const code = if (is_key) offer.key_down.key else offer.button_down;
@@ -890,6 +899,16 @@ pub const QueueSystem = struct {
             .geometry, .frame_taken, .close, .popups, .paste, .compose => unreachable,
             .line, .lost, .closed, .time_of_day, .time_passed => unreachable,
         }
+    }
+
+    /// Only news, and only with the focus.
+    fn understand_modifiers(system: *QueueSystem, now: stdx.Modifiers) ?platform.Input {
+        if (!system.held.focused) return null;
+        if (std.meta.eql(now, system.held.modifiers)) {
+            system.note(.modifiers_same);
+            return null;
+        }
+        return .{ .modifiers_changed = now };
     }
 
     fn expect_message(system: *QueueSystem, arena: std.mem.Allocator, offer: Offer) !void {
@@ -976,6 +995,7 @@ pub const QueueSystem = struct {
             reset.focused = system.held.focused;
             reset.pointer_window = system.held.pointer_window;
             reset.focus_window = system.held.focus_window;
+            reset.modifiers = system.held.modifiers;
             other.window = reset.focus_window;
             return;
         }
@@ -1019,6 +1039,7 @@ pub const QueueSystem = struct {
                 .focused = held.focused,
                 .pointer_window = held.pointer_window,
                 .focus_window = held.focus_window,
+                .modifiers = held.modifiers,
             } } },
         };
     }
@@ -1072,6 +1093,11 @@ pub const QueueSystem = struct {
             .focus_lost => {
                 held.focused = false;
                 held.keys.clearRetainingCapacity();
+                held.modifiers = .{};
+            },
+            .modifiers_changed => |now| {
+                if (!held.focused) return error.ModifiersWithoutFocus;
+                held.modifiers = now;
             },
             .key_pressed => |press| try held.keys.append(arena, @backingInt(press.key)),
             .key_repeated => |press| {
@@ -1088,6 +1114,7 @@ pub const QueueSystem = struct {
                 held.focused = reset.focused;
                 held.pointer_window = reset.pointer_window;
                 held.focus_window = reset.focus_window;
+                held.modifiers = reset.modifiers;
             },
         }
     }
@@ -1170,7 +1197,7 @@ pub const QueueSystem = struct {
         return switch (input) {
             .button_pressed, .button_released, .key_pressed, .key_released, .text_written => true,
             .pointer_entered, .pointer_moved, .pointer_left, .scrolled => false,
-            .focus_gained, .focus_lost, .key_repeated, .reset => false,
+            .focus_gained, .focus_lost, .key_repeated, .modifiers_changed, .reset => false,
         };
     }
 
@@ -1209,6 +1236,7 @@ pub const QueueSystem = struct {
         if (state.focused != known.focused) return error.FocusDiffers;
         if (state.pointer_window != known.pointer_window) return error.PointerDiffers;
         if (state.focus_window != known.focus_window) return error.FocusDiffers;
+        if (!std.meta.eql(state.modifiers, known.modifiers)) return error.ModifiersDiffer;
         if (state.held_count != known.count()) return error.HeldDiffers;
         for (known.keys.items) |code| {
             if (!state.holds_key(@fromBackingInt(code))) return error.HeldDiffers;

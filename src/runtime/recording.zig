@@ -10,7 +10,7 @@ const stdx = @import("stdx");
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 3;
+pub const version = 4;
 const magic = "gpuzi recording\n";
 
 /// What became of the frame at the end of a turn of the loop.
@@ -40,6 +40,7 @@ const Kind = enum(u8) {
     key_released = 26,
     reset = 27,
     text_written = 28,
+    modifiers_changed = 29,
 };
 
 /// What is being recorded. All its room is reserved before the app starts.
@@ -218,6 +219,7 @@ pub const Recording = struct {
                 recording.put_text(&press.text);
             },
             .text_written => |text| recording.put_text(&text),
+            .modifiers_changed => |held| recording.put(u8, @bitCast(held)),
             .reset => |reset| {
                 recording.put(u32, reset.lost_count);
                 recording.put(u8, @intFromBool(reset.focused));
@@ -225,6 +227,7 @@ pub const Recording = struct {
                 if (reset.pointer) |point| recording.put_point(point);
                 recording.put(u8, reset.pointer_window);
                 recording.put(u8, reset.focus_window);
+                recording.put(u8, @bitCast(reset.modifiers));
             },
         }
     }
@@ -377,15 +380,24 @@ pub const Reader = struct {
             .key_pressed => .{ .key_pressed = try reader.press() },
             .key_repeated => .{ .key_repeated = try reader.press() },
             .text_written => .{ .text_written = try reader.text() },
+            .modifiers_changed => .{ .modifiers_changed = try reader.modifiers() },
             .reset => .{ .reset = .{
                 .lost_count = try reader.int(u32),
                 .focused = try reader.flag(),
                 .pointer = if (try reader.flag()) try reader.point() else null,
                 .pointer_window = try reader.window(),
                 .focus_window = try reader.window(),
+                .modifiers = try reader.modifiers(),
             } },
             else => unreachable,
         };
+    }
+
+    /// Only the four that there are.
+    fn modifiers(reader: *Reader) LoadError!stdx.Modifiers {
+        const bits = try reader.int(u8);
+        if (bits >= 1 << 4) return error.Broken;
+        return @bitCast(bits);
     }
 
     fn window(reader: *Reader) LoadError!u8 {

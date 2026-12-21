@@ -553,6 +553,8 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.at = event.window;
         ui.focus_window = event.state.focus_window;
+        ui.store.modifiers = event.state.modifiers;
+        defer ui.store.modifiers = .{};
         ui.here().hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
         switch (event.input) {
             // A press outside of what floats only closes it, with any button.

@@ -125,6 +125,12 @@ pub const Keymap = struct {
         );
     }
 
+    /// Of those that shortcuts know, the ones held now. None without a keymap.
+    pub fn held(keymap: *const Keymap) stdx.Modifiers {
+        const layout = &(keymap.layout orelse return .{});
+        return layout.modifiers(0);
+    }
+
     /// Forgets a dead key that still waits for its letter.
     pub fn cancel(keymap: *Keymap) void {
         c.xkb_compose_state_reset(keymap.composer orelse return);

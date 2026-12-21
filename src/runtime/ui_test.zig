@@ -25,10 +25,13 @@ const Switch = struct {
         is_on: bool = false,
         hears: bool = false,
         shape: stdx.PointerShape = .default,
+        /// Whether ctrl was held at the last click.
+        with_ctrl: bool = false,
     } = .{},
 
     pub fn flip(it: *Switch, context: *Context) void {
         it.state.is_on = !it.state.is_on;
+        it.state.with_ctrl = context.modifiers().ctrl;
         context.notify();
     }
 
@@ -174,6 +177,28 @@ test "ui: a click changes one view, and draws one frame" {
     try desk.expect_lights(.{ false, true });
     try expect_equal(2, desk.window.commit_count);
     try expect_equal(0, refused_count);
+}
+
+test "ui: a click sees the modifiers held with it, and none after the focus left" {
+    var desk: Desk = try .init();
+    defer desk.deinit();
+    const focus = input(.focus_gained);
+    const ctrl = input(.{ .modifiers_changed = .{ .ctrl = true } });
+    const ctrl_click = [_]platform.Moment{ focus, ctrl, enter, at(15, 5), press, release };
+    try desk.run(&(quiet ++ ctrl_click ++ quiet));
+    const switch_state = &desk.ui.store.read(desk.switches[1]).?.state;
+    try expect(switch_state.with_ctrl);
+    try expect(switch_state.is_on);
+    // The window lost the focus while ctrl was held, and never heard it go up.
+    const away = [_]platform.Moment{ input(.focus_lost), press, release };
+    var desk_again: Desk = try .init();
+    defer desk_again.deinit();
+    try desk_again.run(&(quiet ++ ctrl_click ++ away ++ quiet));
+    const again = &desk_again.ui.store.read(desk_again.switches[1]).?.state;
+    try expect(!again.is_on);
+    try expect(!again.with_ctrl);
+    // Outside of input, nothing is held.
+    try expect_equal(stdx.Modifiers{}, desk.ui.store.modifiers);
 }
 
 test "ui: letting the button go somewhere else is not a click, and draws nothing" {

@@ -86,6 +86,8 @@ pub const Reset = struct {
     /// The windows that the pointer and the focus are in.
     pointer_window: u8 = 0,
     focus_window: u8 = 0,
+    /// Those held when it was lost, which are still held after it.
+    modifiers: stdx.Modifiers = .{},
 };
 
 pub const Input = union(enum) {
@@ -105,6 +107,9 @@ pub const Input = union(enum) {
     key_released: Key,
     /// What an input method wrote, with no key of its own. A long text comes in several.
     text_written: KeyText,
+    /// Which of ctrl, shift, alt and super are held now, after any of them went up or down. It
+    /// only comes with the focus, and clicks and scrolls read it from the state.
+    modifiers_changed: stdx.Modifiers,
     reset: Reset,
 
     /// Whether somebody did it once and looks for what it did. Moving and scrolling go on, and the
@@ -130,6 +135,9 @@ pub const InputState = struct {
     keys: std.StaticBitSet(key_count) = .empty,
     /// How many buttons and keys are held. Each one will need a release.
     held_count: u32 = 0,
+    /// Held while the app has the focus, as the keyboard said last. A click with ctrl is a press
+    /// with them.
+    modifiers: stdx.Modifiers = .{},
 
     /// What the app may be told after this state, or null when there is nothing to tell.
     pub fn accept(state: *const InputState, offered: Input) ?Input {
@@ -161,12 +169,16 @@ pub const InputState = struct {
             .key_repeated => |press| if (!state.holds_key(press.key)) return null,
             .key_released => |key| if (!state.holds_key(key)) return null,
             .text_written => |text| if (!state.focused or text.size == 0) return null,
+            .modifiers_changed => |held| {
+                if (!state.focused or std.meta.eql(held, state.modifiers)) return null;
+            },
             .reset => |reset| return .{ .reset = .{
                 .lost_count = reset.lost_count,
                 .pointer = if (reset.pointer) |place| bounded(place) else null,
                 .focused = reset.focused,
                 .pointer_window = reset.pointer_window,
                 .focus_window = reset.focus_window,
+                .modifiers = if (reset.focused) reset.modifiers else .{},
             } },
         }
         return offered;
@@ -204,9 +216,14 @@ pub const InputState = struct {
                 state.focused = false;
                 state.held_count -= @intCast(state.keys.count());
                 state.keys = .empty;
+                state.modifiers = .{};
             },
             .key_repeated => |press| assert(state.holds_key(press.key)),
             .text_written => assert(state.focused),
+            .modifiers_changed => |held| {
+                assert(state.focused);
+                state.modifiers = held;
+            },
             .key_pressed => |press| {
                 const key = press.key;
                 assert(!state.holds_key(key));
@@ -230,6 +247,7 @@ pub const InputState = struct {
             .focused = reset.focused,
             .pointer_window = reset.pointer_window,
             .focus_window = reset.focus_window,
+            .modifiers = reset.modifiers,
         };
     }
 
@@ -273,6 +291,20 @@ fn key_index(key: Key) ?u32 {
 }
 
 const origin: Point = .{ .x = 0, .y = 0 };
+
+test "input: modifiers are held only with the focus, and are news only when they change" {
+    var state: InputState = .{};
+    const ctrl: Input = .{ .modifiers_changed = .{ .ctrl = true } };
+    try std.testing.expectEqual(null, state.accept(ctrl));
+    state.apply(.focus_gained);
+    state.apply(state.accept(ctrl).?);
+    try std.testing.expect(state.modifiers.ctrl);
+    try std.testing.expectEqual(null, state.accept(ctrl));
+    state.apply(.focus_lost);
+    try std.testing.expectEqual(stdx.Modifiers{}, state.modifiers);
+    const reset = state.accept(.{ .reset = .{ .modifiers = .{ .shift = true } } }).?;
+    try std.testing.expectEqual(stdx.Modifiers{}, reset.reset.modifiers);
+}
 
 test "input: what makes no sense becomes nothing" {
     const nan = std.math.nan(f32);

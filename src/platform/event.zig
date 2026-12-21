@@ -266,7 +266,10 @@ pub const EventQueue = struct {
             if (reset.pointer_window >= queue.wanted.windows) reset.pointer = null;
             if (reset.focus_window >= queue.wanted.windows) reset.focused = false;
             if (reset.pointer == null) reset.pointer_window = 0;
-            if (!reset.focused) reset.focus_window = 0;
+            if (!reset.focused) {
+                reset.focus_window = 0;
+                reset.modifiers = .{};
+            }
         }
         switch (input) {
             .pointer_entered => state.pointer_window = window,
@@ -353,6 +356,7 @@ pub const EventQueue = struct {
             .focused = state.focused,
             .pointer_window = state.pointer_window,
             .focus_window = state.focus_window,
+            .modifiers = state.modifiers,
         };
         queue.push_single(.reset, .{ .input = .{ .reset = .{
             .lost_count = lost_before +| count,
@@ -360,6 +364,7 @@ pub const EventQueue = struct {
             .focused = state.focused,
             .pointer_window = state.pointer_window,
             .focus_window = state.focus_window,
+            .modifiers = state.modifiers,
         } } });
     }
 

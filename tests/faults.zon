@@ -1412,7 +1412,7 @@
         .find = "if (lines >= queue.entries.len / messages_share) return false;",
         .replace = "_ = &lines;",
         .system = "queue",
-        .failure = "error: QueueCountDiffers",
+        .failure = "error: ToldWrong",
     },
     .{
         .name = "end_of_a_channel_undone",
@@ -1638,5 +1638,14 @@
         .replace = ".focus_gained => {},",
         .system = "queue",
         .failure = "error: FocusDiffers",
+    },
+    .{
+        .name = "modifiers_kept_after_focus_lost",
+        .layer = "platform",
+        .file = "input.zig",
+        .find = "state.modifiers = .{};",
+        .replace = "{}",
+        .system = "queue",
+        .failure = "error: ModifiersDiffer",
     },
 }

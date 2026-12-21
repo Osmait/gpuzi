@@ -157,6 +157,12 @@ pub fn Context(comptime T: type) type {
             return context.store.timers.now_ns;
         }
 
+        /// Which of ctrl, shift, alt and super were held during the input that is being answered:
+        /// a click with ctrl is a click that sees `.ctrl`. None outside of input.
+        pub fn modifiers(context: *const Self) stdx.Modifiers {
+            return context.store.modifiers;
+        }
+
         /// Describes this view again in the next frame, for something that moves (ADR 0039). It is
         /// asked while describing, for as long as it moves.
         pub fn next_frame(context: *const Self) void {
@@ -377,6 +383,8 @@ pub const Store = struct {
     focus_wish: ?ElementId = null,
     reveal_wish: ?Reveal = null,
     row_move: ?RowMove = null,
+    /// Held during the input that is being answered, as the window says.
+    modifiers: stdx.Modifiers = .{},
     /// Of the windows after the first one, in the order asked. Few are asked at once.
     window_wishes: [window_wishes_max]WindowWish = undefined,
     window_wish_count: u8 = 0,
