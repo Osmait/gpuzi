@@ -137,7 +137,8 @@ fn check_node(frame: *const core.Frame, node: u32, picture: *const Picture, at: 
         std.meta.eql(look.fill, element.fill) and look.radius == element.radius and
         look.border_width == element.border_width and look.clips == element.clips and
         std.meta.eql(look.border_color, element.border_color) and
-        std.meta.eql(look.shadow, element.shadow) and look.turn == element.turn and
+        std.meta.eql(look.shadow, if (element.shadow.is_seen()) element.shadow else null) and
+        look.turn == element.turn and
         look.pointer == element.pointer;
     if (!is_same) return error.WrongNode;
     if (!std.meta.eql(frame.engine.rects[node], picture.engine.rects[at])) {

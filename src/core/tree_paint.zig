@@ -527,7 +527,7 @@ pub const Painter = struct {
         try painter.target.add_named_image(.{
             .bounds = box,
             .name = @backingInt(image),
-            .color = painter.faded(.{ .red = 255, .green = 255, .blue = 255 }),
+            .color = painter.faded(look.tint),
         });
         painter.primitive_count += painter.target.count - before;
         if (painter.areas == null) painter.target.count = 0;

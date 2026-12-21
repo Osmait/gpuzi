@@ -86,6 +86,9 @@ pub const Glyph = struct {
     /// Tints a letter. Of a picture only its alpha counts.
     color: Color,
     is_picture: bool = false,
+    /// Multiplies the colors of a picture: white leaves them as they are, and makes a white mask
+    /// take this color. It travels as the border color, which a picture does not have.
+    tint: Color = .{ .red = 255, .green = 255, .blue = 255 },
 };
 
 /// A glyph before it has a picture. Whoever knows the scale of the screen gives it one, and changes
@@ -270,7 +273,7 @@ pub const Scene = struct {
             .clip = clip,
             .parameters = corner_and_size(glyph.source),
             .color = glyph.color,
-            .border_color = .transparent,
+            .border_color = if (glyph.is_picture) glyph.tint else .transparent,
             .kind = if (glyph.is_picture) .picture else .letter,
         });
     }

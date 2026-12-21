@@ -1,5 +1,5 @@
 //! Images read from PNG files and drawn through the app: as large as they are, smaller, stretched,
-//! half transparent over a fill, and cut by a box around them.
+//! half transparent over a fill, tinted, and cut by a box around them.
 
 const std = @import("std");
 const core = @import("core");
@@ -33,6 +33,12 @@ const Window = struct {
         try image(builder, solid, 3 * side, side, .transparent);
         try image(builder, faded, 2 * side, 2 * side, .{ .red = 200, .green = 60, .blue = 60 });
         builder.close();
+        // Tinted: the white frame and the diagonal take the color, and the rest is darker.
+        try builder.leaf(.{
+            .style = .{ .width = .{ .points = side }, .height = .{ .points = side } },
+            .image = solid,
+            .tint = .{ .red = 90, .green = 200, .blue = 250 },
+        });
         // Its box is smaller than the image, and cuts it.
         try builder.open(.{
             .style = .{ .width = .{ .points = 40 }, .height = .{ .points = 20 } },

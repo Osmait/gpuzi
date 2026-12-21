@@ -701,7 +701,7 @@ pub const Picture = struct {
     /// Whether the element can be seen or used, or changes what others can.
     fn matters(element: core.Element) bool {
         return element.on_click != null or element.view != null or element.clips or
-            element.shadow != null or element.text != null or has_box(element) or
+            element.shadow.is_seen() or element.text != null or has_box(element) or
             element.pointer != .default or element.image != .none;
     }
 
@@ -829,7 +829,8 @@ pub const Picture = struct {
         const x = visit.origin[0] + offset[0];
         const y = visit.origin[1] + offset[1];
         const bounds = [4]f32{ x, y, rect.width, rect.height };
-        if (element.shadow) |shadow| picture.add(visit.clip, shadow.blur, .{
+        const shadow = element.shadow;
+        if (shadow.is_seen()) picture.add(visit.clip, shadow.blur, .{
             .bounds = .{ x + shadow.x, y + shadow.y, rect.width, rect.height },
             .clip = undefined,
             .parameters = .{ element.radius, shadow.blur, element.turn, 0 },

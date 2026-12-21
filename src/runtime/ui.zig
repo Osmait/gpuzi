@@ -163,6 +163,17 @@ pub const Ui = struct {
         return ui.images.load_png(png_bytes);
     }
 
+    /// The same for pixels that the app made: red, green, blue and alpha, row after row. For
+    /// drawings of its own, such as icons of a few pixels, which a `tint` may color.
+    pub fn load_pixels(
+        ui: *Ui,
+        rgba: []const u8,
+        width: u32,
+        height: u32,
+    ) Images.PixelsError!core.Image {
+        return ui.images.load_rgba(rgba, width, height);
+    }
+
     /// Fills the first window with this entity.
     pub fn show(ui: *Ui, root: anytype) void {
         ui.frame.set_root(root.view());

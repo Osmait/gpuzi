@@ -18,7 +18,9 @@ const line_height_max = 100;
 
 pub fn are_right(element: *const Element) bool {
     if (!is_amount(element.radius) or !is_amount(element.border_width)) return false;
-    if (element.shadow) |shadow| {
+    {
+        // Also one that is not seen: a wrong number is wrong anywhere.
+        const shadow = element.shadow;
         comptime expect_fields(Shadow, 4);
         if (!is_distance(shadow.x) or !is_distance(shadow.y)) return false;
         if (!is_amount(shadow.blur) or shadow.blur > distance_max) return false;

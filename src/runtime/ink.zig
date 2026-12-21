@@ -95,8 +95,10 @@ const Painter = struct {
                 .height = @floatFromInt(entry.height),
             },
             .source = entry.source(),
-            .color = primitive.color,
+            // Of an image, the color is its tint, and how clear it is.
+            .color = untinted(primitive.color),
             .is_picture = true,
+            .tint = primitive.color,
         };
     }
 
@@ -168,6 +170,11 @@ const Painter = struct {
         };
     }
 };
+
+/// White with the same alpha: how clear it is, with no color of its own.
+fn untinted(color: scene.Color) scene.Color {
+    return .{ .red = 255, .green = 255, .blue = 255, .alpha = color.alpha };
+}
 
 fn to_offset(distance: i32) i16 {
     return @intCast(std.math.clamp(distance, std.math.minInt(i16), std.math.maxInt(i16)));

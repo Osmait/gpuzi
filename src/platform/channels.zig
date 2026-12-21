@@ -76,6 +76,33 @@ pub const Channels = struct {
         link.socket = connect(path) orelse return link.buffer.end(.broken);
     }
 
+    /// A channel whose other end is returned, for a thread of the app that tells how its work
+    /// goes: what it writes there arrives as lines, through the queue, and closing it ends the
+    /// channel. Whoever gets the end closes it. Null when there is none, and then the app hears
+    /// that the channel closed. With a script there is never one: the script speaks for it.
+    pub fn open_pair(channels: *Channels, channel: u8, framing: Framing) ?std.c.fd_t {
+        assert(channel < channels.count);
+        const link = &channels.links[channel];
+        assert(!link.is_open);
+        link.buffer.stage = .over;
+        link.buffer.restart(framing);
+        link.is_open = true;
+        link.sent_size = 0;
+        if (channels.is_scripted) return null;
+        var ends: [2]std.c.fd_t = undefined;
+        const flags = std.c.SOCK.STREAM | std.c.SOCK.CLOEXEC;
+        if (std.c.socketpair(std.c.AF.UNIX, flags, 0, &ends) != 0) {
+            link.buffer.end(.broken);
+            return null;
+        }
+        // Only this end never waits; the thread may.
+        const status = std.c.fcntl(ends[0], std.c.F.GETFL);
+        const no_wait: c_int = @bitCast(std.c.O{ .NONBLOCK = true });
+        _ = std.c.fcntl(ends[0], std.c.F.SETFL, status | no_wait);
+        link.socket = ends[0];
+        return ends[1];
+    }
+
     /// All or nothing. If it does not fit in the socket, nobody is reading there, and the channel
     /// closes. Nothing happens when it has ended already, because the app is about to hear it.
     pub fn send(channels: *Channels, channel: u8, bytes: []const u8) void {
@@ -351,4 +378,25 @@ test "channels: with a script nothing is opened, and what was said is kept" {
     try std.testing.expect(channels.hear(.{ .channel = 0, .what = .closed }));
     try std.testing.expect(!channels.hear(.{ .channel = 0, .what = .line }));
     try std.testing.expect(!channels.hear(.{ .channel = 1, .what = .line }));
+}
+
+test "channels: a pair gives the app the other end, for a thread of its own to tell how it goes" {
+    var desk: Desk = try .init();
+    defer desk.deinit();
+    const other = desk.channels.open_pair(0, .lines) orelse return error.NoPair;
+    const Worker = struct {
+        fn work(socket: std.c.fd_t) void {
+            for ([_][]const u8{ "10%\n", "50%\n", "done\n" }) |line| {
+                _ = std.c.send(socket, line.ptr, line.len, std.c.MSG.NOSIGNAL);
+            }
+            _ = std.c.close(socket);
+        }
+    };
+    const thread = try std.Thread.spawn(.{}, Worker.work, .{other});
+    thread.join();
+    for ([_][]const u8{ "10%", "50%", "done" }) |expected| {
+        try std.testing.expectEqualStrings(expected, desk.next().?.bytes);
+    }
+    try std.testing.expectEqual(.closed, desk.next().?.what);
+    try std.testing.expect(!desk.channels.is_open(0));
 }

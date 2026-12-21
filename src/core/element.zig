@@ -33,10 +33,13 @@ pub const Element = struct {
     radius: f32 = 0,
     border_width: f32 = 0,
     border_color: scene.Color = .transparent,
-    shadow: ?Shadow = null,
+    shadow: Shadow = .none,
     /// Fills its box inside the padding, over its fill and under its text. It is stretched to
     /// that box, so an element keeps the proportions of its image by its own size.
     image: Image = .none,
+    /// Multiplies the colors of its image: white leaves them as they are, and makes a white mask,
+    /// such as an icon, take this color.
+    tint: scene.Color = .{ .red = 255, .green = 255, .blue = 255 },
     /// From 0, unseen, to 1. It fades what this element paints and every element inside it in the
     /// same view; a view shown inside keeps its own (ADR 0039). It is still clicked.
     opacity: f32 = 1,
@@ -70,7 +73,19 @@ pub const Image = enum(u32) {
     _,
 };
 
-pub const Shadow = struct { x: f32 = 0, y: f32 = 0, blur: f32, color: scene.Color };
+/// A transparent one is none, which keeps elements small: what nobody sees is not painted.
+pub const Shadow = struct {
+    x: f32 = 0,
+    y: f32 = 0,
+    blur: f32,
+    color: scene.Color,
+
+    pub const none: Shadow = .{ .blur = 0, .color = .transparent };
+
+    pub fn is_seen(shadow: Shadow) bool {
+        return shadow.color.alpha != 0;
+    }
+};
 
 pub const Described = struct {
     element: Element,

@@ -39,6 +39,12 @@ pub const Images = struct {
         ImagesFull,
     };
 
+    pub const PixelsError = error{
+        ImagesFull,
+        /// Not as many bytes as the width and the height say, or no pixels at all.
+        WrongSize,
+    };
+
     const Entry = struct { width: u32, height: u32, offset: u32 };
 
     pub fn init(allocator: std.mem.Allocator, limits: Limits) !Images {
@@ -93,6 +99,33 @@ pub const Images = struct {
         images.entries[images.count] = .{
             .width = header.width,
             .height = header.height,
+            .offset = images.pixels_used,
+        };
+        images.pixels_used += @intCast(size);
+        images.count += 1;
+        return @fromBackingInt(@intCast(images.count - 1));
+    }
+
+    /// Red, green, blue and alpha, row after row, as an app made them: for drawings of its own,
+    /// such as icons of a few pixels. They are kept as those of a file are.
+    pub fn load_rgba(
+        images: *Images,
+        pixels: []const u8,
+        width: u32,
+        height: u32,
+    ) PixelsError!core.Image {
+        if (width == 0 or height == 0) return error.WrongSize;
+        if (width > png.side_max or height > png.side_max) return error.WrongSize;
+        const size = @as(usize, width) * height * 4;
+        if (pixels.len != size) return error.WrongSize;
+        if (images.count == images.entries.len) return error.ImagesFull;
+        if (size > images.pixels.len - images.pixels_used) return error.ImagesFull;
+        const kept = images.pixels[images.pixels_used..][0..size];
+        @memcpy(kept, pixels);
+        png.premultiply(kept);
+        images.entries[images.count] = .{
+            .width = width,
+            .height = height,
             .offset = images.pixels_used,
         };
         images.pixels_used += @intCast(size);

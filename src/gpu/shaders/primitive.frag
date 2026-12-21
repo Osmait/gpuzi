@@ -55,9 +55,10 @@ vec4 letter(ivec2 texel) {
     return multiplied(color) * texelFetch(letters, texel, 0).r;
 }
 
-/// Its colors are already multiplied by its own alpha.
+/// Its colors are already multiplied by its own alpha. Its tint, in the border color that a
+/// picture does not have, multiplies them: white leaves them as they are.
 vec4 picture(ivec2 texel) {
-    return texelFetch(pictures, texel, 0) * color.a;
+    return texelFetch(pictures, texel, 0) * vec4(border_color.rgb, 1.0) * color.a;
 }
 
 vec4 painted() {

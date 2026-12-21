@@ -124,3 +124,23 @@ test "images: an app without them reserves nothing for them" {
     defer ui.deinit(allocator);
     try expect_equal(0, ui.images.pixels.len + ui.images.room.len + ui.images.drawn.len);
 }
+
+test "images: pixels made by the app are kept as a PNG would be, and a wrong size is refused" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Picture, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 2, .pixels_bytes_max = 64, .file_bytes_max = 1024 },
+    });
+    defer ui.deinit(allocator);
+    // Half clear, so that keeping it with the colors multiplied shows.
+    const red_and_clear = [_]u8{ 255, 0, 0, 255, 0, 0, 255, 128 };
+    const image = try ui.load_pixels(&red_and_clear, 2, 1);
+    try expect_equal([2]u32{ 2, 1 }, ui.images.size_of(image).?);
+    const kept = ui.images.pixels[0..8];
+    try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255, 0, 0, 128, 128 }, kept);
+    try std.testing.expectError(error.WrongSize, ui.load_pixels(&red_and_clear, 3, 1));
+    try std.testing.expectError(error.WrongSize, ui.load_pixels(&.{}, 0, 0));
+    const large: [72]u8 = @splat(255);
+    try std.testing.expectError(error.ImagesFull, ui.load_pixels(&large, 6, 3));
+}

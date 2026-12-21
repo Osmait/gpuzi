@@ -645,6 +645,8 @@ test "frame: an image fills the box inside the padding, over the fill" {
     // Without a fill it still takes a shape, to be seen at all.
     var bare: Element = .{ .style = .{ .width = .{ .points = 10 }, .height = .{ .points = 10 } } };
     bare.image = @fromBackingInt(@intCast(8));
+    // A white mask takes the color of its tint.
+    bare.tint = blue;
     content.views[0] = &.{ .{}, picture, bare };
     frame.set_root(view_of(0));
     try show(&frame, &content);
@@ -656,6 +658,9 @@ test "frame: an image fills the box inside the padding, over the fill" {
     try testing.expectEqual([4]f32{ 4, 4, 32, 22 }, items[1].bounds);
     try testing.expectEqual(8, items[2].name);
     try testing.expectEqual([4]f32{ 0, 30, 10, 10 }, items[2].bounds);
+    const white: scene.Color = .{ .red = 255, .green = 255, .blue = 255 };
+    try testing.expectEqual(white, items[1].color);
+    try testing.expectEqual(blue, items[2].color);
 }
 
 test "frame: opacity fades what an element paints and what is inside it, but not another view" {
