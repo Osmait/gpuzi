@@ -29,6 +29,10 @@ pub const FontOptions = runtime.FontOptions;
 pub const Frame = runtime.Frame;
 pub const Handler = core.Handler;
 pub const HeadlessApp = runtime.HeadlessApp;
+/// An image kept by `Ui.load_image`, for `Element.image`.
+pub const Image = core.Image;
+/// How many images an app keeps, and how large: `Ui.Options.images`.
+pub const ImageLimits = runtime.Images.Limits;
 pub const Input = runtime.Input;
 pub const InputEvent = runtime.InputEvent;
 pub const InputState = runtime.InputState;

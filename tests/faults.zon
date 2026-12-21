@@ -1585,4 +1585,13 @@
         .system = "popup",
         .failure = "error: PopupMisplaced",
     },
+    .{
+        .name = "image_painted_as_another",
+        .layer = "core",
+        .file = "tree_paint.zig",
+        .find = ".name = @backingInt(image) }",
+        .replace = ".name = @backingInt(image) +% 1 }",
+        .system = "frame",
+        .failure = "error: WrongPrimitive",
+    },
 }

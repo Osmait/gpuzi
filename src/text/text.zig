@@ -2,6 +2,10 @@
 //! (ADR 0015). It knows neither the window nor the graphics card, and gives the same for the same
 //! bytes and the same fonts.
 
+/// Makes a picture smaller, by the average of what each of its pixels covers.
+pub const resize_picture = @import("pictures.zig").resize;
+pub const PictureSource = @import("pictures.zig").Source;
+pub const PictureTarget = @import("pictures.zig").Target;
 pub const Bidi = @import("bidi.zig").Bidi;
 pub const Chain = @import("glyph_store.zig").Chain;
 pub const Composer = @import("composer.zig").Composer;

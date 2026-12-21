@@ -19,6 +19,7 @@ pub const FontOptions = @import("app_fonts.zig").Options;
 pub const Frame = @import("loop.zig").Frame;
 pub const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 pub const Input = platform.Input;
+pub const Images = @import("images.zig").Images;
 pub const InputEvent = @import("loop.zig").InputEvent;
 pub const InputState = platform.InputState;
 pub const Key = platform.Key;
@@ -187,6 +188,7 @@ test {
     _ = @import("loop.zig");
     _ = @import("controls_test.zig");
     _ = @import("field_test.zig");
+    _ = @import("images_test.zig");
     _ = @import("keys_test.zig");
     _ = @import("outside_test.zig");
     _ = @import("recording_test.zig");

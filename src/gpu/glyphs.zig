@@ -293,7 +293,7 @@ pub const Glyphs = struct {
                 .letter => glyphs.atlases.getPtrConst(.letter),
                 .picture => glyphs.atlases.getPtrConst(.picture),
                 // Whoever draws it forgot to look for its picture.
-                .named_glyph => return error.GlyphNotInAtlas,
+                .named_glyph, .named_image => return error.GlyphNotInAtlas,
             };
             const source = primitive.parameters;
             const side: f32 = @floatFromInt(atlas.side);

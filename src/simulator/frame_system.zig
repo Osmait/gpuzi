@@ -110,6 +110,7 @@ pub const FrameSystem = struct {
         clicked_with_another_answer_coming,
         /// Outside of every view that floats, which are told.
         pressed_outside_floats,
+        image_seen,
     };
 
     /// One prepared, two submitted and one presented, and as many that are gone.
@@ -472,6 +473,9 @@ pub const FrameSystem = struct {
         try system.check_rebuild();
         try checks_zig.check_seen(&system.frame, picture);
         try checks_zig.check_tree(&system.frame, picture);
+        for (system.frame.scene.items()) |primitive| {
+            if (primitive.kind == .named_image) break system.note(.image_seen);
+        }
         if (system.is_refused) system.note(.refused_and_then_fitted);
         system.note(switch (system.frame.painted) {
             .some_views => .painted_alone,

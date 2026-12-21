@@ -4,8 +4,15 @@ const std = @import("std");
 const stdx = @import("stdx");
 const assert = stdx.assert;
 
-/// As FreeType gives it: blue, green, red and alpha, with the colors multiplied by the alpha.
-pub const Source = struct { bytes: []const u8, pitch: u32, width: u32, height: u32 };
+/// With the colors multiplied by the alpha: blue, green, red and alpha as FreeType gives it, or in
+/// the order of the target, as an image of the app.
+pub const Source = struct {
+    bytes: []const u8,
+    pitch: u32,
+    width: u32,
+    height: u32,
+    order: enum { bgra, rgba } = .bgra,
+};
 
 /// Red, green, blue and alpha, also with the colors multiplied, and no empty bytes between rows.
 pub const Target = struct { pixels: []u8, width: u32, height: u32 };
@@ -25,7 +32,11 @@ pub fn resize(source: Source, target: Target) void {
         for (0..target.width) |column| {
             const horizontal = covered(@intCast(column), target.width, source.width);
             const color = average(source, vertical, horizontal);
-            target.pixels[(row * target.width + column) * 4 ..][0..4].* = reordered(color);
+            const bytes = switch (source.order) {
+                .bgra => reordered(color),
+                .rgba => in_order(color),
+            };
+            target.pixels[(row * target.width + column) * 4 ..][0..4].* = bytes;
         }
     }
 }
@@ -75,6 +86,10 @@ fn reordered(color: Color) [4]u8 {
     return .{ to_byte(color[2]), to_byte(color[1]), to_byte(color[0]), to_byte(color[3]) };
 }
 
+fn in_order(color: Color) [4]u8 {
+    return .{ to_byte(color[0]), to_byte(color[1]), to_byte(color[2]), to_byte(color[3]) };
+}
+
 fn to_byte(value: f32) u8 {
     return @intFromFloat(@round(std.math.clamp(value, 0, 255)));
 }
@@ -112,4 +127,14 @@ test "pictures: a plain color stays the same at every size" {
             for (pixels[0 .. width * height * 4]) |byte| try std.testing.expectEqual(255, byte);
         }
     }
+}
+
+test "pictures: one already in order keeps it, and four pixels make one of their average" {
+    const bytes = [_]u8{ 0, 40, 80, 255, 40, 80, 120, 255, 80, 120, 160, 255, 120, 160, 200, 255 };
+    var pixels: [4]u8 = undefined;
+    resize(
+        .{ .bytes = &bytes, .pitch = 8, .width = 2, .height = 2, .order = .rgba },
+        .{ .pixels = &pixels, .width = 1, .height = 1 },
+    );
+    try std.testing.expectEqualSlices(u8, &.{ 60, 100, 140, 255 }, &pixels);
 }

@@ -34,6 +34,9 @@ pub const Element = struct {
     border_width: f32 = 0,
     border_color: scene.Color = .transparent,
     shadow: ?Shadow = null,
+    /// Fills its box inside the padding, over its fill and under its text. It is stretched to
+    /// that box, so an element keeps the proportions of its image by its own size.
+    image: ?Image = null,
     /// Turns its box and its shadow around their center, in radians, clockwise. What is inside, its
     /// clip and where it is clicked stay upright.
     turn: f32 = 0,
@@ -56,6 +59,9 @@ pub const Element = struct {
     /// so that it closes. It usually has `position = .absolute`, so it takes no room.
     floats: bool = false,
 };
+
+/// An image that the app loaded, such as with `Ui.load_image`. The core only passes it on.
+pub const Image = enum(u32) { _ };
 
 pub const Shadow = struct { x: f32 = 0, y: f32 = 0, blur: f32, color: scene.Color };
 

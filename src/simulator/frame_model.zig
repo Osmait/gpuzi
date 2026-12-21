@@ -217,6 +217,7 @@ pub const Model = struct {
                 element.turn = other.turn;
                 element.pointer = other.pointer;
                 element.floats = other.floats;
+                element.image = other.image;
             },
             .rewrite => {
                 const is_leaf = entity.end_of(at) == at + 1 and element.view == null;
@@ -459,6 +460,7 @@ fn random_element(prng: *stdx.Prng) core.Element {
     if (extra.chance(10)) element.turn = quarters(&extra, 8) - 1;
     if (extra.chance(10)) element.pointer = .text;
     element.floats = extra.chance(20);
+    if (extra.chance(10)) element.image = @fromBackingInt(@intCast(extra.below(4)));
     return element;
 }
 
@@ -690,7 +692,7 @@ pub const Picture = struct {
     fn matters(element: core.Element) bool {
         return element.on_click != null or element.view != null or element.clips or
             element.shadow != null or element.text != null or has_box(element) or
-            element.pointer != .default;
+            element.pointer != .default or element.image != null;
     }
 
     const Visit = struct {
@@ -829,6 +831,7 @@ pub const Picture = struct {
         });
         const handler = element.on_click orelse visit.handler;
         const cut = intersect(visit.clip, .{ x, y, x + rect.width, y + rect.height });
+        picture.paint_image(visit.clip, element, bounds);
         picture.paint_text(visit.clip, element, bounds);
         const hears_mouse = element.pointer != .default;
         const stops_clicks = has_box(element) or element.on_click != null or element.text != null or
@@ -857,6 +860,26 @@ pub const Picture = struct {
             picture.needs.clips = @max(picture.needs.clips, inside.clips);
         }
         return inside;
+    }
+
+    /// Inside the padding, as the text.
+    fn paint_image(picture: *Picture, clip: [4]f32, element: core.Element, bounds: [4]f32) void {
+        const image = element.image orelse return;
+        const padding = element.style.padding;
+        const x = bounds[0] + padding.left;
+        const y = bounds[1] + padding.top;
+        const width = @max(0, bounds[2] - padding.left - padding.right);
+        const height = @max(0, bounds[3] - padding.top - padding.bottom);
+        if (width == 0 or height == 0) return;
+        picture.add_in(clip, .{ x, y, x + width, y + height }, .{
+            .bounds = .{ x, y, width, height },
+            .clip = undefined,
+            .parameters = @splat(0),
+            .color = .{ .red = 255, .green = 255, .blue = 255, .alpha = 255 },
+            .border_color = .transparent,
+            .kind = .named_image,
+            .name = @backingInt(image),
+        });
     }
 
     fn paint_text(picture: *Picture, clip: [4]f32, element: core.Element, bounds: [4]f32) void {

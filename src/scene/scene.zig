@@ -100,6 +100,15 @@ pub const NamedGlyph = struct {
     color: Color,
 };
 
+/// An image before it has a picture, as `NamedGlyph` is a letter.
+pub const NamedImage = struct {
+    bounds: Rect,
+    /// Which image. The scene does not look inside.
+    name: u32,
+    /// Of it only the alpha counts.
+    color: Color = .{ .red = 255, .green = 255, .blue = 255, .alpha = 255 },
+};
+
 pub const Kind = enum(u32) {
     rectangle = 0,
     shadow = 1,
@@ -109,6 +118,8 @@ pub const Kind = enum(u32) {
     picture = 3,
     /// Never reaches the graphics card.
     named_glyph = 4,
+    /// Never reaches it either: it becomes a picture at the size of the screen.
+    named_image = 5,
 };
 
 /// The instance that the GPU reads. ADR 0004 fixes its size.
@@ -121,7 +132,7 @@ pub const Primitive = extern struct {
     color: Color,
     border_color: Color,
     kind: Kind,
-    /// Of a `NamedGlyph`.
+    /// Of a `NamedGlyph` or a `NamedImage`.
     name: u32 = 0,
 
     comptime {
@@ -284,6 +295,22 @@ pub const Scene = struct {
             .border_color = .transparent,
             .kind = .named_glyph,
             .name = glyph.name,
+        });
+    }
+
+    pub fn add_named_image(scene: *Scene, image: NamedImage) error{SceneFull}!void {
+        const bounds = image.bounds;
+        assert(std.math.isFinite(bounds.x) and std.math.isFinite(bounds.y));
+        assert(bounds.width >= 0 and bounds.height >= 0);
+        if (bounds.width == 0 or bounds.height == 0) return;
+        try scene.add(.from(bounds), .{
+            .bounds = .{ bounds.x, bounds.y, bounds.width, bounds.height },
+            .clip = scene.current_clip(),
+            .parameters = @splat(0),
+            .color = image.color,
+            .border_color = .transparent,
+            .kind = .named_image,
+            .name = image.name,
         });
     }
 

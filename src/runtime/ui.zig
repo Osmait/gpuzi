@@ -16,6 +16,7 @@ const AppFonts = @import("app_fonts.zig").AppFonts;
 const FontOptions = @import("app_fonts.zig").Options;
 const ink = @import("ink.zig");
 const loop_zig = @import("loop.zig");
+const Images = @import("images.zig").Images;
 const InputEvent = loop_zig.InputEvent;
 const Reaction = loop_zig.Reaction;
 const View = loop_zig.View;
@@ -27,6 +28,7 @@ pub const Ui = struct {
     frame: core.Frame,
     /// Null in an app that writes nothing.
     fonts: ?*AppFonts,
+    images: Images,
     shortcuts: []const core.Shortcut,
     on_refusal: *const fn (core.FrameRefusal) void,
     /// Given to the compositor, which has not taken it yet.
@@ -55,6 +57,8 @@ pub const Ui = struct {
         limits: core.FrameLimits = .{},
         /// Null for an app without texts, which then starts faster.
         fonts: ?FontOptions = .{},
+        /// How many images, and how large, `load_image` may keep. None by default.
+        images: Images.Limits = .{},
         /// The time of day and other programs, for an app that asks for them.
         sources: platform.Sources.Options = .{},
         /// From `core.shortcuts`. When several have the same keys, the first one that somebody
@@ -86,12 +90,15 @@ pub const Ui = struct {
         errdefer frame.deinit(allocator);
         var sources: platform.Sources = try .init(allocator, options.sources);
         errdefer sources.deinit(allocator);
+        var images: Images = try .init(allocator, options.images);
+        errdefer images.deinit(allocator);
         const fonts = if (options.fonts) |wanted| try create_fonts(allocator, wanted) else null;
         if (fonts) |some| frame.text_maker = some.text_maker();
         return .{
             .store = store,
             .frame = frame,
             .fonts = fonts,
+            .images = images,
             .sources = sources,
             .shortcuts = options.shortcuts,
             .on_refusal = options.on_refusal,
@@ -107,6 +114,7 @@ pub const Ui = struct {
 
     pub fn deinit(ui: *Ui, allocator: std.mem.Allocator) void {
         ui.frame.deinit(allocator);
+        ui.images.deinit(allocator);
         if (ui.fonts) |fonts| {
             fonts.deinit(allocator);
             allocator.destroy(fonts);
@@ -115,6 +123,12 @@ pub const Ui = struct {
         // Last, because the data of an entity may know it.
         ui.sources.deinit(allocator);
         ui.* = undefined;
+    }
+
+    /// Keeps the image of a PNG file, for `Element.image`, until the app ends. The file may come
+    /// from anywhere: a wrong one is an error.
+    pub fn load_image(ui: *Ui, png_bytes: []const u8) Images.Error!core.Image {
+        return ui.images.load_png(png_bytes);
     }
 
     /// Fills the window with this entity.
@@ -260,19 +274,22 @@ pub const Ui = struct {
         return if (is_late or ui.frame.has_changed) .animate else .rest;
     }
 
-    /// Returns whether letters are missing.
+    /// Returns whether letters or images are missing.
     fn paint(
-        ui: *const Ui,
+        ui: *Ui,
         drawn: loop_zig.Frame,
         items: []const scene.Primitive,
         scale: f32,
         target: *scene.Scene,
     ) error{SceneFull}!bool {
-        const fonts = ui.fonts orelse {
+        if (ui.fonts == null and ui.images.count == 0) {
             try target.add_scaled(items, scale);
             return false;
-        };
-        return ink.paint(&fonts.composer.fonts, drawn.glyphs, items, scale, target);
+        }
+        return ink.paint(.{
+            .fonts = if (ui.fonts) |fonts| &fonts.composer.fonts else null,
+            .images = &ui.images,
+        }, drawn.glyphs, items, scale, target);
     }
 
     fn take_marks(ui: *Ui) void {

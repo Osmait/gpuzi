@@ -3,28 +3,39 @@
 //! the next frames.
 
 const std = @import("std");
+const core = @import("core");
 const gpu = @import("gpu");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const text = @import("text");
+const Images = @import("images.zig").Images;
 const assert = stdx.assert;
 
-/// What tells one drawing of a glyph from another.
+/// What tells one drawing of a glyph from another. An image is a picture too, so it says so.
 const Key = packed struct(u128) {
     name: u32,
-    /// In 64ths of a pixel.
+    /// In 64ths of a pixel. Of an image, its width in pixels.
     size: u32,
     /// Where it starts inside a pixel.
     step: u2,
-    _: u62 = 0,
+    is_image: bool = false,
+    /// Of an image, in pixels.
+    height: u32 = 0,
+    _: u29 = 0,
 };
 
 const steps = text.steps_per_pixel;
 
-/// Adds `source` to `target`, `scale` times larger. True when some letter did not arrive in time
-/// and drawing the same again would show it.
+/// What letters and images come from. Either may be missing in an app that has none.
+pub const Sources = struct {
+    fonts: ?*text.Fonts = null,
+    images: ?*Images = null,
+};
+
+/// Adds `source` to `target`, `scale` times larger. True when some letter or image did not arrive
+/// in time and drawing the same again would show it.
 pub fn paint(
-    fonts: *text.Fonts,
+    sources: Sources,
     glyphs: *gpu.Glyphs,
     source: []const scene.Primitive,
     scale: f32,
@@ -32,29 +43,68 @@ pub fn paint(
 ) error{SceneFull}!bool {
     assert(std.math.isFinite(scale));
     assert(scale > 0);
-    var painter: Painter = .{ .fonts = fonts, .glyphs = glyphs, .scale = scale };
+    var painter: Painter = .{ .sources = sources, .glyphs = glyphs, .scale = scale };
     for (source) |primitive| {
-        if (primitive.kind == .named_glyph) {
-            const glyph = painter.glyph(primitive) orelse continue;
-            try target.add_glyph_in(glyph, scaled_clip(primitive.clip, scale));
-        } else {
-            try target.add_scaled(&.{primitive}, scale);
-        }
+        const glyph = switch (primitive.kind) {
+            .named_glyph => painter.glyph(primitive),
+            .named_image => painter.image(primitive),
+            .rectangle, .shadow, .letter, .picture => {
+                try target.add_scaled(&.{primitive}, scale);
+                continue;
+            },
+        };
+        try target.add_glyph_in(glyph orelse continue, scaled_clip(primitive.clip, scale));
     }
     return glyphs.wants_another_frame();
 }
 
 const Painter = struct {
-    fonts: *text.Fonts,
+    sources: Sources,
     glyphs: *gpu.Glyphs,
     scale: f32,
     /// This frame can bring no more pixels, so there is no need to draw letters for it.
     is_full: bool = false,
 
+    /// At whole pixels, so that it is not blurred, and no larger than the images allow.
+    fn image(painter: *Painter, primitive: scene.Primitive) ?scene.Glyph {
+        const images = painter.sources.images orelse return null;
+        const id: core.Image = @fromBackingInt(@intCast(primitive.name));
+        const side_max: f32 = @floatFromInt(images.drawn_side_max);
+        const x = @round(primitive.bounds[0] * painter.scale);
+        const y = @round(primitive.bounds[1] * painter.scale);
+        const width = std.math.clamp(@round(primitive.bounds[2] * painter.scale), 1, side_max);
+        const height = std.math.clamp(@round(primitive.bounds[3] * painter.scale), 1, side_max);
+        const key: Key = .{
+            .name = primitive.name,
+            .size = @intFromFloat(width),
+            .step = 0,
+            .is_image = true,
+            .height = @intFromFloat(height),
+        };
+        const entry = painter.glyphs.find(.picture, @bitCast(key)) orelse found: {
+            if (painter.is_full) return null;
+            const bitmap = images.draw(id, key.size, key.height) orelse return null;
+            break :found painter.add(.picture, key, bitmap) orelse return null;
+        };
+        if (entry.is_empty()) return null;
+        return .{
+            .bounds = .{
+                .x = x,
+                .y = y,
+                .width = @floatFromInt(entry.width),
+                .height = @floatFromInt(entry.height),
+            },
+            .source = entry.source(),
+            .color = primitive.color,
+            .is_picture = true,
+        };
+    }
+
     fn glyph(painter: *Painter, primitive: scene.Primitive) ?scene.Glyph {
+        const fonts = painter.sources.fonts orelse return null;
         const name: text.Name = @bitCast(primitive.name);
         const font: text.FontId = @fromBackingInt(name.font);
-        const is_picture = painter.fonts.has_pictures(font);
+        const is_picture = fonts.has_pictures(font);
         const size = @round(primitive.bounds[2] * painter.scale * 64);
         // Letters stand on whole pixels, or every line would be blurred in another way. To the
         // sides a quarter of a pixel is enough for the spaces between them to look even.
@@ -91,7 +141,7 @@ const Painter = struct {
         key: Key,
     ) ?gpu.Glyph {
         if (painter.is_full) return null;
-        const bitmap = painter.fonts.draw(font, .{
+        const bitmap = painter.sources.fonts.?.draw(font, .{
             .glyph = index,
             .size_64 = key.size,
             .step = key.step,
@@ -104,6 +154,10 @@ const Painter = struct {
             .pixels = some.pixels,
             .stride = some.width * kind.bytes_per_texel(),
         } else .{ .width = 0, .height = 0, .pixels = &.{}, .stride = 0 };
+        return painter.add(kind, key, drawn);
+    }
+
+    fn add(painter: *Painter, kind: gpu.GlyphKind, key: Key, drawn: gpu.Bitmap) ?gpu.Glyph {
         return painter.glyphs.add(kind, @bitCast(key), drawn) catch |failure| switch (failure) {
             error.UploadsFull => {
                 painter.is_full = true;

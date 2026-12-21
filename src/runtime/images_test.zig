@@ -1,0 +1,126 @@
+//! Images from a file to the screen, through the same app as everything else.
+
+const std = @import("std");
+const core = @import("core");
+const stdx = @import("stdx");
+const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+const Ui = @import("ui.zig").Ui;
+const expect_equal = std.testing.expectEqual;
+
+const Picture = struct {
+    const Context = core.Context(Picture);
+
+    state: struct { image: core.Image },
+
+    pub fn describe(it: *const Picture, _: *const Context, builder: *core.Builder) !void {
+        // Not as the root, which takes the whole window.
+        try builder.open(.{ .style = .{ .align_items = .start } });
+        try builder.leaf(.{
+            .style = .{ .width = .{ .points = 20 }, .height = .{ .points = 10 } },
+            .image = it.state.image,
+        });
+        builder.close();
+    }
+};
+
+/// The smallest PNG that the decoder reads: 8-bit RGBA, without filters.
+fn encode(allocator: std.mem.Allocator, width: u32, height: u32, pixels: []const u8) ![]u8 {
+    var rows: std.ArrayList(u8) = .empty;
+    defer rows.deinit(allocator);
+    for (0..height) |row| {
+        try rows.append(allocator, 0);
+        try rows.appendSlice(allocator, pixels[row * width * 4 ..][0 .. width * 4]);
+    }
+    const data = try stdx.zlib.deflate(allocator, rows.items);
+    defer allocator.free(data);
+    var file: std.ArrayList(u8) = .empty;
+    errdefer file.deinit(allocator);
+    try file.appendSlice(allocator, "\x89PNG\r\n\x1a\n");
+    var header: [13]u8 = undefined;
+    std.mem.writeInt(u32, header[0..4], width, .big);
+    std.mem.writeInt(u32, header[4..8], height, .big);
+    header[8..13].* = .{ 8, 6, 0, 0, 0 };
+    for ([_]struct { name: *const [4]u8, data: []const u8 }{
+        .{ .name = "IHDR", .data = &header },
+        .{ .name = "IDAT", .data = data },
+        .{ .name = "IEND", .data = "" },
+    }) |chunk| {
+        var number: [4]u8 = undefined;
+        std.mem.writeInt(u32, &number, @intCast(chunk.data.len), .big);
+        try file.appendSlice(allocator, &number);
+        try file.appendSlice(allocator, chunk.name);
+        try file.appendSlice(allocator, chunk.data);
+        var crc: std.hash.Crc32 = .init();
+        crc.update(chunk.name);
+        crc.update(chunk.data);
+        std.mem.writeInt(u32, &number, crc.final(), .big);
+        try file.appendSlice(allocator, &number);
+    }
+    return file.toOwnedSlice(allocator);
+}
+
+test "images: one is drawn as a picture at the size of the screen, on whole pixels" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Picture, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 1, .pixels_bytes_max = 64, .file_bytes_max = 1024 },
+    });
+    defer ui.deinit(allocator);
+    const red_and_blue = [_]u8{ 255, 0, 0, 255, 0, 0, 255, 255 };
+    const file = try encode(allocator, 2, 1, &red_and_blue);
+    defer allocator.free(file);
+    const image = try ui.load_image(file);
+    try expect_equal([2]u32{ 2, 1 }, ui.images.size_of(image).?);
+    ui.show(try ui.store.create(Picture, .{ .state = .{ .image = image } }));
+    var app: HeadlessApp = try .init(allocator, .{
+        .size = .{ .width = 40, .height = 20 },
+        .scale_120 = 180,
+        .primitives_max = 16,
+    });
+    defer app.deinit(allocator);
+    try app.run(ui.view(), &.{.{ .time_ns = 1 }});
+    // The recorder refuses a picture that is not in the atlas at exactly that size.
+    try expect_equal(1, app.target.count);
+    const picture = app.target.primitives[0];
+    try expect_equal(.picture, picture.kind);
+    try expect_equal([4]f32{ 0, 0, 30, 15 }, picture.bounds);
+    try expect_equal(30, picture.parameters[2]);
+    try expect_equal(15, picture.parameters[3]);
+}
+
+test "images: a wrong file or one too many is an error, and what was kept stays" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Picture, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 2, .pixels_bytes_max = 16, .file_bytes_max = 1024 },
+    });
+    defer ui.deinit(allocator);
+    const white: [12]u8 = @splat(255);
+    const three = try encode(allocator, 3, 1, &white);
+    defer allocator.free(three);
+    const first = try ui.load_image(three);
+    // Four bytes are left, and a second one of three pixels needs twelve.
+    try std.testing.expectError(error.ImagesFull, ui.load_image(three));
+    const one = try encode(allocator, 1, 1, white[0..4]);
+    defer allocator.free(one);
+    const broken = try allocator.dupe(u8, one);
+    defer allocator.free(broken);
+    // In the compressed data, which the sum of its chunk then contradicts.
+    broken[broken.len - 20] ^= 1;
+    try std.testing.expectError(error.Damaged, ui.load_image(broken));
+    const words = "not a picture, but long enough to be";
+    try std.testing.expectError(error.NotPng, ui.load_image(words));
+    _ = try ui.load_image(one);
+    try std.testing.expectError(error.ImagesFull, ui.load_image(one));
+    try expect_equal([2]u32{ 3, 1 }, ui.images.size_of(first).?);
+    try expect_equal(null, ui.images.size_of(@fromBackingInt(@intCast(2))));
+}
+
+test "images: an app without them reserves nothing for them" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Picture, 1)}, .fonts = null });
+    defer ui.deinit(allocator);
+    try expect_equal(0, ui.images.pixels.len + ui.images.room.len + ui.images.drawn.len);
+}

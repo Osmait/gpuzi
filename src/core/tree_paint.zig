@@ -431,6 +431,7 @@ pub const Painter = struct {
             .height = shape.bounds.height,
         };
         painter.add_look(look, bounds) catch return painter.no_room();
+        painter.add_image(tree, shape.node, look, bounds) catch return painter.no_room();
         painter.add_text(tree, shape.node, bounds) catch return painter.no_room();
         if (tree.nodes.items(.keys)[shape.node] != none) painter.add_stop(tree, place, shape.node);
         const text = tree.nodes.items(.text)[shape.node];
@@ -501,6 +502,21 @@ pub const Painter = struct {
         if (painter.areas == null) painter.target.count = 0;
     }
 
+    fn add_image(
+        painter: *Painter,
+        tree: *Tree,
+        node: u32,
+        look: Look,
+        bounds: scene.Rect,
+    ) error{SceneFull}!void {
+        const image = look.image orelse return;
+        const box = inside_padding(bounds, tree.nodes.items(.style)[node].padding);
+        const before = painter.target.count;
+        try painter.target.add_named_image(.{ .bounds = box, .name = @backingInt(image) });
+        painter.primitive_count += painter.target.count - before;
+        if (painter.areas == null) painter.target.count = 0;
+    }
+
     /// What is far from the clip around it is not even counted.
     fn add_text(
         painter: *Painter,
@@ -510,13 +526,7 @@ pub const Painter = struct {
     ) error{SceneFull}!void {
         const slot = tree.nodes.items(.text)[node];
         if (slot == none) return;
-        const padding = tree.nodes.items(.style)[node].padding;
-        var box: scene.Rect = .{
-            .x = bounds.x + padding.left,
-            .y = bounds.y + padding.top,
-            .width = @max(0, bounds.width - padding.left - padding.right),
-            .height = @max(0, bounds.height - padding.top - padding.bottom),
-        };
+        var box = inside_padding(bounds, tree.nodes.items(.style)[node].padding);
         const entry = &tree.texts.entries[slot];
         box.x -= tree.texts.follow_caret(slot, box);
         if (entry.marks.selection) |selection| {
@@ -633,4 +643,14 @@ test "tree paint: the clip around it cuts a hit area on its four sides" {
     try std.testing.expectEqual(whole, areas[1].box);
     try expect(areas[0].contains(10, 20));
     try expect(!areas[0].contains(40, 30));
+}
+
+/// Where the text and the image of a box go.
+fn inside_padding(bounds: scene.Rect, padding: layout.Edges) scene.Rect {
+    return .{
+        .x = bounds.x + padding.left,
+        .y = bounds.y + padding.top,
+        .width = @max(0, bounds.width - padding.left - padding.right),
+        .height = @max(0, bounds.height - padding.top - padding.bottom),
+    };
 }

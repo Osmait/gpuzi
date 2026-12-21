@@ -7,6 +7,7 @@ const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Element = @import("element.zig").Element;
+const Image = @import("element.zig").Image;
 const Handler = @import("handler.zig").Handler;
 const Keys = @import("keys.zig").Keys;
 const Limits = @import("limits.zig").Limits;
@@ -29,6 +30,7 @@ pub const Look = struct {
     border_width: f32,
     border_color: scene.Color,
     shadow: ?Shadow,
+    image: ?Image,
     clips: bool,
     pointer: stdx.PointerShape,
     turn: f32,
@@ -42,6 +44,7 @@ pub const Look = struct {
             .border_width = element.border_width,
             .border_color = element.border_color,
             .shadow = element.shadow,
+            .image = element.image,
             .clips = element.clips or element.scroll != null,
             .pointer = element.pointer,
             .turn = element.turn,
@@ -80,7 +83,7 @@ pub const Look = struct {
     pub fn needs_shape(look: Look, use: Use) bool {
         if (use.has_handler or use.has_view or use.has_text or use.has_keys) return true;
         if (look.clips or look.hears_mouse()) return true;
-        return look.paints_box() or look.shadow != null;
+        return look.paints_box() or look.shadow != null or look.image != null;
     }
 };
 

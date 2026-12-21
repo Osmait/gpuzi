@@ -1,0 +1,134 @@
+//! The images of an app: decoded once into memory reserved at the start, and drawn into the atlas
+//! at the size that the screen asks for.
+
+const std = @import("std");
+const core = @import("core");
+const gpu = @import("gpu");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const text = @import("text");
+const assert = stdx.assert;
+const png = scene.png;
+
+pub const Images = struct {
+    entries: []Entry,
+    count: u32 = 0,
+    /// Of every image, one after the other, with their colors multiplied by their alpha.
+    pixels: []u8,
+    pixels_used: u32 = 0,
+    /// Where a file is decoded.
+    room: []u8,
+    file_size_max: u32,
+    /// Where an image is made smaller for the atlas.
+    drawn: []u8,
+    drawn_side_max: u32,
+
+    /// None by default, so that an app without images reserves nothing.
+    pub const Limits = struct {
+        count_max: u32 = 0,
+        /// Of all of them, four bytes for each pixel.
+        pixels_bytes_max: u32 = 0,
+        /// Of the largest file.
+        file_bytes_max: u32 = 0,
+        /// The longest side on the screen, in pixels. More is drawn at this size.
+        drawn_side_max: u32 = 256,
+    };
+
+    pub const Error = png.Error || error{
+        /// Their room, or how many there may be, was used up.
+        ImagesFull,
+    };
+
+    const Entry = struct { width: u32, height: u32, offset: u32 };
+
+    pub fn init(allocator: std.mem.Allocator, limits: Limits) !Images {
+        assert(limits.drawn_side_max > 0);
+        const entries = try allocator.alloc(Entry, limits.count_max);
+        errdefer allocator.free(entries);
+        const pixels = try allocator.alloc(u8, limits.pixels_bytes_max);
+        errdefer allocator.free(pixels);
+        const room = try allocator.alloc(u8, room_size_max(limits));
+        errdefer allocator.free(room);
+        const side = if (limits.count_max == 0) 0 else limits.drawn_side_max;
+        const drawn = try allocator.alloc(u8, side * side * 4);
+        return .{
+            .entries = entries,
+            .pixels = pixels,
+            .room = room,
+            .file_size_max = limits.file_bytes_max,
+            .drawn = drawn,
+            .drawn_side_max = limits.drawn_side_max,
+        };
+    }
+
+    pub fn deinit(images: *Images, allocator: std.mem.Allocator) void {
+        allocator.free(images.drawn);
+        allocator.free(images.room);
+        allocator.free(images.pixels);
+        allocator.free(images.entries);
+        images.* = undefined;
+    }
+
+    /// Enough for any file that fits, of any kind: rows of 16-bit RGBA are twice their pixels.
+    fn room_size_max(limits: Limits) usize {
+        if (limits.count_max == 0) return 0;
+        const rows_max: usize = png.side_max * 7;
+        return stdx.zlib.window_size + limits.file_bytes_max +
+            2 * @as(usize, limits.pixels_bytes_max) + rows_max;
+    }
+
+    /// Keeps the image of a PNG file until the app ends.
+    pub fn load_png(images: *Images, bytes: []const u8) Error!core.Image {
+        const header = try png.read_header(bytes);
+        if (images.count == images.entries.len) return error.ImagesFull;
+        if (bytes.len > images.file_size_max) return error.ImagesFull;
+        const size = png.pixels_size(header);
+        if (size > images.pixels.len - images.pixels_used) return error.ImagesFull;
+        const room_size = png.room_size(header, bytes.len);
+        // The limits keep room for any file that fits them.
+        assert(room_size <= images.room.len);
+        const pixels = images.pixels[images.pixels_used..][0..size];
+        _ = try png.decode(bytes, images.room[0..room_size], pixels);
+        png.premultiply(pixels);
+        images.entries[images.count] = .{
+            .width = header.width,
+            .height = header.height,
+            .offset = images.pixels_used,
+        };
+        images.pixels_used += @intCast(size);
+        images.count += 1;
+        return @fromBackingInt(@intCast(images.count - 1));
+    }
+
+    pub fn size_of(images: *const Images, image: core.Image) ?[2]u32 {
+        const index = @backingInt(image);
+        if (index >= images.count) return null;
+        const entry = images.entries[index];
+        return .{ entry.width, entry.height };
+    }
+
+    /// At this size, for the atlas of pictures. Null for an image that does not exist. Larger
+    /// than `drawn_side_max` is drawn that large.
+    pub fn draw(images: *Images, image: core.Image, width: u32, height: u32) ?gpu.Bitmap {
+        const index = @backingInt(image);
+        if (index >= images.count) return null;
+        assert(width > 0 and height > 0);
+        assert(width <= images.drawn_side_max and height <= images.drawn_side_max);
+        const entry = images.entries[index];
+        const stride = entry.width * 4;
+        const source = images.pixels[entry.offset..][0 .. stride * entry.height];
+        text.resize_picture(.{
+            .bytes = source,
+            .pitch = stride,
+            .width = entry.width,
+            .height = entry.height,
+            .order = .rgba,
+        }, .{ .pixels = images.drawn, .width = width, .height = height });
+        return .{
+            .width = width,
+            .height = height,
+            .pixels = images.drawn[0 .. width * height * 4],
+            .stride = width * 4,
+        };
+    }
+};

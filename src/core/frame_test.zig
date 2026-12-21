@@ -634,3 +634,26 @@ test "frame: what floats is painted over the rest, is clicked first, and nothing
     try testing.expectEqual(7, frame.resolve(40, 15).?.argument);
     try testing.expectEqual(1, frame.outside_floats(40, 45).count);
 }
+
+test "frame: an image fills the box inside the padding, over the fill" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var picture = box(40, 30, red);
+    picture.image = @fromBackingInt(@intCast(7));
+    picture.style.padding = .all(4);
+    // Without a fill it still takes a shape, to be seen at all.
+    var bare: Element = .{ .style = .{ .width = .{ .points = 10 }, .height = .{ .points = 10 } } };
+    bare.image = @fromBackingInt(@intCast(8));
+    content.views[0] = &.{ .{}, picture, bare };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    const items = frame.scene.items();
+    try testing.expectEqual(3, items.len);
+    try testing.expectEqual(.rectangle, items[0].kind);
+    try testing.expectEqual(.named_image, items[1].kind);
+    try testing.expectEqual(7, items[1].name);
+    try testing.expectEqual([4]f32{ 4, 4, 32, 22 }, items[1].bounds);
+    try testing.expectEqual(8, items[2].name);
+    try testing.expectEqual([4]f32{ 0, 30, 10, 10 }, items[2].bounds);
+}
