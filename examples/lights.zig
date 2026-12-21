@@ -42,7 +42,7 @@ const Light = struct {
             .radius = 12,
             .border_width = 1,
             .border_color = if (is_lit) yellow else edge,
-            .shadow = if (is_lit) .{ .blur = 16, .color = yellow } else null,
+            .shadow = if (is_lit) .{ .blur = 16, .color = yellow } else .none,
         });
     }
 };

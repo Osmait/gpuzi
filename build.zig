@@ -28,7 +28,7 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const gpuzi = create_public_module(b, target, optimize);
-    add_examples(b, gpuzi, target, optimize);
+    const examples = add_examples(b, gpuzi, target, optimize);
 
     const help = "With `zig build test`, only this module, such as runtime";
     var harness: Harness = .{
@@ -36,6 +36,7 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .checks = .empty,
         .module = b.option([]const u8, "module", help),
+        .examples = examples,
     };
     harness.add_format();
     harness.add_tidy();
@@ -66,8 +67,10 @@ fn add_examples(
     gpuzi: *Module,
     target: std.Build.ResolvedTarget,
     optimize: Optimize,
-) void {
+) *std.Build.Step {
     const all = b.step("examples", "Build the examples into zig-out/bin");
+    // ci compiles every example, without installing it: one that no longer builds is found there.
+    const compiled = b.step("compile-examples", "Compile every example, as ci does");
     const examples = [_]struct { name: []const u8, root: []const u8, help: []const u8 }{
         .{
             .name = "rectangles",
@@ -119,7 +122,9 @@ fn add_examples(
         run.addPassthruArgs();
         b.step(each.name, each.help).dependOn(&run.step);
         all.dependOn(&b.addInstallArtifact(example, .{}).step);
+        compiled.dependOn(&example.step);
     }
+    return compiled;
 }
 
 fn create_public_module(
@@ -356,6 +361,8 @@ const Harness = struct {
     checks: std.ArrayList(LazyPath),
     /// To finish sooner while working. The plan then misses the other ones, and says so.
     module: ?[]const u8,
+    /// Every example, compiled. ci depends on it.
+    examples: *std.Build.Step,
 
     fn record(harness: *Harness, ledger: LazyPath) void {
         harness.checks.append(harness.b.graph.arena, ledger) catch @panic("OOM");
@@ -1064,7 +1071,10 @@ const Harness = struct {
             run.stdio = .inherit;
             const step = b.step(command.step, command.help);
             step.dependOn(&run.step);
-            if (std.mem.eql(u8, command.step, "ci")) b.default_step = step;
+            if (std.mem.eql(u8, command.step, "ci")) {
+                step.dependOn(harness.examples);
+                b.default_step = step;
+            }
         }
     }
 };
