@@ -113,6 +113,7 @@ pub const Model = struct {
     entities: [entities_max]Entity = @splat(.{}),
     root: u32 = 0,
     window: layout.Size,
+    has_grids: bool = true,
 
     pub fn init(window: layout.Size, seed: u32) Model {
         var model: Model = .{ .window = window };
@@ -244,6 +245,25 @@ pub const Model = struct {
             .heal => return model.heal(),
         }
         return edited;
+    }
+
+    /// An element of this app is a grid when its style says something that only a grid listens to.
+    /// Its columns come from its color, so that they also change alone.
+    fn grid_of(model: *const Model, element: *const core.Element) u32 {
+        if (!model.has_grids or element.text != null or element.view != null) return none;
+        if (element.style.justify_items == .stretch) return none;
+        return element.fill.red % @as(u32, grids.len);
+    }
+
+    pub fn template_of(model: *const Model, element: *const core.Element) ?layout.Template {
+        const at = model.grid_of(element);
+        if (at == none) return null;
+        const grid = &grids[at];
+        return .{
+            .columns = grid.columns[0..grid.columns_count],
+            .rows = grid.rows[0..grid.rows_count],
+            .other_rows = grid.other_rows,
+        };
     }
 
     /// Right after `at`, inside it or inside something around it.
@@ -546,8 +566,20 @@ fn random_style(prng: *stdx.Prng) layout.Style {
     if (prng.chance(15)) style.margin.top = quarters(prng, 40) - 5;
     if (prng.chance(10)) style.width = .{ .percent = quarters(prng, 400) };
     if (prng.chance(10)) style.max_height = .{ .points = quarters(prng, 100) };
+    // From a copy, so that the seeds older than these fields stay the same.
+    var copy = prng.*;
+    var extra = stdx.Prng.init(copy.next() ^ 0x7f4a_7c15_9e37_79b9);
+    if (extra.chance(25)) style.justify_items = @fromBackingInt(@intCast(extra.below(4)));
+    if (extra.chance(15)) style.column = .{ .at = @intCast(extra.below(3)) };
+    if (extra.chance(15)) style.row.span = 2;
     return style;
 }
+
+const grids = [_]layout.Grid{
+    .from(.{ .columns = &.{ .{ .share = 1 }, .{ .points = 20 } } }),
+    .from(.{ .columns = &.{ .auto, .auto, .auto }, .other_rows = .{ .points = 15 } }),
+    .from(.{ .columns = &.{.auto}, .rows = &.{ .auto, .{ .share = 1 } } }),
+};
 
 fn quarters(prng: *stdx.Prng, count: u32) f32 {
     return @as(f32, @floatFromInt(prng.below(count))) / 4;
@@ -576,6 +608,7 @@ pub const Needs = struct {
     text_parts: u32 = 0,
     keys: u32 = 0,
     paints: u32 = 0,
+    grids: u32 = 0,
     clips: u32 = 0,
     primitives: u32 = 0,
     hit_areas: u32 = 0,
@@ -589,6 +622,7 @@ pub const Picture = struct {
     first_child: []u32,
     next_sibling: []u32,
     style: []layout.PackedStyle,
+    grid: []u32,
     element: []core.Element,
     keys: []?core.Keys,
     stops: []core.Stop,
@@ -613,6 +647,7 @@ pub const Picture = struct {
             .first_child = try arena.alloc(u32, nodes_max),
             .next_sibling = try arena.alloc(u32, nodes_max),
             .style = try arena.alloc(layout.PackedStyle, nodes_max),
+            .grid = try arena.alloc(u32, nodes_max),
             .element = try arena.alloc(core.Element, nodes_max),
             .keys = try arena.alloc(?core.Keys, nodes_max),
             .stops = try arena.alloc(core.Stop, nodes_max),
@@ -645,6 +680,7 @@ pub const Picture = struct {
             .first_child = picture.first_child,
             .next_sibling = picture.next_sibling,
             .style = picture.style,
+            .grids = .{ .slots = picture.grid, .all = &grids },
             .leaves = .{ .context = picture, .widths = &text_widths, .height = &text_height },
         };
     }
@@ -678,6 +714,8 @@ pub const Picture = struct {
                 const node = picture.needs.nodes;
                 picture.needs.nodes += 1;
                 picture.style[node] = .from(&part.element.style);
+                picture.grid[node] = model.grid_of(&part.element);
+                picture.needs.grids += @intFromBool(picture.grid[node] != none);
                 picture.element[node] = part.element;
                 picture.keys[node] = part.keys_said();
                 picture.needs.keys += @intFromBool(part.keys != null);

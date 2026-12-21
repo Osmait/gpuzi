@@ -17,11 +17,13 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const flex = @import("flex.zig");
+const grid_zig = @import("grid.zig");
 const PackedStyle = @import("packed_style.zig").PackedStyle;
 const style_rules = @import("style.zig");
 const tree_links = @import("tree.zig");
 const assert = stdx.assert;
 
+const AlignContent = style_rules.AlignContent;
 const Axis = style_rules.Axis;
 const Range = style_rules.Range;
 const Rect = style_rules.Rect;
@@ -104,6 +106,9 @@ pub const Engine = struct {
 
     nodes: []Node,
     items: []flex.Item,
+    /// The columns or the rows of one grid, only while they are worked out.
+    lanes: []grid_zig.Lane,
+    occupied: []u16,
     queue_memory: []u32,
     marked: Queue,
     /// Parents come before their children.
@@ -123,6 +128,10 @@ pub const Engine = struct {
         errdefer allocator.free(nodes);
         const items = try allocator.alloc(flex.Item, nodes_max);
         errdefer allocator.free(items);
+        const lanes = try allocator.alloc(grid_zig.Lane, grid_zig.rows_max);
+        errdefer allocator.free(lanes);
+        const occupied = try allocator.alloc(u16, grid_zig.rows_max);
+        errdefer allocator.free(occupied);
         const count: usize = nodes_max;
         const memory = try allocator.alloc(u32, count * queues_count);
         @memset(rects, .{});
@@ -133,6 +142,8 @@ pub const Engine = struct {
             .changed = changed,
             .nodes = nodes,
             .items = items,
+            .lanes = lanes,
+            .occupied = occupied,
             .queue_memory = memory,
             .marked = .{ .nodes = memory[0 * count ..][0..count] },
             .dirty = .{ .nodes = memory[1 * count ..][0..count] },
@@ -147,6 +158,8 @@ pub const Engine = struct {
         allocator.free(engine.changed);
         allocator.free(engine.nodes);
         allocator.free(engine.items);
+        allocator.free(engine.lanes);
+        allocator.free(engine.occupied);
         allocator.free(engine.queue_memory);
         engine.* = undefined;
     }
@@ -312,7 +325,8 @@ pub const Engine = struct {
         const node = &engine.nodes[index];
         const style = &tree.style_of(index);
         // Its children look at widths that depend on their heights, so nothing can be skipped.
-        if (style.wrap and style.direction == .column) node.flags.touched = true;
+        const wraps_column = style.wrap and style.direction == .column;
+        if (wraps_column and tree.grid_of(index) == null) node.flags.touched = true;
         if (!node.flags.marked) {
             if (node.flags.range_outdated) engine.update_known_range(tree, index);
             return true;
@@ -346,6 +360,12 @@ pub const Engine = struct {
             return;
         }
         if (!node.flags.range_changed) return;
+        if (tree.grid_of(tree.parent[index]) != null and style.position == .flow) {
+            if (style.width == .points) return;
+            parent.flags.touched = true;
+            if (parent.flags.range_known) parent.flags.range_outdated = true;
+            return;
+        }
         if (width_uses_content(parent_style, style, parent.flags.shrunk)) {
             parent.flags.touched = true;
         }
@@ -397,6 +417,11 @@ pub const Engine = struct {
 
     fn sum_range(engine: *Engine, tree: Tree, node: u32) Range {
         const style = &tree.style_of(node);
+        // Its rows and columns take room without anything in them, so a grid is never a leaf.
+        if (tree.grid_of(node)) |grid| return .{
+            .min = engine.size_columns(tree, node, grid, .least).length(),
+            .max = engine.size_columns(tree, node, grid, .most).length(),
+        };
         if (tree.first_child[node] == none) return tree.leaf_widths(node);
         const gap = @min(style.gap, style_rules.extent_max);
         var range: Range = .{};
@@ -494,7 +519,13 @@ pub const Engine = struct {
         if (node.flags.known and before == node.height) return;
         const parent = &engine.nodes[tree.parent[index]];
         const parent_style = &tree.style_of(tree.parent[index]);
-        if (height_uses_content(parent_style, &tree.style_of(index), parent.flags.shrunk)) {
+        const style = &tree.style_of(index);
+        const is_in_grid = tree.grid_of(tree.parent[index]) != null and style.position == .flow;
+        const is_used = if (is_in_grid)
+            style.height != .points
+        else
+            height_uses_content(parent_style, style, parent.flags.shrunk);
+        if (is_used) {
             parent.flags.child_height_changed = true;
             parent.flags.unplaced = true;
         }
@@ -505,14 +536,19 @@ pub const Engine = struct {
         const style = &tree.style_of(node);
         const side: Side = .of(style, .horizontal);
         const space = @max(width - side.padding, 0);
-        const wraps_column = style.wrap and style.direction == .column;
-        if (style.direction == .row) engine.arrange_row(tree, node, space);
+        const grid = tree.grid_of(node);
+        const wraps_column = grid == null and style.wrap and style.direction == .column;
+        if (grid) |rows_and_columns| {
+            engine.arrange_grid(tree, node, rows_and_columns, space);
+        } else if (style.direction == .row) engine.arrange_row(tree, node, space);
         var child = tree.first_child[node];
         while (child != none) : (child = tree.next_sibling[child]) {
             engine.visited_count += 1;
             const child_style = &tree.style_of(child);
             const child_width = if (child_style.position == .absolute)
                 engine.absolute_width(tree, child, width)
+            else if (grid != null)
+                engine.items[child].limits.max
             else if (style.direction == .row)
                 engine.items[child].target
             else
@@ -564,7 +600,7 @@ pub const Engine = struct {
                 var child = first;
                 while (child != none) : (child = line.next(child)) {
                     const item = &engine.items[child];
-                    if (!item.minimum_is_late) continue;
+                    if (!item.rest.minimum_is_late) continue;
                     item.limits.min = engine.automatic_minimum(tree, child, axis, reference);
                 }
             }
@@ -604,7 +640,7 @@ pub const Engine = struct {
             .grow = style_rules.bounded(style.grow),
             .shrink = factor * inner,
             .shrink_factor = factor,
-            .minimum_is_late = late,
+            .rest = .{ .minimum_is_late = late },
         };
     }
 
@@ -672,6 +708,7 @@ pub const Engine = struct {
     /// How tall the content is when nothing outside limits it, without the padding.
     fn content_height(engine: *Engine, tree: Tree, node: u32) f32 {
         const style = &tree.style_of(node);
+        if (tree.grid_of(node)) |grid| return engine.size_rows(tree, node, grid, .most).length();
         if (tree.first_child[node] == none) {
             const padding = Side.of(style, .horizontal).padding;
             const width = @max(engine.nodes[node].width_arranged - padding, 0);
@@ -691,7 +728,7 @@ pub const Engine = struct {
                 sum += style_rules.clamp_to(item.limits, item.base) + item.margins;
                 continue;
             }
-            if (child != first and engine.items[child].starts_line) {
+            if (child != first and engine.items[child].rest.starts_line) {
                 sum += line + gap;
                 line = 0;
             }
@@ -735,7 +772,10 @@ pub const Engine = struct {
         const main: Axis = .main(style.direction);
         const padding = Side.of(style, .vertical).padding;
         const height = @max(rect.height - padding, 0);
-        if (style.direction == .column) {
+        const grid = tree.grid_of(node);
+        if (grid) |rows_and_columns| {
+            engine.place_grid(tree, node, rows_and_columns, height);
+        } else if (style.direction == .column) {
             const reference = engine.height_reference(node, height);
             var child = tree.first_in_flow(node);
             while (child != none) : (child = tree.next_in_flow(child)) {
@@ -745,7 +785,7 @@ pub const Engine = struct {
             engine.share_lines(tree, node, height);
         }
         const width = @max(rect.width - Side.of(style, .horizontal).padding, 0);
-        engine.place_lines(tree, node, .{
+        if (grid == null) engine.place_lines(tree, node, .{
             .axis = main,
             .space = if (main == .horizontal) width else height,
             .cross = if (main == .horizontal) height else width,
@@ -922,12 +962,211 @@ pub const Engine = struct {
             engine.own_height(tree, child, whole.height);
         const width = engine.nodes[child].width;
         const parent_style = &tree.style_of(parent);
+        const is_grid = tree.grid_of(parent) != null;
         engine.write_rect(child, .{
-            .x = absolute_at(parent_style, style, .horizontal, whole.width, width),
-            .y = absolute_at(parent_style, style, .vertical, whole.height, height),
+            .x = absolute_at(parent_style, style, .horizontal, whole.width, width, is_grid),
+            .y = absolute_at(parent_style, style, .vertical, whole.height, height, is_grid),
             .width = width,
             .height = height,
         }, fills or style.height != .auto);
+    }
+
+    // Grids. The columns depend only on widths and the rows only on heights, as all of this.
+
+    /// Which cell each item takes, and how wide the columns are.
+    fn size_columns(
+        engine: *Engine,
+        tree: Tree,
+        node: u32,
+        grid: *const grid_zig.Grid,
+        room: grid_zig.Room,
+    ) grid_zig.Sizing {
+        var placer: grid_zig.Placer = .{
+            .tree = tree,
+            .items = engine.items,
+            .occupied = engine.occupied,
+        };
+        const extent = placer.run(node, grid);
+        const sizing = engine.start_sizing(tree, node, grid, .horizontal, extent.columns, room);
+        var child = sizing.first;
+        while (child != none) : (child = tree.next_in_flow(child)) {
+            engine.visited_count += 1;
+            const part = engine.contribution_of(tree, child);
+            engine.set_part(tree, child, sizing, part);
+        }
+        sizing.run();
+        return sizing;
+    }
+
+    /// The columns have been worked out for these items, so each one has its cell and its height.
+    fn size_rows(
+        engine: *Engine,
+        tree: Tree,
+        node: u32,
+        grid: *const grid_zig.Grid,
+        room: grid_zig.Room,
+    ) grid_zig.Sizing {
+        var count: u32 = grid.rows_count;
+        var child = tree.first_in_flow(node);
+        while (child != none) : (child = tree.next_in_flow(child)) {
+            const cell = engine.items[child].rest.cell;
+            count = @max(count, @as(u32, cell.row) + cell.rows);
+        }
+        var sizing = engine.start_sizing(tree, node, grid, .vertical, count, room);
+        sizing.stretches = tree.style_of(node).align_content == .stretch;
+        child = sizing.first;
+        while (child != none) : (child = tree.next_in_flow(child)) {
+            engine.visited_count += 1;
+            const side: Side = .of(&tree.style_of(child), .vertical);
+            const height = engine.own_height(tree, child, null) + side.margins();
+            engine.set_part(tree, child, sizing, .{ .min = height, .max = height });
+        }
+        sizing.run();
+        return sizing;
+    }
+
+    fn start_sizing(
+        engine: *Engine,
+        tree: Tree,
+        node: u32,
+        grid: *const grid_zig.Grid,
+        axis: Axis,
+        count: u32,
+        room: grid_zig.Room,
+    ) grid_zig.Sizing {
+        const lanes = engine.lanes[0..count];
+        for (lanes, 0..) |*lane, index| lane.* = .from(grid.track(axis, index));
+        return .{
+            .tree = tree,
+            .items = engine.items,
+            .lanes = lanes,
+            .first = tree.first_in_flow(node),
+            .axis = axis,
+            .gap = @min(tree.style_of(node).gap, style_rules.extent_max),
+            .room = room,
+        };
+    }
+
+    /// `part` goes from its narrowest content to its widest, with its margins. What it cannot do
+    /// without is less when it says a minimum of its own, or when it shares several columns.
+    fn set_part(
+        engine: *Engine,
+        tree: Tree,
+        child: u32,
+        sizing: grid_zig.Sizing,
+        part: Range,
+    ) void {
+        const side: Side = .of(&tree.style_of(child), sizing.axis);
+        const cell = engine.items[child].rest.cell;
+        const span = cell.span(sizing.axis);
+        const lanes = sizing.lanes[cell.first(sizing.axis)..][0..span];
+        const is_shared = span > 1 and grid_zig.crosses_share(lanes);
+        const needs_content = side.size == .points or (side.min == .auto and !is_shared);
+        const item = &engine.items[child];
+        item.base = if (needs_content) part.min else side.clamp(0, null) + side.margins();
+        item.limits = part;
+    }
+
+    /// Where each lane starts, from the edge of the box.
+    fn set_places(sizing: grid_zig.Sizing, padding: f32, whole: f32, mode: AlignContent) void {
+        const count: u32 = @intCast(sizing.lanes.len);
+        if (count == 0) return;
+        const spacing = style_rules.distribute(mode, whole - sizing.length(), count);
+        var at = padding + spacing.before;
+        for (sizing.lanes) |*lane| {
+            lane.at = at;
+            at += lane.base + sizing.gap + spacing.between;
+        }
+    }
+
+    /// The part of an axis that a cell takes, with the space between its lanes.
+    const Stretch = struct { at: f32, length: f32 };
+
+    fn stretch_of(sizing: grid_zig.Sizing, cell: grid_zig.Cell) Stretch {
+        const first = sizing.lanes[cell.first(sizing.axis)];
+        const last = sizing.lanes[cell.first(sizing.axis) + cell.span(sizing.axis) - 1];
+        return .{ .at = first.at, .length = last.at + last.base - first.at };
+    }
+
+    /// Leaves in each item its width, in `limits.max`, and where it starts, in `target`.
+    fn arrange_grid(
+        engine: *Engine,
+        tree: Tree,
+        node: u32,
+        grid: *const grid_zig.Grid,
+        space: f32,
+    ) void {
+        // Before the columns, because a grid inside this one uses the same memory.
+        var child = tree.first_in_flow(node);
+        while (child != none) : (child = tree.next_in_flow(child)) {
+            engine.visited_count += 1;
+            if (tree.style_of(child).width != .points) _ = engine.range_of(tree, child);
+        }
+        const style = &tree.style_of(node);
+        const sizing = engine.size_columns(tree, node, grid, .{ .points = space });
+        const padding = Side.of(style, .horizontal).padding_before;
+        set_places(sizing, padding, space, style_rules.as_content(style.justify_content));
+        child = sizing.first;
+        while (child != none) : (child = tree.next_in_flow(child)) {
+            const side: Side = .of(&tree.style_of(child), .horizontal);
+            const part = stretch_of(sizing, engine.items[child].rest.cell);
+            const fills = style.justify_items == .stretch and side.size == .auto and
+                !side.has_auto_margin();
+            const width = if (style_rules.resolve(side.size, part.length)) |width|
+                side.clamp(width, part.length)
+            else if (fills)
+                side.stretched(part.length, part.length)
+            else blk: {
+                const room = part.length - side.margins();
+                break :blk side.clamp(engine.fitting_width(tree, child, room), part.length);
+            };
+            const free = part.length - width - side.margins();
+            const item = &engine.items[child];
+            item.limits.max = width;
+            item.target = part.at + side.margin_before +
+                cross_offset(style.justify_items, side, free);
+        }
+    }
+
+    fn place_grid(
+        engine: *Engine,
+        tree: Tree,
+        node: u32,
+        grid: *const grid_zig.Grid,
+        height: f32,
+    ) void {
+        const style = &tree.style_of(node);
+        // Without a height of its own, the rows say it, and they stay as they are even when a
+        // maximum cuts it. A minimum gives them more, and shares are of the height that came out.
+        var sizing = if (engine.nodes[node].flags.definite_height)
+            engine.size_rows(tree, node, grid, .{ .points = height })
+        else
+            engine.size_rows(tree, node, grid, .most);
+        const is_open = sizing.room == .most;
+        if (is_open and (sizing.length() < height or grid_zig.crosses_share(sizing.lanes))) {
+            sizing = engine.size_rows(tree, node, grid, .{ .points = height });
+        }
+        set_places(sizing, Side.of(style, .vertical).padding_before, height, style.align_content);
+        var child = sizing.first;
+        while (child != none) : (child = tree.next_in_flow(child)) {
+            engine.visited_count += 1;
+            const child_style = &tree.style_of(child);
+            const side: Side = .of(child_style, .vertical);
+            const part = stretch_of(sizing, engine.items[child].rest.cell);
+            const mode = style_rules.align_of(style, child_style);
+            const fills = mode == .stretch and side.size == .auto and !side.has_auto_margin();
+            const size = if (fills)
+                side.stretched(part.length, part.length)
+            else
+                engine.own_height(tree, child, part.length);
+            const free = part.length - size - side.margins();
+            engine.write_rect(child, .{
+                .x = engine.items[child].target,
+                .y = part.at + side.margin_before + cross_offset(mode, side, free),
+                .width = engine.nodes[child].width,
+                .height = size,
+            }, fills or side.size != .auto);
+        }
     }
 
     fn write_rect(engine: *Engine, index: u32, rect: Rect, definite: bool) void {
@@ -1021,7 +1260,14 @@ fn align_offset(mode: style_rules.Align, free: f32) f32 {
 }
 
 /// The position of an absolute box along one axis.
-fn absolute_at(parent: *const Style, child: *const Style, axis: Axis, whole: f32, size: f32) f32 {
+fn absolute_at(
+    parent: *const Style,
+    child: *const Style,
+    axis: Axis,
+    whole: f32,
+    size: f32,
+    is_grid: bool,
+) f32 {
     const side: Side = .of(child, axis);
     const before = style_rules.resolve(side.inset_before, whole);
     const after = style_rules.resolve(side.inset_after, whole);
@@ -1033,6 +1279,15 @@ fn absolute_at(parent: *const Style, child: *const Style, axis: Axis, whole: f32
         return inset + side.margin_before + offset;
     }
     if (after) |inset| return whole - inset - side.margin_after - size;
+    if (is_grid) {
+        // Browsers count from the padding here, and not from the content as in a row or a column.
+        const free = whole - size - side.margins();
+        const mode = if (axis == .horizontal)
+            parent.justify_items
+        else
+            style_rules.align_of(parent, child);
+        return side.margin_before + align_offset(mode, free);
+    }
     // Without insets it goes where it would if it were the only item of its parent.
     const parent_side: Side = .of(parent, axis);
     const free = @max(whole - parent_side.padding, 0) - size - side.margins();

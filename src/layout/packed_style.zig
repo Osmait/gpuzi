@@ -13,6 +13,26 @@ const lengths_count = 11;
 
 const Unit = enum(u2) { auto, points, percent };
 
+/// No grid has more than 16 columns, nor more than 16 rows that somebody asks for.
+const PackedCells = packed struct(u9) {
+    /// One more than it says, or zero for the next ones that are free.
+    at: u5,
+    /// One less.
+    span: u4,
+
+    fn from(cells: style_zig.Cells) PackedCells {
+        const at = if (cells.at) |at| @min(at, 15) + 1 else 0;
+        return .{ .at = @intCast(at), .span = @intCast(std.math.clamp(cells.span, 1, 16) - 1) };
+    }
+
+    inline fn unpack(cells: PackedCells) style_zig.Cells {
+        return .{
+            .at = if (cells.at == 0) null else cells.at - 1,
+            .span = @as(u8, cells.span) + 1,
+        };
+    }
+};
+
 const Choices = packed struct(u64) {
     units: u22,
     direction: style_zig.Direction,
@@ -24,7 +44,10 @@ const Choices = packed struct(u64) {
     align_content: style_zig.AlignContent,
     justify_content: style_zig.Justify,
     margin_auto: style_zig.Sides,
-    _: u24 = 0,
+    justify_items: style_zig.Align,
+    column: PackedCells,
+    row: PackedCells,
+    _: u4 = 0,
 };
 
 pub const PackedStyle = struct {
@@ -40,7 +63,7 @@ pub const PackedStyle = struct {
 
     comptime {
         // Whoever adds a field to `Style` has to give it a place here.
-        assert(@typeInfo(Style).@"struct".field_names.len == 22);
+        assert(@typeInfo(Style).@"struct".field_names.len == 25);
         assert(@sizeOf(PackedStyle) == 104);
     }
 
@@ -76,6 +99,9 @@ pub const PackedStyle = struct {
                 .align_content = style.align_content,
                 .justify_content = style.justify_content,
                 .margin_auto = style.margin_auto,
+                .justify_items = style.justify_items,
+                .column = .from(style.column),
+                .row = .from(style.row),
             },
             .numbers = numbers,
             .padding = style.padding,
@@ -87,7 +113,7 @@ pub const PackedStyle = struct {
         };
     }
 
-    /// Inline, so that whoever wants one field does not pay for the other 21. In a window that
+    /// Inline, so that whoever wants one field does not pay for the other 24. In a window that
     /// changes its size that was a third of the time.
     pub inline fn unpack(kept: *const PackedStyle) Style {
         const choices = kept.choices;
@@ -117,6 +143,9 @@ pub const PackedStyle = struct {
             .align_items = choices.align_items,
             .align_self = if (choices.has_align_self) choices.align_self else null,
             .align_content = choices.align_content,
+            .justify_items = choices.justify_items,
+            .column = choices.column.unpack(),
+            .row = choices.row.unpack(),
             .position = choices.position,
             .content = kept.content,
         };
@@ -198,6 +227,7 @@ fn filled(comptime Field: type) Field {
         style_zig.Edges => .{ .left = 1, .top = 2, .right = 3, .bottom = 4 },
         style_zig.Sides => .{ .left = true, .top = false, .right = true, .bottom = true },
         style_zig.Size => .{ .width = 5, .height = 6 },
+        style_zig.Cells => .{ .at = 0, .span = 16 },
         style_zig.Insets => .{ .left = .{ .points = 1 }, .bottom = .{ .percent = 2 } },
         else => comptime unreachable,
     };

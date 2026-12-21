@@ -36,6 +36,7 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
         .checks = .empty,
         .module = b.option([]const u8, "module", help),
+        .fault = b.option([]const u8, "fault", "With `zig build faults`, only the ones named so"),
         .examples = examples,
     };
     harness.add_format();
@@ -363,6 +364,7 @@ const Harness = struct {
     checks: std.ArrayList(LazyPath),
     /// To finish sooner while working. The plan then misses the other ones, and says so.
     module: ?[]const u8,
+    fault: ?[]const u8,
     /// Every example, compiled. ci depends on it.
     examples: *std.Build.Step,
 
@@ -660,6 +662,7 @@ const Harness = struct {
     fn add_faults(harness: *Harness) void {
         const b = harness.b;
         const mutate = harness.create_tool("mutate");
+        const step = b.step("faults", "Try the faults, or with -Dfault only those with that name");
         for (faults) |fault| {
             const directory = b.fmt("src/{s}", .{fault.layer});
             const change = run_here(b, mutate);
@@ -685,6 +688,8 @@ const Harness = struct {
             run.addArgs(&.{ "--failure", fault.failure });
             run.addArgs(&.{ "--check", b.fmt("fault.{s}", .{fault.name}), "--ledger" });
             harness.record(run.addOutputFileArg("fault"));
+            const wanted = harness.fault orelse "";
+            if (std.mem.indexOf(u8, fault.name, wanted) != null) step.dependOn(&run.step);
         }
     }
 

@@ -131,6 +131,8 @@ pub const Node = struct {
     scroll: u32 = none,
     /// In `Tree.paints`, or `none`.
     paint: u32 = none,
+    /// In `Tree.grids`, or `none`.
+    grid: u32 = none,
 };
 
 /// What an element says about keys, and where it is in the last list that was painted.
@@ -337,6 +339,8 @@ pub const Tree = struct {
     keyed_slots: Slots,
     paints: []Paint,
     paint_slots: Slots,
+    grids: []layout.Grid,
+    grid_slots: Slots,
     scrolls: Scrolls,
     /// The node under the mouse, or the closest one around it that changes. Or `none`.
     hovered: u32 = none,
@@ -380,6 +384,10 @@ pub const Tree = struct {
         errdefer allocator.free(paints);
         const paint_slots: Slots = try .init(allocator, limits.paints);
         errdefer allocator.free(paint_slots.free);
+        const grids = try allocator.alloc(layout.Grid, limits.grids);
+        errdefer allocator.free(grids);
+        const grid_slots: Slots = try .init(allocator, limits.grids);
+        errdefer allocator.free(grid_slots.free);
         const scrolls: Scrolls = try .init(allocator, limits.scrolls);
         @memset(view_of_entity, none);
         // Painting compares with what was there, so it has to be something.
@@ -400,6 +408,8 @@ pub const Tree = struct {
             .keyed_slots = keyed_slots,
             .paints = paints,
             .paint_slots = paint_slots,
+            .grids = grids,
+            .grid_slots = grid_slots,
             .scrolls = scrolls,
         };
     }
@@ -420,6 +430,8 @@ pub const Tree = struct {
         allocator.free(tree.keyed_slots.free);
         allocator.free(tree.paints);
         allocator.free(tree.paint_slots.free);
+        allocator.free(tree.grids);
+        allocator.free(tree.grid_slots.free);
         tree.scrolls.deinit(allocator);
         tree.* = undefined;
     }
@@ -450,6 +462,7 @@ pub const Tree = struct {
             .first_child = tree.nodes.items(.first_child),
             .next_sibling = tree.nodes.items(.next_sibling),
             .style = tree.nodes.items(.style),
+            .grids = .{ .slots = tree.nodes.items(.grid), .all = tree.grids },
             .leaves = .{ .context = tree, .widths = &text_widths, .height = &text_height },
         };
     }
@@ -529,6 +542,8 @@ pub const Tree = struct {
             if (scroll != none) tree.scrolls.release(scroll);
             const paint = tree.nodes.items(.paint)[node];
             if (paint != none) tree.paint_slots.release(paint);
+            const grid = tree.nodes.items(.grid)[node];
+            if (grid != none) tree.grid_slots.release(grid);
             // The walk still reads the links. They stay until somebody takes the slot.
             tree.nodes.items(.made)[node] = std.math.maxInt(u64);
             // What is around it is still under the mouse.

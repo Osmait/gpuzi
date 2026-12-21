@@ -1,6 +1,7 @@
 //! Cases with a name. The simulator looks for the ones nobody thought of.
 
 const std = @import("std");
+const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Builder = @import("element.zig").Builder;
@@ -691,4 +692,60 @@ test "frame: opacity fades what an element paints and what is inside it, but not
     try testing.expectEqual(255, items[3].color.alpha);
     // Seen through it or not, the same things are clicked.
     try testing.expectEqual(3, frame.area_count);
+}
+
+test "frame: a grid changes its columns, refuses a wrong number, and goes" {
+    var limits = small;
+    limits.grids = 1;
+    var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    const Cells = struct {
+        first: ?f32 = 30,
+        has_another: bool = false,
+
+        fn describe(
+            context: *anyopaque,
+            _: stdx.Handle,
+            builder: *Builder,
+        ) error{DescriptionFull}!void {
+            const table: *@This() = @ptrCast(@alignCast(context));
+            const element: Element = .{ .style = .{ .direction = .row } };
+            if (table.first) |first| {
+                // The builder copies it, so it may be a temporary.
+                const columns = [_]layout.Track{ .{ .points = first }, .{ .share = 1 } };
+                try builder.open_grid(element, .{ .columns = &columns });
+            } else try builder.open(element);
+            try builder.leaf(box(10, 10, red));
+            try builder.leaf(box(10, 10, blue));
+            if (table.has_another) {
+                try builder.open_grid(.{}, .{});
+                builder.close();
+            }
+            builder.close();
+        }
+    };
+    var table: Cells = .{};
+    const source: Source = .{ .context = &table, .describe = Cells.describe };
+    frame.set_root(view_of(0));
+    try testing.expect(frame.build(source) == .prepared);
+    try testing.expectEqual(30, frame.scene.items()[1].bounds[0]);
+
+    table.first = 45;
+    frame.mark(view_of(0));
+    try testing.expect(frame.build(source) == .prepared);
+    try testing.expectEqual(45, frame.scene.items()[1].bounds[0]);
+
+    table.first = std.math.nan(f32);
+    frame.mark(view_of(0));
+    try testing.expectEqual(.wrong_number, frame.build(source).refused.cause);
+    table.first = 45;
+    table.has_another = true;
+    frame.mark(view_of(0));
+    try testing.expectEqual(.grids, frame.build(source).refused.cause.full.pool);
+
+    table = .{ .first = null };
+    frame.mark(view_of(0));
+    try testing.expect(frame.build(source) == .prepared);
+    try testing.expectEqual(10, frame.scene.items()[1].bounds[0]);
+    try testing.expectEqual(0, frame.tree.grid_slots.used());
 }

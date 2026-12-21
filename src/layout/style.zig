@@ -46,6 +46,10 @@ pub const Insets = struct {
     bottom: Length = .auto,
 };
 
+/// Which columns or rows of its parent an item takes, when that is a grid. Null is the next ones
+/// that are free. The first one is 0.
+pub const Cells = struct { at: ?u8 = null, span: u8 = 1 };
+
 pub const Direction = enum(u1) { row, column };
 pub const Position = enum(u1) { flow, absolute };
 pub const Align = enum(u2) { start, end, center, stretch };
@@ -91,6 +95,11 @@ pub const Style = struct {
     align_self: ?Align = null,
     /// Only with `wrap`.
     align_content: AlignContent = .stretch,
+    /// Only for a grid: where each item goes across its columns.
+    justify_items: Align = .stretch,
+    /// Only inside a grid.
+    column: Cells = .{},
+    row: Cells = .{},
     position: Position = .flow,
     /// Only for `absolute`.
     inset: Insets = .{},
@@ -159,6 +168,7 @@ pub fn looks_same_outside(before: *const Style, after: *const Style) bool {
     other.justify_content = after.justify_content;
     other.align_items = after.align_items;
     other.align_content = after.align_content;
+    other.justify_items = after.justify_items;
     other.content = after.content;
     return std.meta.eql(other, after.*);
 }
@@ -298,14 +308,13 @@ pub fn distribute(mode: AlignContent, free: f32, count: u32) Spacing {
 }
 
 pub fn justify(mode: Justify, free: f32, count: u32) Spacing {
-    return distribute(switch (mode) {
-        .start => .start,
-        .end => .end,
-        .center => .center,
-        .space_between => .space_between,
-        .space_around => .space_around,
-        .space_evenly => .space_evenly,
-    }, free, count);
+    return distribute(as_content(mode), free, count);
+}
+
+pub fn as_content(mode: Justify) AlignContent {
+    return switch (mode) {
+        inline else => |each| @field(AlignContent, @tagName(each)),
+    };
 }
 
 pub fn align_of(parent: *const Style, child: *const Style) Align {

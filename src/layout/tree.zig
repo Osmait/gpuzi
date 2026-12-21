@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const Grid = @import("grid.zig").Grid;
 const PackedStyle = @import("packed_style.zig").PackedStyle;
 const Range = style_rules.Range;
 const Style = style_rules.Style;
@@ -20,6 +21,13 @@ pub const Leaves = struct {
     height: *const fn (context: *const anyopaque, node: u32, width: f32) ?f32,
 };
 
+/// The nodes whose children go in rows and columns. They may only change with a `mark`.
+pub const Grids = struct {
+    /// For each node, which one of `all` it is, or `none`.
+    slots: []const u32,
+    all: []const Grid,
+};
+
 /// Borrowed from the owner of the nodes. Every slice has one item per slot, used or not.
 pub const Tree = struct {
     parent: []const u32,
@@ -28,10 +36,18 @@ pub const Tree = struct {
     style: []const PackedStyle,
     /// For leaves whose size depends on the width, as that of a text. Null when there are none.
     leaves: ?Leaves = null,
+    /// Null when there are none.
+    grids: ?Grids = null,
 
     /// Inline for the same reason as `PackedStyle.unpack`.
     pub inline fn style_of(tree: Tree, node: u32) Style {
         return tree.style[node].unpack();
+    }
+
+    pub fn grid_of(tree: Tree, node: u32) ?*const Grid {
+        const grids = tree.grids orelse return null;
+        const slot = grids.slots[node];
+        return if (slot == none) null else &grids.all[slot];
     }
 
     pub fn leaf_widths(tree: Tree, node: u32) Range {

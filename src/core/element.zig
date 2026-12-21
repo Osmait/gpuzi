@@ -106,6 +106,8 @@ pub const Described = struct {
     element: Element,
     /// Index in the same description, or `none` for the first one.
     parent: u32,
+    /// In `Builder.grids`, or `none`.
+    grid: u32 = none,
 };
 
 /// Whoever owns the views. The tree asks it for the content of the marked ones.
@@ -136,6 +138,8 @@ pub const Builder = struct {
     scrolling_count: u32 = 0,
     paints: []Paint,
     paints_count: u32 = 0,
+    grids: []layout.Grid,
+    grids_count: u32 = 0,
     /// The view that is described now, and who has the focus.
     view: stdx.Handle = .{ .index = 0, .generation = 0 },
     focus: ?ElementId = null,
@@ -158,6 +162,7 @@ pub const Builder = struct {
         text_parts: u32 = 0,
         scrolls: u32 = 0,
         paints: u32 = 0,
+        grids: u32 = 0,
     };
 
     pub fn init(allocator: std.mem.Allocator, room: Room) std.mem.Allocator.Error!Builder {
@@ -174,6 +179,8 @@ pub const Builder = struct {
         errdefer allocator.free(parts);
         const scrolling = try allocator.alloc(Scroll, room.scrolls);
         errdefer allocator.free(scrolling);
+        const paints = try allocator.alloc(Paint, room.paints);
+        errdefer allocator.free(paints);
         return .{
             .described = described,
             .bytes = bytes,
@@ -181,7 +188,8 @@ pub const Builder = struct {
             .marks = marks,
             .parts = parts,
             .scrolling = scrolling,
-            .paints = try allocator.alloc(Paint, room.paints),
+            .paints = paints,
+            .grids = try allocator.alloc(layout.Grid, room.grids),
         };
     }
 
@@ -193,6 +201,7 @@ pub const Builder = struct {
         allocator.free(builder.parts);
         allocator.free(builder.scrolling);
         allocator.free(builder.paints);
+        allocator.free(builder.grids);
         builder.* = undefined;
     }
 
@@ -204,6 +213,7 @@ pub const Builder = struct {
         builder.parts_count = 0;
         builder.scrolling_count = 0;
         builder.paints_count = 0;
+        builder.grids_count = 0;
         builder.first = 0;
         builder.depth = 0;
     }
@@ -241,6 +251,25 @@ pub const Builder = struct {
         builder.stack[builder.depth] = builder.count;
         builder.depth += 1;
         builder.count += 1;
+    }
+
+    /// Opens an element whose children go in the columns and rows of `template`, one after the
+    /// other or where the `column` and the `row` of each one say. `close` ends it.
+    pub fn open_grid(
+        builder: *Builder,
+        element: Element,
+        template: layout.Template,
+    ) error{DescriptionFull}!void {
+        if (element.text != null or element.view != null) @panic("a grid only holds elements");
+        if (builder.grids_count == builder.grids.len) {
+            builder.full = .grids;
+            return error.DescriptionFull;
+        }
+        const index = builder.count;
+        try builder.open(element);
+        builder.grids[builder.grids_count] = .from(template);
+        builder.described[index].grid = builder.grids_count;
+        builder.grids_count += 1;
     }
 
     pub const Range = struct { first: u32, end: u32 };

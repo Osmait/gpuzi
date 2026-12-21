@@ -87,6 +87,9 @@ pub const Slider = elements.Slider;
 pub const Sources = runtime.Sources;
 pub const Style = layout.Style;
 pub const Switch = elements.Switch;
+/// The columns and rows of `Builder.open_grid`.
+pub const Template = layout.Template;
+pub const Track = layout.Track;
 pub const Text = core.Text;
 pub const TextArea = elements.TextArea;
 pub const TextField = elements.TextField;

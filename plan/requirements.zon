@@ -395,12 +395,9 @@
         .{ .id = "U15", .verification = .{ .automatic = .{
             "golden.fills",
         } } },
-        .{ .id = "U16", .verification = .{ .pending = .{
-            .phase = 8,
-            .checks = .{
-                "test.layout.grid: it agrees with a browser",
-                "simulation.layout.grid",
-            },
+        .{ .id = "U16", .verification = .{ .automatic = .{
+            "test.layout.grid: it agrees with a browser",
+            "simulation.layout.grid",
         } } },
         .{ .id = "U17", .verification = .{ .pending = .{
             .phase = 8,

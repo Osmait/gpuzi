@@ -20,6 +20,7 @@ fn capacity_of(limits: core.FrameLimits, pool: core.FramePool) u32 {
         .keys => limits.keys,
         .scrolls => limits.scrolls,
         .paints => limits.paints,
+        .grids => limits.grids,
         .view_depth => limits.view_depth,
         .views => limits.views,
         .nodes => limits.nodes,
@@ -48,6 +49,7 @@ pub fn check_full(full: Full, needs: model_zig.Needs, limits: core.FrameLimits) 
         // Nothing scrolls in that app. The system `scroll` does it.
         .scrolls => return error.RefusedWithRoom,
         .paints => needs.paints,
+        .grids => needs.grids,
         .view_depth => needs.view_depth,
         .views => needs.views,
         .nodes => needs.nodes,
@@ -69,6 +71,7 @@ pub fn check_fits(needs: model_zig.Needs, limits: core.FrameLimits) !void {
         needs.clips <= scene.clip_depth_max and needs.primitives <= limits.primitives and
         needs.hit_areas <= limits.hit_areas and needs.texts <= limits.texts and
         needs.keys <= limits.keys and needs.paints <= limits.paints and
+        needs.grids <= limits.grids and
         needs.glyphs <= limits.glyphs and needs.text_parts <= limits.text_parts;
     if (!fits) return error.AcceptedWhenFull;
 }
@@ -106,6 +109,7 @@ pub fn check_tree(frame: *const core.Frame, picture: *const Picture) !void {
     // What hears the keyboard is never kept.
     if (tree.keyed_slots.used() != needs.keys) return error.KeysForgotten;
     if (tree.paint_slots.used() != needs.paints + kept.paints) return error.PaintsForgotten;
+    if (tree.grid_slots.used() != needs.grids + kept.grids) return error.GridsForgotten;
     if (tree.texts.slots.used() != needs.texts + kept.texts) return error.TextsForgotten;
     const glyphs = (tree.texts.blocks_used() - kept.text_blocks) * 16;
     if (glyphs != needs.glyphs) return error.GlyphsForgotten;
@@ -172,6 +176,7 @@ const Kept = struct {
     text_blocks: u32 = 0,
     text_parts: u32 = 0,
     paints: u32 = 0,
+    grids: u32 = 0,
 };
 
 /// What the views that nobody shows have, one node after another.
@@ -194,6 +199,7 @@ pub fn count_kept(frame: *const core.Frame) !Kept {
             const node = waiting[count];
             kept.nodes += 1;
             kept.paints += @intFromBool(nodes.items(.paint)[node] != none);
+            kept.grids += @intFromBool(nodes.items(.grid)[node] != none);
             const text = nodes.items(.text)[node];
             if (text != none) {
                 kept.texts += 1;

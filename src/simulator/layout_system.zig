@@ -29,6 +29,7 @@ pub const LayoutSystem = struct {
         "incremental_equals_rebuild",
         "changed_is_exact",
         "work_follows_change",
+        "grid",
     };
     /// Nodes are slots. An event about a slot that does not fit the state does nothing.
     pub const Event = union(enum) {
@@ -67,6 +68,11 @@ pub const LayoutSystem = struct {
         inset,
         content_width,
         content_height,
+        /// Not in the style: the columns and rows of what is inside, or none.
+        grid,
+        justify_items,
+        column,
+        row,
     };
     pub const Options = struct { capacity: u32 };
     pub const Situation = enum {
@@ -77,6 +83,10 @@ pub const LayoutSystem = struct {
         row_wrapped,
         column_wrapped,
         items_overflowed,
+        /// Something in a grid takes several columns or rows.
+        cells_joined,
+        /// Something in a grid went after what was in its way.
+        cell_avoided,
         /// Something changed, and most of the tree was left alone.
         part_changed,
         marked_for_nothing,
@@ -95,6 +105,8 @@ pub const LayoutSystem = struct {
     style: [nodes_limit]layout.Style = @splat(.{}),
     /// The same ones as the engine reads them. The checks look at the others.
     packed_style: [nodes_limit]layout.PackedStyle = @splat(.from(&.{})),
+    /// In `templates`, or `none`.
+    grid: [nodes_limit]u32 = @splat(none),
     /// Marked since the last `compute`.
     marked: [nodes_limit]bool = @splat(false),
     /// Whether every mark since the last `compute` was for nothing.
@@ -118,7 +130,7 @@ pub const LayoutSystem = struct {
         var system: LayoutSystem = .{
             .capacity = options.capacity,
             .engine = try .init(arena, options.capacity),
-            .scratch = try arena.alloc(u8, 1 << 14),
+            .scratch = try arena.alloc(u8, 1 << 16),
             .situations = situations,
         };
         system.place[root] = .kept;
@@ -219,7 +231,13 @@ pub const LayoutSystem = struct {
                 system.parent[node] = none;
             },
             .move => |move| system.apply_move(move.node, move.parent, move.position),
-            .set => |set| if (system.is_kept(set.node)) {
+            .set => |set| if (!system.is_kept(set.node)) {} else if (set.field == .grid) {
+                // Most of the choices are a grid: half of the fields say nothing without one.
+                const template = set.choice % @as(u32, templates.len);
+                system.grid[set.node] = if (set.choice == 0) none else template;
+                system.only_touched = false;
+                system.mark(set.node);
+            } else {
                 const before = system.packed_style[set.node];
                 change(&system.style[set.node], set.field, set.choice);
                 system.packed_style[set.node] = .from(&system.style[set.node]);
@@ -251,6 +269,7 @@ pub const LayoutSystem = struct {
             .first_child = system.first_child[0..count],
             .next_sibling = system.next_sibling[0..count],
             .style = system.packed_style[0..count],
+            .grids = .{ .slots = system.grid[0..count], .all = &templates },
         };
     }
 
@@ -274,6 +293,7 @@ pub const LayoutSystem = struct {
         system.first_child[slot] = none;
         system.style[slot] = .{ .content = .{ .width = 10, .height = 10 } };
         system.packed_style[slot] = .from(&system.style[slot]);
+        system.grid[slot] = none;
         system.engine.reset(slot);
         system.link(slot, parent, position);
     }
@@ -362,6 +382,7 @@ pub const LayoutSystem = struct {
             if (!std.mem.eql(u8, expected, found)) return error.IncrementalDiffers;
             digest = std.hash.Wyhash.hash(digest, found);
         }
+        try system.check_cells();
         if (allowed) |limit| {
             if (engine.visited_count > limit) return error.WorkWithoutReason;
             if (engine.changed_count > 0) return error.ChangedForNothing;
@@ -393,6 +414,49 @@ pub const LayoutSystem = struct {
         }
     }
 
+    /// What starts in the same column starts at the same place, and what starts after another one
+    /// ends is not before it. The same for the rows.
+    fn check_cells(system: *LayoutSystem) !void {
+        const rects = system.engine.rects;
+        for (0..system.capacity) |index| {
+            const node: u32 = @intCast(index);
+            if (!system.is_kept(node) or !system.hangs_from(node, root)) continue;
+            if (system.grid[node] == none) continue;
+            var cells: Cells = .{};
+            cells.place(system, node);
+            system.situations.getPtr(.cells_joined).* += @intFromBool(cells.has_joined);
+            system.situations.getPtr(.cell_avoided).* += @intFromBool(cells.has_avoided);
+            const items = cells.items[0..cells.count];
+            const style = system.style[node];
+            for (items) |one| for (items) |other| {
+                const first = system.style[one.node];
+                const second = system.style[other.node];
+                if (is_at_start(style.justify_items, first.margin_auto.left) and
+                    is_at_start(style.justify_items, second.margin_auto.left))
+                {
+                    try check_order(
+                        .{ .first = one.column, .end = one.column + one.columns },
+                        .{ .first = other.column, .end = other.column + other.columns },
+                        rects[one.node].x - first.margin.left,
+                        rects[other.node].x - second.margin.left,
+                    );
+                }
+                const mode = first.align_self orelse style.align_items;
+                const other_mode = second.align_self orelse style.align_items;
+                if (is_at_start(mode, first.margin_auto.top) and
+                    is_at_start(other_mode, second.margin_auto.top))
+                {
+                    try check_order(
+                        .{ .first = one.row, .end = one.row + one.rows },
+                        .{ .first = other.row, .end = other.row + other.rows },
+                        rects[one.node].y - first.margin.top,
+                        rects[other.node].y - second.margin.top,
+                    );
+                }
+            };
+        }
+    }
+
     /// When nothing really changed, the work that the marks justify: each marked node, its
     /// children and its ancestors. Null when something changed. A column that wraps looks at all
     /// its children whenever something below it is marked, so it has no such limit.
@@ -408,7 +472,8 @@ pub const LayoutSystem = struct {
             var node = marked;
             while (node != none) : (node = system.parent[node]) {
                 const style = system.style[node];
-                if (style.wrap and style.direction == .column) return null;
+                const is_grid = system.grid[node] != none;
+                if (!is_grid and style.wrap and style.direction == .column) return null;
                 reasons += 1;
             }
         }
@@ -422,6 +487,8 @@ pub const LayoutSystem = struct {
         for (0..system.capacity) |index| {
             const node: u32 = @intCast(index);
             if (!system.is_kept(node) or !system.hangs_from(node, root)) continue;
+            // What is in a grid says it in `check_cells`.
+            if (system.grid[node] != none) continue;
             const style = system.style[node];
             var child = system.first_child[node];
             while (child != none) : (child = system.next_sibling[child]) {
@@ -448,6 +515,115 @@ pub const LayoutSystem = struct {
         }
     }
 };
+
+const templates = [_]layout.Grid{
+    .from(.{}),
+    .from(.{ .columns = &.{ .{ .share = 1 }, .{ .share = 2 } } }),
+    .from(.{ .columns = &.{ .auto, .{ .points = 30.5 }, .{ .share = 0.25 } } }),
+    .from(.{ .columns = &.{ .auto, .auto }, .rows = &.{ .{ .points = 12 }, .{ .share = 1 } } }),
+    .from(.{ .rows = &.{ .auto, .{ .share = 0.5 } }, .other_rows = .{ .points = 20 } }),
+    .from(.{ .columns = &.{ .{ .points = 0 }, .{ .share = 3 }, .auto, .auto } }),
+    .from(.{ .columns = &.{.auto}, .other_rows = .{ .share = 1 } }),
+};
+
+fn is_at_start(mode: layout.Align, has_auto_margin: bool) bool {
+    return (mode == .start or mode == .stretch) and !has_auto_margin;
+}
+
+const Lanes = struct { first: u32, end: u32 };
+
+fn check_order(one: Lanes, other: Lanes, one_at: f32, other_at: f32) !void {
+    // Sums of many sizes do not end in the same last bits.
+    const slack = 0.01;
+    if (one.first == other.first and @abs(one_at - other_at) > slack) return error.WrongCell;
+    if (one.end <= other.first and one_at > other_at + slack) return error.WrongCell;
+}
+
+/// Where each item of a grid should be, found by trying one cell after another.
+const Cells = struct {
+    const columns_max = 16;
+    const rows_max = 512;
+    const Item = struct { node: u32, column: u32, columns: u32, row: u32, rows: u32 };
+
+    taken: [rows_max][columns_max]bool = @splat(@splat(false)),
+    items: [nodes_limit]Item = undefined,
+    count: u32 = 0,
+    columns: u32 = 1,
+    has_joined: bool = false,
+    has_avoided: bool = false,
+
+    fn place(cells: *Cells, system: *const LayoutSystem, node: u32) void {
+        cells.columns = @max(1, templates[system.grid[node]].columns_count);
+        var child = system.first_child[node];
+        while (child != none) : (child = system.next_sibling[child]) {
+            const style = &system.style[child];
+            if (style.position == .absolute) continue;
+            const item: Item = .{
+                .node = child,
+                .column = style.column.at orelse 0,
+                .columns = style.column.span,
+                .row = style.row.at orelse 0,
+                .rows = style.row.span,
+            };
+            cells.items[cells.count] = item;
+            cells.count += 1;
+            cells.columns = @max(cells.columns, item.column + item.columns);
+            cells.has_joined = cells.has_joined or item.columns > 1 or item.rows > 1;
+        }
+        const items = cells.items[0..cells.count];
+        for (items) |*item| {
+            const style = &system.style[item.node];
+            if (style.row.at != null and style.column.at != null) cells.take(item);
+        }
+        var ends: [columns_max]u32 = @splat(0);
+        for (items) |*item| {
+            const style = &system.style[item.node];
+            if (style.row.at == null or style.column.at != null) continue;
+            item.column = ends[item.row];
+            while (!cells.is_free(item)) item.column += 1;
+            ends[item.row] = item.column + item.columns;
+            cells.columns = @max(cells.columns, item.column + item.columns);
+            cells.take(item);
+        }
+        // Counts cells from the first one, row after row.
+        var at: u32 = 0;
+        for (items) |*item| {
+            const style = &system.style[item.node];
+            if (style.row.at != null) continue;
+            const first = at;
+            while (true) : (at += 1) {
+                item.row = at / cells.columns;
+                const column = at % cells.columns;
+                if (style.column.at) |wanted| if (wanted != column) continue;
+                item.column = column;
+                if (column + item.columns <= cells.columns and cells.is_free(item)) break;
+            }
+            cells.has_avoided = cells.has_avoided or (style.column.at == null and at > first + 1);
+            cells.take(item);
+        }
+    }
+
+    fn is_free(cells: *const Cells, item: *const Item) bool {
+        for (cells.taken[item.row..][0..item.rows]) |*row| {
+            for (row[item.column..][0..item.columns]) |is_taken| if (is_taken) return false;
+        }
+        return true;
+    }
+
+    fn take(cells: *Cells, item: *const Item) void {
+        for (cells.taken[item.row..][0..item.rows]) |*row| {
+            @memset(row[item.column..][0..item.columns], true);
+        }
+    }
+};
+
+/// Choice zero is always the default.
+fn cells_of(choice: u32) layout.Cells {
+    return .{
+        .at = if (choice % 3 == 0) null else @intCast(choice / 3 % 4),
+        .span = @intCast(1 + choice / 4 % 3),
+    };
+}
 
 /// Choice zero is always the default.
 fn length_of(choice: u32) layout.Length {
@@ -521,5 +697,9 @@ fn change(style: *layout.Style, field: LayoutSystem.Field, choice: u32) void {
         .inset => style.inset = inset_of(choice),
         .content_width => style.content.width = points[choice % points.len],
         .content_height => style.content.height = points[choice % points.len],
+        .grid => unreachable,
+        .justify_items => style.justify_items = enum_of(layout.Align, choice),
+        .column => style.column = cells_of(choice),
+        .row => style.row = cells_of(choice),
     }
 }

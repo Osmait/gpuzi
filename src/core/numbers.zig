@@ -72,7 +72,7 @@ fn is_right_text(text: Text) bool {
 }
 
 fn is_right_style(style: *const layout.Style) bool {
-    comptime expect_fields(layout.Style, 22);
+    comptime expect_fields(layout.Style, 25);
     const sizes = [_]layout.Length{
         style.width,     style.height,     style.min_width, style.min_height,
         style.max_width, style.max_height, style.basis,

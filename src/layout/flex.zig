@@ -3,11 +3,23 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const Cell = @import("grid.zig").Cell;
 const PackedStyle = @import("packed_style.zig").PackedStyle;
 const style = @import("style.zig");
 const Tree = @import("tree.zig").Tree;
 const none = @import("tree.zig").none;
 const assert = stdx.assert;
+
+/// Together, because there is one for each node.
+const Rest = packed struct(u32) {
+    starts_line: bool = false,
+    frozen: bool = false,
+    /// The minimum comes from the content and is below `base`, so only shrinking needs it. Asking
+    /// for it late means that most changes of the content do not matter to the siblings.
+    minimum_is_late: bool = false,
+    /// Where it is, when its parent is a grid.
+    cell: Cell = .{},
+};
 
 pub const Item = struct {
     /// Where growing and shrinking start from.
@@ -19,11 +31,7 @@ pub const Item = struct {
     shrink: f32 = 0,
     shrink_factor: f32 = 0,
     target: f32 = 0,
-    starts_line: bool = false,
-    frozen: bool = false,
-    /// The minimum comes from the content and is below `base`, so only shrinking needs it. Asking
-    /// for it late means that most changes of the content do not matter to the siblings.
-    minimum_is_late: bool = false,
+    rest: Rest = .{},
 
     fn hypothetical(item: Item) f32 {
         return style.clamp_to(item.limits, item.base);
@@ -44,8 +52,8 @@ pub fn break_lines(tree: Tree, items: []Item, first: u32, space: f32, gap: f32, 
         const item = &items[child];
         const length = item.hypothetical() + item.margins;
         const with_it = used + gap + length;
-        item.starts_line = child == first or (wraps and !style.fits(with_it, space));
-        used = if (item.starts_line) length else with_it;
+        item.rest.starts_line = child == first or (wraps and !style.fits(with_it, space));
+        used = if (item.rest.starts_line) length else with_it;
     }
 }
 
@@ -59,7 +67,7 @@ pub const Line = struct {
     /// The item after `child`, or `none` at the end of the line.
     pub fn next(line: Line, child: u32) u32 {
         const after = line.tree.next_in_flow(child);
-        if (after == none or line.items[after].starts_line) return none;
+        if (after == none or line.items[after].rest.starts_line) return none;
         return after;
     }
 
@@ -68,7 +76,7 @@ pub const Line = struct {
         var child = line.first;
         while (child != none) {
             child = line.tree.next_in_flow(child);
-            if (child == none or line.items[child].starts_line) break;
+            if (child == none or line.items[child].rest.starts_line) break;
         }
         return child;
     }
@@ -98,9 +106,9 @@ pub const Line = struct {
             const item = &line.items[child];
             item.target = item.hypothetical();
             const factor = if (grows) item.grow else item.shrink_factor;
-            item.frozen = still or factor == 0 or
+            item.rest.frozen = still or factor == 0 or
                 (if (grows) item.base > item.target else item.base < item.target);
-            if (!item.frozen) unfrozen += 1;
+            if (!item.rest.frozen) unfrozen += 1;
         }
         const free_at_first = line.measure(grows).free;
         while (unfrozen > 0) {
@@ -120,8 +128,8 @@ pub const Line = struct {
         while (child != none) : (child = line.next(child)) {
             const item = line.items[child];
             if (child != line.first) result.free -= line.gap;
-            result.free -= item.margins + if (item.frozen) item.target else item.base;
-            if (item.frozen) continue;
+            result.free -= item.margins + if (item.rest.frozen) item.target else item.base;
+            if (item.rest.frozen) continue;
             result.factors += if (grows) item.grow else item.shrink_factor;
             result.weights += if (grows) item.grow else item.shrink;
         }
@@ -141,7 +149,7 @@ pub const Line = struct {
         var child = line.first;
         while (child != none) : (child = line.next(child)) {
             const item = &line.items[child];
-            if (item.frozen) continue;
+            if (item.rest.frozen) continue;
             const wanted = item.wanted(grows, free, now.weights);
             item.target = style.clamp_to(item.limits, wanted);
             violation += item.target - wanted;
@@ -150,15 +158,15 @@ pub const Line = struct {
         child = line.first;
         while (child != none) : (child = line.next(child)) {
             const item = &line.items[child];
-            if (item.frozen) continue;
+            if (item.rest.frozen) continue;
             const wanted = item.wanted(grows, free, now.weights);
-            item.frozen = if (violation > 0)
+            item.rest.frozen = if (violation > 0)
                 item.target > wanted
             else if (violation < 0)
                 item.target < wanted
             else
                 true;
-            if (item.frozen) count += 1;
+            if (item.rest.frozen) count += 1;
         }
         return count;
     }
@@ -173,7 +181,7 @@ test "layout: a line shares again what a limited item could not take" {
     };
     const free: style.Range = .{ .max = 1000 };
     var items = [_]Item{
-        .{ .base = 0, .grow = 1, .limits = .{ .max = 20 }, .starts_line = true },
+        .{ .base = 0, .grow = 1, .limits = .{ .max = 20 }, .rest = .{ .starts_line = true } },
         .{ .base = 0, .grow = 1, .limits = free },
         .{ .base = 0, .grow = 3, .limits = free },
     };

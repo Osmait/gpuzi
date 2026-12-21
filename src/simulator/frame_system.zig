@@ -32,6 +32,7 @@ const limits_ample: core.FrameLimits = .{
     .text_parts = model_zig.nodes_max * model_zig.parts_max,
     .keys = model_zig.nodes_max,
     .paints = model_zig.nodes_max,
+    .grids = model_zig.nodes_max,
     .blocks = entities_max * 2,
     .primitives = model_zig.primitives_max,
     .hit_areas = model_zig.areas_max,
@@ -67,7 +68,12 @@ pub const FrameSystem = struct {
         /// In quarters of a pixel.
         click: struct { x: u32, y: u32 },
     };
-    pub const Options = struct { limits: core.FrameLimits, seed: u32 };
+    pub const Options = struct {
+        limits: core.FrameLimits,
+        seed: u32,
+        /// Half of the seeds do without them: a grid hides what is rare in rows and columns.
+        has_grids: bool = true,
+    };
     pub const Situation = enum {
         refused_descriptions,
         refused_text_size,
@@ -76,6 +82,7 @@ pub const FrameSystem = struct {
         refused_text_parts,
         refused_keys,
         refused_paints,
+        refused_grids,
         refused_view_depth,
         refused_views,
         refused_nodes,
@@ -185,7 +192,8 @@ pub const FrameSystem = struct {
         const seed: u32 = @truncate(prng.next());
         // Last, so that the ones of older seeds stay the same.
         if (prng.chance(25)) limits.paints = prng.between(1, 3);
-        return .{ .limits = limits, .seed = seed };
+        if (prng.chance(25)) limits.grids = prng.between(1, 3);
+        return .{ .limits = limits, .seed = seed, .has_grids = prng.chance(50) };
     }
 
     pub fn init(
@@ -195,7 +203,8 @@ pub const FrameSystem = struct {
     ) !FrameSystem {
         const phased = try arena.create(stdx.PhasedAllocator);
         phased.* = .{ .parent = arena };
-        const model: Model = .init(.{ .width = 80, .height = 60 }, options.seed);
+        var model: Model = .init(.{ .width = 80, .height = 60 }, options.seed);
+        model.has_grids = options.has_grids;
         var shots: [shots_count]Shot = undefined;
         for (&shots) |*shot| {
             shot.* = .{ .areas = try arena.alloc(model_zig.Area, model_zig.nodes_max) };
@@ -232,7 +241,13 @@ pub const FrameSystem = struct {
                 .is_stale = prng.chance(30),
             } },
             42 => .{ .change_root = @truncate(prng.next()) },
-            43...45 => .{ .resize = .{ .width = prng.below(160), .height = prng.below(100) } },
+            43...45 => .{
+                .resize = .{
+                    .width = prng.below(160),
+                    // Often without height: then most views are skipped, and some change like that.
+                    .height = prng.below(160) -| 60,
+                },
+            },
             46...69 => .build,
             70...78 => .submit,
             79...87 => .{ .present = prng.below(4) },
@@ -392,7 +407,7 @@ pub const FrameSystem = struct {
             return builder.leaf(.{});
         };
         system.asked[view.index] = true;
-        try describe_parts(system.model.entities[view.index].slice(), builder);
+        try describe_parts(&system.model, system.model.entities[view.index].slice(), builder);
     }
 
     fn check_question(system: *const FrameSystem, view: stdx.Handle) DescriptionError!void {
@@ -407,6 +422,7 @@ pub const FrameSystem = struct {
     }
 
     fn describe_parts(
+        model: *const Model,
         parts: []const model_zig.Part,
         builder: *core.Builder,
     ) error{DescriptionFull}!void {
@@ -416,7 +432,9 @@ pub const FrameSystem = struct {
             var element = part.element;
             const keys = part.keys_said();
             if (keys) |*said| element.keys = said;
-            try builder.open(element);
+            if (model.template_of(&element)) |template| {
+                try builder.open_grid(element, template);
+            } else try builder.open(element);
             depth += 1;
         }
         while (depth > 0) : (depth -= 1) builder.close();
@@ -595,6 +613,7 @@ pub const FrameSystem = struct {
             .text_parts => .{ .refused_text_parts, false },
             .keys => .{ .refused_keys, false },
             .paints => .{ .refused_paints, false },
+            .grids => .{ .refused_grids, false },
             // `check_full` refused it already.
             .scrolls => unreachable,
             .view_depth => .{ .refused_view_depth, false },

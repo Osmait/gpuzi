@@ -2,6 +2,8 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const Grid = @import("grid.zig").Grid;
+const Template = @import("grid.zig").Template;
 const PackedStyle = @import("packed_style.zig").PackedStyle;
 const Style = @import("style.zig").Style;
 const Tree = @import("tree.zig").Tree;
@@ -17,6 +19,8 @@ pub fn Sample(comptime capacity: u32) type {
         last_child: [capacity]u32 = @splat(none),
         next_sibling: [capacity]u32 = @splat(none),
         style: [capacity]PackedStyle = @splat(.from(&.{})),
+        grid: [capacity]u32 = @splat(none),
+        grids: [capacity]Grid = undefined,
         count: u32 = 0,
 
         /// Adds a node as the last child of `parent`, and returns its index.
@@ -27,6 +31,12 @@ pub fn Sample(comptime capacity: u32) type {
             sample.style[node] = .from(&style);
             sample.append(parent, node);
             return node;
+        }
+
+        /// Its children go in rows and columns.
+        pub fn set_grid(sample: *Self, node: u32, template: Template) void {
+            sample.grid[node] = node;
+            sample.grids[node] = .from(template);
         }
 
         pub fn append(sample: *Self, parent: u32, node: u32) void {
@@ -64,6 +74,7 @@ pub fn Sample(comptime capacity: u32) type {
                 .first_child = &sample.first_child,
                 .next_sibling = &sample.next_sibling,
                 .style = &sample.style,
+                .grids = .{ .slots = &sample.grid, .all = &sample.grids },
             };
         }
     };
