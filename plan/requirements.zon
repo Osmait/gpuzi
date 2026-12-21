@@ -340,9 +340,10 @@
         .{ .id = "G9.3", .lock = "65abde71", .verification = .{ .attested = .{ .phase = 9 } } },
 
         // What an app needs (ADR 0036). Each name is reserved for the check that proves it.
-        .{ .id = "U1", .verification = .{ .pending = .{
-            .phase = 6,
-            .checks = .{ "images.png_suite", "golden.decoded_images", "faults.images" },
+        .{ .id = "U1", .verification = .{ .automatic = .{
+            "images.png_suite",
+            "golden.decoded_images",
+            "faults.images",
         } } },
         .{ .id = "U2", .verification = .{ .automatic = .{
             "test.runtime.controls: every one of them is used with the keyboard alone",

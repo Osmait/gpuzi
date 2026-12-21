@@ -61,6 +61,7 @@ pub fn main(init: std.process.Init) !void {
         const checks = [_][]const u8{
             "golden.images",
             "golden.controls",
+            "golden.decoded_images",
             "golden.gallery",
             "golden.lines",
             "golden.glyphs_in_flight",

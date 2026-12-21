@@ -702,10 +702,17 @@ const Harness = struct {
         const module = harness.create_module(b.path("tests/images/images.zig"), .safe, imports);
         const ledger = harness.create_module(b.path("tools/ledger.zig"), .safe, &.{});
         module.addImport("ledger", ledger);
+        module.addAnonymousImport("png_suite_expected", .{
+            .root_source_file = b.path("tests/png_suite/expected.zon"),
+        });
         const images = b.addExecutable(.{ .name = "images", .root_module = module });
         const check = run_here(b, images);
+        // PngSuite, read again whenever a file there changes (ADR 0040).
+        check.addDirectoryArg(b.path("tests/png_suite"));
         check.addArg("--ledger");
         harness.record(check.addOutputFileArg("images"));
+        b.step("images", "Read PNG files of every kind, damaged ones and PngSuite")
+            .dependOn(&check.step);
     }
 
     /// Animation in an app without a screen: replayed, and asleep when nothing moves (U5).

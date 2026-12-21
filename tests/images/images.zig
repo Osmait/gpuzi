@@ -1,7 +1,8 @@
 //! Checks the PNG decoder of the scene against files of every kind, written here by an encoder of
-//! its own, and against damaged copies of them.
+//! its own, against damaged copies of them, and against PngSuite (ADR 0040), whose pixels were
+//! found by another decoder and Pillow.
 //!
-//! images [--ledger FILE]
+//! images SUITE_DIRECTORY [--ledger FILE]
 
 const std = @import("std");
 const ledger = @import("ledger");
@@ -10,23 +11,100 @@ const stdx = @import("stdx");
 const png = scene.png;
 const assert = stdx.assert;
 
+/// What another decoder read in each file of PngSuite.
+const Expected = struct {
+    name: []const u8,
+    width: u32 = 0,
+    height: u32 = 0,
+    /// SHA-256 of 8-bit RGBA with straight alpha, in hexadecimal.
+    digest: []const u8 = "",
+    /// A damaged file, which has to be refused.
+    refused: bool = false,
+};
+
+const suite: []const Expected = @import("png_suite_expected");
+const file_size_max = 1 << 20;
+
 const signature = "\x89PNG\r\n\x1a\n";
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const words = try init.minimal.args.toSlice(arena);
+    if (words.len < 2) return error.WrongArguments;
+    const directory = words[1];
     var ledger_path: ?[]const u8 = null;
-    if (words.len == 3 and std.mem.eql(u8, words[1], "--ledger")) {
-        ledger_path = words[2];
-    } else if (words.len != 1) return error.WrongArguments;
+    if (words.len == 4 and std.mem.eql(u8, words[2], "--ledger")) {
+        ledger_path = words[3];
+    } else if (words.len != 2) return error.WrongArguments;
     const kinds = try every_kind(arena);
     std.debug.print("images: {d} kinds read right\n", .{kinds});
     const damaged = try every_damage(arena);
     std.debug.print("images: {d} damaged files refused, none crashed\n", .{damaged});
-    // U1 is proven with PngSuite and a reference image too. Until both run, this one runs
-    // without saying so, because the plan refuses part of a requirement that is still pending.
-    const checks = [_][]const u8{};
+    const read = try png_suite(arena, init.io, directory);
+    std.debug.print("images: PngSuite, {d} files read as Pillow reads them, {d} refused\n", .{
+        read,
+        suite.len - read,
+    });
+    const checks = [_][]const u8{ "faults.images", "images.png_suite" };
     if (ledger_path) |path| try ledger.write(init.io, path, &checks);
+}
+
+/// Each file of the suite as the other decoder read it, and every damaged one refused. Returns
+/// how many were read.
+fn png_suite(arena: std.mem.Allocator, io: std.Io, path: []const u8) !u32 {
+    var directory = try std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
+    defer directory.close(io);
+    var count: u32 = 0;
+    var iterator = directory.iterate();
+    while (try iterator.next(io)) |entry| {
+        if (!std.mem.endsWith(u8, entry.name, ".png")) continue;
+        count += 1;
+        _ = expected_of(entry.name) orelse {
+            std.debug.print("images: {s} is not in expected.zon\n", .{entry.name});
+            return error.FileNotExpected;
+        };
+    }
+    if (count != suite.len) return error.FileMissing;
+    var read: u32 = 0;
+    for (suite) |expected| {
+        const limit: std.Io.Limit = .limited(file_size_max);
+        const bytes = try directory.readFileAlloc(io, expected.name, arena, limit);
+        const pixels = decode_file(arena, bytes) catch |failure| {
+            if (expected.refused) continue;
+            std.debug.print("images: {s}: {s}\n", .{ expected.name, @errorName(failure) });
+            return error.SuiteFileRefused;
+        };
+        if (expected.refused) {
+            std.debug.print("images: {s} is damaged, and was read\n", .{expected.name});
+            return error.DamagedFileRead;
+        }
+        if (pixels.width != expected.width or pixels.height != expected.height) {
+            return error.SizeDiffers;
+        }
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(pixels.pixels, &digest, .{});
+        const hex = std.fmt.bytesToHex(digest, .lower);
+        if (!std.mem.eql(u8, &hex, expected.digest)) {
+            std.debug.print("images: {s}: other pixels\n", .{expected.name});
+            return error.PixelsDiffer;
+        }
+        read += 1;
+    }
+    return read;
+}
+
+fn expected_of(name: []const u8) ?Expected {
+    for (suite) |expected| {
+        if (std.mem.eql(u8, expected.name, name)) return expected;
+    }
+    return null;
+}
+
+fn decode_file(arena: std.mem.Allocator, bytes: []const u8) !png.Image {
+    const header = try png.read_header(bytes);
+    const room = try arena.alloc(u8, png.room_size(header, bytes.len));
+    const pixels = try arena.alloc(u8, png.pixels_size(header));
+    return png.decode(bytes, room, pixels);
 }
 
 /// Every color type and depth, with and without interlacing, at sizes that leave passes empty and
