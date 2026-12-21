@@ -62,10 +62,17 @@ pub const Event = union(enum) {
     time_passed,
 };
 
+/// How many windows an app may have (ADR 0041).
+pub const windows_max = 4;
+
 pub const Entry = struct {
     /// Never before the one of the previous entry.
     time_ns: u64,
     event: Event,
+    /// The window that it is for. Input is of the window that the pointer or the focus is in.
+    /// What is of no window, such as the clipboard, a line or the time, says the first one, and
+    /// the app hears it once.
+    window: u8 = 0,
 };
 
 comptime {
@@ -73,12 +80,11 @@ comptime {
     assert(@sizeOf(Entry) <= 64);
 }
 
+/// Of these at most one of each window waits in the queue, so each one always has its room.
+const WindowSingle = enum { geometry, frame_taken, close_requested, popups_changed };
+
 /// Of these at most one waits in the queue, so each one always has its room.
 const Single = enum {
-    geometry,
-    frame_taken,
-    close_requested,
-    popups_changed,
     clipboard,
     composed,
     reset,
@@ -97,8 +103,8 @@ const Single = enum {
 };
 const single_count = 6;
 
-/// What an app wants to hear besides its window. Anything else is dropped.
-pub const Wanted = struct { time_of_day: bool = false, channels: u8 = 0 };
+/// What an app wants to hear besides its first window. Anything else is dropped.
+pub const Wanted = struct { time_of_day: bool = false, channels: u8 = 0, windows: u8 = 1 };
 
 /// Messages may fill one part in this many, so that another program does not leave the user
 /// without room.
@@ -110,6 +116,8 @@ pub const EventQueue = struct {
     count: u32 = 0,
     /// Where each single event waits.
     singles: std.EnumArray(Single, ?u32) = .initFill(null),
+    /// The same for each window.
+    window_singles: [windows_max]std.EnumArray(WindowSingle, ?u32) = @splat(.initFill(null)),
     /// What is held once the app has seen everything that waits here.
     state: InputState = .{},
     time_last_ns: u64 = 0,
@@ -119,6 +127,14 @@ pub const EventQueue = struct {
 
     /// Enough for the single events and for a pointer that enters, and presses and releases.
     pub const events_min = single_count + 3;
+
+    /// The same for an app with more windows, each with its own single events.
+    pub fn events_min_for(windows: u8) u32 {
+        assert(windows >= 1);
+        assert(windows <= windows_max);
+        const per_window: u32 = @typeInfo(WindowSingle).@"enum".field_names.len;
+        return events_min + (windows - 1) * per_window;
+    }
 
     pub fn init(allocator: std.mem.Allocator, events_max: u32) std.mem.Allocator.Error!EventQueue {
         assert(events_max >= events_min);
@@ -133,36 +149,48 @@ pub const EventQueue = struct {
     /// Before anything that is wanted arrives. Asking for the same again changes nothing.
     pub fn want(queue: *EventQueue, wanted: Wanted) void {
         assert(wanted.channels <= channels_max);
+        assert(wanted.windows >= 1);
+        assert(wanted.windows <= windows_max);
         const rooms = wanted.channels + @as(u32, @intFromBool(wanted.time_of_day));
-        assert(queue.entries.len >= events_min + rooms);
+        assert(queue.entries.len >= events_min_for(wanted.windows) + rooms);
         // An end that waits in a room that is no longer kept would break every count.
         assert(wanted.channels >= queue.wanted.channels);
+        assert(wanted.windows >= queue.wanted.windows);
         queue.wanted = .{
             .time_of_day = wanted.time_of_day or queue.wanted.time_of_day,
             .channels = wanted.channels,
+            .windows = wanted.windows,
         };
     }
 
-    /// Takes anything from anybody. What makes no sense is dropped here, and nowhere else.
+    /// Takes anything from anybody, for the first window. What makes no sense is dropped here, and
+    /// nowhere else.
     pub fn push(queue: *EventQueue, time_ns: u64, event: Event) void {
+        queue.push_in(time_ns, 0, event);
+    }
+
+    /// The same for a window. Of input only entering and getting the focus need it: the rest is of
+    /// the window that the pointer or the focus is in.
+    pub fn push_in(queue: *EventQueue, time_ns: u64, window: u8, event: Event) void {
         // A clock that goes back would make the app see negative durations.
         queue.time_last_ns = @max(queue.time_last_ns, time_ns);
+        // A window that the app does not have is one that the platform closed already.
+        if (window >= queue.wanted.windows) return;
         switch (event) {
             .geometry => |offered| {
                 const geometry = offered.bounded() orelse return;
-                queue.push_single(.geometry, .{ .geometry = geometry });
+                queue.push_window_single(window, .geometry, .{ .geometry = geometry });
             },
-            .frame_taken => queue.push_single(.frame_taken, .frame_taken),
-            .close_requested => queue.push_single(.close_requested, .close_requested),
-            .popups_changed => queue.push_single(.popups_changed, .popups_changed),
+            .frame_taken => queue.push_window_single(window, .frame_taken, .frame_taken),
+            .close_requested => {
+                queue.push_window_single(window, .close_requested, .close_requested);
+            },
+            .popups_changed => queue.push_window_single(window, .popups_changed, .popups_changed),
             // With a place of its own: whoever asked waits for it, also after an overload.
             .clipboard => |answer| queue.push_single(.clipboard, .{ .clipboard = answer }),
             // Only the last one counts, wherever it waits: it says nothing of what is written.
             .composed => |composed| queue.push_single(.composed, .{ .composed = composed }),
-            .input => |offered| {
-                const input = queue.state.accept(offered) orelse return;
-                queue.push_input(input);
-            },
+            .input => |offered| queue.push_offered(window, offered),
             .message => |message| queue.push_message(message),
             .time_of_day => |seconds| if (queue.wanted.time_of_day) {
                 queue.push_single(.time_of_day, .{ .time_of_day = seconds });
@@ -180,6 +208,9 @@ pub const EventQueue = struct {
         for (&queue.singles.values) |*single| {
             if (single.* == queue.first) single.* = null;
         }
+        for (&queue.window_singles) |*singles| for (&singles.values) |*single| {
+            if (single.* == queue.first) single.* = null;
+        };
         const entry = queue.entries[queue.first];
         if (entry.event == .message and entry.event.message.what == .line) {
             queue.lines_waiting[entry.event.message.channel] -= 1;
@@ -198,9 +229,51 @@ pub const EventQueue = struct {
     fn push_single(queue: *EventQueue, single: Single, event: Event) void {
         if (queue.singles.get(single)) |index| {
             queue.entries[index].event = event;
+            queue.entries[index].window = queue.window_of(event);
         } else {
             queue.singles.set(single, queue.append(event));
         }
+    }
+
+    fn push_window_single(queue: *EventQueue, window: u8, single: WindowSingle, event: Event) void {
+        const singles = &queue.window_singles[window];
+        if (singles.get(single)) |index| {
+            queue.entries[index].event = event;
+        } else {
+            singles.set(single, queue.append_in(window, event));
+        }
+    }
+
+    /// Entering a window, or getting the focus in one, leaves the window that had it before. A
+    /// leave from a window that does not have it is late, and says nothing.
+    fn push_offered(queue: *EventQueue, window: u8, offered: Input) void {
+        const state = &queue.state;
+        switch (offered) {
+            .pointer_entered => if (state.pointer != null and state.pointer_window != window) {
+                queue.push_input(.pointer_left);
+            },
+            .focus_gained => if (state.focused and state.focus_window != window) {
+                queue.push_input(.focus_lost);
+            },
+            .pointer_left => if (state.pointer_window != window) return,
+            .focus_lost => if (state.focus_window != window) return,
+            else => {},
+        }
+        var input = state.accept(offered) orelse return;
+        // What it says of windows that the app does not have is not true.
+        if (input == .reset) {
+            const reset = &input.reset;
+            if (reset.pointer_window >= queue.wanted.windows) reset.pointer = null;
+            if (reset.focus_window >= queue.wanted.windows) reset.focused = false;
+            if (reset.pointer == null) reset.pointer_window = 0;
+            if (!reset.focused) reset.focus_window = 0;
+        }
+        switch (input) {
+            .pointer_entered => state.pointer_window = window,
+            .focus_gained => state.focus_window = window,
+            else => {},
+        }
+        queue.push_input(input);
     }
 
     fn push_input(queue: *EventQueue, input: Input) void {
@@ -269,11 +342,19 @@ pub const EventQueue = struct {
         else
             0;
         queue.state.apply(input);
-        queue.state = .{ .pointer = queue.state.pointer, .focused = queue.state.focused };
+        const state = queue.state;
+        queue.state = .{
+            .pointer = state.pointer,
+            .focused = state.focused,
+            .pointer_window = state.pointer_window,
+            .focus_window = state.focus_window,
+        };
         queue.push_single(.reset, .{ .input = .{ .reset = .{
             .lost_count = lost_before +| count,
-            .pointer = queue.state.pointer,
-            .focused = queue.state.focused,
+            .pointer = state.pointer,
+            .focused = state.focused,
+            .pointer_window = state.pointer_window,
+            .focus_window = state.focus_window,
         } } });
     }
 
@@ -284,12 +365,14 @@ pub const EventQueue = struct {
             if (!queue.keeps_room(single)) continue;
             room += @intFromBool(queue.singles.get(single) == null);
         }
+        for (queue.window_singles[0..queue.wanted.windows]) |singles| {
+            for (singles.values) |single| room += @intFromBool(single == null);
+        }
         return room;
     }
 
     fn keeps_room(queue: *const EventQueue, single: Single) bool {
         return switch (single) {
-            .geometry, .frame_taken, .close_requested, .popups_changed => true,
             .clipboard, .composed, .reset => true,
             .time_of_day => queue.wanted.time_of_day,
             else => @backingInt(single) - @backingInt(Single.end_0) < queue.wanted.channels,
@@ -297,11 +380,32 @@ pub const EventQueue = struct {
     }
 
     fn append(queue: *EventQueue, event: Event) u32 {
+        return queue.append_in(queue.window_of(event), event);
+    }
+
+    fn append_in(queue: *EventQueue, window: u8, event: Event) u32 {
         assert(queue.count < queue.entries.len);
+        assert(window < queue.wanted.windows);
         const index = queue.index_of(queue.count);
-        queue.entries[index] = .{ .time_ns = queue.time_last_ns, .event = event };
+        queue.entries[index] = .{ .time_ns = queue.time_last_ns, .event = event, .window = window };
         queue.count += 1;
         return index;
+    }
+
+    /// Input is of the window that the pointer or the focus is in, and what an input method
+    /// composes too. The rest is of no window.
+    fn window_of(queue: *const EventQueue, event: Event) u8 {
+        const state = &queue.state;
+        return switch (event) {
+            .input => |input| switch (input) {
+                .pointer_entered, .pointer_moved, .pointer_left => state.pointer_window,
+                .button_pressed, .button_released, .scrolled => state.pointer_window,
+                .reset => |reset| reset.focus_window,
+                else => state.focus_window,
+            },
+            .composed => state.focus_window,
+            else => 0,
+        };
     }
 
     fn index_of(queue: *const EventQueue, offset: u32) u32 {
@@ -500,4 +604,86 @@ test "event queue: the end of a channel always fits, and nothing undoes it" {
         ends += 1;
     }
     try std.testing.expectEqual(1, ends);
+}
+
+test "event queue: each window keeps its own single events, and only those of the app have room" {
+    const windows = 3;
+    var queue: EventQueue = try .init(std.testing.allocator, EventQueue.events_min_for(windows));
+    defer queue.deinit(std.testing.allocator);
+    queue.want(.{ .windows = windows });
+    queue.push_in(1, 0, geometry_of(10));
+    queue.push_in(2, 2, geometry_of(30));
+    queue.push_in(3, 0, geometry_of(11));
+    queue.push_in(4, 1, .frame_taken);
+    queue.push_in(5, 2, .close_requested);
+    queue.push_in(6, 1, .frame_taken);
+    const expected = [_]struct { u8, Event }{
+        .{ 0, geometry_of(11) },
+        .{ 2, geometry_of(30) },
+        .{ 1, .frame_taken },
+        .{ 2, .close_requested },
+    };
+    for (expected) |pair| {
+        const entry = queue.pop().?;
+        try std.testing.expectEqual(pair[0], entry.window);
+        try std.testing.expectEqual(pair[1], entry.event);
+    }
+    try std.testing.expectEqual(null, queue.pop());
+    // Every window that may get one keeps its room, so the frame of each one always fits.
+    for (0..100) |code| queue.push_in(0, 0, key_event(@intCast(code), .down));
+    for (0..windows) |window| queue.push_in(0, @intCast(window), .frame_taken);
+    var frames: u32 = 0;
+    while (queue.pop()) |entry| frames += @intFromBool(entry.event == .frame_taken);
+    try std.testing.expectEqual(windows, frames);
+}
+
+test "event queue: input is of the window of the pointer or the focus, which leave before going" {
+    var queue: EventQueue = try .init(std.testing.allocator, 32);
+    defer queue.deinit(std.testing.allocator);
+    queue.want(.{ .windows = 2 });
+    queue.push_in(0, 1, .{ .input = .{ .pointer_entered = .{ .x = 5, .y = 5 } } });
+    queue.push_in(0, 0, .{ .input = .{ .button_pressed = .left } });
+    queue.push_in(0, 0, .{ .input = .focus_gained });
+    queue.push_in(0, 1, key_event(30, .down));
+    // Into the other window, while the button and the key are held.
+    queue.push_in(0, 0, .{ .input = .{ .pointer_entered = .{ .x = 1, .y = 1 } } });
+    queue.push_in(0, 1, .{ .input = .focus_gained });
+    // A leave of a window that the pointer is not in any more says nothing.
+    queue.push_in(0, 1, .{ .input = .pointer_left });
+    queue.push_in(0, 0, move_to(2));
+    const expected = [_]struct { u8, std.meta.Tag(Input) }{
+        .{ 1, .pointer_entered },
+        .{ 1, .button_pressed },
+        .{ 0, .focus_gained },
+        .{ 0, .key_pressed },
+        .{ 1, .pointer_left },
+        .{ 0, .pointer_entered },
+        .{ 0, .focus_lost },
+        .{ 1, .focus_gained },
+        .{ 0, .pointer_moved },
+    };
+    for (expected) |pair| {
+        const entry = queue.pop().?;
+        try std.testing.expectEqual(pair[0], entry.window);
+        try std.testing.expectEqual(pair[1], std.meta.activeTag(entry.event.input));
+    }
+    try std.testing.expectEqual(null, queue.pop());
+    try std.testing.expectEqual(0, queue.state.held_count);
+}
+
+test "event queue: a reset that names a window that the app does not have says nothing of it" {
+    var queue: EventQueue = try .init(std.testing.allocator, 16);
+    defer queue.deinit(std.testing.allocator);
+    queue.want(.{ .windows = 2 });
+    queue.push_in(0, 0, .{ .input = .{ .reset = .{
+        .pointer = .{ .x = 1, .y = 1 },
+        .pointer_window = 3,
+        .focused = true,
+        .focus_window = 1,
+    } } });
+    const reset = queue.pop().?.event.input.reset;
+    try std.testing.expectEqual(null, reset.pointer);
+    try std.testing.expectEqual(0, reset.pointer_window);
+    try std.testing.expect(reset.focused);
+    try std.testing.expectEqual(1, reset.focus_window);
 }

@@ -83,6 +83,9 @@ pub const Reset = struct {
     lost_count: u32 = 0,
     pointer: ?Point = null,
     focused: bool = false,
+    /// The windows that the pointer and the focus are in.
+    pointer_window: u8 = 0,
+    focus_window: u8 = 0,
 };
 
 pub const Input = union(enum) {
@@ -119,6 +122,10 @@ pub const InputState = struct {
     /// Null while the pointer is somewhere else.
     pointer: ?Point = null,
     focused: bool = false,
+    /// Which window of the app the pointer is in, and which one has the focus. Each one is in
+    /// one window at most, as the compositor says.
+    pointer_window: u8 = 0,
+    focus_window: u8 = 0,
     buttons: std.StaticBitSet(button_count) = .empty,
     keys: std.StaticBitSet(key_count) = .empty,
     /// How many buttons and keys are held. Each one will need a release.
@@ -158,6 +165,8 @@ pub const InputState = struct {
                 .lost_count = reset.lost_count,
                 .pointer = if (reset.pointer) |place| bounded(place) else null,
                 .focused = reset.focused,
+                .pointer_window = reset.pointer_window,
+                .focus_window = reset.focus_window,
             } },
         }
         return offered;
@@ -210,8 +219,18 @@ pub const InputState = struct {
                 state.held_count -= 1;
             },
             // From the start, so that whatever this state remembers one day is forgotten too.
-            .reset => |reset| state.* = .{ .pointer = reset.pointer, .focused = reset.focused },
+            .reset => |reset| state.* = from_reset(reset),
         }
+    }
+
+    /// What a reset says is true, and nothing held.
+    fn from_reset(reset: Reset) InputState {
+        return .{
+            .pointer = reset.pointer,
+            .focused = reset.focused,
+            .pointer_window = reset.pointer_window,
+            .focus_window = reset.focus_window,
+        };
     }
 
     pub fn holds_button(state: *const InputState, button: Button) bool {

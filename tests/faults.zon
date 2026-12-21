@@ -347,7 +347,7 @@
         .name = "held_after_reset",
         .layer = "platform",
         .file = "input.zig",
-        .find = ".reset => |reset| state.* = .{ .pointer = reset.pointer, .focused = reset.focused },",
+        .find = ".reset => |reset| state.* = from_reset(reset),",
         .replace = ".reset => |reset| { state.pointer = reset.pointer; state.focused = reset.focused; },",
         .system = "queue",
         .failure = "error: HeldAfterReset",
