@@ -57,14 +57,14 @@ pub const Theme = struct {
     gap: f32 = 8,
     padding: layout.Edges = .{ .left = 12, .top = 6, .right = 12, .bottom = 6 },
 
-    fn text_of(theme: *const Theme, enabled: bool) core.Text.Style {
+    pub fn text_of(theme: *const Theme, enabled: bool) core.Text.Style {
         var style = theme.text;
         if (!enabled) style.color = theme.disabled;
         style.wraps = false;
         return style;
     }
 
-    fn border_of(theme: *const Theme, focused: bool) scene.Color {
+    pub fn border_of(theme: *const Theme, focused: bool) scene.Color {
         return if (focused) theme.focus else theme.border;
     }
 };

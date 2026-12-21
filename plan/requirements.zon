@@ -373,13 +373,10 @@
         .{ .id = "U10", .verification = .{ .automatic = .{
             "test.runtime.ui: the other buttons reach the closest element that hears them, and say where",
         } } },
-        .{ .id = "U11", .verification = .{ .pending = .{
-            .phase = 8,
-            .checks = .{
-                "test.runtime.menus: a menu is used with the keyboard alone, and with the mouse alone",
-                "test.runtime.menus: a tooltip waits, follows the element and goes away",
-                "golden.menus",
-            },
+        .{ .id = "U11", .verification = .{ .automatic = .{
+            "test.runtime.menus: a menu is used with the keyboard alone, and with the mouse alone",
+            "test.runtime.menus: a tooltip waits, follows the element and goes away",
+            "golden.menus",
         } } },
         .{ .id = "U12", .verification = .{ .pending = .{
             .phase = 8,

@@ -1,0 +1,301 @@
+//! Menus and tooltips in a window, as a person uses them. Each letter is 5 wide and 10 tall, so an
+//! entry is 22 tall.
+
+const std = @import("std");
+const core = @import("core");
+const elements = @import("elements");
+const platform = @import("platform");
+const gpu = @import("gpu");
+const files = @import("test_fonts");
+const stdx = @import("stdx");
+const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+const Ui = @import("ui.zig").Ui;
+const key = @import("field_test.zig").key;
+const expect_equal = std.testing.expectEqual;
+
+const theme: elements.Theme = .{ .text = .{ .size = 10, .line_height = 1 } };
+
+/// From the top of the first one: `new` at 4, `open` at 26, the line at 48, `more` at 57 and `quit`
+/// at 79. The ones inside `more` are beside it, 4 lower than the top of its menu.
+const Choice = enum(u32) { none, new, open, quit, copy, paste };
+const entries: []const elements.MenuEntry = &.{
+    .{ .item = .{ .label = "New", .choice = @backingInt(Choice.new), .shortcut = "ctrl+n" } },
+    .{ .item = .{ .label = "Open", .choice = @backingInt(Choice.open), .enabled = false } },
+    .separator,
+    .{ .submenu = .{ .label = "More", .entries = &.{
+        .{ .item = .{ .label = "Copy", .choice = @backingInt(Choice.copy) } },
+        .{ .item = .{ .label = "Paste", .choice = @backingInt(Choice.paste) } },
+    } } },
+    .{ .item = .{ .label = "Quit", .choice = @backingInt(Choice.quit) } },
+};
+
+/// Something that takes the focus.
+const Pad = struct {
+    state: struct {} = .{},
+
+    pub fn describe(_: *const Pad, _: *const core.Context(Pad), builder: *core.Builder) !void {
+        try builder.leaf(.{ .key = 1, .style = .{ .grow = 1 }, .keys = &.{ .takes_focus = true } });
+    }
+};
+
+/// The button at 0, the pad at 22 and the one with a tooltip at 62, below what `lower` adds.
+const Page = struct {
+    const Context = core.Context(Page);
+
+    state: struct {
+        file: core.Entity(elements.MenuButton),
+        around: core.Entity(elements.ContextMenu),
+        tooltip: core.Entity(elements.Tooltip),
+        lower: f32 = 0,
+        sinks: f32 = 0,
+        chosen: Choice = .none,
+        count: u32 = 0,
+    },
+
+    pub fn choose(page: *Page, _: *Context, choice: Choice) void {
+        page.state.chosen = choice;
+        page.state.count += 1;
+    }
+
+    pub fn sink(page: *Page, context: *Context) void {
+        page.state.lower += page.state.sinks;
+        context.notify();
+    }
+
+    pub fn describe(page: *const Page, _: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .align_items = .start } });
+        try builder.leaf(.{ .view = page.state.file.view() });
+        try builder.leaf(.{ .view = page.state.around.view() });
+        try builder.leaf(.{ .style = .{ .height = .{ .points = page.state.lower } } });
+        try builder.leaf(.{ .view = page.state.tooltip.view() });
+        builder.close();
+    }
+};
+
+const Case = struct {
+    ui: Ui,
+    app: HeadlessApp,
+    page: core.Entity(Page),
+    pad: core.Entity(Pad),
+    letters: *core.PlainText,
+
+    const step_ns = 20 * std.time.ns_per_ms;
+
+    fn init() !Case {
+        const allocator = std.testing.allocator;
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{
+                .of(Page, 1),
+                .of(Pad, 1),
+                .of(elements.Button, 1),
+                .of(elements.MenuButton, 1),
+                .of(elements.ContextMenu, 1),
+                .of(elements.Menu, 2),
+                .of(elements.Tooltip, 1),
+                .of(elements.TooltipText, 1),
+            },
+            .limits = .{ .nodes = 128, .text_size = 512, .glyphs = 512, .keys = 32 },
+            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        });
+        errdefer ui.deinit(allocator);
+        const letters = try allocator.create(core.PlainText);
+        errdefer allocator.destroy(letters);
+        letters.* = .{};
+        ui.frame.text_maker = letters.maker();
+        const store = &ui.store;
+        const file = try store.create(elements.MenuButton, .{ .data = .{
+            .label = "File",
+            .menu = .{ .entries = entries, .theme = theme },
+        } });
+        const pad = try store.create(Pad, .{});
+        const around = try store.create(elements.ContextMenu, .{ .data = .{
+            .content = pad.view(),
+            .menu = .{ .entries = entries, .theme = theme },
+            .style = .{ .width = .{ .points = 100 }, .height = .{ .points = 40 } },
+        } });
+        const go = try store.create(elements.Button, .{ .data = .{
+            .label = "Go",
+            .theme = theme,
+        } });
+        const tooltip = try store.create(elements.Tooltip, .{ .data = .{
+            .content = go.view(),
+            .text = "Goes there",
+            .theme = theme,
+        } });
+        const page = try store.create(Page, .{ .state = .{
+            .file = file,
+            .around = around,
+            .tooltip = tooltip,
+        } });
+        inline for (.{ file, around }) |opener| {
+            var lease = store.lease(opener).?;
+            defer lease.release();
+            lease.value.state.on_choose = page.on_with(.choose, .none);
+        }
+        ui.show(page);
+        const size: platform.Size = .{ .width = 400, .height = 260 };
+        const app: HeadlessApp = try .init(allocator, .{ .size = size });
+        return .{ .ui = ui, .app = app, .page = page, .pad = pad, .letters = letters };
+    }
+
+    fn deinit(case: *Case) void {
+        const allocator = std.testing.allocator;
+        case.app.deinit(allocator);
+        case.ui.deinit(allocator);
+        allocator.destroy(case.letters);
+    }
+
+    /// Each input a little after the one before, with time for a frame. Then `wait_ms` go by.
+    fn run(case: *Case, events: []const platform.Input, wait_ms: u64) !void {
+        var script: [40]platform.Moment = undefined;
+        var time_ns = case.app.queue.time_last_ns + step_ns;
+        script[0] = .{ .time_ns = time_ns, .event = .{ .input = .focus_gained } };
+        var count: usize = 1;
+        for (events) |input| {
+            time_ns += step_ns;
+            script[count] = .{ .time_ns = time_ns, .event = .{ .input = input } };
+            count += 1;
+            if (input != .key_pressed) continue;
+            const released: platform.Input = .{ .key_released = input.key_pressed.key };
+            script[count] = .{ .time_ns = time_ns, .event = .{ .input = released } };
+            count += 1;
+        }
+        time_ns += step_ns + wait_ms * std.time.ns_per_ms;
+        script[count] = .{ .time_ns = time_ns };
+        try case.app.run(case.ui.view(), script[0 .. count + 1]);
+    }
+
+    fn press(case: *Case, button: platform.Button, x: f32, y: f32) !void {
+        const point: platform.Point = .{ .x = x, .y = y };
+        try case.run(&.{
+            .{ .pointer_entered = point },
+            .{ .pointer_moved = point },
+            .{ .button_pressed = button },
+            .{ .button_released = button },
+        }, 0);
+    }
+
+    fn move(case: *Case, x: f32, y: f32, wait_ms: u64) !void {
+        const point: platform.Point = .{ .x = x, .y = y };
+        try case.run(&.{ .{ .pointer_entered = point }, .{ .pointer_moved = point } }, wait_ms);
+    }
+
+    /// How many menus are open, and what was chosen last and how many times something was.
+    fn expect(case: *Case, menus: usize, chosen: Choice, count: u32) !void {
+        const state = case.ui.store.read(case.page).?.state;
+        try expect_equal(menus, case.ui.frame.floats_in_scene().len);
+        try expect_equal(chosen, state.chosen);
+        try expect_equal(count, state.count);
+    }
+
+    fn expect_focus(case: *Case, entity: anytype) !void {
+        const id = case.ui.frame.focus.current orelse return error.NobodyHasTheFocus;
+        try expect_equal(entity.handle, id.view);
+    }
+};
+
+test "menus: a menu is used with the keyboard alone, and with the mouse alone" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const page = case.ui.store.read(case.page).?.state;
+    // What cannot be used is jumped over, and so is the line.
+    try case.run(&.{ key("tab"), key("enter"), key("down") }, 0);
+    try case.expect(1, .none, 0);
+    try case.run(&.{key("right")}, 0);
+    try case.expect(2, .none, 0);
+    try case.run(&.{ key("down"), key("enter") }, 0);
+    try case.expect(0, .paste, 1);
+    try case.expect_focus(page.file);
+    // Going up from the first one is the last one.
+    try case.run(&.{ key("enter"), key("up"), key("enter") }, 0);
+    try case.expect(0, .quit, 2);
+    // Each escape closes one, and the focus is where it was opened from.
+    try case.run(&.{ key("enter"), key("down"), key("right"), key("escape") }, 0);
+    try case.expect(1, .quit, 2);
+    try case.run(&.{ key("up"), key("enter") }, 0);
+    try case.expect(0, .new, 3);
+    try case.run(&.{ key("enter"), key("escape") }, 0);
+    try case.expect(0, .new, 3);
+    // The menu of what has the focus.
+    try case.run(&.{ key("tab"), key("menu") }, 0);
+    try case.expect(1, .new, 3);
+    try case.run(&.{ key("end"), key("enter") }, 0);
+    try case.expect(0, .quit, 4);
+    try case.expect_focus(case.pad);
+    try case.run(&.{ key("shift+f10"), key("escape") }, 0);
+    try case.expect(0, .quit, 4);
+
+    // With the mouse. The first menu of the button is at 22, so `more` is at 79.
+    try case.press(.left, 20, 10);
+    try case.expect(1, .quit, 4);
+    try case.press(.left, 60, 59);
+    try case.expect(1, .quit, 4);
+    // The menu of an entry opens when the pointer rests, also if it crosses others on the way.
+    try case.move(60, 90, 0);
+    try case.expect(1, .quit, 4);
+    try case.move(60, 90, 200);
+    try case.expect(2, .quit, 4);
+    try case.move(150, 110, 0);
+    try case.move(200, 112, 200);
+    try case.expect(2, .quit, 4);
+    try case.press(.left, 200, 90);
+    try case.expect(0, .copy, 5);
+    // Resting on another entry closes it.
+    try case.press(.left, 20, 10);
+    try case.press(.left, 60, 90);
+    try case.expect(2, .copy, 5);
+    try case.move(60, 110, 200);
+    try case.expect(1, .copy, 5);
+    // A press outside only closes, whatever is there.
+    try case.press(.left, 390, 250);
+    try case.expect(0, .copy, 5);
+    // Where the right button was pressed, and only that one.
+    try case.press(.middle, 30, 40);
+    try case.expect(0, .copy, 5);
+    try case.press(.right, 30, 40);
+    try case.expect(1, .copy, 5);
+    const box = case.ui.frame.floats_in_scene()[0].box;
+    try expect_equal(30, box.x);
+    try expect_equal(40, box.y);
+    try case.press(.left, 60, 55);
+    try case.expect(0, .new, 6);
+}
+
+/// The pointer comes to the button at the start, which goes `sink` lower after 700 ms. Where the
+/// text is at the end, or null.
+fn tooltip_after(wait_ms: u64, sink: f32, presses: bool) !?f32 {
+    var case: Case = try .init();
+    defer case.deinit();
+    const store = &case.ui.store;
+    {
+        var lease = store.lease(case.page).?;
+        defer lease.release();
+        lease.value.state.sinks = sink;
+    }
+    const sinking = try store.timers.after(case.page.on(.sink), 700 * std.time.ns_per_ms);
+    if (presses) try case.run(&.{
+        .{ .pointer_entered = .{ .x = 10, .y = 70 } },
+        .{ .button_pressed = .left },
+        .{ .button_released = .left },
+        .{ .pointer_moved = .{ .x = 11, .y = 70 } },
+    }, wait_ms) else try case.move(10, 70, wait_ms);
+    const floats = case.ui.frame.floats_in_scene();
+    const found: ?f32 = if (floats.len > 0) floats[0].box.y else null;
+    _ = store.timers.cancel(sinking);
+    // Whatever it was, the pointer goes somewhere else.
+    try case.move(300, 200, 0);
+    try expect_equal(0, case.ui.frame.floats_in_scene().len);
+    try expect_equal(0, store.timers.count);
+    return found;
+}
+
+test "menus: a tooltip waits, follows the element and goes away" {
+    try expect_equal(null, try tooltip_after(400, 0, false));
+    // Under the button, which ends at 84.
+    try expect_equal(88, try tooltip_after(600, 0, false));
+    try expect_equal(93, try tooltip_after(900, 5, false));
+    // The button goes away from a pointer that is still.
+    try expect_equal(null, try tooltip_after(900, 50, false));
+    // A press counts as going away, until it comes again.
+    try expect_equal(null, try tooltip_after(900, 0, true));
+}

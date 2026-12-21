@@ -15,6 +15,7 @@ const Function = @import("handler.zig").Function;
 const ElementId = @import("keys.zig").ElementId;
 const Handler = @import("handler.zig").Handler;
 const Dragged = @import("keys.zig").Dragged;
+const Hovered = @import("keys.zig").Hovered;
 const Pressed = @import("keys.zig").Pressed;
 const Pointed = @import("keys.zig").Pointed;
 const Typed = @import("keys.zig").Typed;
@@ -110,6 +111,14 @@ pub fn Entity(comptime T: type) type {
             return entity.on_given(Pressed, @tagName(name));
         }
 
+        /// For the pointer that comes and goes, with a function that takes a `Hovered`. `what` is
+        /// for the app, to tell its elements apart.
+        pub fn on_hover(entity: Self, comptime name: @EnumLiteral(), what: u32) Handler {
+            var handler = entity.on_given(Hovered, @tagName(name));
+            handler.argument = @bitCast(Hovered{ .what = what, .is_over = false });
+            return handler;
+        }
+
         /// For some actions of an enum, with a function that takes a value of it.
         pub fn answers(
             entity: Self,
@@ -178,6 +187,17 @@ pub fn Context(comptime T: type) type {
         /// The element of this view with that key gets the focus, as soon as it is on the screen.
         pub fn ask_focus(context: *Self, key: u64) void {
             context.store.ask_focus(context.entity, key);
+        }
+
+        /// Who has the focus in the window that is being answered.
+        pub fn focus(context: *const Self) ?ElementId {
+            const measure = context.store.measure orelse return null;
+            return measure.focus(measure.context);
+        }
+
+        /// Gives the focus back to who had it, as `focus` said it.
+        pub fn give_focus(context: *Self, id: ElementId) void {
+            context.store.focus_wish = id;
         }
 
         /// The caret of the text of the element with that key goes up or down by rows, as they are
@@ -251,6 +271,10 @@ pub fn Context(comptime T: type) type {
 
         pub fn on_press(context: *const Self, comptime name: @EnumLiteral()) Handler {
             return context.entity.on_press(name);
+        }
+
+        pub fn on_hover(context: *const Self, comptime name: @EnumLiteral(), what: u32) Handler {
+            return context.entity.on_hover(name, what);
         }
 
         pub fn answers(
@@ -368,6 +392,7 @@ const Storage = struct {
 pub const Measure = struct {
     context: *anyopaque,
     size_of: *const fn (*anyopaque, ElementId) ?[2]f32,
+    focus: *const fn (*anyopaque) ?ElementId,
 };
 
 pub const ClipboardAccess = struct {

@@ -441,13 +441,18 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.clipboard = clipboard;
         ui.store.clipboard = .{ .context = ui, .copy = &copy, .ask = &ask };
-        ui.store.measure = .{ .context = ui, .size_of = &size_of };
+        ui.store.measure = .{ .context = ui, .size_of = &size_of, .focus = &focus };
     }
 
     fn size_of(context: *anyopaque, id: core.ElementId) ?[2]f32 {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const bounds = ui.frame_showing(id.view).bounds(id) orelse return null;
         return .{ bounds.width, bounds.height };
+    }
+
+    fn focus(context: *anyopaque) ?core.ElementId {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        return ui.here().focus.current;
     }
 
     fn copy(context: *anyopaque, bytes: []const u8) void {
@@ -491,6 +496,8 @@ pub const Ui = struct {
 
     /// After something ran. Whether a window has to change, and in `changed_windows` which ones.
     fn look(ui: *Ui) Reaction {
+        ui.tell_hover(&ui.frame);
+        for (&ui.others) |*other| if (other.*) |*frame| ui.tell_hover(frame);
         if (ui.store.take_focus_wish()) |id| ui.frame_showing(id.view).ask_focus(id);
         if (ui.store.take_reveal_wish()) |wish| ui.frame_showing(wish.list.view).reveal_row(wish);
         if (ui.store.take_row_move()) |wish| ui.move_rows(wish);
@@ -502,6 +509,12 @@ pub const Ui = struct {
             if (frame.has_changed) ui.changed_windows |= @as(u8, 1) << @intCast(window);
         }
         return if (ui.changed_windows != 0) .changed else .same;
+    }
+
+    fn tell_hover(ui: *Ui, frame: *core.Frame) void {
+        const news = frame.take_hover_news();
+        if (news.gone) |handler| _ = ui.store.dispatch(handler);
+        if (news.come) |handler| _ = ui.store.dispatch(handler);
     }
 
     /// Keys may come faster than frames. Then what the app has now is laid out first, in a frame
@@ -557,8 +570,10 @@ pub const Ui = struct {
         defer ui.store.modifiers = .{};
         ui.here().hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
         switch (event.input) {
-            // A press outside of what floats only closes it, with any button.
-            .button_pressed => |button| if (!ui.close_floats(event.state)) {
+            .button_pressed => |button| {
+                if (ui.here().hush_hover()) |handler| _ = ui.store.dispatch(handler);
+                // A press outside of what floats only closes it, with any button.
+                if (ui.close_floats(event.state)) return ui.look();
                 if (button == .left) ui.press_left(event) else ui.press_other(button, event.state);
             },
             .button_released => |button| if (button == .left) {
@@ -627,6 +642,7 @@ pub const Ui = struct {
             // The app may give other keys to the fields, or use theirs for something else.
             const lists = [_][]const core.Shortcut{
                 ui.shortcuts,
+                elements.menu_shortcuts,
                 elements.text_shortcuts,
                 elements.area_shortcuts,
                 elements.control_shortcuts,

@@ -15,6 +15,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const Action = @import("shortcuts.zig").Action;
 const Dragged = @import("keys.zig").Dragged;
+const Hovered = @import("keys.zig").Hovered;
 const Pressed = @import("keys.zig").Pressed;
 const ElementId = @import("keys.zig").ElementId;
 const Focus = @import("keys.zig").Focus;
@@ -87,6 +88,31 @@ const lists_count = shots_count + 2;
 /// A view that floats in the scene: where it is, in units of the app, where its primitives start,
 /// and who is told of a press outside of it.
 pub const Float = struct { box: scene.Rect, first: u32, on_outside: ?Handler };
+
+/// Who heard last that the pointer is over it.
+const HoverTold = struct {
+    id: ElementId,
+    handler: Handler,
+    /// It was told that the pointer went away, because of a press.
+    is_hushed: bool = false,
+
+    fn gone(told: HoverTold) ?Handler {
+        return if (told.is_hushed) null else with_over(told.handler, false);
+    }
+};
+
+fn with_over(handler: Handler, is_over: bool) Handler {
+    var hovered: Hovered = @bitCast(handler.argument);
+    hovered.is_over = is_over;
+    return .{
+        .function = handler.function,
+        .entity = handler.entity,
+        .argument = @bitCast(hovered),
+    };
+}
+
+/// In the order in which they have to be told.
+pub const HoverNews = struct { gone: ?Handler = null, come: ?Handler = null };
 
 /// The views that floated in a frame that a press fell outside of.
 pub const Outside = struct {
@@ -189,6 +215,7 @@ pub const Frame = struct {
     pointer: ?Pointer = null,
     /// Something else is under the mouse since the last attempt.
     has_hovered: bool = false,
+    hover_told: ?HoverTold = null,
     /// The views that the last whole frame left out, because nobody sees them.
     unseen_count: u32 = 0,
     /// And the blocks of shapes that it left out in the others.
@@ -781,6 +808,50 @@ pub const Frame = struct {
         frame.has_changed = true;
     }
 
+    /// Who has to be told that the pointer went away, and who that it came. To ask after each
+    /// input and each frame shown.
+    pub fn take_hover_news(frame: *Frame) HoverNews {
+        const told = frame.hover_told;
+        frame.hover_told = frame.find_hearing();
+        const now = &(frame.hover_told orelse {
+            return .{ .gone = if (told) |before| before.gone() else null };
+        });
+        if (told) |before| if (std.meta.eql(before.id, now.id)) {
+            now.is_hushed = before.is_hushed;
+            return .{};
+        };
+        return .{
+            .gone = if (told) |before| before.gone() else null,
+            .come = with_over(now.handler, true),
+        };
+    }
+
+    /// A press counts as going away, until the pointer comes over something else. Gives who has to
+    /// be told.
+    pub fn hush_hover(frame: *Frame) ?Handler {
+        const told = &(frame.hover_told orelse return null);
+        const handler = told.gone();
+        told.is_hushed = true;
+        return handler;
+    }
+
+    fn find_hearing(frame: *const Frame) ?HoverTold {
+        const pointer = frame.pointer orelse return null;
+        const area = frame.area_at(pointer.x, pointer.y) orelse return null;
+        const stops = frame.stops_shown();
+        var index = area.stop;
+        while (index != none) : (index = stops[index].outer) {
+            // Those around come before in the list, so this ends.
+            assert(stops[index].outer == none or stops[index].outer < index);
+            const id = stops[index].id;
+            // It may be gone already, or not hear any more, in a frame that is on its way.
+            const node = frame.node_of(id) orelse continue;
+            const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
+            return .{ .id = id, .handler = keys.on_hover orelse continue };
+        }
+        return null;
+    }
+
     /// The shape of the pointer over what the user is looking at: the one of the closest node that
     /// says one.
     pub fn pointer_shape(frame: *const Frame) stdx.PointerShape {
@@ -969,6 +1040,7 @@ pub const Frame = struct {
             const node = frame.node_of(stops[index].id) orelse continue;
             const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
             var handler = keys.on_press orelse continue;
+            if (!keys.presses.has(button)) continue;
             handler.argument = @bitCast(Pressed.of(frame.bounds_of(node), x, y, button));
             return handler;
         }

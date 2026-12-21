@@ -451,7 +451,7 @@ pub const Painter = struct {
         const scroll = if (slot == none) painter.innermost() else tree.scrolls.ref_of(slot);
         if (slot != none) tree.scrolls.entries[slot].outer = painter.innermost();
         const keyed_slot = tree.nodes.items(.keys)[shape.node];
-        const hears = keyed_slot != none and tree.keyed[keyed_slot].keys.on_press != null;
+        const hears = keyed_slot != none and tree.keyed[keyed_slot].keys.hears_pointer();
         if (answers or hears or look.needs_area() or text != none or slot != none) {
             const node = if (shape.handler == none) place.handler else shape.handler;
             const keyed = if (shape.keyed == none) place.keyed else shape.keyed;

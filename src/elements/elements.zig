@@ -5,6 +5,15 @@ pub const CheckBox = @import("controls.zig").CheckBox;
 pub const ControlAction = @import("controls.zig").ControlAction;
 pub const Editor = @import("editor.zig").Editor;
 pub const Line = @import("line.zig").Line;
+pub const ContextMenu = @import("menus.zig").ContextMenu;
+pub const Menu = @import("menus.zig").Menu;
+pub const MenuAction = @import("menus.zig").MenuAction;
+pub const MenuButton = @import("menus.zig").MenuButton;
+pub const MenuContent = @import("menus.zig").MenuContent;
+pub const MenuEntry = @import("menus.zig").MenuEntry;
+pub const Tooltip = @import("menus.zig").Tooltip;
+pub const TooltipText = @import("menus.zig").TooltipText;
+pub const menu_shortcuts = @import("menus.zig").shortcuts;
 pub const ProgressBar = @import("controls.zig").ProgressBar;
 pub const RadioGroup = @import("controls.zig").RadioGroup;
 pub const Select = @import("controls.zig").Select;
@@ -25,5 +34,6 @@ test {
     _ = @import("controls.zig");
     _ = @import("editor.zig");
     _ = @import("line.zig");
+    _ = @import("menus.zig");
     _ = @import("text_field.zig");
 }

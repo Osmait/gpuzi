@@ -1,0 +1,697 @@
+//! Menus and tooltips, over the popups of ADR 0038 (ADR 0043).
+//!
+//! Each entry of a menu takes the focus, and the pointer gives it too. So what is lit, what enter
+//! chooses and what a screen reader has to say are one thing. When a menu closes, the focus goes
+//! back to who had it.
+
+const std = @import("std");
+const controls = @import("controls.zig");
+const core = @import("core");
+const layout = @import("layout");
+const stdx = @import("stdx");
+const Line = @import("line.zig").Line;
+const Theme = controls.Theme;
+const assert = stdx.assert;
+const key = controls.key;
+
+pub const MenuAction = enum {
+    previous,
+    next,
+    first,
+    last,
+    /// Into the menu of the entry with the focus.
+    enter,
+    /// Back to the menu that opened this one.
+    leave,
+    close,
+    /// The menu of what has the focus, as the right button does.
+    open,
+
+    /// What an open menu answers.
+    const inside: []const MenuAction = &.{
+        .previous, .next, .first, .last, .enter, .leave, .close,
+    };
+};
+
+pub const shortcuts = core.shortcuts(MenuAction, .{
+    .{ "up", .previous },
+    .{ "shift+tab", .previous },
+    .{ "down", .next },
+    .{ "tab", .next },
+    .{ "home", .first },
+    .{ "end", .last },
+    .{ "right", .enter },
+    .{ "left", .leave },
+    .{ "escape", .close },
+    .{ "menu", .open },
+    .{ "shift+f10", .open },
+});
+
+pub const MenuEntry = union(enum) {
+    item: Item,
+    separator,
+    submenu: Submenu,
+
+    pub const Item = struct {
+        label: []const u8,
+        /// What the app is told when it is chosen. It may come from an enum.
+        choice: u32,
+        /// Only shown. The app has it in its own shortcuts.
+        shortcut: []const u8 = "",
+        enabled: bool = true,
+        is_checked: bool = false,
+    };
+
+    pub const Submenu = struct {
+        label: []const u8,
+        entries: []const MenuEntry,
+        enabled: bool = true,
+    };
+
+    fn is_enabled(entry: MenuEntry) bool {
+        return switch (entry) {
+            .item => |item| item.enabled,
+            .submenu => |submenu| submenu.enabled,
+            .separator => false,
+        };
+    }
+};
+
+/// The entries belong to the app and have to stay, as the options of a `Select`.
+pub const MenuContent = struct {
+    entries: []const MenuEntry,
+    width_min: f32 = 160,
+    theme: Theme = .{},
+};
+
+pub const menu_entries_max = 64;
+
+/// A menu while it is open. Only a `MenuButton`, a `ContextMenu` or another menu makes one.
+pub const Menu = struct {
+    pub const Context = core.Context(Menu);
+
+    state: struct {
+        /// How many menus it is inside of.
+        depth: u32 = 0,
+        /// Of the app, which gets the choice.
+        choose: core.Handler,
+        /// Closes every menu.
+        done: core.Handler,
+        /// Closes only this one.
+        back: core.Handler,
+        /// Tells the menu around this one that the pointer got here.
+        reached: ?core.Handler = null,
+        child: ?core.Entity(Menu) = null,
+        /// The entry that opened it.
+        child_at: u32 = 0,
+        /// The pointer was here for the last time.
+        pointed: u32 = 0,
+        timer: ?core.Timer = null,
+    },
+    data: MenuContent,
+
+    /// On its way to a submenu the pointer crosses other entries, and they wait this long.
+    const wait_ns = 150 * std.time.ns_per_ms;
+    /// The keys of the entries come after the one of the menu.
+    const key_first = key + 1;
+    /// The menu itself hears the pointer too, so that who is behind it does not.
+    const nowhere = std.math.maxInt(u32);
+
+    /// The entries belong to the app, so there is nothing to free.
+    pub fn deinit(menu: *Menu) void {
+        menu.* = undefined;
+    }
+
+    pub fn act(menu: *Menu, context: *Context, action: MenuAction) void {
+        switch (action) {
+            .previous, .next, .first, .last => menu.move(context, action),
+            .enter => {
+                const index = menu.focused(context) orelse return;
+                if (menu.data.entries[index] == .submenu) menu.open_child(context, index, true);
+            },
+            .leave => if (menu.state.depth > 0) context.tell(menu.state.back),
+            .close => context.tell(menu.state.back),
+            .open => {},
+        }
+    }
+
+    /// The next entry that can be used, going around the end.
+    fn move(menu: *Menu, context: *Context, action: MenuAction) void {
+        const entries = menu.data.entries;
+        const count: u32 = @intCast(entries.len);
+        const is_back = action == .previous or action == .last;
+        const at: ?u32 = switch (action) {
+            .previous, .next => menu.focused(context),
+            else => null,
+        };
+        var index = at orelse if (is_back) 0 else count - 1;
+        for (0..count) |_| {
+            index = if (is_back) (index + count - 1) % count else (index + 1) % count;
+            if (entries[index].is_enabled()) break;
+        } else return;
+        menu.stop_waiting(context);
+        menu.close_child(context);
+        context.ask_focus(key_first + index);
+    }
+
+    fn focused(menu: *const Menu, context: *const Context) ?u32 {
+        const id = context.focus() orelse return null;
+        if (!std.meta.eql(id.view, context.entity.handle)) return null;
+        if (id.key < key_first or id.key >= key_first + menu.data.entries.len) return null;
+        return @intCast(id.key - key_first);
+    }
+
+    /// The pointer came over an entry, or over the space around them.
+    pub fn point(menu: *Menu, context: *Context, hovered: core.Hovered) void {
+        if (!hovered.is_over) return;
+        if (menu.state.reached) |reached| context.tell(reached);
+        if (hovered.what >= menu.data.entries.len) return;
+        context.ask_focus(key_first + hovered.what);
+        menu.state.pointed = hovered.what;
+        menu.stop_waiting(context);
+        const has_child = menu.state.child != null;
+        if (has_child and menu.state.child_at == hovered.what) return;
+        if (!has_child and menu.data.entries[hovered.what] != .submenu) return;
+        menu.state.timer = context.timers().after(context.on(.settle), wait_ns) catch null;
+        if (menu.state.timer == null) menu.settle(context);
+    }
+
+    /// The pointer rested on an entry.
+    pub fn settle(menu: *Menu, context: *Context) void {
+        menu.state.timer = null;
+        const index = menu.state.pointed;
+        if (menu.data.entries[index] == .submenu) return menu.open_child(context, index, false);
+        menu.close_child(context);
+    }
+
+    /// The pointer is in the menu of an entry, so the ones that it crossed do not count.
+    pub fn keep(menu: *Menu, context: *Context) void {
+        menu.stop_waiting(context);
+        if (menu.state.reached) |reached| context.tell(reached);
+    }
+
+    fn stop_waiting(menu: *Menu, context: *Context) void {
+        const timer = menu.state.timer orelse return;
+        _ = context.timers().cancel(timer);
+        menu.state.timer = null;
+    }
+
+    /// A click or enter on an entry.
+    pub fn choose(menu: *Menu, context: *Context, index: u32) void {
+        if (index >= menu.data.entries.len) return;
+        const entry = menu.data.entries[index];
+        if (!entry.is_enabled()) return;
+        switch (entry) {
+            .item => |item| {
+                // The focus goes back first, so the app may give it to something else.
+                context.tell(menu.state.done);
+                var chosen = menu.state.choose;
+                chosen.argument = item.choice;
+                context.tell(chosen);
+            },
+            .submenu => menu.open_child(context, index, true),
+            .separator => unreachable,
+        }
+    }
+
+    fn open_child(menu: *Menu, context: *Context, index: u32, takes_focus: bool) void {
+        const submenu = menu.data.entries[index].submenu;
+        assert(submenu.enabled);
+        // More menus inside each other than the popups that a window has.
+        assert(menu.state.depth + 1 < core.floats_max);
+        menu.stop_waiting(context);
+        if (menu.state.child == null or menu.state.child_at != index) {
+            menu.close_child(context);
+            // Without room for it, it stays closed.
+            menu.state.child = context.create(Menu, .{
+                .state = .{
+                    .depth = menu.state.depth + 1,
+                    .choose = menu.state.choose,
+                    .done = menu.state.done,
+                    .back = context.on(.close_submenu),
+                    .reached = context.on(.keep),
+                },
+                .data = .{
+                    .entries = submenu.entries,
+                    .width_min = menu.data.width_min,
+                    .theme = menu.data.theme,
+                },
+            }) catch return;
+            menu.state.child_at = index;
+            context.notify();
+        }
+        if (takes_focus) focus_first(context, menu.state.child.?, submenu.entries);
+    }
+
+    /// Escape or the left arrow in the menu of an entry, which gets the focus back.
+    pub fn close_submenu(menu: *Menu, context: *Context) void {
+        if (menu.state.child == null) return;
+        context.ask_focus(key_first + menu.state.child_at);
+        menu.close_child(context);
+    }
+
+    fn close_child(menu: *Menu, context: *Context) void {
+        const child = menu.state.child orelse return;
+        destroy_menus(context, child);
+        menu.state.child = null;
+        context.notify();
+    }
+
+    pub fn describe(menu: *const Menu, context: *const Context, builder: *core.Builder) !void {
+        const theme = &menu.data.theme;
+        const entries = menu.data.entries;
+        assert(entries.len <= menu_entries_max);
+        try builder.open(.{
+            .key = key,
+            .style = .{ .padding = .all(4), .min_width = .{ .points = menu.data.width_min } },
+            .fill = theme.surface,
+            .radius = theme.radius,
+            .border_width = 1,
+            .border_color = theme.border,
+            .shadow = .{
+                .y = 2,
+                .blur = 8,
+                .color = .{ .red = 0, .green = 0, .blue = 0, .alpha = 96 },
+            },
+            .keys = &.{
+                .takes_focus = true,
+                .answers = context.answers(MenuAction, MenuAction.inside, .act),
+                .on_hover = context.on_hover(.point, nowhere),
+            },
+        });
+        const has_marks = for (entries) |entry| {
+            if (entry == .item and entry.item.is_checked) break true;
+        } else false;
+        for (entries, 0..) |entry, index| {
+            if (entry == .separator) {
+                const beside = theme.padding.left;
+                try builder.leaf(.{
+                    .style = .{
+                        .height = .{ .points = 1 },
+                        .shrink = 0,
+                        .margin = .{ .left = beside, .top = 4, .right = beside, .bottom = 4 },
+                    },
+                    .fill = theme.border,
+                });
+                continue;
+            }
+            try menu.describe_entry(context, builder, @intCast(index), has_marks);
+        }
+        builder.close();
+    }
+
+    fn describe_entry(
+        menu: *const Menu,
+        context: *const Context,
+        builder: *core.Builder,
+        index: u32,
+        has_marks: bool,
+    ) !void {
+        const theme = &menu.data.theme;
+        const entry = menu.data.entries[index];
+        const enabled = entry.is_enabled();
+        const child = if (menu.state.child_at == index) menu.state.child else null;
+        const is_lit = child != null or builder.has_focus(key_first + index);
+        try builder.open(.{
+            .key = key_first + index,
+            .style = .{
+                .direction = .row,
+                .align_items = .center,
+                .gap = theme.gap,
+                .padding = theme.padding,
+                .shrink = 0,
+            },
+            .fill = if (is_lit) theme.hovered else .transparent,
+            .radius = theme.radius / 2,
+            .pointer = if (enabled) .pointer else .default,
+            .on_click = if (enabled) context.on_with(.choose, index) else null,
+            .keys = if (enabled) &.{
+                .takes_focus = true,
+                .on_hover = context.on_hover(.point, index),
+            } else null,
+        });
+        const style = theme.text_of(enabled);
+        const label = switch (entry) {
+            .item => |item| item.label,
+            .submenu => |submenu| submenu.label,
+            .separator => unreachable,
+        };
+        const check: []const [2]f32 = &.{ .{ 0.1, 0.55 }, .{ 0.4, 0.85 }, .{ 0.9, 0.2 } };
+        const arrow: []const [2]f32 = &.{ .{ 0.3, 0 }, .{ 0.75, 0.5 }, .{ 0.3, 1 } };
+        const is_checked = entry == .item and entry.item.is_checked;
+        if (has_marks) try sign(builder, style, if (is_checked) check else &.{});
+        try builder.leaf(.{ .style = .{ .grow = 1 }, .text = .{ .bytes = label, .style = style } });
+        switch (entry) {
+            .item => |item| if (item.shortcut.len > 0) try builder.leaf(.{
+                .text = .{ .bytes = item.shortcut, .style = theme.text_of(false) },
+            }),
+            .submenu => try sign(builder, style, arrow),
+            .separator => unreachable,
+        }
+        // It has no `on_click`: a press outside of every menu is told to who opened the first one.
+        if (child) |open| try builder.leaf(.{
+            .view = open.view(),
+            .floats = true,
+            .style = .{
+                .position = .absolute,
+                .inset = .{ .left = .{ .percent = 100 }, .top = .{ .points = -4 } },
+            },
+        });
+        builder.close();
+    }
+
+    /// A small drawing as wide as it is tall. The points are parts of its side.
+    fn sign(builder: *core.Builder, style: core.Text.Style, points: []const [2]f32) !void {
+        const side = style.size * 0.6;
+        try builder.open(.{ .style = .{
+            .width = .{ .points = side },
+            .height = .{ .points = side },
+            .shrink = 0,
+        } });
+        var placed: [3][2]f32 = undefined;
+        for (points, placed[0..points.len]) |from, *to| to.* = .{ from[0] * side, from[1] * side };
+        if (points.len > 0) try (Line{
+            .points = placed[0..points.len],
+            .width = side / 6,
+            .color = style.color,
+        }).add(builder);
+        builder.close();
+    }
+};
+
+/// A menu and the ones that are open inside it. None of them may be running.
+fn destroy_menus(context: anytype, first: core.Entity(Menu)) void {
+    var next: ?core.Entity(Menu) = first;
+    for (0..core.floats_max) |_| {
+        const menu = next orelse return;
+        const state = (context.read(menu) orelse return).state;
+        if (state.timer) |timer| _ = context.timers().cancel(timer);
+        next = state.child;
+        _ = context.destroy(menu);
+    }
+    assert(next == null);
+}
+
+fn focus_first(context: anytype, menu: core.Entity(Menu), entries: []const MenuEntry) void {
+    const index = for (entries, 0..) |entry, index| {
+        if (entry.is_enabled()) break index;
+    } else return context.store.ask_focus(menu, key);
+    context.store.ask_focus(menu, Menu.key_first + index);
+}
+
+/// The menu that somebody opened, and who had the focus before.
+const Opened = struct {
+    menu: core.Entity(Menu),
+    focus: ?core.ElementId,
+
+    /// Null without room for it. `done` is what closes it.
+    fn open(
+        context: anytype,
+        content: MenuContent,
+        choose: core.Handler,
+        done: core.Handler,
+    ) ?Opened {
+        assert(content.entries.len > 0);
+        const menu = context.create(Menu, .{
+            .state = .{ .choose = choose, .done = done, .back = done },
+            .data = content,
+        }) catch return null;
+        context.notify();
+        return .{ .menu = menu, .focus = context.focus() };
+    }
+
+    fn close(opened: Opened, context: anytype) void {
+        destroy_menus(context, opened.menu);
+        if (opened.focus) |id| context.give_focus(id);
+        context.notify();
+    }
+};
+
+/// A button that opens a menu under it.
+pub const MenuButton = struct {
+    pub const Context = core.Context(MenuButton);
+
+    state: struct {
+        /// A function that takes the choice.
+        on_choose: ?core.Handler = null,
+        opened: ?Opened = null,
+        enabled: bool = true,
+    } = .{},
+    data: struct {
+        label: []const u8,
+        menu: MenuContent,
+    },
+
+    /// The label and the entries belong to the app, so there is nothing to free.
+    pub fn deinit(button: *MenuButton) void {
+        button.* = undefined;
+    }
+
+    pub fn open(button: *MenuButton, context: *Context) void {
+        if (!button.state.enabled or button.state.opened != null) return;
+        const choose = button.state.on_choose orelse return;
+        const content = button.data.menu;
+        const opened = Opened.open(context, content, choose, context.on(.close)) orelse return;
+        button.state.opened = opened;
+        focus_first(context, opened.menu, content.entries);
+    }
+
+    pub fn act(button: *MenuButton, context: *Context, action: MenuAction) void {
+        if (action == .open) button.open(context);
+    }
+
+    pub fn close(button: *MenuButton, context: *Context) void {
+        const opened = button.state.opened orelse return;
+        button.state.opened = null;
+        opened.close(context);
+    }
+
+    pub fn describe(
+        button: *const MenuButton,
+        context: *const Context,
+        builder: *core.Builder,
+    ) !void {
+        const theme = &button.data.menu.theme;
+        const enabled = button.state.enabled;
+        try builder.open(.{
+            .key = key,
+            .style = .{
+                .direction = .row,
+                .align_items = .center,
+                .align_self = .start,
+                .gap = theme.gap,
+                .padding = theme.padding,
+            },
+            .fill = if (button.state.opened != null) theme.hovered else theme.surface,
+            .hovered_fill = if (enabled) theme.hovered else .transparent,
+            .pointer = if (enabled) .pointer else .default,
+            .radius = theme.radius,
+            .border_width = 1,
+            .border_color = theme.border_of(builder.has_focus(key)),
+            .on_click = if (enabled) context.on(.open) else null,
+            .keys = if (enabled) &.{
+                .takes_focus = true,
+                .answers = context.answers(MenuAction, &.{.open}, .act),
+            } else null,
+        });
+        const style = theme.text_of(enabled);
+        try builder.leaf(.{ .text = .{ .bytes = button.data.label, .style = style } });
+        try Menu.sign(builder, style, &.{ .{ 0, 0.3 }, .{ 0.5, 0.75 }, .{ 1, 0.3 } });
+        if (button.state.opened) |opened| try builder.leaf(.{
+            .view = opened.menu.view(),
+            .floats = true,
+            .on_click = context.on(.close),
+            .style = .{
+                .position = .absolute,
+                .inset = .{ .left = .{ .points = 0 }, .top = .{ .percent = 100 } },
+            },
+        });
+        builder.close();
+    }
+};
+
+/// Around a view: the right button opens a menu there, and so do the keys that open the menu of
+/// what has the focus inside of it.
+pub const ContextMenu = struct {
+    pub const Context = core.Context(ContextMenu);
+
+    state: struct {
+        /// A function that takes the choice.
+        on_choose: ?core.Handler = null,
+        opened: ?Opened = null,
+        x: f32 = 0,
+        y: f32 = 0,
+    } = .{},
+    data: struct {
+        /// The view that it is around.
+        content: stdx.Handle,
+        menu: MenuContent,
+        style: layout.Style = .{},
+    },
+
+    /// The entries belong to the app, so there is nothing to free.
+    pub fn deinit(around: *ContextMenu) void {
+        around.* = undefined;
+    }
+
+    pub fn press(around: *ContextMenu, context: *Context, pressed: core.Pressed) void {
+        assert(pressed.button == .right);
+        // Nothing is lit until the pointer comes over an entry, and the arrows work already.
+        if (!around.open(context, pressed.x_points(), pressed.y_points())) return;
+        context.store.ask_focus(around.state.opened.?.menu, key);
+    }
+
+    pub fn act(around: *ContextMenu, context: *Context, action: MenuAction) void {
+        if (action != .open) return;
+        const gap = around.data.menu.theme.gap;
+        if (!around.open(context, gap, gap)) return;
+        focus_first(context, around.state.opened.?.menu, around.data.menu.entries);
+    }
+
+    fn open(around: *ContextMenu, context: *Context, x: f32, y: f32) bool {
+        if (around.state.opened != null) return false;
+        const choose = around.state.on_choose orelse return false;
+        const content = around.data.menu;
+        around.state.opened = Opened.open(context, content, choose, context.on(.close));
+        around.state.x = x;
+        around.state.y = y;
+        return around.state.opened != null;
+    }
+
+    pub fn close(around: *ContextMenu, context: *Context) void {
+        const opened = around.state.opened orelse return;
+        around.state.opened = null;
+        opened.close(context);
+    }
+
+    pub fn describe(
+        around: *const ContextMenu,
+        context: *const Context,
+        builder: *core.Builder,
+    ) !void {
+        try builder.open(.{
+            .key = key,
+            .style = around.data.style,
+            .keys = &.{
+                .on_press = context.on_press(.press),
+                .presses = .only(.right),
+                .answers = context.answers(MenuAction, &.{.open}, .act),
+            },
+        });
+        try builder.leaf(.{ .style = .{ .grow = 1 }, .view = around.data.content });
+        if (around.state.opened) |opened| try builder.leaf(.{
+            .view = opened.menu.view(),
+            .floats = true,
+            .on_click = context.on(.close),
+            .style = .{
+                .position = .absolute,
+                .inset = .{
+                    .left = .{ .points = around.state.x },
+                    .top = .{ .points = around.state.y },
+                },
+            },
+        });
+        builder.close();
+    }
+};
+
+/// Around a view: a short text under it when the pointer rests there. It is a float inside of what
+/// it is about, so it goes where that goes, and it lets every press through.
+pub const Tooltip = struct {
+    pub const Context = core.Context(Tooltip);
+
+    state: struct {
+        bubble: ?core.Entity(TooltipText) = null,
+        timer: ?core.Timer = null,
+    } = .{},
+    data: struct {
+        /// The view that it is about.
+        content: stdx.Handle,
+        text: []const u8,
+        wait_ns: u64 = 500 * std.time.ns_per_ms,
+        style: layout.Style = .{},
+        theme: Theme = .{},
+    },
+
+    /// The text belongs to the app, so there is nothing to free.
+    pub fn deinit(tooltip: *Tooltip) void {
+        tooltip.* = undefined;
+    }
+
+    pub fn point(tooltip: *Tooltip, context: *Context, hovered: core.Hovered) void {
+        tooltip.hide(context);
+        if (!hovered.is_over) return;
+        // Without a timer free there is no text, which is only a help.
+        const wait_ns = tooltip.data.wait_ns;
+        tooltip.state.timer = context.timers().after(context.on(.show), wait_ns) catch null;
+    }
+
+    pub fn show(tooltip: *Tooltip, context: *Context) void {
+        assert(tooltip.state.bubble == null);
+        tooltip.state.timer = null;
+        tooltip.state.bubble = context.create(TooltipText, .{ .data = .{
+            .text = tooltip.data.text,
+            .theme = tooltip.data.theme,
+        } }) catch return;
+        context.notify();
+    }
+
+    fn hide(tooltip: *Tooltip, context: *Context) void {
+        if (tooltip.state.timer) |timer| _ = context.timers().cancel(timer);
+        tooltip.state.timer = null;
+        const bubble = tooltip.state.bubble orelse return;
+        _ = context.destroy(bubble);
+        tooltip.state.bubble = null;
+        context.notify();
+    }
+
+    pub fn describe(
+        tooltip: *const Tooltip,
+        context: *const Context,
+        builder: *core.Builder,
+    ) !void {
+        try builder.open(.{
+            .key = key,
+            .style = tooltip.data.style,
+            .keys = &.{ .on_hover = context.on_hover(.point, 0) },
+        });
+        try builder.leaf(.{ .style = .{ .grow = 1 }, .view = tooltip.data.content });
+        if (tooltip.state.bubble) |bubble| try builder.leaf(.{
+            .view = bubble.view(),
+            .floats = true,
+            .style = .{
+                .position = .absolute,
+                .margin = .{ .top = 4 },
+                .inset = .{ .left = .{ .points = 0 }, .top = .{ .percent = 100 } },
+            },
+        });
+        builder.close();
+    }
+};
+
+/// What a `Tooltip` shows. Only the tooltip makes one.
+pub const TooltipText = struct {
+    state: struct {} = .{},
+    data: struct { text: []const u8, theme: Theme },
+
+    /// The text belongs to the app, so there is nothing to free.
+    pub fn deinit(bubble: *TooltipText) void {
+        bubble.* = undefined;
+    }
+
+    pub fn describe(
+        bubble: *const TooltipText,
+        _: *const core.Context(TooltipText),
+        builder: *core.Builder,
+    ) !void {
+        const theme = &bubble.data.theme;
+        try builder.leaf(.{
+            .style = .{ .padding = theme.padding },
+            .fill = theme.surface,
+            .radius = theme.radius,
+            .border_width = 1,
+            .border_color = theme.border,
+            .text = .{ .bytes = bubble.data.text, .style = theme.text_of(true) },
+        });
+    }
+};

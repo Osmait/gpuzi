@@ -1,7 +1,8 @@
 //! A mouse over a page whose rows come, go and change places, with frames that arrive late.
 //!
 //! The model knows each row by a number that is never used again, and from the last frame shown it
-//! works out what the mouse is over. Then it says which color everything has.
+//! works out what the mouse is over. Then it says which color everything has, and who was told that
+//! the mouse came and went (ADR 0043).
 
 const std = @import("std");
 const core = @import("core");
@@ -28,11 +29,18 @@ const Row = struct {
     changes: bool,
     has_button: bool,
     button_changes: bool,
+    /// Whether it is told that the mouse came and went.
+    hears: bool,
     /// When its button appeared for the last time.
     button_made: u64 = 0,
 
     fn handle(row: Row) stdx.Handle {
         return .{ .index = row.entity + 1, .generation = row.id };
+    }
+
+    /// Some of the rows that do not hear the mouse come and go say something else about it.
+    fn has_keys(row: Row) bool {
+        return row.hears or row.id % 4 >= 2;
     }
 
     fn is_view(row: Row) bool {
@@ -66,6 +74,12 @@ const Thing = union(enum) {
 
 const Point = struct { x: u32, y: u32 };
 
+/// Of the page, which always hears the mouse. The rows have smaller ones.
+const page_key = std.math.maxInt(u32);
+
+/// Who was told last that the mouse is over it.
+const Told = struct { key: u32, is_hushed: bool = false };
+
 pub const HoverSystem = struct {
     pub const name = "hover";
     /// What a passing run proves. Each one has a fault in `tests/faults.zon` that breaks it.
@@ -73,6 +87,7 @@ pub const HoverSystem = struct {
         "lit_under_the_mouse",
         "hovering_describes_nothing",
         "still_mouse_draws_nothing",
+        "told_who_is_under",
     };
     pub const Event = union(enum) {
         move: Point,
@@ -85,6 +100,10 @@ pub const HoverSystem = struct {
         /// Whether it changes under the mouse.
         toggle_row: u32,
         toggle_page,
+        /// Whether it hears the mouse.
+        toggle_hearing: u32,
+        /// Of any button.
+        press,
         build,
         present,
     };
@@ -100,6 +119,11 @@ pub const HoverSystem = struct {
         gone_under_the_mouse,
         painted_alone,
         nothing_to_draw,
+        told_row_came,
+        told_page_came,
+        told_under_a_still_mouse,
+        told_nothing_after_a_press,
+        heard_only_around,
     };
 
     frame: core.Frame,
@@ -113,6 +137,7 @@ pub const HoverSystem = struct {
     shown: ?Page = null,
     mouse: ?Point = null,
     over: Thing = .nothing,
+    told: ?Told = null,
     /// The app said that something changed, or the mouse is over something else.
     is_edited: bool = true,
     is_moved: bool = false,
@@ -140,7 +165,7 @@ pub const HoverSystem = struct {
                 .text_size = 1,
                 .texts = 1,
                 .glyphs = 16,
-                .keys = 1,
+                .keys = rows_max * 2 + 1,
                 .scrolls = 1,
                 .blocks = 64,
                 .primitives = 64,
@@ -164,13 +189,15 @@ pub const HoverSystem = struct {
                 .y = prng.below(window_height),
             } },
             25...26 => .leave,
-            27...34 => .{ .insert = .{ .at = prng.below(rows_max), .looks = prng.below(8) } },
+            27...34 => .{ .insert = .{ .at = prng.below(rows_max), .looks = prng.below(16) } },
             35...41 => .{ .remove = prng.below(rows_max) },
             42...46 => .{ .swap = .{ .from = prng.below(rows_max), .to = prng.below(rows_max) } },
             47...52 => .{ .toggle_button = prng.below(rows_max) },
             53...56 => .{ .toggle_row = prng.below(rows_max) },
             57 => .toggle_page,
-            58...79 => .build,
+            58...60 => .{ .toggle_hearing = prng.below(rows_max) },
+            61...62 => .press,
+            63...81 => .build,
             else => .present,
         };
     }
@@ -184,11 +211,12 @@ pub const HoverSystem = struct {
             .remove => |at| return if (at == 0) null else .{ .remove = at - 1 },
             .toggle_button => |at| return if (at == 0) null else .{ .toggle_button = at - 1 },
             .toggle_row => |at| return if (at == 0) null else .{ .toggle_row = at - 1 },
+            .toggle_hearing => |at| return if (at == 0) null else .{ .toggle_hearing = at - 1 },
             .insert => |new| {
                 if (new.at > 0) return .{ .insert = .{ .at = new.at - 1, .looks = new.looks } };
                 return if (new.looks == 0) null else .{ .insert = .{ .at = 0, .looks = 0 } };
             },
-            .swap, .leave, .toggle_page, .build, .present => return null,
+            .swap, .leave, .toggle_page, .press, .build, .present => return null,
         }
     }
 
@@ -211,9 +239,15 @@ pub const HoverSystem = struct {
                 system.page.changes = !system.page.changes;
                 system.mark_page();
             },
+            .toggle_hearing => |at| if (at < system.page.count) {
+                system.page.rows[at].hears = !system.page.rows[at].hears;
+                system.mark_row(system.page.rows[at]);
+            },
+            .press => try system.press(),
             .build => try system.build(),
             .present => system.present(),
         }
+        try system.check_told(event);
         return @backingInt(system.over);
     }
 
@@ -251,6 +285,7 @@ pub const HoverSystem = struct {
             .changes = looks & 1 == 0,
             .has_button = looks & 2 == 0,
             .button_changes = looks & 4 == 0,
+            .hears = looks & 8 == 0,
         };
         system.id_next += 1;
         page.count += 1;
@@ -289,7 +324,12 @@ pub const HoverSystem = struct {
         if (view.index > 0) {
             return describe_row(builder, system.page.find(view.generation).?);
         }
-        try builder.open(.{ .fill = dark, .hovered_fill = color_if(system.page.changes) });
+        try builder.open(.{
+            .key = page_key,
+            .fill = dark,
+            .hovered_fill = color_if(system.page.changes),
+            .keys = &.{ .on_hover = handler_of(page_key) },
+        });
         for (system.page.slice()) |row| {
             if (row.is_view()) {
                 try builder.leaf(.{ .key = row.id, .view = row.handle() });
@@ -308,6 +348,7 @@ pub const HoverSystem = struct {
             },
             .fill = dark,
             .hovered_fill = color_if(row.changes),
+            .keys = keys_of(&row),
         });
         if (row.has_button) try builder.leaf(.{
             .key = 1,
@@ -319,6 +360,26 @@ pub const HoverSystem = struct {
             .hovered_fill = color_if(row.button_changes),
         });
         builder.close();
+    }
+
+    fn keys_of(row: *const Row) ?*const core.Keys {
+        const Kept = struct {
+            var keys: core.Keys = .{};
+        };
+        if (!row.has_keys()) return null;
+        const handler = handler_of(row.id);
+        Kept.keys = if (row.hears) .{ .on_hover = handler } else .{ .on_press = handler };
+        // The builder copies them before the next row.
+        return &Kept.keys;
+    }
+
+    /// The handlers only have to be told apart.
+    fn handler_of(key: u32) core.Handler {
+        return .{
+            .function = @fromBackingInt(1),
+            .entity = .{ .index = 0, .generation = 1 },
+            .argument = @bitCast(core.Hovered{ .what = key, .is_over = false }),
+        };
     }
 
     fn color_if(changes: bool) scene.Color {
@@ -377,6 +438,51 @@ pub const HoverSystem = struct {
         if (!is_button) return .{ .row = row.id };
         if (!held.has_button or held.button_made != row.button_made) return .nothing;
         return .{ .button = .{ .row = row.id, .made = row.button_made } };
+    }
+
+    /// The closest one that hears now. The user sees it already, with something about the mouse.
+    fn find_hearing(system: *HoverSystem) ?u32 {
+        const point = system.mouse orelse return null;
+        const page = system.shown orelse return null;
+        const at = point.y / row_height;
+        if (at >= page.count or point.x >= row_width) return page_key;
+        const row = page.rows[at];
+        const held = system.held.find(row.id) orelse return page_key;
+        if (row.has_keys() and held.hears) return row.id;
+        system.note(.heard_only_around);
+        return page_key;
+    }
+
+    fn check_told(system: *HoverSystem, event: Event) !void {
+        const news = system.frame.take_hover_news();
+        const now = system.find_hearing();
+        const before = system.told;
+        const is_same = if (before) |told| now == told.key else now == null;
+        if (is_same) {
+            if (news.gone != null or news.come != null) return error.ToldWithoutNeed;
+            if (before != null and before.?.is_hushed) system.note(.told_nothing_after_a_press);
+            return;
+        }
+        system.told = if (now) |key| .{ .key = key } else null;
+        const gone = if (before) |told| if (told.is_hushed) null else told.key else null;
+        try check_handler(news.gone, gone, false);
+        try check_handler(news.come, now, true);
+        if (now) |key| system.note(if (key == page_key) .told_page_came else .told_row_came);
+        if (event == .present) system.note(.told_under_a_still_mouse);
+    }
+
+    fn check_handler(actual: ?core.Handler, expected: ?u32, is_over: bool) !void {
+        const handler = actual orelse return if (expected != null) error.NotTold;
+        const key = expected orelse return error.ToldWithoutNeed;
+        const hovered: core.Hovered = @bitCast(handler.argument);
+        if (hovered.what != key or hovered.is_over != is_over) return error.ToldSomebodyElse;
+    }
+
+    fn press(system: *HoverSystem) !void {
+        const handler = system.frame.hush_hover();
+        const told = &(system.told orelse return check_handler(handler, null, false));
+        try check_handler(handler, if (told.is_hushed) null else told.key, false);
+        told.is_hushed = true;
     }
 
     fn present(system: *HoverSystem) void {

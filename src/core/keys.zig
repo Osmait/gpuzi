@@ -37,6 +37,42 @@ pub const Keys = struct {
     /// that does not hear them: a function that takes a `Pressed`. For a menu that opens where the
     /// right button was pressed. The element needs a `key` of its own, and paints nothing for it.
     on_press: ?Handler = null,
+    /// Which buttons `on_press` gets. The others go on to what is around the element.
+    presses: Presses = .{},
+    /// Hears that the pointer came over the element, or over something inside it that does not hear
+    /// it, and that it went away or pressed a button: a function that takes a `Hovered`. The
+    /// element needs a `key` of its own.
+    on_hover: ?Handler = null,
+
+    /// Whether it has to be found under the pointer, also when it paints nothing.
+    pub fn hears_pointer(keys: *const Keys) bool {
+        return keys.on_press != null or keys.on_hover != null;
+    }
+};
+
+pub const Presses = packed struct(u8) {
+    right: bool = true,
+    middle: bool = true,
+    back: bool = true,
+    forward: bool = true,
+    other: bool = true,
+    _: u3 = 0,
+
+    pub fn only(button: Pressed.Button) Presses {
+        return @bitCast(@as(u8, 1) << @intCast(@backingInt(button)));
+    }
+
+    pub fn has(presses: Presses, button: Pressed.Button) bool {
+        return @as(u8, @bitCast(presses)) & @as(u8, @bitCast(only(button))) != 0;
+    }
+};
+
+/// The pointer came over an element, or went away.
+pub const Hovered = packed struct(u64) {
+    /// What the app said with `on_hover`, to tell its elements apart.
+    what: u32,
+    is_over: bool,
+    _: u31 = 0,
 };
 
 /// A button other than the left one, and where the pointer was, from the corner of the element.

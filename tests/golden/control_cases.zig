@@ -15,7 +15,7 @@ pub const all = [_]Case{
     .{ .name = "controls", .build = controls },
 };
 
-const theme: elements.Theme = .{
+pub const theme: elements.Theme = .{
     .text = .{ .size = 10, .line_height = 1, .color = .{ .red = 205, .green = 214, .blue = 244 } },
     .mark = 12,
     .gap = 5,
@@ -110,6 +110,10 @@ fn controls(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
         }),
         .select = select,
     } }));
+    try draw(&ui, target, glyphs);
+}
+
+pub fn draw(ui: *runtime.Ui, target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     const view = ui.view();
     const wish = try view.draw(view.context, .{
         .time_ns = 0,
@@ -122,10 +126,10 @@ fn controls(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     if (wish != .rest) return error.LettersMissing;
 }
 
-fn find(_: *anyopaque, wanted: text.FontSource.Wanted, previous: ?u32) ?u32 {
+pub fn find(_: *anyopaque, wanted: text.FontSource.Wanted, previous: ?u32) ?u32 {
     return files.find(wanted.code, wanted.is_emoji, previous);
 }
 
-fn load(_: *anyopaque, candidate: u32) ?text.FontFile {
+pub fn load(_: *anyopaque, candidate: u32) ?text.FontFile {
     return .{ .bytes = files.all[candidate] };
 }
