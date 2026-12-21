@@ -306,6 +306,7 @@ test {
     _ = @import("loop.zig");
     _ = @import("area_test.zig");
     _ = @import("controls_test.zig");
+    _ = @import("bars_test.zig");
     _ = @import("menus_test.zig");
     _ = @import("styles_test.zig");
     _ = @import("field_test.zig");

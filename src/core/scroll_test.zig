@@ -121,15 +121,15 @@ test "scroll: a list of a hundred thousand only has what is seen" {
     defer window.deinit();
     try window.show();
     try window.expect_rows(0, 8, 20);
-    window.frame.scroll(50, 50, 35);
+    window.frame.scroll(50, 50, .{ .y = 35 });
     try window.show();
     try window.expect_rows(3, 12, 15);
     // To the end, and no further.
-    window.frame.scroll(50, 50, 9_999_999);
+    window.frame.scroll(50, 50, .{ .y = 9_999_999 });
     try window.show();
     try window.expect_rows(99_992, 100_000, 20);
     try expect(window.frame.tree.node_slots.used() < 40);
-    window.frame.scroll(50, 50, -5);
+    window.frame.scroll(50, 50, .{ .y = -5 });
     try window.show();
     try window.expect_rows(99_991, 100_000, 15);
 }
@@ -140,7 +140,7 @@ test "scroll: the thumb goes from one end to the other" {
     // Between 22 and 98, and 24 tall, which is the least that it can be.
     for ([_]f32{ 0, 499_960, 9_999_999 }, [_]f32{ 22, 48, 74 }) |wheel, top| {
         try window.show();
-        window.frame.scroll(50, 50, wheel);
+        window.frame.scroll(50, 50, .{ .y = wheel });
         try window.show();
         const items = window.frame.scene.items();
         const thumb = items[items.len - 1];
@@ -155,14 +155,14 @@ test "scroll: a few steps of the wheel describe nothing" {
     try window.show();
     try expect_equal(1, window.described_count);
     for (0..5) |_| {
-        window.frame.scroll(50, 50, 3);
+        window.frame.scroll(50, 50, .{ .y = 3 });
         try window.show();
     }
     try window.expect_rows(1, 10, 15);
     try expect_equal(1, window.described_count);
     // The header does not scroll, and neither does what is over nothing.
-    window.frame.scroll(50, 10, 3);
-    window.frame.scroll(500, 10, 3);
+    window.frame.scroll(50, 10, .{ .y = 3 });
+    window.frame.scroll(500, 10, .{ .y = 3 });
     try expect(!window.frame.has_changed);
 }
 
@@ -170,7 +170,7 @@ test "scroll: a shorter list comes back, and a taller window shows more" {
     var window: Window = try .init(1_000);
     defer window.deinit();
     try window.show();
-    window.frame.scroll(50, 50, 5_000);
+    window.frame.scroll(50, 50, .{ .y = 5_000 });
     try window.show();
     window.count = 10;
     window.frame.mark(view);
@@ -254,11 +254,11 @@ test "scroll: the bounds of an element are where it is seen, after what scrolled
     const row: ElementId = .{ .view = view, .key = 4 };
     const expected: scene.Rect = .{ .x = 0, .y = 50, .width = 100, .height = 10 };
     try expect_equal(expected, window.frame.bounds(row).?);
-    window.frame.scroll(50, 50, 25);
+    window.frame.scroll(50, 50, .{ .y = 25 });
     try window.show();
     try expect_equal(25, window.frame.bounds(row).?.y);
     // Scrolled away, it is not there.
-    window.frame.scroll(50, 50, 500);
+    window.frame.scroll(50, 50, .{ .y = 500 });
     try window.show();
     try expect_equal(null, window.frame.bounds(row));
 }

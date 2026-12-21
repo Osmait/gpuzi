@@ -59,6 +59,8 @@ pub const Ui = struct {
     pointing: ?core.ElementId = null,
     /// What hears the pointer while the button is held, such as a slider.
     dragging: ?core.ElementId = null,
+    /// The bar of something that scrolls, while the button holds it.
+    thumb: ?core.GrabbedThumb = null,
     /// Where the floats of the last scene of each window are in what it drew, for the popups
     /// (ADR 0038).
     float_ranges: [windows_max][platform.popups_max]loop_zig.Float = undefined,
@@ -578,11 +580,13 @@ pub const Ui = struct {
             },
             .button_released => |button| if (button == .left) {
                 ui.pointing = null;
+                ui.thumb = null;
                 if (event.state.pointer) |point| ui.drag(point, .release);
                 ui.dragging = null;
                 ui.release(event.state);
             },
             .pointer_moved => |point| {
+                if (ui.thumb) |thumb| ui.here().drag_thumb(thumb, point.x, point.y);
                 if (ui.pointing) |id| {
                     ui.point_text(id, point, .{ .offset = 0, .what = .drag, .extends = true });
                 }
@@ -593,6 +597,7 @@ pub const Ui = struct {
                 ui.pressed = null;
                 ui.pointing = null;
                 ui.dragging = null;
+                ui.thumb = null;
                 if (event.input == .reset) ui.here().end_composition();
             },
             .focus_lost => {
@@ -604,7 +609,12 @@ pub const Ui = struct {
             .text_written => |text| _ = ui.write(text.slice()),
             .key_pressed, .key_repeated => |press| ui.press_key(press),
             .scrolled => |distance| if (event.state.pointer) |point| {
-                ui.here().scroll(point.x, point.y, distance.y);
+                // As everywhere: a wheel that only goes up and down goes sideways with shift.
+                const is_turned = event.state.modifiers.shift and distance.x == 0;
+                ui.here().scroll(point.x, point.y, if (is_turned)
+                    .{ .x = distance.y }
+                else
+                    .{ .x = distance.x, .y = distance.y });
             },
             else => {},
         }
@@ -614,6 +624,9 @@ pub const Ui = struct {
     fn press_left(ui: *Ui, event: InputEvent) void {
         ui.pressed = ui.handler_at(event.state);
         const point = event.state.pointer orelse return;
+        // It is of the window, so the focus stays where it was.
+        ui.thumb = ui.here().thumb_at(point.x, point.y);
+        if (ui.thumb != null) return;
         ui.here().press_focus(point.x, point.y);
         ui.press_text(point, event);
         // Text that is pointed at is not dragged as well.

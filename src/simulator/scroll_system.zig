@@ -14,6 +14,8 @@ const page_key = 1;
 const list_key = 2;
 const rows_seen_max = 256;
 
+const bar_color: scene.Color = .{ .red = 9, .green = 9, .blue = 9, .alpha = 99 };
+
 /// What the app has. Everything else follows from it.
 const Page = struct {
     window: f32,
@@ -22,6 +24,8 @@ const Page = struct {
     footer: f32,
     list_height: f32,
     row_height: f32,
+    /// Of its rows, which may be wider than the list.
+    row_width: f32,
     count: u32,
 
     fn content(page: Page) f64 {
@@ -38,6 +42,8 @@ const Position = struct {
     offset: f64 = 0,
     viewport: f64 = 0,
     content: f64 = 0,
+    /// As it was when the user last saw it.
+    painted_offset: f64 = 0,
 
     fn offset_max(position: Position) f64 {
         return @max(0, position.content - position.viewport);
@@ -47,6 +53,7 @@ const Position = struct {
         position.viewport = viewport;
         position.content = content;
         position.offset = std.math.clamp(position.offset, 0, position.offset_max());
+        position.painted_offset = position.painted();
     }
 
     /// False when it is at its end already.
@@ -68,16 +75,22 @@ pub const ScrollSystem = struct {
         "rows_are_where_they_should",
         "few_rows_are_described",
         "nothing_is_described_in_vain",
+        "both_axes",
     };
     pub const Event = union(enum) {
         wheel: struct { y: u32, distance: i32 },
+        /// To the sides, or both ways at once.
+        tilt: struct { y: u32, across: i32, down: i32 },
+        /// Takes one of the two bars of the list and drops it somewhere else.
+        drag: struct { is_across: bool, distance: i32 },
+        breadth: u32,
         reveal: u32,
         count: u32,
         header: u32,
         resize: u32,
         show,
     };
-    pub const Options = struct { row_height: f32, list_height: u32, count: u32 };
+    pub const Options = struct { row_height: f32, list_height: u32, row_width: u32, count: u32 };
     pub const Situation = enum {
         list_moved,
         page_moved,
@@ -88,11 +101,17 @@ pub const ScrollSystem = struct {
         empty_list,
         far_away,
         described_nothing,
+        moved_across,
+        nothing_to_the_sides,
+        dragged_down,
+        dragged_across,
+        two_bars,
     };
 
     frame: core.Frame,
     page: Page,
     list: Position = .{},
+    list_across: Position = .{},
     outer: Position = .{},
     /// What the user is looking at: where the list is in the window.
     list_shown: struct { top: f64 = 0, bottom: f64 = 0 } = .{},
@@ -111,6 +130,7 @@ pub const ScrollSystem = struct {
         return .{
             .row_height = heights[prng.below(heights.len)],
             .list_height = prng.between(10, 200),
+            .row_width = prng.between(20, 300),
             .count = random_count(prng),
         };
     }
@@ -135,6 +155,7 @@ pub const ScrollSystem = struct {
             .footer = 60,
             .list_height = @floatFromInt(options.list_height),
             .row_height = options.row_height,
+            .row_width = @floatFromInt(options.row_width),
             .count = options.count,
         };
         var system: ScrollSystem = .{
@@ -169,10 +190,20 @@ pub const ScrollSystem = struct {
 
     pub fn random_event(_: *const ScrollSystem, prng: *stdx.Prng) Event {
         return switch (prng.below(100)) {
-            0...44 => .{ .wheel = .{
+            0...30 => .{ .wheel = .{
                 .y = prng.below(220),
                 .distance = random_distance(prng),
             } },
+            31...37 => .{ .tilt = .{
+                .y = prng.below(220),
+                .across = random_distance(prng),
+                .down = if (prng.chance(50)) 0 else random_distance(prng),
+            } },
+            38...43 => .{ .drag = .{
+                .is_across = prng.chance(50),
+                .distance = random_distance(prng),
+            } },
+            44 => .{ .breadth = prng.between(1, 400) },
             45...52 => .{ .reveal = prng.below(if (prng.chance(50)) 30 else 200_000) },
             53...56 => .{ .count = random_count(prng) },
             57...59 => .{ .header = prng.below(120) },
@@ -197,6 +228,20 @@ pub const ScrollSystem = struct {
                 .y = wheel.y,
                 .distance = @divTrunc(wheel.distance, 2),
             } } else null,
+            .tilt => |tilt| if (tilt.down != 0) .{ .tilt = .{
+                .y = tilt.y,
+                .across = tilt.across,
+                .down = 0,
+            } } else if (@abs(tilt.across) > 1) .{ .tilt = .{
+                .y = tilt.y,
+                .across = @divTrunc(tilt.across, 2),
+                .down = 0,
+            } } else null,
+            .drag => |one| if (@abs(one.distance) > 1) .{ .drag = .{
+                .is_across = one.is_across,
+                .distance = @divTrunc(one.distance, 2),
+            } } else null,
+            .breadth => |breadth| if (breadth > 1) .{ .breadth = breadth / 2 } else null,
             .reveal => |row| if (row > 0) .{ .reveal = row / 2 } else null,
             .count => |count| if (count > 0) .{ .count = count / 2 } else null,
             .header => |height| if (height > 0) .{ .header = height / 2 } else null,
@@ -207,7 +252,17 @@ pub const ScrollSystem = struct {
 
     pub fn apply(system: *ScrollSystem, _: std.mem.Allocator, event: Event) !u64 {
         switch (event) {
-            .wheel => |wheel| system.turn(@floatFromInt(wheel.y), @floatFromInt(wheel.distance)),
+            .wheel => |wheel| system.turn(@floatFromInt(wheel.y), 0, @floatFromInt(wheel.distance)),
+            .tilt => |tilt| system.turn(
+                @floatFromInt(tilt.y),
+                @floatFromInt(tilt.across),
+                @floatFromInt(tilt.down),
+            ),
+            .drag => |one| try system.drag_bar(one.is_across, @floatFromInt(one.distance)),
+            .breadth => |breadth| {
+                system.page.row_width = @floatFromInt(breadth);
+                system.edit(1);
+            },
             .reveal => |row| system.reveal(row),
             .count => |count| {
                 system.page.count = count;
@@ -224,7 +279,7 @@ pub const ScrollSystem = struct {
             },
             .show => try system.show(),
         }
-        return @intFromFloat(system.list.offset * 8);
+        return @intFromFloat(system.list.offset * 8 + system.list_across.offset * 3);
     }
 
     fn edit(system: *ScrollSystem, view: u32) void {
@@ -233,18 +288,73 @@ pub const ScrollSystem = struct {
     }
 
     /// Over what the user sees, which may be older than what the app has.
-    fn turn(system: *ScrollSystem, y: f32, distance: f32) void {
-        system.frame.scroll(width / 2, y + 0.5, distance);
+    fn turn(system: *ScrollSystem, y: f32, across: f32, distance: f32) void {
+        system.frame.scroll(width / 2, y + 0.5, .{ .x = across, .y = distance });
         const point = y + 0.5;
         if (point >= system.window_shown) return system.note(.nothing_moved);
         const shown = system.list_shown;
         const is_over_list = point >= shown.top and point < shown.bottom;
+        if (across != 0) {
+            // The page around it does not go to the sides.
+            const is_moved = is_over_list and system.list_across.move(across);
+            system.note(if (is_moved) .moved_across else .nothing_to_the_sides);
+        }
+        if (distance == 0) return;
         if (is_over_list and system.list.move(distance)) {
             system.look_for_rows();
             return system.note(.list_moved);
         }
         if (!system.outer.move(distance)) return system.note(.nothing_moved);
         system.note(if (is_over_list) .page_moved_from_the_list else .page_moved);
+    }
+
+    /// What is seen of the list, in the window that the user sees.
+    fn list_seen(system: *const ScrollSystem) [2]f64 {
+        const shown = system.list_shown;
+        return .{ @max(0, shown.top), @min(shown.bottom, system.window_shown) };
+    }
+
+    /// Where a bar starts and how far it can go, or null when there is none.
+    fn bar_of(system: *const ScrollSystem, is_across: bool) ?struct { start: f64, travel: f64 } {
+        const top, const bottom = system.list_seen();
+        const position = if (is_across) &system.list_across else &system.list;
+        const other = if (is_across) &system.list else &system.list_across;
+        // Less than that is a rounding.
+        if (position.offset_max() < 0.5) return null;
+        const length = if (is_across) width else bottom - top;
+        const thickness = if (is_across) bottom - top else width;
+        const corner: f64 = if (other.offset_max() >= 0.5) 8 else 0;
+        const room = length - 4 - corner;
+        if (room < 8 or thickness < 8) return null;
+        const part = room * position.viewport / position.content;
+        const size = std.math.clamp(part, @min(24, room / 2), room);
+        const first: f64 = if (is_across) 0 else top;
+        const done = @min(1, position.painted_offset / position.offset_max());
+        return .{ .start = first + 2 + (room - size) * done, .travel = room - size };
+    }
+
+    fn drag_bar(system: *ScrollSystem, is_across: bool, distance: f32) !void {
+        const bar = system.bar_of(is_across) orelse return;
+        _, const bottom = system.list_seen();
+        const along: f32 = @floatCast(bar.start + 1);
+        const beside: f32 = @floatCast(if (is_across) bottom - 4 else width - 4);
+        const x, const y = if (is_across) .{ along, beside } else .{ beside, along };
+        const grabbed = system.frame.thumb_at(x, y) orelse return error.NoBar;
+        const moved: [2]f32 = if (is_across) .{ distance, 0 } else .{ 0, distance };
+        system.frame.drag_thumb(grabbed, x + moved[0], y + moved[1]);
+        const position = if (is_across) &system.list_across else &system.list;
+        const further = distance / bar.travel * position.offset_max();
+        _ = position.move(further);
+        // The frame only knows how far the bar goes in 32 bits. Half a pixel may round either way,
+        // so from here on the model has what the frame has.
+        const id: core.ElementId = .{ .view = handle_of(1), .key = list_key };
+        const entry = system.frame.tree.scrolls.find(id) orelse return error.NoBar;
+        const offset = if (is_across) entry.across.offset else entry.down.offset;
+        const doubt = 0.01 + 1e-6 * position.offset_max();
+        if (@abs(offset - position.offset) > doubt) return error.DraggedElsewhere;
+        position.offset = offset;
+        if (!is_across) system.look_for_rows();
+        system.note(if (is_across) .dragged_across else .dragged_down);
     }
 
     fn reveal(system: *ScrollSystem, row: u32) void {
@@ -289,14 +399,18 @@ pub const ScrollSystem = struct {
         }
         const rows = try builder.open_rows(.{
             .key = list_key,
-            .style = .{ .height = .{ .percent = 100 } },
+            .style = .{ .height = .{ .percent = 100 }, .align_items = .start },
+            .scroll = &.{ .axes = .both, .thumb = bar_color },
         }, .{ .count = page.count, .row_height = page.row_height });
         system.described_lists += 1;
         system.described = .{ .first = rows.first, .end = rows.end };
         system.described_for = @max(page.window, page.list_height);
         for (rows.first..rows.end) |index| try builder.leaf(.{
             .key = index + 1,
-            .style = .{ .height = .{ .points = page.row_height } },
+            .style = .{
+                .width = .{ .points = page.row_width },
+                .height = .{ .points = page.row_height },
+            },
             .fill = color_of(@intCast(index)),
         });
         builder.close();
@@ -326,6 +440,8 @@ pub const ScrollSystem = struct {
         const before = system.list.offset;
         system.outer.settle(page.window, page.content());
         system.list.settle(page.list_height, page.rows_total());
+        const row_width = if (page.count == 0) 0 else page.row_width;
+        system.list_across.settle(width, row_width);
         if (system.list.offset < before) system.note(.cut_at_the_end);
         if (page.count == 0) system.note(.empty_list);
         if (system.list.offset > 1_000_000) system.note(.far_away);
@@ -333,6 +449,7 @@ pub const ScrollSystem = struct {
         system.list_shown = .{ .top = top, .bottom = top + page.list_height };
         system.window_shown = page.window;
         try system.check_rows();
+        try system.check_bars();
         const enough = 2 * (system.described_for / page.row_height + 1) + 20;
         const count: f32 = @floatFromInt(system.described.end - system.described.first);
         if (count > enough) return error.TooManyRows;
@@ -381,8 +498,28 @@ pub const ScrollSystem = struct {
             }
             if (seen < -0.1) return error.RowUnseen;
             if (@abs(primitives[index].bounds[1] - place) > 0.1) return error.RowElsewhere;
+            const left = primitives[index].bounds[0] + system.list_across.painted();
+            if (@abs(left) > 0.1) return error.RowBesideItsPlace;
             index += 1;
         }
-        if (index != primitives.len) return error.RowsLeft;
+        const bars = @as(u32, @intFromBool(system.bar_of(false) != null)) +
+            @intFromBool(system.bar_of(true) != null);
+        if (index + bars != primitives.len) return error.RowsLeft;
+    }
+
+    /// After every row, the one that goes down first.
+    fn check_bars(system: *ScrollSystem) !void {
+        const primitives = system.frame.scene.items();
+        var index = primitives.len;
+        for ([_]bool{ true, false }) |is_across| {
+            const bar = system.bar_of(is_across) orelse continue;
+            if (index == 0) return error.NoBar;
+            index -= 1;
+            const primitive = primitives[index];
+            if (!std.meta.eql(primitive.color, bar_color)) return error.NoBar;
+            const start = primitive.bounds[if (is_across) 0 else 1];
+            if (@abs(start - bar.start) > 0.1) return error.BarElsewhere;
+        }
+        if (primitives.len - index == 2) system.note(.two_bars);
     }
 };

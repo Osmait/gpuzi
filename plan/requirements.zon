@@ -384,11 +384,9 @@
             "simulation.frame.styles",
             "golden.styles",
         } } },
-        .{ .id = "U13", .verification = .{ .pending = .{
-            .phase = 8,
-            .checks = .{
-                "simulation.scroll.both_axes",
-            },
+        .{ .id = "U13", .verification = .{ .automatic = .{
+            "simulation.scroll.both_axes",
+            "test.runtime.bars: a wheel with shift goes sideways, and a bar is dragged without a click",
         } } },
         .{ .id = "U14", .verification = .{ .pending = .{
             .phase = 8,

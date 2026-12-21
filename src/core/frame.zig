@@ -26,7 +26,10 @@ const HitArea = paint.HitArea;
 const Limits = @import("limits.zig").Limits;
 const Refusal = @import("limits.zig").Refusal;
 const Source = @import("element.zig").Source;
+const Extent = @import("scroll.zig").Extent;
 const ScrollEntry = @import("scroll.zig").Entry;
+const ScrollRef = @import("scroll.zig").Ref;
+const ScrollAxis = @import("scroll.zig").Axis;
 const Stop = @import("keys.zig").Stop;
 const TextMaker = @import("texts.zig").TextMaker;
 const Tree = @import("tree.zig").Tree;
@@ -113,6 +116,18 @@ fn with_over(handler: Handler, is_over: bool) Handler {
 
 /// In the order in which they have to be told.
 pub const HoverNews = struct { gone: ?Handler = null, come: ?Handler = null };
+
+/// How far a wheel turned.
+pub const Distance = struct { x: f32 = 0, y: f32 = 0 };
+
+/// The bar of something that scrolls, while a button holds it.
+pub const GrabbedThumb = struct {
+    scroll: ScrollRef,
+    axis: ScrollAxis,
+    /// Where the pointer was on that axis, and how far the content had moved.
+    from: f32,
+    offset: f64,
+};
 
 /// The views that floated in a frame that a press fell outside of.
 pub const Outside = struct {
@@ -419,15 +434,22 @@ pub const Frame = struct {
         for (tree.scrolls.entries) |*entry| {
             if (!entry.is_live) continue;
             const padding = tree.nodes.items(.style)[entry.node].padding;
-            const height = frame.engine.rects[entry.node].height;
-            const viewport = @max(0, height - padding.top - padding.bottom);
-            const content = if (entry.scroll.rows) |rows|
-                rows.total()
-            else if (is_laid_out)
-                frame.content_height(entry.node) - padding.top
-            else
-                entry.content;
-            const moves = entry.settle(viewport, content, frame.pixels_per_unit);
+            const rect = frame.engine.rects[entry.node];
+            var down: Extent = .{
+                .viewport = @max(0, rect.height - padding.top - padding.bottom),
+                .content = entry.down.content,
+            };
+            var across: Extent = .{
+                .viewport = @max(0, rect.width - padding.left - padding.right),
+                .content = entry.across.content,
+            };
+            if (is_laid_out) {
+                const corner = frame.content_corner(entry.node);
+                down.content = corner.y - padding.top;
+                across.content = corner.x - padding.left;
+            }
+            if (entry.scroll.rows) |rows| down.content = rows.total();
+            const moves = entry.settle(down, across, frame.pixels_per_unit);
             if (moves) frame.add_repaint(tree.nodes.items(.owner)[entry.node]);
             // It is taller than anybody expected. The rest of its rows come in the next frame.
             if (entry.lacks_rows(frame.window.height)) frame.mark(entry.id.view);
@@ -438,16 +460,19 @@ pub const Frame = struct {
         if (tree.scrolls.find(wish.list) != null) frame.reveal_row(wish);
     }
 
-    /// Down to the end of the last element inside.
-    fn content_height(frame: *const Frame, node: u32) f64 {
+    /// Where the last element inside ends, on each axis.
+    fn content_corner(frame: *const Frame, node: u32) struct { x: f32, y: f32 } {
         const nodes = frame.tree.nodes;
-        var end: f32 = 0;
+        var right: f32 = 0;
+        var bottom: f32 = 0;
         var child = nodes.items(.first_child)[node];
         while (child != none) : (child = nodes.items(.next_sibling)[child]) {
             const rect = frame.engine.rects[child];
-            end = @max(end, rect.y + rect.height + nodes.items(.style)[child].margin.bottom);
+            const margin = nodes.items(.style)[child].margin;
+            right = @max(right, rect.x + rect.width + margin.right);
+            bottom = @max(bottom, rect.y + rect.height + margin.bottom);
         }
-        return end;
+        return .{ .x = right, .y = bottom };
     }
 
     /// The views that no longer have anything under the mouse, and the ones that have it now. The
@@ -857,6 +882,7 @@ pub const Frame = struct {
     pub fn pointer_shape(frame: *const Frame) stdx.PointerShape {
         if (frame.pointer) |pointer| if (frame.area_at(pointer.x, pointer.y)) |area| {
             if (area.is_link) return .pointer;
+            if (area.thumb != null) return .default;
         };
         const nodes = frame.tree.nodes;
         var at = frame.tree.hovered;
@@ -881,11 +907,40 @@ pub const Frame = struct {
 
     // Scrolling (ADR 0021).
 
-    /// A wheel that turns at this point, over what the user is looking at. Positive is down.
-    pub fn scroll(frame: *Frame, x: f32, y: f32, distance: f32) void {
+    /// A wheel that turns at this point, over what the user is looking at. Positive is down and to
+    /// the right. Each axis moves the closest thing that still can that way.
+    pub fn scroll(frame: *Frame, x: f32, y: f32, distance: Distance) void {
         const area = frame.area_at(x, y) orelse return;
-        const entry = frame.tree.scrolls.move(area.scroll, distance) orelse return;
-        frame.scrolled(entry);
+        const scrolls = &frame.tree.scrolls;
+        if (distance.y != 0) {
+            if (scrolls.move(area.scroll, .down, distance.y)) |entry| frame.scrolled(entry);
+        }
+        if (distance.x != 0) {
+            if (scrolls.move(area.scroll, .across, distance.x)) |entry| frame.scrolled(entry);
+        }
+    }
+
+    /// The bar that is at this point, if there is one, to move it with `drag_thumb`.
+    pub fn thumb_at(frame: *Frame, x: f32, y: f32) ?GrabbedThumb {
+        const area = frame.area_at(x, y) orelse return null;
+        const axis = area.thumb orelse return null;
+        const entry = frame.tree.scrolls.get(area.scroll) orelse return null;
+        return .{
+            .scroll = area.scroll,
+            .axis = axis,
+            .from = if (axis == .down) y else x,
+            .offset = entry.track(axis).offset,
+        };
+    }
+
+    /// The content goes as far as the pointer took the bar since it was grabbed.
+    pub fn drag_thumb(frame: *Frame, grabbed: GrabbedThumb, x: f32, y: f32) void {
+        const entry = frame.tree.scrolls.get(grabbed.scroll) orelse return;
+        const track = entry.track(grabbed.axis);
+        if (track.travel <= 0) return;
+        const moved: f64 = (if (grabbed.axis == .down) y else x) - grabbed.from;
+        const offset = grabbed.offset + moved / track.travel * track.offset_max();
+        if (track.move_to(offset)) frame.scrolled(entry);
     }
 
     fn scrolled(frame: *Frame, entry: *const ScrollEntry) void {
@@ -903,29 +958,38 @@ pub const Frame = struct {
         };
         const rows = entry.scroll.rows orelse return;
         const top = rows.top_of(wish.row);
-        if (entry.reveal(top, top + rows.height)) frame.scrolled(entry);
+        if (entry.down.reveal(top, top + rows.height)) frame.scrolled(entry);
     }
 
     /// The same for an element, in everything that scrolls around it.
     fn reveal_node(frame: *Frame, node: u32) void {
-        frame.reveal_part(node, 0, frame.engine.rects[node].height);
+        const rect = frame.engine.rects[node];
+        const whole: scene.Rect = .{ .x = 0, .y = 0, .width = rect.width, .height = rect.height };
+        frame.reveal_part(node, whole);
     }
 
-    /// The same for a part of it, from its top.
-    fn reveal_part(frame: *Frame, node: u32, part_top: f32, height: f32) void {
+    /// The same for a part of it, from its corner.
+    fn reveal_part(frame: *Frame, node: u32, part: scene.Rect) void {
         const nodes = frame.tree.nodes;
-        var top: f64 = part_top;
+        var top: f64 = part.y;
+        var left: f64 = part.x;
         var at = node;
         while (nodes.items(.parent)[at] != none) {
             const parent = nodes.items(.parent)[at];
             top += frame.engine.rects[at].y;
+            left += frame.engine.rects[at].x;
             const slot = nodes.items(.scroll)[parent];
             if (slot != none) {
                 const entry = &frame.tree.scrolls.entries[slot];
                 if (entry.scroll.rows) |rows| top += rows.top_of(rows.first);
-                const start = top - nodes.items(.style)[parent].padding.top;
-                if (entry.reveal(start, start + height)) frame.scrolled(entry);
-                top -= entry.offset;
+                const padding = nodes.items(.style)[parent].padding;
+                const start = top - padding.top;
+                const side = left - padding.left;
+                const has_down = entry.down.reveal(start, start + part.height);
+                const has_across = entry.across.reveal(side, side + part.width);
+                if (has_down or has_across) frame.scrolled(entry);
+                top -= entry.down.offset;
+                left -= entry.across.offset;
             }
             at = parent;
         }
@@ -997,7 +1061,13 @@ pub const Frame = struct {
         const caret = texts.caret_in(slot, box).?;
         const row_height = @max(caret.height, entry.style.line_height * entry.style.size);
         const row_top = caret.y - (row_height - caret.height) / 2;
-        frame.reveal_part(node, row_top - frame.bounds_of(node).y, row_height);
+        const outer = frame.bounds_of(node);
+        frame.reveal_part(node, .{
+            .x = caret.x - outer.x,
+            .y = row_top - outer.y,
+            .width = caret.width,
+            .height = row_height,
+        });
     }
 
     /// The element at this point that wants to know where in its text it is pressed.
@@ -1115,7 +1185,10 @@ pub const Frame = struct {
             const outer = nodes.items(.parent)[at];
             if (outer == none) break;
             const scroll_slot = nodes.items(.scroll)[outer];
-            if (scroll_slot != none) result.y -= frame.tree.scrolls.entries[scroll_slot].shift;
+            if (scroll_slot == none) continue;
+            const entry = &frame.tree.scrolls.entries[scroll_slot];
+            result.x -= entry.across.shift;
+            result.y -= entry.down.shift;
         }
         return result;
     }

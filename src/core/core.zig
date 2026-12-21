@@ -22,6 +22,7 @@ pub const Function = @import("handler.zig").Function;
 pub const Handler = @import("handler.zig").Handler;
 pub const HitArea = @import("tree_paint.zig").HitArea;
 pub const Image = @import("element.zig").Image;
+pub const GrabbedThumb = @import("frame.zig").GrabbedThumb;
 pub const Keys = @import("keys.zig").Keys;
 pub const Kind = @import("entity_kind.zig").Kind;
 pub const Lease = @import("entity.zig").Lease;

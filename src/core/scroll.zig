@@ -13,6 +13,7 @@ pub const none = std.math.maxInt(u32);
 pub const Scroll = struct {
     /// Shows how far one is, at the right edge. Transparent for nothing.
     thumb: scene.Color = .transparent,
+    axes: Axes = .vertical,
     /// `Builder.open_rows` writes it.
     rows: ?Rows = null,
 };
@@ -33,6 +34,22 @@ pub const Rows = struct {
         return rows.top_of(rows.count);
     }
 };
+
+pub const Axes = enum(u8) {
+    vertical,
+    horizontal,
+    both,
+
+    fn has(axes: Axes, axis: Axis) bool {
+        return switch (axes) {
+            .vertical => axis == .down,
+            .horizontal => axis == .across,
+            .both => true,
+        };
+    }
+};
+
+pub const Axis = enum(u8) { down, across };
 
 /// Rows are described in groups, so that most steps of a wheel describe nothing.
 const group = 8;
@@ -71,71 +88,138 @@ pub const Entry = struct {
     id: ElementId = undefined,
     node: u32 = undefined,
     scroll: Scroll = .{},
-    /// What was asked for. `settle` brings it inside the limits.
-    offset: f64 = 0,
-    viewport: f32 = 0,
-    content: f64 = 0,
-    /// How far up the described content is painted.
-    shift: f32 = 0,
+    down: Track = .{},
+    across: Track = .{},
     /// The closest one around it, as of the last time it was painted.
     outer: Ref = .nobody,
 
-    fn offset_max(entry: *const Entry) f64 {
-        return @max(0, entry.content - entry.viewport);
+    pub fn track(entry: *Entry, axis: Axis) *Track {
+        return switch (axis) {
+            .down => &entry.down,
+            .across => &entry.across,
+        };
     }
 
-    /// Moves as little as possible to show what is between two places of the content. False when it
-    /// could already be seen.
-    pub fn reveal(entry: *Entry, top: f64, bottom: f64) bool {
-        const before = entry.offset;
-        if (bottom > entry.offset + entry.viewport) entry.offset = bottom - entry.viewport;
-        // If not all of it fits, its start is what matters.
-        if (top < entry.offset) entry.offset = top;
-        return entry.offset != before;
-    }
-
-    /// After the layout. True when the content has to be painted somewhere else.
-    pub fn settle(entry: *Entry, viewport: f32, content: f64, pixels_per_unit: f32) bool {
-        entry.viewport = viewport;
-        entry.content = content;
-        entry.offset = std.math.clamp(entry.offset, 0, entry.offset_max());
+    /// After the layout, with what there is on each axis. True when the content has to be painted
+    /// somewhere else.
+    pub fn settle(entry: *Entry, down: Extent, across: Extent, pixels_per_unit: f32) bool {
+        const axes = entry.scroll.axes;
         const above = if (entry.scroll.rows) |rows| rows.top_of(rows.first) else 0;
-        // Before taking away the rows that are not here, or a row would jump a part of a pixel when
-        // the first one changes.
-        const whole = @round(entry.offset * pixels_per_unit) / pixels_per_unit;
-        const shift: f32 = @floatCast(whole - above);
-        defer entry.shift = shift;
-        return shift != entry.shift;
+        const extent_down: Extent = if (axes.has(.down)) down else .{};
+        const extent_across: Extent = if (axes.has(.across)) across else .{};
+        const moves_down = entry.down.settle(extent_down, above, pixels_per_unit);
+        const moves_across = entry.across.settle(extent_across, 0, pixels_per_unit);
+        return moves_down or moves_across;
     }
 
     /// A list inside of something that scrolls may be taller than the window.
     pub fn tallest(entry: *const Entry, window: f32) f32 {
-        return @max(entry.viewport, window);
+        return @max(entry.down.viewport, window);
     }
 
     /// Whether some row that may be seen is not described.
     pub fn lacks_rows(entry: *const Entry, window: f32) bool {
         const rows = entry.scroll.rows orelse return false;
-        const wanted = rows_for(rows.count, rows.height, entry.offset, entry.tallest(window));
+        const wanted = rows_for(rows.count, rows.height, entry.down.offset, entry.tallest(window));
         return wanted.first < rows.first or wanted.end > rows.end;
     }
 
-    /// Where the thumb goes in a box, or null when everything can be seen.
-    pub fn thumb(entry: *const Entry, box: scene.Rect) ?scene.Rect {
-        if (entry.scroll.thumb.alpha == 0 or entry.content <= entry.viewport) return null;
-        const width = 4;
-        const margin = 2;
-        const room = box.height - 2 * margin;
-        if (room < 8 or box.width < width + 2 * margin) return null;
-        const part: f32 = @floatCast(entry.viewport / entry.content);
-        const height = std.math.clamp(room * part, @min(24, room / 2), room);
-        const done: f32 = @floatCast(entry.offset / entry.offset_max());
-        return .{
-            .x = box.x + box.width - width - margin,
-            .y = box.y + margin + (room - height) * done,
-            .width = width,
-            .height = height,
+    /// Where the thumb of one axis goes in a box: at its right edge or at its bottom. Null when
+    /// everything can be seen that way.
+    pub fn thumb(entry: *Entry, axis: Axis, box: scene.Rect) ?scene.Rect {
+        const moved = entry.track(axis);
+        moved.travel = 0;
+        if (entry.scroll.thumb.alpha == 0 or !moved.is_longer()) return null;
+        const other = entry.track(if (axis == .down) .across else .down);
+        const length = if (axis == .down) box.height else box.width;
+        const thickness = if (axis == .down) box.width else box.height;
+        // With two of them, the corner is of nobody.
+        const corner: f32 = if (other.is_longer()) thumb_strip else 0;
+        const room = length - 2 * thumb_margin - corner;
+        if (room < 8 or thickness < thumb_strip) return null;
+        const part: f32 = @floatCast(moved.viewport / moved.content);
+        const size = std.math.clamp(room * part, @min(24, room / 2), room);
+        const done: f32 = @floatCast(@min(1, moved.painted / moved.offset_max()));
+        moved.travel = room - size;
+        const along = thumb_margin + moved.travel * done;
+        const beside = thickness - thumb_width - thumb_margin;
+        return switch (axis) {
+            .down => .{
+                .x = box.x + beside,
+                .y = box.y + along,
+                .width = thumb_width,
+                .height = size,
+            },
+            .across => .{
+                .x = box.x + along,
+                .y = box.y + beside,
+                .width = size,
+                .height = thumb_width,
+            },
         };
+    }
+};
+
+pub const thumb_width = 4;
+/// Around it. It is grabbed there too.
+pub const thumb_margin = 2;
+const thumb_strip = thumb_width + 2 * thumb_margin;
+
+/// How much of something is seen at once, and how much there is.
+pub const Extent = struct { viewport: f32 = 0, content: f64 = 0 };
+
+/// How far one axis has moved.
+pub const Track = struct {
+    /// What was asked for. `settle` brings it inside the limits.
+    offset: f64 = 0,
+    viewport: f32 = 0,
+    content: f64 = 0,
+    /// How far back the described content is painted.
+    shift: f32 = 0,
+    /// The offset as it is painted, in whole pixels. The thumb follows it, so both move at once.
+    painted: f64 = 0,
+    /// How far the thumb can go, as of the last time it was painted. Zero without one.
+    travel: f32 = 0,
+
+    pub fn offset_max(track: *const Track) f64 {
+        return @max(0, track.content - track.viewport);
+    }
+
+    /// Less than this is what a layout rounds, and nobody would see a difference by moving.
+    fn is_longer(track: *const Track) bool {
+        return track.offset_max() >= 0.5;
+    }
+
+    /// False when it is there already.
+    pub fn move_to(track: *Track, offset: f64) bool {
+        const target = std.math.clamp(offset, 0, track.offset_max());
+        defer track.offset = target;
+        return target != track.offset;
+    }
+
+    /// Moves as little as possible to show what is between two places of the content. False when it
+    /// could already be seen.
+    pub fn reveal(track: *Track, start: f64, end: f64) bool {
+        const before = track.offset;
+        if (end > track.offset + track.viewport) track.offset = end - track.viewport;
+        // If not all of it fits, its start is what matters.
+        if (start < track.offset) track.offset = start;
+        return track.offset != before;
+    }
+
+    /// `missing` is what comes before the content and was not described.
+    fn settle(track: *Track, extent: Extent, missing: f64, pixels_per_unit: f32) bool {
+        // The thumb has another size.
+        const is_resized = track.viewport != extent.viewport or track.content != extent.content;
+        track.viewport = extent.viewport;
+        track.content = extent.content;
+        track.offset = std.math.clamp(track.offset, 0, track.offset_max());
+        // Before taking away the rows that are not here, or a row would jump a part of a pixel when
+        // the first one changes.
+        track.painted = @round(track.offset * pixels_per_unit) / pixels_per_unit;
+        const shift: f32 = @floatCast(track.painted - missing);
+        defer track.shift = shift;
+        return is_resized or shift != track.shift;
     }
 };
 
@@ -193,16 +277,13 @@ pub const Scrolls = struct {
     }
 
     /// From the innermost one outwards, the first one that can still move that way.
-    pub fn move(scrolls: *Scrolls, innermost: Ref, distance: f64) ?*Entry {
+    pub fn move(scrolls: *Scrolls, innermost: Ref, axis: Axis, distance: f64) ?*Entry {
         var ref = innermost;
         // They are inside each other, so there are no more turns than entries.
         for (0..scrolls.entries.len) |_| {
             const entry = scrolls.get(ref) orelse return null;
-            const target = std.math.clamp(entry.offset + distance, 0, entry.offset_max());
-            if (target != entry.offset) {
-                entry.offset = target;
-                return entry;
-            }
+            const track = entry.track(axis);
+            if (track.move_to(track.offset + distance)) return entry;
             ref = entry.outer;
         }
         return null;
@@ -236,16 +317,16 @@ test "scroll: rows cover the window from any place, and few more" {
 }
 
 test "scroll: it shows what is asked for and moves as little as possible" {
-    var entry: Entry = .{ .viewport = 100, .content = 1_000, .offset = 200 };
-    try std.testing.expect(!entry.reveal(250, 260));
-    try expect_equal(200, entry.offset);
-    try std.testing.expect(entry.reveal(310, 330));
-    try expect_equal(230, entry.offset);
-    try std.testing.expect(entry.reveal(50, 70));
-    try expect_equal(50, entry.offset);
+    var track: Track = .{ .viewport = 100, .content = 1_000, .offset = 200 };
+    try std.testing.expect(!track.reveal(250, 260));
+    try expect_equal(200, track.offset);
+    try std.testing.expect(track.reveal(310, 330));
+    try expect_equal(230, track.offset);
+    try std.testing.expect(track.reveal(50, 70));
+    try expect_equal(50, track.offset);
     // Taller than what can be seen: its start.
-    try std.testing.expect(entry.reveal(400, 900));
-    try expect_equal(400, entry.offset);
+    try std.testing.expect(track.reveal(400, 900));
+    try expect_equal(400, track.offset);
 }
 
 test "scroll: at its end, the one around it moves" {
@@ -255,18 +336,19 @@ test "scroll: at its end, the one around it moves" {
     const outer = scrolls.acquire(id, 0);
     const inner = scrolls.acquire(id, 1);
     for (scrolls.entries) |*entry| {
-        entry.viewport = 10;
-        entry.content = 30;
+        entry.down = .{ .viewport = 10, .content = 30 };
     }
     scrolls.entries[inner].outer = scrolls.ref_of(outer);
     const ref = scrolls.ref_of(inner);
-    try expect_equal(&scrolls.entries[inner], scrolls.move(ref, 15).?);
-    try expect_equal(&scrolls.entries[inner], scrolls.move(ref, 15).?);
-    try expect_equal(20, scrolls.entries[inner].offset);
-    try expect_equal(&scrolls.entries[outer], scrolls.move(ref, 15).?);
-    try expect_equal(null, scrolls.move(.nobody, 15));
+    try expect_equal(&scrolls.entries[inner], scrolls.move(ref, .down, 15).?);
+    try expect_equal(&scrolls.entries[inner], scrolls.move(ref, .down, 15).?);
+    try expect_equal(20, scrolls.entries[inner].down.offset);
+    try expect_equal(&scrolls.entries[outer], scrolls.move(ref, .down, 15).?);
+    try expect_equal(null, scrolls.move(.nobody, .down, 15));
+    // Nothing goes sideways.
+    try expect_equal(null, scrolls.move(ref, .across, 15));
     scrolls.release(inner);
     _ = scrolls.acquire(id, 1);
     // The same place, for somebody else.
-    try expect_equal(null, scrolls.move(ref, 15));
+    try expect_equal(null, scrolls.move(ref, .down, 15));
 }

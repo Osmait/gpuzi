@@ -378,7 +378,7 @@ const Case = struct {
 
     fn scrolled(case: *const Case) f64 {
         const id: core.ElementId = .{ .view = case.area.handle, .key = elements.TextArea.box_key };
-        return case.ui.frame.tree.scrolls.find(id).?.offset;
+        return case.ui.frame.tree.scrolls.find(id).?.down.offset;
     }
 };
 

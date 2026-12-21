@@ -14,7 +14,9 @@ const Handler = @import("handler.zig").Handler;
 const ElementId = @import("keys.zig").ElementId;
 const Full = @import("limits.zig").Full;
 const Refusal = @import("limits.zig").Refusal;
+const ScrollAxis = @import("scroll.zig").Axis;
 const ScrollRef = @import("scroll.zig").Ref;
+const thumb_margin = @import("scroll.zig").thumb_margin;
 const Stop = @import("keys.zig").Stop;
 const tree_zig = @import("tree.zig");
 const Cursor = tree_zig.Cursor;
@@ -43,6 +45,8 @@ pub const HitArea = struct {
     hovered: u32,
     /// Some letters of a text that are clicked apart.
     is_link: bool,
+    /// The bar of what scrolls.
+    thumb: ?ScrollAxis,
 
     pub fn contains(area: HitArea, x: f32, y: f32) bool {
         if (x < area.box.left or x >= area.box.right) return false;
@@ -78,7 +82,7 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
         const look = nodes.items(.look)[node];
         const use = use_of(tree, node);
         levels[depth] = .{
-            .inside = .{ .x = corner.x, .y = corner.y - shift_of(tree, node) },
+            .inside = scrolled(tree, node, corner),
             .handler = if (use.has_handler) node else outer.handler,
             .keyed = if (use.has_keys) node else outer.keyed,
             .hovered = if (look.hears_mouse()) node else outer.hovered,
@@ -192,9 +196,12 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
     return reach;
 }
 
-fn shift_of(tree: *const Tree, node: u32) f32 {
-    const scroll = tree.nodes.items(.scroll)[node];
-    return if (scroll == none) 0 else tree.scrolls.entries[scroll].shift;
+/// Where what is inside of a node starts.
+fn scrolled(tree: *const Tree, node: u32, corner: Point) Point {
+    const slot = tree.nodes.items(.scroll)[node];
+    if (slot == none) return corner;
+    const entry = &tree.scrolls.entries[slot];
+    return .{ .x = corner.x - entry.across.shift, .y = corner.y - entry.down.shift };
 }
 
 fn use_of(tree: *const Tree, node: u32) Look.Use {
@@ -387,14 +394,14 @@ pub const Painter = struct {
             if (painter.clip_ends[last] > index) return null;
             const scroll = painter.clip_scrolls[last];
             const is_its_own = last == 0 or scroll != painter.clip_scrolls[last - 1];
-            if (is_its_own) if (painter.add_thumb(tree, scroll)) |refused| return refused;
+            if (is_its_own) if (painter.add_thumbs(tree, scroll)) |refused| return refused;
             painter.target.pop_clip();
         }
         return null;
     }
 
     /// Over everything that is inside.
-    fn add_thumb(painter: *Painter, tree: *Tree, scroll: ScrollRef) ?Full {
+    fn add_thumbs(painter: *Painter, tree: *Tree, scroll: ScrollRef) ?Full {
         const entry = tree.scrolls.get(scroll) orelse return null;
         const clip = clip_of(painter.target);
         const box: scene.Rect = .{
@@ -403,13 +410,38 @@ pub const Painter = struct {
             .width = clip.right - clip.left,
             .height = clip.bottom - clip.top,
         };
-        const thumb = entry.thumb(box) orelse return null;
-        painter.add_box(.{
-            .bounds = thumb,
-            .color = entry.scroll.thumb,
-            .radius = thumb.width / 2,
-        }) catch return painter.no_room();
+        for ([_]ScrollAxis{ .down, .across }) |axis| {
+            const thumb = entry.thumb(axis, box) orelse continue;
+            painter.add_box(.{
+                .bounds = thumb,
+                .color = entry.scroll.thumb,
+                .radius = @min(thumb.width, thumb.height) / 2,
+            }) catch return painter.no_room();
+            // It is thin, so it is grabbed from the margin around it too.
+            const grip: scene.Rect = .{
+                .x = thumb.x - thumb_margin,
+                .y = thumb.y - thumb_margin,
+                .width = thumb.width + 2 * thumb_margin,
+                .height = thumb.height + 2 * thumb_margin,
+            };
+            const has_room = painter.add_area(grip, .{
+                .handler = null,
+                .stop = none,
+                .scroll = scroll,
+                .hovered = none,
+                .thumb = axis,
+            });
+            if (!has_room) return painter.no_areas();
+        }
         return null;
+    }
+
+    fn no_areas(painter: *const Painter) Full {
+        return .{
+            .pool = .hit_areas,
+            .capacity = painter.area_count,
+            .requested = painter.area_count + 1,
+        };
     }
 
     fn add_box(painter: *Painter, box: scene.Rectangle) error{SceneFull}!void {
@@ -468,11 +500,7 @@ pub const Painter = struct {
             if (look.clips) painter.target.push_clip(bounds);
             const has_links = has_room and painter.add_links(tree, shape.node, bounds, answer);
             if (look.clips) painter.target.pop_clip();
-            if (!has_links) return .{
-                .pool = .hit_areas,
-                .capacity = painter.area_count,
-                .requested = painter.area_count + 1,
-            };
+            if (!has_links) return painter.no_areas();
         }
         if (!look.clips) return null;
         painter.clip_ends[painter.target.clip_count] = shape.end;
@@ -667,6 +695,7 @@ pub const Painter = struct {
         scroll: ScrollRef,
         hovered: u32,
         is_link: bool = false,
+        thumb: ?ScrollAxis = null,
     };
 
     /// False when there is no room for it.
@@ -689,6 +718,7 @@ pub const Painter = struct {
                 .scroll = answer.scroll,
                 .hovered = answer.hovered,
                 .is_link = answer.is_link,
+                .thumb = answer.thumb,
             };
             areas[index] = area;
         }

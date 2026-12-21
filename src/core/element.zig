@@ -51,8 +51,8 @@ pub const Element = struct {
     on_click: ?Handler = null,
     /// What it does with the keyboard. It is copied, so it may be a temporary.
     keys: ?*const Keys = null,
-    /// What does not fit in it can be scrolled up and down. Then it also clips, needs a `key`, and
-    /// what is inside keeps its height. It is copied too.
+    /// What does not fit in it can be scrolled, up and down unless it says other axes. Then it also
+    /// clips, needs a `key`, and what is inside does not shrink. It is copied too.
     scroll: ?*const Scroll = null,
     /// What it writes inside its padding. Then it has nothing else inside.
     text: ?Text = null,
@@ -230,7 +230,7 @@ pub const Builder = struct {
     ) error{DescriptionFull}!Range {
         const id: ElementId = .{ .view = builder.view, .key = element.key };
         const entry = if (builder.scrolls) |scrolls| scrolls.find(id) else null;
-        const offset = if (entry) |known| known.offset else 0;
+        const offset = if (entry) |known| known.down.offset else 0;
         const window = builder.window_height;
         const tallest = if (entry) |known| known.tallest(window) else window;
         const rows = rows_for(list.count, list.row_height, offset, tallest);

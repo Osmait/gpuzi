@@ -208,12 +208,12 @@ fn mouse_only(gpa: std.mem.Allocator) !void {
     const selected = stage.read(s.area).data.editor.selected();
     try expect(std.mem.eql(u8, selected, "two"), "two clicks select a word in the area");
     const box = stage.ui.frame.tree.scrolls.find(.{ .view = area, .key = gpuzi.TextArea.box_key });
-    try expect(box.?.offset == 0, "the area starts at its top");
+    try expect(box.?.down.offset == 0, "the area starts at its top");
     try stage.run(&.{
         .{ .pointer_entered = .{ .x = word[0], .y = word[1] } },
         .{ .scrolled = .{ .x = 0, .y = 60 } },
     });
-    try expect(box.?.offset > 0, "the wheel scrolls the area");
+    try expect(box.?.down.offset > 0, "the wheel scrolls the area");
 }
 
 pub fn main(init: std.process.Init) !void {

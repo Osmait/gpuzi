@@ -350,7 +350,7 @@ test "texts: the mouse finds a letter under what has scrolled and after the padd
     try expect_equal(0, window.frame.point(id, 11, 5).?.offset);
     try expect_equal(4, window.frame.point(id, 11, 45).?.offset);
     try expect_equal(5, window.frame.point(id, 14, 45).?.offset);
-    window.frame.scroll(50, 50, 30);
+    window.frame.scroll(50, 50, .{ .y = 30 });
     try expect_equal(null, window.build(&.{lines}));
     try expect_equal(2, window.frame.point(id, 11, 5).?.offset);
     try expect_equal(10, window.frame.point(id, 11, 45).?.offset);
@@ -456,14 +456,14 @@ test "texts: what scrolls around the focus shows its caret when it moves, and on
     try expect_equal(null, window.build(&.{lines}));
     const list = window.frame.tree.scrolls.find(.{ .view = Window.view, .key = 2 }).?;
     // Fourteen lines of 10 in 100: the last one is seen.
-    try expect_equal(40, list.offset);
+    try expect_equal(40, list.down.offset);
     // Scrolled away by the mouse, it stays there while the caret stays.
-    window.frame.scroll(50, 50, -30);
+    window.frame.scroll(50, 50, .{ .y = -30 });
     try expect_equal(null, window.build(&.{lines}));
-    try expect_equal(10, list.offset);
+    try expect_equal(10, list.down.offset);
     marks.caret.?.offset = 1;
     try expect_equal(null, window.build(&.{lines}));
-    try expect_equal(0, list.offset);
+    try expect_equal(0, list.down.offset);
 }
 
 test "texts: what clips also cuts its own text, and not its box" {
