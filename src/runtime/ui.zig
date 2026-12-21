@@ -42,6 +42,9 @@ pub const Ui = struct {
     pointing: ?core.ElementId = null,
     /// What hears the pointer while the button is held, such as a slider.
     dragging: ?core.ElementId = null,
+    /// Where the floats of the last scene are in what it drew, for the popups (ADR 0038).
+    float_ranges: [platform.popups_max]loop_zig.Float = undefined,
+    float_count: u32 = 0,
     last_press: LastPress = .{},
     clipboard: ?platform.Clipboard = null,
 
@@ -156,7 +159,16 @@ pub const Ui = struct {
             .composed = &hear_composed,
             .writing = &writing,
             .pointer_shape = &pointer_shape,
+            .floats = &floats,
         };
+    }
+
+    fn floats(context: *anyopaque, written: *[platform.popups_max]loop_zig.Float) u32 {
+        const ui: *const Ui = @ptrCast(@alignCast(context));
+        for (ui.float_ranges[0..ui.float_count], written[0..ui.float_count]) |range, *float| {
+            float.* = range;
+        }
+        return ui.float_count;
     }
 
     fn pointer_shape(context: *anyopaque) stdx.PointerShape {
@@ -220,13 +232,47 @@ pub const Ui = struct {
             .refused => unreachable,
         }
         const items = ui.frame.scene.items();
-        const fonts = ui.fonts orelse {
-            try target.add_scaled(items, scale);
-            return if (ui.frame.has_changed) .animate else .rest;
-        };
-        const is_late = try ink.paint(&fonts.composer.fonts, drawn.glyphs, items, scale, target);
+        // In pieces, because letters that are not there yet are left out: each float starts where
+        // the target is when its piece starts.
+        const floats_in_scene = ui.frame.floats_in_scene();
+        ui.float_count = @intCast(floats_in_scene.len);
+        var is_late = false;
+        // The first piece is the window, and each one after it a float.
+        var piece_start: u32 = 0;
+        for (0..floats_in_scene.len + 1) |index| {
+            const end: u32 = if (index < floats_in_scene.len)
+                floats_in_scene[index].first
+            else
+                @intCast(items.len);
+            assert(piece_start <= end);
+            const first = target.count;
+            is_late = try ui.paint(drawn, items[piece_start..end], scale, target) or is_late;
+            piece_start = end;
+            if (index == 0) continue;
+            const box = floats_in_scene[index - 1].box;
+            ui.float_ranges[index - 1] = .{
+                .box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
+                .first = first,
+                .count = target.count - first,
+            };
+        }
         // Soon, the letters that did not arrive will be there.
         return if (is_late or ui.frame.has_changed) .animate else .rest;
+    }
+
+    /// Returns whether letters are missing.
+    fn paint(
+        ui: *const Ui,
+        drawn: loop_zig.Frame,
+        items: []const scene.Primitive,
+        scale: f32,
+        target: *scene.Scene,
+    ) error{SceneFull}!bool {
+        const fonts = ui.fonts orelse {
+            try target.add_scaled(items, scale);
+            return false;
+        };
+        return ink.paint(&fonts.composer.fonts, drawn.glyphs, items, scale, target);
     }
 
     fn take_marks(ui: *Ui) void {
@@ -355,7 +401,12 @@ pub const Ui = struct {
                 ui.dragging = null;
                 if (event.input == .reset) ui.frame.end_composition();
             },
-            .focus_lost => ui.frame.end_composition(),
+            .focus_lost => {
+                ui.frame.end_composition();
+                // As a press in another app: what floats closes.
+                const every = ui.frame.every_float();
+                for (every.handlers[0..every.count]) |handler| _ = ui.store.dispatch(handler);
+            },
             .text_written => |text| _ = ui.write(text.slice()),
             .key_pressed, .key_repeated => |press| ui.press_key(press),
             .scrolled => |distance| if (event.state.pointer) |point| {

@@ -1,0 +1,241 @@
+//! The popups of a Wayland window (ADR 0038). Each one shows a view that floats in a surface of its
+//! own, which may leave the window. The surfaces stay once they are made, so the GPU can keep their
+//! images for the next popup: only their role comes and goes.
+//!
+//! A popup takes no grab. The keyboard stays with the window, and the app closes what floats when
+//! the window loses the focus or the user presses somewhere else in it.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const wayland = @import("wayland");
+const EventQueue = @import("event.zig").EventQueue;
+const Size = @import("event.zig").Size;
+const now_ns = @import("wayland.zig").now_ns;
+const wl = wayland.client.wl;
+const wp = wayland.client.wp;
+const xdg = wayland.client.xdg;
+const zwlr = wayland.client.zwlr;
+const assert = stdx.assert;
+
+pub const popups_max = 4;
+
+pub fn State(comptime Surface: type) type {
+    return union(enum) {
+        /// It may be drawn.
+        ready: Surface,
+        /// Until the compositor places it, it is drawn nowhere.
+        waiting,
+        /// There is none, so what it would show is drawn in the window.
+        none,
+    };
+}
+
+/// Where a popup is, in units of the app, from the corner of the window.
+pub const Box = struct {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+
+    /// Its first corner on whole units, where its surface starts. It is drawn from there.
+    pub fn corner(box: Box) [2]i32 {
+        return .{ whole(@floor(box.x)), whole(@floor(box.y)) };
+    }
+
+    /// Enough whole units from the corner to hold all of it, and at least one.
+    pub fn size(box: Box) Size {
+        const start = box.corner();
+        const right = whole(@ceil(box.x + box.width));
+        const bottom = whole(@ceil(box.y + box.height));
+        return .{
+            .width = @intCast(@max(1, right - start[0])),
+            .height = @intCast(@max(1, bottom - start[1])),
+        };
+    }
+
+    fn whole(length: f32) i32 {
+        const far: f32 = 1 << 20;
+        return @intFromFloat(std.math.clamp(length, -far, far));
+    }
+};
+
+/// What a popup is placed against, which is the window.
+pub const Parent = struct {
+    compositor: *wl.Compositor,
+    wm_base: *xdg.WmBase,
+    viewporter: ?*wp.Viewporter,
+    /// One of the two.
+    xdg_surface: ?*xdg.Surface,
+    layer_surface: ?*zwlr.LayerSurfaceV1,
+    /// In units of the app. The place of a popup has to be inside of it.
+    window: Size,
+    /// Where the news of the compositor go.
+    queue: *EventQueue,
+};
+
+pub const Popups = struct {
+    slots: [popups_max]Slot = @splat(.{}),
+
+    pub const Slot = struct {
+        surface: ?*wl.Surface = null,
+        viewport: ?*wp.Viewport = null,
+        xdg_surface: ?*xdg.Surface = null,
+        popup: ?*xdg.Popup = null,
+        box: Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+        /// A configuration that the next commit acknowledges.
+        serial: ?u32 = null,
+        /// The compositor said where it goes, so it may be drawn.
+        is_configured: bool = false,
+        /// The compositor closed it. It stays closed until it is asked for in another place.
+        is_dismissed: bool = false,
+        /// Something was presented in it since it was opened.
+        has_buffer: bool = false,
+        queue: ?*EventQueue = null,
+
+        fn open(slot: *Slot, parent: Parent, box: Box) !void {
+            assert(slot.popup == null);
+            slot.queue = parent.queue;
+            if (slot.surface == null) {
+                slot.surface = try parent.compositor.createSurface();
+                if (parent.viewporter) |viewporter| {
+                    slot.viewport = try viewporter.getViewport(slot.surface.?);
+                }
+            }
+            const xdg_surface = try parent.wm_base.getXdgSurface(slot.surface.?);
+            slot.xdg_surface = xdg_surface;
+            xdg_surface.setListener(*Slot, on_xdg_surface, slot);
+            const positioner = try parent.wm_base.createPositioner();
+            defer positioner.destroy();
+            const size = box.size();
+            const corner = box.corner();
+            positioner.setSize(@intCast(size.width), @intCast(size.height));
+            // The anchor has to be inside of the window, and the popup may go beyond it.
+            const right: i32 = @intCast(parent.window.width - 1);
+            const bottom: i32 = @intCast(parent.window.height - 1);
+            const x = std.math.clamp(corner[0], 0, right);
+            const y = std.math.clamp(corner[1], 0, bottom);
+            positioner.setAnchorRect(x, y, 1, 1);
+            positioner.setAnchor(.top_left);
+            positioner.setGravity(.bottom_right);
+            // Moved, never cut, when the screen ends.
+            positioner.setConstraintAdjustment(.{ .slide_x = true, .slide_y = true });
+            const popup = try xdg_surface.getPopup(parent.xdg_surface, positioner);
+            slot.popup = popup;
+            popup.setListener(*Slot, on_popup, slot);
+            if (parent.layer_surface) |layer_surface| layer_surface.getPopup(popup);
+            slot.box = box;
+            slot.is_configured = false;
+            slot.is_dismissed = false;
+            slot.surface.?.commit();
+        }
+
+        /// Takes its role away and leaves the surface empty, ready for the next one.
+        fn close(slot: *Slot) void {
+            if (slot.popup) |popup| popup.destroy();
+            if (slot.xdg_surface) |xdg_surface| xdg_surface.destroy();
+            slot.popup = null;
+            slot.xdg_surface = null;
+            slot.serial = null;
+            slot.is_configured = false;
+            if (slot.has_buffer) {
+                const surface = slot.surface.?;
+                surface.attach(null, 0, 0);
+                surface.commit();
+                slot.has_buffer = false;
+            }
+        }
+
+        fn deinit(slot: *Slot) void {
+            slot.close();
+            if (slot.viewport) |viewport| viewport.destroy();
+            if (slot.surface) |surface| surface.destroy();
+            slot.* = .{};
+        }
+
+        fn on_xdg_surface(_: *xdg.Surface, event: xdg.Surface.Event, slot: *Slot) void {
+            switch (event) {
+                .configure => |configure| {
+                    slot.serial = configure.serial;
+                    slot.is_configured = true;
+                    slot.queue.?.push(now_ns(), .popups_changed);
+                },
+            }
+        }
+
+        /// Where the compositor put it does not matter: its input is turned back into the
+        /// coordinates of the window from its box, so it is clicked where the frame placed it.
+        fn on_popup(_: *xdg.Popup, event: xdg.Popup.Event, slot: *Slot) void {
+            switch (event) {
+                .configure => {},
+                // Its float is drawn in the window again, until it is asked for somewhere else.
+                .popup_done => {
+                    slot.is_dismissed = true;
+                    slot.is_configured = false;
+                    slot.queue.?.push(now_ns(), .popups_changed);
+                },
+            }
+        }
+    };
+
+    pub fn deinit(popups: *Popups) void {
+        for (&popups.slots) |*slot| slot.deinit();
+    }
+
+    /// Opens, moves and closes popups so that there is one in each box, in order.
+    pub fn show(popups: *Popups, parent: Parent, boxes: []const Box) !void {
+        assert(boxes.len <= popups_max);
+        for (&popups.slots, 0..) |*slot, index| {
+            if (index >= boxes.len) {
+                slot.close();
+                slot.is_dismissed = false;
+                continue;
+            }
+            const box = boxes[index];
+            const same = std.meta.eql(slot.box, box);
+            if (same and (slot.popup != null or slot.is_dismissed)) continue;
+            slot.close();
+            try slot.open(parent, box);
+        }
+    }
+
+    /// What may be done with a popup now.
+    pub fn state(popups: *const Popups, index: u32) State(*wl.Surface) {
+        const slot = &popups.slots[index];
+        if (slot.is_dismissed or slot.popup == null) return .none;
+        if (!slot.is_configured) return .waiting;
+        return .{ .ready = slot.surface.? };
+    }
+
+    /// What has to reach the screen with its next image. `drawn` is in pixels.
+    pub fn prepare(popups: *Popups, index: u32, drawn: Size) void {
+        const slot = &popups.slots[index];
+        assert(slot.is_configured);
+        if (slot.serial) |serial| slot.xdg_surface.?.ackConfigure(serial);
+        slot.serial = null;
+        if (slot.viewport) |viewport| {
+            const size = slot.box.size();
+            viewport.setDestination(@intCast(size.width), @intCast(size.height));
+            const width: wl.Fixed = .fromInt(@intCast(drawn.width));
+            const height: wl.Fixed = .fromInt(@intCast(drawn.height));
+            viewport.setSource(.fromInt(0), .fromInt(0), width, height);
+        }
+        slot.has_buffer = true;
+    }
+
+    /// Where a surface of a popup starts in the window, or null for any other surface.
+    pub fn corner_of(popups: *const Popups, surface: *wl.Surface) ?[2]i32 {
+        for (&popups.slots) |*slot| {
+            if (slot.surface != surface or slot.popup == null) continue;
+            return slot.box.corner();
+        }
+        return null;
+    }
+};
+
+test "popups: a box starts on whole units and holds all of what it shows" {
+    const box: Box = .{ .x = 10.5, .y = 3, .width = 20.25, .height = 0 };
+    try std.testing.expectEqual([2]i32{ 10, 3 }, box.corner());
+    try std.testing.expectEqual(Size{ .width = 21, .height = 1 }, box.size());
+    const far: Box = .{ .x = -1e30, .y = 1e30, .width = 5, .height = 5 };
+    try std.testing.expect(far.size().width >= 1);
+}

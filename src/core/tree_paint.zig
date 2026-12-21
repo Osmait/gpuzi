@@ -311,6 +311,9 @@ pub const Painter = struct {
     /// The scene has only the clip of the window.
     pub fn compose_floats(painter: *Painter, tree: *Tree) ?Refusal {
         assert(painter.target.clip_count == 1);
+        // Not even the window cuts it: it may be shown in a popup that goes past the window, and
+        // inside the window, the window is the edge of what is drawn anyway.
+        painter.target.clips[0] = .everywhere;
         var index: u32 = 0;
         while (index < painter.float_count) : (index += 1) {
             const float = painter.floats[index];

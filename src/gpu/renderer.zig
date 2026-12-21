@@ -14,6 +14,9 @@ const Upload = @import("glyphs.zig").Upload;
 const color_range = @import("device.zig").color_range;
 const create_pipeline = @import("pipeline.zig").create_pipeline;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
+const popups_max = @import("popups.zig").popups_max;
+/// Each popup draws in turns, as the window does, with its own resources (ADR 0038).
+pub const popup_slots = popups_max * frames_in_flight;
 const assert = stdx.assert;
 
 /// A frame that takes longer than this means that the GPU hangs.
@@ -38,6 +41,8 @@ pub const Target = struct {
     size: Size,
     /// The rest gets the background. Null when there is no rest.
     whole: ?Size = null,
+    /// Where the image starts in the scene, in whole pixels. A popup shows a part of it.
+    offset: [2]f32 = .{ 0, 0 },
     after: union(enum) {
         copy_to: vk.Buffer,
         present: struct { wait: vk.Semaphore, signal: vk.Semaphore },
@@ -60,6 +65,8 @@ pub const Renderer = struct {
     queries: vk.QueryPool = .null,
     textures: ?GlyphTextures = null,
     frames: [frames_in_flight]FrameResources = @splat(.{}),
+    /// The same for popups, which upload no glyphs and are not timed.
+    popup_frames: [popup_slots]FrameResources = @splat(.{}),
 
     pub const Options = struct { primitives_max: u32, glyphs: Glyphs.Limits };
 
@@ -83,7 +90,7 @@ pub const Renderer = struct {
             .p_push_constant_ranges = &.{.{
                 .stage_flags = .{ .vertex = true },
                 .offset = 0,
-                .size = @sizeOf([2]f32),
+                .size = @sizeOf([4]f32),
             }},
         }, null);
         renderer.pipeline = try create_pipeline(device, renderer.layout, format);
@@ -97,15 +104,21 @@ pub const Renderer = struct {
                 .query_count = timestamps_per_frame * frames_in_flight,
             }, null);
         }
-        for (&renderer.frames) |*frame| try renderer.init_frame(frame, options);
+        for (&renderer.frames) |*frame| try renderer.init_frame(frame, options, true);
+        for (&renderer.popup_frames) |*frame| try renderer.init_frame(frame, options, false);
         return renderer;
     }
 
-    fn init_frame(renderer: *Renderer, frame: *FrameResources, options: Options) !void {
+    fn init_frame(
+        renderer: *Renderer,
+        frame: *FrameResources,
+        options: Options,
+        uploads: bool,
+    ) !void {
         const device = renderer.device;
         const size = options.primitives_max * @sizeOf(scene.Primitive);
         frame.instances = try .init(device, size, .{ .vertex_buffer = true }, &instance_memory);
-        frame.staging = try .init(
+        if (uploads) frame.staging = try .init(
             device,
             options.glyphs.upload_bytes,
             .{ .transfer_src = true },
@@ -125,11 +138,11 @@ pub const Renderer = struct {
     /// the handles that are still null.
     pub fn deinit(renderer: *Renderer) void {
         const handle = renderer.device.handle;
-        for (&renderer.frames) |*frame| {
+        inline for (.{ &renderer.frames, &renderer.popup_frames }) |frames| for (frames) |*frame| {
             handle.destroyFence(frame.fence, null);
             frame.staging.deinit(renderer.device);
             frame.instances.deinit(renderer.device);
-        }
+        };
         handle.destroyQueryPool(renderer.queries, null);
         handle.destroyCommandPool(renderer.commands, null);
         handle.destroyPipeline(renderer.pipeline, null);
@@ -145,8 +158,40 @@ pub const Renderer = struct {
 
     /// The slot must be free: its previous frame was seen finished by `wait` or `is_finished`.
     pub fn draw(renderer: *Renderer, slot: u32, target: Target, content: Content) !void {
+        try renderer.draw_with(&renderer.frames[slot], slot, target, content);
+    }
+
+    /// After the frame of the window, whose glyphs it uses. The slot must be free.
+    pub fn draw_popup(
+        renderer: *Renderer,
+        slot: u32,
+        target: Target,
+        background: scene.Color,
+        primitives: []const scene.Primitive,
+    ) !void {
+        assert(renderer.textures.?.is_ready);
+        try renderer.draw_with(&renderer.popup_frames[slot], null, target, .{
+            .background = background,
+            .primitives = primitives,
+            .uploads = &.{},
+        });
+    }
+
+    /// Blocks until the last frame of a slot of a popup left the GPU.
+    pub fn wait_popup(renderer: *Renderer, slot: u32) !void {
+        try renderer.wait_fence(renderer.popup_frames[slot].fence);
+    }
+
+    /// Timed when it has a slot of the window.
+    fn draw_with(
+        renderer: *Renderer,
+        frame: *FrameResources,
+        timed: ?u32,
+        target: Target,
+        content: Content,
+    ) !void {
         assert(!target.size.is_empty());
-        const frame = &renderer.frames[slot];
+        assert(timed != null or content.uploads.len == 0);
         const bytes = std.mem.sliceAsBytes(content.primitives);
         assert(bytes.len <= frame.instances.bytes.len);
         @memcpy(frame.instances.bytes[0..bytes.len], bytes);
@@ -154,8 +199,9 @@ pub const Renderer = struct {
         const handle = renderer.device.handle;
         const command: vk.CommandBufferProxy = .init(frame.command.?, handle.wrapper);
         try command.beginCommandBuffer(&.{ .flags = .{ .one_time_submit = true } });
-        const query = slot * timestamps_per_frame;
-        if (renderer.queries != .null) {
+        const query = (timed orelse 0) * timestamps_per_frame;
+        const is_timed = renderer.queries != .null and timed != null;
+        if (is_timed) {
             command.resetQueryPool(renderer.queries, query, timestamps_per_frame);
             command.writeTimestamp2(.{ .top_of_pipe = true }, renderer.queries, query);
         }
@@ -168,7 +214,7 @@ pub const Renderer = struct {
             .copy_to => |buffer| copy_target(command, target, buffer),
             .present => prepare_present(command, target.image),
         }
-        if (renderer.queries != .null) {
+        if (is_timed) {
             command.writeTimestamp2(.{ .bottom_of_pipe = true }, renderer.queries, query + 1);
         }
         try command.endCommandBuffer();
@@ -200,7 +246,10 @@ pub const Renderer = struct {
                 .clear_value = .{ .color = .{ .float_32 = multiplied(background) } },
             }},
         });
-        const viewport: [2]f32 = .{ @floatFromInt(extent.width), @floatFromInt(extent.height) };
+        const width: f32 = @floatFromInt(extent.width);
+        const height: f32 = @floatFromInt(extent.height);
+        const viewport: [2]f32 = .{ width, height };
+        const constants: [4]f32 = .{ width, height, target.offset[0], target.offset[1] };
         command.setViewport(0, &.{.{
             .x = 0,
             .y = 0,
@@ -212,7 +261,7 @@ pub const Renderer = struct {
         command.setScissor(0, &.{area_of(extent)});
         if (count > 0) {
             const stage: vk.ShaderStageFlags = .{ .vertex = true };
-            command.pushConstants(renderer.layout, stage, 0, @sizeOf([2]f32), &viewport);
+            command.pushConstants(renderer.layout, stage, 0, @sizeOf([4]f32), &constants);
             command.bindVertexBuffers(0, &.{frame.instances.handle}, &.{0});
             command.bindPipeline(.graphics, renderer.pipeline);
             const sets = [_]vk.DescriptorSet{renderer.textures.?.set};
@@ -233,8 +282,11 @@ pub const Renderer = struct {
 
     /// Blocks. Only for shutting down and for drawing offscreen; a window asks `is_finished`.
     pub fn wait(renderer: *Renderer, slot: u32) !void {
+        try renderer.wait_fence(renderer.frames[slot].fence);
+    }
+
+    fn wait_fence(renderer: *Renderer, fence: vk.Fence) !void {
         const handle = renderer.device.handle;
-        const fence = renderer.frames[slot].fence;
         const result = try handle.waitForFences(&.{fence}, .true, wait_max_ns);
         if (result != .success) return error.GpuTimeout;
         try handle.resetFences(&.{fence});

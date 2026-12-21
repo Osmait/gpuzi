@@ -4,6 +4,9 @@ const std = @import("std");
 const stdx = @import("stdx");
 const assert = stdx.assert;
 
+/// Reads PNG files into pixels, with no memory of its own.
+pub const png = @import("png.zig");
+
 /// Deeper nesting than this in one window is a mistake in the app.
 pub const clip_depth_max = 32;
 
@@ -132,6 +135,10 @@ pub const Clip = extern struct {
     top: f32,
     right: f32,
     bottom: f32,
+
+    /// Cuts nothing that a window can show. Finite, so that scaling it stays a number.
+    pub const everywhere: Clip = .{ .left = -far, .top = -far, .right = far, .bottom = far };
+    const far: f32 = 1 << 24;
 
     fn from(rect: Rect) Clip {
         return .{
@@ -428,4 +435,8 @@ test "scene: what cannot be seen takes no place" {
     try scene.add_shadow(.{ .bounds = caster, .color = white, .blur = 3 });
     try std.testing.expectEqual(1, scene.items().len);
     scene.pop_clip();
+}
+
+test {
+    _ = png;
 }

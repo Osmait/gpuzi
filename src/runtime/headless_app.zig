@@ -22,6 +22,10 @@ pub const HeadlessApp = struct {
     content: scene.Scene,
     target: gpu.Recorder,
     geometry: platform.Geometry,
+    /// The window shows what floats in popups, as a compositor would.
+    has_popups: bool,
+    /// How many popups the last run opened.
+    popups_opened: u32 = 0,
     clipboard_memory: platform.ClipboardMemory,
     /// Nobody else has it, and it stays from one run to the next.
     kept: platform.MemoryClipboard = .{ .queue = undefined, .memory = undefined },
@@ -39,6 +43,7 @@ pub const HeadlessApp = struct {
         primitives_max: u32 = 32_768,
         /// The longest text that can be copied or pasted.
         clipboard_bytes_max: u32 = 1 << 20,
+        has_popups: bool = false,
     };
 
     pub fn init(allocator: std.mem.Allocator, options: Options) !HeadlessApp {
@@ -59,6 +64,7 @@ pub const HeadlessApp = struct {
             .content = content,
             .target = try .init(allocator, size, options.primitives_max, .{}),
             .geometry = geometry,
+            .has_popups = options.has_popups,
             .clipboard_memory = clipboard_memory,
         };
     }
@@ -82,10 +88,15 @@ pub const HeadlessApp = struct {
     pub fn run(app: *HeadlessApp, view: View, script: []const platform.Moment) !void {
         app.start(view);
         var window: platform.HeadlessWindow = undefined;
-        try window.init(&app.queue, .{ .geometry = app.geometry, .script = script });
+        try window.init(&app.queue, .{
+            .geometry = app.geometry,
+            .script = script,
+            .has_popups = app.has_popups,
+        });
         defer window.deinit();
         try app.drive(view, &window);
         app.writing = window.writing;
+        app.popups_opened = window.popups_opened;
     }
 
     /// Does again what was recorded, in an app that is as that one was when it started. The time

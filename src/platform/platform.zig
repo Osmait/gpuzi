@@ -31,6 +31,8 @@ pub const Message = @import("message.zig").Message;
 pub const Moment = @import("headless.zig").Moment;
 pub const Patience = @import("sources.zig").Patience;
 pub const Point = @import("input.zig").Point;
+pub const PopupBox = @import("popups.zig").Box;
+pub const PopupState = @import("popups.zig").State(*anyopaque);
 pub const Reset = @import("input.zig").Reset;
 pub const Selection = @import("clipboard.zig").Selection;
 pub const Size = @import("event.zig").Size;
@@ -41,10 +43,12 @@ pub const Writing = @import("writing.zig").Writing;
 pub const channels_max = @import("message.zig").channels_max;
 pub const coordinate_max = @import("input.zig").coordinate_max;
 pub const now_ns = @import("wayland.zig").now_ns;
+pub const popups_max = @import("popups.zig").popups_max;
 
 test {
     _ = @import("channels.zig");
     _ = @import("clipboard.zig");
+    _ = @import("popups.zig");
     _ = @import("font_finder.zig");
     _ = @import("event.zig");
     _ = @import("headless.zig");

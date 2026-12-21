@@ -19,6 +19,8 @@ pub const nodes_max = entities_max * elements_max;
 /// An element has a shadow, a box and the letters of a text at most.
 pub const primitives_max = nodes_max * (2 + text_model.letters_max);
 const none = layout.none;
+/// What a float is cut by, as `scene.Clip.everywhere`.
+const everywhere: f32 = 1 << 24;
 
 /// Elements go in the order in which they are described. The depth says which ones are inside.
 pub const Part = struct {
@@ -728,7 +730,7 @@ pub const Picture = struct {
             }
             count -= 1;
             if (picture.is_floating(stack[count].node) and float_count < floats.len) {
-                const float = picture.floating(stack[count], window_clip);
+                const float = picture.floating(stack[count]);
                 floats[float_count] = float;
                 picture.floats[float_count] = picture.float_place(float);
                 float_count += 1;
@@ -765,9 +767,8 @@ pub const Picture = struct {
         return count;
     }
 
-    /// What the view of a node that floats starts from: where the node is, and only the window
-    /// around it.
-    fn floating(picture: *const Picture, visit: Visit, window_clip: [4]f32) Visit {
+    /// What the view of a node that floats starts from: where the node is, and no clip at all.
+    fn floating(picture: *const Picture, visit: Visit) Visit {
         const rect = picture.engine.rects[visit.node];
         return .{
             .node = visit.node,
@@ -777,7 +778,7 @@ pub const Picture = struct {
                 visit.origin[1] + (visit.offset[1] + rect.y),
             },
             .offset = .{ 0, 0 },
-            .clip = window_clip,
+            .clip = .{ -everywhere, -everywhere, everywhere, everywhere },
             .clips = 1,
             .handler = null,
             .stop = visit.stop,

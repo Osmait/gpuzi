@@ -26,6 +26,7 @@ const Kind = enum(u8) {
     time_of_day = 5,
     time_passed = 6,
     composed = 7,
+    popups_changed = 8,
     pointer_entered = 16,
     pointer_moved = 17,
     pointer_left = 18,
@@ -160,7 +161,7 @@ pub const Recording = struct {
         recording.put(u64, time_ns - recording.time_last_ns);
         switch (event) {
             .geometry => |geometry| recording.put_geometry(geometry),
-            .frame_taken, .close_requested, .time_passed => {},
+            .frame_taken, .close_requested, .time_passed, .popups_changed => {},
             .clipboard => unreachable,
             .input => |input| recording.put_input(input),
             .message => |message| {
@@ -327,6 +328,7 @@ pub const Reader = struct {
             .turn_end => unreachable,
             .geometry => .{ .geometry = try reader.geometry() },
             .frame_taken => .frame_taken,
+            .popups_changed => .popups_changed,
             .close_requested => .close_requested,
             .time_passed => .time_passed,
             .time_of_day => .{ .time_of_day = try reader.int(u64) },

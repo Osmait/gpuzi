@@ -44,6 +44,9 @@ pub const Event = union(enum) {
     /// The compositor took the last frame and it is a good moment for another.
     frame_taken,
     close_requested,
+    /// The compositor placed or closed a popup, so the next frame draws it, or draws its float in
+    /// the window again.
+    popups_changed,
     /// A text that the app asked for, or why there is none. Recordings leave it out.
     clipboard: ClipboardAnswer,
     /// What an input method shows now, instead of what it showed before. Its bytes stay until
@@ -75,6 +78,7 @@ const Single = enum {
     geometry,
     frame_taken,
     close_requested,
+    popups_changed,
     clipboard,
     composed,
     reset,
@@ -150,6 +154,7 @@ pub const EventQueue = struct {
             },
             .frame_taken => queue.push_single(.frame_taken, .frame_taken),
             .close_requested => queue.push_single(.close_requested, .close_requested),
+            .popups_changed => queue.push_single(.popups_changed, .popups_changed),
             // With a place of its own: whoever asked waits for it, also after an overload.
             .clipboard => |answer| queue.push_single(.clipboard, .{ .clipboard = answer }),
             // Only the last one counts, wherever it waits: it says nothing of what is written.
@@ -284,7 +289,7 @@ pub const EventQueue = struct {
 
     fn keeps_room(queue: *const EventQueue, single: Single) bool {
         return switch (single) {
-            .geometry, .frame_taken, .close_requested => true,
+            .geometry, .frame_taken, .close_requested, .popups_changed => true,
             .clipboard, .composed, .reset => true,
             .time_of_day => queue.wanted.time_of_day,
             else => @backingInt(single) - @backingInt(Single.end_0) < queue.wanted.channels,
@@ -405,7 +410,7 @@ test "event queue: exactly full, one too many, and the room that was kept" {
 }
 
 test "event queue: a release always fits" {
-    var queue: EventQueue = try .init(std.testing.allocator, 15);
+    var queue: EventQueue = try .init(std.testing.allocator, 16);
     defer queue.deinit(std.testing.allocator);
     queue.push(0, .{ .input = .focus_gained });
     for (1..5) |code| queue.push(0, key_event(@intCast(code), .down));
@@ -476,11 +481,11 @@ test "event queue: lines have a share, and one too many is told once" {
 }
 
 test "event queue: the end of a channel always fits, and nothing undoes it" {
-    var queue: EventQueue = try .init(std.testing.allocator, 16);
+    var queue: EventQueue = try .init(std.testing.allocator, 17);
     defer queue.deinit(std.testing.allocator);
     queue.want(.{ .channels = 1 });
     queue.push(0, .{ .input = .focus_gained });
-    // Places for a press and its release, until only the seven that are kept are left.
+    // Places for a press and its release, until only the eight that are kept are left.
     for (1..5) |code| queue.push(0, key_event(@intCast(code), .down));
     try std.testing.expectEqual(null, queue.singles.get(.reset));
     try std.testing.expect(!queue.has_room_for_line(0));

@@ -8,6 +8,7 @@ const Button = @import("input.zig").Button;
 const EventQueue = @import("event.zig").EventQueue;
 const Input = @import("input.zig").Input;
 const Point = @import("input.zig").Point;
+const Popups = @import("popups.zig").Popups;
 const now_ns = @import("wayland.zig").now_ns;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
@@ -24,6 +25,10 @@ pub const Pointer = struct {
     chosen: stdx.PointerShape = .default,
     /// The serial of the last enter, while the pointer is over the window.
     entered: ?u32 = null,
+    /// Whose surfaces are part of the window too. Null until the window says so.
+    popups: ?*const Popups = null,
+    /// Where the surface under the pointer starts in the window.
+    offset: Point = .{ .x = 0, .y = 0 },
     /// What the wheel moved since the last `frame`. The two axes arrive one after the other.
     scrolled: Point = .{ .x = 0, .y = 0 },
     /// Set by a callback, which cannot return an error.
@@ -55,14 +60,20 @@ pub const Pointer = struct {
                 pointer.entered = enter.serial;
                 const chosen = wayland_shape(pointer.chosen);
                 if (pointer.shape) |shape| shape.setShape(enter.serial, chosen);
-                pointer.push(.{ .pointer_entered = point_of(enter.surface_x, enter.surface_y) });
+                pointer.offset = .{ .x = 0, .y = 0 };
+                const popups = pointer.popups;
+                if (enter.surface) |surface| if (popups) |some| if (some.corner_of(surface)) |at| {
+                    pointer.offset = .{ .x = @floatFromInt(at[0]), .y = @floatFromInt(at[1]) };
+                };
+                const point = pointer.point_of(enter.surface_x, enter.surface_y);
+                pointer.push(.{ .pointer_entered = point });
             },
             .leave => {
                 pointer.entered = null;
                 pointer.push(.pointer_left);
             },
             .motion => |motion| pointer.push(.{
-                .pointer_moved = point_of(motion.surface_x, motion.surface_y),
+                .pointer_moved = pointer.point_of(motion.surface_x, motion.surface_y),
             }),
             .button => |button| {
                 pointer.serial.* = button.serial;
@@ -99,12 +110,13 @@ pub const Pointer = struct {
     fn push(pointer: *Pointer, input: Input) void {
         pointer.queue.push(now_ns(), .{ .input = input });
     }
-};
 
-/// Wayland speaks in units of the app already, so the scale does not matter here.
-fn point_of(x: wl.Fixed, y: wl.Fixed) Point {
-    return .{ .x = length_of(x), .y = length_of(y) };
-}
+    /// In the coordinates of the window, also over a popup. Wayland speaks in units of the app
+    /// already, so the scale does not matter here.
+    fn point_of(pointer: *const Pointer, x: wl.Fixed, y: wl.Fixed) Point {
+        return .{ .x = pointer.offset.x + length_of(x), .y = pointer.offset.y + length_of(y) };
+    }
+};
 
 fn length_of(value: wl.Fixed) f32 {
     return @floatCast(value.toDouble());

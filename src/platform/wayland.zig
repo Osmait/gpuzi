@@ -13,6 +13,9 @@ const Layer = @import("layer.zig").Layer;
 const Outputs = @import("layer.zig").Outputs;
 const Patience = @import("sources.zig").Patience;
 const PollList = @import("poll_list.zig").PollList;
+const Popups = @import("popups.zig").Popups;
+const PopupBox = @import("popups.zig").Box;
+const PopupState = @import("popups.zig").State(*anyopaque);
 const Seat = @import("seat.zig").Seat;
 const Size = @import("event.zig").Size;
 const create_layer_surface = @import("layer.zig").create_surface;
@@ -59,6 +62,8 @@ pub const WaylandWindow = struct {
     /// Only while the one with the wanted name is looked for.
     outputs: ?Outputs = null,
     frame: ?*wl.Callback = null,
+    /// What floats, in surfaces of its own (ADR 0038).
+    popups: Popups = .{},
 
     /// In units of the app.
     size: Size,
@@ -179,6 +184,7 @@ pub const WaylandWindow = struct {
         window.person = @as(Seat, undefined);
         const person = &window.person.?;
         person.init(window.queue, seat, window.shapes);
+        person.pointer.popups = &window.popups;
         if (window.text_inputs) |manager| {
             const object = try manager.getTextInput(seat);
             window.method = .{ .queue = window.queue, .object = object };
@@ -202,6 +208,7 @@ pub const WaylandWindow = struct {
     /// Also cleans up an `init` that stopped half way. The inside goes before the outside.
     pub fn deinit(window: *WaylandWindow) void {
         if (window.frame) |frame| frame.destroy();
+        window.popups.deinit();
         if (window.clipboard) |*clipboard| clipboard.deinit();
         if (window.method) |*method| method.deinit();
         if (window.person) |*person| person.deinit();
@@ -322,6 +329,35 @@ pub const WaylandWindow = struct {
             show_part(viewport, part.*);
         };
         window.surface.?.commit();
+    }
+
+    /// One popup in each box, in order, and none after them. A popup the compositor refused or
+    /// closed is not ready, and what it would show is drawn in the window.
+    pub fn show_popups(window: *WaylandWindow, boxes: []const PopupBox) !void {
+        if (boxes.len == 0 and window.popups.slots[0].popup == null) return;
+        try window.popups.show(.{
+            .compositor = window.compositor.?,
+            .wm_base = window.wm_base orelse return error.XdgShellMissing,
+            // A scale is useless without a way to say the real size, as for the window.
+            .viewporter = if (window.viewport != null) window.viewporter else null,
+            .xdg_surface = window.xdg_surface,
+            .layer_surface = window.layer_surface,
+            .window = window.size,
+            .queue = window.queue,
+        }, boxes);
+    }
+
+    pub fn popup_state(window: *const WaylandWindow, index: u32) PopupState {
+        return switch (window.popups.state(index)) {
+            .ready => |surface| .{ .ready = surface },
+            .waiting => .waiting,
+            .none => .none,
+        };
+    }
+
+    /// What has to reach the screen with the next image of a popup, which is `drawn` pixels.
+    pub fn prepare_popup(window: *WaylandWindow, index: u32, drawn: Size) void {
+        window.popups.prepare(index, drawn);
     }
 
     /// Where somebody writes, for the input method. Null when nobody does.

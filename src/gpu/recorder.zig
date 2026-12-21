@@ -8,9 +8,19 @@ const Bitmap = @import("glyphs.zig").Bitmap;
 const Frame = @import("frame_schedule.zig").Frame;
 const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
 const Glyphs = @import("glyphs.zig").Glyphs;
+const PopupDraw = @import("popups.zig").PopupDraw;
 const Size = @import("frame_schedule.zig").Size;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
+const popups_max = @import("popups.zig").popups_max;
 const assert = stdx.assert;
+
+pub const PopupShown = struct {
+    size: Size = .{ .width = 0, .height = 0 },
+    offset: [2]f32 = .{ 0, 0 },
+    count: u32 = 0,
+    /// Of the bytes of what it drew, which is not kept.
+    digest: u64 = 0,
+};
 
 pub const Recorder = struct {
     schedule: FrameSchedule,
@@ -21,6 +31,9 @@ pub const Recorder = struct {
     staging: []u8,
     count: u32 = 0,
     size: Size = .{ .width = 0, .height = 0 },
+    /// The last thing drawn in each popup.
+    popups: [popups_max]PopupShown = @splat(.{}),
+    popup_draw_count: u32 = 0,
     frame_count: u32 = 0,
     recovery_count: u32 = 0,
     /// What goes wrong with the next frames, and with how many.
@@ -165,6 +178,21 @@ pub const Recorder = struct {
         recorder.schedule.rendered(frame.slot);
         recorder.glyphs.rendered(frame.slot);
         recorder.schedule.released(frame.swapchain);
+    }
+
+    /// Notes what a popup would show. Each one is drawn after the frame of the window.
+    pub fn draw_popup(recorder: *Recorder, index: u32, content: PopupDraw) !bool {
+        assert(index < popups_max);
+        assert(!content.size.is_empty());
+        try recorder.glyphs.check_submitted(content.primitives);
+        recorder.popups[index] = .{
+            .size = content.size,
+            .offset = content.offset,
+            .count = @intCast(content.primitives.len),
+            .digest = std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(content.primitives)),
+        };
+        recorder.popup_draw_count += 1;
+        return true;
     }
 
     pub fn take_duration_ns(_: *Recorder) ?u64 {

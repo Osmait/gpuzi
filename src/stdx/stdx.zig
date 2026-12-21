@@ -12,6 +12,7 @@ pub const Stroke = @import("stroke.zig").Stroke;
 pub const Symbol = @import("stroke.zig").Symbol;
 pub const assert = @import("assert.zig").assert;
 pub const fitting = @import("composed.zig").fitting;
+pub const zlib = @import("zlib.zig");
 
 test {
     _ = @import("assert.zig");
@@ -22,4 +23,5 @@ test {
     _ = @import("pool.zig");
     _ = @import("prng.zig");
     _ = @import("stroke.zig");
+    _ = @import("zlib.zig");
 }

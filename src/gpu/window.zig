@@ -12,6 +12,9 @@ const Device = @import("device.zig").Device;
 const Frame = @import("frame_schedule.zig").Frame;
 const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
 const Glyphs = @import("glyphs.zig").Glyphs;
+const Popup = @import("popups.zig").Popup;
+const PopupDraw = @import("popups.zig").PopupDraw;
+const popups_max = @import("popups.zig").popups_max;
 const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("frame_schedule.zig").Size;
 const color_range = @import("device.zig").color_range;
@@ -61,6 +64,8 @@ pub const Window = struct {
     swapchains: [swapchains_max]Swapchain = @splat(.{}),
     acquired: [frames_in_flight]vk.Semaphore = @splat(.null),
     durations: [frames_in_flight]?u64 = @splat(null),
+    /// Each one is drawn after a frame of the window (ADR 0038).
+    popups: [popups_max]Popup = @splat(.{}),
 
     pub const Options = struct {
         /// The `wl_surface`. It must outlive the window.
@@ -124,6 +129,7 @@ pub const Window = struct {
         handle.deviceWaitIdle() catch {};
         window.wait_released();
         for (&window.swapchains) |*swapchain| window.destroy_swapchain(swapchain);
+        for (&window.popups) |*popup| popup.destroy(window.device);
         for (&window.acquired) |*semaphore| {
             handle.destroySemaphore(semaphore.*, null);
             semaphore.* = .null;
@@ -290,6 +296,20 @@ pub const Window = struct {
             else => return failure,
         };
         return true;
+    }
+
+    /// Draws a popup after a frame that `finish` accepted. Returns false when it keeps the last
+    /// image it showed, which the next frame draws again.
+    pub fn draw_popup(window: *Window, index: u32, content: PopupDraw) !bool {
+        assert(index < popups_max);
+        if (window.schedule.lost) return false;
+        const popup = &window.popups[index];
+        const renderer = &window.renderer.?;
+        return popup.draw(window.device, renderer, index, window.format, content) catch |failure| {
+            if (!is_lost(failure)) return failure;
+            window.schedule.device_lost();
+            return false;
+        };
     }
 
     /// Whether the GPU still works on a frame. While it does, ask `check` from time to time.

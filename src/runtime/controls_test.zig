@@ -5,6 +5,7 @@ const std = @import("std");
 const core = @import("core");
 const elements = @import("elements");
 const files = @import("test_fonts");
+const gpu = @import("gpu");
 const platform = @import("platform");
 const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
@@ -345,4 +346,35 @@ test "controls: a select opens its list with the mouse, over the rest, and a cli
     try expect_equal(0, case.page_state().pressed);
     try case.click(10, 11);
     try expect_equal(1, case.page_state().pressed);
+}
+
+test "controls: with popups, the list of a select is drawn in one and not in the window" {
+    var case: Case = try .init();
+    defer case.deinit();
+    case.app.has_popups = true;
+    try case.run(&.{.{ .pointer_entered = .{ .x = 20, .y = select_y } }});
+    const closed = case.app.target.count;
+    try case.click(20, select_y);
+    try expect_equal(1, case.app.popups_opened);
+    try expect_equal(closed, case.app.target.count);
+    // Under the select, as wide as it, with 4 around three options of 22.
+    const popup = case.app.target.popups[0];
+    try expect_equal([2]f32{ 0, 152 + 22 }, popup.offset);
+    try expect_equal(gpu.Size{ .width = 80, .height = 4 + 3 * 22 + 4 }, popup.size);
+    try std.testing.expect(popup.count > 0);
+    // Its input comes in the coordinates of the window.
+    try case.click(20, option_y(1));
+    try expect_equal(1, select_state(&case).chosen);
+    try expect_equal(null, select_state(&case).list);
+}
+
+test "controls: what floats closes when the window loses the focus" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&.{.{ .pointer_entered = .{ .x = 20, .y = select_y } }});
+    try case.click(20, select_y);
+    try std.testing.expect(select_state(&case).list != null);
+    try case.run(&.{.focus_lost});
+    try expect_equal(null, select_state(&case).list);
+    try expect_equal(0, select_state(&case).chosen);
 }

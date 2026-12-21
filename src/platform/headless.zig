@@ -8,6 +8,9 @@ const EventQueue = @import("event.zig").EventQueue;
 const Geometry = @import("event.zig").Geometry;
 const Size = @import("event.zig").Size;
 const Patience = @import("sources.zig").Patience;
+const PopupBox = @import("popups.zig").Box;
+const PopupState = @import("popups.zig").State(*anyopaque);
+const popups_max = @import("popups.zig").popups_max;
 const Writing = @import("writing.zig").Writing;
 const assert = stdx.assert;
 
@@ -34,11 +37,29 @@ pub const HeadlessWindow = struct {
     pointer_shape: stdx.PointerShape = .default,
     /// How many times the shape was asked for, as a compositor would hear it.
     pointer_changes: u32 = 0,
+    /// Without them every float stays in the window.
+    has_popups: bool,
+    /// The popups that are open, and whether the compositor placed each one already.
+    popups: [popups_max]PopupBox = undefined,
+    popups_placed: [popups_max]bool = @splat(false),
+    popup_count: u32 = 0,
+    /// How many were opened in all.
+    popups_opened: u32 = 0,
 
-    pub const Options = struct { geometry: Geometry, script: []const Moment };
+    pub const Options = struct {
+        geometry: Geometry,
+        script: []const Moment,
+        /// The compositor places each one by the next return of `wait`.
+        has_popups: bool = false,
+    };
 
     pub fn init(window: *HeadlessWindow, queue: *EventQueue, options: Options) !void {
-        window.* = .{ .queue = queue, .script = options.script, .start = options.geometry };
+        window.* = .{
+            .queue = queue,
+            .script = options.script,
+            .start = options.geometry,
+            .has_popups = options.has_popups,
+        };
         queue.push(0, .{ .geometry = options.geometry });
     }
 
@@ -61,6 +82,10 @@ pub const HeadlessWindow = struct {
         if (window.frame_pending) {
             window.frame_pending = false;
             window.queue.push(window.now_ns, .frame_taken);
+        }
+        if (!std.mem.allEqual(bool, window.popups_placed[0..window.popup_count], true)) {
+            @memset(window.popups_placed[0..window.popup_count], true);
+            window.queue.push(window.now_ns, .popups_changed);
         }
         if (window.ends_before_the_next(patience)) |deadline_ns| {
             window.now_ns = @max(window.now_ns, deadline_ns);
@@ -95,6 +120,31 @@ pub const HeadlessWindow = struct {
 
     pub fn tell_writing(window: *HeadlessWindow, writing: ?Writing) void {
         window.writing = writing;
+    }
+
+    /// Opens one popup for each box, and closes the rest, as `WaylandWindow.show_popups` does.
+    pub fn show_popups(window: *HeadlessWindow, boxes: []const PopupBox) !void {
+        assert(boxes.len <= popups_max);
+        if (!window.has_popups) return;
+        for (boxes, 0..) |box, index| {
+            const is_open = index < window.popup_count and
+                std.meta.eql(window.popups[index], box);
+            if (is_open) continue;
+            window.popups[index] = box;
+            window.popups_placed[index] = false;
+            window.popups_opened += 1;
+        }
+        window.popup_count = @intCast(boxes.len);
+    }
+
+    pub fn popup_state(window: *HeadlessWindow, index: u32) PopupState {
+        if (index >= window.popup_count) return .none;
+        if (!window.popups_placed[index]) return .waiting;
+        return .{ .ready = &window.popups[index] };
+    }
+
+    pub fn prepare_popup(window: *HeadlessWindow, index: u32, _: Size) void {
+        assert(window.popups_placed[index]);
     }
 
     pub fn tell_pointer(window: *HeadlessWindow, shape: stdx.PointerShape) void {

@@ -581,7 +581,7 @@ test "frame: a turned element turns its box and its shadow, and nothing else" {
     try testing.expectEqual(0, items[2].parameters[2]);
 }
 
-test "frame: what floats is painted over the rest, is clicked first, and only the window cuts it" {
+test "frame: what floats is painted over the rest, is clicked first, and nothing cuts it" {
     var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
     defer frame.deinit(testing.allocator);
     var content: Content = .{};
@@ -612,7 +612,8 @@ test "frame: what floats is painted over the rest, is clicked first, and only th
     try testing.expectEqual(2, items.len);
     try testing.expectEqual(blue, items[0].color);
     try testing.expectEqual(red, items[1].color);
-    try testing.expectEqual(100, items[1].clip.right);
+    // Not even the window cuts it, because a popup may show it past the window.
+    try testing.expectEqual(1 << 24, items[1].clip.right);
     try testing.expectEqual(7, frame.resolve(40, 15).?.argument);
     try testing.expectEqual(2, frame.resolve(40, 45).?.argument);
     // A press on it closes nothing, and one anywhere else tells it.

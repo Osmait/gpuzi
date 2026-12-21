@@ -81,7 +81,9 @@ const shots_count = submitted_max + 1;
 /// One for each shot, one for the last frame built and one to write the next one.
 const lists_count = shots_count + 2;
 
-const Float = struct { box: scene.Rect, on_outside: ?Handler };
+/// A view that floats in the scene: where it is, in units of the app, where its primitives start,
+/// and who is told of a press outside of it.
+pub const Float = struct { box: scene.Rect, first: u32, on_outside: ?Handler };
 
 /// The views that floated in a frame that a press fell outside of.
 pub const Outside = struct {
@@ -665,23 +667,34 @@ pub const Frame = struct {
         return null;
     }
 
+    /// The views that float in `scene`, in the order of their primitives, which are after all the
+    /// others. One ends where the next one starts.
+    pub fn floats_in_scene(frame: *const Frame) []const Float {
+        return frame.float_places[0..frame.float_count];
+    }
+
+    /// Who is told of a press anywhere, when the window loses the focus.
+    pub fn every_float(frame: *const Frame) Outside {
+        var outside: Outside = .{};
+        const shot = frame.presented() orelse return outside;
+        for (shot.floats[0..shot.float_count]) |float| {
+            outside.handlers[outside.count] = float.on_outside orelse continue;
+            outside.count += 1;
+        }
+        return outside;
+    }
+
     /// Who is told of a press at this point, in what the user is looking at: when there are views
     /// that float, and it is outside of all of them, the elements that float them.
     pub fn outside_floats(frame: *const Frame, x: f32, y: f32) Outside {
-        var outside: Outside = .{};
-        const shot = frame.presented() orelse return outside;
+        const shot = frame.presented() orelse return .{};
         for (shot.floats[0..shot.float_count]) |float| {
             const box = float.box;
             const inside = x >= box.x and x < box.x + box.width and
                 y >= box.y and y < box.y + box.height;
             if (inside) return .{};
         }
-        for (shot.floats[0..shot.float_count]) |float| {
-            const handler = float.on_outside orelse continue;
-            outside.handlers[outside.count] = handler;
-            outside.count += 1;
-        }
-        return outside;
+        return frame.every_float();
     }
 
     fn place_floats(frame: *Frame) void {
@@ -702,6 +715,7 @@ pub const Frame = struct {
             }
             frame.float_places[index] = .{
                 .box = box,
+                .first = view.place.primitive_first,
                 .on_outside = tree.nodes.items(.on_click)[view.mount],
             };
         }

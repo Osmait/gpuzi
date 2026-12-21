@@ -77,6 +77,9 @@ pub const View = struct {
     composed: ?*const fn (*anyopaque, stdx.Composed) Reaction = null,
     /// Where somebody writes now, for the input method. Null when nobody does.
     writing: ?*const fn (*anyopaque) ?platform.Writing = null,
+    /// The floats of the last `draw`, which a window with popups shows in them. Returns how many
+    /// it wrote. Null when nothing floats.
+    floats: ?*const fn (*anyopaque, *[platform.popups_max]Float) u32 = null,
     /// The shape of the pointer over what is under it now. Null for the arrow everywhere.
     pointer_shape: ?*const fn (*anyopaque) stdx.PointerShape = null,
     /// Called before anything else when the app starts to run, with what copies and pastes.
@@ -98,6 +101,15 @@ pub const Timers = struct {
 };
 
 pub const Times = struct { cpu_ns: u64, gpu_ns: ?u64 };
+
+/// A view that floats in the last scene that `draw` wrote (ADR 0038).
+pub const Float = struct {
+    /// In units of the app.
+    box: platform.PopupBox,
+    /// Its primitives in the scene. The ones of the floats are after all the others.
+    first: u32,
+    count: u32,
+};
 
 pub fn Loop(comptime Window: type, comptime Target: type) type {
     return struct {
@@ -122,6 +134,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         frame_pending: bool = false,
         /// The compositor also answers for a frame that was lost, and that is not news.
         pending_is_lost: bool = false,
+        /// The compositor closed a popup by itself. Until nothing floats, floats stay in the
+        /// window, instead of opening and closing again at each change (ADR 0038).
+        popups_refused: bool = false,
         /// The pending one took the place of another, so it stays until it is shown (ADR 0032).
         pending_replaced: bool = false,
         /// A key or a button changed something that no frame shows yet.
@@ -216,6 +231,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     if (!loop.pending_is_lost) loop.tell(view, .taken);
                 },
                 .close_requested => loop.closing = true,
+                .popups_changed => loop.needs_frame = true,
                 .clipboard => |answer| {
                     const hear = view.clipboard orelse return;
                     if (hear(view.context, answer) == .changed) loop.needs_frame = true;
@@ -266,18 +282,74 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             try loop.window.prepare_commit(.{ .width = drawn.width, .height = drawn.height });
             loop.frame_pending = true;
             const items = loop.content.items();
-            const shown = try loop.target.finish(started, loop.background, items);
+            var floats: [platform.popups_max]Float = undefined;
+            const float_count = try loop.place_floats(view, &floats);
+            const in_window = if (float_count > 0) floats[0].first else items.len;
+            const shown = try loop.target.finish(started, loop.background, items[0..in_window]);
             loop.pending_is_lost = !shown;
             if (!shown) {
                 loop.window.commit();
                 loop.tell(view, .lost);
             }
+            if (shown) try loop.draw_popups(floats[0..float_count], items);
             loop.needs_frame = wish == .animate or !shown;
             if (loop.on_frame) |on_frame| on_frame(.{
                 .cpu_ns = loop.clock() - begin_ns,
                 .gpu_ns = loop.target.take_duration_ns(),
             });
             return if (shown) .shown else .lost;
+        }
+
+        /// Asks the window for a popup for each float. Returns how many floats the popups take:
+        /// all of them, or none, and then they are drawn in the window.
+        fn place_floats(loop: *Self, view: View, floats: *[platform.popups_max]Float) !u32 {
+            if (comptime !@hasDecl(Window, "show_popups")) return 0;
+            const count = if (view.floats) |floats_of| floats_of(view.context, floats) else 0;
+            assert(count <= platform.popups_max);
+            if (count == 0) loop.popups_refused = false;
+            if (loop.popups_refused) return 0;
+            var boxes: [platform.popups_max]platform.PopupBox = undefined;
+            for (floats[0..count], boxes[0..count]) |float, *box| box.* = float.box;
+            try loop.window.show_popups(boxes[0..count]);
+            for (0..count) |index| {
+                if (loop.window.popup_state(@intCast(index)) != .none) continue;
+                // The compositor closed one by itself, so none of them is shown in a popup.
+                try loop.window.show_popups(&.{});
+                loop.popups_refused = true;
+                return 0;
+            }
+            return count;
+        }
+
+        /// After the frame of the window. A popup that waits for the compositor shows nothing yet.
+        fn draw_popups(loop: *Self, floats: []const Float, items: []const scene.Primitive) !void {
+            if (comptime !@hasDecl(Window, "show_popups")) return;
+            const scale = @as(f32, @floatFromInt(loop.geometry.scale_120)) / 120;
+            for (floats, 0..) |float, index| {
+                const surface = switch (loop.window.popup_state(@intCast(index))) {
+                    .ready => |surface| surface,
+                    .waiting, .none => continue,
+                };
+                const size = float.box.size();
+                const corner = float.box.corner();
+                const pixels: gpu.Size = .{
+                    .width = @intFromFloat(@ceil(@as(f32, @floatFromInt(size.width)) * scale)),
+                    .height = @intFromFloat(@ceil(@as(f32, @floatFromInt(size.height)) * scale)),
+                };
+                loop.window.prepare_popup(@intCast(index), .{
+                    .width = pixels.width,
+                    .height = pixels.height,
+                });
+                _ = try loop.target.draw_popup(@intCast(index), .{
+                    .surface = surface,
+                    .size = pixels,
+                    .offset = .{
+                        @round(@as(f32, @floatFromInt(corner[0])) * scale),
+                        @round(@as(f32, @floatFromInt(corner[1])) * scale),
+                    },
+                    .primitives = items[float.first..][0..float.count],
+                });
+            }
         }
 
         /// A new frame takes the place of the one that waits, which no longer counts.

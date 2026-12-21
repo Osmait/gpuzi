@@ -78,6 +78,8 @@ const Offer = union(enum) {
     geometry: platform.Geometry,
     frame_taken,
     close,
+    /// The compositor placed or closed a popup.
+    popups,
     enter: Place,
     move: Place,
     leave,
@@ -111,6 +113,7 @@ const Waiting = struct {
         geometry: platform.Geometry,
         frame_taken,
         close,
+        popups,
         paste: platform.ClipboardAnswer,
         compose: stdx.Composed,
         input: platform.Input,
@@ -478,7 +481,8 @@ pub const QueueSystem = struct {
 
     fn random_offer(prng: *stdx.Prng) Offer {
         if (prng.chance(25)) return random_message(prng);
-        return switch (prng.below(108)) {
+        return switch (prng.below(110)) {
+            108...109 => .popups,
             102...104 => .{ .compose = @intCast(prng.below(letters.len + 1)) },
             105...107 => .{ .write = @intCast(prng.below(letters.len + 1)) },
             100...101 => .{ .paste = @intCast(prng.below(letters.len + 1)) },
@@ -603,6 +607,7 @@ pub const QueueSystem = struct {
                 } });
             },
             .frame_taken => try system.expect_single(arena, .frame_taken),
+            .popups => try system.expect_single(arena, .popups),
             .close => {
                 if (system.room_left() == 0) system.note(.closed_when_full);
                 try system.expect_single(arena, .close);
@@ -695,6 +700,7 @@ pub const QueueSystem = struct {
         return .{ .input = switch (offer) {
             .geometry => |geometry| return .{ .geometry = geometry },
             .frame_taken => return .frame_taken,
+            .popups => return .popups_changed,
             .close => return .close_requested,
             .paste => |size| return .{ .clipboard = .{
                 .from = if (size % 2 == 0) .clipboard else .primary,
@@ -785,7 +791,7 @@ pub const QueueSystem = struct {
                 .pointer = place.expected(),
                 .focused = true,
             } },
-            .geometry, .frame_taken, .close, .paste, .compose => unreachable,
+            .geometry, .frame_taken, .close, .popups, .paste, .compose => unreachable,
             .line, .lost, .closed, .time_of_day, .time_passed => unreachable,
         }
     }
@@ -903,14 +909,14 @@ pub const QueueSystem = struct {
     }
 
     /// Places that nobody took and that are not kept for a release, the size, the frame, the
-    /// close, the paste, what is composed and the reset, nor for the end of a channel and the time
-    /// of day. Below zero when one of those would have to give up its place.
+    /// close, the popups, the paste, what is composed and the reset, nor for the end of a channel
+    /// and the time of day. Below zero when one of those would have to give up its place.
     fn room_left(system: *const QueueSystem) i64 {
-        var kept: u64 = system.held.count() + 6 + system.options.channels;
+        var kept: u64 = system.held.count() + 7 + system.options.channels;
         kept += @intFromBool(system.options.time_of_day);
         for (system.waiting.items) |other| {
             const is_single = switch (other.what) {
-                .geometry, .frame_taken, .close, .paste, .compose => true,
+                .geometry, .frame_taken, .close, .popups, .paste, .compose => true,
                 .end, .time_of_day => true,
                 .input => |input| input == .reset,
                 .line, .time_passed => false,
@@ -1008,6 +1014,7 @@ pub const QueueSystem = struct {
                     system.pending_replaced = false;
                 },
                 .close => system.closed = true,
+                .popups => system.needs_frame = true,
                 .time_passed => {},
                 .input, .paste, .compose, .line, .end, .time_of_day => {
                     if (heard_count == heard.len) return error.InputNotTold;

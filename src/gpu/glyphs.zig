@@ -277,6 +277,16 @@ pub const Glyphs = struct {
     /// own size. Otherwise somebody kept an old place, which may belong to another glyph now.
     pub fn check_drawn(glyphs: *const Glyphs, content: []const scene.Primitive) !void {
         assert(glyphs.is_building);
+        try glyphs.check_in_frame(content);
+    }
+
+    /// The same for what a popup draws after the frame of its window was submitted.
+    pub fn check_submitted(glyphs: *const Glyphs, content: []const scene.Primitive) !void {
+        assert(!glyphs.is_building);
+        try glyphs.check_in_frame(content);
+    }
+
+    fn check_in_frame(glyphs: *const Glyphs, content: []const scene.Primitive) !void {
         for (content) |primitive| {
             const atlas = switch (primitive.kind) {
                 .rectangle, .shadow => continue,

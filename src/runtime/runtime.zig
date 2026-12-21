@@ -13,6 +13,7 @@ pub const Channels = platform.Channels;
 pub const Clipboard = platform.Clipboard;
 pub const ClipboardAnswer = platform.ClipboardAnswer;
 pub const Composed = @import("stdx").Composed;
+pub const Float = @import("loop.zig").Float;
 pub const FontFamily = @import("app_fonts.zig").Family;
 pub const FontOptions = @import("app_fonts.zig").Options;
 pub const Frame = @import("loop.zig").Frame;

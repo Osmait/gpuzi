@@ -351,7 +351,10 @@
             "test.runtime.controls: a select opens its list with the mouse, over the rest, and a click chooses",
             "golden.controls",
         } } },
-        .{ .id = "U3", .verification = .{ .pending = .{ .phase = 6, .checks = .{"simulation.popup"} } } },
+        .{ .id = "U3", .verification = .{ .automatic = .{
+            "simulation.popup",
+            "test.runtime.controls: with popups, the list of a select is drawn in one and not in the window",
+        } } },
         .{ .id = "U4", .verification = .{ .automatic = .{
             "test.runtime.ui: the pointer takes the shape of what is under it, and nothing is drawn for it",
         } } },

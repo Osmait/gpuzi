@@ -46,6 +46,7 @@ pub fn build(b: *std.Build) void {
     harness.add_simulation();
     harness.add_faults();
     harness.add_golden();
+    harness.add_images();
     harness.add_taffy();
     harness.add_unicode();
     harness.add_example_checks();
@@ -88,6 +89,11 @@ fn add_examples(
             .name = "search",
             .root = "examples/search.zig",
             .help = "Open the search tool of phase 4, over 3,000 records",
+        },
+        .{
+            .name = "gallery",
+            .root = "examples/gallery.zig",
+            .help = "Open the controls of phase 6, with a select whose list is a popup",
         },
     };
     for (examples) |each| {
@@ -684,6 +690,19 @@ const Harness = struct {
         run.addPassthruArgs();
         const help = "Compare with the reference images: -- check tests/golden --device software";
         b.step("golden", help).dependOn(&run.step);
+    }
+
+    /// The decoder of PNG against files of every kind, and damaged copies of them.
+    fn add_images(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const module = harness.create_module(b.path("tests/images/images.zig"), .safe, imports);
+        const ledger = harness.create_module(b.path("tools/ledger.zig"), .safe, &.{});
+        module.addImport("ledger", ledger);
+        const images = b.addExecutable(.{ .name = "images", .root_module = module });
+        const check = run_here(b, images);
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("images"));
     }
 
     fn create_golden(harness: *Harness, optimize: Optimize) *Module {

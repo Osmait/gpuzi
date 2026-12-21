@@ -500,7 +500,8 @@ pub const OutsideSystem = struct {
                 const key: platform.Key = @fromBackingInt(@as(u32, @intCast(code)));
                 const input: platform.Input = .{ .key_pressed = .{ .key = key } };
                 app.queue.push(app.window.now_ns, .{ .input = input });
-                if (app.queue.count + 8 > app.queue.entries.len) system.note(.queue_was_full);
+                // Each kind of event that keeps a place has one, so the keys fill only the rest.
+                if (app.queue.count + 9 > app.queue.entries.len) system.note(.queue_was_full);
             },
             .turn => |piece| try system.turn(piece),
             .settle => try system.settle(),

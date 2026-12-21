@@ -1,6 +1,7 @@
 #version 460
 // One quad per instance. The fields are those of `scene.Primitive`, in the same order.
-layout(push_constant) uniform Constants { vec2 viewport; };
+// The image may start somewhere in the scene, as the one of a popup does.
+layout(push_constant) uniform Constants { vec2 viewport; vec2 offset; };
 layout(location = 0) in vec4 bounds;
 layout(location = 1) in vec4 clip;
 layout(location = 2) in vec4 parameters;
@@ -48,10 +49,10 @@ void main() {
         float sine = sin(parameters.z);
         local = vec2(cosine * local.x + sine * local.y, cosine * local.y - sine * local.x);
     }
-    clip_out = clip;
+    clip_out = clip - offset.xyxy;
     parameters_out = parameters;
     color_out = color;
     border_color_out = border_color;
     kind_out = kind;
-    gl_Position = vec4(position / viewport * 2.0 - 1.0, 0.0, 1.0);
+    gl_Position = vec4((position - offset) / viewport * 2.0 - 1.0, 0.0, 1.0);
 }
