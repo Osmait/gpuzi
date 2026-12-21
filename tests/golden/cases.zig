@@ -27,6 +27,7 @@ pub const all = [_]Case{
     .{ .name = "clipping", .build = clipping },
     .{ .name = "thousand", .build = thousand },
     .{ .name = "lines", .build = lines },
+    .{ .name = "fills", .build = fills },
 };
 
 fn rect(x: f32, y: f32, rect_width: f32, rect_height: f32) scene.Rect {
@@ -172,4 +173,90 @@ fn lines(target: *Scene) error{SceneFull}!void {
             .turn = turn,
         });
     }
+}
+
+/// Gradients, a radius for each corner, a border for each side, and all of them at once.
+fn fills(target: *Scene) error{SceneFull}!void {
+    const right: scene.Gradient = .{ .to = blue, .angle = scene.Gradient.right };
+    try target.add_rectangle(.{ .bounds = rect(6, 6, 34, 24), .color = red, .gradient = right });
+    // One that fades keeps its color on the way.
+    try target.add_rectangle(.{
+        .bounds = rect(46, 6, 34, 24),
+        .color = white,
+        .radius = 8,
+        .gradient = .{ .to = .transparent },
+    });
+    try target.add_rectangle(.{
+        .bounds = rect(86, 6, 30, 24),
+        .color = green,
+        .gradient = .{ .to = black, .angle = std.math.pi / 4.0 },
+        .border_width = 2,
+        .border_color = white,
+        .radius = 6,
+    });
+    try target.add_rectangle(.{
+        .bounds = rect(122, 6, 32, 24),
+        .color = blue,
+        .corners = .{ .top_left = 12, .bottom_right = 6 },
+    });
+    try sides(target);
+    try mixed(target);
+}
+
+fn sides(target: *Scene) error{SceneFull}!void {
+    // One with the border around, which is still one shape.
+    try target.add_rectangle(.{
+        .bounds = rect(6, 38, 34, 30),
+        .color = blue,
+        .corners = .{ .top_left = 10, .top_right = 10 },
+        .border_width = 2,
+        .border_color = white,
+    });
+    try target.add_rectangle(.{
+        .bounds = rect(46, 38, 34, 30),
+        .color = black,
+        .sides = .{ .bottom = 3 },
+        .border_color = red,
+    });
+    try target.add_rectangle(.{
+        .bounds = rect(86, 38, 30, 30),
+        .color = black,
+        .sides = .{ .left = 5, .top = 1, .right = 1, .bottom = 1 },
+        .border_color = green,
+        .radius = 10,
+    });
+    // Between two pixels, and only a border.
+    try target.add_rectangle(.{
+        .bounds = rect(122.5, 38.5, 31, 29),
+        .color = .transparent,
+        .sides = .{ .top = 4, .right = 2 },
+        .border_color = white,
+        .radius = 9,
+    });
+}
+
+fn mixed(target: *Scene) error{SceneFull}!void {
+    try target.add_shadow(.{
+        .bounds = rect(12, 80, 40, 28),
+        .color = black,
+        .corners = .{ .top_right = 14, .bottom_left = 14 },
+        .blur = 5,
+    });
+    try target.add_rectangle(.{
+        .bounds = rect(12, 78, 40, 28),
+        .color = red,
+        .gradient = .{ .to = blue },
+        .corners = .{ .top_right = 14, .bottom_left = 14 },
+        .sides = .{ .left = 3, .bottom = 1 },
+        .border_color = with_alpha(white, 128),
+    });
+    try target.add_rectangle(.{
+        .bounds = rect(80, 82, 44, 22),
+        .color = green,
+        .gradient = .{ .to = red, .angle = scene.Gradient.right },
+        .corners = .{ .top_left = 100 },
+        .sides = .{ .right = 4 },
+        .border_color = white,
+        .turn = 0.3,
+    });
 }

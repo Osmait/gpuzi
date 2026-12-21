@@ -34,6 +34,9 @@ pub const Element = struct {
     border_width: f32 = 0,
     border_color: scene.Color = .transparent,
     shadow: Shadow = .none,
+    /// What few elements have: a gradient, a radius for each corner, a border for each side. It is
+    /// copied, so it may be a temporary.
+    paint: ?*const Paint = null,
     /// Fills its box inside the padding, over its fill and under its text. It is stretched to
     /// that box, so an element keeps the proportions of its image by its own size.
     image: Image = .none,
@@ -87,6 +90,18 @@ pub const Shadow = struct {
     }
 };
 
+/// How a box is painted beyond one color, one radius and one border. Its shadow has the same
+/// corners.
+pub const Paint = struct {
+    /// From the `fill` of the element. Under the mouse, `hovered_fill` takes the place of both.
+    gradient: ?scene.Gradient = null,
+    /// Instead of `radius`.
+    corners: ?scene.Corners = null,
+    /// Instead of `border_width`. All of them have the `border_color` of the element, and none
+    /// takes room: the padding does.
+    sides: ?scene.Sides = null,
+};
+
 pub const Described = struct {
     element: Element,
     /// Index in the same description, or `none` for the first one.
@@ -119,6 +134,8 @@ pub const Builder = struct {
     parts_count: u32 = 0,
     scrolling: []Scroll,
     scrolling_count: u32 = 0,
+    paints: []Paint,
+    paints_count: u32 = 0,
     /// The view that is described now, and who has the focus.
     view: stdx.Handle = .{ .index = 0, .generation = 0 },
     focus: ?ElementId = null,
@@ -140,6 +157,7 @@ pub const Builder = struct {
         keys: u32 = 0,
         text_parts: u32 = 0,
         scrolls: u32 = 0,
+        paints: u32 = 0,
     };
 
     pub fn init(allocator: std.mem.Allocator, room: Room) std.mem.Allocator.Error!Builder {
@@ -154,13 +172,16 @@ pub const Builder = struct {
         errdefer allocator.free(marks);
         const parts = try allocator.alloc(Text.Part, room.text_parts);
         errdefer allocator.free(parts);
+        const scrolling = try allocator.alloc(Scroll, room.scrolls);
+        errdefer allocator.free(scrolling);
         return .{
             .described = described,
             .bytes = bytes,
             .keys = keys,
             .marks = marks,
             .parts = parts,
-            .scrolling = try allocator.alloc(Scroll, room.scrolls),
+            .scrolling = scrolling,
+            .paints = try allocator.alloc(Paint, room.paints),
         };
     }
 
@@ -171,6 +192,7 @@ pub const Builder = struct {
         allocator.free(builder.marks);
         allocator.free(builder.parts);
         allocator.free(builder.scrolling);
+        allocator.free(builder.paints);
         builder.* = undefined;
     }
 
@@ -181,6 +203,7 @@ pub const Builder = struct {
         builder.marks_count = 0;
         builder.parts_count = 0;
         builder.scrolling_count = 0;
+        builder.paints_count = 0;
         builder.first = 0;
         builder.depth = 0;
     }
@@ -198,6 +221,7 @@ pub const Builder = struct {
         const text = if (element.text) |text| try builder.keep(text) else null;
         const keys = if (element.keys) |keys| try builder.keep_keys(keys) else null;
         const scroll = if (element.scroll) |scroll| try builder.keep_scroll(scroll) else null;
+        const paint = if (element.paint) |paint| try builder.keep_paint(paint) else null;
         builder.described[builder.count] = .{
             .element = element,
             .parent = if (is_root) none else builder.stack[builder.depth - 1],
@@ -205,6 +229,7 @@ pub const Builder = struct {
         builder.described[builder.count].element.text = text;
         builder.described[builder.count].element.keys = keys;
         builder.described[builder.count].element.scroll = scroll;
+        builder.described[builder.count].element.paint = paint;
         const item = &builder.described[builder.count].element;
         assert(!std.math.isNan(element.opacity));
         item.opacity = std.math.clamp(element.opacity, 0, 1);
@@ -292,6 +317,17 @@ pub const Builder = struct {
         const copy = &builder.scrolling[builder.scrolling_count];
         copy.* = scroll.*;
         builder.scrolling_count += 1;
+        return copy;
+    }
+
+    fn keep_paint(builder: *Builder, paint: *const Paint) error{DescriptionFull}!*const Paint {
+        if (builder.paints_count == builder.paints.len) {
+            builder.full = .paints;
+            return error.DescriptionFull;
+        }
+        const copy = &builder.paints[builder.paints_count];
+        copy.* = paint.*;
+        builder.paints_count += 1;
         return copy;
     }
 

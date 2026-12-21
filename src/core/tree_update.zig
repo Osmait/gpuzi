@@ -22,6 +22,7 @@ const Keys = @import("keys.zig").Keys;
 const Limits = @import("limits.zig").Limits;
 const Look = tree_zig.Look;
 const Refusal = @import("limits.zig").Refusal;
+const Paint = @import("element.zig").Paint;
 const Scroll = @import("scroll.zig").Scroll;
 const Source = element_zig.Source;
 const TextMaker = texts_zig.TextMaker;
@@ -39,14 +40,17 @@ const Item = struct {
     anonymous: u32 = none,
     /// The last child linked so far.
     tail: u32 = none,
-    /// The old children with an identity are in the table, because the order changed.
-    is_indexed: bool = false,
-    needs_layout: bool = false,
-    /// The glyphs of its text are the ones it had.
-    keeps_text: bool = false,
-    /// If not, they are here, among the new ones.
+    /// If the glyphs of its text are not the ones it had, they are here, among the new ones.
     glyphs_first: u32 = 0,
-    glyphs_count: u32 = 0,
+    /// Together, because there is one item for each element of the frame.
+    rest: packed struct(u32) {
+        glyphs_count: u29 = 0,
+        /// The old children with an identity are in the table, because the order changed.
+        is_indexed: bool = false,
+        needs_layout: bool = false,
+        /// The glyphs of its text are the ones it had.
+        keeps_text: bool = false,
+    } = .{},
 };
 
 /// One view described in this frame.
@@ -111,6 +115,7 @@ pub const Update = struct {
         text_parts: u32 = 0,
         keys: u32 = 0,
         scrolls: u32 = 0,
+        paints: u32 = 0,
 
         fn add(amounts: *Amounts, other: Amounts) void {
             inline for (@typeInfo(Amounts).@"struct".field_names) |name| {
@@ -134,6 +139,7 @@ pub const Update = struct {
             .keys = limits.keys,
             .text_parts = limits.text_parts,
             .scrolls = limits.scrolls,
+            .paints = limits.paints,
         });
         errdefer builder.deinit(allocator);
         const items = try allocator.alloc(Item, limits.descriptions);
@@ -265,8 +271,8 @@ pub const Update = struct {
             if (slot != none) {
                 update.closing.text_parts += tree.texts.parts_of(slot);
                 if (written) |text| {
-                    item.keeps_text = tree.texts.is_same(slot, .of(text));
-                    if (item.keeps_text) continue;
+                    item.rest.keeps_text = tree.texts.is_same(slot, .of(text));
+                    if (item.rest.keeps_text) continue;
                 }
                 update.closing.texts += 1;
                 update.closing.text_blocks += tree.texts.blocks_of(slot);
@@ -276,14 +282,15 @@ pub const Update = struct {
             const room = update.glyphs[update.glyphs_count..];
             const composed = update.composed_of(text);
             item.glyphs_first = update.glyphs_count;
-            item.glyphs_count = maker.compose(maker.context, composed, room) catch
+            const count = maker.compose(maker.context, composed, room) catch
                 return update.refuse_full(view.handle, .{
                     .pool = .glyphs,
                     .capacity = @intCast(update.glyphs.len),
                     .requested = @intCast(update.glyphs.len + 1),
                 });
-            assert(item.glyphs_count <= room.len);
-            update.glyphs_count += item.glyphs_count;
+            assert(count <= room.len);
+            item.rest.glyphs_count = @intCast(count);
+            update.glyphs_count += count;
         }
     }
 
@@ -378,6 +385,7 @@ pub const Update = struct {
             .keys => builder.keys.len,
             .text_parts => builder.parts.len,
             .scrolls => builder.scrolling.len,
+            .paints => builder.paints.len,
             else => builder.described.len,
         };
         return update.refuse_full(view, .{
@@ -559,7 +567,7 @@ pub const Update = struct {
             parent.anonymous = if (child == none) none else next[child];
             return child;
         }
-        if (!parent.is_indexed) {
+        if (!parent.rest.is_indexed) {
             var child = parent.identified;
             while (child != none and Identity.of_node(tree, child).is_anonymous()) {
                 child = next[child];
@@ -573,7 +581,7 @@ pub const Update = struct {
                 if (Identity.of_node(tree, child).is_anonymous()) continue;
                 update.table.put(tree, child, update.epoch);
             }
-            parent.is_indexed = true;
+            parent.rest.is_indexed = true;
         }
         const child = update.table.get(tree, parent.node, identity, update.epoch);
         // Two siblings with the same key: the first one keeps the node.
@@ -605,6 +613,7 @@ pub const Update = struct {
         }
         update.closing.keys += @intFromBool(tree.nodes.items(.keys)[node] != none);
         update.closing.scrolls += @intFromBool(tree.nodes.items(.scroll)[node] != none);
+        update.closing.paints += @intFromBool(tree.nodes.items(.paint)[node] != none);
     }
 
     fn close(update: *Update, tree: *Tree, slot: u32) void {
@@ -627,6 +636,7 @@ pub const Update = struct {
             .text_parts = tree.texts.parts_used(),
             .keys = tree.keyed_slots.used(),
             .scrolls = tree.scrolls.used_count,
+            .paints = tree.paint_slots.used(),
         };
         update.expected.subtract(update.closing);
         update.expected.views += update.opening_count;
@@ -645,6 +655,7 @@ pub const Update = struct {
         try update.validate_texts(tree);
         try update.validate_few(tree, .keys);
         try update.validate_few(tree, .scroll);
+        try update.validate_few(tree, .paint);
     }
 
     /// Forgets views that nobody shows until there is room. If there is none without them either,
@@ -665,6 +676,7 @@ pub const Update = struct {
             .text_parts => tree.texts.parts.parts.len,
             .keys => tree.keyed.len,
             .scrolls => tree.scrolls.entries.len,
+            .paints => tree.paints.len,
         });
         const requested = &@field(update.expected, @tagName(pool));
         while (requested.* > capacity) {
@@ -681,11 +693,16 @@ pub const Update = struct {
     fn validate_few(
         update: *Update,
         tree: *Tree,
-        comptime field: enum { keys, scroll },
+        comptime field: enum { keys, scroll, paint },
     ) Error!void {
         const name = @tagName(field);
         const nodes = tree.nodes.items(@field(std.meta.FieldEnum(tree_zig.Node), name));
-        const count = if (field == .keys) &update.expected.keys else &update.expected.scrolls;
+        const pool: std.meta.FieldEnum(Amounts) = switch (field) {
+            .keys => .keys,
+            .scroll => .scrolls,
+            .paint => .paints,
+        };
+        const count = &@field(update.expected, @tagName(pool));
         for (update.described()) |view| {
             for (update.items[view.first..][0..view.count]) |item| {
                 if (item.node != none) count.* -= @intFromBool(nodes[item.node] != none);
@@ -695,7 +712,7 @@ pub const Update = struct {
             for (update.builder.described[view.first..][0..view.count]) |item| {
                 count.* += @intFromBool(@field(item.element, name) != null);
             }
-            try update.fit(tree, view.handle, if (field == .keys) .keys else .scrolls);
+            try update.fit(tree, view.handle, pool);
         }
     }
 
@@ -705,9 +722,9 @@ pub const Update = struct {
             for (elements, update.items[view.first..][0..view.count]) |element, item| {
                 const text = element.element.text orelse continue;
                 update.expected.text_parts += @intCast(text.parts.len);
-                if (item.keeps_text) continue;
+                if (item.rest.keeps_text) continue;
                 update.expected.texts += 1;
-                update.expected.text_blocks += text_zig.blocks_for(item.glyphs_count);
+                update.expected.text_blocks += text_zig.blocks_for(item.rest.glyphs_count);
             }
             try update.fit(tree, view.handle, .texts);
             try update.fit(tree, view.handle, .text_blocks);
@@ -767,13 +784,14 @@ pub const Update = struct {
         assert(tree.texts.slots.used() == update.expected.texts);
         assert(tree.keyed_slots.used() == update.expected.keys);
         assert(tree.scrolls.used_count == update.expected.scrolls);
+        assert(tree.paint_slots.used() == update.expected.paints);
         assert(tree.texts.blocks_used() == update.expected.text_blocks);
         assert(tree.texts.parts_used() == update.expected.text_parts);
         return update.mark_layout(tree, engine);
     }
 
-    /// The texts that end or change, and the keys and scrolls that end, in the nodes that stay. The
-    /// others went with their nodes.
+    /// The texts that end or change, and the keys, scrolls and paints that end, in the nodes that
+    /// stay. The others went with their nodes.
     fn release_parts(update: *Update, tree: *Tree, view: Described) void {
         const elements = update.builder.described[view.first..][0..view.count];
         for (elements, update.items[view.first..][0..view.count]) |element, item| {
@@ -788,18 +806,23 @@ pub const Update = struct {
                 tree.scrolls.release(scroll.*);
                 scroll.* = none;
             }
+            const paint = &tree.nodes.items(.paint)[item.node];
+            if (element.element.paint == null and paint.* != none) {
+                tree.paint_slots.release(paint.*);
+                paint.* = none;
+            }
         }
         for (update.items[view.first..][0..view.count]) |*item| {
             if (item.node == none) continue;
             const slot = &tree.nodes.items(.text)[item.node];
             if (slot.* == none) continue;
-            if (item.keeps_text) {
+            if (item.rest.keeps_text) {
                 tree.texts.release_parts(slot.*);
                 continue;
             }
             tree.texts.release(slot.*);
             slot.* = none;
-            item.needs_layout = true;
+            item.rest.needs_layout = true;
         }
     }
 
@@ -812,18 +835,18 @@ pub const Update = struct {
         const family = text.style.family;
         const is_cut = text.style.has_ellipsis;
         const ellipsis = if (is_cut) maker.ellipsis(maker.context, family) else null;
-        if (item.keeps_text) {
-            if (tree.texts.restyle(slot.*, text, ellipsis)) item.needs_layout = true;
+        if (item.rest.keeps_text) {
+            if (tree.texts.restyle(slot.*, text, ellipsis)) item.rest.needs_layout = true;
             return;
         }
         assert(slot.* == none);
         slot.* = tree.texts.add(.{
             .written = text,
-            .glyphs = update.glyphs[item.glyphs_first..][0..item.glyphs_count],
+            .glyphs = update.glyphs[item.glyphs_first..][0..item.rest.glyphs_count],
             .measures = maker.measures(maker.context, family),
             .ellipsis = ellipsis,
         });
-        item.needs_layout = true;
+        item.rest.needs_layout = true;
     }
 
     fn write_view(update: *Update, tree: *Tree, engine: *layout.Engine, view: Described) void {
@@ -836,13 +859,13 @@ pub const Update = struct {
             if (is_new) {
                 item.node = create_node(tree, view.slot, element, update.epoch);
                 engine.reset(item.node);
-                item.needs_layout = true;
+                item.rest.needs_layout = true;
             } else {
                 const before = nodes.items(.style)[item.node];
                 const after: layout.PackedStyle = .from(&element.style);
                 nodes.items(.style)[item.node] = after;
                 if (!std.meta.eql(before, after)) {
-                    item.needs_layout = true;
+                    item.rest.needs_layout = true;
                     engine.mark_style(tree.links(), item.node, &before);
                 }
                 nodes.items(.look)[item.node] = .from(element);
@@ -850,6 +873,7 @@ pub const Update = struct {
             }
             update.write_text(tree, @intCast(index));
             if (element.keys) |keys| write_keys(tree, item.node, keys.*);
+            if (element.paint) |paint| write_paint(tree, item.node, paint.*);
             if (element.scroll) |scroll| {
                 const id: ElementId = .{ .view = view.handle, .key = element.key };
                 write_scroll(tree, item.node, id, scroll);
@@ -859,7 +883,7 @@ pub const Update = struct {
                 link_child(tree, parent, item.node);
                 // A new node may have taken the slot of the one that was there. The link is then
                 // the same and the child is not.
-                parent.needs_layout = parent.needs_layout or is_new;
+                parent.rest.needs_layout = parent.rest.needs_layout or is_new;
             } else if (is_new) {
                 const mount = tree.views[view.slot].mount;
                 tree.views[view.slot].root = item.node;
@@ -877,6 +901,12 @@ pub const Update = struct {
         const slot = &tree.nodes.items(.keys)[node];
         if (slot.* == none) slot.* = tree.keyed_slots.acquire();
         tree.keyed[slot.*].keys = keys;
+    }
+
+    fn write_paint(tree: *Tree, node: u32, paint: Paint) void {
+        const slot = &tree.nodes.items(.paint)[node];
+        if (slot.* == none) slot.* = tree.paint_slots.acquire();
+        tree.paints[slot.*] = paint;
     }
 
     fn write_scroll(tree: *Tree, node: u32, id: ElementId, scroll: *const Scroll) void {
@@ -905,7 +935,7 @@ pub const Update = struct {
             &nodes.items(.first_child)[parent.node]
         else
             &nodes.items(.next_sibling)[parent.tail];
-        if (link.* != child) parent.needs_layout = true;
+        if (link.* != child) parent.rest.needs_layout = true;
         link.* = child;
         nodes.items(.parent)[child] = parent.node;
         parent.tail = child;
@@ -916,7 +946,7 @@ pub const Update = struct {
             &tree.nodes.items(.first_child)[parent.node]
         else
             &tree.nodes.items(.next_sibling)[parent.tail];
-        if (link.* != none) parent.needs_layout = true;
+        if (link.* != none) parent.rest.needs_layout = true;
         link.* = none;
     }
 
@@ -925,14 +955,15 @@ pub const Update = struct {
         const links = tree.links();
         var any = false;
         for (update.items[0..update.builder.count]) |item| {
-            if (!item.needs_layout) continue;
+            if (!item.rest.needs_layout) continue;
             engine.mark(links, item.node);
             any = true;
         }
         for (update.described()) |view| {
             const mount = tree.views[view.slot].mount;
             // The first element of the view may be another one, and then its parent has changed.
-            if (mount != none and update.items[view.first].needs_layout) engine.mark(links, mount);
+            const needs_layout = update.items[view.first].rest.needs_layout;
+            if (mount != none and needs_layout) engine.mark(links, mount);
         }
         return any;
     }

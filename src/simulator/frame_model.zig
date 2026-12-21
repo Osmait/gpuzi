@@ -18,7 +18,7 @@ pub const elements_max = 10;
 pub const nodes_max = entities_max * elements_max;
 /// An element has a shadow, a box and the letters of a text at most.
 /// A box, a shadow, letters, a "…", and up to three boxes for each letter of a part.
-pub const primitives_max = nodes_max * (3 + 3 * text_model.letters_max);
+pub const primitives_max = nodes_max * (4 + 3 * text_model.letters_max);
 pub const parts_max = text_model.parts_max;
 /// The box of each one, and the letters of a text that are clicked apart.
 pub const areas_max = nodes_max * (2 + text_model.letters_max);
@@ -223,6 +223,7 @@ pub const Model = struct {
                 element.floats = other.floats;
                 element.image = other.image;
                 element.opacity = other.opacity;
+                element.paint = other.paint;
             },
             .rewrite => {
                 const is_leaf = entity.end_of(at) == at + 1 and element.view == null;
@@ -475,8 +476,17 @@ fn random_element(prng: *stdx.Prng) core.Element {
     element.floats = extra.chance(20);
     if (extra.chance(10)) element.image = @fromBackingInt(@intCast(extra.below(4)));
     if (extra.chance(15)) element.opacity = @as(f32, @floatFromInt(extra.below(5))) / 4;
+    if (extra.chance(20)) element.paint = &paints[extra.below(paints.len)];
     return element;
 }
+
+/// What the sides look like is in the reference images. Here it is about who has one and when.
+const paints = [_]core.Paint{
+    .{ .gradient = .{ .to = .{ .red = 1, .green = 2, .blue = 3 }, .angle = 1 } },
+    .{ .gradient = .{ .to = .transparent } },
+    .{ .corners = .{ .top_left = 4 } },
+    .{},
+};
 
 fn random_keys(prng: *stdx.Prng) core.Keys {
     return .{
@@ -565,6 +575,7 @@ pub const Needs = struct {
     glyphs: u32 = 0,
     text_parts: u32 = 0,
     keys: u32 = 0,
+    paints: u32 = 0,
     clips: u32 = 0,
     primitives: u32 = 0,
     hit_areas: u32 = 0,
@@ -670,6 +681,7 @@ pub const Picture = struct {
                 picture.element[node] = part.element;
                 picture.keys[node] = part.keys_said();
                 picture.needs.keys += @intFromBool(part.keys != null);
+                picture.needs.paints += @intFromBool(part.element.paint != null);
                 picture.owner[node] = view.entity;
                 picture.inner[node] = none;
                 picture.parent[node] = around[part.depth];
@@ -836,21 +848,30 @@ pub const Picture = struct {
         const y = visit.origin[1] + offset[1];
         const bounds = [4]f32{ x, y, rect.width, rect.height };
         const shadow = element.shadow;
+        const corners = if (element.paint) |said| said.corners else null;
+        const radius = if (corners) |each| each.top_left else element.radius;
+        // How much smaller than the first one each corner is. The others have none.
+        const name: u32 = if (corners == null) 0 else 0xffff_ff00;
         if (shadow.is_seen()) picture.add(visit.clip, shadow.blur, .{
             .bounds = .{ x + shadow.x, y + shadow.y, rect.width, rect.height },
             .clip = undefined,
-            .parameters = .{ element.radius, shadow.blur, element.turn, 0 },
+            .parameters = .{ radius, shadow.blur, element.turn, 0 },
             .color = faded(shadow.color, opacity),
             .border_color = .transparent,
             .kind = if (shadow.blur > 0) .shadow else .rectangle,
+            .name = name,
         });
-        if (has_box(element)) picture.add(visit.clip, 0, .{
+        const gradient = if (element.paint) |said| said.gradient else null;
+        if (gradient) |to| {
+            picture.paint_gradient(visit.clip, element, to, bounds, opacity);
+        } else if (has_box(element)) picture.add(visit.clip, 0, .{
             .bounds = bounds,
             .clip = undefined,
-            .parameters = .{ element.radius, element.border_width, element.turn, 0 },
+            .parameters = .{ radius, element.border_width, element.turn, 0 },
             .color = faded(element.fill, opacity),
             .border_color = faded(element.border_color, opacity),
             .kind = .rectangle,
+            .name = name,
         });
         const handler = element.on_click orelse visit.handler;
         const cut = intersect(visit.clip, .{ x, y, x + rect.width, y + rect.height });
@@ -878,6 +899,43 @@ pub const Picture = struct {
             picture.needs.clips = @max(picture.needs.clips, inside.clips);
         }
         return inside;
+    }
+
+    /// The inside goes to the middle of a border that hides it, and the border is another shape.
+    fn paint_gradient(
+        picture: *Picture,
+        clip: [4]f32,
+        element: core.Element,
+        gradient: scene.Gradient,
+        bounds: [4]f32,
+        opacity: f32,
+    ) void {
+        const from = faded(element.fill, opacity);
+        const to = faded(gradient.to, opacity);
+        const border = faded(element.border_color, opacity);
+        const width = element.border_width;
+        const has_border = width > 0 and border.alpha > 0;
+        const hidden: f32 = if (has_border and border.alpha == 255) width else 0;
+        const x = @min(hidden, bounds[2]) / 2;
+        const y = @min(hidden, bounds[3]) / 2;
+        if (from.alpha > 0 or to.alpha > 0) picture.add(clip, 0, .{
+            .bounds = .{ bounds[0] + x, bounds[1] + y, bounds[2] - x - x, bounds[3] - y - y },
+            .clip = undefined,
+            .parameters = .{
+                @max(0, element.radius - @max(x, y)), 0, element.turn, gradient.angle,
+            },
+            .color = from,
+            .border_color = to,
+            .kind = .gradient,
+        });
+        if (has_border) picture.add(clip, 0, .{
+            .bounds = bounds,
+            .clip = undefined,
+            .parameters = .{ element.radius, width, element.turn, 0 },
+            .color = border,
+            .border_color = .{ .red = 255, .green = 255, .blue = 255, .alpha = 255 },
+            .kind = .frame,
+        });
     }
 
     /// Inside the padding, as the text.
@@ -1109,7 +1167,9 @@ pub const Picture = struct {
 
 fn has_box(element: core.Element) bool {
     const has_border = element.border_width > 0 and element.border_color.alpha > 0;
-    return has_border or element.fill.alpha > 0;
+    const paint = element.paint orelse return has_border or element.fill.alpha > 0;
+    const fades_in = if (paint.gradient) |gradient| gradient.to.alpha > 0 else false;
+    return has_border or fades_in or element.fill.alpha > 0;
 }
 
 fn intersect(one: [4]f32, other: [4]f32) [4]f32 {

@@ -8,6 +8,7 @@ layout(location = 2) in vec4 parameters;
 layout(location = 3) in vec4 color;
 layout(location = 4) in vec4 border_color;
 layout(location = 5) in uint kind;
+layout(location = 6) in vec4 reductions;
 
 layout(location = 0) out vec2 local;
 layout(location = 1) flat out vec2 half_size;
@@ -16,9 +17,10 @@ layout(location = 3) flat out vec4 parameters_out;
 layout(location = 4) flat out vec4 color_out;
 layout(location = 5) flat out vec4 border_color_out;
 layout(location = 6) flat out uint kind_out;
+layout(location = 7) flat out vec4 radii;
 
 const uint kind_shadow = 1;
-const uint kind_letter = 2;
+const uint kind_letter = 4;
 
 void main() {
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
@@ -54,5 +56,7 @@ void main() {
     color_out = color;
     border_color_out = border_color;
     kind_out = kind;
+    // Of a letter it is not one, and nobody reads it.
+    radii = min(parameters.x * (1.0 - reductions), vec4(min(half_size.x, half_size.y)));
     gl_Position = vec4((position - offset) / viewport * 2.0 - 1.0, 0.0, 1.0);
 }

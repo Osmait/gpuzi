@@ -14,6 +14,7 @@ const Limits = @import("limits.zig").Limits;
 const ScrollRef = @import("scroll.zig").Ref;
 const Scrolls = @import("scroll.zig").Scrolls;
 const Texts = @import("texts.zig").Texts;
+const Paint = @import("element.zig").Paint;
 const Shadow = @import("element.zig").Shadow;
 const assert = stdx.assert;
 
@@ -38,6 +39,8 @@ pub const Look = struct {
     pointer: stdx.PointerShape,
     turn: f32,
     floats: bool,
+    /// Without the mouse over it.
+    is_box: bool,
 
     pub fn from(element: Element) Look {
         return .{
@@ -54,12 +57,24 @@ pub const Look = struct {
             .pointer = element.pointer,
             .turn = element.turn,
             .floats = element.floats and element.view != null,
+            .is_box = has_box(element),
         };
     }
 
     pub fn paints_box(look: Look) bool {
-        if (look.fill.alpha > 0) return true;
-        return look.border_width > 0 and look.border_color.alpha > 0;
+        return look.is_box or look.fill.alpha > 0;
+    }
+
+    fn has_box(element: Element) bool {
+        if (element.fill.alpha > 0) return true;
+        var width = element.border_width;
+        if (element.paint) |paint| {
+            if (paint.gradient) |gradient| if (gradient.to.alpha > 0) return true;
+            if (paint.sides) |sides| {
+                width = @max(sides.left, sides.top, sides.right, sides.bottom);
+            }
+        }
+        return width > 0 and element.border_color.alpha > 0;
     }
 
     /// Whether a click stops here even if nobody answers it.
@@ -114,6 +129,8 @@ pub const Node = struct {
     keys: u32 = none,
     /// Its place among those that scroll, or `none`.
     scroll: u32 = none,
+    /// In `Tree.paints`, or `none`.
+    paint: u32 = none,
 };
 
 /// What an element says about keys, and where it is in the last list that was painted.
@@ -318,6 +335,8 @@ pub const Tree = struct {
     texts: Texts,
     keyed: []Keyed,
     keyed_slots: Slots,
+    paints: []Paint,
+    paint_slots: Slots,
     scrolls: Scrolls,
     /// The node under the mouse, or the closest one around it that changes. Or `none`.
     hovered: u32 = none,
@@ -357,6 +376,10 @@ pub const Tree = struct {
         errdefer allocator.free(keyed);
         const keyed_slots: Slots = try .init(allocator, limits.keys);
         errdefer allocator.free(keyed_slots.free);
+        const paints = try allocator.alloc(Paint, limits.paints);
+        errdefer allocator.free(paints);
+        const paint_slots: Slots = try .init(allocator, limits.paints);
+        errdefer allocator.free(paint_slots.free);
         const scrolls: Scrolls = try .init(allocator, limits.scrolls);
         @memset(view_of_entity, none);
         // Painting compares with what was there, so it has to be something.
@@ -375,6 +398,8 @@ pub const Tree = struct {
             .texts = texts,
             .keyed = keyed,
             .keyed_slots = keyed_slots,
+            .paints = paints,
+            .paint_slots = paint_slots,
             .scrolls = scrolls,
         };
     }
@@ -393,6 +418,8 @@ pub const Tree = struct {
         tree.texts.deinit(allocator);
         allocator.free(tree.keyed);
         allocator.free(tree.keyed_slots.free);
+        allocator.free(tree.paints);
+        allocator.free(tree.paint_slots.free);
         tree.scrolls.deinit(allocator);
         tree.* = undefined;
     }
@@ -500,6 +527,8 @@ pub const Tree = struct {
             if (keys != none) tree.keyed_slots.release(keys);
             const scroll = tree.nodes.items(.scroll)[node];
             if (scroll != none) tree.scrolls.release(scroll);
+            const paint = tree.nodes.items(.paint)[node];
+            if (paint != none) tree.paint_slots.release(paint);
             // The walk still reads the links. They stay until somebody takes the slot.
             tree.nodes.items(.made)[node] = std.math.maxInt(u64);
             // What is around it is still under the mouse.

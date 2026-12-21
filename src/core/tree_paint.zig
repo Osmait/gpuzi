@@ -15,6 +15,7 @@ const ElementId = @import("keys.zig").ElementId;
 const Full = @import("limits.zig").Full;
 const Refusal = @import("limits.zig").Refusal;
 const ScrollAxis = @import("scroll.zig").Axis;
+const Paint = @import("element.zig").Paint;
 const ScrollRef = @import("scroll.zig").Ref;
 const thumb_margin = @import("scroll.zig").thumb_margin;
 const Stop = @import("keys.zig").Stop;
@@ -459,7 +460,12 @@ pub const Painter = struct {
 
     fn add(painter: *Painter, tree: *Tree, place: Place, shape: Shape) ?Full {
         var look = tree.nodes.items(.look)[shape.node];
-        if (look.is_lit() and tree.is_hovered(shape.node)) look.fill = look.hovered_fill;
+        const paint_slot = tree.nodes.items(.paint)[shape.node];
+        var paint: Paint = if (paint_slot == none) .{} else tree.paints[paint_slot];
+        if (look.is_lit() and tree.is_hovered(shape.node)) {
+            look.fill = look.hovered_fill;
+            paint.gradient = null;
+        }
         const bounds: scene.Rect = .{
             .x = place.origin.x + shape.bounds.x,
             .y = place.origin.y + shape.bounds.y,
@@ -467,7 +473,7 @@ pub const Painter = struct {
             .height = shape.bounds.height,
         };
         painter.opacity = look.opacity;
-        painter.add_look(look, bounds) catch return painter.no_room();
+        painter.add_look(look, paint, bounds) catch return painter.no_room();
         painter.add_image(tree, shape.node, look, bounds) catch return painter.no_room();
         if (look.clips and painter.target.clip_count == scene.clip_depth_max) return .{
             .pool = .clips,
@@ -518,7 +524,13 @@ pub const Painter = struct {
         return result;
     }
 
-    fn add_look(painter: *Painter, look: Look, bounds: scene.Rect) error{SceneFull}!void {
+    fn add_look(
+        painter: *Painter,
+        look: Look,
+        shown: Paint,
+        bounds: scene.Rect,
+    ) error{SceneFull}!void {
+        var paint = shown;
         const before = painter.target.count;
         if (look.shadow) |shadow| {
             var caster = bounds;
@@ -531,6 +543,7 @@ pub const Painter = struct {
                     .radius = look.radius,
                     .blur = shadow.blur,
                     .turn = look.turn,
+                    .corners = paint.corners,
                 });
             } else {
                 // A shadow that does not fade is a box like any other.
@@ -539,9 +552,11 @@ pub const Painter = struct {
                     .color = painter.faded(shadow.color),
                     .radius = look.radius,
                     .turn = look.turn,
+                    .corners = paint.corners,
                 });
             }
         }
+        if (paint.gradient) |*gradient| gradient.to = painter.faded(gradient.to);
         if (look.paints_box()) try painter.target.add_rectangle(.{
             .bounds = bounds,
             .color = painter.faded(look.fill),
@@ -549,6 +564,9 @@ pub const Painter = struct {
             .border_width = look.border_width,
             .border_color = painter.faded(look.border_color),
             .turn = look.turn,
+            .gradient = paint.gradient,
+            .corners = paint.corners,
+            .sides = paint.sides,
         });
         painter.primitive_count += painter.target.count - before;
         if (painter.areas == null) painter.target.count = 0;

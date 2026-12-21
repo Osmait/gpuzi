@@ -68,6 +68,7 @@ pub fn main(init: std.process.Init) !void {
             "golden.decoded_images",
             "golden.gallery",
             "golden.lines",
+            "golden.fills",
             "golden.glyphs_in_flight",
             "golden.tolerance",
             "gpu.no_leaks",

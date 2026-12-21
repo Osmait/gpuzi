@@ -11,6 +11,7 @@ const attributes = [_]vk.VertexInputAttributeDescription{
     attribute(3, .r8g8b8a8_unorm, "color"),
     attribute(4, .r8g8b8a8_unorm, "border_color"),
     attribute(5, .r32_uint, "kind"),
+    attribute(6, .r8g8b8a8_unorm, "name"),
 };
 
 fn attribute(

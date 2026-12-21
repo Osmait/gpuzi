@@ -392,11 +392,8 @@
             "windows.controls",
             "golden.title_bar",
         } } },
-        .{ .id = "U15", .verification = .{ .pending = .{
-            .phase = 8,
-            .checks = .{
-                "golden.fills",
-            },
+        .{ .id = "U15", .verification = .{ .automatic = .{
+            "golden.fills",
         } } },
         .{ .id = "U16", .verification = .{ .pending = .{
             .phase = 8,

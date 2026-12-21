@@ -31,6 +31,7 @@ const limits_ample: core.FrameLimits = .{
     .glyphs = model_zig.nodes_max * 32,
     .text_parts = model_zig.nodes_max * model_zig.parts_max,
     .keys = model_zig.nodes_max,
+    .paints = model_zig.nodes_max,
     .blocks = entities_max * 2,
     .primitives = model_zig.primitives_max,
     .hit_areas = model_zig.areas_max,
@@ -74,6 +75,7 @@ pub const FrameSystem = struct {
         refused_glyphs,
         refused_text_parts,
         refused_keys,
+        refused_paints,
         refused_view_depth,
         refused_views,
         refused_nodes,
@@ -180,7 +182,10 @@ pub const FrameSystem = struct {
         if (prng.chance(25)) limits.blocks = prng.between(1, 10);
         if (prng.chance(25)) limits.primitives = prng.between(1, 20);
         if (prng.chance(25)) limits.hit_areas = prng.between(1, 20);
-        return .{ .limits = limits, .seed = @truncate(prng.next()) };
+        const seed: u32 = @truncate(prng.next());
+        // Last, so that the ones of older seeds stay the same.
+        if (prng.chance(25)) limits.paints = prng.between(1, 3);
+        return .{ .limits = limits, .seed = seed };
     }
 
     pub fn init(
@@ -589,6 +594,7 @@ pub const FrameSystem = struct {
             .glyphs => .{ .refused_glyphs, false },
             .text_parts => .{ .refused_text_parts, false },
             .keys => .{ .refused_keys, false },
+            .paints => .{ .refused_paints, false },
             // `check_full` refused it already.
             .scrolls => unreachable,
             .view_depth => .{ .refused_view_depth, false },

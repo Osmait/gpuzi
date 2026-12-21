@@ -48,7 +48,7 @@ pub fn paint(
         const glyph = switch (primitive.kind) {
             .named_glyph => painter.glyph(primitive),
             .named_image => painter.image(primitive),
-            .rectangle, .shadow, .letter, .picture => {
+            .rectangle, .shadow, .gradient, .frame, .letter, .picture => {
                 try target.add_scaled(&.{primitive}, scale);
                 continue;
             },

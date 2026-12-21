@@ -11,17 +11,25 @@ layout(location = 3) flat in vec4 parameters;
 layout(location = 4) flat in vec4 color;
 layout(location = 5) flat in vec4 border_color;
 layout(location = 6) flat in uint kind;
+// Of each corner, from the top left one and clockwise. None is larger than what fits.
+layout(location = 7) flat in vec4 radii;
 layout(location = 0) out vec4 result;
 
 const uint kind_rectangle = 0;
 const uint kind_shadow = 1;
-const uint kind_letter = 2;
+const uint kind_gradient = 2;
+const uint kind_letter = 4;
 
 /// Distance from the edge in pixels, negative inside.
 float rounded_box(float radius) {
-    float fitting = min(radius, min(half_size.x, half_size.y));
-    vec2 q = abs(local) - half_size + fitting;
-    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - fitting;
+    vec2 q = abs(local) - half_size + radius;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+/// The one of these four that belongs to the corner on this side of a center.
+float of_corner(vec4 each, vec2 side) {
+    vec2 of_top_and_bottom = side.x < 0.0 ? each.xw : each.yz;
+    return side.y < 0.0 ? of_top_and_bottom.x : of_top_and_bottom.y;
 }
 
 /// How much of a pixel lies inside an edge at this distance.
@@ -35,7 +43,7 @@ vec4 multiplied(vec4 straight) {
 
 vec4 rectangle() {
     float border_width = parameters.y;
-    float distance = rounded_box(parameters.x);
+    float distance = rounded_box(of_corner(radii, local));
     vec4 body = multiplied(color);
     if (border_width > 0.0) {
         body = mix(multiplied(border_color), body, coverage(distance + border_width));
@@ -43,11 +51,46 @@ vec4 rectangle() {
     return body * coverage(distance);
 }
 
+/// From one color to the other, as wide as the shape is along its direction. The other color is
+/// where a rectangle has the one of its border.
+vec4 gradient() {
+    vec2 direction = vec2(cos(parameters.w), sin(parameters.w));
+    float reach = dot(half_size, abs(direction));
+    float part = clamp(dot(local, direction) / max(2.0 * reach, 1e-6) + 0.5, 0.0, 1.0);
+    vec4 body = mix(multiplied(color), multiplied(border_color), part);
+    return body * coverage(rounded_box(of_corner(radii, local)));
+}
+
+/// What is inside the box and not inside of its border, whose corners are ellipses when its sides
+/// are not equally wide.
+vec4 frame() {
+    // Left, top, right and bottom. A side without border goes out of the box, so that its soft
+    // edge does not leave a line there.
+    vec4 widths = border_color * parameters.y;
+    vec4 inset = mix(widths, vec4(-1.0), equal(widths, vec4(0.0)));
+    vec2 low = inset.xy - half_size;
+    vec2 high = half_size - inset.zw;
+    vec2 inner_half = (high - low) * 0.5;
+    vec2 from_center = local - (low + high) * 0.5;
+    vec2 beside = vec2(from_center.x < 0.0 ? inset.x : inset.z,
+                       from_center.y < 0.0 ? inset.y : inset.w);
+    vec2 radius = max(vec2(of_corner(radii, from_center)) - beside, 0.0);
+    vec2 q = abs(from_center) - inner_half + radius;
+    float inner = max(q.x - radius.x, q.y - radius.y);
+    if (min(q.x, q.y) > 0.0 && min(radius.x, radius.y) > 0.0) {
+        float near = length(q / radius);
+        inner = near * (near - 1.0) / length(q / (radius * radius));
+    }
+    float outer = coverage(rounded_box(of_corner(radii, local)));
+    return multiplied(color) * outer * (1.0 - coverage(inner));
+}
+
 vec4 shadow() {
     float blur = parameters.y;
     // A blurred corner is never sharper than the blur. It also hides the crease that the distance
     // has along the diagonals.
-    float distance = rounded_box(max(parameters.x, blur));
+    float fitting = min(half_size.x, half_size.y);
+    float distance = rounded_box(min(max(of_corner(radii, local), blur), fitting));
     return multiplied(color) * (1.0 - smoothstep(-blur, blur, distance));
 }
 
@@ -64,6 +107,8 @@ vec4 picture(ivec2 texel) {
 vec4 painted() {
     if (kind == kind_rectangle) return rectangle();
     if (kind == kind_shadow) return shadow();
+    if (kind == kind_gradient) return gradient();
+    if (kind < kind_letter) return frame();
     // The middle of a pixel is half a texel away from every edge.
     ivec2 texel = ivec2(parameters.xy + floor(local));
     return kind == kind_letter ? letter(texel) : picture(texel);

@@ -24,6 +24,8 @@ pub const Limits = struct {
     keys: u32 = 512,
     /// Elements that scroll.
     scrolls: u32 = 256,
+    /// Elements with a gradient, or with corners or sides that are not equal.
+    paints: u32 = 1_024,
     /// Each one holds `tree.shapes_per_block` shapes of one view.
     blocks: u32 = 6_144,
     /// What can be seen at the same time, in shapes of the scene.
@@ -40,6 +42,7 @@ pub const Pool = enum {
     text_parts,
     keys,
     scrolls,
+    paints,
     view_depth,
     views,
     nodes,

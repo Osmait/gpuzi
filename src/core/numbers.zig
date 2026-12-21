@@ -6,7 +6,9 @@ const std = @import("std");
 const layout = @import("layout");
 const stdx = @import("stdx");
 const Element = @import("element.zig").Element;
+const Paint = @import("element.zig").Paint;
 const Shadow = @import("element.zig").Shadow;
+const scene = @import("scene");
 const Text = texts.Text;
 const texts = @import("texts.zig");
 
@@ -25,11 +27,28 @@ pub fn are_right(element: *const Element) bool {
         if (!is_distance(shadow.x) or !is_distance(shadow.y)) return false;
         if (!is_amount(shadow.blur) or shadow.blur > distance_max) return false;
     }
+    if (element.paint) |paint| if (!is_right_paint(paint)) return false;
     if (element.text) |text| if (!is_right_text(text)) return false;
     if (element.scroll) |scroll| if (scroll.rows) |rows| {
         if (!is_amount(rows.height) or rows.height == 0) return false;
     };
     return is_right_style(&element.style);
+}
+
+fn is_right_paint(paint: *const Paint) bool {
+    comptime expect_fields(Paint, 3);
+    if (paint.gradient) |gradient| if (!std.math.isFinite(gradient.angle)) return false;
+    if (paint.corners) |corners| {
+        inline for (@typeInfo(scene.Corners).@"struct".field_names) |name| {
+            if (!is_amount(@field(corners, name))) return false;
+        }
+    }
+    if (paint.sides) |sides| {
+        inline for (@typeInfo(scene.Sides).@"struct".field_names) |name| {
+            if (!is_amount(@field(sides, name))) return false;
+        }
+    }
+    return true;
 }
 
 fn is_right_text(text: Text) bool {
@@ -107,6 +126,9 @@ test "numbers: each kind of wrong number is found, and the odd ones that are rig
     const wrong = [_]Element{
         .{ .radius = -1 },
         .{ .border_width = nan },
+        .{ .paint = &.{ .corners = .{ .top_right = -1 } } },
+        .{ .paint = &.{ .sides = .{ .left = infinity } } },
+        .{ .paint = &.{ .gradient = .{ .to = .transparent, .angle = nan } } },
         .{ .shadow = .{ .blur = -1, .color = .transparent } },
         .{ .shadow = .{ .x = infinity, .blur = 0, .color = .transparent } },
         .{ .style = .{ .width = .{ .points = -1 } } },

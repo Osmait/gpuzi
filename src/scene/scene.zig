@@ -45,6 +45,48 @@ pub const Rectangle = struct {
     border_color: Color = .transparent,
     /// Around its center, in radians, clockwise on the screen.
     turn: f32 = 0,
+    gradient: ?Gradient = null,
+    /// Instead of `radius`.
+    corners: ?Corners = null,
+    /// Instead of `border_width`.
+    sides: ?Sides = null,
+};
+
+/// From the color of a box, on one side of it, to another one on the opposite side. The colors are
+/// mixed with their alpha, so one that fades does not turn gray on the way.
+pub const Gradient = struct {
+    to: Color,
+    /// Where it goes, in radians. 0 is to the right, and it grows clockwise on the screen.
+    angle: f32 = down,
+
+    pub const right: f32 = 0;
+    pub const down: f32 = std.math.pi / 2.0;
+};
+
+/// The radius of each one.
+pub const Corners = struct {
+    top_left: f32 = 0,
+    top_right: f32 = 0,
+    bottom_right: f32 = 0,
+    bottom_left: f32 = 0,
+
+    fn array(corners: Corners) [4]f32 {
+        return .{
+            corners.top_left, corners.top_right, corners.bottom_right, corners.bottom_left,
+        };
+    }
+};
+
+/// How wide the border of each one is.
+pub const Sides = struct {
+    left: f32 = 0,
+    top: f32 = 0,
+    right: f32 = 0,
+    bottom: f32 = 0,
+
+    fn array(sides: Sides) [4]f32 {
+        return .{ sides.left, sides.top, sides.right, sides.bottom };
+    }
 };
 
 pub const Shadow = struct {
@@ -56,6 +98,8 @@ pub const Shadow = struct {
     blur: f32,
     /// Around its center, in radians, clockwise on the screen.
     turn: f32 = 0,
+    /// Instead of `radius`.
+    corners: ?Corners = null,
 };
 
 /// A piece of a line from one point to another, with round ends so that the pieces of a line of
@@ -115,27 +159,34 @@ pub const NamedImage = struct {
 pub const Kind = enum(u32) {
     rectangle = 0,
     shadow = 1,
+    /// A rectangle without border that goes to the color in `border_color`.
+    gradient = 2,
+    /// Only a border, with its own width on each side.
+    frame = 3,
     /// One byte per texel says how much of it is covered. `color` is the ink.
-    letter = 2,
+    letter = 4,
     /// A glyph with its own colors, such as an emoji.
-    picture = 3,
+    picture = 5,
     /// Never reaches the graphics card.
-    named_glyph = 4,
+    named_glyph = 6,
     /// Never reaches it either: it becomes a picture at the size of the screen.
-    named_image = 5,
+    named_image = 7,
 };
 
 /// The instance that the GPU reads. ADR 0004 fixes its size.
 pub const Primitive = extern struct {
     bounds: [4]f32,
     clip: Clip,
-    /// Rectangle: radius, border width and turn. Shadow: radius, blur and turn. Letter and
-    /// picture: the corner and the size in the atlas, in texels.
+    /// Rectangle: radius, border width and turn. Shadow: radius, blur and turn. Gradient: radius,
+    /// nothing, turn and angle. Frame: radius, the widest side and turn. Letter and picture: the
+    /// corner and the size in the atlas, in texels.
     parameters: [4]f32,
     color: Color,
+    /// Gradient: the other color. Frame: left, top, right and bottom, as a part of the widest one.
     border_color: Color,
     kind: Kind,
-    /// Of a `NamedGlyph` or a `NamedImage`.
+    /// Of a `NamedGlyph` or a `NamedImage`. The other shapes have how much smaller than the radius
+    /// each corner is, one byte for each, from the top left one and clockwise.
     name: u32 = 0,
 
     comptime {
@@ -228,13 +279,66 @@ pub const Scene = struct {
         assert(rectangle.radius >= 0);
         assert(rectangle.border_width >= 0);
         assert(std.math.isFinite(rectangle.turn));
+        // Almost every one. A border that is the same all around is mixed with the inside of the
+        // box in one shape.
+        if (rectangle.gradient != null or rectangle.sides != null) {
+            return scene.add_in_two(rectangle);
+        }
+        const rounding: Rounding = .of(rectangle.radius, rectangle.corners);
         try scene.add(turned(.from(rectangle.bounds), rectangle.turn), .{
             .bounds = corner_and_size(rectangle.bounds),
             .clip = scene.current_clip(),
-            .parameters = .{ rectangle.radius, rectangle.border_width, rectangle.turn, 0 },
+            .parameters = .{ rounding.radius, rectangle.border_width, rectangle.turn, 0 },
             .color = rectangle.color,
             .border_color = rectangle.border_color,
             .kind = .rectangle,
+            .name = rounding.reductions,
+        });
+    }
+
+    /// The inside and then the border, because one shape has no room for all of it.
+    fn add_in_two(scene: *Scene, rectangle: Rectangle) error{SceneFull}!void {
+        const clip = scene.current_clip();
+        const width = rectangle.border_width;
+        const sides: Sides = rectangle.sides orelse
+            .{ .left = width, .top = width, .right = width, .bottom = width };
+        const widest = @max(sides.left, sides.top, sides.right, sides.bottom);
+        assert(widest >= 0 and @min(sides.left, sides.top, sides.right, sides.bottom) >= 0);
+        const has_border = widest > 0 and rectangle.border_color.alpha > 0;
+        const to = if (rectangle.gradient) |gradient| gradient.to else rectangle.color;
+        if (rectangle.color.alpha > 0 or to.alpha > 0) {
+            // Under the middle of an opaque border, or the inside would be seen along the edge.
+            const hides = has_border and rectangle.border_color.alpha == 255;
+            const inner = under(rectangle, if (hides) sides else .{});
+            const rounding: Rounding = .of(inner.radius, inner.corners);
+            const angle = if (rectangle.gradient) |gradient| gradient.angle else 0;
+            assert(std.math.isFinite(angle));
+            try scene.add(turned(.from(inner.bounds), rectangle.turn), .{
+                .bounds = corner_and_size(inner.bounds),
+                .clip = clip,
+                .parameters = .{ rounding.radius, 0, rectangle.turn, angle },
+                .color = rectangle.color,
+                .border_color = to,
+                .kind = .gradient,
+                .name = rounding.reductions,
+            });
+        }
+        if (!has_border) return;
+        const rounding: Rounding = .of(rectangle.radius, rectangle.corners);
+        const parts = sides.array();
+        try scene.add(turned(.from(rectangle.bounds), rectangle.turn), .{
+            .bounds = corner_and_size(rectangle.bounds),
+            .clip = clip,
+            .parameters = .{ rounding.radius, widest, rectangle.turn, 0 },
+            .color = rectangle.border_color,
+            .border_color = .{
+                .red = part_of(parts[0], widest),
+                .green = part_of(parts[1], widest),
+                .blue = part_of(parts[2], widest),
+                .alpha = part_of(parts[3], widest),
+            },
+            .kind = .frame,
+            .name = rounding.reductions,
         });
     }
 
@@ -248,13 +352,15 @@ pub const Scene = struct {
         reach.top -= shadow.blur;
         reach.right += shadow.blur;
         reach.bottom += shadow.blur;
+        const rounding: Rounding = .of(shadow.radius, shadow.corners);
         try scene.add(reach, .{
             .bounds = corner_and_size(shadow.bounds),
             .clip = scene.current_clip(),
-            .parameters = .{ shadow.radius, shadow.blur, shadow.turn, 0 },
+            .parameters = .{ rounding.radius, shadow.blur, shadow.turn, 0 },
             .color = shadow.color,
             .border_color = .transparent,
             .kind = .shadow,
+            .name = rounding.reductions,
         });
     }
 
@@ -325,7 +431,7 @@ pub const Scene = struct {
         if (others.len > scene.primitives.len - scene.count) return error.SceneFull;
         for (others, scene.primitives[scene.count..][0..others.len]) |other, *primitive| {
             // A glyph has to be drawn again at its new size, not made larger.
-            assert(other.kind == .rectangle or other.kind == .shadow);
+            assert(@backingInt(other.kind) < @backingInt(Kind.letter));
             primitive.* = other;
             for (&primitive.bounds) |*length| length.* *= scale;
             // The last two are a turn and nothing, which do not grow.
@@ -366,6 +472,56 @@ fn turned(box: Clip, turn: f32) Clip {
         .right = center_x + reach_x,
         .bottom = center_y + reach_y,
     };
+}
+
+/// The largest radius, and how much smaller each corner is, as a part of it. So it is as exact in a
+/// large box as in a small one, it grows with the scale by itself, and zero is four equal corners.
+const Rounding = struct {
+    radius: f32,
+    reductions: u32,
+
+    fn of(radius: f32, corners: ?Corners) Rounding {
+        const each = (corners orelse return .{ .radius = radius, .reductions = 0 }).array();
+        const largest = @max(each[0], each[1], each[2], each[3]);
+        assert(@min(each[0], each[1], each[2], each[3]) >= 0 and std.math.isFinite(largest));
+        if (largest == 0) return .{ .radius = 0, .reductions = 0 };
+        var reductions: [4]u8 = undefined;
+        for (&reductions, each) |*reduction, corner| reduction.* = 255 - part_of(corner, largest);
+        return .{ .radius = largest, .reductions = @bitCast(reductions) };
+    }
+};
+
+fn part_of(length: f32, largest: f32) u8 {
+    return @intFromFloat(@round(255 * length / largest));
+}
+
+/// The same box up to the middle of its border.
+fn under(rectangle: Rectangle, sides: Sides) Rectangle {
+    var result = rectangle;
+    const left = @min(sides.left, rectangle.bounds.width) / 2;
+    const right = @min(sides.right, rectangle.bounds.width) / 2;
+    const top = @min(sides.top, rectangle.bounds.height) / 2;
+    const bottom = @min(sides.bottom, rectangle.bounds.height) / 2;
+    result.bounds = .{
+        .x = rectangle.bounds.x + left,
+        .y = rectangle.bounds.y + top,
+        .width = @max(0, rectangle.bounds.width - left - right),
+        .height = @max(0, rectangle.bounds.height - top - bottom),
+    };
+    const radius = rectangle.radius;
+    const corners: Corners = rectangle.corners orelse .{
+        .top_left = radius,
+        .top_right = radius,
+        .bottom_right = radius,
+        .bottom_left = radius,
+    };
+    result.corners = .{
+        .top_left = @max(0, corners.top_left - @max(left, top)),
+        .top_right = @max(0, corners.top_right - @max(right, top)),
+        .bottom_right = @max(0, corners.bottom_right - @max(right, bottom)),
+        .bottom_left = @max(0, corners.bottom_left - @max(left, bottom)),
+    };
+    return result;
 }
 
 fn corner_and_size(rect: Rect) [4]f32 {
@@ -469,4 +625,32 @@ test "scene: what cannot be seen takes no place" {
 
 test {
     _ = png;
+}
+
+test "scene: only what one shape has no room for takes two" {
+    var scene: Scene = try .init(std.testing.allocator, 8);
+    defer scene.deinit(std.testing.allocator);
+    var box = square(0, 0, 40);
+    box.border_width = 2;
+    box.border_color = .{ .red = 9, .green = 9, .blue = 9 };
+    box.corners = .{ .top_left = 8, .bottom_right = 4 };
+    try scene.add_rectangle(box);
+    try std.testing.expectEqual(1, scene.count);
+    try std.testing.expectEqual(8, scene.items()[0].parameters[0]);
+    // As large as the radius, nothing, half of it and nothing.
+    const reductions: [4]u8 = @bitCast(scene.items()[0].name);
+    try std.testing.expectEqual([4]u8{ 0, 255, 127, 255 }, reductions);
+    scene.clear();
+    box.sides = .{ .bottom = 4 };
+    try scene.add_rectangle(box);
+    try std.testing.expectEqual(2, scene.count);
+    try std.testing.expectEqual([4]f32{ 0, 0, 40, 38 }, scene.items()[0].bounds);
+    try std.testing.expectEqual(.frame, scene.items()[1].kind);
+    try std.testing.expectEqual([4]f32{ 0, 0, 40, 40 }, scene.items()[1].bounds);
+    // A border that is not there leaves the inside alone.
+    scene.clear();
+    box.sides = .{};
+    try scene.add_rectangle(box);
+    try std.testing.expectEqual(1, scene.count);
+    try std.testing.expectEqual(.gradient, scene.items()[0].kind);
 }

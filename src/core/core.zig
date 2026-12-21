@@ -44,6 +44,7 @@ pub const RowsAsked = @import("entity.zig").RowsAsked;
 pub const WindowAsked = @import("entity.zig").WindowAsked;
 pub const WindowWish = @import("entity.zig").WindowWish;
 pub const Scroll = @import("scroll.zig").Scroll;
+pub const Paint = @import("element.zig").Paint;
 pub const Shadow = @import("element.zig").Shadow;
 pub const Shortcut = @import("shortcuts.zig").Shortcut;
 pub const Source = @import("element.zig").Source;
