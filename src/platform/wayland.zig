@@ -296,7 +296,9 @@ pub const WaylandWindow = struct {
     /// compositor stretches that one frame, and the next one is right.
     ///
     /// The image may be larger than `drawn`, which is what is shown of it, from the first corner.
-    pub fn prepare_commit(window: *WaylandWindow, drawn: Size) !void {
+    pub fn prepare_commit(window: *WaylandWindow, which: u8, drawn: Size) !void {
+        // One surface until the connection is apart from the windows (ADR 0041).
+        assert(which == 0);
         // About a frame that is replaced the answer would come with the one of the new frame.
         if (window.frame) |replaced| replaced.destroy();
         window.frame = null;
@@ -319,7 +321,8 @@ pub const WaylandWindow = struct {
     }
 
     /// For when the frame was lost after `prepare_commit`. Otherwise its answer would never come.
-    pub fn commit(window: *WaylandWindow) void {
+    pub fn commit(window: *WaylandWindow, which: u8) void {
+        assert(which == 0);
         // Nobody knows which of the two images the compositor has now, and to ask for more than
         // there is would end the connection. This much is in both.
         if (window.viewport) |viewport| if (window.part_before) |before| {
@@ -333,7 +336,8 @@ pub const WaylandWindow = struct {
 
     /// One popup in each box, in order, and none after them. A popup the compositor refused or
     /// closed is not ready, and what it would show is drawn in the window.
-    pub fn show_popups(window: *WaylandWindow, boxes: []const PopupBox) !void {
+    pub fn show_popups(window: *WaylandWindow, which: u8, boxes: []const PopupBox) !void {
+        assert(which == 0);
         if (boxes.len == 0 and window.popups.slots[0].popup == null) return;
         try window.popups.show(.{
             .compositor = window.compositor.?,
@@ -347,7 +351,8 @@ pub const WaylandWindow = struct {
         }, boxes);
     }
 
-    pub fn popup_state(window: *const WaylandWindow, index: u32) PopupState {
+    pub fn popup_state(window: *const WaylandWindow, which: u8, index: u32) PopupState {
+        assert(which == 0);
         return switch (window.popups.state(index)) {
             .ready => |surface| .{ .ready = surface },
             .waiting => .waiting,
@@ -356,7 +361,8 @@ pub const WaylandWindow = struct {
     }
 
     /// What has to reach the screen with the next image of a popup, which is `drawn` pixels.
-    pub fn prepare_popup(window: *WaylandWindow, index: u32, drawn: Size) void {
+    pub fn prepare_popup(window: *WaylandWindow, which: u8, index: u32, drawn: Size) void {
+        assert(which == 0);
         window.popups.prepare(index, drawn);
     }
 

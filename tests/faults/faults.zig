@@ -660,20 +660,20 @@ test "faults: a configuration with the same size is answered at once, and nothin
     compositor.configures = true;
     try std.testing.expect(!try is_told_size(&window));
     try std.testing.expectEqual(0, compositor.layer.acknowledged);
-    try window.prepare_commit(.{ .width = 8, .height = 8 });
+    try window.prepare_commit(0, .{ .width = 8, .height = 8 });
     try std.testing.expect(compositor.layer.acknowledged > 0);
 
     // The compositor changes the size after that frame, and then says the same again. Only the
     // next frame has the new one, so the answer waits for it.
     compositor.layer.acknowledged = 0;
-    window.commit();
+    window.commit(0);
     try std.testing.expect(try is_told_size(&window));
     compositor.configures = true;
     try std.testing.expect(!try is_told_size(&window));
     try std.testing.expectEqual(0, compositor.layer.acknowledged);
-    try window.prepare_commit(.{ .width = 8, .height = 8 });
+    try window.prepare_commit(0, .{ .width = 8, .height = 8 });
     try std.testing.expect(compositor.layer.acknowledged > 0);
-    window.commit();
+    window.commit(0);
 
     compositor.layer.acknowledged = 0;
     compositor.configures = true;

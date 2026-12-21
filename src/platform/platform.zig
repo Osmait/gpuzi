@@ -10,6 +10,7 @@ pub const Clipboard = @import("clipboard.zig").Clipboard;
 pub const ClipboardAnswer = @import("clipboard.zig").ClipboardAnswer;
 pub const ClipboardMemory = @import("clipboard.zig").ClipboardMemory;
 pub const Entry = @import("event.zig").Entry;
+pub const windows_max = @import("event.zig").windows_max;
 pub const Event = @import("event.zig").Event;
 pub const EventQueue = @import("event.zig").EventQueue;
 pub const FontFinder = @import("font_finder.zig").FontFinder;

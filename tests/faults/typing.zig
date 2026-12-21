@@ -104,7 +104,7 @@ pub const Typing = struct {
         return .same;
     }
 
-    fn writing(context: *anyopaque) ?gpuzi.Writing {
+    fn writing(context: *anyopaque, _: u8) ?gpuzi.Writing {
         const typing: *const Typing = @ptrCast(@alignCast(context));
         if (typing.focus_gained == 0) return null;
         return .{

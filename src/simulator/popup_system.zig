@@ -64,23 +64,23 @@ const Compositor = struct {
         window.frame_pending = false;
     }
 
-    pub fn prepare_commit(window: *Compositor, _: platform.Size) !void {
+    pub fn prepare_commit(window: *Compositor, _: u8, _: platform.Size) !void {
         window.frame_pending = true;
     }
 
-    pub fn commit(_: *Compositor) void {}
+    pub fn commit(_: *Compositor, _: u8) void {}
 
     pub fn tell_writing(_: *Compositor, _: ?platform.Writing) void {}
 
     pub fn tell_pointer(_: *Compositor, _: stdx.PointerShape) void {}
 
     /// As `Popups.show`: the same box keeps its popup, and also what became of it.
-    pub fn show_popups(window: *Compositor, boxes: []const platform.PopupBox) !void {
+    pub fn show_popups(window: *Compositor, _: u8, boxes: []const platform.PopupBox) !void {
         assert(boxes.len <= popups_max);
         show(&window.slots, boxes, &window.opened_count);
     }
 
-    pub fn popup_state(window: *Compositor, index: u32) platform.PopupState {
+    pub fn popup_state(window: *Compositor, _: u8, index: u32) platform.PopupState {
         const slot = &window.slots[index];
         return switch (slot.state) {
             .closed, .dismissed => .none,
@@ -89,7 +89,7 @@ const Compositor = struct {
         };
     }
 
-    pub fn prepare_popup(window: *Compositor, index: u32, _: platform.Size) void {
+    pub fn prepare_popup(window: *Compositor, _: u8, index: u32, _: platform.Size) void {
         assert(window.slots[index].state == .placed);
     }
 };
@@ -145,7 +145,7 @@ const App = struct {
         });
     }
 
-    fn floats_of(context: *anyopaque, written: *[popups_max]runtime.Float) u32 {
+    fn floats_of(context: *anyopaque, _: u8, written: *[popups_max]runtime.Float) u32 {
         const app: *const App = @ptrCast(@alignCast(context));
         @memcpy(written[0..app.drawn_count], app.drawn[0..app.drawn_count]);
         return app.drawn_count;
@@ -213,7 +213,7 @@ pub const PopupSystem = struct {
             .window = .{ .queue = &app.queue },
             .target = try .init(arena, .{ .width = 4, .height = 4 }, primitives_max, .smallest),
             .content = try .init(arena, primitives_max),
-            .loop = .{
+            .loop = .init(.{
                 .window = &app.window,
                 .queue = &app.queue,
                 .target = &app.target,
@@ -221,7 +221,7 @@ pub const PopupSystem = struct {
                 .background = .transparent,
                 .geometry = geometry,
                 .events_per_turn = options.events_per_turn,
-            },
+            }),
         };
         app.queue.push(0, .{ .geometry = geometry });
         if (options.scale_120 % 120 != 0) situations.getPtr(.fractional_scale).* += 1;
@@ -318,7 +318,7 @@ pub const PopupSystem = struct {
 
     /// As a reaction of the app would say.
     fn changed(system: *PopupSystem) void {
-        system.app.loop.needs_frame = true;
+        system.app.loop.first().needs_frame = true;
     }
 
     fn turn(system: *PopupSystem) !void {
@@ -396,7 +396,7 @@ pub const PopupSystem = struct {
 
     fn check_popups(system: *PopupSystem, popup_draws: u32) !void {
         const app = system.app;
-        const scale = @as(f32, @floatFromInt(app.loop.geometry.scale_120)) / 120;
+        const scale = @as(f32, @floatFromInt(app.loop.first().geometry.scale_120)) / 120;
         const items = app.content.items();
         var shown: u32 = 0;
         for (app.drawn[0..app.drawn_count], app.window.slots[0..app.drawn_count], 0..) |

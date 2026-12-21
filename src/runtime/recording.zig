@@ -10,7 +10,7 @@ const stdx = @import("stdx");
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 2;
+pub const version = 3;
 const magic = "gpuzi recording\n";
 
 /// What became of the frame at the end of a turn of the loop.
@@ -92,15 +92,15 @@ pub const Recording = struct {
             .composed => |composed| if (is_private) {
                 const letters: [stdx.Composed.size_max]u8 = @splat('x');
                 const count: u32 = @intCast(count_letters(composed.text));
-                return recording.write(entry.time_ns, .{ .composed = .{
+                return recording.write(entry.time_ns, entry.window, .{ .composed = .{
                     .text = letters[0..count],
                     .caret = .{ .start = count, .end = count },
                 } });
             },
-            .input => |input| if (recording.hide(entry.time_ns, input, is_private)) return,
+            .input => |input| if (recording.hide(entry, input, is_private)) return,
             else => {},
         }
-        recording.write(entry.time_ns, entry.event);
+        recording.write(entry.time_ns, entry.window, entry.event);
     }
 
     /// Turns without anything are left out, because repeating them changes nothing.
@@ -117,10 +117,12 @@ pub const Recording = struct {
     /// go, so that the text has the same length.
     fn hide(
         recording: *Recording,
-        time_ns: u64,
+        entry: platform.Entry,
         input: platform.Input,
         is_private: bool,
     ) bool {
+        const time_ns = entry.time_ns;
+        const window = entry.window;
         switch (input) {
             .key_pressed, .key_repeated => |press| {
                 // Those that move or erase say nothing of the text.
@@ -133,8 +135,8 @@ pub const Recording = struct {
                 if (text.size == 0) return true;
                 const key: platform.Key = @fromBackingInt(0);
                 const pressed: platform.KeyPress = .{ .key = key, .text = text };
-                recording.write(time_ns, .{ .input = .{ .key_pressed = pressed } });
-                recording.write(time_ns, .{ .input = .{ .key_released = key } });
+                recording.write(time_ns, window, .{ .input = .{ .key_pressed = pressed } });
+                recording.write(time_ns, window, .{ .input = .{ .key_released = key } });
                 return true;
             },
             .key_released => |key| {
@@ -145,7 +147,8 @@ pub const Recording = struct {
             },
             .text_written => |text| {
                 if (!is_private) return false;
-                recording.write(time_ns, .{ .input = .{ .text_written = hidden_text(&text) } });
+                const written: platform.Input = .{ .text_written = hidden_text(&text) };
+                recording.write(time_ns, window, .{ .input = written });
                 return true;
             },
             .focus_lost, .reset => recording.hidden = .empty,
@@ -154,11 +157,13 @@ pub const Recording = struct {
         return false;
     }
 
-    fn write(recording: *Recording, time_ns: u64, event: platform.Event) void {
+    fn write(recording: *Recording, time_ns: u64, window: u8, event: platform.Event) void {
         assert(time_ns >= recording.time_last_ns);
+        assert(window < platform.windows_max);
         const before = recording.start_one() orelse return;
         recording.put(u8, @backingInt(kind_of(event)));
         recording.put(u64, time_ns - recording.time_last_ns);
+        recording.put(u8, window);
         switch (event) {
             .geometry => |geometry| recording.put_geometry(geometry),
             .frame_taken, .close_requested, .time_passed, .popups_changed => {},
@@ -218,6 +223,8 @@ pub const Recording = struct {
                 recording.put(u8, @intFromBool(reset.focused));
                 recording.put(u8, @intFromBool(reset.pointer != null));
                 if (reset.pointer) |point| recording.put_point(point);
+                recording.put(u8, reset.pointer_window);
+                recording.put(u8, reset.focus_window);
             },
         }
     }
@@ -320,7 +327,9 @@ pub const Reader = struct {
         const time_ns = std.math.add(u64, reader.time_last_ns, passed_ns) catch
             return error.Broken;
         reader.time_last_ns = time_ns;
-        return .{ .entry = .{ .time_ns = time_ns, .event = try reader.event(kind) } };
+        const which = try reader.window();
+        const read = try reader.event(kind);
+        return .{ .entry = .{ .time_ns = time_ns, .event = read, .window = which } };
     }
 
     fn event(reader: *Reader, kind: Kind) LoadError!platform.Event {
@@ -372,9 +381,16 @@ pub const Reader = struct {
                 .lost_count = try reader.int(u32),
                 .focused = try reader.flag(),
                 .pointer = if (try reader.flag()) try reader.point() else null,
+                .pointer_window = try reader.window(),
+                .focus_window = try reader.window(),
             } },
             else => unreachable,
         };
+    }
+
+    fn window(reader: *Reader) LoadError!u8 {
+        const number = try reader.int(u8);
+        return if (number < platform.windows_max) number else error.Broken;
     }
 
     fn press(reader: *Reader) LoadError!platform.KeyPress {

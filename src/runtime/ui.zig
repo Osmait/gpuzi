@@ -23,16 +23,29 @@ const View = loop_zig.View;
 const Wish = loop_zig.Wish;
 const assert = stdx.assert;
 
+const windows_max = platform.windows_max;
+
 pub const Ui = struct {
     store: core.Store,
+    /// Of the first window, which is the app.
     frame: core.Frame,
+    /// Of the other windows that the app may open, reserved in `init` (ADR 0041).
+    others: [windows_max - 1]?core.Frame = @splat(null),
     /// Null in an app that writes nothing.
     fonts: ?*AppFonts,
     images: Images,
     shortcuts: []const core.Shortcut,
     on_refusal: *const fn (core.FrameRefusal) void,
-    /// Given to the compositor, which has not taken it yet.
-    on_its_way: ?core.FrameNumber = null,
+    /// Given to the compositor, which has not taken it yet, for each window.
+    on_its_way: [windows_max]?core.FrameNumber = @splat(null),
+    /// The window of what is being handled now.
+    at: u8 = 0,
+    /// The window with the focus, as the last input said.
+    focus_window: u8 = 0,
+    /// Which windows the last reaction changed, one bit each.
+    changed_windows: u8 = 0,
+    /// Who hears that a window other than the first one was closed by the user.
+    close_listeners: [windows_max]?core.Handler = @splat(null),
     /// What the app hears besides its window. Its functions open and close the channels here.
     sources: platform.Sources,
     /// Who hears each channel and the time of day.
@@ -44,9 +57,10 @@ pub const Ui = struct {
     pointing: ?core.ElementId = null,
     /// What hears the pointer while the button is held, such as a slider.
     dragging: ?core.ElementId = null,
-    /// Where the floats of the last scene are in what it drew, for the popups (ADR 0038).
-    float_ranges: [platform.popups_max]loop_zig.Float = undefined,
-    float_count: u32 = 0,
+    /// Where the floats of the last scene of each window are in what it drew, for the popups
+    /// (ADR 0038).
+    float_ranges: [windows_max][platform.popups_max]loop_zig.Float = undefined,
+    float_counts: [windows_max]u32 = @splat(0),
     last_press: LastPress = .{},
     clipboard: ?platform.Clipboard = null,
 
@@ -66,6 +80,8 @@ pub const Ui = struct {
         shortcuts: []const core.Shortcut = &.{},
         /// Called when a change does not fit. The window stays as it was.
         on_refusal: *const fn (core.FrameRefusal) void = &complain,
+        /// How many windows the app may have open at once, each with a frame of these limits.
+        windows: u8 = 1,
     };
 
     pub const Error = AppFonts.Error || platform.Sources.Error;
@@ -85,18 +101,31 @@ pub const Ui = struct {
         var limits = options.limits;
         limits.entities = 0;
         for (options.entities) |kind| limits.entities += kind.entities_max;
+        assert(options.windows >= 1);
+        assert(options.windows <= windows_max);
         // The window says its size before the first frame.
         var frame: core.Frame = try .init(allocator, limits, .{ .width = 0, .height = 0 });
         errdefer frame.deinit(allocator);
+        var others: [windows_max - 1]?core.Frame = @splat(null);
+        errdefer for (&others) |*other| if (other.*) |*some| some.deinit(allocator);
+        for (others[0 .. options.windows - 1]) |*other| {
+            other.* = try .init(allocator, limits, .{ .width = 0, .height = 0 });
+        }
         var sources: platform.Sources = try .init(allocator, options.sources);
         errdefer sources.deinit(allocator);
         var images: Images = try .init(allocator, options.images);
         errdefer images.deinit(allocator);
         const fonts = if (options.fonts) |wanted| try create_fonts(allocator, wanted) else null;
-        if (fonts) |some| frame.text_maker = some.text_maker();
+        if (fonts) |some| {
+            frame.text_maker = some.text_maker();
+            for (&others) |*other| if (other.*) |*made| {
+                made.text_maker = some.text_maker();
+            };
+        }
         return .{
             .store = store,
             .frame = frame,
+            .others = others,
             .fonts = fonts,
             .images = images,
             .sources = sources,
@@ -114,6 +143,7 @@ pub const Ui = struct {
 
     pub fn deinit(ui: *Ui, allocator: std.mem.Allocator) void {
         ui.frame.deinit(allocator);
+        for (&ui.others) |*other| if (other.*) |*some| some.deinit(allocator);
         ui.images.deinit(allocator);
         if (ui.fonts) |fonts| {
             fonts.deinit(allocator);
@@ -131,9 +161,41 @@ pub const Ui = struct {
         return ui.images.load_png(png_bytes);
     }
 
-    /// Fills the window with this entity.
+    /// Fills the first window with this entity.
     pub fn show(ui: *Ui, root: anytype) void {
         ui.frame.set_root(root.view());
+    }
+
+    /// Fills another window with this entity, before the platform opens it.
+    pub fn show_in(ui: *Ui, window: u8, root: anytype) void {
+        ui.frame_of(window).set_root(root.view());
+    }
+
+    /// The frame of a window, which `Options.windows` reserved.
+    pub fn frame_of(ui: *Ui, window: u8) *core.Frame {
+        assert(window < windows_max);
+        if (window == 0) return &ui.frame;
+        return if (ui.others[window - 1]) |*other| other else unreachable;
+    }
+
+    /// The public function `name` of `entity` hears that the user closed this window, as
+    /// `fn (*T, *Context(T)) void`. It is not the first one, whose closing ends the app.
+    pub fn tell_closed(ui: *Ui, window: u8, entity: anytype, comptime name: @EnumLiteral()) void {
+        assert(window > 0);
+        ui.close_listeners[window] = entity.on(name);
+    }
+
+    /// The frame of the window that is being handled now.
+    fn here(ui: *Ui) *core.Frame {
+        return ui.frame_of(ui.at);
+    }
+
+    /// The frame that shows a view, or the first one, which keeps the wish until it shows it.
+    fn frame_showing(ui: *Ui, view_handle: stdx.Handle) *core.Frame {
+        for (&ui.others) |*other| if (other.*) |*frame| {
+            if (frame.tree.find_shown(view_handle) != null) return frame;
+        };
+        return &ui.frame;
     }
 
     /// The public function `name` of `entity` hears what arrives from this channel, as
@@ -174,39 +236,57 @@ pub const Ui = struct {
             .writing = &writing,
             .pointer_shape = &pointer_shape,
             .floats = &floats,
+            .changed = &changed,
+            .closed = &closed,
         };
     }
 
-    fn floats(context: *anyopaque, written: *[platform.popups_max]loop_zig.Float) u32 {
+    fn changed(context: *anyopaque) u8 {
         const ui: *const Ui = @ptrCast(@alignCast(context));
-        for (ui.float_ranges[0..ui.float_count], written[0..ui.float_count]) |range, *float| {
-            float.* = range;
-        }
-        return ui.float_count;
+        return ui.changed_windows;
     }
 
-    fn pointer_shape(context: *anyopaque) stdx.PointerShape {
+    fn closed(context: *anyopaque, window: u8) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        return ui.frame.pointer_shape();
+        ui.on_its_way[window] = null;
+        ui.float_counts[window] = 0;
+        const listener = ui.close_listeners[window] orelse return .same;
+        _ = ui.store.dispatch(listener);
+        return ui.look();
+    }
+
+    fn floats(context: *anyopaque, window: u8, written: *[platform.popups_max]loop_zig.Float) u32 {
+        const ui: *const Ui = @ptrCast(@alignCast(context));
+        const count = ui.float_counts[window];
+        for (ui.float_ranges[window][0..count], written[0..count]) |range, *float| {
+            float.* = range;
+        }
+        return count;
+    }
+
+    fn pointer_shape(context: *anyopaque, window: u8) stdx.PointerShape {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        return ui.frame_of(window).pointer_shape();
     }
 
     fn is_private(context: *anyopaque) bool {
-        const ui: *const Ui = @ptrCast(@alignCast(context));
-        return ui.frame.is_focus_private();
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        return ui.frame_of(ui.focus_window).is_focus_private();
     }
 
     fn hear_composed(context: *anyopaque, composed: stdx.Composed) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.frame.show_composition(composed);
+        ui.frame_of(ui.focus_window).show_composition(composed);
         return ui.look();
     }
 
-    fn writing(context: *anyopaque) ?platform.Writing {
+    fn writing(context: *anyopaque, window: u8) ?platform.Writing {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        const place = ui.frame.writing_place() orelse return null;
+        const frame = ui.frame_of(window);
+        const place = frame.writing_place() orelse return null;
         return .{
-            .session = ui.frame.composition.session,
-            .is_private = ui.frame.is_focus_private(),
+            .session = frame.composition.session,
+            .is_private = frame.is_focus_private(),
             .place = .{
                 .x = whole(@floor(place.x)),
                 .y = whole(@floor(place.y)),
@@ -222,35 +302,37 @@ pub const Ui = struct {
         target: *scene.Scene,
     ) error{SceneFull}!Wish {
         const ui: *Ui = @ptrCast(@alignCast(context));
+        const window = drawn.window;
+        const frame = ui.frame_of(window);
         const scale = scale_of(drawn.geometry);
-        ui.frame.pixels_per_unit = scale;
-        ui.frame.resize(.{
+        frame.pixels_per_unit = scale;
+        frame.resize(.{
             .width = @as(f32, @floatFromInt(drawn.geometry.size.width)) / scale,
             .height = @as(f32, @floatFromInt(drawn.geometry.size.height)) / scale,
         });
         ui.store.wake_moving();
         ui.take_marks();
-        var result = ui.frame.build(ui.store.source());
+        var result = frame.build(ui.store.source());
         if (result == .refused) {
             ui.on_refusal(result.refused);
             // A frame that was lost before may still be owed.
-            result = ui.frame.build(ui.store.source());
+            result = frame.build(ui.store.source());
         }
         switch (result) {
             .prepared => |number| {
-                assert(ui.on_its_way == null);
-                ui.frame.submit(number);
-                ui.on_its_way = number;
+                assert(ui.on_its_way[window] == null);
+                frame.submit(number);
+                ui.on_its_way[window] = number;
             },
             // The window needs its content again, for example after losing the graphics device.
             .nothing => {},
             .refused => unreachable,
         }
-        const items = ui.frame.scene.items();
+        const items = frame.scene.items();
         // In pieces, because letters that are not there yet are left out: each float starts where
         // the target is when its piece starts.
-        const floats_in_scene = ui.frame.floats_in_scene();
-        ui.float_count = @intCast(floats_in_scene.len);
+        const floats_in_scene = frame.floats_in_scene();
+        ui.float_counts[window] = @intCast(floats_in_scene.len);
         var is_late = false;
         // The first piece is the window, and each one after it a float.
         var piece_start: u32 = 0;
@@ -265,14 +347,14 @@ pub const Ui = struct {
             piece_start = end;
             if (index == 0) continue;
             const box = floats_in_scene[index - 1].box;
-            ui.float_ranges[index - 1] = .{
+            ui.float_ranges[window][index - 1] = .{
                 .box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
                 .first = first,
                 .count = target.count - first,
             };
         }
         // Soon, the letters that did not arrive will be there. What moves wants the next frame.
-        const wants_more = is_late or ui.frame.has_changed or ui.store.moving_count > 0;
+        const wants_more = is_late or frame.has_changed or ui.store.moving_count > 0;
         return if (wants_more) .animate else .rest;
     }
 
@@ -298,6 +380,7 @@ pub const Ui = struct {
         var views = ui.store.dirty_views();
         while (views.next()) |marked| {
             ui.frame.mark(marked);
+            for (&ui.others) |*other| if (other.*) |*frame| frame.mark(marked);
             // Also when it is not open: whoever opens it will ask for its content anyway.
             const was_marked = ui.store.take_dirty(marked);
             assert(was_marked);
@@ -335,41 +418,48 @@ pub const Ui = struct {
         return ui.look();
     }
 
-    fn hear(context: *anyopaque, outcome: loop_zig.Outcome) Reaction {
+    fn hear(context: *anyopaque, window: u8, outcome: loop_zig.Outcome) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         // Drawn with nothing new, so what it shows has a number already.
-        const number = ui.on_its_way orelse return .same;
-        ui.on_its_way = null;
+        const number = ui.on_its_way[window] orelse return .same;
+        ui.on_its_way[window] = null;
+        const frame = ui.frame_of(window);
         const is_known = switch (outcome) {
-            .taken => ui.frame.present(number),
-            .lost, .replaced => ui.frame.discard(number),
+            .taken => frame.present(number),
+            .lost, .replaced => frame.discard(number),
         };
         assert(is_known);
         // The focus may be somewhere else now.
         return ui.look();
     }
 
-    /// After something ran. Whether the window has to change.
+    /// After something ran. Whether a window has to change, and in `changed_windows` which ones.
     fn look(ui: *Ui) Reaction {
-        if (ui.store.take_focus_wish()) |id| ui.frame.ask_focus(id);
-        if (ui.store.take_reveal_wish()) |wish| ui.frame.reveal_row(wish);
+        if (ui.store.take_focus_wish()) |id| ui.frame_showing(id.view).ask_focus(id);
+        if (ui.store.take_reveal_wish()) |wish| ui.frame_showing(wish.list.view).reveal_row(wish);
         if (ui.store.take_row_move()) |wish| ui.move_rows(wish);
         ui.take_marks();
-        return if (ui.frame.has_changed) .changed else .same;
+        ui.changed_windows = @intFromBool(ui.frame.has_changed);
+        for (ui.others, 1..) |other, window| {
+            const frame = other orelse continue;
+            if (frame.has_changed) ui.changed_windows |= @as(u8, 1) << @intCast(window);
+        }
+        return if (ui.changed_windows != 0) .changed else .same;
     }
 
     /// Keys may come faster than frames. Then what the app has now is laid out first, in a frame
     /// that nobody sees, and the next one shows it.
     fn move_rows(ui: *Ui, wish: core.RowMove) void {
-        const handler = ui.frame.move_rows(wish) catch laid_out: {
+        const frame = ui.frame_showing(wish.id.view);
+        const handler = frame.move_rows(wish) catch laid_out: {
             ui.take_marks();
-            switch (ui.frame.build(ui.store.source())) {
-                .prepared => |number| assert(ui.frame.discard(number)),
+            switch (frame.build(ui.store.source())) {
+                .prepared => |number| assert(frame.discard(number)),
                 .nothing => {},
                 .refused => |refusal| return ui.on_refusal(refusal),
             }
             // Not even now: it shows something else, such as what an input method composes.
-            break :laid_out ui.frame.move_rows(wish) catch null;
+            break :laid_out frame.move_rows(wish) catch null;
         };
         if (handler) |found| _ = ui.store.dispatch(found);
     }
@@ -404,17 +494,19 @@ pub const Ui = struct {
 
     fn receive(context: *anyopaque, event: InputEvent) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.frame.hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
+        ui.at = event.window;
+        ui.focus_window = event.state.focus_window;
+        ui.here().hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
         switch (event.input) {
             // A press outside of what floats only closes it, with any button.
             .button_pressed => |button| if (!ui.close_floats(event.state) and button == .left) {
                 ui.pressed = ui.handler_at(event.state);
                 if (event.state.pointer) |point| {
-                    ui.frame.press_focus(point.x, point.y);
+                    ui.here().press_focus(point.x, point.y);
                     ui.press_text(point, event);
                     // Text that is pointed at is not dragged as well.
                     ui.dragging = null;
-                    if (ui.pointing == null) ui.dragging = ui.frame.dragged_at(point.x, point.y);
+                    if (ui.pointing == null) ui.dragging = ui.here().dragged_at(point.x, point.y);
                     ui.drag(point, .press);
                 }
             },
@@ -435,18 +527,18 @@ pub const Ui = struct {
                 ui.pressed = null;
                 ui.pointing = null;
                 ui.dragging = null;
-                if (event.input == .reset) ui.frame.end_composition();
+                if (event.input == .reset) ui.here().end_composition();
             },
             .focus_lost => {
-                ui.frame.end_composition();
+                ui.here().end_composition();
                 // As a press in another app: what floats closes.
-                const every = ui.frame.every_float();
+                const every = ui.here().every_float();
                 for (every.handlers[0..every.count]) |handler| _ = ui.store.dispatch(handler);
             },
             .text_written => |text| _ = ui.write(text.slice()),
             .key_pressed, .key_repeated => |press| ui.press_key(press),
             .scrolled => |distance| if (event.state.pointer) |point| {
-                ui.frame.scroll(point.x, point.y, distance.y);
+                ui.here().scroll(point.x, point.y, distance.y);
             },
             else => {},
         }
@@ -468,9 +560,9 @@ pub const Ui = struct {
             }
             if (stroke.symbol == .tab) {
                 const modifiers = stroke.modifiers;
-                if (std.meta.eql(modifiers, .{})) return ui.frame.move_focus(.forward);
+                if (std.meta.eql(modifiers, .{})) return ui.here().move_focus(.forward);
                 if (std.meta.eql(modifiers, .{ .shift = true })) {
-                    return ui.frame.move_focus(.backward);
+                    return ui.here().move_focus(.backward);
                 }
             }
         }
@@ -480,14 +572,14 @@ pub const Ui = struct {
         const space: stdx.Symbol = .of(' ');
         const is_press = stroke.symbol == .enter or stroke.symbol == space;
         if (!is_press or !std.meta.eql(stroke.modifiers, .{})) return;
-        if (ui.frame.click_focus()) |handler| _ = ui.store.dispatch(handler);
+        if (ui.here().click_focus()) |handler| _ = ui.store.dispatch(handler);
     }
 
     /// False when nobody answers.
     fn try_shortcuts(ui: *Ui, list: []const core.Shortcut, stroke: stdx.Stroke) bool {
         for (list) |shortcut| {
             if (!std.meta.eql(shortcut.stroke, stroke)) continue;
-            const handler = ui.frame.answer(shortcut.action) orelse continue;
+            const handler = ui.here().answer(shortcut.action) orelse continue;
             _ = ui.store.dispatch(handler);
             return true;
         }
@@ -499,7 +591,7 @@ pub const Ui = struct {
         var rest = text;
         while (rest.len > 0) {
             const size = core.Typed.fitting(rest);
-            const handler = ui.frame.write(.of(rest[0..size])) orelse return false;
+            const handler = ui.here().write(.of(rest[0..size])) orelse return false;
             _ = ui.store.dispatch(handler);
             rest = rest[size..];
         }
@@ -514,10 +606,10 @@ pub const Ui = struct {
             @abs(point.x - last.x) <= 4 and @abs(point.y - last.y) <= 4;
         const count = if (is_same) last.count % 3 + 1 else 1;
         last.* = .{ .time_ns = event.time_ns, .x = point.x, .y = point.y, .count = count };
-        ui.pointing = ui.frame.pointed_at(point.x, point.y);
+        ui.pointing = ui.here().pointed_at(point.x, point.y);
         const id = ui.pointing orelse return;
         // The caret goes somewhere else.
-        ui.frame.end_composition();
+        ui.here().end_composition();
         ui.point_text(id, point, .{
             .offset = 0,
             .what = switch (count) {
@@ -535,7 +627,7 @@ pub const Ui = struct {
         point: platform.Point,
         given: core.Pointed,
     ) void {
-        const found = ui.frame.point(id, point.x, point.y) orelse return;
+        const found = ui.here().point(id, point.x, point.y) orelse return;
         var pointed = given;
         pointed.offset = found.offset;
         var handler = found.handler;
@@ -546,14 +638,14 @@ pub const Ui = struct {
     /// Whether the press was outside of the views that float, which were told.
     fn close_floats(ui: *Ui, state: *const platform.InputState) bool {
         const point = state.pointer orelse return false;
-        const outside = ui.frame.outside_floats(point.x, point.y);
+        const outside = ui.here().outside_floats(point.x, point.y);
         for (outside.handlers[0..outside.count]) |handler| _ = ui.store.dispatch(handler);
         return outside.count > 0;
     }
 
     fn drag(ui: *Ui, point: platform.Point, what: core.Dragged.What) void {
         const id = ui.dragging orelse return;
-        const handler = ui.frame.drag(id, point.x, point.y, what) orelse return;
+        const handler = ui.here().drag(id, point.x, point.y, what) orelse return;
         _ = ui.store.dispatch(handler);
     }
 
@@ -566,9 +658,9 @@ pub const Ui = struct {
         _ = ui.store.dispatch(pressed);
     }
 
-    fn handler_at(ui: *const Ui, state: *const platform.InputState) ?core.Handler {
+    fn handler_at(ui: *Ui, state: *const platform.InputState) ?core.Handler {
         const point = state.pointer orelse return null;
-        return ui.frame.resolve(point.x, point.y);
+        return ui.here().resolve(point.x, point.y);
     }
 };
 

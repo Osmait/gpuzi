@@ -107,9 +107,9 @@ test "recording: the format does not change without its version" {
     defer recording.deinit(allocator);
     record_everything(&recording);
     // If this fails, what people recorded cannot be read any more: change `version` too.
-    try expect_equal(2, version);
+    try expect_equal(3, version);
     const digest = std.hash.Wyhash.hash(0, recording.contents());
-    try expect_equal(7791499006975339409, digest);
+    try expect_equal(14810077679527372884, digest);
 }
 
 test "recording: the clipboard is left out" {

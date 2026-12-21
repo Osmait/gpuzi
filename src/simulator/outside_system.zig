@@ -184,11 +184,11 @@ const SimulatedWindow = struct {
         window.frame_pending = false;
     }
 
-    pub fn prepare_commit(window: *SimulatedWindow, _: platform.Size) !void {
+    pub fn prepare_commit(window: *SimulatedWindow, _: u8, _: platform.Size) !void {
         window.frame_pending = true;
     }
 
-    pub fn commit(_: *SimulatedWindow) void {}
+    pub fn commit(_: *SimulatedWindow, _: u8) void {}
 
     pub fn tell_writing(_: *SimulatedWindow, _: ?platform.Writing) void {}
 
@@ -344,7 +344,7 @@ pub const OutsideSystem = struct {
             .window = .{ .queue = &app.queue },
             .target = try .init(arena, .{ .width = 4, .height = 4 }, 1, .smallest),
             .content = try .init(arena, 1),
-            .loop = .{
+            .loop = .init(.{
                 .window = &app.window,
                 .queue = &app.queue,
                 .target = &app.target,
@@ -352,7 +352,7 @@ pub const OutsideSystem = struct {
                 .background = .transparent,
                 .geometry = geometry,
                 .events_per_turn = options.events_per_turn,
-            },
+            }),
             .people = undefined,
         };
         for (&app.people, 0..) |*person, number| person.* = try create_person(app, number);

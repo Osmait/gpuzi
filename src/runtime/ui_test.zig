@@ -135,14 +135,14 @@ const Desk = struct {
             .scale_120 = desk.scale_120,
         };
         try desk.window.init(&desk.queue, .{ .geometry = geometry, .script = script });
-        var loop: Loop(platform.HeadlessWindow, gpu.Recorder) = .{
+        var loop: Loop(platform.HeadlessWindow, gpu.Recorder) = .init(.{
             .window = &desk.window,
             .queue = &desk.queue,
             .target = &desk.target,
             .content = &desk.content,
             .background = .transparent,
             .geometry = geometry,
-        };
+        });
         try loop.run(desk.ui.view());
     }
 
@@ -243,7 +243,7 @@ test "ui: a click is for what the user sees, not for what comes next" {
     const hear = view.outcome.?;
     var state: platform.InputState = .{};
     _ = try draw_once(&desk);
-    _ = hear(view.context, .taken);
+    _ = hear(view.context, 0, .taken);
     var panel = desk.ui.store.lease(desk.panel).?;
     panel.value.state.switches = .{ desk.switches[1], desk.switches[0] };
     panel.context.notify();
@@ -260,7 +260,7 @@ test "ui: a click is for what the user sees, not for what comes next" {
     }
     try expect(desk.ui.store.read(desk.switches[0]).?.state.is_on);
     try expect(!desk.ui.store.read(desk.switches[1]).?.state.is_on);
-    _ = hear(view.context, .taken);
+    _ = hear(view.context, 0, .taken);
 }
 
 fn draw_once(desk: *Desk) !void {

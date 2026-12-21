@@ -130,7 +130,7 @@ pub const App = struct {
             .primitives_max = limits.primitives_max,
             .glyphs = limits.glyphs,
         });
-        app.loop = .{
+        app.loop = .init(.{
             .window = &app.window,
             .queue = &app.queue,
             .target = &app.target,
@@ -139,7 +139,7 @@ pub const App = struct {
             .geometry = app.window.geometry(),
             .on_frame = options.on_frame,
             .recording = options.recording,
-        };
+        });
         app.memory.start_running();
     }
 

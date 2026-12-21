@@ -50,6 +50,7 @@ pub fn build(b: *std.Build) void {
     harness.add_animation();
     harness.add_text_area();
     harness.add_gallery();
+    harness.add_windows();
     harness.add_taffy();
     harness.add_unicode();
     harness.add_example_checks();
@@ -742,6 +743,21 @@ const Harness = struct {
         check.addArg("--ledger");
         harness.record(check.addOutputFileArg("text_area"));
         b.step("text_area", "Check the text area with random keys against a model")
+            .dependOn(&check.step);
+    }
+
+    /// Two windows of one app, which share a counter (U9, ADR 0041).
+    fn add_windows(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const module = harness.create_module(b.path("tests/windows/windows.zig"), .safe, imports);
+        const ledger = harness.create_module(b.path("tools/ledger.zig"), .safe, &.{});
+        module.addImport("ledger", ledger);
+        const program = b.addExecutable(.{ .name = "windows", .root_module = module });
+        const check = run_here(b, program);
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("windows"));
+        b.step("windows", "Check that each window of an app hears its own input and rests")
             .dependOn(&check.step);
     }
 

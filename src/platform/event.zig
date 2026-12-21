@@ -331,7 +331,12 @@ pub const EventQueue = struct {
         const last = &queue.entries[queue.index_of(queue.count - 1)];
         if (last.event != .input) return false;
         if (last.event.input != .pointer_moved) return false;
-        last.* = .{ .time_ns = queue.time_last_ns, .event = .{ .input = input } };
+        // In the same window: moving to another one leaves this one first.
+        last.* = .{
+            .time_ns = queue.time_last_ns,
+            .event = .{ .input = input },
+            .window = last.window,
+        };
         return true;
     }
 
@@ -686,4 +691,17 @@ test "event queue: a reset that names a window that the app does not have says n
     try std.testing.expectEqual(0, reset.pointer_window);
     try std.testing.expect(reset.focused);
     try std.testing.expectEqual(1, reset.focus_window);
+}
+
+test "event queue: moves that merge stay in their window" {
+    var queue: EventQueue = try .init(std.testing.allocator, 16);
+    defer queue.deinit(std.testing.allocator);
+    queue.want(.{ .windows = 2 });
+    queue.push_in(0, 1, .{ .input = .{ .pointer_entered = .{ .x = 0, .y = 0 } } });
+    queue.push_in(1, 0, move_to(1));
+    queue.push_in(2, 0, move_to(2));
+    _ = queue.pop();
+    const moved = queue.pop().?;
+    try std.testing.expectEqual(1, moved.window);
+    try std.testing.expectEqual(2, moved.event.input.pointer_moved.x);
 }

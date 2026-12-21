@@ -22,6 +22,8 @@ pub const Frame = struct {
     geometry: platform.Geometry,
     /// Where the letters of this frame come from. `Ui` takes care of them.
     glyphs: *gpu.Glyphs,
+    /// Which window of the app it is for (ADR 0041).
+    window: u8 = 0,
 };
 
 pub const Wish = enum {
@@ -44,6 +46,8 @@ pub const InputEvent = struct {
     input: platform.Input,
     /// What is held after it.
     state: *const platform.InputState,
+    /// The window that the pointer or the focus is in.
+    window: u8 = 0,
 };
 
 /// What became of a frame that was drawn.
@@ -56,7 +60,8 @@ pub const Outcome = enum {
     replaced,
 };
 
-/// What the app draws and how it reacts. `context` is whatever it needs to do so.
+/// What the app draws and how it reacts. `context` is whatever it needs to do so. Where a window
+/// is given, it is which one of the app (ADR 0041).
 pub const View = struct {
     context: *anyopaque,
     /// Also called to draw the last scene again when the graphics device was lost.
@@ -75,21 +80,29 @@ pub const View = struct {
     clipboard: ?*const fn (*anyopaque, platform.ClipboardAnswer) Reaction = null,
     /// Called with what an input method is composing, each time that it changes.
     composed: ?*const fn (*anyopaque, stdx.Composed) Reaction = null,
-    /// Where somebody writes now, for the input method. Null when nobody does.
-    writing: ?*const fn (*anyopaque) ?platform.Writing = null,
-    /// The floats of the last `draw`, which a window with popups shows in them. Returns how many
-    /// it wrote. Null when nothing floats.
-    floats: ?*const fn (*anyopaque, *[platform.popups_max]Float) u32 = null,
-    /// The shape of the pointer over what is under it now. Null for the arrow everywhere.
-    pointer_shape: ?*const fn (*anyopaque) stdx.PointerShape = null,
+    /// Where somebody writes now in the window with the focus, for the input method. Null when
+    /// nobody does.
+    writing: ?*const fn (*anyopaque, u8) ?platform.Writing = null,
+    /// The floats of the last `draw` of a window, which a window with popups shows in them.
+    /// Returns how many it wrote. Null when nothing floats.
+    floats: ?*const fn (*anyopaque, u8, *[platform.popups_max]Float) u32 = null,
+    /// The shape of the pointer over what is under it now, in the window that it is in. Null for
+    /// the arrow everywhere.
+    pointer_shape: ?*const fn (*anyopaque, u8) stdx.PointerShape = null,
     /// Called before anything else when the app starts to run, with what copies and pastes.
     start: ?*const fn (*anyopaque, platform.Clipboard) void = null,
-    /// Called once for each `draw`, before the next one. Only the last frame before closing may go
-    /// without it. For an app that has to know what is on the screen. That may change what it
-    /// shows.
-    outcome: ?*const fn (*anyopaque, Outcome) Reaction = null,
+    /// Called once for each `draw` of a window, before its next one. Only the last frame before
+    /// closing may go without it. For an app that has to know what is on the screen. That may
+    /// change what it shows.
+    outcome: ?*const fn (*anyopaque, u8, Outcome) Reaction = null,
     /// Whether what is written now goes to a field that nobody may record. Null when there is none.
     is_private: ?*const fn (*anyopaque) bool = null,
+    /// Which windows the last reaction changed, one bit each. Null for all of them, which is what
+    /// an app with one window needs.
+    changed: ?*const fn (*anyopaque) u8 = null,
+    /// A window that is not the first one was closed, because the user asked. Closing the first
+    /// one ends `run`. Null when the app has one window.
+    closed: ?*const fn (*anyopaque, u8) Reaction = null,
 };
 
 pub const Timers = struct {
@@ -111,50 +124,113 @@ pub const Float = struct {
     count: u32,
 };
 
+pub const windows_max = platform.windows_max;
+
 pub fn Loop(comptime Window: type, comptime Target: type) type {
     return struct {
         const Self = @This();
 
+        /// Every surface of the app, which its methods tell apart by the number of the window.
         window: *Window,
         queue: *platform.EventQueue,
-        target: *Target,
-        content: *scene.Scene,
-        background: scene.Color,
+        /// One for each window that is open. The first one is the app.
+        parts: [windows_max]?Part = @splat(null),
         /// For measuring. The clock is read only when this is set.
         on_frame: ?*const fn (Times) void = null,
         events_per_turn: u32 = events_per_turn_max,
         /// Gets all that the app hears, when somebody asked for it.
         recording: ?*Recording = null,
         now_ns: u64 = 0,
-        /// The last one taken from the queue, which the window may already have changed again.
-        geometry: platform.Geometry,
         /// The same for the buttons and the keys.
         input: platform.InputState = .{},
-        /// From showing a frame until the compositor takes it.
-        frame_pending: bool = false,
-        /// The compositor also answers for a frame that was lost, and that is not news.
-        pending_is_lost: bool = false,
-        /// The compositor closed a popup by itself. Until nothing floats, floats stay in the
-        /// window, instead of opening and closing again at each change (ADR 0038).
-        popups_refused: bool = false,
-        /// The pending one took the place of another, so it stays until it is shown (ADR 0032).
-        pending_replaced: bool = false,
-        /// A key or a button changed something that no frame shows yet.
-        owes_answer: bool = false,
-        needs_frame: bool = true,
         closing: bool = false,
+
+        /// What a window has of its own.
+        pub const Part = struct {
+            target: *Target,
+            content: *scene.Scene,
+            background: scene.Color,
+            /// The last one taken from the queue, which the window may already have changed again.
+            geometry: platform.Geometry,
+            /// From showing a frame until the compositor takes it.
+            frame_pending: bool = false,
+            /// The compositor also answers for a frame that was lost, and that is not news.
+            pending_is_lost: bool = false,
+            /// The compositor closed a popup by itself. Until nothing floats, floats stay in the
+            /// window, instead of opening and closing again at each change (ADR 0038).
+            popups_refused: bool = false,
+            /// The pending one took the place of another, so it stays until it is shown (ADR 0032).
+            pending_replaced: bool = false,
+            /// A key or a button changed something that no frame shows yet.
+            owes_answer: bool = false,
+            needs_frame: bool = true,
+        };
+
+        pub const Options = struct {
+            window: *Window,
+            queue: *platform.EventQueue,
+            target: *Target,
+            content: *scene.Scene,
+            background: scene.Color,
+            geometry: platform.Geometry,
+            on_frame: ?*const fn (Times) void = null,
+            events_per_turn: u32 = events_per_turn_max,
+            recording: ?*Recording = null,
+        };
+
+        /// With the first window.
+        pub fn init(options: Options) Self {
+            var loop: Self = .{
+                .window = options.window,
+                .queue = options.queue,
+                .on_frame = options.on_frame,
+                .events_per_turn = options.events_per_turn,
+                .recording = options.recording,
+            };
+            loop.parts[0] = .{
+                .target = options.target,
+                .content = options.content,
+                .background = options.background,
+                .geometry = options.geometry,
+            };
+            return loop;
+        }
+
+        /// The first window, which is the app.
+        pub fn first(loop: *Self) *Part {
+            return &loop.parts[0].?;
+        }
+
+        /// Another window, which the platform has already opened with this number.
+        pub fn open(loop: *Self, window: u8, part: Part) void {
+            assert(window > 0);
+            assert(window < windows_max);
+            assert(loop.parts[window] == null);
+            loop.parts[window] = part;
+        }
+
+        /// Its frames end here, and the platform closes its surface.
+        pub fn close(loop: *Self, window: u8) void {
+            assert(window > 0);
+            assert(loop.parts[window] != null);
+            loop.parts[window] = null;
+            if (comptime @hasDecl(Window, "close")) loop.window.close(window);
+        }
 
         pub fn run(loop: *Self, view: View) !void {
             if (view.sources) |sources| {
-                loop.queue.want(sources.wanted());
+                var wanted = sources.wanted();
+                // The windows were said when they opened.
+                wanted.windows = loop.queue.wanted.windows;
+                loop.queue.want(wanted);
                 sources.channels.start_again();
             }
-            if (loop.recording) |recording| recording.start(loop.geometry);
+            if (loop.recording) |recording| recording.start(loop.first().geometry);
             while (!loop.closing) try loop.step(view);
         }
 
         /// Waits for something to happen and reacts to it: a limited number of events, and then at
-        /// most one frame, also when there are events left.
+        /// most one frame for each window, also when there are events left.
         pub fn step(loop: *Self, view: View) !void {
             assert(loop.events_per_turn > 0);
             try loop.window.wait(loop.patience(view));
@@ -162,10 +238,15 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             if (loop.recording) |recording| recording.end_turn(shown);
             // What is left may say that another field has the focus.
             if (loop.closing or loop.queue.count > 0) return;
-            loop.window.tell_writing(if (view.writing) |ask| ask(view.context) else null);
-            loop.window.tell_pointer(if (view.pointer_shape) |ask| ask(view.context) else .default);
+            const focused = loop.input.focus_window;
+            const writing = if (view.writing) |ask| ask(view.context, focused) else null;
+            loop.window.tell_writing(writing);
+            const pointed = loop.input.pointer_window;
+            const shape = if (view.pointer_shape) |ask| ask(view.context, pointed) else .default;
+            loop.window.tell_pointer(shape);
         }
 
+        /// What the first window showed, which is what a recording keeps.
         fn turn(loop: *Self, view: View) !Shown {
             for (0..loop.events_per_turn) |_| {
                 const entry = loop.queue.pop() orelse break;
@@ -176,27 +257,37 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     const ask = view.is_private;
                     recording.add(entry, if (ask) |is_private| is_private(view.context) else false);
                 }
-                if (view.timers) |timers| loop.react(timers.pass(view.context, entry.time_ns));
-                loop.handle(view, entry.event);
+                if (view.timers) |timers| loop.pass_timers(view, timers, entry.time_ns);
+                loop.handle(view, entry);
                 // What came after closing was for a window that is no longer there.
                 if (loop.closing) return .nothing;
             }
-            if (loop.frame_pending and !loop.may_replace()) return .nothing;
-            if (loop.needs_frame) return loop.draw(view);
-            // Nobody else would notice that the last frame of a still app never got there.
-            if (loop.target.is_rendering()) loop.needs_frame = !try loop.target.check();
+            var shown: Shown = .nothing;
+            for (&loop.parts, 0..) |*slot, index| {
+                const part = &(slot.* orelse continue);
+                const result = try loop.turn_window(view, @intCast(index), part);
+                if (index == 0) shown = result;
+            }
+            return shown;
+        }
+
+        fn turn_window(loop: *Self, view: View, window: u8, part: *Part) !Shown {
+            if (part.frame_pending and !loop.may_replace(part)) return .nothing;
+            if (part.needs_frame) return loop.draw(view, window, part);
+            // Nobody else would notice that the last frame of a still window never got there.
+            if (part.target.is_rendering()) part.needs_frame = !try part.target.check();
             return .nothing;
         }
 
         /// Who presses something gets the answer in the next refresh, also when a frame that does
         /// not have it is already waiting for that refresh. Once for each refresh, so that no
         /// input makes the app draw more than twice what the screen shows.
-        fn may_replace(loop: *const Self) bool {
-            assert(loop.frame_pending);
-            if (!loop.owes_answer or loop.pending_replaced) return false;
+        fn may_replace(loop: *const Self, part: *const Part) bool {
+            assert(part.frame_pending);
+            if (!part.owes_answer or part.pending_replaced) return false;
             // What is left in the queue may say that the screen took the pending one.
-            if (loop.pending_is_lost or loop.queue.count > 0) return false;
-            return loop.target.can_replace();
+            if (part.pending_is_lost or loop.queue.count > 0) return false;
+            return part.target.can_replace();
         }
 
         fn patience(loop: *const Self, view: View) platform.Patience {
@@ -210,123 +301,182 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         /// Null when only something from outside can change anything.
         fn timeout_ms(loop: *const Self) ?u31 {
             if (loop.queue.count > 0) return 0;
-            if (loop.frame_pending) return null;
-            if (loop.needs_frame or loop.target.is_rendering()) return fence_interval_ms;
-            return null;
+            var result: ?u31 = null;
+            for (loop.parts) |slot| {
+                const part = slot orelse continue;
+                if (part.frame_pending) continue;
+                if (part.needs_frame or part.target.is_rendering()) result = fence_interval_ms;
+            }
+            return result;
         }
 
-        fn handle(loop: *Self, view: View, event: platform.Event) void {
-            switch (event) {
+        fn handle(loop: *Self, view: View, entry: platform.Entry) void {
+            const window = entry.window;
+            switch (entry.event) {
                 .geometry => |geometry| {
-                    loop.geometry = geometry;
-                    loop.target.resize(to_pixels(geometry));
-                    loop.needs_frame = true;
+                    const part = loop.part_of(window) orelse return;
+                    part.geometry = geometry;
+                    part.target.resize(to_pixels(geometry));
+                    part.needs_frame = true;
                 },
                 .frame_taken => {
+                    const part = loop.part_of(window) orelse return;
                     // Nobody asked, so it is not about a frame of ours.
-                    if (!loop.frame_pending) return;
-                    loop.frame_pending = false;
-                    loop.pending_replaced = false;
-                    loop.target.taken();
-                    if (!loop.pending_is_lost) loop.tell(view, .taken);
+                    if (!part.frame_pending) return;
+                    part.frame_pending = false;
+                    part.pending_replaced = false;
+                    part.target.taken();
+                    if (!part.pending_is_lost) loop.tell(view, window, .taken);
                 },
-                .close_requested => loop.closing = true,
-                .popups_changed => loop.needs_frame = true,
+                .close_requested => {
+                    if (window == 0) {
+                        loop.closing = true;
+                        return;
+                    }
+                    if (loop.part_of(window) == null) return;
+                    loop.close(window);
+                    if (view.closed) |hear| _ = loop.react(view, hear(view.context, window));
+                },
+                .popups_changed => if (loop.part_of(window)) |part| {
+                    part.needs_frame = true;
+                },
                 .clipboard => |answer| {
                     const hear = view.clipboard orelse return;
-                    if (hear(view.context, answer) == .changed) loop.needs_frame = true;
+                    _ = loop.react(view, hear(view.context, answer));
                 },
                 .composed => |composed| if (view.composed) |hear| {
-                    loop.react(hear(view.context, composed));
+                    _ = loop.react(view, hear(view.context, composed));
                 },
-                .input => |input| loop.handle_input(view, input),
+                .input => |input| loop.handle_input(view, window, input),
                 .message => |message| if (view.message) |hear| {
-                    loop.react(hear(view.context, message));
+                    _ = loop.react(view, hear(view.context, message));
                 },
                 .time_of_day => |seconds| if (view.time_of_day) |hear| {
-                    loop.react(hear(view.context, seconds));
+                    _ = loop.react(view, hear(view.context, seconds));
                 },
                 .time_passed => {},
             }
         }
 
-        fn react(loop: *Self, reaction: Reaction) void {
-            if (reaction == .changed) loop.needs_frame = true;
+        fn pass_timers(loop: *Self, view: View, timers: Timers, time_ns: u64) void {
+            _ = loop.react(view, timers.pass(view.context, time_ns));
         }
 
-        fn handle_input(loop: *Self, view: View, input: platform.Input) void {
+        fn part_of(loop: *Self, window: u8) ?*Part {
+            assert(window < windows_max);
+            return if (loop.parts[window]) |*part| part else null;
+        }
+
+        /// Each window that the app says changed needs a frame. Returns which ones.
+        fn react(loop: *Self, view: View, reaction: Reaction) u8 {
+            if (reaction != .changed) return 0;
+            const windows = if (view.changed) |which| which(view.context) else all_windows;
+            for (&loop.parts, 0..) |*slot, index| {
+                const part = &(slot.* orelse continue);
+                if (windows & bit(@intCast(index)) != 0) part.needs_frame = true;
+            }
+            return windows;
+        }
+
+        fn handle_input(loop: *Self, view: View, window: u8, input: platform.Input) void {
             loop.input.apply(input);
+            // The queue said which window each one is in.
+            switch (input) {
+                .pointer_entered => loop.input.pointer_window = window,
+                .focus_gained => loop.input.focus_window = window,
+                else => {},
+            }
             const receive = view.input orelse return;
             const reaction = receive(view.context, .{
                 .time_ns = loop.now_ns,
                 .input = input,
                 .state = &loop.input,
+                .window = window,
             });
-            loop.react(reaction);
-            if (reaction == .changed and input.wants_answer()) loop.owes_answer = true;
+            const windows = loop.react(view, reaction);
+            if (!input.wants_answer()) return;
+            for (&loop.parts, 0..) |*slot, index| {
+                const part = &(slot.* orelse continue);
+                if (windows & bit(@intCast(index)) != 0) part.owes_answer = true;
+            }
         }
 
-        fn draw(loop: *Self, view: View) !Shown {
-            const started = try loop.target.start() orelse return .nothing;
+        fn draw(loop: *Self, view: View, window: u8, part: *Part) !Shown {
+            const started = try part.target.start() orelse return .nothing;
             const begin_ns = loop.clock();
-            loop.pending_replaced = loop.frame_pending;
-            if (loop.frame_pending) loop.give_up_pending(view);
-            loop.owes_answer = false;
-            loop.content.clear();
+            part.pending_replaced = part.frame_pending;
+            if (part.frame_pending) loop.give_up_pending(view, window, part);
+            part.owes_answer = false;
+            part.content.clear();
             const wish = try view.draw(view.context, .{
                 .time_ns = loop.now_ns,
-                .geometry = loop.geometry,
-                .glyphs = &loop.target.glyphs,
-            }, loop.content);
-            const drawn = loop.target.frame_size();
-            try loop.window.prepare_commit(.{ .width = drawn.width, .height = drawn.height });
-            loop.frame_pending = true;
-            const items = loop.content.items();
+                .geometry = part.geometry,
+                .glyphs = &part.target.glyphs,
+                .window = window,
+            }, part.content);
+            const drawn = part.target.frame_size();
+            const size: platform.Size = .{ .width = drawn.width, .height = drawn.height };
+            try loop.window.prepare_commit(window, size);
+            part.frame_pending = true;
+            const items = part.content.items();
             var floats: [platform.popups_max]Float = undefined;
-            const float_count = try loop.place_floats(view, &floats);
+            const float_count = try loop.place_floats(view, window, part, &floats);
             const in_window = if (float_count > 0) floats[0].first else items.len;
-            const shown = try loop.target.finish(started, loop.background, items[0..in_window]);
-            loop.pending_is_lost = !shown;
+            const shown = try part.target.finish(started, part.background, items[0..in_window]);
+            part.pending_is_lost = !shown;
             if (!shown) {
-                loop.window.commit();
-                loop.tell(view, .lost);
+                loop.window.commit(window);
+                loop.tell(view, window, .lost);
             }
-            if (shown) try loop.draw_popups(floats[0..float_count], items);
-            loop.needs_frame = wish == .animate or !shown;
+            if (shown) try loop.draw_popups(window, part, floats[0..float_count], items);
+            part.needs_frame = wish == .animate or !shown;
             if (loop.on_frame) |on_frame| on_frame(.{
                 .cpu_ns = loop.clock() - begin_ns,
-                .gpu_ns = loop.target.take_duration_ns(),
+                .gpu_ns = part.target.take_duration_ns(),
             });
             return if (shown) .shown else .lost;
         }
 
         /// Asks the window for a popup for each float. Returns how many floats the popups take:
         /// all of them, or none, and then they are drawn in the window.
-        fn place_floats(loop: *Self, view: View, floats: *[platform.popups_max]Float) !u32 {
+        fn place_floats(
+            loop: *Self,
+            view: View,
+            window: u8,
+            part: *Part,
+            floats: *[platform.popups_max]Float,
+        ) !u32 {
             if (comptime !@hasDecl(Window, "show_popups")) return 0;
-            const count = if (view.floats) |floats_of| floats_of(view.context, floats) else 0;
+            const floats_of = view.floats;
+            const count = if (floats_of) |of| of(view.context, window, floats) else 0;
             assert(count <= platform.popups_max);
-            if (count == 0) loop.popups_refused = false;
-            if (loop.popups_refused) return 0;
+            if (count == 0) part.popups_refused = false;
+            if (part.popups_refused) return 0;
             var boxes: [platform.popups_max]platform.PopupBox = undefined;
             for (floats[0..count], boxes[0..count]) |float, *box| box.* = float.box;
-            try loop.window.show_popups(boxes[0..count]);
+            try loop.window.show_popups(window, boxes[0..count]);
             for (0..count) |index| {
-                if (loop.window.popup_state(@intCast(index)) != .none) continue;
+                if (loop.window.popup_state(window, @intCast(index)) != .none) continue;
                 // The compositor closed one by itself, so none of them is shown in a popup.
-                try loop.window.show_popups(&.{});
-                loop.popups_refused = true;
+                try loop.window.show_popups(window, &.{});
+                part.popups_refused = true;
                 return 0;
             }
             return count;
         }
 
         /// After the frame of the window. A popup that waits for the compositor shows nothing yet.
-        fn draw_popups(loop: *Self, floats: []const Float, items: []const scene.Primitive) !void {
+        fn draw_popups(
+            loop: *Self,
+            window: u8,
+            part: *Part,
+            floats: []const Float,
+            items: []const scene.Primitive,
+        ) !void {
             if (comptime !@hasDecl(Window, "show_popups")) return;
-            const scale = @as(f32, @floatFromInt(loop.geometry.scale_120)) / 120;
+            const scale = @as(f32, @floatFromInt(part.geometry.scale_120)) / 120;
             for (floats, 0..) |float, index| {
-                const surface = switch (loop.window.popup_state(@intCast(index))) {
+                const surface = switch (loop.window.popup_state(window, @intCast(index))) {
                     .ready => |surface| surface,
                     .waiting, .none => continue,
                 };
@@ -336,11 +486,11 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     .width = @intFromFloat(@ceil(@as(f32, @floatFromInt(size.width)) * scale)),
                     .height = @intFromFloat(@ceil(@as(f32, @floatFromInt(size.height)) * scale)),
                 };
-                loop.window.prepare_popup(@intCast(index), .{
+                loop.window.prepare_popup(window, @intCast(index), .{
                     .width = pixels.width,
                     .height = pixels.height,
                 });
-                _ = try loop.target.draw_popup(@intCast(index), .{
+                _ = try part.target.draw_popup(@intCast(index), .{
                     .surface = surface,
                     .size = pixels,
                     .offset = .{
@@ -353,14 +503,16 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         }
 
         /// A new frame takes the place of the one that waits, which no longer counts.
-        fn give_up_pending(loop: *Self, view: View) void {
-            loop.target.taken();
-            loop.tell(view, .replaced);
+        fn give_up_pending(loop: *Self, view: View, window: u8, part: *Part) void {
+            part.target.taken();
+            loop.tell(view, window, .replaced);
         }
 
-        fn tell(loop: *Self, view: View, outcome: Outcome) void {
+        fn tell(loop: *Self, view: View, window: u8, outcome: Outcome) void {
             const hear = view.outcome orelse return;
-            if (hear(view.context, outcome) == .changed) loop.needs_frame = true;
+            if (hear(view.context, window, outcome) == .changed) {
+                _ = loop.react(view, .changed);
+            }
         }
 
         fn clock(loop: *const Self) u64 {
@@ -368,6 +520,13 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             return platform.now_ns();
         }
     };
+}
+
+const all_windows: u8 = (1 << windows_max) - 1;
+
+fn bit(window: u8) u8 {
+    assert(window < windows_max);
+    return @as(u8, 1) << @intCast(window);
 }
 
 pub fn to_pixels(geometry: platform.Geometry) gpu.Size {
@@ -407,7 +566,7 @@ const Harness = struct {
         harness.target.trouble = harness.trouble;
         harness.target.trouble_count = harness.trouble_count;
         try harness.window.init(&harness.queue, .{ .geometry = start, .script = script });
-        var loop: TestLoop = .{
+        var loop: TestLoop = .init(.{
             .window = &harness.window,
             .queue = &harness.queue,
             .target = &harness.target,
@@ -415,7 +574,7 @@ const Harness = struct {
             .background = .transparent,
             .geometry = start,
             .events_per_turn = harness.events_per_turn,
-        };
+        });
         defer harness.shown_count = harness.target.frame_count;
         defer harness.recovery_count = harness.target.recovery_count;
         const view: View = .{
@@ -452,7 +611,7 @@ const Harness = struct {
         return harness.wish;
     }
 
-    fn hear(context: *anyopaque, outcome: Outcome) Reaction {
+    fn hear(context: *anyopaque, _: u8, outcome: Outcome) Reaction {
         const harness: *Harness = @ptrCast(@alignCast(context));
         switch (outcome) {
             .taken => harness.taken_count += 1,

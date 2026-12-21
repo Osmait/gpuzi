@@ -16,12 +16,17 @@ const ReplayWindow = @import("replay_window.zig").ReplayWindow;
 const View = @import("loop.zig").View;
 const Wish = @import("loop.zig").Wish;
 const to_pixels = @import("loop.zig").to_pixels;
+const assert = stdx.assert;
+
+const windows_max = platform.windows_max;
 
 pub const HeadlessApp = struct {
     queue: platform.EventQueue,
     content: scene.Scene,
     target: gpu.Recorder,
     geometry: platform.Geometry,
+    /// The windows after the first one, each with what it shows (ADR 0041).
+    others: [windows_max - 1]?Other = @splat(null),
     /// The window shows what floats in popups, as a compositor would.
     has_popups: bool,
     /// How many popups the last run opened.
@@ -31,6 +36,8 @@ pub const HeadlessApp = struct {
     kept: platform.MemoryClipboard = .{ .queue = undefined, .memory = undefined },
     /// Frames shown in all the runs.
     frame_count: u32 = 0,
+    /// The same for each window.
+    frames_in: [windows_max]u32 = @splat(0),
     /// Gets all that the app hears in each run. The last one is forgotten.
     recording: ?*Recording = null,
     /// What an input method would know at the end of the last run.
@@ -44,9 +51,42 @@ pub const HeadlessApp = struct {
         /// The longest text that can be copied or pasted.
         clipboard_bytes_max: u32 = 1 << 20,
         has_popups: bool = false,
+        /// How many windows are open from the start, the others with `other_size`.
+        windows: u8 = 1,
+        other_size: platform.Size = .{ .width = 320, .height = 240 },
+    };
+
+    /// A window after the first one.
+    pub const Other = struct {
+        content: scene.Scene,
+        target: gpu.Recorder,
+        geometry: platform.Geometry,
+        /// Until the user closes it. Then it stays closed in the next runs.
+        is_open: bool = true,
+
+        fn init(
+            allocator: std.mem.Allocator,
+            geometry: platform.Geometry,
+            primitives_max: u32,
+        ) !Other {
+            var content: scene.Scene = try .init(allocator, primitives_max);
+            errdefer content.deinit(allocator);
+            return .{
+                .content = content,
+                .target = try .init(allocator, to_pixels(geometry), primitives_max, .{}),
+                .geometry = geometry,
+            };
+        }
+
+        fn deinit(other: *Other, allocator: std.mem.Allocator) void {
+            other.target.deinit(allocator);
+            other.content.deinit(allocator);
+        }
     };
 
     pub fn init(allocator: std.mem.Allocator, options: Options) !HeadlessApp {
+        assert(options.windows >= 1);
+        assert(options.windows <= windows_max);
         const geometry: platform.Geometry = .{
             .size = options.size,
             .scale_120 = options.scale_120,
@@ -58,18 +98,31 @@ pub const HeadlessApp = struct {
         var clipboard_memory: platform.ClipboardMemory =
             try .init(allocator, options.clipboard_bytes_max);
         errdefer clipboard_memory.deinit(allocator);
+        queue.want(.{ .windows = options.windows });
         const size = to_pixels(geometry);
+        var target: gpu.Recorder = try .init(allocator, size, options.primitives_max, .{});
+        errdefer target.deinit(allocator);
+        var others: [windows_max - 1]?Other = @splat(null);
+        errdefer for (&others) |*other| if (other.*) |*some| some.deinit(allocator);
+        for (others[0 .. options.windows - 1]) |*other| {
+            other.* = try .init(allocator, .{
+                .size = options.other_size,
+                .scale_120 = options.scale_120,
+            }, options.primitives_max);
+        }
         return .{
             .queue = queue,
             .content = content,
-            .target = try .init(allocator, size, options.primitives_max, .{}),
+            .target = target,
             .geometry = geometry,
+            .others = others,
             .has_popups = options.has_popups,
             .clipboard_memory = clipboard_memory,
         };
     }
 
     pub fn deinit(app: *HeadlessApp, allocator: std.mem.Allocator) void {
+        for (&app.others) |*other| if (other.*) |*some| some.deinit(allocator);
         app.clipboard_memory.deinit(allocator);
         app.target.deinit(allocator);
         app.content.deinit(allocator);
@@ -94,6 +147,12 @@ pub const HeadlessApp = struct {
             .has_popups = app.has_popups,
         });
         defer window.deinit();
+        // Each other window says its size first too.
+        for (app.others, 1..) |other, index| {
+            const some = other orelse continue;
+            if (!some.is_open) continue;
+            app.queue.push_in(0, @intCast(index), .{ .geometry = some.geometry });
+        }
         try app.drive(view, &window);
         app.writing = window.writing;
         app.popups_opened = window.popups_opened;
@@ -118,7 +177,7 @@ pub const HeadlessApp = struct {
     }
 
     fn drive(app: *HeadlessApp, view: View, window: anytype) !void {
-        var loop: Loop(@TypeOf(window.*), gpu.Recorder) = .{
+        var loop: Loop(@TypeOf(window.*), gpu.Recorder) = .init(.{
             .window = window,
             .queue = &app.queue,
             .target = &app.target,
@@ -126,14 +185,35 @@ pub const HeadlessApp = struct {
             .background = .transparent,
             .geometry = app.geometry,
             .recording = app.recording,
+        });
+        for (&app.others, 1..) |*other, index| if (other.*) |*some| {
+            if (!some.is_open) continue;
+            loop.open(@intCast(index), .{
+                .target = &some.target,
+                .content = &some.content,
+                .background = .transparent,
+                .geometry = some.geometry,
+            });
         };
         try loop.run(view);
+        for (&app.others, loop.parts[1..]) |*other, part| if (other.*) |*some| {
+            if (part == null) some.is_open = false;
+        };
         app.frame_count += window.commit_count;
+        if (@hasField(@TypeOf(window.*), "commit_counts")) {
+            for (&app.frames_in, window.commit_counts) |*total, count| total.* += count;
+        } else app.frames_in[0] += window.commit_count;
     }
 
     /// What the last frame shows, in pixels and in the order in which it is painted.
     pub fn shown(app: *const HeadlessApp) []const scene.Primitive {
         return app.target.items();
+    }
+
+    /// The same for another window.
+    pub fn shown_in(app: *const HeadlessApp, window: u8) []const scene.Primitive {
+        if (window == 0) return app.shown();
+        return app.others[window - 1].?.target.items();
     }
 };
 

@@ -7,6 +7,7 @@ const Event = @import("event.zig").Event;
 const EventQueue = @import("event.zig").EventQueue;
 const Geometry = @import("event.zig").Geometry;
 const Size = @import("event.zig").Size;
+const windows_max = @import("event.zig").windows_max;
 const Patience = @import("sources.zig").Patience;
 const PopupBox = @import("popups.zig").Box;
 const PopupState = @import("popups.zig").State(*anyopaque);
@@ -22,6 +23,9 @@ pub const Moment = struct {
     event: ?Event = null,
     /// The next moment arrives in the same return.
     and_next: bool = false,
+    /// For entering, getting the focus and what a window hears, such as its size. The rest of the
+    /// input is of the window that the pointer or the focus is in.
+    window: u8 = 0,
 };
 
 pub const HeadlessWindow = struct {
@@ -30,7 +34,10 @@ pub const HeadlessWindow = struct {
     position: u32 = 0,
     start: Geometry,
     now_ns: u64 = 0,
-    frame_pending: bool = false,
+    /// Of each window.
+    frames_pending: [windows_max]bool = @splat(false),
+    commit_counts: [windows_max]u32 = @splat(0),
+    /// Of every window.
     commit_count: u32 = 0,
     /// What an input method would know now.
     writing: ?Writing = null,
@@ -79,9 +86,10 @@ pub const HeadlessWindow = struct {
         if (patience.sources) |sources| {
             sources.channels.tell(window.now_ns, window.queue);
         }
-        if (window.frame_pending) {
-            window.frame_pending = false;
-            window.queue.push(window.now_ns, .frame_taken);
+        for (&window.frames_pending, 0..) |*pending, index| {
+            if (!pending.*) continue;
+            pending.* = false;
+            window.queue.push_in(window.now_ns, @intCast(index), .frame_taken);
         }
         if (!std.mem.allEqual(bool, window.popups_placed[0..window.popup_count], true)) {
             @memset(window.popups_placed[0..window.popup_count], true);
@@ -99,7 +107,7 @@ pub const HeadlessWindow = struct {
             window.position += 1;
             // Whatever the script says, as the outside would. Order is the business of the queue.
             window.now_ns = moment.time_ns;
-            if (moment.event) |event| window.queue.push(moment.time_ns, event);
+            if (moment.event) |event| window.queue.push_in(moment.time_ns, moment.window, event);
             if (!moment.and_next) return;
         }
     }
@@ -111,21 +119,23 @@ pub const HeadlessWindow = struct {
         return deadline_ns;
     }
 
-    pub fn prepare_commit(window: *HeadlessWindow, _: Size) !void {
-        window.frame_pending = true;
+    pub fn prepare_commit(window: *HeadlessWindow, which: u8, _: Size) !void {
+        window.frames_pending[which] = true;
+        window.commit_counts[which] += 1;
         window.commit_count += 1;
     }
 
-    pub fn commit(_: *HeadlessWindow) void {}
+    pub fn commit(_: *HeadlessWindow, _: u8) void {}
 
     pub fn tell_writing(window: *HeadlessWindow, writing: ?Writing) void {
         window.writing = writing;
     }
 
     /// Opens one popup for each box, and closes the rest, as `WaylandWindow.show_popups` does.
-    pub fn show_popups(window: *HeadlessWindow, boxes: []const PopupBox) !void {
+    /// Only the first window has them here: the others show their floats inside.
+    pub fn show_popups(window: *HeadlessWindow, which: u8, boxes: []const PopupBox) !void {
         assert(boxes.len <= popups_max);
-        if (!window.has_popups) return;
+        if (!window.has_popups or which != 0) return;
         for (boxes, 0..) |box, index| {
             const is_open = index < window.popup_count and
                 std.meta.eql(window.popups[index], box);
@@ -137,13 +147,14 @@ pub const HeadlessWindow = struct {
         window.popup_count = @intCast(boxes.len);
     }
 
-    pub fn popup_state(window: *HeadlessWindow, index: u32) PopupState {
-        if (index >= window.popup_count) return .none;
+    pub fn popup_state(window: *HeadlessWindow, which: u8, index: u32) PopupState {
+        if (which != 0 or index >= window.popup_count) return .none;
         if (!window.popups_placed[index]) return .waiting;
         return .{ .ready = &window.popups[index] };
     }
 
-    pub fn prepare_popup(window: *HeadlessWindow, index: u32, _: Size) void {
+    pub fn prepare_popup(window: *HeadlessWindow, which: u8, index: u32, _: Size) void {
+        assert(which == 0);
         assert(window.popups_placed[index]);
     }
 
@@ -163,7 +174,7 @@ test "headless: the script arrives in order and the run ends" {
     try window.init(&queue, .{ .geometry = size, .script = &script });
     defer window.deinit();
     try std.testing.expectEqual(0, queue.pop().?.time_ns);
-    try window.prepare_commit(size.size);
+    try window.prepare_commit(0, size.size);
     try window.wait(.{});
     try std.testing.expectEqual(.frame_taken, std.meta.activeTag(queue.pop().?.event));
     try std.testing.expectEqual(7, queue.pop().?.time_ns);
