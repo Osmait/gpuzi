@@ -7,6 +7,9 @@ const assert = stdx.assert;
 /// Reads PNG files into pixels, with no memory of its own.
 pub const png = @import("png.zig");
 
+/// Reads SVG files and draws them at any size, with no memory of its own.
+pub const svg = @import("svg.zig");
+
 /// Deeper nesting than this in one window is a mistake in the app.
 pub const clip_depth_max = 32;
 
@@ -625,6 +628,7 @@ test "scene: what cannot be seen takes no place" {
 
 test {
     _ = png;
+    _ = svg;
 }
 
 test "scene: only what one shape has no room for takes two" {

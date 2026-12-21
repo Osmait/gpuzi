@@ -1,5 +1,6 @@
-//! The images of an app: decoded once into memory reserved at the start, and drawn into the atlas
-//! at the size that the screen asks for.
+//! The images of an app: read once into memory reserved at the start, and drawn into the atlas at
+//! the size that the screen asks for. A PNG is kept as its pixels, and an SVG as its shapes, so
+//! that it is sharp at every size.
 
 const std = @import("std");
 const core = @import("core");
@@ -9,6 +10,7 @@ const stdx = @import("stdx");
 const text = @import("text");
 const assert = stdx.assert;
 const png = scene.png;
+const svg = scene.svg;
 
 pub const Images = struct {
     entries: []Entry,
@@ -18,6 +20,11 @@ pub const Images = struct {
     pixels_used: u32 = 0,
     /// Where a file is decoded.
     room: []u8,
+    /// The shapes of every SVG, one after the other.
+    drawings: []u32,
+    drawings_used: u32 = 0,
+    /// Where an SVG is drawn.
+    drawing_room: []u32,
     file_size_max: u32,
     /// Where an image is made smaller for the atlas.
     drawn: []u8,
@@ -26,15 +33,19 @@ pub const Images = struct {
     /// None by default, so that an app without images reserves nothing.
     pub const Limits = struct {
         count_max: u32 = 0,
-        /// Of all of them, four bytes for each pixel.
+        /// Of all of them, four bytes for each pixel. An SVG takes none.
         pixels_bytes_max: u32 = 0,
-        /// Of the largest file.
+        /// Of the largest PNG file.
         file_bytes_max: u32 = 0,
+        /// Of the shapes of every SVG together: an icon of a theme takes 1 KiB, more or less.
+        drawings_bytes_max: u32 = 0,
         /// The longest side on the screen, in pixels. More is drawn at this size.
         drawn_side_max: u32 = 256,
     };
 
     pub const Error = png.Error || error{
+        /// It is text with tags, and the first one is not of an SVG.
+        NotSvg,
         /// Their room, or how many there may be, was used up.
         ImagesFull,
     };
@@ -45,7 +56,13 @@ pub const Images = struct {
         WrongSize,
     };
 
-    const Entry = struct { width: u32, height: u32, offset: u32 };
+    const Entry = struct {
+        width: u32,
+        height: u32,
+        /// In `pixels`, or in `drawings`.
+        offset: u32,
+        kind: enum { pixels, drawing } = .pixels,
+    };
 
     pub fn init(allocator: std.mem.Allocator, limits: Limits) !Images {
         assert(limits.drawn_side_max > 0);
@@ -57,10 +74,17 @@ pub const Images = struct {
         errdefer allocator.free(room);
         const side = if (limits.count_max == 0) 0 else limits.drawn_side_max;
         const drawn = try allocator.alloc(u8, side * side * 4);
+        errdefer allocator.free(drawn);
+        const drawings = try allocator.alloc(u32, limits.drawings_bytes_max / 4);
+        errdefer allocator.free(drawings);
+        const drawing_side = if (drawings.len == 0) 0 else side;
+        const drawing_room = try allocator.alloc(u32, svg.room_size(drawing_side));
         return .{
             .entries = entries,
             .pixels = pixels,
             .room = room,
+            .drawings = drawings,
+            .drawing_room = drawing_room,
             .file_size_max = limits.file_bytes_max,
             .drawn = drawn,
             .drawn_side_max = limits.drawn_side_max,
@@ -68,6 +92,8 @@ pub const Images = struct {
     }
 
     pub fn deinit(images: *Images, allocator: std.mem.Allocator) void {
+        allocator.free(images.drawing_room);
+        allocator.free(images.drawings);
         allocator.free(images.drawn);
         allocator.free(images.room);
         allocator.free(images.pixels);
@@ -83,8 +109,30 @@ pub const Images = struct {
             2 * @as(usize, limits.pixels_bytes_max) + rows_max;
     }
 
-    /// Keeps the image of a PNG file until the app ends.
-    pub fn load_png(images: *Images, bytes: []const u8) Error!core.Image {
+    /// Keeps the image of a PNG or an SVG file until the app ends.
+    pub fn load(images: *Images, bytes: []const u8) Error!core.Image {
+        return if (svg.is_likely(bytes)) images.load_svg(bytes) else images.load_png(bytes);
+    }
+
+    fn load_svg(images: *Images, bytes: []const u8) Error!core.Image {
+        if (images.count == images.entries.len) return error.ImagesFull;
+        var words: svg.Words = .{ .all = images.drawings[images.drawings_used..] };
+        const size = svg.read(bytes, &words) catch |failure| switch (failure) {
+            error.NoRoom => return error.ImagesFull,
+            else => |other| return other,
+        };
+        images.entries[images.count] = .{
+            .width = @intFromFloat(@ceil(size.width)),
+            .height = @intFromFloat(@ceil(size.height)),
+            .offset = images.drawings_used,
+            .kind = .drawing,
+        };
+        images.drawings_used += words.used;
+        images.count += 1;
+        return @fromBackingInt(@intCast(images.count - 1));
+    }
+
+    fn load_png(images: *Images, bytes: []const u8) Error!core.Image {
         const header = try png.read_header(bytes);
         if (images.count == images.entries.len) return error.ImagesFull;
         if (bytes.len > images.file_size_max) return error.ImagesFull;
@@ -133,6 +181,7 @@ pub const Images = struct {
         return @fromBackingInt(@intCast(images.count - 1));
     }
 
+    /// Of its pixels, or the one that an SVG says for itself.
     pub fn size_of(images: *const Images, image: core.Image) ?[2]u32 {
         const index = @backingInt(image);
         if (index >= images.count) return null;
@@ -148,19 +197,27 @@ pub const Images = struct {
         assert(width > 0 and height > 0);
         assert(width <= images.drawn_side_max and height <= images.drawn_side_max);
         const entry = images.entries[index];
-        const stride = entry.width * 4;
-        const source = images.pixels[entry.offset..][0 .. stride * entry.height];
-        text.resize_picture(.{
-            .bytes = source,
-            .pitch = stride,
-            .width = entry.width,
-            .height = entry.height,
-            .order = .rgba,
-        }, .{ .pixels = images.drawn, .width = width, .height = height });
+        const drawn = images.drawn[0 .. width * height * 4];
+        switch (entry.kind) {
+            .drawing => {
+                const words = images.drawings[entry.offset..];
+                svg.draw(words, images.drawing_room, drawn, width, height);
+            },
+            .pixels => {
+                const stride = entry.width * 4;
+                text.resize_picture(.{
+                    .bytes = images.pixels[entry.offset..][0 .. stride * entry.height],
+                    .pitch = stride,
+                    .width = entry.width,
+                    .height = entry.height,
+                    .order = .rgba,
+                }, .{ .pixels = images.drawn, .width = width, .height = height });
+            },
+        }
         return .{
             .width = width,
             .height = height,
-            .pixels = images.drawn[0 .. width * height * 4],
+            .pixels = drawn,
             .stride = width * 4,
         };
     }

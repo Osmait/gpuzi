@@ -123,6 +123,7 @@ test "images: an app without them reserves nothing for them" {
     var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Picture, 1)}, .fonts = null });
     defer ui.deinit(allocator);
     try expect_equal(0, ui.images.pixels.len + ui.images.room.len + ui.images.drawn.len);
+    try expect_equal(0, ui.images.drawings.len + ui.images.drawing_room.len);
 }
 
 test "images: pixels made by the app are kept as a PNG would be, and a wrong size is refused" {
@@ -143,4 +144,40 @@ test "images: pixels made by the app are kept as a PNG would be, and a wrong siz
     try std.testing.expectError(error.WrongSize, ui.load_pixels(&.{}, 0, 0));
     const large: [72]u8 = @splat(255);
     try std.testing.expectError(error.ImagesFull, ui.load_pixels(&large, 6, 3));
+}
+
+const drawing =
+    \\<svg xmlns="http://www.w3.org/2000/svg" width="20" height="9.5">
+    \\  <rect width="10" height="9.5" fill="red" fill-opacity=".5"/>
+    \\</svg>
+;
+
+test "images: an svg is drawn at the size asked for, and takes no pixels" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Picture, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 3, .drawings_bytes_max = 280 },
+    });
+    defer ui.deinit(allocator);
+    const image = try ui.load_image("\xef\xbb\xbf \n" ++ drawing);
+    try expect_equal([2]u32{ 20, 10 }, ui.images.size_of(image).?);
+    try expect_equal(0, ui.images.pixels_used);
+    for ([_]u32{ 2, 40, 256 }) |side| {
+        const drawn = ui.images.draw(image, side, side).?;
+        const row = drawn.pixels[(side - 1) * side * 4 ..];
+        try std.testing.expectEqualSlices(u8, &.{ 128, 0, 0, 128 }, row[0..4]);
+        try std.testing.expectEqualSlices(u8, &.{ 128, 0, 0, 128 }, row[side * 2 - 4 ..][0..4]);
+        try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, row[side * 2 ..][0..4]);
+    }
+    // One that is refused leaves the room as it was.
+    const used = ui.images.drawings_used;
+    try std.testing.expectError(error.NotSvg, ui.load_image("<html></html>"));
+    try std.testing.expectError(error.Damaged, ui.load_image(drawing[0 .. drawing.len - 1]));
+    const words = "<svg width='1' height='1'><text>a</text></svg>";
+    try std.testing.expectError(error.Unsupported, ui.load_image(words));
+    try expect_equal(used, ui.images.drawings_used);
+    _ = try ui.load_image(drawing);
+    try std.testing.expectError(error.ImagesFull, ui.load_image(drawing));
+    try expect_equal(2, ui.images.count);
 }

@@ -1,12 +1,13 @@
 //! Checks the PNG decoder of the scene against files of every kind, written here by an encoder of
 //! its own, against damaged copies of them, and against PngSuite (ADR 0040), whose pixels were
-//! found by another decoder and Pillow.
+//! found by another decoder and Pillow. And the reader of SVG against damaged drawings.
 //!
 //! images SUITE_DIRECTORY [--ledger FILE]
 
 const std = @import("std");
 const ledger = @import("ledger");
 const scene = @import("scene");
+const svg_files = @import("svg_files.zig");
 const stdx = @import("stdx");
 const png = scene.png;
 const assert = stdx.assert;
@@ -45,7 +46,12 @@ pub fn main(init: std.process.Init) !void {
         read,
         suite.len - read,
     });
-    const checks = [_][]const u8{ "faults.images", "images.png_suite" };
+    const drawings = try svg_files.every_file(arena);
+    std.debug.print("images: damaged drawings, {d} refused and {d} drawn, none crashed\n", .{
+        drawings.refused,
+        drawings.read,
+    });
+    const checks = [_][]const u8{ "faults.images", "faults.svg", "images.png_suite" };
     if (ledger_path) |path| try ledger.write(init.io, path, &checks);
 }
 

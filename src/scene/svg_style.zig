@@ -1,0 +1,727 @@
+//! How the shapes of an SVG look: colors, the properties that a tag says or takes from the one
+//! around it, and the rules of a style sheet.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const text = @import("svg_text.zig");
+const Scanner = text.Scanner;
+const Tag = text.Tag;
+
+pub const Error = error{ Damaged, Unsupported, TooLarge };
+
+/// Red, green, blue and alpha, not multiplied.
+pub const Color = [4]u8;
+
+pub const black: Color = .{ 0, 0, 0, 255 };
+
+pub const Paint = union(enum) {
+    none,
+    /// The one of the property `color`.
+    current,
+    color: Color,
+    /// The name of a gradient.
+    server: struct { name: []const u8, otherwise: ?Color },
+};
+
+pub const Cap = enum(u32) { butt, round, square };
+pub const Join = enum(u32) { miter, round, bevel };
+pub const Rule = enum(u32) { nonzero, evenodd };
+
+/// What lengths in per cent are of.
+pub const View = struct {
+    width: f32,
+    height: f32,
+
+    pub fn diagonal(view: View) f32 {
+        return std.math.hypot(view.width, view.height) / std.math.sqrt2;
+    }
+};
+
+pub const Style = struct {
+    fill: Paint = .{ .color = black },
+    fill_rule: Rule = .nonzero,
+    fill_opacity: f32 = 1,
+    stroke: Paint = .none,
+    stroke_opacity: f32 = 1,
+    stroke_width: f32 = 1,
+    cap: Cap = .butt,
+    join: Join = .miter,
+    miter: f32 = 4,
+    /// As it was written. Empty for a whole line.
+    dash: []const u8 = "",
+    dash_offset: f32 = 0,
+    clip_rule: Rule = .nonzero,
+    color: Color = black,
+    is_visible: bool = true,
+    stroke_is_first: bool = false,
+    /// What inside asks for something that is not drawn here, such as an arrow at each end.
+    has_markers: bool = false,
+    own: Own = .{},
+
+    /// What does not pass to the tags inside.
+    pub const Own = struct {
+        is_shown: bool = true,
+        opacity: f32 = 1,
+        clip: ?[]const u8 = null,
+        stop_color: Paint = .{ .color = black },
+        stop_opacity: f32 = 1,
+        /// A filter, a mask, or another thing that is not drawn here.
+        is_beyond: bool = false,
+    };
+
+    pub fn color_of(style: *const Style, paint: Paint) ?Color {
+        return switch (paint) {
+            .none => null,
+            .current => style.color,
+            .color => |color| color,
+            .server => |server| server.otherwise,
+        };
+    }
+
+    /// Of a tag inside of what has the style `outer`: its attributes, then the rules of the sheet,
+    /// and then its attribute `style`.
+    pub fn of(tag: Tag, outer: *const Style, sheet: *const Sheet, view: View) Error!Style {
+        var style = outer.*;
+        style.own = .{};
+        var attributes: text.Attributes = .{ .bytes = tag.attributes };
+        while (try attributes.next()) |attribute| {
+            style.set(attribute.name, attribute.value, outer, view);
+        }
+        try sheet.apply(tag, &style, outer, view);
+        if (tag.get("style")) |value| style.set_all(value, outer, view);
+        return style;
+    }
+
+    /// Declarations separated by semicolons.
+    fn set_all(style: *Style, value: []const u8, outer: *const Style, view: View) void {
+        var declarations = std.mem.splitScalar(u8, value, ';');
+        while (declarations.next()) |declaration| {
+            const colon = std.mem.indexOfScalar(u8, declaration, ':') orelse continue;
+            const name = text.trim(declaration[0..colon]);
+            var wanted = text.trim(declaration[colon + 1 ..]);
+            if (std.mem.indexOfScalar(u8, wanted, '!')) |end| wanted = text.trim(wanted[0..end]);
+            // As an attribute this one is read with the place of the tag, and here it is not.
+            const moves = std.mem.eql(u8, name, "transform") and !std.mem.eql(u8, wanted, "none");
+            if (moves) style.own.is_beyond = true;
+            style.set(name, wanted, outer, view);
+        }
+    }
+
+    const Property = enum {
+        fill,
+        @"fill-rule",
+        @"fill-opacity",
+        stroke,
+        @"stroke-opacity",
+        @"stroke-width",
+        @"stroke-linecap",
+        @"stroke-linejoin",
+        @"stroke-miterlimit",
+        @"stroke-dasharray",
+        @"stroke-dashoffset",
+        @"clip-rule",
+        @"clip-path",
+        color,
+        visibility,
+        display,
+        opacity,
+        @"paint-order",
+        @"stop-color",
+        @"stop-opacity",
+        filter,
+        mask,
+        @"mix-blend-mode",
+        @"vector-effect",
+        marker,
+        @"marker-start",
+        @"marker-mid",
+        @"marker-end",
+    };
+
+    const names: std.StaticStringMap(Property) = .initComptime(pairs: {
+        const all = std.enums.values(Property);
+        var pairs: [all.len]struct { []const u8, Property } = undefined;
+        for (all, &pairs) |property, *pair| pair.* = .{ @tagName(property), property };
+        break :pairs pairs;
+    });
+
+    /// A value that is not understood leaves what there was, as style sheets ask.
+    fn set(
+        style: *Style,
+        name: []const u8,
+        raw: []const u8,
+        outer: *const Style,
+        view: View,
+    ) void {
+        const property = names.get(name) orelse return;
+        const value = text.trim(raw);
+        if (std.mem.eql(u8, value, "inherit")) return style.inherit(property, outer);
+        const is_none = std.mem.eql(u8, value, "none");
+        switch (property) {
+            .fill => if (parse_paint(value)) |paint| {
+                style.fill = paint;
+            },
+            .stroke => if (parse_paint(value)) |paint| {
+                style.stroke = paint;
+            },
+            .@"stop-color" => if (parse_paint(value)) |paint| {
+                style.own.stop_color = paint;
+            },
+            .color => if (parse_color(value)) |color| {
+                style.color = color;
+            },
+            .@"fill-opacity" => set_part(&style.fill_opacity, value),
+            .@"stroke-opacity" => set_part(&style.stroke_opacity, value),
+            .@"stop-opacity" => set_part(&style.own.stop_opacity, value),
+            .opacity => set_part(&style.own.opacity, value),
+            .@"fill-rule" => set_word(Rule, &style.fill_rule, value),
+            .@"clip-rule" => set_word(Rule, &style.clip_rule, value),
+            .@"stroke-linecap" => set_word(Cap, &style.cap, value),
+            .@"stroke-linejoin" => set_word(Join, &style.join, value),
+            .@"stroke-width" => if (text.length_of(value, view.diagonal())) |width| {
+                if (width >= 0) style.stroke_width = width;
+            },
+            .@"stroke-miterlimit" => if (text.length_of(value, 1)) |limit| {
+                if (limit >= 1) style.miter = limit;
+            },
+            .@"stroke-dasharray" => style.dash = if (is_none) "" else value,
+            .@"stroke-dashoffset" => if (text.length_of(value, view.diagonal())) |offset| {
+                style.dash_offset = offset;
+            },
+            .visibility => style.is_visible = std.mem.eql(u8, value, "visible"),
+            .display => style.own.is_shown = !is_none,
+            .@"paint-order" => style.stroke_is_first = is_before(value, "stroke", "fill"),
+            .@"clip-path" => style.set_clip(value, is_none),
+            .marker, .@"marker-start", .@"marker-mid", .@"marker-end" => {
+                style.has_markers = !is_none;
+            },
+            .filter, .mask, .@"vector-effect" => if (!is_none) {
+                style.own.is_beyond = true;
+            },
+            .@"mix-blend-mode" => if (!std.mem.eql(u8, value, "normal")) {
+                style.own.is_beyond = true;
+            },
+        }
+    }
+
+    fn set_clip(style: *Style, value: []const u8, is_none: bool) void {
+        style.own.clip = null;
+        if (is_none) return;
+        // A shape that is said right there, such as `circle()`, is not drawn here.
+        const found = parse_url(value) orelse {
+            style.own.is_beyond = true;
+            return;
+        };
+        style.own.clip = found.name;
+    }
+
+    fn inherit(style: *Style, property: Property, outer: *const Style) void {
+        switch (property) {
+            .fill => style.fill = outer.fill,
+            .@"fill-rule" => style.fill_rule = outer.fill_rule,
+            .@"fill-opacity" => style.fill_opacity = outer.fill_opacity,
+            .stroke => style.stroke = outer.stroke,
+            .@"stroke-opacity" => style.stroke_opacity = outer.stroke_opacity,
+            .@"stroke-width" => style.stroke_width = outer.stroke_width,
+            .@"stroke-linecap" => style.cap = outer.cap,
+            .@"stroke-linejoin" => style.join = outer.join,
+            .@"stroke-miterlimit" => style.miter = outer.miter,
+            .@"stroke-dasharray" => style.dash = outer.dash,
+            .@"stroke-dashoffset" => style.dash_offset = outer.dash_offset,
+            .@"clip-rule" => style.clip_rule = outer.clip_rule,
+            .color => style.color = outer.color,
+            .visibility => style.is_visible = outer.is_visible,
+            .display => style.own.is_shown = outer.own.is_shown,
+            .opacity => style.own.opacity = outer.own.opacity,
+            .@"stop-color" => style.own.stop_color = outer.own.stop_color,
+            .@"stop-opacity" => style.own.stop_opacity = outer.own.stop_opacity,
+            .@"paint-order" => style.stroke_is_first = outer.stroke_is_first,
+            .@"clip-path" => style.own.clip = outer.own.clip,
+            // What is not drawn here was already refused around it.
+            .filter, .mask, .@"mix-blend-mode", .@"vector-effect" => {},
+            .marker, .@"marker-start", .@"marker-mid", .@"marker-end" => {
+                style.has_markers = outer.has_markers;
+            },
+        }
+    }
+};
+
+fn set_part(part: *f32, value: []const u8) void {
+    part.* = std.math.clamp(text.length_of(value, 1) orelse return, 0, 1);
+}
+
+fn set_word(comptime Word: type, word: *Word, value: []const u8) void {
+    word.* = std.meta.stringToEnum(Word, value) orelse return;
+}
+
+fn is_before(value: []const u8, first: []const u8, second: []const u8) bool {
+    const a = std.mem.indexOf(u8, value, first) orelse return false;
+    const b = std.mem.indexOf(u8, value, second) orelse return true;
+    return a < b;
+}
+
+/// The name in `url(#name)`, and what comes after.
+fn parse_url(value: []const u8) ?struct { name: []const u8, rest: []const u8 } {
+    if (!std.mem.startsWith(u8, value, "url(")) return null;
+    const end = std.mem.indexOfScalar(u8, value, ')') orelse return null;
+    const quoted = text.trim(value["url(".len..end]);
+    var inside = std.mem.trim(u8, quoted, "\"'");
+    if (std.mem.startsWith(u8, inside, "&quot;") and std.mem.endsWith(u8, inside, "&quot;")) {
+        if (inside.len >= 12) inside = inside[6 .. inside.len - 6];
+    }
+    if (inside.len < 2 or inside[0] != '#') return null;
+    return .{ .name = inside[1..], .rest = text.trim(value[end + 1 ..]) };
+}
+
+fn parse_paint(value: []const u8) ?Paint {
+    if (std.mem.eql(u8, value, "none")) return .none;
+    if (std.ascii.eqlIgnoreCase(value, "currentcolor")) return .current;
+    if (parse_url(value)) |found| {
+        return .{ .server = .{ .name = found.name, .otherwise = parse_color(found.rest) } };
+    }
+    return .{ .color = parse_color(value) orelse return null };
+}
+
+pub fn parse_color(value: []const u8) ?Color {
+    if (value.len == 0) return null;
+    if (value[0] == '#') return parse_hexadecimal(value[1..]);
+    if (std.mem.indexOfScalar(u8, value, '(') != null) return parse_function(value);
+    if (std.ascii.eqlIgnoreCase(value, "transparent")) return .{ 0, 0, 0, 0 };
+    const rgb = color_names.get(value) orelse return null;
+    return .{ @truncate(rgb >> 16), @truncate(rgb >> 8), @truncate(rgb), 255 };
+}
+
+fn parse_hexadecimal(digits: []const u8) ?Color {
+    var color: Color = black;
+    const is_short = digits.len == 3 or digits.len == 4;
+    if (!is_short and digits.len != 6 and digits.len != 8) return null;
+    const step: usize = if (is_short) 1 else 2;
+    for (color[0 .. digits.len / step], 0..) |*channel, index| {
+        const part = digits[index * step ..][0..step];
+        for (part) |digit| if (!std.ascii.isHex(digit)) return null;
+        const number = std.fmt.parseInt(u8, part, 16) catch return null;
+        channel.* = if (is_short) number * 17 else number;
+    }
+    return color;
+}
+
+/// `rgb()` and `hsl()`, with commas or without them.
+fn parse_function(value: []const u8) ?Color {
+    var scanner: Scanner = .{ .bytes = value };
+    const name = scanner.word();
+    if (!scanner.take('(')) return null;
+    const is_rgb = std.ascii.eqlIgnoreCase(name, "rgb") or std.ascii.eqlIgnoreCase(name, "rgba");
+    const is_hsl = std.ascii.eqlIgnoreCase(name, "hsl") or std.ascii.eqlIgnoreCase(name, "hsla");
+    if (!is_rgb and !is_hsl) return null;
+    var parts: [4]f32 = .{ 0, 0, 0, 1 };
+    var count: u32 = 0;
+    scanner.skip_space();
+    while (!scanner.take(')')) {
+        if (count == parts.len) return null;
+        const number = scanner.number() orelse return null;
+        if (!std.math.isFinite(number)) return null;
+        const whole: f32 = if (count == 3) 1 else 255;
+        const has_sign = scanner.take('%');
+        if (is_hsl and count == 0) _ = scanner.word();
+        parts[count] = if (has_sign) number / 100 * whole else number;
+        count += 1;
+        scanner.skip_comma();
+        if (scanner.take('/')) scanner.skip_space();
+    }
+    if (count < 3 or !scanner.is_done()) return null;
+    if (is_hsl) parts = from_hue(parts[0], parts[1] / 255, parts[2] / 255, parts[3]);
+    return .{ byte_of(parts[0]), byte_of(parts[1]), byte_of(parts[2]), byte_of(parts[3] * 255) };
+}
+
+fn byte_of(number: f32) u8 {
+    return @intFromFloat(@round(std.math.clamp(number, 0, 255)));
+}
+
+fn from_hue(hue: f32, saturation: f32, light: f32, alpha: f32) [4]f32 {
+    const s = std.math.clamp(saturation, 0, 1);
+    const l = std.math.clamp(light, 0, 1);
+    var parts: [4]f32 = .{ 0, 8, 4, alpha };
+    for (parts[0..3]) |*part| {
+        const k = @mod(part.* + hue / 30, 12);
+        const high = @max(-1, @min(k - 3, @min(9 - k, 1)));
+        part.* = 255 * (l - s * @min(l, 1 - l) * high);
+    }
+    return parts;
+}
+
+/// The style sheets inside of a file.
+pub const Sheet = struct {
+    sheets: [sheets_max][]const u8 = undefined,
+    count: u32 = 0,
+
+    const sheets_max = 8;
+
+    /// `tag` was just read, and it is a `style`.
+    pub fn add(sheet: *Sheet, tags: *const text.Tags, tag: Tag) Error!void {
+        if (tag.is_empty) return;
+        if (sheet.count == sheets_max) return error.TooLarge;
+        sheet.sheets[sheet.count] = tags.bytes[tag.end..tags.at];
+        sheet.count += 1;
+    }
+
+    /// The rules that speak of this tag, from the one that weighs the least.
+    fn apply(
+        sheet: *const Sheet,
+        tag: Tag,
+        style: *Style,
+        outer: *const Style,
+        view: View,
+    ) Error!void {
+        if (sheet.count == 0) return;
+        var last: u64 = 0;
+        while (true) {
+            var lightest: ?struct { weight: u64, body: []const u8 } = null;
+            var order: u32 = 1;
+            for (sheet.sheets[0..sheet.count]) |bytes| {
+                var rules: Rules = .{ .bytes = bytes };
+                while (try rules.next()) |rule| : (order += 1) {
+                    const heavy = try weight_of(rule.selectors, tag) orelse continue;
+                    const weight = @as(u64, heavy) << 32 | order;
+                    if (weight <= last) continue;
+                    if (lightest) |found| if (weight > found.weight) continue;
+                    lightest = .{ .weight = weight, .body = rule.body };
+                }
+            }
+            const found = lightest orelse return;
+            style.set_all(found.body, outer, view);
+            last = found.weight;
+        }
+    }
+};
+
+const Rules = struct {
+    bytes: []const u8,
+    at: u32 = 0,
+
+    const Found = struct { selectors: []const u8, body: []const u8 };
+
+    fn next(rules: *Rules) Error!?Found {
+        while (try rules.skip()) {
+            const rest = rules.bytes[rules.at..];
+            const open = std.mem.indexOfScalar(u8, rest, '{');
+            if (rest[0] == '@') {
+                const end = std.mem.indexOfScalar(u8, rest, ';') orelse rest.len;
+                if (open == null or end < open.?) {
+                    if (end == rest.len) return error.Damaged;
+                    rules.at += @intCast(end + 1);
+                    continue;
+                }
+                // What is said for some screens or for letters changes nothing here.
+                try rules.skip_block(rules.at + open.?);
+                continue;
+            }
+            const start = open orelse return error.Damaged;
+            const end = std.mem.indexOfScalarPos(u8, rest, start, '}') orelse return error.Damaged;
+            rules.at += @intCast(end + 1);
+            return .{ .selectors = rest[0..start], .body = rest[start + 1 .. end] };
+        }
+        return null;
+    }
+
+    /// Spaces, comments, and what hides a sheet from XML. False at the end.
+    fn skip(rules: *Rules) Error!bool {
+        scan: while (rules.at < rules.bytes.len) {
+            const rest = rules.bytes[rules.at..];
+            if (text.is_space(rest[0])) {
+                rules.at += 1;
+                continue;
+            }
+            for ([_][]const u8{ "<![CDATA[", "]]>", "<!--", "-->" }) |mark| {
+                if (!std.mem.startsWith(u8, rest, mark)) continue;
+                rules.at += @intCast(mark.len);
+                continue :scan;
+            }
+            if (!std.mem.startsWith(u8, rest, "/*")) return true;
+            const end = std.mem.indexOfPos(u8, rest, 2, "*/") orelse return error.Damaged;
+            rules.at += @intCast(end + 2);
+        }
+        return false;
+    }
+
+    fn skip_block(rules: *Rules, open: usize) Error!void {
+        var depth: u32 = 0;
+        for (rules.bytes[open..], open..) |byte, at| {
+            if (byte == '{') depth += 1;
+            if (byte == '}') depth -= 1;
+            if (depth > 0) continue;
+            rules.at = @intCast(at + 1);
+            return;
+        }
+        return error.Damaged;
+    }
+};
+
+/// Of the heaviest selector of a list that speaks of the tag. Null when none does.
+fn weight_of(selectors: []const u8, tag: Tag) Error!?u32 {
+    var heaviest: ?u32 = null;
+    var each = std.mem.splitScalar(u8, selectors, ',');
+    while (each.next()) |raw| {
+        const weight = try weight_of_one(text.trim(raw), tag) orelse continue;
+        heaviest = @max(heaviest orelse 0, weight);
+    }
+    return heaviest;
+}
+
+/// A name, classes and an identifier, all of the same tag. What asks for the tags around it is
+/// refused: leaving it out would draw something else.
+fn weight_of_one(selector: []const u8, tag: Tag) Error!?u32 {
+    if (selector.len == 0) return error.Damaged;
+    if (std.mem.indexOfAny(u8, selector, " \t\r\n>+~[") != null) return error.Unsupported;
+    // Such as `:hover`: never, in a picture.
+    if (std.mem.indexOfScalar(u8, selector, ':') != null) return null;
+    var weight: u32 = 0;
+    var at: usize = std.mem.indexOfAny(u8, selector, ".#") orelse selector.len;
+    const name = selector[0..at];
+    if (name.len > 0 and !std.mem.eql(u8, name, "*")) {
+        if (!std.mem.eql(u8, name, tag.name)) return null;
+        weight += 1;
+    }
+    while (at < selector.len) {
+        const end = std.mem.indexOfAnyPos(u8, selector, at + 1, ".#") orelse selector.len;
+        const wanted = selector[at + 1 .. end];
+        if (selector[at] == '#') {
+            if (!std.mem.eql(u8, tag.get("id") orelse return null, wanted)) return null;
+            weight += 1 << 20;
+        } else {
+            if (!has_class(tag, wanted)) return null;
+            weight += 1 << 10;
+        }
+        at = end;
+    }
+    return weight;
+}
+
+fn has_class(tag: Tag, wanted: []const u8) bool {
+    var classes = std.mem.tokenizeAny(u8, tag.get("class") orelse return false, " \t\r\n");
+    while (classes.next()) |class| if (std.mem.eql(u8, class, wanted)) return true;
+    return false;
+}
+
+const color_names: std.StaticStringMapWithEql(u24, std.ascii.eqlIgnoreCase) = .initComptime(.{
+    .{ "aliceblue", 0xf0f8ff },
+    .{ "antiquewhite", 0xfaebd7 },
+    .{ "aqua", 0x00ffff },
+    .{ "aquamarine", 0x7fffd4 },
+    .{ "azure", 0xf0ffff },
+    .{ "beige", 0xf5f5dc },
+    .{ "bisque", 0xffe4c4 },
+    .{ "black", 0x000000 },
+    .{ "blanchedalmond", 0xffebcd },
+    .{ "blue", 0x0000ff },
+    .{ "blueviolet", 0x8a2be2 },
+    .{ "brown", 0xa52a2a },
+    .{ "burlywood", 0xdeb887 },
+    .{ "cadetblue", 0x5f9ea0 },
+    .{ "chartreuse", 0x7fff00 },
+    .{ "chocolate", 0xd2691e },
+    .{ "coral", 0xff7f50 },
+    .{ "cornflowerblue", 0x6495ed },
+    .{ "cornsilk", 0xfff8dc },
+    .{ "crimson", 0xdc143c },
+    .{ "cyan", 0x00ffff },
+    .{ "darkblue", 0x00008b },
+    .{ "darkcyan", 0x008b8b },
+    .{ "darkgoldenrod", 0xb8860b },
+    .{ "darkgray", 0xa9a9a9 },
+    .{ "darkgreen", 0x006400 },
+    .{ "darkgrey", 0xa9a9a9 },
+    .{ "darkkhaki", 0xbdb76b },
+    .{ "darkmagenta", 0x8b008b },
+    .{ "darkolivegreen", 0x556b2f },
+    .{ "darkorange", 0xff8c00 },
+    .{ "darkorchid", 0x9932cc },
+    .{ "darkred", 0x8b0000 },
+    .{ "darksalmon", 0xe9967a },
+    .{ "darkseagreen", 0x8fbc8f },
+    .{ "darkslateblue", 0x483d8b },
+    .{ "darkslategray", 0x2f4f4f },
+    .{ "darkslategrey", 0x2f4f4f },
+    .{ "darkturquoise", 0x00ced1 },
+    .{ "darkviolet", 0x9400d3 },
+    .{ "deeppink", 0xff1493 },
+    .{ "deepskyblue", 0x00bfff },
+    .{ "dimgray", 0x696969 },
+    .{ "dimgrey", 0x696969 },
+    .{ "dodgerblue", 0x1e90ff },
+    .{ "firebrick", 0xb22222 },
+    .{ "floralwhite", 0xfffaf0 },
+    .{ "forestgreen", 0x228b22 },
+    .{ "fuchsia", 0xff00ff },
+    .{ "gainsboro", 0xdcdcdc },
+    .{ "ghostwhite", 0xf8f8ff },
+    .{ "gold", 0xffd700 },
+    .{ "goldenrod", 0xdaa520 },
+    .{ "gray", 0x808080 },
+    .{ "green", 0x008000 },
+    .{ "greenyellow", 0xadff2f },
+    .{ "grey", 0x808080 },
+    .{ "honeydew", 0xf0fff0 },
+    .{ "hotpink", 0xff69b4 },
+    .{ "indianred", 0xcd5c5c },
+    .{ "indigo", 0x4b0082 },
+    .{ "ivory", 0xfffff0 },
+    .{ "khaki", 0xf0e68c },
+    .{ "lavender", 0xe6e6fa },
+    .{ "lavenderblush", 0xfff0f5 },
+    .{ "lawngreen", 0x7cfc00 },
+    .{ "lemonchiffon", 0xfffacd },
+    .{ "lightblue", 0xadd8e6 },
+    .{ "lightcoral", 0xf08080 },
+    .{ "lightcyan", 0xe0ffff },
+    .{ "lightgoldenrodyellow", 0xfafad2 },
+    .{ "lightgray", 0xd3d3d3 },
+    .{ "lightgreen", 0x90ee90 },
+    .{ "lightgrey", 0xd3d3d3 },
+    .{ "lightpink", 0xffb6c1 },
+    .{ "lightsalmon", 0xffa07a },
+    .{ "lightseagreen", 0x20b2aa },
+    .{ "lightskyblue", 0x87cefa },
+    .{ "lightslategray", 0x778899 },
+    .{ "lightslategrey", 0x778899 },
+    .{ "lightsteelblue", 0xb0c4de },
+    .{ "lightyellow", 0xffffe0 },
+    .{ "lime", 0x00ff00 },
+    .{ "limegreen", 0x32cd32 },
+    .{ "linen", 0xfaf0e6 },
+    .{ "magenta", 0xff00ff },
+    .{ "maroon", 0x800000 },
+    .{ "mediumaquamarine", 0x66cdaa },
+    .{ "mediumblue", 0x0000cd },
+    .{ "mediumorchid", 0xba55d3 },
+    .{ "mediumpurple", 0x9370db },
+    .{ "mediumseagreen", 0x3cb371 },
+    .{ "mediumslateblue", 0x7b68ee },
+    .{ "mediumspringgreen", 0x00fa9a },
+    .{ "mediumturquoise", 0x48d1cc },
+    .{ "mediumvioletred", 0xc71585 },
+    .{ "midnightblue", 0x191970 },
+    .{ "mintcream", 0xf5fffa },
+    .{ "mistyrose", 0xffe4e1 },
+    .{ "moccasin", 0xffe4b5 },
+    .{ "navajowhite", 0xffdead },
+    .{ "navy", 0x000080 },
+    .{ "oldlace", 0xfdf5e6 },
+    .{ "olive", 0x808000 },
+    .{ "olivedrab", 0x6b8e23 },
+    .{ "orange", 0xffa500 },
+    .{ "orangered", 0xff4500 },
+    .{ "orchid", 0xda70d6 },
+    .{ "palegoldenrod", 0xeee8aa },
+    .{ "palegreen", 0x98fb98 },
+    .{ "paleturquoise", 0xafeeee },
+    .{ "palevioletred", 0xdb7093 },
+    .{ "papayawhip", 0xffefd5 },
+    .{ "peachpuff", 0xffdab9 },
+    .{ "peru", 0xcd853f },
+    .{ "pink", 0xffc0cb },
+    .{ "plum", 0xdda0dd },
+    .{ "powderblue", 0xb0e0e6 },
+    .{ "purple", 0x800080 },
+    .{ "rebeccapurple", 0x663399 },
+    .{ "red", 0xff0000 },
+    .{ "rosybrown", 0xbc8f8f },
+    .{ "royalblue", 0x4169e1 },
+    .{ "saddlebrown", 0x8b4513 },
+    .{ "salmon", 0xfa8072 },
+    .{ "sandybrown", 0xf4a460 },
+    .{ "seagreen", 0x2e8b57 },
+    .{ "seashell", 0xfff5ee },
+    .{ "sienna", 0xa0522d },
+    .{ "silver", 0xc0c0c0 },
+    .{ "skyblue", 0x87ceeb },
+    .{ "slateblue", 0x6a5acd },
+    .{ "slategray", 0x708090 },
+    .{ "slategrey", 0x708090 },
+    .{ "snow", 0xfffafa },
+    .{ "springgreen", 0x00ff7f },
+    .{ "steelblue", 0x4682b4 },
+    .{ "tan", 0xd2b48c },
+    .{ "teal", 0x008080 },
+    .{ "thistle", 0xd8bfd8 },
+    .{ "tomato", 0xff6347 },
+    .{ "turquoise", 0x40e0d0 },
+    .{ "violet", 0xee82ee },
+    .{ "wheat", 0xf5deb3 },
+    .{ "white", 0xffffff },
+    .{ "whitesmoke", 0xf5f5f5 },
+    .{ "yellow", 0xffff00 },
+    .{ "yellowgreen", 0x9acd32 },
+});
+
+test "svg_style: a color is said in many ways" {
+    const cases = [_]struct { []const u8, Color }{
+        .{ "#f80", .{ 255, 136, 0, 255 } },
+        .{ "#f808", .{ 255, 136, 0, 136 } },
+        .{ "#FF8800", .{ 255, 136, 0, 255 } },
+        .{ "#ff880080", .{ 255, 136, 0, 128 } },
+        .{ "rgb(255, 136,0)", .{ 255, 136, 0, 255 } },
+        .{ "rgba(100%,50%,0%,.5)", .{ 255, 128, 0, 128 } },
+        .{ "rgb(1 2 3 / 50%)", .{ 1, 2, 3, 128 } },
+        .{ "rgb(300,-5,0)", .{ 255, 0, 0, 255 } },
+        .{ "hsl(120, 100%, 25%)", .{ 0, 128, 0, 255 } },
+        .{ "hsl(0deg 0% 50%)", .{ 128, 128, 128, 255 } },
+        .{ "Tomato", .{ 255, 99, 71, 255 } },
+        .{ "transparent", .{ 0, 0, 0, 0 } },
+    };
+    for (cases) |case| try std.testing.expectEqual(case[1], parse_color(case[0]).?);
+    const wrong = [_][]const u8{
+        "", "#", "#ff", "#fffff", "#ggg", "#+12", "rgb(1,2)", "rgb(1,2,3", "nothing",
+    };
+    for (wrong) |value|
+        try std.testing.expectEqual(null, parse_color(value));
+}
+
+fn test_style(sheet: []const u8, tag: []const u8) Error!Style {
+    var tags: text.Tags = .{ .bytes = tag };
+    var all: Sheet = .{ .count = 1 };
+    all.sheets[0] = sheet;
+    const outer: Style = .{ .stroke_width = 7, .own = .{ .opacity = 0.5 } };
+    const open = (try tags.next()).?.open;
+    return .of(open, &outer, &all, .{ .width = 30, .height = 40 });
+}
+
+test "svg_style: what weighs more wins, and what is not said comes from outside" {
+    const sheet =
+        \\<![CDATA[ /* first */ @media print { .a { fill: blue } } @import "x";
+        \\ path { fill: red; stroke: red } .a, #b { fill: lime } .c.a{fill:#010203}
+        \\ .a:hover { fill: white } .a { stroke: blue } ]]>
+    ;
+    const plain = try test_style(sheet, "<path fill='white' stroke-linecap='round'/>");
+    try std.testing.expectEqual(Color{ 255, 0, 0, 255 }, plain.fill.color);
+    try std.testing.expectEqual(.round, plain.cap);
+    try std.testing.expectEqual(7, plain.stroke_width);
+    try std.testing.expectEqual(1, plain.own.opacity);
+    const class = try test_style(sheet, "<path class='z a'/>");
+    try std.testing.expectEqual(Color{ 0, 255, 0, 255 }, class.fill.color);
+    try std.testing.expectEqual(Color{ 0, 0, 255, 255 }, class.stroke.color);
+    const two = try test_style(sheet, "<path class='a c' style='stroke:none;opacity:50%'/>");
+    try std.testing.expectEqual(Color{ 1, 2, 3, 255 }, two.fill.color);
+    try std.testing.expectEqual(.none, two.stroke);
+    try std.testing.expectEqual(0.5, two.own.opacity);
+    const named = try test_style(sheet, "<path id='b' class='a c' opacity='inherit'/>");
+    try std.testing.expectEqual(Color{ 0, 255, 0, 255 }, named.fill.color);
+    try std.testing.expectEqual(0.5, named.own.opacity);
+}
+
+test "svg_style: what is not drawn here is told, and what is not understood is left" {
+    const tag = "<g fill='url(#a) red' clip-path=\"url('#b')\" stroke='#12' stroke-width='10%'/>";
+    const style = try test_style("", tag);
+    try std.testing.expectEqualStrings("a", style.fill.server.name);
+    try std.testing.expectEqual(Color{ 255, 0, 0, 255 }, style.fill.server.otherwise.?);
+    try std.testing.expectEqualStrings("b", style.own.clip.?);
+    try std.testing.expectEqual(.none, style.stroke);
+    try std.testing.expectApproxEqAbs(3.5355, style.stroke_width, 1e-4);
+    try std.testing.expect(!style.own.is_beyond);
+    for ([_][]const u8{
+        "<g filter='url(#a)'/>",           "<g mask='url(#a)'/>", "<g clip-path='circle(1)'/>",
+        "<g style='transform:scale(2)'/>",
+    }) |other| try std.testing.expect((try test_style("", other)).own.is_beyond);
+    try std.testing.expectError(error.Unsupported, test_style("g > g {}", "<g/>"));
+    for ([_][]const u8{ "g {", "g", "/*", "@media {", "{}" }) |sheet|
+        try std.testing.expectError(error.Damaged, test_style(sheet, "<g/>"));
+}

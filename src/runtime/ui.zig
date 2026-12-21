@@ -163,10 +163,11 @@ pub const Ui = struct {
         ui.* = undefined;
     }
 
-    /// Keeps the image of a PNG file, for `Element.image`, until the app ends. The file may come
-    /// from anywhere: a wrong one is an error.
-    pub fn load_image(ui: *Ui, png_bytes: []const u8) Images.Error!core.Image {
-        return ui.images.load_png(png_bytes);
+    /// Keeps the image of a PNG or an SVG file, for `Element.image`, until the app ends. The file
+    /// may come from anywhere: a wrong one is an error. An SVG is drawn again for every size, and
+    /// one that asks for more than shapes and gradients is `error.Unsupported`.
+    pub fn load_image(ui: *Ui, bytes: []const u8) Images.Error!core.Image {
+        return ui.images.load(bytes);
     }
 
     /// The same for pixels that the app made: red, green, blue and alpha, row after row. For

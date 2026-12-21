@@ -405,7 +405,7 @@ What an app needs and phase 5 did not have. Seven controls are not the large wid
 out of scope until 1.0: they are the ones that nearly every app draws.
 
 - **Images [U1].** PNG decoded in Zig with `std.compress.flate`, with no new library, and icons found
-  by name and size with the freedesktop rules. SVG is left out: the themes also carry PNG.
+  by name and size with the freedesktop rules. SVG came later, in phase 8 (ADR 0049).
 - **Controls [U2].** Button, checkbox, switch, radio, progress bar, slider and select, built in
   `elements` with the public interface only, each with its role and its keys.
 - **Popups [U3].** Menus, the list of a select and tooltips in `xdg_popup` surfaces, which may leave the
@@ -443,8 +443,8 @@ what the public interface has (ADR 0042).
   window.
 - **Fills [U15].** Gradients, a radius for each corner and a border for each side.
 - **Grid [U16].** Rows and columns in the layout engine, compared with a browser as flex was.
-- **SVG [U17].** Icons and simple drawings. Whether with a reader of our own or a library is decided in
-  its own ADR, with numbers.
+- **SVG [U17].** Icons and simple drawings, with a reader of our own (ADR 0049). What it does not draw is
+  refused, and never drawn by halves.
 
 ### Phase 9: integration
 

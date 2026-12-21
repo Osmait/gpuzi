@@ -725,13 +725,15 @@ const Harness = struct {
         module.addAnonymousImport("png_suite_expected", .{
             .root_source_file = b.path("tests/png_suite/expected.zon"),
         });
+        const samples = harness.create_module(b.path("tests/svg_samples.zig"), .safe, &.{});
+        module.addImport("svg_samples", samples);
         const images = b.addExecutable(.{ .name = "images", .root_module = module });
         const check = run_here(b, images);
         // PngSuite, read again whenever a file there changes (ADR 0040).
         check.addDirectoryArg(b.path("tests/png_suite"));
         check.addArg("--ledger");
         harness.record(check.addOutputFileArg("images"));
-        b.step("images", "Read PNG files of every kind, damaged ones and PngSuite")
+        b.step("images", "Read image files of every kind, damaged ones and PngSuite")
             .dependOn(&check.step);
     }
 
@@ -822,6 +824,8 @@ const Harness = struct {
             .{ .name = "gpuzi", .module = gpuzi },
         });
         module.addImport("gallery_view", view);
+        const samples = harness.create_module(b.path("tests/svg_samples.zig"), optimize, &.{});
+        module.addImport("svg_samples", samples);
         return module;
     }
 

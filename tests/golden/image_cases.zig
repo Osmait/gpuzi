@@ -1,5 +1,6 @@
 //! Images read from PNG files and drawn through the app: as large as they are, smaller, stretched,
-//! half transparent over a fill, tinted, and cut by a box around them.
+//! half transparent over a fill, tinted, and cut by a box around them. And SVG files that use
+//! everything that is read of them.
 
 const std = @import("std");
 const core = @import("core");
@@ -9,9 +10,11 @@ const scene = @import("scene");
 const Case = @import("glyph_cases.zig").Case;
 const cases = @import("cases.zig");
 const png = @import("png.zig");
+const svg_samples = @import("svg_samples");
 
 pub const all = [_]Case{
     .{ .name = "decoded_images", .build = decoded_images },
+    .{ .name = "svg", .build = svg },
 };
 
 const side = 16;
@@ -127,4 +130,63 @@ fn squares(arena: std.mem.Allocator, alpha: u8) !png.Image {
         pixels[(y * side + x) * 4 ..][0..4].* = .{ color[0], color[1], color[2], alpha };
     };
     return .{ .width = side, .height = side, .pixels = pixels };
+}
+
+/// Two rows as large as they say, and one of them again at the size of a small icon, one tinted.
+const Drawings = struct {
+    state: struct { images: [svg_samples.all.len]core.Image },
+
+    pub fn describe(
+        drawings: *const Drawings,
+        _: *const core.Context(Drawings),
+        builder: *core.Builder,
+    ) !void {
+        const images = &drawings.state.images;
+        try builder.open(.{ .style = .{ .padding = .all(1), .gap = 1 } });
+        for ([_][]const core.Image{ images[0..3], images[3..6] }) |row| {
+            try builder.open(.{ .style = .{ .direction = .row, .gap = 2 } });
+            for (row) |image| try drawing(builder, image, 47, .{});
+            builder.close();
+        }
+        try builder.open(.{ .style = .{ .direction = .row, .gap = 2 } });
+        for (images) |image| try drawing(builder, image, 16, .{});
+        try drawing(builder, images[0], 10, .{ .tint = .{ .red = 90, .green = 200, .blue = 250 } });
+        builder.close();
+        builder.close();
+    }
+
+    fn drawing(
+        builder: *core.Builder,
+        image: core.Image,
+        size: f32,
+        look: core.Element,
+    ) !void {
+        var element = look;
+        element.style = .{ .width = .{ .points = size }, .height = .{ .points = size } };
+        element.image = image;
+        try builder.leaf(element);
+    }
+};
+
+fn svg(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
+    const gpa = std.heap.page_allocator;
+    var ui: runtime.Ui = try .init(gpa, .{
+        .entities = &.{.of(Drawings, 1)},
+        .fonts = null,
+        .images = .{ .count_max = svg_samples.all.len, .drawings_bytes_max = 32 << 10 },
+    });
+    defer ui.deinit(gpa);
+    var images: [svg_samples.all.len]core.Image = undefined;
+    for (&images, svg_samples.all) |*image, sample| image.* = try ui.load_image(sample.bytes);
+    ui.show(try ui.store.create(Drawings, .{ .state = .{ .images = images } }));
+    const view = ui.view();
+    const wish = try view.draw(view.context, .{
+        .time_ns = 0,
+        .geometry = .{
+            .size = .{ .width = cases.width, .height = cases.height },
+            .scale_120 = 120,
+        },
+        .glyphs = glyphs,
+    }, target);
+    if (wish != .rest) return error.ImagesMissing;
 }

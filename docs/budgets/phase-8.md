@@ -27,8 +27,8 @@ less.
 | Fills, memory | Three corners, a color, an angle and four widths more in each node: some 40 B x 16,384 | 640 KiB | 1 MiB | |
 | Grid, memory | Up to 16 rows and 16 columns of 8 B, in a store of their own: 64 grids | 16 KiB | 64 grids | |
 | Grid, CPU | Two passes, one for each axis, over the same children as flex | As flex, twice | 1 ms for 1,000 nodes | |
-| SVG, room to read one | 4,096 points of 8 B and as many edges of 16 B | 96 KiB | A larger drawing is refused | |
-| SVG, CPU | An icon of 32 x 32 is drawn once for each size, and then it is a picture | Below 0.5 ms | Never inside a frame: it comes through the queue (D6) | |
+| SVG, room to read one | 4,096 points of 8 B and as many edges of 16 B | 96 KiB | A larger drawing is refused | 84 KiB for drawings of up to 256 pixels wide, and only in an app with room for drawings; 0.8 KiB kept for each icon in the middle case, of 8,623 |
+| SVG, CPU | An icon of 32 x 32 is drawn once for each size, and then it is a picture | Below 0.5 ms | Never inside a frame: it comes through the queue (D6) | Reading, 16 µs in the middle case, is outside of any frame. Drawing, 21 µs at 32 pixels, is in the first frame that shows a size, as with letters (ADR 0049): below 0.5 ms in 99.9 % of the icons, and 2.0 ms in the worst |
 | Our memory after `init` | Nothing is reserved later | 0 B | 0 B | |
 
 - The largest cost is that of the fills, and every node pays it. If it passes its limit, what few elements

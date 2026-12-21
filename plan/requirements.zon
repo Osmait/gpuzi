@@ -399,12 +399,9 @@
             "test.layout.grid: it agrees with a browser",
             "simulation.layout.grid",
         } } },
-        .{ .id = "U17", .verification = .{ .pending = .{
-            .phase = 8,
-            .checks = .{
-                "golden.svg",
-                "faults.svg",
-            },
+        .{ .id = "U17", .verification = .{ .automatic = .{
+            "golden.svg",
+            "faults.svg",
         } } },
         .{ .id = "U18", .verification = .{ .pending = .{
             .phase = 9,

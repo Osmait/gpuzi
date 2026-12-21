@@ -1,8 +1,7 @@
 //! Icons found by name and size, with the rules of the freedesktop Icon Theme Specification.
 //!
 //! The index of each theme is read once, while starting: the theme that the app names, the themes
-//! it inherits, and hicolor last. Then looking for an icon only asks whether files exist. Only PNG
-//! files are seen, because there is no SVG decoder; themes carry both.
+//! it inherits, and hicolor last. Then looking for an icon only asks whether files exist.
 
 const std = @import("std");
 const stdx = @import("stdx");
@@ -124,12 +123,35 @@ pub const IconFinder = struct {
 
     /// Of the spec, `FindIcon`: the theme, those it inherits, hicolor, and then a file of that
     /// name in the places of the themes. `size` is in points, and `scale` how many pixels each
-    /// has. Null when there is none.
+    /// has. In each place a PNG comes before an SVG. Null when there is none.
     pub fn find(
         finder: *const IconFinder,
         name: []const u8,
         size: u32,
         scale: u32,
+        path: *Path,
+    ) ?[:0]const u8 {
+        return finder.find_ending(name, size, scale, &.{ ".png", ".svg" }, path);
+    }
+
+    /// Without the SVG files: for an app that has no room for them, or for after one that
+    /// `Ui.load_image` refused.
+    pub fn find_png(
+        finder: *const IconFinder,
+        name: []const u8,
+        size: u32,
+        scale: u32,
+        path: *Path,
+    ) ?[:0]const u8 {
+        return finder.find_ending(name, size, scale, &.{".png"}, path);
+    }
+
+    fn find_ending(
+        finder: *const IconFinder,
+        name: []const u8,
+        size: u32,
+        scale: u32,
+        endings: []const []const u8,
         path: *Path,
     ) ?[:0]const u8 {
         assert(size > 0 and scale > 0);
@@ -138,10 +160,13 @@ pub const IconFinder = struct {
         if (name[0] == '/') return existing(path, &.{name});
         if (std.mem.indexOfScalar(u8, name, '/') != null) return null;
         for (finder.themes[0..finder.theme_count]) |theme| {
-            if (finder.find_in(theme, name, size, scale, path)) |found| return found;
+            if (finder.find_in(theme, name, size, scale, endings, path)) |found| return found;
         }
         for (finder.bases[0..finder.base_count]) |base| {
-            if (existing(path, &.{ finder.text(base), "/", name, ".png" })) |found| return found;
+            for (endings) |ending| {
+                const parts = [_][]const u8{ finder.text(base), "/", name, ending };
+                if (existing(path, &parts)) |found| return found;
+            }
         }
         return null;
     }
@@ -153,23 +178,24 @@ pub const IconFinder = struct {
         name: []const u8,
         size: u32,
         scale: u32,
+        endings: []const []const u8,
         path: *Path,
     ) ?[:0]const u8 {
         const directories = finder.directories[theme.first..][0..theme.count];
         for (directories) |directory| {
             if (!directory.matches(size, scale)) continue;
-            if (finder.in_bases(theme, directory, name, path)) |found| return found;
+            if (finder.in_bases(theme, directory, name, endings, path)) |found| return found;
         }
         var nearest: ?Directory = null;
         var distance_min: u32 = std.math.maxInt(u32);
         for (directories) |directory| {
             const distance = directory.distance(size, scale);
             if (distance >= distance_min) continue;
-            if (finder.in_bases(theme, directory, name, path) == null) continue;
+            if (finder.in_bases(theme, directory, name, endings, path) == null) continue;
             nearest = directory;
             distance_min = distance;
         }
-        return finder.in_bases(theme, nearest orelse return null, name, path);
+        return finder.in_bases(theme, nearest orelse return null, name, endings, path);
     }
 
     fn in_bases(
@@ -177,14 +203,17 @@ pub const IconFinder = struct {
         theme: Theme,
         directory: Directory,
         name: []const u8,
+        endings: []const []const u8,
         path: *Path,
     ) ?[:0]const u8 {
         for (finder.bases[0..finder.base_count]) |base| {
-            const parts = [_][]const u8{
-                finder.text(base),           "/", finder.text(theme.name), "/",
-                finder.text(directory.name), "/", name,                    ".png",
-            };
-            if (existing(path, &parts)) |found| return found;
+            for (endings) |ending| {
+                const parts = [_][]const u8{
+                    finder.text(base),           "/", finder.text(theme.name), "/",
+                    finder.text(directory.name), "/", name,                    ending,
+                };
+                if (existing(path, &parts)) |found| return found;
+            }
         }
         return null;
     }
@@ -513,6 +542,25 @@ test "icons: twice as many pixels take their own directory, or the one with as m
     try expect_found("/mine/16x16/apps/sharp.png", tree.found(&finder, "sharp", 16, 1).?);
     // 32 pixels on the screen either way.
     try expect_found("/mine/32x32/apps/plain.png", tree.found(&finder, "plain", 16, 2).?);
+}
+
+test "icons: a drawing counts as an image, after a png of the same place" {
+    var tree: Tree = try .init();
+    defer tree.directory.cleanup();
+    try tree.write("mine/index.theme", mine);
+    try tree.write("mine/16x16/apps/both.png", "png");
+    try tree.write("mine/16x16/apps/both.svg", "svg");
+    try tree.write("mine/scalable/apps/drawn.svg", "svg");
+    try tree.write("loose.svg", "svg");
+    var finder = try test_finder(&tree, 64);
+    defer finder.deinit(std.testing.allocator);
+    const expect_found = std.testing.expectEqualStrings;
+    try expect_found("/mine/16x16/apps/both.png", tree.found(&finder, "both", 16, 1).?);
+    try expect_found("/mine/scalable/apps/drawn.svg", tree.found(&finder, "drawn", 16, 1).?);
+    try expect_found("/loose.svg", tree.found(&finder, "loose", 16, 1).?);
+    var path: Path = undefined;
+    try std.testing.expectEqual(null, finder.find_png("drawn", 16, 1, &path));
+    try std.testing.expect(finder.find_png("both", 16, 1, &path) != null);
 }
 
 test "icons: then the theme it inherits, then hicolor, then a file beside the themes" {

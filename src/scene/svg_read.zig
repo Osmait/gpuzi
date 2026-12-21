@@ -1,0 +1,734 @@
+//! Turns the tags of an SVG into the shapes that `svg_draw.zig` draws, in the order in which they
+//! are drawn, with every style, reference and gradient already worked out.
+//!
+//! What it writes, in words of 32 bits: the width and the height, and then one after the other
+//! - `group`, its opacity, and whether shapes that cut it follow until `clipped`;
+//! - `shape`, how many words it takes, its bounds, its matrix, its flags, its outline with how many
+//!   words that takes, what fills it, and what draws its line with how the line is;
+//! - `close`, for the last group that is open, and `end`.
+//! Every place is a part of the box of the drawing, whose sides are one.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const path = @import("svg_path.zig");
+const style_zig = @import("svg_style.zig");
+const text = @import("svg_text.zig");
+const assert = stdx.assert;
+const Matrix = path.Matrix;
+const Outline = path.Outline;
+const Point = path.Point;
+const Style = style_zig.Style;
+const Tag = text.Tag;
+
+pub const Error = error{
+    /// Its first tag is not `svg`.
+    NotSvg,
+    Damaged,
+    /// It asks for something that is not drawn here, such as text, filters or masks.
+    Unsupported,
+    /// Too deep, with too many tags, or with points too far away.
+    TooLarge,
+    /// The place for the shapes is not enough.
+    NoRoom,
+};
+
+pub const Operation = enum(u32) { group, clipped, close, shape, end };
+pub const PaintKind = enum(u32) { none, color, linear, radial };
+pub const Spread = enum(u32) { pad, reflect, repeat };
+
+pub const Flags = packed struct(u32) {
+    rule: enum(u1) { nonzero, evenodd } = .nonzero,
+    stroke_is_first: bool = false,
+    rest: u30 = 0,
+};
+
+/// Groups inside groups, each one with a layer of its own.
+pub const layers_max = 4;
+pub const dashes_max = 32;
+pub const Size = struct { width: f32, height: f32 };
+
+/// The longest side that a drawing may say.
+const side_max = 65_536;
+const depth_max = 64;
+/// With those that `use` draws again, so that a small file cannot ask for endless work.
+const tags_max = 16_384;
+/// How many times a line may be cut into dashes.
+const cuts_max = 10_000;
+const chain_max = 8;
+
+/// `words` keeps the shapes, and `words.used` says how many it took.
+pub fn read(bytes: []const u8, words: *path.Words) Error!Size {
+    if (bytes.len > std.math.maxInt(u32)) return error.TooLarge;
+    var reader: Reader = .{ .tags = .{ .bytes = bytes }, .words = words };
+    const root = try reader.first_tag();
+    try reader.collect_sheets();
+    reader.tags.at = root.end;
+    const size = try reader.open_root(root);
+    if (root.is_empty) try reader.leave();
+    while (reader.level_count > 0) {
+        switch (try reader.tags.next() orelse return error.Damaged) {
+            .open => |tag| {
+                var wanted: ?Tag = tag;
+                while (wanted) |now| wanted = try reader.open(now);
+            },
+            .close => |name| {
+                const level = reader.top();
+                if (level.is_use or !std.mem.eql(u8, level.name, name)) return error.Damaged;
+                try reader.leave();
+            },
+        }
+    }
+    try words.put(@backingInt(Operation.end));
+    return size;
+}
+
+const Kind = enum { group, use, shape, gradient, beyond };
+
+const kinds: std.StaticStringMap(Kind) = .initComptime(.{
+    .{ "g", .group },                 .{ "a", .group },
+    .{ "use", .use },                 .{ "path", .shape },
+    .{ "rect", .shape },              .{ "circle", .shape },
+    .{ "ellipse", .shape },           .{ "line", .shape },
+    .{ "polyline", .shape },          .{ "polygon", .shape },
+    .{ "text", .beyond },             .{ "image", .beyond },
+    .{ "switch", .beyond },           .{ "svg", .beyond },
+    .{ "symbol", .beyond },           .{ "foreignObject", .beyond },
+    .{ "linearGradient", .gradient }, .{ "radialGradient", .gradient },
+});
+
+const Level = struct {
+    name: []const u8,
+    style: Style,
+    matrix: Matrix,
+    has_group: bool,
+    is_use: bool = false,
+    /// Where the tags go on after a `use`, which has no content of its own.
+    after: u32 = 0,
+};
+
+const Reader = struct {
+    tags: text.Tags,
+    words: *path.Words,
+    sheet: style_zig.Sheet = .{},
+    view: style_zig.View = .{ .width = 0, .height = 0 },
+    levels: [depth_max]Level = undefined,
+    level_count: u32 = 0,
+    layer_count: u32 = 0,
+    tag_count: u32 = 0,
+
+    fn top(reader: *Reader) *Level {
+        assert(reader.level_count > 0);
+        return &reader.levels[reader.level_count - 1];
+    }
+
+    fn first_tag(reader: *Reader) Error!Tag {
+        // Whatever is wrong before the first tag, it is not a drawing.
+        const token = reader.tags.next() catch return error.NotSvg;
+        const found = token orelse return error.NotSvg;
+        if (found != .open or !std.mem.eql(u8, found.open.name, "svg")) return error.NotSvg;
+        return found.open;
+    }
+
+    /// A sheet may come after what it speaks of. This also finds every tag that is not right.
+    fn collect_sheets(reader: *Reader) Error!void {
+        var tags: text.Tags = .{ .bytes = reader.tags.bytes };
+        while (try tags.next()) |token| {
+            if (token != .open) continue;
+            if (token.open.has_own_reference()) return error.Unsupported;
+            if (std.mem.eql(u8, token.open.name, "style")) try reader.sheet.add(&tags, token.open);
+        }
+    }
+
+    fn open_root(reader: *Reader, root: Tag) Error!Size {
+        const box = try view_box(root.get("viewBox"));
+        const whole: f32 = if (box) |found| found[2] else 0;
+        const tall: f32 = if (box) |found| found[3] else 0;
+        const width = text.length_of(root.get("width"), whole);
+        const height = text.length_of(root.get("height"), tall);
+        const has_ratio = whole > 0 and tall > 0;
+        const size: Size = .{
+            .width = width orelse if (height != null and has_ratio)
+                height.? * whole / tall
+            else
+                whole,
+            .height = height orelse if (width != null and has_ratio)
+                width.? * tall / whole
+            else
+                tall,
+        };
+        // Without any size the browsers take whatever room there is, and here there is none.
+        if (!(size.width > 0 and size.height > 0)) return error.Unsupported;
+        if (!(size.width <= side_max and size.height <= side_max)) return error.TooLarge;
+        const inner = box orelse [4]f32{ 0, 0, size.width, size.height };
+        if (inner[2] == 0 or inner[3] == 0) return error.Unsupported;
+        reader.view = .{ .width = inner[2], .height = inner[3] };
+        const placed = place(inner, size, root.get("preserveAspectRatio") orelse "");
+        const unit: Matrix = .{ .a = 1 / size.width, .d = 1 / size.height };
+        const matrix = unit.over(placed);
+        if (!matrix.is_finite()) return error.TooLarge;
+        try reader.words.put_floats(&.{ size.width, size.height });
+        const style: Style = try .of(root, &.{}, &reader.sheet, reader.view);
+        if (style.own.is_beyond) return error.Unsupported;
+        try reader.enter(root, style, matrix, .{});
+        return size;
+    }
+
+    /// Reads one tag, with all that is inside unless it is a group. When it is a `use`, returns
+    /// the tag that goes in its place.
+    fn open(reader: *Reader, tag: Tag) Error!?Tag {
+        reader.tag_count += 1;
+        if (reader.tag_count > tags_max) return error.TooLarge;
+        const kind = kinds.get(tag.name) orelse return reader.pass(tag);
+        // Read where something asks for it.
+        if (kind == .gradient) return reader.pass(tag);
+        const outer = reader.top();
+        const style: Style = try .of(tag, &outer.style, &reader.sheet, reader.view);
+        if (!style.own.is_shown) return reader.pass(tag);
+        if (kind == .beyond or style.own.is_beyond) return error.Unsupported;
+        const matrix = try place_of(tag, outer.matrix);
+        switch (kind) {
+            .group => {
+                try reader.enter(tag, style, matrix, .{});
+                if (tag.is_empty) try reader.leave();
+                return null;
+            },
+            .use => return reader.open_use(tag, style, matrix),
+            .shape => {
+                try reader.shape_with_group(tag, &style, matrix);
+                return reader.pass(tag);
+            },
+            .gradient, .beyond => unreachable,
+        }
+    }
+
+    fn pass(reader: *Reader, tag: Tag) Error!?Tag {
+        try reader.tags.skip(tag);
+        try reader.leave_uses();
+        return null;
+    }
+
+    fn open_use(reader: *Reader, tag: Tag, style: Style, matrix: Matrix) Error!?Tag {
+        const target = reader.find(tag.target() orelse return reader.pass(tag)) orelse
+            return reader.pass(tag);
+        try reader.tags.skip(tag);
+        const moved = matrix.over(reader.offset_of(tag));
+        try reader.enter(tag, style, moved, .{ .is_use = true, .after = reader.tags.at });
+        reader.tags.at = target.end;
+        return target;
+    }
+
+    fn offset_of(reader: *const Reader, use: Tag) Matrix {
+        return .{
+            .e = text.length_of(use.get("x"), reader.view.width) orelse 0,
+            .f = text.length_of(use.get("y"), reader.view.height) orelse 0,
+        };
+    }
+
+    const Entry = struct { is_use: bool = false, after: u32 = 0 };
+
+    fn enter(
+        reader: *Reader,
+        tag: Tag,
+        style: Style,
+        matrix: Matrix,
+        entry: Entry,
+    ) Error!void {
+        // Also how a `use` that draws itself ends.
+        if (reader.level_count == depth_max) return error.TooLarge;
+        const has_group = try reader.begin_group(&style, matrix, style.own.opacity);
+        reader.levels[reader.level_count] = .{
+            .name = tag.name,
+            .style = style,
+            .matrix = matrix,
+            .has_group = has_group,
+            .is_use = entry.is_use,
+            .after = entry.after,
+        };
+        reader.level_count += 1;
+    }
+
+    fn leave(reader: *Reader) Error!void {
+        const level = reader.top();
+        if (level.has_group) try reader.end_group();
+        if (level.is_use) reader.tags.at = level.after;
+        reader.level_count -= 1;
+        try reader.leave_uses();
+    }
+
+    /// The only thing inside of a `use` was read, so it is over.
+    fn leave_uses(reader: *Reader) Error!void {
+        while (reader.level_count > 0 and reader.top().is_use) {
+            const level = reader.top();
+            if (level.has_group) try reader.end_group();
+            reader.tags.at = level.after;
+            reader.level_count -= 1;
+        }
+    }
+
+    /// Only when it is needed: a layer costs as much as the whole drawing. True when it is.
+    fn begin_group(reader: *Reader, style: *const Style, matrix: Matrix, opacity: f32) Error!bool {
+        // One that asks for what does not exist is not cut.
+        const clip = if (style.own.clip) |name| reader.find_named(name, "clipPath") else null;
+        if (clip == null and opacity == 1) return false;
+        if (reader.layer_count == layers_max) return error.TooLarge;
+        reader.layer_count += 1;
+        try reader.words.put(@backingInt(Operation.group));
+        try reader.words.put_float(opacity);
+        try reader.words.put(@intFromBool(clip != null));
+        if (clip) |tag| {
+            try reader.clip_shapes(tag, matrix);
+            try reader.words.put(@backingInt(Operation.clipped));
+        }
+        return true;
+    }
+
+    fn end_group(reader: *Reader) Error!void {
+        assert(reader.layer_count > 0);
+        reader.layer_count -= 1;
+        try reader.words.put(@backingInt(Operation.close));
+    }
+
+    fn clip_shapes(reader: *Reader, clip: Tag, matrix: Matrix) Error!void {
+        const units = clip.get("clipPathUnits") orelse "userSpaceOnUse";
+        if (!std.mem.eql(u8, units, "userSpaceOnUse")) return error.Unsupported;
+        const outer: Style = try .of(clip, &.{}, &reader.sheet, reader.view);
+        if (outer.own.clip != null or outer.own.is_beyond) return error.Unsupported;
+        const placed = try place_of(clip, matrix);
+        if (clip.is_empty) return;
+        var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = clip.end };
+        while (try tags.next()) |token| {
+            if (token == .close) return;
+            reader.tag_count += 1;
+            if (reader.tag_count > tags_max) return error.TooLarge;
+            try reader.clip_shape(token.open, &outer, placed);
+            try tags.skip(token.open);
+        }
+        return error.Damaged;
+    }
+
+    fn clip_shape(reader: *Reader, tag: Tag, outer: *const Style, matrix: Matrix) Error!void {
+        const kind = kinds.get(tag.name) orelse return;
+        var style: Style = try .of(tag, outer, &reader.sheet, reader.view);
+        if (!style.own.is_shown) return;
+        if (style.own.clip != null or style.own.is_beyond) return error.Unsupported;
+        var placed = try place_of(tag, matrix);
+        var shape = tag;
+        if (kind == .use) {
+            shape = reader.find(tag.target() orelse return) orelse return;
+            placed = try place_of(shape, placed.over(reader.offset_of(tag)));
+            style = try .of(shape, &style, &reader.sheet, reader.view);
+            if (!style.own.is_shown) return;
+            if (style.own.clip != null or style.own.is_beyond) return error.Unsupported;
+        }
+        if (kinds.get(shape.name) != .shape) return error.Unsupported;
+        style.fill = .{ .color = style_zig.black };
+        style.fill_opacity = 1;
+        style.fill_rule = style.clip_rule;
+        style.stroke = .none;
+        try reader.put_shape(shape, &style, placed, 1);
+    }
+
+    fn find(reader: *const Reader, name: []const u8) ?Tag {
+        var tags: text.Tags = .{ .bytes = reader.tags.bytes };
+        // Every tag was read once already, in the same way.
+        while (tags.next() catch unreachable) |token| {
+            if (token != .open) continue;
+            if (std.mem.eql(u8, token.open.get("id") orelse continue, name)) return token.open;
+        }
+        return null;
+    }
+
+    fn find_named(reader: *const Reader, name: []const u8, kind: []const u8) ?Tag {
+        const found = reader.find(name) orelse return null;
+        return if (std.mem.eql(u8, found.name, kind)) found else null;
+    }
+
+    fn shape_with_group(
+        reader: *Reader,
+        tag: Tag,
+        style: *const Style,
+        matrix: Matrix,
+    ) Error!void {
+        if (!style.is_visible) return;
+        if (style.has_markers) return error.Unsupported;
+        const has_both = style.fill != .none and style.stroke != .none;
+        // With only one thing to draw, its opacity is the one of its paint.
+        const opacity = if (has_both) style.own.opacity else 1;
+        const has_group = try reader.begin_group(style, matrix, opacity);
+        try reader.put_shape(tag, style, matrix, if (has_both) 1 else style.own.opacity);
+        if (has_group) try reader.end_group();
+    }
+
+    fn put_shape(
+        reader: *Reader,
+        tag: Tag,
+        style: *const Style,
+        matrix: Matrix,
+        opacity: f32,
+    ) Error!void {
+        // Everything on one line: nothing to see.
+        if (matrix.inverse() == null) return;
+        const words = reader.words;
+        const start = words.used;
+        try words.put(@backingInt(Operation.shape));
+        for (0..5) |_| try words.put(0);
+        try words.put_floats(&matrix.numbers());
+        try words.put(@bitCast(Flags{
+            .rule = if (style.fill_rule == .evenodd) .evenodd else .nonzero,
+            .stroke_is_first = style.stroke_is_first,
+        }));
+        const outline_start = words.used;
+        try words.put(0);
+        var outline: Outline = .{ .words = words, .matrix = matrix };
+        try reader.outline_of(tag, &outline);
+        if (outline.exact.is_empty()) {
+            words.used = start;
+            return;
+        }
+        words.all[outline_start] = words.used - outline_start - 1;
+        try reader.put_paint(style.fill, style, style.fill_opacity * opacity, &outline);
+        const margin = try reader.put_line(tag, style, opacity, &outline);
+        words.all[start + 1] = words.used - start - 2;
+        const reach = outline.reach;
+        for ([4]f32{
+            reach.left - margin,  reach.top - margin,
+            reach.right + margin, reach.bottom + margin,
+        }, start + 2..) |side, at| words.all[at] = @bitCast(side);
+    }
+
+    fn outline_of(reader: *const Reader, tag: Tag, outline: *Outline) Error!void {
+        const wide = reader.view.width;
+        const tall = reader.view.height;
+        const Name = enum { path, rect, circle, ellipse, line, polyline, polygon };
+        const center: Point = .{ .x = number(tag, "cx", wide), .y = number(tag, "cy", tall) };
+        switch (std.meta.stringToEnum(Name, tag.name).?) {
+            .path => try outline.parse(tag.get("d") orelse return),
+            .rect => {
+                const corner: Point = .{ .x = number(tag, "x", wide), .y = number(tag, "y", tall) };
+                const size: Point = .{
+                    .x = number(tag, "width", wide),
+                    .y = number(tag, "height", tall),
+                };
+                if (size.x <= 0 or size.y <= 0) return;
+                const rx = text.length_of(tag.get("rx"), wide);
+                const ry = text.length_of(tag.get("ry"), tall);
+                try outline.rectangle(corner, size, rx orelse ry orelse 0, ry orelse rx orelse 0);
+            },
+            .circle => {
+                const radius = number(tag, "r", reader.view.diagonal());
+                if (radius > 0) try outline.ellipse(center, radius, radius);
+            },
+            .ellipse => {
+                const rx = text.length_of(tag.get("rx"), wide);
+                const ry = text.length_of(tag.get("ry"), tall);
+                const x = rx orelse ry orelse 0;
+                const y = ry orelse rx orelse 0;
+                if (x > 0 and y > 0) try outline.ellipse(center, x, y);
+            },
+            .line => {
+                try outline.move(.{ .x = number(tag, "x1", wide), .y = number(tag, "y1", tall) });
+                try outline.line(.{ .x = number(tag, "x2", wide), .y = number(tag, "y2", tall) });
+            },
+            .polyline => try outline.polygon(tag.get("points") orelse return, false),
+            .polygon => try outline.polygon(tag.get("points") orelse return, true),
+        }
+    }
+
+    /// Returns how far from its outline the line may reach.
+    fn put_line(
+        reader: *Reader,
+        tag: Tag,
+        style: *const Style,
+        opacity: f32,
+        outline: *const Outline,
+    ) Error!f32 {
+        const words = reader.words;
+        const kind_at = words.used;
+        const paint: style_zig.Paint = if (style.stroke_width == 0) .none else style.stroke;
+        try reader.put_paint(paint, style, style.stroke_opacity * opacity, outline);
+        if (words.all[kind_at] == @backingInt(PaintKind.none)) return 0;
+        try words.put_float(style.stroke_width);
+        try words.put(@backingInt(style.cap));
+        try words.put(@backingInt(style.join));
+        try words.put_float(style.miter);
+        try words.put_float(style.dash_offset);
+        try reader.put_dashes(tag, style, outline.length);
+        const miter = if (style.join == .miter) style.miter else 1;
+        const corner = @max(miter, std.math.sqrt2);
+        const margin = style.stroke_width / 2 * corner * outline.matrix.stretch();
+        if (!(margin <= Outline.far)) return error.TooLarge;
+        return margin;
+    }
+
+    fn put_dashes(reader: *Reader, tag: Tag, style: *const Style, length: f32) Error!void {
+        const words = reader.words;
+        const count_at = words.used;
+        try words.put(0);
+        var scanner: text.Scanner = .{ .bytes = style.dash };
+        var count: u32 = 0;
+        var sum: f32 = 0;
+        while (!scanner.is_done()) {
+            const dash = scanner.length(reader.view.diagonal()) orelse break;
+            if (!(dash >= 0 and dash <= 1e9)) break;
+            if (count == dashes_max) return error.TooLarge;
+            try words.put_float(dash);
+            count += 1;
+            sum += dash;
+            scanner.skip_comma();
+        }
+        // One that is not right, or that is all nothing, is a whole line.
+        if (!scanner.is_done() or sum == 0) {
+            words.used = count_at + 1;
+            return;
+        }
+        if (tag.get("pathLength") != null) return error.Unsupported;
+        if (length / sum * @as(f32, @floatFromInt(count)) > cuts_max) return error.TooLarge;
+        if (count % 2 == 1) {
+            if (2 * count > dashes_max) return error.TooLarge;
+            for (0..count) |index| try words.put(words.all[count_at + 1 + index]);
+            count *= 2;
+        }
+        words.all[count_at] = count;
+    }
+
+    fn put_paint(
+        reader: *Reader,
+        paint: style_zig.Paint,
+        style: *const Style,
+        opacity: f32,
+        outline: *const Outline,
+    ) Error!void {
+        if (paint == .server) {
+            if (reader.find(paint.server.name)) |tag| {
+                if (kinds.get(tag.name) == .gradient) {
+                    return reader.put_gradient(tag, opacity, outline);
+                }
+                // A pattern, or a kind of paint that is newer than this.
+                return error.Unsupported;
+            }
+        }
+        return reader.put_color(style.color_of(paint), opacity);
+    }
+
+    fn put_color(reader: *Reader, color: ?style_zig.Color, opacity: f32) Error!void {
+        const found = color orelse return reader.words.put(@backingInt(PaintKind.none));
+        try reader.words.put(@backingInt(PaintKind.color));
+        try reader.words.put(@bitCast(faded(found, opacity)));
+    }
+
+    /// A gradient takes what it does not say from the one that it names, and so on.
+    const Chain = struct {
+        tags: [chain_max]Tag = undefined,
+        count: u32 = 0,
+
+        fn get(chain: *const Chain, name: []const u8) ?[]const u8 {
+            for (chain.tags[0..chain.count]) |tag| if (tag.get(name)) |value| return value;
+            return null;
+        }
+
+        fn length(chain: *const Chain, name: []const u8, per_cent: f32) ?f32 {
+            return text.length_of(chain.get(name), per_cent);
+        }
+    };
+
+    fn chain_of(reader: *const Reader, first: Tag) Error!Chain {
+        var chain: Chain = .{};
+        var next: ?Tag = first;
+        while (next) |tag| {
+            if (kinds.get(tag.name) != .gradient) break;
+            if (chain.count == chain_max) return error.TooLarge;
+            chain.tags[chain.count] = tag;
+            chain.count += 1;
+            next = reader.find(tag.target() orelse break);
+        }
+        return chain;
+    }
+
+    fn put_gradient(
+        reader: *Reader,
+        tag: Tag,
+        opacity: f32,
+        outline: *const Outline,
+    ) Error!void {
+        const chain = try reader.chain_of(tag);
+        const words = reader.words;
+        const start = words.used;
+        const units = chain.get("gradientUnits") orelse "objectBoundingBox";
+        const is_own = !std.mem.eql(u8, units, "userSpaceOnUse");
+        const view: style_zig.View = if (is_own) .{ .width = 1, .height = 1 } else reader.view;
+        var matrix = outline.matrix;
+        if (is_own) {
+            const box = outline.exact;
+            const size: Point = .{ .x = box.right - box.left, .y = box.bottom - box.top };
+            matrix = matrix.over(.{ .a = size.x, .d = size.y, .e = box.left, .f = box.top });
+        }
+        if (chain.get("gradientTransform")) |value| {
+            matrix = matrix.over(path.parse_transform(value) orelse return error.Damaged);
+        }
+        // A box without width or height has no gradient.
+        const back = matrix.inverse() orelse return reader.put_color(null, 1);
+        const is_flat = if (std.mem.eql(u8, tag.name, "linearGradient"))
+            try reader.put_linear(&chain, view, back)
+        else
+            try reader.put_radial(&chain, view, back);
+        const last = try reader.put_stops(&chain, opacity);
+        if (last.count >= 2 and !is_flat) return;
+        // All of one color.
+        words.used = start;
+        return reader.put_color(if (last.count == 0) null else last.color, 1);
+    }
+
+    fn put_spread(reader: *Reader, chain: *const Chain) Error!void {
+        const value = chain.get("spreadMethod") orelse "pad";
+        const spread = std.meta.stringToEnum(Spread, value) orelse .pad;
+        try reader.words.put(@backingInt(spread));
+    }
+
+    /// Three numbers that make a place into how far along the gradient it is. True when it starts
+    /// where it ends.
+    fn put_linear(
+        reader: *Reader,
+        chain: *const Chain,
+        view: style_zig.View,
+        back: Matrix,
+    ) Error!bool {
+        const x1 = chain.length("x1", view.width) orelse 0;
+        const y1 = chain.length("y1", view.height) orelse 0;
+        const x = (chain.length("x2", view.width) orelse view.width) - x1;
+        const y = (chain.length("y2", view.height) orelse 0) - y1;
+        const size = x * x + y * y;
+        try reader.words.put(@backingInt(PaintKind.linear));
+        try reader.put_spread(chain);
+        const along = [3]f32{
+            (back.a * x + back.b * y) / size,
+            (back.c * x + back.d * y) / size,
+            ((back.e - x1) * x + (back.f - y1) * y) / size,
+        };
+        for (along) |part| if (!std.math.isFinite(part)) return true;
+        try reader.words.put_floats(&along);
+        return false;
+    }
+
+    /// A matrix to where the outer circle is the one of radius one, and there the inner circle.
+    fn put_radial(
+        reader: *Reader,
+        chain: *const Chain,
+        view: style_zig.View,
+        back: Matrix,
+    ) Error!bool {
+        const cx = chain.length("cx", view.width) orelse view.width / 2;
+        const cy = chain.length("cy", view.height) orelse view.height / 2;
+        const r = chain.length("r", view.diagonal()) orelse view.diagonal() / 2;
+        try reader.words.put(@backingInt(PaintKind.radial));
+        try reader.put_spread(chain);
+        const unit: Matrix = .{ .a = 1 / r, .d = 1 / r, .e = -cx / r, .f = -cy / r };
+        const matrix = unit.over(back);
+        if (r <= 0 or !matrix.is_finite()) return true;
+        var focus = unit.apply(.{
+            .x = chain.length("fx", view.width) orelse cx,
+            .y = chain.length("fy", view.height) orelse cy,
+        });
+        const inner = std.math.clamp((chain.length("fr", view.diagonal()) orelse 0) / r, 0, 1);
+        if (!std.math.isFinite(focus.x) or !std.math.isFinite(focus.y)) return true;
+        // It has to start inside of where it ends.
+        const away = std.math.hypot(focus.x, focus.y);
+        const away_max = @max(0, 0.999 - inner);
+        if (away > away_max) {
+            const part = away_max / away;
+            focus = .{ .x = focus.x * part, .y = focus.y * part };
+        }
+        try reader.words.put_floats(&matrix.numbers());
+        try reader.words.put_floats(&.{ focus.x, focus.y, inner });
+        return false;
+    }
+
+    const Stops = struct { count: u32, color: style_zig.Color };
+
+    /// Of the first one of the chain that has any. Returns how many and the last color.
+    fn put_stops(reader: *Reader, chain: *const Chain, opacity: f32) Error!Stops {
+        const words = reader.words;
+        const count_at = words.used;
+        try words.put(0);
+        var found: Stops = .{ .count = 0, .color = style_zig.black };
+        for (chain.tags[0..chain.count]) |gradient| {
+            if (gradient.is_empty) continue;
+            const outer: Style = try .of(gradient, &.{}, &reader.sheet, reader.view);
+            var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = gradient.end };
+            var offset: f32 = 0;
+            while (try tags.next()) |token| {
+                if (token == .close) break;
+                const tag = token.open;
+                try tags.skip(tag);
+                if (!std.mem.eql(u8, tag.name, "stop")) continue;
+                const style: Style = try .of(tag, &outer, &reader.sheet, reader.view);
+                const said = text.length_of(tag.get("offset"), 1) orelse 0;
+                offset = std.math.clamp(said, offset, 1);
+                const color = style.color_of(style.own.stop_color) orelse style_zig.black;
+                found.color = faded(color, style.own.stop_opacity * opacity);
+                found.count += 1;
+                try words.put_float(offset);
+                try words.put(@bitCast(found.color));
+            }
+            if (found.count > 0) break;
+        }
+        words.all[count_at] = found.count;
+        return found;
+    }
+};
+
+fn faded(color: style_zig.Color, opacity: f32) style_zig.Color {
+    assert(opacity >= 0 and opacity <= 1);
+    const alpha: f32 = @floatFromInt(color[3]);
+    return .{ color[0], color[1], color[2], @intFromFloat(@round(alpha * opacity)) };
+}
+
+/// Nothing when it is not said, or not right.
+fn number(tag: Tag, name: []const u8, per_cent: f32) f32 {
+    return text.length_of(tag.get(name), per_cent) orelse 0;
+}
+
+fn place_of(tag: Tag, outer: Matrix) Error!Matrix {
+    const value = tag.get("transform") orelse return outer;
+    const matrix = outer.over(path.parse_transform(value) orelse return error.Damaged);
+    return if (matrix.is_finite()) matrix else error.TooLarge;
+}
+
+fn view_box(value: ?[]const u8) Error!?[4]f32 {
+    var scanner: text.Scanner = .{ .bytes = value orelse return null };
+    var box: [4]f32 = undefined;
+    for (&box) |*side| {
+        scanner.skip_comma();
+        side.* = scanner.number() orelse return error.Damaged;
+        if (!std.math.isFinite(side.*)) return error.TooLarge;
+    }
+    if (!scanner.is_done() or box[2] < 0 or box[3] < 0) return error.Damaged;
+    return box;
+}
+
+/// The attribute `preserveAspectRatio`: in the middle, and whole, unless it says something else.
+fn place(box: [4]f32, size: Size, value: []const u8) Matrix {
+    const wide = size.width / box[2];
+    const tall = size.height / box[3];
+    var scale: Point = .{ .x = wide, .y = tall };
+    if (std.mem.indexOf(u8, value, "none") == null) {
+        const is_cut = std.mem.indexOf(u8, value, "slice") != null;
+        const side = if (is_cut) @max(wide, tall) else @min(wide, tall);
+        scale = .{ .x = side, .y = side };
+    }
+    const across = part_of(value, "xM");
+    const down = part_of(value, "YM");
+    return .{
+        .a = scale.x,
+        .d = scale.y,
+        .e = (size.width - box[2] * scale.x) * across - box[0] * scale.x,
+        .f = (size.height - box[3] * scale.y) * down - box[1] * scale.y,
+    };
+}
+
+fn part_of(value: []const u8, before: []const u8) f32 {
+    const at = std.mem.indexOf(u8, value, before) orelse return 0.5;
+    const rest = value[at + before.len ..];
+    if (std.mem.startsWith(u8, rest, "in")) return 0;
+    if (std.mem.startsWith(u8, rest, "ax")) return 1;
+    return 0.5;
+}
