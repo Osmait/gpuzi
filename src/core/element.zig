@@ -13,8 +13,10 @@ const Pool = @import("limits.zig").Pool;
 const Rows = @import("scroll.zig").Rows;
 const Scroll = @import("scroll.zig").Scroll;
 const Scrolls = @import("scroll.zig").Scrolls;
+const ScrollEntry = @import("scroll.zig").Entry;
 const Text = @import("texts.zig").Text;
 const rows_for = @import("scroll.zig").rows_for;
+const measured_zig = @import("measured.zig");
 const assert = stdx.assert;
 
 /// Deeper nesting than this inside one view is a mistake in the app.
@@ -259,7 +261,10 @@ pub const Builder = struct {
         item.opacity = std.math.clamp(element.opacity, 0, 1);
         if (!is_root) {
             const outer = &builder.described[builder.stack[builder.depth - 1]].element;
-            if (outer.scroll != null) item.style.shrink = 0;
+            if (outer.scroll) |around| {
+                item.style.shrink = 0;
+                if (around.rows) |rows| if (rows.own != null) keep_height(&item.style, rows.height);
+            }
             item.opacity *= outer.opacity;
         }
         builder.stack[builder.depth] = builder.count;
@@ -319,6 +324,18 @@ pub const Builder = struct {
 
     pub const Range = struct { first: u32, end: u32 };
 
+    /// A list counts on its rows not being lower than it was told.
+    fn keep_height(style: *layout.Style, least: f32) void {
+        const wanted = switch (style.min_height) {
+            .points => |points| @max(points, least),
+            .auto, .percent => least,
+        };
+        style.min_height = .{ .points = wanted };
+        if (style.max_height == .points) {
+            style.max_height = .{ .points = @max(style.max_height.points, least) };
+        }
+    }
+
     /// Opens a list with `count` rows, all of the same height, and says which ones to describe
     /// inside, in order. `close` ends it. Each row should have a `key`, such as its number plus
     /// one.
@@ -332,10 +349,45 @@ pub const Builder = struct {
         const offset = if (entry) |known| known.down.offset else 0;
         const window = builder.window_height;
         const tallest = if (entry) |known| known.tallest(window) else window;
-        var rows = rows_for(list.count, list.row_height, offset, tallest);
+        const rows = rows_for(list.count, list.row_height, offset, tallest);
+        return builder.open_list(element, entry, rows);
+    }
+
+    /// The same for rows that are as tall as what they have, such as the messages of a chat. All
+    /// of the rows that it says have to be described, and nothing else, one below the other.
+    pub fn open_measured_rows(
+        builder: *Builder,
+        element: Element,
+        list: measured_zig.Asked,
+    ) error{DescriptionFull}!Range {
+        if (element.style.direction != .column) @panic("the rows of a list go one below the other");
+        const id: ElementId = .{ .view = builder.view, .key = element.key };
+        const entry = if (builder.scrolls) |scrolls| scrolls.find(id) else null;
+        const nobody: measured_zig.Measured = .{};
+        const window = builder.window_height;
+        const measured = if (entry) |known| &known.measured else &nobody;
+        const offset = if (entry) |known| known.down.offset else 0;
+        const tallest = if (entry) |known| known.tallest(window) else window;
+        const chosen = measured.choose(list, offset, tallest);
+        return builder.open_list(element, entry, .{
+            .count = list.count,
+            .height = list.least_height,
+            .first = chosen.first,
+            .end = chosen.end,
+            .own = chosen.own,
+        });
+    }
+
+    fn open_list(
+        builder: *Builder,
+        element: Element,
+        entry: ?*const ScrollEntry,
+        chosen: Rows,
+    ) error{DescriptionFull}!Range {
+        var rows = chosen;
         // The ones that are seen, although a step of the wheel would now describe others.
         if (builder.is_read) if (entry) |known| if (known.scroll.rows) |seen| {
-            if (seen.count == list.count) rows = seen;
+            if (seen.count == rows.count) rows = seen;
         };
         var copy = element;
         var scroll: Scroll = if (element.scroll) |scroll| scroll.* else .{};

@@ -5,6 +5,9 @@ const std = @import("std");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const ElementId = @import("keys.zig").ElementId;
+const measured_zig = @import("measured.zig");
+const Block = measured_zig.Block;
+const group = measured_zig.group;
 const assert = stdx.assert;
 
 pub const none = std.math.maxInt(u32);
@@ -21,10 +24,13 @@ pub const Scroll = struct {
 /// Of a list that only has some of its rows.
 pub const Rows = struct {
     count: u32,
+    /// Of each one, or of the lowest one when each has its own.
     height: f32,
     /// The first one that is described.
     first: u32 = 0,
     end: u32 = 0,
+    /// Null when all of them are as tall.
+    own: ?measured_zig.Own = null,
 
     pub fn top_of(rows: Rows, row: u32) f64 {
         return @as(f64, rows.height) * @as(f64, @floatFromInt(row));
@@ -50,9 +56,6 @@ pub const Axes = enum(u8) {
 };
 
 pub const Axis = enum(u8) { down, across };
-
-/// Rows are described in groups, so that most steps of a wheel describe nothing.
-const group = 8;
 
 /// The rows to describe when nobody knows yet how tall the list will be, apart from that it is not
 /// more than `tallest`.
@@ -92,6 +95,8 @@ pub const Entry = struct {
     across: Track = .{},
     /// The closest one around it, as of the last time it was painted.
     outer: Ref = .nobody,
+    /// Only of a list whose rows have any height.
+    measured: measured_zig.Measured = .{},
 
     pub fn track(entry: *Entry, axis: Axis) *Track {
         return switch (axis) {
@@ -104,7 +109,7 @@ pub const Entry = struct {
     /// somewhere else.
     pub fn settle(entry: *Entry, down: Extent, across: Extent, pixels_per_unit: f32) bool {
         const axes = entry.scroll.axes;
-        const above = if (entry.scroll.rows) |rows| rows.top_of(rows.first) else 0;
+        const above = entry.block_top();
         const extent_down: Extent = if (axes.has(.down)) down else .{};
         const extent_across: Extent = if (axes.has(.across)) across else .{};
         const moves_down = entry.down.settle(extent_down, above, pixels_per_unit);
@@ -120,8 +125,97 @@ pub const Entry = struct {
     /// Whether some row that may be seen is not described.
     pub fn lacks_rows(entry: *const Entry, window: f32) bool {
         const rows = entry.scroll.rows orelse return false;
+        if (rows.own != null) return entry.lacks_measured(rows, window);
         const wanted = rows_for(rows.count, rows.height, entry.down.offset, entry.tallest(window));
         return wanted.first < rows.first or wanted.end > rows.end;
+    }
+
+    fn lacks_measured(entry: *const Entry, rows: Rows, window: f32) bool {
+        const measured = &entry.measured;
+        if (rows.count == 0) return false;
+        if (measured.aim != null) return true;
+        const top = entry.down.offset;
+        // It is painted on whole pixels, so a little of one more may be seen on each side.
+        const margin = 1;
+        if (rows.first > 0 and top - margin < measured.block_top) return true;
+        const bottom = measured.block_top + measured.block_height;
+        return rows.end < rows.count and top + entry.tallest(window) + margin > bottom;
+    }
+
+    /// Where the content that is described starts. The rest of a list is before it and after it.
+    pub fn block_top(entry: *const Entry) f64 {
+        const rows = entry.scroll.rows orelse return 0;
+        return if (rows.own != null) entry.measured.block_top else rows.top_of(rows.first);
+    }
+
+    /// How far down this list goes, as of the last layout. A list that does not have all of its
+    /// rows here goes on without anybody knowing how far.
+    pub fn extent_of(entry: *const Entry, rows: Rows, viewport: f32) Extent {
+        if (rows.own == null) return .{ .viewport = viewport, .end = rows.total() };
+        const endless = std.math.inf(f64);
+        const top = entry.measured.block_top;
+        return .{
+            .viewport = viewport,
+            .start = if (rows.first == 0) top else -endless,
+            .end = if (rows.end == rows.count) top + entry.measured.block_height else endless,
+        };
+    }
+
+    /// Null when nobody can tell how far it is from its start.
+    pub fn distance(entry: *const Entry) ?[2]f64 {
+        if (entry.scroll.rows) |rows| if (rows.own != null) return null;
+        return .{ entry.across.painted, entry.down.painted };
+    }
+
+    /// Holds on to a row that is seen, now that the list moved or that its rows were measured.
+    pub fn hold(entry: *Entry, block: *const Block, window: f32) void {
+        const own = entry.scroll.rows.?.own.?;
+        const down = &entry.down;
+        entry.measured.hold(
+            block,
+            own.numbered_from,
+            down.offset,
+            entry.tallest(window),
+            down.viewport,
+        );
+        entry.measured.is_at_end = down.offset >= down.last() - 0.5;
+    }
+
+    /// At its start a list is on a whole pixel, as any other thing that scrolls. Where it starts is
+    /// only known when its first row is here, and then all of it moves by a part of a pixel.
+    pub fn straighten(entry: *Entry, pixels_per_unit: f32) void {
+        const top = entry.measured.block_top;
+        const moved = @round(top * pixels_per_unit) / pixels_per_unit - top;
+        entry.measured.block_top += moved;
+        entry.down.offset += moved;
+    }
+
+    /// The rows that it will show have not been measured, so the next layout says where they are.
+    pub fn aim(entry: *Entry, block: *const Block, wanted: measured_zig.Aim) void {
+        entry.measured.aim_at(block, entry.scroll.rows.?.own.?, wanted, .{
+            .offset = entry.down.offset,
+            .height = entry.down.viewport,
+        });
+        entry.down.start = -std.math.inf(f64);
+        entry.down.end = std.math.inf(f64);
+    }
+
+    /// False when it is at its end already.
+    fn move(entry: *Entry, axis: Axis, by: f64) bool {
+        const moved = entry.track(axis);
+        const has_moved = moved.move_to(moved.offset + by);
+        // It goes on from the guess of where the aim was.
+        if (axis == .down and has_moved) entry.measured.aim = null;
+        return has_moved;
+    }
+
+    /// Which part of everything is seen, and how much of it is before that.
+    fn part_seen(entry: *Entry, axis: Axis) struct { seen: f64, done: f64 } {
+        const moved = entry.track(axis);
+        const measured = &entry.measured;
+        if (!moved.is_known()) return .{ .seen = measured.seen, .done = measured.done };
+        const done = (moved.painted - moved.start) / (moved.last() - moved.start);
+        return .{ .seen = moved.viewport / (moved.end - moved.start), .done = @min(1, done) };
     }
 
     /// Where the thumb of one axis goes in a box: at its right edge or at its bottom. Null when
@@ -137,11 +231,11 @@ pub const Entry = struct {
         const corner: f32 = if (other.is_longer()) thumb_strip else 0;
         const room = length - 2 * thumb_margin - corner;
         if (room < 8 or thickness < thumb_strip) return null;
-        const part: f32 = @floatCast(moved.viewport / moved.content);
-        const size = std.math.clamp(room * part, @min(24, room / 2), room);
-        const done: f32 = @floatCast(@min(1, moved.painted / moved.offset_max()));
+        const part = entry.part_seen(axis);
+        const wanted = room * @as(f32, @floatCast(part.seen));
+        const size = std.math.clamp(wanted, @min(24, room / 2), room);
         moved.travel = room - size;
-        const along = thumb_margin + moved.travel * done;
+        const along = thumb_margin + moved.travel * @as(f32, @floatCast(part.done));
         const beside = thickness - thumb_width - thumb_margin;
         return switch (axis) {
             .down => .{
@@ -165,15 +259,17 @@ pub const thumb_width = 4;
 pub const thumb_margin = 2;
 const thumb_strip = thumb_width + 2 * thumb_margin;
 
-/// How much of something is seen at once, and how much there is.
-pub const Extent = struct { viewport: f32 = 0, content: f64 = 0 };
+/// How much of something is seen at once, and where all that there is starts and ends.
+pub const Extent = struct { viewport: f32 = 0, start: f64 = 0, end: f64 = 0 };
 
 /// How far one axis has moved.
 pub const Track = struct {
     /// What was asked for. `settle` brings it inside the limits.
     offset: f64 = 0,
     viewport: f32 = 0,
-    content: f64 = 0,
+    /// Where the content starts and ends. Without an end when some rows were never measured.
+    start: f64 = 0,
+    end: f64 = 0,
     /// How far back the described content is painted.
     shift: f32 = 0,
     /// The offset as it is painted, in whole pixels. The thumb follows it, so both move at once.
@@ -181,18 +277,23 @@ pub const Track = struct {
     /// How far the thumb can go, as of the last time it was painted. Zero without one.
     travel: f32 = 0,
 
-    pub fn offset_max(track: *const Track) f64 {
-        return @max(0, track.content - track.viewport);
+    /// As far as the offset may go.
+    pub fn last(track: *const Track) f64 {
+        return @max(track.start, track.end - track.viewport);
+    }
+
+    pub fn is_known(track: *const Track) bool {
+        return std.math.isFinite(track.end - track.start);
     }
 
     /// Less than this is what a layout rounds, and nobody would see a difference by moving.
     fn is_longer(track: *const Track) bool {
-        return track.offset_max() >= 0.5;
+        return track.end - track.start - track.viewport >= 0.5;
     }
 
     /// False when it is there already.
     pub fn move_to(track: *Track, offset: f64) bool {
-        const target = std.math.clamp(offset, 0, track.offset_max());
+        const target = std.math.clamp(offset, track.start, track.last());
         defer track.offset = target;
         return target != track.offset;
     }
@@ -207,13 +308,15 @@ pub const Track = struct {
         return track.offset != before;
     }
 
-    /// `missing` is what comes before the content and was not described.
+    /// `missing` is where the content that is described starts.
     fn settle(track: *Track, extent: Extent, missing: f64, pixels_per_unit: f32) bool {
         // The thumb has another size.
-        const is_resized = track.viewport != extent.viewport or track.content != extent.content;
+        const is_resized = track.viewport != extent.viewport or
+            track.end - track.start != extent.end - extent.start;
         track.viewport = extent.viewport;
-        track.content = extent.content;
-        track.offset = std.math.clamp(track.offset, 0, track.offset_max());
+        track.start = extent.start;
+        track.end = extent.end;
+        track.offset = std.math.clamp(track.offset, track.start, track.last());
         // Before taking away the rows that are not here, or a row would jump a part of a pixel when
         // the first one changes.
         track.painted = @round(track.offset * pixels_per_unit) / pixels_per_unit;
@@ -282,8 +385,7 @@ pub const Scrolls = struct {
         // They are inside each other, so there are no more turns than entries.
         for (0..scrolls.entries.len) |_| {
             const entry = scrolls.get(ref) orelse return null;
-            const track = entry.track(axis);
-            if (track.move_to(track.offset + distance)) return entry;
+            if (entry.move(axis, distance)) return entry;
             ref = entry.outer;
         }
         return null;
@@ -317,7 +419,7 @@ test "scroll: rows cover the window from any place, and few more" {
 }
 
 test "scroll: it shows what is asked for and moves as little as possible" {
-    var track: Track = .{ .viewport = 100, .content = 1_000, .offset = 200 };
+    var track: Track = .{ .viewport = 100, .end = 1_000, .offset = 200 };
     try std.testing.expect(!track.reveal(250, 260));
     try expect_equal(200, track.offset);
     try std.testing.expect(track.reveal(310, 330));
@@ -336,7 +438,7 @@ test "scroll: at its end, the one around it moves" {
     const outer = scrolls.acquire(id, 0);
     const inner = scrolls.acquire(id, 1);
     for (scrolls.entries) |*entry| {
-        entry.down = .{ .viewport = 10, .content = 30 };
+        entry.down = .{ .viewport = 10, .end = 30 };
     }
     scrolls.entries[inner].outer = scrolls.ref_of(outer);
     const ref = scrolls.ref_of(inner);

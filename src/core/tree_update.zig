@@ -961,7 +961,12 @@ pub const Update = struct {
     fn write_scroll(tree: *Tree, node: u32, id: ElementId, scroll: *const Scroll) void {
         const slot = &tree.nodes.items(.scroll)[node];
         if (slot.* == none) slot.* = tree.scrolls.acquire(id, node);
-        tree.scrolls.entries[slot.*].scroll = scroll.*;
+        const entry = &tree.scrolls.entries[slot.*];
+        entry.scroll = scroll.*;
+        if (scroll.rows) |rows| if (rows.own) |own| {
+            entry.measured.anchor = own.anchor;
+            entry.measured.aim = own.aim;
+        };
     }
 
     fn create_node(tree: *Tree, owner: u32, element: Element, made: u64) u32 {

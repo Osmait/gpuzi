@@ -26,7 +26,9 @@ const HitArea = paint.HitArea;
 const Limits = @import("limits.zig").Limits;
 const Refusal = @import("limits.zig").Refusal;
 const Source = @import("element.zig").Source;
+const Block = @import("measured.zig").Block;
 const Extent = @import("scroll.zig").Extent;
+const Rows = @import("scroll.zig").Rows;
 const ScrollEntry = @import("scroll.zig").Entry;
 const ScrollRef = @import("scroll.zig").Ref;
 const ScrollAxis = @import("scroll.zig").Axis;
@@ -141,6 +143,8 @@ pub const GrabbedThumb = struct {
     /// Where the pointer was on that axis, and how far the content had moved.
     from: f32,
     offset: f64,
+    /// The same as a part of all of it, for a list that does not know how long it is.
+    done: f64,
 };
 
 /// The views that floated in a frame that a press fell outside of.
@@ -446,11 +450,47 @@ pub const Frame = struct {
                 frame.mark_measured(node);
             }
         }
+        frame.place_rows();
         frame.follow_caret();
         frame.settle_scrolls(needs_layout);
         frame.has_scrolled = false;
         frame.repaint(described_count);
         return frame.compose();
+    }
+
+    /// The rows of a list as the last layout left them.
+    fn block_of(frame: *const Frame, entry: *const ScrollEntry, rows: Rows) Block {
+        const nodes = frame.tree.nodes;
+        return .{
+            .first = rows.first,
+            .end = rows.end,
+            .count = rows.count,
+            .child = nodes.items(.first_child)[entry.node],
+            .padding_top = nodes.items(.style)[entry.node].padding.top,
+            .gap = nodes.items(.style)[entry.node].gap,
+            .next_siblings = nodes.items(.next_sibling),
+            .rects = frame.engine.rects,
+        };
+    }
+
+    /// Where the rows of each list with rows of any height are, now that they have been measured.
+    fn place_rows(frame: *Frame) void {
+        const tree = &frame.tree;
+        if (tree.scrolls.used_count == 0) return;
+        for (tree.scrolls.entries) |*entry| {
+            if (!entry.is_live) continue;
+            const rows = entry.scroll.rows orelse continue;
+            const own = rows.own orelse continue;
+            const padding = tree.nodes.items(.style)[entry.node].padding;
+            const rect = frame.engine.rects[entry.node];
+            const block = frame.block_of(entry, rows);
+            entry.measured.learn(&block, own, rows.height, rect.width);
+            const viewport = @max(0, rect.height - padding.top - padding.bottom);
+            const is_placed = entry.measured.place(&block, own, entry.down.offset, viewport);
+            if (rows.first == 0) entry.straighten(frame.pixels_per_unit);
+            // What it wants to show was asked for after its rows were described.
+            if (!is_placed) frame.mark(entry.id.view);
+        }
     }
 
     /// Now that everything has its size, brings each thing that scrolls inside its limits. A list
@@ -464,19 +504,21 @@ pub const Frame = struct {
             const rect = frame.engine.rects[entry.node];
             var down: Extent = .{
                 .viewport = @max(0, rect.height - padding.top - padding.bottom),
-                .content = entry.down.content,
+                .start = entry.down.start,
+                .end = entry.down.end,
             };
             var across: Extent = .{
                 .viewport = @max(0, rect.width - padding.left - padding.right),
-                .content = entry.across.content,
+                .end = entry.across.end,
             };
             if (is_laid_out) {
                 const corner = frame.content_corner(entry.node);
-                down.content = corner.y - padding.top;
-                across.content = corner.x - padding.left;
+                down.end = corner.y - padding.top;
+                across.end = corner.x - padding.left;
             }
-            if (entry.scroll.rows) |rows| down.content = rows.total();
-            const moves = entry.settle(down, across, frame.pixels_per_unit);
+            if (entry.scroll.rows) |rows| down = entry.extent_of(rows, down.viewport);
+            var moves = entry.settle(down, across, frame.pixels_per_unit);
+            if (frame.hold_rows(entry)) moves = true;
             if (moves) frame.add_repaint(tree.nodes.items(.owner)[entry.node]);
             // It is taller than anybody expected. The rest of its rows come in the next frame.
             if (entry.lacks_rows(frame.window.height)) frame.mark(entry.id.view);
@@ -485,6 +527,19 @@ pub const Frame = struct {
         // If it is not here by now, it does not exist.
         frame.reveal_wish = null;
         if (tree.scrolls.find(wish.list) != null) frame.reveal_row(wish);
+    }
+
+    /// True when the bar of a list has to be painted again.
+    fn hold_rows(frame: *Frame, entry: *ScrollEntry) bool {
+        const rows = entry.scroll.rows orelse return false;
+        if (rows.own == null or entry.measured.aim != null) return false;
+        const block = frame.block_of(entry, rows);
+        entry.hold(&block, frame.window.height);
+        if (entry.down.is_known()) return false;
+        return entry.measured.tell(&block, .{
+            .offset = entry.down.offset,
+            .height = entry.down.viewport,
+        });
     }
 
     /// Where the last element inside ends, on each axis.
@@ -957,6 +1012,7 @@ pub const Frame = struct {
             .axis = axis,
             .from = if (axis == .down) y else x,
             .offset = entry.track(axis).offset,
+            .done = entry.measured.done,
         };
     }
 
@@ -966,13 +1022,21 @@ pub const Frame = struct {
         const track = entry.track(grabbed.axis);
         if (track.travel <= 0) return;
         const moved: f64 = (if (grabbed.axis == .down) y else x) - grabbed.from;
-        const offset = grabbed.offset + moved / track.travel * track.offset_max();
+        if (!track.is_known()) {
+            const part = std.math.clamp(grabbed.done + moved / track.travel, 0, 1);
+            if (entry.measured.aim == null and part == entry.measured.done) return;
+            const block = frame.block_of(entry, entry.scroll.rows.?);
+            entry.aim(&block, .{ .part = part });
+            return frame.scrolled(entry);
+        }
+        const offset = grabbed.offset + moved / track.travel * (track.last() - track.start);
         if (track.move_to(offset)) frame.scrolled(entry);
     }
 
-    fn scrolled(frame: *Frame, entry: *const ScrollEntry) void {
+    fn scrolled(frame: *Frame, entry: *ScrollEntry) void {
         frame.has_scrolled = true;
         frame.has_changed = true;
+        _ = frame.hold_rows(entry);
         if (entry.lacks_rows(frame.window.height)) frame.mark(entry.id.view);
     }
 
@@ -984,6 +1048,20 @@ pub const Frame = struct {
             return;
         };
         const rows = entry.scroll.rows orelse return;
+        if (rows.own) |own| {
+            const block = frame.block_of(entry, rows);
+            const row = block.row_at(wish.row) orelse {
+                const number = own.numbered_from + wish.row;
+                const is_before = wish.row < rows.first;
+                if (rows.count == 0) return;
+                entry.aim(&block, if (is_before) .{ .first = number } else .{ .last = number });
+                return frame.scrolled(entry);
+            };
+            entry.measured.aim = null;
+            const top = entry.measured.block_top;
+            if (entry.down.reveal(top + row.top, top + row.bottom)) frame.scrolled(entry);
+            return;
+        }
         const top = rows.top_of(wish.row);
         if (entry.down.reveal(top, top + rows.height)) frame.scrolled(entry);
     }
@@ -1008,7 +1086,7 @@ pub const Frame = struct {
             const slot = nodes.items(.scroll)[parent];
             if (slot != none) {
                 const entry = &frame.tree.scrolls.entries[slot];
-                if (entry.scroll.rows) |rows| top += rows.top_of(rows.first);
+                top += entry.block_top();
                 const padding = nodes.items(.style)[parent].padding;
                 const start = top - padding.top;
                 const side = left - padding.left;

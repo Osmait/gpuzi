@@ -22,6 +22,7 @@ const OutsideSystem = @import("outside_system.zig").OutsideSystem;
 const PoolSystem = @import("pool_system.zig").PoolSystem;
 const PopupSystem = @import("popup_system.zig").PopupSystem;
 const QueueSystem = @import("queue_system.zig").QueueSystem;
+const RowsSystem = @import("rows_system.zig").RowsSystem;
 const ScrollSystem = @import("scroll_system.zig").ScrollSystem;
 const HoverSystem = @import("hover_system.zig").HoverSystem;
 const TextSystem = @import("text_system.zig").TextSystem;
@@ -41,6 +42,7 @@ const systems_all = .{
     ComposerSystem,
     FocusSystem,
     ScrollSystem,
+    RowsSystem,
     OutsideSystem,
     HoverSystem,
     PopupSystem,

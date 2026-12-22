@@ -87,6 +87,9 @@ pub const Scene = scene.Scene;
 pub const Reading = core.Reading;
 pub const Role = core.Role;
 pub const Scroll = core.Scroll;
+/// Of a list with rows of any height, for `Builder.open_measured_rows`.
+pub const MeasuredRows = core.MeasuredRows;
+pub const Stays = core.Stays;
 pub const Selection = runtime.Selection;
 pub const Shadow = scene.Shadow;
 pub const Gradient = scene.Gradient;

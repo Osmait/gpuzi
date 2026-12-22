@@ -637,7 +637,7 @@ pub const Ui = struct {
     fn scroll_of(context: *anyopaque, id: core.ElementId) ?[2]f64 {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const entry = ui.frame_showing(id.view).tree.scrolls.find(id) orelse return null;
-        return .{ entry.across.painted, entry.down.painted };
+        return entry.distance();
     }
 
     fn focus(context: *anyopaque) ?core.ElementId {

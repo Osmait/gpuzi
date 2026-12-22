@@ -262,3 +262,104 @@ test "scroll: the bounds of an element are where it is seen, after what scrolled
     try window.show();
     try expect_equal(null, window.frame.bounds(row));
 }
+
+/// Messages of 10 to 40, in a window of 100 x 100. The number of each one says how tall it is.
+const Chat = struct {
+    frame: Frame,
+    first: i64 = 0,
+    count: u32 = 50,
+
+    fn describe(
+        context: *anyopaque,
+        _: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const chat: *Chat = @ptrCast(@alignCast(context));
+        const rows = try builder.open_measured_rows(.{
+            .key = list_key,
+            .style = .{ .height = .{ .percent = 100 } },
+            .scroll = &.{},
+        }, .{
+            .count = chat.count,
+            .least_height = 10,
+            .numbered_from = chat.first,
+            .stays = .at_its_end,
+        });
+        for (rows.first..rows.end) |index| {
+            const number = chat.first + @as(i64, @intCast(index));
+            const tens: f32 = @floatFromInt(@mod(number, 4) + 1);
+            try builder.leaf(.{
+                .key = @intCast(1_000 + number),
+                .style = .{ .height = .{ .points = tens * 10 } },
+                .fill = color_of(@intCast(1_000 + number)),
+                .keys = &.{ .takes_focus = true },
+            });
+        }
+        builder.close();
+    }
+
+    fn show(chat: *Chat) !void {
+        for (0..3) |_| switch (chat.frame.build(.{ .context = chat, .describe = &describe })) {
+            .prepared => |number| {
+                chat.frame.submit(number);
+                _ = chat.frame.present(number);
+            },
+            .nothing => return,
+            .refused => return error.Refused,
+        };
+        return error.NeverRests;
+    }
+
+    /// Where a message is seen, or null.
+    fn place_of(chat: *const Chat, number: i64) ?f32 {
+        for (chat.frame.scene.items()) |*primitive| {
+            if (std.meta.eql(primitive.color, color_of(@intCast(1_000 + number)))) {
+                return primitive.bounds[1];
+            }
+        }
+        return null;
+    }
+};
+
+test "scroll: a chat opens at its end, and what is read stays when older messages come" {
+    var window: Window = try .init(0);
+    defer window.deinit();
+    var chat: Chat = .{ .frame = window.frame };
+    defer window.frame = chat.frame;
+    try chat.show();
+    // The last one, 49, is 20 tall.
+    try expect_equal(80, chat.place_of(49).?);
+    chat.count += 1;
+    chat.frame.mark(view);
+    try chat.show();
+    try expect_equal(null, chat.place_of(46));
+    try expect_equal(70, chat.place_of(50).?);
+
+    chat.frame.scroll(50, 50, .{ .x = 0, .y = -300 });
+    try chat.show();
+    const place = chat.place_of(36).?;
+    chat.first -= 40;
+    chat.count += 41;
+    chat.frame.mark(view);
+    try chat.show();
+    try expect_equal(place, chat.place_of(36).?);
+}
+
+test "scroll: the focus goes over messages of any height, and each one is seen" {
+    var window: Window = try .init(0);
+    defer window.deinit();
+    var chat: Chat = .{ .frame = window.frame };
+    defer window.frame = chat.frame;
+    chat.frame.reveal_row(.{ .list = .{ .view = view, .key = list_key }, .row = 3 });
+    try chat.show();
+    try expect_equal(0, chat.place_of(3).?);
+    // From the first one that is described.
+    for (0..30) |number| {
+        chat.frame.move_focus(.forward);
+        try chat.show();
+        try expect_equal(1_000 + number, chat.frame.focus.current.?.key);
+        const top = chat.place_of(@intCast(number)).?;
+        const height: f32 = @floatFromInt((number % 4 + 1) * 10);
+        try expect(top >= 0 and top + height <= 100);
+    }
+}

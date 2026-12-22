@@ -422,8 +422,9 @@ pub fn Context(comptime T: type) type {
         }
 
         /// How far the element of this view with that key is scrolled, across and down, in points.
-        /// Null when it does not scroll. With it, a list finds the row at a point: a press counts
-        /// as leaving the row, so `on_hover` does not say it.
+        /// Null when it does not scroll, and in a list with rows of any height. With it, a list
+        /// finds the row at a point: a press counts as leaving the row, so `on_hover` does not
+        /// say it.
         pub fn scroll_of(context: *const Self, key: u64) ?[2]f64 {
             const measure = context.store.measure orelse return null;
             const id: ElementId = .{ .view = context.entity.handle, .key = key };
