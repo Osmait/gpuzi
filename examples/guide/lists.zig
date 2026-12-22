@@ -58,10 +58,22 @@ const Files = struct {
 const Messages = struct {
     const Context = gpuzi.Context(Messages);
 
-    state: struct { count: u32 = 200 } = .{},
+    state: struct {
+        chosen: u8 = 0,
+        counts: [2]u32 = .{ 200, 40 },
+        places: [2]?gpuzi.RowPlace = @splat(null),
+    } = .{},
 
     pub fn add(messages: *Messages, context: *Context) void {
-        messages.state.count += 1;
+        messages.state.counts[messages.state.chosen] += 1;
+        context.notify();
+    }
+
+    pub fn change_chat(messages: *Messages, context: *Context) void {
+        const state = &messages.state;
+        // Null when that list has no rows or was never shown.
+        state.places[state.chosen] = context.row_place(1 + state.chosen);
+        state.chosen = 1 - state.chosen;
         context.notify();
     }
 
@@ -70,24 +82,27 @@ const Messages = struct {
         _: *const Context,
         builder: *gpuzi.Builder,
     ) !void {
+        const state = &messages.state;
         var style = fills;
         style.padding = .all(8);
         const rows = try builder.open_measured_rows(.{
-            .key = 1,
+            .key = 1 + state.chosen,
             .style = style,
             .scroll = &.{ .thumb = theme.border },
         }, .{
-            .count = messages.state.count,
+            .count = state.counts[state.chosen],
             // The lowest one: a line and its padding.
             .least_height = 36,
             // A chat starts at its end, and stays there while messages arrive.
             .stays = .at_its_end,
+            // And after another chat it is where it was left.
+            .opens_at = state.places[state.chosen],
         });
         for (rows.first..rows.end) |row| {
             var room: [256]u8 = undefined;
             const text = message(&room, @intCast(row));
             // A margin is not a part of the row, so the space around the bubble is padding.
-            try builder.open(.{ .key = 2 + row, .style = .{ .padding = .all(4) } });
+            try builder.open(.{ .key = 3 + row, .style = .{ .padding = .all(4) } });
             try builder.leaf(.{
                 .style = .{ .padding = theme.padding },
                 .fill = theme.surface,
@@ -120,6 +135,7 @@ const Page = struct {
         try builder.open(.{ .style = .{ .direction = .row, .gap = 8 } });
         try add_button(builder, 1, "Last file", files.on(.show_last));
         try add_button(builder, 2, "Another message", messages.on(.add));
+        try add_button(builder, 3, "Another chat", messages.on(.change_chat));
         builder.close();
         var beside = fills;
         beside.direction = .row;
@@ -194,4 +210,16 @@ test "lists: only what is seen is described, and any row can be shown" {
     var room: [256]u8 = undefined;
     const last = person.find(message(&room, 201)).?;
     try expect(last.y + last.height <= 600);
+
+    // Somebody reads what came before, goes to the other chat and comes back.
+    try person.does(&.{
+        .{ .pointer_entered = .{ .x = last.x + 1, .y = last.y + 1 } },
+        .{ .scrolled = .{ .x = 0, .y = -1_500 } },
+    });
+    try expect(!person.sees(message(&room, 201)));
+    const before = person.find(message(&room, 175)).?;
+    try person.clicks("Another chat");
+    try expect(person.sees(message(&room, 39)));
+    try person.clicks("Another chat");
+    try std.testing.expectEqual(before, person.find(message(&room, 175)).?);
 }

@@ -28,6 +28,9 @@ const Chat = struct {
     stays: core.Stays,
     numbered_from: i64 = 0,
     count: u32,
+    /// As an app does that never takes it back.
+    opens_at: ?core.RowPlace = null,
+    is_away: bool = false,
     /// Each one changes a few rows, everywhere in the list.
     salts: [salts_count]u8 = @splat(0),
     /// Rows have other heights in each one, as texts do when they take other lines.
@@ -55,6 +58,7 @@ const Aim = union(enum) {
     part: f64,
     first: i64,
     last: i64,
+    at: core.RowPlace,
 };
 
 pub const RowsSystem = struct {
@@ -66,6 +70,7 @@ pub const RowsSystem = struct {
         "stays_at_the_end",
         "few_rows_are_described",
         "bar_follows",
+        "opens_where_it_was_left",
     };
     pub const Event = union(enum) {
         wheel: i32,
@@ -80,6 +85,8 @@ pub const RowsSystem = struct {
         change: u8,
         breadth: u8,
         resize: u16,
+        /// The list goes and comes back, with so many rows more after the others.
+        leave: u8,
         show,
     };
     pub const Options = struct { least: f32, gap: f32, stays: core.Stays, count: u32 };
@@ -100,6 +107,8 @@ pub const RowsSystem = struct {
         everything_fits,
         described_nothing,
         described_again,
+        opened_again,
+        opened_at_its_end,
     };
 
     frame: core.Frame,
@@ -121,6 +130,8 @@ pub const RowsSystem = struct {
     offset_before: f64 = 0,
     described: core.Builder.Range = .{ .first = 0, .end = 0 },
     described_count: u32 = 0,
+    /// Where the first row was in the first frame of the last `build`, and which one it was.
+    row_first: ?struct { color: scene.Color, place: f32 } = null,
     /// How tall the window or the list was then.
     described_for: f32 = 0,
     has_shown: bool = false,
@@ -199,6 +210,7 @@ pub const RowsSystem = struct {
             54...58 => .{ .change = @intCast(prng.below(salts_count)) },
             59...60 => .{ .breadth = @intCast(prng.below(4)) },
             61...63 => .{ .resize = @intCast(prng.between(seen_least, 500)) },
+            64...67 => .{ .leave = @intCast(prng.below(4)) },
             else => .show,
         };
     }
@@ -231,6 +243,7 @@ pub const RowsSystem = struct {
                 .{ .resize = @max(seen_least, height / 2) }
             else
                 null,
+            .leave => |count| if (count > 0) .{ .leave = count - 1 } else null,
             .show => null,
         };
     }
@@ -273,6 +286,7 @@ pub const RowsSystem = struct {
                 chat.window = @floatFromInt(height);
                 system.frame.resize(.{ .width = width, .height = chat.window });
             },
+            .leave => |count| try system.leave(count),
             .show => try system.show(),
         }
         return @intFromFloat(@max(0, system.offset) * 8);
@@ -412,6 +426,43 @@ pub const RowsSystem = struct {
         system.note(.revealed_here);
     }
 
+    /// Reads where it is, stops showing the list, and opens it there.
+    fn leave(system: *RowsSystem, newer: u8) !void {
+        const chat = &system.chat;
+        const laid = &system.laid;
+        // After a guess nobody knows where it is.
+        if (!system.has_shown or system.is_guess or system.aim != null) return;
+        const id: core.ElementId = .{ .view = view, .key = list_key };
+        const place = system.frame.row_place(id) orelse {
+            if (laid.count > 0) return error.NoPlace;
+            return;
+        };
+        const row = place.number - laid.numbered_from;
+        if (row < 0 or row >= laid.count) return error.PlaceElsewhere;
+        const offset = system.tops[@intCast(row)] + place.hidden;
+        if (@abs(offset - system.offset) > 0.6) return error.PlaceElsewhere;
+        chat.is_away = true;
+        system.edit();
+        try system.build();
+        if (system.frame.row_place(id) != null) return error.PlaceOfNothing;
+        chat.is_away = false;
+        chat.opens_at = place;
+        chat.count = @min(chat.count + newer, rows_max);
+        system.edit();
+        const goes_to_end = place.is_at_end and chat.stays == .at_its_end;
+        system.is_at_end = goes_to_end;
+        system.aim = if (goes_to_end) null else .{ .at = place };
+        system.held = null;
+        system.note(if (goes_to_end) .opened_at_its_end else .opened_again);
+        try system.show();
+        // Nobody sees it somewhere else before.
+        const items = system.frame.scene.items();
+        if (items.len == 0) return;
+        const first = system.row_first orelse return error.OpenedElsewhere;
+        const has_moved = @abs(first.place - items[0].bounds[1]) > 0.1;
+        if (has_moved or !std.meta.eql(first.color, items[0].color)) return error.OpenedElsewhere;
+    }
+
     /// What separates two rows belongs to the first one.
     fn bottom_of(system: *const RowsSystem, row: u32) f64 {
         return system.tops[row + 1];
@@ -430,6 +481,7 @@ pub const RowsSystem = struct {
             .style = .{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } },
         });
         try builder.leaf(.{ .style = .{ .height = .{ .points = header }, .shrink = 0 } });
+        if (chat.is_away) return builder.close();
         const rows = try builder.open_measured_rows(.{
             .key = list_key,
             .style = .{
@@ -444,6 +496,7 @@ pub const RowsSystem = struct {
             .least_height = chat.least,
             .numbered_from = chat.numbered_from,
             .stays = chat.stays,
+            .opens_at = chat.opens_at,
         });
         system.described_count += 1;
         system.described = rows;
@@ -477,15 +530,7 @@ pub const RowsSystem = struct {
 
     fn show(system: *RowsSystem) !void {
         const described_before = system.described_count;
-        const source: core.Source = .{ .context = system, .describe = &describe };
-        for (0..4) |_| switch (system.frame.build(source)) {
-            .prepared => |number| {
-                system.frame.submit(number);
-                if (!system.frame.present(number)) return error.NotPresented;
-            },
-            .nothing => break,
-            .refused => return error.Refused,
-        } else return error.NeverRests;
+        try system.build();
         system.lay_out();
         const chat = &system.chat;
         const enough = 3 * (system.described_for + 2) / chat.least + 24;
@@ -502,6 +547,24 @@ pub const RowsSystem = struct {
         system.is_tie = false;
         system.aim = null;
         system.hold(false);
+    }
+
+    fn build(system: *RowsSystem) !void {
+        const source: core.Source = .{ .context = system, .describe = &describe };
+        for (0..4) |times| switch (system.frame.build(source)) {
+            .prepared => |number| {
+                const items = system.frame.scene.items();
+                if (times == 0) system.row_first = if (items.len == 0) null else .{
+                    .color = items[0].color,
+                    .place = items[0].bounds[1],
+                };
+                system.frame.submit(number);
+                if (!system.frame.present(number)) return error.NotPresented;
+            },
+            .nothing => return,
+            .refused => return error.Refused,
+        };
+        return error.NeverRests;
     }
 
     /// Where everything should be now.
@@ -530,6 +593,13 @@ pub const RowsSystem = struct {
                 // Only the bar says whether this is right.
                 .part => return,
                 .first => |number| system.tops[system.index_of(number)],
+                .at => |at| at: {
+                    const row = system.index_of(at.number);
+                    // That one is gone.
+                    if (chat.numbered_from + row != at.number) break :at system.tops[row];
+                    const height = system.bottom_of(row) - system.tops[row];
+                    break :at system.tops[row] + @min(at.hidden, height);
+                },
                 .last => |number| last: {
                     const row = system.index_of(number);
                     const bottom = system.bottom_of(row);

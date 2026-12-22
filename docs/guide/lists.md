@@ -82,24 +82,27 @@ pub fn describe(
     _: *const Context,
     builder: *gpuzi.Builder,
 ) !void {
+    const state = &messages.state;
     var style = fills;
     style.padding = .all(8);
     const rows = try builder.open_measured_rows(.{
-        .key = 1,
+        .key = 1 + state.chosen,
         .style = style,
         .scroll = &.{ .thumb = theme.border },
     }, .{
-        .count = messages.state.count,
+        .count = state.counts[state.chosen],
         // The lowest one: a line and its padding.
         .least_height = 36,
         // A chat starts at its end, and stays there while messages arrive.
         .stays = .at_its_end,
+        // And after another chat it is where it was left.
+        .opens_at = state.places[state.chosen],
     });
     for (rows.first..rows.end) |row| {
         var room: [256]u8 = undefined;
         const text = message(&room, @intCast(row));
         // A margin is not a part of the row, so the space around the bubble is padding.
-        try builder.open(.{ .key = 2 + row, .style = .{ .padding = .all(4) } });
+        try builder.open(.{ .key = 3 + row, .style = .{ .padding = .all(4) } });
         try builder.leaf(.{
             .style = .{ .padding = theme.padding },
             .fill = theme.surface,
@@ -120,6 +123,26 @@ the user scrolls up. If you add rows before the first one, take as many from `nu
 does not move.
 
 The space between two rows is part of a row. Use padding for it, and not a margin or a gap.
+
+A list that is no longer described forgets where it was. To open it there again, as when somebody goes from
+one chat to another and comes back, ask before you change what is shown, and give the answer back:
+
+<!-- from examples/guide/lists.zig -->
+```zig
+pub fn change_chat(messages: *Messages, context: *Context) void {
+    const state = &messages.state;
+    // Null when that list has no rows or was never shown.
+    state.places[state.chosen] = context.row_place(1 + state.chosen);
+    state.chosen = 1 - state.chosen;
+    context.notify();
+}
+```
+
+Each chat has its own key here, so each one is another list.
+
+`opens_at` counts only until the list is shown, so you do not have to take it away. The answer also says
+`is_at_end`, for a button that goes to the last message. A list that stays at its end and was left there opens
+at its end, with what came since.
 
 ## Something that scrolls and is no list
 

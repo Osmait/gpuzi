@@ -61,6 +61,7 @@ pub const WindowEdge = @import("stdx").WindowEdge;
 pub const WindowState = @import("stdx").WindowState;
 pub const Rows = @import("element.zig").Rows;
 pub const Drawing = @import("element.zig").Drawing;
+pub const RowPlace = @import("measured.zig").RowPlace;
 pub const Stays = @import("measured.zig").Stays;
 pub const MeasuredRows = @import("measured.zig").Asked;
 pub const Hovered = @import("keys.zig").Hovered;

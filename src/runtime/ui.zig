@@ -766,6 +766,7 @@ pub const Ui = struct {
             .context = ui,
             .size_of = &size_of,
             .scroll_of = &scroll_of,
+            .row_place = &row_place,
             .focus = &focus,
         };
     }
@@ -781,6 +782,11 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const entry = ui.frame_showing(id.view).tree.scrolls.find(id) orelse return null;
         return entry.distance();
+    }
+
+    fn row_place(context: *anyopaque, id: core.ElementId) ?core.RowPlace {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        return ui.frame_showing(id.view).row_place(id);
     }
 
     fn focus(context: *anyopaque) ?core.ElementId {

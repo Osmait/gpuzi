@@ -7,6 +7,7 @@ const stdx = @import("stdx");
 const ElementId = @import("keys.zig").ElementId;
 const measured_zig = @import("measured.zig");
 const Block = measured_zig.Block;
+const RowPlace = measured_zig.RowPlace;
 const group = measured_zig.group;
 const assert = stdx.assert;
 
@@ -186,6 +187,21 @@ pub const Entry = struct {
     pub fn distance(entry: *const Entry) ?[2]f64 {
         if (entry.scroll.rows) |rows| if (rows.own != null) return null;
         return .{ entry.across.painted, entry.down.painted };
+    }
+
+    /// Which row is the first one that is seen. Null for what has no rows.
+    pub fn row_place(entry: *const Entry, block: *const Block) ?RowPlace {
+        const rows = entry.scroll.rows orelse return null;
+        if (rows.own) |own| return entry.measured.place_seen(block, own, entry.down.offset);
+        if (rows.count == 0) return null;
+        const offset = entry.down.offset;
+        const row: u32 = @intFromFloat(@floor((offset + 0.5) / rows.height));
+        const number = @min(row, rows.count - 1);
+        return .{
+            .number = number,
+            .hidden = @max(0, offset - rows.top_of(number)),
+            .is_at_end = offset >= entry.down.last() - 0.5,
+        };
     }
 
     /// Holds on to a row that is seen, now that the list moved or that its rows were measured.

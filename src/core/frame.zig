@@ -28,6 +28,7 @@ const Limits = @import("limits.zig").Limits;
 const Refusal = @import("limits.zig").Refusal;
 const Source = @import("element.zig").Source;
 const Block = @import("measured.zig").Block;
+const RowPlace = @import("measured.zig").RowPlace;
 const Extent = @import("scroll.zig").Extent;
 const Rows = @import("scroll.zig").Rows;
 const ScrollEntry = @import("scroll.zig").Entry;
@@ -1074,6 +1075,13 @@ pub const Frame = struct {
         frame.has_changed = true;
         _ = frame.hold_rows(entry);
         if (entry.lacks_rows(frame.window.height)) frame.mark(entry.id.view);
+    }
+
+    /// Which row of a list is the first one that is seen.
+    pub fn row_place(frame: *const Frame, id: ElementId) ?RowPlace {
+        const entry = frame.tree.scrolls.find(id) orelse return null;
+        const rows = entry.scroll.rows orelse return null;
+        return entry.row_place(&frame.block_of(entry, rows));
     }
 
     /// Scrolls a list as little as possible to show one of its rows, now or in the first frame that

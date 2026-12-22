@@ -94,3 +94,8 @@ there.
   `Opener`, `InputEvent`, `InputState`, `Scene`, `Rectangle`, `Sources`, `Message`, `Clipboard`,
   `ClipboardAnswer`, `Selection`, `DropNews`, `DropKinds`, `Composed` and `Writing`.
 - Every type that an app meets has a name now, such as `gpuzi.Length`, `gpuzi.Align` or `gpuzi.Lease`.
+
+### Added since, without breaking anything
+
+- `context.row_place(key)` says which row of a list is the first one that is seen, how much of it is hidden
+  and whether the end is seen. `MeasuredRows.opens_at` takes it back.

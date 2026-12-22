@@ -34,7 +34,7 @@ Closes: nothing.
 
 - The bar may move at another speed than the content where rows are much taller than the others.
 - The size of the thumb changes a little while the first rows are seen, because it follows the mean.
-- `context.scroll_of` says nothing of these lists. `on_hover` and `on_click` of a row say which one it is.
+- `context.scroll_of` says nothing of these lists. `context.row_place` does (ADR 0078). `on_hover` and `on_click` of a row say which one it is.
 - A row that is so tall that nothing else is seen keeps its top while it grows, as a message that is being
   written. If it shrinks to less than what is seen, the same part of it is shown.
 - The rows go one below the other. A list to the sides with columns of any width would need the same again.

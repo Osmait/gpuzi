@@ -87,6 +87,8 @@ pub const Cells = layout.Cells;
 pub const Rows = core.Rows;
 /// Of a list with rows of any height, for `Builder.open_measured_rows`.
 pub const MeasuredRows = core.MeasuredRows;
+/// Where somebody was in a list, for its `opens_at`.
+pub const RowPlace = core.RowPlace;
 pub const Stays = core.Stays;
 /// For an element that moves what is inside it.
 pub const Scroll = core.Scroll;

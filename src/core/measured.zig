@@ -32,6 +32,18 @@ pub const Anchor = struct {
     covers_until: ?f64 = null,
 };
 
+/// Where somebody was in a list, to go back there when it opens again (ADR 0078).
+pub const RowPlace = struct {
+    /// The first row that is seen, counted from `numbered_from`.
+    number: i64 = 0,
+    /// How much of that row is above what is seen, in points. Less than zero right after a scroll,
+    /// when the ones before it are seen too and nobody measured them yet.
+    hidden: f64 = 0,
+    /// Nothing is below what is seen. A list that stays at its end opens there again, with what
+    /// came since.
+    is_at_end: bool = false,
+};
+
 /// Where the list should be, when that is a place that was not measured.
 pub const Aim = union(enum) {
     end,
@@ -40,6 +52,7 @@ pub const Aim = union(enum) {
     /// The row with this number is the first one or the last one that is seen.
     first: i64,
     last: i64,
+    at: RowPlace,
 };
 
 /// What an app says of its list, and what follows from where it was.
@@ -48,6 +61,7 @@ pub const Own = struct {
     stays: Stays = .at_its_start,
     anchor: ?Anchor = null,
     aim: ?Aim = null,
+    opens_at: ?RowPlace = null,
 };
 
 pub const Asked = struct {
@@ -59,6 +73,9 @@ pub const Asked = struct {
     /// it, and what is seen stays where it is.
     numbered_from: i64 = 0,
     stays: Stays = .at_its_start,
+    /// Where it opens, from `Context.row_place` of the last time that it was seen. It counts only
+    /// until the list is shown.
+    opens_at: ?RowPlace = null,
 
     /// The closest one there is, if that one is not in the list any more.
     fn index_of(asked: Asked, number: i64) u32 {
@@ -176,6 +193,7 @@ pub const Measured = struct {
     aim: ?Aim = null,
     /// A list that nobody has seen yet is there, for the ones that open at their end.
     is_at_end: bool = true,
+    has_opened: bool = false,
     /// Where the rows that are described start, and how much they take.
     block_top: f64 = 0,
     block_height: f64 = 0,
@@ -194,13 +212,14 @@ pub const Measured = struct {
             .stays = asked.stays,
             .anchor = measured.anchor,
             .aim = measured.aim,
+            .opens_at = asked.opens_at,
         };
         if (asked.count == 0) {
             own.anchor = null;
             own.aim = null;
             return .{ .first = 0, .end = 0, .own = own };
         }
-        if (own.aim == null and measured.is_at_end and asked.stays == .at_its_end) own.aim = .end;
+        if (own.aim == null) own.aim = measured.own_aim(&own);
         const start: Anchor = .{ .number = asked.numbered_from, .top = offset };
         const known = own.anchor orelse start;
         // It may not be in the list any more. What is there now is seen instead.
@@ -218,6 +237,12 @@ pub const Measured = struct {
                     .below = tallest,
                 },
                 .first => |number| .{ .row = asked.index_of(number), .below = tallest },
+                // All of that row is here, however much of it is above.
+                .at => |at| .{
+                    .row = asked.index_of(at.number),
+                    .above = std.math.clamp(-at.hidden, 0, tallest),
+                    .below = tallest,
+                },
                 .last => |number| .{
                     .row = asked.index_of(number),
                     .above = tallest,
@@ -243,6 +268,42 @@ pub const Measured = struct {
         return .{ .first = first, .end = end, .own = own };
     }
 
+    /// What a list wants by itself: to open where it was left, or to stay at its end.
+    fn own_aim(measured: *const Measured, own: *const Own) ?Aim {
+        const is_for_end = own.stays == .at_its_end;
+        if (!measured.has_opened) if (own.opens_at) |place_left| {
+            return if (is_for_end and place_left.is_at_end) .end else .{ .at = place_left };
+        };
+        return if (is_for_end and measured.is_at_end) .end else null;
+    }
+
+    /// The first row that is seen, for `Asked.opens_at`. Null without rows. After a jump that no
+    /// layout has seen yet, it is where that goes, as well as it is known.
+    pub fn place_seen(
+        measured: *const Measured,
+        block: *const Block,
+        own: Own,
+        offset: f64,
+    ) ?RowPlace {
+        if (block.count == 0) return null;
+        const last = own.numbered_from + (block.count - 1);
+        if (measured.aim) |aim| return switch (aim) {
+            .end => .{ .number = last, .is_at_end = true },
+            .part => |part| .{ .number = own.numbered_from + row_of_part(part, block.count).index },
+            .first, .last => |number| .{ .number = number },
+            .at => |at| at,
+        };
+        const from = offset - measured.block_top;
+        var walk = block.rows();
+        if (from >= 0) while (walk.next()) |row| if (row.bottom > from + rounding) return .{
+            .number = own.numbered_from + row.index,
+            .hidden = @max(0, from - row.top),
+            .is_at_end = measured.is_at_end,
+        };
+        const anchor = measured.anchor orelse return null;
+        return .{ .number = anchor.number, .hidden = offset - anchor.top };
+    }
+
     /// After the layout: where the rows are now, which is where the anchor was or where the aim
     /// says. False when the aim is of rows that are not here.
     pub fn place(
@@ -256,13 +317,13 @@ pub const Measured = struct {
         var walk = block.rows();
         while (walk.next()) |row| height = row.bottom;
         measured.block_height = height;
-        const is_end_wanted = own.stays == .at_its_end and measured.is_at_end;
-        const aim: ?Aim = measured.aim orelse if (is_end_wanted) .end else null;
+        const aim = measured.aim orelse measured.own_aim(&own);
         if (block.count == 0) {
             measured.block_top = offset;
         } else if (aim) |wanted| {
             const at = aimed(block, own, wanted, height, viewport) orelse return false;
             measured.block_top = offset - at;
+            if (wanted == .at) measured.is_at_end = false;
         } else {
             const anchor = measured.anchor orelse return false;
             const index = anchor.number -| own.numbered_from;
@@ -276,6 +337,7 @@ pub const Measured = struct {
             };
         }
         measured.aim = null;
+        measured.has_opened = true;
         return true;
     }
 
@@ -287,13 +349,14 @@ pub const Measured = struct {
                 if (block.row_at(row_of_part(part, block.count).index) == null) return null;
                 return block.place_of_part(part, height, viewport);
             },
+            .at => |at| {
+                const row = block.row_at(row_numbered(block, own, at.number)) orelse return null;
+                // Another one, if that one is gone.
+                if (own.numbered_from + row.index != at.number) return row.top;
+                return row.top + @min(at.hidden, row.height());
+            },
             .first, .last => |number| {
-                const asked: Asked = .{
-                    .count = block.count,
-                    .least_height = 1,
-                    .numbered_from = own.numbered_from,
-                };
-                const row = block.row_at(asked.index_of(number)) orelse return null;
+                const row = block.row_at(row_numbered(block, own, number)) orelse return null;
                 // If not all of it fits, its start is what matters.
                 if (aim == .first or row.height() > viewport) return row.top;
                 return row.bottom - viewport;
@@ -395,13 +458,9 @@ pub const Measured = struct {
             },
             .first => |number| .{ number, view.offset },
             .last => |number| .{ number, view.offset + view.height - mean },
+            .at => |at| .{ at.number, view.offset - at.hidden },
         };
-        const asked: Asked = .{
-            .count = block.count,
-            .least_height = 1,
-            .numbered_from = own.numbered_from,
-        };
-        const index = asked.index_of(number);
+        const index = row_numbered(block, own, number);
         measured.block_top = if (block.row_at(index)) |row|
             top - row.top
         else if (index < block.first)
@@ -445,6 +504,15 @@ pub const Measured = struct {
         mean.end = own.numbered_from + block.end;
     }
 };
+
+fn row_numbered(block: *const Block, own: Own, number: i64) u32 {
+    const asked: Asked = .{
+        .count = block.count,
+        .least_height = 1,
+        .numbered_from = own.numbered_from,
+    };
+    return asked.index_of(number);
+}
 
 /// How tall a row is in the middle case.
 const Mean = struct {

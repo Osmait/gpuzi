@@ -104,3 +104,78 @@ test "measure: a view knows how far its list is scrolled" {
         try expect_equal(null, state.other);
     }
 }
+
+/// Two chats of rows that are 10, 20 and 30 tall, one at a time. Each one keeps its place.
+const Chats = struct {
+    const Context = core.Context(Chats);
+
+    state: struct { chosen: u8 = 0, places: [2]?core.RowPlace = @splat(null) } = .{},
+
+    pub fn change(chats: *Chats, context: *Context) void {
+        const state = &chats.state;
+        state.places[state.chosen] = context.row_place(1 + state.chosen);
+        state.chosen = 1 - state.chosen;
+        context.notify();
+    }
+
+    pub fn describe(chats: *const Chats, _: *const Context, builder: *core.Builder) !void {
+        const state = &chats.state;
+        const rows = try builder.open_measured_rows(.{
+            .key = 1 + state.chosen,
+            .style = .{ .height = .{ .points = 45 } },
+            .scroll = &.{},
+        }, .{
+            .count = 30,
+            .least_height = 10,
+            .stays = .at_its_end,
+            .opens_at = state.places[state.chosen],
+        });
+        for (rows.first..rows.end) |row| try builder.leaf(.{
+            .key = 10 + row,
+            .style = .{ .height = .{ .points = @floatFromInt(10 * (1 + row % 3)) } },
+        });
+        builder.close();
+    }
+};
+
+test "measure: a list opens where it was left" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Chats, 1)}, .fonts = null });
+    defer ui.deinit(allocator);
+    const chats = try ui.store.create(Chats, .{});
+    ui.show(chats);
+    var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 100, .height = 45 } });
+    defer app.deinit(allocator);
+    const lists = [_]core.ElementId{
+        .{ .view = chats.handle, .key = 1 },
+        .{ .view = chats.handle, .key = 2 },
+    };
+    try app.run(ui.view(), &.{
+        .{ .time_ns = 1, .event = .{ .input = .{ .pointer_entered = .{ .x = 5, .y = 5 } } } },
+        .{ .time_ns = 2 },
+        .{ .time_ns = 3 },
+        .{ .time_ns = 4, .event = .{ .input = .{ .scrolled = .{ .x = 0, .y = -72 } } } },
+        .{ .time_ns = 5 },
+        .{ .time_ns = 6 },
+    });
+    // The last rows are 10, 20 and 30 tall, so 72 points up from the end it is in the third row
+    // from the last three.
+    const left = ui.frame.row_place(lists[0]).?;
+    try expect_equal(24, left.number);
+    try expect_equal(3, left.hidden);
+    try expect_equal(false, left.is_at_end);
+    try change(&ui, &app, chats, 1);
+    try expect_equal(true, ui.frame.row_place(lists[1]).?.is_at_end);
+    try expect_equal(null, ui.frame.row_place(lists[0]));
+    try change(&ui, &app, chats, 2);
+    try expect_equal(left, ui.frame.row_place(lists[0]).?);
+}
+
+fn change(ui: *Ui, app: *HeadlessApp, chats: core.Entity(Chats), second: u64) !void {
+    _ = ui.store.dispatch(chats.on(.change));
+    var script: [5]platform.Moment = undefined;
+    for (&script, 0..) |*moment, number| {
+        moment.* = .{ .time_ns = second * std.time.ns_per_s + number * std.time.ns_per_ms };
+    }
+    try app.run(ui.view(), &script);
+}

@@ -59,6 +59,7 @@ gpuzi.Context(T): struct, used through its functions
   fn read(*const Context(T), anytype) anytype
   fn size_of(*const Context(T), u64) ?[2]f32
   fn scroll_of(*const Context(T), u64) ?[2]f64
+  fn row_place(*const Context(T), u64) ?RowPlace
   fn lease(*Context(T), anytype) anytype
   fn create(*Context(T), type, anytype) anytype
   fn destroy(*Context(T), anytype) bool
@@ -337,6 +338,12 @@ gpuzi.MeasuredRows: struct
   least_height: f32
   numbered_from: i64
   stays: Stays
+  opens_at: ?RowPlace
+
+gpuzi.RowPlace: struct
+  number: i64
+  hidden: f64
+  is_at_end: bool
 
 gpuzi.Stays: enum
   .at_its_start

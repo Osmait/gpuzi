@@ -22,6 +22,7 @@ const Pressed = @import("keys.zig").Pressed;
 const Pointed = @import("keys.zig").Pointed;
 const Typed = @import("keys.zig").Typed;
 const Reveal = @import("frame.zig").Reveal;
+const RowPlace = @import("measured.zig").RowPlace;
 const RowMove = @import("frame.zig").RowMove;
 const Fingerprint = @import("texts.zig").Fingerprint;
 
@@ -404,13 +405,23 @@ pub fn Context(comptime T: type) type {
         }
 
         /// How far the element of this view with that key is scrolled, across and down, in points.
-        /// Null when it does not scroll, and in a list with rows of any height. With it, a list
+        /// Null when it does not scroll, and in a list with rows of any height, which has
+        /// `row_place`. With it, a list
         /// finds the row at a point: a press counts as leaving the row, so `on_hover` does not
         /// say it.
         pub fn scroll_of(context: *const Self, key: u64) ?[2]f64 {
             const measure = context.inner.measure orelse return null;
             const id: ElementId = .{ .view = context.entity.handle, .key = key };
             return measure.scroll_of(measure.context, id);
+        }
+
+        /// Which row of the list of this view with that key is the first one that is seen, and
+        /// whether its end is. Null when it has no rows or was never shown. A list with rows of any
+        /// height opens there again with `opens_at`.
+        pub fn row_place(context: *const Self, key: u64) ?RowPlace {
+            const measure = context.inner.measure orelse return null;
+            const id: ElementId = .{ .view = context.entity.handle, .key = key };
+            return measure.row_place(measure.context, id);
         }
 
         pub fn lease(context: *Self, entity: anytype) ?Lease(@TypeOf(entity).Target) {
@@ -501,6 +512,7 @@ pub const Measure = struct {
     context: *anyopaque,
     size_of: *const fn (*anyopaque, ElementId) ?[2]f32,
     scroll_of: *const fn (*anyopaque, ElementId) ?[2]f64,
+    row_place: *const fn (*anyopaque, ElementId) ?RowPlace,
     focus: *const fn (*anyopaque) ?ElementId,
 };
 
