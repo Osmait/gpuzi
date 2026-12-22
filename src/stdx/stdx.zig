@@ -11,6 +11,7 @@ pub const DropKind = @import("desktop.zig").DropKind;
 pub const DropKinds = @import("desktop.zig").DropKinds;
 pub const Letters = @import("letters.zig").Letters;
 pub const Notice = @import("desktop.zig").Notice;
+pub const Origin = @import("origin.zig").Origin;
 pub const NoticeNews = @import("desktop.zig").NoticeNews;
 pub const Paths = @import("desktop.zig").Paths;
 pub const PhasedAllocator = @import("phased_allocator.zig").PhasedAllocator;
@@ -34,6 +35,7 @@ test {
     _ = @import("composed.zig");
     _ = @import("letters.zig");
     _ = @import("desktop.zig");
+    _ = @import("origin.zig");
     _ = @import("phased_allocator.zig");
     _ = @import("pointer_shape.zig");
     _ = @import("pool.zig");

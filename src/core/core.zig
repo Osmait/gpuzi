@@ -61,6 +61,7 @@ pub const DesktopAccess = @import("entity.zig").DesktopAccess;
 pub const WindowWish = @import("entity.zig").WindowWish;
 pub const Access = @import("access.zig").Access;
 pub const Reading = @import("reading.zig").Reading;
+pub const Inspection = @import("inspecting.zig").Inspection;
 pub const ReadingChildren = @import("reading.zig").Children;
 pub const Written = @import("reading.zig").Written;
 pub const Role = @import("access.zig").Role;
@@ -94,6 +95,7 @@ test {
     _ = @import("transition.zig");
     _ = @import("frame_test.zig");
     _ = @import("handler.zig");
+    _ = @import("inspecting.zig");
     _ = @import("keys.zig");
     _ = @import("numbers.zig");
     _ = @import("scroll.zig");

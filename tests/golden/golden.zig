@@ -16,6 +16,7 @@ const control_cases = @import("control_cases.zig");
 const gallery_case = @import("gallery_case.zig");
 const notes_case = @import("notes_case.zig");
 const chat_case = @import("chat_case.zig");
+const inspector_case = @import("inspector_case.zig");
 const image_cases = @import("image_cases.zig");
 const path_cases = @import("path_cases.zig");
 const photo_cases = @import("photo_cases.zig");
@@ -76,6 +77,7 @@ pub fn main(init: std.process.Init) !void {
             "golden.gallery",
             "golden.notes",
             "golden.chat",
+            "golden.inspector",
             "golden.lines",
             "golden.fills",
             "golden.glyphs_in_flight",
@@ -172,7 +174,7 @@ fn draw_all(
         const pixels = try offscreen.draw(cases.background, content.items());
         failures += @intFromBool(!try album.take(arguments.command, case.name, pixels));
     }
-    inline for (.{ gallery_case, notes_case, chat_case }) |case| {
+    inline for (.{ gallery_case, notes_case, chat_case, inspector_case }) |case| {
         failures += @intFromBool(!try draw_window(case, arena, device, album, arguments.command));
     }
     return failures;

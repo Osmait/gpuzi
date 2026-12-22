@@ -14,6 +14,7 @@ const Element = @import("element.zig").Element;
 const ElementId = @import("keys.zig").ElementId;
 const Frame = @import("frame.zig").Frame;
 const Handler = @import("handler.zig").Handler;
+const Origin = stdx.Origin;
 const Source = @import("element.zig").Source;
 const Text = @import("texts.zig").Text;
 const Texts = @import("texts.zig").Texts;
@@ -46,13 +47,18 @@ pub const Reading = struct {
     /// The attempt that made what is read. The next one takes its memory.
     epoch: u64,
 
-    pub fn of(frame: *Frame, source: Source) Reading {
+    /// `origins` gets who opened each element, for `inspecting.zig`.
+    pub fn of(frame: *Frame, source: Source, origins: ?[]Origin) Reading {
         const tree = &frame.tree;
         const builder = &frame.update.builder;
         assert(tree.root != none);
         builder.clear();
         builder.is_read = true;
-        defer builder.is_read = false;
+        builder.origins = origins;
+        defer {
+            builder.is_read = false;
+            builder.origins = null;
+        }
         @memset(frame.update.element_of(), none);
         var is_whole = true;
         var views = tree.views_inside(tree.root);
@@ -97,12 +103,12 @@ pub const Reading = struct {
         return is_same and index == end;
     }
 
-    fn index_of(reading: *const Reading, node: u32) u32 {
+    pub fn index_of(reading: *const Reading, node: u32) u32 {
         assert(reading.epoch == reading.frame.update.epoch);
         return reading.frame.update.element_of_const()[node];
     }
 
-    fn element(reading: *const Reading, node: u32) ?*const Element {
+    pub fn element(reading: *const Reading, node: u32) ?*const Element {
         const index = reading.index_of(node);
         return if (index == none) null else &reading.frame.update.builder.described[index].element;
     }
@@ -197,7 +203,7 @@ pub const Reading = struct {
         return reading.frame.bounds_of(named.node);
     }
 
-    fn is_seen(reading: *const Reading, node: u32) bool {
+    pub fn is_seen(reading: *const Reading, node: u32) bool {
         const frame = reading.frame;
         const nodes = frame.tree.nodes;
         const box = frame.bounds_of(node);
@@ -318,7 +324,7 @@ pub const Reading = struct {
         return if (found) |node| reading.thing(node) else null;
     }
 
-    fn is_floating(reading: *const Reading, node: u32) bool {
+    pub fn is_floating(reading: *const Reading, node: u32) bool {
         var above = node;
         while (above != none) : (above = reading.frame.tree.nodes.items(.parent)[above]) {
             const what = reading.element(above) orelse continue;

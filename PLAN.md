@@ -472,6 +472,28 @@ What GPUI draws and gpuzi does not (ADR 0058). Without it there is no good chat,
   size.
 - **Photos [U25].** JPEG, WebP and GIF, the last two also when they move, with readers of our own.
 
+### Phase 11: tools
+
+For who writes an app (ADR 0062). An app that does not ask for them pays nothing.
+
+- **Inspector [X1].** Pointing at something in the window says which line of the code made it, inside of what
+  it is, how large it is and why.
+- **Memory of each view [X2].** How much of each limit a view takes, and the ones that take most.
+- **Loading the code again [X3].** The window stays open with its state while its code changes. A build that
+  fails, or whose state has another layout, leaves the old one running.
+- **Going back in time [X4].** Any moment of a recorded session can be seen again, and the app can go on from
+  there.
+
+### Phase 12: what has to be put right first
+
+What phase 10 left (ADR 0062). It comes before the tuning of the rest.
+
+- **A line of 4,096 points [V1]** is drawn for the first time in less than 0.5 ms. Today it takes 0.69.
+- **Photos [V2]** have round corners when their element has them, and are smooth when they are shown larger
+  than they are.
+- **Profiles of color [V3].** A photo that says how its colors are measured is seen with the right ones.
+- **A long text [V4]** of 2,000 lines answers to each letter in less than 1 ms. Today it takes 20.
+
 ## 8. Open source project
 
 - **License: Apache 2.0**, like GPUI and TigerBeetle [R1].

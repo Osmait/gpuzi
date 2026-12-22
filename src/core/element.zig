@@ -10,6 +10,7 @@ const Handler = @import("handler.zig").Handler;
 const Drawing = @import("drawings.zig").Drawing;
 const ElementId = @import("keys.zig").ElementId;
 const Keys = @import("keys.zig").Keys;
+const Origin = stdx.Origin;
 const Pool = @import("limits.zig").Pool;
 const Rows = @import("scroll.zig").Rows;
 const Scroll = @import("scroll.zig").Scroll;
@@ -252,6 +253,8 @@ pub const Builder = struct {
     said_count: u32 = 0,
     /// Somebody wants to hear the window. Otherwise `say` does nothing.
     is_read: bool = false,
+    /// Who opened each element, when somebody inspects the window (ADR 0063).
+    origins: ?[]Origin = null,
     /// The view that is described now, and who has the focus.
     view: stdx.Handle = .{ .index = 0, .generation = 0 },
     focus: ?ElementId = null,
@@ -351,7 +354,15 @@ pub const Builder = struct {
     }
 
     /// What is opened until `close` goes inside it.
-    pub fn open(builder: *Builder, element: Element) error{DescriptionFull}!void {
+    pub noinline fn open(builder: *Builder, element: Element) error{DescriptionFull}!void {
+        return builder.begin(element, .of_caller());
+    }
+
+    fn begin(
+        builder: *Builder,
+        element: Element,
+        origin: Origin,
+    ) error{DescriptionFull}!void {
         assert(builder.depth < depth_max);
         const is_root = builder.depth == 0;
         // A view has one root: without it nobody would know how to place its parts.
@@ -383,6 +394,7 @@ pub const Builder = struct {
             }
             item.opacity *= outer.opacity;
         }
+        if (builder.origins) |origins| origins[builder.count] = origin;
         builder.stack[builder.depth] = builder.count;
         builder.depth += 1;
         builder.count += 1;
@@ -390,7 +402,7 @@ pub const Builder = struct {
 
     /// Opens an element whose children go in the columns and rows of `template`, one after the
     /// other or where the `column` and the `row` of each one say. `close` ends it.
-    pub fn open_grid(
+    pub noinline fn open_grid(
         builder: *Builder,
         element: Element,
         template: layout.Template,
@@ -401,7 +413,7 @@ pub const Builder = struct {
             return error.DescriptionFull;
         }
         const index = builder.count;
-        try builder.open(element);
+        try builder.begin(element, .of_caller());
         builder.grids[builder.grids_count] = .from(template);
         const kind = &builder.described[index].kind;
         kind.* = .{ .index = @intCast(builder.grids_count), .name = .grid };
@@ -412,7 +424,7 @@ pub const Builder = struct {
     /// it. With a `space`, that many numbers across and down are the whole box inside its padding,
     /// so a drawing follows the size of its element without knowing it. What leaves the element is
     /// not seen, but its padding is.
-    pub fn open_drawing(
+    pub noinline fn open_drawing(
         builder: *Builder,
         element: Element,
         space: ?[2]f32,
@@ -423,7 +435,7 @@ pub const Builder = struct {
             return error.DescriptionFull;
         }
         const index = builder.count;
-        try builder.open(element);
+        try builder.begin(element, .of_caller());
         const is_right = if (space) |size| is_length(size[0]) and is_length(size[1]) else true;
         builder.drawings[builder.drawings_count] = .{
             .space = space,
@@ -488,7 +500,7 @@ pub const Builder = struct {
     /// Opens a list with `count` rows, all of the same height, and says which ones to describe
     /// inside, in order. `close` ends it. Each row should have a `key`, such as its number plus
     /// one.
-    pub fn open_rows(
+    pub noinline fn open_rows(
         builder: *Builder,
         element: Element,
         list: struct { count: u32, row_height: f32 },
@@ -499,12 +511,12 @@ pub const Builder = struct {
         const window = builder.window_height;
         const tallest = if (entry) |known| known.tallest(window) else window;
         const rows = rows_for(list.count, list.row_height, offset, tallest);
-        return builder.open_list(element, entry, rows);
+        return builder.open_list(element, entry, rows, .of_caller());
     }
 
     /// The same for rows that are as tall as what they have, such as the messages of a chat. All
     /// of the rows that it says have to be described, and nothing else, one below the other.
-    pub fn open_measured_rows(
+    pub noinline fn open_measured_rows(
         builder: *Builder,
         element: Element,
         list: measured_zig.Asked,
@@ -524,7 +536,7 @@ pub const Builder = struct {
             .first = chosen.first,
             .end = chosen.end,
             .own = chosen.own,
-        });
+        }, .of_caller());
     }
 
     fn open_list(
@@ -532,6 +544,7 @@ pub const Builder = struct {
         element: Element,
         entry: ?*const ScrollEntry,
         chosen: Rows,
+        origin: Origin,
     ) error{DescriptionFull}!Range {
         var rows = chosen;
         // The ones that are seen, although a step of the wheel would now describe others.
@@ -542,7 +555,7 @@ pub const Builder = struct {
         var scroll: Scroll = if (element.scroll) |scroll| scroll.* else .{};
         scroll.rows = rows;
         copy.scroll = &scroll;
-        try builder.open(copy);
+        try builder.begin(copy, origin);
         return .{ .first = rows.first, .end = rows.end };
     }
 
@@ -629,8 +642,8 @@ pub const Builder = struct {
     }
 
     /// An element with nothing inside.
-    pub fn leaf(builder: *Builder, element: Element) error{DescriptionFull}!void {
-        try builder.open(element);
+    pub noinline fn leaf(builder: *Builder, element: Element) error{DescriptionFull}!void {
+        try builder.begin(element, .of_caller());
         builder.close();
     }
 };

@@ -44,6 +44,7 @@ pub const Selection = platform.Selection;
 pub const Size = platform.Size;
 pub const Sources = platform.Sources;
 pub const IconFinder = platform.IconFinder;
+pub const Inspector = @import("inspector.zig").Inspector;
 pub const IconPath = platform.IconPath;
 pub const Timers = @import("loop.zig").Timers;
 pub const Times = @import("loop.zig").Times;
@@ -355,6 +356,7 @@ test {
     _ = @import("styles_test.zig");
     _ = @import("field_test.zig");
     _ = @import("images_test.zig");
+    _ = @import("source_lines.zig");
     _ = @import("measure_test.zig");
     _ = @import("keys_test.zig");
     _ = @import("outside_test.zig");

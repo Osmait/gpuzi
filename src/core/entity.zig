@@ -1013,6 +1013,11 @@ pub const Store = struct {
         if (builder.depth != 0) std.debug.panic("{s} did not close all its elements", .{name});
     }
 
+    /// The type of an entity, as Zig calls it. For who writes the app.
+    pub fn name_of(store: *const Store, entity: stdx.Handle) []const u8 {
+        return store.storage_for(entity).kind.name;
+    }
+
     fn storage_for(store: *const Store, entity: stdx.Handle) *Storage {
         assert(entity.index < store.storage_of.len);
         return &store.storages[store.storage_of[entity.index]];

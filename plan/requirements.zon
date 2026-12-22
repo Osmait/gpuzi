@@ -445,6 +445,44 @@
             "images.photos",
         } } },
 
+        // The tools for who writes an app (ADR 0062).
+        .{ .id = "X1", .verification = .{ .automatic = .{
+            "inspector.every_element_has_its_line",
+            "inspector.with_the_keyboard",
+            "inspector.with_the_mouse",
+            "golden.inspector",
+        } } },
+        .{ .id = "X2", .verification = .{ .pending = .{
+            .phase = 11,
+            .checks = .{"simulation.frame.memory_of_each_view"},
+        } } },
+        .{ .id = "X3", .verification = .{ .pending = .{
+            .phase = 11,
+            .checks = .{ "reload.keeps_its_state", "reload.refuses_another_layout" },
+        } } },
+        .{ .id = "X4", .verification = .{ .pending = .{
+            .phase = 11,
+            .checks = .{"simulation.entities.goes_back"},
+        } } },
+
+        // What is not right yet, for after the tools (ADR 0062).
+        .{ .id = "V1", .verification = .{ .pending = .{
+            .phase = 12,
+            .checks = .{"measure.a_long_line"},
+        } } },
+        .{ .id = "V2", .verification = .{ .pending = .{
+            .phase = 12,
+            .checks = .{"golden.photos_round_and_larger"},
+        } } },
+        .{ .id = "V3", .verification = .{ .pending = .{
+            .phase = 12,
+            .checks = .{"images.profiles"},
+        } } },
+        .{ .id = "V4", .verification = .{ .pending = .{
+            .phase = 12,
+            .checks = .{"measure.a_long_text"},
+        } } },
+
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },
         .{ .id = "R2", .verification = .{ .review = "borrowed code is listed in the notices" } },

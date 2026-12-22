@@ -37,6 +37,8 @@ const TextMaker = @import("texts.zig").TextMaker;
 const Tree = @import("tree.zig").Tree;
 const Typed = @import("keys.zig").Typed;
 const Update = @import("tree_update.zig").Update;
+const Inspection = @import("inspecting.zig").Inspection;
+const Origin = stdx.Origin;
 const Reading = @import("reading.zig").Reading;
 const Walk = @import("tree.zig").Walk;
 const none = @import("tree.zig").none;
@@ -392,7 +394,16 @@ pub const Frame = struct {
     pub fn read(frame: *Frame, source: Source) ?Reading {
         const root = frame.root orelse return null;
         if (frame.tree.root == none or frame.is_behind(root)) return null;
-        return .of(frame, source);
+        return .of(frame, source, null);
+    }
+
+    /// The same for who looks at the elements themselves, and at the code that made them. `origins`
+    /// has as many as the limit of descriptions.
+    pub fn inspect(frame: *Frame, source: Source, origins: []Origin) ?Inspection {
+        const root = frame.root orelse return null;
+        if (frame.tree.root == none or frame.is_behind(root)) return null;
+        assert(origins.len >= frame.limits.descriptions);
+        return .{ .reading = .of(frame, source, origins), .origins = origins };
     }
 
     fn is_behind(frame: *const Frame, root: stdx.Handle) bool {

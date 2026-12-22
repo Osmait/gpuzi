@@ -21,6 +21,7 @@ const ScreenReader = @import("screen_reader.zig").ScreenReader;
 const Seen = @import("atspi/answers.zig").Seen;
 const Drawings = @import("drawings.zig").Drawings;
 const Images = @import("images.zig").Images;
+const Inspector = @import("inspector.zig").Inspector;
 const InputEvent = loop_zig.InputEvent;
 const Reaction = loop_zig.Reaction;
 const View = loop_zig.View;
@@ -38,6 +39,8 @@ pub const Ui = struct {
     /// Null in an app that writes nothing.
     fonts: ?*AppFonts,
     images: Images,
+    /// For who writes the app. Null in a build that did not ask for it.
+    inspector: ?Inspector = null,
     /// When an image that is seen in each window changes.
     images_due_ns: [windows_max]?u64 = @splat(null),
     drawings: Drawings,
@@ -116,6 +119,9 @@ pub const Ui = struct {
         on_refusal: *const fn (core.FrameRefusal) void = &complain,
         /// How many windows the app may have open at once, each with a frame of these limits.
         windows: u8 = 1,
+        /// Ctrl+Shift+I shows which line of the code made what is under the pointer. Only in a
+        /// debug build unless the app says something else. It needs `fonts`.
+        inspector: ?Inspector.Options = if (builtin.mode == .debug) .{} else null,
     };
 
     pub const Error = AppFonts.Error || platform.Sources.Error;
@@ -138,11 +144,18 @@ pub const Ui = struct {
 
     /// Reserves everything. Nothing is reserved later.
     pub fn init(allocator: std.mem.Allocator, options: Options) Error!Ui {
-        var store: core.Store = try .init(allocator, options.entities);
+        const has_inspector = options.inspector != null and options.fonts != null;
+        const kinds = try std.mem.concat(allocator, core.Kind, &.{
+            options.entities,
+            if (has_inspector) &.{Inspector.kind} else &.{},
+        });
+        // The store keeps what it needs of them.
+        defer allocator.free(kinds);
+        var store: core.Store = try .init(allocator, kinds);
         errdefer store.deinit(allocator);
         var limits = options.limits;
         limits.entities = 0;
-        for (options.entities) |kind| limits.entities += kind.entities_max;
+        for (kinds) |kind| limits.entities += kind.entities_max;
         assert(options.windows >= 1);
         assert(options.windows <= windows_max);
         // The window says its size before the first frame.
@@ -170,7 +183,12 @@ pub const Ui = struct {
                 made.text_maker = some.text_maker();
             };
         }
+        const inspector: ?Inspector = if (has_inspector)
+            try .init(allocator, options.inspector.?, &store, limits)
+        else
+            null;
         return .{
+            .inspector = inspector,
             .store = store,
             .frame = frame,
             .others = others,
@@ -192,6 +210,7 @@ pub const Ui = struct {
     }
 
     pub fn deinit(ui: *Ui, allocator: std.mem.Allocator) void {
+        if (ui.inspector) |*inspector| inspector.deinit(allocator);
         ui.frame.deinit(allocator);
         for (&ui.others) |*other| if (other.*) |*some| some.deinit(allocator);
         ui.images.deinit(allocator);
@@ -460,7 +479,8 @@ pub const Ui = struct {
 
     fn floats(context: *anyopaque, window: u8, written: *[platform.popups_max]loop_zig.Float) u32 {
         const ui: *const Ui = @ptrCast(@alignCast(context));
-        const count = ui.float_counts[window];
+        // In the window, where what is painted over them can be seen.
+        const count = if (ui.is_inspected(window)) 0 else ui.float_counts[window];
         for (ui.float_ranges[window][0..count], written[0..count]) |range, *float| {
             float.* = range;
         }
@@ -546,13 +566,30 @@ pub const Ui = struct {
             .nothing => {},
             .refused => unreachable,
         }
+        defer ui.images_due_ns[window] = ui.images.take_due();
+        var is_late = try ui.paint_pieces(drawn, frame, scale, target);
+        if (ui.is_inspected(window)) is_late = try ui.inspect(drawn, scale, target) or is_late;
+        // Soon, the letters that did not arrive will be there. What moves wants the next frame.
+        const wants_more = is_late or frame.has_changed or ui.store.moving.count > 0;
+        return if (wants_more) .animate else .rest;
+    }
+
+    /// The scene of a window, and where each of its floats is in `target`. Returns whether letters,
+    /// images or drawings are missing.
+    fn paint_pieces(
+        ui: *Ui,
+        drawn: loop_zig.Frame,
+        frame: *const core.Frame,
+        scale: f32,
+        target: *scene.Scene,
+    ) error{SceneFull}!bool {
+        const window = drawn.window;
         const items = frame.scene.items();
         // In pieces, because letters that are not there yet are left out: each float starts where
         // the target is when its piece starts.
         const floats_in_scene = frame.floats_in_scene();
         ui.float_counts[window] = @intCast(floats_in_scene.len);
         var is_late = false;
-        defer ui.images_due_ns[window] = ui.images.take_due();
         // The first piece is the window, and each one after it a float.
         var piece_start: u32 = 0;
         for (0..floats_in_scene.len + 1) |index| {
@@ -562,7 +599,8 @@ pub const Ui = struct {
                 @intCast(items.len);
             assert(piece_start <= end);
             const first = target.count;
-            is_late = try ui.paint(drawn, items[piece_start..end], scale, target) or is_late;
+            const piece = items[piece_start..end];
+            is_late = try ui.paint(drawn, frame, piece, scale, target) or is_late;
             piece_start = end;
             if (index == 0) continue;
             const box = floats_in_scene[index - 1].box;
@@ -572,20 +610,57 @@ pub const Ui = struct {
                 .count = target.count - first,
             };
         }
-        // Soon, the letters that did not arrive will be there. What moves wants the next frame.
-        const wants_more = is_late or frame.has_changed or ui.store.moving.count > 0;
-        return if (wants_more) .animate else .rest;
+        return is_late;
     }
 
-    /// Returns whether letters, images or drawings are missing.
+    fn is_inspected(ui: *const Ui, window: u8) bool {
+        return if (ui.inspector) |inspector| inspector.window == window else false;
+    }
+
+    /// Over everything else. Returns whether some of its letters are missing.
+    fn inspect(
+        ui: *Ui,
+        drawn: loop_zig.Frame,
+        scale: f32,
+        target: *scene.Scene,
+    ) error{SceneFull}!bool {
+        const inspector = &ui.inspector.?;
+        const items = inspector.build(ui.frame_of(drawn.window), &ui.store);
+        return ui.paint(drawn, &inspector.frame, items, scale, target);
+    }
+
+    /// Null when the app gets the input.
+    fn inspector_hears(ui: *Ui, event: InputEvent) ?Reaction {
+        const inspector = &(ui.inspector orelse return null);
+        const app = ui.here();
+        const input = event.input;
+        switch (inspector.hear(event.window, input, event.state, app, &ui.store)) {
+            .not_mine => return null,
+            .mine => {},
+            .open => {
+                const said = inspector.report;
+                if (said.file.len > 0) {
+                    copy(ui, said.place);
+                    if (inspector.on_open) |on_open| on_open(said.file, said.line);
+                    inspector.say_copied(&ui.store);
+                }
+            },
+        }
+        ui.changed_windows = @as(u8, 1) << @intCast(event.window);
+        return .changed;
+    }
+
+    /// Returns whether letters, images or drawings are missing. `items` are of the scene of
+    /// `frame`.
     fn paint(
         ui: *Ui,
         drawn_in: loop_zig.Frame,
+        frame: *const core.Frame,
         items: []const scene.Primitive,
         scale: f32,
         target: *scene.Scene,
     ) error{SceneFull}!bool {
-        const drawn = &ui.frame_of(drawn_in.window).tree.drawings;
+        const drawn = &frame.tree.drawings;
         if (ui.fonts == null and ui.images.count == 0 and drawn.used_count == 0) {
             try target.add_scaled(items, scale);
             return false;
@@ -943,6 +1018,7 @@ pub const Ui = struct {
         ui.store.modifiers = event.state.modifiers;
         ui.store.window_state = ui.window_states[event.window];
         defer ui.store.modifiers = .{};
+        if (ui.inspector_hears(event)) |reaction| return reaction;
         ui.here().hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
         switch (event.input) {
             .button_pressed => |button| {

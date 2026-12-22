@@ -857,18 +857,34 @@ const Harness = struct {
         harness.add_used("gallery", "Use the gallery with the keyboard alone and the mouse alone");
         harness.add_used("notes", "Use the notes with the keyboard alone and the mouse alone");
         harness.add_used("chat", "Use the chat with the keyboard alone and the mouse alone");
+        const inspector = "tests/inspector/inspector.zig";
+        harness.add_used_as("inspector", inspector, "chat", "Look at every element of the chat");
     }
 
     fn add_used(harness: *Harness, comptime name: []const u8, help: []const u8) void {
+        harness.add_used_as(name, "tests/" ++ name ++ "/" ++ name ++ ".zig", name, help);
+    }
+
+    /// `example` is the one that is used.
+    fn add_used_as(
+        harness: *Harness,
+        comptime name: []const u8,
+        check_path: []const u8,
+        comptime example: []const u8,
+        help: []const u8,
+    ) void {
         const b = harness.b;
         const imports = harness.create_layers(.safe, null);
         const gpuzi = harness.create_public(.safe, imports);
         const with_gpuzi: []const Module.Import = &.{.{ .name = "gpuzi", .module = gpuzi }};
-        const view = b.path("examples/" ++ name ++ "_view.zig");
-        const check_file = b.path("tests/" ++ name ++ "/" ++ name ++ ".zig");
+        const view = b.path("examples/" ++ example ++ "_view.zig");
+        const check_file = b.path(check_path);
         const module = harness.create_module(check_file, .safe, &.{
             .{ .name = "gpuzi", .module = gpuzi },
-            .{ .name = name ++ "_view", .module = harness.create_module(view, .safe, with_gpuzi) },
+            .{
+                .name = example ++ "_view",
+                .module = harness.create_module(view, .safe, with_gpuzi),
+            },
             .{
                 .name = "stage",
                 .module = harness.create_module(b.path("tests/stage.zig"), .safe, with_gpuzi),
