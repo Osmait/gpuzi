@@ -213,7 +213,7 @@ pub const List = struct {
                 .basis = parts.points(0),
                 .min_height = parts.points(0),
             },
-            .scroll = .{ .thumb = data.control_border },
+            .scroll = &.{ .thumb = data.control_border },
         }, .{ .count = @intCast(sorted.len), .row_height = row_height });
         for (rows.first..rows.end) |place| {
             const index: u32 = if (list.state.is_sorted) sorted[place] else @intCast(place);

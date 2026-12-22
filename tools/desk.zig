@@ -66,7 +66,7 @@ pub const Desk = struct {
         if (!try target.finish(started, .transparent, desk.app.content.items())) {
             return error.FrameLost;
         }
-        _ = view.outcome.?(view.context, .taken);
+        _ = view.outcome.?(view.context, 0, .taken);
         target.taken();
         return time_ns;
     }

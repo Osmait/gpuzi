@@ -120,10 +120,10 @@ const Bench = struct {
         bench.state.apply(.focus_gained);
     }
 
-    fn hear(context: *anyopaque, outcome: runtime.Outcome) runtime.Reaction {
+    fn hear(context: *anyopaque, window: u8, outcome: runtime.Outcome) runtime.Reaction {
         const bench: *Bench = @ptrCast(@alignCast(context));
         const inner = bench.ui.view();
-        return inner.outcome.?(inner.context, outcome);
+        return inner.outcome.?(inner.context, window, outcome);
     }
 
     /// Only frames after the warm-up count, and they must all have the same size.

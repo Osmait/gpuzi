@@ -69,7 +69,7 @@ pub const Shell = struct {
                 .min_height = points(0),
                 .padding = .all(24),
             },
-            .scroll = .{},
+            .scroll = &.{},
         });
         if (item == 0) {
             try builder.leaf(.{ .view = shell.state.overview.view() });

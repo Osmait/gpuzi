@@ -122,7 +122,7 @@ pub fn button(style: Style, bytes: []const u8, is_primary: bool, handler: ?gpuzi
         .radius = 8,
         .border_width = if (is_primary) 0 else 1,
         .border_color = if (is_primary) .transparent else data.control_border,
-        .shadow = if (is_primary) shadow_small else null,
+        .shadow = if (is_primary) shadow_small else .none,
         .on_click = handler,
         .text = text(bytes, .{
             .line = 36,

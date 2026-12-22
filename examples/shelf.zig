@@ -17,7 +17,7 @@ const accent: gpuzi.Color = .{ .red = 137, .green = 180, .blue = 250 };
 const files_max = 6;
 const paths_bytes_max = 4 << 10;
 /// Of the longest side of a picture that is pasted.
-const picture_side_max = 4_096;
+const picture_side_max = 2_048;
 const picture_height = 140;
 
 const Action = enum { copy, paste };
@@ -203,7 +203,7 @@ pub fn main(init: std.process.Init) !void {
     const words = try init.minimal.args.toSlice(init.arena.allocator());
     const validation = words.len > 1 and std.mem.eql(u8, words[1], "--validation");
     if (words.len > 1 and !validation) return error.UnknownFlag;
-    const file_bytes_max = 16 << 20;
+    const file_bytes_max = 8 << 20;
     var ui: gpuzi.Ui = try .init(init.gpa, .{
         .entities = &.{ .of(Shelf, 1), .of(gpuzi.Button, 2) },
         .shortcuts = shortcuts,

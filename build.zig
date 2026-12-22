@@ -384,7 +384,7 @@ const Harness = struct {
     /// To finish sooner while working. The plan then misses the other ones, and says so.
     module: ?[]const u8,
     fault: ?[]const u8,
-    /// Every example, compiled. ci depends on it.
+    /// Every example, compiled, and every tool to measure. ci depends on it.
     examples: *std.Build.Step,
 
     fn record(harness: *Harness, ledger: LazyPath) void {
@@ -1169,6 +1169,9 @@ const Harness = struct {
             }});
             module.addImport("dashboard", dashboard);
             const measure = b.addExecutable(.{ .name = tool.name, .root_module = module });
+            // Only looked at, not written: nobody runs these for months.
+            const looked_at = b.addExecutable(.{ .name = tool.name, .root_module = module });
+            harness.examples.dependOn(&looked_at.step);
             const run = run_here(b, measure);
             run.has_side_effects = true;
             run.addPassthruArgs();

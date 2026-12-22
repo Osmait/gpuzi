@@ -104,7 +104,7 @@ pub const Chart = struct {
                 .style = .{ .width = parts.points(64), .height = parts.points(28) },
                 .fill = if (is_selected) data.white else .transparent,
                 .radius = 6,
-                .shadow = if (is_selected) parts.shadow_small else null,
+                .shadow = if (is_selected) parts.shadow_small else .none,
                 .on_click = context.on_with(.select, @intCast(index)),
                 .text = parts.text(name, .{
                     .size = 13,

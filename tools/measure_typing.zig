@@ -1,4 +1,4 @@
-//! How long it takes to answer to the keyboard and to the wheel, with the load of
+//! How long it takes to answer to the keyboard, to the wheel and to a finger, with the load of
 //! docs/budgets/phase-4.md: from the event to the instances that the graphics card would draw.
 //!
 //! It only prints. What it says about one computer goes to the budget by hand.
@@ -94,6 +94,15 @@ fn measure_scroll(gpa: std.mem.Allocator) !void {
         sample.* = try desk.measure(.{ .scrolled = .{ .x = 0, .y = 45 } });
     }
     desk.report("one step of the wheel in a list of 100,000 rows", desk.samples.len);
+    for (&desk.samples, 0..) |*sample, index| {
+        const step = index % 10;
+        const low: platform.Point = .{ .x = 100, .y = 600 };
+        if (step == 0) _ = try desk.measure(.{ .finger_pressed = low });
+        const at = low.y - 45 * @as(f32, @floatFromInt(step + 1));
+        sample.* = try desk.measure(.{ .finger_moved = .{ .x = 100, .y = at } });
+        if (step == 9) _ = try desk.measure(.finger_released);
+    }
+    desk.report("the same step with a finger", desk.samples.len);
     for (&desk.samples) |*sample| {
         sample.* = try desk.measure(.{ .scrolled = .{ .x = 0, .y = 2_000 } });
     }
