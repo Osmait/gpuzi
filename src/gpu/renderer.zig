@@ -9,12 +9,15 @@ const Buffer = @import("device.zig").Buffer;
 const Device = @import("device.zig").Device;
 const GlyphTextures = @import("glyph_textures.zig").GlyphTextures;
 const Glyphs = @import("glyphs.zig").Glyphs;
+const KeptCommands = @import("kept_commands.zig").KeptCommands;
 const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
+const Said = @import("kept_commands.zig").Said;
 const Size = @import("frame_schedule.zig").Size;
 const Upload = @import("glyphs.zig").Upload;
 const color_range = @import("device.zig").color_range;
 const create_pipeline = @import("pipeline.zig").create_pipeline;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
+const kept_max = @import("kept_commands.zig").kept_max;
 const popups_max = @import("popups.zig").popups_max;
 /// Each popup draws in turns, as the window does, with its own resources (ADR 0038).
 pub const popup_slots = popups_max * frames_in_flight;
@@ -50,11 +53,19 @@ pub const Target = struct {
     },
 };
 
+/// How many shapes to draw, where the GPU reads it. So the commands do not change with it.
+const Count = vk.DrawIndirectCommand;
+
 const FrameResources = struct {
+    /// The shapes, and after the last one that fits, a `Count`.
     instances: Buffer = .{},
     /// The pixels of the glyphs that are new in this frame.
     staging: Buffer = .{},
-    command: ?vk.CommandBuffer = null,
+    /// Copies those pixels. Recorded in each frame that has some.
+    copying: ?vk.CommandBuffer = null,
+    /// Draw, each one to its image. A popup has only the first.
+    drawing: [kept_max]?vk.CommandBuffer = @splat(null),
+    kept: KeptCommands = .{},
     fence: vk.Fence = .null,
 };
 
@@ -129,21 +140,25 @@ pub const Renderer = struct {
         uploads: bool,
     ) !void {
         const device = renderer.device;
-        const size = options.primitives_max * @sizeOf(scene.Primitive);
-        frame.instances = try .init(device, size, .{ .vertex_buffer = true }, &instance_memory);
+        const size = options.primitives_max * @sizeOf(scene.Primitive) + @sizeOf(Count);
+        const usage: vk.BufferUsageFlags = .{ .vertex_buffer = true, .indirect_buffer = true };
+        frame.instances = try .init(device, size, usage, &instance_memory);
         if (uploads) frame.staging = try .init(
             device,
             options.glyphs.upload_bytes,
             .{ .transfer_src = true },
             &staging_memory,
         );
-        var command: [1]vk.CommandBuffer = undefined;
+        var commands: [1 + kept_max]vk.CommandBuffer = undefined;
+        const count: u32 = if (uploads) commands.len else 1;
         try device.handle.allocateCommandBuffers(&.{
             .command_pool = renderer.commands,
             .level = .primary,
-            .command_buffer_count = 1,
-        }, &command);
-        frame.command = command[0];
+            .command_buffer_count = count,
+        }, &commands);
+        if (uploads) frame.copying = commands[kept_max];
+        const drawing = commands[0..@min(count, kept_max)];
+        for (drawing, frame.drawing[0..drawing.len]) |command, *place| place.* = command;
         frame.fence = try device.handle.createFence(&.{}, null);
     }
 
@@ -198,6 +213,8 @@ pub const Renderer = struct {
         primitives: []const scene.Primitive,
     ) !void {
         assert(renderer.textures.?.is_ready);
+        // It has one place for its commands, and its images come and go with its size.
+        renderer.popup_frames[slot].kept = .{};
         try renderer.draw_with(&renderer.popup_frames[slot], null, target, .{
             .background = background,
             .primitives = primitives,
@@ -208,6 +225,11 @@ pub const Renderer = struct {
     /// Blocks until the last frame of a slot of a popup left the GPU.
     pub fn wait_popup(renderer: *Renderer, slot: u32) !void {
         try renderer.wait_fence(renderer.popup_frames[slot].fence);
+    }
+
+    /// Before an image is destroyed. No frame may be using it.
+    pub fn forget_image(renderer: *Renderer, image: vk.Image) void {
+        for (&renderer.frames) |*frame| frame.kept.forget_image(@backingInt(image));
     }
 
     /// Timed when it has a slot of the window.
@@ -221,24 +243,72 @@ pub const Renderer = struct {
         assert(!target.size.is_empty());
         assert(timed != null or content.uploads.len == 0);
         try renderer.need_pipeline();
+        const shapes_end = frame.instances.bytes.len - @sizeOf(Count);
         const bytes = std.mem.sliceAsBytes(content.primitives);
-        assert(bytes.len <= frame.instances.bytes.len);
+        assert(bytes.len <= shapes_end);
         @memcpy(frame.instances.bytes[0..bytes.len], bytes);
+        const count: Count = .{
+            .vertex_count = 4,
+            .instance_count = @intCast(content.primitives.len),
+            .first_vertex = 0,
+            .first_instance = 0,
+        };
+        @memcpy(frame.instances.bytes[shapes_end..], std.mem.asBytes(&count));
 
-        const handle = renderer.device.handle;
-        const command: vk.CommandBufferProxy = .init(frame.command.?, handle.wrapper);
+        const said = said_of(target, content.background);
+        const choice = frame.kept.choose(said);
+        const drawing: vk.CommandBufferProxy = .init(
+            frame.drawing[choice.index].?,
+            renderer.device.handle.wrapper,
+        );
+        if (!choice.is_recorded) {
+            frame.kept.start(choice.index);
+            try renderer.record(drawing, frame, timed, target, content.background);
+            frame.kept.finish(choice.index, said);
+        }
+        const textures = &renderer.textures.?;
+        const copies = content.uploads.len > 0 or !textures.is_ready;
+        if (copies) try renderer.record_copies(frame, content.uploads);
+        var commands: [2]vk.CommandBuffer = .{ drawing.handle, drawing.handle };
+        if (copies) commands[0] = frame.copying.?;
+        const first: u32 = if (copies) 0 else 1;
+        try submit(renderer.device, commands[first..], target, frame.fence);
+        frame.kept.note_sent(choice.index);
+        textures.is_ready = true;
+    }
+
+    fn record_copies(
+        renderer: *const Renderer,
+        frame: *const FrameResources,
+        uploads: []const Upload,
+    ) !void {
+        const wrapper = renderer.device.handle.wrapper;
+        const command: vk.CommandBufferProxy = .init(frame.copying.?, wrapper);
         try command.beginCommandBuffer(&.{ .flags = .{ .one_time_submit = true } });
+        renderer.textures.?.record_uploads(command, frame.staging.handle, uploads);
+        try command.endCommandBuffer();
+    }
+
+    /// All that a frame does except its copies. Whatever is used here and may change is in `Said`
+    /// or in the memory of the frame.
+    fn record(
+        renderer: *const Renderer,
+        command: vk.CommandBufferProxy,
+        frame: *const FrameResources,
+        timed: ?u32,
+        target: Target,
+        background: scene.Color,
+    ) !void {
+        // Not for one time: it is sent again, always after its last frame ended.
+        try command.beginCommandBuffer(&.{});
         const query = (timed orelse 0) * timestamps_per_frame;
         const is_timed = renderer.queries != .null and timed != null;
         if (is_timed) {
             command.resetQueryPool(renderer.queries, query, timestamps_per_frame);
             command.writeTimestamp2(.{ .top_of_pipe = true }, renderer.queries, query);
         }
-        const textures = &renderer.textures.?;
-        textures.record_uploads(command, frame.staging.handle, content.uploads);
         prepare_target(command, target.image);
-        const count: u32 = @intCast(content.primitives.len);
-        renderer.record(command, frame, target, content.background, count);
+        renderer.record_shapes(command, frame, target, background);
         switch (target.after) {
             .copy_to => |buffer| copy_target(command, target, buffer),
             .present => prepare_present(command, target.image),
@@ -247,17 +317,14 @@ pub const Renderer = struct {
             command.writeTimestamp2(.{ .bottom_of_pipe = true }, renderer.queries, query + 1);
         }
         try command.endCommandBuffer();
-        try submit(renderer.device, command, target, frame.fence);
-        textures.is_ready = true;
     }
 
-    fn record(
+    fn record_shapes(
         renderer: *const Renderer,
         command: vk.CommandBufferProxy,
         frame: *const FrameResources,
         target: Target,
         background: scene.Color,
-        count: u32,
     ) void {
         const extent = target.size;
         command.beginRendering(&.{
@@ -288,15 +355,14 @@ pub const Renderer = struct {
             .max_depth = 1,
         }});
         command.setScissor(0, &.{area_of(extent)});
-        if (count > 0) {
-            const stage: vk.ShaderStageFlags = .{ .vertex = true };
-            command.pushConstants(renderer.layout, stage, 0, @sizeOf([4]f32), &constants);
-            command.bindVertexBuffers(0, &.{frame.instances.handle}, &.{0});
-            command.bindPipeline(.graphics, renderer.pipeline);
-            const sets = [_]vk.DescriptorSet{renderer.textures.?.set};
-            command.bindDescriptorSets(.graphics, renderer.layout, 0, &sets, null);
-            command.draw(4, count, 0, 0);
-        }
+        const stage: vk.ShaderStageFlags = .{ .vertex = true };
+        command.pushConstants(renderer.layout, stage, 0, @sizeOf([4]f32), &constants);
+        command.bindVertexBuffers(0, &.{frame.instances.handle}, &.{0});
+        command.bindPipeline(.graphics, renderer.pipeline);
+        const sets = [_]vk.DescriptorSet{renderer.textures.?.set};
+        command.bindDescriptorSets(.graphics, renderer.layout, 0, &sets, null);
+        const count_start = frame.instances.bytes.len - @sizeOf(Count);
+        command.drawIndirect(frame.instances.handle, count_start, 1, @sizeOf(Count));
         command.endRendering();
     }
 
@@ -340,9 +406,25 @@ pub const Renderer = struct {
     }
 };
 
+fn said_of(target: Target, background: scene.Color) Said {
+    return .{
+        .image = @backingInt(target.image),
+        .view = @backingInt(target.view),
+        .size = target.size,
+        .whole = target.whole orelse target.size,
+        .offset = target.offset,
+        .background = background,
+        .copy_to = switch (target.after) {
+            .copy_to => |buffer| @backingInt(buffer),
+            .present => null,
+        },
+    };
+}
+
+/// The commands go in order: what one copies, the next one sees.
 fn submit(
     device: *const Device,
-    command: vk.CommandBufferProxy,
+    commands: []const vk.CommandBuffer,
     target: Target,
     fence: vk.Fence,
 ) !void {
@@ -363,11 +445,15 @@ fn submit(
             semaphore_count = 1;
         },
     }
+    var infos: [2]vk.CommandBufferSubmitInfo = undefined;
+    for (commands, infos[0..commands.len]) |command, *info| {
+        info.* = .{ .command_buffer = command, .device_mask = 0 };
+    }
     try device.handle.queueSubmit2(device.queue, &.{.{
         .wait_semaphore_info_count = semaphore_count,
         .p_wait_semaphore_infos = @ptrCast(&wait),
-        .command_buffer_info_count = 1,
-        .p_command_buffer_infos = &.{.{ .command_buffer = command.handle, .device_mask = 0 }},
+        .command_buffer_info_count = @intCast(commands.len),
+        .p_command_buffer_infos = &infos,
         .signal_semaphore_info_count = semaphore_count,
         .p_signal_semaphore_infos = @ptrCast(&signal),
     }}, fence);

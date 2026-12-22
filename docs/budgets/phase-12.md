@@ -15,5 +15,6 @@ maintainer, with `zig build measure-long` for the first two.
 | The app of S6, memory | 149 MB in the table, and 17 MB were lists that nobody used yet | 132 MB | 149 MB, and no step slower | 126 MB in one round (ADR 0072). A letter took 0.38 ms and not 0.31, so it is measured again |
 | The app of S6, start | The pipeline while the first view is drawn: 45 ms and 34 ms at once | 178 ms | 213 ms, what the table has | Not official yet: 38 ms less in the best start, on a busy computer (ADR 0073) |
 | A light in the side bar of the app of S6, CPU | The window is written once and not counted before: 29 µs less | 57 µs | 86 µs, what it took on a busy computer | 29 µs, and 44 before in the same turns (ADR 0074) |
+| Telling the driver what a frame draws, CPU | Recorded once for each slot and image: 0 µs, and up to 5 µs more to send it | 5 µs | 25.7 µs with the mouse and 16.3 µs in a scroll, before | 0.2 µs and 0.1 µs, and 1.7 µs more to send it with the mouse (ADR 0076) |
 
 - The check takes the fastest of many tries, which hardly changes when the computer is busy.

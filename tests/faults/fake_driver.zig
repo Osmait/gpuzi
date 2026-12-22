@@ -265,7 +265,7 @@ const table = [_]Entry{
     does_nothing("vkCmdPushConstants", vk.PfnCmdPushConstants),
     .{ "vkCmdBindVertexBuffers", @ptrCast(&bind_buffers) },
     does_nothing("vkCmdBindPipeline", vk.PfnCmdBindPipeline),
-    does_nothing("vkCmdDraw", vk.PfnCmdDraw),
+    does_nothing("vkCmdDrawIndirect", vk.PfnCmdDrawIndirect),
     does_nothing("vkCmdCopyImageToBuffer", vk.PfnCmdCopyImageToBuffer),
 };
 
@@ -450,7 +450,10 @@ fn allocate_commands(
 ) callconv(vk.vulkan_call_conv) vk.Result {
     Driver.check_alive(info.command_pool, "vkAllocateCommandBuffers");
     const result = Driver.may_fail("vkAllocateCommandBuffers");
-    if (result == .success) out[0] = Driver.part_of(vk.CommandBuffer, info.command_pool);
+    if (result != .success) return result;
+    for (out[0..info.command_buffer_count]) |*command| {
+        command.* = Driver.part_of(vk.CommandBuffer, info.command_pool);
+    }
     return result;
 }
 
@@ -734,7 +737,9 @@ fn submit(
     Driver.check_alive(queue, name);
     Driver.check_alive(fence, name);
     for (list.?[0..count]) |info| {
-        Driver.check_alive(info.p_command_buffer_infos.?[0].command_buffer, name);
+        for (info.p_command_buffer_infos.?[0..info.command_buffer_info_count]) |commands| {
+            Driver.check_alive(commands.command_buffer, name);
+        }
         for (0..info.wait_semaphore_info_count) |index| {
             Driver.check_alive(info.p_wait_semaphore_infos.?[index].semaphore, name);
         }

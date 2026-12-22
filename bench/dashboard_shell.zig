@@ -268,46 +268,25 @@ pub const Topbar = struct {
 pub const Spinner = struct {
     const Context = gpuzi.Context(Spinner);
 
-    state: struct {
-        timer: gpuzi.Timer = .none,
-        started_ns: u64 = 0,
-        /// Of a turn.
-        part: f32 = 0,
-    } = .{},
+    /// When it started. Null while it rests.
+    state: struct { started_ns: ?u64 = null } = .{},
 
     const period_ns = std.time.ns_per_s;
     const radius = 6;
     const stops = 5;
 
     fn turn_on(spinner: *Spinner, context: *Context, is_on: bool) void {
-        const timers = context.timers();
-        if (is_on) {
-            // More often than any screen asks for a frame. The loop draws once for each of them.
-            spinner.state = .{
-                .timer = timers.every(
-                    context.on(.turn),
-                    2 * std.time.ns_per_ms,
-                ) catch unreachable,
-                .started_ns = timers.now_ns,
-            };
-        } else {
-            _ = timers.cancel(spinner.state.timer);
-            spinner.state = .{};
-        }
+        spinner.state.started_ns = if (is_on) context.now_ns() else null;
         context.notify();
     }
 
-    pub fn turn(spinner: *Spinner, context: *Context) void {
-        const passed = (context.timers().now_ns - spinner.state.started_ns) % period_ns;
-        spinner.state.part = @as(f32, @floatFromInt(passed)) / period_ns;
-        context.notify();
-    }
-
-    pub fn describe(spinner: *const Spinner, _: *const Context, builder: *Builder) !void {
+    pub fn describe(spinner: *const Spinner, context: *const Context, builder: *Builder) !void {
         try builder.open(.{ .style = .{ .grow = 1 } });
         defer builder.close();
-        if (spinner.state.timer == .none) return;
-        const angle = 2 * std.math.pi * spinner.state.part;
+        const started_ns = spinner.state.started_ns orelse return;
+        context.next_frame();
+        const passed = (context.now_ns() - started_ns) % period_ns;
+        const angle = 2 * std.math.pi * @as(f32, @floatFromInt(passed)) / period_ns;
         const sine = @sin(angle);
         const cosine = @cos(angle);
         const step = (24 - 2 * radius) / @as(f32, stops - 1);

@@ -478,9 +478,10 @@ pub const Window = struct {
     }
 
     /// Its images belong to the swapchain and end with it.
-    fn destroy_swapchain(window: *const Window, swapchain: *Swapchain) void {
+    fn destroy_swapchain(window: *Window, swapchain: *Swapchain) void {
         const handle = window.device.handle;
         for (swapchain.images[0..swapchain.image_count]) |image| {
+            if (window.renderer) |*renderer| renderer.forget_image(image.handle);
             handle.destroyFence(image.released, null);
             handle.destroySemaphore(image.rendered, null);
             handle.destroyImageView(image.view, null);

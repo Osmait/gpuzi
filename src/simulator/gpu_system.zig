@@ -2,7 +2,8 @@
 //! share no code with the schedule: each one only knows its own frames. Their messages arrive in
 //! any order, because Wayland does not promise that a frame it took had finished drawing.
 //!
-//! Each frame also shows some glyphs. `GlyphModel` looks after them.
+//! Each frame also shows some glyphs. `GlyphModel` looks after them. Its commands are kept as
+//! `gpu.KeptCommands` says, and here is what each one really draws.
 
 const std = @import("std");
 const stdx = @import("stdx");
@@ -23,6 +24,7 @@ pub const GpuSystem = struct {
         "destruction_is_bounded",
         "window_fits_in_its_image",
         "image_room_is_bounded",
+        "commands_say_the_frame",
     };
     pub const Event = union(enum) {
         draw: Text,
@@ -79,6 +81,8 @@ pub const GpuSystem = struct {
         asked_for_another_frame,
         shared_by_two_frames,
         glyphs_lost,
+        commands_sent_again,
+        commands_recorded_over_others,
     };
 
     /// Attempts in a row before saying that there is no device. Written here again on purpose.
@@ -96,6 +100,13 @@ pub const GpuSystem = struct {
     const frames_to_settle_max = 20;
     /// For a frame whose swapchain no longer exists.
     const gone = std.math.maxInt(u32);
+
+    /// In each swapchain. All together are more than the commands that a slot keeps.
+    const images_per_swapchain = 3;
+
+    /// What some commands draw, seen from the GPU. Two swapchains are never the same one here,
+    /// although the handles of their images are.
+    const Drawing = struct { swapchain_id: u64, image: u32, size: gpu.Size, red: u8 };
 
     const Frame = struct {
         slot: u32,
@@ -115,6 +126,11 @@ pub const GpuSystem = struct {
     frames: std.ArrayList(Frame) = .empty,
     /// The size of each swapchain that exists.
     swapchains: [gpu.swapchains_max]?gpu.Size = @splat(null),
+    /// Which one it is, of all that were created in this run.
+    swapchain_ids: [gpu.swapchains_max]u64 = @splat(0),
+    created_count: u64 = 0,
+    kept: [gpu.frames_in_flight]gpu.KeptCommands = @splat(.{}),
+    commands: [gpu.frames_in_flight][gpu.kept_commands_max]?Drawing = @splat(@splat(null)),
     newest: ?u32 = null,
     lost: bool = false,
     /// Since the GPU last finished a frame.
@@ -247,6 +263,8 @@ pub const GpuSystem = struct {
                 try system.check_room(request.size);
                 system.swapchains[request.index] = request.size;
                 system.newest = request.index;
+                system.created_count += 1;
+                system.swapchain_ids[request.index] = system.created_count;
                 system.schedule.swapchain_created(request.index);
                 system.note_retired(request.old);
                 // All of them but the new one.
@@ -259,6 +277,7 @@ pub const GpuSystem = struct {
                 if (!std.meta.eql(image, system.window)) system.note(.drew_on_larger_image);
                 // The app gave up, so this same frame is still to be drawn.
                 if (!try system.glyphs.draw(text, frame.slot)) return;
+                try system.send_commands(frame, text);
                 try system.frames.append(arena, .{
                     .slot = frame.slot,
                     .swapchain = frame.swapchain,
@@ -266,6 +285,46 @@ pub const GpuSystem = struct {
                 system.schedule.submitted(frame);
             },
         }
+    }
+
+    /// As `gpu.Renderer` does. What is sent has to draw this frame and no other.
+    fn send_commands(system: *GpuSystem, frame: gpu.Frame, text: Text) !void {
+        const image: u32 = @intCast(text.seed % images_per_swapchain);
+        const wanted: Drawing = .{
+            .swapchain_id = system.swapchain_ids[frame.swapchain],
+            .image = image,
+            .size = system.window,
+            // Seldom another one, as when the app gets dark.
+            .red = @intFromBool(text.seed % 16 == 0),
+        };
+        const handle = handle_of(frame.swapchain, image);
+        const said: gpu.SaidCommands = .{
+            .image = handle,
+            .view = handle,
+            .size = wanted.size,
+            .whole = system.swapchains[frame.swapchain].?,
+            .offset = .{ 0, 0 },
+            .background = .{ .red = wanted.red, .green = 0, .blue = 0, .alpha = 255 },
+            .copy_to = null,
+        };
+        const kept = &system.kept[frame.slot];
+        const choice = kept.choose(said);
+        const commands = &system.commands[frame.slot][choice.index];
+        if (choice.is_recorded) {
+            system.note(.commands_sent_again);
+        } else {
+            if (commands.* != null) system.note(.commands_recorded_over_others);
+            kept.start(choice.index);
+            commands.* = wanted;
+            kept.finish(choice.index, said);
+        }
+        if (!std.meta.eql(commands.*, wanted)) return error.CommandsOfAnotherFrame;
+        kept.note_sent(choice.index);
+    }
+
+    /// Vulkan gives the handles of what is gone to what comes.
+    fn handle_of(swapchain: u32, image: u32) u64 {
+        return @as(u64, swapchain) * images_per_swapchain + image + 1;
     }
 
     fn check_draw(system: *const GpuSystem, frame: gpu.Frame) !void {
@@ -307,6 +366,8 @@ pub const GpuSystem = struct {
         }
         system.swapchains = @splat(null);
         system.newest = null;
+        system.kept = @splat(.{});
+        system.commands = @splat(@splat(null));
     }
 
     fn recover(system: *GpuSystem, works: bool) !void {
@@ -432,6 +493,11 @@ pub const GpuSystem = struct {
             if (frame.in_use()) return error.SwapchainDestroyedInUse;
         }
         system.swapchains[index] = null;
+        for (&system.kept) |*kept| {
+            for (0..images_per_swapchain) |image| {
+                kept.forget_image(handle_of(index, @intCast(image)));
+            }
+        }
         // The index will be used again, and these frames belong to the one that is gone.
         for (system.frames.items) |*frame| {
             if (frame.swapchain == index) frame.swapchain = gone;
