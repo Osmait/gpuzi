@@ -1,0 +1,33 @@
+# Budget of phase 9: integration
+
+Written on 2026-12-21, before building it. On closing the phase, the last column gets the measurements.
+
+The load is the gallery of phase 6 in a window of 1280 x 800, with a screen reader that walks over all of
+it, and the editor of notes with a file dragged onto it. Every limit belongs to `Limits`, so an app can ask
+for less.
+
+| Resource | How it is worked out | Estimate | Limit | Measured |
+| --- | --- | --- | --- | --- |
+| Role, name and state of an element | A store of their own, as the keys have, because a node has no room left (384 B): a role, the states and where the name is, 32 B for each of 1,024 | 32 KiB | 1,024 elements in a window | |
+| D-Bus, a connection | A buffer to read and one to write, 64 KiB each. One for the session, and another for the bus of the screen readers, which is a different one | 256 KiB | A message that does not fit is refused, and the connection goes on | |
+| D-Bus, at rest | A socket more in the wait of the loop, and none if the app asks for nothing of this | 0 wakes per second | 0 | |
+| A screen reader, when there is none | One question at the start, whether one is on, and one signal if that changes | 0 per frame | 0 | |
+| A screen reader, a question | It is answered from the frame that the user sees, without a copy of the tree | Below 0.05 ms | 0.5 ms, and 64 answers in one turn of the loop | |
+| A screen reader, news | What has the focus, its value and its text, compared after a frame | 1 message for each change | 64 in one frame; more than that are one "all of it changed" | |
+| A dialog to open or save | One request that waits for its answer, and the paths that come back | 64 KiB | 1 for each window, 256 paths | |
+| Light or dark | One question at the start and a signal when it changes | 1 event for each change | 0 at rest | |
+| A notification | Its title, its body and its buttons, until it is answered or closed | 1 KiB | 16 that wait | |
+| Dragging between apps | The offer, its kinds and the paths, read as the clipboard does | 64 KiB | 1 drag at a time | |
+| A picture in the clipboard | It is read as a PNG into the room of the images, and written as one | The size of the picture | What `Limits` gives the images | |
+| Touch | A finger has where it started, where it is and what it holds: 32 B x 10 | 320 B | 10 fingers | |
+| A finger that scrolls, CPU | As a step of the wheel, 0.27 ms in phase 7 | Below 0.3 ms | 1 ms | |
+| Our memory after `init` | Nothing is reserved later | 0 B | 0 B | |
+
+- The plan said that elements have a role, a name and a state since phase 4. They do not: there is nothing
+  of it in the code. It is the first piece of this phase, because the rest of the screen reader needs it.
+- D-Bus is a socket and a format of messages. A client of our own needs no new dependency; one with
+  `libdbus` would. It is decided in an ADR before its code.
+- What is not known yet: how many questions Orca asks when a window opens, which Orca expects of a text that
+  is edited, and whether what writes a PNG can be as small as what reads it. Each one is tried before the
+  code that depends on it.
+- To close the phase [G9.1], Orca has to be installed, and a person has to hear it.

@@ -389,7 +389,8 @@ play with from start to end, and then the details.
 
 Notes:
 
-- Role, name and accessible state are in the API from phase 4, although AT-SPI arrives in phase 9.
+- Role, name and accessible state were meant to be in the API from phase 4. They were left out, and
+  come with AT-SPI in phase 9.
 - Layer-shell in 0.1 is a single surface. If it delays the search tool, it moves to 0.2.
 - Dead keys are in 0.1 because "á" cannot be typed without them. xkbcommon resolves them.
 - Hot reload compares the fingerprint of the structs but does not trust it alone: it requires an ABI
@@ -450,7 +451,7 @@ what the public interface has (ADR 0042).
 
 What an app shares with the rest of the desktop.
 
-- **Screen readers [U18].** AT-SPI, with the roles, names and states that elements have since phase 4.
+- **Screen readers [U18].** AT-SPI, and the role, the name and the state of each element that it needs.
 - **Portals [U19].** The dialogs to open and save files, opening a link, and the light or dark preference.
 - **Drag and drop between apps [U8].**
 - **Notifications [U20].**
