@@ -5,6 +5,7 @@
 
 pub const Arrival = @import("message.zig").Arrival;
 pub const Button = @import("input.zig").Button;
+pub const Asked = @import("event.zig").Asked;
 pub const Bus = @import("bus/bus.zig").Bus;
 pub const BusHead = @import("bus/envelope.zig").Head;
 pub const BusMessage = @import("bus/envelope.zig").Message;
@@ -48,6 +49,7 @@ pub const Selection = @import("clipboard.zig").Selection;
 pub const Size = @import("event.zig").Size;
 pub const Sources = @import("sources.zig").Sources;
 pub const Wanted = @import("event.zig").Wanted;
+pub const Voice = @import("voice.zig").Voice;
 pub const WaylandWindow = @import("wayland.zig").WaylandWindow;
 pub const Writing = @import("writing.zig").Writing;
 pub const channels_max = @import("message.zig").channels_max;
@@ -77,6 +79,7 @@ test {
     _ = @import("layer.zig");
     _ = @import("message.zig");
     _ = @import("sources.zig");
+    _ = @import("voice.zig");
     _ = @import("wall_clock.zig");
     _ = @import("wayland.zig");
     _ = @import("wayland_clipboard.zig");

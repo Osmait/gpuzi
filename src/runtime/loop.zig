@@ -108,6 +108,11 @@ pub const View = struct {
     /// Called when the app starts to run, with what opens, closes and controls its windows. Null
     /// for an app that does none of it.
     windows: ?*const fn (*anyopaque, Opener) void = null,
+    /// Called at the end of each turn, for who does not see the windows: what changed is told, and
+    /// what was asked is answered. What it asks to be done goes through the queue.
+    speak: ?*const fn (*anyopaque, *platform.EventQueue) void = null,
+    /// Does it.
+    asked: ?*const fn (*anyopaque, platform.Asked) Reaction = null,
 };
 
 /// Opens and closes the windows after the first one, for whoever runs the app (ADR 0041).
@@ -121,6 +126,10 @@ pub const Opener = struct {
     control: *const fn (*anyopaque, u8, stdx.WindowCommand) void,
     /// How other programs name a window, to put a dialog over it. Empty when they cannot.
     name: *const fn (*anyopaque, u8) []const u8,
+    /// Of the first window. The others said theirs.
+    title: []const u8 = "",
+    /// Somebody may be looking at the windows, so a screen reader may be listening too.
+    is_on_desktop: bool = false,
 };
 
 pub const WindowOptions = struct {
@@ -280,6 +289,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             try loop.window.wait(loop.patience(view));
             const shown = try loop.turn(view);
             if (loop.recording) |recording| recording.end_turn(shown);
+            if (view.speak) |speak| if (!loop.closing) speak(view.context, loop.queue);
             // What is left may say that another field has the focus.
             if (loop.closing or loop.queue.count > 0) return;
             const focused = loop.input.focus_window;
@@ -405,6 +415,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     const hear = view.desktop orelse return;
                     _ = loop.react(view, hear(view.context, news));
                 },
+                .asked => |asked| if (view.asked) |hear| {
+                    _ = loop.react(view, hear(view.context, asked));
+                },
                 .time_passed => {},
             }
         }
@@ -435,6 +448,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             switch (input) {
                 .pointer_entered => loop.input.pointer_window = window,
                 .focus_gained => loop.input.focus_window = window,
+                .finger_pressed => loop.input.finger_window = window,
                 else => {},
             }
             const receive = view.input orelse return;

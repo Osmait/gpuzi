@@ -1,0 +1,90 @@
+//! What a finger means (ADR 0055). It scrolls what it moves over, and taps when it goes up where it
+//! came down. Over something that can be dragged, it is as the left button from the start.
+
+const std = @import("std");
+const platform = @import("platform");
+const InputEvent = @import("loop.zig").InputEvent;
+const Ui = @import("ui.zig").Ui;
+
+pub const Finger = struct {
+    /// Where it came down, and where it is.
+    start: platform.Point = .{ .x = 0, .y = 0 },
+    last: platform.Point = .{ .x = 0, .y = 0 },
+    does: Does = .nothing,
+
+    const Does = enum {
+        /// It is up, or it only closed something.
+        nothing,
+        /// Down, and nobody knows yet for what.
+        taps,
+        scrolls,
+        drags,
+    };
+
+    /// A finger is never still. Nearer than this it has not moved.
+    pub const slop = 8;
+
+    pub fn hear(finger: *Finger, ui: *Ui, event: InputEvent) void {
+        switch (event.input) {
+            .finger_pressed => |point| finger.press(ui, event, point),
+            .finger_moved => |point| finger.move(ui, point),
+            .finger_released => {
+                switch (finger.does) {
+                    .nothing, .scrolls => {},
+                    .taps => {
+                        const state = as_pointer(event.state, finger.start);
+                        ui.press_left(with_state(event, &state));
+                        ui.let_go(&state);
+                    },
+                    .drags => ui.let_go(&as_pointer(event.state, finger.last)),
+                }
+                finger.does = .nothing;
+            },
+            .finger_cancelled => {
+                if (finger.does == .drags) ui.hold_nothing();
+                finger.does = .nothing;
+            },
+            else => unreachable,
+        }
+    }
+
+    fn press(finger: *Finger, ui: *Ui, event: InputEvent, point: platform.Point) void {
+        finger.* = .{ .start = point, .last = point };
+        // The mouse holds something, and there is only one thing to hold.
+        if (event.state.holds_button(.left)) return;
+        const state = as_pointer(event.state, point);
+        if (ui.close_floats(&state)) return;
+        finger.does = if (ui.takes_hold(point)) .drags else .taps;
+        if (finger.does == .drags) ui.press_left(with_state(event, &state));
+    }
+
+    fn move(finger: *Finger, ui: *Ui, point: platform.Point) void {
+        if (finger.does == .drags) ui.move_held(point);
+        const is_away = @abs(point.x - finger.start.x) > slop or
+            @abs(point.y - finger.start.y) > slop;
+        if (finger.does == .taps and is_away) finger.does = .scrolls;
+        if (finger.does == .taps) return;
+        if (finger.does == .scrolls) {
+            // What is under the finger stays under it, so it goes the other way than a wheel.
+            const at = finger.start;
+            ui.here().scroll(at.x, at.y, .{
+                .x = finger.last.x - point.x,
+                .y = finger.last.y - point.y,
+            });
+        }
+        finger.last = point;
+    }
+
+    /// As if the mouse were there.
+    fn as_pointer(state: *const platform.InputState, point: platform.Point) platform.InputState {
+        var result = state.*;
+        result.pointer = point;
+        return result;
+    }
+
+    fn with_state(event: InputEvent, state: *const platform.InputState) InputEvent {
+        var result = event;
+        result.state = state;
+        return result;
+    }
+};

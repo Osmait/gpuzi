@@ -501,7 +501,8 @@ pub const OutsideSystem = struct {
                 const input: platform.Input = .{ .key_pressed = .{ .key = key } };
                 app.queue.push(app.window.now_ns, .{ .input = input });
                 // Each kind of event that keeps a place has one, so the keys fill only the rest.
-                if (app.queue.count + 9 > app.queue.entries.len) system.note(.queue_was_full);
+                const kept = platform.EventQueue.events_min;
+                if (app.queue.count + kept > app.queue.entries.len) system.note(.queue_was_full);
             },
             .turn => |piece| try system.turn(piece),
             .settle => try system.settle(),

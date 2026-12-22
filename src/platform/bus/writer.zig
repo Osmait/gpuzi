@@ -52,6 +52,18 @@ pub const Writer = struct {
         writer.number(u8, 0);
     }
 
+    /// Bytes of the app, which may be no text: what is none is written as the sign for that.
+    pub fn text(writer: *Writer, bytes: []const u8) void {
+        writer.number(u32, 0);
+        const start = writer.size;
+        var letters: stdx.Letters = .{ .bytes = bytes };
+        while (letters.next()) |letter| {
+            @memcpy(writer.add(@intCast(letter.bytes.len)) orelse return, letter.bytes);
+        }
+        std.mem.writeInt(u32, writer.room[start - 4 ..][0..4], writer.size - start, .little);
+        writer.number(u8, 0);
+    }
+
     pub fn path(writer: *Writer, bytes: []const u8) void {
         assert(is_path(bytes));
         writer.string(bytes);

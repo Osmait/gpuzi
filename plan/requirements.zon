@@ -411,12 +411,7 @@
             "golden.svg",
             "faults.svg",
         } } },
-        .{ .id = "U18", .verification = .{ .pending = .{
-            .phase = 9,
-            .checks = .{
-                "accessibility.gallery",
-            },
-        } } },
+        .{ .id = "U18", .verification = .{ .automatic = .{"accessibility.gallery"} } },
         .{ .id = "U19", .verification = .{ .automatic = .{"portals.dialogs"} } },
         .{ .id = "U20", .verification = .{ .automatic = .{"portals.notifications"} } },
         .{ .id = "U21", .verification = .{ .pending = .{
@@ -425,11 +420,8 @@
                 "clipboard.pictures",
             },
         } } },
-        .{ .id = "U22", .verification = .{ .pending = .{
-            .phase = 9,
-            .checks = .{
-                "test.runtime.touch: a finger clicks, scrolls and drags",
-            },
+        .{ .id = "U22", .verification = .{ .automatic = .{
+            "test.runtime.touch: a finger clicks, scrolls and drags",
         } } },
 
         // The open-source project.

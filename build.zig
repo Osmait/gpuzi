@@ -53,6 +53,7 @@ pub fn build(b: *std.Build) void {
     harness.add_text_area();
     harness.add_used_examples();
     harness.add_portals();
+    harness.add_accessibility();
     harness.add_windows();
     harness.add_taffy();
     harness.add_unicode();
@@ -844,15 +845,51 @@ const Harness = struct {
                 .module = harness.create_module(b.path("tools/ledger.zig"), .safe, &.{}),
             },
         });
-        for (imports) |layer| if (std.mem.eql(u8, layer.name, "platform")) {
-            module.addImport(layer.name, layer.module);
-        };
+        harness.add_far_end(module, imports);
         const program = b.addExecutable(.{ .name = "portals-check", .root_module = module });
         const check = run_here(b, program);
         check.addArg("--ledger");
         harness.record(check.addOutputFileArg("portals"));
         const help = "Ask a desktop of our own for files, links and notices";
         b.step("portals-check", help).dependOn(&check.step);
+    }
+
+    /// For a check that is the other end of a bus of the app.
+    fn add_far_end(harness: *Harness, module: *Module, imports: []const Module.Import) void {
+        const platform = for (imports) |layer| {
+            if (std.mem.eql(u8, layer.name, "platform")) break layer.module;
+        } else unreachable;
+        module.addImport("platform", platform);
+        const far_end = harness.b.path("tests/far_end.zig");
+        module.addImport("far_end", harness.create_module(far_end, .safe, &.{
+            .{ .name = "platform", .module = platform },
+        }));
+    }
+
+    /// The gallery, read and used by a screen reader of our own (U18).
+    fn add_accessibility(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const gpuzi = harness.create_public(.safe, imports);
+        const with_gpuzi: []const Module.Import = &.{.{ .name = "gpuzi", .module = gpuzi }};
+        const view = b.path("examples/gallery_view.zig");
+        const stage = b.path("tests/stage.zig");
+        const ledger = b.path("tools/ledger.zig");
+        const check_file = b.path("tests/accessibility/accessibility.zig");
+        const module = harness.create_module(check_file, .safe, &.{
+            .{ .name = "gpuzi", .module = gpuzi },
+            .{ .name = "gallery_view", .module = harness.create_module(view, .safe, with_gpuzi) },
+            .{ .name = "stage", .module = harness.create_module(stage, .safe, with_gpuzi) },
+            .{ .name = "ledger", .module = harness.create_module(ledger, .safe, &.{}) },
+        });
+        share_test_fonts(module, imports);
+        harness.add_far_end(module, imports);
+        const program = b.addExecutable(.{ .name = "accessibility-check", .root_module = module });
+        const check = run_here(b, program);
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("accessibility"));
+        const help = "Read and use the gallery as a screen reader does";
+        b.step("accessibility-check", help).dependOn(&check.step);
     }
 
     fn create_golden(harness: *Harness, optimize: Optimize) *Module {

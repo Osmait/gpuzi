@@ -1,10 +1,11 @@
-//! What a person does with the pointer and the keyboard, and what is held at each moment. Nothing
-//! here waits or stores, so the simulator can drive it alone.
+//! What a person does with the pointer, a finger and the keyboard, and what is held at each moment.
+//! Nothing here waits or stores, so the simulator can drive it alone.
 //!
 //! The outside may say anything: a release without a press, a place that is not a number. `accept`
 //! turns it into something that follows the rules below, or into nothing.
 //!
 //! - The pointer enters before it moves, scrolls or presses. The focus comes before the keys.
+//! - A finger comes down before it moves or goes up, and there is one at most.
 //! - What is held is not pressed again, and only what is held is released.
 //! - `pointer_left` ends every button, `focus_lost` every key, and `reset` both. No release
 //!   follows, because letting go somewhere else is not a click.
@@ -98,6 +99,13 @@ pub const Input = union(enum) {
     button_released: Button,
     /// How far, not where. Positive is down and to the right.
     scrolled: Point,
+    /// A finger on the screen. It is no pointer: before it comes down nobody knows where it is, and
+    /// after it goes up it is nowhere.
+    finger_pressed: Point,
+    finger_moved: Point,
+    finger_released,
+    /// It went up, or not, and nothing that it began is meant.
+    finger_cancelled,
     focus_gained,
     focus_lost,
     key_pressed: KeyPress,
@@ -116,7 +124,7 @@ pub const Input = union(enum) {
     /// next frame has where they are by then.
     pub fn wants_answer(input: Input) bool {
         return switch (input) {
-            .button_pressed, .button_released => true,
+            .button_pressed, .button_released, .finger_pressed, .finger_released => true,
             .key_pressed, .key_released, .text_written => true,
             else => false,
         };
@@ -126,6 +134,10 @@ pub const Input = union(enum) {
 pub const InputState = struct {
     /// Null while the pointer is somewhere else.
     pointer: ?Point = null,
+    /// Null while there is none on the screen.
+    finger: ?Point = null,
+    /// Where it came down. It is of that window until it goes up.
+    finger_window: u8 = 0,
     focused: bool = false,
     /// Which window of the app the pointer is in, and which one has the focus. Each one is in
     /// one window at most, as the compositor says.
@@ -133,7 +145,7 @@ pub const InputState = struct {
     focus_window: u8 = 0,
     buttons: std.StaticBitSet(button_count) = .empty,
     keys: std.StaticBitSet(key_count) = .empty,
-    /// How many buttons and keys are held. Each one will need a release.
+    /// How many buttons and keys are held, and the finger. Each one will need a release.
     held_count: u32 = 0,
     /// Held while the app has the focus, as the keyboard said last. A click with ctrl is a press
     /// with them.
@@ -158,6 +170,15 @@ pub const InputState = struct {
                 if (state.buttons.isSet(index)) return null;
             },
             .button_released => |button| if (!state.holds_button(button)) return null,
+            .finger_pressed => |place| {
+                if (state.finger != null) return null;
+                return .{ .finger_pressed = bounded(place) orelse return null };
+            },
+            .finger_moved => |place| {
+                if (state.finger == null) return null;
+                return .{ .finger_moved = bounded(place) orelse return null };
+            },
+            .finger_released, .finger_cancelled => if (state.finger == null) return null,
             .focus_gained => if (state.focused) return null,
             .focus_lost => if (!state.focused) return null,
             .key_pressed => |press| {
@@ -211,6 +232,20 @@ pub const InputState = struct {
                 state.held_count -= 1;
             },
             .scrolled => assert(state.pointer != null),
+            .finger_pressed => |point| {
+                assert(state.finger == null);
+                state.finger = point;
+                state.held_count += 1;
+            },
+            .finger_moved => |point| {
+                assert(state.finger != null);
+                state.finger = point;
+            },
+            .finger_released, .finger_cancelled => {
+                assert(state.finger != null);
+                state.finger = null;
+                state.held_count -= 1;
+            },
             .focus_gained => state.focused = true,
             .focus_lost => {
                 state.focused = false;
@@ -304,6 +339,20 @@ test "input: modifiers are held only with the focus, and are news only when they
     try std.testing.expectEqual(stdx.Modifiers{}, state.modifiers);
     const reset = state.accept(.{ .reset = .{ .modifiers = .{ .shift = true } } }).?;
     try std.testing.expectEqual(stdx.Modifiers{}, reset.reset.modifiers);
+}
+
+test "input: one finger, which comes down, moves and goes up" {
+    var state: InputState = .{};
+    try std.testing.expectEqual(null, state.accept(.{ .finger_moved = origin }));
+    try std.testing.expectEqual(null, state.accept(.finger_released));
+    const nowhere: Point = .{ .x = std.math.inf(f32), .y = 0 };
+    try std.testing.expectEqual(null, state.accept(.{ .finger_pressed = nowhere }));
+    state.apply(state.accept(.{ .finger_pressed = origin }).?);
+    try std.testing.expectEqual(null, state.accept(.{ .finger_pressed = origin }));
+    try std.testing.expectEqual(1, state.held_count);
+    state.apply(state.accept(.finger_cancelled).?);
+    try std.testing.expectEqual(0, state.held_count);
+    try std.testing.expectEqual(null, state.accept(.finger_released));
 }
 
 test "input: what makes no sense becomes nothing" {

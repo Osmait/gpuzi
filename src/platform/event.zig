@@ -64,8 +64,24 @@ pub const Event = union(enum) {
     time_of_day: u64,
     /// Of what the app asked the desktop for, or of what the person prefers in all of it.
     desktop: DesktopNews,
+    /// What somebody who does not see the window asked to do in it.
+    asked: Asked,
     /// Nothing happened but the time, which may be what a timer waits for.
     time_passed,
+};
+
+/// Something that a screen reader does in place of the person (ADR 0054).
+pub const Asked = struct {
+    window: u8,
+    what: What,
+    /// What it is done to, as `core.Thing` names it.
+    node: u32,
+    made: u64,
+    /// Of a text, in bytes. A caret has only the first.
+    start: u32 = 0,
+    end: u32 = 0,
+
+    pub const What = enum(u8) { click, focus, caret, select };
 };
 
 /// How many windows an app may have (ADR 0041).
@@ -94,6 +110,7 @@ const Single = enum {
     clipboard,
     composed,
     reset,
+    asked,
     /// The rest have a room only when the app asks for them.
     time_of_day,
     desktop,
@@ -108,7 +125,7 @@ const Single = enum {
         return @fromBackingInt(@intCast(@backingInt(Single.end_0) + channel));
     }
 };
-const single_count = 6;
+const single_count = 7;
 
 /// What an app wants to hear besides its first window. Anything else is dropped.
 pub const Wanted = struct {
@@ -212,6 +229,9 @@ pub const EventQueue = struct {
             .desktop => |news| if (queue.wanted.desktop) {
                 queue.push_single(.desktop, .{ .desktop = news });
             },
+            .asked => |asked| if (asked.window < queue.wanted.windows) {
+                queue.push_single(.asked, .{ .asked = asked });
+            },
             // Whoever has a timer asks again, so this one does not need a room of its own.
             .time_passed => if (queue.count + 1 + queue.room_reserved() <= queue.entries.len) {
                 _ = queue.append(.time_passed);
@@ -245,6 +265,11 @@ pub const EventQueue = struct {
     /// Whether news of the desktop wait in here. Others would take their place.
     pub fn has_desktop(queue: *const EventQueue) bool {
         return queue.singles.get(.desktop) != null;
+    }
+
+    /// Whether something that a screen reader asked for waits in here. Another would replace it.
+    pub fn has_asked(queue: *const EventQueue) bool {
+        return queue.singles.get(.asked) != null;
     }
 
     /// Replaces the one that waits. It keeps its place, as nobody saw what came after it.
@@ -296,6 +321,7 @@ pub const EventQueue = struct {
         switch (input) {
             .pointer_entered => state.pointer_window = window,
             .focus_gained => state.focus_window = window,
+            .finger_pressed => state.finger_window = window,
             else => {},
         }
         queue.push_input(input);
@@ -351,11 +377,11 @@ pub const EventQueue = struct {
     /// Only two moves with nothing between them. Across a button, a key or the wheel the order
     /// would change, and a click would land somewhere else.
     fn merge_move(queue: *EventQueue, input: Input) bool {
-        if (input != .pointer_moved) return false;
+        if (input != .pointer_moved and input != .finger_moved) return false;
         if (queue.count == 0) return false;
         const last = &queue.entries[queue.index_of(queue.count - 1)];
         if (last.event != .input) return false;
-        if (last.event.input != .pointer_moved) return false;
+        if (std.meta.activeTag(last.event.input) != std.meta.activeTag(input)) return false;
         // In the same window: moving to another one leaves this one first.
         last.* = .{
             .time_ns = queue.time_last_ns,
@@ -378,6 +404,7 @@ pub const EventQueue = struct {
             .focused = state.focused,
             .pointer_window = state.pointer_window,
             .focus_window = state.focus_window,
+            .finger_window = state.finger_window,
             .modifiers = state.modifiers,
         };
         queue.push_single(.reset, .{ .input = .{ .reset = .{
@@ -405,7 +432,7 @@ pub const EventQueue = struct {
 
     fn keeps_room(queue: *const EventQueue, single: Single) bool {
         return switch (single) {
-            .clipboard, .composed, .reset => true,
+            .clipboard, .composed, .reset, .asked => true,
             .time_of_day => queue.wanted.time_of_day,
             .desktop => queue.wanted.desktop,
             else => @backingInt(single) - @backingInt(Single.end_0) < queue.wanted.channels,
@@ -433,10 +460,13 @@ pub const EventQueue = struct {
             .input => |input| switch (input) {
                 .pointer_entered, .pointer_moved, .pointer_left => state.pointer_window,
                 .button_pressed, .button_released, .scrolled => state.pointer_window,
+                .finger_pressed, .finger_moved => state.finger_window,
+                .finger_released, .finger_cancelled => state.finger_window,
                 .reset => |reset| reset.focus_window,
                 else => state.focus_window,
             },
             .composed => state.focus_window,
+            .asked => |asked| asked.window,
             else => 0,
         };
     }
@@ -514,10 +544,10 @@ test "event queue: moves merge, but never across a button" {
 }
 
 test "event queue: exactly full, one too many, and the room that was kept" {
-    var queue: EventQueue = try .init(std.testing.allocator, 14);
+    var queue: EventQueue = try .init(std.testing.allocator, 15);
     defer queue.deinit(std.testing.allocator);
     queue.push(0, .{ .input = .focus_gained });
-    // 14 = 6 single events + 1 for the focus + 3 keys that go down and up, and one place left.
+    // 15 = 7 single events + 1 for the focus + 3 keys that go down and up, and one place left.
     for (1..4) |code| queue.push(0, key_event(@intCast(code), .down));
     try std.testing.expectEqual(4, queue.count);
     queue.push(0, key_event(4, .down));
@@ -547,7 +577,7 @@ test "event queue: exactly full, one too many, and the room that was kept" {
 }
 
 test "event queue: a release always fits" {
-    var queue: EventQueue = try .init(std.testing.allocator, 16);
+    var queue: EventQueue = try .init(std.testing.allocator, 17);
     defer queue.deinit(std.testing.allocator);
     queue.push(0, .{ .input = .focus_gained });
     for (1..5) |code| queue.push(0, key_event(@intCast(code), .down));
@@ -618,11 +648,11 @@ test "event queue: lines have a share, and one too many is told once" {
 }
 
 test "event queue: the end of a channel always fits, and nothing undoes it" {
-    var queue: EventQueue = try .init(std.testing.allocator, 17);
+    var queue: EventQueue = try .init(std.testing.allocator, 18);
     defer queue.deinit(std.testing.allocator);
     queue.want(.{ .channels = 1 });
     queue.push(0, .{ .input = .focus_gained });
-    // Places for a press and its release, until only the eight that are kept are left.
+    // Places for a press and its release, until only the nine that are kept are left.
     for (1..5) |code| queue.push(0, key_event(@intCast(code), .down));
     try std.testing.expectEqual(null, queue.singles.get(.reset));
     try std.testing.expect(!queue.has_room_for_line(0));

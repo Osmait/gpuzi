@@ -15,7 +15,10 @@ const elements = @import("elements");
 const AppFonts = @import("app_fonts.zig").AppFonts;
 const FontOptions = @import("app_fonts.zig").Options;
 const ink = @import("ink.zig");
+const Finger = @import("finger.zig").Finger;
 const loop_zig = @import("loop.zig");
+const ScreenReader = @import("screen_reader.zig").ScreenReader;
+const Seen = @import("atspi/answers.zig").Seen;
 const Images = @import("images.zig").Images;
 const InputEvent = loop_zig.InputEvent;
 const Reaction = loop_zig.Reaction;
@@ -74,6 +77,16 @@ pub const Ui = struct {
     float_counts: [windows_max]u32 = @splat(0),
     last_press: LastPress = .{},
     clipboard: ?platform.Clipboard = null,
+    /// The one on the screen, and what it is doing.
+    finger: Finger = .{},
+    /// Null when no screen reader may read the app.
+    reader: ?ScreenReader,
+    /// Of the windows, for who does not see them.
+    titles: [windows_max][]const u8 = @splat(""),
+    /// Drawn since it opened.
+    is_shown: [windows_max]bool = @splat(false),
+    /// The window that has the focus now, if one of them has it.
+    active: ?u8 = null,
 
     pub const Options = struct {
         /// Every type of entity with how many may live at the same time.
@@ -136,6 +149,8 @@ pub const Ui = struct {
         errdefer sources.deinit(allocator);
         var images: Images = try .init(allocator, options.images);
         errdefer images.deinit(allocator);
+        var reader: ?ScreenReader = if (sources.voice != null) try .init(allocator) else null;
+        errdefer if (reader) |*some| some.deinit(allocator);
         const fonts = if (options.fonts) |wanted| try create_fonts(allocator, wanted) else null;
         if (fonts) |some| {
             frame.text_maker = some.text_maker();
@@ -150,6 +165,7 @@ pub const Ui = struct {
             .fonts = fonts,
             .images = images,
             .sources = sources,
+            .reader = reader,
             .shortcuts = options.shortcuts,
             .on_refusal = options.on_refusal,
         };
@@ -166,6 +182,7 @@ pub const Ui = struct {
         ui.frame.deinit(allocator);
         for (&ui.others) |*other| if (other.*) |*some| some.deinit(allocator);
         ui.images.deinit(allocator);
+        if (ui.reader) |*reader| reader.deinit(allocator);
         if (ui.fonts) |fonts| {
             fonts.deinit(allocator);
             allocator.destroy(fonts);
@@ -219,7 +236,7 @@ pub const Ui = struct {
     }
 
     /// The frame of the window that is being handled now.
-    fn here(ui: *Ui) *core.Frame {
+    pub fn here(ui: *Ui) *core.Frame {
         return ui.frame_of(ui.at);
     }
 
@@ -273,12 +290,98 @@ pub const Ui = struct {
             .changed = &changed,
             .closed = &closed,
             .windows = &take_opener,
+            .speak = &speak,
+            .asked = &do_asked,
         };
     }
 
     fn take_opener(context: *anyopaque, opener: loop_zig.Opener) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.opener = opener;
+        ui.titles[0] = opener.title;
+        // A test that wants to be heard says where.
+        if (ui.sources.voice) |*voice| {
+            if (opener.is_on_desktop or voice.address != null) voice.start();
+        }
+    }
+
+    fn speak(context: *anyopaque, queue: *platform.EventQueue) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        const reader = if (ui.reader) |*some| some else return;
+        const voice = &ui.sources.voice.?;
+        reader.speak(voice, .{
+            .name = if (voice.name.len > 0) voice.name else ui.titles[0],
+            .active = ui.active,
+            .context = ui,
+            .see = &see,
+        }, queue);
+    }
+
+    /// A window as it is now, also when what changed was not drawn yet: then it is laid out in a
+    /// frame that nobody sees, and the next one shows it.
+    fn see(context: *anyopaque, window: u8) ?Seen {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        if (!ui.is_shown[window]) return null;
+        const frame = ui.frame_of(window);
+        if (frame.root == null or frame.tree.root == layout.none) return null;
+        const reading = ui.read(window) orelse laid_out: {
+            switch (frame.build(ui.store.source())) {
+                .prepared => |number| assert(frame.discard(number)),
+                .nothing => {},
+                .refused => |refusal| {
+                    ui.on_refusal(refusal);
+                    return null;
+                },
+            }
+            break :laid_out ui.read(window) orelse return null;
+        };
+        // One without a title is the app.
+        const title = ui.titles[window];
+        const name = ui.sources.voice.?.name;
+        return .{ .reading = reading, .title = if (title.len > 0) title else name };
+    }
+
+    /// What a screen reader does in place of the person. The thing may be gone already.
+    fn do_asked(context: *anyopaque, asked: platform.Asked) Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        const seen = see(ui, asked.window) orelse return .same;
+        const reading = &seen.reading;
+        const thing: core.Thing = .{ .node = asked.node, .made = asked.made };
+        if (!reading.has(thing)) return .same;
+        ui.at = asked.window;
+        const id = reading.id(thing);
+        const takes_focus = reading.access(thing).states.takes_focus;
+        const click = reading.click(thing);
+        const pointed = reading.pointed(thing);
+        // From here on the window may change, and what was read of it is over.
+        if (asked.what != .click and takes_focus) ui.here().ask_focus(id.?);
+        switch (asked.what) {
+            .click => if (click) |handler| {
+                _ = ui.store.dispatch(handler);
+            },
+            .focus => {},
+            .caret, .select => if (pointed) |handler| {
+                ui.put_caret(handler, asked.start, .press);
+                if (asked.what == .select) ui.put_caret(handler, asked.end, .drag);
+            },
+        }
+        return ui.look();
+    }
+
+    fn put_caret(ui: *Ui, handler: core.Handler, offset: u32, what: core.Pointed.What) void {
+        var told = handler;
+        const pointed: core.Pointed = .{
+            .offset = offset,
+            .what = what,
+            .extends = what == .drag,
+        };
+        told.argument = @bitCast(pointed);
+        _ = ui.store.dispatch(told);
+    }
+
+    /// Somebody who listens has to be told of the windows again.
+    fn is_news(ui: *Ui) void {
+        if (ui.reader) |*reader| reader.is_late = true;
     }
 
     /// What the app asked of its windows. A window that cannot open is told as a warning, and the
@@ -290,6 +393,7 @@ pub const Ui = struct {
                 assert(window < windows_max);
                 assert(ui.others[window - 1] != null);
                 ui.frame_of(window).set_root(open.root);
+                ui.titles[window] = open.asked.title;
                 const opener = ui.opener orelse continue;
                 const asked = open.asked;
                 const size: platform.Size = .{ .width = asked.width, .height = asked.height };
@@ -307,6 +411,8 @@ pub const Ui = struct {
             .close => |window| {
                 ui.on_its_way[window] = null;
                 ui.float_counts[window] = 0;
+                ui.is_shown[window] = false;
+                ui.is_news();
                 const opener = ui.opener orelse continue;
                 opener.close(opener.context, window);
             },
@@ -329,6 +435,8 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.on_its_way[window] = null;
         ui.float_counts[window] = 0;
+        ui.is_shown[window] = false;
+        ui.is_news();
         const listener = ui.close_listeners[window] orelse return .same;
         _ = ui.store.dispatch(listener);
         return ui.look();
@@ -389,6 +497,8 @@ pub const Ui = struct {
     ) error{SceneFull}!Wish {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const window = drawn.window;
+        ui.is_shown[window] = true;
+        ui.is_news();
         const frame = ui.frame_of(window);
         const scale = scale_of(drawn.geometry);
         frame.pixels_per_unit = scale;
@@ -703,6 +813,9 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.at = event.window;
         ui.focus_window = event.state.focus_window;
+        const active: ?u8 = if (event.state.focused) event.state.focus_window else null;
+        if (ui.active != active) ui.is_news();
+        ui.active = active;
         ui.store.modifiers = event.state.modifiers;
         ui.store.window_state = ui.window_states[event.window];
         defer ui.store.modifiers = .{};
@@ -714,38 +827,15 @@ pub const Ui = struct {
                 if (ui.close_floats(event.state)) return ui.look();
                 if (button == .left) ui.press_left(event) else ui.press_other(button, event.state);
             },
-            .button_released => |button| if (button == .left) {
-                ui.pointing = null;
-                ui.thumb = null;
-                ui.grip = null;
-                if (event.state.pointer) |point| ui.drag(point, .release);
-                ui.dragging = null;
-                ui.release(event.state);
-            },
-            .pointer_moved => |point| {
-                if (ui.thumb) |thumb| ui.here().drag_thumb(thumb, point.x, point.y);
-                if (ui.grip) |grip| {
-                    const is_pull = @abs(point.x - grip.x) > pull_min or
-                        @abs(point.y - grip.y) > pull_min;
-                    if (is_pull) {
-                        ui.grip = null;
-                        ui.control(ui.at, .move);
-                    }
-                }
-                if (ui.pointing) |id| {
-                    ui.point_text(id, point, .{ .offset = 0, .what = .drag, .extends = true });
-                }
-                ui.drag(point, .drag);
-            },
+            .button_released => |button| if (button == .left) ui.let_go(event.state),
+            .pointer_moved => |point| ui.move_held(point),
             // What was held is cancelled, not finished.
             .pointer_left, .reset => {
-                ui.pressed = null;
-                ui.pointing = null;
-                ui.dragging = null;
-                ui.thumb = null;
-                ui.grip = null;
+                ui.hold_nothing();
                 if (event.input == .reset) ui.here().end_composition();
             },
+            .finger_pressed, .finger_moved => ui.finger.hear(ui, event),
+            .finger_released, .finger_cancelled => ui.finger.hear(ui, event),
             .focus_lost => {
                 ui.here().end_composition();
                 // As a press in another app: what floats closes.
@@ -767,7 +857,7 @@ pub const Ui = struct {
         return ui.look();
     }
 
-    fn press_left(ui: *Ui, event: InputEvent) void {
+    pub fn press_left(ui: *Ui, event: InputEvent) void {
         ui.pressed = null;
         const point = event.state.pointer orelse return;
         // Over whatever is painted there, or the window could not be pulled from that side.
@@ -912,6 +1002,48 @@ pub const Ui = struct {
         });
     }
 
+    /// The left button, or a finger, moved while it is down.
+    pub fn move_held(ui: *Ui, point: platform.Point) void {
+        if (ui.thumb) |thumb| ui.here().drag_thumb(thumb, point.x, point.y);
+        if (ui.grip) |grip| {
+            const is_pull = @abs(point.x - grip.x) > pull_min or
+                @abs(point.y - grip.y) > pull_min;
+            if (is_pull) {
+                ui.grip = null;
+                ui.control(ui.at, .move);
+            }
+        }
+        if (ui.pointing) |id| {
+            ui.point_text(id, point, .{ .offset = 0, .what = .drag, .extends = true });
+        }
+        ui.drag(point, .drag);
+    }
+
+    pub fn let_go(ui: *Ui, state: *const platform.InputState) void {
+        ui.pointing = null;
+        ui.thumb = null;
+        ui.grip = null;
+        if (state.pointer) |point| ui.drag(point, .release);
+        ui.dragging = null;
+        ui.release(state);
+    }
+
+    pub fn hold_nothing(ui: *Ui) void {
+        ui.pressed = null;
+        ui.pointing = null;
+        ui.dragging = null;
+        ui.thumb = null;
+        ui.grip = null;
+    }
+
+    /// Whether a finger there takes hold of something at once, and does not scroll.
+    pub fn takes_hold(ui: *Ui, point: platform.Point) bool {
+        if (ui.edge_at(ui.at, point.x, point.y) != null) return true;
+        const frame = ui.here();
+        return frame.thumb_at(point.x, point.y) != null or
+            frame.dragged_at(point.x, point.y) != null or frame.moves_window(point.x, point.y);
+    }
+
     fn point_text(
         ui: *Ui,
         id: core.ElementId,
@@ -927,7 +1059,7 @@ pub const Ui = struct {
     }
 
     /// Whether the press was outside of the views that float, which were told.
-    fn close_floats(ui: *Ui, state: *const platform.InputState) bool {
+    pub fn close_floats(ui: *Ui, state: *const platform.InputState) bool {
         const point = state.pointer orelse return false;
         const outside = ui.here().outside_floats(point.x, point.y);
         for (outside.handlers[0..outside.count]) |handler| _ = ui.store.dispatch(handler);

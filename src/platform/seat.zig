@@ -1,10 +1,12 @@
-//! A person in front of a Wayland window: their mouse and their keyboard, which come and go.
+//! A person in front of a Wayland window: their mouse, their fingers and their keyboard, which come
+//! and go.
 
 const wayland = @import("wayland");
 const EventQueue = @import("event.zig").EventQueue;
 const Input = @import("input.zig").Input;
 const Keyboard = @import("keyboard.zig").Keyboard;
 const Pointer = @import("pointer.zig").Pointer;
+const Touch = @import("touch.zig").Touch;
 const now_ns = @import("wayland.zig").now_ns;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
@@ -14,6 +16,7 @@ pub const Seat = struct {
     /// Of the last key or button. Null until the user does something.
     serial: ?u32 = null,
     pointer: Pointer,
+    touch: Touch,
     keyboard: Keyboard,
 
     /// In place, because Wayland keeps a pointer to each part. Takes the seat, but not `shapes`,
@@ -27,6 +30,7 @@ pub const Seat = struct {
         seat.* = .{
             .seat = object,
             .pointer = .{ .queue = queue, .shapes = shapes, .serial = &seat.serial },
+            .touch = .{ .queue = queue, .serial = &seat.serial },
             .keyboard = .{ .queue = queue, .serial = &seat.serial },
         };
         object.setListener(*Seat, on_seat, seat);
@@ -34,6 +38,7 @@ pub const Seat = struct {
 
     pub fn deinit(seat: *Seat) void {
         seat.pointer.unplug();
+        seat.touch.unplug();
         seat.keyboard.deinit();
         seat.seat.release();
         seat.* = undefined;
@@ -41,7 +46,8 @@ pub const Seat = struct {
 
     /// Callbacks cannot return an error, so whoever called them asks afterwards.
     pub fn is_out_of_memory(seat: *const Seat) bool {
-        return seat.pointer.out_of_memory or seat.keyboard.out_of_memory;
+        return seat.pointer.out_of_memory or seat.touch.out_of_memory or
+            seat.keyboard.out_of_memory;
     }
 
     fn on_seat(object: *wl.Seat, event: wl.Seat.Event, seat: *Seat) void {
@@ -58,6 +64,11 @@ pub const Seat = struct {
             seat.pointer.unplug();
             seat.push(.pointer_left);
         }
+        if (capabilities.touch) {
+            seat.touch.plug(object) catch {
+                seat.touch.out_of_memory = true;
+            };
+        } else seat.touch.unplug();
         if (capabilities.keyboard) {
             seat.keyboard.plug(object) catch {
                 seat.keyboard.unplug();

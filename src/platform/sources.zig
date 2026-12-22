@@ -6,6 +6,7 @@ const Desktop = @import("desktop.zig").Desktop;
 const EventQueue = @import("event.zig").EventQueue;
 const PollList = @import("poll_list.zig").PollList;
 const Wanted = @import("event.zig").Wanted;
+const Voice = @import("voice.zig").Voice;
 const WallClock = @import("wall_clock.zig").WallClock;
 const now_ns = @import("wayland.zig").now_ns;
 
@@ -16,6 +17,8 @@ pub const Sources = struct {
     channels: Channels,
     /// Null when the app asks the desktop for nothing.
     desktop: ?Desktop = null,
+    /// Null for an app that no screen reader may read.
+    voice: ?Voice = null,
 
     pub const Options = struct {
         /// When the minute changes, and once at the start.
@@ -25,6 +28,8 @@ pub const Sources = struct {
         /// To hear whether the person prefers light or dark, and for dialogs of files, links and
         /// notices. Null for an app without them, which then connects to nothing.
         desktop: ?DesktopOptions = null,
+        /// For who does not see the windows (ADR 0054). It is connected when one is on the desktop.
+        voice: ?VoiceOptions = .{},
         /// For tests: nothing from outside is opened, and a script says what would have come.
         is_scripted: bool = false,
         /// How many the app may have. `Ui` says it.
@@ -38,6 +43,15 @@ pub const Sources = struct {
         id: []const u8 = "",
         /// Null for the bus of the session. A test has its own.
         address: ?[]const u8 = null,
+    };
+
+    pub const VoiceOptions = struct {
+        /// Of the app, for people. Empty for the one of `desktop`, or the title of the window.
+        name: []const u8 = "",
+        /// Null for the bus of the session. A test has its own.
+        address: ?[]const u8 = null,
+        /// The one of the readers, for a test. Null for what the desktop says.
+        readers: ?[]const u8 = null,
     };
 
     pub const Error = std.mem.Allocator.Error || error{ClockUnavailable};
@@ -56,18 +70,30 @@ pub const Sources = struct {
             .address = wanted_desktop.address,
         }) else null;
         errdefer if (desktop) |*some| some.deinit(allocator);
+        var voice: ?Voice = null;
+        if (options.voice) |wanted_voice| if (!options.is_scripted) {
+            const known = if (options.desktop) |some| some.name else "";
+            voice = try .init(allocator, .{
+                .address = wanted_voice.address,
+                .readers = wanted_voice.readers,
+                .name = if (wanted_voice.name.len > 0) wanted_voice.name else known,
+            });
+        };
+        errdefer if (voice) |*some| some.deinit(allocator);
         const opens_clock = options.time_of_day and !options.is_scripted;
         return .{
             .clock = if (opens_clock) try .init() else null,
             .tells_time = options.time_of_day,
             .channels = channels,
             .desktop = desktop,
+            .voice = voice,
         };
     }
 
     pub fn deinit(sources: *Sources, allocator: std.mem.Allocator) void {
         if (sources.clock) |*clock| clock.deinit();
         if (sources.desktop) |*desktop| desktop.deinit(allocator);
+        if (sources.voice) |*voice| voice.deinit(allocator);
         sources.channels.deinit(allocator);
         sources.* = undefined;
     }
@@ -84,12 +110,14 @@ pub const Sources = struct {
     pub fn is_behind(sources: *const Sources) bool {
         if (sources.clock) |clock| if (clock.is_behind) return true;
         if (sources.desktop) |*desktop| if (desktop.is_behind()) return true;
+        if (sources.voice) |*voice| if (voice.has_calls and voice.is_heard()) return true;
         return sources.channels.is_behind();
     }
 
     fn prepare_wait(sources: *Sources, list: *PollList, queue: *const EventQueue) void {
         if (sources.clock) |*clock| clock.prepare_wait(list);
         if (sources.desktop) |*desktop| desktop.prepare_wait(list);
+        if (sources.voice) |*voice| voice.prepare_wait(list);
         sources.channels.prepare_wait(list, queue);
     }
 
@@ -103,6 +131,7 @@ pub const Sources = struct {
             desktop.after_wait(list);
             desktop.deliver(now_ns(), queue);
         }
+        if (sources.voice) |*voice| voice.after_wait(list);
         sources.channels.after_wait(list, queue);
     }
 };

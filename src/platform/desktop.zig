@@ -10,6 +10,7 @@ const Message = @import("bus/envelope.zig").Message;
 const PollList = @import("poll_list.zig").PollList;
 const Reader = @import("bus/reader.zig").Reader;
 const Writer = @import("bus/writer.zig").Writer;
+const session_address = @import("bus/address.zig").session_address;
 const windows_max = @import("event.zig").windows_max;
 const assert = stdx.assert;
 
@@ -116,12 +117,6 @@ pub const Desktop = struct {
         var room: [256]u8 = undefined;
         const found = address orelse session_address(&room) orelse return;
         if (desktop.bus.connect(found)) desktop.greet();
-    }
-
-    fn session_address(room: []u8) ?[]const u8 {
-        if (std.c.getenv("DBUS_SESSION_BUS_ADDRESS")) |said| return std.mem.span(said);
-        const directory = std.mem.span(std.c.getenv("XDG_RUNTIME_DIR") orelse return null);
-        return std.fmt.bufPrint(room, "unix:path={s}/bus", .{directory}) catch null;
     }
 
     /// The first questions, once there is somebody to ask.
@@ -559,20 +554,13 @@ fn clean(
     how: enum { as_it_is, without_marks },
 ) []const u8 {
     var size: u32 = 0;
-    var at: u32 = 0;
-    while (at < bytes.len) {
-        const length = std.unicode.utf8ByteSequenceLength(bytes[at]) catch 1;
-        const letter = bytes[at..@min(at + length, bytes.len)];
-        at += @intCast(letter.len);
-        const written = if (letter[0] == 0 or !std.unicode.utf8ValidateSlice(letter))
-            "\u{FFFD}"
-        else if (how == .as_it_is)
-            letter
-        else switch (letter[0]) {
+    var letters: stdx.Letters = .{ .bytes = bytes };
+    while (letters.next()) |letter| {
+        const written = if (how == .as_it_is) letter.bytes else switch (letter.bytes[0]) {
             '<' => "&lt;",
             '>' => "&gt;",
             '&' => "&amp;",
-            else => letter,
+            else => letter.bytes,
         };
         if (room.len - size < written.len) break;
         @memcpy(room[size..][0..written.len], written);

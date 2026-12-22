@@ -3,11 +3,10 @@
 const std = @import("std");
 const gpuzi = @import("gpuzi");
 const platform = @import("platform");
+const Listener = @import("far_end").Listener;
 
 pub const Desk = struct {
-    listener: std.c.fd_t,
-    path: [80]u8,
-    path_size: u8,
+    listener: Listener,
     /// Our end of the connection, once the greeting is over.
     bus: platform.Bus,
     scheme_asked: u32 = 0,
@@ -24,57 +23,24 @@ pub const Desk = struct {
     const notifier = "org.freedesktop.Notifications";
 
     pub fn init(gpa: std.mem.Allocator) !Desk {
-        var desk: Desk = .{
-            .listener = std.c.socket(std.c.AF.UNIX, std.c.SOCK.STREAM, 0),
-            .path = undefined,
-            .path_size = 0,
-            .bus = try .init(gpa, .{}),
-        };
-        errdefer desk.bus.deinit(gpa);
-        // An abstract one, which leaves no file.
-        const place = try std.fmt.bufPrint(&desk.path, "unix:abstract=gpuzi-portals-{d}-{d}", .{
-            std.c.getpid(),
-            desk.listener,
-        });
-        desk.path_size = @intCast(place.len);
-        const name = place["unix:abstract=".len..];
-        var socket: std.c.sockaddr.un = .{ .path = @splat(0) };
-        @memcpy(socket.path[1..][0..name.len], name);
-        const size: std.c.socklen_t = @intCast(@offsetOf(std.c.sockaddr.un, "path") + 1 + name.len);
-        if (std.c.bind(desk.listener, @ptrCast(&socket), size) != 0) return error.NoSocket;
-        if (std.c.listen(desk.listener, 1) != 0) return error.NoSocket;
-        return desk;
+        const listener: Listener = try .init();
+        errdefer listener.deinit();
+        return .{ .listener = listener, .bus = try .init(gpa, .{}) };
     }
 
     pub fn deinit(desk: *Desk, gpa: std.mem.Allocator) void {
         desk.bus.deinit(gpa);
-        _ = std.c.close(desk.listener);
+        desk.listener.deinit();
     }
 
     pub fn address(desk: *const Desk) []const u8 {
-        return desk.path[0..desk.path_size];
+        return desk.listener.address();
     }
 
     /// The app has connected. Takes its greeting and gives it a name.
     pub fn greet(desk: *Desk, app: *platform.Desktop) !void {
-        const socket = std.c.accept(desk.listener, null, null);
-        if (socket < 0) return error.NoSocket;
-        const no_wait: c_int = @bitCast(std.c.O{ .NONBLOCK = true });
-        _ = std.c.fcntl(socket, std.c.F.SETFL, no_wait);
         app.bus.flush();
-        const end = "BEGIN\r\n";
-        var greeting: [256]u8 = undefined;
-        var size: u32 = 0;
-        // Ends because the greeting is there already, whole.
-        while (!std.mem.endsWith(u8, greeting[0..size], end)) : (size += 1) {
-            if (size == greeting.len) return error.NoGreeting;
-            if (std.c.recv(socket, greeting[size..].ptr, 1, 0) != 1) return error.NoGreeting;
-        }
-        const ok = "OK 0123456789abcdef0123456789abcdef\r\n";
-        if (std.c.send(socket, ok, ok.len, 0) != ok.len) return error.NoGreeting;
-        // From here both ends speak the same.
-        desk.bus.descriptor = socket;
-        desk.bus.state = .open;
+        try desk.listener.accept(&desk.bus);
         try desk.listen();
     }
 

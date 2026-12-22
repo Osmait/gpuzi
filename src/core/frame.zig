@@ -1009,7 +1009,7 @@ pub const Frame = struct {
         }
     }
 
-    fn node_of(frame: *const Frame, id: ElementId) ?u32 {
+    pub fn node_of(frame: *const Frame, id: ElementId) ?u32 {
         const slot = frame.tree.find_shown(id.view) orelse return null;
         const nodes = frame.tree.nodes;
         var walk: Walk = .{ .tree = &frame.tree, .root = frame.tree.views[slot].root };
@@ -1162,7 +1162,7 @@ pub const Frame = struct {
     }
 
     /// In the window, where its text is painted.
-    fn text_box_of(frame: *const Frame, node: u32, slot: u32) scene.Rect {
+    pub fn text_box_of(frame: *const Frame, node: u32, slot: u32) scene.Rect {
         const padding = frame.tree.nodes.items(.style)[node].padding;
         const outer = frame.bounds_of(node);
         return .{

@@ -89,6 +89,7 @@ pub const HeadlessWindow = struct {
             if (sources.desktop) |*desktop| if (!desktop.is_scripted) {
                 desktop.pump(window.now_ns, window.queue);
             };
+            if (sources.voice) |*voice| voice.pump();
         }
         for (&window.frames_pending, 0..) |*pending, index| {
             if (!pending.*) continue;

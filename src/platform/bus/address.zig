@@ -17,6 +17,18 @@ pub const Places = struct {
     }
 };
 
+/// Of the bus where the programs of the person are. Null on a computer without one.
+pub fn session_address(room: []u8) ?[]const u8 {
+    if (std.c.getenv("DBUS_SESSION_BUS_ADDRESS")) |said| return std.mem.span(said);
+    const directory = std.mem.span(std.c.getenv("XDG_RUNTIME_DIR") orelse return null);
+    return std.fmt.bufPrint(room, "unix:path={s}/bus", .{directory}) catch null;
+}
+
+/// Of the bus of the screen readers, if whoever started the app says it.
+pub fn readers_address() ?[]const u8 {
+    return std.mem.span(std.c.getenv("AT_SPI_BUS_ADDRESS") orelse return null);
+}
+
 pub fn places(address: []const u8) Places {
     return .{ .rest = std.mem.splitScalar(u8, address, ';') };
 }

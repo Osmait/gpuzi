@@ -111,6 +111,16 @@ An app may bring its own fonts (`Ui.Options.fonts`). The fonts of the computer g
 
 With `.sources.is_scripted` nothing is opened, and a script says what would have come.
 
+## From a screen reader to the app
+
+Somebody who does not see the window hears it, and may use it too (ADR 0054).
+
+1. `Voice` asks the desktop whether a reader is on. While there is none, nothing else happens.
+2. At the end of each turn, `Loop` asks `Ui` to `speak`. `ScreenReader` tells what changed where the focus is
+   (`atspi/news.zig`), and answers what was asked (`atspi/answers.zig`).
+3. Both see the window through `core.Reading`, which goes over the frame that was laid out last.
+4. What the reader wants to be done comes back as `Event.asked`, and `Ui` does it as if it were the person.
+
 ## Writing with an input method
 
 In Chinese, Japanese and Korean another program sits between the keyboard and the app. The desktop joins them.

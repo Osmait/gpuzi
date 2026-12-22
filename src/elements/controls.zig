@@ -559,6 +559,7 @@ pub const SelectList = struct {
             try builder.say(.{
                 .role = .list_item,
                 .states = .{ .is_chosen = index == list.state.highlighted },
+                .row = .{ .index = @intCast(index), .count = @intCast(list.data.options.len) },
             });
         }
         builder.close();

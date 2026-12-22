@@ -463,6 +463,24 @@ pub const Texts = struct {
         };
     }
 
+    pub const Range = struct { start: u32, end: u32 };
+
+    /// The row that a letter is in, in bytes, with the break or the spaces that end it.
+    pub fn row_at(texts: *const Texts, slot: u32, box: scene.Rect, offset: u32) Range {
+        const size = texts.entries[slot].fingerprint.size;
+        var found: Range = .{ .start = 0, .end = 0 };
+        var rows = texts.rows_of(slot, box);
+        while (rows.next()) |row| {
+            found = .{ .start = row.line.offset, .end = rows.lines.offset };
+            if (offset < found.end) return found;
+            // Below a break at the very end is a row with nothing yet.
+            if (found.end == size and text.ends_with_break(row.line)) {
+                return .{ .start = size, .end = size };
+            }
+        }
+        return found;
+    }
+
     fn rows_of(texts: *const Texts, slot: u32, box: scene.Rect) Rows {
         const entry = &texts.entries[slot];
         return .{

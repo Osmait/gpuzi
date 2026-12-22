@@ -86,6 +86,10 @@ const Offer = union(enum) {
     scroll: Place,
     button_down: u32,
     button_up: u32,
+    finger_down: Place,
+    finger_move: Place,
+    finger_up,
+    finger_cancel,
     focus,
     unfocus,
     key_down: Press,
@@ -106,6 +110,8 @@ const Offer = union(enum) {
     closed: u8,
     time_of_day: u32,
     desktop: stdx.ColorScheme,
+    /// Of a screen reader, for the thing with this number.
+    asked: u8,
     time_passed,
 };
 
@@ -127,6 +133,7 @@ const Waiting = struct {
         end: struct { channel: u8, is_closed: bool },
         time_of_day: u64,
         desktop: stdx.ColorScheme,
+        asked: platform.Asked,
         time_passed,
     },
 };
@@ -135,6 +142,8 @@ const Waiting = struct {
 const Held = struct {
     pointer: ?platform.Point = null,
     focused: bool = false,
+    finger: ?platform.Point = null,
+    finger_window: u8 = 0,
     /// Where the pointer and the focus are, or were last.
     pointer_window: u8 = 0,
     focus_window: u8 = 0,
@@ -144,12 +153,18 @@ const Held = struct {
     modifiers: stdx.Modifiers = .{},
 
     fn count(held: *const Held) u64 {
-        return held.buttons.items.len + held.keys.items.len;
+        const finger = @intFromBool(held.finger != null);
+        return held.buttons.items.len + held.keys.items.len + finger;
+    }
+
+    fn is_focused_in(held: *const Held, window: u8) bool {
+        return held.focused and held.focus_window == window;
     }
 
     fn release_all(held: *Held) void {
         held.buttons.clearRetainingCapacity();
         held.keys.clearRetainingCapacity();
+        held.finger = null;
     }
 };
 
@@ -285,6 +300,15 @@ const App = struct {
         return if (app.reacts) .changed else .same;
     }
 
+    fn hear_asked(context: *anyopaque, asked: platform.Asked) runtime.Reaction {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.heard.appendAssumeCapacity(.{
+            .time_ns = app.loop.now_ns,
+            .what = .{ .asked = asked },
+        });
+        return if (app.reacts) .changed else .same;
+    }
+
     fn hear_outcome(context: *anyopaque, _: u8, outcome: runtime.Outcome) runtime.Reaction {
         const app: *App = @ptrCast(@alignCast(context));
         switch (outcome) {
@@ -400,6 +424,8 @@ pub const QueueSystem = struct {
         nobody_asked,
         time_of_day_replaced,
         desktop_replaced,
+        asked_replaced,
+        asked_when_full,
         time_passed_without_room,
         frame_replaced,
         replaced_once_already,
@@ -407,6 +433,9 @@ pub const QueueSystem = struct {
         focused_another_window,
         late_leave,
         window_not_open,
+        second_finger,
+        finger_merged,
+        finger_lost,
         /// The keyboard said again what was held already, which is no news.
         modifiers_same,
     };
@@ -511,7 +540,7 @@ pub const QueueSystem = struct {
     /// enters, leaves or resets. The rest is of the first one, which is the one that draws.
     fn random_window(prng: *stdx.Prng, what: Offer, windows: u8) u8 {
         const is_input = switch (what) {
-            .geometry, .frame_taken, .close, .popups, .paste, .compose => false,
+            .geometry, .frame_taken, .close, .popups, .paste, .compose, .asked => false,
             .line, .lost, .closed, .time_of_day, .desktop, .time_passed => false,
             else => true,
         };
@@ -549,7 +578,11 @@ pub const QueueSystem = struct {
 
     fn random_offer(prng: *stdx.Prng) Offer {
         if (prng.chance(25)) return random_message(prng);
-        return switch (prng.below(113)) {
+        return switch (prng.below(125)) {
+            113...115 => .{ .finger_down = random_place(prng) },
+            116...121 => .{ .finger_move = random_place(prng) },
+            122...123 => .finger_up,
+            124 => .finger_cancel,
             110...112 => .{ .modifiers = @intCast(prng.below(1 << 4)) },
             108...109 => .popups,
             102...104 => .{ .compose = @intCast(prng.below(letters.len + 1)) },
@@ -575,11 +608,12 @@ pub const QueueSystem = struct {
 
     fn random_message(prng: *stdx.Prng) Offer {
         const channel: u8 = @intCast(prng.between(0, platform.channels_max));
-        return switch (prng.below(100)) {
+        return switch (prng.below(104)) {
             0...69 => .{ .line = channel },
             70...74 => .{ .lost = channel },
             75...82 => .{ .closed = channel },
             83...90 => .{ .time_of_day = prng.below(100) },
+            100...103 => .{ .asked = @intCast(prng.below(4)) },
             95...99 => .{ .desktop = @fromBackingInt(@intCast(channel % 3)) },
             else => .time_passed,
         };
@@ -699,6 +733,10 @@ pub const QueueSystem = struct {
                 if (system.room_left() == 0) system.note(.composed_when_full);
                 try system.expect_single(arena, .{ .compose = to_event(offer, 0).composed });
             },
+            .asked => {
+                if (system.room_left() == 0) system.note(.asked_when_full);
+                try system.expect_single(arena, .{ .asked = to_event(offer, 0).asked });
+            },
             .line, .lost, .closed, .time_of_day, .desktop, .time_passed => {
                 try system.expect_message(arena, offer);
             },
@@ -737,6 +775,7 @@ pub const QueueSystem = struct {
         switch (input) {
             .pointer_entered => held.pointer_window = window,
             .focus_gained => held.focus_window = window,
+            .finger_pressed => held.finger_window = window,
             else => {},
         }
         try system.expect_input(arena, input);
@@ -827,10 +866,20 @@ pub const QueueSystem = struct {
             .closed => |channel| return .{ .message = .{ .channel = channel, .what = .closed } },
             .time_of_day => |seconds| return .{ .time_of_day = seconds },
             .desktop => |scheme| return .{ .desktop = .{ .color_scheme = scheme } },
+            .asked => |number| return .{ .asked = .{
+                .window = 0,
+                .what = @fromBackingInt(@intCast(number % 4)),
+                .node = number,
+                .made = number,
+            } },
             .time_passed => return .time_passed,
             .enter => |place| .{ .pointer_entered = place.point() },
             .move => |place| .{ .pointer_moved = place.point() },
             .leave => .pointer_left,
+            .finger_down => |place| .{ .finger_pressed = place.point() },
+            .finger_move => |place| .{ .finger_moved = place.point() },
+            .finger_up => .finger_released,
+            .finger_cancel => .finger_cancelled,
             .scroll => |place| .{ .scrolled = place.point() },
             .button_down => |code| .{ .button_pressed = @fromBackingInt(code) },
             .button_up => |code| .{ .button_released = @fromBackingInt(code) },
@@ -865,11 +914,12 @@ pub const QueueSystem = struct {
                 if (offer == .scroll) return .{ .scrolled = point };
                 return .{ .pointer_moved = point };
             },
+            .finger_down, .finger_move, .finger_up, .finger_cancel => {
+                return system.understand_finger(offer);
+            },
             .leave => return if (inside and held.pointer_window == window) .pointer_left else null,
             .focus => return if (held.focused) null else .focus_gained,
-            .unfocus => {
-                return if (held.focused and held.focus_window == window) .focus_lost else null;
-            },
+            .unfocus => return if (held.is_focused_in(window)) .focus_lost else null,
             .write => |size| {
                 if (!held.focused or size == 0) return null;
                 system.note(.written);
@@ -916,9 +966,26 @@ pub const QueueSystem = struct {
                     .focus_window = if (is_open) window else 0,
                 } };
             },
-            .geometry, .frame_taken, .close, .popups, .paste, .compose => unreachable,
+            .geometry, .frame_taken, .close, .popups, .paste, .compose, .asked => unreachable,
             .line, .lost, .closed, .time_of_day, .desktop, .time_passed => unreachable,
         }
+    }
+
+    fn understand_finger(system: *QueueSystem, offer: Offer) ?platform.Input {
+        const is_down = offer == .finger_down;
+        if (is_down and system.held.finger != null) system.note(.second_finger);
+        if (is_down != (system.held.finger == null)) return null;
+        const place = switch (offer) {
+            .finger_down, .finger_move => |place| place,
+            .finger_up => return .finger_released,
+            .finger_cancel => return .finger_cancelled,
+            else => unreachable,
+        };
+        const point = place.expected() orelse {
+            system.note(.nowhere);
+            return null;
+        };
+        return if (is_down) .{ .finger_pressed = point } else .{ .finger_moved = point };
     }
 
     /// Only news, and only with the focus.
@@ -995,6 +1062,7 @@ pub const QueueSystem = struct {
             if (what == .geometry) system.note(.geometry_replaced);
             if (what == .time_of_day) system.note(.time_of_day_replaced);
             if (what == .desktop) system.note(.desktop_replaced);
+            if (what == .asked) system.note(.asked_replaced);
             if (what == .paste) system.note(.paste_replaced);
             if (what == .compose) system.note(.composed_replaced);
             other.what = what;
@@ -1024,21 +1092,11 @@ pub const QueueSystem = struct {
             other.window = reset.focus_window;
             return;
         }
-        if (input == .pointer_moved and waiting.items.len > 0) {
-            const last = &waiting.items[waiting.items.len - 1];
-            if (last.what == .input and last.what.input == .pointer_moved) {
-                system.note(.move_merged);
-                system.held.pointer = input.pointer_moved;
-                last.* = .{
-                    .time_ns = system.time_last_ns,
-                    .window = last.window,
-                    .what = .{ .input = input },
-                };
-                return;
-            }
-            system.note(.move_not_merged);
-        }
-        const is_release = input == .key_released or input == .button_released;
+        if (system.merges(input)) return change(&system.held, arena, input);
+        const is_release = switch (input) {
+            .key_released, .button_released, .finger_released, .finger_cancelled => true,
+            else => false,
+        };
         if (is_release and system.room_left() == 0) system.note(.released_when_full);
         const held_before = system.held.count();
         try change(&system.held, arena, input);
@@ -1053,6 +1111,7 @@ pub const QueueSystem = struct {
         if (is_release) return error.NoRoomForRelease;
         system.note(.overloaded);
         if (held_before > 0) system.note(.released_by_reset);
+        if (system.held.finger != null) system.note(.finger_lost);
         system.held.release_all();
         const held = &system.held;
         waiting.items[waiting.items.len - 1] = .{
@@ -1069,29 +1128,49 @@ pub const QueueSystem = struct {
         };
     }
 
+    /// Two moves of the same with nothing between them are one.
+    fn merges(system: *QueueSystem, input: platform.Input) bool {
+        const waiting = system.waiting.items;
+        if (input != .pointer_moved and input != .finger_moved) return false;
+        if (waiting.len == 0) return false;
+        const last = &waiting[waiting.len - 1];
+        const is_same = last.what == .input and
+            std.meta.activeTag(last.what.input) == std.meta.activeTag(input);
+        if (!is_same) {
+            system.note(.move_not_merged);
+            return false;
+        }
+        system.note(if (input == .finger_moved) .finger_merged else .move_merged);
+        last.time_ns = system.time_last_ns;
+        last.what = .{ .input = input };
+        return true;
+    }
+
     /// The window that the queue gives input: the one of the pointer or of the focus.
     fn window_of(held: *const Held, input: platform.Input) u8 {
         return switch (input) {
             .pointer_entered, .pointer_moved, .pointer_left => held.pointer_window,
             .button_pressed, .button_released, .scrolled => held.pointer_window,
+            .finger_pressed, .finger_moved => held.finger_window,
+            .finger_released, .finger_cancelled => held.finger_window,
             .reset => |reset| reset.focus_window,
             else => held.focus_window,
         };
     }
 
     /// Places that nobody took and that are not kept for a release, the size, the frame, the
-    /// close, the popups, the paste, what is composed and the reset, nor for the end of a channel,
-    /// the time of day and the desktop. Below zero when one of those would have to give up its
-    /// place.
+    /// close, the popups, the paste, what is composed, what is asked and the reset, nor for the
+    /// end of a channel, the time of day and the desktop. Below zero when one of those would have
+    /// to give up its place.
     fn room_left(system: *const QueueSystem) i64 {
         // The four of each window after the first one, which only the first one ever uses here.
         const windows_kept = 4 * @as(u64, system.options.windows - 1);
-        var kept: u64 = system.held.count() + 7 + system.options.channels + windows_kept;
+        var kept: u64 = system.held.count() + 8 + system.options.channels + windows_kept;
         kept += @intFromBool(system.options.time_of_day);
         kept += @intFromBool(system.options.desktop);
         for (system.waiting.items) |other| {
             const is_single = switch (other.what) {
-                .geometry, .frame_taken, .close, .popups, .paste, .compose => true,
+                .geometry, .frame_taken, .close, .popups, .paste, .compose, .asked => true,
                 .end, .time_of_day, .desktop => true,
                 .input => |input| input == .reset,
                 .line, .time_passed => false,
@@ -1115,6 +1194,18 @@ pub const QueueSystem = struct {
                 _ = held.buttons.swapRemove(index orelse return error.ReleasedWithoutPress);
             },
             .scrolled => {},
+            .finger_pressed => |point| {
+                if (held.finger != null) return error.PressedTwice;
+                held.finger = point;
+            },
+            .finger_moved => |point| {
+                if (held.finger == null) return error.MovedWithoutPress;
+                held.finger = point;
+            },
+            .finger_released, .finger_cancelled => {
+                if (held.finger == null) return error.ReleasedWithoutPress;
+                held.finger = null;
+            },
             .text_written => if (!held.focused) return error.WrittenWithoutFocus,
             .focus_gained => held.focused = true,
             .focus_lost => {
@@ -1164,6 +1255,7 @@ pub const QueueSystem = struct {
             .message = &App.hear_message,
             .time_of_day = &App.hear_time,
             .desktop = &App.hear_desktop,
+            .asked = &App.hear_asked,
             .sources = &app.sources,
             .outcome = &App.hear_outcome,
         });
@@ -1201,7 +1293,7 @@ pub const QueueSystem = struct {
                 .close => system.closed = true,
                 .popups => system.needs_frame = true,
                 .time_passed => {},
-                .input, .paste, .compose, .line, .end, .time_of_day, .desktop => {
+                .input, .paste, .compose, .line, .end, .time_of_day, .desktop, .asked => {
                     if (heard_count == heard.len) return error.InputNotTold;
                     if (!std.meta.eql(expected, heard[heard_count])) return error.ToldWrong;
                     heard_count += 1;
@@ -1211,6 +1303,7 @@ pub const QueueSystem = struct {
                         const known = &system.known;
                         if (input == .pointer_entered) known.pointer_window = expected.window;
                         if (input == .focus_gained) known.focus_window = expected.window;
+                        if (input == .finger_pressed) known.finger_window = expected.window;
                     }
                     if (!system.app.reacts) continue;
                     system.needs_frame = true;
@@ -1225,6 +1318,8 @@ pub const QueueSystem = struct {
     fn is_pressing(input: platform.Input) bool {
         return switch (input) {
             .button_pressed, .button_released, .key_pressed, .key_released, .text_written => true,
+            .finger_pressed, .finger_released => true,
+            .finger_moved, .finger_cancelled => false,
             .pointer_entered, .pointer_moved, .pointer_left, .scrolled => false,
             .focus_gained, .focus_lost, .key_repeated, .modifiers_changed, .reset => false,
         };
@@ -1262,6 +1357,10 @@ pub const QueueSystem = struct {
         const state = &system.app.loop.input;
         const known = &system.known;
         if (!std.meta.eql(state.pointer, known.pointer)) return error.PointerDiffers;
+        if (!std.meta.eql(state.finger, known.finger)) return error.FingerDiffers;
+        if (state.finger != null and state.finger_window != known.finger_window) {
+            return error.FingerDiffers;
+        }
         if (state.focused != known.focused) return error.FocusDiffers;
         if (state.pointer_window != known.pointer_window) return error.PointerDiffers;
         if (state.focus_window != known.focus_window) return error.FocusDiffers;

@@ -1,0 +1,138 @@
+//! A finger on a window: on something that is pressed, on something that scrolls, and on a slider.
+
+const std = @import("std");
+const core = @import("core");
+const elements = @import("elements");
+const platform = @import("platform");
+const files = @import("test_fonts");
+const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+const Ui = @import("ui.zig").Ui;
+const expect_equal = std.testing.expectEqual;
+
+const list_key = 1;
+
+/// A slider 20 high over a list of 80, where all of it is one box of 400 that counts its clicks.
+const Page = struct {
+    const Context = core.Context(Page);
+
+    state: struct { slider: core.Entity(elements.Slider), clicks: u32 = 0 },
+
+    pub fn click(page: *Page, _: *Context) void {
+        page.state.clicks += 1;
+    }
+
+    pub fn describe(page: *const Page, context: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .height = .{ .percent = 100 } } });
+        try builder.open(.{ .style = .{ .height = .{ .points = 20 }, .shrink = 0 } });
+        try builder.leaf(.{ .view = page.state.slider.view() });
+        builder.close();
+        try builder.open(.{
+            .key = list_key,
+            .style = .{ .height = .{ .points = 80 } },
+            .scroll = &.{},
+        });
+        try builder.leaf(.{
+            .key = 2,
+            .style = .{ .height = .{ .points = 400 }, .shrink = 0 },
+            .hovered_fill = .{ .red = 255, .green = 0, .blue = 0 },
+            .on_click = context.on(.click),
+        });
+        builder.close();
+        builder.close();
+    }
+};
+
+const Case = struct {
+    ui: Ui,
+    app: HeadlessApp,
+    page: core.Entity(Page),
+
+    fn init() !Case {
+        const allocator = std.testing.allocator;
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{ .of(Page, 1), .of(elements.Slider, 1) },
+            .limits = .{ .nodes = 32, .keys = 4, .scrolls = 1 },
+            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        });
+        errdefer ui.deinit(allocator);
+        const slider = try ui.store.create(elements.Slider, .{
+            .state = .{ .value = 0, .min = 0, .max = 100, .step = 1 },
+            .data = .{ .name = "Level", .width = 100 },
+        });
+        const page = try ui.store.create(Page, .{ .state = .{ .slider = slider } });
+        ui.show(page);
+        const size: platform.Size = .{ .width = 100, .height = 100 };
+        return .{ .ui = ui, .app = try .init(allocator, .{ .size = size }), .page = page };
+    }
+
+    fn deinit(case: *Case) void {
+        case.app.deinit(std.testing.allocator);
+        case.ui.deinit(std.testing.allocator);
+    }
+
+    fn run(case: *Case, inputs: []const platform.Input) !void {
+        var script: [16]platform.Moment = undefined;
+        var time_ns = case.app.queue.time_last_ns;
+        for (inputs, script[0..inputs.len]) |input, *moment| {
+            time_ns += 20 * std.time.ns_per_ms;
+            moment.* = .{ .time_ns = time_ns, .event = .{ .input = input } };
+        }
+        script[inputs.len] = .{ .time_ns = time_ns + 20 * std.time.ns_per_ms };
+        try case.app.run(case.ui.view(), script[0 .. inputs.len + 1]);
+    }
+
+    fn expect(case: *const Case, clicks: u32, down: f64, value: f64) !void {
+        const page = case.ui.store.read(case.page).?.state;
+        const id: core.ElementId = .{ .view = case.page.handle, .key = list_key };
+        try expect_equal(clicks, page.clicks);
+        try expect_equal(down, @round(case.ui.frame.tree.scrolls.find(id).?.down.offset));
+        try expect_equal(value, @round(case.ui.store.read(page.slider).?.state.value));
+    }
+};
+
+fn pressed(x: f32, y: f32) platform.Input {
+    return .{ .finger_pressed = .{ .x = x, .y = y } };
+}
+
+fn moved(x: f32, y: f32) platform.Input {
+    return .{ .finger_moved = .{ .x = x, .y = y } };
+}
+
+test "touch: a finger clicks, scrolls and drags" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // It trembles, and it is still a click. Nothing stays as if the mouse were over it.
+    try case.run(&.{ pressed(50, 60), moved(53, 56), .finger_released });
+    try case.expect(1, 0, 0);
+    try expect_equal(null, case.ui.frame.pointer);
+    // What is under it goes with it, also from outside of the list, and it is no click.
+    try case.run(&.{ pressed(50, 90), moved(50, 70), moved(50, 5), .finger_released });
+    try case.expect(1, 85, 0);
+    try case.run(&.{ pressed(50, 40), moved(50, 65), .finger_released });
+    try case.expect(1, 60, 0);
+    // The slider goes with it from the first moment, and past its end.
+    try case.run(&.{ pressed(50, 9), moved(52, 60), moved(400, 60), .finger_released });
+    try case.expect(1, 60, 100);
+    try case.run(&.{ moved(0, 9), pressed(50, 60), .finger_released });
+    try case.expect(2, 60, 100);
+}
+
+test "touch: a finger that is taken away, and one with a mouse that holds something" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&.{ pressed(50, 60), .finger_cancelled, .finger_released });
+    try case.expect(0, 0, 0);
+    try case.run(&.{ pressed(50, 9), .finger_cancelled, moved(100, 9) });
+    try std.testing.expect(case.ui.dragging == null);
+    // The mouse has the slider. The finger changes nothing, and the mouse goes on.
+    try case.run(&.{
+        .{ .pointer_entered = .{ .x = 50, .y = 9 } },
+        .{ .button_pressed = .left },
+        pressed(50, 90),
+        moved(50, 40),
+        .finger_released,
+        .{ .pointer_moved = .{ .x = 300, .y = 9 } },
+        .{ .button_released = .left },
+    });
+    try case.expect(0, 0, 100);
+}

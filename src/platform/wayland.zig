@@ -191,6 +191,8 @@ pub const WaylandWindow = struct {
         person.init(window.queue, seat, window.shapes);
         person.pointer.popups = &window.surfaces[0].?.popups;
         person.pointer.windows = &window.wl_surfaces;
+        person.touch.popups = person.pointer.popups;
+        person.touch.windows = &window.wl_surfaces;
         person.keyboard.windows = &window.wl_surfaces;
         if (window.text_inputs) |manager| {
             const object = try manager.getTextInput(seat);

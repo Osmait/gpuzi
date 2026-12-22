@@ -16,6 +16,7 @@ const Frame = @import("frame.zig").Frame;
 const Handler = @import("handler.zig").Handler;
 const Source = @import("element.zig").Source;
 const Text = @import("texts.zig").Text;
+const Texts = @import("texts.zig").Texts;
 const Walk = @import("tree.zig").Walk;
 const assert = stdx.assert;
 const none = @import("tree.zig").none;
@@ -37,7 +38,8 @@ pub const Written = struct {
 
 /// Only `Frame.read` makes one.
 pub const Reading = struct {
-    frame: *const Frame,
+    /// Only its memory for the letters of one line is written, which nobody keeps.
+    frame: *Frame,
     /// Every view could be described again as it is seen. Of those that could not, what they show
     /// is left out.
     is_whole: bool,
@@ -266,6 +268,109 @@ pub const Reading = struct {
             if (what.text) |text| line.add(text.bytes);
         }
         return line.written();
+    }
+
+    /// What the person is at: the thing with the focus, or the one that is chosen inside of it when
+    /// that is what the keys move. Null when nothing has the focus.
+    pub fn attention(reading: *const Reading) ?Thing {
+        const frame = reading.frame;
+        const node = frame.node_of(frame.focus.current orelse return null) orelse return null;
+        var focused = reading.thing(node);
+        if (!reading.is_thing(node)) focused = reading.parent(focused) orelse return null;
+        const role = (reading.told(focused.node) orelse return focused).role;
+        const chooses = switch (role) {
+            .radio_group, .list, .menu, .tab_list, .combo_box => true,
+            else => false,
+        };
+        return if (chooses) reading.chosen_in(focused) orelse focused else focused;
+    }
+
+    fn chosen_in(reading: *const Reading, named: Thing) ?Thing {
+        var walk: Walk = .{ .tree = &reading.frame.tree, .root = named.node };
+        assert(walk.next() == named.node);
+        while (walk.next()) |node| {
+            const told_of = reading.told(node) orelse continue;
+            const is_chosen = switch (told_of.role) {
+                .radio_button => told_of.states.is_checked,
+                .list_item, .tab, .menu_item, .menu_item_check => told_of.states.is_chosen,
+                else => false,
+            };
+            if (is_chosen) return reading.thing(node);
+        }
+        return null;
+    }
+
+    /// The one that is seen at a point of the window: the one inside, and what floats first.
+    pub fn thing_at(reading: *const Reading, x: f32, y: f32) ?Thing {
+        var found: ?u32 = null;
+        var found_floats = false;
+        var walk: Walk = .{ .tree = &reading.frame.tree, .root = reading.window().node };
+        while (walk.next()) |node| {
+            const box = reading.frame.bounds_of(node);
+            const is_in = x >= box.x and x < box.x + box.width and
+                y >= box.y and y < box.y + box.height;
+            if (!is_in or !reading.is_thing(node) or !reading.is_seen(node)) continue;
+            const floats = reading.is_floating(node);
+            if (found_floats and !floats) continue;
+            found = node;
+            found_floats = floats;
+        }
+        return if (found) |node| reading.thing(node) else null;
+    }
+
+    fn is_floating(reading: *const Reading, node: u32) bool {
+        var above = node;
+        while (above != none) : (above = reading.frame.tree.nodes.items(.parent)[above]) {
+            const what = reading.element(above) orelse continue;
+            if (what.floats) return true;
+        }
+        return false;
+    }
+
+    /// Whether what is written in it is a secret.
+    pub fn is_private(reading: *const Reading, named: Thing) bool {
+        const what = reading.element(named.node) orelse return false;
+        return if (what.keys) |keys| keys.is_private else false;
+    }
+
+    /// What an empty field says of what to write there.
+    pub fn hint(reading: *const Reading, named: Thing) []const u8 {
+        const told_of = reading.told(named.node) orelse return "";
+        if (!told_of.role.is_written_in() or !told_of.states.is_empty) return "";
+        const text = reading.element(named.node).?.text orelse return "";
+        return text.bytes;
+    }
+
+    /// What puts the caret somewhere in a field: a function that takes a `Pointed`.
+    pub fn pointed(reading: *const Reading, named: Thing) ?Handler {
+        const what = reading.element(named.node) orelse return null;
+        return if (what.keys) |keys| keys.on_point else null;
+    }
+
+    const Place = struct { slot: u32, box: scene.Rect };
+
+    fn text_place(reading: *const Reading, named: Thing) Place {
+        const slot = reading.frame.tree.nodes.items(.text)[named.node];
+        assert(slot != none);
+        return .{ .slot = slot, .box = reading.frame.text_box_of(named.node, slot) };
+    }
+
+    /// The row of a field that a letter is in, as it is seen, in bytes.
+    pub fn row_at(reading: *const Reading, named: Thing, offset: u32) Texts.Range {
+        const place = reading.text_place(named);
+        return reading.frame.tree.texts.row_at(place.slot, place.box, offset);
+    }
+
+    /// Where a caret before this byte of a field would be, in the window.
+    pub fn caret_box(reading: *const Reading, named: Thing, offset: u32) scene.Rect {
+        const place = reading.text_place(named);
+        return reading.frame.tree.texts.caret_at(place.slot, place.box, offset);
+    }
+
+    /// The byte of a field that is closest to a point of the window.
+    pub fn offset_at(reading: *const Reading, named: Thing, x: f32, y: f32) u32 {
+        const place = reading.text_place(named);
+        return reading.frame.tree.texts.offset_at(place.slot, place.box, x, y);
     }
 
     /// Null for what is not a field, and for one that keeps a secret.

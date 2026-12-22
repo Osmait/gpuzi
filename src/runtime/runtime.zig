@@ -114,6 +114,7 @@ pub const App = struct {
     /// The windows after the first one, reserved in `init`.
     others: [windows_max - 1]?Other = @splat(null),
     app_id: [*:0]const u8,
+    title: [*:0]const u8,
     background: scene.Color,
     primitives_max: u32,
     other_glyphs: gpu.Glyphs.Limits,
@@ -134,6 +135,7 @@ pub const App = struct {
         app.complaints = options.complaints;
         app.others = @splat(null);
         app.app_id = options.app_id;
+        app.title = options.title;
         app.background = options.background;
         app.primitives_max = options.limits.primitives_max;
         app.other_glyphs = options.other_glyphs;
@@ -249,6 +251,8 @@ pub const App = struct {
             .close = &close_window,
             .control = &control_window,
             .name = &name_window,
+            .title = std.mem.span(app.title),
+            .is_on_desktop = true,
         });
         try app.loop.run(view);
     }
@@ -322,6 +326,10 @@ pub const App = struct {
 };
 
 test {
+    _ = @import("atspi/answers.zig");
+    _ = @import("atspi/field_text.zig");
+    _ = @import("atspi/names.zig");
+    _ = @import("atspi/news.zig");
     _ = @import("headless_app.zig");
     _ = @import("loop.zig");
     _ = @import("area_test.zig");
@@ -337,5 +345,6 @@ test {
     _ = @import("reading_test.zig");
     _ = @import("recording_test.zig");
     _ = @import("text_test.zig");
+    _ = @import("touch_test.zig");
     _ = @import("ui_test.zig");
 }

@@ -261,8 +261,8 @@ test "reading: every control says its role, its name and its state" {
     try case.run(&.{ key("space"), key("tab"), key("tab"), key("tab"), key("enter"), key("down") });
     const opened = " is_open has_focus [Red]\n" ++
         "    list \"\"\n" ++
-        "      list_item \"Red\"\n" ++
-        "      list_item \"Blue\" is_chosen";
+        "      list_item \"Red\" row 0\n" ++
+        "      list_item \"Blue\" is_chosen row 1";
     try case.expect_heard(comptime controls_heard("", opened) ++ files_heard);
 }
 

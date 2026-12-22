@@ -208,6 +208,12 @@ pub const Bus = struct {
         _ = try draft.send();
     }
 
+    /// The other side is slow to take what was said. Who answers it waits, so that every answer
+    /// has at least half of the buffer.
+    pub fn is_crowded(bus: *const Bus) bool {
+        return bus.out_end - bus.out_start > bus.out.len / 2;
+    }
+
     /// Gives the socket what it takes now.
     pub fn flush(bus: *Bus) void {
         assert(!bus.is_writing);

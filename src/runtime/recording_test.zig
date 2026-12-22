@@ -34,6 +34,14 @@ const everything = [_]platform.Event{
     .{ .desktop = .{ .files = .{ .window = 1, .answer = .chosen, .paths = "/a\x00/b\x00" } } },
     .{ .desktop = .{ .files = .{ .window = 0, .answer = .cancelled } } },
     .{ .desktop = .{ .notice = .{ .ticket = 7, .what = .pressed, .button = 2 } } },
+    .{ .asked = .{
+        .window = 1,
+        .what = .select,
+        .node = 9,
+        .made = 1 << 40,
+        .start = 2,
+        .end = 5,
+    } },
     .time_passed,
     .{ .input = .{ .pointer_entered = .{ .x = 1.5, .y = -2 } } },
     .{ .input = .{ .pointer_moved = .{ .x = 3, .y = 4 } } },
@@ -54,6 +62,10 @@ const everything = [_]platform.Event{
     .{ .composed = .{} },
     .{ .input = .{ .text_written = platform.KeyText.of("日本").? } },
     .{ .input = .{ .modifiers_changed = .{ .ctrl = true, .super = true } } },
+    .{ .input = .{ .finger_pressed = .{ .x = 5, .y = 6 } } },
+    .{ .input = .{ .finger_moved = .{ .x = 5.5, .y = 7 } } },
+    .{ .input = .finger_released },
+    .{ .input = .finger_cancelled },
     .{ .input = .focus_lost },
     .{ .input = .{ .reset = .{
         .lost_count = 7,
@@ -113,9 +125,9 @@ test "recording: the format does not change without its version" {
     defer recording.deinit(allocator);
     record_everything(&recording);
     // If this fails, what people recorded cannot be read any more: change `version` too.
-    try expect_equal(6, version);
+    try expect_equal(8, version);
     const digest = std.hash.Wyhash.hash(0, recording.contents());
-    try expect_equal(18144752632026519270, digest);
+    try expect_equal(7276096185728710478, digest);
 }
 
 test "recording: the clipboard is left out" {

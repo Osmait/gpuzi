@@ -6,6 +6,7 @@ pub const Composed = @import("composed.zig").Composed;
 pub const FilesAnswer = @import("desktop.zig").FilesAnswer;
 pub const FilesAsked = @import("desktop.zig").FilesAsked;
 pub const Handle = @import("pool.zig").Handle;
+pub const Letters = @import("letters.zig").Letters;
 pub const Notice = @import("desktop.zig").Notice;
 pub const NoticeNews = @import("desktop.zig").NoticeNews;
 pub const Paths = @import("desktop.zig").Paths;
@@ -28,6 +29,7 @@ test {
     _ = @import("assert.zig");
     _ = @import("bounded_heap.zig");
     _ = @import("composed.zig");
+    _ = @import("letters.zig");
     _ = @import("desktop.zig");
     _ = @import("phased_allocator.zig");
     _ = @import("pointer_shape.zig");

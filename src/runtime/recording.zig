@@ -10,7 +10,7 @@ const stdx = @import("stdx");
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 6;
+pub const version = 8;
 const magic = "gpuzi recording\n";
 
 /// What became of the frame at the end of a turn of the loop.
@@ -28,6 +28,7 @@ const Kind = enum(u8) {
     composed = 7,
     popups_changed = 8,
     desktop = 9,
+    asked = 10,
     pointer_entered = 16,
     pointer_moved = 17,
     pointer_left = 18,
@@ -42,6 +43,10 @@ const Kind = enum(u8) {
     reset = 27,
     text_written = 28,
     modifiers_changed = 29,
+    finger_pressed = 30,
+    finger_moved = 31,
+    finger_released = 32,
+    finger_cancelled = 33,
 };
 
 /// What is being recorded. All its room is reserved before the app starts.
@@ -179,6 +184,14 @@ pub const Recording = struct {
             },
             .time_of_day => |seconds| recording.put(u64, seconds),
             .desktop => |news| recording.put_news(news),
+            .asked => |asked| {
+                recording.put(u8, asked.window);
+                recording.put(u8, @backingInt(asked.what));
+                recording.put(u32, asked.node);
+                recording.put(u64, asked.made);
+                recording.put(u32, asked.start);
+                recording.put(u32, asked.end);
+            },
             .composed => |composed| {
                 recording.put(u32, @intCast(composed.text.len));
                 recording.put_bytes(composed.text);
@@ -208,7 +221,9 @@ pub const Recording = struct {
     fn put_input(recording: *Recording, input: platform.Input) void {
         switch (input) {
             .pointer_entered, .pointer_moved, .scrolled => |point| recording.put_point(point),
+            .finger_pressed, .finger_moved => |point| recording.put_point(point),
             .pointer_left, .focus_gained, .focus_lost => {},
+            .finger_released, .finger_cancelled => {},
             .button_pressed, .button_released => |button| recording.put(u32, @backingInt(button)),
             .key_released => |key| recording.put(u32, @backingInt(key)),
             .key_pressed, .key_repeated => |press| {
@@ -370,6 +385,14 @@ pub const Reader = struct {
             .time_passed => .time_passed,
             .time_of_day => .{ .time_of_day = try reader.int(u64) },
             .desktop => .{ .desktop = try reader.news() },
+            .asked => .{ .asked = .{
+                .window = try reader.window(),
+                .what = try reader.option(platform.Asked.What),
+                .node = try reader.int(u32),
+                .made = try reader.int(u64),
+                .start = try reader.int(u32),
+                .end = try reader.int(u32),
+            } },
             .message => {
                 const channel = try reader.int(u8);
                 const what = std.enums.fromInt(platform.Arrival, try reader.int(u8)) orelse
@@ -420,6 +443,10 @@ pub const Reader = struct {
             .pointer_moved => .{ .pointer_moved = try reader.point() },
             .scrolled => .{ .scrolled = try reader.point() },
             .pointer_left => .pointer_left,
+            .finger_pressed => .{ .finger_pressed = try reader.point() },
+            .finger_moved => .{ .finger_moved = try reader.point() },
+            .finger_released => .finger_released,
+            .finger_cancelled => .finger_cancelled,
             .focus_gained => .focus_gained,
             .focus_lost => .focus_lost,
             .button_pressed => .{ .button_pressed = @fromBackingInt(try reader.int(u32)) },
