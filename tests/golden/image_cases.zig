@@ -95,9 +95,9 @@ fn decoded_images(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     defer ui.deinit(gpa);
     const opaque_image = try ui.load_image(try png.encode(arena, try squares(arena, 255)));
     const faded = try ui.load_image(try png.encode(arena, try squares(arena, 128)));
-    ui.show(try ui.store.create(Window, .{ .state = .{
-        .opaque_image = opaque_image,
-        .faded = faded,
+    ui.show(try ui.create(Window, .{ .state = .{
+        .opaque_image = opaque_image.image,
+        .faded = faded.image,
     } }));
     const view = ui.view();
     const wish = try view.draw(view.context, .{
@@ -177,8 +177,10 @@ fn svg(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     });
     defer ui.deinit(gpa);
     var images: [svg_samples.all.len]core.Image = undefined;
-    for (&images, svg_samples.all) |*image, sample| image.* = try ui.load_image(sample.bytes);
-    ui.show(try ui.store.create(Drawings, .{ .state = .{ .images = images } }));
+    for (&images, svg_samples.all) |*image, sample| {
+        image.* = (try ui.load_image(sample.bytes)).image;
+    }
+    ui.show(try ui.create(Drawings, .{ .state = .{ .images = images } }));
     const view = ui.view();
     const wish = try view.draw(view.context, .{
         .time_ns = 0,

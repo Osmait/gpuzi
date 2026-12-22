@@ -37,18 +37,17 @@ pub fn build(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     var given: [16][]const u8 = @splat(other);
     given[0] = note;
     given[2] = "";
-    const notes = try view.create(&ui, gpa, room, &given);
-    const store = &ui.store;
-    const s = store.read(notes).?.state;
+    const notes = try view.create_notes(&ui, gpa, room, &given);
+    const s = ui.read(notes).?.state;
     {
-        var area = store.lease(s.area).?;
+        var area = ui.lease(s.area).?;
         defer area.release();
         const start = std.mem.indexOf(u8, note, "text").?;
         area.value.data.editor.press(@intCast(start), false);
         area.value.data.editor.press(@intCast(start + 4), true);
     }
     {
-        var menu = store.lease(s.format).?;
+        var menu = ui.lease(s.format).?;
         defer menu.release();
         menu.value.open(&menu.context);
     }

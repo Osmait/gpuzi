@@ -84,7 +84,7 @@ const Dragged = struct {
         context: *const core.Context(Dragged),
         builder: *core.Builder,
     ) !void {
-        try builder.leaf(.{ .keys = &.{ .on_drag = context.on_drag(.drag) } });
+        try builder.leaf(.{ .keys = &.{ .on_drag = context.on(.drag) } });
     }
 };
 

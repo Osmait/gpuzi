@@ -19,7 +19,7 @@ others can be read when you need them.
 
 - gpuzi works only on Linux, with Wayland and a driver of Vulkan 1.3. There is no version for X11, macOS or
   Windows.
-- The version is 0.0.0. The API may still change, and nothing says how to move from one version to the next.
+- The version is 0.1.0. The API may still change, and [migrating.md](../migrating.md) says how to follow it.
 - It needs Zig 0.17.1 and no other version.
 
 ## The code in these pages

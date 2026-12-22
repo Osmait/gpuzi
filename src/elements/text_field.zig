@@ -292,7 +292,9 @@ fn Writable(comptime has_lines: bool) type {
         }
 
         /// What the clipboard had, if it had a text.
-        pub fn pasted(field: *Self, context: *Context) void {
+        pub fn pasted(field: *Self, context: *Context, answer: core.PasteAnswer) void {
+            // What is selected stays when there is nothing to put in its place.
+            if (answer != .pasted) return;
             field.data.editor.history.close();
             // The same for what does not fit whole.
             field.insert(context, context.told()) catch {};
@@ -505,8 +507,8 @@ fn Writable(comptime has_lines: bool) type {
             }
             element.keys = &.{
                 .takes_focus = true,
-                .on_text = context.on_text(.write),
-                .on_point = context.on_point(.point),
+                .on_text = context.on(.write),
+                .on_point = context.on(.point),
                 .answers = if (has_lines)
                     context.answers(TextAction, TextAction.all_but_submit, .act)
                 else

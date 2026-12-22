@@ -8,7 +8,7 @@ const stdx = @import("stdx");
 const assert = stdx.assert;
 const to_pixels = @import("loop.zig").to_pixels;
 
-pub const Arrival = platform.Arrival;
+pub const ChannelNews = platform.ChannelNews;
 pub const Button = platform.Button;
 pub const Channels = platform.Channels;
 pub const Clipboard = platform.Clipboard;
@@ -18,8 +18,20 @@ pub const Composed = @import("stdx").Composed;
 pub const Float = @import("loop.zig").Float;
 pub const Drawings = @import("drawings.zig").Drawings;
 pub const FontFamily = @import("app_fonts.zig").Family;
+pub const Asked = platform.Asked;
+pub const ClipboardKind = platform.ClipboardKind;
+pub const DesktopNews = platform.DesktopNews;
+pub const FontSource = @import("text").FontSource;
+pub const Geometry = platform.Geometry;
+pub const GlyphLimits = gpu.Glyphs.Limits;
+pub const Glyphs = gpu.Glyphs;
+pub const LoopTimers = @import("loop.zig").Timers;
+pub const TextLimits = @import("text").ComposerLimits;
+pub const FontLimits = @FieldType(TextLimits, "fonts");
 pub const FontOptions = @import("app_fonts.zig").Options;
 pub const Frame = @import("loop.zig").Frame;
+pub const Event = platform.Event;
+pub const Framing = platform.Framing;
 pub const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 pub const Input = platform.Input;
 pub const Images = @import("images.zig").Images;
@@ -50,17 +62,17 @@ pub const export_code = @import("reload.zig").export_code;
 pub const IconPath = platform.IconPath;
 pub const Timers = @import("loop.zig").Timers;
 pub const Times = @import("loop.zig").Times;
-pub const Ui = @import("ui.zig").Ui;
+pub const Ui = @import("app_ui.zig").Ui;
+/// What a `Ui` is made of, for the checks of the framework.
+pub const InnerUi = @import("ui.zig").Ui;
 pub const View = @import("loop.zig").View;
 pub const Wish = @import("loop.zig").Wish;
 pub const Writing = platform.Writing;
 
 extern fn vkGetInstanceProcAddr() callconv(.c) void;
 
-/// Everything that is reserved at the start (D5). Nothing grows later.
-pub const Limits = struct {
-    /// 64 bytes each, three times: one in the scene and one for each frame in flight.
-    primitives_max: u32 = 32_768,
+/// What is reserved at the start, besides what the `Ui` says (D5). Nothing grows later.
+const AppLimits = struct {
     /// Events that wait for their turn, up to 64 bytes each. When input does not fit, what is held
     /// is released and the app gets a `reset`.
     events_max: u32 = 1_024,
@@ -77,7 +89,7 @@ pub const Limits = struct {
     glyphs: gpu.Glyphs.Limits = .{},
 };
 
-pub const Options = struct {
+const AppOptions = struct {
     title: [*:0]const u8,
     app_id: [*:0]const u8,
     size: platform.Size = .{ .width = 900, .height = 600 },
@@ -90,7 +102,7 @@ pub const Options = struct {
     /// The user cannot make it smaller. Zero for no limit.
     size_min: platform.Size = .{ .width = 0, .height = 0 },
     background: scene.Color = .{ .red = 24, .green = 24, .blue = 37 },
-    limits: Limits = .{},
+    limits: AppLimits = .{},
     /// Needs the Khronos validation layer to be installed.
     validation: bool = false,
     loader: ?gpu.Loader = null,
@@ -104,9 +116,6 @@ pub const Options = struct {
     /// Gets all that the app hears, to do it again with `HeadlessApp.replay`. It is made with the
     /// room that it may take, and it stays until the app ends.
     recording: ?*Recording = null,
-    /// How many windows the app may have open at once. The room of each one is reserved now, and
-    /// a window opens with `Context.open_window` (ADR 0041).
-    windows: u8 = 1,
     /// The atlases of the other windows, which are often small.
     other_glyphs: gpu.Glyphs.Limits = .{ .letters_side = 1_024, .pictures_side = 512 },
 };
@@ -117,6 +126,9 @@ const OpenError = @import("loop.zig").OpenError;
 const WindowOptions = @import("loop.zig").WindowOptions;
 
 pub const App = struct {
+    pub const Options = AppOptions;
+    pub const Limits = AppLimits;
+
     memory: stdx.PhasedAllocator,
     queue: platform.EventQueue,
     clipboard_memory: platform.ClipboardMemory,
@@ -131,7 +143,8 @@ pub const App = struct {
     app_id: [*:0]const u8,
     title: [*:0]const u8,
     background: scene.Color,
-    primitives_max: u32,
+    /// What it draws and hears.
+    view: View,
     other_glyphs: gpu.Glyphs.Limits,
 
     /// A window after the first one: what it draws, and its target while it is open.
@@ -142,29 +155,30 @@ pub const App = struct {
         target: ?gpu.Window = null,
     };
 
-    /// In place, because the parts point to each other.
-    pub fn init(app: *App, allocator: std.mem.Allocator, options: Options) !void {
-        assert(options.windows >= 1);
-        assert(options.windows <= windows_max);
+    /// In place, because the parts point to each other. The view is `ui.view()` in an app with a
+    /// `Ui`, which says how many windows there may be and how much they draw.
+    pub fn init(app: *App, allocator: std.mem.Allocator, options: Options, view: View) !void {
+        assert(view.window_count >= 1);
+        assert(view.window_count <= windows_max);
         app.memory = .{ .parent = allocator };
         app.complaints = options.complaints;
         app.others = @splat(null);
         app.app_id = options.app_id;
         app.title = options.title;
         app.background = options.background;
-        app.primitives_max = options.limits.primitives_max;
+        app.view = view;
         app.other_glyphs = options.other_glyphs;
         const limits = options.limits;
-        const events_min = platform.EventQueue.events_min_for(options.windows);
+        const events_min = platform.EventQueue.events_min_for(view.window_count);
         const events_max = @max(limits.events_max, events_min);
         app.queue = try .init(app.memory.allocator(), events_max);
         errdefer app.deinit_queue();
-        app.queue.want(.{ .windows = options.windows });
+        app.queue.want(.{ .windows = view.window_count });
         errdefer app.deinit_others();
-        for (app.others[0 .. options.windows - 1]) |*other| {
-            other.* = try reserve_other(app.memory.allocator(), &options);
+        for (app.others[0 .. view.window_count - 1]) |*other| {
+            other.* = try reserve_other(app.memory.allocator(), &options, view.primitives_max);
         }
-        app.content = try .init(app.memory.allocator(), limits.primitives_max);
+        app.content = try .init(app.memory.allocator(), view.primitives_max);
         errdefer app.deinit_content();
         app.clipboard_memory = try .init(app.memory.allocator(), .{
             .text_bytes_max = limits.clipboard_bytes_max,
@@ -194,7 +208,7 @@ pub const App = struct {
             .surface = handles.surface,
             .size = to_pixels(app.window.geometry()),
             .crops = app.window.crops(0),
-            .primitives_max = limits.primitives_max,
+            .primitives_max = view.primitives_max,
             .glyphs = limits.glyphs,
         });
         app.loop = .init(.{
@@ -211,8 +225,12 @@ pub const App = struct {
         app.memory.start_running();
     }
 
-    fn reserve_other(allocator: std.mem.Allocator, options: *const Options) !Other {
-        var content: scene.Scene = try .init(allocator, options.limits.primitives_max);
+    fn reserve_other(
+        allocator: std.mem.Allocator,
+        options: *const Options,
+        primitives_max: u32,
+    ) !Other {
+        var content: scene.Scene = try .init(allocator, primitives_max);
         errdefer content.deinit(allocator);
         return .{ .content = content, .glyphs = try .init(allocator, options.other_glyphs) };
     }
@@ -264,7 +282,8 @@ pub const App = struct {
     }
 
     /// Returns when the first window is closed.
-    pub fn run(app: *App, view: View) !void {
+    pub fn run(app: *App) !void {
+        const view = &app.view;
         if (view.start) |start| start(view.context, app.clipboard());
         if (view.windows) |tell| tell(view.context, .{
             .context = app,
@@ -275,7 +294,7 @@ pub const App = struct {
             .title = std.mem.span(app.title),
             .is_on_desktop = true,
         });
-        try app.loop.run(view);
+        try app.loop.run(view.*);
     }
 
     /// Its surface, and a target with the room that was reserved for it.
@@ -300,7 +319,7 @@ pub const App = struct {
             .surface = app.window.handles_of(which).surface,
             .size = to_pixels(geometry),
             .crops = app.window.crops(which),
-            .primitives_max = app.primitives_max,
+            .primitives_max = app.view.primitives_max,
             .glyphs = app.other_glyphs,
         }, other.glyphs.?) catch |failure| {
             std.log.warn("the GPU did not take window {d}: {t}", .{ which, failure });

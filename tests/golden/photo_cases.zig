@@ -97,9 +97,9 @@ fn photos_round_and_larger(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     defer ui.deinit(gpa);
     const opaque_photo = try ui.load_image(samples.jpeg);
     const clear = try ui.load_image(samples.clear);
-    ui.show(try ui.store.create(Rounded, .{ .state = .{
-        .opaque_photo = opaque_photo,
-        .clear = clear,
+    ui.show(try ui.create(Rounded, .{ .state = .{
+        .opaque_photo = opaque_photo.image,
+        .clear = clear.image,
     } }));
     try draw(&ui, target, glyphs);
 }
@@ -117,12 +117,8 @@ fn photos(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     });
     defer ui.deinit(gpa);
     var images: [files.len]core.LoadedImage = undefined;
-    for (&images, files) |*image, bytes| {
-        const name = try ui.load_image(bytes);
-        const size = ui.images.size_of(name).?;
-        image.* = .{ .image = name, .width = size[0], .height = size[1] };
-    }
-    ui.show(try ui.store.create(Window, .{ .state = .{ .images = images } }));
+    for (&images, files) |*image, bytes| image.* = try ui.load_image(bytes);
+    ui.show(try ui.create(Window, .{ .state = .{ .images = images } }));
     try draw(&ui, target, glyphs);
     // The one that moves is seen, so it wants to go on.
     const view = ui.view();

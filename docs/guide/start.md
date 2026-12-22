@@ -116,12 +116,12 @@ const Hello = struct {
 pub fn main(init: std.process.Init) !void {
     var ui: gpuzi.Ui = try .init(init.gpa, .{ .entities = &.{.of(Hello, 1)} });
     defer ui.deinit(init.gpa);
-    ui.show(try ui.store.create(Hello, .{}));
+    ui.show(try ui.create(Hello, .{}));
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Hello", .app_id = "org.example.hello" });
+    try app.init(init.gpa, .{ .title = "Hello", .app_id = "org.example.hello" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 ```
 
@@ -134,7 +134,7 @@ There are two parts:
 
 - `Ui` has everything that the app keeps: its entities, texts, images and shortcuts. It knows nothing of
   Wayland or Vulkan.
-- `App` is the window. `run` returns when the user closes it.
+- `App` is the window. It gets `ui.view()`, which says what to draw. `run` returns when the user closes it.
 
 Both reserve their memory in `init`, and take no more later. So `Ui.init` needs to know how many entities of
 each type there may be: `.of(Hello, 1)` is one of `Hello`. [limits.md](limits.md) says more.

@@ -70,7 +70,7 @@ pub const Bar = struct {
         _ = context.timers().after(context.on(.start), patience_ns) catch unreachable;
     }
 
-    pub fn hear_event(bar: *Bar, context: *Context, what: gpuzi.Arrival) void {
+    pub fn hear_event(bar: *Bar, context: *Context, what: gpuzi.ChannelNews) void {
         switch (what) {
             .line => switch (hyprland.Event.parse(context.told()) orelse return) {
                 .workspaces => bar.state.wants_workspaces = true,
@@ -130,7 +130,7 @@ pub const Bar = struct {
         bar.data.channels.close(answers);
     }
 
-    pub fn hear_answer(bar: *Bar, context: *Context, what: gpuzi.Arrival) void {
+    pub fn hear_answer(bar: *Bar, context: *Context, what: gpuzi.ChannelNews) void {
         switch (what) {
             .line => bar.take_answer(context, context.told()),
             .lost => {},
@@ -259,12 +259,12 @@ pub const primitives_max = 2_048;
 
 /// The same for the screen and for the check.
 pub fn prepare(ui: *gpuzi.Ui, data: Bar.Data) !gpuzi.Entity(Bar) {
-    const bar = try ui.store.create(Bar, .{ .data = data });
+    const bar = try ui.create(Bar, .{ .data = data });
     ui.show(bar);
-    ui.listen(events, bar, .hear_event);
-    ui.listen(answers, bar, .hear_answer);
-    ui.tell_time(bar, .tell_time);
-    _ = ui.store.dispatch(bar.on(.start));
+    ui.listen(events, bar.on(.hear_event));
+    ui.listen(answers, bar.on(.hear_answer));
+    ui.hear_time(bar.on(.tell_time));
+    _ = ui.inner.store.dispatch(bar.on(.start));
     return bar;
 }
 

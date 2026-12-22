@@ -26,7 +26,7 @@ const Page = struct {
         if (state.is_shown) {
             var pen = try builder.open_drawing(.{
                 .style = .{ .height = .{ .points = state.height }, .shrink = 0 },
-            }, null);
+            }, .{});
             for (0..state.points) |index| {
                 const x: f32 = @floatFromInt(index * 20);
                 try pen.line(.{ x, if (index % 2 == 0) 5 else 35 });

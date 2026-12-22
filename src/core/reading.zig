@@ -14,6 +14,8 @@ const Element = @import("element.zig").Element;
 const ElementId = @import("keys.zig").ElementId;
 const Frame = @import("frame.zig").Frame;
 const Handler = @import("handler.zig").Handler;
+const HandlerOf = @import("handler.zig").HandlerOf;
+const Pointed = @import("keys.zig").Pointed;
 const Origin = stdx.Origin;
 const Source = @import("element.zig").Source;
 const Text = @import("texts.zig").Text;
@@ -348,7 +350,7 @@ pub const Reading = struct {
     }
 
     /// What puts the caret somewhere in a field: a function that takes a `Pointed`.
-    pub fn pointed(reading: *const Reading, named: Thing) ?Handler {
+    pub fn pointed(reading: *const Reading, named: Thing) ?HandlerOf(Pointed) {
         const what = reading.element(named.node) orelse return null;
         return if (what.keys) |keys| keys.on_point else null;
     }

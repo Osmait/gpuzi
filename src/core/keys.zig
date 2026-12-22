@@ -9,6 +9,7 @@ const stdx = @import("stdx");
 const Action = @import("shortcuts.zig").Action;
 const Function = @import("handler.zig").Function;
 const Handler = @import("handler.zig").Handler;
+const HandlerOf = @import("handler.zig").HandlerOf;
 const assert = stdx.assert;
 
 pub const none = std.math.maxInt(u32);
@@ -22,10 +23,10 @@ pub const Keys = struct {
     /// must not depend on what the view describes inside it, or it would never rest.
     measures_size: bool = false,
     /// Gets what is written while the element has the focus: a function that takes a `Typed`.
-    on_text: ?Handler = null,
+    on_text: ?HandlerOf(Typed) = null,
     /// Gets the press and the drag of the left button over the text of the element: a function that
     /// takes a `Pointed`.
-    on_point: ?Handler = null,
+    on_point: ?HandlerOf(Pointed) = null,
     /// Gets some actions while the focus is on the element or inside it.
     answers: ?Answers = null,
     /// What is written here is never recorded, only how long it is. For a password.
@@ -33,26 +34,26 @@ pub const Keys = struct {
     /// Gets the press of the left button over the element, each move while it is held, also far
     /// from it, and letting it go: a function that takes a `Dragged`. For a slider. The element
     /// needs a `key` of its own.
-    on_drag: ?Handler = null,
+    on_drag: ?HandlerOf(Dragged) = null,
     /// Gets the press of any button but the left one over the element, or over something inside it
     /// that does not hear them: a function that takes a `Pressed`. For a menu that opens where the
     /// right button was pressed. The element needs a `key` of its own, and paints nothing for it.
-    on_press: ?Handler = null,
-    /// Which buttons `on_press` gets. The others go on to what is around the element.
+    on_other_press: ?HandlerOf(Pressed) = null,
+    /// Which buttons `on_other_press` gets. The others go on to what is around the element.
     presses: Presses = .{},
     /// Hears that the pointer came over the element, or over something inside it that does not hear
     /// it, and that it went away or pressed a button: a function that takes a `Hovered`. The
     /// element needs a `key` of its own.
-    on_hover: ?Handler = null,
+    on_hover: ?HandlerOf(Hovered) = null,
     /// Gets what is let go over the element, or over something inside it that takes none, when it
-    /// was dragged from another program: with `context.dropped_paths()` for files, and with
+    /// was dragged from another program: with `context.told_paths()` for files, and with
     /// `context.told()` for a text. The element needs a `key` of its own.
     on_drop: ?Handler = null,
     /// What `on_drop` takes.
     drops: stdx.DropKind = .files,
     /// Hears that something that `on_drop` takes came over the element, and that it went away or
     /// was let go: a function that takes a `Hovered`, as with `on_hover`.
-    on_drop_over: ?Handler = null,
+    on_drop_over: ?HandlerOf(Hovered) = null,
     /// Runs when the left button goes down over the element, or over something inside it, and then
     /// moves away while it is held. It may call `context.start_drag`, and it is no click any more.
     /// What is written in, or dragged inside of the element, goes first. The element needs a `key`
@@ -71,7 +72,7 @@ pub const Keys = struct {
 
     /// Whether it has to be found under the pointer, also when it paints nothing.
     pub fn hears_pointer(keys: *const Keys) bool {
-        return keys.on_press != null or keys.on_hover != null or keys.moves_window or
+        return keys.on_other_press != null or keys.on_hover != null or keys.moves_window or
             keys.on_drop != null or keys.on_drag_out != null;
     }
 };
@@ -96,7 +97,7 @@ pub const Presses = packed struct(u8) {
 /// The pointer came over an element, or went away.
 pub const Hovered = packed struct(u64) {
     /// What the app said with `on_hover`, to tell its elements apart.
-    what: u32,
+    tag: u32,
     is_over: bool,
     _: u31 = 0,
 };
@@ -237,7 +238,7 @@ pub const Stop = struct {
         function: Function,
         entity: stdx.Handle,
 
-        fn of(handler: Handler) Target {
+        fn of(handler: anytype) Target {
             return .{ .function = handler.function, .entity = handler.entity };
         }
 
@@ -420,7 +421,10 @@ fn answers_of(number: u64, actions: u64) Answers {
 const window = [_]Stop{
     stop_of(1, none, .{ .answers = answers_of(10, 0b10) }),
     stop_of(2, 0, .{ .takes_focus = true, .answers = answers_of(20, 0b01) }),
-    stop_of(3, 1, .{ .takes_focus = true, .on_text = handler_of(30) }),
+    stop_of(3, 1, .{
+        .takes_focus = true,
+        .on_text = .{ .function = @fromBackingInt(30), .entity = view },
+    }),
     stop_of(4, 1, .{ .takes_focus = true }),
     stop_of(5, 0, .{ .takes_focus = true }),
 };

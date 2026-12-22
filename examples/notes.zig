@@ -27,7 +27,7 @@ pub fn main(init: std.process.Init) !void {
     }
     var ui: gpuzi.Ui = try .init(init.gpa, view.options(.{}));
     defer ui.deinit(init.gpa);
-    const notes = try view.create(&ui, init.gpa, .{}, given);
+    const notes = try view.create_notes(&ui, init.gpa, .{}, given);
     ui.show(notes);
     var complaints: u32 = 0;
     var app: gpuzi.App = undefined;
@@ -40,8 +40,8 @@ pub fn main(init: std.process.Init) !void {
         .background = view.background,
         .validation = validation,
         .complaints = &complaints,
-    });
-    const result = app.run(ui.view());
+    }, ui.view());
+    const result = app.run();
     app.deinit();
     try result;
     if (complaints > 0) return error.ValidationComplained;

@@ -66,9 +66,9 @@ const Demo = struct {
 
     fn draw(
         context: *anyopaque,
-        frame: gpuzi.Frame,
-        scene: *gpuzi.Scene,
-    ) error{SceneFull}!gpuzi.Wish {
+        frame: gpuzi.low.Frame,
+        scene: *gpuzi.low.Scene,
+    ) error{SceneFull}!gpuzi.low.Wish {
         const demo: *Demo = @ptrCast(@alignCast(context));
         demo.follow_clock(frame);
         const phase = if (demo.still) 0 else seconds_of(frame.time_ns);
@@ -86,7 +86,7 @@ const Demo = struct {
     }
 
     /// Only frames after the warm-up count, and they must all have the same size.
-    fn follow_clock(demo: *Demo, frame: gpuzi.Frame) void {
+    fn follow_clock(demo: *Demo, frame: gpuzi.low.Frame) void {
         const start = demo.start_ns orelse frame.time_ns;
         demo.start_ns = start;
         const elapsed = frame.time_ns - start;
@@ -106,7 +106,7 @@ fn seconds_of(time_ns: u64) f32 {
     return @floatCast(@as(f64, @floatFromInt(time_ns % period_ns)) / std.time.ns_per_s);
 }
 
-fn draw_cards(scene: *gpuzi.Scene, width: f32, height: f32, phase: f32) error{SceneFull}!void {
+fn draw_cards(scene: *gpuzi.low.Scene, width: f32, height: f32, phase: f32) error{SceneFull}!void {
     const card_width = width / shadow_count;
     for (0..shadow_count) |index| {
         const step: f32 = @floatFromInt(index);
@@ -125,7 +125,7 @@ fn draw_cards(scene: *gpuzi.Scene, width: f32, height: f32, phase: f32) error{Sc
     }
 }
 
-fn draw_grid(scene: *gpuzi.Scene, width: f32, height: f32, phase: f32) error{SceneFull}!void {
+fn draw_grid(scene: *gpuzi.low.Scene, width: f32, height: f32, phase: f32) error{SceneFull}!void {
     const margin = frame_width * 2;
     const inside: gpuzi.Rect = .{
         .x = margin,
@@ -215,11 +215,11 @@ pub fn main(init: std.process.Init) !void {
         .validation = arguments.validation,
         .complaints = &complaints,
         .on_frame = if (measures) &on_frame else null,
-    }) catch |failure| {
+    }, .{ .context = &demo, .draw = &Demo.draw }) catch |failure| {
         if (failure == error.ConnectFailed) std.debug.print("{s}\n", .{no_desktop});
         return failure;
     };
-    const result = app.run(.{ .context = &demo, .draw = &Demo.draw });
+    const result = app.run();
     app.deinit();
     try result;
     if (arguments.samples) |prefix| {

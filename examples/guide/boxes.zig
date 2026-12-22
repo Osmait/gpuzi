@@ -112,12 +112,12 @@ const options: gpuzi.Ui.Options = .{ .entities = &.{.of(Page, 1)} };
 pub fn main(init: std.process.Init) !void {
     var ui: gpuzi.Ui = try .init(init.gpa, options);
     defer ui.deinit(init.gpa);
-    ui.show(try ui.store.create(Page, .{}));
+    ui.show(try ui.create(Page, .{}));
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Boxes", .app_id = "org.example.boxes" });
+    try app.init(init.gpa, .{ .title = "Boxes", .app_id = "org.example.boxes" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 const Person = @import("person.zig").Person;
@@ -127,13 +127,13 @@ test "boxes: a click chooses a folder, and everything is where it should be" {
     const gpa = std.testing.allocator;
     var ui: gpuzi.Ui = try .init(gpa, options);
     defer ui.deinit(gpa);
-    const page = try ui.store.create(Page, .{});
+    const page = try ui.create(Page, .{});
     ui.show(page);
     var person: Person = try .init(gpa, &ui);
     defer person.deinit();
 
     try person.clicks("Archive");
-    try std.testing.expectEqual(2, ui.store.read(page).?.state.chosen);
+    try std.testing.expectEqual(2, ui.read(page).?.state.chosen);
     // The window is 900 by 600, and what is left beside the bar is shared by three.
     const today = person.find("Today").?;
     const later = person.find("Later").?;

@@ -24,9 +24,9 @@ fn measure_field(gpa: std.mem.Allocator, name: []const u8, length: u32) !void {
     const Field = elements.TextField;
     var ui: runtime.Ui = try .init(gpa, .{ .entities = &.{.of(Field, 1)}, .fonts = fonts });
     defer ui.deinit(gpa);
-    const field = try ui.store.create(Field, try .init(gpa, .{ .bytes_max = 16 << 10 }));
+    const field = try ui.create(Field, try .init(gpa, .{ .bytes_max = 16 << 10 }));
     ui.show(field);
-    ui.store.ask_focus(field, Field.key);
+    ui.ask_focus(field, Field.key);
     var desk: Desk = try .init(gpa, &ui, window);
     defer desk.app.deinit(gpa);
     _ = try desk.measure(.focus_gained);
@@ -86,7 +86,7 @@ const List = struct {
 fn measure_scroll(gpa: std.mem.Allocator) !void {
     var ui: runtime.Ui = try .init(gpa, .{ .entities = &.{.of(List, 1)}, .fonts = fonts });
     defer ui.deinit(gpa);
-    ui.show(try ui.store.create(List, .{}));
+    ui.show(try ui.create(List, .{}));
     var desk: Desk = try .init(gpa, &ui, window);
     defer desk.app.deinit(gpa);
     _ = try desk.measure(.{ .pointer_entered = .{ .x = 100, .y = 100 } });

@@ -5,7 +5,7 @@ their sum.
 
 ## Entities
 
-An entity is a struct of yours that lives in the store of the `Ui`. You never keep a pointer to it. You keep
+An entity is a struct of yours that lives in the `Ui`. You never keep a pointer to it. You keep
 an `Entity(T)`, which is a small value that says which one it is. If the entity is destroyed, `read` and
 `lease` give null for it.
 
@@ -165,17 +165,17 @@ An entity can be leased once at a time, and it is leased while one of its functi
 leases its own entity stops the program. Use the pointer that the handler got. If the entity may be the one
 that called you, use `context.tell`.
 
-Outside of a handler, for example in `main`, the store does the same:
+Outside of a handler, for example in `main`, the `ui` does the same:
 
 <!-- from examples/guide/model.zig -->
 ```zig
 fn show_page(ui: *gpuzi.Ui) !void {
-    const apples = try ui.store.create(Counter, .{});
-    const pears = try ui.store.create(Counter, .{});
-    const page = try ui.store.create(Page, .{ .state = .{ .apples = apples, .pears = pears } });
+    const apples = try ui.create(Counter, .{});
+    const pears = try ui.create(Counter, .{});
+    const page = try ui.create(Page, .{ .state = .{ .apples = apples, .pears = pears } });
     // The counters exist before the page, so they hear of it now.
     for ([_]gpuzi.Entity(Counter){ apples, pears }) |counter| {
-        var lease = ui.store.lease(counter).?;
+        var lease = ui.lease(counter).?;
         defer lease.release();
         lease.value.state.on_change = page.on(.changed);
     }

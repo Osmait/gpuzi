@@ -25,6 +25,7 @@ const Album = struct {
         refused_count: u32 = 0,
         text: [32]u8 = undefined,
         text_size: u32 = 0,
+        answer: ?gpuzi.PasteAnswer = null,
     };
 
     pub fn describe(album: *const Album, context: *const Context, builder: *gpuzi.Builder) !void {
@@ -67,16 +68,20 @@ const Album = struct {
         context.notify();
     }
 
-    pub fn pasted(album: *Album, context: *Context) void {
+    pub fn pasted(album: *Album, context: *Context, answer: gpuzi.PasteAnswer) void {
+        album.state.answer = answer;
+        if (answer != .pasted) return;
         album.forget(context);
         if (context.load_image(context.told())) |image| {
             album.state.shown = image;
             album.state.pasted_count += 1;
-        } else album.state.refused_count += 1;
+        } else |_| album.state.refused_count += 1;
         context.notify();
     }
 
-    pub fn written(album: *Album, context: *Context) void {
+    pub fn written(album: *Album, context: *Context, answer: gpuzi.PasteAnswer) void {
+        album.state.answer = answer;
+        if (answer != .pasted) return;
         const text = context.told();
         album.state.text_size = @intCast(@min(text.len, album.state.text.len));
         @memcpy(album.state.text[0..album.state.text_size], text[0..album.state.text_size]);
@@ -99,9 +104,9 @@ const Case = struct {
             },
         });
         errdefer ui.deinit(gpa);
-        const root = try ui.store.create(Album, .{});
+        const root = try ui.create(Album, .{});
         ui.show(root);
-        const app: gpuzi.HeadlessApp = try .init(gpa, .{
+        const app: gpuzi.testing.HeadlessApp = try .init(gpa, .{
             .size = .{ .width = 100, .height = 100 },
             .clipboard_bytes_max = 32,
             .clipboard_picture_bytes_max = file_size_max,
@@ -136,7 +141,8 @@ const Case = struct {
     fn pixels(case: *Case) ![]const u8 {
         const shown = case.state().shown orelse return error.NothingShown;
         const ui = &case.stage.ui;
-        return ui.images.draw(shown.image, .{ shown.width, shown.height }, null, null).?.pixels;
+        const size = .{ shown.width, shown.height };
+        return ui.inner.images.draw(shown.image, size, null, null).?.pixels;
     }
 
     fn is_picture_drawn(case: *const Case) bool {
@@ -169,9 +175,13 @@ fn from_one_to_another(gpa: std.mem.Allocator) !void {
     try expect(painter.copied().len == 0, "there is nothing to copy without a picture");
     var pixels: [40 * 30 * 4]u8 = undefined;
     paint(&pixels);
-    const drawn = try painter.stage.ui.load_pixels(&pixels, 40, 30);
+    const drawn = try painter.stage.ui.load_pixels(.{
+        .rgba = &pixels,
+        .width = 40,
+        .height = 30,
+    });
     {
-        var lease = painter.stage.ui.store.lease(painter.stage.root).?;
+        var lease = painter.stage.ui.lease(painter.stage.root).?;
         defer lease.release();
         lease.value.state.shown = .{ .image = drawn, .width = 40, .height = 30 };
         lease.context.notify();
@@ -181,6 +191,7 @@ fn from_one_to_another(gpa: std.mem.Allocator) !void {
     try album.give(painter.copied());
     try album.click(.paste_text);
     try expect(album.state().text_size == 0, "a picture is no text");
+    try expect(album.state().answer == .nothing, "and who asked for one hears it");
     // Each one takes the room of the last one.
     for (1..4) |count| {
         try album.click(.paste);
@@ -201,7 +212,9 @@ fn what_is_wanted_last(gpa: std.mem.Allocator) !void {
     try album.stage.app.clipboard().write(.clipboard, "some words");
     try album.click(.paste);
     try expect(album.state().pasted_count + album.state().refused_count == 0, "a text is none");
+    try expect(album.state().answer == .nothing, "and who asked for one hears it");
     try album.click(.paste_text);
+    try expect(album.state().answer == .pasted, "who asked for the text has it");
     try std.testing.expectEqualStrings("some words", album.state().text[0..10]);
     // The text answers first, and nobody waits for it any more.
     try album.give("\xffnot a picture");
@@ -217,12 +230,16 @@ fn anything(gpa: std.mem.Allocator, seed: u64) !void {
     defer album.deinit(gpa);
     var pixels: [40 * 30 * 4]u8 = undefined;
     paint(&pixels);
-    const image = try album.stage.ui.load_pixels(&pixels, 40, 30);
+    const image = try album.stage.ui.load_pixels(.{
+        .rgba = &pixels,
+        .width = 40,
+        .height = 30,
+    });
     var file: [file_size_max]u8 = undefined;
-    const whole = album.stage.ui.images.encode(image) orelse return error.NotEncoded;
+    const whole = album.stage.ui.inner.images.encode(image) orelse return error.NotEncoded;
     @memcpy(file[0..whole.len], whole);
     const size = whole.len;
-    try expect(album.stage.ui.images.forget(image), "the picture was there");
+    try expect(album.stage.ui.inner.images.forget(image), "the picture was there");
     for (0..8) |_| {
         var damaged = file;
         for (0..random.uintLessThan(u32, 4)) |_| {

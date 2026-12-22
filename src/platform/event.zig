@@ -15,7 +15,7 @@ const Message = @import("message.zig").Message;
 const channels_max = @import("message.zig").channels_max;
 const assert = stdx.assert;
 
-pub const Size = struct { width: u32, height: u32 };
+pub const Size = stdx.Size;
 
 pub const Geometry = struct {
     /// In pixels of the screen.

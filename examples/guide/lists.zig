@@ -153,9 +153,9 @@ const options: gpuzi.Ui.Options = .{
 };
 
 fn show_page(ui: *gpuzi.Ui) !void {
-    ui.show(try ui.store.create(Page, .{ .state = .{
-        .files = try ui.store.create(Files, .{}),
-        .messages = try ui.store.create(Messages, .{}),
+    ui.show(try ui.create(Page, .{ .state = .{
+        .files = try ui.create(Files, .{}),
+        .messages = try ui.create(Messages, .{}),
     } }));
 }
 
@@ -165,9 +165,9 @@ pub fn main(init: std.process.Init) !void {
     try show_page(&ui);
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Lists", .app_id = "org.example.lists" });
+    try app.init(init.gpa, .{ .title = "Lists", .app_id = "org.example.lists" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 const Person = @import("person.zig").Person;

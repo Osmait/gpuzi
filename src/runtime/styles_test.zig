@@ -58,7 +58,7 @@ const Page = struct {
             .key = 1,
             .style = .{ .width = .{ .points = state.width } },
             .on_click = context.on(.miss),
-            .keys = &.{ .on_point = context.on_point(.point) },
+            .keys = &.{ .on_point = context.on(.point) },
             .text = .{
                 .bytes = phrase,
                 .style = .{

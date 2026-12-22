@@ -28,14 +28,26 @@ const Page = struct {
         select: core.Entity(elements.Select),
         pressed: u32 = 0,
         changed: u32 = 0,
+        /// What the last one that changed said.
+        told: struct { is_on: bool = false, index: u32 = 0, value: f32 = 0 } = .{},
     },
 
     pub fn pressed(page: *Page, _: *Context) void {
         page.state.pressed += 1;
     }
 
-    pub fn changed(page: *Page, _: *Context) void {
+    pub fn turned(page: *Page, _: *Context, is_on: bool) void {
         page.state.changed += 1;
+        page.state.told.is_on = is_on;
+    }
+
+    pub fn chose(page: *Page, _: *Context, index: u32) void {
+        page.state.changed += 1;
+        page.state.told.index = index;
+    }
+
+    pub fn slid(page: *Page, _: *Context, value: f32) void {
+        page.state.told.value = value;
     }
 
     pub fn describe(page: *const Page, _: *const Context, builder: *core.Builder) !void {
@@ -113,20 +125,28 @@ const Case = struct {
             .slider = slider,
             .select = select,
         } });
-        inline for (.{ "check_box", "switch_", "radio", "select" }) |name| {
-            var lease = store.lease(@field(store.read(page).?.state, name)).?;
-            defer lease.release();
-            lease.value.state.on_change = page.on(.changed);
-        }
-        {
-            var lease = store.lease(button).?;
-            defer lease.release();
-            lease.value.state.on_press = page.on(.pressed);
-        }
+        tell(&ui.store, page);
         ui.show(page);
         const size: platform.Size = .{ .width = 120, .height = 260 };
         const app: HeadlessApp = try .init(allocator, .{ .size = size });
         return .{ .ui = ui, .app = app, .page = page, .letters = letters };
+    }
+
+    /// Each control tells the page.
+    fn tell(store: *core.Store, page: core.Entity(Page)) void {
+        const state = store.read(page).?.state;
+        inline for (.{
+            .{ state.check_box, page.on(.turned) }, .{ state.switch_, page.on(.turned) },
+            .{ state.radio, page.on(.chose) },      .{ state.select, page.on(.chose) },
+            .{ state.slider, page.on(.slid) },
+        }) |pair| {
+            var lease = store.lease(pair[0]).?;
+            defer lease.release();
+            lease.value.state.on_change = pair[1];
+        }
+        var lease = store.lease(state.button).?;
+        defer lease.release();
+        lease.value.state.on_press = page.on(.pressed);
     }
 
     fn deinit(case: *Case) void {
@@ -177,8 +197,8 @@ const Case = struct {
         const store = &case.ui.store;
         const state = case.page_state();
         try expect_equal(expected.pressed, state.pressed);
-        try expect_equal(expected.check_box, store.read(state.check_box).?.state.on);
-        try expect_equal(expected.switch_, store.read(state.switch_).?.state.on);
+        try expect_equal(expected.check_box, store.read(state.check_box).?.state.is_on);
+        try expect_equal(expected.switch_, store.read(state.switch_).?.state.is_on);
         try expect_equal(expected.chosen, store.read(state.radio).?.state.chosen);
         try expect_equal(expected.changed, state.changed);
     }
@@ -251,13 +271,29 @@ test "controls: what cannot be used now takes neither the focus nor clicks" {
     {
         var lease = case.ui.store.lease(case.page_state().button).?;
         defer lease.release();
-        lease.value.state.enabled = false;
+        lease.value.state.is_enabled = false;
         lease.context.notify();
     }
     try case.run(&.{.{ .pointer_entered = .{ .x = 110, .y = 150 } }});
     try case.click(10, 11);
     try case.run(&.{ key("tab"), key("space") });
     try case.expect(.{ .pressed = 0, .check_box = true, .switch_ = false, .changed = 1 });
+}
+
+test "controls: who hears a change gets the new value" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const tab = key("tab");
+    try case.run(&.{ tab, tab, key("space") });
+    try expect_equal(true, case.page_state().told.is_on);
+    try case.run(&.{key("space")});
+    try expect_equal(false, case.page_state().told.is_on);
+    try case.run(&.{ tab, tab, key("end") });
+    try expect_equal(2, case.page_state().told.index);
+    try case.run(&.{ tab, key("right") });
+    try expect_equal(55, case.page_state().told.value);
+    try case.run(&.{ tab, key("down") });
+    try expect_equal(1, case.page_state().told.index);
 }
 
 test "controls: a slider moves by steps with keys, and follows the mouse while it is held" {

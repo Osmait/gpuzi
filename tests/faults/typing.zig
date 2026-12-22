@@ -32,13 +32,13 @@ const story =
 const long_size = 3_071;
 
 pub const Typing = struct {
-    clipboard: gpuzi.Clipboard,
-    opener: ?gpuzi.Opener = null,
+    clipboard: gpuzi.low.Clipboard,
+    opener: ?gpuzi.low.Opener = null,
     heard: [512]u8 = undefined,
     heard_size: u32 = 0,
     /// The last thing that could not be copied.
     failure: ?anyerror = null,
-    text_last: gpuzi.KeyText = .{},
+    text_last: gpuzi.testing.KeyText = .{},
     long_refused: u32 = 0,
     focus_gained: u32 = 0,
     focus_lost: u32 = 0,
@@ -46,11 +46,15 @@ pub const Typing = struct {
     session: u32 = 0,
     written_size: u32 = 0,
 
-    fn draw(_: *anyopaque, _: gpuzi.Frame, _: *gpuzi.Scene) error{SceneFull}!gpuzi.Wish {
+    fn draw(
+        _: *anyopaque,
+        _: gpuzi.low.Frame,
+        _: *gpuzi.low.Scene,
+    ) error{SceneFull}!gpuzi.low.Wish {
         return .rest;
     }
 
-    fn receive(context: *anyopaque, event: gpuzi.InputEvent) gpuzi.Reaction {
+    fn receive(context: *anyopaque, event: gpuzi.low.InputEvent) gpuzi.low.Reaction {
         const typing: *Typing = @ptrCast(@alignCast(context));
         switch (event.input) {
             .key_pressed => |press| {
@@ -93,13 +97,13 @@ pub const Typing = struct {
         if (typing.written_size == 6 + long_size) typing.note("+");
     }
 
-    fn compose(context: *anyopaque, composed: gpuzi.Composed) gpuzi.Reaction {
+    fn compose(context: *anyopaque, composed: gpuzi.low.Composed) gpuzi.low.Reaction {
         const typing: *Typing = @ptrCast(@alignCast(context));
         const caret = composed.caret orelse return .same;
         const text = composed.text;
         if (!std.unicode.utf8ValidateSlice(text)) {
             // As much of it as fits, with the caret inside.
-            assert(text.len == gpuzi.Composed.size_max and caret.end == text.len);
+            assert(text.len == gpuzi.low.Composed.size_max and caret.end == text.len);
             typing.note("#");
             return .same;
         }
@@ -110,7 +114,7 @@ pub const Typing = struct {
         return .same;
     }
 
-    fn writing(context: *anyopaque, _: u8) ?gpuzi.Writing {
+    fn writing(context: *anyopaque, _: u8) ?gpuzi.low.Writing {
         const typing: *const Typing = @ptrCast(@alignCast(context));
         if (typing.focus_gained == 0) return null;
         return .{
@@ -120,7 +124,7 @@ pub const Typing = struct {
         };
     }
 
-    fn copy(typing: *Typing, to: gpuzi.Selection, text: []const u8) void {
+    fn copy(typing: *Typing, to: gpuzi.low.Selection, text: []const u8) void {
         typing.clipboard.write(to, text) catch |failure| {
             typing.failure = failure;
         };
@@ -136,12 +140,12 @@ pub const Typing = struct {
         };
     }
 
-    fn take_opener(context: *anyopaque, opener: gpuzi.Opener) void {
+    fn take_opener(context: *anyopaque, opener: gpuzi.low.Opener) void {
         const typing: *Typing = @ptrCast(@alignCast(context));
         typing.opener = opener;
     }
 
-    fn drop(context: *anyopaque, window: u8, news: gpuzi.DropNews) gpuzi.Reaction {
+    fn drop(context: *anyopaque, window: u8, news: gpuzi.low.DropNews) gpuzi.low.Reaction {
         const typing: *Typing = @ptrCast(@alignCast(context));
         switch (news) {
             // Only files, and only where the second move is.
@@ -172,7 +176,7 @@ pub const Typing = struct {
         };
     }
 
-    fn paste(context: *anyopaque, answer: gpuzi.ClipboardAnswer) gpuzi.Reaction {
+    fn paste(context: *anyopaque, answer: gpuzi.low.ClipboardAnswer) gpuzi.low.Reaction {
         const typing: *Typing = @ptrCast(@alignCast(context));
         typing.note("<");
         typing.note(switch (answer.result) {
@@ -236,20 +240,19 @@ fn expect_method(method: anytype) !void {
 /// From opening to closing. The compositor must already have its typist.
 pub fn run(allocator: std.mem.Allocator) anyerror!void {
     var app: gpuzi.App = undefined;
+    // `init` only keeps where it is.
+    var typing: Typing = undefined;
     try app.init(allocator, .{
         .title = "typing",
         .app_id = "dev.gpuzi.faults",
         .limits = .{
-            .primitives_max = 1,
             .clipboard_bytes_max = clipboard_bytes_max,
             .clipboard_picture_bytes_max = picture_copied.len,
             .drop_bytes_max = 80,
         },
         .loader = &fake_driver.loader,
         .in_threads = false,
-    });
-    var typing: Typing = .{ .clipboard = app.clipboard() };
-    const result = app.run(.{
+    }, .{
         .context = &typing,
         .draw = &Typing.draw,
         .input = &Typing.receive,
@@ -258,7 +261,10 @@ pub fn run(allocator: std.mem.Allocator) anyerror!void {
         .windows = &Typing.take_opener,
         .composed = &Typing.compose,
         .writing = &Typing.writing,
+        .primitives_max = 1,
     });
+    typing = .{ .clipboard = app.clipboard() };
+    const result = app.run();
     calls.closing = true;
     app.deinit();
     try result;

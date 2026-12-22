@@ -58,20 +58,20 @@ pub const MenuEntry = union(enum) {
         choice: u32,
         /// Only shown. The app has it in its own shortcuts.
         shortcut: []const u8 = "",
-        enabled: bool = true,
+        is_enabled: bool = true,
         is_checked: bool = false,
     };
 
     pub const Submenu = struct {
         label: []const u8,
         entries: []const MenuEntry,
-        enabled: bool = true,
+        is_enabled: bool = true,
     };
 
     fn is_enabled(entry: MenuEntry) bool {
         return switch (entry) {
-            .item => |item| item.enabled,
-            .submenu => |submenu| submenu.enabled,
+            .item => |item| item.is_enabled,
+            .submenu => |submenu| submenu.is_enabled,
             .separator => false,
         };
     }
@@ -94,7 +94,7 @@ pub const Menu = struct {
         /// How many menus it is inside of.
         depth: u32 = 0,
         /// Of the app, which gets the choice.
-        choose: core.Handler,
+        choose: core.HandlerOf(u32),
         /// Closes every menu.
         done: core.Handler,
         /// Closes only this one.
@@ -165,13 +165,13 @@ pub const Menu = struct {
     pub fn point(menu: *Menu, context: *Context, hovered: core.Hovered) void {
         if (!hovered.is_over) return;
         if (menu.state.reached) |reached| context.tell(reached);
-        if (hovered.what >= menu.data.entries.len) return;
-        context.ask_focus(key_first + hovered.what);
-        menu.state.pointed = hovered.what;
+        if (hovered.tag >= menu.data.entries.len) return;
+        context.ask_focus(key_first + hovered.tag);
+        menu.state.pointed = hovered.tag;
         menu.stop_waiting(context);
         const has_child = menu.state.child != null;
-        if (has_child and menu.state.child_at == hovered.what) return;
-        if (!has_child and menu.data.entries[hovered.what] != .submenu) return;
+        if (has_child and menu.state.child_at == hovered.tag) return;
+        if (!has_child and menu.data.entries[hovered.tag] != .submenu) return;
         menu.state.timer = context.timers().after(context.on(.settle), wait_ns) catch null;
         if (menu.state.timer == null) menu.settle(context);
     }
@@ -205,9 +205,7 @@ pub const Menu = struct {
             .item => |item| {
                 // The focus goes back first, so the app may give it to something else.
                 context.tell(menu.state.done);
-                var chosen = menu.state.choose;
-                chosen.argument = item.choice;
-                context.tell(chosen);
+                context.tell(menu.state.choose.with(item.choice));
             },
             .submenu => menu.open_child(context, index, true),
             .separator => unreachable,
@@ -216,7 +214,7 @@ pub const Menu = struct {
 
     fn open_child(menu: *Menu, context: *Context, index: u32, takes_focus: bool) void {
         const submenu = menu.data.entries[index].submenu;
-        assert(submenu.enabled);
+        assert(submenu.is_enabled);
         // More menus inside each other than the popups that a window has.
         assert(menu.state.depth + 1 < core.floats_max);
         menu.stop_waiting(context);
@@ -408,8 +406,8 @@ fn destroy_menus(context: anytype, first: core.Entity(Menu)) void {
 fn focus_first(context: anytype, menu: core.Entity(Menu), entries: []const MenuEntry) void {
     const index = for (entries, 0..) |entry, index| {
         if (entry.is_enabled()) break index;
-    } else return context.store.ask_focus(menu, key);
-    context.store.ask_focus(menu, Menu.key_first + index);
+    } else return context.ask_focus_of(menu, key);
+    context.ask_focus_of(menu, Menu.key_first + index);
 }
 
 /// The menu that somebody opened, and who had the focus before.
@@ -421,7 +419,7 @@ const Opened = struct {
     fn open(
         context: anytype,
         content: MenuContent,
-        choose: core.Handler,
+        choose: core.HandlerOf(u32),
         done: core.Handler,
     ) ?Opened {
         assert(content.entries.len > 0);
@@ -445,10 +443,10 @@ pub const MenuButton = struct {
     pub const Context = core.Context(MenuButton);
 
     state: struct {
-        /// A function that takes the choice.
-        on_choose: ?core.Handler = null,
+        /// Gets the choice. For a function that takes an enum there is `by_number`.
+        on_choose: ?core.HandlerOf(u32) = null,
         opened: ?Opened = null,
-        enabled: bool = true,
+        is_enabled: bool = true,
     } = .{},
     data: struct {
         label: []const u8,
@@ -461,7 +459,7 @@ pub const MenuButton = struct {
     }
 
     pub fn open(button: *MenuButton, context: *Context) void {
-        if (!button.state.enabled or button.state.opened != null) return;
+        if (!button.state.is_enabled or button.state.opened != null) return;
         const choose = button.state.on_choose orelse return;
         const content = button.data.menu;
         const opened = Opened.open(context, content, choose, context.on(.close)) orelse return;
@@ -485,7 +483,7 @@ pub const MenuButton = struct {
         builder: *core.Builder,
     ) !void {
         const theme = &button.data.menu.theme;
-        const enabled = button.state.enabled;
+        const enabled = button.state.is_enabled;
         try builder.open(.{
             .key = key,
             .style = .{
@@ -537,11 +535,11 @@ pub const ContextMenu = struct {
     pub const Context = core.Context(ContextMenu);
 
     state: struct {
-        /// A function that takes the choice.
-        on_choose: ?core.Handler = null,
+        /// Gets the choice. For a function that takes an enum there is `by_number`.
+        on_choose: ?core.HandlerOf(u32) = null,
         /// Told when a press opens it, and not when a key does, so that the app first chooses
         /// what was pressed.
-        on_press: ?core.Handler = null,
+        on_open: ?core.Handler = null,
         opened: ?Opened = null,
         /// Where it was opened, from the corner of what it is around.
         x: f32 = 0,
@@ -563,8 +561,8 @@ pub const ContextMenu = struct {
         assert(pressed.button == .right);
         // Nothing is lit until the pointer comes over an entry, and the arrows work already.
         if (!around.open(context, pressed.x_points(), pressed.y_points())) return;
-        if (around.state.on_press) |handler| context.tell(handler);
-        context.store.ask_focus(around.state.opened.?.menu, key);
+        if (around.state.on_open) |handler| context.tell(handler);
+        context.ask_focus_of(around.state.opened.?.menu, key);
     }
 
     pub fn act(around: *ContextMenu, context: *Context, action: MenuAction) void {
@@ -599,7 +597,7 @@ pub const ContextMenu = struct {
             .key = key,
             .style = around.data.style,
             .keys = &.{
-                .on_press = context.on_press(.press),
+                .on_other_press = context.on(.press),
                 .presses = .only(.right),
                 .answers = context.answers(MenuAction, &.{.open}, .act),
             },

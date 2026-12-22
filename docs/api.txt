@@ -1,0 +1,1865 @@
+What an app can name. `zig build api` compares it with the code.
+
+gpuzi
+  fn Entity(type) type
+  fn Context(type) type
+  fn Lease(type) type
+  fn HandlerOf(type) type
+  fn Transition(type) type
+  ImageError = error{Damaged,ImagesFull,NotAnImage,TooLarge,Unsupported}
+  PixelsError = error{ImagesFull,WrongSize}
+  IconPath = [4096]u8
+  fn shortcuts(type, anytype) []const Shortcut
+  const controls_key
+  fn export_code([]const Kind) void
+  const version
+
+gpuzi.testing
+  fn stroke([]const u8) testing.Stroke
+
+gpuzi.low
+
+gpuzi.Context(T): struct, used through its functions
+  fn notify(*Context(T)) void
+  fn now_ns(*const Context(T)) u64
+  fn modifiers(*const Context(T)) Modifiers
+  fn next_frame(*const Context(T)) void
+  fn ask_focus(*Context(T), u64) void
+  fn ask_focus_of(*Context(T), anytype, u64) void
+  fn focus(*const Context(T)) ?ElementId
+  fn give_focus(*Context(T), ElementId) void
+  fn open_window(*Context(T), u8, anytype, WindowAsked) void
+  fn close_window(*Context(T), u8) void
+  fn window_state(*const Context(T)) WindowState
+  fn ask_window(*Context(T), WindowCommand) void
+  fn ask_window_in(*Context(T), u8, WindowCommand) void
+  fn move_rows(*Context(T), u64, RowsAsked) void
+  fn reveal_row(*Context(T), u64, u32) void
+  fn tell(*Context(T), Handler) void
+  fn copy(*Context(T), []const u8) void
+  fn start_drag(*Context(T), Dragging) bool
+  fn told_paths(*const Context(T)) Paths
+  fn ask_paste(*Context(T), HandlerOf(PasteAnswer)) void
+  fn ask_paste_image(*Context(T), HandlerOf(PasteAnswer)) void
+  fn copy_image(*Context(T), Image) bool
+  fn load_image(*Context(T), []const u8) error{Damaged,ImagesFull,NotAnImage,TooLarge,Unsupported}!LoadedImage
+  fn load_pixels(*Context(T), Pixels) error{ImagesFull,WrongSize}!Image
+  fn forget_image(*Context(T), Image) void
+  fn color_scheme(*const Context(T)) ColorScheme
+  fn choose_files(*Context(T), FilesAsked, HandlerOf(FilesAnswer)) void
+  fn open_link(*Context(T), []const u8) void
+  fn show_notice(*Context(T), Notice, HandlerOf(NoticeNews)) u32
+  fn close_notice(*Context(T), u32) void
+  fn on(*const Context(T), @EnumLiteral()) anytype
+  fn on_with(*const Context(T), @EnumLiteral(), anytype) Handler
+  fn timers(*Context(T)) *Timers
+  fn on_hover(*const Context(T), @EnumLiteral(), u32) HandlerOf(Hovered)
+  fn answers(*const Context(T), type, anytype, @EnumLiteral()) Answers
+  fn told(*const Context(T)) []const u8
+  fn read(*const Context(T), anytype) anytype
+  fn size_of(*const Context(T), u64) ?[2]f32
+  fn scroll_of(*const Context(T), u64) ?[2]f64
+  fn lease(*Context(T), anytype) anytype
+  fn create(*Context(T), type, anytype) anytype
+  fn destroy(*Context(T), anytype) bool
+
+gpuzi.Entity(T): struct
+  handle: Handle
+  fn view(Entity(T)) Handle
+  fn on(Entity(T), @EnumLiteral()) anytype
+  fn on_with(Entity(T), @EnumLiteral(), anytype) Handler
+  fn on_hover(Entity(T), @EnumLiteral(), u32) HandlerOf(Hovered)
+  fn answers(Entity(T), type, anytype, @EnumLiteral()) Answers
+
+gpuzi.Lease(T): struct, used through its functions
+  fn release(Lease(T)) void
+
+gpuzi.HandlerOf(T): struct, used through its functions
+  Given
+  with
+  ignoring
+  by_number
+  with_number
+
+gpuzi.App: struct, used through its functions
+  fn init(*App, mem.Allocator, App.Options, low.View) !void
+  fn deinit(*App) void
+  fn clipboard(*App) low.Clipboard
+  fn run(*App) !void
+  fn close(*App) void
+
+gpuzi.Ui: struct, used through its functions
+  Error = error{ClockUnavailable,NoFont,NoFontconfig,NoFonts,OutOfMemory}
+  fn init(mem.Allocator, Ui.Options) error{ClockUnavailable,NoFont,NoFontconfig,NoFonts,OutOfMemory}!Ui
+  fn deinit(*Ui, mem.Allocator) void
+  fn create(*Ui, type, anytype) anytype
+  fn lease(*Ui, anytype) anytype
+  fn read(*const Ui, anytype) anytype
+  fn destroy(*Ui, anytype) bool
+  fn ask_focus(*Ui, anytype, u64) void
+  fn show(*Ui, anytype) void
+  fn show_in(*Ui, u8, anytype) void
+  fn load_image(*Ui, []const u8) error{Damaged,ImagesFull,NotAnImage,TooLarge,Unsupported}!LoadedImage
+  fn load_pixels(*Ui, Pixels) error{ImagesFull,WrongSize}!Image
+  fn hear_closed(*Ui, u8, Handler) void
+  fn listen(*Ui, u8, HandlerOf(ChannelNews)) void
+  fn hear_time(*Ui, HandlerOf(u64)) void
+  fn channels(*Ui) *Channels
+  fn open_channel_pair(*Ui, u8, Framing) ?i32
+  fn reading(*Ui, u8) ?Reading
+  fn view(*Ui) low.View
+
+gpuzi.Size: struct
+  width: u32
+  height: u32
+
+gpuzi.Layer: struct
+  edge: Layer.Edge
+  size: Size
+  margin: Layer.Margin
+  reserved: ?u32
+  depth: Layer.Depth
+  keyboard: Layer.Keyboard
+  output: ?[]const u8
+
+gpuzi.Times: struct
+  cpu_ns: u64
+  gpu_ns: ?u64
+
+gpuzi.WindowAsked: struct
+  title: [:0]const u8
+  size: Size
+  is_dialog: bool
+  title_bar: TitleBarBy
+  size_min: Size
+
+gpuzi.WindowCommand: union
+  title: [:0]const u8
+  size_min: Size
+  minimize: void
+  maximize: bool
+  full_screen: bool
+  close: void
+  move: void
+  pull: WindowEdge
+  show_menu: [2]i32
+  take_drop: ?DropKind
+  raise: [:0]const u8
+
+gpuzi.WindowEdge: enum
+  .top
+  .bottom
+  .left
+  .right
+  .top_left
+  .top_right
+  .bottom_left
+  .bottom_right
+
+gpuzi.WindowState: struct
+  is_maximized: bool
+  is_full_screen: bool
+  has_title_bar: bool
+  has_own_edges: bool
+
+gpuzi.TitleBarBy: enum
+  .desktop
+  .app
+
+gpuzi.Kind: struct, used through its functions
+  fn of(type, u32) Kind
+
+gpuzi.Handle: struct
+  index: u32
+  generation: u32
+
+gpuzi.Handler: struct, used through its functions
+  Given
+  with
+  ignoring
+  by_number
+  with_number
+
+gpuzi.Timers: struct, used through its functions
+  fn after(*Timers, Handler, u64) error{TimersFull}!Timer
+  fn every(*Timers, Handler, u64) error{TimersFull}!Timer
+  fn cancel(*Timers, Timer) bool
+
+gpuzi.Timer: enum
+  .none
+
+gpuzi.Builder: struct, used through its functions
+  fn open(*Builder, Element) error{DescriptionFull}!void
+  fn open_grid(*Builder, Element, Template) error{DescriptionFull}!void
+  fn open_drawing(*Builder, Element, Drawing) error{DescriptionFull}!Pen
+  fn say(*Builder, Access) error{DescriptionFull}!void
+  fn open_rows(*Builder, Element, Rows) error{DescriptionFull}!Builder.Range
+  fn open_measured_rows(*Builder, Element, MeasuredRows) error{DescriptionFull}!Builder.Range
+  fn has_focus(*const Builder, u64) bool
+  fn composed(*const Builder, u64) ?low.Composed
+  fn close(*Builder) void
+  fn leaf(*Builder, Element) error{DescriptionFull}!void
+
+gpuzi.Element: struct
+  key: u64
+  style: Style
+  fill: Color
+  hovered_fill: Color
+  pointer: PointerShape
+  radius: f32
+  border_width: f32
+  border_color: Color
+  shadow: Shadow
+  paint: ?*const Paint
+  image: Image
+  tint: Color
+  opacity: f32
+  turn: f32
+  clips: bool
+  on_click: ?Handler
+  keys: ?*const Keys
+  scroll: ?*const Scroll
+  text: ?Text
+  view: ?Handle
+  floats: bool
+
+gpuzi.ElementId: struct
+  view: Handle
+  key: u64
+
+gpuzi.Style: struct
+  direction: Direction
+  width: Length
+  height: Length
+  min_width: Length
+  min_height: Length
+  max_width: Length
+  max_height: Length
+  grow: f32
+  shrink: f32
+  basis: Length
+  padding: Edges
+  margin: Edges
+  margin_auto: AutoMargins
+  gap: f32
+  wrap: bool
+  justify_content: Justify
+  align_items: Align
+  align_self: ?Align
+  align_content: AlignContent
+  justify_items: Align
+  column: Cells
+  row: Cells
+  position: Position
+  inset: Insets
+  content: ContentSize
+
+gpuzi.Length: union
+  auto: void
+  points: f32
+  percent: f32
+
+gpuzi.Edges: struct
+  left: f32
+  top: f32
+  right: f32
+  bottom: f32
+  fn all(f32) Edges
+
+gpuzi.Insets: struct
+  left: Length
+  top: Length
+  right: Length
+  bottom: Length
+
+gpuzi.Align: enum
+  .start
+  .end
+  .center
+  .stretch
+
+gpuzi.AlignContent: enum
+  .start
+  .end
+  .center
+  .stretch
+  .space_between
+  .space_around
+  .space_evenly
+
+gpuzi.Justify: enum
+  .start
+  .end
+  .center
+  .space_between
+  .space_around
+  .space_evenly
+
+gpuzi.Direction: enum
+  .row
+  .column
+
+gpuzi.Position: enum
+  .flow
+  .absolute
+
+gpuzi.AutoMargins: struct
+  left: bool
+  top: bool
+  right: bool
+  bottom: bool
+  const all
+
+gpuzi.ContentSize: struct
+  width: f32
+  height: f32
+
+gpuzi.Template: struct
+  columns: []const Track
+  rows: []const Track
+  other_rows: Track
+
+gpuzi.Track: union
+  auto: void
+  points: f32
+  share: f32
+
+gpuzi.Cells: struct
+  at: ?u8
+  span: u8
+
+gpuzi.Rows: struct
+  count: u32
+  row_height: f32
+
+gpuzi.MeasuredRows: struct
+  count: u32
+  least_height: f32
+  numbered_from: i64
+  stays: Stays
+
+gpuzi.Stays: enum
+  .at_its_start
+  .at_its_end
+
+gpuzi.Scroll: struct
+  thumb: Color
+  axes: ScrollAxes
+
+gpuzi.ScrollAxes: enum
+  .vertical
+  .horizontal
+  .both
+
+gpuzi.RowsAsked: struct
+  rows: i32
+  extends: bool
+  from: u32
+  bytes: []const u8
+
+gpuzi.Color: struct
+  red: u8
+  green: u8
+  blue: u8
+  alpha: u8
+  const transparent
+
+gpuzi.Text: struct
+  bytes: []const u8
+  style: Text.Style
+  marks: ?*const Text.Marks
+  parts: []const Text.Part
+
+gpuzi.TextAlignment: enum
+  .start
+  .center
+  .end
+
+gpuzi.Shadow: struct
+  x: f32
+  y: f32
+  blur: f32
+  color: Color
+  const none
+  fn is_seen(Shadow) bool
+
+gpuzi.Paint: struct
+  gradient: ?Gradient
+  corners: ?Corners
+  sides: ?Sides
+
+gpuzi.Gradient: struct
+  to: Color
+  angle: f32
+  const right
+  const down
+
+gpuzi.Corners: struct
+  top_left: f32
+  top_right: f32
+  bottom_right: f32
+  bottom_left: f32
+  fn all(f32) Corners
+
+gpuzi.Sides: struct
+  left: f32
+  top: f32
+  right: f32
+  bottom: f32
+
+gpuzi.Rect: struct
+  x: f32
+  y: f32
+  width: f32
+  height: f32
+
+gpuzi.Easing: enum
+  .linear
+  .ease_out
+  .ease_in_out
+  fn apply(Easing, f32) f32
+
+gpuzi.Drawing: struct
+  space: ?[2]f32
+
+gpuzi.Pen: struct, used through its functions
+  fn move(*Pen, [2]f32) error{DescriptionFull}!void
+  fn line(*Pen, [2]f32) error{DescriptionFull}!void
+  fn quadratic(*Pen, [2]f32, [2]f32) error{DescriptionFull}!void
+  fn cubic(*Pen, [2]f32, [2]f32, [2]f32) error{DescriptionFull}!void
+  fn arc(*Pen, [2]f32, [2]f32, f32, f32) error{DescriptionFull}!void
+  fn ellipse(*Pen, [2]f32, [2]f32) error{DescriptionFull}!void
+  fn rectangle(*Pen, [2]f32, [2]f32) error{DescriptionFull}!void
+  fn close(*Pen) error{DescriptionFull}!void
+  fn paint(*Pen, DrawingLook) error{DescriptionFull}!void
+
+gpuzi.DrawingLook: struct
+  fill: ?DrawingFill
+  line: ?DrawingLine
+
+gpuzi.DrawingFill: struct
+  color: Color
+  gradient: ?Gradient
+  rule: DrawingRule
+
+gpuzi.DrawingLine: struct
+  color: Color
+  gradient: ?Gradient
+  width: f32
+  cap: DrawingCap
+  join: DrawingJoin
+  miter: f32
+  dashes: []const f32
+  dash_offset: f32
+
+gpuzi.DrawingRule: enum
+  .nonzero
+  .evenodd
+
+gpuzi.DrawingCap: enum
+  .butt
+  .round
+  .square
+
+gpuzi.DrawingJoin: enum
+  .miter
+  .round
+  .bevel
+
+gpuzi.DrawingLimits: struct
+  shapes_max: u32
+  strips_max: u32
+  raster: RasterLimits
+  const smallest
+
+gpuzi.FontOptions: struct
+  families: []const FontFamily
+  source: ?FontSource
+  limits: TextLimits
+
+gpuzi.FontFamily: struct
+  name: [:0]const u8
+  weight: u16
+  is_italic: bool
+  bytes: ?[]const u8
+
+gpuzi.FontSource: struct
+  context: *anyopaque
+  find: *const fn (*anyopaque, composer.FontSource.Wanted, ?u32) ?u32
+  load: *const fn (*anyopaque, u32) ?fonts.FontFile
+
+gpuzi.Image: enum
+  .none
+
+gpuzi.LoadedImage: struct
+  image: Image
+  width: u32
+  height: u32
+
+gpuzi.Pixels: struct
+  rgba: []const u8
+  width: u32
+  height: u32
+
+gpuzi.ImageLimits: struct
+  count_max: u32
+  pixels_bytes_max: u32
+  file_bytes_max: u32
+  kept_side_max: u32
+  photo_pixels_max: u32
+  drawings_bytes_max: u32
+  drawn_side_max: u32
+
+gpuzi.photo: struct
+  Error = error{Damaged,NoRoom,NotPhoto,TooLarge,Unsupported}
+  fn is_likely([]const u8) bool
+  fn read_header([]const u8) error{Damaged,NoRoom,NotPhoto,TooLarge,Unsupported}!photo.Header
+  fn decode([]const u8, *const photo.Header, []u8, []u8, photo.Reduction) error{Damaged,NoRoom,NotPhoto,TooLarge,Unsupported}!void
+
+gpuzi.IconFinder: struct, used through its functions
+  Error = error{OutOfMemory,ThemeTooLarge}
+  fn read([:0]const u8, []u8) error{TooLarge,Unreadable}![]u8
+  fn init(mem.Allocator, IconFinder.Options) error{OutOfMemory,ThemeTooLarge}!IconFinder
+  fn deinit(*IconFinder, mem.Allocator) void
+  fn find(*const IconFinder, []const u8, u32, u32, *[4096]u8) ?[:0]const u8
+  fn find_png(*const IconFinder, []const u8, u32, u32, *[4096]u8) ?[:0]const u8
+
+gpuzi.Keys: struct
+  takes_focus: bool
+  measures_size: bool
+  on_text: ?HandlerOf(Typed)
+  on_point: ?HandlerOf(Pointed)
+  answers: ?Answers
+  is_private: bool
+  on_drag: ?HandlerOf(Dragged)
+  on_other_press: ?HandlerOf(Pressed)
+  presses: Presses
+  on_hover: ?HandlerOf(Hovered)
+  on_drop: ?Handler
+  drops: DropKind
+  on_drop_over: ?HandlerOf(Hovered)
+  on_drag_out: ?Handler
+  moves_window: bool
+  fn needs_key(*const Keys) bool
+  fn hears_pointer(*const Keys) bool
+
+gpuzi.Answers: struct
+  group: u64
+  actions: u64
+  handler: Handler
+
+gpuzi.Shortcut: struct
+  stroke: testing.Stroke
+  action: Action
+
+gpuzi.Action: struct
+  group: u64
+  value: u16
+  fn of(anytype) Action
+  fn as(Action, type) anytype
+
+gpuzi.Modifiers: struct
+  ctrl: bool
+  shift: bool
+  alt: bool
+  super: bool
+  _: u4
+
+gpuzi.Typed: struct
+  bytes: u56
+  size: u8
+  const size_max
+  fn of([]const u8) Typed
+  fn slice(Typed, *[7]u8) []const u8
+  fn fitting([]const u8) u32
+
+gpuzi.Pointed: struct
+  offset: u32
+  what: Pointed.What
+  extends: bool
+  _: u23
+
+gpuzi.Dragged: struct
+  x: u16
+  y: u16
+  what: Dragged.What
+  _: u24
+  const whole
+  fn of(Rect, f32, f32, Dragged.What) Dragged
+  fn fraction_x(Dragged) f32
+  fn fraction_y(Dragged) f32
+
+gpuzi.Pressed: struct
+  x: i24
+  y: i24
+  button: Pressed.Button
+  _: u8
+  fn of(Rect, f32, f32, Pressed.Button) Pressed
+  fn x_points(Pressed) f32
+  fn y_points(Pressed) f32
+
+gpuzi.Presses: struct
+  right: bool
+  middle: bool
+  back: bool
+  forward: bool
+  other: bool
+  _: u3
+  fn only(Pressed.Button) Presses
+  fn has(Presses, Pressed.Button) bool
+
+gpuzi.Hovered: struct
+  tag: u32
+  is_over: bool
+  _: u31
+
+gpuzi.PointerShape: enum
+  .default
+  .pointer
+  .text
+  .wait
+  .progress
+  .help
+  .crosshair
+  .move
+  .not_allowed
+  .grab
+  .grabbing
+  .ew_resize
+  .ns_resize
+  .nesw_resize
+  .nwse_resize
+  .col_resize
+  .row_resize
+  .zoom_in
+  .zoom_out
+
+gpuzi.Button: struct
+  state: Button.state
+  data: Button.data
+  fn press(*Button, *Context(Button)) void
+
+gpuzi.CheckBox: struct
+  state: CheckBox.state
+  data: Button.data
+  fn flip(*CheckBox, *Context(CheckBox)) void
+
+gpuzi.Switch: struct
+  state: CheckBox.state
+  data: Button.data
+  fn flip(*Switch, *Context(Switch)) void
+
+gpuzi.RadioGroup: struct
+  state: RadioGroup.state
+  data: RadioGroup.data
+  fn choose(*RadioGroup, *Context(RadioGroup), u32) void
+  fn act(*RadioGroup, *Context(RadioGroup), ControlAction) void
+
+gpuzi.Slider: struct
+  state: Slider.state
+  data: Slider.data
+  fn act(*Slider, *Context(Slider), ControlAction) void
+  fn dragged(*Slider, *Context(Slider), Dragged) void
+
+gpuzi.Select: struct
+  state: Select.state
+  data: Select.data
+  fn toggle(*Select, *Context(Select)) void
+  fn choose(*Select, *Context(Select), u32) void
+  fn act(*Select, *Context(Select), ControlAction) void
+  fn dismiss(*Select, *Context(Select)) void
+
+gpuzi.SelectList: struct
+  state: SelectList.state
+  data: SelectList.data
+
+gpuzi.TextField: struct
+  state: TextField.state
+  data: TextField.data
+  const key
+  const box_key
+  fn init(mem.Allocator, TextField.Options) error{OutOfMemory}!TextField
+  fn snapshot(*const TextField, []u8) ?usize
+  fn restore(*TextField, []const u8) void
+  fn text(*const TextField) []const u8
+  fn set_text(*TextField, *Context(TextField), []const u8) error{TooLong}!void
+  fn write(*TextField, *Context(TextField), Typed) void
+  fn pasted(*TextField, *Context(TextField), PasteAnswer) void
+  fn surround(*TextField, *Context(TextField), []const u8) error{TooLong}!void
+  fn insert(*TextField, *Context(TextField), []const u8) error{TooLong}!void
+  fn act(*TextField, *Context(TextField), TextAction) void
+  fn act_area(*TextField, *Context(TextField), AreaAction) void
+  fn point(*TextField, *Context(TextField), Pointed) void
+
+gpuzi.TextArea: struct
+  state: TextField.state
+  data: TextArea.data
+  const key
+  const box_key
+  fn init(mem.Allocator, TextArea.Options) error{OutOfMemory}!TextArea
+  fn snapshot(*const TextArea, []u8) ?usize
+  fn restore(*TextArea, []const u8) void
+  fn text(*const TextArea) []const u8
+  fn set_text(*TextArea, *Context(TextArea), []const u8) error{TooLong}!void
+  fn write(*TextArea, *Context(TextArea), Typed) void
+  fn pasted(*TextArea, *Context(TextArea), PasteAnswer) void
+  fn surround(*TextArea, *Context(TextArea), []const u8) error{TooLong}!void
+  fn insert(*TextArea, *Context(TextArea), []const u8) error{TooLong}!void
+  fn act(*TextArea, *Context(TextArea), TextAction) void
+  fn act_area(*TextArea, *Context(TextArea), AreaAction) void
+  fn point(*TextArea, *Context(TextArea), Pointed) void
+
+gpuzi.MenuButton: struct
+  state: MenuButton.state
+  data: MenuButton.data
+  fn open(*MenuButton, *Context(MenuButton)) void
+  fn act(*MenuButton, *Context(MenuButton), MenuAction) void
+  fn close(*MenuButton, *Context(MenuButton)) void
+
+gpuzi.ContextMenu: struct
+  state: ContextMenu.state
+  data: ContextMenu.data
+  fn press(*ContextMenu, *Context(ContextMenu), Pressed) void
+  fn act(*ContextMenu, *Context(ContextMenu), MenuAction) void
+  fn close(*ContextMenu, *Context(ContextMenu)) void
+
+gpuzi.Menu: struct
+  state: Menu.state
+  data: MenuContent
+  fn act(*Menu, *Context(Menu), MenuAction) void
+  fn point(*Menu, *Context(Menu), Hovered) void
+  fn settle(*Menu, *Context(Menu)) void
+  fn keep(*Menu, *Context(Menu)) void
+  fn choose(*Menu, *Context(Menu), u32) void
+  fn close_submenu(*Menu, *Context(Menu)) void
+
+gpuzi.MenuContent: struct
+  entries: []const MenuEntry
+  width_min: f32
+  theme: Theme
+
+gpuzi.MenuEntry: union
+  item: MenuEntry.Item
+  separator: void
+  submenu: MenuEntry.Submenu
+
+gpuzi.Tooltip: struct
+  state: Tooltip.state
+  data: Tooltip.data
+  fn point(*Tooltip, *Context(Tooltip), Hovered) void
+  fn show(*Tooltip, *Context(Tooltip)) void
+
+gpuzi.TooltipText: struct
+  state: TooltipText.state
+  data: TooltipText.data
+
+gpuzi.TitleBar: struct
+  state: TitleBar.state
+  data: TitleBar.Data
+  const height
+  fn minimize(*TitleBar, *Context(TitleBar)) void
+  fn maximize(*TitleBar, *Context(TitleBar)) void
+  fn close(*TitleBar, *Context(TitleBar)) void
+
+gpuzi.ProgressBar: struct
+  done: f32
+  name: []const u8
+  width: f32
+  height: f32
+  theme: Theme
+  fn add(ProgressBar, *Builder) error{DescriptionFull}!void
+
+gpuzi.Line: struct
+  points: []const [2]f32
+  width: f32
+  color: Color
+  fn add(Line, *Builder) error{DescriptionFull}!void
+
+gpuzi.Theme: struct
+  text: Text.Style
+  surface: Color
+  hovered: Color
+  border: Color
+  accent: Color
+  on_accent: Color
+  focus: Color
+  disabled: Color
+  radius: f32
+  mark: f32
+  gap: f32
+  padding: Edges
+  fn text_of(*const Theme, bool) Text.Style
+  fn border_of(*const Theme, bool) Color
+
+gpuzi.ControlAction: enum
+  .previous
+  .next
+  .first
+  .last
+  .page_previous
+  .page_next
+  .close
+  const all
+
+gpuzi.MenuAction: enum
+  .previous
+  .next
+  .first
+  .last
+  .enter
+  .leave
+  .close
+  .open
+
+gpuzi.TextAction: enum
+  .left
+  .right
+  .word_left
+  .word_right
+  .start
+  .end
+  .select_left
+  .select_right
+  .select_word_left
+  .select_word_right
+  .select_start
+  .select_end
+  .select_all
+  .delete_left
+  .delete_right
+  .delete_word_left
+  .delete_word_right
+  .copy
+  .cut
+  .paste
+  .undo
+  .redo
+  .submit
+
+gpuzi.AreaAction: enum
+  .up
+  .down
+  .select_up
+  .select_down
+  .text_start
+  .text_end
+  .select_text_start
+  .select_text_end
+  .new_line
+  .submit
+
+gpuzi.ColorScheme: enum
+  .unknown
+  .dark
+  .light
+
+gpuzi.FilesAsked: struct
+  kind: FilesAsked.Kind
+  title: []const u8
+  name: []const u8
+  folder: []const u8
+  filters: []const FilesAsked.Filter
+
+gpuzi.FilesAnswer: enum
+  .chosen
+  .cancelled
+  .failed
+
+gpuzi.Paths: struct, used through its functions
+  fn next(*Paths) ?[]const u8
+
+gpuzi.Notice: struct
+  title: []const u8
+  body: []const u8
+  buttons: []const []const u8
+  urgency: Notice.Urgency
+  const buttons_max
+
+gpuzi.NoticeNews: struct
+  ticket: u32
+  what: NoticeNews.what
+  button: u8
+  unused: u16
+
+gpuzi.PasteAnswer: enum
+  .pasted
+  .nothing
+  .too_long
+  .failed
+
+gpuzi.Dragging: union
+  files: []const []const u8
+  text: []const u8
+
+gpuzi.DropKind: enum
+  .files
+  .text
+
+gpuzi.Channels: struct, used through its functions
+  fn is_open(*const Channels, u8) bool
+  fn open(*Channels, u8, []const u8, Framing) void
+  fn open_pair(*Channels, u8, Framing) ?i32
+  fn send(*Channels, u8, []const u8) void
+  fn close(*Channels, u8) void
+  fn sent(*const Channels, u8) []const u8
+
+gpuzi.ChannelNews: enum
+  .line
+  .lost
+  .closed
+
+gpuzi.Framing: enum
+  .lines
+  .whole
+
+gpuzi.Access: struct
+  role: Role
+  name: []const u8
+  states: AccessStates
+  value: ?Access.Value
+  row: ?Access.Row
+
+gpuzi.Role: enum
+  .label
+  .heading
+  .link
+  .image
+  .button
+  .menu_button
+  .check_box
+  .switch_
+  .radio_button
+  .slider
+  .progress_bar
+  .combo_box
+  .text_field
+  .text_area
+  .menu_item
+  .menu_item_check
+  .tab
+  .list_item
+  .separator
+  .tooltip
+  .window
+  .group
+  .radio_group
+  .list
+  .menu
+  .tab_list
+  .tool_bar
+  .dialog
+  fn holds(Role) bool
+  fn is_written_in(Role) bool
+
+gpuzi.AccessStates: struct
+  is_disabled: bool
+  is_checked: bool
+  is_chosen: bool
+  can_open: bool
+  is_open: bool
+  is_empty: bool
+  takes_focus: bool
+  has_focus: bool
+  is_seen: bool
+  _: u7
+
+gpuzi.Reading: struct, used through its functions
+  fn index_of(*const Reading, u32) u32
+  fn element(*const Reading, u32) ?*const Element
+  fn window(*const Reading) testing.Thing
+  fn has(*const Reading, testing.Thing) bool
+  fn access(*const Reading, testing.Thing) Access
+  fn id(*const Reading, testing.Thing) ?ElementId
+  fn click(*const Reading, testing.Thing) ?Handler
+  fn bounds(*const Reading, testing.Thing) Rect
+  fn is_seen(*const Reading, u32) bool
+  fn parent(*const Reading, testing.Thing) ?testing.Thing
+  fn children(*const Reading, testing.Thing) testing.ThingChildren
+  fn name(*const Reading, testing.Thing, []u8) []const u8
+  fn texts(*const Reading, testing.Thing, []u8) []const u8
+  fn attention(*const Reading) ?testing.Thing
+  fn thing_at(*const Reading, f32, f32) ?testing.Thing
+  fn is_floating(*const Reading, u32) bool
+  fn is_private(*const Reading, testing.Thing) bool
+  fn hint(*const Reading, testing.Thing) []const u8
+  fn pointed(*const Reading, testing.Thing) ?HandlerOf(Pointed)
+  fn caret_box(*const Reading, testing.Thing, u32) Rect
+  fn offset_at(*const Reading, testing.Thing, f32, f32) u32
+  fn written(*const Reading, testing.Thing) ?testing.Written
+
+gpuzi.FrameLimits: struct
+  nodes: u32
+  views: u32
+  view_depth: u32
+  entities: u32
+  descriptions: u32
+  text_size: u32
+  texts: u32
+  glyphs: u32
+  text_parts: u32
+  keys: u32
+  scrolls: u32
+  paints: u32
+  grids: u32
+  drawings: u32
+  drawing_words: u32
+  said: u32
+  blocks: u32
+  primitives: u32
+  hit_areas: u32
+
+gpuzi.TextLimits: struct
+  fonts: FontLimits
+  characters: u32
+
+gpuzi.FontLimits: struct
+  fonts: u32
+  heap_size: u32
+
+gpuzi.GlyphLimits: struct
+  letters_side: u32
+  letters_max: u32
+  pictures_side: u32
+  pictures_max: u32
+  upload_bytes: u32
+  uploads_max: u32
+  const smallest
+
+gpuzi.RasterLimits: struct
+  width_max: u32
+  height_max: u32
+  edges_max: u32
+  strips_max: u32
+  sheet_size: u32
+
+gpuzi.FrameRefusal: struct
+  view: Handle
+  cause: FrameRefusal.cause
+
+gpuzi.FrameFull: struct
+  pool: FramePool
+  capacity: u32
+  requested: u32
+
+gpuzi.FramePool: enum
+  .descriptions
+  .text_size
+  .texts
+  .glyphs
+  .text_parts
+  .keys
+  .scrolls
+  .paints
+  .grids
+  .drawings
+  .drawing_words
+  .view_depth
+  .views
+  .nodes
+  .blocks
+  .clips
+  .primitives
+  .hit_areas
+
+gpuzi.InspectorOptions: struct
+  on_open: ?*const fn ([]const u8, u32) void
+  history: ?HistoryOptions
+
+gpuzi.HistoryOptions: struct
+  moments_max: u32
+  bytes_max: u32
+  graves_max: u32
+  grave_bytes_max: u32
+
+gpuzi.ReloadOptions: struct
+  path: []const u8
+
+gpuzi.testing.HeadlessApp: struct, used through its functions
+  fn init(mem.Allocator, testing.HeadlessApp.Options) !testing.HeadlessApp
+  fn deinit(*testing.HeadlessApp, mem.Allocator) void
+  fn clipboard(*testing.HeadlessApp) low.Clipboard
+  fn run(*testing.HeadlessApp, low.View, []const testing.Moment) !void
+  fn replay(*testing.HeadlessApp, low.View, testing.Loaded) !void
+  fn shown(*const testing.HeadlessApp) []const testing.Primitive
+  fn shown_in(*const testing.HeadlessApp, u8) []const testing.Primitive
+
+gpuzi.testing.Moment: struct
+  time_ns: u64
+  event: ?testing.Event
+  and_next: bool
+  window: u8
+
+gpuzi.testing.Event: union
+  geometry: testing.Geometry
+  frame_taken: void
+  close_requested: void
+  popups_changed: void
+  clipboard: low.ClipboardAnswer
+  drop: low.DropNews
+  composed: low.Composed
+  input: testing.Input
+  message: low.Message
+  time_of_day: u64
+  desktop: testing.DesktopNews
+  asked: testing.Asked
+  time_passed: void
+
+gpuzi.testing.Input: union
+  pointer_entered: testing.Point
+  pointer_moved: testing.Point
+  pointer_left: void
+  button_pressed: testing.MouseButton
+  button_released: testing.MouseButton
+  scrolled: testing.Point
+  finger_pressed: testing.Point
+  finger_moved: testing.Point
+  finger_released: void
+  finger_cancelled: void
+  focus_gained: void
+  focus_lost: void
+  key_pressed: testing.KeyPress
+  key_repeated: testing.KeyPress
+  key_released: testing.Key
+  text_written: testing.KeyText
+  modifiers_changed: Modifiers
+  reset: testing.Reset
+  fn wants_answer(testing.Input) bool
+
+gpuzi.testing.Point: struct
+  x: f32
+  y: f32
+
+gpuzi.testing.MouseButton: enum
+  .left
+  .right
+  .middle
+  .side
+  .extra
+  .forward
+  .back
+  .task
+
+gpuzi.testing.Key: enum
+
+gpuzi.testing.KeyPress: struct
+  key: testing.Key
+  stroke: ?testing.Stroke
+  text: testing.KeyText
+
+gpuzi.testing.KeyText: struct
+  bytes: [16]u8
+  size: u8
+  const size_max
+  fn of([]const u8) ?testing.KeyText
+  fn take(*[]const u8) testing.KeyText
+  fn slice(*const testing.KeyText) []const u8
+
+gpuzi.testing.Reset: struct
+  lost_count: u32
+  pointer: ?testing.Point
+  focused: bool
+  pointer_window: u8
+  focus_window: u8
+  modifiers: Modifiers
+
+gpuzi.testing.Geometry: struct
+  size: Size
+  scale_120: u32
+  state: WindowState
+  const side_max
+  const scale_120_max
+  fn bounded(testing.Geometry) ?testing.Geometry
+
+gpuzi.testing.DesktopNews: union
+  color_scheme: ColorScheme
+  files: testing.DesktopNews.files
+  notice: NoticeNews
+
+gpuzi.testing.Asked: struct
+  window: u8
+  what: testing.Asked.What
+  node: u32
+  made: u64
+  start: u32
+  end: u32
+
+gpuzi.testing.Stroke: struct
+  symbol: testing.Symbol
+  modifiers: Modifiers
+  ParseError = error{NoKey,RepeatedModifier,UnknownKey}
+  fn parse([]const u8) error{NoKey,RepeatedModifier,UnknownKey}!testing.Stroke
+  fn key_name([]const u8) []const u8
+
+gpuzi.testing.Symbol: enum
+  .backspace
+  .tab
+  .enter
+  .escape
+  .home
+  .left
+  .up
+  .right
+  .down
+  .page_up
+  .page_down
+  .end
+  .insert
+  .menu
+  .f1
+  .f2
+  .f3
+  .f4
+  .f5
+  .f6
+  .f7
+  .f8
+  .f9
+  .f10
+  .f11
+  .f12
+  .delete
+  fn of(u21) testing.Symbol
+
+gpuzi.testing.Primitive: struct
+  bounds: [4]f32
+  clip: low.Clip
+  parameters: [4]f32
+  color: Color
+  border_color: Color
+  kind: testing.PrimitiveKind
+  name: u32
+
+gpuzi.testing.PrimitiveKind: enum
+  .rectangle
+  .shadow
+  .gradient
+  .frame
+  .letter
+  .picture
+  .strip
+  .named_glyph
+  .named_image
+  .named_drawing
+
+gpuzi.testing.Thing: struct
+  node: u32
+  made: u64
+
+gpuzi.testing.ThingChildren: struct, used through its functions
+  fn next(*testing.ThingChildren) ?testing.Thing
+
+gpuzi.testing.Written: struct
+  bytes: []const u8
+  caret: ?u32
+  selection: ?testing.Written.selection
+
+gpuzi.testing.Recording: struct, used through its functions
+  const size_min
+  fn init(mem.Allocator, u32) error{OutOfMemory}!testing.Recording
+  fn deinit(*testing.Recording, mem.Allocator) void
+  fn contents(*const testing.Recording) []const u8
+
+gpuzi.testing.Loaded: struct, used through its functions
+  fn load([]const u8) error{Broken,Cut,NotRecording,OtherVersion}!testing.Loaded
+
+gpuzi.low.View: struct
+  context: *anyopaque
+  draw: *const fn (*anyopaque, loop.Frame, *scene.Scene) error{SceneFull}!loop.Wish
+  input: ?*const fn (*anyopaque, loop.InputEvent) loop.Reaction
+  sources: ?*low.Sources
+  message: ?*const fn (*anyopaque, message.Message) loop.Reaction
+  time_of_day: ?*const fn (*anyopaque, u64) loop.Reaction
+  desktop: ?*const fn (*anyopaque, desktop.DesktopNews) loop.Reaction
+  timers: ?low.Timers
+  clipboard: ?*const fn (*anyopaque, clipboard.ClipboardAnswer) loop.Reaction
+  drop: ?*const fn (*anyopaque, u8, drop.DropNews) loop.Reaction
+  composed: ?*const fn (*anyopaque, composed.Composed) loop.Reaction
+  writing: ?*const fn (*anyopaque, u8) ?writing.Writing
+  floats: ?*const fn (*anyopaque, u8, *[4]loop.Float) u32
+  pointer_shape: ?*const fn (*anyopaque, u8) pointer_shape.PointerShape
+  start: ?*const fn (*anyopaque, clipboard.Clipboard) void
+  outcome: ?*const fn (*anyopaque, u8, loop.Outcome) loop.Reaction
+  is_private: ?*const fn (*anyopaque) bool
+  changed: ?*const fn (*anyopaque) u8
+  closed: ?*const fn (*anyopaque, u8) loop.Reaction
+  windows: ?*const fn (*anyopaque, loop.Opener) void
+  speak: ?*const fn (*anyopaque, *event.EventQueue) void
+  asked: ?*const fn (*anyopaque, event.Asked) loop.Reaction
+  window_count: u8
+  primitives_max: u32
+
+gpuzi.low.Frame: struct
+  time_ns: u64
+  geometry: testing.Geometry
+  glyphs: *low.Glyphs
+  window: u8
+
+gpuzi.low.Wish: enum
+  .rest
+  .animate
+
+gpuzi.low.Reaction: enum
+  .same
+  .changed
+
+gpuzi.low.Outcome: enum
+  .taken
+  .lost
+  .replaced
+
+gpuzi.low.Opener: struct
+  context: *anyopaque
+  open: *const fn (*anyopaque, u8, loop.WindowOptions) error{OpenFailed,WindowOpen}!void
+  close: *const fn (*anyopaque, u8) void
+  control: *const fn (*anyopaque, u8, window.WindowCommand) void
+  name: *const fn (*anyopaque, u8) []const u8
+  title: []const u8
+  is_on_desktop: bool
+
+gpuzi.low.Timers: struct
+  deadline: *const fn (*anyopaque) ?u64
+  pass: *const fn (*anyopaque, u64) loop.Reaction
+
+gpuzi.low.InputEvent: struct
+  time_ns: u64
+  input: testing.Input
+  state: *const low.InputState
+  window: u8
+
+gpuzi.low.InputState: struct, used through its functions
+  fn accept(*const low.InputState, testing.Input) ?testing.Input
+  fn apply(*low.InputState, testing.Input) void
+  fn holds_button(*const low.InputState, testing.MouseButton) bool
+  fn holds_shift(*const low.InputState) bool
+  fn holds_key(*const low.InputState, testing.Key) bool
+
+gpuzi.low.Scene: struct, used through its functions
+  fn init(mem.Allocator, u32) error{OutOfMemory}!low.Scene
+  fn deinit(*low.Scene, mem.Allocator) void
+  fn clear(*low.Scene) void
+  fn items(*const low.Scene) []const testing.Primitive
+  fn push_clip(*low.Scene, Rect) void
+  fn pop_clip(*low.Scene) void
+  fn add_rectangle(*low.Scene, low.Rectangle) error{SceneFull}!void
+  fn add_shadow(*low.Scene, low.Shadow) error{SceneFull}!void
+  fn add_scaled(*low.Scene, []const testing.Primitive, f32) error{SceneFull}!void
+
+gpuzi.low.Rectangle: struct
+  bounds: Rect
+  color: Color
+  radius: f32
+  border_width: f32
+  border_color: Color
+  turn: f32
+  gradient: ?Gradient
+  corners: ?Corners
+  sides: ?Sides
+
+gpuzi.low.Clip: struct
+  left: f32
+  top: f32
+  right: f32
+  bottom: f32
+  const everywhere
+  fn from(Rect) low.Clip
+  fn intersect(low.Clip, low.Clip) low.Clip
+  fn is_empty(low.Clip) bool
+
+gpuzi.low.Glyphs: struct, used through its functions
+
+gpuzi.low.Shadow: struct
+  bounds: Rect
+  color: Color
+  radius: f32
+  blur: f32
+  turn: f32
+  corners: ?Corners
+
+gpuzi.low.Sources: struct, used through its functions
+  Error = error{ClockUnavailable,OutOfMemory}
+  fn init(mem.Allocator, low.Sources.Options) error{ClockUnavailable,OutOfMemory}!low.Sources
+  fn deinit(*low.Sources, mem.Allocator) void
+  fn is_behind(*const low.Sources) bool
+
+gpuzi.low.Message: struct
+  channel: u8
+  what: ChannelNews
+  bytes: []const u8
+
+gpuzi.low.Clipboard: struct, used through its functions
+  WriteError = error{NotAvailable,NotText,OutOfMemory,TooLong}
+  fn write(low.Clipboard, low.Selection, []const u8) error{NotAvailable,NotText,OutOfMemory,TooLong}!void
+  fn write_picture(low.Clipboard, []const u8) error{NotAvailable,NotText,OutOfMemory,TooLong}!void
+  fn read(low.Clipboard, low.Selection) bool
+  fn read_picture(low.Clipboard) bool
+  fn drag(low.Clipboard, u8, Dragging) error{NotAvailable,NotText,OutOfMemory,TooLong}!void
+
+gpuzi.low.ClipboardAnswer: struct
+  from: low.Selection
+  kind: low.ClipboardKind
+  result: low.ClipboardAnswer.Result
+
+gpuzi.low.ClipboardKind: enum
+  .text
+  .picture
+
+gpuzi.low.Selection: enum
+  .clipboard
+  .primary
+
+gpuzi.low.DropNews: union
+  over: low.DropNews.over
+  left: void
+  dropped: low.DropNews.Dropped
+  fn sane(low.DropNews) ?low.DropNews
+
+gpuzi.low.DropKinds: struct
+  files: bool
+  text: bool
+  _: u6
+  fn has(low.DropKinds, DropKind) bool
+
+gpuzi.low.Composed: struct
+  text: []const u8
+  caret: ?low.Composed.Range
+  const size_max
+  fn of([]const u8, i32, i32) low.Composed
+
+gpuzi.low.Writing: struct
+  session: u32
+  place: low.Writing.Place
+  is_private: bool
+
+gpuzi.Entity(T).Target: struct
+  state: Entity(T).Target.state
+
+gpuzi.App.Options: struct
+  title: [*:0]const u8
+  app_id: [*:0]const u8
+  size: Size
+  layer: ?Layer
+  title_bar: TitleBarBy
+  size_min: Size
+  background: Color
+  limits: App.Limits
+  validation: bool
+  loader: ?*const fn (?*vk.Instance__opaque_35, [*:0]const u8) callconv(.c) ?*const fn () callconv(.c) void
+  in_threads: bool
+  complaints: ?*u32
+  on_frame: ?*const fn (loop.Times) void
+  recording: ?*testing.Recording
+  other_glyphs: GlyphLimits
+
+gpuzi.App.Limits: struct
+  events_max: u32
+  clipboard_bytes_max: u32
+  clipboard_picture_bytes_max: u32
+  drop_bytes_max: u32
+  glyphs: GlyphLimits
+
+gpuzi.Ui.Options: struct
+  entities: []const Kind
+  limits: FrameLimits
+  fonts: ?FontOptions
+  images: ImageLimits
+  drawings: DrawingLimits
+  sources: low.Sources.Options
+  shortcuts: []const Shortcut
+  on_refusal: *const fn (limits.Refusal) void
+  windows: u8
+  inspector: ?InspectorOptions
+  reload: ?ReloadOptions
+
+gpuzi.Layer.Edge: enum
+  .top
+  .bottom
+  .left
+  .right
+
+gpuzi.Layer.Depth: enum
+  .background
+  .bottom
+  .top
+  .overlay
+
+gpuzi.Layer.Keyboard: enum
+  .none
+  .on_demand
+  .exclusive
+
+gpuzi.Layer.Margin: struct
+  top: u16
+  right: u16
+  bottom: u16
+  left: u16
+
+gpuzi.Builder.Range: struct
+  first: u32
+  end: u32
+
+gpuzi.Text.Part: struct
+  start: u32
+  end: u32
+  family: ?u8
+  scale: f32
+  color: ?Color
+  fill: Color
+  is_underlined: bool
+  is_struck: bool
+  on_click: ?Handler
+  fn is_shaped_apart(*const Text.Part) bool
+
+gpuzi.Text.Marks: struct
+  caret: ?Text.Caret
+  selection: ?Text.Selection
+  underline: ?Text.Selection
+
+gpuzi.Text.Caret: struct
+  offset: u32
+  color: Color
+
+gpuzi.Text.Selection: struct
+  start: u32
+  end: u32
+  color: Color
+
+gpuzi.Text.Style: struct
+  family: u8
+  size: f32
+  line_height: f32
+  color: Color
+  alignment: TextAlignment
+  wraps: bool
+  has_ellipsis: bool
+
+gpuzi.FontSource.Wanted: struct
+  family: u8
+  code: u21
+  is_emoji: bool
+
+gpuzi.photo.Reduction: enum
+  .none
+  .half
+  .quarter
+  .eighth
+  fn side(photo.Reduction) u32
+  fn of(photo.Reduction, u32) u32
+
+gpuzi.photo.Header: struct
+  width: u32
+  height: u32
+  fn reduction_for(*const photo.Header, u32) ?photo.Reduction
+  fn pixels_size(*const photo.Header, photo.Reduction) usize
+  fn room_size(*const photo.Header, photo.Reduction) usize
+
+gpuzi.IconFinder.Options: struct
+  theme: []const u8
+  bases: ?[]const []const u8
+  directories_max: u32
+  index_bytes_max: u32
+
+gpuzi.Pointed.What: enum
+  .press
+  .double_press
+  .triple_press
+  .drag
+
+gpuzi.Dragged.What: enum
+  .press
+  .drag
+  .release
+
+gpuzi.Pressed.Button: enum
+  .right
+  .middle
+  .back
+  .forward
+  .other
+
+gpuzi.Button.state: struct
+  on_press: ?Handler
+  is_enabled: bool
+
+gpuzi.Button.data: struct
+  label: []const u8
+  theme: Theme
+
+gpuzi.CheckBox.state: struct
+  is_on: bool
+  on_change: ?HandlerOf(bool)
+  is_enabled: bool
+
+gpuzi.RadioGroup.state: struct
+  chosen: u32
+  on_change: ?HandlerOf(T)
+  is_enabled: bool
+
+gpuzi.RadioGroup.data: struct
+  options: []const []const u8
+  theme: Theme
+
+gpuzi.Slider.state: struct
+  value: f32
+  min: f32
+  max: f32
+  step: f32
+  on_change: ?HandlerOf(f32)
+  is_enabled: bool
+
+gpuzi.Slider.data: struct
+  name: []const u8
+  width: f32
+  theme: Theme
+
+gpuzi.Select.state: struct
+  chosen: u32
+  highlighted: u32
+  list: ?Entity(SelectList)
+  on_change: ?HandlerOf(T)
+  is_enabled: bool
+
+gpuzi.Select.data: struct
+  options: []const []const u8
+  name: []const u8
+  width: f32
+  theme: Theme
+
+gpuzi.SelectList.state: struct
+  highlighted: u32
+  chosen: u32
+  pick: HandlerOf(T)
+
+gpuzi.SelectList.data: struct
+  options: []const []const u8
+  width: f32
+  theme: Theme
+
+gpuzi.TextField.Options: struct
+  bytes_max: u32
+  placeholder: []const u8
+  name: []const u8
+  text: Text.Style
+  placeholder_color: Color
+  caret_color: Color
+  selection_color: Color
+  box: Element
+  border_focused: ?Color
+  parts_of: ?*const fn ([]const u8, []texts.Text.Part) []const texts.Text.Part
+  parts_max: u32
+  is_private: bool
+
+gpuzi.TextField.state: struct
+  on_change: ?Handler
+  on_submit: ?Handler
+
+gpuzi.TextField.data: struct
+  allocator: mem.Allocator
+  options: TextField.Options
+  joining: []u8
+  parts: []Text.Part
+
+gpuzi.TextArea.Options: struct
+  bytes_max: u32
+  placeholder: []const u8
+  name: []const u8
+  text: Text.Style
+  placeholder_color: Color
+  caret_color: Color
+  selection_color: Color
+  box: Element
+  border_focused: ?Color
+  parts_of: ?*const fn ([]const u8, []texts.Text.Part) []const texts.Text.Part
+  parts_max: u32
+  is_private: bool
+
+gpuzi.TextArea.data: struct
+  allocator: mem.Allocator
+  options: TextArea.Options
+  joining: []u8
+  parts: []Text.Part
+
+gpuzi.MenuButton.state: struct
+  on_choose: ?HandlerOf(T)
+  is_enabled: bool
+
+gpuzi.MenuButton.data: struct
+  label: []const u8
+  menu: MenuContent
+
+gpuzi.ContextMenu.state: struct
+  on_choose: ?HandlerOf(T)
+  on_open: ?Handler
+  x: f32
+  y: f32
+
+gpuzi.ContextMenu.data: struct
+  content: Handle
+  menu: MenuContent
+  style: Style
+
+gpuzi.Menu.state: struct
+  depth: u32
+  choose: HandlerOf(T)
+  done: Handler
+  back: Handler
+  reached: ?Handler
+  child: ?Entity(Menu)
+  child_at: u32
+  pointed: u32
+  timer: ?Timer
+
+gpuzi.MenuEntry.Item: struct
+  label: []const u8
+  choice: u32
+  shortcut: []const u8
+  is_enabled: bool
+  is_checked: bool
+
+gpuzi.MenuEntry.Submenu: struct
+  label: []const u8
+  entries: []const MenuEntry
+  is_enabled: bool
+
+gpuzi.Tooltip.state: struct
+  bubble: ?Entity(TooltipText)
+  timer: ?Timer
+
+gpuzi.Tooltip.data: struct
+  content: Handle
+  text: []const u8
+  wait_ns: u64
+  style: Style
+  theme: Theme
+
+gpuzi.TooltipText.state: struct
+
+gpuzi.TooltipText.data: struct
+  text: []const u8
+  theme: Theme
+
+gpuzi.TitleBar.Data: struct
+  title: []const u8
+  theme: Theme
+
+gpuzi.TitleBar.state: struct
+  only_closes: bool
+
+gpuzi.FilesAsked.Kind: enum
+  .open
+  .open_many
+  .save
+  .folder
+
+gpuzi.FilesAsked.Filter: struct
+  name: []const u8
+  patterns: []const []const u8
+
+gpuzi.Notice.Urgency: enum
+  .low
+  .normal
+  .critical
+
+gpuzi.NoticeNews.what: enum
+  .opened
+  .pressed
+  .closed
+
+gpuzi.Access.Value: struct
+  now: f32
+  min: f32
+  max: f32
+
+gpuzi.Access.Row: struct
+  index: u32
+  count: u32
+
+gpuzi.FrameRefusal.cause: union
+  full: FrameFull
+  wrong_number: void
+
+gpuzi.testing.HeadlessApp.Asked: struct
+  window: u8
+  what: WindowCommand
+
+gpuzi.testing.HeadlessApp.Options: struct
+  size: Size
+  scale_120: u32
+  primitives_max: u32
+  clipboard_bytes_max: u32
+  clipboard_picture_bytes_max: u32
+  drop_bytes_max: u32
+  has_popups: bool
+  windows: u8
+  open_at_start: ?u8
+  other_size: Size
+  screen: Size
+  has_title_bars: bool
+
+gpuzi.testing.DesktopNews.files: struct
+  window: u8
+  answer: FilesAnswer
+  paths: []const u8
+
+gpuzi.testing.Asked.What: enum
+  .click
+  .focus
+  .caret
+  .select
+
+gpuzi.testing.Written.selection: struct
+  start: u32
+  end: u32
+
+gpuzi.low.Sources.Options: struct
+  time_of_day: bool
+  channels: []const u32
+  desktop: ?low.Sources.DesktopOptions
+  voice: ?low.Sources.VoiceOptions
+  is_scripted: bool
+  windows: u8
+
+gpuzi.low.Sources.DesktopOptions: struct
+  name: []const u8
+  id: []const u8
+  address: ?[]const u8
+
+gpuzi.low.Sources.VoiceOptions: struct
+  name: []const u8
+  address: ?[]const u8
+  readers: ?[]const u8
+
+gpuzi.low.Clipboard.Functions: struct
+  write: *const fn (*anyopaque, clipboard.Selection, clipboard.Kind, []const u8) error{NotAvailable,NotText,OutOfMemory,TooLong}!void
+  read: *const fn (*anyopaque, clipboard.Selection, clipboard.Kind) bool
+  drag: *const fn (*anyopaque, u8, desktop.Dragging) error{NotAvailable,NotText,OutOfMemory,TooLong}!void
+
+gpuzi.low.ClipboardAnswer.Result: union
+  text: []const u8
+  picture: []const u8
+  nothing: void
+  too_long: void
+  not_text: void
+  too_slow: void
+  failed: void
+
+gpuzi.low.DropNews.Dropped: struct
+  at: testing.Point
+  kind: DropKind
+  bytes: []const u8
+
+gpuzi.low.DropNews.over: struct
+  at: testing.Point
+  kinds: low.DropKinds
+
+gpuzi.low.Composed.Range: struct
+  start: u32
+  end: u32
+
+gpuzi.low.Writing.Place: struct
+  x: i32
+  y: i32
+  width: i32
+  height: i32
+
+gpuzi.Entity(T).Target.state: struct
+  count: u32

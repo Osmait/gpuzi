@@ -116,6 +116,12 @@ pub const View = struct {
     speak: ?*const fn (*anyopaque, *platform.EventQueue) void = null,
     /// Does it.
     asked: ?*const fn (*anyopaque, platform.Asked) Reaction = null,
+    /// How many windows it may have open at once, with the first one. The room of each one is
+    /// reserved at the start (ADR 0041).
+    window_count: u8 = 1,
+    /// The most shapes that `draw` puts in a scene. 64 bytes each, three times: one in the scene
+    /// and one for each frame in flight.
+    primitives_max: u32 = 32_768,
 };
 
 /// Opens and closes the windows after the first one, for whoever runs the app (ADR 0041).

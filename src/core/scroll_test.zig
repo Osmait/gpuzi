@@ -8,14 +8,15 @@ const Element = @import("element.zig").Element;
 const ElementId = @import("keys.zig").ElementId;
 const Frame = @import("frame.zig").Frame;
 const Function = @import("handler.zig").Function;
-const Handler = @import("handler.zig").Handler;
+const HandlerOf = @import("handler.zig").HandlerOf;
+const Typed = @import("keys.zig").Typed;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
 
 const view: stdx.Handle = .{ .index = 0, .generation = 1 };
 const list_key = 7;
 /// It is never run.
-const nobody: Handler = .{
+const nobody: HandlerOf(Typed) = .{
     .function = @fromBackingInt(@as(@typeInfo(Function).@"enum".tag_type, 1)),
     .entity = view,
 };

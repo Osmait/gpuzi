@@ -328,7 +328,7 @@ pub const HoverSystem = struct {
             .key = page_key,
             .fill = dark,
             .hovered_fill = color_if(system.page.changes),
-            .keys = &.{ .on_hover = handler_of(page_key) },
+            .keys = &.{ .on_hover = handler_for(core.Hovered, page_key) },
         });
         for (system.page.slice()) |row| {
             if (row.is_view()) {
@@ -367,18 +367,20 @@ pub const HoverSystem = struct {
             var keys: core.Keys = .{};
         };
         if (!row.has_keys()) return null;
-        const handler = handler_of(row.id);
-        Kept.keys = if (row.hears) .{ .on_hover = handler } else .{ .on_press = handler };
+        Kept.keys = if (row.hears)
+            .{ .on_hover = handler_for(core.Hovered, row.id) }
+        else
+            .{ .on_other_press = handler_for(core.Pressed, row.id) };
         // The builder copies them before the next row.
         return &Kept.keys;
     }
 
     /// The handlers only have to be told apart.
-    fn handler_of(key: u32) core.Handler {
+    fn handler_for(comptime T: type, key: u32) core.HandlerOf(T) {
         return .{
             .function = @fromBackingInt(1),
             .entity = .{ .index = 0, .generation = 1 },
-            .argument = @bitCast(core.Hovered{ .what = key, .is_over = false }),
+            .argument = @bitCast(core.Hovered{ .tag = key, .is_over = false }),
         };
     }
 
@@ -475,7 +477,7 @@ pub const HoverSystem = struct {
         const handler = actual orelse return if (expected != null) error.NotTold;
         const key = expected orelse return error.ToldWithoutNeed;
         const hovered: core.Hovered = @bitCast(handler.argument);
-        if (hovered.what != key or hovered.is_over != is_over) return error.ToldSomebodyElse;
+        if (hovered.tag != key or hovered.is_over != is_over) return error.ToldSomebodyElse;
     }
 
     fn press(system: *HoverSystem) !void {

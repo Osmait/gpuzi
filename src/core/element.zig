@@ -7,12 +7,12 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const Access = @import("access.zig").Access;
 const Handler = @import("handler.zig").Handler;
-const Drawing = @import("drawings.zig").Drawing;
+const DrawingEntry = @import("drawings.zig").Drawing;
 const ElementId = @import("keys.zig").ElementId;
 const Keys = @import("keys.zig").Keys;
 const Origin = stdx.Origin;
 const Pool = @import("limits.zig").Pool;
-const Rows = @import("scroll.zig").Rows;
+const RowsChosen = @import("scroll.zig").Rows;
 const Scroll = @import("scroll.zig").Scroll;
 const Scrolls = @import("scroll.zig").Scrolls;
 const ScrollEntry = @import("scroll.zig").Entry;
@@ -223,6 +223,16 @@ pub const Source = struct {
     ) error{DescriptionFull}!void,
 };
 
+/// A list with rows of the same height, for `Builder.open_rows`.
+pub const Rows = struct { count: u32, row_height: f32 };
+
+/// For `Builder.open_drawing`.
+pub const Drawing = struct {
+    /// That many numbers across and down are the whole box of the element inside its padding, so a
+    /// drawing follows the size of its element without knowing it. Null for points of the app.
+    space: ?[2]f32 = null,
+};
+
 pub const Builder = struct {
     described: []Described,
     count: u32 = 0,
@@ -243,7 +253,7 @@ pub const Builder = struct {
     paints_count: u32 = 0,
     grids: []layout.Grid,
     grids_count: u32 = 0,
-    drawings: []Drawing,
+    drawings: []DrawingEntry,
     drawings_count: u32 = 0,
     /// Of all the drawings, one after the other.
     words: []u32,
@@ -303,7 +313,7 @@ pub const Builder = struct {
         errdefer allocator.free(paints);
         const said = try allocator.alloc(Said, room.said);
         errdefer allocator.free(said);
-        const drawings = try allocator.alloc(Drawing, room.drawings);
+        const drawings = try allocator.alloc(DrawingEntry, room.drawings);
         errdefer allocator.free(drawings);
         const words = try allocator.alloc(u32, room.drawing_words);
         errdefer allocator.free(words);
@@ -421,13 +431,11 @@ pub const Builder = struct {
     }
 
     /// Opens an element that draws freely, over its fill and under what is inside it. `close` ends
-    /// it. With a `space`, that many numbers across and down are the whole box inside its padding,
-    /// so a drawing follows the size of its element without knowing it. What leaves the element is
-    /// not seen, but its padding is.
+    /// it. What leaves the element is not seen, but its padding is.
     pub noinline fn open_drawing(
         builder: *Builder,
         element: Element,
-        space: ?[2]f32,
+        drawing: Drawing,
     ) error{DescriptionFull}!Pen {
         if (element.text != null or element.view != null) @panic("a drawing only holds elements");
         if (builder.drawings_count == builder.drawings.len) {
@@ -436,9 +444,10 @@ pub const Builder = struct {
         }
         const index = builder.count;
         try builder.begin(element, .of_caller());
-        const is_right = if (space) |size| is_length(size[0]) and is_length(size[1]) else true;
+        const space = drawing.space orelse .{ 1, 1 };
+        const is_right = is_length(space[0]) and is_length(space[1]);
         builder.drawings[builder.drawings_count] = .{
-            .space = space,
+            .space = drawing.space,
             .first = builder.words_count,
             .is_wrong = !is_right,
         };
@@ -503,7 +512,7 @@ pub const Builder = struct {
     pub noinline fn open_rows(
         builder: *Builder,
         element: Element,
-        list: struct { count: u32, row_height: f32 },
+        list: Rows,
     ) error{DescriptionFull}!Range {
         const id: ElementId = .{ .view = builder.view, .key = element.key };
         const entry = if (builder.scrolls) |scrolls| scrolls.find(id) else null;
@@ -543,7 +552,7 @@ pub const Builder = struct {
         builder: *Builder,
         element: Element,
         entry: ?*const ScrollEntry,
-        chosen: Rows,
+        chosen: RowsChosen,
         origin: Origin,
     ) error{DescriptionFull}!Range {
         var rows = chosen;

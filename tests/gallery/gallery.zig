@@ -17,9 +17,9 @@ fn open(gpa: std.mem.Allocator) !Stage {
     options.fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} };
     var ui: gpuzi.Ui = try .init(gpa, options);
     errdefer ui.deinit(gpa);
-    const gallery = try view.create(&ui, gpa);
+    const gallery = try view.create_gallery(&ui, gpa);
     ui.show(gallery);
-    const app: gpuzi.HeadlessApp = try .init(gpa, .{ .size = view.size });
+    const app: gpuzi.testing.HeadlessApp = try .init(gpa, .{ .size = view.size });
     return .{ .ui = ui, .app = app, .root = gallery };
 }
 
@@ -38,8 +38,8 @@ fn keyboard_only(gpa: std.mem.Allocator) !void {
     try stage.keys(&.{ "tab", "enter", "space" });
     try expect(stage.state().pressed == 2, "enter and space press the button");
     try stage.keys(&.{ "tab", "space", "tab", "enter" });
-    try expect(stage.read(s.check_box).state.on, "space checks the box");
-    try expect(stage.read(s.switch_).state.on, "enter turns the switch on");
+    try expect(stage.read(s.check_box).state.is_on, "space checks the box");
+    try expect(stage.read(s.switch_).state.is_on, "enter turns the switch on");
     try stage.keys(&.{ "tab", "down", "down", "up" });
     try expect(stage.read(s.radio).state.chosen == 1, "the arrows choose in the group");
     try stage.keys(&.{ "tab", "right", "right", "right", "left" });
@@ -77,8 +77,8 @@ fn mouse_only(gpa: std.mem.Allocator) !void {
     try expect(stage.state().pressed == 1, "a click presses the button");
     try stage.click(s.check_box.view(), control);
     try stage.click(s.switch_.view(), control);
-    try expect(stage.read(s.check_box).state.on, "a click checks the box");
-    try expect(stage.read(s.switch_).state.on, "a click turns the switch on");
+    try expect(stage.read(s.check_box).state.is_on, "a click checks the box");
+    try expect(stage.read(s.switch_).state.is_on, "a click turns the switch on");
     // The choices have keys after the one of the group.
     try stage.click(s.radio.view(), 2 + 2);
     try expect(stage.read(s.radio).state.chosen == 2, "a click chooses in the group");
@@ -100,20 +100,21 @@ fn mouse_only(gpa: std.mem.Allocator) !void {
     try expect(stage.has_focus(s.field.view(), gpuzi.TextField.key), "a click gives the focus");
     // What the app wrote in the area is selected and scrolled with the mouse.
     {
-        var lease = stage.ui.store.lease(s.area).?;
+        var lease = stage.ui.lease(s.area).?;
         defer lease.release();
         const lines = "one two three\n2\n3\n4\n5\n6\n7\n8\n9\nten";
         try lease.value.set_text(&lease.context, lines);
     }
     try stage.run(&.{.pointer_left});
     const area = s.area.view();
-    const bounds = stage.ui.frame.bounds(.{ .view = area, .key = gpuzi.TextArea.key }).?;
+    const bounds = stage.ui.inner.frame.bounds(.{ .view = area, .key = gpuzi.TextArea.key }).?;
     // The second word of the first row, which starts after "one ".
     const word: [2]f32 = .{ bounds.x + 8 + 40, bounds.y + 6 + 9 };
     try stage.click_at(word, 2);
     const selected = stage.read(s.area).data.editor.selected();
     try expect(std.mem.eql(u8, selected, "two"), "two clicks select a word in the area");
-    const box = stage.ui.frame.tree.scrolls.find(.{ .view = area, .key = gpuzi.TextArea.box_key });
+    const box_id: gpuzi.ElementId = .{ .view = area, .key = gpuzi.TextArea.box_key };
+    const box = stage.ui.inner.frame.tree.scrolls.find(box_id);
     try expect(box.?.down.offset == 0, "the area starts at its top");
     try stage.run(&.{
         .{ .pointer_entered = .{ .x = word[0], .y = word[1] } },

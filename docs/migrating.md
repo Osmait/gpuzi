@@ -1,0 +1,96 @@
+# Moving an app to a newer gpuzi
+
+Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
+
+## From 0.0.0 to 0.1.0
+
+This version fixes the names and the types of the interface before anybody else uses them. Everything breaks
+at once, so that it does not break a little each time. The reasons are in
+[ADR 0075](adr/0075-the-interface-that-apps-see.md).
+
+### The start of an app
+
+| Before | Now |
+| --- | --- |
+| `ui.store.create(T, value)` | `ui.create(T, value)` |
+| `ui.store.lease(entity)` | `ui.lease(entity)` |
+| `ui.store.read(entity)` | `ui.read(entity)` |
+| `ui.store.destroy(entity)` | `ui.destroy(entity)` |
+| `ui.store.ask_focus(entity, key)` | `ui.ask_focus(entity, key)` |
+| `ui.sources.channels.open_pair(channel, framing)` | `ui.open_channel_pair(channel, framing)` |
+| `&ui.sources.channels` | `ui.channels()` |
+| `ui.read(window)`, as a screen reader | `ui.reading(window)` |
+| `app.init(gpa, options)` and `app.run(ui.view())` | `app.init(gpa, options, ui.view())` and `app.run()` |
+| `App.Options.windows` | Nothing: the `Ui` knows it |
+| `App.Options.limits.primitives_max` | `Ui.Options.limits.primitives` |
+
+The fields of `Ui` are now behind `ui.inner`, which is not for apps.
+
+### Who hears what
+
+A place that gives something says so in its type. A function that takes something else does not compile
+there.
+
+| Before | Now |
+| --- | --- |
+| `context.on_text(.name)`, `on_point`, `on_drag`, `on_press` | `context.on(.name)` |
+| `ui.tell_closed(window, entity, .name)` | `ui.hear_closed(window, entity.on(.name))` |
+| `ui.listen(channel, entity, .name)` | `ui.listen(channel, entity.on(.name))` |
+| `ui.tell_time(entity, .name)` | `ui.hear_time(entity.on(.name))` |
+| `context.choose_files(asked, .name)` | `context.choose_files(asked, context.on(.name))` |
+| `context.show_notice(notice, .name)` | `context.show_notice(notice, context.on(.name))` |
+| `gpuzi.Arrival` | `gpuzi.ChannelNews` |
+| `hovered.what` | `hovered.tag` |
+| `Keys.on_press` | `Keys.on_other_press` |
+
+- Without `Ui.Options.sources.desktop`, asking for files, a link or a notice stops the program. Before, it did
+  nothing.
+
+### Controls
+
+| Before | Now |
+| --- | --- |
+| `enabled` | `is_enabled` |
+| `on`, of a check box and a switch | `is_on` |
+| `on_change = page.on(.changed)` | The same, and `changed` takes the new value: a `bool`, a `u32` or an `f32` |
+| `on_choose = page.on_with(.choose, .open)`, of a menu | `on_choose = page.on(.choose).by_number()` |
+| `ContextMenu.on_press` | `ContextMenu.on_open` |
+| `.shortcuts = gpuzi.text_shortcuts` | Nothing: they are always there |
+
+- For a function that does not want the value, such as one that hears several controls, write
+  `page.on(.changed).ignoring(bool)`.
+
+### Pasting and images
+
+| Before | Now |
+| --- | --- |
+| `pub fn pasted(page, context)` | `pub fn pasted(page, context, answer: gpuzi.PasteAnswer)` |
+| `context.dropped_paths()`, `context.chosen_paths()` | `context.told_paths()` |
+| `ui.load_image(bytes)` gives an `Image` | It gives a `LoadedImage`: the `image`, its width and its height |
+| `context.load_image(bytes)` gives null | It gives an error that says why |
+| `ui.load_pixels(rgba, width, height)` | `ui.load_pixels(.{ .rgba = …, .width = …, .height = … })` |
+| `error.NotPng`, `error.NotSvg` | `error.NotAnImage` |
+
+- `context.load_pixels` is new.
+
+### Windows and views
+
+| Before | Now |
+| --- | --- |
+| `.{ .width = 260, .height = 234 }` in `open_window` | `.{ .size = .{ .width = 260, .height = 234 } }` |
+| `.dialog = true` | `.is_dialog = true` |
+| `.size_min = .{ 200, 100 }` | `.size_min = .{ .width = 200, .height = 100 }` |
+| `context.store.ask_focus(entity, key)` | `context.ask_focus_of(entity, key)` |
+| `builder.open_drawing(element, null)` | `builder.open_drawing(element, .{})` |
+| `builder.open_drawing(element, .{ 100, 1 })` | `builder.open_drawing(element, .{ .space = .{ 100, 1 } })` |
+
+### Names
+
+- `gpuzi.Options` and `gpuzi.Limits` are `gpuzi.App.Options` and `gpuzi.App.Limits`.
+- `gpuzi.Shadow` is the one of an `Element`. The one of a scene is `gpuzi.low.Shadow`.
+- What a test needs is in `gpuzi.testing`: `HeadlessApp`, `Moment`, `Input`, `Point`, `MouseButton`, `Key`,
+  `KeyPress`, `KeyText`, `Reset`, `stroke`, `Primitive`, `Recording` and `Loaded`.
+- What a window without a `Ui` needs is in `gpuzi.low`: `View`, `Frame`, `Wish`, `Reaction`, `Outcome`,
+  `Opener`, `InputEvent`, `InputState`, `Scene`, `Rectangle`, `Sources`, `Message`, `Clipboard`,
+  `ClipboardAnswer`, `Selection`, `DropNews`, `DropKinds`, `Composed` and `Writing`.
+- Every type that an app meets has a name now, such as `gpuzi.Length`, `gpuzi.Align` or `gpuzi.Lease`.

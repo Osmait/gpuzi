@@ -25,7 +25,7 @@ const side_max = 16_384;
 var retries = false;
 var retried_count: u32 = 0;
 /// Whether the app draws all the time, or only when it has to.
-var wish: gpuzi.Wish = .animate;
+var wish: gpuzi.low.Wish = .animate;
 
 fn may_try_again() bool {
     const names = [_][]const u8{
@@ -45,27 +45,27 @@ fn may_try_again() bool {
 fn run_app(allocator: std.mem.Allocator) anyerror!void {
     var app: gpuzi.App = undefined;
     var drawing: Drawing = .{ .wish = wish, .glyphs = &app.target.glyphs };
+    const view: gpuzi.low.View = .{
+        .context = &drawing,
+        .draw = &Drawing.draw,
+        .input = &Drawing.receive,
+        .primitives_max = 4,
+    };
     try app.init(allocator, .{
         .title = "faults",
         .app_id = "dev.gpuzi.faults",
         .limits = .{
-            .primitives_max = 4,
             .glyphs = glyph_limits,
             .clipboard_bytes_max = 16,
         },
         .loader = &fake_driver.loader,
         .in_threads = false,
-    });
+    }, view);
     calls.running = true;
-    const view: gpuzi.View = .{
-        .context = &drawing,
-        .draw = &Drawing.draw,
-        .input = &Drawing.receive,
-    };
-    const result = if (app.run(view)) |_| {} else |failure| retry: {
+    const result = if (app.run()) |_| {} else |failure| retry: {
         if (!retries or !may_try_again()) break :retry failure;
         retried_count += 1;
-        break :retry app.run(view);
+        break :retry app.run();
     };
     calls.closing = true;
     app.deinit();
@@ -76,7 +76,7 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
     if (fake_wayland.compositor.hostile or wish == .rest) return;
     if (drawing.count < 4) return error.AppDrewTooLittle;
     if (drawing.width_last != 450) return error.AppMissedTheSize;
-    try std.testing.expectEqualSlices(gpuzi.Input, &mouse_expected, drawing.heard_slice());
+    try std.testing.expectEqualSlices(gpuzi.testing.Input, &mouse_expected, drawing.heard_slice());
 }
 
 const glyph_limits: gpu.Glyphs.Limits = .{
@@ -105,10 +105,10 @@ fn add_glyph(glyphs: *gpu.Glyphs, target: *scene.Scene, kind: gpu.GlyphKind, key
     });
 }
 
-const place: gpuzi.Point = .{ .x = 2.5, .y = 2.5 };
+const place: gpuzi.testing.Point = .{ .x = 2.5, .y = 2.5 };
 
 /// What the mouse of the fake compositor does, as the app should hear it.
-const mouse_expected = [_]gpuzi.Input{
+const mouse_expected = [_]gpuzi.testing.Input{
     .{ .pointer_entered = place },
     .{ .pointer_moved = place },
     .{ .button_pressed = .left },
@@ -119,19 +119,19 @@ const mouse_expected = [_]gpuzi.Input{
 };
 
 const Drawing = struct {
-    heard: [16]gpuzi.Input = undefined,
+    heard: [16]gpuzi.testing.Input = undefined,
     heard_count: u32 = 0,
     count: u32 = 0,
     width_last: u32 = 0,
     size_max: u32 = 0,
-    wish: gpuzi.Wish,
+    wish: gpuzi.low.Wish,
     glyphs: *gpu.Glyphs,
 
     fn draw(
         context: *anyopaque,
-        frame: gpuzi.Frame,
-        target: *gpuzi.Scene,
-    ) error{SceneFull}!gpuzi.Wish {
+        frame: gpuzi.low.Frame,
+        target: *gpuzi.low.Scene,
+    ) error{SceneFull}!gpuzi.low.Wish {
         const drawing: *Drawing = @ptrCast(@alignCast(context));
         drawing.count += 1;
         const size = frame.geometry.size;
@@ -144,7 +144,7 @@ const Drawing = struct {
         return drawing.wish;
     }
 
-    fn receive(context: *anyopaque, event: gpuzi.InputEvent) gpuzi.Reaction {
+    fn receive(context: *anyopaque, event: gpuzi.low.InputEvent) gpuzi.low.Reaction {
         const drawing: *Drawing = @ptrCast(@alignCast(context));
         if (drawing.heard_count < drawing.heard.len) {
             drawing.heard[drawing.heard_count] = event.input;
@@ -153,7 +153,7 @@ const Drawing = struct {
         return .same;
     }
 
-    fn heard_slice(drawing: *const Drawing) []const gpuzi.Input {
+    fn heard_slice(drawing: *const Drawing) []const gpuzi.testing.Input {
         return drawing.heard[0..drawing.heard_count];
     }
 };
@@ -350,7 +350,7 @@ fn lose_at_each_call(loss: fake_driver.Loss, again_after: ?u32) !u32 {
 
 test "faults: an app recovers from a device or a surface lost in any call" {
     defer wish = .animate;
-    for ([_]gpuzi.Wish{ .animate, .rest }) |each| {
+    for ([_]gpuzi.low.Wish{ .animate, .rest }) |each| {
         wish = each;
         for (std.enums.values(fake_driver.Loss)) |loss| {
             const recovered_count = try lose_at_each_call(loss, null);
@@ -439,9 +439,9 @@ const Ears = struct {
 
     fn draw(
         context: *anyopaque,
-        frame: gpuzi.Frame,
-        target: *gpuzi.Scene,
-    ) error{SceneFull}!gpuzi.Wish {
+        frame: gpuzi.low.Frame,
+        target: *gpuzi.low.Scene,
+    ) error{SceneFull}!gpuzi.low.Wish {
         const ears: *Ears = @ptrCast(@alignCast(context));
         ears.draw_count += 1;
         const size = frame.geometry.size;
@@ -450,7 +450,7 @@ const Ears = struct {
         return .animate;
     }
 
-    fn hear(context: *anyopaque, message: gpuzi.Message) gpuzi.Reaction {
+    fn hear(context: *anyopaque, message: gpuzi.low.Message) gpuzi.low.Reaction {
         const ears: *Ears = @ptrCast(@alignCast(context));
         if (!ears.channels.hear(message)) return .same;
         switch (message.what) {
@@ -466,7 +466,7 @@ const Ears = struct {
         return .same;
     }
 
-    fn tell_time(context: *anyopaque, _: u64) gpuzi.Reaction {
+    fn tell_time(context: *anyopaque, _: u64) gpuzi.low.Reaction {
         const ears: *Ears = @ptrCast(@alignCast(context));
         ears.time_count += 1;
         return .same;
@@ -475,7 +475,7 @@ const Ears = struct {
 
 /// A bar from opening to closing, with the time of day and another program.
 fn run_bar(allocator: std.mem.Allocator) anyerror!void {
-    var sources: gpuzi.Sources = try .init(allocator, .{
+    var sources: gpuzi.low.Sources = try .init(allocator, .{
         .time_of_day = true,
         .channels = &.{32},
     });
@@ -495,21 +495,21 @@ fn run_bar(allocator: std.mem.Allocator) anyerror!void {
             .output = bar_output,
         },
         .limits = .{
-            .primitives_max = 4,
             .glyphs = glyph_limits,
             .clipboard_bytes_max = 16,
         },
         .loader = &fake_driver.loader,
         .in_threads = false,
-    });
-    calls.running = true;
-    const result = app.run(.{
+    }, .{
         .context = &ears,
         .draw = &Ears.draw,
         .sources = &sources,
         .message = &Ears.hear,
         .time_of_day = &Ears.tell_time,
+        .primitives_max = 4,
     });
+    calls.running = true;
+    const result = app.run();
     calls.closing = true;
     app.deinit();
     try result;

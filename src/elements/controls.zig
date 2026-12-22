@@ -83,7 +83,7 @@ pub const Button = struct {
 
     state: struct {
         on_press: ?core.Handler = null,
-        enabled: bool = true,
+        is_enabled: bool = true,
     } = .{},
     data: Labeled,
 
@@ -93,13 +93,13 @@ pub const Button = struct {
     }
 
     pub fn press(button: *Button, context: *Context) void {
-        if (!button.state.enabled) return;
+        if (!button.state.is_enabled) return;
         if (button.state.on_press) |handler| context.tell(handler);
     }
 
     pub fn describe(button: *const Button, context: *const Context, builder: *core.Builder) !void {
         const theme = &button.data.theme;
-        const enabled = button.state.enabled;
+        const enabled = button.state.is_enabled;
         try builder.leaf(.{
             .key = key,
             .style = .{ .padding = theme.padding, .align_self = .start },
@@ -127,10 +127,10 @@ pub fn Toggle(comptime look: ToggleLook) type {
         pub const Context = core.Context(Self);
 
         state: struct {
-            on: bool = false,
-            /// Run after it turned over.
-            on_change: ?core.Handler = null,
-            enabled: bool = true,
+            is_on: bool = false,
+            /// Run after it turned over, with whether it is on.
+            on_change: ?core.HandlerOf(bool) = null,
+            is_enabled: bool = true,
         } = .{},
         data: Labeled,
 
@@ -140,10 +140,10 @@ pub fn Toggle(comptime look: ToggleLook) type {
         }
 
         pub fn flip(toggle: *Self, context: *Context) void {
-            if (!toggle.state.enabled) return;
-            toggle.state.on = !toggle.state.on;
+            if (!toggle.state.is_enabled) return;
+            toggle.state.is_on = !toggle.state.is_on;
             context.notify();
-            if (toggle.state.on_change) |handler| context.tell(handler);
+            if (toggle.state.on_change) |handler| context.tell(handler.with(toggle.state.is_on));
         }
 
         pub fn describe(
@@ -152,7 +152,7 @@ pub fn Toggle(comptime look: ToggleLook) type {
             builder: *core.Builder,
         ) !void {
             const theme = &toggle.data.theme;
-            const enabled = toggle.state.enabled;
+            const enabled = toggle.state.is_enabled;
             try builder.open(.{
                 .key = key,
                 .style = .{ .direction = .row, .align_items = .center, .gap = theme.gap },
@@ -162,12 +162,12 @@ pub fn Toggle(comptime look: ToggleLook) type {
             });
             try builder.say(.{
                 .role = if (look == .check_box) .check_box else .switch_,
-                .states = .{ .is_checked = toggle.state.on, .is_disabled = !enabled },
+                .states = .{ .is_checked = toggle.state.is_on, .is_disabled = !enabled },
             });
             const focused = builder.has_focus(key);
             switch (look) {
-                .check_box => try add_check_box(builder, theme, toggle.state.on, focused),
-                .switch_ => try add_switch(builder, theme, toggle.state.on, focused),
+                .check_box => try add_check_box(builder, theme, toggle.state.is_on, focused),
+                .switch_ => try add_switch(builder, theme, toggle.state.is_on, focused),
             }
             try builder.leaf(.{
                 .text = .{ .bytes = toggle.data.label, .style = theme.text_of(enabled) },
@@ -233,9 +233,9 @@ pub const RadioGroup = struct {
 
     state: struct {
         chosen: u32 = 0,
-        /// Run after the choice changed.
-        on_change: ?core.Handler = null,
-        enabled: bool = true,
+        /// Run after the choice changed, with its index.
+        on_change: ?core.HandlerOf(u32) = null,
+        is_enabled: bool = true,
     } = .{},
     data: struct {
         /// They have to stay. At least one.
@@ -250,12 +250,12 @@ pub const RadioGroup = struct {
 
     pub fn choose(group: *RadioGroup, context: *Context, index: u32) void {
         assert(group.data.options.len > 0);
-        if (!group.state.enabled) return;
+        if (!group.state.is_enabled) return;
         const chosen = @min(index, group.data.options.len - 1);
         if (chosen == group.state.chosen) return;
         group.state.chosen = @intCast(chosen);
         context.notify();
-        if (group.state.on_change) |handler| context.tell(handler);
+        if (group.state.on_change) |handler| context.tell(handler.with(group.state.chosen));
     }
 
     pub fn act(group: *RadioGroup, context: *Context, action: ControlAction) void {
@@ -276,7 +276,7 @@ pub const RadioGroup = struct {
         builder: *core.Builder,
     ) !void {
         const theme = &group.data.theme;
-        const enabled = group.state.enabled;
+        const enabled = group.state.is_enabled;
         try builder.open(.{
             .key = key,
             .style = .{ .gap = theme.gap, .align_items = .start },
@@ -339,9 +339,9 @@ pub const Select = struct {
         /// The one that enter chooses while it is open.
         highlighted: u32 = 0,
         list: ?core.Entity(SelectList) = null,
-        /// Run after the choice changed.
-        on_change: ?core.Handler = null,
-        enabled: bool = true,
+        /// Run after the choice changed, with its index.
+        on_change: ?core.HandlerOf(u32) = null,
+        is_enabled: bool = true,
     } = .{},
     data: struct {
         /// They have to stay. Without any it does not open.
@@ -359,7 +359,7 @@ pub const Select = struct {
 
     /// A click, enter or space: opens it, or chooses what is highlighted.
     pub fn toggle(select: *Select, context: *Context) void {
-        if (!select.state.enabled or select.data.options.len == 0) return;
+        if (!select.state.is_enabled or select.data.options.len == 0) return;
         if (select.state.list != null) {
             select.choose(context, select.state.highlighted);
             return;
@@ -369,7 +369,7 @@ pub const Select = struct {
             .state = .{
                 .highlighted = select.state.chosen,
                 .chosen = select.state.chosen,
-                .pick = context.on_with(.choose, 0),
+                .pick = context.on(.choose),
             },
             .data = .{
                 .options = select.data.options,
@@ -385,12 +385,12 @@ pub const Select = struct {
     pub fn choose(select: *Select, context: *Context, index: u32) void {
         assert(select.data.options.len > 0);
         select.close(context);
-        if (!select.state.enabled) return;
+        if (!select.state.is_enabled) return;
         const chosen: u32 = @intCast(@min(index, select.data.options.len - 1));
         if (chosen == select.state.chosen) return;
         select.state.chosen = chosen;
         context.notify();
-        if (select.state.on_change) |handler| context.tell(handler);
+        if (select.state.on_change) |handler| context.tell(handler.with(chosen));
     }
 
     pub fn act(select: *Select, context: *Context, action: ControlAction) void {
@@ -440,7 +440,7 @@ pub const Select = struct {
 
     pub fn describe(select: *const Select, context: *const Context, builder: *core.Builder) !void {
         const theme = &select.data.theme;
-        const enabled = select.state.enabled;
+        const enabled = select.state.is_enabled;
         const options = select.data.options;
         const chosen = select.state.chosen;
         // The list is of the app, and may have become shorter than what was chosen.
@@ -518,7 +518,7 @@ pub const SelectList = struct {
         highlighted: u32,
         chosen: u32,
         /// What a click on an option tells, with the index of the option.
-        pick: core.Handler,
+        pick: core.HandlerOf(u32),
     },
     data: struct {
         options: []const []const u8,
@@ -547,8 +547,6 @@ pub const SelectList = struct {
         });
         try builder.say(.{ .role = .list });
         for (list.data.options, 0..) |option, index| {
-            var pick = list.state.pick;
-            pick.argument = index;
             var style = theme.text_of(true);
             if (index == list.state.chosen) style.color = theme.accent;
             try builder.leaf(.{
@@ -558,7 +556,7 @@ pub const SelectList = struct {
                 .hovered_fill = theme.hovered,
                 .radius = theme.radius / 2,
                 .pointer = .pointer,
-                .on_click = pick,
+                .on_click = list.state.pick.with(@intCast(index)),
                 .text = .{ .bytes = option, .style = style },
             });
             try builder.say(.{
@@ -583,9 +581,9 @@ pub const Slider = struct {
         max: f32 = 1,
         /// Zero is no steps.
         step: f32 = 0,
-        /// Run after the value changed.
-        on_change: ?core.Handler = null,
-        enabled: bool = true,
+        /// Run after the value changed, with the new one.
+        on_change: ?core.HandlerOf(f32) = null,
+        is_enabled: bool = true,
     } = .{},
     data: struct {
         /// What it changes, for who does not see what is around it. It has to stay.
@@ -603,7 +601,7 @@ pub const Slider = struct {
         const state = &slider.state;
         assert(state.min < state.max);
         assert(state.step >= 0);
-        if (!state.enabled or !std.math.isFinite(wanted)) return;
+        if (!state.is_enabled or !std.math.isFinite(wanted)) return;
         var value = std.math.clamp(wanted, state.min, state.max);
         if (state.step > 0) {
             const steps = @round((value - state.min) / state.step);
@@ -612,7 +610,7 @@ pub const Slider = struct {
         if (value == state.value) return;
         state.value = value;
         context.notify();
-        if (state.on_change) |handler| context.tell(handler);
+        if (state.on_change) |handler| context.tell(handler.with(value));
     }
 
     pub fn act(slider: *Slider, context: *Context, action: ControlAction) void {
@@ -643,17 +641,17 @@ pub const Slider = struct {
         try builder.open(.{
             .key = key,
             .style = .{ .width = .{ .points = width }, .height = .{ .points = knob } },
-            .pointer = if (state.enabled) .pointer else .default,
-            .keys = if (state.enabled) &.{
+            .pointer = if (state.is_enabled) .pointer else .default,
+            .keys = if (state.is_enabled) &.{
                 .takes_focus = true,
                 .answers = context.answers(ControlAction, ControlAction.all, .act),
-                .on_drag = context.on_drag(.dragged),
+                .on_drag = context.on(.dragged),
             } else null,
         });
         try builder.say(.{
             .role = .slider,
             .name = slider.data.name,
-            .states = .{ .is_disabled = !state.enabled },
+            .states = .{ .is_disabled = !state.is_enabled },
             .value = .{ .now = state.value, .min = state.min, .max = state.max },
         });
         const track = knob / 4;
@@ -665,7 +663,7 @@ pub const Slider = struct {
         });
         try builder.leaf(.{
             .style = absolute(0, middle, width * done, track),
-            .fill = if (state.enabled) theme.accent else theme.disabled,
+            .fill = if (state.is_enabled) theme.accent else theme.disabled,
             .radius = track / 2,
         });
         try builder.leaf(.{

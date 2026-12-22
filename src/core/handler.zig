@@ -22,11 +22,58 @@ pub const Function = enum(u64) {
     }
 };
 
-pub const Handler = struct {
-    function: Function,
-    entity: stdx.Handle,
-    argument: u64 = 0,
-};
+/// It has all that its function takes, so it can run at any time.
+pub const Handler = HandlerOf(void);
+
+/// The same with another type, from inside of the first one. The compiler makes each type once, so
+/// nothing calls itself when the app runs.
+fn Named(comptime T: type) type {
+    return HandlerOf(T);
+}
+
+/// Names a function that is given a `T` when it runs, such as what was written. Each field says
+/// what it gives, so a function that takes something else does not compile there.
+pub fn HandlerOf(comptime T: type) type {
+    return struct {
+        const Self = @This();
+        pub const Given = T;
+
+        function: Function,
+        entity: stdx.Handle,
+        argument: u64 = 0,
+
+        /// Ready to run, with what its function takes.
+        pub fn with(handler: Self, given: T) Handler {
+            if (T == void) @compileError("this handler already has all that it needs");
+            return handler.with_number(encode(given));
+        }
+
+        /// For a function that only wants to know that something happened, where a value is given:
+        /// `form.on(.changed).ignoring(bool)`. So one function can hear several controls.
+        pub fn ignoring(handler: Self, comptime Other: type) Named(Other) {
+            if (T != void) @compileError("this function takes a " ++ @typeName(T));
+            return .{ .function = handler.function, .entity = handler.entity };
+        }
+
+        /// For a menu or another control that keeps a choice as a number, when the function takes
+        /// an enum: `page.on(.choose).by_number()`. A number that the enum does not have is
+        /// dropped, as what is told to somebody who is gone.
+        pub fn by_number(handler: Self) Named(u32) {
+            if (@typeInfo(T) != .@"enum") @compileError("only the values of an enum are numbers");
+            comptime assert(@typeInfo(@typeInfo(T).@"enum".tag_type).int.bits <= 32);
+            return .{ .function = handler.function, .entity = handler.entity };
+        }
+
+        /// The same with the number that stands for it, as it is kept and recorded.
+        pub fn with_number(handler: Self, number: u64) Handler {
+            return .{
+                .function = handler.function,
+                .entity = handler.entity,
+                .argument = number,
+            };
+        }
+    };
+}
 
 /// FNV-1a, whose results no update of the standard library can change.
 pub fn hash(comptime text: []const u8) u64 {
@@ -45,8 +92,8 @@ pub fn ArgumentOf(comptime T: type, comptime name: []const u8) type {
     const parameters = @typeInfo(@TypeOf(@field(T, name))).@"fn".param_types;
     if (parameters.len == 2) return void;
     if (!fits(parameters[2].?)) @compileError(path ++ " takes a " ++ @typeName(parameters[2].?) ++
-        ". The argument of a handler is an unsigned integer, a packed struct, a bool, an enum " ++
-        "or an Entity");
+        ". The argument of a handler is an unsigned integer, a float, a packed struct, a bool, " ++
+        "an enum or an Entity");
     return parameters[2].?;
 }
 
@@ -67,6 +114,7 @@ fn fits(comptime Argument: type) bool {
     return switch (@typeInfo(Argument)) {
         .bool => true,
         .int => |info| info.signedness == .unsigned and info.bits <= 64,
+        .float => |info| info.bits <= 64,
         .@"enum" => |info| fits_tag(info.tag_type),
         .@"struct" => |info| is_entity(Argument) or is_number(info),
         else => false,
@@ -95,6 +143,7 @@ pub fn encode(argument: anytype) u64 {
     return switch (@typeInfo(Argument)) {
         .bool => @intFromBool(argument),
         .int => argument,
+        .float => |info| @as(@Int(.unsigned, info.bits), @bitCast(argument)),
         .@"enum" => @backingInt(argument),
         .@"struct" => |info| if (comptime is_number(info))
             @as(info.backing_integer.?, @bitCast(argument))
@@ -112,6 +161,8 @@ pub fn decode(comptime Argument: type, number: u64) ?Argument {
     return switch (@typeInfo(Argument)) {
         .bool => if (number <= 1) number == 1 else null,
         .int => std.math.cast(Argument, number),
+        .float => |info| @bitCast(std.math.cast(@Int(.unsigned, info.bits), number) orelse
+            return null),
         .@"enum" => std.enums.fromInt(Argument, number),
         .@"struct" => |info| if (comptime is_number(info))
             @bitCast(std.math.cast(info.backing_integer.?, number) orelse return null)
@@ -134,11 +185,12 @@ test "handler: an argument survives the trip, and a number without meaning is nu
     const Pair = packed struct(u16) { left: u4, right: u12 };
     const pair: Pair = .{ .left = 15, .right = 4_000 };
     const greatest: u64 = std.math.maxInt(u64);
-    inline for (.{ true, pair, @as(u8, 255), greatest, Option.second }) |value| {
+    inline for (.{ true, pair, @as(u8, 255), greatest, Option.second, @as(f32, -0.5) }) |value| {
         try std.testing.expectEqual(value, decode(@TypeOf(value), encode(value)).?);
     }
     try std.testing.expectEqual(null, decode(u8, 256));
     try std.testing.expectEqual(null, decode(bool, 2));
+    try std.testing.expectEqual(null, decode(f32, 1 << 32));
     try std.testing.expectEqual(null, decode(Pair, 1 << 16));
     try std.testing.expectEqual(null, decode(Option, 4));
 }

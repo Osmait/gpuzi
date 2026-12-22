@@ -396,7 +396,7 @@ pub const Reader = struct {
             } },
             .message => {
                 const channel = try reader.int(u8);
-                const what = std.enums.fromInt(platform.Arrival, try reader.int(u8)) orelse
+                const what = std.enums.fromInt(platform.ChannelNews, try reader.int(u8)) orelse
                     return error.Broken;
                 const bytes = try reader.take(try reader.int(u32));
                 return .{ .message = .{ .channel = channel, .what = what, .bytes = bytes } };

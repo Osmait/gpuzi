@@ -57,9 +57,9 @@ const Case = struct {
         };
         var ui: gpuzi.Ui = try .init(gpa, options);
         errdefer ui.deinit(gpa);
-        const gallery = try view.create(&ui, gpa);
+        const gallery = try view.create_gallery(&ui, gpa);
         ui.show(gallery);
-        const app: gpuzi.HeadlessApp = try .init(gpa, .{ .size = view.size });
+        const app: gpuzi.testing.HeadlessApp = try .init(gpa, .{ .size = view.size });
         case.stage = .{ .ui = ui, .app = app, .root = gallery };
         try case.settle();
     }
@@ -361,10 +361,10 @@ fn use(gpa: std.mem.Allocator) !void {
     try expect(stage.state().pressed == 1, "the button is pressed");
     const check_box = try case.find("check box", "Wifi");
     try case.press(check_box);
-    try expect(stage.read(s.check_box).state.on, "the box is checked");
+    try expect(stage.read(s.check_box).state.is_on, "the box is checked");
     try expect(try case.has_state(check_box, .checked), "and says so");
     try case.press(try case.find("switch", "Dark"));
-    try expect(stage.read(s.switch_).state.on, "the switch is on");
+    try expect(stage.read(s.switch_).state.is_on, "the switch is on");
     try case.press(try case.find("radio button", "Large"));
     try expect(stage.read(s.radio).state.chosen == 2, "one of the group is chosen");
 
@@ -483,10 +483,10 @@ fn write(gpa: std.mem.Allocator) !void {
     try expect_places(&case, area);
 }
 
-fn letter(comptime written: []const u8) gpuzi.Input {
+fn letter(comptime written: []const u8) gpuzi.testing.Input {
     return .{ .key_pressed = .{
         .key = @fromBackingInt(30),
-        .text = gpuzi.KeyText.of(written).?,
+        .text = gpuzi.testing.KeyText.of(written).?,
     } };
 }
 
@@ -499,7 +499,7 @@ fn expect_text(case: *Case, path: []const u8, start: i32, end: i32, wanted: []co
 fn expect_places(case: *Case, area: []const u8) !void {
     const in_window: u32 = 1;
     const component = atspi ++ "Component";
-    const wanted = case.stage.ui.frame.bounds(.{
+    const wanted = case.stage.ui.inner.frame.bounds(.{
         .view = case.stage.state().area.view(),
         .key = gpuzi.TextArea.key,
     }).?;
@@ -542,7 +542,7 @@ fn keep_secret(gpa: std.mem.Allocator) !void {
     defer case.deinit(gpa);
     const stage = &case.stage;
     {
-        var lease = stage.ui.store.lease(stage.state().field).?;
+        var lease = stage.ui.lease(stage.state().field).?;
         defer lease.release();
         lease.value.data.options.is_private = true;
         lease.context.notify();
@@ -666,7 +666,7 @@ fn never_listens(gpa: std.mem.Allocator) !void {
         reader.readers.flush();
         try case.stage.run(&.{});
     }
-    try expect(case.stage.ui.sources.voice.?.bus.is_crowded(), "nobody takes the answers");
+    try expect(case.stage.ui.inner.sources.voice.?.bus.is_crowded(), "nobody takes the answers");
     try case.stage.click(button, gpuzi.controls_key);
     try expect(case.stage.state().pressed == 1, "the app goes on");
     for (0..40) |_| {
@@ -703,7 +703,7 @@ fn anything(gpa: std.mem.Allocator, seed: u64) !void {
             try ask_anything(&case.reader, random, paths.items);
             asked += 1;
         }
-        const inputs = [_]gpuzi.Input{
+        const inputs = [_]gpuzi.testing.Input{
             letter("x"),
             letter("ñ"),
             .pointer_left,

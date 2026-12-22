@@ -145,7 +145,7 @@ pub const Chat = struct {
         switch (command) {
             .send => chat.send(context),
             .go_to_messages => context.ask_focus(list_key),
-            .write => context.store.ask_focus(chat.state.area, gpuzi.TextArea.key),
+            .write => context.ask_focus_of(chat.state.area, gpuzi.TextArea.key),
             .show_older => chat.show_older(context),
         }
     }
@@ -161,7 +161,7 @@ pub const Chat = struct {
             area.value.set_text(&area.context, "") catch unreachable;
         }
         chat.go_to(context, chat.last());
-        context.store.ask_focus(chat.state.area, gpuzi.TextArea.key);
+        context.ask_focus_of(chat.state.area, gpuzi.TextArea.key);
     }
 
     pub fn show_older(chat: *Chat, context: *Context) void {
@@ -394,7 +394,7 @@ pub const Chat = struct {
         var pen = try builder.open_drawing(.{ .style = .{
             .height = .{ .points = height },
             .padding = .all(4),
-        } }, .{ across, 1 });
+        } }, .{ .space = .{ across, 1 } });
         try builder.say(.{ .role = .image, .name = "Kilometers of this year, a chart" });
         for (0..5) |index| {
             const y = @as(f32, @floatFromInt(index)) / 4;
@@ -499,13 +499,12 @@ pub const Given = struct {
 };
 
 /// `ui` frees everything when it ends.
-pub fn create(
+pub fn create_chat(
     ui: *gpuzi.Ui,
     allocator: std.mem.Allocator,
     room: Room,
     given: Given,
 ) !gpuzi.Entity(Chat) {
-    const store = &ui.store;
     const talk = try allocator.create(Talk);
     errdefer allocator.destroy(talk);
     talk.* = try .init(allocator, room.older_max, room.newer_max, room.written_bytes_max);
@@ -514,14 +513,12 @@ pub fn create(
     const images = try allocator.alloc(gpuzi.LoadedImage, room.images_max);
     errdefer allocator.free(images);
     for (images, 0..) |*image, index| {
-        const name = try ui.load_image(photos[index % photos.len].bytes);
-        const sides = ui.images.size_of(name).?;
-        image.* = .{ .image = name, .width = sides[0], .height = sides[1] };
+        image.* = try ui.load_image(photos[index % photos.len].bytes);
     }
     const area = try create_area(ui, allocator);
     const send = try create_button(ui, "Send");
     const older = try create_button(ui, "Show older");
-    const chat = try store.create(Chat, .{
+    const chat = try ui.create(Chat, .{
         .state = .{
             .area = area,
             .send = send,
@@ -538,7 +535,7 @@ pub fn create(
         },
     });
     for ([_]gpuzi.Entity(gpuzi.Button){ send, older }, 0..) |button, index| {
-        var lease = store.lease(button).?;
+        var lease = ui.lease(button).?;
         defer lease.release();
         lease.value.state.on_press = if (index == 0) chat.on(.send) else chat.on(.show_older);
     }
@@ -546,7 +543,7 @@ pub fn create(
 }
 
 fn create_button(ui: *gpuzi.Ui, label: []const u8) !gpuzi.Entity(gpuzi.Button) {
-    return ui.store.create(gpuzi.Button, .{ .data = .{ .label = label, .theme = theme } });
+    return ui.create(gpuzi.Button, .{ .data = .{ .label = label, .theme = theme } });
 }
 
 fn create_area(ui: *gpuzi.Ui, allocator: std.mem.Allocator) !gpuzi.Entity(gpuzi.TextArea) {
@@ -570,7 +567,7 @@ fn create_area(ui: *gpuzi.Ui, allocator: std.mem.Allocator) !gpuzi.Entity(gpuzi.
             .scroll = &.{ .thumb = theme.border },
         },
     });
-    return ui.store.create(gpuzi.TextArea, made) catch |failure| {
+    return ui.create(gpuzi.TextArea, made) catch |failure| {
         made.deinit();
         return failure;
     };

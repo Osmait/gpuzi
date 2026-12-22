@@ -53,7 +53,7 @@ fn parse(words: []const [:0]const u8) !Arguments {
 
 /// Room for all the rows and messages, which are there also when they are not seen. The page that
 /// is not shown is kept if it fits too, so that going back to it is quick (ADR 0031).
-fn limits_for(rows: u32) @FieldType(gpuzi.Ui.Options, "limits") {
+fn limits_for(rows: u32) gpuzi.FrameLimits {
     return .{
         .nodes = 1_024 + 24 * rows,
         .views = 16 + rows,
@@ -85,52 +85,51 @@ fn create_field(ui: *gpuzi.Ui, gpa: std.mem.Allocator) !gpuzi.Entity(gpuzi.TextF
         },
         .border_focused = data.primary,
     });
-    return ui.store.create(gpuzi.TextField, made) catch |failure| {
+    return ui.create(gpuzi.TextField, made) catch |failure| {
         made.deinit();
         return failure;
     };
 }
 
 fn show_app(ui: *gpuzi.Ui, arena: std.mem.Allocator, gpa: std.mem.Allocator, count: u32) !void {
-    const store = &ui.store;
     const rows = try arena.alloc(gpuzi.Entity(Row), count);
     const visible = try arena.alloc(u32, count);
     for (rows, visible, 0..) |*row, *place, index| {
-        row.* = try store.create(Row, .{ .state = .{ .index = @intCast(index) } });
+        row.* = try ui.create(Row, .{ .state = .{ .index = @intCast(index) } });
         place.* = @intCast(index);
     }
     const field = try create_field(ui, gpa);
-    const metrics = try store.create(cards.Metrics, .{});
-    const chart = try store.create(cards.Chart, .{});
-    const orders = try store.create(Orders, .{
+    const metrics = try ui.create(cards.Metrics, .{});
+    const chart = try ui.create(cards.Chart, .{});
+    const orders = try ui.create(Orders, .{
         .state = .{ .field = field, .count = count },
         .data = .{ .rows = rows, .visible = visible },
     });
-    const filters = try store.create(cards.Filters, .{
+    const filters = try ui.create(cards.Filters, .{
         .state = .{ .chart = chart, .orders = orders, .field = field },
     });
-    const topbar = try store.create(shell_zig.Topbar, .{ .state = .{
+    const topbar = try ui.create(shell_zig.Topbar, .{ .state = .{
         .field = field,
         .metrics = metrics,
-        .spinner = try store.create(shell_zig.Spinner, .{}),
+        .spinner = try ui.create(shell_zig.Spinner, .{}),
     } });
-    const shell = try store.create(shell_zig.Shell, .{ .state = .{
+    const shell = try ui.create(shell_zig.Shell, .{ .state = .{
         .topbar = topbar,
-        .overview = try store.create(shell_zig.Overview, .{ .state = .{
+        .overview = try ui.create(shell_zig.Overview, .{ .state = .{
             .metrics = metrics,
             .chart = chart,
             .filters = filters,
             .orders = orders,
         } }),
-        .messages = try store.create(shell_zig.Messages, .{ .state = .{ .count = count } }),
+        .messages = try ui.create(shell_zig.Messages, .{ .state = .{ .count = count } }),
     } });
     {
-        var lease = store.lease(topbar).?;
+        var lease = ui.lease(topbar).?;
         defer lease.release();
         lease.value.state.shell = shell;
     }
     {
-        var lease = store.lease(field).?;
+        var lease = ui.lease(field).?;
         defer lease.release();
         lease.value.state.on_change = orders.on(.filter);
     }
@@ -141,7 +140,7 @@ fn show_list(ui: *gpuzi.Ui, arena: std.mem.Allocator, count: u32) !void {
     const sorted = try arena.alloc(u32, count);
     for (sorted, 0..) |*place, index| place.* = @intCast(index);
     data.sort(sorted);
-    ui.show(try ui.store.create(orders_zig.List, .{ .data = .{ .sorted = sorted } }));
+    ui.show(try ui.create(orders_zig.List, .{ .data = .{ .sorted = sorted } }));
 }
 
 /// The interface alone. What its views point to goes to `arena`.
@@ -170,7 +169,6 @@ pub fn create_ui(
         },
         .limits = limits_for(rows),
         .fonts = .{ .families = &parts.families },
-        .shortcuts = gpuzi.text_shortcuts,
     });
     errdefer ui.deinit(gpa);
     if (is_app) {
@@ -191,9 +189,9 @@ pub fn main(init: std.process.Init) !void {
         .app_id = "dev.gpuzi.dashboard",
         .size = .{ .width = 1280, .height = 800 },
         .background = data.page_fill,
-    });
+    }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 test "dashboard: the flags are the ones of the others" {

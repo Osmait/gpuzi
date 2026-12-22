@@ -138,9 +138,9 @@ pub fn main(init: std.process.Init) !void {
     });
     defer ui.deinit(init.gpa);
     var lights: [lights_count]gpuzi.Entity(Light) = undefined;
-    for (&lights) |*light| light.* = try ui.store.create(Light, .{});
-    const board = try ui.store.create(Board, .{ .state = .{ .lights = lights } });
-    var lease = ui.store.lease(board).?;
+    for (&lights) |*light| light.* = try ui.create(Light, .{});
+    const board = try ui.create(Board, .{ .state = .{ .lights = lights } });
+    var lease = ui.lease(board).?;
     lease.value.prepare(&lease.context);
     lease.release();
     ui.show(board);
@@ -153,11 +153,11 @@ pub fn main(init: std.process.Init) !void {
         .size = .{ .width = 480, .height = 480 },
         .validation = validation,
         .complaints = &complaints,
-    }) catch |failure| {
+    }, ui.view()) catch |failure| {
         if (failure == error.ConnectFailed) std.debug.print("{s}\n", .{no_desktop});
         return failure;
     };
-    const result = app.run(ui.view());
+    const result = app.run();
     app.deinit();
     try result;
     if (complaints > 0) return error.ValidationComplained;

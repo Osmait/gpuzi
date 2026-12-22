@@ -139,7 +139,7 @@ fn draw(
         .fonts = .{ .source = .{ .context = &nothing, .find = &find, .load = &load } },
     });
     defer ui.deinit(gpa);
-    ui.show(try ui.store.create(Window, .{ .state = .{ .contents = contents } }));
+    ui.show(try ui.create(Window, .{ .state = .{ .contents = contents } }));
     const view = ui.view();
     const wish = try view.draw(view.context, .{
         .time_ns = 0,

@@ -113,8 +113,7 @@ pub const Gallery = struct {
 
 /// Every control, made and tied to the gallery. The text field and the area keep their text in
 /// memory of `allocator`, which `ui` frees when it ends.
-pub fn create(ui: *gpuzi.Ui, allocator: std.mem.Allocator) !gpuzi.Entity(Gallery) {
-    const store = &ui.store;
+pub fn create_gallery(ui: *gpuzi.Ui, allocator: std.mem.Allocator) !gpuzi.Entity(Gallery) {
     const box: gpuzi.Element = .{
         .style = .{
             .width = .{ .points = 180 },
@@ -127,25 +126,25 @@ pub fn create(ui: *gpuzi.Ui, allocator: std.mem.Allocator) !gpuzi.Entity(Gallery
     };
     var area_box = box;
     area_box.style.height = .{ .points = 96 };
-    const gallery = try store.create(Gallery, .{ .state = .{
-        .button = try store.create(gpuzi.Button, .{ .data = .{ .label = "Press me" } }),
-        .check_box = try store.create(gpuzi.CheckBox, .{ .data = .{ .label = "Wifi" } }),
-        .switch_ = try store.create(gpuzi.Switch, .{ .data = .{ .label = "Dark" } }),
-        .radio = try store.create(gpuzi.RadioGroup, .{ .data = .{
+    const gallery = try ui.create(Gallery, .{ .state = .{
+        .button = try ui.create(gpuzi.Button, .{ .data = .{ .label = "Press me" } }),
+        .check_box = try ui.create(gpuzi.CheckBox, .{ .data = .{ .label = "Wifi" } }),
+        .switch_ = try ui.create(gpuzi.Switch, .{ .data = .{ .label = "Dark" } }),
+        .radio = try ui.create(gpuzi.RadioGroup, .{ .data = .{
             .options = &.{ "Small", "Medium", "Large" },
         } }),
-        .slider = try store.create(gpuzi.Slider, .{
+        .slider = try ui.create(gpuzi.Slider, .{
             .state = .{ .value = 40, .min = 0, .max = 100, .step = 1 },
             .data = .{ .name = "Level", .width = 180 },
         }),
-        .select = try store.create(gpuzi.Select, .{ .data = .{
+        .select = try ui.create(gpuzi.Select, .{ .data = .{
             .options = &.{ "Mocha", "Macchiato", "Frappé", "Latte", "Espresso", "Cortado" },
             .name = "Drink",
             .width = 180,
         } }),
         .field = try writable(gpuzi.TextField, ui, allocator, box, "Name", 64),
         .area = try writable(gpuzi.TextArea, ui, allocator, area_box, "Notes", 1 << 10),
-        .mark = try ui.load_image(mark_png),
+        .mark = (try ui.load_image(mark_png)).image,
     } });
     tie(ui, gallery);
     return gallery;
@@ -168,7 +167,7 @@ fn writable(
         .box = box,
         .border_focused = theme.focus,
     });
-    return ui.store.create(Writable, made) catch |failure| {
+    return ui.create(Writable, made) catch |failure| {
         made.deinit();
         return failure;
     };
@@ -176,18 +175,17 @@ fn writable(
 
 /// The gallery hears what the controls say.
 fn tie(ui: *gpuzi.Ui, gallery: gpuzi.Entity(Gallery)) void {
-    const store = &ui.store;
-    const state = store.read(gallery).?.state;
-    var button = store.lease(state.button).?;
+    const state = ui.read(gallery).?.state;
+    var button = ui.lease(state.button).?;
     button.value.state.on_press = gallery.on(.pressed);
     button.release();
-    var slider = store.lease(state.slider).?;
-    slider.value.state.on_change = gallery.on(.changed);
+    var slider = ui.lease(state.slider).?;
+    slider.value.state.on_change = gallery.on(.changed).ignoring(f32);
     slider.release();
-    var field = store.lease(state.field).?;
+    var field = ui.lease(state.field).?;
     field.value.state.on_submit = gallery.on(.submitted);
     field.release();
-    var area = store.lease(state.area).?;
+    var area = ui.lease(state.area).?;
     area.value.state.on_submit = gallery.on(.submitted);
     area.release();
 }

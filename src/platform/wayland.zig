@@ -372,7 +372,7 @@ pub const WaylandWindow = struct {
             .size_min => |size| {
                 // A dialog has the size that it opened with.
                 if (surface.is_fixed) return;
-                toplevel.setMinSize(whole(size[0]), whole(size[1]));
+                toplevel.setMinSize(whole(size.width), whole(size.height));
                 // It counts from the next commit, and a window at rest has none.
                 if (surface.has_committed) surface.surface.commit();
             },

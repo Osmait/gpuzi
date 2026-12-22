@@ -105,7 +105,7 @@ const Case = struct {
             .entities = &.{.of(Fader, 1)},
             .fonts = null,
         });
-        ui.show(try ui.store.create(Fader, .{ .state = .{}, .data = .{ .log = log } }));
+        ui.show(try ui.create(Fader, .{ .state = .{}, .data = .{ .log = log } }));
         const app: runtime.HeadlessApp = try .init(allocator, .{
             .size = .{ .width = 200, .height = 100 },
             .primitives_max = 16,

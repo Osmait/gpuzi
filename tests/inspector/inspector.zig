@@ -30,12 +30,12 @@ fn open(gpa: std.mem.Allocator) !Stage {
     options.inspector = .{ .on_open = &note_opened };
     var ui: gpuzi.Ui = try .init(gpa, options);
     errdefer ui.deinit(gpa);
-    const chat = try view.create(&ui, gpa, .{}, .{
+    const chat = try view.create_chat(&ui, gpa, .{}, .{
         .messages = &messages,
         .chart = &.{ 0.2, 0.9, 0.4, 0.6 },
     });
     ui.show(chat);
-    const app: gpuzi.HeadlessApp = try .init(gpa, .{ .size = view.size });
+    const app: gpuzi.testing.HeadlessApp = try .init(gpa, .{ .size = view.size });
     return .{ .ui = ui, .app = app, .root = chat };
 }
 
@@ -69,9 +69,9 @@ fn every_element(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io) !
     defer stage.deinit(gpa);
     try stage.run(&.{});
     var sources: Sources = .{ .arena = arena, .io = io };
-    const inspector = stage.ui.inspector.?;
-    const source = stage.ui.store.source();
-    const inspection = stage.ui.frame.inspect(source, inspector.origins) orelse
+    const inspector = stage.ui.inner.inspector.?;
+    const source = stage.ui.inner.store.source();
+    const inspection = stage.ui.inner.frame.inspect(source, inspector.origins) orelse
         return error.NothingToInspect;
     var count: u32 = 0;
     var files_seen: u32 = 0;
@@ -100,8 +100,8 @@ fn every_element(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io) !
     }
 }
 
-fn report_of(stage: *const Stage) @TypeOf(stage.ui.inspector.?.report) {
-    return stage.ui.inspector.?.report;
+fn report_of(stage: *const Stage) @TypeOf(stage.ui.inner.inspector.?.report) {
+    return stage.ui.inner.inspector.?.report;
 }
 
 fn title_is(stage: *const Stage, wanted: []const u8) bool {
@@ -112,9 +112,9 @@ fn with_keyboard(gpa: std.mem.Allocator) !void {
     var stage = try open(gpa);
     defer stage.deinit(gpa);
     try stage.run(&.{});
-    const before = try gpa.dupe(u8, std.mem.sliceAsBytes(stage.ui.frame.scene.items()));
+    const before = try gpa.dupe(u8, std.mem.sliceAsBytes(stage.ui.inner.frame.scene.items()));
     defer gpa.free(before);
-    const nodes = stage.ui.frame.tree.node_slots.used();
+    const nodes = stage.ui.inner.frame.tree.node_slots.used();
     try stage.keys(&.{ "ctrl+shift+i", "down" });
     try expect(title_is(&stage, "chat_view.Chat · box"), "down goes to the outermost one");
     try expect(report_of(&stage).around_count == 0, "nothing is around it");
@@ -132,10 +132,10 @@ fn with_keyboard(gpa: std.mem.Allocator) !void {
     try stage.type_text("lost");
     try expect(stage.read(stage.state().area).text().len == 0, "the app gets no letters");
     try stage.keys(&.{"escape"});
-    try expect(stage.ui.inspector.?.window == null, "escape turns it off");
-    const after = std.mem.sliceAsBytes(stage.ui.frame.scene.items());
+    try expect(stage.ui.inner.inspector.?.window == null, "escape turns it off");
+    const after = std.mem.sliceAsBytes(stage.ui.inner.frame.scene.items());
     try expect(std.mem.eql(u8, before, after), "what the app paints did not change");
-    try expect(stage.ui.frame.tree.node_slots.used() == nodes, "nor what it has");
+    try expect(stage.ui.inner.frame.tree.node_slots.used() == nodes, "nor what it has");
     try stage.keys(&.{ "ctrl+m", "ctrl+v" });
     try expect(std.mem.eql(u8, written(&stage), place), "and enter had copied the place");
 }
@@ -155,8 +155,8 @@ fn with_mouse(gpa: std.mem.Allocator) !void {
     try stage.run(&.{.{ .pointer_entered = .{ .x = send[0], .y = send[1] } }});
     try expect(title_is(&stage, "image"), "a click holds it");
     // The first one around it, in the panel.
-    const panel = stage.ui.inspector.?.panel.view();
-    const row = stage.ui.inspector.?.frame.bounds(.{ .view = panel, .key = 10 }) orelse
+    const panel = stage.ui.inner.inspector.?.panel.view();
+    const row = stage.ui.inner.inspector.?.frame.bounds(.{ .view = panel, .key = 10 }) orelse
         return error.NotShown;
     try stage.click_at(.{ row.x + 20, row.y + row.height / 2 }, 1);
     try expect(title_is(&stage, "button"), "a click in the panel goes out of it");
@@ -189,7 +189,7 @@ fn memory_page(gpa: std.mem.Allocator) !void {
         has_drawing = has_drawing or (is_drawing and std.mem.eql(u8, taken.said, "1 of 256"));
     }
     try expect(has_drawing, "the chart is counted, with its limit");
-    const inspector = stage.ui.inspector.?;
+    const inspector = stage.ui.inner.inspector.?;
     const row = inspector.frame.bounds(.{ .view = inspector.panel.view(), .key = 30 }) orelse
         return error.NotShown;
     try stage.click_at(.{ row.x + 20, row.y + row.height / 2 }, 1);
@@ -235,7 +235,7 @@ fn moments(gpa: std.mem.Allocator) !void {
     try expect(count_of(&stage) == 4, "escape comes back to now");
     // From just before sending, something else.
     try stage.keys(&.{ "ctrl+shift+i", "t", "left", "left", "enter" });
-    try expect(stage.ui.inspector.?.window == null, "enter goes on, without the inspector");
+    try expect(stage.ui.inner.inspector.?.window == null, "enter goes on, without the inspector");
     try expect(count_of(&stage) == 3, "from before the message");
     try stage.keys(&.{ "ctrl+m", "backspace", "ctrl+enter" });
     const talk = stage.read(stage.root).data.talk.messages();
@@ -243,7 +243,7 @@ fn moments(gpa: std.mem.Allocator) !void {
     try expect(std.mem.eql(u8, talk[3].what.words, "wron"), "with what was changed");
     // With the mouse, and closing the window there.
     try stage.keys(&.{ "ctrl+shift+i", "t" });
-    const inspector = stage.ui.inspector.?;
+    const inspector = stage.ui.inner.inspector.?;
     const row = inspector.frame.bounds(.{ .view = inspector.panel.view(), .key = 50 }) orelse
         return error.NotShown;
     try stage.click_at(.{ row.x + 20, row.y + row.height / 2 }, 1);

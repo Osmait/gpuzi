@@ -12,7 +12,7 @@ const Counted = counted.Counted;
 
 const Case = struct {
     ui: gpuzi.Ui,
-    app: gpuzi.HeadlessApp,
+    app: gpuzi.testing.HeadlessApp,
     root: gpuzi.Entity(Counted),
     now_ns: u64 = 0,
 
@@ -25,16 +25,16 @@ const Case = struct {
     }
 
     fn press(case: *Case, comptime name: []const u8) !void {
-        const key: gpuzi.Key = @fromBackingInt(30);
+        const key: gpuzi.testing.Key = @fromBackingInt(30);
         try case.hear(&.{
             .focus_gained,
-            .{ .key_pressed = .{ .key = key, .stroke = gpuzi.stroke(name) } },
+            .{ .key_pressed = .{ .key = key, .stroke = gpuzi.testing.stroke(name) } },
             .{ .key_released = key },
         });
     }
 
-    fn hear(case: *Case, inputs: *const [3]gpuzi.Input) !void {
-        var moments: [inputs.len + 1]gpuzi.Moment = undefined;
+    fn hear(case: *Case, inputs: *const [3]gpuzi.testing.Input) !void {
+        var moments: [inputs.len + 1]gpuzi.testing.Moment = undefined;
         for (inputs, moments[0..inputs.len]) |input, *moment| {
             case.now_ns += std.time.ns_per_s;
             moment.* = .{ .time_ns = case.now_ns, .event = .{ .input = input } };
@@ -45,9 +45,9 @@ const Case = struct {
 
     /// As when the compiler wrote the file.
     fn load(case: *Case, path: []const u8, wanted: anytype) !void {
-        const reload = &case.ui.reload.?;
+        const reload = &case.ui.inner.reload.?;
         reload.path = path;
-        reload.load(&case.ui.store);
+        reload.load(&case.ui.inner.store);
         if (reload.last != wanted) {
             std.debug.print("reload: {s}: {t}, and not {t}\n", .{
                 path, reload.last, @as(@TypeOf(reload.last), wanted),
@@ -59,12 +59,12 @@ const Case = struct {
     }
 
     fn count(case: *const Case) u32 {
-        return case.ui.store.read(case.root).?.state.count;
+        return case.ui.read(case.root).?.state.count;
     }
 
     fn width(case: *const Case) !f32 {
-        const bounds = case.ui.frame.bounds(.{ .view = case.root.view(), .key = counted.key });
-        return (bounds orelse return error.NotShown).width;
+        const id: gpuzi.ElementId = .{ .view = case.root.view(), .key = counted.key };
+        return (case.ui.inner.frame.bounds(id) orelse return error.NotShown).width;
     }
 };
 
@@ -82,7 +82,7 @@ fn check(gpa: std.mem.Allocator, paths: []const []const u8) !void {
         .sources = .{ .is_scripted = true },
         .reload = .{ .path = "" },
     });
-    const root = ui.store.create(Counted, .{ .data = .{ .behind = &behind } }) catch unreachable;
+    const root = ui.create(Counted, .{ .data = .{ .behind = &behind } }) catch unreachable;
     ui.show(root);
     var case: Case = .{
         .ui = ui,
@@ -105,7 +105,7 @@ fn check(gpa: std.mem.Allocator, paths: []const []const u8) !void {
     try case.click();
     try expect(case.count() == 12, "a click runs the new code");
     try expect(behind.total == 12, "and what is behind a pointer is the same one");
-    const result = case.ui.store.dispatch(gone);
+    const result = case.ui.inner.store.dispatch(gone);
     try expect(result == .function_unknown, "a function that is gone does not run");
     try expect(case.count() == 12, "nor another one in its place");
 
@@ -118,7 +118,7 @@ fn check(gpa: std.mem.Allocator, paths: []const []const u8) !void {
     for (0..8) |index| try case.load(paths[index % 2], .loaded);
     try case.click();
     try expect(case.count() == 32, "and after many of them too");
-    try expect(case.ui.reload.?.count == 9, "each one was counted");
+    try expect(case.ui.inner.reload.?.count == 9, "each one was counted");
 }
 
 /// What closes phase 11 (G11.1): a failure is found, the app goes back to before it, the code that
@@ -132,7 +132,7 @@ fn fix_a_failure(gpa: std.mem.Allocator, fixed: []const u8) !void {
         .reload = .{ .path = "" },
         .inspector = .{},
     });
-    const root = ui.store.create(Counted, .{ .data = .{ .behind = &behind } }) catch unreachable;
+    const root = ui.create(Counted, .{ .data = .{ .behind = &behind } }) catch unreachable;
     ui.show(root);
     var case: Case = .{
         .ui = ui,

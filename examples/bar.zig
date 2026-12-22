@@ -84,7 +84,7 @@ fn show(init: std.process.Init, arguments: Arguments) !void {
     var ui: gpuzi.Ui = try .init(init.gpa, view.options);
     defer ui.deinit(init.gpa);
     _ = try view.prepare(&ui, .{
-        .channels = &ui.sources.channels,
+        .channels = ui.channels(),
         .events_path = events_path,
         .answers_path = answers_path,
         .scratch = scratch,
@@ -101,11 +101,10 @@ fn show(init: std.process.Init, arguments: Arguments) !void {
             .output = arguments.output,
         },
         .background = view.base,
-        .limits = .{ .primitives_max = view.primitives_max },
         .validation = arguments.validation,
         .complaints = &complaints,
-    });
-    const result = app.run(ui.view());
+    }, ui.view());
+    const result = app.run();
     app.deinit();
     try result;
     if (complaints > 0) return error.ValidationComplained;

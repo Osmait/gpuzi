@@ -46,7 +46,7 @@ const Switch = struct {
         const takes = it.state.takes_presses;
         const keys: core.Keys = .{
             .takes_focus = it.state.takes_focus,
-            .on_press = if (takes) context.on_press(.note) else null,
+            .on_other_press = if (takes) context.on(.note) else null,
         };
         const has_keys = takes or it.state.takes_focus;
         try builder.leaf(.{
@@ -80,7 +80,7 @@ const Panel = struct {
         const takes = panel.state.takes_presses;
         try builder.open(.{
             .key = if (takes) 1 else 0,
-            .keys = if (takes) &.{ .on_press = context.on_press(.note) } else null,
+            .keys = if (takes) &.{ .on_other_press = context.on(.note) } else null,
             .style = .{ .direction = .row, .align_items = .start },
         });
         for (panel.state.switches) |each| try builder.leaf(.{ .view = each.view() });

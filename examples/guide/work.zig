@@ -81,7 +81,7 @@ const Page = struct {
     }
 
     /// `main` says that what comes through the channel is for this one.
-    pub fn hear(page: *Page, context: *Context, what: gpuzi.Arrival) void {
+    pub fn hear(page: *Page, context: *Context, what: gpuzi.ChannelNews) void {
         switch (what) {
             // Gone when this returns, so what matters is kept now.
             .line => page.state.percent = std.fmt.parseInt(u32, context.told(), 10) catch return,
@@ -126,10 +126,10 @@ const options: gpuzi.Ui.Options = .{
 };
 
 fn show_page(ui: *gpuzi.Ui, job: *Job) !gpuzi.Entity(Page) {
-    const page = try ui.store.create(Page, .{
-        .data = .{ .channels = &ui.sources.channels, .job = job },
+    const page = try ui.create(Page, .{
+        .data = .{ .channels = ui.channels(), .job = job },
     });
-    ui.listen(channel, page, .hear);
+    ui.listen(channel, page.on(.hear));
     ui.show(page);
     return page;
 }
@@ -142,9 +142,9 @@ pub fn main(init: std.process.Init) !void {
     _ = try show_page(&ui, &job);
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Work", .app_id = "org.example.work" });
+    try app.init(init.gpa, .{ .title = "Work", .app_id = "org.example.work" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 const Person = @import("person.zig").Person;

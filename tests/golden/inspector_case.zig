@@ -50,17 +50,19 @@ pub fn build(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
         .inspector = .{},
     });
     defer ui.deinit(gpa);
-    ui.show(try ui.store.create(Card, .{}));
-    var app: gpuzi.HeadlessApp = try .init(gpa, .{ .size = .{ .width = width, .height = height } });
+    ui.show(try ui.create(Card, .{}));
+    var app: gpuzi.testing.HeadlessApp = try .init(gpa, .{
+        .size = .{ .width = width, .height = height },
+    });
     defer app.deinit(gpa);
     // Over the space between two words, which only the box has.
-    const at: gpuzi.Point = .{ .x = 150, .y = 72 };
+    const at: gpuzi.testing.Point = .{ .x = 150, .y = 72 };
     try app.run(ui.view(), &.{
         .{ .time_ns = 1, .event = .{ .input = .focus_gained } },
         .{ .time_ns = 2, .event = .{ .input = .{ .pointer_entered = at } } },
         .{ .time_ns = 3, .event = .{ .input = .{ .key_pressed = .{
             .key = @fromBackingInt(31),
-            .stroke = gpuzi.stroke("ctrl+shift+i"),
+            .stroke = gpuzi.testing.stroke("ctrl+shift+i"),
         } } } },
         .{ .time_ns = 4, .event = .{ .input = .{ .pointer_moved = at } } },
         .{ .time_ns = 5 },

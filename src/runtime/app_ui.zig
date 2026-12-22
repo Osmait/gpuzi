@@ -1,0 +1,120 @@
+//! The interface of an app, as the app sees it: its entities, its windows and what it hears.
+//!
+//! What it is made of is in `inner`, which is not for apps: any version may change it. So the rest
+//! of the framework grows without breaking who uses it (ADR 0075).
+
+const std = @import("std");
+const core = @import("core");
+const platform = @import("platform");
+const Images = @import("images.zig").Images;
+const InnerUi = @import("ui.zig").Ui;
+const View = @import("loop.zig").View;
+
+pub const Ui = struct {
+    inner: InnerUi,
+
+    pub const Options = InnerUi.Options;
+    pub const Error = InnerUi.Error;
+
+    /// Reserves everything. Nothing is reserved later.
+    pub fn init(allocator: std.mem.Allocator, options: Options) Error!Ui {
+        return .{ .inner = try .init(allocator, options) };
+    }
+
+    pub fn deinit(ui: *Ui, allocator: std.mem.Allocator) void {
+        ui.inner.deinit(allocator);
+        ui.* = undefined;
+    }
+
+    /// Makes an entity, of one of the types in `Options.entities`. The first ones are made here,
+    /// and the rest with `Context.create`.
+    pub fn create(ui: *Ui, comptime T: type, value: T) error{EntitiesFull}!core.Entity(T) {
+        return ui.inner.store.create(T, value);
+    }
+
+    /// To change an entity before the app runs, such as to tie two that name each other. Null when
+    /// it is gone. `release` gives it back.
+    pub fn lease(ui: *Ui, entity: anytype) ?core.Lease(@TypeOf(entity).Target) {
+        return ui.inner.store.lease(entity);
+    }
+
+    /// Null when it is gone.
+    pub fn read(ui: *const Ui, entity: anytype) ?*const @TypeOf(entity).Target {
+        return ui.inner.store.read(entity);
+    }
+
+    pub fn destroy(ui: *Ui, entity: anytype) bool {
+        return ui.inner.store.destroy(entity);
+    }
+
+    /// The element of that view with that key gets the focus, as soon as it is on the screen.
+    pub fn ask_focus(ui: *Ui, entity: anytype, key: u64) void {
+        ui.inner.store.ask_focus(entity, key);
+    }
+
+    /// Fills the first window with this entity.
+    pub fn show(ui: *Ui, root: anytype) void {
+        ui.inner.show(root);
+    }
+
+    /// Fills another window with this entity, before it opens. `Context.open_window` opens one and
+    /// fills it.
+    pub fn show_in(ui: *Ui, window: u8, root: anytype) void {
+        ui.inner.show_in(window, root);
+    }
+
+    /// Keeps the image of a PNG, a JPEG, a WebP, a GIF or an SVG file, for `Element.image`, until
+    /// a view forgets it. The file may come from anywhere: a wrong one is an error. One that moves
+    /// does so while it is seen. An SVG is drawn again for every size, and one that asks for more
+    /// than shapes and gradients is `error.Unsupported`.
+    pub fn load_image(ui: *Ui, bytes: []const u8) core.ImageError!core.LoadedImage {
+        return ui.inner.images.load_with_size(bytes);
+    }
+
+    /// The same for pixels that the app made, such as icons of a few pixels, which a `tint` may
+    /// color.
+    pub fn load_pixels(ui: *Ui, pixels: core.Pixels) core.PixelsError!core.Image {
+        return ui.inner.images.load_rgba(pixels.rgba, pixels.width, pixels.height);
+    }
+
+    /// `handler` hears that the user closed this window. It is not the first one, whose closing
+    /// ends the app.
+    pub fn hear_closed(ui: *Ui, window: u8, handler: core.Handler) void {
+        ui.inner.hear_closed(window, handler);
+    }
+
+    /// `handler` hears what arrives from this channel, one of `Options.sources.channels`. The line
+    /// is in `Context.told`.
+    pub fn listen(ui: *Ui, channel: u8, handler: core.HandlerOf(platform.ChannelNews)) void {
+        ui.inner.listen(channel, handler);
+    }
+
+    /// `handler` is told when the minute changes, and once at the start, with the seconds since
+    /// 1970 where the user is. It needs `Options.sources.time_of_day`.
+    pub fn hear_time(ui: *Ui, handler: core.HandlerOf(u64)) void {
+        ui.inner.hear_time(handler);
+    }
+
+    /// Those of `Options.sources.channels`, for a view that opens and closes them. They stay where
+    /// they are while the interface does.
+    pub fn channels(ui: *Ui) *platform.Channels {
+        return &ui.inner.sources.channels;
+    }
+
+    /// Opens a channel whose other end is returned, for a thread of the app that tells how its
+    /// work goes. Whoever gets the end closes it. Null when the system gives none, and always in
+    /// an app with a script.
+    pub fn open_channel_pair(ui: *Ui, channel: u8, framing: platform.Framing) ?std.c.fd_t {
+        return ui.inner.sources.channels.open_pair(channel, framing);
+    }
+
+    /// A window as a screen reader finds it. Null when it is not on the screen, or changed since.
+    pub fn reading(ui: *Ui, window: u8) ?core.Reading {
+        return ui.inner.read(window);
+    }
+
+    /// For `App.init`. The interface must not move while the app runs.
+    pub fn view(ui: *Ui) View {
+        return ui.inner.view();
+    }
+};

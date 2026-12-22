@@ -28,8 +28,8 @@ const Page = struct {
 
     pub fn over(page: *Page, _: *Context, hovered: core.Hovered) void {
         page.state.told += 1;
-        if (hovered.what == 1) page.state.files_over = hovered.is_over;
-        if (hovered.what == 2) page.state.text_over = hovered.is_over;
+        if (hovered.tag == 1) page.state.files_over = hovered.is_over;
+        if (hovered.tag == 2) page.state.text_over = hovered.is_over;
     }
 
     fn keep(page: *Page, bytes: []const u8) void {
@@ -38,7 +38,7 @@ const Page = struct {
     }
 
     pub fn files_dropped(page: *Page, context: *Context) void {
-        var paths = context.dropped_paths();
+        var paths = context.told_paths();
         while (paths.next()) |path| {
             page.keep(path);
             page.state.paths += 1;

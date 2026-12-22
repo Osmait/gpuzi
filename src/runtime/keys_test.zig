@@ -73,7 +73,7 @@ const Form = struct {
             .fill = if (builder.has_focus(first)) lit else dark,
             .keys = &.{
                 .takes_focus = true,
-                .on_text = context.on_text(.write_first),
+                .on_text = context.on(.write_first),
                 .answers = context.answers(Action, &.{.save}, .save_first),
             },
         });
@@ -83,7 +83,7 @@ const Form = struct {
             .fill = if (builder.has_focus(second)) lit else dark,
             .keys = &.{
                 .takes_focus = true,
-                .on_text = context.on_text(.write_second),
+                .on_text = context.on(.write_second),
                 .answers = context.answers(Action, &.{.save}, .save_second),
             },
         });

@@ -14,7 +14,7 @@ pub fn main(init: std.process.Init) !void {
     if (words.len > 1 and !validation) return error.UnknownFlag;
     var ui: gpuzi.Ui = try .init(init.gpa, view.options);
     defer ui.deinit(init.gpa);
-    const gallery = try view.create(&ui, init.gpa);
+    const gallery = try view.create_gallery(&ui, init.gpa);
     ui.show(gallery);
     var complaints: u32 = 0;
     var app: gpuzi.App = undefined;
@@ -25,8 +25,8 @@ pub fn main(init: std.process.Init) !void {
         .background = view.background,
         .validation = validation,
         .complaints = &complaints,
-    });
-    const result = app.run(ui.view());
+    }, ui.view());
+    const result = app.run();
     app.deinit();
     try result;
     if (complaints > 0) return error.ValidationComplained;

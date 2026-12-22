@@ -227,23 +227,22 @@ pub const Tool = struct {
             },
             .border_focused = accent,
         });
-        const store = &tool.ui.store;
-        tool.field = store.create(gpuzi.TextField, made) catch |failure| {
+        tool.field = tool.ui.create(gpuzi.TextField, made) catch |failure| {
             made.deinit();
             return failure;
         };
-        tool.search = try store.create(Search, .{
+        tool.search = try tool.ui.create(Search, .{
             .state = .{ .field = tool.field },
             .data = .{ .records = &tool.records, .matches = &tool.matches },
         });
         {
-            var lease = store.lease(tool.field).?;
+            var lease = tool.ui.lease(tool.field).?;
             defer lease.release();
             lease.value.state.on_change = tool.search.on(.filter);
             lease.value.state.on_submit = tool.search.on(.open);
         }
         tool.ui.show(tool.search);
-        store.ask_focus(tool.field, gpuzi.TextField.key);
+        tool.ui.ask_focus(tool.field, gpuzi.TextField.key);
     }
 
     pub fn deinit(tool: *Tool, gpa: std.mem.Allocator) void {
@@ -264,7 +263,7 @@ pub fn main(init: std.process.Init) !void {
     if (replays) return replay(init, words[2]);
     const validation = std.mem.eql(u8, first, "--validation");
     if (words.len > 1 and !validation and !records) return error.UnknownFlag;
-    var recording: gpuzi.Recording = try .init(init.arena.allocator(), recording_bytes_max);
+    var recording: gpuzi.testing.Recording = try .init(init.arena.allocator(), recording_bytes_max);
     const tool = try init.arena.allocator().create(Tool);
     try tool.init(init.gpa, .{});
     defer tool.deinit(init.gpa);
@@ -278,8 +277,8 @@ pub fn main(init: std.process.Init) !void {
         .validation = validation,
         .complaints = &complaints,
         .recording = if (records) &recording else null,
-    });
-    const result = app.run(tool.ui.view());
+    }, tool.ui.view());
+    const result = app.run();
     app.deinit();
     // Also when it ended badly, which is when somebody wants it.
     if (records) try std.Io.Dir.cwd().writeFile(init.io, .{

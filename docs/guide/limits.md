@@ -11,16 +11,16 @@ They are in four places:
 | Where | What it limits |
 | --- | --- |
 | `Ui.Options.entities` | How many entities of each type |
-| `Ui.Options.limits` | What a window has at once: elements, texts, letters, elements that scroll |
+| `Ui.Options.limits` | What a window has at once: elements, texts, letters, shapes, elements that scroll |
 | `Ui.Options.images`, `.drawings`, `.sources.channels` | Images, shapes of your own, channels |
-| `App.Options.limits` | Shapes drawn in a frame, events that wait, the size of what is copied |
+| `App.Options.limits` | Events that wait, the size of what is copied, the letters kept drawn |
 
 <!-- from examples/guide/limits.zig -->
 ```zig
 const options: gpuzi.Ui.Options = .{
     .entities = &.{ .of(Page, 1), .of(Note, notes_max) },
     // What one window may have at once. The rest stays as it is by default.
-    .limits = .{ .nodes = 1_024, .texts = 256, .glyphs = 16_384 },
+    .limits = .{ .nodes = 1_024, .texts = 256, .glyphs = 16_384, .primitives = 8_192 },
 };
 ```
 

@@ -75,7 +75,7 @@ pub fn main(init: std.process.Init) !void {
     }
     var ui: gpuzi.Ui = try .init(init.gpa, options);
     defer ui.deinit(init.gpa);
-    ui.show(try view.create(&ui, init.gpa, .{}, .{
+    ui.show(try view.create_chat(&ui, init.gpa, .{}, .{
         .messages = &messages,
         .before = &before,
         .chart = &chart,
@@ -90,8 +90,8 @@ pub fn main(init: std.process.Init) !void {
         .background = view.background,
         .validation = validation,
         .complaints = &complaints,
-    });
-    const result = app.run(ui.view());
+    }, ui.view());
+    const result = app.run();
     app.deinit();
     try result;
     if (complaints > 0) return error.ValidationComplained;

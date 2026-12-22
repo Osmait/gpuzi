@@ -20,6 +20,7 @@ const Pressed = @import("keys.zig").Pressed;
 const ElementId = @import("keys.zig").ElementId;
 const Focus = @import("keys.zig").Focus;
 const Handler = @import("handler.zig").Handler;
+const HandlerOf = @import("handler.zig").HandlerOf;
 const Pointed = @import("keys.zig").Pointed;
 const Fingerprint = @import("texts.zig").Fingerprint;
 const HitArea = paint.HitArea;
@@ -103,7 +104,7 @@ pub const Float = struct { box: scene.Rect, first: u32, on_outside: ?Handler };
 /// Who heard last that the pointer is over it.
 const HoverTold = struct {
     id: ElementId,
-    handler: Handler,
+    handler: HandlerOf(Hovered),
     /// It was told that the pointer went away, because of a press.
     is_hushed: bool = false,
 
@@ -112,14 +113,10 @@ const HoverTold = struct {
     }
 };
 
-fn with_over(handler: Handler, is_over: bool) Handler {
+fn with_over(handler: HandlerOf(Hovered), is_over: bool) Handler {
     var hovered: Hovered = @bitCast(handler.argument);
     hovered.is_over = is_over;
-    return .{
-        .function = handler.function,
-        .entity = handler.entity,
-        .argument = @bitCast(hovered),
-    };
+    return handler.with(hovered);
 }
 
 /// Who takes what is dragged from another program.
@@ -127,7 +124,7 @@ pub const DropTarget = struct {
     id: ElementId,
     kind: stdx.DropKind,
     handler: Handler,
-    on_over: ?Handler,
+    on_over: ?HandlerOf(Hovered),
 
     /// Who has to be told that it is over it, or that it is not any more.
     pub fn told(target: DropTarget, is_over: bool) ?Handler {
@@ -162,7 +159,7 @@ pub const Outside = struct {
 const Next = struct { scene: scene.Scene, areas: []HitArea, stops: []Stop };
 
 /// Who wants to know where its text is pressed, and where that is, in bytes.
-pub const PointedAt = struct { handler: Handler, offset: u32 };
+pub const PointedAt = struct { handler: HandlerOf(Pointed), offset: u32 };
 
 /// What an input method is composing in the element with the focus. Nobody has written it yet.
 const Composition = struct {
@@ -1158,7 +1155,7 @@ pub const Frame = struct {
     pub fn move_rows(frame: *Frame, wish: RowMove) error{NotLaidOut}!?Handler {
         const node = frame.node_of(wish.id) orelse return null;
         const nodes = frame.tree.nodes;
-        var handler = frame.tree.keyed[nodes.items(.keys)[node]].keys.on_point orelse return null;
+        const handler = frame.tree.keyed[nodes.items(.keys)[node]].keys.on_point orelse return null;
         const slot = nodes.items(.text)[node];
         if (slot == none) return error.NotLaidOut;
         const texts = &frame.tree.texts;
@@ -1183,9 +1180,7 @@ pub const Frame = struct {
         else
             texts.offset_at(slot, box, x, y);
         frame.row_goal = .{ .id = wish.id, .text = entry.fingerprint, .x = x, .offset = offset };
-        const pointed: Pointed = .{ .offset = offset, .what = .press, .extends = wish.extends };
-        handler.argument = @bitCast(pointed);
-        return handler;
+        return handler.with(.{ .offset = offset, .what = .press, .extends = wish.extends });
     }
 
     /// Scrolls whatever is around the focus to show the row of its caret, when the caret or the
@@ -1239,9 +1234,8 @@ pub const Frame = struct {
     pub fn drag(frame: *const Frame, id: ElementId, x: f32, y: f32, what: Dragged.What) ?Handler {
         const node = frame.node_of(id) orelse return null;
         const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
-        var handler = keys.on_drag orelse return null;
-        handler.argument = @bitCast(Dragged.of(frame.bounds_of(node), x, y, what));
-        return handler;
+        const handler = keys.on_drag orelse return null;
+        return handler.with(.of(frame.bounds_of(node), x, y, what));
     }
 
     /// The closest element, from the one under the point outwards, that takes one of these.
@@ -1308,10 +1302,9 @@ pub const Frame = struct {
             assert(stops[index].outer == none or stops[index].outer < index);
             const node = frame.node_of(stops[index].id) orelse continue;
             const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
-            var handler = keys.on_press orelse continue;
+            const handler = keys.on_other_press orelse continue;
             if (!keys.presses.has(button)) continue;
-            handler.argument = @bitCast(Pressed.of(frame.bounds_of(node), x, y, button));
-            return handler;
+            return handler.with(.of(frame.bounds_of(node), x, y, button));
         }
         return null;
     }

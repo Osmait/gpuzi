@@ -9,12 +9,12 @@ const Tool = search_zig.Tool;
 
 const Desk = struct {
     tool: *Tool,
-    app: gpuzi.HeadlessApp,
+    app: gpuzi.testing.HeadlessApp,
     time_ns: u64 = 0,
 
     /// One key after another, each one let go, with time for a frame after each.
-    fn press(desk: *Desk, keys: []const gpuzi.KeyPress) !void {
-        var script: [128]gpuzi.Moment = undefined;
+    fn press(desk: *Desk, keys: []const gpuzi.testing.KeyPress) !void {
+        var script: [128]gpuzi.testing.Moment = undefined;
         for (&script) |*moment| {
             desk.time_ns += std.time.ns_per_ms;
             moment.* = .{ .time_ns = desk.time_ns };
@@ -29,13 +29,13 @@ const Desk = struct {
     }
 
     fn write(desk: *Desk, comptime text: []const u8) !void {
-        var keys: [text.len]gpuzi.KeyPress = undefined;
+        var keys: [text.len]gpuzi.testing.KeyPress = undefined;
         for (&keys, text) |*key, byte| key.* = letter(byte);
         try desk.press(&keys);
     }
 
     fn state(desk: *const Desk) *const Search {
-        return desk.tool.ui.store.read(desk.tool.search).?;
+        return desk.tool.ui.read(desk.tool.search).?;
     }
 
     fn expect(desk: *const Desk, matches: u32, selected: u32) !void {
@@ -60,12 +60,12 @@ const Desk = struct {
     }
 };
 
-fn letter(byte: u8) gpuzi.KeyPress {
-    return .{ .key = @fromBackingInt(30), .text = gpuzi.KeyText.of(&.{byte}).? };
+fn letter(byte: u8) gpuzi.testing.KeyPress {
+    return .{ .key = @fromBackingInt(30), .text = gpuzi.testing.KeyText.of(&.{byte}).? };
 }
 
-fn stroke(comptime text: []const u8) gpuzi.KeyPress {
-    return .{ .key = @fromBackingInt(31), .stroke = gpuzi.stroke(text) };
+fn stroke(comptime text: []const u8) gpuzi.testing.KeyPress {
+    return .{ .key = @fromBackingInt(31), .stroke = gpuzi.testing.stroke(text) };
 }
 
 pub fn check(init: std.process.Init, font_path: []const u8) !void {
@@ -126,8 +126,8 @@ pub fn check(init: std.process.Init, font_path: []const u8) !void {
 fn check_replay(init: std.process.Init, font: []const u8) !void {
     const gpa = init.gpa;
     const arena = init.arena.allocator();
-    var recording: gpuzi.Recording = try .init(arena, 1 << 16);
-    var shown: [2][]const gpuzi.Primitive = undefined;
+    var recording: gpuzi.testing.Recording = try .init(arena, 1 << 16);
+    var shown: [2][]const gpuzi.testing.Primitive = undefined;
     for (&shown, 0..) |*primitives, round| {
         const tool = try arena.create(Tool);
         try tool.init(gpa, .{ .families = &.{.{ .name = "sans", .bytes = font }} });
@@ -138,11 +138,11 @@ fn check_replay(init: std.process.Init, font: []const u8) !void {
         defer desk.app.deinit(gpa);
         if (round == 0) {
             desk.app.recording = &recording;
-            const keys = [_]gpuzi.KeyPress{ letter('h'), letter('a'), stroke("down") };
+            const keys = [_]gpuzi.testing.KeyPress{ letter('h'), letter('a'), stroke("down") };
             try desk.press(&keys);
         } else try desk.app.replay(tool.ui.view(), try .load(recording.contents()));
         if (desk.state().state.selected != 1) return error.OtherRow;
-        primitives.* = try arena.dupe(gpuzi.Primitive, desk.app.shown());
+        primitives.* = try arena.dupe(gpuzi.testing.Primitive, desk.app.shown());
     }
     const bytes = std.mem.sliceAsBytes(shown[0]);
     if (!std.mem.eql(u8, bytes, std.mem.sliceAsBytes(shown[1]))) return error.OtherPicture;

@@ -47,21 +47,24 @@ const Asker = struct {
                 .kind = .open_many,
                 .title = "Open <it>",
                 .filters = &.{.{ .name = "Images", .patterns = &.{ "*.png", "*.svg" } }},
-            }, .answered),
+            }, context.on(.answered)),
             .save => context.choose_files(.{
                 .kind = .save,
                 .title = "Save",
                 .name = "a\xff.txt",
                 .folder = "/some where",
-            }, .answered),
-            .folder => context.choose_files(.{ .kind = .folder, .title = "Where" }, .answered),
+            }, context.on(.answered)),
+            .folder => context.choose_files(.{
+                .kind = .folder,
+                .title = "Where",
+            }, context.on(.answered)),
             .link => context.open_link("https://example.org/?a=1&b=ñ"),
             .notice => asker.state.ticket = context.show_notice(.{
                 .title = "It is <done>",
                 .body = "1 < 2 & more",
                 .buttons = &.{ "Again", "Never" },
                 .urgency = .critical,
-            }, .noticed),
+            }, context.on(.noticed)),
             .take_away => context.close_notice(asker.state.ticket),
         }
     }
@@ -71,7 +74,7 @@ const Asker = struct {
         state.answer_count += 1;
         state.answer = answer;
         state.paths_size = 0;
-        var paths = context.chosen_paths();
+        var paths = context.told_paths();
         while (paths.next()) |path| {
             @memcpy(state.paths[state.paths_size..][0..path.len], path);
             state.paths[state.paths_size + path.len] = '|';
@@ -104,13 +107,13 @@ const Case = struct {
             } },
         });
         errdefer ui.deinit(gpa);
-        const root = try ui.store.create(Asker, .{});
+        const root = try ui.create(Asker, .{});
         ui.show(root);
-        const app: gpuzi.HeadlessApp = try .init(gpa, .{
+        const app: gpuzi.testing.HeadlessApp = try .init(gpa, .{
             .size = .{ .width = 100, .height = 100 },
         });
         case.stage = .{ .ui = ui, .app = app, .root = root };
-        try case.desk.greet(&case.stage.ui.sources.desktop.?);
+        try case.desk.greet(&case.stage.ui.inner.sources.desktop.?);
         // The first frame, and the first question.
         try case.stage.run(&.{});
         try case.desk.listen();
@@ -313,7 +316,7 @@ fn anything(gpa: std.mem.Allocator, seed: u64) !void {
     for (0..steps) |_| {
         if (random.uintLessThan(u32, 100) < 45) {
             const wish = random.enumValue(Wish);
-            const is_free = !case.stage.ui.sources.desktop.?.is_choosing(0);
+            const is_free = !case.stage.ui.inner.sources.desktop.?.is_choosing(0);
             try case.click(wish);
             switch (wish) {
                 .open, .save, .folder => dialogs_shown += @intFromBool(is_free),
@@ -363,7 +366,7 @@ fn expect_ends(news: []const gpuzi.NoticeNews, shown: u32) !void {
     }
 }
 
-fn expect_raised(app: *const gpuzi.HeadlessApp, word: []const u8) !void {
+fn expect_raised(app: *const gpuzi.testing.HeadlessApp, word: []const u8) !void {
     for (app.commands[0..app.command_count]) |asked| {
         if (asked.what == .raise and std.mem.eql(u8, asked.what.raise, word)) return;
     }

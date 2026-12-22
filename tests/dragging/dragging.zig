@@ -68,14 +68,14 @@ const Shelf = struct {
     }
 
     pub fn over(shelf: *Shelf, _: *Context, hovered: gpuzi.Hovered) void {
-        const place: Place = @fromBackingInt(@intCast(hovered.what));
+        const place: Place = @fromBackingInt(@intCast(hovered.tag));
         if (place == .files) shelf.state.files_over = hovered.is_over;
         if (place == .words) shelf.state.words_over = hovered.is_over;
     }
 
     pub fn take_files(shelf: *Shelf, context: *Context) void {
         var gift: Gift = .{};
-        var paths = context.dropped_paths();
+        var paths = context.told_paths();
         while (paths.next()) |path| gift.add(path);
         shelf.state.taken = gift;
         shelf.state.taken_count += 1;
@@ -156,9 +156,9 @@ const App = struct {
             .fonts = null,
         });
         errdefer ui.deinit(gpa);
-        const root = try ui.store.create(Shelf, .{});
+        const root = try ui.create(Shelf, .{});
         ui.show(root);
-        const app: gpuzi.HeadlessApp = try .init(gpa, .{
+        const app: gpuzi.testing.HeadlessApp = try .init(gpa, .{
             .size = .{ .width = 100, .height = 100 },
             .drop_bytes_max = drop_bytes_max,
         });
@@ -174,7 +174,7 @@ const App = struct {
     }
 
     fn give(app: *App, gift: Gift) void {
-        var lease = app.stage.ui.store.lease(app.stage.root).?;
+        var lease = app.stage.ui.lease(app.stage.root).?;
         defer lease.release();
         lease.value.state.gives = gift;
     }
@@ -198,7 +198,7 @@ const App = struct {
         return .{ .x = at[0], .y = at[1] };
     }
 
-    fn hear(app: *App, news: gpuzi.DropNews) !void {
+    fn hear(app: *App, news: gpuzi.low.DropNews) !void {
         app.stage.now_ns += std.time.ns_per_ms;
         const now = app.stage.now_ns;
         try app.stage.app.run(app.stage.ui.view(), &.{
@@ -224,7 +224,7 @@ const App = struct {
 fn carry(from: *App, to: *App, route: []const Place) !void {
     try from.pull();
     const dragged = from.stage.app.kept.dragged orelse return error.NothingDragged;
-    const kinds: gpuzi.DropKinds = switch (dragged.kind) {
+    const kinds: gpuzi.low.DropKinds = switch (dragged.kind) {
         .files => .{ .files = true },
         .text => .{ .text = true },
     };
@@ -250,7 +250,7 @@ fn carry(from: *App, to: *App, route: []const Place) !void {
     try expect(!after.files_over and !after.words_over, "nothing is over it any more");
 }
 
-fn wanted_by(place: Place, kinds: gpuzi.DropKinds) ?gpuzi.DropKind {
+fn wanted_by(place: Place, kinds: gpuzi.low.DropKinds) ?gpuzi.DropKind {
     if (place == .files and kinds.files) return .files;
     if (place == .words and kinds.text) return .text;
     return null;

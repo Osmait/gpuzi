@@ -25,21 +25,21 @@ const Hello = struct {
 pub fn main(init: std.process.Init) !void {
     var ui: gpuzi.Ui = try .init(init.gpa, .{ .entities = &.{.of(Hello, 1)} });
     defer ui.deinit(init.gpa);
-    ui.show(try ui.store.create(Hello, .{}));
+    ui.show(try ui.create(Hello, .{}));
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Hello", .app_id = "org.example.hello" });
+    try app.init(init.gpa, .{ .title = "Hello", .app_id = "org.example.hello" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 test "hello: it draws its five letters" {
     const gpa = std.testing.allocator;
     var ui: gpuzi.Ui = try .init(gpa, .{ .entities = &.{.of(Hello, 1)} });
     defer ui.deinit(gpa);
-    ui.show(try ui.store.create(Hello, .{}));
+    ui.show(try ui.create(Hello, .{}));
 
-    var app: gpuzi.HeadlessApp = try .init(gpa, .{});
+    var app: gpuzi.testing.HeadlessApp = try .init(gpa, .{});
     defer app.deinit(gpa);
     try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 } });
     var letters: u32 = 0;

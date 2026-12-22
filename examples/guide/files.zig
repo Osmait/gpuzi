@@ -23,9 +23,9 @@ const Page = struct {
                 .kind = .open,
                 .title = "Open a picture",
                 .filters = &.{.{ .name = "Pictures", .patterns = &.{ "*.png", "*.jpg" } }},
-            }, .answered),
+            }, context.on(.answered)),
             .link => context.open_link("https://example.org/"),
-            .notice => _ = context.show_notice(.{ .title = "It is done" }, .noticed),
+            .notice => _ = context.show_notice(.{ .title = "It is done" }, context.on(.noticed)),
             .copy => context.copy(page.text()),
             .paste => context.ask_paste(context.on(.pasted)),
         }
@@ -33,14 +33,13 @@ const Page = struct {
 
     pub fn answered(page: *Page, context: *Context, answer: gpuzi.FilesAnswer) void {
         page.state.answer = answer;
-        var paths = context.chosen_paths();
+        var paths = context.told_paths();
         page.keep(paths.next() orelse "");
         context.notify();
     }
 
-    /// Nothing, when the clipboard has no text.
-    pub fn pasted(page: *Page, context: *Context) void {
-        page.keep(context.told());
+    pub fn pasted(page: *Page, context: *Context, answer: gpuzi.PasteAnswer) void {
+        page.keep(if (answer == .pasted) context.told() else "Nothing to paste");
         context.notify();
     }
 
@@ -88,19 +87,19 @@ const Page = struct {
 
 const options: gpuzi.Ui.Options = .{
     .entities = &.{.of(Page, 1)},
-    // Without it, asking for files, a link or a notice does nothing.
+    // Without it, asking for files, a link or a notice stops the program.
     .sources = .{ .desktop = .{ .name = "Files", .id = "org.example.files" } },
 };
 
 pub fn main(init: std.process.Init) !void {
     var ui: gpuzi.Ui = try .init(init.gpa, options);
     defer ui.deinit(init.gpa);
-    ui.show(try ui.store.create(Page, .{}));
+    ui.show(try ui.create(Page, .{}));
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Files", .app_id = "org.example.files" });
+    try app.init(init.gpa, .{ .title = "Files", .app_id = "org.example.files" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 const Person = @import("person.zig").Person;
@@ -113,7 +112,7 @@ test "files: the page shows what was chosen, which here a script says" {
     scripted.sources.is_scripted = true;
     var ui: gpuzi.Ui = try .init(gpa, scripted);
     defer ui.deinit(gpa);
-    ui.show(try ui.store.create(Page, .{}));
+    ui.show(try ui.create(Page, .{}));
     var person: Person = try .init(gpa, &ui);
     defer person.deinit();
 

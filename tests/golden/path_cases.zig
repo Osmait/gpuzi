@@ -55,7 +55,7 @@ const Window = struct {
             .style = .{ .height = .{ .points = 38 }, .padding = .all(3), .shrink = 0 },
             .fill = .{ .red = 30, .green = 34, .blue = 44 },
             .radius = 4,
-        }, .{ 10, 1 });
+        }, .{ .space = .{ 10, 1 } });
         for (values, 0..) |value, x| try pen.line(.{ @floatFromInt(x), value });
         try pen.line(.{ 10, 1 });
         try pen.line(.{ 0, 1 });
@@ -73,7 +73,7 @@ const Window = struct {
     }
 
     fn star(builder: *core.Builder, rule: scene.drawing.Rule) !void {
-        var pen = try builder.open_drawing(.{ .style = sized(34, 34) }, .{ 2, 2 });
+        var pen = try builder.open_drawing(.{ .style = sized(34, 34) }, .{ .space = .{ 2, 2 } });
         for (0..5) |index| {
             const turn = @as(f32, @floatFromInt(index)) * 4 * std.math.pi / 5.0;
             try pen.line(.{ 1 + 0.95 * @sin(turn), 1 - 0.95 * @cos(turn) });
@@ -87,7 +87,8 @@ const Window = struct {
     }
 
     fn pie(builder: *core.Builder) !void {
-        var pen = try builder.open_drawing(.{ .style = sized(34, 34), .opacity = 0.5 }, .{ 2, 2 });
+        const element: core.Element = .{ .style = sized(34, 34), .opacity = 0.5 };
+        var pen = try builder.open_drawing(element, .{ .space = .{ 2, 2 } });
         const starts = [_]f32{ -1.5, 0.4, 2.9, 4.783 };
         for (starts[0..3], starts[1..], [_]scene.Color{ red, blue, yellow }) |from, to, color| {
             try pen.move(.{ 1, 1 });
@@ -102,7 +103,7 @@ const Window = struct {
 
     /// In points, because nothing says how many numbers it measures.
     fn ends(builder: *core.Builder) !void {
-        var pen = try builder.open_drawing(.{ .style = sized(34, 34) }, null);
+        var pen = try builder.open_drawing(.{ .style = sized(34, 34) }, .{});
         for ([_]scene.drawing.Cap{ .butt, .round, .square }, 0..) |cap, index| {
             const y = 6 + 11 * @as(f32, @floatFromInt(index));
             try pen.move(.{ 6, y });
@@ -116,7 +117,7 @@ const Window = struct {
     }
 
     fn dashes(builder: *core.Builder) !void {
-        var pen = try builder.open_drawing(.{ .style = sized(44, 34) }, null);
+        var pen = try builder.open_drawing(.{ .style = sized(44, 34) }, .{});
         try pen.move(.{ 2, 30 });
         try pen.cubic(.{ 10, -10 }, .{ 30, 50 }, .{ 42, 4 });
         try pen.paint(.{ .line = .{ .color = yellow, .width = 2, .dashes = &.{ 5, 3 } } });
@@ -128,7 +129,7 @@ const Window = struct {
     }
 
     fn corners(builder: *core.Builder) !void {
-        var pen = try builder.open_drawing(.{ .style = sized(58, 34) }, null);
+        var pen = try builder.open_drawing(.{ .style = sized(58, 34) }, .{});
         for ([_]scene.drawing.Join{ .miter, .round, .bevel }, 0..) |join, index| {
             const x = 4 + 18 * @as(f32, @floatFromInt(index));
             try pen.move(.{ x, 30 });
@@ -142,7 +143,7 @@ const Window = struct {
     /// Larger than its element, which cuts it, and the box around cuts both.
     fn cut(builder: *core.Builder) !void {
         try builder.open(.{ .style = sized(30, 34), .clips = true });
-        var pen = try builder.open_drawing(.{ .style = sized(60, 24) }, null);
+        var pen = try builder.open_drawing(.{ .style = sized(60, 24) }, .{});
         try pen.ellipse(.{ 20, 12 }, .{ 17, 15 });
         try pen.paint(.{
             .fill = .{ .color = red, .gradient = .{ .to = blue } },
@@ -157,7 +158,7 @@ fn paths(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     const gpa = std.heap.page_allocator;
     var ui: runtime.Ui = try .init(gpa, .{ .entities = &.{.of(Window, 1)}, .fonts = null });
     defer ui.deinit(gpa);
-    ui.show(try ui.store.create(Window, .{}));
+    ui.show(try ui.create(Window, .{}));
     const view = ui.view();
     const wish = try view.draw(view.context, .{
         .time_ns = 0,
@@ -168,5 +169,5 @@ fn paths(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
         .glyphs = glyphs,
     }, target);
     if (wish != .rest) return error.DrawingsMissing;
-    if (ui.drawings.refused_count > 0) return error.DrawingRefused;
+    if (ui.inner.drawings.refused_count > 0) return error.DrawingRefused;
 }

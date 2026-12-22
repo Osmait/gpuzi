@@ -44,13 +44,13 @@ fn open(gpa: std.mem.Allocator) !Stage {
     options.fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} };
     var ui: gpuzi.Ui = try .init(gpa, options);
     errdefer ui.deinit(gpa);
-    const chat = try view.create(&ui, gpa, .{}, .{
+    const chat = try view.create_chat(&ui, gpa, .{}, .{
         .messages = &messages,
         .before = &before,
         .chart = &.{ 0.2, 0.9, 0.4, 0.6 },
     });
     ui.show(chat);
-    const app: gpuzi.HeadlessApp = try .init(gpa, .{ .size = view.size });
+    const app: gpuzi.testing.HeadlessApp = try .init(gpa, .{ .size = view.size });
     return .{ .ui = ui, .app = app, .root = chat };
 }
 
@@ -71,8 +71,8 @@ fn key_of(number: i64) u64 {
 
 /// Where a message is seen, or null.
 fn place_of(stage: *const Stage, number: i64) ?f32 {
-    const bounds = stage.ui.frame.bounds(.{ .view = stage.root.view(), .key = key_of(number) });
-    return (bounds orelse return null).y;
+    const id: gpuzi.ElementId = .{ .view = stage.root.view(), .key = key_of(number) };
+    return (stage.ui.inner.frame.bounds(id) orelse return null).y;
 }
 
 fn is_seen(stage: *const Stage, number: i64) bool {
@@ -162,7 +162,7 @@ fn mouse_only(gpa: std.mem.Allocator) !void {
     try expect(place_of(&stage, 0).? == y, "and what was seen did not move");
     // What is written came from somewhere else, such as an input method.
     {
-        var area = stage.ui.store.lease(stage.state().area).?;
+        var area = stage.ui.lease(stage.state().area).?;
         defer area.release();
         try area.value.set_text(&area.context, "hello\nagain\n");
     }

@@ -150,24 +150,23 @@ const options: gpuzi.Ui.Options = .{
 };
 
 fn show_page(ui: *gpuzi.Ui) !void {
-    const store = &ui.store;
-    const file = try store.create(File, .{});
-    const tooltip = try store.create(gpuzi.Tooltip, .{
+    const file = try ui.create(File, .{});
+    const tooltip = try ui.create(gpuzi.Tooltip, .{
         .data = .{ .content = file.view(), .text = "Press the right button" },
     });
-    const around = try store.create(gpuzi.ContextMenu, .{
+    const around = try ui.create(gpuzi.ContextMenu, .{
         .data = .{ .content = tooltip.view(), .menu = .{ .entries = &entries } },
     });
-    const menu = try store.create(gpuzi.MenuButton, .{
+    const menu = try ui.create(gpuzi.MenuButton, .{
         .data = .{ .label = "File", .menu = .{ .entries = &entries } },
     });
-    const page = try store.create(Page, .{ .state = .{ .menu = menu, .file = around } });
-    // The menu puts the choice in the place of this one.
-    const on_choose = page.on_with(.choose, .open);
-    var menu_lease = store.lease(menu).?;
+    const page = try ui.create(Page, .{ .state = .{ .menu = menu, .file = around } });
+    // The menu keeps a choice as a number, and the function takes the enum.
+    const on_choose = page.on(.choose).by_number();
+    var menu_lease = ui.lease(menu).?;
     defer menu_lease.release();
     menu_lease.value.state.on_choose = on_choose;
-    var around_lease = store.lease(around).?;
+    var around_lease = ui.lease(around).?;
     defer around_lease.release();
     around_lease.value.state.on_choose = on_choose;
     ui.show(page);
@@ -179,9 +178,9 @@ pub fn main(init: std.process.Init) !void {
     try show_page(&ui);
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Menus", .app_id = "org.example.menus" });
+    try app.init(init.gpa, .{ .title = "Menus", .app_id = "org.example.menus" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 const Person = @import("person.zig").Person;

@@ -29,13 +29,13 @@ fn read_font(gpa: std.mem.Allocator, io: std.Io, path: []const u8) ![]u8 {
 
 const Stage = struct {
     ui: gpuzi.Ui,
-    app: gpuzi.HeadlessApp,
+    app: gpuzi.testing.HeadlessApp,
     bar: gpuzi.Entity(Bar),
     now_ns: u64 = 0,
     pictures: std.hash.Wyhash = .init(0),
 
-    fn run(stage: *Stage, script: []const gpuzi.Moment) !void {
-        var moments: [32]gpuzi.Moment = undefined;
+    fn run(stage: *Stage, script: []const gpuzi.testing.Moment) !void {
+        var moments: [32]gpuzi.testing.Moment = undefined;
         // Frames need some turns to get to the screen, so each thing has a few after it.
         const quiet = 4;
         for (script, 0..) |moment, index| {
@@ -62,11 +62,11 @@ const Stage = struct {
     }
 
     fn state(stage: *const Stage) *const @FieldType(Bar, "state") {
-        return &stage.ui.store.read(stage.bar).?.state;
+        return &stage.ui.read(stage.bar).?.state;
     }
 
-    fn expect_asked(stage: *const Stage, expected: []const u8) !void {
-        const channels = &stage.ui.sources.channels;
+    fn expect_asked(stage: *Stage, expected: []const u8) !void {
+        const channels = stage.ui.channels();
         if (!channels.is_open(view.answers)) return error.NothingAsked;
         if (std.mem.eql(u8, channels.sent(view.answers), expected)) return;
         std.debug.print("asked {s}, not {s}\n", .{ channels.sent(view.answers), expected });
@@ -74,7 +74,7 @@ const Stage = struct {
     }
 
     fn expect_silent(stage: *const Stage) !void {
-        if (stage.ui.sources.channels.is_open(view.answers)) return error.AskedForNothing;
+        if (stage.ui.inner.sources.channels.is_open(view.answers)) return error.AskedForNothing;
     }
 
     fn letters(stage: *const Stage) u32 {
@@ -84,7 +84,7 @@ const Stage = struct {
     }
 
     /// The middle of a capsule, counting from the left.
-    fn capsule(stage: *const Stage, index: u32) !gpuzi.Point {
+    fn capsule(stage: *const Stage, index: u32) !gpuzi.testing.Point {
         var count: u32 = 0;
         for (stage.app.shown()) |primitive| {
             if (primitive.kind != .rectangle) continue;
@@ -98,16 +98,16 @@ const Stage = struct {
     }
 };
 
-fn line(channel: u8, bytes: []const u8) gpuzi.Moment {
+fn line(channel: u8, bytes: []const u8) gpuzi.testing.Moment {
     return happens(.{ .message = .{ .channel = channel, .what = .line, .bytes = bytes } });
 }
 
-fn ends(channel: u8) gpuzi.Moment {
+fn ends(channel: u8) gpuzi.testing.Moment {
     return happens(.{ .message = .{ .channel = channel, .what = .closed } });
 }
 
 /// The stage says when.
-fn happens(event: @typeInfo(@FieldType(gpuzi.Moment, "event")).optional.child) gpuzi.Moment {
+fn happens(event: gpuzi.testing.Event) gpuzi.testing.Moment {
     return .{ .time_ns = 0, .event = event };
 }
 
@@ -135,7 +135,7 @@ fn play(gpa: std.mem.Allocator, options: gpuzi.Ui.Options) !u64 {
     stage.app = try .init(gpa, .{ .size = size, .primitives_max = view.primitives_max });
     defer stage.app.deinit(gpa);
     stage.bar = try view.prepare(&stage.ui, .{
-        .channels = &stage.ui.sources.channels,
+        .channels = stage.ui.channels(),
         .events_path = "events",
         .answers_path = "answers",
         .scratch = scratch,
@@ -229,7 +229,7 @@ fn play_bad_day(stage: *Stage) !void {
     for (0..5) |_| {
         try stage.expect_asked(hyprland.ask_workspaces);
         try stage.rest(later_ns);
-        if (stage.ui.store.timers.count != 1) return error.WrongTimers;
+        if (stage.ui.inner.store.timers.count != 1) return error.WrongTimers;
         // It gave up after two seconds, and asks again after four.
         try stage.rest(std.time.ns_per_s);
     }
@@ -237,15 +237,15 @@ fn play_bad_day(stage: *Stage) !void {
     try stage.answer("{}");
     // It restarts.
     try stage.run(&.{ends(view.events)});
-    if (stage.ui.sources.channels.is_open(view.events)) return error.EventsStillOpen;
+    if (stage.ui.inner.sources.channels.is_open(view.events)) return error.EventsStillOpen;
     try stage.rest(later_ns);
-    if (!stage.ui.sources.channels.is_open(view.events)) return error.EventsNotOpenedAgain;
+    if (!stage.ui.inner.sources.channels.is_open(view.events)) return error.EventsNotOpenedAgain;
     try stage.answer(three);
     try stage.answer("{\"title\": \"back\"}");
     try stage.expect_silent();
     if (!std.mem.eql(u8, stage.state().title.slice(), "back")) return error.WrongTitle;
     if (stage.state().workspaces.count != 3) return error.WrongWorkspace;
-    if (stage.ui.store.timers.count != 0) return error.TimersLeft;
+    if (stage.ui.inner.store.timers.count != 0) return error.TimersLeft;
     // And then nothing happens for a day.
     const frames = stage.app.frame_count;
     try stage.rest(24 * std.time.ns_per_hour);

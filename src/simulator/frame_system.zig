@@ -465,7 +465,7 @@ pub const FrameSystem = struct {
                 try builder.open_grid(element, template);
             } else if (model.drawing_of(&element) != model_zig.none) {
                 const seed = model.drawing_of(&element);
-                var pen = try builder.open_drawing(element, model_zig.space_of(seed));
+                var pen = try builder.open_drawing(element, .{ .space = model_zig.space_of(seed) });
                 try model_zig.draw_with(&pen, seed);
             } else try builder.open(element);
             if (model_zig.said_of(&element)) |access| try builder.say(access);

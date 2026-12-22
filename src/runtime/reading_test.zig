@@ -101,11 +101,11 @@ const Case = struct {
         const store = &ui.store;
         const page = try store.create(Page, .{ .state = .{
             .button = try store.create(elements.Button, .{
-                .state = .{ .enabled = false },
+                .state = .{ .is_enabled = false },
                 .data = .{ .label = "Save", .theme = theme },
             }),
             .check_box = try store.create(elements.CheckBox, .{
-                .state = .{ .on = true },
+                .state = .{ .is_on = true },
                 .data = .{ .label = "Copies", .theme = theme },
             }),
             .radio = try store.create(elements.RadioGroup, .{

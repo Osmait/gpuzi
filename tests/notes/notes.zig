@@ -22,9 +22,12 @@ fn open(gpa: std.mem.Allocator) !Stage {
     options.fonts = .{ .families = &.{ latin, latin, latin, latin } };
     var ui: gpuzi.Ui = try .init(gpa, options);
     errdefer ui.deinit(gpa);
-    const notes = try view.create(&ui, gpa, room, given);
+    const notes = try view.create_notes(&ui, gpa, room, given);
     ui.show(notes);
-    const app: gpuzi.HeadlessApp = try .init(gpa, .{ .size = view.size, .has_title_bars = false });
+    const app: gpuzi.testing.HeadlessApp = try .init(gpa, .{
+        .size = view.size,
+        .has_title_bars = false,
+    });
     return .{ .ui = ui, .app = app, .root = notes };
 }
 
@@ -128,7 +131,7 @@ fn mouse_only(gpa: std.mem.Allocator) !void {
     try stage.click(list, row_key);
     // Two clicks select a word, and a button changes it.
     const area = s.area.view();
-    const bounds = stage.ui.frame.bounds(.{ .view = area, .key = gpuzi.TextArea.key }).?;
+    const bounds = stage.ui.inner.frame.bounds(.{ .view = area, .key = gpuzi.TextArea.key }).?;
     // In the second line, under a heading that is 36 points tall.
     const word: [2]f32 = .{ bounds.x + 12, bounds.y + 36 + 11 };
     try stage.click_at(word, 2);

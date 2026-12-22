@@ -29,7 +29,7 @@ pub fn start(page: *Page, context: *Context) void {
 
 `context.now_ns()` is the time of the last event. Use it, and not the clock of the system: in a test the time
 is the one that the test says. It does not say what day it is. For that, set `sources.time_of_day` in the
-options and call `ui.tell_time(entity, .name)`.
+options and call `ui.hear_time(entity.on(.name))`.
 
 For something that moves, do not use a timer. Call `context.next_frame()` in `describe` for as long as it
 moves, and work out the place from `context.now_ns()`.
@@ -78,10 +78,10 @@ fn work(job: *Job, socket: std.c.fd_t) void {
 <!-- from examples/guide/work.zig -->
 ```zig
 fn show_page(ui: *gpuzi.Ui, job: *Job) !gpuzi.Entity(Page) {
-    const page = try ui.store.create(Page, .{
-        .data = .{ .channels = &ui.sources.channels, .job = job },
+    const page = try ui.create(Page, .{
+        .data = .{ .channels = ui.channels(), .job = job },
     });
-    ui.listen(channel, page, .hear);
+    ui.listen(channel, page.on(.hear));
     ui.show(page);
     return page;
 }
@@ -90,7 +90,7 @@ fn show_page(ui: *gpuzi.Ui, job: *Job) !gpuzi.Entity(Page) {
 <!-- from examples/guide/work.zig -->
 ```zig
 /// `main` says that what comes through the channel is for this one.
-pub fn hear(page: *Page, context: *Context, what: gpuzi.Arrival) void {
+pub fn hear(page: *Page, context: *Context, what: gpuzi.ChannelNews) void {
     switch (what) {
         // Gone when this returns, so what matters is kept now.
         .line => page.state.percent = std.fmt.parseInt(u32, context.told(), 10) catch return,
@@ -138,13 +138,13 @@ Dialogs of files, links and notices come from the desktop. They need this option
 ```zig
 const options: gpuzi.Ui.Options = .{
     .entities = &.{.of(Page, 1)},
-    // Without it, asking for files, a link or a notice does nothing.
+    // Without it, asking for files, a link or a notice stops the program.
     .sources = .{ .desktop = .{ .name = "Files", .id = "org.example.files" } },
 };
 ```
 
-**Without `.desktop`, asking does nothing and says nothing.** `.id` is the name of the `.desktop` file of
-your app.
+**Without `.desktop`, asking stops the program**, with a message that says what is missing. `.id` is the name
+of the `.desktop` file of your app.
 
 <!-- from examples/guide/files.zig -->
 ```zig
@@ -154,45 +154,45 @@ pub fn ask(page: *Page, context: *Context, wish: Wish) void {
             .kind = .open,
             .title = "Open a picture",
             .filters = &.{.{ .name = "Pictures", .patterns = &.{ "*.png", "*.jpg" } }},
-        }, .answered),
+        }, context.on(.answered)),
         .link => context.open_link("https://example.org/"),
-        .notice => _ = context.show_notice(.{ .title = "It is done" }, .noticed),
+        .notice => _ = context.show_notice(.{ .title = "It is done" }, context.on(.noticed)),
         .copy => context.copy(page.text()),
         .paste => context.ask_paste(context.on(.pasted)),
     }
 }
 ```
 
-The answer comes later, to the function that you name:
+The answer comes later, to the function that you name. One that takes something else does not compile:
 
 <!-- from examples/guide/files.zig -->
 ```zig
 pub fn answered(page: *Page, context: *Context, answer: gpuzi.FilesAnswer) void {
     page.state.answer = answer;
-    var paths = context.chosen_paths();
+    var paths = context.told_paths();
     page.keep(paths.next() orelse "");
     context.notify();
 }
 ```
 
 `.kind` may be `.open`, `.open_many`, `.save` or `.folder`. The answer is `.failed` when the desktop has no
-such dialog. `chosen_paths` has the paths, and they are gone when the function returns. gpuzi does not read
+such dialog. `told_paths` has the paths, and they are gone when the function returns. gpuzi does not read
 or write the file: that is for your program.
 
 `open_link` does not say whether it worked.
 
 ## The clipboard
 
-`context.copy(bytes)` copies a text. To paste, ask for it and name the handler that gets it:
+`context.copy(bytes)` copies a text. To paste, ask for it and name the handler that gets the answer. It is
+`.pasted`, `.nothing`, `.too_long` or `.failed`, and the text is in `context.told()`:
 
 <!-- from examples/guide/files.zig -->
 ```zig
-/// Nothing, when the clipboard has no text.
-pub fn pasted(page: *Page, context: *Context) void {
-    page.keep(context.told());
+pub fn pasted(page: *Page, context: *Context, answer: gpuzi.PasteAnswer) void {
+    page.keep(if (answer == .pasted) context.told() else "Nothing to paste");
     context.notify();
 }
 ```
 
 A `TextField` already copies and pastes by itself. Files that are dropped on an element come through
-`keys.on_drop` and `context.dropped_paths()`: see [shelf.zig](../../examples/shelf.zig).
+`keys.on_drop` and `context.told_paths()`: see [shelf.zig](../../examples/shelf.zig).

@@ -43,7 +43,7 @@ const Form = struct {
         defer name.release();
         // Nothing is always short enough.
         name.value.set_text(&name.context, "") catch unreachable;
-        context.store.ask_focus(form.state.name, gpuzi.TextField.key);
+        context.ask_focus_of(form.state.name, gpuzi.TextField.key);
         context.notify();
     }
 
@@ -71,7 +71,7 @@ const Form = struct {
     fn summary(form: *const Form, context: *const Context, room: []u8) []const u8 {
         const name = context.read(form.state.name).?.text();
         const plan = plans[context.read(form.state.plan).?.state.chosen];
-        const news = if (context.read(form.state.news).?.state.on) "with" else "without";
+        const news = if (context.read(form.state.news).?.state.is_on) "with" else "without";
         // The field takes 64 bytes at most, so it fits.
         return std.fmt.bufPrint(room, "{s}, {s}, {s} news, saved {d}", .{
             name, plan, news, form.state.saved_count,
@@ -112,39 +112,38 @@ fn create_field(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !gpuzi.Entity(gpuzi.TextF
     });
     // It is of the store only once it is there.
     errdefer field.deinit();
-    return ui.store.create(gpuzi.TextField, field);
+    return ui.create(gpuzi.TextField, field);
 }
 
 fn show_form(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !void {
-    const store = &ui.store;
     const name = try create_field(gpa, ui);
-    const news = try store.create(gpuzi.CheckBox, .{ .data = .{ .label = "Send me news" } });
-    const plan = try store.create(gpuzi.Select, .{
+    const news = try ui.create(gpuzi.CheckBox, .{ .data = .{ .label = "Send me news" } });
+    const plan = try ui.create(gpuzi.Select, .{
         .data = .{ .options = &plans, .name = "Plan" },
     });
-    const save = try store.create(gpuzi.Button, .{ .data = .{ .label = "Save" } });
-    const form = try store.create(Form, .{
+    const save = try ui.create(gpuzi.Button, .{ .data = .{ .label = "Save" } });
+    const form = try ui.create(Form, .{
         .state = .{ .name = name, .news = news, .plan = plan, .save = save },
     });
     connect(ui, form);
     ui.show(form);
-    store.ask_focus(name, gpuzi.TextField.key);
+    ui.ask_focus(name, gpuzi.TextField.key);
 }
 
 /// The controls are made before the form, so each one hears of it here.
 fn connect(ui: *gpuzi.Ui, form: gpuzi.Entity(Form)) void {
-    const state = ui.store.read(form).?.state;
-    var name = ui.store.lease(state.name).?;
+    const state = ui.read(form).?.state;
+    var name = ui.lease(state.name).?;
     defer name.release();
     name.value.state.on_change = form.on(.changed);
     name.value.state.on_submit = form.on(.save);
-    var news = ui.store.lease(state.news).?;
+    var news = ui.lease(state.news).?;
     defer news.release();
-    news.value.state.on_change = form.on(.changed);
-    var plan = ui.store.lease(state.plan).?;
+    news.value.state.on_change = form.on(.changed).ignoring(bool);
+    var plan = ui.lease(state.plan).?;
     defer plan.release();
-    plan.value.state.on_change = form.on(.changed);
-    var save = ui.store.lease(state.save).?;
+    plan.value.state.on_change = form.on(.changed).ignoring(u32);
+    var save = ui.lease(state.save).?;
     defer save.release();
     save.value.state.on_press = form.on(.save);
 }
@@ -155,9 +154,9 @@ pub fn main(init: std.process.Init) !void {
     try show_form(init.gpa, &ui);
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Form", .app_id = "org.example.form" });
+    try app.init(init.gpa, .{ .title = "Form", .app_id = "org.example.form" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 const Person = @import("person.zig").Person;

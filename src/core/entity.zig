@@ -15,6 +15,7 @@ const Builder = @import("element.zig").Builder;
 const Function = @import("handler.zig").Function;
 const ElementId = @import("keys.zig").ElementId;
 const Handler = @import("handler.zig").Handler;
+const HandlerOf = @import("handler.zig").HandlerOf;
 const Dragged = @import("keys.zig").Dragged;
 const Hovered = @import("keys.zig").Hovered;
 const Pressed = @import("keys.zig").Pressed;
@@ -32,14 +33,13 @@ pub const WindowAsked = struct {
     /// It is copied, and cut after 255 bytes.
     title: [:0]const u8,
     /// In units of the app. The desktop may choose another.
-    width: u32,
-    height: u32,
+    size: stdx.Size,
     /// It asks something of the first window, which is its parent: the desktop keeps it over it
     /// and of this size, instead of placing it as another window.
-    dialog: bool = false,
+    is_dialog: bool = false,
     title_bar: stdx.TitleBarBy = .desktop,
     /// In units of the app. Zero for no limit. A dialog has one size only.
-    size_min: [2]u32 = .{ 0, 0 },
+    size_min: stdx.Size = .{ .width = 0, .height = 0 },
 };
 
 /// Each window may open and close in the same turn, and four is the most an app has.
@@ -81,48 +81,33 @@ pub fn Entity(comptime T: type) type {
             return entity.handle;
         }
 
-        /// For `on_click`: calls the public function `name` of the entity.
-        pub fn on(entity: Self, comptime name: @EnumLiteral()) Handler {
-            return entity.on_with(name, {});
+        /// Calls the public function `name` of the entity. What the function takes besides the
+        /// context is what the field has to give: nothing for `on_click`, a `Typed` for `on_text`.
+        pub fn on(
+            entity: Self,
+            comptime name: @EnumLiteral(),
+        ) HandlerOf(ArgumentOf(T, @tagName(name))) {
+            return .{ .function = .of(T, @tagName(name)), .entity = entity.handle };
         }
 
+        /// With what the function takes said now, for where nothing is given, such as `on_click`.
         pub fn on_with(
             entity: Self,
             comptime name: @EnumLiteral(),
             argument: ArgumentOf(T, @tagName(name)),
         ) Handler {
-            return .{
-                .function = .of(T, @tagName(name)),
-                .entity = entity.handle,
-                .argument = encode(argument),
-            };
+            return entity.on(name).with(argument);
         }
 
-        /// For a function that takes a `Typed`.
-        pub fn on_text(entity: Self, comptime name: @EnumLiteral()) Handler {
-            return entity.on_given(Typed, @tagName(name));
-        }
-
-        /// For a function that takes a `Pointed`.
-        pub fn on_point(entity: Self, comptime name: @EnumLiteral()) Handler {
-            return entity.on_given(Pointed, @tagName(name));
-        }
-
-        /// For a function that takes a `Dragged`.
-        pub fn on_drag(entity: Self, comptime name: @EnumLiteral()) Handler {
-            return entity.on_given(Dragged, @tagName(name));
-        }
-
-        /// For a function that takes a `Pressed`.
-        pub fn on_press(entity: Self, comptime name: @EnumLiteral()) Handler {
-            return entity.on_given(Pressed, @tagName(name));
-        }
-
-        /// For the pointer that comes and goes, with a function that takes a `Hovered`. `what` is
+        /// For the pointer that comes and goes, with a function that takes a `Hovered`. `tag` is
         /// for the app, to tell its elements apart.
-        pub fn on_hover(entity: Self, comptime name: @EnumLiteral(), what: u32) Handler {
-            var handler = entity.on_given(Hovered, @tagName(name));
-            handler.argument = @bitCast(Hovered{ .what = what, .is_over = false });
+        pub fn on_hover(
+            entity: Self,
+            comptime name: @EnumLiteral(),
+            tag: u32,
+        ) HandlerOf(Hovered) {
+            var handler: HandlerOf(Hovered) = entity.on(name);
+            handler.argument = @bitCast(Hovered{ .tag = tag, .is_over = false });
             return handler;
         }
 
@@ -141,16 +126,8 @@ pub fn Entity(comptime T: type) type {
             return .{
                 .group = comptime group_of(Actions),
                 .actions = bits,
-                .handler = entity.on_given(Actions, @tagName(name)),
+                .handler = @as(HandlerOf(Actions), entity.on(name)).with_number(0),
             };
-        }
-
-        /// A function whose argument comes from the keyboard or the pointer.
-        fn on_given(entity: Self, comptime Given: type, comptime name: []const u8) Handler {
-            const Argument = ArgumentOf(T, name);
-            if (Argument != Given) @compileError(@typeName(T) ++ "." ++ name ++ " has to take a " ++
-                @typeName(Given));
-            return .{ .function = .of(T, name), .entity = entity.handle };
         }
     };
 }
@@ -166,95 +143,101 @@ pub fn Context(comptime T: type) type {
     return struct {
         const Self = @This();
 
-        store: *Store,
+        /// What the framework keeps. It is not for apps, and any version may change it.
+        inner: *Store,
         entity: Entity(T),
 
         /// The view will be described again. Doing it twice is the same as once.
         pub fn notify(context: *Self) void {
-            context.store.notify(context.entity);
+            context.inner.notify(context.entity);
         }
 
         /// The time of the last event, which is the only clock of an app (ADR 0023).
         pub fn now_ns(context: *const Self) u64 {
-            return context.store.timers.now_ns;
+            return context.inner.timers.now_ns;
         }
 
         /// Which of ctrl, shift, alt and super were held during the input that is being answered:
         /// a click with ctrl is a click that sees `.ctrl`. None outside of input.
         pub fn modifiers(context: *const Self) stdx.Modifiers {
-            return context.store.modifiers;
+            return context.inner.modifiers;
         }
 
         /// Describes this view again in the next frame, for something that moves (ADR 0039). It is
         /// asked while describing, for as long as it moves.
         pub fn next_frame(context: *const Self) void {
-            context.store.next_frame(context.entity);
+            context.inner.next_frame(context.entity);
         }
 
         /// The element of this view with that key gets the focus, as soon as it is on the screen.
         pub fn ask_focus(context: *Self, key: u64) void {
-            context.store.ask_focus(context.entity, key);
+            context.inner.ask_focus(context.entity, key);
+        }
+
+        /// The same for an element of another view.
+        pub fn ask_focus_of(context: *Self, entity: anytype, key: u64) void {
+            context.inner.ask_focus(entity, key);
         }
 
         /// Who has the focus in the window that is being answered.
         pub fn focus(context: *const Self) ?ElementId {
-            const measure = context.store.measure orelse return null;
+            const measure = context.inner.measure orelse return null;
             return measure.focus(measure.context);
         }
 
         /// Gives the focus back to who had it, as `focus` said it.
         pub fn give_focus(context: *Self, id: ElementId) void {
-            context.store.focus_wish = id;
+            context.inner.focus_wish = id;
         }
 
         /// Window `window`, which is not the first one, opens showing `root`.
         pub fn open_window(context: *Self, window: u8, root: anytype, asked: WindowAsked) void {
-            context.store.open_window(window, root, asked);
+            context.inner.open_window(window, root, asked);
         }
 
         pub fn close_window(context: *Self, window: u8) void {
-            context.store.close_window(window);
+            context.inner.close_window(window);
         }
 
         /// How the desktop shows the window that is described or answered now. A view that reads it
         /// is described again when it changes.
         pub fn window_state(context: *const Self) stdx.WindowState {
-            context.store.window_readers.add(context.store.live(context.entity.handle) orelse
+            context.inner.window_readers.add(context.inner.live(context.entity.handle) orelse
                 return .{});
-            return context.store.window_state;
+            return context.inner.window_state;
         }
 
         /// Asks the desktop for something, for the window whose input is being answered.
         pub fn ask_window(context: *Self, command: stdx.WindowCommand) void {
             const wish: WindowWish = .{ .command = .{ .window = null, .what = command } };
-            context.store.wish_window(wish);
+            context.inner.wish_window(wish);
         }
 
         /// The same for any window, for what does not answer input.
         pub fn ask_window_in(context: *Self, window: u8, command: stdx.WindowCommand) void {
             const wish: WindowWish = .{ .command = .{ .window = window, .what = command } };
-            context.store.wish_window(wish);
+            context.inner.wish_window(wish);
         }
 
         /// The caret of the text of the element with that key goes up or down by rows, as they are
         /// seen, and its `on_point` hears where, as from a press.
         pub fn move_rows(context: *Self, key: u64, move: RowsAsked) void {
-            context.store.move_rows(context.entity, key, move);
+            context.inner.move_rows(context.entity, key, move);
         }
 
         /// The list of this view with that key moves as little as possible to show one row.
         pub fn reveal_row(context: *Self, key: u64, row: u32) void {
-            context.store.reveal_row(context.entity, key, row);
+            context.inner.reveal_row(context.entity, key, row);
         }
 
         /// Runs a handler of another entity, or of this one, when this function has returned.
         pub fn tell(context: *Self, handler: Handler) void {
-            context.store.tell(handler);
+            context.inner.tell(handler);
         }
 
         /// For other programs too. An empty text changes nothing.
         pub fn copy(context: *Self, bytes: []const u8) void {
-            const clipboard = context.store.clipboard orelse return;
+            const clipboard = context.inner.clipboard orelse return;
             if (bytes.len > 0) clipboard.copy(clipboard.context, bytes);
         }
 
@@ -262,44 +245,51 @@ pub fn Context(comptime T: type) type {
         /// let the button go, also to another program, which gets a copy. False when it cannot be,
         /// such as with paths that do not fit in the limits of the app.
         pub fn start_drag(context: *Self, what: stdx.Dragging) bool {
-            const clipboard = context.store.clipboard orelse return false;
+            const clipboard = context.inner.clipboard orelse return false;
             return clipboard.drag(clipboard.context, what);
         }
 
-        /// In the function of `on_drop`, when it takes files. They are gone when it returns.
-        pub fn dropped_paths(context: *const Self) stdx.Paths {
-            return .{ .rest = context.store.told };
+        /// The files that came with the call, in the function of `on_drop` when it takes files and
+        /// in the one of `choose_files`. They are gone when it returns.
+        pub fn told_paths(context: *const Self) stdx.Paths {
+            return .{ .rest = context.inner.told };
         }
 
-        /// Asks for what was copied last. If it is a text, `handler` runs later with it in
-        /// `told()`. Only the last one that asked gets it.
-        pub fn ask_paste(context: *Self, handler: Handler) void {
-            context.store.ask_paste(.{ .handler = handler, .kind = .text });
+        /// Asks for the text that was copied last. `handler` runs later with what became of it,
+        /// and the text is in `told()`. Only the last one that asked is answered.
+        pub fn ask_paste(context: *Self, handler: HandlerOf(PasteAnswer)) void {
+            context.inner.ask_paste(.{ .handler = handler, .kind = .text });
         }
 
         /// The same for a picture. What is in `told()` is the file of a PNG, or so another program
         /// says: `load_image` finds out. The app says how large in its limits, or gets none.
-        pub fn ask_paste_image(context: *Self, handler: Handler) void {
-            context.store.ask_paste(.{ .handler = handler, .kind = .picture });
+        pub fn ask_paste_image(context: *Self, handler: HandlerOf(PasteAnswer)) void {
+            context.inner.ask_paste(.{ .handler = handler, .kind = .picture });
         }
 
         /// For other programs too, as a PNG. False when there is no such image, or it does not
         /// fit, and then what was copied before stays.
         pub fn copy_image(context: *Self, image: Image) bool {
-            const images = context.store.images orelse return false;
+            const images = context.inner.images orelse return false;
             return images.copy(images.context, image);
         }
 
         /// Keeps the image of a PNG, a JPEG, a WebP, a GIF or an SVG file, for `Element.image`.
-        /// Null when it is none of them, or when it does not fit in the limits of the app.
-        pub fn load_image(context: *Self, bytes: []const u8) ?LoadedImage {
-            const images = context.store.images orelse return null;
+        /// The file may come from anywhere: a wrong one is an error.
+        pub fn load_image(context: *Self, bytes: []const u8) ImageError!LoadedImage {
+            const images = context.inner.images orelse return error.ImagesFull;
             return images.load(images.context, bytes);
+        }
+
+        /// The same for pixels that the app made.
+        pub fn load_pixels(context: *Self, pixels: Pixels) PixelsError!Image {
+            const images = context.inner.images orelse return error.ImagesFull;
+            return images.load_pixels(images.context, pixels);
         }
 
         /// Gives its room to others. An element that still names it draws nothing new.
         pub fn forget_image(context: *Self, image: Image) void {
-            const images = context.store.images orelse return;
+            const images = context.inner.images orelse return;
             images.forget(images.context, image);
         }
 
@@ -307,57 +297,60 @@ pub fn Context(comptime T: type) type {
         /// described again when it changes. The app says in `Sources.Options.desktop` that it
         /// wants to know, as it does for all the rest of the desktop.
         pub fn color_scheme(context: *const Self) stdx.ColorScheme {
-            const store = context.store;
+            const store = context.inner;
             store.window_readers.add(store.live(context.entity.handle) orelse return .unknown);
             return store.color_scheme;
         }
 
         /// Shows the dialog of the desktop to choose files, over the window whose input is being
-        /// answered. The function `name` runs later, as `fn (*T, *Context(T), FilesAnswer) void`,
-        /// with what was chosen in `chosen_paths()`. A window has one dialog at a time: with one
-        /// open already, nothing happens.
+        /// answered. `handler` runs later with what became of it, and what was chosen is in
+        /// `told_paths()`. A window has one dialog at a time: with one open already, nothing
+        /// happens.
         pub fn choose_files(
             context: *Self,
             asked: stdx.FilesAsked,
-            comptime name: @EnumLiteral(),
+            handler: HandlerOf(stdx.FilesAnswer),
         ) void {
-            const desktop = context.store.desktop orelse return;
-            const listener = context.entity.on_with(name, stdx.FilesAnswer.failed);
-            desktop.choose_files(desktop.context, asked, listener);
-        }
-
-        /// In the function that `choose_files` runs. They are gone when it returns.
-        pub fn chosen_paths(context: *const Self) stdx.Paths {
-            return .{ .rest = context.store.told };
+            const desktop = context.desktop_for("dialog of files");
+            desktop.choose_files(desktop.context, asked, handler);
         }
 
         /// In the browser of the person, or in whatever opens that kind of link.
         pub fn open_link(context: *Self, link: []const u8) void {
-            const desktop = context.store.desktop orelse return;
+            const desktop = context.desktop_for("link");
             desktop.open_link(desktop.context, link);
         }
 
-        /// Shows a notice of the desktop. The function `name` hears what the person does with it,
-        /// as `fn (*T, *Context(T), NoticeNews) void`. Pressing the notice itself also brings the
-        /// window to the front, where the desktop allows it. Returns the number of the notice.
+        /// Shows a notice of the desktop. `handler` hears what the person does with it. Pressing
+        /// the notice itself also brings the window to the front, where the desktop allows it.
+        /// Returns the number of the notice.
         pub fn show_notice(
             context: *Self,
             notice: stdx.Notice,
-            comptime name: @EnumLiteral(),
+            handler: HandlerOf(stdx.NoticeNews),
         ) u32 {
-            const desktop = context.store.desktop orelse return 0;
-            const nothing: stdx.NoticeNews = .{ .ticket = 0, .what = .closed };
-            const listener = context.entity.on_with(name, nothing);
-            return desktop.show_notice(desktop.context, notice, listener);
+            const desktop = context.desktop_for("notice");
+            return desktop.show_notice(desktop.context, notice, handler);
+        }
+
+        /// Asking the desktop for something without saying that the app uses it is a mistake, and
+        /// the first try finds it.
+        fn desktop_for(context: *Self, comptime what: []const u8) DesktopAccess {
+            return context.inner.desktop orelse @panic(@typeName(T) ++ " asked for a " ++ what ++
+                ", and `Ui.Options.sources.desktop` is null");
         }
 
         /// Takes a notice away. Its function still hears that it closed.
         pub fn close_notice(context: *Self, ticket: u32) void {
-            const desktop = context.store.desktop orelse return;
+            const desktop = context.inner.desktop orelse return;
             if (ticket != 0) desktop.close_notice(desktop.context, ticket);
         }
 
-        pub fn on(context: *const Self, comptime name: @EnumLiteral()) Handler {
+        /// Calls the public function `name` of this entity, as `Entity.on`.
+        pub fn on(
+            context: *const Self,
+            comptime name: @EnumLiteral(),
+        ) HandlerOf(ArgumentOf(T, @tagName(name))) {
             return context.entity.on(name);
         }
 
@@ -372,27 +365,15 @@ pub fn Context(comptime T: type) type {
 
         /// For running a function later: `context.timers().after(context.on(.hide), delay_ns)`.
         pub fn timers(context: *Self) *Timers {
-            return &context.store.timers;
+            return &context.inner.timers;
         }
 
-        pub fn on_text(context: *const Self, comptime name: @EnumLiteral()) Handler {
-            return context.entity.on_text(name);
-        }
-
-        pub fn on_point(context: *const Self, comptime name: @EnumLiteral()) Handler {
-            return context.entity.on_point(name);
-        }
-
-        pub fn on_drag(context: *const Self, comptime name: @EnumLiteral()) Handler {
-            return context.entity.on_drag(name);
-        }
-
-        pub fn on_press(context: *const Self, comptime name: @EnumLiteral()) Handler {
-            return context.entity.on_press(name);
-        }
-
-        pub fn on_hover(context: *const Self, comptime name: @EnumLiteral(), what: u32) Handler {
-            return context.entity.on_hover(name, what);
+        pub fn on_hover(
+            context: *const Self,
+            comptime name: @EnumLiteral(),
+            tag: u32,
+        ) HandlerOf(Hovered) {
+            return context.entity.on_hover(name, tag);
         }
 
         pub fn answers(
@@ -407,18 +388,18 @@ pub fn Context(comptime T: type) type {
         /// The bytes that came with the call, such as a line from another program. They are gone
         /// when the function returns.
         pub fn told(context: *const Self) []const u8 {
-            return context.store.told;
+            return context.inner.told;
         }
 
         pub fn read(context: *const Self, entity: anytype) ?*const @TypeOf(entity).Target {
-            return context.store.read(entity);
+            return context.inner.read(entity);
         }
 
         /// Width and height of the element of this view with that key, as the last layout gave
         /// them. Null before the first one. Its `Keys.measures_size` describes the view again
         /// when they change.
         pub fn size_of(context: *const Self, key: u64) ?[2]f32 {
-            const measure = context.store.measure orelse return null;
+            const measure = context.inner.measure orelse return null;
             return measure.size_of(measure.context, .{ .view = context.entity.handle, .key = key });
         }
 
@@ -427,13 +408,13 @@ pub fn Context(comptime T: type) type {
         /// finds the row at a point: a press counts as leaving the row, so `on_hover` does not
         /// say it.
         pub fn scroll_of(context: *const Self, key: u64) ?[2]f64 {
-            const measure = context.store.measure orelse return null;
+            const measure = context.inner.measure orelse return null;
             const id: ElementId = .{ .view = context.entity.handle, .key = key };
             return measure.scroll_of(measure.context, id);
         }
 
         pub fn lease(context: *Self, entity: anytype) ?Lease(@TypeOf(entity).Target) {
-            return context.store.lease(entity);
+            return context.inner.lease(entity);
         }
 
         pub fn create(
@@ -441,13 +422,13 @@ pub fn Context(comptime T: type) type {
             comptime Other: type,
             value: Other,
         ) error{EntitiesFull}!Entity(Other) {
-            return context.store.create(Other, value);
+            return context.inner.create(Other, value);
         }
 
         /// An entity may destroy itself: it is gone for everybody else at once, and its memory
         /// stays until the function that is running returns.
         pub fn destroy(context: *Self, entity: anytype) bool {
-            return context.store.destroy(entity);
+            return context.inner.destroy(entity);
         }
     };
 }
@@ -459,7 +440,7 @@ pub fn Lease(comptime T: type) type {
         context: Context(T),
 
         pub fn release(lease: @This()) void {
-            lease.context.store.release(lease.context.entity.handle);
+            lease.context.inner.release(lease.context.entity.handle);
         }
     };
 }
@@ -533,12 +514,26 @@ pub const ClipboardAccess = struct {
 
 pub const PasteKind = enum { text, picture };
 
-const PasteListener = struct { handler: Handler, kind: PasteKind };
+const PasteListener = struct { handler: HandlerOf(PasteAnswer), kind: PasteKind };
+
+/// What became of `Context.ask_paste`. New versions may add reasons, so a `switch` over it needs an
+/// `else`.
+pub const PasteAnswer = enum(u8) {
+    /// It is in `told()`.
+    pasted,
+    /// Nobody copied anything, or it is not of the kind that was asked for.
+    nothing,
+    /// Longer than the limits of the app. It is refused whole.
+    too_long,
+    /// The other program did not finish, or the system refused.
+    failed,
+};
 
 /// The images of the app, as who runs it keeps them.
 pub const ImagesAccess = struct {
     context: *anyopaque,
-    load: *const fn (*anyopaque, []const u8) ?LoadedImage,
+    load: *const fn (*anyopaque, []const u8) ImageError!LoadedImage,
+    load_pixels: *const fn (*anyopaque, Pixels) PixelsError!Image,
     forget: *const fn (*anyopaque, Image) void,
     copy: *const fn (*anyopaque, Image) bool,
 };
@@ -546,12 +541,35 @@ pub const ImagesAccess = struct {
 /// With its own size, to give one to its element.
 pub const LoadedImage = struct { image: Image, width: u32, height: u32 };
 
+/// Why a file is not kept. New versions may add reasons, so a `switch` over it needs an `else`.
+pub const ImageError = error{
+    /// None of the kinds of file that can be read.
+    NotAnImage,
+    /// It is of one of them, and wrong inside or cut.
+    Damaged,
+    /// It is right, and uses something that is not done here.
+    Unsupported,
+    /// Larger than an image may be.
+    TooLarge,
+    /// The room of `Ui.Options.images`, or how many it says, was used up. By default there is none.
+    ImagesFull,
+};
+
+/// Red, green, blue and alpha, row after row.
+pub const Pixels = struct { rgba: []const u8, width: u32, height: u32 };
+
+pub const PixelsError = error{
+    ImagesFull,
+    /// Not as many bytes as the width and the height say, or no pixels at all.
+    WrongSize,
+};
+
 /// What an app asks of the desktop. Who runs the app keeps the handlers.
 pub const DesktopAccess = struct {
     context: *anyopaque,
-    choose_files: *const fn (*anyopaque, stdx.FilesAsked, Handler) void,
+    choose_files: *const fn (*anyopaque, stdx.FilesAsked, HandlerOf(stdx.FilesAnswer)) void,
     open_link: *const fn (*anyopaque, []const u8) void,
-    show_notice: *const fn (*anyopaque, stdx.Notice, Handler) u32,
+    show_notice: *const fn (*anyopaque, stdx.Notice, HandlerOf(stdx.NoticeNews)) u32,
     close_notice: *const fn (*anyopaque, u32) void,
 };
 
@@ -727,7 +745,7 @@ pub const Store = struct {
         const value = take_lease(storage, entity.handle) orelse return null;
         return .{
             .value = @ptrCast(@alignCast(value)),
-            .context = .{ .store = store, .entity = entity },
+            .context = .{ .inner = store, .entity = entity },
         };
     }
 
@@ -1004,14 +1022,14 @@ pub const Store = struct {
         clipboard.ask(clipboard.context, listener.kind);
     }
 
-    /// What was copied, for who asked for it last. Null when there was nothing of that kind.
-    pub fn paste(store: *Store, kind: PasteKind, copied: ?[]const u8) void {
+    /// What was copied, for who asked for it last. There are bytes only with `pasted`.
+    pub fn paste(store: *Store, kind: PasteKind, answer: PasteAnswer, copied: []const u8) void {
+        assert(answer == .pasted or copied.len == 0);
         const listener = store.paste_listener orelse return;
         // It answers somebody who asked for the other kind before, and is not wanted any more.
         if (listener.kind != kind) return store.ask_paste(listener);
         store.paste_listener = null;
-        const bytes = copied orelse return;
-        _ = store.dispatch_told(listener.handler, bytes);
+        _ = store.dispatch_told(listener.handler.with(answer), copied);
     }
 
     /// For the tree. A view that is gone is described as an empty box, so there is always one root.

@@ -45,9 +45,9 @@ fn measure_text(gpa: std.mem.Allocator, arena: std.mem.Allocator) !u64 {
     const room: notes.Room = .{ .notes_max = 4, .note_bytes_max = 128 << 10 };
     var ui: runtime.Ui = try .init(gpa, notes.options(room));
     defer ui.deinit(gpa);
-    const root = try notes.create(&ui, gpa, room, &.{text.items});
+    const root = try notes.create_notes(&ui, gpa, room, &.{text.items});
     ui.show(root);
-    ui.store.ask_focus(ui.store.read(root).?.state.area, 1);
+    ui.ask_focus(ui.read(root).?.state.area, 1);
     var desk: Desk = try .init(gpa, &ui, .{ .width = 1_280, .height = 800 });
     defer desk.app.deinit(gpa);
     _ = try desk.measure(.focus_gained);

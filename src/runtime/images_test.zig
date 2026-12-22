@@ -71,7 +71,7 @@ test "images: one is drawn as a picture at the size of the screen, on whole pixe
     const red_and_blue = [_]u8{ 255, 0, 0, 255, 0, 0, 255, 255 };
     const file = try encode(allocator, 2, 1, &red_and_blue);
     defer allocator.free(file);
-    const image = try ui.load_image(file);
+    const image = try ui.images.load(file);
     try expect_equal([2]u32{ 2, 1 }, ui.images.size_of(image).?);
     ui.show(try ui.store.create(Picture, .{ .state = .{ .image = image } }));
     var app: HeadlessApp = try .init(allocator, .{
@@ -101,20 +101,20 @@ test "images: a wrong file or one too many is an error, and what was kept stays"
     const white: [12]u8 = @splat(255);
     const three = try encode(allocator, 3, 1, &white);
     defer allocator.free(three);
-    const first = try ui.load_image(three);
+    const first = try ui.images.load(three);
     // Four bytes are left, and a second one of three pixels needs twelve.
-    try std.testing.expectError(error.ImagesFull, ui.load_image(three));
+    try std.testing.expectError(error.ImagesFull, ui.images.load(three));
     const one = try encode(allocator, 1, 1, white[0..4]);
     defer allocator.free(one);
     const broken = try allocator.dupe(u8, one);
     defer allocator.free(broken);
     // In the compressed data, which the sum of its chunk then contradicts.
     broken[broken.len - 20] ^= 1;
-    try std.testing.expectError(error.Damaged, ui.load_image(broken));
+    try std.testing.expectError(error.Damaged, ui.images.load(broken));
     const words = "not a picture, but long enough to be";
-    try std.testing.expectError(error.NotPng, ui.load_image(words));
-    _ = try ui.load_image(one);
-    try std.testing.expectError(error.ImagesFull, ui.load_image(one));
+    try std.testing.expectError(error.NotAnImage, ui.images.load(words));
+    _ = try ui.images.load(one);
+    try std.testing.expectError(error.ImagesFull, ui.images.load(one));
     try expect_equal([2]u32{ 3, 1 }, ui.images.size_of(first).?);
     try expect_equal(null, ui.images.size_of(@fromBackingInt(@intCast(2))));
 }
@@ -137,14 +137,14 @@ test "images: pixels made by the app are kept as a PNG would be, and a wrong siz
     defer ui.deinit(allocator);
     // Half clear, so that keeping it with the colors multiplied shows.
     const red_and_clear = [_]u8{ 255, 0, 0, 255, 0, 0, 255, 128 };
-    const image = try ui.load_pixels(&red_and_clear, 2, 1);
+    const image = try ui.images.load_rgba(&red_and_clear, 2, 1);
     try expect_equal([2]u32{ 2, 1 }, ui.images.size_of(image).?);
     const kept = ui.images.pixels[0..8];
     try std.testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255, 0, 0, 128, 128 }, kept);
-    try std.testing.expectError(error.WrongSize, ui.load_pixels(&red_and_clear, 3, 1));
-    try std.testing.expectError(error.WrongSize, ui.load_pixels(&.{}, 0, 0));
+    try std.testing.expectError(error.WrongSize, ui.images.load_rgba(&red_and_clear, 3, 1));
+    try std.testing.expectError(error.WrongSize, ui.images.load_rgba(&.{}, 0, 0));
     const large: [72]u8 = @splat(255);
-    try std.testing.expectError(error.ImagesFull, ui.load_pixels(&large, 6, 3));
+    try std.testing.expectError(error.ImagesFull, ui.images.load_rgba(&large, 6, 3));
 }
 
 const drawing =
@@ -161,7 +161,7 @@ test "images: an svg is drawn at the size asked for, and takes no pixels" {
         .images = .{ .count_max = 3, .drawings_bytes_max = 280 },
     });
     defer ui.deinit(allocator);
-    const image = try ui.load_image("\xef\xbb\xbf \n" ++ drawing);
+    const image = try ui.images.load("\xef\xbb\xbf \n" ++ drawing);
     try expect_equal([2]u32{ 20, 10 }, ui.images.size_of(image).?);
     try expect_equal(0, ui.images.pixels_used);
     for ([_]u32{ 2, 40, 256 }) |side| {
@@ -173,13 +173,13 @@ test "images: an svg is drawn at the size asked for, and takes no pixels" {
     }
     // One that is refused leaves the room as it was.
     const used = ui.images.drawings_used;
-    try std.testing.expectError(error.NotSvg, ui.load_image("<html></html>"));
-    try std.testing.expectError(error.Damaged, ui.load_image(drawing[0 .. drawing.len - 1]));
+    try std.testing.expectError(error.NotAnImage, ui.images.load("<html></html>"));
+    try std.testing.expectError(error.Damaged, ui.images.load(drawing[0 .. drawing.len - 1]));
     const words = "<svg width='1' height='1'><text>a</text></svg>";
-    try std.testing.expectError(error.Unsupported, ui.load_image(words));
+    try std.testing.expectError(error.Unsupported, ui.images.load(words));
     try expect_equal(used, ui.images.drawings_used);
-    _ = try ui.load_image(drawing);
-    try std.testing.expectError(error.ImagesFull, ui.load_image(drawing));
+    _ = try ui.images.load(drawing);
+    try std.testing.expectError(error.ImagesFull, ui.images.load(drawing));
     try expect_equal(2, ui.images.count);
 }
 
@@ -192,16 +192,16 @@ test "images: one that is forgotten leaves its room, and its name is of nobody e
     });
     defer ui.deinit(allocator);
     const images = &ui.images;
-    const red = try ui.load_pixels(&.{ 255, 0, 0, 255 }, 1, 1);
-    const greens = try ui.load_pixels(&@as([16]u8, @splat(100)), 2, 2);
-    const blue = try ui.load_pixels(&.{ 0, 0, 255, 255 }, 1, 1);
-    try std.testing.expectError(error.ImagesFull, ui.load_pixels(&.{ 1, 1, 1, 1 }, 1, 1));
+    const red = try ui.images.load_rgba(&.{ 255, 0, 0, 255 }, 1, 1);
+    const greens = try ui.images.load_rgba(&@as([16]u8, @splat(100)), 2, 2);
+    const blue = try ui.images.load_rgba(&.{ 0, 0, 255, 255 }, 1, 1);
+    try std.testing.expectError(error.ImagesFull, ui.images.load_rgba(&.{ 1, 1, 1, 1 }, 1, 1));
     try std.testing.expect(images.forget(greens));
     try std.testing.expect(!images.forget(greens));
     try expect_equal(null, images.size_of(greens));
     try expect_equal(null, images.draw(greens, .{ 1, 1 }, null, null));
     try expect_equal(null, images.encode(greens));
-    const whites = try ui.load_pixels(&@as([16]u8, @splat(255)), 4, 1);
+    const whites = try ui.images.load_rgba(&@as([16]u8, @splat(255)), 4, 1);
     try std.testing.expect(whites != greens);
     try expect_equal(null, images.size_of(greens));
     try expect_equal([2]u32{ 4, 1 }, images.size_of(whites).?);
@@ -242,7 +242,7 @@ test "images: a large one goes in pieces, and only those that are seen" {
         .images = .{ .count_max = 1, .pixels_bytes_max = 64, .file_bytes_max = 1_024 },
     });
     defer ui.deinit(allocator);
-    const image = try ui.load_pixels(&@as([16]u8, @splat(255)), 2, 2);
+    const image = try ui.images.load_rgba(&@as([16]u8, @splat(255)), 2, 2);
     ui.show(try ui.store.create(Photo, .{ .state = .{ .image = image } }));
     var app: HeadlessApp = try .init(allocator, .{
         .size = .{ .width = 200, .height = 260 },
@@ -276,7 +276,7 @@ test "images: one that moves goes on at its time, and only while it is seen" {
         .images = .{ .count_max = 1, .pixels_bytes_max = 256, .file_bytes_max = 1_024 },
     });
     defer ui.deinit(allocator);
-    const image = try ui.load_image(blinking);
+    const image = try ui.images.load(blinking);
     try expect_equal([2]u32{ 1, 1 }, ui.images.size_of(image).?);
     const page = try ui.store.create(Photo, .{ .state = .{ .image = image } });
     ui.show(page);
@@ -329,9 +329,9 @@ test "images: a damaged photo is refused, and leaves the room as it was" {
         .images = .{ .count_max = 2, .pixels_bytes_max = 256, .file_bytes_max = 1_024 },
     });
     defer ui.deinit(allocator);
-    try std.testing.expectError(error.Damaged, ui.load_image("\xff\xd8\xff\xe0"));
-    try std.testing.expectError(error.Damaged, ui.load_image(blinking[0..60]));
-    try std.testing.expectError(error.Damaged, ui.load_image("RIFF\x00\x00\x00\x00WEBPVP8 "));
+    try std.testing.expectError(error.Damaged, ui.images.load("\xff\xd8\xff\xe0"));
+    try std.testing.expectError(error.Damaged, ui.images.load(blinking[0..60]));
+    try std.testing.expectError(error.Damaged, ui.images.load("RIFF\x00\x00\x00\x00WEBPVP8 "));
     try expect_equal(0, ui.images.count);
     try expect_equal(0, ui.images.pixels_used);
 }

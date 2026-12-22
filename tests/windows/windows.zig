@@ -55,7 +55,10 @@ const Page = struct {
     },
 
     pub fn open_third(page: *Page, context: *Context) void {
-        context.open_window(2, page.state.third, .{ .title = "third", .width = 40, .height = 40 });
+        context.open_window(2, page.state.third, .{
+            .title = "third",
+            .size = .{ .width = 40, .height = 40 },
+        });
     }
 
     pub fn close_third(_: *Page, context: *Context) void {
@@ -136,16 +139,16 @@ const Case = struct {
             .windows = 3,
         });
         errdefer case.ui.deinit(allocator);
-        case.counter = try case.ui.store.create(Counter, .{ .state = .{} });
-        case.dialog = try case.ui.store.create(Dialog, .{ .state = .{ .counter = case.counter } });
-        const third = try case.ui.store.create(Dialog, .{ .state = .{ .counter = case.counter } });
-        case.page = try case.ui.store.create(Page, .{ .state = .{
+        case.counter = try case.ui.create(Counter, .{ .state = .{} });
+        case.dialog = try case.ui.create(Dialog, .{ .state = .{ .counter = case.counter } });
+        const third = try case.ui.create(Dialog, .{ .state = .{ .counter = case.counter } });
+        case.page = try case.ui.create(Page, .{ .state = .{
             .counter = case.counter,
             .third = third,
         } });
         case.ui.show(case.page);
         case.ui.show_in(1, case.dialog);
-        case.ui.tell_closed(1, case.page, .dialog_closed);
+        case.ui.hear_closed(1, case.page.on(.dialog_closed));
         case.app = try .init(allocator, .{
             .size = .{ .width = 100, .height = 100 },
             .windows = 3,
@@ -186,11 +189,11 @@ const Case = struct {
     }
 
     fn page_state(case: *const Case) @FieldType(Page, "state") {
-        return case.ui.store.read(case.page).?.state;
+        return case.ui.read(case.page).?.state;
     }
 
     fn count(case: *const Case) u8 {
-        return case.ui.store.read(case.counter).?.state.count;
+        return case.ui.read(case.counter).?.state.count;
     }
 
     /// Whether a window paints the counter with this number.
@@ -265,7 +268,7 @@ fn check(allocator: std.mem.Allocator) !void {
         input(1, release),
     });
     try expect(case.page_state().added == 0, error.ClickInTheOtherWindow);
-    try expect(case.ui.store.read(case.dialog).?.state.added == 1, error.ClickInTheOtherWindow);
+    try expect(case.ui.read(case.dialog).?.state.added == 1, error.ClickInTheOtherWindow);
     try expect(case.shows_count(0, 1) and case.shows_count(1, 1), error.ChangeNotInBothWindows);
     // Keys go to the window with the focus. What only the first window shows changes, and the
     // second one, at rest, draws nothing more than in a run where nothing happens: each run
@@ -282,7 +285,7 @@ fn check(allocator: std.mem.Allocator) !void {
         input(0, release_key),
     });
     try expect(case.page_state().is_lit, error.KeyInTheOtherWindow);
-    try expect(case.ui.store.read(case.dialog).?.state.added == 1, error.KeyInTheOtherWindow);
+    try expect(case.ui.read(case.dialog).?.state.added == 1, error.KeyInTheOtherWindow);
     try expect(case.app.frames_in[0] > before[0] + empty[0], error.RestingWindowDrew);
     try expect(case.app.frames_in[1] == before[1] + empty[1], error.RestingWindowDrew);
     // Pressed in one window and let go in the other is no click.
@@ -375,8 +378,8 @@ const FramedCase = struct {
             .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
         });
         errdefer case.ui.deinit(allocator);
-        const bar = try case.ui.store.create(elements.TitleBar, .{ .data = .{ .title = "" } });
-        case.page = try case.ui.store.create(Framed, .{ .state = .{ .bar = bar } });
+        const bar = try case.ui.create(elements.TitleBar, .{ .data = .{ .title = "" } });
+        case.page = try case.ui.create(Framed, .{ .state = .{ .bar = bar } });
         case.ui.show(case.page);
         case.app = try .init(allocator, .{
             .size = size,
@@ -471,7 +474,7 @@ fn check_controls(allocator: std.mem.Allocator) !void {
 fn check_edges(case: *FramedCase) !void {
     const right: f32 = FramedCase.size.width;
     const bottom: f32 = FramedCase.size.height;
-    const clicks = case.ui.store.read(case.page).?.state.clicks;
+    const clicks = case.ui.read(case.page).?.state.clicks;
     const Edge = struct { x: f32, y: f32, edge: stdx.WindowEdge };
     for ([_]Edge{
         .{ .x = 100, .y = 1, .edge = .top },
@@ -487,7 +490,7 @@ fn check_edges(case: *FramedCase) !void {
         const wanted: stdx.WindowCommand = .{ .pull = each.edge };
         try expect(asked.len == 1 and is_same(asked[0].what, wanted), error.NotPulled);
     }
-    const now = case.ui.store.read(case.page).?.state.clicks;
+    const now = case.ui.read(case.page).?.state.clicks;
     try expect(now == clicks, error.EdgeAlsoClicked);
     const menu = try case.run(&.{ enter(50, 17), .{ .button_pressed = .right } });
     const wanted: stdx.WindowCommand = .{ .show_menu = .{ 50, 17 } };

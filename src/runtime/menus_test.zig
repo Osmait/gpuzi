@@ -20,7 +20,7 @@ const theme: elements.Theme = .{ .text = .{ .size = 10, .line_height = 1 } };
 const Choice = enum(u32) { none, new, open, quit, copy, paste };
 const entries: []const elements.MenuEntry = &.{
     .{ .item = .{ .label = "New", .choice = @backingInt(Choice.new), .shortcut = "ctrl+n" } },
-    .{ .item = .{ .label = "Open", .choice = @backingInt(Choice.open), .enabled = false } },
+    .{ .item = .{ .label = "Open", .choice = @backingInt(Choice.open), .is_enabled = false } },
     .separator,
     .{ .submenu = .{ .label = "More", .entries = &.{
         .{ .item = .{ .label = "Copy", .choice = @backingInt(Choice.copy) } },
@@ -137,7 +137,7 @@ const Case = struct {
         inline for (.{ file, around }) |opener| {
             var lease = store.lease(opener).?;
             defer lease.release();
-            lease.value.state.on_choose = page.on_with(.choose, .none);
+            lease.value.state.on_choose = page.on(.choose).by_number();
         }
         ui.show(page);
         const size: platform.Size = .{ .width = 400, .height = 260 };
@@ -260,7 +260,7 @@ test "menus: a menu is used with the keyboard alone, and with the mouse alone" {
     {
         var around = case.ui.store.lease(case.ui.store.read(case.page).?.state.around).?;
         defer around.release();
-        around.value.state.on_press = case.page.on(.pressed);
+        around.value.state.on_open = case.page.on(.pressed);
     }
     try case.press(.middle, 30, 40);
     try case.expect(0, .copy, 5);

@@ -109,12 +109,12 @@ const Bench = struct {
             .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
         });
         const lines = try gpa.alloc(core.Entity(Line), count);
-        for (lines, 0..) |*line, seed| line.* = try ui.store.create(Line, .{ .state = .{
+        for (lines, 0..) |*line, seed| line.* = try ui.create(Line, .{ .state = .{
             .seed = @intCast(seed),
             .length = length,
             .height = height,
         } });
-        ui.show(try ui.store.create(Page, .{ .data = .{ .lines = lines } }));
+        ui.show(try ui.create(Page, .{ .data = .{ .lines = lines } }));
         const size: platform.Size = .{ .width = 1_920, .height = 1_080 };
         return .{ .ui = ui, .app = try .init(gpa, .{ .size = size }), .lines = lines };
     }
@@ -148,7 +148,7 @@ const Bench = struct {
     }
 
     fn change(bench: *Bench, index: usize, seed: u32) void {
-        var lease = bench.ui.store.lease(bench.lines[index]).?;
+        var lease = bench.ui.lease(bench.lines[index]).?;
         defer lease.release();
         lease.value.state.seed = seed;
         lease.context.notify();
@@ -194,7 +194,7 @@ pub fn main(init: std.process.Init) !void {
         }
         report("a window of other text", samples[0..samples_count_all], bench.glyphs_count);
         for (&samples) |*sample| {
-            bench.ui.frame.is_owed = true;
+            bench.ui.inner.frame.is_owed = true;
             _ = try bench.show();
             sample.* = bench.time_ns;
         }

@@ -78,23 +78,22 @@ const Page = struct {
 const options: gpuzi.Ui.Options = .{
     .entities = &.{ .of(Page, 1), .of(Note, notes_max) },
     // What one window may have at once. The rest stays as it is by default.
-    .limits = .{ .nodes = 1_024, .texts = 256, .glyphs = 16_384 },
+    .limits = .{ .nodes = 1_024, .texts = 256, .glyphs = 16_384, .primitives = 8_192 },
 };
 
 pub fn main(init: std.process.Init) !void {
     var ui: gpuzi.Ui = try .init(init.gpa, options);
     defer ui.deinit(init.gpa);
-    ui.show(try ui.store.create(Page, .{}));
+    ui.show(try ui.create(Page, .{}));
 
     var app: gpuzi.App = undefined;
     try app.init(init.gpa, .{
         .title = "Limits",
         .app_id = "org.example.limits",
         // Of what is drawn, which is of the app and not of the interface.
-        .limits = .{ .primitives_max = 8_192 },
-    });
+    }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 const Person = @import("person.zig").Person;
@@ -104,7 +103,7 @@ test "limits: the app says that it is full, and has room again" {
     const gpa = std.testing.allocator;
     var ui: gpuzi.Ui = try .init(gpa, options);
     defer ui.deinit(gpa);
-    ui.show(try ui.store.create(Page, .{}));
+    ui.show(try ui.create(Page, .{}));
     var person: Person = try .init(gpa, &ui);
     defer person.deinit();
 

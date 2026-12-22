@@ -55,8 +55,7 @@ const Main = struct {
         } else {
             context.open_window(1, first.state.details, .{
                 .title = "gpuzi details",
-                .width = 260,
-                .height = 234,
+                .size = .{ .width = 260, .height = 234 },
             });
         }
         first.state.is_open = !first.state.is_open;
@@ -153,24 +152,24 @@ pub fn main(init: std.process.Init) !void {
         .windows = 2,
     });
     defer ui.deinit(init.gpa);
-    const store = &ui.store;
-    const count = try store.create(Count, .{ .state = .{} });
-    const details = try store.create(Details, .{ .state = .{
+    const store = &ui.inner.store;
+    const count = try ui.create(Count, .{ .state = .{} });
+    const details = try ui.create(Details, .{ .state = .{
         .count = count,
-        .more = try store.create(gpuzi.Button, .{ .data = .{ .label = "Add one" } }),
-        .close = try store.create(gpuzi.Button, .{ .data = .{ .label = "Close" } }),
-        .bar = try store.create(gpuzi.TitleBar, .{ .data = .{ .title = "gpuzi details" } }),
+        .more = try ui.create(gpuzi.Button, .{ .data = .{ .label = "Add one" } }),
+        .close = try ui.create(gpuzi.Button, .{ .data = .{ .label = "Close" } }),
+        .bar = try ui.create(gpuzi.TitleBar, .{ .data = .{ .title = "gpuzi details" } }),
     } });
-    const main_view = try store.create(Main, .{ .state = .{
+    const main_view = try ui.create(Main, .{ .state = .{
         .count = count,
-        .more = try store.create(gpuzi.Button, .{ .data = .{ .label = "Add one" } }),
-        .open = try store.create(gpuzi.Button, .{ .data = .{ .label = "Other window" } }),
+        .more = try ui.create(gpuzi.Button, .{ .data = .{ .label = "Add one" } }),
+        .open = try ui.create(gpuzi.Button, .{ .data = .{ .label = "Other window" } }),
         .details = details,
-        .bar = try store.create(gpuzi.TitleBar, .{ .data = .{ .title = "gpuzi windows" } }),
+        .bar = try ui.create(gpuzi.TitleBar, .{ .data = .{ .title = "gpuzi windows" } }),
     } });
     tie(store, main_view, details);
     ui.show(main_view);
-    ui.tell_closed(1, main_view, .closed);
+    ui.hear_closed(1, main_view.on(.closed));
     var complaints: u32 = 0;
     var app: gpuzi.App = undefined;
     try app.init(init.gpa, .{
@@ -182,9 +181,8 @@ pub fn main(init: std.process.Init) !void {
         .background = background,
         .validation = validation,
         .complaints = &complaints,
-        .windows = 2,
-    });
-    const result = app.run(ui.view());
+    }, ui.view());
+    const result = app.run();
     app.deinit();
     try result;
     if (complaints > 0) return error.ValidationComplained;

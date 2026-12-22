@@ -37,7 +37,7 @@ pub const Desk = struct {
         const input_ns = platform.now_ns() - begin_ns;
         const draw_ns = try desk.show();
         // What was left for a second frame.
-        if (desk.ui.frame.has_changed) _ = try desk.show();
+        if (desk.ui.inner.frame.has_changed) _ = try desk.show();
         return input_ns + draw_ns;
     }
 
@@ -45,7 +45,7 @@ pub const Desk = struct {
     pub fn resize(desk: *Desk, size: platform.Size) !u64 {
         desk.app.geometry.size = size;
         const time_ns = try desk.show();
-        if (desk.ui.frame.has_changed) _ = try desk.show();
+        if (desk.ui.inner.frame.has_changed) _ = try desk.show();
         return time_ns;
     }
 

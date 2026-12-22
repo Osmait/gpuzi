@@ -55,7 +55,7 @@ pub fn main(init: std.process.Init) !void {
     }
     var ui: runtime.Ui = try .init(init.gpa, chat.options(room));
     defer ui.deinit(init.gpa);
-    const root = try chat.create(&ui, init.gpa, room, .{
+    const root = try chat.create_chat(&ui, init.gpa, room, .{
         .messages = try create_messages(arena, room),
         .chart = chart,
     });
@@ -64,7 +64,7 @@ pub fn main(init: std.process.Init) !void {
     defer desk.app.deinit(init.gpa);
     _ = try desk.measure(.focus_gained);
     _ = try desk.measure(.{ .pointer_entered = .{ .x = 500, .y = 300 } });
-    const drawn = ui.drawings.drawn_count;
+    const drawn = ui.inner.drawings.drawn_count;
     // Up through the chart and the photos, a step of the wheel each time.
     for (desk.samples[0..300]) |*sample| {
         sample.* = try desk.measure(.{ .scrolled = .{ .x = 0, .y = -40 } });
@@ -74,14 +74,14 @@ pub fn main(init: std.process.Init) !void {
         sample.* = try desk.measure(.{ .scrolled = .{ .x = 0, .y = 40 } });
     }
     desk.report("wheel down, seen before", 300);
-    const again = ui.drawings.drawn_count - drawn;
+    const again = ui.inner.drawings.drawn_count - drawn;
     std.debug.print("shapes of the chart worked out again: {d}\n", .{again});
     // Its last message grows, as when somebody is writing it.
     for (desk.samples[0..200], 0..) |*sample, index| {
-        const talk = ui.store.read(root).?.data.talk;
+        const talk = ui.read(root).?.data.talk;
         const last = &talk.all[talk.end - 1];
         last.what = .{ .words = words[29][0 .. 200 + 10 * index] };
-        var lease = ui.store.lease(root).?;
+        var lease = ui.lease(root).?;
         lease.context.notify();
         lease.release();
         // Any event, because the time that it takes to answer is what is wanted.

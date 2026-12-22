@@ -58,6 +58,7 @@ pub fn build(b: *std.Build) void {
     harness.add_accessibility();
     harness.add_windows();
     harness.add_taffy();
+    harness.add_api();
     harness.add_unicode();
     harness.add_example_checks();
     harness.add_guide();
@@ -520,7 +521,18 @@ const mistakes = [_]Mistake{
     .{
         .name = "handler_argument",
         .message = "compile_errors.Counter.rename takes a []const u8. The argument of " ++
-            "a handler is an unsigned integer, a packed struct, a bool, an enum or an Entity",
+            "a handler is an unsigned integer, a float, a packed struct, a bool, an enum or an " ++
+            "Entity",
+    },
+    .{
+        .name = "handler_in_another_field",
+        .message = "error: expected type '?handler.HandlerOf(keys.Typed)', " ++
+            "found 'handler.HandlerOf(void)'",
+    },
+    .{
+        .name = "handler_not_given",
+        .message = "error: expected type '?handler.HandlerOf(void)', " ++
+            "found 'handler.HandlerOf(u32)'",
     },
     .{
         .name = "not_a_view",
@@ -1158,6 +1170,28 @@ const Harness = struct {
         module.addImport("far_end", harness.create_module(far_end, .safe, &.{
             .{ .name = "platform", .module = platform },
         }));
+    }
+
+    /// All that an app can name, against what was written down (R7).
+    fn add_api(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const ledger = b.path("tools/ledger.zig");
+        const module = harness.create_module(b.path("tests/api/api.zig"), .safe, &.{
+            .{ .name = "gpuzi", .module = harness.create_public(.safe, imports) },
+            .{ .name = "ledger", .module = harness.create_module(ledger, .safe, &.{}) },
+        });
+        const program = b.addExecutable(.{ .name = "api", .root_module = module });
+        const check = run_here(b, program);
+        check.addFileArg(b.path("docs/api.txt"));
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("api"));
+        const by_hand = run_here(b, program);
+        by_hand.addArg("docs/api.txt");
+        by_hand.has_side_effects = true;
+        by_hand.addPassthruArgs();
+        const help = "Compare the interface with docs/api.txt: -- --write keeps the new one";
+        b.step("api", help).dependOn(&by_hand.step);
     }
 
     /// The gallery, read and used by a screen reader of our own (U18).

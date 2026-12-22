@@ -99,15 +99,15 @@ const Ear = struct {
 
     pub fn deinit(_: *Ear) void {}
 
-    pub fn hear_first(ear: *Ear, context: *Context, what: platform.Arrival) void {
+    pub fn hear_first(ear: *Ear, context: *Context, what: platform.ChannelNews) void {
         ear.hear(context, 0, what);
     }
 
-    pub fn hear_second(ear: *Ear, context: *Context, what: platform.Arrival) void {
+    pub fn hear_second(ear: *Ear, context: *Context, what: platform.ChannelNews) void {
         ear.hear(context, 1, what);
     }
 
-    fn hear(ear: *Ear, context: *Context, channel: u8, what: platform.Arrival) void {
+    fn hear(ear: *Ear, context: *Context, channel: u8, what: platform.ChannelNews) void {
         const bytes = context.told();
         const journal = ear.data.journal;
         journal.add(.{ .time_ns = journal.now_ns.*, .what = switch (what) {
@@ -198,7 +198,7 @@ const SimulatedWindow = struct {
 /// The parts point to each other, so they stay in one place.
 const App = struct {
     journal: Journal,
-    ui: runtime.Ui,
+    ui: runtime.InnerUi,
     queue: platform.EventQueue,
     window: SimulatedWindow,
     target: gpu.Recorder,
@@ -358,9 +358,9 @@ pub const OutsideSystem = struct {
         for (&app.people, 0..) |*person, number| person.* = try create_person(app, number);
         const ear = try app.ui.store.create(Ear, .{ .data = .{ .journal = &app.journal } });
         app.ui.show(ear);
-        app.ui.listen(0, ear, .hear_first);
-        app.ui.listen(1, ear, .hear_second);
-        app.ui.tell_time(ear, .tell_time);
+        app.ui.listen(0, ear.on(.hear_first));
+        app.ui.listen(1, ear.on(.hear_second));
+        app.ui.hear_time(ear.on(.tell_time));
         app.queue.want(app.ui.sources.wanted());
         app.queue.push(0, .{ .geometry = geometry });
         app.queue.push(0, .{ .input = .focus_gained });

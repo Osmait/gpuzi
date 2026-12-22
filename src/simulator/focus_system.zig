@@ -310,7 +310,10 @@ pub const FocusSystem = struct {
     fn keys_of(view: u32, part: Part) core.Keys {
         return .{
             .takes_focus = part.takes_focus,
-            .on_text = if (part.writes) handler_of(view, part, 1) else null,
+            .on_text = if (part.writes) .{
+                .function = handler_of(view, part, 1).function,
+                .entity = handle_of(view),
+            } else null,
             .answers = .{
                 .group = 7,
                 .actions = part.answers,

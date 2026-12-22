@@ -45,44 +45,44 @@ const options: gpuzi.Ui.Options = .{
 <!-- from examples/guide/form.zig -->
 ```zig
 fn show_form(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !void {
-    const store = &ui.store;
     const name = try create_field(gpa, ui);
-    const news = try store.create(gpuzi.CheckBox, .{ .data = .{ .label = "Send me news" } });
-    const plan = try store.create(gpuzi.Select, .{
+    const news = try ui.create(gpuzi.CheckBox, .{ .data = .{ .label = "Send me news" } });
+    const plan = try ui.create(gpuzi.Select, .{
         .data = .{ .options = &plans, .name = "Plan" },
     });
-    const save = try store.create(gpuzi.Button, .{ .data = .{ .label = "Save" } });
-    const form = try store.create(Form, .{
+    const save = try ui.create(gpuzi.Button, .{ .data = .{ .label = "Save" } });
+    const form = try ui.create(Form, .{
         .state = .{ .name = name, .news = news, .plan = plan, .save = save },
     });
     connect(ui, form);
     ui.show(form);
-    store.ask_focus(name, gpuzi.TextField.key);
+    ui.ask_focus(name, gpuzi.TextField.key);
 }
 ```
 
 - What a control shows is in `data`: its label, its options and its `theme`. The letters of the label and of
   the options are not copied, so they have to stay as long as the control.
-- What it is now is in `state`: `on`, `chosen`, `value`, `enabled`.
-- `on_press`, `on_change`, `on_submit` and `on_choose` are handlers in its state. The controls are made
-  before the view that shows them, so you give them the handler afterwards, with a lease:
+- What it is now is in `state`: `is_on`, `chosen`, `value`, `is_enabled`.
+- `on_press`, `on_change`, `on_submit` and `on_choose` are handlers in its state. `on_change` gives the new
+  value, and `ignoring` is for a function that does not take it. The controls are made before
+  the view that shows them, so you give them the handler afterwards, with a lease:
 
 <!-- from examples/guide/form.zig -->
 ```zig
 /// The controls are made before the form, so each one hears of it here.
 fn connect(ui: *gpuzi.Ui, form: gpuzi.Entity(Form)) void {
-    const state = ui.store.read(form).?.state;
-    var name = ui.store.lease(state.name).?;
+    const state = ui.read(form).?.state;
+    var name = ui.lease(state.name).?;
     defer name.release();
     name.value.state.on_change = form.on(.changed);
     name.value.state.on_submit = form.on(.save);
-    var news = ui.store.lease(state.news).?;
+    var news = ui.lease(state.news).?;
     defer news.release();
-    news.value.state.on_change = form.on(.changed);
-    var plan = ui.store.lease(state.plan).?;
+    news.value.state.on_change = form.on(.changed).ignoring(bool);
+    var plan = ui.lease(state.plan).?;
     defer plan.release();
-    plan.value.state.on_change = form.on(.changed);
-    var save = ui.store.lease(state.save).?;
+    plan.value.state.on_change = form.on(.changed).ignoring(u32);
+    var save = ui.lease(state.save).?;
     defer save.release();
     save.value.state.on_press = form.on(.save);
 }
@@ -113,7 +113,7 @@ fn create_field(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !gpuzi.Entity(gpuzi.TextF
     });
     // It is of the store only once it is there.
     errdefer field.deinit();
-    return ui.store.create(gpuzi.TextField, field);
+    return ui.create(gpuzi.TextField, field);
 }
 ```
 
@@ -186,7 +186,7 @@ border.
 To move it from the code:
 
 - `context.ask_focus(key)`, for an element of this view;
-- `context.store.ask_focus(entity, key)`, for an element of another one.
+- `context.ask_focus_of(entity, key)`, for an element of another one.
 
 The key is `gpuzi.TextField.key` for a field, and `gpuzi.controls_key` for the other controls.
 
@@ -218,24 +218,23 @@ other:
 <!-- from examples/guide/menus.zig -->
 ```zig
 fn show_page(ui: *gpuzi.Ui) !void {
-    const store = &ui.store;
-    const file = try store.create(File, .{});
-    const tooltip = try store.create(gpuzi.Tooltip, .{
+    const file = try ui.create(File, .{});
+    const tooltip = try ui.create(gpuzi.Tooltip, .{
         .data = .{ .content = file.view(), .text = "Press the right button" },
     });
-    const around = try store.create(gpuzi.ContextMenu, .{
+    const around = try ui.create(gpuzi.ContextMenu, .{
         .data = .{ .content = tooltip.view(), .menu = .{ .entries = &entries } },
     });
-    const menu = try store.create(gpuzi.MenuButton, .{
+    const menu = try ui.create(gpuzi.MenuButton, .{
         .data = .{ .label = "File", .menu = .{ .entries = &entries } },
     });
-    const page = try store.create(Page, .{ .state = .{ .menu = menu, .file = around } });
-    // The menu puts the choice in the place of this one.
-    const on_choose = page.on_with(.choose, .open);
-    var menu_lease = store.lease(menu).?;
+    const page = try ui.create(Page, .{ .state = .{ .menu = menu, .file = around } });
+    // The menu keeps a choice as a number, and the function takes the enum.
+    const on_choose = page.on(.choose).by_number();
+    var menu_lease = ui.lease(menu).?;
     defer menu_lease.release();
     menu_lease.value.state.on_choose = on_choose;
-    var around_lease = store.lease(around).?;
+    var around_lease = ui.lease(around).?;
     defer around_lease.release();
     around_lease.value.state.on_choose = on_choose;
     ui.show(page);

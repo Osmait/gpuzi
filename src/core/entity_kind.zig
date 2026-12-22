@@ -118,7 +118,7 @@ fn Erase(comptime T: type) type {
                 fn call(value: *anyopaque, store: *Store, entity: stdx.Handle, number: u64) bool {
                     const Argument = handler.ArgumentOf(T, name);
                     const argument = handler.decode(Argument, number) orelse return false;
-                    var context: Context(T) = .{ .store = store, .entity = .{ .handle = entity } };
+                    var context: Context(T) = .{ .inner = store, .entity = .{ .handle = entity } };
                     const typed: *T = @ptrCast(@alignCast(value));
                     const function = @field(T, name);
                     if (Argument == void) {
@@ -137,7 +137,7 @@ fn Erase(comptime T: type) type {
             entity: stdx.Handle,
             builder: *Builder,
         ) bool {
-            const context: Context(T) = .{ .store = store, .entity = .{ .handle = entity } };
+            const context: Context(T) = .{ .inner = store, .entity = .{ .handle = entity } };
             const typed: *const T = @ptrCast(@alignCast(value));
             T.describe(typed, &context, builder) catch |failure| switch (failure) {
                 error.DescriptionFull => return false,

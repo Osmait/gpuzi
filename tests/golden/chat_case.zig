@@ -36,7 +36,7 @@ pub fn build(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     options.fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} };
     var ui: gpuzi.Ui = try .init(gpa, options);
     defer ui.deinit(gpa);
-    ui.show(try view.create(&ui, gpa, .{}, .{
+    ui.show(try view.create_chat(&ui, gpa, .{}, .{
         .messages = &messages,
         .before = &older,
         .chart = &.{ 0.1, 0.16, 0.13, 0.28, 0.22, 0.35, 0.47, 0.4, 0.62, 0.55, 0.74, 0.95 },

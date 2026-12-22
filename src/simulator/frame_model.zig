@@ -528,10 +528,18 @@ const paints = [_]core.Paint{
     .{},
 };
 
+fn told_text(handler: core.Handler) core.HandlerOf(core.Typed) {
+    return .{
+        .function = handler.function,
+        .entity = handler.entity,
+        .argument = handler.argument,
+    };
+}
+
 fn random_keys(prng: *stdx.Prng) core.Keys {
     return .{
         .takes_focus = prng.chance(60),
-        .on_text = if (prng.chance(40)) answer(prng.below(1000)) else null,
+        .on_text = if (prng.chance(40)) told_text(answer(prng.below(1000))) else null,
         .answers = if (prng.chance(40)) .{
             .group = prng.below(3),
             .actions = prng.next(),

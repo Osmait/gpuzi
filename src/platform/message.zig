@@ -9,7 +9,7 @@ const assert = stdx.assert;
 /// More conversations at the same time than this is not what an app of 0.1 needs.
 pub const channels_max = 4;
 
-pub const Arrival = enum(u8) {
+pub const ChannelNews = enum(u8) {
     /// Without the end of the line. Any byte may be in it.
     line,
     /// Something is missing. What was learned from this channel may not be true any more.
@@ -20,7 +20,7 @@ pub const Arrival = enum(u8) {
 
 pub const Message = struct {
     channel: u8,
-    what: Arrival,
+    what: ChannelNews,
     /// Good until the event is handled.
     bytes: []const u8 = "",
 };

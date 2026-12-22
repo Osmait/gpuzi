@@ -98,12 +98,12 @@ const Page = struct {
 const options: gpuzi.Ui.Options = .{ .entities = &.{ .of(Page, 1), .of(Counter, 2) } };
 
 fn show_page(ui: *gpuzi.Ui) !void {
-    const apples = try ui.store.create(Counter, .{});
-    const pears = try ui.store.create(Counter, .{});
-    const page = try ui.store.create(Page, .{ .state = .{ .apples = apples, .pears = pears } });
+    const apples = try ui.create(Counter, .{});
+    const pears = try ui.create(Counter, .{});
+    const page = try ui.create(Page, .{ .state = .{ .apples = apples, .pears = pears } });
     // The counters exist before the page, so they hear of it now.
     for ([_]gpuzi.Entity(Counter){ apples, pears }) |counter| {
-        var lease = ui.store.lease(counter).?;
+        var lease = ui.lease(counter).?;
         defer lease.release();
         lease.value.state.on_change = page.on(.changed);
     }
@@ -116,9 +116,9 @@ pub fn main(init: std.process.Init) !void {
     try show_page(&ui);
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Model", .app_id = "org.example.model" });
+    try app.init(init.gpa, .{ .title = "Model", .app_id = "org.example.model" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 const Person = @import("person.zig").Person;
@@ -166,8 +166,8 @@ test "model: only the view that says so is described again" {
     const gpa = std.testing.allocator;
     var ui: gpuzi.Ui = try .init(gpa, .{ .entities = &.{.of(Watched, 2)}, .inspector = null });
     defer ui.deinit(gpa);
-    const inside = try ui.store.create(Watched, .{ .state = .{ .number = 1 } });
-    const outside = try ui.store.create(Watched, .{
+    const inside = try ui.create(Watched, .{ .state = .{ .number = 1 } });
+    const outside = try ui.create(Watched, .{
         .state = .{ .inside = inside, .number = 0 },
     });
     ui.show(outside);
@@ -176,7 +176,7 @@ test "model: only the view that says so is described again" {
     try std.testing.expectEqual([2]u32{ 1, 1 }, Watched.counts);
 
     for ([_]gpuzi.Entity(Watched){ outside, inside, inside }) |touched| {
-        _ = ui.store.dispatch(touched.on(.touch));
+        _ = ui.inner.store.dispatch(touched.on(.touch));
         try person.does(&.{});
     }
     try std.testing.expectEqual([2]u32{ 2, 3 }, Watched.counts);

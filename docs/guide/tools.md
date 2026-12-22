@@ -2,9 +2,9 @@
 
 ## Tests without a screen
 
-`gpuzi.HeadlessApp` is an app without a window. A test gives it a script of what happens, and looks at the
-result. Everything between the input and the drawing is the same code as in a real window. It needs neither a
-desktop nor a graphics card, and its time is the one of the script, so a test never waits.
+`gpuzi.testing.HeadlessApp` is an app without a window. A test gives it a script of what happens, and looks at
+the result. Everything between the input and the drawing is the same code as in a real window. It needs
+neither a desktop nor a graphics card, and its time is the one of the script, so a test never waits.
 
 <!-- from examples/guide/hello/src/main.zig -->
 ```zig
@@ -12,9 +12,9 @@ test "hello: it draws its five letters" {
     const gpa = std.testing.allocator;
     var ui: gpuzi.Ui = try .init(gpa, .{ .entities = &.{.of(Hello, 1)} });
     defer ui.deinit(gpa);
-    ui.show(try ui.store.create(Hello, .{}));
+    ui.show(try ui.create(Hello, .{}));
 
-    var app: gpuzi.HeadlessApp = try .init(gpa, .{});
+    var app: gpuzi.testing.HeadlessApp = try .init(gpa, .{});
     defer app.deinit(gpa);
     try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 } });
     var letters: u32 = 0;
@@ -23,7 +23,7 @@ test "hello: it draws its five letters" {
 }
 ```
 
-A script is a list of `gpuzi.Moment`. Each one has a time and, if something happens, an event. When you
+A script is a list of `gpuzi.testing.Moment`. Each one has a time and, if something happens, an event. When you
 write one, remember this:
 
 - An event is drawn only in a later moment. Put some empty ones after each event.
@@ -88,8 +88,7 @@ test "work: the page shows what the thread says, which here is a script" {
 }
 ```
 
-A test may also use the store directly. `ui.store.dispatch(entity.on(.name))` runs a handler, and
-`ui.store.read(entity).?.state` is what came of it.
+`ui.read(entity).?.state` is what came of it, for what is not seen in the window.
 
 The fonts are those of the computer, so do not test exact sizes of texts. If you need them, bring a font
 with `FontFamily.bytes`.
@@ -149,12 +148,12 @@ pub fn main(init: std.process.Init) !void {
         .reload = .{ .path = "zig-out/lib/libviews.so" },
     });
     defer ui.deinit(init.gpa);
-    ui.show(try ui.store.create(views.Page, .{}));
+    ui.show(try ui.create(views.Page, .{}));
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Reload", .app_id = "org.example.reload" });
+    try app.init(init.gpa, .{ .title = "Reload", .app_id = "org.example.reload" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 ```
 

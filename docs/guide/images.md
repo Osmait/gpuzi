@@ -35,21 +35,17 @@ An image takes four bytes for each pixel that is kept. An SVG takes none of thos
 ```zig
 fn show_page(ui: *gpuzi.Ui, photo: ?[]const u8) !void {
     var state: @FieldType(Page, "state") = .{
-        .mark = try ui.load_image(mark),
-        .star = try ui.load_image(star),
+        .mark = (try ui.load_image(mark)).image,
+        .star = (try ui.load_image(star)).image,
     };
-    if (photo) |bytes| {
-        const image = try ui.load_image(bytes);
-        const size = ui.images.size_of(image).?;
-        state.photo = .{ .image = image, .width = size[0], .height = size[1] };
-    }
-    ui.show(try ui.store.create(Page, .{ .state = state }));
+    if (photo) |bytes| state.photo = try ui.load_image(bytes);
+    ui.show(try ui.create(Page, .{ .state = state }));
 }
 ```
 
-`Ui.load_image` returns the image or an error, for a file that is wrong, too large, or of a kind that gpuzi
-does not read. In a handler, `context.load_image` returns null instead, or the image with its width and
-height. An image stays until `context.forget_image`.
+`ui.load_image` returns the image or an error, for a file that is wrong, too large, or of a kind that gpuzi
+does not read. With the image come its width and its height. `context.load_image` is the same in a handler.
+An image stays until `context.forget_image`.
 
 **An image is stretched to its box.** The box does not know the size of the image, so you give both sides:
 

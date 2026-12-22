@@ -83,7 +83,7 @@ const Shelf = struct {
         state.files_count = 0;
         state.news = .files;
         var used: u32 = 0;
-        var paths = context.dropped_paths();
+        var paths = context.told_paths();
         while (paths.next()) |path| {
             if (state.files_count == files_max or path.len > state.paths.len - used) {
                 state.news = .some_files;
@@ -126,9 +126,10 @@ const Shelf = struct {
         context.notify();
     }
 
-    pub fn pasted(shelf: *Shelf, context: *Context) void {
+    pub fn pasted(shelf: *Shelf, context: *Context, _: gpuzi.PasteAnswer) void {
         if (shelf.state.picture) |old| context.forget_image(old.image);
-        shelf.state.picture = context.load_image(context.told());
+        // Without a picture there are no bytes, which are no image either.
+        shelf.state.picture = context.load_image(context.told()) catch null;
         shelf.state.news = if (shelf.state.picture != null) .pasted else .not_pasted;
         context.notify();
     }
@@ -214,17 +215,16 @@ pub fn main(init: std.process.Init) !void {
         },
     });
     defer ui.deinit(init.gpa);
-    const store = &ui.store;
-    const shelf = try store.create(Shelf, .{ .state = .{
-        .paste = try store.create(gpuzi.Button, .{ .data = .{ .label = "Paste" } }),
-        .copy = try store.create(gpuzi.Button, .{ .data = .{ .label = "Copy" } }),
+    const shelf = try ui.create(Shelf, .{ .state = .{
+        .paste = try ui.create(gpuzi.Button, .{ .data = .{ .label = "Paste" } }),
+        .copy = try ui.create(gpuzi.Button, .{ .data = .{ .label = "Copy" } }),
     } });
-    const state = &store.read(shelf).?.state;
+    const state = &ui.read(shelf).?.state;
     for ([_]gpuzi.Entity(gpuzi.Button){ state.paste, state.copy }, [_]gpuzi.Handler{
         shelf.on(.paste),
         shelf.on(.copy),
     }) |entity, handler| {
-        var button = store.lease(entity).?;
+        var button = ui.lease(entity).?;
         defer button.release();
         button.value.state.on_press = handler;
     }
@@ -239,8 +239,8 @@ pub fn main(init: std.process.Init) !void {
         .limits = .{ .clipboard_picture_bytes_max = file_bytes_max },
         .validation = validation,
         .complaints = &complaints,
-    });
-    const result = app.run(ui.view());
+    }, ui.view());
+    const result = app.run();
     app.deinit();
     try result;
     if (complaints > 0) return error.ValidationComplained;

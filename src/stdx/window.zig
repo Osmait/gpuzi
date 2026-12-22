@@ -58,13 +58,16 @@ pub const WindowEdge = enum {
     bottom_right,
 };
 
+/// In units of the app, which are pixels only at scale 1.
+pub const Size = struct { width: u32, height: u32 };
+
 /// What an app asks of the desktop for one of its windows. The desktop may not do it: a tiling one
 /// does not minimize, for example. What it did is seen in `WindowState`.
 pub const WindowCommand = union(enum) {
     /// It is copied, and cut after 255 bytes.
     title: [:0]const u8,
     /// In units of the app. Zero for no limit.
-    size_min: [2]u32,
+    size_min: Size,
     minimize,
     maximize: bool,
     full_screen: bool,

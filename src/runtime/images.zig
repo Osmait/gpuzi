@@ -105,18 +105,8 @@ pub const Images = struct {
         drawn_side_max: u32 = 256,
     };
 
-    pub const Error = png.Error || error{
-        /// It is text with tags, and the first one is not of an SVG.
-        NotSvg,
-        /// Their room, or how many there may be, was used up.
-        ImagesFull,
-    };
-
-    pub const PixelsError = error{
-        ImagesFull,
-        /// Not as many bytes as the width and the height say, or no pixels at all.
-        WrongSize,
-    };
+    pub const Error = core.ImageError;
+    pub const PixelsError = core.PixelsError;
 
     const Entry = struct {
         width: u32 = 0,
@@ -285,7 +275,8 @@ pub const Images = struct {
     /// Keeps the image of a PNG, a JPEG, a WebP, a GIF or an SVG file until it is forgotten.
     pub fn load(images: *Images, bytes: []const u8) Error!core.Image {
         if (photo.is_likely(bytes)) {
-            if (try scene.Movie.init(bytes)) |movie| return images.load_moving(bytes, movie);
+            const moving = scene.Movie.init(bytes) catch |failure| return known(failure);
+            if (moving) |movie| return images.load_moving(bytes, movie);
             return images.load_photo(bytes);
         }
         return if (svg.is_likely(bytes)) images.load_svg(bytes) else images.load_png(bytes);
@@ -311,6 +302,7 @@ pub const Images = struct {
         return switch (failure) {
             // Whoever asks looked at its first bytes.
             error.NotPhoto => unreachable,
+            error.NoRoom => error.ImagesFull,
             else => |other| other,
         };
     }
@@ -343,7 +335,10 @@ pub const Images = struct {
         const size = moving.movie.canvas_size();
         const file = place[2 * size ..];
         assert(file.len == moving.file_size);
-        return moving.movie.step(file, place[0..size], place[size..][0..size], images.room);
+        const before = place[size..][0..size];
+        return moving.movie.step(file, place[0..size], before, images.room) catch |failure| {
+            return known(failure);
+        };
     }
 
     /// When the images that were painted since the last time want to be painted again.
@@ -385,6 +380,7 @@ pub const Images = struct {
         var words: svg.Words = .{ .all = images.drawings[images.drawings_used..] };
         const size = svg.read(bytes, &words) catch |failure| switch (failure) {
             error.NoRoom => return error.ImagesFull,
+            error.NotSvg => return error.NotAnImage,
             else => |other| return other,
         };
         const offset = images.drawings_used;
@@ -399,7 +395,7 @@ pub const Images = struct {
     }
 
     fn load_png(images: *Images, bytes: []const u8) Error!core.Image {
-        const header = try png.read_header(bytes);
+        const header = png.read_header(bytes) catch |failure| return known_png(failure);
         const slot = images.free_slot() orelse return error.ImagesFull;
         if (bytes.len > images.file_size_max) return error.ImagesFull;
         const size = png.pixels_size(header);
@@ -408,9 +404,20 @@ pub const Images = struct {
         // The limits keep room for any file that fits them.
         assert(room_size <= images.room.len);
         const pixels = images.pixels[images.pixels_used..][0..size];
-        _ = try png.decode(bytes, images.room[0..room_size], pixels);
+        _ = png.decode(bytes, images.room[0..room_size], pixels) catch |failure| {
+            return known_png(failure);
+        };
         png.premultiply(pixels);
         return images.keep_pixels(slot, header.width, header.height);
+    }
+
+    fn known_png(failure: png.Error) Error {
+        return switch (failure) {
+            // The last kind that is tried.
+            error.NotPng => error.NotAnImage,
+            error.NoRoom => error.ImagesFull,
+            else => |other| other,
+        };
     }
 
     /// They are already in their place, after those of all the others.
@@ -451,6 +458,13 @@ pub const Images = struct {
     pub fn size_of(images: *const Images, image: core.Image) ?[2]u32 {
         const entry = images.find(image) orelse return null;
         return .{ entry.width, entry.height };
+    }
+
+    /// With its own size.
+    pub fn load_with_size(images: *Images, bytes: []const u8) Error!core.LoadedImage {
+        const image = try images.load(bytes);
+        const size = images.size_of(image).?;
+        return .{ .image = image, .width = size[0], .height = size[1] };
     }
 
     /// The longest side that an image may have on the screen, and the one of each of its pieces.

@@ -83,12 +83,12 @@ const options: gpuzi.Ui.Options = .{
 pub fn main(init: std.process.Init) !void {
     var ui: gpuzi.Ui = try .init(init.gpa, options);
     defer ui.deinit(init.gpa);
-    ui.show(try ui.store.create(Page, .{}));
+    ui.show(try ui.create(Page, .{}));
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Texts", .app_id = "org.example.texts" });
+    try app.init(init.gpa, .{ .title = "Texts", .app_id = "org.example.texts" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 const Person = @import("person.zig").Person;
@@ -98,7 +98,7 @@ test "texts: a link inside of a text is clicked by itself" {
     const gpa = std.testing.allocator;
     var ui: gpuzi.Ui = try .init(gpa, options);
     defer ui.deinit(gpa);
-    ui.show(try ui.store.create(Page, .{}));
+    ui.show(try ui.create(Page, .{}));
     var person: Person = try .init(gpa, &ui);
     defer person.deinit();
 

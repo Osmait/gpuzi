@@ -13,6 +13,8 @@ const Mistake = enum {
     unknown_handler,
     handler_shape,
     handler_argument,
+    handler_in_another_field,
+    handler_not_given,
     not_a_view,
     change_while_describing,
     unknown_action,
@@ -33,6 +35,10 @@ const Counter = struct {
 
     pub fn reset(counter: *Counter) void {
         counter.state.count = 0;
+    }
+
+    pub fn add(counter: *Counter, _: *Context, amount: u32) void {
+        counter.state.count += amount;
     }
 
     pub fn rename(_: *Counter, _: *Context, _: []const u8) void {}
@@ -68,6 +74,14 @@ export fn make_mistake() void {
         .unknown_handler => _ = counter.on(.incremet),
         .handler_shape => _ = counter.on(.reset),
         .handler_argument => _ = counter.on_with(.rename, "new"),
+        .handler_in_another_field => {
+            const keys: core.Keys = .{ .on_text = counter.on(.increment) };
+            _ = keys;
+        },
+        .handler_not_given => {
+            const element: core.Element = .{ .on_click = counter.on(.add) };
+            _ = element;
+        },
         .not_a_view => _ = counter.view(),
         .change_while_describing => _ = core.Kind.of(Eager, 1),
         .unknown_action => _ = core.shortcuts(Action, .{.{ "ctrl+q", .quitt }}),

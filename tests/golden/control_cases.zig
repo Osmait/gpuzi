@@ -74,38 +74,37 @@ fn controls(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
         .fonts = .{ .source = .{ .context = &nothing, .find = &find, .load = &load } },
     });
     defer ui.deinit(gpa);
-    const store = &ui.store;
-    const select = try store.create(elements.Select, .{
+    const select = try ui.create(elements.Select, .{
         .state = .{ .chosen = 1, .highlighted = 2 },
         .data = .{ .options = &.{ "Low", "Mid", "High" }, .width = 70, .theme = theme },
     });
     // Open, as a click would leave it.
-    const list = try store.create(elements.SelectList, .{
-        .state = .{ .highlighted = 2, .chosen = 1, .pick = select.on_with(.choose, 0) },
+    const list = try ui.create(elements.SelectList, .{
+        .state = .{ .highlighted = 2, .chosen = 1, .pick = select.on(.choose) },
         .data = .{ .options = &.{ "Low", "Mid", "High" }, .width = 70, .theme = theme },
     });
     {
-        var lease = store.lease(select).?;
+        var lease = ui.lease(select).?;
         defer lease.release();
         lease.value.state.list = list;
     }
-    ui.show(try store.create(Window, .{ .state = .{
-        .button = try store.create(elements.Button, .{
+    ui.show(try ui.create(Window, .{ .state = .{
+        .button = try ui.create(elements.Button, .{
             .data = .{ .label = "Save", .theme = theme },
         }),
-        .check_box = try store.create(elements.CheckBox, .{
-            .state = .{ .on = true },
+        .check_box = try ui.create(elements.CheckBox, .{
+            .state = .{ .is_on = true },
             .data = .{ .label = "Wifi", .theme = theme },
         }),
-        .switch_ = try store.create(elements.Switch, .{
-            .state = .{ .on = true },
+        .switch_ = try ui.create(elements.Switch, .{
+            .state = .{ .is_on = true },
             .data = .{ .label = "Dark", .theme = theme },
         }),
-        .radio = try store.create(elements.RadioGroup, .{
+        .radio = try ui.create(elements.RadioGroup, .{
             .state = .{ .chosen = 1 },
             .data = .{ .options = &.{ "One", "Two", "Three" }, .theme = theme },
         }),
-        .slider = try store.create(elements.Slider, .{
+        .slider = try ui.create(elements.Slider, .{
             .state = .{ .value = 30, .min = 0, .max = 100 },
             .data = .{ .width = 60, .theme = theme },
         }),

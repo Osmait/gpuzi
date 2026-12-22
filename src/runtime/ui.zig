@@ -64,10 +64,10 @@ pub const Ui = struct {
     /// What the app hears besides its window. Its functions open and close the channels here.
     sources: platform.Sources,
     /// Who hears each channel and the time of day.
-    listeners: [platform.channels_max]?core.Handler = @splat(null),
-    time_listener: ?core.Handler = null,
+    listeners: [platform.channels_max]?core.HandlerOf(platform.ChannelNews) = @splat(null),
+    time_listener: ?core.HandlerOf(u64) = null,
     /// Who hears what was chosen, for each window.
-    file_listeners: [windows_max]?core.Handler = @splat(null),
+    file_listeners: [windows_max]?core.HandlerOf(stdx.FilesAnswer) = @splat(null),
     notice_listeners: [platform.notices_max]NoticeListener = @splat(.{}),
     /// What the button went down on. Letting it go somewhere else is not a click.
     pressed: ?core.Handler = null,
@@ -137,7 +137,7 @@ pub const Ui = struct {
         ticket: u32 = 0,
         /// The one that shows it, which a press on the notice brings to the front.
         window: u8 = 0,
-        handler: core.Handler = undefined,
+        handler: core.HandlerOf(stdx.NoticeNews) = undefined,
     };
 
     /// To tell two presses that are one gesture.
@@ -258,25 +258,6 @@ pub const Ui = struct {
         ui.* = undefined;
     }
 
-    /// Keeps the image of a PNG, a JPEG, a WebP, a GIF or an SVG file, for `Element.image`, until
-    /// a view forgets it. The file may come from anywhere: a wrong one is an error. One that moves
-    /// does so while it is seen. An SVG is drawn again for every size, and one that asks for more
-    /// than shapes and gradients is `error.Unsupported`.
-    pub fn load_image(ui: *Ui, bytes: []const u8) Images.Error!core.Image {
-        return ui.images.load(bytes);
-    }
-
-    /// The same for pixels that the app made: red, green, blue and alpha, row after row. For
-    /// drawings of its own, such as icons of a few pixels, which a `tint` may color.
-    pub fn load_pixels(
-        ui: *Ui,
-        rgba: []const u8,
-        width: u32,
-        height: u32,
-    ) Images.PixelsError!core.Image {
-        return ui.images.load_rgba(rgba, width, height);
-    }
-
     /// Fills the first window with this entity.
     pub fn show(ui: *Ui, root: anytype) void {
         ui.frame.set_root(root.view());
@@ -294,11 +275,11 @@ pub const Ui = struct {
         return if (ui.others[window - 1]) |*other| other else unreachable;
     }
 
-    /// The public function `name` of `entity` hears that the user closed this window, as
-    /// `fn (*T, *Context(T)) void`. It is not the first one, whose closing ends the app.
-    pub fn tell_closed(ui: *Ui, window: u8, entity: anytype, comptime name: @EnumLiteral()) void {
+    /// `handler` hears that the user closed this window. It is not the first one, whose closing
+    /// ends the app.
+    pub fn hear_closed(ui: *Ui, window: u8, handler: core.Handler) void {
         assert(window > 0);
-        ui.close_listeners[window] = entity.on(name);
+        ui.close_listeners[window] = handler;
     }
 
     /// The frame of the window that is being handled now.
@@ -314,24 +295,18 @@ pub const Ui = struct {
         return &ui.frame;
     }
 
-    /// The public function `name` of `entity` hears what arrives from this channel, as
-    /// `fn (*T, *Context(T), Arrival) void`. The line is in `context.told()`.
-    pub fn listen(
-        ui: *Ui,
-        channel: u8,
-        entity: anytype,
-        comptime name: @EnumLiteral(),
-    ) void {
-        assert(channel < ui.sources.channels.count);
-        ui.listeners[channel] = entity.on_with(name, platform.Arrival.line);
+    /// `handler` hears what arrives from this channel. The line is in `context.told()`.
+    pub fn listen(ui: *Ui, channel: u8, handler: core.HandlerOf(platform.ChannelNews)) void {
+        if (channel >= ui.sources.channels.count) @panic("this channel is not in " ++
+            "`Ui.Options.sources.channels`");
+        ui.listeners[channel] = handler;
     }
 
-    /// The public function `name` of `entity` is told when the minute changes, and once at the
-    /// start, as `fn (*T, *Context(T), u64) void`. The number is the seconds since 1970 where the
-    /// user is.
-    pub fn tell_time(ui: *Ui, entity: anytype, comptime name: @EnumLiteral()) void {
-        assert(ui.sources.tells_time);
-        ui.time_listener = entity.on_with(name, @as(u64, 0));
+    /// `handler` is told when the minute changes, and once at the start, with the seconds since
+    /// 1970 where the user is.
+    pub fn hear_time(ui: *Ui, handler: core.HandlerOf(u64)) void {
+        if (!ui.sources.tells_time) @panic("`Ui.Options.sources.time_of_day` is false");
+        ui.time_listener = handler;
     }
 
     /// For `App.run`. The interface must not move meanwhile.
@@ -342,7 +317,7 @@ pub const Ui = struct {
             .input = &receive,
             .sources = &ui.sources,
             .message = &hear_message,
-            .time_of_day = &hear_time,
+            .time_of_day = &tell_time,
             .desktop = &hear_desktop,
             .timers = .{ .deadline = &deadline, .pass = &pass_time },
             .clipboard = &hear_clipboard,
@@ -359,7 +334,22 @@ pub const Ui = struct {
             .windows = &take_opener,
             .speak = &speak,
             .asked = &do_asked,
+            .window_count = ui.window_count(),
+            .primitives_max = ui.primitives_max(),
         };
+    }
+
+    /// The inspector paints over what the first window has.
+    fn primitives_max(ui: *const Ui) u32 {
+        var count = ui.frame.scene.primitives.len;
+        if (ui.inspector) |inspector| count += inspector.frame.scene.primitives.len;
+        return @intCast(count);
+    }
+
+    fn window_count(ui: *const Ui) u8 {
+        var count: u8 = 1;
+        for (&ui.others) |*other| count += @intFromBool(other.* != null);
+        return count;
     }
 
     fn take_opener(context: *anyopaque, opener: loop_zig.Opener) void {
@@ -435,15 +425,17 @@ pub const Ui = struct {
         return ui.look();
     }
 
-    fn put_caret(ui: *Ui, handler: core.Handler, offset: u32, what: core.Pointed.What) void {
-        var told = handler;
-        const pointed: core.Pointed = .{
+    fn put_caret(
+        ui: *Ui,
+        handler: core.HandlerOf(core.Pointed),
+        offset: u32,
+        what: core.Pointed.What,
+    ) void {
+        _ = ui.store.dispatch(handler.with(.{
             .offset = offset,
             .what = what,
             .extends = what == .drag,
-        };
-        told.argument = @bitCast(pointed);
-        _ = ui.store.dispatch(told);
+        }));
     }
 
     /// Somebody who listens has to be told of the windows again.
@@ -463,13 +455,13 @@ pub const Ui = struct {
                 ui.titles[window] = .of(open.asked.title);
                 const opener = ui.opener orelse continue;
                 const asked = open.asked;
-                const size: platform.Size = .{ .width = asked.width, .height = asked.height };
+                const size = asked.size;
                 const options: loop_zig.WindowOptions = .{
                     .title = asked.title,
                     .size = size,
-                    .dialog = asked.dialog,
+                    .dialog = asked.is_dialog,
                     .title_bar = asked.title_bar,
-                    .size_min = .{ .width = asked.size_min[0], .height = asked.size_min[1] },
+                    .size_min = asked.size_min,
                 };
                 opener.open(opener.context, window, options) catch |failure| {
                     std.log.warn("window {d} did not open: {t}", .{ window, failure });
@@ -743,6 +735,7 @@ pub const Ui = struct {
         ui.store.images = .{
             .context = ui,
             .load = &load_for_view,
+            .load_pixels = &load_pixels,
             .forget = &forget_image,
             .copy = &copy_image,
         };
@@ -805,14 +798,14 @@ pub const Ui = struct {
         return true;
     }
 
-    fn load_for_view(context: *anyopaque, bytes: []const u8) ?core.LoadedImage {
+    fn load_for_view(context: *anyopaque, bytes: []const u8) core.ImageError!core.LoadedImage {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        const image = ui.images.load(bytes) catch |failure| {
-            std.log.warn("an image was not loaded: {t}", .{failure});
-            return null;
-        };
-        const size = ui.images.size_of(image).?;
-        return .{ .image = image, .width = size[0], .height = size[1] };
+        return ui.images.load_with_size(bytes);
+    }
+
+    fn load_pixels(context: *anyopaque, pixels: core.Pixels) core.PixelsError!core.Image {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        return ui.images.load_rgba(pixels.rgba, pixels.width, pixels.height);
     }
 
     fn forget_image(context: *anyopaque, image: core.Image) void {
@@ -836,7 +829,11 @@ pub const Ui = struct {
         return opener.name(opener.context, ui.at);
     }
 
-    fn choose_files(context: *anyopaque, asked: stdx.FilesAsked, listener: core.Handler) void {
+    fn choose_files(
+        context: *anyopaque,
+        asked: stdx.FilesAsked,
+        listener: core.HandlerOf(stdx.FilesAnswer),
+    ) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const desktop = &ui.sources.desktop.?;
         if (!desktop.choose_files(ui.at, ui.name_here(), asked)) return;
@@ -848,7 +845,11 @@ pub const Ui = struct {
         ui.sources.desktop.?.open_link(ui.name_here(), link);
     }
 
-    fn show_notice(context: *anyopaque, notice: stdx.Notice, listener: core.Handler) u32 {
+    fn show_notice(
+        context: *anyopaque,
+        notice: stdx.Notice,
+        listener: core.HandlerOf(stdx.NoticeNews),
+    ) u32 {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const ticket = ui.sources.desktop.?.show_notice(notice);
         // The same one that the desktop forgets when there are too many.
@@ -874,11 +875,10 @@ pub const Ui = struct {
             },
             .files => |files| {
                 if (ui.is_stopped()) return .same;
-                var listener = ui.file_listeners[files.window] orelse return .same;
+                const listener = ui.file_listeners[files.window] orelse return .same;
                 ui.file_listeners[files.window] = null;
-                listener.argument = @backingInt(files.answer);
                 ui.at = files.window;
-                _ = ui.store.dispatch_told(listener, files.paths);
+                _ = ui.store.dispatch_told(listener.with(files.answer), files.paths);
             },
             .notice => |notice| if (!ui.is_stopped()) ui.hear_notice(notice),
         }
@@ -893,8 +893,7 @@ pub const Ui = struct {
         if (news.what == .opened) if (ui.sources.desktop.?.take_token()) |token| {
             ui.control(ui.at, .{ .raise = token });
         };
-        var handler = listener.handler;
-        handler.argument = @bitCast(news);
+        const handler = listener.handler.with(news);
         if (news.what == .closed) listener.* = .{};
         _ = ui.store.dispatch(handler);
     }
@@ -905,10 +904,15 @@ pub const Ui = struct {
             .text => .text,
             .picture => .picture,
         };
-        ui.store.paste(kind, switch (answer.result) {
+        const said: core.PasteAnswer = switch (answer.result) {
+            .text, .picture => .pasted,
+            .nothing, .not_text => .nothing,
+            .too_long => .too_long,
+            .too_slow, .failed => .failed,
+        };
+        ui.store.paste(kind, said, switch (answer.result) {
             .text, .picture => |bytes| bytes,
-            // There is nothing to paste, whatever the reason.
-            else => null,
+            else => "",
         });
         return ui.look();
     }
@@ -1052,19 +1056,17 @@ pub const Ui = struct {
             return ui.look();
         };
         if (ui.is_stopped()) return .same;
-        var listener = ui.listeners[message.channel] orelse return .same;
-        listener.argument = @backingInt(message.what);
+        const listener = ui.listeners[message.channel] orelse return .same;
         // What cannot run is counted there.
-        _ = ui.store.dispatch_told(listener, message.bytes);
+        _ = ui.store.dispatch_told(listener.with(message.what), message.bytes);
         return ui.look();
     }
 
-    fn hear_time(context: *anyopaque, seconds: u64) Reaction {
+    fn tell_time(context: *anyopaque, seconds: u64) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         if (ui.is_stopped()) return .same;
-        var listener = ui.time_listener orelse return .same;
-        listener.argument = seconds;
-        _ = ui.store.dispatch(listener);
+        const listener = ui.time_listener orelse return .same;
+        _ = ui.store.dispatch(listener.with(seconds));
         return ui.look();
     }
 
@@ -1330,9 +1332,7 @@ pub const Ui = struct {
         const found = ui.here().point(id, point.x, point.y) orelse return;
         var pointed = given;
         pointed.offset = found.offset;
-        var handler = found.handler;
-        handler.argument = @bitCast(pointed);
-        _ = ui.store.dispatch(handler);
+        _ = ui.store.dispatch(found.handler.with(pointed));
     }
 
     /// Whether the press was outside of the views that float, which were told.

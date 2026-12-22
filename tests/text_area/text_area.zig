@@ -301,7 +301,7 @@ const Case = struct {
             .entities = &.{ .of(Page, 1), .of(elements.TextArea, 1) },
             .limits = .{ .nodes = 8, .text_size = 1024, .glyphs = 1024, .keys = 4, .scrolls = 2 },
         });
-        case.ui.frame.text_maker = case.letters.maker();
+        case.ui.inner.frame.text_maker = case.letters.maker();
         const made: elements.TextArea = try .init(allocator, .{
             .bytes_max = bytes_max,
             .text = .{ .size = 10, .line_height = 1 },
@@ -310,10 +310,10 @@ const Case = struct {
                 .height = .{ .points = rows_seen * row_height },
             } },
         });
-        case.area = try case.ui.store.create(elements.TextArea, made);
-        const page = try case.ui.store.create(Page, .{ .state = .{ .area = case.area } });
+        case.area = try case.ui.create(elements.TextArea, made);
+        const page = try case.ui.create(Page, .{ .state = .{ .area = case.area } });
         case.ui.show(page);
-        case.ui.store.ask_focus(case.area, elements.TextArea.key);
+        case.ui.ask_focus(case.area, elements.TextArea.key);
         case.app = try .init(allocator, .{ .size = .{ .width = 100, .height = 60 } });
     }
 
@@ -373,12 +373,12 @@ const Case = struct {
     }
 
     fn editor(case: *const Case) *const elements.Editor {
-        return &case.ui.store.read(case.area).?.data.editor;
+        return &case.ui.read(case.area).?.data.editor;
     }
 
     fn scrolled(case: *const Case) f64 {
         const id: core.ElementId = .{ .view = case.area.handle, .key = elements.TextArea.box_key };
-        return case.ui.frame.tree.scrolls.find(id).?.down.offset;
+        return case.ui.inner.frame.tree.scrolls.find(id).?.down.offset;
     }
 };
 

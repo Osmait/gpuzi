@@ -21,10 +21,8 @@ const Page = struct {
     state: struct {
         mark: gpuzi.Image,
         star: gpuzi.Image,
-        photo: ?Photo = null,
+        photo: ?gpuzi.LoadedImage = null,
     },
-
-    const Photo = struct { image: gpuzi.Image, width: u32, height: u32 };
 
     pub fn describe(page: *const Page, _: *const Context, builder: *gpuzi.Builder) !void {
         try builder.open(.{ .style = .{ .padding = .all(24), .gap = 16, .align_items = .start } });
@@ -76,15 +74,11 @@ const options: gpuzi.Ui.Options = .{
 
 fn show_page(ui: *gpuzi.Ui, photo: ?[]const u8) !void {
     var state: @FieldType(Page, "state") = .{
-        .mark = try ui.load_image(mark),
-        .star = try ui.load_image(star),
+        .mark = (try ui.load_image(mark)).image,
+        .star = (try ui.load_image(star)).image,
     };
-    if (photo) |bytes| {
-        const image = try ui.load_image(bytes);
-        const size = ui.images.size_of(image).?;
-        state.photo = .{ .image = image, .width = size[0], .height = size[1] };
-    }
-    ui.show(try ui.store.create(Page, .{ .state = state }));
+    if (photo) |bytes| state.photo = try ui.load_image(bytes);
+    ui.show(try ui.create(Page, .{ .state = state }));
 }
 
 /// guide-pictures [PHOTO]
@@ -102,9 +96,9 @@ pub fn main(init: std.process.Init) !void {
     try show_page(&ui, photo);
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Pictures", .app_id = "org.example.pictures" });
+    try app.init(init.gpa, .{ .title = "Pictures", .app_id = "org.example.pictures" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 const Person = @import("person.zig").Person;

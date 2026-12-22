@@ -5,12 +5,12 @@ const std = @import("std");
 const gpuzi = @import("gpuzi");
 
 /// What a window hears, such as an input, or a line from another program.
-const Event = std.meta.Child(@FieldType(gpuzi.Moment, "event"));
+const Event = std.meta.Child(@FieldType(gpuzi.testing.Moment, "event"));
 
 pub const Person = struct {
     gpa: std.mem.Allocator,
     ui: *gpuzi.Ui,
-    app: gpuzi.HeadlessApp,
+    app: gpuzi.testing.HeadlessApp,
     now_ns: u64 = 0,
 
     /// The interface must not move from here on.
@@ -27,8 +27,8 @@ pub const Person = struct {
 
     /// Each run is a window of its own, which has the focus only after `focus_gained`. Each input
     /// has a few empty moments after it: in one of them the app draws what changed.
-    pub fn does(person: *Person, inputs: []const gpuzi.Input) !void {
-        var moments: [256]gpuzi.Moment = undefined;
+    pub fn does(person: *Person, inputs: []const gpuzi.testing.Input) !void {
+        var moments: [256]gpuzi.testing.Moment = undefined;
         var count: u32 = 0;
         for (0..inputs.len + 1) |index| {
             // With an empty one the app learns what time it is, before any timer.
@@ -57,7 +57,7 @@ pub const Person = struct {
         try person.app.run(person.ui.view(), &.{ start, moment, later, person.after(1, null) });
     }
 
-    fn after(person: *Person, milliseconds: u64, input: ?gpuzi.Input) gpuzi.Moment {
+    fn after(person: *Person, milliseconds: u64, input: ?gpuzi.testing.Input) gpuzi.testing.Moment {
         person.now_ns += milliseconds * std.time.ns_per_ms;
         const event = input orelse return .{ .time_ns = person.now_ns };
         return .{ .time_ns = person.now_ns, .event = .{ .input = event } };
@@ -68,7 +68,7 @@ pub const Person = struct {
         try person.clicks_with(.left, name);
     }
 
-    pub fn clicks_with(person: *Person, button: gpuzi.MouseButton, name: []const u8) !void {
+    pub fn clicks_with(person: *Person, button: gpuzi.testing.MouseButton, name: []const u8) !void {
         const place = person.find(name) orelse return error.NotSeen;
         try person.does(&.{
             .{ .pointer_entered = .{
@@ -89,17 +89,17 @@ pub const Person = struct {
     }
 
     pub fn presses(person: *Person, comptime stroke: []const u8) !void {
-        const key: gpuzi.Key = @fromBackingInt(1);
+        const key: gpuzi.testing.Key = @fromBackingInt(1);
         try person.does(&.{
-            .{ .key_pressed = .{ .key = key, .stroke = gpuzi.stroke(stroke) } },
+            .{ .key_pressed = .{ .key = key, .stroke = gpuzi.testing.stroke(stroke) } },
             .{ .key_released = key },
         });
     }
 
     pub fn writes(person: *Person, text: []const u8) !void {
-        const key: gpuzi.Key = @fromBackingInt(1);
+        const key: gpuzi.testing.Key = @fromBackingInt(1);
         for (text) |letter| try person.does(&.{
-            .{ .key_pressed = .{ .key = key, .text = gpuzi.KeyText.of(&.{letter}).? } },
+            .{ .key_pressed = .{ .key = key, .text = gpuzi.testing.KeyText.of(&.{letter}).? } },
             .{ .key_released = key },
         });
     }
@@ -110,7 +110,7 @@ pub const Person = struct {
 
     /// Goes through the window as a screen reader does, from the outside in.
     pub fn find(person: *Person, name: []const u8) ?gpuzi.Rect {
-        const reading = person.ui.read(0) orelse return null;
+        const reading = person.ui.reading(0) orelse return null;
         var waiting: [1_024]@TypeOf(reading.window()) = undefined;
         waiting[0] = reading.window();
         var count: u32 = 1;

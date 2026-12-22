@@ -94,7 +94,13 @@ const Bench = struct {
 
     fn view(bench: *Bench) runtime.View {
         // Without `input`: the mouse of whoever measures would be work that nobody asked for.
-        return .{ .context = bench, .draw = &draw, .outcome = &hear, .start = &start };
+        return .{
+            .context = bench,
+            .draw = &draw,
+            .outcome = &hear,
+            .start = &start,
+            .primitives_max = bench.ui.view().primitives_max,
+        };
     }
 
     fn draw(
@@ -152,7 +158,7 @@ const Bench = struct {
             } }),
             .row => {
                 {
-                    var lease = bench.ui.store.lease(bench.page).?;
+                    var lease = bench.ui.lease(bench.page).?;
                     defer lease.release();
                     lease.value.state.chosen = triangle(count, rows_count - 1);
                     if (!lease.value.state.is_whole) {
@@ -279,29 +285,22 @@ pub fn main(init: std.process.Init) !void {
         .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
     });
     defer ui.deinit(init.gpa);
-    const field = try ui.store.create(Field, try .init(init.gpa, .{
+    const field = try ui.create(Field, try .init(init.gpa, .{
         .text = .{ .size = 16, .color = white },
         .caret_color = white,
     }));
     {
-        var lease = ui.store.lease(field).?;
+        var lease = ui.lease(field).?;
         defer lease.release();
         const text = "what somebody looks for in a list of three thousand rows";
         try lease.value.set_text(&lease.context, text);
     }
-    const page = try ui.store.create(Page, .{
+    const page = try ui.create(Page, .{
         .state = .{ .field = field, .is_whole = arguments.is_whole },
     });
     ui.show(page);
-    ui.store.ask_focus(field, Field.key);
+    ui.ask_focus(field, Field.key);
     var app: runtime.App = undefined;
-    try app.init(init.gpa, .{
-        .title = "gpuzi frames",
-        .app_id = "dev.gpuzi.frames",
-        .on_frame = &on_frame,
-        // From edge to edge, over everything else.
-        .layer = .{ .size = .{ .width = 0, .height = 0 }, .depth = .overlay, .reserved = null },
-    });
     var bench: Bench = .{
         .app = &app,
         .ui = &ui,
@@ -310,7 +309,14 @@ pub fn main(init: std.process.Init) !void {
         .warmup_ns = arguments.warmup * std.time.ns_per_s,
         .seconds_ns = arguments.seconds * std.time.ns_per_s,
     };
-    const result = app.run(bench.view());
+    try app.init(init.gpa, .{
+        .title = "gpuzi frames",
+        .app_id = "dev.gpuzi.frames",
+        .on_frame = &on_frame,
+        // From edge to edge, over everything else.
+        .layer = .{ .size = .{ .width = 0, .height = 0 }, .depth = .overlay, .reserved = null },
+    }, bench.view());
+    const result = app.run();
     app.deinit();
     try result;
     if (bench.is_resized) return error.SizeChangedWhileMeasuring;

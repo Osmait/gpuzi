@@ -43,31 +43,33 @@ pub fn main(init: std.process.Init) !void {
         .fonts = .{ .families = &.{.{ .name = "sans", .bytes = @embedFile("font.ttf") }} },
     });
     defer ui.deinit(init.gpa);
-    const counter = try ui.store.create(Counter, .{});
+    const counter = try ui.create(Counter, .{});
     ui.show(counter);
     if (is_check) return check(init.gpa, &ui, counter);
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Counter", .app_id = "org.example.counter" });
+    try app.init(init.gpa, .{ .title = "Counter", .app_id = "org.example.counter" }, ui.view());
     defer app.deinit();
-    try app.run(ui.view());
+    try app.run();
 }
 
 fn check(gpa: std.mem.Allocator, ui: *gpuzi.Ui, counter: gpuzi.Entity(Counter)) !void {
-    var app: gpuzi.HeadlessApp = try .init(gpa, .{ .size = .{ .width = 300, .height = 100 } });
+    var app: gpuzi.testing.HeadlessApp = try .init(gpa, .{
+        .size = .{ .width = 300, .height = 100 },
+    });
     defer app.deinit(gpa);
-    const quiet: gpuzi.Moment = .{ .time_ns = 1 };
+    const quiet: gpuzi.testing.Moment = .{ .time_ns = 1 };
     const enter = happens(.{ .pointer_entered = .{ .x = 30, .y = 20 } });
     const press = happens(.{ .button_pressed = .left });
     const release = happens(.{ .button_released = .left });
     try app.run(ui.view(), &.{ quiet, quiet, enter, press, release, press, release, quiet, quiet });
-    if (ui.store.read(counter).?.state.count != 2) return error.ClicksWereLost;
+    if (ui.read(counter).?.state.count != 2) return error.ClicksWereLost;
     // The box, and the eight letters of "Pressed 2" that can be seen.
     var letters_count: u32 = 0;
     for (app.shown()) |primitive| letters_count += @intFromBool(primitive.kind == .letter);
     if (letters_count != 8) return error.WrongText;
 }
 
-fn happens(input: gpuzi.Input) gpuzi.Moment {
+fn happens(input: gpuzi.testing.Input) gpuzi.testing.Moment {
     return .{ .time_ns = 1, .event = .{ .input = input } };
 }

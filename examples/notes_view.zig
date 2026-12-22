@@ -205,22 +205,22 @@ pub const Notes = struct {
             .new => {
                 if (!book.add("")) return;
                 notes.show_chosen(context);
-                context.store.ask_focus(area, gpuzi.TextArea.key);
+                context.ask_focus_of(area, gpuzi.TextArea.key);
             },
             .duplicate => if (book.add(book.chosen_text())) notes.show_chosen(context),
             .delete => {
                 book.remove_chosen();
                 notes.show_chosen(context);
             },
-            .write => context.store.ask_focus(area, gpuzi.TextArea.key),
-            .list => context.store.ask_focus(notes.state.list, NoteList.list_key),
+            .write => context.ask_focus_of(area, gpuzi.TextArea.key),
+            .list => context.ask_focus_of(notes.state.list, NoteList.list_key),
             .close => context.ask_window(.close),
             .bold => notes.surround(context, "**"),
             .italic => notes.surround(context, "_"),
             .code => notes.surround(context, "`"),
             .struck => notes.surround(context, "~~"),
             .heading => {
-                context.store.ask_focus(area, gpuzi.TextArea.key);
+                context.ask_focus_of(area, gpuzi.TextArea.key);
                 var lease = context.lease(area).?;
                 defer lease.release();
                 lease.value.act(&lease.context, .start);
@@ -240,7 +240,7 @@ pub const Notes = struct {
 
     /// Whoever presses a button goes on writing.
     fn surround(notes: *Notes, context: *Context, mark: []const u8) void {
-        context.store.ask_focus(notes.state.area, gpuzi.TextArea.key);
+        context.ask_focus_of(notes.state.area, gpuzi.TextArea.key);
         var area = context.lease(notes.state.area).?;
         defer area.release();
         // A full note stays as it is.
@@ -386,13 +386,12 @@ pub const Notes = struct {
 };
 
 /// The editor with some notes in it, the first one chosen. `ui` frees everything when it ends.
-pub fn create(
+pub fn create_notes(
     ui: *gpuzi.Ui,
     allocator: std.mem.Allocator,
     room: Room,
     given: []const []const u8,
 ) !gpuzi.Entity(Notes) {
-    const store = &ui.store;
     const book = try allocator.create(Book);
     errdefer allocator.destroy(book);
     book.* = try .init(allocator, room.notes_max, room.note_bytes_max);
@@ -402,25 +401,25 @@ pub fn create(
         index -= 1;
         if (!book.add(given[index])) return error.TooManyNotes;
     }
-    const list = try store.create(NoteList, .{ .data = .{ .book = book, .theme = theme } });
+    const list = try ui.create(NoteList, .{ .data = .{ .book = book, .theme = theme } });
     const area = try create_area(ui, allocator, room.note_bytes_max);
     var tips: [buttons.len]gpuzi.Entity(gpuzi.Tooltip) = undefined;
     var icons: [buttons.len]gpuzi.Entity(IconButton) = undefined;
     for (buttons, &tips, &icons) |button, *tip, *icon| {
-        icon.* = try store.create(IconButton, .{ .data = .{
-            .image = try ui.load_image(button.svg),
+        icon.* = try ui.create(IconButton, .{ .data = .{
+            .image = (try ui.load_image(button.svg)).image,
             .name = button.label,
             .theme = theme,
         } });
-        tip.* = try store.create(gpuzi.Tooltip, .{ .data = .{
+        tip.* = try ui.create(gpuzi.Tooltip, .{ .data = .{
             .content = icon.view(),
             .text = button.label,
             .theme = theme,
         } });
     }
-    const notes = try store.create(Notes, .{
+    const notes = try ui.create(Notes, .{
         .state = .{
-            .title_bar = try store.create(gpuzi.TitleBar, .{
+            .title_bar = try ui.create(gpuzi.TitleBar, .{
                 .data = .{ .title = "Notes", .theme = theme },
             }),
             .file = try create_menu(ui, "File", file_entries),
@@ -428,7 +427,7 @@ pub fn create(
             .view = try create_menu(ui, "View", view_menus[1]),
             .buttons = tips,
             .list = list,
-            .list_menu = try store.create(gpuzi.ContextMenu, .{ .data = .{
+            .list_menu = try ui.create(gpuzi.ContextMenu, .{ .data = .{
                 .content = list.view(),
                 .menu = .{ .entries = note_entries, .theme = theme },
                 .style = .{ .grow = 1 },
@@ -446,7 +445,7 @@ fn create_menu(
     label: []const u8,
     entries: []const gpuzi.MenuEntry,
 ) !gpuzi.Entity(gpuzi.MenuButton) {
-    return ui.store.create(gpuzi.MenuButton, .{
+    return ui.create(gpuzi.MenuButton, .{
         .data = .{ .label = label, .menu = .{ .entries = entries, .theme = theme } },
     });
 }
@@ -474,7 +473,7 @@ fn create_area(
             .scroll = &.{ .thumb = theme.border },
         },
     });
-    return ui.store.create(gpuzi.TextArea, made) catch |failure| {
+    return ui.create(gpuzi.TextArea, made) catch |failure| {
         made.deinit();
         return failure;
     };
@@ -486,28 +485,27 @@ fn tie(
     notes: gpuzi.Entity(Notes),
     icons: [buttons.len]gpuzi.Entity(IconButton),
 ) void {
-    const store = &ui.store;
-    const state = store.read(notes).?.state;
+    const state = ui.read(notes).?.state;
     inline for (.{ state.file, state.format, state.view, state.list_menu }) |opener| {
-        var lease = store.lease(opener).?;
+        var lease = ui.lease(opener).?;
         defer lease.release();
-        lease.value.state.on_choose = notes.on_with(.choose, 0);
+        lease.value.state.on_choose = notes.on(.choose);
     }
     for (icons, buttons) |icon, button| {
-        var lease = store.lease(icon).?;
+        var lease = ui.lease(icon).?;
         defer lease.release();
         lease.value.state.on_press = notes.on_with(.choose, button.command.choice());
     }
-    var list_menu = store.lease(state.list_menu).?;
-    list_menu.value.state.on_press = notes.on(.pressed);
+    var list_menu = ui.lease(state.list_menu).?;
+    list_menu.value.state.on_open = notes.on(.pressed);
     list_menu.release();
-    var list = store.lease(state.list).?;
+    var list = ui.lease(state.list).?;
     list.value.state.on_choose = notes.on(.chosen);
     list.value.state.on_open = notes.on_with(.choose, Command.write.choice());
     list.release();
-    var area = store.lease(state.area).?;
+    var area = ui.lease(state.area).?;
     defer area.release();
     area.value.state.on_change = notes.on(.written);
-    const book = store.read(notes).?.data.book;
+    const book = ui.read(notes).?.data.book;
     area.value.set_text(&area.context, book.chosen_text()) catch unreachable;
 }

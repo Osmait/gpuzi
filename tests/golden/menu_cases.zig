@@ -23,7 +23,7 @@ const more: []const elements.MenuEntry = &.{
 };
 const entries: []const elements.MenuEntry = &.{
     .{ .item = .{ .label = "New", .choice = 2, .shortcut = "^N" } },
-    .{ .item = .{ .label = "Open", .choice = 3, .enabled = false } },
+    .{ .item = .{ .label = "Open", .choice = 3, .is_enabled = false } },
     .separator,
     .{ .submenu = .{ .label = "More", .entries = more } },
     .{ .item = .{ .label = "Wrap", .choice = 4, .is_checked = true } },
@@ -72,23 +72,22 @@ fn menus(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
         } },
     });
     defer ui.deinit(gpa);
-    const store = &ui.store;
-    const file = try store.create(elements.MenuButton, .{ .data = .{
+    const file = try ui.create(elements.MenuButton, .{ .data = .{
         .label = "File",
         .menu = .{ .entries = entries, .width_min = 70, .theme = theme },
     } });
-    const inner = try store.create(elements.Menu, .{
+    const inner = try ui.create(elements.Menu, .{
         .state = .{
             .depth = 1,
-            .choose = file.on(.open),
+            .choose = file.on(.open).ignoring(u32),
             .done = file.on(.close),
             .back = file.on(.close),
         },
         .data = .{ .entries = more, .width_min = 50, .theme = theme },
     });
-    const outer = try store.create(elements.Menu, .{
+    const outer = try ui.create(elements.Menu, .{
         .state = .{
-            .choose = file.on(.open),
+            .choose = file.on(.open).ignoring(u32),
             .done = file.on(.close),
             .back = file.on(.close),
             .child = inner,
@@ -97,15 +96,15 @@ fn menus(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
         .data = .{ .entries = entries, .width_min = 70, .theme = theme },
     });
     {
-        var lease = store.lease(file).?;
+        var lease = ui.lease(file).?;
         defer lease.release();
         lease.value.state.opened = .{ .menu = outer, .focus = null };
     }
-    const go = try store.create(elements.Button, .{ .data = .{ .label = "Go", .theme = theme } });
-    ui.show(try store.create(Window, .{ .state = .{
+    const go = try ui.create(elements.Button, .{ .data = .{ .label = "Go", .theme = theme } });
+    ui.show(try ui.create(Window, .{ .state = .{
         .file = file,
-        .tooltip = try store.create(elements.Tooltip, .{
-            .state = .{ .bubble = try store.create(elements.TooltipText, .{
+        .tooltip = try ui.create(elements.Tooltip, .{
+            .state = .{ .bubble = try ui.create(elements.TooltipText, .{
                 .data = .{ .text = "Goes there", .theme = theme },
             }) },
             .data = .{ .content = go.view(), .text = "Goes there", .theme = theme },
@@ -144,9 +143,9 @@ fn title_bar(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     defer ui.deinit(gpa);
     const long: elements.TitleBar.Data = .{ .title = "Notes of today", .theme = theme };
     const short: elements.TitleBar.Data = .{ .title = "Ask", .theme = theme };
-    ui.show(try ui.store.create(Framed, .{ .state = .{ .bars = .{
-        try ui.store.create(elements.TitleBar, .{ .data = long }),
-        try ui.store.create(elements.TitleBar, .{
+    ui.show(try ui.create(Framed, .{ .state = .{ .bars = .{
+        try ui.create(elements.TitleBar, .{ .data = long }),
+        try ui.create(elements.TitleBar, .{
             .state = .{ .only_closes = true },
             .data = short,
         }),

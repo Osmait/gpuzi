@@ -42,7 +42,7 @@ const Diary = struct {
         diary.note(context, "c");
     }
 
-    pub fn hear(diary: *Diary, context: *Context, what: platform.Arrival) void {
+    pub fn hear(diary: *Diary, context: *Context, what: platform.ChannelNews) void {
         switch (what) {
             .line => diary.note(context, context.told()),
             .lost => diary.note(context, "?"),
@@ -90,8 +90,8 @@ pub const Desk = struct {
         const data: @FieldType(Diary, "data") = .{ .channels = &desk.ui.sources.channels };
         desk.diary = try desk.ui.store.create(Diary, .{ .data = data });
         desk.ui.show(desk.diary);
-        desk.ui.listen(0, desk.diary, .hear);
-        desk.ui.tell_time(desk.diary, .tell_time);
+        desk.ui.listen(0, desk.diary.on(.hear));
+        desk.ui.hear_time(desk.diary.on(.tell_time));
     }
 
     pub fn deinit(desk: *Desk) void {
@@ -113,7 +113,7 @@ fn at(time_ns: u64, event: ?platform.Event) platform.Moment {
     return .{ .time_ns = time_ns, .event = event };
 }
 
-fn message(what: platform.Arrival, bytes: []const u8) platform.Event {
+fn message(what: platform.ChannelNews, bytes: []const u8) platform.Event {
     return .{ .message = .{ .channel = 0, .what = what, .bytes = bytes } };
 }
 

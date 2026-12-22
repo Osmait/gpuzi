@@ -12,17 +12,17 @@ pub fn replay(init: std.process.Init, path: []const u8) !void {
     const arena = init.arena.allocator();
     const limit: std.Io.Limit = .limited(bytes_max + 1);
     const bytes = try std.Io.Dir.cwd().readFileAlloc(init.io, path, arena, limit);
-    const loaded: gpuzi.Loaded = try .load(bytes);
+    const loaded: gpuzi.testing.Loaded = try .load(bytes);
     const tool = try arena.create(Tool);
     try tool.init(init.gpa, .{});
     defer tool.deinit(init.gpa);
-    var app: gpuzi.HeadlessApp = try .init(init.gpa, .{});
+    var app: gpuzi.testing.HeadlessApp = try .init(init.gpa, .{});
     defer app.deinit(init.gpa);
     try app.replay(tool.ui.view(), loaded);
-    const state = &tool.ui.store.read(tool.search).?.state;
+    const state = &tool.ui.read(tool.search).?.state;
     std.debug.print("{d} frames. Written: \"{s}\". {d} records match, row {d} is chosen", .{
         app.frame_count,
-        tool.ui.store.read(tool.field).?.text(),
+        tool.ui.read(tool.field).?.text(),
         state.matches_count,
         state.selected,
     });
