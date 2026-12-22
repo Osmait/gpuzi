@@ -4,6 +4,7 @@
 
 /// Makes a picture smaller, by the average of what each of its pixels covers.
 pub const resize_picture = @import("pictures.zig").resize;
+pub const PicturePart = @import("pictures.zig").Target.Part;
 pub const PictureSource = @import("pictures.zig").Source;
 pub const PictureTarget = @import("pictures.zig").Target;
 pub const Bidi = @import("bidi.zig").Bidi;

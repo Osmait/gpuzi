@@ -10,6 +10,7 @@ const stdx = @import("stdx");
 const text = @import("text");
 const Drawings = @import("drawings.zig").Drawings;
 const Images = @import("images.zig").Images;
+const Part = @import("images.zig").Part;
 const assert = stdx.assert;
 
 /// What tells one drawing of a glyph from another. An image is a picture too, so it says so.
@@ -22,7 +23,9 @@ const Key = packed struct(u128) {
     is_image: bool = false,
     /// Of an image, in pixels.
     height: u32 = 0,
-    _: u28 = 0,
+    /// Which of its pieces, and which frame of one that moves.
+    piece: u12 = 0,
+    frame: u16 = 0,
     /// Set in the keys of `drawings.zig`, which has its own.
     is_drawing: bool = false,
 };
@@ -36,6 +39,8 @@ pub const Sources = struct {
     drawings: ?*Drawings = null,
     /// What the names of the drawings mean, which each window has its own.
     drawn: ?*const core.Drawings = null,
+    /// For the images that move.
+    now_ns: u64 = 0,
 };
 
 /// Adds `source` to `target`, `scale` times larger. True when some letter or image did not arrive
@@ -53,7 +58,10 @@ pub fn paint(
     for (source) |primitive| {
         const glyph = switch (primitive.kind) {
             .named_glyph => painter.glyph(primitive),
-            .named_image => painter.image(primitive),
+            .named_image => {
+                try painter.image(primitive, target);
+                continue;
+            },
             .named_drawing => {
                 try painter.drawing(primitive, target);
                 continue;
@@ -108,41 +116,79 @@ const Painter = struct {
         };
     }
 
-    /// At whole pixels, so that it is not blurred, and no larger than the images allow.
-    fn image(painter: *Painter, primitive: scene.Primitive) ?scene.Glyph {
-        const images = painter.sources.images orelse return null;
+    /// At whole pixels, so that it is not blurred. A large one goes in pieces, and the ones that
+    /// are not seen are not asked for.
+    fn image(
+        painter: *Painter,
+        primitive: scene.Primitive,
+        target: *scene.Scene,
+    ) error{SceneFull}!void {
+        const images = painter.sources.images orelse return;
         const id: core.Image = @fromBackingInt(@intCast(primitive.name));
-        const side_max: f32 = @floatFromInt(images.drawn_side_max);
+        const sides = images.sides_of(id) orelse return;
+        const side_max: f32 = @floatFromInt(sides.most);
         const x = @round(primitive.bounds[0] * painter.scale);
         const y = @round(primitive.bounds[1] * painter.scale);
-        const width = std.math.clamp(@round(primitive.bounds[2] * painter.scale), 1, side_max);
-        const height = std.math.clamp(@round(primitive.bounds[3] * painter.scale), 1, side_max);
-        const key: Key = .{
-            .name = primitive.name,
-            .size = @intFromFloat(width),
-            .step = 0,
-            .is_image = true,
-            .height = @intFromFloat(height),
+        const size: [2]u32 = .{
+            @intFromFloat(std.math.clamp(@round(primitive.bounds[2] * painter.scale), 1, side_max)),
+            @intFromFloat(std.math.clamp(@round(primitive.bounds[3] * painter.scale), 1, side_max)),
         };
-        const entry = painter.glyphs.find(.picture, @bitCast(key)) orelse found: {
-            if (painter.is_full) return null;
-            const bitmap = images.draw(id, key.size, key.height) orelse return null;
-            break :found painter.add(.picture, key, bitmap) orelse return null;
-        };
-        if (entry.is_empty()) return null;
-        return .{
-            .bounds = .{
-                .x = x,
-                .y = y,
-                .width = @floatFromInt(entry.width),
-                .height = @floatFromInt(entry.height),
-            },
-            .source = entry.source(),
-            // Of an image, the color is its tint, and how clear it is.
-            .color = untinted(primitive.color),
-            .is_picture = true,
-            .tint = primitive.color,
-        };
+        const clip = scaled_clip(primitive.clip, painter.scale);
+        const frames = images.show(id, painter.sources.now_ns);
+        const columns = std.math.divCeil(u32, size[0], sides.piece) catch unreachable;
+        const rows = std.math.divCeil(u32, size[1], sides.piece) catch unreachable;
+        for (0..rows * columns) |index| {
+            const left = @as(u32, @intCast(index % columns)) * sides.piece;
+            const top = @as(u32, @intCast(index / columns)) * sides.piece;
+            const part: Part = .{
+                .x = left,
+                .y = top,
+                .width = @min(sides.piece, size[0] - left),
+                .height = @min(sides.piece, size[1] - top),
+            };
+            const bounds: scene.Rect = .{
+                .x = x + @as(f32, @floatFromInt(left)),
+                .y = y + @as(f32, @floatFromInt(top)),
+                .width = @floatFromInt(part.width),
+                .height = @floatFromInt(part.height),
+            };
+            if (scene.Clip.from(bounds).intersect(clip).is_empty()) continue;
+            var key: Key = .{
+                .name = primitive.name,
+                .size = size[0],
+                .step = 0,
+                .is_image = true,
+                .height = size[1],
+                .piece = @intCast(index),
+                .frame = frames[0],
+            };
+            const entry = painter.piece_of(id, key, size, part) orelse before: {
+                // It did not arrive in time. The same piece of the last frame is better than none.
+                key.frame = frames[1];
+                break :before painter.glyphs.find(.picture, @bitCast(key)) orelse continue;
+            };
+            try target.add_glyph_in(.{
+                .bounds = bounds,
+                .source = entry.source(),
+                // Of an image, the color is its tint, and how clear it is.
+                .color = untinted(primitive.color),
+                .is_picture = true,
+                .tint = primitive.color,
+            }, clip);
+        }
+    }
+
+    fn piece_of(
+        painter: *Painter,
+        id: core.Image,
+        key: Key,
+        size: [2]u32,
+        part: Part,
+    ) ?gpu.Glyph {
+        if (painter.glyphs.find(.picture, @bitCast(key))) |entry| return entry;
+        if (painter.is_full) return null;
+        const bitmap = painter.sources.images.?.draw(id, size, part) orelse return null;
+        return painter.add(.picture, key, bitmap);
     }
 
     fn glyph(painter: *Painter, primitive: scene.Primitive) ?scene.Glyph {

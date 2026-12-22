@@ -344,7 +344,15 @@
             } },
         },
         .{ .id = "G9.1", .lock = "c0c6843f", .verification = .{ .attested = .{ .phase = 9 } } },
-        .{ .id = "G10.1", .lock = "7c397849", .verification = .{ .attested = .{ .phase = 10 } } },
+        .{
+            .id = "G10.1",
+            .lock = "7c397849",
+            .verification = .{ .automatic = .{
+                "chat.keyboard_only",
+                "chat.mouse_only",
+                "golden.chat",
+            } },
+        },
         .{ .id = "G11.1", .lock = "03bb9d00", .verification = .{ .attested = .{ .phase = 11 } } },
         .{ .id = "G12.1", .lock = "524965e5", .verification = .{ .attested = .{ .phase = 12 } } },
         .{ .id = "G12.2", .lock = "524965e5", .verification = .{ .attested = .{ .phase = 12 } } },
@@ -431,12 +439,10 @@
             "simulation.strips.same_in_pieces",
             "simulation.strips.strips_apart",
         } } },
-        .{ .id = "U25", .verification = .{ .pending = .{
-            .phase = 10,
-            .checks = .{
-                "golden.photos",
-                "faults.photos",
-            },
+        .{ .id = "U25", .verification = .{ .automatic = .{
+            "golden.photos",
+            "faults.photos",
+            "images.photos",
         } } },
 
         // The open-source project.

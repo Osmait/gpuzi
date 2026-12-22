@@ -113,6 +113,54 @@ const examples_all = [_]struct { name: []const u8, root: []const u8, help: []con
         .root = "examples/shelf.zig",
         .help = "Open the example of phase 9, a place for files and a picture on their way",
     },
+    .{
+        .name = "chat",
+        .root = "examples/chat.zig",
+        .help = "Open the chat of phase 10, with long messages, photos and a chart",
+    },
+};
+
+const measurements_all = [_]struct { name: []const u8, root: []const u8, help: []const u8 }{
+    .{
+        .name = "measure-rows",
+        .root = "tools/measure_rows.zig",
+        .help = "Time the core with a list of 3,000 rows",
+    },
+    .{
+        .name = "measure-text",
+        .root = "tools/measure_text.zig",
+        .help = "Time a window full of text",
+    },
+    .{
+        .name = "measure-typing",
+        .root = "tools/measure_typing.zig",
+        .help = "Time the answer to a key and to the wheel",
+    },
+    .{
+        .name = "measure-frames",
+        .root = "tools/measure_frames.zig",
+        .help = "Time whole frames in a window: -- cursor, row or scroll",
+    },
+    .{
+        .name = "measure-dashboard",
+        .root = "tools/measure_dashboard.zig",
+        .help = "Time the app of gui-bench without a screen: -- 3000 click_menu",
+    },
+    .{
+        .name = "measure-chat",
+        .root = "tools/measure_chat.zig",
+        .help = "Time a chat with 100,000 messages, photos and a chart",
+    },
+    .{
+        .name = "measure-unicode",
+        .root = "tools/measure_unicode.zig",
+        .help = "Time the rules of Unicode with a window full of text",
+    },
+    .{
+        .name = "measure-glyphs",
+        .root = "tools/measure_glyphs.zig",
+        .help = "Time the atlas and the drawing of glyphs: -- fastest",
+    },
 };
 
 fn add_examples(
@@ -750,6 +798,7 @@ const Harness = struct {
         const check = run_here(b, images);
         // PngSuite, read again whenever a file there changes (ADR 0040).
         check.addDirectoryArg(b.path("tests/png_suite"));
+        check.addDirectoryArg(b.path("tests/photos"));
         check.addArg("--ledger");
         harness.record(check.addOutputFileArg("images"));
         b.step("images", "Read image files of every kind, damaged ones and PngSuite")
@@ -807,6 +856,7 @@ const Harness = struct {
     fn add_used_examples(harness: *Harness) void {
         harness.add_used("gallery", "Use the gallery with the keyboard alone and the mouse alone");
         harness.add_used("notes", "Use the notes with the keyboard alone and the mouse alone");
+        harness.add_used("chat", "Use the chat with the keyboard alone and the mouse alone");
     }
 
     fn add_used(harness: *Harness, comptime name: []const u8, help: []const u8) void {
@@ -967,8 +1017,15 @@ const Harness = struct {
             .{ .name = "gpuzi", .module = gpuzi },
         });
         module.addImport("notes_view", notes);
+        // And the chat of phase 10.
+        const chat = harness.create_module(b.path("examples/chat_view.zig"), optimize, &.{
+            .{ .name = "gpuzi", .module = gpuzi },
+        });
+        module.addImport("chat_view", chat);
         const samples = harness.create_module(b.path("tests/svg_samples.zig"), optimize, &.{});
         module.addImport("svg_samples", samples);
+        const photos = harness.create_module(b.path("tests/photo_samples.zig"), optimize, &.{});
+        module.addImport("photo_samples", photos);
         return module;
     }
 
@@ -1116,44 +1173,7 @@ const Harness = struct {
     /// Not a check: how long things take depends on the computer and on what else it does.
     fn add_measurements(harness: *Harness) void {
         const b = harness.b;
-        const tools = [_]struct { name: []const u8, root: []const u8, help: []const u8 }{
-            .{
-                .name = "measure-rows",
-                .root = "tools/measure_rows.zig",
-                .help = "Time the core with a list of 3,000 rows",
-            },
-            .{
-                .name = "measure-text",
-                .root = "tools/measure_text.zig",
-                .help = "Time a window full of text",
-            },
-            .{
-                .name = "measure-typing",
-                .root = "tools/measure_typing.zig",
-                .help = "Time the answer to a key and to the wheel",
-            },
-            .{
-                .name = "measure-frames",
-                .root = "tools/measure_frames.zig",
-                .help = "Time whole frames in a window: -- cursor, row or scroll",
-            },
-            .{
-                .name = "measure-dashboard",
-                .root = "tools/measure_dashboard.zig",
-                .help = "Time the app of gui-bench without a screen: -- 3000 click_menu",
-            },
-            .{
-                .name = "measure-unicode",
-                .root = "tools/measure_unicode.zig",
-                .help = "Time the rules of Unicode with a window full of text",
-            },
-            .{
-                .name = "measure-glyphs",
-                .root = "tools/measure_glyphs.zig",
-                .help = "Time the atlas and the drawing of glyphs: -- fastest",
-            },
-        };
-        for (tools) |tool| {
+        for (measurements_all) |tool| {
             const imports = harness.create_layers(.fast, null);
             const module = harness.create_module(b.path(tool.root), .fast, imports);
             share_test_fonts(module, imports);
@@ -1168,6 +1188,11 @@ const Harness = struct {
                 .module = harness.create_public(.fast, imports),
             }});
             module.addImport("dashboard", dashboard);
+            const chat = harness.create_module(b.path("examples/chat_view.zig"), .fast, &.{.{
+                .name = "gpuzi",
+                .module = harness.create_public(.fast, imports),
+            }});
+            module.addImport("chat", chat);
             const measure = b.addExecutable(.{ .name = tool.name, .root_module = module });
             // Only looked at, not written: nobody runs these for months.
             const looked_at = b.addExecutable(.{ .name = tool.name, .root_module = module });

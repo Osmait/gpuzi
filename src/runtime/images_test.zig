@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const scene = @import("scene");
 const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
@@ -164,7 +165,7 @@ test "images: an svg is drawn at the size asked for, and takes no pixels" {
     try expect_equal([2]u32{ 20, 10 }, ui.images.size_of(image).?);
     try expect_equal(0, ui.images.pixels_used);
     for ([_]u32{ 2, 40, 256 }) |side| {
-        const drawn = ui.images.draw(image, side, side).?;
+        const drawn = ui.images.draw(image, .{ side, side }, null).?;
         const row = drawn.pixels[(side - 1) * side * 4 ..];
         try std.testing.expectEqualSlices(u8, &.{ 128, 0, 0, 128 }, row[0..4]);
         try std.testing.expectEqualSlices(u8, &.{ 128, 0, 0, 128 }, row[side * 2 - 4 ..][0..4]);
@@ -198,14 +199,137 @@ test "images: one that is forgotten leaves its room, and its name is of nobody e
     try std.testing.expect(images.forget(greens));
     try std.testing.expect(!images.forget(greens));
     try expect_equal(null, images.size_of(greens));
-    try expect_equal(null, images.draw(greens, 1, 1));
+    try expect_equal(null, images.draw(greens, .{ 1, 1 }, null));
     try expect_equal(null, images.encode(greens));
     const whites = try ui.load_pixels(&@as([16]u8, @splat(255)), 4, 1);
     try std.testing.expect(whites != greens);
     try expect_equal(null, images.size_of(greens));
     try expect_equal([2]u32{ 4, 1 }, images.size_of(whites).?);
     // The others are what they were, wherever they are now.
-    try expect_equal([4]u8{ 255, 0, 0, 255 }, images.draw(red, 1, 1).?.pixels[0..4].*);
-    try expect_equal([4]u8{ 0, 0, 255, 255 }, images.draw(blue, 1, 1).?.pixels[0..4].*);
-    try expect_equal([4]u8{ 255, 255, 255, 255 }, images.draw(whites, 1, 1).?.pixels[0..4].*);
+    try expect_equal([4]u8{ 255, 0, 0, 255 }, images.draw(red, .{ 1, 1 }, null).?.pixels[0..4].*);
+    try expect_equal([4]u8{ 0, 0, 255, 255 }, images.draw(blue, .{ 1, 1 }, null).?.pixels[0..4].*);
+    const white: [4]u8 = @splat(255);
+    try expect_equal(white, images.draw(whites, .{ 1, 1 }, null).?.pixels[0..4].*);
+}
+
+fn draws(app: *HeadlessApp, ui: *Ui, time_ns: u64) ![]const scene.Primitive {
+    try app.run(ui.view(), &.{.{ .time_ns = time_ns }});
+    return app.shown();
+}
+
+const Photo = struct {
+    const Context = core.Context(Photo);
+
+    state: struct { image: core.Image, is_seen: bool = true },
+
+    pub fn describe(it: *const Photo, _: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .align_items = .start } });
+        if (it.state.is_seen) try builder.leaf(.{
+            .style = .{ .width = .{ .points = 300 }, .height = .{ .points = 1_000 }, .shrink = 0 },
+            .image = it.state.image,
+        });
+        builder.close();
+    }
+};
+
+test "images: a large one goes in pieces, and only those that are seen" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Photo, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 1, .pixels_bytes_max = 64, .file_bytes_max = 1_024 },
+    });
+    defer ui.deinit(allocator);
+    const image = try ui.load_pixels(&@as([16]u8, @splat(255)), 2, 2);
+    ui.show(try ui.store.create(Photo, .{ .state = .{ .image = image } }));
+    var app: HeadlessApp = try .init(allocator, .{
+        .size = .{ .width = 200, .height = 260 },
+        .scale_120 = 120,
+        .primitives_max = 64,
+    });
+    defer app.deinit(allocator);
+    // What a frame may bring, and then the rest.
+    try expect_equal(4, (try draws(&app, &ui, 1)).len);
+    const pieces = try draws(&app, &ui, 2);
+    // Two of the three columns, and three of the eight rows.
+    try expect_equal(6, pieces.len);
+    for (pieces) |piece| {
+        try expect_equal(128, piece.bounds[2]);
+        try expect_equal(128, piece.bounds[3]);
+        try expect_equal(0, @mod(piece.bounds[1], 128));
+    }
+}
+
+/// A red pixel for 50 ms and a blue one for 200 ms, again and again.
+const blinking = "GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\x00\xff" ++
+    "!\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00" ++
+    "!\xf9\x04\x00\x05\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00" ++
+    "!\xf9\x04\x00\x14\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x4c\x01\x00;";
+
+test "images: one that moves goes on at its time, and only while it is seen" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Photo, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 1, .pixels_bytes_max = 256, .file_bytes_max = 1_024 },
+    });
+    defer ui.deinit(allocator);
+    const image = try ui.load_image(blinking);
+    try expect_equal([2]u32{ 1, 1 }, ui.images.size_of(image).?);
+    const page = try ui.store.create(Photo, .{ .state = .{ .image = image } });
+    ui.show(page);
+    var app: HeadlessApp = try .init(allocator, .{
+        .size = .{ .width = 10, .height = 10 },
+        .primitives_max = 64,
+    });
+    defer app.deinit(allocator);
+    const ms = std.time.ns_per_ms;
+    const view = ui.view();
+    _ = try draws(&app, &ui, 1);
+    try expect_equal(50 * ms, view.timers.?.deadline(view.context));
+    // The frame that comes, when it comes, and until when it is seen.
+    const Step = struct { time_ns: u64, color: [4]u8, due_ns: u64 };
+    const red = [4]u8{ 255, 0, 0, 255 };
+    const blue = [4]u8{ 0, 0, 255, 255 };
+    for ([_]Step{
+        .{ .time_ns = 40 * ms, .color = red, .due_ns = 50 * ms },
+        .{ .time_ns = 51 * ms, .color = blue, .due_ns = 250 * ms },
+        .{ .time_ns = 251 * ms, .color = red, .due_ns = 300 * ms },
+        // Three more times on the way.
+        .{ .time_ns = 900 * ms, .color = blue, .due_ns = 1_000 * ms },
+    }) |step| {
+        const time_ns = @max(step.time_ns, app.queue.time_last_ns);
+        _ = try draws(&app, &ui, time_ns);
+        try expect_equal(step.color, ui.images.draw(image, .{ 1, 1 }, null).?.pixels[0..4].*);
+        try expect_equal(step.due_ns, view.timers.?.deadline(view.context));
+    }
+    // So late that it starts to count again.
+    _ = ui.images.show(image, 5_000 * ms);
+    try expect_equal(5_050 * ms, ui.images.take_due());
+    {
+        var lease = ui.store.lease(page).?;
+        defer lease.release();
+        lease.value.state.is_seen = false;
+        lease.context.notify();
+    }
+    _ = try draws(&app, &ui, 6_000 * ms);
+    try expect_equal(null, view.timers.?.deadline(view.context));
+    // It ends well too when it is forgotten.
+    try std.testing.expect(ui.images.forget(image));
+    try expect_equal(0, ui.images.pixels_used);
+}
+
+test "images: a damaged photo is refused, and leaves the room as it was" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Picture, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 2, .pixels_bytes_max = 256, .file_bytes_max = 1_024 },
+    });
+    defer ui.deinit(allocator);
+    try std.testing.expectError(error.Damaged, ui.load_image("\xff\xd8\xff\xe0"));
+    try std.testing.expectError(error.Damaged, ui.load_image(blinking[0..60]));
+    try std.testing.expectError(error.Damaged, ui.load_image("RIFF\x00\x00\x00\x00WEBPVP8 "));
+    try expect_equal(0, ui.images.count);
+    try expect_equal(0, ui.images.pixels_used);
 }

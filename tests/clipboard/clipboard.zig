@@ -136,7 +136,7 @@ const Case = struct {
     fn pixels(case: *Case) ![]const u8 {
         const shown = case.state().shown orelse return error.NothingShown;
         const ui = &case.stage.ui;
-        return ui.images.draw(shown.image, shown.width, shown.height).?.pixels;
+        return ui.images.draw(shown.image, .{ shown.width, shown.height }, null).?.pixels;
     }
 
     fn is_picture_drawn(case: *const Case) bool {

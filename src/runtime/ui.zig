@@ -38,6 +38,8 @@ pub const Ui = struct {
     /// Null in an app that writes nothing.
     fonts: ?*AppFonts,
     images: Images,
+    /// When an image that is seen in each window changes.
+    images_due_ns: [windows_max]?u64 = @splat(null),
     drawings: Drawings,
     shortcuts: []const core.Shortcut,
     on_refusal: *const fn (core.FrameRefusal) void,
@@ -205,9 +207,10 @@ pub const Ui = struct {
         ui.* = undefined;
     }
 
-    /// Keeps the image of a PNG or an SVG file, for `Element.image`, until a view forgets it. The
-    /// file may come from anywhere: a wrong one is an error. An SVG is drawn again for every size,
-    /// and one that asks for more than shapes and gradients is `error.Unsupported`.
+    /// Keeps the image of a PNG, a JPEG, a WebP, a GIF or an SVG file, for `Element.image`, until
+    /// a view forgets it. The file may come from anywhere: a wrong one is an error. One that moves
+    /// does so while it is seen. An SVG is drawn again for every size, and one that asks for more
+    /// than shapes and gradients is `error.Unsupported`.
     pub fn load_image(ui: *Ui, bytes: []const u8) Images.Error!core.Image {
         return ui.images.load(bytes);
     }
@@ -549,6 +552,7 @@ pub const Ui = struct {
         const floats_in_scene = frame.floats_in_scene();
         ui.float_counts[window] = @intCast(floats_in_scene.len);
         var is_late = false;
+        defer ui.images_due_ns[window] = ui.images.take_due();
         // The first piece is the window, and each one after it a float.
         var piece_start: u32 = 0;
         for (0..floats_in_scene.len + 1) |index| {
@@ -591,6 +595,7 @@ pub const Ui = struct {
             .images = &ui.images,
             .drawings = &ui.drawings,
             .drawn = drawn,
+            .now_ns = drawn_in.time_ns,
         }, drawn_in.glyphs, items, scale, target);
     }
 
@@ -888,12 +893,26 @@ pub const Ui = struct {
 
     fn deadline(context: *anyopaque) ?u64 {
         const ui: *const Ui = @ptrCast(@alignCast(context));
-        return ui.store.timers.deadline();
+        var first = ui.store.timers.deadline();
+        for (ui.images_due_ns) |due| if (due) |due_ns| {
+            first = @min(first orelse due_ns, due_ns);
+        };
+        return first;
     }
 
     fn pass_time(context: *anyopaque, time_ns: u64) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        return if (ui.store.pass_time(time_ns)) ui.look() else .same;
+        const has_run = ui.store.pass_time(time_ns);
+        var reaction: Reaction = if (has_run) ui.look() else .same;
+        if (reaction == .same) ui.changed_windows = 0;
+        for (&ui.images_due_ns, 0..) |*due, window| {
+            if (due.* == null or due.*.? > time_ns) continue;
+            // Painting it says when the next one is. If nobody does, it is not seen.
+            due.* = null;
+            ui.changed_windows |= @as(u8, 1) << @intCast(window);
+            reaction = .changed;
+        }
+        return reaction;
     }
 
     fn hear_message(context: *anyopaque, message: platform.Message) Reaction {

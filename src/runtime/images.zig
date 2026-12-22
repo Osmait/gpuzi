@@ -1,6 +1,7 @@
 //! The images of an app: read once into memory reserved at the start, and drawn into the atlas at
-//! the size that the screen asks for. A PNG is kept as its pixels, and an SVG as its shapes, so
-//! that it is sharp at every size.
+//! the size that the screen asks for. A PNG and a photo are kept as their pixels, and an SVG as its
+//! shapes, so that it is sharp at every size. One that moves is kept as its file and the frame that
+//! is seen, and its next frame is only read when somebody paints it.
 //!
 //! One that is forgotten leaves its room to the next one, and its name is never of another.
 
@@ -11,8 +12,20 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const text = @import("text");
 const assert = stdx.assert;
+const photo = scene.photo;
 const png = scene.png;
 const svg = scene.svg;
+
+/// Of the photos that are read.
+const photo_side_max = 16_384;
+/// Four of these are what a frame brings with the usual limits, so that a photo that has just come
+/// takes a little of each frame and not all of one.
+const piece_side_max = 128;
+/// On the screen. More is painted at this size.
+const screen_side_max = 64 * piece_side_max;
+
+/// Of an image, in the pixels of the screen.
+pub const Part = text.PicturePart;
 
 pub const Images = struct {
     entries: []Entry,
@@ -28,20 +41,35 @@ pub const Images = struct {
     /// Where an SVG is drawn.
     drawing_room: []u32,
     file_size_max: u32,
-    /// Where an image is made smaller for the atlas.
+    /// Where an SVG is drawn for the atlas, or a piece of another image.
     drawn: []u8,
     drawn_side_max: u32,
+    kept_side_max: u32,
+    /// What the ones that move are doing, in the same places as `entries`.
+    moving: []Moving,
+    /// When the first one changes of those that were painted since `take_due`.
+    due_ns: ?u64 = null,
 
     /// None by default, so that an app without images reserves nothing.
     pub const Limits = struct {
         count_max: u32 = 0,
         /// Of all of them, four bytes for each pixel. An SVG takes none.
         pixels_bytes_max: u32 = 0,
-        /// Of the largest PNG file.
+        /// Of the largest PNG file, and of the largest file of one that moves.
         file_bytes_max: u32 = 0,
+        /// The longest side that is kept of a photo of a JPEG or a WebP file, in pixels. A larger
+        /// one is kept at a half, a quarter or an eighth of its size, so as not to give it more
+        /// memory than it can show.
+        kept_side_max: u32 = photo_side_max,
+        /// Of the largest of those photos, which is read whole and then kept smaller. Zero when
+        /// none is larger than what `pixels_bytes_max` holds.
+        photo_pixels_max: u32 = 0,
         /// Of the shapes of every SVG together: an icon of a theme takes 1 KiB, more or less.
         drawings_bytes_max: u32 = 0,
-        /// The longest side on the screen, in pixels. More is drawn at this size.
+        /// The longest side of an SVG on the screen, in pixels. More is drawn at this size. The
+        /// other images may be as large as they want, and go in pieces to the atlas of pictures.
+        /// That one has 1,024 pixels on each side, and a window full of photos needs more: see
+        /// `pictures_side` and `upload_bytes` in the limits of the glyphs.
         drawn_side_max: u32 = 256,
     };
 
@@ -64,9 +92,25 @@ pub const Images = struct {
         /// In `pixels`, or in `drawings`, and how much of it.
         offset: u32 = 0,
         size: u32 = 0,
-        kind: enum { none, pixels, drawing } = .none,
+        kind: enum { none, pixels, drawing, moving } = .none,
         /// How many were here before.
         generation: u16 = 0,
+    };
+
+    const Moving = struct {
+        movie: scene.Movie,
+        file_size: u32,
+        /// When the next frame comes. Null until it is painted for the first time.
+        due_ns: ?u64 = null,
+        /// For how long the frame that is seen now is.
+        milliseconds: u32,
+        is_over: bool = false,
+        /// The number of the frame before, whose pixels may still be in the atlas.
+        before: u16 = 0,
+
+        fn frame(moving: *const Moving) u16 {
+            return @truncate(moving.movie.frame_count);
+        }
     };
 
     /// What a `core.Image` is.
@@ -83,8 +127,13 @@ pub const Images = struct {
         const room = try allocator.alloc(u8, room_size_max(limits));
         errdefer allocator.free(room);
         const side = if (limits.count_max == 0) 0 else limits.drawn_side_max;
-        const drawn = try allocator.alloc(u8, side * side * 4);
+        const drawn_side = if (limits.drawings_bytes_max == 0) 0 else side;
+        const piece_side: u32 = if (limits.count_max == 0) 0 else piece_side_max;
+        const drawn_size = @max(drawn_side * drawn_side, piece_side * piece_side) * 4;
+        const drawn = try allocator.alloc(u8, drawn_size);
         errdefer allocator.free(drawn);
+        const moving = try allocator.alloc(Moving, limits.count_max);
+        errdefer allocator.free(moving);
         const drawings = try allocator.alloc(u32, limits.drawings_bytes_max / 4);
         errdefer allocator.free(drawings);
         const drawing_side = if (drawings.len == 0) 0 else side;
@@ -98,10 +147,13 @@ pub const Images = struct {
             .file_size_max = limits.file_bytes_max,
             .drawn = drawn,
             .drawn_side_max = limits.drawn_side_max,
+            .kept_side_max = limits.kept_side_max,
+            .moving = moving,
         };
     }
 
     pub fn deinit(images: *Images, allocator: std.mem.Allocator) void {
+        allocator.free(images.moving);
         allocator.free(images.drawing_room);
         allocator.free(images.drawings);
         allocator.free(images.drawn);
@@ -111,12 +163,18 @@ pub const Images = struct {
         images.* = undefined;
     }
 
-    /// Enough for any file that fits, of any kind: rows of 16-bit RGBA are twice their pixels.
+    /// Enough for any file that fits, of any kind. Rows of a PNG of 16 bits are twice their pixels.
+    /// A progressive JPEG with all of its colors takes nine bytes for each pixel, of blocks that
+    /// may go out of the picture. A WebP takes less, and some room for its codes.
     fn room_size_max(limits: Limits) usize {
         if (limits.count_max == 0) return 0;
         const rows_max: usize = png.side_max * 7;
-        return stdx.zlib.window_size + limits.file_bytes_max +
+        const png_size = stdx.zlib.window_size + limits.file_bytes_max +
             2 * @as(usize, limits.pixels_bytes_max) + rows_max;
+        const count: usize = @max(limits.pixels_bytes_max / 4, limits.photo_pixels_max);
+        // Of the usual shapes. A photo as long as a ribbon may need more than what it is given.
+        const around: usize = 64 * @as(usize, std.math.sqrt(count)) + 1_024;
+        return @max(png_size, 9 * (count + around) + 128 * 1_024);
     }
 
     /// Null when there are as many as there may be. Nothing is taken yet.
@@ -155,7 +213,7 @@ pub const Images = struct {
         // Those after it move, so that what is free is always together.
         switch (gone.kind) {
             .none => unreachable,
-            .pixels => {
+            .pixels, .moving => {
                 const rest = images.pixels[end..images.pixels_used];
                 std.mem.copyForwards(u8, images.pixels[gone.offset..][0..rest.len], rest);
                 images.pixels_used -= gone.size;
@@ -167,31 +225,127 @@ pub const Images = struct {
             },
         }
         for (images.entries) |*other| {
-            if (other.kind == gone.kind and other.offset > gone.offset) other.offset -= gone.size;
+            const is_drawing = other.kind == .drawing;
+            if (other.kind == .none or is_drawing != (gone.kind == .drawing)) continue;
+            if (other.offset > gone.offset) other.offset -= gone.size;
         }
         return true;
     }
 
     /// The file of a PNG with this image, for other programs. It is there until the next image is
-    /// loaded or encoded. Null for an image that does not exist, and for one that does not fit.
+    /// loaded, encoded or painted. Null for an image that does not exist, and for one that does not
+    /// fit. Of one that moves it is the frame that is seen.
     pub fn encode(images: *Images, image: core.Image) ?[]const u8 {
         const entry = (images.find(image) orelse return null).*;
         const pixels = switch (entry.kind) {
             .none => unreachable,
-            .pixels => images.pixels[entry.offset..][0..entry.size],
+            .pixels, .moving => images.pixels[entry.offset..][0 .. entry.width * entry.height * 4],
             .drawing => drawn: {
                 // Nobody says at which size it is wanted, so it is its own.
                 if (@max(entry.width, entry.height) > images.drawn_side_max) return null;
                 if (@min(entry.width, entry.height) == 0) return null;
-                break :drawn images.draw(image, entry.width, entry.height).?.pixels;
+                break :drawn images.draw_whole(image, entry.width, entry.height).?.pixels;
             },
         };
         return png.encode(pixels, entry.width, entry.height, images.room) catch null;
     }
 
-    /// Keeps the image of a PNG or an SVG file until it is forgotten.
+    /// Keeps the image of a PNG, a JPEG, a WebP, a GIF or an SVG file until it is forgotten.
     pub fn load(images: *Images, bytes: []const u8) Error!core.Image {
+        if (photo.is_likely(bytes)) {
+            if (try scene.Movie.init(bytes)) |movie| return images.load_moving(bytes, movie);
+            return images.load_photo(bytes);
+        }
         return if (svg.is_likely(bytes)) images.load_svg(bytes) else images.load_png(bytes);
+    }
+
+    fn load_photo(images: *Images, bytes: []const u8) Error!core.Image {
+        const header = photo.read_header(bytes) catch |failure| return known(failure);
+        const slot = images.free_slot() orelse return error.ImagesFull;
+        const reduction = header.reduction_for(images.kept_side_max) orelse return error.TooLarge;
+        const size = header.pixels_size(reduction);
+        if (size > images.pixels.len - images.pixels_used) return error.ImagesFull;
+        const room_size = header.room_size(reduction);
+        if (room_size > images.room.len) return error.ImagesFull;
+        const pixels = images.pixels[images.pixels_used..][0..size];
+        const room = images.room[0..room_size];
+        photo.decode(bytes, &header, room, pixels, reduction) catch |failure|
+            return known(failure);
+        png.premultiply(pixels);
+        return images.keep_pixels(slot, reduction.of(header.width), reduction.of(header.height));
+    }
+
+    fn known(failure: photo.Error) Error {
+        return switch (failure) {
+            // Whoever asks looked at its first bytes.
+            error.NotPhoto => unreachable,
+            else => |other| other,
+        };
+    }
+
+    /// The frame that is seen, room for what is under it, and the file.
+    fn load_moving(images: *Images, bytes: []const u8, movie: scene.Movie) Error!core.Image {
+        const slot = images.free_slot() orelse return error.ImagesFull;
+        if (bytes.len > images.file_size_max) return error.ImagesFull;
+        const size = 2 * movie.canvas_size() + bytes.len;
+        if (size > images.pixels.len - images.pixels_used) return error.ImagesFull;
+        if (movie.room_size() > images.room.len) return error.ImagesFull;
+        const place = images.pixels[images.pixels_used..][0..size];
+        @memcpy(place[2 * movie.canvas_size() ..], bytes);
+        const moving = &images.moving[slot];
+        moving.* = .{ .movie = movie, .file_size = @intCast(bytes.len), .milliseconds = 0 };
+        // Its first frame has to be right, and then the others may not be.
+        moving.milliseconds = try images.step(moving, place) orelse return error.Damaged;
+        const offset = images.pixels_used;
+        images.pixels_used += @intCast(size);
+        return images.keep(slot, .{
+            .width = movie.width,
+            .height = movie.height,
+            .offset = offset,
+            .size = @intCast(size),
+            .kind = .moving,
+        });
+    }
+
+    fn step(images: *Images, moving: *Moving, place: []u8) Error!?u32 {
+        const size = moving.movie.canvas_size();
+        const file = place[2 * size ..];
+        assert(file.len == moving.file_size);
+        return moving.movie.step(file, place[0..size], place[size..][0..size], images.room);
+    }
+
+    /// When the images that were painted since the last time want to be painted again.
+    pub fn take_due(images: *Images) ?u64 {
+        defer images.due_ns = null;
+        return images.due_ns;
+    }
+
+    /// Two numbers that tell the frame that is seen now, and the one before it, from others of the
+    /// same image. An image that moves goes on here, so one that nobody sees does nothing.
+    pub fn show(images: *Images, image: core.Image, now_ns: u64) [2]u16 {
+        const entry = images.find(image) orelse return .{ 0, 0 };
+        if (entry.kind != .moving) return .{ 0, 0 };
+        const name: Name = @bitCast(@backingInt(image));
+        const moving = &images.moving[name.index];
+        const lasts = @as(u64, moving.milliseconds) * std.time.ns_per_ms;
+        const due_ns = moving.due_ns orelse now_ns + lasts;
+        moving.due_ns = due_ns;
+        if (!moving.is_over and now_ns >= due_ns) {
+            const before = moving.frame();
+            const place = images.pixels[entry.offset..][0..entry.size];
+            // One frame each time: nobody sees the ones that are late.
+            if (images.step(moving, place) catch null) |milliseconds| {
+                moving.before = before;
+                moving.milliseconds = milliseconds;
+                const next_ns = due_ns + @as(u64, milliseconds) * std.time.ns_per_ms;
+                const late_ns = now_ns + @as(u64, milliseconds) * std.time.ns_per_ms;
+                moving.due_ns = if (next_ns > now_ns) next_ns else late_ns;
+            } else moving.is_over = true;
+        }
+        if (!moving.is_over) {
+            images.due_ns = @min(images.due_ns orelse moving.due_ns.?, moving.due_ns.?);
+        }
+        return .{ moving.frame(), moving.before };
     }
 
     fn load_svg(images: *Images, bytes: []const u8) Error!core.Image {
@@ -267,35 +421,49 @@ pub const Images = struct {
         return .{ entry.width, entry.height };
     }
 
-    /// At this size, for the atlas of pictures. Null for an image that does not exist. Larger
-    /// than `drawn_side_max` is drawn that large.
-    pub fn draw(images: *Images, image: core.Image, width: u32, height: u32) ?gpu.Bitmap {
+    /// The longest side that an image may have on the screen, and the one of each of its pieces.
+    pub fn sides_of(images: *const Images, image: core.Image) ?struct { most: u32, piece: u32 } {
+        const entry = images.find(image) orelse return null;
+        return switch (entry.kind) {
+            .none => unreachable,
+            // Its shapes are gone through again for each one, so it is not cut.
+            .drawing => .{ .most = images.drawn_side_max, .piece = images.drawn_side_max },
+            .pixels, .moving => .{ .most = screen_side_max, .piece = piece_side_max },
+        };
+    }
+
+    /// A piece of an image that has this size on the screen, for the atlas of pictures, or all of a
+    /// small one. Null for an image that does not exist.
+    pub fn draw(images: *Images, image: core.Image, size: [2]u32, piece: ?Part) ?gpu.Bitmap {
         const entry = (images.find(image) orelse return null).*;
+        if (entry.kind == .drawing) return images.draw_whole(image, size[0], size[1]);
+        const part: Part = piece orelse .{ .x = 0, .y = 0, .width = size[0], .height = size[1] };
+        assert(part.width <= piece_side_max and part.height <= piece_side_max);
+        const drawn = images.drawn[0 .. part.width * part.height * 4];
+        const stride = entry.width * 4;
+        text.resize_picture(.{
+            .bytes = images.pixels[entry.offset..][0 .. stride * entry.height],
+            .pitch = stride,
+            .width = entry.width,
+            .height = entry.height,
+            .order = .rgba,
+        }, .{ .pixels = drawn, .width = size[0], .height = size[1], .part = part });
+        return .{
+            .width = part.width,
+            .height = part.height,
+            .pixels = drawn,
+            .stride = part.width * 4,
+        };
+    }
+
+    fn draw_whole(images: *Images, image: core.Image, width: u32, height: u32) ?gpu.Bitmap {
+        const entry = (images.find(image) orelse return null).*;
+        assert(entry.kind == .drawing);
         assert(width > 0 and height > 0);
         assert(width <= images.drawn_side_max and height <= images.drawn_side_max);
         const drawn = images.drawn[0 .. width * height * 4];
-        switch (entry.kind) {
-            .none => unreachable,
-            .drawing => {
-                const words = images.drawings[entry.offset..];
-                svg.draw(words, images.drawing_room, drawn, width, height);
-            },
-            .pixels => {
-                const stride = entry.width * 4;
-                text.resize_picture(.{
-                    .bytes = images.pixels[entry.offset..][0 .. stride * entry.height],
-                    .pitch = stride,
-                    .width = entry.width,
-                    .height = entry.height,
-                    .order = .rgba,
-                }, .{ .pixels = images.drawn, .width = width, .height = height });
-            },
-        }
-        return .{
-            .width = width,
-            .height = height,
-            .pixels = drawn,
-            .stride = width * 4,
-        };
+        const words = images.drawings[entry.offset..];
+        svg.draw(words, images.drawing_room, drawn, width, height);
+        return .{ .width = width, .height = height, .pixels = drawn, .stride = width * 4 };
     }
 };

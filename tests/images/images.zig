@@ -1,11 +1,13 @@
 //! Checks the PNG decoder of the scene against files of every kind, written here by an encoder of
 //! its own, against damaged copies of them, and against PngSuite (ADR 0040), whose pixels were
-//! found by another decoder and Pillow. And the reader of SVG against damaged drawings.
+//! found by another decoder and Pillow. And the readers of SVG and of photos against files that are
+//! right and damaged ones.
 //!
-//! images SUITE_DIRECTORY [--ledger FILE]
+//! images SUITE_DIRECTORY PHOTOS_DIRECTORY [--ledger FILE]
 
 const std = @import("std");
 const ledger = @import("ledger");
+const photo_files = @import("photo_files.zig");
 const scene = @import("scene");
 const svg_files = @import("svg_files.zig");
 const stdx = @import("stdx");
@@ -31,12 +33,12 @@ const signature = "\x89PNG\r\n\x1a\n";
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const words = try init.minimal.args.toSlice(arena);
-    if (words.len < 2) return error.WrongArguments;
+    if (words.len < 3) return error.WrongArguments;
     const directory = words[1];
     var ledger_path: ?[]const u8 = null;
-    if (words.len == 4 and std.mem.eql(u8, words[2], "--ledger")) {
-        ledger_path = words[3];
-    } else if (words.len != 2) return error.WrongArguments;
+    if (words.len == 5 and std.mem.eql(u8, words[3], "--ledger")) {
+        ledger_path = words[4];
+    } else if (words.len != 3) return error.WrongArguments;
     const kinds = try every_kind(arena);
     std.debug.print("images: {d} kinds read right\n", .{kinds});
     const damaged = try every_damage(arena);
@@ -51,7 +53,15 @@ pub fn main(init: std.process.Init) !void {
         drawings.refused,
         drawings.read,
     });
-    const checks = [_][]const u8{ "faults.images", "faults.svg", "images.png_suite" };
+    const photos = try photo_files.every_file(arena, init.io, words[2]);
+    std.debug.print("images: {d} photos read as other programs read them\n", .{photos.files});
+    std.debug.print("images: damaged photos, {d} refused and {d} read, none crashed\n", .{
+        photos.refused,
+        photos.read,
+    });
+    const checks = [_][]const u8{
+        "faults.images", "faults.svg", "faults.photos", "images.photos", "images.png_suite",
+    };
     if (ledger_path) |path| try ledger.write(init.io, path, &checks);
 }
 

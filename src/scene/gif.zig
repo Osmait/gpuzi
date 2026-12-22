@@ -1,0 +1,292 @@
+//! Reads GIF files, still ones and moving ones, frame by frame into one picture.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const assert = stdx.assert;
+
+pub const Error = error{ NotGif, Damaged };
+
+pub const Header = struct {
+    width: u32,
+    height: u32,
+    /// How many times it is seen. Zero is for ever.
+    times: u32 = 1,
+    /// Where its first frame is.
+    start: u64,
+    /// Three bytes for each one. Empty when each frame brings its own.
+    colors: []const u8,
+};
+
+/// What becomes of a frame before the next one.
+pub const After = enum { stays, is_cleared, goes_back };
+
+pub const Frame = struct {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    milliseconds: u32,
+    after: After,
+    is_interlaced: bool,
+    colors: []const u8,
+    /// Which color is not painted.
+    clear: ?u8,
+    code_size: u5,
+    data: Blocks,
+};
+
+pub fn is_likely(bytes: []const u8) bool {
+    return std.mem.startsWith(u8, bytes, "GIF87a") or std.mem.startsWith(u8, bytes, "GIF89a");
+}
+
+pub fn read_header(bytes: []const u8) Error!Header {
+    if (!is_likely(bytes)) return error.NotGif;
+    if (bytes.len < 13) return error.Damaged;
+    var header: Header = .{
+        .width = std.mem.readInt(u16, bytes[6..8], .little),
+        .height = std.mem.readInt(u16, bytes[8..10], .little),
+        .start = 13,
+        .colors = &.{},
+    };
+    if (header.width == 0 or header.height == 0) return error.Damaged;
+    header.colors = try take_colors(bytes, &header.start, bytes[10]);
+    // How many times it is seen comes before the first frame, among other things.
+    var at = header.start;
+    while (at < bytes.len and bytes[at] == '!') {
+        if (try read_times(bytes[at..])) |times| header.times = times;
+        at = try after_extension(bytes, at);
+    }
+    return header;
+}
+
+fn take_colors(bytes: []const u8, at: *u64, flags: u8) Error![]const u8 {
+    if (flags & 0x80 == 0) return &.{};
+    const size = @as(usize, 3) << @intCast((flags & 7) + 1);
+    if (size > bytes.len - at.*) return error.Damaged;
+    defer at.* += size;
+    return bytes[at.*..][0..size];
+}
+
+/// The way of saying it that one browser made up, and all of them follow.
+fn read_times(extension: []const u8) Error!?u32 {
+    const start = "!\xff\x0bNETSCAPE2.0\x03\x01";
+    if (!std.mem.startsWith(u8, extension, start)) return null;
+    if (extension.len < start.len + 2) return error.Damaged;
+    const said = std.mem.readInt(u16, extension[start.len..][0..2], .little);
+    // It says how many times it is seen again.
+    return if (said == 0) 0 else @as(u32, said) + 1;
+}
+
+fn after_extension(bytes: []const u8, at: usize) Error!usize {
+    if (bytes.len - at < 2) return error.Damaged;
+    var blocks: Blocks = .{ .bytes = bytes, .at = at + 2 };
+    while (try blocks.next()) |_| {}
+    return blocks.at;
+}
+
+/// Data comes in pieces of 255 bytes or less, until one that is empty.
+const Blocks = struct {
+    bytes: []const u8,
+    at: u64,
+
+    fn next(blocks: *Blocks) Error!?[]const u8 {
+        if (blocks.at >= blocks.bytes.len) return error.Damaged;
+        const size = blocks.bytes[blocks.at];
+        blocks.at += 1;
+        if (size == 0) return null;
+        if (size > blocks.bytes.len - blocks.at) return error.Damaged;
+        defer blocks.at += size;
+        return blocks.bytes[blocks.at..][0..size];
+    }
+};
+
+/// The one at `at`, which moves after it. Null after the last one.
+pub fn next_frame(bytes: []const u8, at: *u64, header: *const Header) Error!?Frame {
+    var after: After = .stays;
+    var clear: ?u8 = null;
+    var milliseconds: u32 = 0;
+    while (at.* < bytes.len) {
+        switch (bytes[at.*]) {
+            '!' => {
+                const extension = bytes[at.*..];
+                at.* = try after_extension(bytes, at.*);
+                if (extension[1] != 0xf9 or extension[2] < 4 or extension.len < 8) continue;
+                const flags = extension[3];
+                after = switch (flags >> 2 & 7) {
+                    2 => .is_cleared,
+                    3 => .goes_back,
+                    else => .stays,
+                };
+                milliseconds = std.mem.readInt(u16, extension[4..6], .little) * @as(u32, 10);
+                clear = if (flags & 1 != 0) extension[6] else null;
+            },
+            ',' => {
+                const start = bytes[at.*..];
+                if (start.len < 11) return error.Damaged;
+                at.* += 10;
+                var frame: Frame = .{
+                    .x = std.mem.readInt(u16, start[1..3], .little),
+                    .y = std.mem.readInt(u16, start[3..5], .little),
+                    .width = std.mem.readInt(u16, start[5..7], .little),
+                    .height = std.mem.readInt(u16, start[7..9], .little),
+                    .milliseconds = milliseconds,
+                    .after = after,
+                    .is_interlaced = start[9] & 0x40 != 0,
+                    .colors = undefined,
+                    .clear = clear,
+                    .code_size = undefined,
+                    .data = undefined,
+                };
+                const own = try take_colors(bytes, at, start[9]);
+                frame.colors = if (own.len > 0) own else header.colors;
+                if (at.* >= bytes.len) return error.Damaged;
+                const size = bytes[at.*];
+                if (size < 1 or size > 8) return error.Damaged;
+                at.* += 1;
+                frame.code_size = @intCast(size);
+                frame.data = .{ .bytes = bytes, .at = at.* };
+                var data = frame.data;
+                while (try data.next()) |_| {}
+                at.* = data.at;
+                return frame;
+            },
+            // Its end. What comes after it is of nobody.
+            ';' => return null,
+            else => return error.Damaged,
+        }
+    }
+    // Many files end without saying so.
+    return null;
+}
+
+const codes_max = 4_096;
+
+/// Over the canvas, which has the size of the header: red, green, blue and alpha.
+pub fn paint(frame: *const Frame, header: *const Header, canvas: []u8) Error!void {
+    assert(canvas.len == @as(usize, header.width) * header.height * 4);
+    const count = @as(usize, frame.width) * frame.height;
+    var painter: Painter = .{ .frame = frame, .header = header, .canvas = canvas };
+    // Each code is another one and a byte after it, and it remembers its first byte.
+    var before: [codes_max]u16 = undefined;
+    var bytes: [codes_max]u8 = undefined;
+    var firsts: [codes_max]u8 = undefined;
+    var lengths: [codes_max]u16 = undefined;
+    const clear = @as(u16, 1) << @intCast(frame.code_size);
+    for (0..clear) |code| {
+        bytes[code] = @intCast(code);
+        firsts[code] = @intCast(code);
+        lengths[code] = 1;
+    }
+    var bits: Bits = .{ .blocks = frame.data };
+    var next = clear + 2;
+    var size = frame.code_size + 1;
+    var last: ?u16 = null;
+    var row: [codes_max]u8 = undefined;
+    while (painter.done < count) {
+        const code = try bits.take(size) orelse return error.Damaged;
+        if (code == clear) {
+            next = clear + 2;
+            size = frame.code_size + 1;
+            last = null;
+            continue;
+        }
+        if (code == clear + 1) return error.Damaged;
+        const old = last orelse {
+            if (code >= clear) return error.Damaged;
+            painter.put(&.{@intCast(code)});
+            last = code;
+            continue;
+        };
+        // The one that is about to be made is allowed: it starts and ends with the same byte.
+        if (code > next or (code == next and next == codes_max)) return error.Damaged;
+        if (next < codes_max) {
+            before[next] = old;
+            firsts[next] = firsts[old];
+            bytes[next] = if (code == next) firsts[old] else firsts[code];
+            lengths[next] = lengths[old] + 1;
+            next += 1;
+            if (next == @as(u16, 1) << @intCast(size) and size < 12) size += 1;
+        }
+        const length = lengths[code];
+        var from = code;
+        var place = length;
+        while (place > 0) {
+            place -= 1;
+            row[place] = bytes[from];
+            if (place > 0) from = before[from];
+        }
+        painter.put(row[0..length]);
+        last = code;
+    }
+}
+
+const Bits = struct {
+    blocks: Blocks,
+    piece: []const u8 = &.{},
+    held: u32 = 0,
+    count: u5 = 0,
+
+    fn take(bits: *Bits, size: u5) Error!?u16 {
+        while (bits.count < size) {
+            while (bits.piece.len == 0) bits.piece = try bits.blocks.next() orelse return null;
+            bits.held |= @as(u32, bits.piece[0]) << bits.count;
+            bits.piece = bits.piece[1..];
+            bits.count += 8;
+        }
+        const value: u16 = @intCast(bits.held & ((@as(u32, 1) << size) - 1));
+        bits.held >>= size;
+        bits.count -= size;
+        return value;
+    }
+};
+
+const Painter = struct {
+    frame: *const Frame,
+    header: *const Header,
+    canvas: []u8,
+    done: u64 = 0,
+    x: u32 = 0,
+    y: u32 = 0,
+    /// Of one whose rows come in four passes.
+    pass: u2 = 0,
+
+    fn put(painter: *Painter, colors: []const u8) void {
+        const frame = painter.frame;
+        const left = @as(usize, frame.width) * frame.height - painter.done;
+        for (colors[0..@min(colors.len, left)]) |color| {
+            painter.put_one(color);
+            painter.done += 1;
+            painter.x += 1;
+            if (painter.x < frame.width) continue;
+            painter.x = 0;
+            painter.next_row();
+        }
+    }
+
+    /// What is out of the canvas is not seen, and a color that nobody said is black.
+    fn put_one(painter: *Painter, color: u8) void {
+        if (painter.frame.clear == color) return;
+        const x = painter.frame.x + painter.x;
+        const y = painter.frame.y + painter.y;
+        if (x >= painter.header.width or y >= painter.header.height) return;
+        const at = (@as(usize, y) * painter.header.width + x) * 4;
+        const place = @as(usize, color) * 3;
+        const colors = painter.frame.colors;
+        const rgb: [3]u8 = if (place < colors.len) colors[place..][0..3].* else @splat(0);
+        painter.canvas[at..][0..4].* = .{ rgb[0], rgb[1], rgb[2], 255 };
+    }
+
+    fn next_row(painter: *Painter) void {
+        if (!painter.frame.is_interlaced) {
+            painter.y += 1;
+            return;
+        }
+        const steps = [4]u32{ 8, 8, 4, 2 };
+        const starts = [4]u32{ 0, 4, 2, 1 };
+        painter.y += steps[painter.pass];
+        while (painter.y >= painter.frame.height and painter.pass < 3) {
+            painter.pass += 1;
+            painter.y = starts[painter.pass];
+        }
+    }
+};

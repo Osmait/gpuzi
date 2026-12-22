@@ -15,8 +15,10 @@ const png = @import("png.zig");
 const control_cases = @import("control_cases.zig");
 const gallery_case = @import("gallery_case.zig");
 const notes_case = @import("notes_case.zig");
+const chat_case = @import("chat_case.zig");
 const image_cases = @import("image_cases.zig");
 const path_cases = @import("path_cases.zig");
+const photo_cases = @import("photo_cases.zig");
 const menu_cases = @import("menu_cases.zig");
 const text_cases = @import("text_cases.zig");
 
@@ -70,8 +72,10 @@ pub fn main(init: std.process.Init) !void {
             "golden.decoded_images",
             "golden.svg",
             "golden.paths",
+            "golden.photos",
             "golden.gallery",
             "golden.notes",
+            "golden.chat",
             "golden.lines",
             "golden.fills",
             "golden.glyphs_in_flight",
@@ -156,7 +160,8 @@ fn draw_all(
         failures += @intFromBool(!try album.take(arguments.command, case.name, pixels));
     }
     const written = glyph_cases.all ++ text_cases.all ++ control_cases.all ++ menu_cases.all;
-    for (written ++ image_cases.all ++ path_cases.all) |case| {
+    const drawn = image_cases.all ++ path_cases.all ++ photo_cases.all;
+    for (written ++ drawn) |case| {
         content.clear();
         _ = offscreen.start();
         // Each case uses the same keys for its own glyphs.
@@ -167,7 +172,7 @@ fn draw_all(
         const pixels = try offscreen.draw(cases.background, content.items());
         failures += @intFromBool(!try album.take(arguments.command, case.name, pixels));
     }
-    inline for (.{ gallery_case, notes_case }) |case| {
+    inline for (.{ gallery_case, notes_case, chat_case }) |case| {
         failures += @intFromBool(!try draw_window(case, arena, device, album, arguments.command));
     }
     return failures;
@@ -185,6 +190,7 @@ fn draw_window(
     var offscreen: gpu.Offscreen = try .init(arena, device, .{
         .size = size,
         .primitives_max = cases.primitives_max,
+        .glyphs = if (@hasDecl(case, "glyph_limits")) case.glyph_limits else .{},
     });
     defer offscreen.deinit(arena);
     var content: scene.Scene = try .init(arena, cases.primitives_max);

@@ -7,6 +7,10 @@ const assert = stdx.assert;
 /// Reads PNG files into pixels, with no memory of its own.
 pub const png = @import("png.zig");
 
+/// Pictures of JPEG, WebP and GIF files, and those that move.
+pub const photo = @import("photo.zig");
+pub const Movie = @import("movie.zig").Movie;
+
 /// Reads SVG files and draws them at any size, with no memory of its own.
 pub const svg = @import("svg.zig");
 
@@ -226,7 +230,7 @@ pub const Clip = extern struct {
     pub const everywhere: Clip = .{ .left = -far, .top = -far, .right = far, .bottom = far };
     const far: f32 = 1 << 24;
 
-    fn from(rect: Rect) Clip {
+    pub fn from(rect: Rect) Clip {
         return .{
             .left = rect.x,
             .top = rect.y,
@@ -235,7 +239,7 @@ pub const Clip = extern struct {
         };
     }
 
-    fn intersect(clip: Clip, other: Clip) Clip {
+    pub fn intersect(clip: Clip, other: Clip) Clip {
         return .{
             .left = @max(clip.left, other.left),
             .top = @max(clip.top, other.top),
@@ -244,7 +248,7 @@ pub const Clip = extern struct {
         };
     }
 
-    fn is_empty(clip: Clip) bool {
+    pub fn is_empty(clip: Clip) bool {
         return clip.left >= clip.right or clip.top >= clip.bottom;
     }
 };
@@ -714,6 +718,13 @@ test "scene: what cannot be seen takes no place" {
 
 test {
     _ = png;
+    _ = @import("jpeg.zig");
+    _ = photo;
+    _ = Movie;
+    _ = @import("exif.zig");
+    _ = @import("photo_target.zig");
+    _ = @import("webp.zig");
+    _ = @import("jpeg_transform.zig");
     _ = svg;
     _ = strips;
     _ = drawing;

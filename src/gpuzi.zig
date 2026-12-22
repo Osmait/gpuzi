@@ -59,6 +59,8 @@ pub const Image = core.Image;
 pub const LoadedImage = core.LoadedImage;
 /// How many images an app keeps, and how large: `Ui.Options.images`.
 pub const ImageLimits = runtime.Images.Limits;
+/// Reads the file of a photo without a window, for an app that does it in a thread of its own.
+pub const photo = scene.photo;
 pub const Input = runtime.Input;
 pub const InputEvent = runtime.InputEvent;
 pub const InputState = runtime.InputState;

@@ -289,8 +289,8 @@ pub fn Context(comptime T: type) type {
             return images.copy(images.context, image);
         }
 
-        /// Keeps the image of a PNG or an SVG file, for `Element.image`. Null when it is neither,
-        /// or when the images of the app are as many as its limits say.
+        /// Keeps the image of a PNG, a JPEG, a WebP, a GIF or an SVG file, for `Element.image`.
+        /// Null when it is none of them, or when it does not fit in the limits of the app.
         pub fn load_image(context: *Self, bytes: []const u8) ?LoadedImage {
             const images = context.store.images orelse return null;
             return images.load(images.context, bytes);

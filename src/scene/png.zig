@@ -10,8 +10,8 @@ const zlib = stdx.zlib;
 
 const signature = "\x89PNG\r\n\x1a\n";
 
-/// As large as the atlas of images.
-pub const side_max = 2_048;
+/// As the other kinds of files. An app says in its limits how much memory it gives them.
+pub const side_max = 16_384;
 
 pub const Error = error{
     NotPng,

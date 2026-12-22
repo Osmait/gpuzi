@@ -15,7 +15,15 @@ pub const Source = struct {
 };
 
 /// Red, green, blue and alpha, also with the colors multiplied, and no empty bytes between rows.
-pub const Target = struct { pixels: []u8, width: u32, height: u32 };
+pub const Target = struct {
+    pixels: []u8,
+    width: u32,
+    height: u32,
+    /// Only this part of it, which is then all that `pixels` has.
+    part: ?Part = null,
+
+    pub const Part = struct { x: u32, y: u32, width: u32, height: u32 };
+};
 
 /// Each pixel is the average of the part of the source that it covers. That is right to make a
 /// picture smaller, which is what happens: fonts have them larger than a text. Made larger, it
@@ -26,17 +34,21 @@ pub fn resize(source: Source, target: Target) void {
     assert(source.pitch >= source.width * 4);
     assert(target.width > 0);
     assert(target.height > 0);
-    assert(target.pixels.len >= target.width * target.height * 4);
-    for (0..target.height) |row| {
-        const vertical = covered(@intCast(row), target.height, source.height);
-        for (0..target.width) |column| {
-            const horizontal = covered(@intCast(column), target.width, source.width);
+    const part: Target.Part = target.part orelse
+        .{ .x = 0, .y = 0, .width = target.width, .height = target.height };
+    assert(part.x + part.width <= target.width and part.y + part.height <= target.height);
+    assert(target.pixels.len >= part.width * part.height * 4);
+    for (0..part.height) |row| {
+        const vertical = covered(part.y + @as(u32, @intCast(row)), target.height, source.height);
+        for (0..part.width) |column| {
+            const across = part.x + @as(u32, @intCast(column));
+            const horizontal = covered(across, target.width, source.width);
             const color = average(source, vertical, horizontal);
             const bytes = switch (source.order) {
                 .bgra => reordered(color),
                 .rgba => in_order(color),
             };
-            target.pixels[(row * target.width + column) * 4 ..][0..4].* = bytes;
+            target.pixels[(row * part.width + column) * 4 ..][0..4].* = bytes;
         }
     }
 }
@@ -91,7 +103,8 @@ fn in_order(color: Color) [4]u8 {
 }
 
 fn to_byte(value: f32) u8 {
-    return @intFromFloat(@round(std.math.clamp(value, 0, 255)));
+    // Cut after adding a half, which is much faster than rounding.
+    return @intFromFloat(std.math.clamp(value, 0, 255) + 0.5);
 }
 
 test "pictures: the same size only changes the order of the colors" {
@@ -113,6 +126,21 @@ test "pictures: half the size is the average, and what is transparent gives no c
         .{ .pixels = &pixels, .width = 1, .height = 1 },
     );
     try std.testing.expectEqualSlices(u8, &.{ 75, 0, 0, 128 }, &pixels);
+}
+
+test "pictures: the parts of one are the same as the whole" {
+    var bytes: [9 * 7 * 4]u8 = undefined;
+    for (&bytes, 0..) |*byte, index| byte.* = @truncate(index * 37);
+    const source: Source = .{ .bytes = &bytes, .pitch = 36, .width = 9, .height = 7 };
+    var whole: [5 * 4 * 4]u8 = undefined;
+    resize(source, .{ .pixels = &whole, .width = 5, .height = 4 });
+    var piece: [2 * 3 * 4]u8 = undefined;
+    const part: Target.Part = .{ .x = 3, .y = 1, .width = 2, .height = 3 };
+    resize(source, .{ .pixels = &piece, .width = 5, .height = 4, .part = part });
+    for (0..3) |row| {
+        const expected = whole[((row + 1) * 5 + 3) * 4 ..][0..8];
+        try std.testing.expectEqualSlices(u8, expected, piece[row * 8 ..][0..8]);
+    }
 }
 
 test "pictures: a plain color stays the same at every size" {
