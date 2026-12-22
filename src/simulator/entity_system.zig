@@ -13,17 +13,32 @@ const Note = struct {
     const Context = core.Context(Note);
 
     state: struct { value: u32, ordinal: u32 },
-    data: *Freed,
+    data: struct {
+        freed: *Freed,
+        /// Always the value, in the memory that only goes back because the note says how.
+        twin: u32,
+    },
 
     pub fn deinit(note: *Note) void {
-        note.data.count += 1;
-        note.data.last = note.state.ordinal;
+        note.data.freed.count += 1;
+        note.data.freed.last = note.state.ordinal;
         // Whoever reads the memory afterwards must notice.
         note.* = undefined;
     }
 
+    pub fn snapshot(note: *const Note, room: []u8) ?usize {
+        if (room.len < 4) return null;
+        std.mem.writeInt(u32, room[0..4], note.data.twin, .little);
+        return 4;
+    }
+
+    pub fn restore(note: *Note, bytes: []const u8) void {
+        note.data.twin = std.mem.readInt(u32, bytes[0..4], .little);
+    }
+
     pub fn set(note: *Note, context: *Context, value: u32) void {
         note.state.value = value;
+        note.data.twin = value;
         context.notify();
     }
 
@@ -62,7 +77,8 @@ const Model = struct {
 
 pub const EntitySystem = struct {
     pub const name = "entities";
-    pub const checks = [_][]const u8{};
+    /// Its fault is in `tests/faults.zon`.
+    pub const checks = [_][]const u8{"goes_back"};
     const Type = enum { note, model };
     /// Entities are named by the order of their creation, so a trace still makes sense after
     /// removing events.
@@ -78,8 +94,14 @@ pub const EntitySystem = struct {
         take: u32,
         describe: u32,
         frame,
+        /// Something ran, and the history looks at what changed.
+        remember,
+        /// To the moment that many before the last one.
+        go_to: u32,
+        go_on,
     };
-    pub const Options = struct { notes_max: u32, models_max: u32 };
+    /// Without moments there is no history.
+    pub const Options = struct { notes_max: u32, models_max: u32, moments_max: u32 = 0 };
     pub const Situation = enum {
         full,
         place_reused,
@@ -94,7 +116,17 @@ pub const EntitySystem = struct {
         passed_to_the_dead,
         frame_with_many,
         frame_with_none,
+        nothing_to_remember,
+        forgot_the_oldest,
+        went_back,
+        went_forward,
+        brought_the_dead_back,
+        kept_the_dead,
+        went_on_from_the_past,
     };
+
+    /// What the model knows of a moment: every entity that there was, in the order of creation.
+    const Moment = struct { values: []const ?u32 };
 
     const Record = struct {
         type: Type,
@@ -109,8 +141,10 @@ pub const EntitySystem = struct {
     freed: *Freed,
     records: std.ArrayList(Record) = .empty,
     options: Options,
-    freed_expected: u32 = 0,
     stale_clicks: u32 = 0,
+    history: ?*core.History = null,
+    moments: std.ArrayList(Moment) = .empty,
+    seen: ?u32 = null,
     situations: *std.EnumArray(Situation, u64),
 
     pub fn random_options(prng: *stdx.Prng) Options {
@@ -119,6 +153,7 @@ pub const EntitySystem = struct {
         return .{
             .notes_max = if (is_large) prng.between(60, 70) else prng.between(1, 6),
             .models_max = prng.between(1, 6),
+            .moments_max = if (prng.chance(60)) prng.between(2, 9) else 0,
         };
     }
 
@@ -129,11 +164,24 @@ pub const EntitySystem = struct {
     ) !EntitySystem {
         const freed = try arena.create(Freed);
         freed.* = .{};
+        var store: core.Store = try .init(arena, &.{
+            .of(Model, options.models_max),
+            .of(Note, options.notes_max),
+        });
+        var history: ?*core.History = null;
+        if (options.moments_max > 0) {
+            history = try arena.create(core.History);
+            history.?.* = try .init(arena, .{
+                .moments_max = options.moments_max,
+                .bytes_max = 64 << 10,
+                .graves_max = 512,
+                .grave_bytes_max = 64 << 10,
+            }, &store);
+            store.history = history;
+        }
         return .{
-            .store = try .init(arena, &.{
-                .of(Model, options.models_max),
-                .of(Note, options.notes_max),
-            }),
+            .store = store,
+            .history = history,
             .builder = try .init(arena, .{ .elements = 4 }),
             .freed = freed,
             .options = options,
@@ -151,6 +199,11 @@ pub const EntitySystem = struct {
             return .{ .create = .{ .type = kind, .value = value } };
         }
         const ordinal = system.random_ordinal(prng);
+        if (system.history != null and prng.chance(if (system.seen == null) 30 else 70)) {
+            if (system.seen == null and prng.chance(75)) return .remember;
+            if (prng.chance(25)) return .go_on;
+            return .{ .go_to = prng.below(10) };
+        }
         return switch (prng.below(24)) {
             0, 1 => .{ .destroy = ordinal },
             2 => .{ .destroy_leased = ordinal },
@@ -178,7 +231,7 @@ pub const EntitySystem = struct {
 
     pub fn simpler(event: Event) ?Event {
         switch (event) {
-            .frame => return null,
+            .frame, .remember, .go_on => return null,
             .create => |create| {
                 if (create.value == 0) return null;
                 return .{ .create = .{ .type = create.type, .value = create.value / 2 } };
@@ -203,6 +256,12 @@ pub const EntitySystem = struct {
 
     /// Returns a value that describes what was observed, for comparing runs.
     pub fn apply(system: *EntitySystem, arena: std.mem.Allocator, event: Event) !u64 {
+        // The app is stopped while somebody looks at another moment. It is still described.
+        const is_stopped = switch (event) {
+            .take, .describe, .frame, .go_to, .go_on => false,
+            else => system.seen != null,
+        };
+        if (is_stopped) return 0;
         const observed: u64 = switch (event) {
             .create => |create| try system.apply_create(arena, create.type, create.value),
             .destroy => |ordinal| try system.apply_destroy(ordinal),
@@ -215,6 +274,9 @@ pub const EntitySystem = struct {
             .take => |ordinal| try system.apply_take(ordinal),
             .describe => |ordinal| try system.apply_describe(ordinal),
             .frame => try system.apply_frame(),
+            .remember => try system.apply_remember(arena),
+            .go_to => |back| try system.apply_go_to(arena, back),
+            .go_on => system.apply_go_on(),
         };
         try system.check();
         return observed;
@@ -233,7 +295,7 @@ pub const EntitySystem = struct {
             if (value != record.value) return error.StateChanged;
         }
         if (system.store.dirty_count != dirty_count) return error.DirtyCountDiffers;
-        if (system.freed.count != system.freed_expected) return error.FreedCountDiffers;
+        if (system.freed.count != system.count_freed()) return error.FreedCountDiffers;
         if (system.store.dropped_destroyed_count != system.stale_clicks) {
             return error.DroppedCountDiffers;
         }
@@ -244,7 +306,8 @@ pub const EntitySystem = struct {
         switch (record.type) {
             .note => {
                 const note = system.store.read(note_of(record)) orelse return null;
-                return note.state.value;
+                // Another number, so that `check` sees that they are not together.
+                return if (note.data.twin == note.state.value) note.state.value else ~record.value;
             },
             .model => {
                 const model = system.store.read(model_of(record)) orelse return null;
@@ -311,7 +374,7 @@ pub const EntitySystem = struct {
             .note => {
                 const note = try system.store.create(Note, .{
                     .state = .{ .value = value, .ordinal = ordinal },
-                    .data = system.freed,
+                    .data = .{ .freed = system.freed, .twin = value },
                 });
                 return note.handle;
             },
@@ -343,9 +406,90 @@ pub const EntitySystem = struct {
         record.live = false;
         record.dirty = false;
         if (record.type == .model) return 1;
-        system.freed_expected += 1;
+        if (system.is_remembered(ordinal)) {
+            system.reached(.kept_the_dead);
+            return 3;
+        }
         if (system.freed.last != ordinal) return error.FreedAnother;
         return 2;
+    }
+
+    /// Whether it lives in some moment.
+    fn is_remembered(system: *const EntitySystem, ordinal: usize) bool {
+        for (system.moments.items) |moment| {
+            if (ordinal < moment.values.len and moment.values[ordinal] != null) return true;
+        }
+        return false;
+    }
+
+    /// The notes that are gone, and that no moment can bring back.
+    fn count_freed(system: *const EntitySystem) u32 {
+        var count: u32 = 0;
+        for (system.records.items, 0..) |record, ordinal| {
+            if (record.type != .note or record.live) continue;
+            count += @intFromBool(!system.is_remembered(ordinal));
+        }
+        return count;
+    }
+
+    fn apply_remember(system: *EntitySystem, arena: std.mem.Allocator) !u64 {
+        const history = system.history orelse return 0;
+        history.remember(&system.store, 0);
+        const values = try arena.alloc(?u32, system.records.items.len);
+        for (system.records.items, values) |record, *value| {
+            value.* = if (record.live) record.value else null;
+        }
+        const moments = &system.moments;
+        if (moments.items.len > 0 and is_same(moments.getLast().values, values)) {
+            system.reached(.nothing_to_remember);
+        } else {
+            if (moments.items.len == system.options.moments_max) {
+                _ = moments.orderedRemove(0);
+                system.reached(.forgot_the_oldest);
+            }
+            try moments.append(arena, .{ .values = values });
+        }
+        if (history.count != moments.items.len) return error.MomentsDiffer;
+        return moments.items.len;
+    }
+
+    fn is_same(before: []const ?u32, after: []const ?u32) bool {
+        for (after, 0..) |value, ordinal| {
+            const old = if (ordinal < before.len) before[ordinal] else null;
+            if (old != value) return false;
+        }
+        return true;
+    }
+
+    fn apply_go_to(system: *EntitySystem, arena: std.mem.Allocator, back: u32) !u64 {
+        const history = system.history orelse return 0;
+        // As whoever goes back does: the last moment is the one of now.
+        if (system.seen == null) _ = try system.apply_remember(arena);
+        const count: u32 = @intCast(system.moments.items.len);
+        const index = count - 1 - back % count;
+        const before = system.seen orelse count - 1;
+        if (index < before) system.reached(.went_back);
+        if (index > before) system.reached(.went_forward);
+        if (!history.show(&system.store, index)) return error.NoRoomToGoBack;
+        system.seen = index;
+        const values = system.moments.items[index].values;
+        for (system.records.items, 0..) |*record, ordinal| {
+            const value = if (ordinal < values.len) values[ordinal] else null;
+            if (value != null and !record.live) system.reached(.brought_the_dead_back);
+            record.live = value != null;
+            if (value) |some| record.value = some;
+            record.dirty = record.live and record.type == .note;
+        }
+        return index;
+    }
+
+    fn apply_go_on(system: *EntitySystem) u64 {
+        const seen = system.seen orelse return 0;
+        if (seen + 1 < system.moments.items.len) system.reached(.went_on_from_the_past);
+        system.history.?.go_on(&system.store);
+        system.moments.items.len = seen + 1;
+        system.seen = null;
+        return 1;
     }
 
     /// Whoever leased it goes on using it, and only then its memory goes away.
@@ -355,9 +499,10 @@ pub const EntitySystem = struct {
         const note = note_of(record.*);
         const lease = system.store.lease(note) orelse return system.refused(record, .stale_lease);
         if (!record.live) return error.DeadEntityLeased;
+        const freed_before = system.freed.count;
         if (!system.store.destroy(note)) return error.DestroyAnsweredWrong;
         if (system.store.lease(note) != null) return error.DeadEntityLeased;
-        if (system.freed.count != system.freed_expected) return error.FreedWhileLeased;
+        if (system.freed.count != freed_before) return error.FreedWhileLeased;
         if (lease.value.state.value != record.value) return error.StateChanged;
         lease.release();
         system.reached(.destroyed_leased);
@@ -398,6 +543,7 @@ pub const EntitySystem = struct {
                 var lease = system.store.lease(note_of(record.*)) orelse
                     return system.refused(record, .stale_lease);
                 lease.value.state.value = value;
+                lease.value.data.twin = value;
                 lease.context.notify();
                 lease.release();
                 system.mark(record);

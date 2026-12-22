@@ -235,6 +235,37 @@ fn Writable(comptime has_lines: bool) type {
             field.* = undefined;
         }
 
+        const Kept = extern struct { size: u32, cursor: u32, anchor: u32 };
+
+        /// What is written and what is selected, to go back to it.
+        pub fn snapshot(field: *const Self, room: []u8) ?usize {
+            const editor = &field.data.editor;
+            const kept: Kept = .{
+                .size = editor.size,
+                .cursor = editor.cursor,
+                .anchor = editor.anchor,
+            };
+            const size = @sizeOf(Kept) + editor.size;
+            if (room.len < size) return null;
+            @memcpy(room[0..@sizeOf(Kept)], std.mem.asBytes(&kept));
+            @memcpy(room[@sizeOf(Kept)..size], editor.bytes());
+            return size;
+        }
+
+        /// What undo knows is about what was written after it, so it starts again.
+        pub fn restore(field: *Self, given: []const u8) void {
+            const editor = &field.data.editor;
+            const kept = std.mem.bytesToValue(Kept, given[0..@sizeOf(Kept)]);
+            const written = given[@sizeOf(Kept)..][0..kept.size];
+            if (!std.mem.eql(u8, written, editor.bytes())) {
+                @memcpy(editor.room[0..written.len], written);
+                editor.size = kept.size;
+                editor.history.clear();
+            }
+            editor.cursor = kept.cursor;
+            editor.anchor = kept.anchor;
+        }
+
         /// What is written. It stays until the field changes.
         pub fn text(field: *const Self) []const u8 {
             return field.data.editor.bytes();

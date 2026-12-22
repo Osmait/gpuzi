@@ -181,6 +181,14 @@ pub const Notes = struct {
         notes.* = undefined;
     }
 
+    pub fn snapshot(notes: *const Notes, room: []u8) ?usize {
+        return notes.data.book.snapshot(room);
+    }
+
+    pub fn restore(notes: *Notes, bytes: []const u8) void {
+        notes.data.book.restore(bytes);
+    }
+
     pub fn choose(notes: *Notes, context: *Context, choice: u32) void {
         const command = std.enums.fromInt(Command, choice) orelse return;
         notes.act(context, command);

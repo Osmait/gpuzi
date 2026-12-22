@@ -38,6 +38,7 @@ const Tree = @import("tree.zig").Tree;
 const Typed = @import("keys.zig").Typed;
 const Update = @import("tree_update.zig").Update;
 const Inspection = @import("inspecting.zig").Inspection;
+const UsageWalk = @import("usage.zig").UsageWalk;
 const Origin = stdx.Origin;
 const Reading = @import("reading.zig").Reading;
 const Walk = @import("tree.zig").Walk;
@@ -395,6 +396,11 @@ pub const Frame = struct {
         const root = frame.root orelse return null;
         if (frame.tree.root == none or frame.is_behind(root)) return null;
         return .of(frame, source, null);
+    }
+
+    /// How much each view takes, for who writes the app. Null before the first frame.
+    pub fn usages(frame: *const Frame) ?UsageWalk {
+        return .of(&frame.tree);
     }
 
     /// The same for who looks at the elements themselves, and at the code that made them. `origins`

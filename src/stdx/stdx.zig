@@ -26,6 +26,7 @@ pub const WindowCommand = @import("window.zig").WindowCommand;
 pub const WindowEdge = @import("window.zig").WindowEdge;
 pub const WindowState = @import("window.zig").WindowState;
 pub const assert = @import("assert.zig").assert;
+pub const shape_of = @import("shape.zig").shape_of;
 pub const fitting = @import("composed.zig").fitting;
 pub const zlib = @import("zlib.zig");
 
@@ -40,6 +41,7 @@ test {
     _ = @import("pointer_shape.zig");
     _ = @import("pool.zig");
     _ = @import("prng.zig");
+    _ = @import("shape.zig");
     _ = @import("stroke.zig");
     _ = @import("window.zig");
     _ = @import("zlib.zig");

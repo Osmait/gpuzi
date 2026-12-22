@@ -22,6 +22,7 @@ const Seen = @import("atspi/answers.zig").Seen;
 const Drawings = @import("drawings.zig").Drawings;
 const Images = @import("images.zig").Images;
 const Inspector = @import("inspector.zig").Inspector;
+const Reload = @import("reload.zig").Reload;
 const InputEvent = loop_zig.InputEvent;
 const Reaction = loop_zig.Reaction;
 const View = loop_zig.View;
@@ -40,7 +41,9 @@ pub const Ui = struct {
     fonts: ?*AppFonts,
     images: Images,
     /// For who writes the app. Null in a build that did not ask for it.
-    inspector: ?Inspector = null,
+    inspector: ?*Inspector = null,
+    /// The library whose code takes the place of the one that runs. Null without it.
+    reload: ?Reload = null,
     /// When an image that is seen in each window changes.
     images_due_ns: [windows_max]?u64 = @splat(null),
     drawings: Drawings,
@@ -122,6 +125,9 @@ pub const Ui = struct {
         /// Ctrl+Shift+I shows which line of the code made what is under the pointer. Only in a
         /// debug build unless the app says something else. It needs `fonts`.
         inspector: ?Inspector.Options = if (builtin.mode == .debug) .{} else null,
+        /// Loads the views of the app again each time that they are compiled, with the window open
+        /// and its state in it. Only a debug build does it. It takes one of the channels.
+        reload: ?Reload.Options = null,
     };
 
     pub const Error = AppFonts.Error || platform.Sources.Error;
@@ -166,9 +172,8 @@ pub const Ui = struct {
         for (others[0 .. options.windows - 1]) |*other| {
             other.* = try .init(allocator, limits, .{ .width = 0, .height = 0 });
         }
-        var asked = options.sources;
-        asked.windows = options.windows;
-        var sources: platform.Sources = try .init(allocator, asked);
+        const reload = wanted_reload(&options);
+        var sources = try create_sources(allocator, &options, reload != null);
         errdefer sources.deinit(allocator);
         var images: Images = try .init(allocator, options.images);
         errdefer images.deinit(allocator);
@@ -183,12 +188,13 @@ pub const Ui = struct {
                 made.text_maker = some.text_maker();
             };
         }
-        const inspector: ?Inspector = if (has_inspector)
-            try .init(allocator, options.inspector.?, &store, limits)
+        const inspector: ?*Inspector = if (has_inspector)
+            try .make(allocator, options.inspector.?, &store, limits)
         else
             null;
         return .{
             .inspector = inspector,
+            .reload = reload,
             .store = store,
             .frame = frame,
             .others = others,
@@ -209,8 +215,34 @@ pub const Ui = struct {
         return fonts;
     }
 
+    fn wanted_reload(options: *const Options) ?Reload {
+        if (!core.can_reload) return null;
+        const channel: u8 = @intCast(options.sources.channels.len);
+        return .init(options.reload orelse return null, channel);
+    }
+
+    /// With one more channel for the code that is loaded again.
+    fn create_sources(
+        allocator: std.mem.Allocator,
+        options: *const Options,
+        has_reload: bool,
+    ) platform.Sources.Error!platform.Sources {
+        var asked = options.sources;
+        asked.windows = options.windows;
+        var sizes: [platform.channels_max]u32 = undefined;
+        const own_count = asked.channels.len;
+        if (has_reload) {
+            if (own_count == sizes.len) @panic("loading code takes a channel, and all are used");
+            @memcpy(sizes[0..own_count], asked.channels);
+            sizes[own_count] = Reload.line_max;
+            asked.channels = sizes[0 .. own_count + 1];
+        }
+        return .init(allocator, asked);
+    }
+
     pub fn deinit(ui: *Ui, allocator: std.mem.Allocator) void {
-        if (ui.inspector) |*inspector| inspector.deinit(allocator);
+        if (ui.inspector) |inspector| inspector.destroy(allocator, &ui.store);
+        if (ui.reload) |*reload| reload.deinit(&ui.sources.channels);
         ui.frame.deinit(allocator);
         for (&ui.others) |*other| if (other.*) |*some| some.deinit(allocator);
         ui.images.deinit(allocator);
@@ -624,14 +656,14 @@ pub const Ui = struct {
         scale: f32,
         target: *scene.Scene,
     ) error{SceneFull}!bool {
-        const inspector = &ui.inspector.?;
+        const inspector = ui.inspector.?;
         const items = inspector.build(ui.frame_of(drawn.window), &ui.store);
         return ui.paint(drawn, &inspector.frame, items, scale, target);
     }
 
     /// Null when the app gets the input.
     fn inspector_hears(ui: *Ui, event: InputEvent) ?Reaction {
-        const inspector = &(ui.inspector orelse return null);
+        const inspector = ui.inspector orelse return null;
         const app = ui.here();
         const input = event.input;
         switch (inspector.hear(event.window, input, event.state, app, &ui.store)) {
@@ -695,6 +727,7 @@ pub const Ui = struct {
     /// The interface stays in its place from here on, so others may point to it.
     fn start(context: *anyopaque, clipboard: platform.Clipboard) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
+        if (ui.reload) |*reload| reload.start(&ui.sources.channels);
         ui.clipboard = clipboard;
         ui.store.clipboard = .{ .context = ui, .copy = &copy, .ask = &ask, .drag = &start_drag };
         ui.store.images = .{
@@ -830,13 +863,14 @@ pub const Ui = struct {
                 ui.store.wake_window_readers();
             },
             .files => |files| {
+                if (ui.is_stopped()) return .same;
                 var listener = ui.file_listeners[files.window] orelse return .same;
                 ui.file_listeners[files.window] = null;
                 listener.argument = @backingInt(files.answer);
                 ui.at = files.window;
                 _ = ui.store.dispatch_told(listener, files.paths);
             },
-            .notice => |notice| ui.hear_notice(notice),
+            .notice => |notice| if (!ui.is_stopped()) ui.hear_notice(notice),
         }
         return ui.look();
     }
@@ -872,7 +906,7 @@ pub const Ui = struct {
     /// Something from another program is over a window, or was let go in it.
     fn hear_drop(context: *anyopaque, window: u8, news: platform.DropNews) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        if (!ui.is_shown[window]) return .same;
+        if (!ui.is_shown[window] or ui.is_stopped()) return .same;
         ui.at = window;
         switch (news) {
             .over => |over| {
@@ -927,7 +961,13 @@ pub const Ui = struct {
     }
 
     /// After something ran. Whether a window has to change, and in `changed_windows` which ones.
+    /// Somebody looks at another moment of the app, which does not hear anything meanwhile.
+    fn is_stopped(ui: *const Ui) bool {
+        return if (ui.inspector) |inspector| inspector.is_in_the_past() else false;
+    }
+
     fn look(ui: *Ui) Reaction {
+        if (ui.inspector) |inspector| inspector.remember(&ui.store);
         ui.tell_hover(&ui.frame);
         for (&ui.others) |*other| if (other.*) |*frame| ui.tell_hover(frame);
         if (ui.store.take_focus_wish()) |id| ui.frame_showing(id.view).ask_focus(id);
@@ -968,7 +1008,7 @@ pub const Ui = struct {
 
     fn deadline(context: *anyopaque) ?u64 {
         const ui: *const Ui = @ptrCast(@alignCast(context));
-        var first = ui.store.timers.deadline();
+        var first = if (ui.is_stopped()) null else ui.store.timers.deadline();
         for (ui.images_due_ns) |due| if (due) |due_ns| {
             first = @min(first orelse due_ns, due_ns);
         };
@@ -977,7 +1017,10 @@ pub const Ui = struct {
 
     fn pass_time(context: *anyopaque, time_ns: u64) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        const has_run = ui.store.pass_time(time_ns);
+        const is_stopped_now = ui.is_stopped();
+        // Nobody waits less because somebody looked at the past.
+        if (is_stopped_now) ui.store.timers.move_to(time_ns);
+        const has_run = if (is_stopped_now) false else ui.store.pass_time(time_ns);
         var reaction: Reaction = if (has_run) ui.look() else .same;
         if (reaction == .same) ui.changed_windows = 0;
         for (&ui.images_due_ns, 0..) |*due, window| {
@@ -993,6 +1036,12 @@ pub const Ui = struct {
     fn hear_message(context: *anyopaque, message: platform.Message) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         if (!ui.sources.channels.hear(message)) return .same;
+        if (ui.reload) |*reload| if (message.channel == reload.channel) {
+            if (message.what != .line) return .same;
+            reload.load(&ui.store);
+            return ui.look();
+        };
+        if (ui.is_stopped()) return .same;
         var listener = ui.listeners[message.channel] orelse return .same;
         listener.argument = @backingInt(message.what);
         // What cannot run is counted there.
@@ -1002,6 +1051,7 @@ pub const Ui = struct {
 
     fn hear_time(context: *anyopaque, seconds: u64) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
+        if (ui.is_stopped()) return .same;
         var listener = ui.time_listener orelse return .same;
         listener.argument = seconds;
         _ = ui.store.dispatch(listener);

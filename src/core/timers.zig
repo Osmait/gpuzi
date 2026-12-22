@@ -24,7 +24,7 @@ pub const Timers = struct {
     /// Timers up to this one may run now. What a handler starts waits for the next time.
     number_due_max: u64 = 0,
 
-    const Waiting = struct {
+    pub const Waiting = struct {
         timer: Timer,
         due_ns: u64,
         /// Zero for a timer that runs once.
@@ -73,6 +73,14 @@ pub const Timers = struct {
             return true;
         }
         return false;
+    }
+
+    /// The time is another one, and nobody waits more or less for it.
+    pub fn move_to(timers: *Timers, now_ns: u64) void {
+        for (timers.waiting[0..timers.count]) |*waiting| {
+            waiting.due_ns = now_ns +| (waiting.due_ns -| timers.now_ns);
+        }
+        timers.now_ns = now_ns;
     }
 
     /// When somebody has to wake up. Null when nothing waits, and before the first event.

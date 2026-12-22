@@ -1,6 +1,9 @@
 //! A chat with long messages, photos of three kinds and a chart (`chat_view.zig`).
 //!
-//! chat [--validation]
+//! chat [--validation] [--reload LIBRARY]
+//!
+//! With `zig-out/lib/libchat.so` as the library, and `zig build chat-code --watch` in another
+//! terminal, the window shows each change of `chat_view.zig` without closing.
 
 const std = @import("std");
 const gpuzi = @import("gpuzi");
@@ -60,11 +63,17 @@ const before = older: {
 pub fn main(init: std.process.Init) !void {
     const words = try init.minimal.args.toSlice(init.arena.allocator());
     var validation = false;
-    for (words[1..]) |word| {
-        if (!std.mem.eql(u8, word, "--validation")) return error.UnknownFlag;
-        validation = true;
+    var options = view.options(.{});
+    var index: usize = 1;
+    while (index < words.len) : (index += 1) {
+        if (std.mem.eql(u8, words[index], "--validation")) {
+            validation = true;
+        } else if (std.mem.eql(u8, words[index], "--reload") and index + 1 < words.len) {
+            index += 1;
+            options.reload = .{ .path = words[index] };
+        } else return error.UnknownFlag;
     }
-    var ui: gpuzi.Ui = try .init(init.gpa, view.options(.{}));
+    var ui: gpuzi.Ui = try .init(init.gpa, options);
     defer ui.deinit(init.gpa);
     ui.show(try view.create(&ui, init.gpa, .{}, .{
         .messages = &messages,

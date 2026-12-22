@@ -49,14 +49,16 @@ pub const Room = struct {
 
 const bytes_per_message_max = 4 << 10;
 
+/// Also for the library that is loaded again while the chat is open.
+pub const entities: []const gpuzi.Kind = &.{
+    .of(Chat, 1),
+    .of(gpuzi.TextArea, 1),
+    .of(gpuzi.Button, 2),
+};
+
 pub fn options(room: Room) gpuzi.Ui.Options {
     return .{
-        // Made while compiling, so that the list stays after this function.
-        .entities = comptime &.{
-            .of(Chat, 1),
-            .of(gpuzi.TextArea, 1),
-            .of(gpuzi.Button, 2),
-        },
+        .entities = entities,
         .limits = .{ .nodes = 2_048, .keys = 128 },
         .images = .{
             .count_max = room.images_max,
@@ -104,6 +106,39 @@ pub const Chat = struct {
         data.allocator.destroy(data.talk);
         data.allocator.free(data.images);
         chat.* = undefined;
+    }
+
+    /// What was said is only added to, so where it starts and where it ends is enough to go back.
+    const Kept = extern struct {
+        numbered_from: i64,
+        first: u32,
+        end: u32,
+        written_size: u32,
+        before_left: u32,
+    };
+
+    pub fn snapshot(chat: *const Chat, room: []u8) ?usize {
+        const talk = chat.data.talk;
+        const kept: Kept = .{
+            .numbered_from = talk.numbered_from,
+            .first = talk.first,
+            .end = talk.end,
+            .written_size = talk.written_size,
+            .before_left = chat.data.before_left,
+        };
+        if (room.len < @sizeOf(Kept)) return null;
+        @memcpy(room[0..@sizeOf(Kept)], std.mem.asBytes(&kept));
+        return @sizeOf(Kept);
+    }
+
+    pub fn restore(chat: *Chat, bytes: []const u8) void {
+        const kept = std.mem.bytesToValue(Kept, bytes[0..@sizeOf(Kept)]);
+        const talk = chat.data.talk;
+        talk.numbered_from = kept.numbered_from;
+        talk.first = kept.first;
+        talk.end = kept.end;
+        talk.written_size = kept.written_size;
+        chat.data.before_left = kept.before_left;
     }
 
     pub fn act(chat: *Chat, context: *Context, command: Command) void {

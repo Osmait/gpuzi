@@ -57,6 +57,8 @@ pub const IconPath = runtime.IconPath;
 /// An image kept by `Ui.load_image`, for `Element.image`.
 pub const Image = core.Image;
 pub const LoadedImage = core.LoadedImage;
+/// One of the types in `Ui.Options.entities`.
+pub const Kind = core.Kind;
 /// How many images an app keeps, and how large: `Ui.Options.images`.
 pub const ImageLimits = runtime.Images.Limits;
 /// Reads the file of a photo without a window, for an app that does it in a thread of its own.
@@ -64,6 +66,10 @@ pub const photo = scene.photo;
 pub const Input = runtime.Input;
 /// What says which line of the code made something: `Ui.Options.inspector`.
 pub const InspectorOptions = runtime.Inspector.Options;
+/// Loads the code of the app again with its window open: `Ui.Options.reload` in the app, and
+/// `export_code` in the root of the library that has its views.
+pub const ReloadOptions = runtime.Reload.Options;
+pub const export_code = runtime.export_code;
 pub const InputEvent = runtime.InputEvent;
 pub const InputState = runtime.InputState;
 pub const Key = runtime.Key;

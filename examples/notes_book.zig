@@ -31,6 +31,44 @@ pub const Book = struct {
         book.* = undefined;
     }
 
+    /// The notes that there are, in their places, to go back to them.
+    pub fn snapshot(book: *const Book, room: []u8) ?usize {
+        var used: usize = 0;
+        for ([_][]const u8{
+            std.mem.asBytes(&[2]u32{ book.count, book.chosen }),
+            std.mem.sliceAsBytes(book.order),
+            std.mem.sliceAsBytes(book.sizes),
+        }) |part| {
+            if (part.len > room.len - used) return null;
+            @memcpy(room[used..][0..part.len], part);
+            used += part.len;
+        }
+        for (0..book.count) |index| {
+            const bytes = book.text(@intCast(index));
+            if (bytes.len > room.len - used) return null;
+            @memcpy(room[used..][0..bytes.len], bytes);
+            used += bytes.len;
+        }
+        return used;
+    }
+
+    pub fn restore(book: *Book, bytes: []const u8) void {
+        const said = std.mem.bytesToValue([2]u32, bytes[0..8]);
+        book.count = said[0];
+        book.chosen = said[1];
+        var rest = bytes[8..];
+        for ([_][]u32{ book.order, book.sizes }) |list| {
+            const part = std.mem.sliceAsBytes(list);
+            @memcpy(part, rest[0..part.len]);
+            rest = rest[part.len..];
+        }
+        for (book.order[0..book.count]) |place| {
+            const size = book.sizes[place];
+            @memcpy(book.room[place * book.bytes_max ..][0..size], rest[0..size]);
+            rest = rest[size..];
+        }
+    }
+
     pub fn text(book: *const Book, index: u32) []const u8 {
         if (index >= book.count) return "";
         const place = book.order[index];

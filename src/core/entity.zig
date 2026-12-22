@@ -54,6 +54,7 @@ pub const WindowWish = union(enum) {
 };
 const Source = @import("element.zig").Source;
 const Timers = @import("timers.zig").Timers;
+const History = @import("history.zig").History;
 const TypeId = @import("entity_kind.zig").TypeId;
 const alignment_max = @import("entity_kind.zig").alignment_max;
 const encode = @import("handler.zig").encode;
@@ -508,7 +509,7 @@ const Storage = struct {
         return if (slot.doomed) null else slot;
     }
 
-    fn value_at(storage: *const Storage, local: u32) *anyopaque {
+    pub fn value_at(storage: *const Storage, local: u32) *anyopaque {
         assert(local < storage.kind.entities_max);
         return &storage.values.ptr[@as(u64, local) * storage.kind.size];
     }
@@ -635,6 +636,8 @@ pub const Store = struct {
     /// Handlers whose function is not in the code, which only happens after loading other code.
     dropped_unknown_count: u64 = 0,
     timers: Timers = .{},
+    /// The moments that the app went through, when somebody wants to go back to them.
+    history: ?*History = null,
     /// For the handler that runs now, beyond its argument.
     told: []const u8 = "",
 
@@ -745,7 +748,7 @@ pub const Store = struct {
             .{ storage.kind.name, entity.index - storage.first },
         );
         slot.?.leased = false;
-        if (slot.?.doomed) bury(storage, entity);
+        if (slot.?.doomed) store.bury(storage, entity);
     }
 
     /// False when the entity was already gone.
@@ -758,17 +761,25 @@ pub const Store = struct {
         store.window_readers.remove(handle);
         _ = store.take_dirty(handle);
         slot.doomed = true;
-        if (!slot.leased) bury(storage, handle);
+        if (!slot.leased) store.bury(storage, handle);
         return true;
     }
 
-    /// Frees the data first: afterwards the place may belong to another entity.
-    fn bury(storage: *Storage, entity: stdx.Handle) void {
+    /// Frees the data first: afterwards the place may belong to another entity. Unless some moment
+    /// of the history has it, which then frees it when it is forgotten.
+    fn bury(store: *Store, storage: *Storage, entity: stdx.Handle) void {
         const local = storage.local_handle(entity);
         assert(storage.live_slot(entity) == null);
-        if (storage.kind.deinit) |deinit_value| deinit_value(storage.value_at(local.index));
+        if (storage.kind.deinit) |deinit_value| {
+            const is_kept = if (store.history) |history|
+                history.take_dead(store, entity)
+            else
+                false;
+            if (!is_kept) deinit_value(storage.value_at(local.index));
+        }
         const destroyed = storage.slots.destroy(local);
         assert(destroyed);
+        if (store.history) |history| history.retire(store, entity.index);
     }
 
     /// Marks the view until `take_dirty`. Does nothing when it is gone.
@@ -1008,9 +1019,77 @@ pub const Store = struct {
             std.debug.panic("{s} is inside an element as a view, and has no `describe`", .{name});
         const count = builder.count;
         const value = storage.value_at(view.index - storage.first);
-        try describe_value(value, store, view, builder);
+        if (!describe_value(value, store, view, builder)) return error.DescriptionFull;
         if (builder.count == count) std.debug.panic("{s} described nothing", .{name});
         if (builder.depth != 0) std.debug.panic("{s} did not close all its elements", .{name});
+    }
+
+    pub const ReplaceError = error{
+        /// There is a type that the store has no room for.
+        NewType,
+        /// The state or the data of a type is not in memory as it was.
+        OtherShape,
+    };
+
+    /// From now on the entities run this code, and every view is described again. With an error
+    /// nothing changes, and `culprit` is the name of the type. A type that is not in `kinds` keeps
+    /// the code that it has. That code has to stay in memory: what it wrote may point into it.
+    pub fn replace_code(
+        store: *Store,
+        kinds: []const Kind,
+        culprit: *[]const u8,
+    ) ReplaceError!void {
+        for (kinds) |kind| {
+            culprit.* = kind.name;
+            const storage = for (store.storages) |*storage| {
+                if (storage.kind.id == kind.id) break storage;
+            } else return error.NewType;
+            const is_same = storage.kind.shape == kind.shape and storage.kind.size == kind.size;
+            if (!is_same) return error.OtherShape;
+            // A view that is one no more would leave a hole in the window, and the other way
+            // around nobody marked it.
+            if ((storage.kind.describe == null) != (kind.describe == null)) {
+                return error.OtherShape;
+            }
+        }
+        culprit.* = "";
+        for (kinds) |kind| for (store.storages) |*storage| {
+            if (storage.kind.id != kind.id) continue;
+            const entities_max = storage.kind.entities_max;
+            storage.kind = kind;
+            storage.kind.entities_max = entities_max;
+        };
+        store.mark_all();
+    }
+
+    /// Every view that lives. No handler may be running.
+    fn mark_all(store: *Store) void {
+        for (store.storages) |*storage| {
+            if (storage.kind.describe == null) continue;
+            for (storage.slots.generations, storage.first..) |generation, index| {
+                if (generation % 2 == 0) continue;
+                assert(!storage.slots.values[index - storage.first].leased);
+                store.mark(.{ .index = @intCast(index), .generation = generation });
+            }
+        }
+    }
+
+    /// The entities are others, or as they were at another moment. Nothing that was asked before is
+    /// about them, and every view is described again.
+    pub fn start_again(store: *Store) void {
+        @memset(store.dirty, 0);
+        store.dirty_count = 0;
+        for ([_]*ViewSet{ &store.moving, &store.window_readers }) |views| {
+            @memset(views.words, 0);
+            views.count = 0;
+        }
+        store.focus_wish = null;
+        store.reveal_wish = null;
+        store.row_move = null;
+        store.window_wish_count = 0;
+        store.paste_listener = null;
+        store.telling_count = 0;
+        store.mark_all();
     }
 
     /// The type of an entity, as Zig calls it. For who writes the app.
@@ -1018,7 +1097,7 @@ pub const Store = struct {
         return store.storage_for(entity).kind.name;
     }
 
-    fn storage_for(store: *const Store, entity: stdx.Handle) *Storage {
+    pub fn storage_for(store: *const Store, entity: stdx.Handle) *Storage {
         assert(entity.index < store.storage_of.len);
         return &store.storages[store.storage_of[entity.index]];
     }

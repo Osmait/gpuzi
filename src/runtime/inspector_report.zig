@@ -19,6 +19,36 @@ pub const Step = struct { thing: core.Thing, title: []const u8, place: []const u
 
 pub const Fact = struct { name: []const u8, value: []const u8 };
 
+/// How much of a limit is taken. The names of the limits are the ones that an app writes.
+pub const Taken = struct {
+    name: []const u8,
+    said: []const u8,
+    /// From 0 to 1.
+    part: f32,
+};
+
+pub const ViewTaken = struct { view: stdx.Handle, title: []const u8, said: []const u8 };
+
+pub const views_max = 8;
+
+/// The memory of the window: each limit, and the views that take most.
+pub const Memory = struct {
+    limits: [core.Usage.names.len]Taken = undefined,
+    limit_count: u32 = 0,
+    views: [views_max]ViewTaken = undefined,
+    view_count: u32 = 0,
+    total: []const u8 = "",
+};
+
+/// The moment that is seen, of the ones that the app went through.
+pub const Moments = struct {
+    count: u32 = 0,
+    seen: u32 = 0,
+    said: []const u8 = "",
+    /// The types whose data stays as it is now.
+    stays: []const u8 = "",
+};
+
 pub const Report = struct {
     bytes: [bytes_max]u8 = undefined,
     used: u32 = 0,
@@ -38,12 +68,16 @@ pub const Report = struct {
     around_count: u32 = 0,
     facts: [facts_max]Fact = undefined,
     fact_count: u32 = 0,
+    memory: Memory = .{},
+    moments: Moments = .{},
 
     pub fn clear(report: *Report) void {
         report.used = 0;
         report.thing = null;
         report.around_count = 0;
         report.fact_count = 0;
+        report.memory = .{};
+        report.moments = .{};
         report.title = "";
         report.place = "";
         report.function = "";
@@ -99,6 +133,87 @@ pub const Report = struct {
             report.around_count += 1;
         }
         report.add_facts(inspection, thing);
+    }
+
+    /// The fullest limits first, and the largest views first.
+    pub fn fill_memory(report: *Report, app: *const core.Frame, store: *const core.Store) void {
+        const memory = &report.memory;
+        var walk = app.usages() orelse return;
+        var total: core.Usage = .{};
+        var largest: [views_max]core.ViewUsage = undefined;
+        var count: u32 = 0;
+        while (walk.next()) |each| {
+            total.add(each.usage);
+            var at: u32 = 0;
+            while (at < count and largest[at].usage.bytes() >= each.usage.bytes()) at += 1;
+            if (at == views_max) continue;
+            count = @min(count + 1, views_max);
+            std.mem.copyBackwards(
+                core.ViewUsage,
+                largest[at + 1 .. count],
+                largest[at .. count - 1],
+            );
+            largest[at] = each;
+        }
+        for (largest[0..count], memory.views[0..count]) |each, *view| view.* = .{
+            .view = each.view,
+            .title = store.name_of(each.view),
+            .said = report.write("{d} · {d:.1} KiB{s}", .{
+                each.usage.nodes,
+                kibibytes(each.usage.bytes()),
+                if (each.is_kept) " · kept" else "",
+            }),
+        };
+        memory.view_count = count;
+        memory.total = report.write("{d} views, {d:.1} KiB", .{
+            total.views,
+            kibibytes(total.bytes()),
+        });
+        inline for (core.Usage.names) |name| {
+            const used = @field(total, name);
+            const limit: u32 = @field(app.limits, name);
+            const taken: Taken = .{
+                .name = name,
+                .said = report.write("{d} of {d}", .{ used, limit }),
+                .part = @as(f32, @floatFromInt(used)) / @as(f32, @floatFromInt(@max(1, limit))),
+            };
+            report.put_limit(taken);
+        }
+    }
+
+    pub fn fill_moments(report: *Report, history: *const core.History, store: *core.Store) void {
+        const seen = history.seen orelse return;
+        const last = history.count - 1;
+        const since_ns = history.time_of(last) - history.time_of(seen);
+        const seconds = @as(f64, @floatFromInt(since_ns)) / std.time.ns_per_s;
+        report.moments = .{
+            .count = history.count,
+            .seen = seen,
+            .said = if (seen == last)
+                report.write("{d} of {d}, now", .{ seen + 1, history.count })
+            else
+                report.write("{d} of {d}, {d:.1} s before", .{ seen + 1, history.count, seconds }),
+        };
+        const start = report.used;
+        for (store.storages) |*storage| {
+            const kind = &storage.kind;
+            if (kind.deinit == null or kind.snapshot != null) continue;
+            const has_none = storage.slots.free_count == kind.entities_max;
+            if (kind.id == history.left_out or has_none) continue;
+            const comma = if (report.used == start) "" else ", ";
+            _ = report.write("{s}{s}", .{ comma, kind.name });
+        }
+        report.moments.stays = report.bytes[start..report.used];
+    }
+
+    fn put_limit(report: *Report, taken: Taken) void {
+        const memory = &report.memory;
+        var at = memory.limit_count;
+        memory.limit_count += 1;
+        while (at > 0 and memory.limits[at - 1].part < taken.part) : (at -= 1) {
+            memory.limits[at] = memory.limits[at - 1];
+        }
+        memory.limits[at] = taken;
     }
 
     fn title_of(
@@ -246,6 +361,10 @@ fn has_usual(comptime T: type) bool {
         if (attrs.default_value_ptr == null) return false;
     }
     return true;
+}
+
+fn kibibytes(bytes: u64) f64 {
+    return @as(f64, @floatFromInt(bytes)) / 1_024;
 }
 
 fn tenths(value: f32) f32 {

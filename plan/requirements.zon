@@ -353,7 +353,13 @@
                 "golden.chat",
             } },
         },
-        .{ .id = "G11.1", .lock = "03bb9d00", .verification = .{ .attested = .{ .phase = 11 } } },
+        .{
+            .id = "G11.1",
+            .lock = "03bb9d00",
+            .verification = .{ .automatic = .{
+                "reload.fixes_a_failure_in_the_same_session",
+            } },
+        },
         .{ .id = "G12.1", .lock = "524965e5", .verification = .{ .attested = .{ .phase = 12 } } },
         .{ .id = "G12.2", .lock = "524965e5", .verification = .{ .attested = .{ .phase = 12 } } },
         .{ .id = "G12.3", .lock = "524965e5", .verification = .{ .attested = .{ .phase = 12 } } },
@@ -452,17 +458,17 @@
             "inspector.with_the_mouse",
             "golden.inspector",
         } } },
-        .{ .id = "X2", .verification = .{ .pending = .{
-            .phase = 11,
-            .checks = .{"simulation.frame.memory_of_each_view"},
+        .{ .id = "X2", .verification = .{ .automatic = .{
+            "simulation.frame.memory_of_each_view",
+            "inspector.memory",
         } } },
-        .{ .id = "X3", .verification = .{ .pending = .{
-            .phase = 11,
-            .checks = .{ "reload.keeps_its_state", "reload.refuses_another_layout" },
+        .{ .id = "X3", .verification = .{ .automatic = .{
+            "reload.keeps_its_state",
+            "reload.refuses_another_layout",
         } } },
-        .{ .id = "X4", .verification = .{ .pending = .{
-            .phase = 11,
-            .checks = .{"simulation.entities.goes_back"},
+        .{ .id = "X4", .verification = .{ .automatic = .{
+            "simulation.entities.goes_back",
+            "inspector.moments",
         } } },
 
         // What is not right yet, for after the tools (ADR 0062).

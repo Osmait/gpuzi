@@ -69,7 +69,7 @@ fn every_element(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io) !
     defer stage.deinit(gpa);
     try stage.run(&.{});
     var sources: Sources = .{ .arena = arena, .io = io };
-    const inspector = &stage.ui.inspector.?;
+    const inspector = stage.ui.inspector.?;
     const source = stage.ui.store.source();
     const inspection = stage.ui.frame.inspect(source, inspector.origins) orelse
         return error.NothingToInspect;
@@ -137,8 +137,7 @@ fn with_keyboard(gpa: std.mem.Allocator) !void {
     try expect(std.mem.eql(u8, before, after), "what the app paints did not change");
     try expect(stage.ui.frame.tree.node_slots.used() == nodes, "nor what it has");
     try stage.keys(&.{ "ctrl+m", "ctrl+v" });
-    const written = stage.read(stage.state().area).text();
-    try expect(std.mem.eql(u8, written, place), "and enter had copied the place");
+    try expect(std.mem.eql(u8, written(&stage), place), "and enter had copied the place");
 }
 
 /// A key turns it on. After that there is only the mouse.
@@ -172,6 +171,85 @@ fn with_mouse(gpa: std.mem.Allocator) !void {
     try expect(is_in_app, "and around it is the line of the app that put it there");
 }
 
+/// The limits and the largest views, and from one of them to where it was made.
+fn memory_page(gpa: std.mem.Allocator) !void {
+    var stage = try open(gpa);
+    defer stage.deinit(gpa);
+    try stage.keys(&.{ "ctrl+shift+i", "m" });
+    const memory = &report_of(&stage).memory;
+    // The chat, its field and two buttons, of which only one is there without older messages.
+    try expect(memory.view_count == 3, "every view is there");
+    try expect(std.mem.endsWith(u8, memory.views[0].title, "Chat"), "the largest one goes first");
+    var last: f32 = std.math.inf(f32);
+    var has_drawing = false;
+    for (memory.limits[0..memory.limit_count]) |taken| {
+        try expect(taken.part <= last, "the fullest limit goes first");
+        last = taken.part;
+        const is_drawing = std.mem.eql(u8, taken.name, "drawings");
+        has_drawing = has_drawing or (is_drawing and std.mem.eql(u8, taken.said, "1 of 256"));
+    }
+    try expect(has_drawing, "the chart is counted, with its limit");
+    const inspector = stage.ui.inspector.?;
+    const row = inspector.frame.bounds(.{ .view = inspector.panel.view(), .key = 30 }) orelse
+        return error.NotShown;
+    try stage.click_at(.{ row.x + 20, row.y + row.height / 2 }, 1);
+    try expect(title_is(&stage, "chat_view.Chat · box"), "a click on a view goes to it");
+    try stage.keys(&.{"m"});
+    try expect(report_of(&stage).memory.view_count == 3, "and m goes back to the memory");
+}
+
+fn count_of(stage: *const Stage) usize {
+    return stage.read(stage.root).data.talk.messages().len;
+}
+
+fn written(stage: *const Stage) []const u8 {
+    return stage.read(stage.state().area).text();
+}
+
+/// Writes and sends, goes back to before it, comes back, and then goes on from the past.
+fn moments(gpa: std.mem.Allocator) !void {
+    var stage = try open(gpa);
+    defer stage.deinit(gpa);
+    try stage.run(&.{});
+    try stage.keys(&.{"ctrl+m"});
+    try stage.type_text("wrong");
+    try stage.keys(&.{"ctrl+enter"});
+    try stage.type_text("x");
+    try expect(count_of(&stage) == 4, "the message was sent");
+    try stage.keys(&.{ "ctrl+shift+i", "t" });
+    const seen = &report_of(&stage).moments;
+    try expect(seen.seen + 1 == seen.count, "it starts at the last moment");
+    try expect(std.mem.endsWith(u8, seen.said, "now"), "which is now");
+    // Before the letter, and before sending.
+    try stage.keys(&.{ "left", "left" });
+    try expect(count_of(&stage) == 3, "the message is not sent yet");
+    try expect(std.mem.eql(u8, written(&stage), "wrong"), "and it is written in the field");
+    try stage.keys(&.{ "left", "left", "left", "left", "left" });
+    try expect(written(&stage).len == 0, "before the first letter there is none");
+    try stage.type_text("lost");
+    try expect(written(&stage).len == 0, "the app hears nothing at another moment");
+    try stage.keys(&.{"end"});
+    try expect(count_of(&stage) == 4, "the last moment has everything again");
+    try expect(std.mem.eql(u8, written(&stage), "x"), "also what was written after it");
+    try stage.keys(&.{ "home", "escape" });
+    try expect(count_of(&stage) == 4, "escape comes back to now");
+    // From just before sending, something else.
+    try stage.keys(&.{ "ctrl+shift+i", "t", "left", "left", "enter" });
+    try expect(stage.ui.inspector.?.window == null, "enter goes on, without the inspector");
+    try expect(count_of(&stage) == 3, "from before the message");
+    try stage.keys(&.{ "ctrl+m", "backspace", "ctrl+enter" });
+    const talk = stage.read(stage.root).data.talk.messages();
+    try expect(talk.len == 4, "and the app works as always");
+    try expect(std.mem.eql(u8, talk[3].what.words, "wron"), "with what was changed");
+    // With the mouse, and closing the window there.
+    try stage.keys(&.{ "ctrl+shift+i", "t" });
+    const inspector = stage.ui.inspector.?;
+    const row = inspector.frame.bounds(.{ .view = inspector.panel.view(), .key = 50 }) orelse
+        return error.NotShown;
+    try stage.click_at(.{ row.x + 20, row.y + row.height / 2 }, 1);
+    try expect(count_of(&stage) == 3, "a click goes to the moment before");
+}
+
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const words = try init.minimal.args.toSlice(arena);
@@ -182,12 +260,18 @@ pub fn main(init: std.process.Init) !void {
     std.debug.print("inspector: used with the keyboard, and the app is the same\n", .{});
     try with_mouse(debug.allocator());
     std.debug.print("inspector: used with the mouse\n", .{});
+    try memory_page(debug.allocator());
+    std.debug.print("inspector: it says what each view takes\n", .{});
+    try moments(debug.allocator());
+    std.debug.print("inspector: the app goes back, and goes on from there\n", .{});
     if (debug.deinit() == .leak) return error.MemoryLeaked;
     if (words.len == 3 and std.mem.eql(u8, words[1], "--ledger")) {
         try ledger.write(init.io, words[2], &.{
             "inspector.every_element_has_its_line",
             "inspector.with_the_keyboard",
             "inspector.with_the_mouse",
+            "inspector.memory",
+            "inspector.moments",
         });
     } else if (words.len != 1) return error.WrongArguments;
 }

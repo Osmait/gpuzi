@@ -51,6 +51,7 @@ pub const FrameSystem = struct {
         "refusal_changes_nothing",
         "refusal_waits_for_a_change",
         "reading_is_what_is_shown",
+        "memory_of_each_view",
         "no_allocation",
         "styles",
     };

@@ -62,6 +62,19 @@ pub fn Pool(comptime T: type) type {
             return &pool.values[handle.index];
         }
 
+        /// After somebody wrote the generations: the free places are the ones that are not live,
+        /// and the first one is taken first.
+        pub fn collect_free(pool: *Self) void {
+            pool.free_count = 0;
+            var index: u32 = @intCast(pool.generations.len);
+            while (index > 0) {
+                index -= 1;
+                if (pool.generations[index] % 2 == 1) continue;
+                pool.free[pool.free_count] = index;
+                pool.free_count += 1;
+            }
+        }
+
         /// False when the handle was already stale.
         pub fn destroy(pool: *Self, handle: Handle) bool {
             if (pool.get(handle) == null) return false;

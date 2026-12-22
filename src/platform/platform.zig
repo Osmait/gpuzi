@@ -22,6 +22,7 @@ pub const DesktopNews = @import("desktop.zig").DesktopNews;
 pub const Entry = @import("event.zig").Entry;
 pub const windows_max = @import("event.zig").windows_max;
 pub const Event = @import("event.zig").Event;
+pub const FileWatch = @import("file_watch.zig").FileWatch;
 pub const EventQueue = @import("event.zig").EventQueue;
 pub const FontFinder = @import("font_finder.zig").FontFinder;
 pub const IconFinder = @import("icons.zig").IconFinder;
@@ -69,6 +70,7 @@ test {
     _ = @import("font_finder.zig");
     _ = @import("icons.zig");
     _ = @import("event.zig");
+    _ = @import("file_watch.zig");
     _ = @import("headless.zig");
     _ = @import("input.zig");
     _ = @import("key_repeat.zig");

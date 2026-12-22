@@ -32,6 +32,14 @@ pub const Inspection = struct {
         return .{ .node = node, .made = made[node] };
     }
 
+    /// The outermost one of a view, or null when the window does not show it.
+    pub fn of_view(inspection: *const Inspection, handle: stdx.Handle) ?Thing {
+        const tree = &inspection.reading.frame.tree;
+        const slot = tree.find(handle) orelse return null;
+        if (tree.views[slot].is_kept) return null;
+        return inspection.thing(tree.views[slot].root);
+    }
+
     /// Around everything else.
     pub fn root(inspection: *const Inspection) Thing {
         return inspection.reading.window();

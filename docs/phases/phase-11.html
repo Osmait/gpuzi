@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gpuzi phase 11</title>
+<meta name="claude:search" content="An interactive explainer of phase 11 of gpuzi, a UI framework for Linux written in Zig: the tools for who writes an app. The reader finds a mistake in a small window, points at its parts to see their line of code, goes back in time, loads the code that is right and goes on. Deep teal and white with orange, large monospaced titles, a window beside its code.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b2024);--ink:light-dark(#0c2b31,#e6f3f3);--soft:light-dark(#46646a,#9dbcc0);--field:light-dark(#d5ecec,#12333a);--line:light-dark(#8fb9bc,#2f5a62);--hot:light-dark(#b83a12,#ff8a5c);--on:light-dark(#ffffff,#26100a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+section{padding-block:clamp(32px,5vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.field{background:var(--field)}.deep{background:#0e4a52;color:#eef9f8}
+h1,h2,h3,button,.mono,pre{font-family:"JetBrains Mono",ui-monospace,monospace}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin:0 0 16px;letter-spacing:-.03em}
+h2{font-size:clamp(24px,3.2vw,34px);line-height:1.15;margin:0 0 12px;letter-spacing:-.02em}
+h3{font-size:17px;margin:0 0 4px}p{margin:0 0 14px}
+.wide{max-width:1160px;margin-inline:auto}.wide>p{max-width:70ch}
+.two{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:28px;align-items:stretch;margin-top:24px}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+button{font-size:15px;font-weight:700;min-height:44px;padding:8px 16px;border-radius:22px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--hot)}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.deep button{background:#0b363d;color:#eef9f8;border-color:#4f8a92}.deep button.go{background:#ff8a5c;border-color:#ff8a5c;color:#26100a}.deep :focus-visible{outline-color:#ffb08d}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0;align-items:center}
+.win{background:#1e1e2e;color:#cdd6f4;border-radius:12px;padding:22px;display:flex;flex-direction:column;gap:14px;align-items:flex-start;min-height:270px;box-shadow:0 18px 36px #04181c77;position:relative}
+.win.past{outline:3px dashed #ff8a5c;outline-offset:4px}
+.win [data-l]{border-radius:8px;outline-offset:3px}.win [data-l].lit{outline:2px solid #ff8a5c;background:#ff8a5c22}
+.win b{font-size:20px}.win .n{font:700 44px/1 "JetBrains Mono",monospace;padding:4px 6px}.win button{background:#89b4fa;border-color:#89b4fa;color:#11111b}
+pre{margin:0;background:#07282d;color:#d7eeee;border-radius:12px;padding:16px 0;font-size:14px;line-height:1.65;overflow-x:auto}
+pre span{display:block;padding:0 16px;white-space:pre;width:max-content;min-width:100%}pre i{font-style:normal;color:#6fa3aa;user-select:none}pre .lit{background:#ff8a5c44}pre .bad{color:#ffb08d}pre .new{color:#a6e3a1}
+input[type=range]{width:100%;height:44px;accent-color:#ff8a5c;margin:0}
+.say{font-weight:600;min-height:3.2em;max-width:70ch;margin-top:12px}
+.note{color:var(--soft);font-size:15px}.deep .note{color:#b4d6d8}
+.pick{display:grid;gap:10px;margin:0;padding:0;border:0}.pick label{display:flex;gap:12px;align-items:center;min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;font-weight:500;cursor:pointer}.pick input{width:20px;height:20px;accent-color:var(--hot)}
+.out{background:var(--field);border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:8px}.out b{font:700 24px/1.2 "JetBrains Mono",monospace}
+.lim{display:grid;grid-template-columns:86px minmax(0,1fr) 108px;gap:12px;align-items:center;min-height:34px;font:500 14px "JetBrains Mono",monospace}.lim div{height:12px;border-radius:6px;background:var(--bg);overflow:hidden}.lim i{display:block;height:100%;background:light-dark(#0e6a75,#58b4bf)}.lim.full i{background:var(--hot)}
+.got{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:24px 32px;margin-top:20px}.got p{margin:0;color:var(--soft)}.big{font:700 clamp(34px,4.6vw,48px)/1 "JetBrains Mono",monospace;margin:0 0 6px!important;color:var(--ink)!important}
+ul{padding-left:20px;margin:0}li{margin-bottom:8px;max-width:80ch}code{font-family:"JetBrains Mono",monospace;font-size:.9em;overflow-wrap:anywhere}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<section class="deep"><div class="wide">
+<h1>Fix it without closing it</h1>
+<p>Gpuzi will be a toolkit for writing desktop programs for Linux in the Zig language. Phase 11 is for the people who write them. A mistake usually shows up after ten clicks, and fixing it means closing the program and doing the ten clicks again. Here it does not. This window has a mistake: find it, go back to before it, fix the code and go on.</p>
+<div class="two">
+<div class="win" id="win"><b data-l="9" tabindex="0">Coffee for Sunday</b><span class="n" data-l="10" tabindex="0" id="cups">0</span><span data-l="11"><button id="add">Add a cup</button></span></div>
+<pre id="code" tabindex="0" aria-label="The code of the window"></pre></div>
+<p class="say" id="say" aria-live="polite"></p>
+<label for="time">Moments of this window: <span class="mono" id="at"></span></label>
+<input type="range" id="time" min="0" max="0" value="0">
+<div class="bar"><button id="fix" class="go">Fix line 4</button><button id="on" disabled>Go on from here</button><button id="now" disabled>Back to now</button><button id="again">Start again</button></div>
+<p class="note">Point at something in the window to see which line made it. In a real program that is Ctrl+Shift+I, and T goes back in time.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>Every part knows its line</h2>
+<p>Nobody writes anything for that. When a program asks gpuzi for a button, the processor writes down where to come back to. That address is the place in the code, and the compiler left a table that says which line it is. Gpuzi only asks for it while somebody looks. The rest of the time nothing is kept.</p>
+<h2 style="margin-top:40px">New code, the same window</h2>
+<p>The program is compiled again as a library, and the open window takes the new functions. What it has in memory stays. But that only works if the new code understands the memory of the old one, so both work out a number from how everything is laid out, and compare it. Change something:</p>
+<div class="two"><fieldset class="pick" id="pick"><legend hidden>What changes in the code</legend></fieldset><div class="out" aria-live="polite"><b id="res"></b><span id="why"></span></div></div>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>What fills up first</h2>
+<p>A window made with gpuzi reserves all its memory when it starts, so it never grows. What can happen is that one of its limits fills up. The inspector shows how full each one is, and which part of the program takes most. Add rows to a list where each one can be reached with the keyboard:</p>
+<div class="two"><div><p class="big" id="rows">20 rows</p><div class="bar"><button id="more">10 rows more</button><button id="less">10 fewer</button></div><p id="lsay" aria-live="polite"></p></div><div id="lims"></div></div>
+</div></section>
+
+<section><div class="wide">
+<h2>What it takes</h2>
+<div class="got">
+<div><p class="big">25 ms</p><h3>The first line</h3><p>Zig has to read the program once. The next ones take 0.02 ms.</p></div>
+<div><p class="big">1 s</p><h3>New code in the window</h3><p>Nearly all of it is the compiler, after changing a line of a chat.</p></div>
+<div><p class="big">286 bytes</p><h3>A moment</h3><p>Of a small chat. There is room for a thousand of them.</p></div>
+<div><p class="big">24 KB</p><h3>Almost by mistake</h3><p>Every program carried them, also without the tools. Measuring it for this page found it, and now it is about 100 bytes.</p></div>
+</div></div></section>
+
+<section class="field"><div class="wide">
+<h2>What is not good yet</h2>
+<ul>
+<li>Going back does not move the lists back to where they were, nor the focus. They belong to the window and not to the program.</li>
+<li>A program can have memory of its own that gpuzi does not know. It only goes back if the program says how. The inspector says which parts do not.</li>
+<li>While you look at another moment, what other programs say to this one is lost.</li>
+<li>A file that the program wrote stays written. Going back is only inside.</li>
+<li>When what a program keeps changes its shape, it has to be started again. Nothing converts it.</li>
+</ul>
+<h2 style="margin-top:40px">Try it</h2>
+<pre><span>zig build chat-code --watch</span><span>zig build chat -- --reload zig-out/lib/libchat.so</span></pre>
+<p style="margin-top:14px">Each one in its own terminal. Then change <code>examples/chat_view.zig</code> and save it.</p>
+</div></section>
+<script>
+{
+const $=i=>document.getElementById(i);
+const code=['state: struct { cups: u32 = 0 },','','pub fn more(order: *Order, context: *Context) void {','    order.state.cups += 2;','    context.notify();','}','','pub fn describe(order: *const Order, …) !void {','    try builder.leaf(.{ .text = title });','    try builder.leaf(.{ .text = cups });','    try builder.leaf(.{ .on_click = context.on(.more) });','}'];
+let fixed,past,seen,lit;
+const cups=()=>past[seen];
+function reset(){fixed=false;past=[0];seen=0;lit=0;say('Press “Add a cup” and look at the number.');draw()}
+function say(t){$('say').textContent=t}
+function draw(){
+ $('code').replaceChildren(...code.map((t,i)=>{const s=document.createElement('span'),n=document.createElement('i');n.textContent=String(i+1).padStart(2)+'  ';let c=t;if(i===3){c=fixed?'    order.state.cups += 1;':t;s.className=fixed?'new':(past.length>1?'bad':'')}if(i+1===lit)s.classList.add('lit');s.append(n,c||' ');return s}));
+ $('cups').textContent=cups();const last=past.length-1,isPast=seen<last;$('win').classList.toggle('past',isPast);
+ $('time').max=last;$('time').value=seen;$('time').disabled=last===0;$('at').textContent=(seen+1)+' of '+past.length+(isPast?'':', now');
+ $('add').disabled=isPast;$('on').disabled=$('now').disabled=!isPast;$('fix').disabled=fixed;$('fix').textContent=fixed?'Line 4 is right':'Fix line 4';
+ document.querySelectorAll('#win [data-l]').forEach(e=>e.classList.toggle('lit',+e.dataset.l===lit));}
+$('add').onclick=()=>{const before=cups();past.push(before+(fixed?1:2));seen++;say(fixed?(before===0?'One cup. It is right, and the window was never closed.':'One more. The new code runs with the number that was there.'):before===0?'One click and two cups. That is the mistake. Pull the line of moments back to before it.':'Two more. Pull the line of moments back to before the mistake.');draw()};
+$('time').oninput=e=>{seen=+e.target.value;say(seen===past.length-1?'This is now.':fixed?'The window as it was, with the new code. Go on from here.':'The window as it was. It is stopped, and hears nothing. Now fix line 4.');draw()};
+$('fix').onclick=()=>{fixed=true;say(seen<past.length-1?'The new code is in, at the same moment. Go on from here, and press the button again.':cups()?'The new code is in, and the number is still there. It is still wrong, because it was counted before. Go back to a moment where it was right.':'The new code is in. Press the button.');draw()};
+$('on').onclick=()=>{past.length=seen+1;say('What came after this moment is forgotten. Press the button again.');draw()};
+$('now').onclick=()=>{seen=past.length-1;say('This is now, and nothing was lost.');draw()};
+$('again').onclick=reset;
+document.querySelectorAll('#win [data-l]').forEach(e=>{const on=()=>{lit=+e.dataset.l;draw()},off=()=>{lit=0;draw()};e.addEventListener('pointerenter',on);e.addEventListener('pointerleave',off);e.addEventListener('focusin',on);e.addEventListener('focusout',off)});
+const kinds=[['A color, or what a button does','The new code runs','Every part of the window is asked again how it looks, and the clicks go to the new functions. The state is the same.'],['A mistake that does not compile','The old code goes on','No library is written, so the window does not even know.'],['A function that a button used is gone','The new code runs','Buttons keep the name of what they do and not its address. A name that nobody has does nothing, and it is never another function by accident.'],['One more field in the state','The old code goes on','The two numbers are different. The new code would read the memory of the old one in the wrong places, so it is refused, and a line says which type changed.'],['A new type of view','The old code goes on','Its room is reserved when the program starts. It has to be started again.']];
+$('pick').append(...kinds.map((k,i)=>{const l=document.createElement('label'),r=document.createElement('input');r.type='radio';r.name='kind';r.id='k'+i;r.checked=!i;r.onchange=()=>tell(i);l.append(r,k[0]);return l}));
+const tell=i=>{$('res').textContent=kinds[i][1];$('why').textContent=kinds[i][2]};tell(0);
+let rows=20;const limits=[['keys',128,r=>r+2],['texts',512,r=>2*r+1],['nodes',1024,r=>3*r+4],['views',256,()=>3]];
+function fill(){const over=limits.find(l=>l[2](rows)>l[1]);$('rows').textContent=rows+' rows';$('less').disabled=rows<=0;$('more').disabled=!!over;
+ $('lims').replaceChildren(...limits.map(l=>[l,l[2](rows)/l[1]]).sort((a,b)=>b[1]-a[1]).map(([l,p])=>{const d=document.createElement('div'),a=document.createElement('span'),b=document.createElement('div'),i=document.createElement('i'),c=document.createElement('span');d.className='lim'+(p>.8?' full':'');a.textContent=l[0];i.style.width=Math.min(100,p*100)+'%';b.append(i);c.textContent=l[2](rows)+' of '+l[1];d.append(a,b,c);return d}));
+ const p=limits[0][2](rows)/128;$('lsay').textContent=over?'It does not fit. The window keeps showing the last one that did, and says which limit it was. It does not close.':p>.8?'The keyboard fills up first, long before the texts do. You would raise that limit and no other.':'Most of what was reserved is free.'}
+$('more').onclick=()=>{rows+=10;fill()};$('less').onclick=()=>{rows-=10;fill()};fill();reset();
+}
+</script></body></html>

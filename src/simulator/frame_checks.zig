@@ -115,6 +115,40 @@ pub fn check_seen(frame: *const core.Frame, picture: *const Picture) !void {
 
 /// Every element has its node with the right links, and the pools hold those nodes, views and
 /// blocks and no others.
+/// What each view says that it takes, with nothing counted twice and nothing left out.
+fn check_usages(frame: *const core.Frame, picture: *const Picture) !void {
+    const tree = &frame.tree;
+    var expected: [model_zig.entities_max]u32 = @splat(0);
+    for (picture.owner[0..picture.needs.nodes]) |entity| expected[entity] += 1;
+    var total: core.Usage = .{};
+    var walk = frame.usages() orelse return error.NoUsages;
+    while (walk.next()) |each| {
+        total.add(each.usage);
+        if (each.is_kept) continue;
+        for (picture.handles, &expected) |handle, *count| {
+            if (!std.meta.eql(handle, each.view) or count.* == 0) continue;
+            if (count.* != each.usage.nodes) return error.WrongUsage;
+            count.* = 0;
+        }
+    }
+    for (expected) |count| if (count != 0) return error.ViewWithoutUsage;
+    const used: core.Usage = .{
+        .views = tree.view_slots.used(),
+        .nodes = tree.node_slots.used(),
+        .blocks = tree.block_slots.used(),
+        .texts = tree.texts.slots.used(),
+        .glyphs = tree.texts.blocks_used() * 16,
+        .text_parts = tree.texts.parts_used(),
+        .keys = tree.keyed_slots.used(),
+        .scrolls = tree.scrolls.used_count,
+        .paints = tree.paint_slots.used(),
+        .grids = tree.grid_slots.used(),
+        .drawings = tree.drawings.used_count,
+        .drawing_words = tree.drawings.words_used,
+    };
+    if (!std.meta.eql(total, used)) return error.UsageDiffers;
+}
+
 pub fn check_tree(frame: *const core.Frame, picture: *const Picture) !void {
     const tree = &frame.tree;
     const kept = try count_kept(frame);
@@ -157,6 +191,7 @@ pub fn check_tree(frame: *const core.Frame, picture: *const Picture) !void {
         }
         if (child != none) return error.WrongLink;
     }
+    try check_usages(frame, picture);
 }
 
 fn check_node(frame: *const core.Frame, node: u32, picture: *const Picture, at: u32) !void {

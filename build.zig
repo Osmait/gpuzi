@@ -60,6 +60,7 @@ pub fn build(b: *std.Build) void {
     harness.add_taffy();
     harness.add_unicode();
     harness.add_example_checks();
+    harness.add_reload();
     harness.add_search_check();
     harness.add_external_consumer();
     harness.add_measurements();
@@ -187,6 +188,22 @@ fn add_examples(
         b.step(each.name, each.help).dependOn(&run.step);
         all.dependOn(&b.addInstallArtifact(example, .{}).step);
         compiled.dependOn(&example.step);
+    }
+    // Only a debug build loads its code again.
+    if (optimize == .debug) {
+        const code = b.addLibrary(.{
+            .name = "chat",
+            .linkage = .dynamic,
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("examples/chat_code.zig"),
+                .target = target,
+                .optimize = optimize,
+                .imports = &.{.{ .name = "gpuzi", .module = gpuzi }},
+            }),
+        });
+        b.step("chat-code", "Compile the views of the chat for a window that is open")
+            .dependOn(&b.addInstallArtifact(code, .{}).step);
+        compiled.dependOn(&code.step);
     }
     return compiled;
 }
@@ -859,6 +876,55 @@ const Harness = struct {
         harness.add_used("chat", "Use the chat with the keyboard alone and the mouse alone");
         const inspector = "tests/inspector/inspector.zig";
         harness.add_used_as("inspector", inspector, "chat", "Look at every element of the chat");
+    }
+
+    /// Other code for an app that is open: each library has another version of the same view (X3).
+    fn add_reload(harness: *Harness) void {
+        const b = harness.b;
+        const Version = enum { first, second, third, other_state, other_behind, new_type };
+        var libraries: [5]std.Build.LazyPath = undefined;
+        const loaded = [_]Version{ .second, .third, .other_state, .other_behind, .new_type };
+        for (loaded, &libraries) |each, *library| {
+            const code = b.addLibrary(.{
+                .name = b.fmt("reload-{t}", .{each}),
+                .linkage = .dynamic,
+                .root_module = harness.create_counted("tests/reload/code.zig", Version, each),
+            });
+            library.* = code.getEmittedBin();
+        }
+        const module = harness.create_counted("tests/reload/reload.zig", Version, .first);
+        const ledger = harness.create_module(b.path("tools/ledger.zig"), .debug, &.{});
+        module.addImport("ledger", ledger);
+        const program = b.addExecutable(.{ .name = "reload-check", .root_module = module });
+        const check = run_here(b, program);
+        for (libraries) |library| check.addFileArg(library);
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("reload"));
+        b.step("reload-check", "Load other code in an app that is open").dependOn(&check.step);
+    }
+
+    /// Each one is compiled as if it were alone, and only in debug mode.
+    fn create_counted(
+        harness: *Harness,
+        root: []const u8,
+        comptime Version: type,
+        version: Version,
+    ) *Module {
+        const b = harness.b;
+        const imports = harness.create_layers(.debug, null);
+        const gpuzi = harness.create_public(.debug, imports);
+        const options = b.addOptions();
+        options.addOption(Version, "version", version);
+        const counted = harness.create_module(b.path("tests/reload/counted.zig"), .debug, &.{
+            .{ .name = "gpuzi", .module = gpuzi },
+            .{ .name = "version", .module = options.createModule() },
+        });
+        const module = harness.create_module(b.path(root), .debug, &.{
+            .{ .name = "gpuzi", .module = gpuzi },
+            .{ .name = "counted", .module = counted },
+        });
+        share_test_fonts(module, imports);
+        return module;
     }
 
     fn add_used(harness: *Harness, comptime name: []const u8, help: []const u8) void {

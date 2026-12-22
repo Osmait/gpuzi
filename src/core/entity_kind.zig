@@ -2,6 +2,7 @@
 //! compiling, and the errors name what breaks them.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const stdx = @import("stdx");
 const Builder = @import("element.zig").Builder;
 const Context = @import("entity.zig").Context;
@@ -12,6 +13,14 @@ const assert = stdx.assert;
 
 /// Enough for anything that a processor loads at once.
 pub const alignment_max = 16;
+
+/// Loading the code of an app again is for who writes it (ADR 0065).
+pub const can_reload = builtin.mode == .debug;
+
+/// What the code of a library and the one of the app that loads it both touch.
+pub fn shared_shape() u64 {
+    return stdx.shape_of(struct { store: Store, builder: Builder, kind: Kind });
+}
 
 pub const TypeId = enum(u64) {
     _,
@@ -34,15 +43,27 @@ pub const Kind = struct {
     size: u32,
     entities_max: u32,
     methods: []const Method,
-    /// Null when the entity is not a view.
+    /// Null when the entity is not a view. False when the description did not fit: the code may
+    /// come from a library, where an error has another number.
     describe: ?*const fn (
         value: *const anyopaque,
         store: *Store,
         entity: stdx.Handle,
         builder: *Builder,
-    ) error{DescriptionFull}!void,
+    ) bool,
     /// Null when the entity has no data.
     deinit: ?*const fn (value: *anyopaque) void,
+    /// Where its state is, to copy it (ADR 0066).
+    state_offset: u32,
+    state_size: u32,
+    /// Writes what it wants back of its data, and says how much, or `maxInt` when there is no room.
+    /// Null when its data does not go back in time.
+    snapshot: ?*const fn (value: *const anyopaque, room: []u8) usize,
+    /// Its state is already the one of then.
+    restore: ?*const fn (value: *anyopaque, bytes: []const u8) void,
+    /// How it is in memory, to know whether other code can go on with it. Zero in a build that
+    /// never loads its code again.
+    shape: u64,
 
     /// `entities_max` is how many can live at the same time.
     pub fn of(comptime T: type, entities_max: u32) Kind {
@@ -57,6 +78,11 @@ pub const Kind = struct {
             .methods = Erased.methods,
             .describe = if (comptime is_view(T)) Erased.describe else null,
             .deinit = if (@hasField(T, "data")) Erased.deinit else null,
+            .state_offset = @offsetOf(T, "state"),
+            .state_size = @sizeOf(@FieldType(T, "state")),
+            .snapshot = if (comptime goes_back(T)) Erased.snapshot else null,
+            .restore = if (comptime goes_back(T)) Erased.restore else null,
+            .shape = if (can_reload) stdx.shape_of(T) else 0,
         };
     }
 
@@ -65,6 +91,11 @@ pub const Kind = struct {
         return null;
     }
 };
+
+/// Whether its data can be as it was at another moment.
+fn goes_back(comptime T: type) bool {
+    return @hasDecl(T, "snapshot");
+}
 
 pub fn is_view(comptime T: type) bool {
     return @hasDecl(T, "describe");
@@ -105,10 +136,23 @@ fn Erase(comptime T: type) type {
             store: *Store,
             entity: stdx.Handle,
             builder: *Builder,
-        ) error{DescriptionFull}!void {
+        ) bool {
             const context: Context(T) = .{ .store = store, .entity = .{ .handle = entity } };
             const typed: *const T = @ptrCast(@alignCast(value));
-            return T.describe(typed, &context, builder);
+            T.describe(typed, &context, builder) catch |failure| switch (failure) {
+                error.DescriptionFull => return false,
+            };
+            return true;
+        }
+
+        fn snapshot(value: *const anyopaque, room: []u8) usize {
+            const typed: *const T = @ptrCast(@alignCast(value));
+            return typed.snapshot(room) orelse std.math.maxInt(usize);
+        }
+
+        fn restore(value: *anyopaque, bytes: []const u8) void {
+            const typed: *T = @ptrCast(@alignCast(value));
+            typed.restore(bytes);
         }
 
         fn deinit(value: *anyopaque) void {
@@ -131,6 +175,12 @@ fn check(comptime T: type) void {
     }
     if (@hasField(T, "data") and !@hasDecl(T, "deinit")) {
         @compileError(name ++ " has data and no public `deinit` that frees it");
+    }
+    if (@hasDecl(T, "snapshot") != @hasDecl(T, "restore")) {
+        @compileError(name ++ " has only one of `snapshot` and `restore`");
+    }
+    if (@hasDecl(T, "snapshot") and !@hasField(T, "data")) {
+        @compileError(name ++ " has a `snapshot` and no data. Its state is copied without it");
     }
     check_state(@FieldType(T, "state"), name ++ ".state");
     if (is_view(T)) check_describe(T);
