@@ -19,6 +19,7 @@ const Finger = @import("finger.zig").Finger;
 const loop_zig = @import("loop.zig");
 const ScreenReader = @import("screen_reader.zig").ScreenReader;
 const Seen = @import("atspi/answers.zig").Seen;
+const Drawings = @import("drawings.zig").Drawings;
 const Images = @import("images.zig").Images;
 const InputEvent = loop_zig.InputEvent;
 const Reaction = loop_zig.Reaction;
@@ -37,6 +38,7 @@ pub const Ui = struct {
     /// Null in an app that writes nothing.
     fonts: ?*AppFonts,
     images: Images,
+    drawings: Drawings,
     shortcuts: []const core.Shortcut,
     on_refusal: *const fn (core.FrameRefusal) void,
     /// Given to the compositor, which has not taken it yet, for each window.
@@ -101,6 +103,8 @@ pub const Ui = struct {
         fonts: ?FontOptions = .{},
         /// How many images, and how large, `load_image` may keep. None by default.
         images: Images.Limits = .{},
+        /// For what is drawn with `Builder.open_drawing`.
+        drawings: Drawings.Limits = .{},
         /// The time of day and other programs, for an app that asks for them.
         sources: platform.Sources.Options = .{},
         /// From `core.shortcuts`. When several have the same keys, the first one that somebody
@@ -153,6 +157,8 @@ pub const Ui = struct {
         errdefer sources.deinit(allocator);
         var images: Images = try .init(allocator, options.images);
         errdefer images.deinit(allocator);
+        var drawings: Drawings = try .init(allocator, options.drawings);
+        errdefer drawings.deinit(allocator);
         var reader: ?ScreenReader = if (sources.voice != null) try .init(allocator) else null;
         errdefer if (reader) |*some| some.deinit(allocator);
         const fonts = if (options.fonts) |wanted| try create_fonts(allocator, wanted) else null;
@@ -168,6 +174,7 @@ pub const Ui = struct {
             .others = others,
             .fonts = fonts,
             .images = images,
+            .drawings = drawings,
             .sources = sources,
             .reader = reader,
             .shortcuts = options.shortcuts,
@@ -186,6 +193,7 @@ pub const Ui = struct {
         ui.frame.deinit(allocator);
         for (&ui.others) |*other| if (other.*) |*some| some.deinit(allocator);
         ui.images.deinit(allocator);
+        ui.drawings.deinit(allocator);
         if (ui.reader) |*reader| reader.deinit(allocator);
         if (ui.fonts) |fonts| {
             fonts.deinit(allocator);
@@ -565,22 +573,25 @@ pub const Ui = struct {
         return if (wants_more) .animate else .rest;
     }
 
-    /// Returns whether letters or images are missing.
+    /// Returns whether letters, images or drawings are missing.
     fn paint(
         ui: *Ui,
-        drawn: loop_zig.Frame,
+        drawn_in: loop_zig.Frame,
         items: []const scene.Primitive,
         scale: f32,
         target: *scene.Scene,
     ) error{SceneFull}!bool {
-        if (ui.fonts == null and ui.images.count == 0) {
+        const drawn = &ui.frame_of(drawn_in.window).tree.drawings;
+        if (ui.fonts == null and ui.images.count == 0 and drawn.used_count == 0) {
             try target.add_scaled(items, scale);
             return false;
         }
         return ink.paint(.{
             .fonts = if (ui.fonts) |fonts| &fonts.composer.fonts else null,
             .images = &ui.images,
-        }, drawn.glyphs, items, scale, target);
+            .drawings = &ui.drawings,
+            .drawn = drawn,
+        }, drawn_in.glyphs, items, scale, target);
     }
 
     /// What is in a window, for who does not see it. Null until its next frame if something in it

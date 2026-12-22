@@ -18,9 +18,11 @@ layout(location = 4) flat out vec4 color_out;
 layout(location = 5) flat out vec4 border_color_out;
 layout(location = 6) flat out uint kind_out;
 layout(location = 7) flat out vec4 radii;
+layout(location = 8) flat out vec2 slope;
 
 const uint kind_shadow = 1;
 const uint kind_letter = 4;
+const uint kind_strip = 6;
 
 void main() {
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
@@ -30,7 +32,7 @@ void main() {
     if (kind >= kind_letter) {
         // From whole pixels and as large as in the atlas, so every pixel gets exactly one texel.
         origin = floor(bounds.xy + 0.5);
-        position = origin + corner * parameters.zw;
+        position = origin + corner * (kind == kind_strip ? bounds.zw : parameters.zw);
     } else {
         // One more pixel than the shape, for its soft edge.
         float margin = 1.0 + (kind == kind_shadow ? parameters.y : 0.0);
@@ -56,7 +58,8 @@ void main() {
     color_out = color;
     border_color_out = border_color;
     kind_out = kind;
-    // Of a letter it is not one, and nobody reads it.
+    // Of a letter it is not one, and nobody reads it. The bytes of a strip are two numbers.
+    slope = unpackHalf2x16(packUnorm4x8(reductions));
     radii = min(parameters.x * (1.0 - reductions), vec4(min(half_size.x, half_size.y)));
     gl_Position = vec4((position - offset) / viewport * 2.0 - 1.0, 0.0, 1.0);
 }

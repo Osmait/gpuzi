@@ -22,7 +22,7 @@ pub const primitives_max = nodes_max * (4 + 3 * text_model.letters_max);
 pub const parts_max = text_model.parts_max;
 /// The box of each one, and the letters of a text that are clicked apart.
 pub const areas_max = nodes_max * (2 + text_model.letters_max);
-const none = layout.none;
+pub const none = layout.none;
 /// What a float is cut by, as `scene.Clip.everywhere`.
 const everywhere: f32 = 1 << 24;
 
@@ -114,6 +114,7 @@ pub const Model = struct {
     root: u32 = 0,
     window: layout.Size,
     has_grids: bool = true,
+    has_drawings: bool = false,
 
     pub fn init(window: layout.Size, seed: u32) Model {
         var model: Model = .{ .window = window };
@@ -264,6 +265,14 @@ pub const Model = struct {
             .rows = grid.rows[0..grid.rows_count],
             .other_rows = grid.other_rows,
         };
+    }
+
+    /// Some of the elements that hold nothing special draw. What they draw comes from their color,
+    /// so that it also changes alone. `none` for the others.
+    pub fn drawing_of(model: *const Model, element: *const core.Element) u32 {
+        if (!model.has_drawings or element.text != null or element.view != null) return none;
+        if (model.grid_of(element) != none or element.fill.green % 3 != 0) return none;
+        return element.fill.green;
     }
 
     /// Right after `at`, inside it or inside something around it.
@@ -586,6 +595,34 @@ fn random_style(prng: *stdx.Prng) layout.Style {
     return style;
 }
 
+pub const DrawingWords = [80]u32;
+
+/// The numbers of the drawing of an element, or null when they are points.
+pub fn space_of(seed: u32) ?[2]f32 {
+    return if (seed % 2 == 0) .{ 4, 3 } else null;
+}
+
+/// From none to three shapes of some lines each.
+pub fn draw_with(pen: anytype, seed: u32) !void {
+    for (0..seed % 4) |shape| {
+        for (0..2 + (seed + shape) % 3) |index| {
+            try pen.line(.{ @floatFromInt(index), @floatFromInt(seed % 7) });
+        }
+        const color: scene.Color = .{ .red = 7, .green = @intCast(seed), .blue = 0 };
+        try pen.paint(if (shape == 1)
+            .{ .line = .{ .color = color, .dashes = &.{ 1, 2 } } }
+        else
+            .{ .fill = .{ .color = color } });
+    }
+}
+
+/// What the store should have, written apart from the builder.
+pub fn words_of(seed: u32, room: *DrawingWords) []const u32 {
+    var writer: scene.drawing.Writer = .{ .words = room };
+    draw_with(&writer, seed) catch unreachable;
+    return room[0..writer.count];
+}
+
 const grids = [_]layout.Grid{
     .from(.{ .columns = &.{ .{ .share = 1 }, .{ .points = 20 } } }),
     .from(.{ .columns = &.{ .auto, .auto, .auto }, .other_rows = .{ .points = 15 } }),
@@ -620,6 +657,8 @@ pub const Needs = struct {
     keys: u32 = 0,
     paints: u32 = 0,
     grids: u32 = 0,
+    drawings: u32 = 0,
+    drawing_words: u32 = 0,
     clips: u32 = 0,
     primitives: u32 = 0,
     hit_areas: u32 = 0,
@@ -634,6 +673,8 @@ pub const Picture = struct {
     next_sibling: []u32,
     style: []layout.PackedStyle,
     grid: []u32,
+    /// What it draws, or `none`.
+    drawing: []u32,
     element: []core.Element,
     keys: []?core.Keys,
     stops: []core.Stop,
@@ -659,6 +700,7 @@ pub const Picture = struct {
             .next_sibling = try arena.alloc(u32, nodes_max),
             .style = try arena.alloc(layout.PackedStyle, nodes_max),
             .grid = try arena.alloc(u32, nodes_max),
+            .drawing = try arena.alloc(u32, nodes_max),
             .element = try arena.alloc(core.Element, nodes_max),
             .keys = try arena.alloc(?core.Keys, nodes_max),
             .stops = try arena.alloc(core.Stop, nodes_max),
@@ -727,6 +769,13 @@ pub const Picture = struct {
                 picture.style[node] = .from(&part.element.style);
                 picture.grid[node] = model.grid_of(&part.element);
                 picture.needs.grids += @intFromBool(picture.grid[node] != none);
+                picture.drawing[node] = model.drawing_of(&part.element);
+                if (picture.drawing[node] != none) {
+                    var room: DrawingWords = undefined;
+                    picture.needs.drawings += 1;
+                    const words = words_of(picture.drawing[node], &room);
+                    picture.needs.drawing_words += @intCast(words.len);
+                }
                 picture.element[node] = part.element;
                 picture.keys[node] = part.keys_said();
                 picture.needs.keys += @intFromBool(part.keys != null);
@@ -744,7 +793,8 @@ pub const Picture = struct {
                 last[part.depth] = node;
                 last[part.depth + 1] = none;
                 around[part.depth + 1] = node;
-                shape_count += @intFromBool(part.keys != null or matters(part.element));
+                const is_used = part.keys != null or picture.drawing[node] != none;
+                shape_count += @intFromBool(is_used or matters(part.element));
                 if (part.element.text) |text| {
                     picture.needs.texts += 1;
                     picture.needs.text_parts += @intCast(text.parts.len);
@@ -925,6 +975,7 @@ pub const Picture = struct {
         const handler = element.on_click orelse visit.handler;
         const cut = intersect(visit.clip, .{ x, y, x + rect.width, y + rect.height });
         picture.paint_image(visit.clip, element, bounds, opacity);
+        picture.paint_drawing(visit.clip, visit.node, bounds, opacity);
         picture.paint_text(if (element.clips) cut else visit.clip, element, bounds, opacity);
         const hears_mouse = element.pointer != .default;
         const stops_clicks = has_box(element) or element.on_click != null or element.text != null or
@@ -984,6 +1035,34 @@ pub const Picture = struct {
             .color = border,
             .border_color = .{ .red = 255, .green = 255, .blue = 255, .alpha = 255 },
             .kind = .frame,
+        });
+    }
+
+    /// All of its box, where its numbers start after the padding.
+    fn paint_drawing(
+        picture: *Picture,
+        clip: [4]f32,
+        node: u32,
+        bounds: [4]f32,
+        opacity: f32,
+    ) void {
+        const seed = picture.drawing[node];
+        if (seed == none) return;
+        const padding = picture.element[node].style.padding;
+        const x = bounds[0] + padding.left;
+        const y = bounds[1] + padding.top;
+        const width = @max(0, bounds[2] - padding.left - padding.right);
+        const height = @max(0, bounds[3] - padding.top - padding.bottom);
+        const white: scene.Color = .{ .red = 255, .green = 255, .blue = 255 };
+        const box = [4]f32{ bounds[0], bounds[1], bounds[0] + bounds[2], bounds[1] + bounds[3] };
+        picture.add_in(clip, box, .{
+            .bounds = bounds,
+            .clip = undefined,
+            .parameters = .{ x - bounds[0], y - bounds[1], width, height },
+            .color = faded(white, opacity),
+            .border_color = .transparent,
+            .kind = .named_drawing,
+            .name = seed,
         });
     }
 

@@ -8,6 +8,7 @@ const gpu = @import("gpu");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const text = @import("text");
+const Drawings = @import("drawings.zig").Drawings;
 const Images = @import("images.zig").Images;
 const assert = stdx.assert;
 
@@ -21,7 +22,9 @@ const Key = packed struct(u128) {
     is_image: bool = false,
     /// Of an image, in pixels.
     height: u32 = 0,
-    _: u29 = 0,
+    _: u28 = 0,
+    /// Set in the keys of `drawings.zig`, which has its own.
+    is_drawing: bool = false,
 };
 
 const steps = text.steps_per_pixel;
@@ -30,6 +33,9 @@ const steps = text.steps_per_pixel;
 pub const Sources = struct {
     fonts: ?*text.Fonts = null,
     images: ?*Images = null,
+    drawings: ?*Drawings = null,
+    /// What the names of the drawings mean, which each window has its own.
+    drawn: ?*const core.Drawings = null,
 };
 
 /// Adds `source` to `target`, `scale` times larger. True when some letter or image did not arrive
@@ -48,7 +54,11 @@ pub fn paint(
         const glyph = switch (primitive.kind) {
             .named_glyph => painter.glyph(primitive),
             .named_image => painter.image(primitive),
-            .rectangle, .shadow, .gradient, .frame, .letter, .picture => {
+            .named_drawing => {
+                try painter.drawing(primitive, target);
+                continue;
+            },
+            .rectangle, .shadow, .gradient, .frame, .letter, .picture, .strip => {
                 try target.add_scaled(&.{primitive}, scale);
                 continue;
             },
@@ -64,6 +74,39 @@ const Painter = struct {
     scale: f32,
     /// This frame can bring no more pixels, so there is no need to draw letters for it.
     is_full: bool = false,
+
+    /// At whole pixels, so that it only has to be worked out again when its size changes.
+    fn drawing(
+        painter: *Painter,
+        primitive: scene.Primitive,
+        target: *scene.Scene,
+    ) error{SceneFull}!void {
+        const drawings = painter.sources.drawings orelse return;
+        const drawn = painter.sources.drawn orelse return;
+        if (painter.is_full) return;
+        const scale = painter.scale;
+        const x = @round(primitive.bounds[0] * scale);
+        const y = @round(primitive.bounds[1] * scale);
+        const inside = primitive.parameters;
+        const space = drawn.space_of(primitive.name) orelse inside[2..4].*;
+        drawings.paint(drawn.shapes_of(primitive.name), .{
+            .corner = .{ x, y },
+            .width = to_pixels(primitive.bounds[2] * scale),
+            .height = to_pixels(primitive.bounds[3] * scale),
+            .clip = scaled_clip(primitive.clip, scale),
+            .opacity = @as(f32, @floatFromInt(primitive.color.alpha)) / 255,
+            .before = .{
+                .a = if (space[0] > 0) inside[2] / space[0] else 1,
+                .d = if (space[1] > 0) inside[3] / space[1] else 1,
+                .e = inside[0],
+                .f = inside[1],
+            },
+            .scale = scale,
+        }, painter.glyphs, target) catch |failure| switch (failure) {
+            error.SceneFull => return error.SceneFull,
+            error.UploadsFull => painter.is_full = true,
+        };
+    }
 
     /// At whole pixels, so that it is not blurred, and no larger than the images allow.
     fn image(painter: *Painter, primitive: scene.Primitive) ?scene.Glyph {
@@ -170,6 +213,10 @@ const Painter = struct {
         };
     }
 };
+
+fn to_pixels(length: f32) u32 {
+    return @intFromFloat(std.math.clamp(@round(length), 0, 1 << 24));
+}
 
 /// White with the same alpha: how clear it is, with no color of its own.
 fn untinted(color: scene.Color) scene.Color {

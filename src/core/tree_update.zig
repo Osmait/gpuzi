@@ -117,6 +117,8 @@ pub const Update = struct {
         scrolls: u32 = 0,
         paints: u32 = 0,
         grids: u32 = 0,
+        drawings: u32 = 0,
+        drawing_words: u32 = 0,
 
         fn add(amounts: *Amounts, other: Amounts) void {
             inline for (@typeInfo(Amounts).@"struct".field_names) |name| {
@@ -142,6 +144,8 @@ pub const Update = struct {
             .scrolls = limits.scrolls,
             .paints = limits.paints,
             .grids = limits.grids,
+            .drawings = limits.drawings,
+            .drawing_words = limits.drawing_words,
             .said = limits.said,
         });
         errdefer builder.deinit(allocator);
@@ -365,13 +369,16 @@ pub const Update = struct {
         var inner_count: u32 = 0;
         var is_tied = false;
         for (builder.described[builder.first..builder.count]) |*item| {
-            const has_grid = item.grid != none;
-            const is_right_grid = !has_grid or builder.grids[item.grid].is_right();
-            if (!is_right_grid or !numbers.are_right(&item.element)) {
+            const is_right = switch (item.kind.name) {
+                .plain => true,
+                .grid => builder.grids[item.kind.index].is_right(),
+                .drawing => !builder.drawings[item.kind.index].is_wrong,
+            };
+            if (!is_right or !numbers.are_right(&item.element)) {
                 update.refusal = .{ .view = view.handle, .cause = .wrong_number };
                 return error.Refused;
             }
-            shape_count += @intFromBool(needs_shape(item.element));
+            shape_count += @intFromBool(needs_shape(item));
             inner_count += @intFromBool(item.element.view != null);
             is_tied = is_tied or ties(item.element);
             check_use(item.element);
@@ -404,6 +411,8 @@ pub const Update = struct {
             .scrolls => builder.scrolling.len,
             .paints => builder.paints.len,
             .grids => builder.grids.len,
+            .drawings => builder.drawings.len,
+            .drawing_words => builder.words.len,
             else => builder.described.len,
         };
         return update.refuse_full(view, .{
@@ -633,6 +642,11 @@ pub const Update = struct {
         update.closing.scrolls += @intFromBool(tree.nodes.items(.scroll)[node] != none);
         update.closing.paints += @intFromBool(tree.nodes.items(.paint)[node] != none);
         update.closing.grids += @intFromBool(tree.nodes.items(.grid)[node] != none);
+        const drawing = tree.nodes.items(.drawing)[node];
+        if (drawing != none) {
+            update.closing.drawings += 1;
+            update.closing.drawing_words += tree.drawings.count_of(drawing);
+        }
     }
 
     fn close(update: *Update, tree: *Tree, slot: u32) void {
@@ -657,6 +671,8 @@ pub const Update = struct {
             .scrolls = tree.scrolls.used_count,
             .paints = tree.paint_slots.used(),
             .grids = tree.grid_slots.used(),
+            .drawings = tree.drawings.used_count,
+            .drawing_words = tree.drawings.words_used,
         };
         update.expected.subtract(update.closing);
         update.expected.views += update.opening_count;
@@ -677,6 +693,28 @@ pub const Update = struct {
         try update.validate_few(tree, .scroll);
         try update.validate_few(tree, .paint);
         try update.validate_few(tree, .grid);
+        try update.validate_drawings(tree);
+    }
+
+    /// The ones of what is described again are all written again, so they leave before any enters.
+    fn validate_drawings(update: *Update, tree: *Tree) Error!void {
+        const kept = tree.nodes.items(.drawing);
+        for (update.described()) |view| {
+            for (update.items[view.first..][0..view.count]) |item| {
+                if (item.node == none or kept[item.node] == none) continue;
+                update.expected.drawings -= 1;
+                update.expected.drawing_words -= tree.drawings.count_of(kept[item.node]);
+            }
+        }
+        for (update.described()) |view| {
+            for (update.builder.described[view.first..][0..view.count]) |item| {
+                const index = item.kind.drawing() orelse continue;
+                update.expected.drawings += 1;
+                update.expected.drawing_words += update.builder.drawings[index].count;
+            }
+            try update.fit(tree, view.handle, .drawings);
+            try update.fit(tree, view.handle, .drawing_words);
+        }
     }
 
     /// Forgets views that nobody shows until there is room. If there is none without them either,
@@ -699,6 +737,8 @@ pub const Update = struct {
             .scrolls => tree.scrolls.entries.len,
             .paints => tree.paints.len,
             .grids => tree.grids.len,
+            .drawings => tree.drawings.entries_max(),
+            .drawing_words => tree.drawings.words_max(),
         });
         const requested = &@field(update.expected, @tagName(pool));
         while (requested.* > capacity) {
@@ -734,7 +774,7 @@ pub const Update = struct {
         for (update.described()) |view| {
             for (update.builder.described[view.first..][0..view.count]) |item| {
                 const has_it = if (field == .grid)
-                    item.grid != none
+                    item.kind.name == .grid
                 else
                     @field(item.element, name) != null;
                 count.* += @intFromBool(has_it);
@@ -813,13 +853,15 @@ pub const Update = struct {
         assert(tree.scrolls.used_count == update.expected.scrolls);
         assert(tree.paint_slots.used() == update.expected.paints);
         assert(tree.grid_slots.used() == update.expected.grids);
+        assert(tree.drawings.used_count == update.expected.drawings);
+        assert(tree.drawings.words_used == update.expected.drawing_words);
         assert(tree.texts.blocks_used() == update.expected.text_blocks);
         assert(tree.texts.parts_used() == update.expected.text_parts);
         return update.mark_layout(tree, engine);
     }
 
-    /// The texts that end or change, and the keys, scrolls, paints and grids that end, in the nodes
-    /// that stay. The others went with their nodes.
+    /// The texts that end or change, the keys, scrolls, paints and grids that end, and all the
+    /// drawings, in the nodes that stay. The others went with their nodes.
     fn release_parts(update: *Update, tree: *Tree, view: Described) void {
         const elements = update.builder.described[view.first..][0..view.count];
         for (elements, update.items[view.first..][0..view.count]) |element, *item| {
@@ -840,10 +882,15 @@ pub const Update = struct {
                 paint.* = none;
             }
             const grid = &tree.nodes.items(.grid)[item.node];
-            if (element.grid == none and grid.* != none) {
+            if (element.kind.name != .grid and grid.* != none) {
                 tree.grid_slots.release(grid.*);
                 grid.* = none;
                 item.rest.needs_layout = true;
+            }
+            const drawing = &tree.nodes.items(.drawing)[item.node];
+            if (drawing.* != none) {
+                tree.drawings.release(drawing.*);
+                drawing.* = none;
             }
         }
         for (update.items[view.first..][0..view.count]) |*item| {
@@ -908,9 +955,14 @@ pub const Update = struct {
             update.write_text(tree, @intCast(index));
             if (element.keys) |keys| write_keys(tree, item.node, keys.*);
             if (element.paint) |paint| write_paint(tree, item.node, paint.*);
-            if (described_item.grid != none) {
-                const grid = &update.builder.grids[described_item.grid];
+            if (described_item.kind.grid()) |at| {
+                const grid = &update.builder.grids[at];
                 if (write_grid(tree, item.node, grid)) item.rest.needs_layout = true;
+            }
+            if (described_item.kind.drawing()) |at| {
+                const drawing = update.builder.drawings[at];
+                const slot = tree.drawings.add(drawing, update.builder.words);
+                nodes.items(.drawing)[item.node] = slot;
             }
             if (element.scroll) |scroll| {
                 const id: ElementId = .{ .view = view.handle, .key = element.key };
@@ -1023,12 +1075,14 @@ pub const Update = struct {
     }
 };
 
-fn needs_shape(element: Element) bool {
+fn needs_shape(described: *const element_zig.Described) bool {
+    const element = described.element;
     return Look.from(element).needs_shape(.{
         .has_handler = element.on_click != null,
         .has_view = element.view != null,
         .has_text = element.text != null,
         .has_keys = element.keys != null,
+        .has_drawing = described.kind.name == .drawing,
     });
 }
 

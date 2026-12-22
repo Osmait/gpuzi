@@ -292,8 +292,12 @@ pub const Glyphs = struct {
                 .rectangle, .shadow, .gradient, .frame => continue,
                 .letter => glyphs.atlases.getPtrConst(.letter),
                 .picture => glyphs.atlases.getPtrConst(.picture),
+                .strip => {
+                    try glyphs.check_strip(&primitive);
+                    continue;
+                },
                 // Whoever draws it forgot to look for its picture.
-                .named_glyph, .named_image => return error.GlyphNotInAtlas,
+                .named_glyph, .named_image, .named_drawing => return error.GlyphNotInAtlas,
             };
             const source = primitive.parameters;
             const side: f32 = @floatFromInt(atlas.side);
@@ -308,6 +312,20 @@ pub const Glyphs = struct {
             if (primitive.bounds[2] != source[2]) return error.GlyphStretched;
             if (primitive.bounds[3] != source[3]) return error.GlyphStretched;
         }
+    }
+
+    /// A strip is a piece of a sheet, and all that it reads has to be inside of it.
+    fn check_strip(glyphs: *const Glyphs, strip: *const scene.Primitive) !void {
+        const atlas = glyphs.atlases.getPtrConst(.letter);
+        const x = strip.parameters[0];
+        const y = strip.parameters[1];
+        const width = if (strip.parameters[3] == 0) 1 else strip.bounds[2];
+        if (@floor(x) != x or @floor(y) != y) return error.GlyphNotInAtlas;
+        const sheet = atlas.used_around(x, y, glyphs.frame) orelse return error.GlyphNotInAtlas;
+        const source = sheet.source();
+        const right = source.x + source.width;
+        const bottom = source.y + source.height;
+        if (x + width > right or y + strip.bounds[3] > bottom) return error.GlyphCut;
     }
 
     pub fn atlas_of(glyphs: *Glyphs, kind: Kind) *Atlas {

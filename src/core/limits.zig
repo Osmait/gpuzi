@@ -28,6 +28,10 @@ pub const Limits = struct {
     paints: u32 = 1_024,
     /// Elements that put what is inside in columns and rows.
     grids: u32 = 64,
+    /// Elements that draw freely, and the size of all that they draw, in words of 4 bytes. A point
+    /// takes three, and each shape 12 more.
+    drawings: u32 = 256,
+    drawing_words: u32 = 65_536,
     /// Elements that say what they are to a screen reader. The ones after these are left out of
     /// what it reads, and nothing is refused.
     said: u32 = 1_024,
@@ -49,6 +53,8 @@ pub const Pool = enum {
     scrolls,
     paints,
     grids,
+    drawings,
+    drawing_words,
     view_depth,
     views,
     nodes,

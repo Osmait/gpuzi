@@ -10,6 +10,15 @@ pub const png = @import("png.zig");
 /// Reads SVG files and draws them at any size, with no memory of its own.
 pub const svg = @import("svg.zig");
 
+/// Works out how much of each pixel the shapes of a drawing cover.
+pub const strips = @import("strips.zig");
+
+/// The shapes of a drawing: how they are written, and how they are read again.
+pub const drawing = @import("drawing.zig");
+
+/// Of a drawing, and of a line of an SVG.
+pub const Matrix = @import("svg_path.zig").Matrix;
+
 /// Deeper nesting than this in one window is a mistake in the app.
 pub const clip_depth_max = 32;
 
@@ -170,10 +179,15 @@ pub const Kind = enum(u32) {
     letter = 4,
     /// A glyph with its own colors, such as an emoji.
     picture = 5,
+    /// A piece of a drawing, as tall as `strips.rows`. How much of it is covered is among the
+    /// letters. Its color goes to the one in `border_color` along the whole drawing.
+    strip = 6,
     /// Never reaches the graphics card.
-    named_glyph = 6,
+    named_glyph = 7,
     /// Never reaches it either: it becomes a picture at the size of the screen.
-    named_image = 7,
+    named_image = 8,
+    /// Nor this one: it becomes strips.
+    named_drawing = 9,
 };
 
 /// The instance that the GPU reads. ADR 0004 fixes its size.
@@ -182,14 +196,18 @@ pub const Primitive = extern struct {
     clip: Clip,
     /// Rectangle: radius, border width and turn. Shadow: radius, blur and turn. Gradient: radius,
     /// nothing, turn and angle. Frame: radius, the widest side and turn. Letter and picture: the
-    /// corner and the size in the atlas, in texels.
+    /// corner and the size in the atlas, in texels. Strip: the corner in the atlas, how far its
+    /// first corner is from one color to the other, and how many texels each pixel goes ahead.
+    /// Named drawing: the box inside its padding, from the corner of its bounds.
     parameters: [4]f32,
     color: Color,
     /// Gradient: the other color. Frame: left, top, right and bottom, as a part of the widest one.
     border_color: Color,
     kind: Kind,
-    /// Of a `NamedGlyph` or a `NamedImage`. The other shapes have how much smaller than the radius
-    /// each corner is, one byte for each, from the top left one and clockwise.
+    /// Of a `NamedGlyph`, a `NamedImage` or a `NamedDrawing`. A strip has how much its color
+    /// changes for each pixel across and down, in 16 bits each. The other shapes have how much
+    /// smaller than the radius each corner is, one byte for each, from the top left one and
+    /// clockwise.
     name: u32 = 0,
 
     comptime {
@@ -229,6 +247,34 @@ pub const Clip = extern struct {
     fn is_empty(clip: Clip) bool {
         return clip.left >= clip.right or clip.top >= clip.bottom;
     }
+};
+
+/// What an element draws freely, until it is known how many pixels it takes.
+pub const NamedDrawing = struct {
+    /// Nothing is painted outside.
+    bounds: Rect,
+    /// Where the numbers of the drawing are.
+    inside: Rect,
+    /// Whoever paints it knows what this means.
+    name: u32,
+    opacity: f32 = 1,
+};
+
+/// A piece of a drawing that is in the atlas of the letters.
+pub const StripOfDrawing = struct {
+    /// In whole pixels, and no taller than `strips.rows`.
+    bounds: Rect,
+    /// Its corner in the atlas, in whole texels.
+    source: [2]f32,
+    /// Only the first column is in the atlas. The others are equal.
+    is_even: bool,
+    color: Color,
+    /// The other end of its gradient, or the same color.
+    to: Color,
+    /// How far its corner is from one color to the other, and how much that changes for each pixel
+    /// across and down.
+    part: f32 = 0,
+    slope: [2]f32 = .{ 0, 0 },
 };
 
 pub const Scene = struct {
@@ -423,6 +469,46 @@ pub const Scene = struct {
             .border_color = .transparent,
             .kind = .named_image,
             .name = image.name,
+        });
+    }
+
+    pub fn add_named_drawing(scene: *Scene, named: NamedDrawing) error{SceneFull}!void {
+        named.bounds.check();
+        const opacity: u8 = @intFromFloat(@round(255 * named.opacity));
+        try scene.add(.from(named.bounds), .{
+            .bounds = corner_and_size(named.bounds),
+            .clip = scene.current_clip(),
+            .parameters = .{
+                named.inside.x - named.bounds.x,
+                named.inside.y - named.bounds.y,
+                named.inside.width,
+                named.inside.height,
+            },
+            .color = .{ .red = 255, .green = 255, .blue = 255, .alpha = opacity },
+            .border_color = .transparent,
+            .kind = .named_drawing,
+            .name = named.name,
+        });
+    }
+
+    /// With a clip that was worked out in another scene. The ones of this one do not cut it.
+    pub fn add_strip_in(scene: *Scene, strip: StripOfDrawing, clip: Clip) error{SceneFull}!void {
+        strip.bounds.check();
+        assert(strip.bounds.height <= strips.rows);
+        assert(@min(strip.source[0], strip.source[1]) >= 0);
+        try scene.add(.from(strip.bounds), .{
+            .bounds = corner_and_size(strip.bounds),
+            .clip = clip,
+            .parameters = .{
+                strip.source[0],
+                strip.source[1],
+                strip.part,
+                if (strip.is_even) 0 else 1,
+            },
+            .color = strip.color,
+            .border_color = strip.to,
+            .kind = .strip,
+            .name = @bitCast([2]f16{ @floatCast(strip.slope[0]), @floatCast(strip.slope[1]) }),
         });
     }
 
@@ -629,6 +715,8 @@ test "scene: what cannot be seen takes no place" {
 test {
     _ = png;
     _ = svg;
+    _ = strips;
+    _ = drawing;
 }
 
 test "scene: only what one shape has no room for takes two" {

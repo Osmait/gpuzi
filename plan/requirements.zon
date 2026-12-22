@@ -424,11 +424,12 @@
             "simulation.rows.nothing_jumps",
             "simulation.rows.stays_at_the_end",
         } } },
-        .{ .id = "U24", .verification = .{ .pending = .{
-            .phase = 10,
-            .checks = .{
-                "golden.paths",
-            },
+        .{ .id = "U24", .verification = .{ .automatic = .{
+            "golden.paths",
+            "simulation.strips.covers_what_is_inside",
+            "simulation.strips.follows_its_line",
+            "simulation.strips.same_in_pieces",
+            "simulation.strips.strips_apart",
         } } },
         .{ .id = "U25", .verification = .{ .pending = .{
             .phase = 10,

@@ -455,7 +455,9 @@ pub const Frame = struct {
         frame.settle_scrolls(needs_layout);
         frame.has_scrolled = false;
         frame.repaint(described_count);
-        return frame.compose();
+        if (frame.compose()) |refusal| return refusal;
+        tree.drawings.publish();
+        return null;
     }
 
     /// The rows of a list as the last layout left them.

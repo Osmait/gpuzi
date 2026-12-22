@@ -6,6 +6,7 @@ const std = @import("std");
 const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const Drawings = @import("drawings.zig").Drawings;
 const Element = @import("element.zig").Element;
 const Image = @import("element.zig").Image;
 const Handler = @import("handler.zig").Handler;
@@ -31,7 +32,8 @@ pub const Look = struct {
     border_width: f32,
     border_color: scene.Color,
     shadow: ?Shadow,
-    image: ?Image,
+    /// May be `none`.
+    image: Image,
     tint: scene.Color,
     /// Of this element, and of the elements around it in the same view.
     opacity: f32,
@@ -50,7 +52,7 @@ pub const Look = struct {
             .border_width = element.border_width,
             .border_color = element.border_color,
             .shadow = if (element.shadow.is_seen()) element.shadow else null,
-            .image = if (element.image == .none) null else element.image,
+            .image = element.image,
             .tint = element.tint,
             .opacity = element.opacity,
             .clips = element.clips or element.scroll != null,
@@ -97,13 +99,15 @@ pub const Look = struct {
         has_view: bool,
         has_text: bool,
         has_keys: bool,
+        has_drawing: bool = false,
     };
 
     /// What only groups others, without being seen or used, takes no shape.
     pub fn needs_shape(look: Look, use: Use) bool {
         if (use.has_handler or use.has_view or use.has_text or use.has_keys) return true;
+        if (use.has_drawing) return true;
         if (look.clips or look.hears_mouse()) return true;
-        return look.paints_box() or look.shadow != null or look.image != null;
+        return look.paints_box() or look.shadow != null or look.image != .none;
     }
 };
 
@@ -133,6 +137,8 @@ pub const Node = struct {
     paint: u32 = none,
     /// In `Tree.grids`, or `none`.
     grid: u32 = none,
+    /// In `Tree.drawings`, or `none`.
+    drawing: u32 = none,
 };
 
 /// What an element says about keys, and where it is in the last list that was painted.
@@ -341,6 +347,7 @@ pub const Tree = struct {
     paint_slots: Slots,
     grids: []layout.Grid,
     grid_slots: Slots,
+    drawings: Drawings,
     scrolls: Scrolls,
     /// The node under the mouse, or the closest one around it that changes. Or `none`.
     hovered: u32 = none,
@@ -388,6 +395,8 @@ pub const Tree = struct {
         errdefer allocator.free(grids);
         const grid_slots: Slots = try .init(allocator, limits.grids);
         errdefer allocator.free(grid_slots.free);
+        var drawings: Drawings = try .init(allocator, limits.drawings, limits.drawing_words);
+        errdefer drawings.deinit(allocator);
         const scrolls: Scrolls = try .init(allocator, limits.scrolls);
         @memset(view_of_entity, none);
         // Painting compares with what was there, so it has to be something.
@@ -410,6 +419,7 @@ pub const Tree = struct {
             .paint_slots = paint_slots,
             .grids = grids,
             .grid_slots = grid_slots,
+            .drawings = drawings,
             .scrolls = scrolls,
         };
     }
@@ -432,6 +442,7 @@ pub const Tree = struct {
         allocator.free(tree.paint_slots.free);
         allocator.free(tree.grids);
         allocator.free(tree.grid_slots.free);
+        tree.drawings.deinit(allocator);
         tree.scrolls.deinit(allocator);
         tree.* = undefined;
     }
@@ -544,6 +555,8 @@ pub const Tree = struct {
             if (paint != none) tree.paint_slots.release(paint);
             const grid = tree.nodes.items(.grid)[node];
             if (grid != none) tree.grid_slots.release(grid);
+            const drawing = tree.nodes.items(.drawing)[node];
+            if (drawing != none) tree.drawings.release(drawing);
             // The walk still reads the links. They stay until somebody takes the slot.
             tree.nodes.items(.made)[node] = std.math.maxInt(u64);
             // What is around it is still under the mouse.

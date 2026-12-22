@@ -7,6 +7,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const Access = @import("access.zig").Access;
 const Handler = @import("handler.zig").Handler;
+const Drawing = @import("drawings.zig").Drawing;
 const ElementId = @import("keys.zig").ElementId;
 const Keys = @import("keys.zig").Keys;
 const Pool = @import("limits.zig").Pool;
@@ -109,8 +110,106 @@ pub const Described = struct {
     element: Element,
     /// Index in the same description, or `none` for the first one.
     parent: u32,
-    /// In `Builder.grids`, or `none`.
-    grid: u32 = none,
+    kind: Kind = .{},
+
+    /// What was opened, and where the rest of it is in the builder. No element is two of these, and
+    /// there are as many as elements, so they share one number.
+    pub const Kind = packed struct(u32) {
+        index: u30 = 0,
+        name: enum(u2) { plain, grid, drawing } = .plain,
+
+        /// In `Builder.grids`.
+        pub fn grid(kind: Kind) ?u32 {
+            return if (kind.name == .grid) kind.index else null;
+        }
+
+        /// In `Builder.drawings`.
+        pub fn drawing(kind: Kind) ?u32 {
+            return if (kind.name == .drawing) kind.index else null;
+        }
+    };
+};
+
+/// Draws inside the element that `Builder.open_drawing` opened. It writes an outline, and `paint`
+/// says how it looks and ends it. What is painted later goes over what was before.
+pub const Pen = struct {
+    builder: *Builder,
+    /// Which of the drawings of the builder it is.
+    index: u32,
+    writer: scene.drawing.Writer,
+
+    const Error = error{DescriptionFull};
+
+    /// Starts another part of the outline somewhere else.
+    pub fn move(pen: *Pen, to: [2]f32) Error!void {
+        pen.writer.move(to) catch return pen.refuse();
+        pen.keep();
+    }
+
+    /// The first one of an outline only says where it starts.
+    pub fn line(pen: *Pen, to: [2]f32) Error!void {
+        pen.writer.line(to) catch return pen.refuse();
+        pen.keep();
+    }
+
+    /// Pulled by one point.
+    pub fn quadratic(pen: *Pen, by: [2]f32, to: [2]f32) Error!void {
+        pen.writer.quadratic(by, to) catch return pen.refuse();
+        pen.keep();
+    }
+
+    /// Pulled by two points, one as it leaves and one as it arrives.
+    pub fn cubic(pen: *Pen, first: [2]f32, second: [2]f32, to: [2]f32) Error!void {
+        pen.writer.cubic(first, second, to) catch return pen.refuse();
+        pen.keep();
+    }
+
+    /// Around a center, from one angle to another, in radians and clockwise on the screen. When the
+    /// outline already started, a line goes to where the arc does.
+    pub fn arc(pen: *Pen, center: [2]f32, radius: [2]f32, from: f32, to: f32) Error!void {
+        pen.writer.arc(center, radius, from, to) catch return pen.refuse();
+        pen.keep();
+    }
+
+    pub fn ellipse(pen: *Pen, center: [2]f32, radius: [2]f32) Error!void {
+        pen.writer.ellipse(center, radius) catch return pen.refuse();
+        pen.keep();
+    }
+
+    pub fn rectangle(pen: *Pen, corner: [2]f32, size: [2]f32) Error!void {
+        pen.writer.rectangle(corner, size) catch return pen.refuse();
+        pen.keep();
+    }
+
+    /// Back to where this part of the outline started, which ends it. The next one starts wherever
+    /// it says.
+    pub fn close(pen: *Pen) Error!void {
+        pen.writer.close() catch return pen.refuse();
+        pen.keep();
+    }
+
+    /// Ends the outline. An outline that nobody paints is not kept.
+    pub fn paint(pen: *Pen, look: scene.drawing.Look) Error!void {
+        pen.writer.paint(look) catch return pen.refuse();
+        pen.keep();
+        const drawing = &pen.builder.drawings[pen.index];
+        drawing.count = pen.writer.count;
+        drawing.is_wrong = pen.writer.is_wrong;
+        pen.builder.words_count = drawing.first + drawing.count;
+    }
+
+    /// Only one pen writes at a time, because what it writes is in one piece.
+    fn keep(pen: *Pen) void {
+        const builder = pen.builder;
+        if (pen.index + 1 != builder.drawings_count) @panic("this pen is of an older drawing");
+        const is_wrong = &builder.drawings[pen.index].is_wrong;
+        is_wrong.* = is_wrong.* or pen.writer.is_wrong;
+    }
+
+    fn refuse(pen: *Pen) Error {
+        pen.builder.full = .drawing_words;
+        return error.DescriptionFull;
+    }
 };
 
 /// Whoever owns the views. The tree asks it for the content of the marked ones.
@@ -143,6 +242,11 @@ pub const Builder = struct {
     paints_count: u32 = 0,
     grids: []layout.Grid,
     grids_count: u32 = 0,
+    drawings: []Drawing,
+    drawings_count: u32 = 0,
+    /// Of all the drawings, one after the other.
+    words: []u32,
+    words_count: u32 = 0,
     /// What the views said of their elements, in the order of the elements.
     said: []Said,
     said_count: u32 = 0,
@@ -171,6 +275,8 @@ pub const Builder = struct {
         scrolls: u32 = 0,
         paints: u32 = 0,
         grids: u32 = 0,
+        drawings: u32 = 0,
+        drawing_words: u32 = 0,
         said: u32 = 0,
     };
 
@@ -194,6 +300,10 @@ pub const Builder = struct {
         errdefer allocator.free(paints);
         const said = try allocator.alloc(Said, room.said);
         errdefer allocator.free(said);
+        const drawings = try allocator.alloc(Drawing, room.drawings);
+        errdefer allocator.free(drawings);
+        const words = try allocator.alloc(u32, room.drawing_words);
+        errdefer allocator.free(words);
         return .{
             .described = described,
             .bytes = bytes,
@@ -203,6 +313,8 @@ pub const Builder = struct {
             .scrolling = scrolling,
             .paints = paints,
             .said = said,
+            .drawings = drawings,
+            .words = words,
             .grids = try allocator.alloc(layout.Grid, room.grids),
         };
     }
@@ -217,6 +329,8 @@ pub const Builder = struct {
         allocator.free(builder.paints);
         allocator.free(builder.grids);
         allocator.free(builder.said);
+        allocator.free(builder.drawings);
+        allocator.free(builder.words);
         builder.* = undefined;
     }
 
@@ -229,6 +343,8 @@ pub const Builder = struct {
         builder.scrolling_count = 0;
         builder.paints_count = 0;
         builder.grids_count = 0;
+        builder.drawings_count = 0;
+        builder.words_count = 0;
         builder.said_count = 0;
         builder.first = 0;
         builder.depth = 0;
@@ -287,8 +403,41 @@ pub const Builder = struct {
         const index = builder.count;
         try builder.open(element);
         builder.grids[builder.grids_count] = .from(template);
-        builder.described[index].grid = builder.grids_count;
+        const kind = &builder.described[index].kind;
+        kind.* = .{ .index = @intCast(builder.grids_count), .name = .grid };
         builder.grids_count += 1;
+    }
+
+    /// Opens an element that draws freely, over its fill and under what is inside it. `close` ends
+    /// it. With a `space`, that many numbers across and down are the whole box inside its padding,
+    /// so a drawing follows the size of its element without knowing it. What leaves the element is
+    /// not seen, but its padding is.
+    pub fn open_drawing(
+        builder: *Builder,
+        element: Element,
+        space: ?[2]f32,
+    ) error{DescriptionFull}!Pen {
+        if (element.text != null or element.view != null) @panic("a drawing only holds elements");
+        if (builder.drawings_count == builder.drawings.len) {
+            builder.full = .drawings;
+            return error.DescriptionFull;
+        }
+        const index = builder.count;
+        try builder.open(element);
+        const is_right = if (space) |size| is_length(size[0]) and is_length(size[1]) else true;
+        builder.drawings[builder.drawings_count] = .{
+            .space = space,
+            .first = builder.words_count,
+            .is_wrong = !is_right,
+        };
+        const kind = &builder.described[index].kind;
+        kind.* = .{ .index = @intCast(builder.drawings_count), .name = .drawing };
+        defer builder.drawings_count += 1;
+        return .{
+            .builder = builder,
+            .index = builder.drawings_count,
+            .writer = .{ .words = builder.words[builder.words_count..] },
+        };
     }
 
     /// Says what the element that was opened last is, for who does not see it: right after `open`
@@ -485,6 +634,10 @@ pub const Builder = struct {
         builder.close();
     }
 };
+
+fn is_length(value: f32) bool {
+    return std.math.isFinite(value) and value > 0;
+}
 
 test "element: a description keeps its parents" {
     var builder: Builder = try .init(std.testing.allocator, .{ .elements = 4 });

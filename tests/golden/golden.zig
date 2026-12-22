@@ -16,6 +16,7 @@ const control_cases = @import("control_cases.zig");
 const gallery_case = @import("gallery_case.zig");
 const notes_case = @import("notes_case.zig");
 const image_cases = @import("image_cases.zig");
+const path_cases = @import("path_cases.zig");
 const menu_cases = @import("menu_cases.zig");
 const text_cases = @import("text_cases.zig");
 
@@ -68,6 +69,7 @@ pub fn main(init: std.process.Init) !void {
             "golden.styles",
             "golden.decoded_images",
             "golden.svg",
+            "golden.paths",
             "golden.gallery",
             "golden.notes",
             "golden.lines",
@@ -154,7 +156,7 @@ fn draw_all(
         failures += @intFromBool(!try album.take(arguments.command, case.name, pixels));
     }
     const written = glyph_cases.all ++ text_cases.all ++ control_cases.all ++ menu_cases.all;
-    for (written ++ image_cases.all) |case| {
+    for (written ++ image_cases.all ++ path_cases.all) |case| {
         content.clear();
         _ = offscreen.start();
         // Each case uses the same keys for its own glyphs.

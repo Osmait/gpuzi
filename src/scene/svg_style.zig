@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const edges = @import("edges.zig");
 const text = @import("svg_text.zig");
 const Scanner = text.Scanner;
 const Tag = text.Tag;
@@ -23,8 +24,8 @@ pub const Paint = union(enum) {
     server: struct { name: []const u8, otherwise: ?Color },
 };
 
-pub const Cap = enum(u32) { butt, round, square };
-pub const Join = enum(u32) { miter, round, bevel };
+pub const Cap = edges.Cap;
+pub const Join = edges.Join;
 pub const Rule = enum(u32) { nonzero, evenodd };
 
 /// What lengths in per cent are of.

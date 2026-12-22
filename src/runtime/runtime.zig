@@ -16,6 +16,7 @@ pub const ClipboardAnswer = platform.ClipboardAnswer;
 pub const DropNews = platform.DropNews;
 pub const Composed = @import("stdx").Composed;
 pub const Float = @import("loop.zig").Float;
+pub const Drawings = @import("drawings.zig").Drawings;
 pub const FontFamily = @import("app_fonts.zig").Family;
 pub const FontOptions = @import("app_fonts.zig").Options;
 pub const Frame = @import("loop.zig").Frame;
@@ -347,6 +348,7 @@ test {
     _ = @import("loop.zig");
     _ = @import("area_test.zig");
     _ = @import("controls_test.zig");
+    _ = @import("drawings_test.zig");
     _ = @import("drop_test.zig");
     _ = @import("bars_test.zig");
     _ = @import("menus_test.zig");

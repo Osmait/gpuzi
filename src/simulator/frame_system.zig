@@ -33,6 +33,8 @@ const limits_ample: core.FrameLimits = .{
     .keys = model_zig.nodes_max,
     .paints = model_zig.nodes_max,
     .grids = model_zig.nodes_max,
+    .drawings = model_zig.nodes_max,
+    .drawing_words = model_zig.nodes_max * @typeInfo(model_zig.DrawingWords).array.len,
     .blocks = entities_max * 2,
     .primitives = model_zig.primitives_max,
     .hit_areas = model_zig.areas_max,
@@ -76,6 +78,7 @@ pub const FrameSystem = struct {
         seed: u32,
         /// Half of the seeds do without them: a grid hides what is rare in rows and columns.
         has_grids: bool = true,
+        has_drawings: bool = false,
     };
     pub const Situation = enum {
         refused_descriptions,
@@ -86,6 +89,8 @@ pub const FrameSystem = struct {
         refused_keys,
         refused_paints,
         refused_grids,
+        refused_drawings,
+        refused_drawing_words,
         refused_view_depth,
         refused_views,
         refused_nodes,
@@ -201,7 +206,16 @@ pub const FrameSystem = struct {
         // Last, so that the ones of older seeds stay the same.
         if (prng.chance(25)) limits.paints = prng.between(1, 3);
         if (prng.chance(25)) limits.grids = prng.between(1, 3);
-        return .{ .limits = limits, .seed = seed, .has_grids = prng.chance(50) };
+        const has_grids = prng.chance(50);
+        const has_drawings = prng.chance(50);
+        if (prng.chance(25)) limits.drawings = prng.between(1, 4);
+        if (prng.chance(25)) limits.drawing_words = prng.between(1, 200);
+        return .{
+            .limits = limits,
+            .seed = seed,
+            .has_grids = has_grids,
+            .has_drawings = has_drawings,
+        };
     }
 
     pub fn init(
@@ -213,6 +227,7 @@ pub const FrameSystem = struct {
         phased.* = .{ .parent = arena };
         var model: Model = .init(.{ .width = 80, .height = 60 }, options.seed);
         model.has_grids = options.has_grids;
+        model.has_drawings = options.has_drawings;
         var shots: [shots_count]Shot = undefined;
         for (&shots) |*shot| {
             shot.* = .{ .areas = try arena.alloc(model_zig.Area, model_zig.nodes_max) };
@@ -447,6 +462,10 @@ pub const FrameSystem = struct {
             if (keys) |*said| element.keys = said;
             if (model.template_of(&element)) |template| {
                 try builder.open_grid(element, template);
+            } else if (model.drawing_of(&element) != model_zig.none) {
+                const seed = model.drawing_of(&element);
+                var pen = try builder.open_drawing(element, model_zig.space_of(seed));
+                try model_zig.draw_with(&pen, seed);
             } else try builder.open(element);
             if (model_zig.said_of(&element)) |access| try builder.say(access);
             depth += 1;
@@ -631,6 +650,8 @@ pub const FrameSystem = struct {
             .keys => .{ .refused_keys, false },
             .paints => .{ .refused_paints, false },
             .grids => .{ .refused_grids, false },
+            .drawings => .{ .refused_drawings, false },
+            .drawing_words => .{ .refused_drawing_words, false },
             // `check_full` refused it already.
             .scrolls => unreachable,
             .view_depth => .{ .refused_view_depth, false },

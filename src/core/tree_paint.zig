@@ -211,6 +211,7 @@ fn use_of(tree: *const Tree, node: u32) Look.Use {
         .has_view = tree.nodes.items(.mounted)[node] != none,
         .has_text = tree.nodes.items(.text)[node] != none,
         .has_keys = tree.nodes.items(.keys)[node] != none,
+        .has_drawing = tree.nodes.items(.drawing)[node] != none,
     };
 }
 
@@ -475,6 +476,7 @@ pub const Painter = struct {
         painter.opacity = look.opacity;
         painter.add_look(look, paint, bounds) catch return painter.no_room();
         painter.add_image(tree, shape.node, look, bounds) catch return painter.no_room();
+        painter.add_drawing(tree, shape.node, bounds) catch return painter.no_room();
         if (look.clips and painter.target.clip_count == scene.clip_depth_max) return .{
             .pool = .clips,
             .capacity = scene.clip_depth_max,
@@ -579,13 +581,32 @@ pub const Painter = struct {
         look: Look,
         bounds: scene.Rect,
     ) error{SceneFull}!void {
-        const image = look.image orelse return;
+        if (look.image == .none) return;
         const box = inside_padding(bounds, tree.nodes.items(.style)[node].padding);
         const before = painter.target.count;
         try painter.target.add_named_image(.{
             .bounds = box,
-            .name = @backingInt(image),
+            .name = @backingInt(look.image),
             .color = painter.faded(look.tint),
+        });
+        painter.primitive_count += painter.target.count - before;
+        if (painter.areas == null) painter.target.count = 0;
+    }
+
+    fn add_drawing(
+        painter: *Painter,
+        tree: *Tree,
+        node: u32,
+        bounds: scene.Rect,
+    ) error{SceneFull}!void {
+        const slot = tree.nodes.items(.drawing)[node];
+        if (slot == none) return;
+        const before = painter.target.count;
+        try painter.target.add_named_drawing(.{
+            .bounds = bounds,
+            .inside = inside_padding(bounds, tree.nodes.items(.style)[node].padding),
+            .name = slot,
+            .opacity = painter.opacity,
         });
         painter.primitive_count += painter.target.count - before;
         if (painter.areas == null) painter.target.count = 0;

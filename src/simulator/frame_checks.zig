@@ -21,6 +21,8 @@ fn capacity_of(limits: core.FrameLimits, pool: core.FramePool) u32 {
         .scrolls => limits.scrolls,
         .paints => limits.paints,
         .grids => limits.grids,
+        .drawings => limits.drawings,
+        .drawing_words => limits.drawing_words,
         .view_depth => limits.view_depth,
         .views => limits.views,
         .nodes => limits.nodes,
@@ -50,6 +52,8 @@ pub fn check_full(full: Full, needs: model_zig.Needs, limits: core.FrameLimits) 
         .scrolls => return error.RefusedWithRoom,
         .paints => needs.paints,
         .grids => needs.grids,
+        .drawings => needs.drawings,
+        .drawing_words => needs.drawing_words,
         .view_depth => needs.view_depth,
         .views => needs.views,
         .nodes => needs.nodes,
@@ -71,7 +75,8 @@ pub fn check_fits(needs: model_zig.Needs, limits: core.FrameLimits) !void {
         needs.clips <= scene.clip_depth_max and needs.primitives <= limits.primitives and
         needs.hit_areas <= limits.hit_areas and needs.texts <= limits.texts and
         needs.keys <= limits.keys and needs.paints <= limits.paints and
-        needs.grids <= limits.grids and
+        needs.grids <= limits.grids and needs.drawings <= limits.drawings and
+        needs.drawing_words <= limits.drawing_words and
         needs.glyphs <= limits.glyphs and needs.text_parts <= limits.text_parts;
     if (!fits) return error.AcceptedWhenFull;
 }
@@ -81,6 +86,17 @@ pub fn check_seen(frame: *const core.Frame, picture: *const Picture) !void {
     const primitives = frame.scene.items();
     if (primitives.len != picture.needs.primitives) return error.WrongPrimitiveCount;
     for (primitives, picture.primitives[0..primitives.len]) |primitive, expected| {
+        if (expected.kind == .named_drawing) {
+            // Only the store knows its name, and what it has there is what matters.
+            const words = frame.tree.drawings.shapes_of(primitive.name).words;
+            var room: model_zig.DrawingWords = undefined;
+            const drawn = model_zig.words_of(expected.name, &room);
+            if (!std.mem.eql(u32, words, drawn)) return error.WrongDrawing;
+            var renamed = primitive;
+            renamed.name = expected.name;
+            if (!std.meta.eql(renamed, expected)) return error.WrongPrimitive;
+            continue;
+        }
         if (!std.meta.eql(primitive, expected)) return error.WrongPrimitive;
     }
     if (frame.area_count != picture.needs.hit_areas) return error.WrongAreaCount;
@@ -110,6 +126,11 @@ pub fn check_tree(frame: *const core.Frame, picture: *const Picture) !void {
     if (tree.keyed_slots.used() != needs.keys) return error.KeysForgotten;
     if (tree.paint_slots.used() != needs.paints + kept.paints) return error.PaintsForgotten;
     if (tree.grid_slots.used() != needs.grids + kept.grids) return error.GridsForgotten;
+    const drawings = &tree.drawings;
+    if (drawings.used_count != needs.drawings + kept.drawings) return error.DrawingsForgotten;
+    if (drawings.words_used != needs.drawing_words + kept.drawing_words) {
+        return error.DrawingsForgotten;
+    }
     if (tree.texts.slots.used() != needs.texts + kept.texts) return error.TextsForgotten;
     const glyphs = (tree.texts.blocks_used() - kept.text_blocks) * 16;
     if (glyphs != needs.glyphs) return error.GlyphsForgotten;
@@ -318,6 +339,8 @@ const Kept = struct {
     text_parts: u32 = 0,
     paints: u32 = 0,
     grids: u32 = 0,
+    drawings: u32 = 0,
+    drawing_words: u32 = 0,
 };
 
 /// What the views that nobody shows have, one node after another.
@@ -341,6 +364,11 @@ pub fn count_kept(frame: *const core.Frame) !Kept {
             kept.nodes += 1;
             kept.paints += @intFromBool(nodes.items(.paint)[node] != none);
             kept.grids += @intFromBool(nodes.items(.grid)[node] != none);
+            const drawing = nodes.items(.drawing)[node];
+            if (drawing != none) {
+                kept.drawings += 1;
+                kept.drawing_words += tree.drawings.count_of(drawing);
+            }
             const text = nodes.items(.text)[node];
             if (text != none) {
                 kept.texts += 1;
@@ -368,9 +396,17 @@ fn add_kept(kept: *Kept, view: anytype) !void {
 
 /// Two frames that show the same, however each one got there.
 pub fn check_same(frame: *const core.Frame, other: *const core.Frame) !void {
-    const primitives = std.mem.sliceAsBytes(frame.scene.items());
-    if (!std.mem.eql(u8, primitives, std.mem.sliceAsBytes(other.scene.items()))) {
-        return error.DiffersFromRebuild;
+    if (frame.scene.items().len != other.scene.items().len) return error.DiffersFromRebuild;
+    for (frame.scene.items(), other.scene.items()) |primitive, rebuilt| {
+        var expected = rebuilt;
+        if (primitive.kind == .named_drawing and rebuilt.kind == .named_drawing) {
+            // Each one has its own names.
+            expected.name = primitive.name;
+            const words = frame.tree.drawings.shapes_of(primitive.name).words;
+            const others = other.tree.drawings.shapes_of(rebuilt.name).words;
+            if (!std.mem.eql(u32, words, others)) return error.DiffersFromRebuild;
+        }
+        if (!std.meta.eql(primitive, expected)) return error.DiffersFromRebuild;
     }
     if (frame.area_count != other.area_count) return error.DiffersFromRebuild;
     const areas = other.areas[0..other.area_count];

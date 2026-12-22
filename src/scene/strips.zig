@@ -1,0 +1,570 @@
+//! How much of each pixel a shape covers, worked out only along its edges. It comes out as strips
+//! of four rows: where an edge passes, a piece of a sheet with one byte for each pixel, and between
+//! two edges, one column of the sheet that stands for all of the strip. A chart as large as a
+//! window has some hundreds of strips and a few kilobytes.
+//!
+//! The sheet goes into the atlas of the letters, and each strip is painted as if it was one.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const edges_zig = @import("edges.zig");
+const Matrix = @import("svg_path.zig").Matrix;
+const Point = @import("svg_path.zig").Point;
+const assert = stdx.assert;
+
+pub const rows = 4;
+
+/// In how many parts a pixel is measured, along each side, as for icons. See `svg_draw.zig`.
+const parts = 4;
+const part_rows = rows * parts;
+/// How far, in pixels, an edge may be from the curve that it stands for.
+const tolerance = 0.1;
+
+/// Edges are noticed in groups of this many pixels.
+const cell = 4;
+
+/// A sheet has as many rows of strips as it needs, each one this wide.
+pub const sheet_width = 512;
+const band_size = sheet_width * rows;
+
+const none = std.math.maxInt(u32);
+
+pub const Rule = enum(u1) { nonzero, evenodd };
+
+pub const Strip = struct {
+    /// In pixels, from the corner of what is drawn.
+    x: u16,
+    y: u16,
+    width: u16,
+    height: u16,
+    /// Where it is in the sheet.
+    sheet: [2]u16,
+    /// Every column is like the first one, which is the only one in the sheet.
+    is_even: bool,
+};
+
+pub const Result = struct {
+    strips: []const Strip,
+    /// Row after row, with `sheet_width` bytes from one to the next.
+    pixels: []const u8,
+    /// Of what is used in the sheet.
+    width: u32,
+    height: u32,
+};
+
+pub const Limits = struct {
+    /// What is drawn is cut here, in pixels.
+    width_max: u32 = 4_096,
+    height_max: u32 = 4_096,
+    /// Edges that are kept at the same time. With more of them the shape is gone through again, for
+    /// one part of its height after another.
+    edges_max: u32 = 16_384,
+    strips_max: u32 = 16_384,
+    sheet_size: u32 = 256 * 1_024,
+};
+
+/// An outline, with how its numbers become pixels. `Raster.draw` takes it.
+pub const Outline = struct {
+    words: []const u32,
+    /// Its line, or what is inside of it.
+    line: ?edges_zig.Line,
+    /// From the numbers of the outline to where its line has its width, and from there to pixels.
+    before: Matrix,
+    matrix: Matrix,
+
+    pub fn trace(outline: *const Outline, raster: *Raster) void {
+        const edges: edges_zig.Edges(Raster) = .{
+            .sink = raster,
+            .matrix = outline.matrix,
+            .before = outline.before,
+            .tolerance = tolerance,
+        };
+        if (outline.line) |line| edges.follow(outline.words, line) else edges.fill(outline.words);
+    }
+};
+
+const Edge = struct { from: Point, to: Point, next: u32 };
+
+/// What is known of one part of a pixel across, for all the rows of a strip.
+const Column = @Vector(part_rows, f32);
+const no_sums: [part_rows]f32 = @splat(0);
+
+pub const Raster = struct {
+    edges: []Edge,
+    edges_count: u32 = 0,
+    /// The edges that start in each strip.
+    heads: []u32,
+    /// How much each part covers, compared with the one on its left.
+    sums: [][part_rows]f32,
+    touched: []bool,
+    strips: []Strip,
+    strips_count: u32 = 0,
+    sheet: []u8,
+    /// Where the next column goes.
+    column: u32 = 0,
+    band: u32 = 0,
+    /// Where there is a column that is covered from top to bottom.
+    whole: ?[2]u16 = null,
+    width: u32 = 0,
+    height: u32 = 0,
+    rule: Rule = .nonzero,
+    /// The strips that are drawn now.
+    first: u32 = 0,
+    end: u32 = 0,
+    /// Some edge of these strips did not fit.
+    lacks_edges: bool = false,
+
+    pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Raster {
+        assert(limits.width_max > 0 and limits.width_max <= std.math.maxInt(u16));
+        assert(limits.height_max > 0 and limits.height_max <= std.math.maxInt(u16));
+        assert(limits.edges_max > 0 and limits.strips_max > 0);
+        assert(limits.sheet_size >= band_size);
+        const edges = try allocator.alloc(Edge, limits.edges_max);
+        errdefer allocator.free(edges);
+        const heads = try allocator.alloc(u32, strips_in(limits.height_max));
+        errdefer allocator.free(heads);
+        const sums = try allocator.alloc([part_rows]f32, limits.width_max * parts);
+        errdefer allocator.free(sums);
+        const touched = try allocator.alloc(bool, cells_in(limits.width_max));
+        errdefer allocator.free(touched);
+        const strips = try allocator.alloc(Strip, limits.strips_max);
+        errdefer allocator.free(strips);
+        const size = limits.sheet_size / band_size * band_size;
+        // Both are clean between one strip and the next.
+        @memset(sums, no_sums);
+        @memset(touched, false);
+        return .{
+            .edges = edges,
+            .heads = heads,
+            .sums = sums,
+            .touched = touched,
+            .strips = strips,
+            .sheet = try allocator.alloc(u8, size),
+        };
+    }
+
+    pub fn deinit(raster: *Raster, allocator: std.mem.Allocator) void {
+        allocator.free(raster.sheet);
+        allocator.free(raster.strips);
+        allocator.free(raster.touched);
+        allocator.free(raster.sums);
+        allocator.free(raster.heads);
+        allocator.free(raster.edges);
+        raster.* = undefined;
+    }
+
+    /// `shape` has a `trace` that gives all of its edges to `raster.line`, and does the same each
+    /// time. What comes out lasts until the next one.
+    pub fn draw(
+        raster: *Raster,
+        width: u32,
+        height: u32,
+        rule: Rule,
+        shape: anytype,
+    ) error{NoRoom}!Result {
+        raster.width = @min(width, raster.sums.len / parts);
+        raster.height = @min(height, raster.heads.len * rows);
+        raster.rule = rule;
+        raster.strips_count = 0;
+        raster.column = 0;
+        raster.band = 0;
+        raster.whole = null;
+        const count = strips_in(raster.height);
+        var step = count;
+        raster.first = 0;
+        while (raster.first < count) {
+            raster.end = @min(raster.first + step, count);
+            raster.edges_count = 0;
+            raster.lacks_edges = false;
+            @memset(raster.heads[raster.first..raster.end], none);
+            shape.trace(raster);
+            if (raster.lacks_edges) {
+                // One strip alone keeps no edges, so this ends.
+                step = @divFloor(raster.end - raster.first, 2);
+                assert(step > 0);
+                continue;
+            }
+            raster.finish() catch |failure| {
+                // Clean for the next one.
+                @memset(raster.sums, no_sums);
+                @memset(raster.touched, false);
+                return failure;
+            };
+            raster.first = raster.end;
+        }
+        const is_one = raster.band == 0;
+        // What an older shape left there would travel with this one.
+        if (!is_one) for (0..rows) |row| {
+            const start = raster.band * band_size + row * sheet_width;
+            @memset(raster.sheet[start + raster.column .. start + sheet_width], 0);
+        };
+        const used = if (raster.column > 0) raster.band + 1 else raster.band;
+        return .{
+            .strips = raster.strips[0..raster.strips_count],
+            .pixels = raster.sheet[0 .. used * band_size],
+            .width = if (is_one) raster.column else sheet_width,
+            .height = used * rows,
+        };
+    }
+
+    /// An edge, in pixels. All of them together close whatever they go around.
+    pub fn line(raster: *Raster, from: Point, to: Point) void {
+        if (from.y == to.y) return;
+        const top = @min(from.y, to.y);
+        const bottom = @max(from.y, to.y);
+        const start: f32 = @floatFromInt(raster.first * rows);
+        const last: f32 = @floatFromInt(raster.end * rows);
+        // Written so that what is not a number is left out too.
+        if (!(bottom > start and top < last)) return;
+        if (!std.math.isFinite(from.x + to.x + from.y + to.y)) return;
+        const edge: Edge = .{ .from = from, .to = to, .next = none };
+        if (raster.end - raster.first == 1) return raster.trace(&edge, raster.first);
+        if (raster.edges_count == raster.edges.len) {
+            raster.lacks_edges = true;
+            return;
+        }
+        const strip = @as(u32, @intFromFloat(@max(start, top))) / rows;
+        const index = raster.edges_count;
+        raster.edges[index] = edge;
+        raster.edges[index].next = raster.heads[strip];
+        raster.heads[strip] = index;
+        raster.edges_count += 1;
+    }
+
+    fn finish(raster: *Raster) error{NoRoom}!void {
+        // Those that started above and go on.
+        var active: u32 = none;
+        for (raster.first..raster.end) |strip| {
+            var index = raster.heads[strip];
+            while (index != none) {
+                const next = raster.edges[index].next;
+                raster.edges[index].next = active;
+                active = index;
+                index = next;
+            }
+            const bottom: f32 = @floatFromInt((strip + 1) * rows);
+            var link = &active;
+            while (link.* != none) {
+                const edge = &raster.edges[link.*];
+                raster.trace(edge, @intCast(strip));
+                const goes_on = @max(edge.from.y, edge.to.y) > bottom;
+                if (goes_on) link = &edge.next else link.* = edge.next;
+            }
+            try raster.write(@intCast(strip));
+        }
+    }
+
+    /// What an edge covers in one strip.
+    fn trace(raster: *Raster, edge: *const Edge, strip: u32) void {
+        const is_down = edge.from.y < edge.to.y;
+        const upper, const lower = if (is_down)
+            .{ edge.from, edge.to }
+        else
+            .{ edge.to, edge.from };
+        const sign: f32 = if (is_down) 1 else -1;
+        const base: f32 = @floatFromInt(strip * rows);
+        const a: Point = .{ .x = upper.x * parts, .y = (upper.y - base) * parts };
+        const b: Point = .{ .x = lower.x * parts, .y = (lower.y - base) * parts };
+        const top = @max(a.y, 0);
+        const bottom = @min(b.y, part_rows);
+        if (top >= bottom) return;
+        const slope = (b.x - a.x) / (b.y - a.y);
+        const least = @min(a.x, b.x);
+        const most = @max(a.x, b.x);
+        var y = top;
+        var x = std.math.clamp(a.x + (y - a.y) * slope, least, most);
+        for (@as(u32, @intFromFloat(top))..part_rows) |row| {
+            if (y >= bottom) break;
+            const next = @min(bottom, @as(f32, @floatFromInt(row + 1)));
+            const to = std.math.clamp(a.x + (next - a.y) * slope, least, most);
+            raster.in_row(row, @min(x, to), @max(x, to), (next - y) * sign);
+            y = next;
+            x = to;
+        }
+    }
+
+    /// An edge that goes from `left` to `right` while it goes down `down` of a row.
+    fn in_row(raster: *Raster, row: usize, left: f32, right: f32, down: f32) void {
+        const count = raster.width * parts;
+        const wide: f32 = @floatFromInt(count);
+        const sums = raster.sums[0..count];
+        if (left >= wide) return;
+        if (right <= 0) {
+            sums[0][row] += down;
+            raster.touched[0] = true;
+            return;
+        }
+        var from = left;
+        var to = right;
+        var rest = down;
+        if (left < 0) {
+            const outside = down * -left / (right - left);
+            sums[0][row] += outside;
+            rest -= outside;
+            from = 0;
+        }
+        if (right > wide) {
+            rest -= down * (right - wide) / (right - left);
+            to = wide;
+        }
+        const first: u32 = @intFromFloat(from);
+        if (first >= count) return;
+        // The part after the last one also changes.
+        const last = @min(@as(u32, @intFromFloat(to)) + 1, count - 1);
+        for (raster.touched[first / (cell * parts) .. last / (cell * parts) + 1]) |*touched| {
+            touched.* = true;
+        }
+        const start: f32 = @floatFromInt(first);
+        if (to <= start + 1) {
+            const inside = 1 - ((from + to) / 2 - start);
+            sums[first][row] += rest * inside;
+            if (first + 1 < count) sums[first + 1][row] += rest * (1 - inside);
+            return;
+        }
+        // Each part takes its share of the way down, and passes on what it does not cover itself.
+        const per_part = rest / (to - from);
+        var x = from;
+        for (first..count) |index| {
+            if (x >= to) break;
+            const begin: f32 = @floatFromInt(index);
+            const end = @min(to, begin + 1);
+            const share = per_part * (end - x);
+            const inside = 1 - ((x + end) / 2 - begin);
+            sums[index][row] += share * inside;
+            if (index + 1 < count) sums[index + 1][row] += share * (1 - inside);
+            x = end;
+        }
+    }
+
+    /// Goes along a strip adding up, and leaves it clean.
+    fn write(raster: *Raster, strip: u32) error{NoRoom}!void {
+        const cells = cells_in(raster.width);
+        const y = strip * rows;
+        var total: Column = @splat(0);
+        var index: u32 = 0;
+        while (index < cells) {
+            const x = index * cell;
+            if (raster.touched[index]) {
+                raster.touched[index] = false;
+                const end = @min(x + cell, raster.width);
+                for (x..end) |column| {
+                    var covered: Column = @splat(0);
+                    for (raster.sums[column * parts ..][0..parts]) |*sum| {
+                        total += sum.*;
+                        sum.* = no_sums;
+                        covered += raster.covered_by(total);
+                    }
+                    try raster.put(@intCast(column), y, bytes_of(covered));
+                }
+                index += 1;
+                continue;
+            }
+            // Nothing changes until the next edge.
+            while (index < cells and !raster.touched[index]) index += 1;
+            const end = @min(index * cell, raster.width);
+            const bytes = bytes_of(raster.covered_by(total) * @as(Column, @splat(parts)));
+            try raster.put_even(x, y, end - x, bytes);
+        }
+    }
+
+    fn covered_by(raster: *const Raster, sums: Column) Column {
+        const size = @abs(sums);
+        const one: Column = @splat(1);
+        return switch (raster.rule) {
+            .nonzero => @min(size, one),
+            .evenodd => one - @abs(@mod(size, @as(Column, @splat(2))) - one),
+        };
+    }
+
+    /// One column of pixels. It goes with the strip on its left when there is one.
+    fn put(raster: *Raster, x: u32, y: u32, bytes: [rows]u8) error{NoRoom}!void {
+        const place = try raster.next_column();
+        raster.write_column(place, bytes);
+        if (raster.strips_count > 0 and place[0] > 0) {
+            const last = &raster.strips[raster.strips_count - 1];
+            const follows = !last.is_even and last.y == y and last.x + last.width == x;
+            if (follows and last.sheet[0] + last.width == place[0]) {
+                last.width += 1;
+                return;
+            }
+        }
+        if (std.mem.allEqual(u8, &bytes, 0)) {
+            // A strip does not start with nothing.
+            raster.column -= 1;
+            return;
+        }
+        try raster.add(x, y, 1, place, false);
+    }
+
+    fn put_even(raster: *Raster, x: u32, y: u32, width: u32, bytes: [rows]u8) error{NoRoom}!void {
+        if (std.mem.allEqual(u8, &bytes, 0)) return;
+        const is_whole = std.mem.allEqual(u8, &bytes, 255);
+        const place = if (is_whole and raster.whole != null) raster.whole.? else place: {
+            const place = try raster.next_column();
+            raster.write_column(place, bytes);
+            if (is_whole) raster.whole = place;
+            break :place place;
+        };
+        try raster.add(x, y, width, place, true);
+    }
+
+    fn next_column(raster: *Raster) error{NoRoom}![2]u16 {
+        if (raster.column == sheet_width) {
+            raster.column = 0;
+            raster.band += 1;
+        }
+        if ((raster.band + 1) * band_size > raster.sheet.len) return error.NoRoom;
+        defer raster.column += 1;
+        return .{ @intCast(raster.column), @intCast(raster.band * rows) };
+    }
+
+    fn write_column(raster: *Raster, place: [2]u16, bytes: [rows]u8) void {
+        for (bytes, 0..) |byte, row| {
+            raster.sheet[(place[1] + row) * sheet_width + place[0]] = byte;
+        }
+    }
+
+    fn add(
+        raster: *Raster,
+        x: u32,
+        y: u32,
+        width: u32,
+        place: [2]u16,
+        is_even: bool,
+    ) error{NoRoom}!void {
+        if (raster.strips_count == raster.strips.len) return error.NoRoom;
+        raster.strips[raster.strips_count] = .{
+            .x = @intCast(x),
+            .y = @intCast(y),
+            .width = @intCast(width),
+            .height = @intCast(@min(rows, raster.height - y)),
+            .sheet = place,
+            .is_even = is_even,
+        };
+        raster.strips_count += 1;
+    }
+};
+
+fn strips_in(height: u32) u32 {
+    return std.math.divCeil(u32, height, rows) catch unreachable;
+}
+
+fn cells_in(width: u32) u32 {
+    return std.math.divCeil(u32, width, cell) catch unreachable;
+}
+
+/// `covered` has the sum of the parts of a pixel across.
+fn bytes_of(covered: Column) [rows]u8 {
+    const all: [part_rows]f32 = covered;
+    var bytes: [rows]u8 = undefined;
+    for (&bytes, 0..) |*byte, row| {
+        var sum: f32 = 0;
+        for (all[row * parts ..][0..parts]) |part| sum += part;
+        byte.* = @intFromFloat(@min(255, sum * 255 / (parts * parts) + 0.5));
+    }
+    return bytes;
+}
+
+const Triangle = struct {
+    corners: [3]Point,
+
+    pub fn trace(triangle: *const Triangle, raster: *Raster) void {
+        const corners = triangle.corners;
+        for (corners, 0..) |corner, index| raster.line(corner, corners[(index + 1) % 3]);
+    }
+};
+
+test "strips: a square is even between its edges, and half a pixel is half covered" {
+    const allocator = std.testing.allocator;
+    var raster: Raster = try .init(allocator, .{ .width_max = 100, .height_max = 100 });
+    defer raster.deinit(allocator);
+    const Square = struct {
+        pub fn trace(_: *const @This(), target: *Raster) void {
+            const corners = [_]Point{
+                .{ .x = 10, .y = 0.5 },
+                .{ .x = 90, .y = 0.5 },
+                .{ .x = 90, .y = 8 },
+                .{ .x = 10, .y = 8 },
+            };
+            for (corners, 0..) |corner, index| target.line(corner, corners[(index + 1) % 4]);
+        }
+    };
+    const square: Square = .{};
+    const result = try raster.draw(100, 100, .nonzero, &square);
+    try std.testing.expectEqual(6, result.strips.len);
+    const even = result.strips[1];
+    try std.testing.expect(even.is_even);
+    try std.testing.expectEqual(12, even.x);
+    try std.testing.expectEqual(76, even.width);
+    const column = [_]u8{ 128, 255, 255, 255 };
+    for (column, 0..) |byte, row| {
+        const at = (even.sheet[1] + row) * sheet_width + even.sheet[0];
+        try std.testing.expectEqual(byte, result.pixels[at]);
+    }
+}
+
+test "strips: with room for few edges it comes out the same" {
+    const allocator = std.testing.allocator;
+    const triangle: Triangle = .{ .corners = .{
+        .{ .x = 3.2, .y = -5 }, .{ .x = 61, .y = 30.7 }, .{ .x = -9, .y = 47 },
+    } };
+    var usual: Raster = try .init(allocator, .{ .width_max = 64, .height_max = 64 });
+    defer usual.deinit(allocator);
+    var small: Raster = try .init(allocator, .{
+        .width_max = 64,
+        .height_max = 64,
+        .edges_max = 1,
+    });
+    defer small.deinit(allocator);
+    const a = try usual.draw(64, 64, .nonzero, &triangle);
+    const b = try small.draw(64, 64, .nonzero, &triangle);
+    try std.testing.expectEqualSlices(Strip, a.strips, b.strips);
+    for (a.strips) |strip| {
+        const width = if (strip.is_even) 1 else strip.width;
+        for (0..rows) |row| {
+            const at = (strip.sheet[1] + row) * sheet_width + strip.sheet[0];
+            const expected = a.pixels[at..][0..width];
+            try std.testing.expectEqualSlices(u8, expected, b.pixels[at..][0..width]);
+        }
+    }
+}
+
+test "strips: a shape that needs too much is refused, and the next one is right" {
+    const allocator = std.testing.allocator;
+    var raster: Raster = try .init(allocator, .{
+        .width_max = 64,
+        .height_max = 64,
+        .strips_max = 3,
+    });
+    defer raster.deinit(allocator);
+    const large: Triangle = .{ .corners = .{
+        .{ .x = 0, .y = 0 }, .{ .x = 60, .y = 30 }, .{ .x = 0, .y = 60 },
+    } };
+    try std.testing.expectError(error.NoRoom, raster.draw(64, 64, .nonzero, &large));
+    const small: Triangle = .{ .corners = .{
+        .{ .x = 40, .y = 0 }, .{ .x = 44, .y = 0 }, .{ .x = 40, .y = 4 },
+    } };
+    const result = try raster.draw(64, 64, .nonzero, &small);
+    try std.testing.expectEqual(1, result.strips.len);
+    try std.testing.expectEqual(40, result.strips[0].x);
+}
+
+test "strips: a line that asks for endless dashes ends" {
+    const allocator = std.testing.allocator;
+    var raster: Raster = try .init(allocator, .{ .width_max = 64, .height_max = 64 });
+    defer raster.deinit(allocator);
+    const far: f32 = 1e30;
+    const words = [_]u32{
+        0, @bitCast(-far), @bitCast(@as(f32, 30)),
+        1, @bitCast(far),  @bitCast(@as(f32, 30)),
+    };
+    for ([_][2]f32{ .{ 1e-20, 1e-20 }, .{ 1, 1 }, .{ 0, 1e-30 } }) |dashes| {
+        const outline: Outline = .{
+            .words = &words,
+            .line = .{ .width = 4, .dashes = &@as([2]u32, @bitCast(dashes)) },
+            .before = .{},
+            .matrix = .{},
+        };
+        _ = try raster.draw(64, 64, .nonzero, &outline);
+    }
+}

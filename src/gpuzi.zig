@@ -19,6 +19,12 @@ pub const Channels = runtime.Channels;
 pub const CheckBox = elements.CheckBox;
 pub const Clipboard = runtime.Clipboard;
 pub const ClipboardAnswer = runtime.ClipboardAnswer;
+/// What is written with the pen of `Builder.open_drawing`: `Pen.paint` takes a `DrawingLook`.
+pub const DrawingFill = scene.drawing.Fill;
+pub const DrawingLine = scene.drawing.Line;
+pub const DrawingLook = scene.drawing.Look;
+/// How many shapes an app keeps ready to paint, and how large: `Ui.Options.drawings`.
+pub const DrawingLimits = runtime.Drawings.Limits;
 pub const DropNews = runtime.DropNews;
 /// What the person prefers: `Context.color_scheme`.
 pub const ColorScheme = core.ColorScheme;
@@ -36,6 +42,7 @@ pub const Entity = core.Entity;
 pub const FilesAsked = core.FilesAsked;
 pub const FilesAnswer = core.FilesAnswer;
 pub const Paths = core.Paths;
+pub const Pen = core.Pen;
 /// What the desktop shows for a while: `Context.show_notice`.
 pub const Notice = core.Notice;
 pub const NoticeNews = core.NoticeNews;

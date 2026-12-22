@@ -1,0 +1,530 @@
+//! Draws random shapes and compares every pixel that is easy to know with what it should be.
+//!
+//! What is inside of an outline is worked out by cutting each polygon to a piece of a pixel, which
+//! shares nothing with how `strips.zig` adds up edges. Along a line, a pixel well inside of it is
+//! painted and one far from it is not, for every kind of end and corner.
+
+const std = @import("std");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const drawing = scene.drawing;
+const strips = scene.strips;
+
+const width_max = 88;
+const height_max = 44;
+const polygons_max = 3;
+const corners_max = 4;
+const points_max = 8;
+const parts = 4;
+/// How many pixels of a shape are worked out, because each one takes long.
+const samples = 8;
+
+const Point = [2]f32;
+
+pub const StripsSystem = struct {
+    pub const name = "strips";
+    pub const checks = [_][]const u8{
+        "covers_what_is_inside",
+        "follows_its_line",
+        "same_in_pieces",
+        "strips_apart",
+    };
+    /// The numbers of a shape come from a seed, so an event is small and still says all of it.
+    pub const Event = union(enum) {
+        fill: struct {
+            seed: u32,
+            count: u32,
+            rule: strips.Rule,
+            /// Its corners are on the edges of the pieces of a pixel, where it is exact.
+            is_square: bool,
+        },
+        line: struct {
+            seed: u32,
+            count: u32,
+            cap: drawing.Cap,
+            join: drawing.Join,
+            is_dashed: bool,
+            is_closed: bool,
+        },
+    };
+    pub const Options = struct {
+        width: u32,
+        height: u32,
+        /// Of the one that has to go through a shape again.
+        edges_max: u32,
+        /// Of the one that refuses what is too much.
+        strips_max: u32,
+    };
+    pub const Situation = enum {
+        out_of_every_side,
+        turned_around_twice,
+        turned_back,
+        went_through_again,
+        refused,
+        right_after_refusing,
+        long_even_strip,
+        two_bands,
+        sampled_inside_a_line,
+        sampled_between_dashes,
+    };
+
+    const Canvas = [height_max][width_max]u8;
+
+    whole: strips.Raster,
+    /// The same with room for few edges, and with room for few strips.
+    pieces: strips.Raster,
+    small: strips.Raster,
+    has_refused: bool = false,
+    is_in_pieces: bool = false,
+    options: Options,
+    situations: *std.EnumArray(Situation, u64),
+
+    pub fn random_options(prng: *stdx.Prng) Options {
+        return .{
+            .width = prng.between(1, width_max),
+            .height = prng.between(1, height_max),
+            .edges_max = prng.between(1, 24),
+            .strips_max = prng.between(1, 40),
+        };
+    }
+
+    pub fn init(
+        arena: std.mem.Allocator,
+        options: Options,
+        situations: *std.EnumArray(Situation, u64),
+    ) !StripsSystem {
+        const limits: strips.Limits = .{
+            .width_max = width_max,
+            .height_max = height_max,
+            .edges_max = 4_096,
+            .strips_max = 1_024,
+            .sheet_size = 16 * 1_024,
+        };
+        var few_edges = limits;
+        few_edges.edges_max = options.edges_max;
+        var few_strips = limits;
+        few_strips.strips_max = options.strips_max;
+        return .{
+            .whole = try .init(arena, limits),
+            .pieces = try .init(arena, few_edges),
+            .small = try .init(arena, few_strips),
+            .options = options,
+            .situations = situations,
+        };
+    }
+
+    pub fn random_event(_: *const StripsSystem, prng: *stdx.Prng) Event {
+        const seed: u32 = @truncate(prng.next());
+        if (prng.chance(50)) return .{ .fill = .{
+            .seed = seed,
+            .count = prng.between(1, polygons_max),
+            .rule = if (prng.chance(50)) .nonzero else .evenodd,
+            .is_square = prng.chance(30),
+        } };
+        return .{ .line = .{
+            .seed = seed,
+            .count = prng.between(1, points_max),
+            .cap = @fromBackingInt(prng.below(3)),
+            .join = @fromBackingInt(prng.below(3)),
+            .is_dashed = prng.chance(40),
+            .is_closed = prng.chance(30),
+        } };
+    }
+
+    pub fn simpler(event: Event) ?Event {
+        var less = event;
+        switch (less) {
+            .fill => |*fill| if (fill.count == 1) return null else {
+                fill.count -= 1;
+            },
+            .line => |*line| if (line.count == 1) return null else {
+                line.count -= 1;
+            },
+        }
+        return less;
+    }
+
+    pub fn apply(system: *StripsSystem, _: std.mem.Allocator, event: Event) !u64 {
+        var prng: stdx.Prng = .init(switch (event) {
+            inline else => |some| some.seed,
+        });
+        return switch (event) {
+            .fill => |fill| system.apply_fill(&prng, fill),
+            .line => |line| system.apply_line(&prng, line),
+        };
+    }
+
+    fn apply_fill(system: *StripsSystem, prng: *stdx.Prng, fill: anytype) !u64 {
+        var polygons: [polygons_max]Polygon = undefined;
+        var words: [400]u32 = undefined;
+        var writer: drawing.Writer = .{ .words = &words };
+        for (polygons[0..fill.count]) |*polygon| {
+            polygon.* = system.random_polygon(prng, fill.is_square);
+            for (polygon.slice()) |corner| try writer.line(corner);
+            try writer.close();
+        }
+        try writer.paint(.{ .fill = .{ .color = .transparent, .rule = fill.rule } });
+        var canvas: Canvas = undefined;
+        const observed = try system.draw(&writer, fill.rule, &canvas);
+        const found = polygons[0..fill.count];
+        for (0..samples) |_| {
+            const x = prng.below(system.options.width);
+            const y = prng.below(system.options.height);
+            const expected = system.covered(found, fill.rule, x, y);
+            const actual: f32 = @floatFromInt(canvas[y][x]);
+            if (@abs(actual - 255 * expected) > 2) return error.CoversSomethingElse;
+        }
+        return observed;
+    }
+
+    /// Often larger than the drawing, on any side.
+    fn random_polygon(system: *StripsSystem, prng: *stdx.Prng, is_square: bool) Polygon {
+        const wide: f32 = @floatFromInt(system.options.width);
+        const high: f32 = @floatFromInt(system.options.height);
+        var polygon: Polygon = .{ .count = 4 };
+        if (is_square) {
+            const x = snapped(random_between(prng, -8, wide + 8));
+            const y = snapped(random_between(prng, -8, high + 8));
+            const right = snapped(random_between(prng, -8, wide + 8));
+            const bottom = snapped(random_between(prng, -8, high + 8));
+            polygon.corners = .{ .{ x, y }, .{ right, y }, .{ right, bottom }, .{ x, bottom } };
+        } else {
+            polygon.count = 3;
+            for (polygon.corners[0..3]) |*corner| corner.* = .{
+                random_between(prng, -0.5 * wide, 1.5 * wide),
+                random_between(prng, -0.5 * high, 1.5 * high),
+            };
+        }
+        var low: Point = @splat(std.math.inf(f32));
+        var far: Point = @splat(-std.math.inf(f32));
+        for (polygon.slice()) |corner| for (0..2) |axis| {
+            low[axis] = @min(low[axis], corner[axis]);
+            far[axis] = @max(far[axis], corner[axis]);
+        };
+        if (low[0] < 0 and low[1] < 0 and far[0] > wide and far[1] > high) {
+            system.situations.getPtr(.out_of_every_side).* += 1;
+        }
+        return polygon;
+    }
+
+    fn snapped(value: f32) f32 {
+        return @round(value * parts) / parts;
+    }
+
+    /// How much of a pixel should be painted, from 0 to 1.
+    fn covered(
+        system: *StripsSystem,
+        polygons: []const Polygon,
+        rule: strips.Rule,
+        x: u32,
+        y: u32,
+    ) f32 {
+        const side = 1.0 / @as(f32, parts);
+        var sum: f32 = 0;
+        for (0..parts * parts) |index| {
+            const corner: Point = .{
+                @as(f32, @floatFromInt(x)) + side * @as(f32, @floatFromInt(index % parts)),
+                @as(f32, @floatFromInt(y)) + side * @as(f32, @floatFromInt(index / parts)),
+            };
+            var turns: f32 = 0;
+            for (polygons) |*polygon| turns += polygon.area_inside(corner, side) / (side * side);
+            if (@abs(turns) > 1.5) system.situations.getPtr(.turned_around_twice).* += 1;
+            if (turns < -0.5) system.situations.getPtr(.turned_back).* += 1;
+            const size = @abs(turns);
+            sum += switch (rule) {
+                .nonzero => @min(1, size),
+                .evenodd => 1 - @abs(@mod(size, 2) - 1),
+            };
+        }
+        return sum / (parts * parts);
+    }
+
+    fn apply_line(system: *StripsSystem, prng: *stdx.Prng, line: anytype) !u64 {
+        const wide: f32 = @floatFromInt(system.options.width);
+        const high: f32 = @floatFromInt(system.options.height);
+        var points: [points_max + 1]Point = undefined;
+        for (points[0..line.count]) |*point| point.* = .{
+            random_between(prng, -4, wide + 4),
+            random_between(prng, -4, high + 4),
+        };
+        var count = line.count;
+        var words: [200]u32 = undefined;
+        var writer: drawing.Writer = .{ .words = &words };
+        for (points[0..count]) |point| try writer.line(point);
+        const is_closed = line.is_closed and count > 2;
+        if (is_closed) {
+            try writer.close();
+            points[count] = points[0];
+            count += 1;
+        }
+        const look: drawing.Line = .{
+            .color = .transparent,
+            .width = random_between(prng, 0.5, 14),
+            .cap = line.cap,
+            .join = line.join,
+            .dashes = &.{ random_between(prng, 0, 12), random_between(prng, 1, 20) },
+            .dash_offset = random_between(prng, -20, 20),
+        };
+        var drawn = look;
+        if (!line.is_dashed) drawn.dashes = &.{};
+        try writer.paint(.{ .line = drawn });
+        var canvas: Canvas = undefined;
+        const observed = try system.draw(&writer, .nonzero, &canvas);
+        for (0..samples) |_| {
+            const x = prng.below(system.options.width);
+            const y = prng.below(system.options.height);
+            const middle: Point = .{
+                @as(f32, @floatFromInt(x)) + 0.5,
+                @as(f32, @floatFromInt(y)) + 0.5,
+            };
+            const place = place_by(points[0..count], drawn, middle);
+            switch (place) {
+                .inside => if (canvas[y][x] < 253) return error.LineHasAHole,
+                .outside, .between => if (canvas[y][x] > 2) return error.LineTooWide,
+                .near => {},
+            }
+            if (place == .inside) system.situations.getPtr(.sampled_inside_a_line).* += 1;
+            if (place == .between) system.situations.getPtr(.sampled_between_dashes).* += 1;
+        }
+        return observed;
+    }
+
+    /// Draws the only shape of `writer` in the three ways, and puts the strips together.
+    fn draw(
+        system: *StripsSystem,
+        writer: *const drawing.Writer,
+        rule: strips.Rule,
+        canvas: *Canvas,
+    ) !u64 {
+        if (writer.is_wrong) return error.TakenForWrong;
+        var shapes: drawing.Shapes = .{ .words = writer.words[0..writer.count] };
+        const shape = shapes.next() orelse return error.ShapeLost;
+        if (shapes.next() != null) return error.TwoShapes;
+        const outline: strips.Outline = .{
+            .words = shape.outline,
+            .line = if (shape.line != null) shape.line_of() else null,
+            .before = .{},
+            .matrix = .{},
+        };
+        const width = system.options.width;
+        const height = system.options.height;
+        const result = try system.whole.draw(width, height, rule, &outline);
+        try system.put_together(&result, canvas);
+        var hash: std.hash.Wyhash = .init(result.strips.len);
+        for (canvas[0..height]) |*row| hash.update(row[0..width]);
+        // One way or the other, because each one takes as long as the first.
+        system.is_in_pieces = !system.is_in_pieces;
+        if (system.is_in_pieces) {
+            var count: u32 = 0;
+            const counted: Counted = .{ .outline = &outline, .count = &count };
+            const again = try system.pieces.draw(width, height, rule, &counted);
+            if (count > 1) system.situations.getPtr(.went_through_again).* += 1;
+            try system.expect_same(canvas, &again);
+        } else if (system.small.draw(width, height, rule, &outline)) |third| {
+            try system.expect_same(canvas, &third);
+            if (system.has_refused) system.situations.getPtr(.right_after_refusing).* += 1;
+            system.has_refused = false;
+        } else |_| {
+            // One strip more or less, because of the same rounding.
+            if (result.strips.len + 1 < system.options.strips_max) return error.RefusedWithRoom;
+            system.situations.getPtr(.refused).* += 1;
+            system.has_refused = true;
+        }
+        return hash.final();
+    }
+
+    /// Edges that are added in another order may round a byte in another way.
+    fn expect_same(
+        system: *StripsSystem,
+        canvas: *const Canvas,
+        other: *const strips.Result,
+    ) !void {
+        var again: Canvas = undefined;
+        try system.put_together(other, &again);
+        for (canvas, &again) |*row, *other_row| for (row, other_row) |one, two| {
+            if (@max(one, two) - @min(one, two) > 1) return error.PiecesDiffer;
+        };
+    }
+
+    fn put_together(system: *StripsSystem, result: *const strips.Result, canvas: *Canvas) !void {
+        var taken: [height_max][width_max]bool = @splat(@splat(false));
+        canvas.* = @splat(@splat(0));
+        if (result.height > strips.rows) system.situations.getPtr(.two_bands).* += 1;
+        for (result.strips) |strip| {
+            if (strip.width == 0 or strip.height == 0) return error.EmptyStrip;
+            if (strip.x + strip.width > system.options.width) return error.StripOutside;
+            if (strip.y + strip.height > system.options.height) return error.StripOutside;
+            const source_width = if (strip.is_even) 1 else strip.width;
+            if (strip.sheet[0] + source_width > result.width) return error.StripOutOfTheSheet;
+            if (strip.sheet[1] + strip.height > result.height) return error.StripOutOfTheSheet;
+            if (strip.is_even and strip.width > 16) {
+                system.situations.getPtr(.long_even_strip).* += 1;
+            }
+            for (0..strip.height) |row| for (0..strip.width) |column| {
+                const cell = &taken[strip.y + row][strip.x + column];
+                // Painted twice, what is half covered would be darker.
+                if (cell.*) return error.StripsOverlap;
+                cell.* = true;
+                const source = strip.sheet[0] + if (strip.is_even) 0 else column;
+                const start = (strip.sheet[1] + row) * strips.sheet_width;
+                canvas[strip.y + row][strip.x + column] = result.pixels[start + source];
+            };
+        }
+    }
+};
+
+/// Knows how many times it was gone through.
+const Counted = struct {
+    outline: *const strips.Outline,
+    count: *u32,
+
+    pub fn trace(counted: *const Counted, raster: *strips.Raster) void {
+        counted.count.* += 1;
+        counted.outline.trace(raster);
+    }
+};
+
+fn random_between(prng: *stdx.Prng, low: f32, high: f32) f32 {
+    const part = @as(f32, @floatFromInt(prng.below(1 << 20))) / (1 << 20);
+    return low + part * (high - low);
+}
+
+const Polygon = struct {
+    corners: [corners_max]Point = undefined,
+    count: u32,
+
+    fn slice(polygon: *const Polygon) []const Point {
+        return polygon.corners[0..polygon.count];
+    }
+
+    /// Of what is left after cutting it to a square, with its sign: one that goes around the other
+    /// way counts against the others.
+    fn area_inside(polygon: *const Polygon, corner: Point, side: f32) f32 {
+        var points: [corners_max + 4]Point = undefined;
+        @memcpy(points[0..polygon.count], polygon.slice());
+        var count = polygon.count;
+        for (0..2) |axis| for ([_]f32{ 1, -1 }) |sign| {
+            const limit = if (sign > 0) corner[axis] else corner[axis] + side;
+            var kept: [corners_max + 4]Point = undefined;
+            var kept_count: u32 = 0;
+            for (points[0..count], 0..) |point, index| {
+                const next = points[(index + 1) % count];
+                const from = sign * (point[axis] - limit);
+                const to = sign * (next[axis] - limit);
+                if (from >= 0) {
+                    kept[kept_count] = point;
+                    kept_count += 1;
+                }
+                if ((from >= 0) == (to >= 0)) continue;
+                const part = from / (from - to);
+                kept[kept_count] = .{
+                    point[0] + part * (next[0] - point[0]),
+                    point[1] + part * (next[1] - point[1]),
+                };
+                kept_count += 1;
+            }
+            points = kept;
+            count = kept_count;
+            if (count == 0) return 0;
+        };
+        var area: f32 = 0;
+        for (points[0..count], 0..) |point, index| {
+            const next = points[(index + 1) % count];
+            // From the corner, or the sum would lose what matters far from zero.
+            area += (point[0] - corner[0]) * (next[1] - corner[1]) -
+                (next[0] - corner[0]) * (point[1] - corner[1]);
+        }
+        return area / 2;
+    }
+};
+
+const Place = enum {
+    /// Painted for sure.
+    inside,
+    /// Not painted for sure.
+    outside,
+    /// The same, and it would be painted if there were no dashes.
+    between,
+    /// Close to an edge, to an end or to a corner.
+    near,
+};
+
+/// Goes along the line, one dash after the other.
+fn place_by(points: []const Point, line: drawing.Line, at: Point) Place {
+    const half = line.width / 2;
+    // What an end and a corner may add to it.
+    const cap_reach: f32 = if (line.cap == .square) half * std.math.sqrt2 else half;
+    const join_reach: f32 = if (line.join == .miter) half * line.miter else half;
+    const reach = @max(cap_reach, join_reach) + 1;
+    var is_inside = false;
+    var is_near = false;
+    var is_beside = false;
+    var phase: f32 = 0;
+    var index: u32 = 0;
+    if (line.dashes.len > 0) {
+        phase = @mod(line.dash_offset, line.dashes[0] + line.dashes[1]);
+        if (phase >= line.dashes[0]) {
+            phase -= line.dashes[0];
+            index = 1;
+        }
+    }
+    if (points.len == 1) return if (distance(points[0], at) > reach) .outside else .near;
+    for (points[0 .. points.len - 1], points[1..]) |from, to| {
+        const length = distance(from, to);
+        if (length == 0) continue;
+        if (is_in_box(from, to, half - 1, at)) is_beside = true;
+        var done: f32 = 0;
+        while (done < length) {
+            const left = if (line.dashes.len > 0) line.dashes[index] - phase else length;
+            const step = @min(left, length - done);
+            if (index == 0) {
+                const a = between(from, to, done / length);
+                const b = between(from, to, (done + step) / length);
+                if (is_in_box(a, b, half - 1, at)) is_inside = true;
+                if (distance_to_piece(a, b, at) <= reach) is_near = true;
+            }
+            done += step;
+            if (step < left) {
+                phase += step;
+            } else if (line.dashes.len > 0) {
+                phase = 0;
+                index = 1 - index;
+                // A dash without length is a dot, also where the line ends.
+                const dot = between(from, to, done / length);
+                if (distance(dot, at) <= reach) is_near = true;
+            }
+        }
+    }
+    if (is_inside) return .inside;
+    if (is_near) return .near;
+    return if (is_beside) .between else .outside;
+}
+
+fn distance(a: Point, b: Point) f32 {
+    return std.math.hypot(a[0] - b[0], a[1] - b[1]);
+}
+
+fn between(from: Point, to: Point, part: f32) Point {
+    return .{ from[0] + part * (to[0] - from[0]), from[1] + part * (to[1] - from[1]) };
+}
+
+fn part_along(from: Point, to: Point, at: Point) f32 {
+    const along: Point = .{ to[0] - from[0], to[1] - from[1] };
+    const size = along[0] * along[0] + along[1] * along[1];
+    if (size == 0) return 0;
+    return ((at[0] - from[0]) * along[0] + (at[1] - from[1]) * along[1]) / size;
+}
+
+fn distance_to_piece(from: Point, to: Point, at: Point) f32 {
+    const part = std.math.clamp(part_along(from, to, at), 0, 1);
+    return distance(between(from, to, part), at);
+}
+
+/// Beside a piece, closer than `half`, and a pixel away from both of its ends.
+fn is_in_box(from: Point, to: Point, half: f32, at: Point) bool {
+    const length = distance(from, to);
+    if (length <= 2 or half <= 0) return false;
+    const part = part_along(from, to, at);
+    if (part * length < 1 or part * length > length - 1) return false;
+    return distance(between(from, to, part), at) <= half;
+}

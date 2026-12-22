@@ -231,6 +231,20 @@ pub const Atlas = struct {
         return null;
     }
 
+    /// The one that holds a texel, if this frame asked for it.
+    pub fn used_around(atlas: *const Atlas, x: f32, y: f32, frame: u64) ?Entry {
+        var index = atlas.newest;
+        for (0..atlas.count) |_| {
+            const slot = atlas.slots[index];
+            if (slot.used != frame) return null;
+            const box = slot.entry.source();
+            const is_across = x >= box.x and x < box.x + box.width;
+            if (is_across and y >= box.y and y < box.y + box.height) return slot.entry;
+            index = slot.older;
+        }
+        return null;
+    }
+
     /// Whether something is there that this frame did not ask for.
     pub fn holds_others(atlas: *const Atlas, frame: u64) bool {
         if (atlas.oldest == none) return false;

@@ -13,12 +13,15 @@ layout(location = 5) flat in vec4 border_color;
 layout(location = 6) flat in uint kind;
 // Of each corner, from the top left one and clockwise. None is larger than what fits.
 layout(location = 7) flat in vec4 radii;
+/// Of a strip: how much its color changes for each pixel.
+layout(location = 8) flat in vec2 slope;
 layout(location = 0) out vec4 result;
 
 const uint kind_rectangle = 0;
 const uint kind_shadow = 1;
 const uint kind_gradient = 2;
 const uint kind_letter = 4;
+const uint kind_strip = 6;
 
 /// Distance from the edge in pixels, negative inside.
 float rounded_box(float radius) {
@@ -104,11 +107,20 @@ vec4 picture(ivec2 texel) {
     return texelFetch(pictures, texel, 0) * vec4(border_color.rgb, 1.0) * color.a;
 }
 
+/// A piece of a drawing. When it is even, all of its columns are the first one.
+vec4 strip() {
+    ivec2 texel = ivec2(parameters.xy + floor(local) * vec2(parameters.w, 1.0));
+    float part = clamp(parameters.z + dot(local, slope), 0.0, 1.0);
+    vec4 body = mix(multiplied(color), multiplied(border_color), part);
+    return body * texelFetch(letters, texel, 0).r;
+}
+
 vec4 painted() {
     if (kind == kind_rectangle) return rectangle();
     if (kind == kind_shadow) return shadow();
     if (kind == kind_gradient) return gradient();
     if (kind < kind_letter) return frame();
+    if (kind == kind_strip) return strip();
     // The middle of a pixel is half a texel away from every edge.
     ivec2 texel = ivec2(parameters.xy + floor(local));
     return kind == kind_letter ? letter(texel) : picture(texel);
