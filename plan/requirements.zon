@@ -209,7 +209,7 @@
                 "test.faults.faults: every call of an app with a window may fail",
                 "test.faults.faults: every call of an app where somebody writes and pastes may fail",
                 "test.faults.faults: every call of an image without a window may fail",
-                "test.faults.faults: an app goes on after a swapchain that could not be created",
+                "test.faults.faults: an app goes on after a swapchain or a pipeline that could not be created",
                 "test.faults.faults: a window that changes at the wrong moment is drawn again",
             } },
         },

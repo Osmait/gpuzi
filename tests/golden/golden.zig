@@ -190,9 +190,11 @@ fn draw_window(
     command: @FieldType(Arguments, "command"),
 ) !bool {
     const size: gpu.Size = .{ .width = case.width, .height = case.height };
+    var maker: gpu.PipelineMaker = .{};
     var offscreen: gpu.Offscreen = try .init(arena, device, .{
         .size = size,
         .primitives_max = cases.primitives_max,
+        .maker = &maker,
         .glyphs = if (@hasDecl(case, "glyph_limits")) case.glyph_limits else .{},
     });
     defer offscreen.deinit(arena);

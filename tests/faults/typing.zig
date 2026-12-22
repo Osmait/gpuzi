@@ -246,6 +246,7 @@ pub fn run(allocator: std.mem.Allocator) anyerror!void {
             .drop_bytes_max = 80,
         },
         .loader = &fake_driver.loader,
+        .in_threads = false,
     });
     var typing: Typing = .{ .clipboard = app.clipboard() };
     const result = app.run(.{

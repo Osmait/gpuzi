@@ -26,10 +26,13 @@ const size: gpu.Size = .{ .width = glyphs_per_frame * glyph_side, .height = 2 * 
 const black: scene.Color = .{ .red = 0, .green = 0, .blue = 0 };
 
 pub fn check(arena: std.mem.Allocator, device: *const gpu.Device) !void {
+    // As in a window, whose pipeline is made in a thread.
+    var maker: gpu.PipelineMaker = .{};
     var offscreen: gpu.Offscreen = try .init(arena, device, .{
         .size = size,
         .primitives_max = 2 * glyphs_per_frame,
         .glyphs = limits,
+        .maker = &maker,
     });
     defer offscreen.deinit(arena);
     // The GPU has to be done before closing, also after a failure. Then that failure counts.

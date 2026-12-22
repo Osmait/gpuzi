@@ -13,10 +13,26 @@ window of 1920 x 1080. Apart from it, an hour of work in the search tool, for wh
 | Undo of a field | What was erased and where, up to 64 steps, reserved with the field | 8 KiB | 64 KiB | 9.3 KiB by default, and 33.3 KiB for the longest field |
 | Text that is being composed | What an input method shows before it is accepted. Wayland sends 4,000 B at most | 4 KiB | 4 KiB | 3.9 KiB, checked when compiling. At most 3 KiB are written at once |
 | Our memory after `init` | Nothing is reserved | 0 B | 0 B | |
-| CPU, the cursor moves with 3,000 rows | The field is described and painted again. In phase 4 it took 0.03 ms alone | Below 0.1 ms | 1 ms [G5.1] | Not official yet, see below |
-| CPU, one step of scroll with 3,000 rows | In phase 4 it took 0.17 ms with 100,000 rows and a window half as large | Below 0.4 ms | 1 ms [G5.1] | Not official yet, see below |
+| CPU, the cursor moves with 3,000 rows | The field is described and painted again. In phase 4 it took 0.03 ms alone | Below 0.1 ms | 1 ms [G5.1] | 0.12 ms at p50 and 0.29 ms at p99, see below |
+| CPU, one step of scroll with 3,000 rows | In phase 4 it took 0.17 ms with 100,000 rows and a window half as large | Below 0.4 ms | 1 ms [G5.1] | 0.17 ms at p50 and 0.48 ms at p99, see below |
 
 The limit of G5.1 is for the p99 of five runs with the protocol of K14.
+
+## G5.1 on a real screen
+
+Taken on 2026-12-22 with the commit `d7d2df2` and the protocol of K14: 1920 x 1080 at 165 Hz, scale 1, Hyprland
+0.57.2, NVIDIA 620.85.02, Ryzen 5 5600X, RTX 5060 Ti and the governor `performance`. Every run has 4,950 frames
+or more. The p99 of the whole frame in each of the five runs, in ms:
+
+| What moves | p50 | p99 of each run | The slowest frame |
+| --- | --- | --- | --- |
+| The cursor | 0.12 | 0.29, 0.16, 0.18, 0.17, 0.16 | 0.83 |
+| The list | 0.17 | 0.47, 0.48, 0.32, 0.34, 0.26 | 2.07 |
+
+- **The worst run is at 0.48 ms, less than half of the limit.** Of the 49,507 frames, 3 took over 1 ms.
+- Two runs of the cursor were taken again, as other programs used over three cores. Their p99 was 0.46 ms.
+- **It is not in `evidence/` yet.** That file is about the exact code with which the phase closes, and the tuning
+  of phase 12 comes before. Then it is measured again.
 
 ## First runs of G5.1
 

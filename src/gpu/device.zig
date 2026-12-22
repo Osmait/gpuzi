@@ -3,6 +3,7 @@
 const std = @import("std");
 const vk = @import("vulkan");
 const stdx = @import("stdx");
+const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
 const assert = stdx.assert;
 
 const devices_max = 16;
@@ -76,6 +77,8 @@ pub const Device = struct {
     /// How many windows draw with it. Opening it again would leave the others with objects of the
     /// device that is gone, so then it is not done (ADR 0041).
     windows_count: u32 = 0,
+    /// For the windows, one at a time. It is here because a device does not move.
+    maker: PipelineMaker = .{},
 
     pub const Options = struct {
         loader: Loader,
@@ -85,6 +88,8 @@ pub const Device = struct {
         /// The `wl_display` of the windows. Without it, only offscreen drawing works.
         display: ?*anyopaque = null,
         prefer: enum { fastest, software } = .fastest,
+        /// Without them the calls to the driver come always in the same order, for tests.
+        in_threads: bool = true,
     };
 
     const Choice = struct { physical: vk.PhysicalDevice, family: u32 };
@@ -95,6 +100,7 @@ pub const Device = struct {
         device.options = options;
         device.is_open = false;
         device.windows_count = 0;
+        device.maker = .{};
         try device.open();
     }
 
@@ -123,6 +129,7 @@ pub const Device = struct {
 
     fn close(device: *Device) void {
         assert(device.is_open);
+        assert(device.maker.task == null);
         device.is_open = false;
         device.handle.destroyDevice(null);
         device.deinit_instance();

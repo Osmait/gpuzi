@@ -21,19 +21,21 @@ const bounds: gpuzi.Rect = .{ .x = 0, .y = 0, .width = 4, .height = 4 };
 /// The largest window that an app hears about, written here again on purpose.
 const side_max = 16_384;
 
-/// Whether an app whose swapchain could not be created tries once more.
+/// Whether an app whose swapchain or pipeline could not be created tries once more.
 var retries = false;
 var retried_count: u32 = 0;
 /// Whether the app draws all the time, or only when it has to.
 var wish: gpuzi.Wish = .animate;
 
-fn creates_swapchain() bool {
+fn may_try_again() bool {
     const names = [_][]const u8{
         "vkCreateSwapchainKHR",
         "vkGetSwapchainImagesKHR",
         "vkCreateImageView",
         "vkCreateSemaphore",
         "vkCreateFence",
+        "vkCreateShaderModule",
+        "vkCreateGraphicsPipelines",
     };
     for (names) |name| if (std.mem.eql(u8, name, calls.failed orelse return false)) return true;
     return false;
@@ -52,6 +54,7 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
             .clipboard_bytes_max = 16,
         },
         .loader = &fake_driver.loader,
+        .in_threads = false,
     });
     calls.running = true;
     const view: gpuzi.View = .{
@@ -60,7 +63,7 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
         .input = &Drawing.receive,
     };
     const result = if (app.run(view)) |_| {} else |failure| retry: {
-        if (!retries or !creates_swapchain()) break :retry failure;
+        if (!retries or !may_try_again()) break :retry failure;
         retried_count += 1;
         break :retry app.run(view);
     };
@@ -257,7 +260,7 @@ test "faults: layouts that are broken change nothing in what is written" {
     try expect_clean();
 }
 
-test "faults: an app goes on after a swapchain that could not be created" {
+test "faults: an app goes on after a swapchain or a pipeline that could not be created" {
     retries = true;
     defer retries = false;
     retried_count = 0;
@@ -497,6 +500,7 @@ fn run_bar(allocator: std.mem.Allocator) anyerror!void {
             .clipboard_bytes_max = 16,
         },
         .loader = &fake_driver.loader,
+        .in_threads = false,
     });
     calls.running = true;
     const result = app.run(.{

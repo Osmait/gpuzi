@@ -9,6 +9,7 @@ const Buffer = @import("device.zig").Buffer;
 const Device = @import("device.zig").Device;
 const GlyphTextures = @import("glyph_textures.zig").GlyphTextures;
 const Glyphs = @import("glyphs.zig").Glyphs;
+const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
 const Size = @import("frame_schedule.zig").Size;
 const Upload = @import("glyphs.zig").Upload;
 const color_range = @import("device.zig").color_range;
@@ -59,8 +60,12 @@ const FrameResources = struct {
 
 pub const Renderer = struct {
     device: *const Device,
+    format: vk.Format,
     layout: vk.PipelineLayout = .null,
+    /// Null until the first frame, when somebody else makes it.
     pipeline: vk.Pipeline = .null,
+    /// Who makes the pipeline, until it is taken.
+    maker: ?*PipelineMaker = null,
     commands: vk.CommandPool = .null,
     queries: vk.QueryPool = .null,
     textures: ?GlyphTextures = null,
@@ -68,7 +73,12 @@ pub const Renderer = struct {
     /// The same for popups, which upload no glyphs and are not timed.
     popup_frames: [popup_slots]FrameResources = @splat(.{}),
 
-    pub const Options = struct { primitives_max: u32, glyphs: Glyphs.Limits };
+    pub const Options = struct {
+        primitives_max: u32,
+        glyphs: Glyphs.Limits,
+        /// With one, `init` does not wait for the pipeline. It must not move.
+        maker: ?*PipelineMaker = null,
+    };
 
     /// What a frame shows, from back to front, and the new glyphs that it needs for that.
     pub const Content = struct {
@@ -79,7 +89,7 @@ pub const Renderer = struct {
 
     pub fn init(device: *const Device, format: vk.Format, options: Options) !Renderer {
         assert(options.primitives_max > 0);
-        var renderer: Renderer = .{ .device = device };
+        var renderer: Renderer = .{ .device = device, .format = format };
         errdefer renderer.deinit();
         const handle = device.handle;
         renderer.textures = try .init(device, options.glyphs);
@@ -93,7 +103,10 @@ pub const Renderer = struct {
                 .size = @sizeOf([4]f32),
             }},
         }, null);
-        renderer.pipeline = try create_pipeline(device, renderer.layout, format);
+        if (options.maker) |maker| {
+            if (maker.start(device, renderer.layout, format)) renderer.maker = maker;
+        }
+        if (renderer.maker == null) try renderer.need_pipeline();
         renderer.commands = try handle.createCommandPool(&.{
             .flags = .{ .reset_command_buffer = true },
             .queue_family_index = device.family,
@@ -137,6 +150,10 @@ pub const Renderer = struct {
     /// The GPU must have finished. Also cleans up an `init` that stopped half way: Vulkan ignores
     /// the handles that are still null.
     pub fn deinit(renderer: *Renderer) void {
+        if (renderer.maker) |maker| {
+            // It uses the layout until it ends. If it failed there is nothing to destroy.
+            renderer.pipeline = maker.wait() catch .null;
+        }
         const handle = renderer.device.handle;
         inline for (.{ &renderer.frames, &renderer.popup_frames }) |frames| for (frames) |*frame| {
             handle.destroyFence(frame.fence, null);
@@ -149,6 +166,17 @@ pub const Renderer = struct {
         handle.destroyPipelineLayout(renderer.layout, null);
         if (renderer.textures) |*textures| textures.deinit(renderer.device);
         renderer.* = undefined;
+    }
+
+    /// Blocks only in the first frame, and in the one after a failure to make it.
+    fn need_pipeline(renderer: *Renderer) !void {
+        if (renderer.pipeline != .null) return;
+        const maker = renderer.maker;
+        renderer.maker = null;
+        renderer.pipeline = if (maker) |busy|
+            try busy.wait()
+        else
+            try create_pipeline(renderer.device, renderer.layout, renderer.format);
     }
 
     /// Where the pixels of new glyphs go before drawing. The slot must be free.
@@ -192,6 +220,7 @@ pub const Renderer = struct {
     ) !void {
         assert(!target.size.is_empty());
         assert(timed != null or content.uploads.len == 0);
+        try renderer.need_pipeline();
         const bytes = std.mem.sliceAsBytes(content.primitives);
         assert(bytes.len <= frame.instances.bytes.len);
         @memcpy(frame.instances.bytes[0..bytes.len], bytes);

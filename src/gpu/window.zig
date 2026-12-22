@@ -132,6 +132,7 @@ pub const Window = struct {
         window.renderer = try .init(device, window.format.format, .{
             .primitives_max = window.options.primitives_max,
             .glyphs = window.options.glyphs,
+            .maker = &device.maker,
         });
         for (&window.acquired) |*semaphore| {
             semaphore.* = try device.handle.createSemaphore(&.{}, null);

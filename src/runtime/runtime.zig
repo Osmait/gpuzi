@@ -94,6 +94,9 @@ pub const Options = struct {
     /// Needs the Khronos validation layer to be installed.
     validation: bool = false,
     loader: ?gpu.Loader = null,
+    /// Part of the start is done in a thread. Without it the driver is always called in the same
+    /// order, for tests.
+    in_threads: bool = true,
     /// Gets how many times the validation layer complained, counted after closing everything.
     complaints: ?*u32 = null,
     /// Called after each frame, for measuring.
@@ -182,6 +185,7 @@ pub const App = struct {
         const handles = app.window.handles();
         try app.device.init(.{
             .loader = options.loader orelse @ptrCast(&vkGetInstanceProcAddr),
+            .in_threads = options.in_threads,
             .validation = options.validation,
             .display = handles.display,
         });

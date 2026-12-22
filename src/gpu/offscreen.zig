@@ -8,6 +8,7 @@ const stdx = @import("stdx");
 const Buffer = @import("device.zig").Buffer;
 const Device = @import("device.zig").Device;
 const Glyphs = @import("glyphs.zig").Glyphs;
+const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
 const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("frame_schedule.zig").Size;
 const color_range = @import("device.zig").color_range;
@@ -44,6 +45,8 @@ pub const Offscreen = struct {
         size: Size,
         primitives_max: u32,
         glyphs: Glyphs.Limits = .{},
+        /// As in a window.
+        maker: ?*PipelineMaker = null,
     };
 
     pub fn init(
@@ -64,6 +67,7 @@ pub const Offscreen = struct {
         offscreen.renderer = try .init(device, format, .{
             .primitives_max = options.primitives_max,
             .glyphs = options.glyphs,
+            .maker = options.maker,
         });
         for (&offscreen.pictures) |*picture| try offscreen.init_picture(picture);
         return offscreen;

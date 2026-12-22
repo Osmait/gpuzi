@@ -9,6 +9,7 @@ pub const GlyphKind = @import("glyphs.zig").Kind;
 pub const Glyphs = @import("glyphs.zig").Glyphs;
 pub const Loader = @import("device.zig").Loader;
 pub const Offscreen = @import("offscreen.zig").Offscreen;
+pub const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
 pub const PopupDraw = @import("popups.zig").PopupDraw;
 pub const Recorder = @import("recorder.zig").Recorder;
 pub const Renderer = @import("renderer.zig").Renderer;
@@ -28,6 +29,7 @@ test {
     _ = @import("glyphs.zig");
     _ = @import("offscreen.zig");
     _ = @import("pipeline.zig");
+    _ = @import("pipeline_maker.zig");
     _ = @import("popups.zig");
     _ = @import("recorder.zig");
     _ = @import("renderer.zig");
