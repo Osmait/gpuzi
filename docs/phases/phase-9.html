@@ -182,8 +182,8 @@ $('asks').innerHTML=[
  ['Would the checks notice a mistake?','We keep a list of 214 mistakes, put in a copy of the code one at a time. Each has to be found.']
 ].map(a=>'<div class="ask"><h3>'+a[0]+'</h3><p>'+a[1]+'</p></div>').join('');
 
-const hot=window.claude?.hot;hot?.snapshot?.(()=>({kept,letters,picked,scroll}));
-const boot=d=>{if(d&&d.kept){kept=d.kept;letters=d.letters;picked=d.picked;scroll=d.scroll}if(!d&&!letters.length){begin(things[1]);reply(things[1]);arrive(things[1])}mail();shelf();list();covers();if(!$('fingerSay').textContent)$('fingerSay').textContent='Press a row, or move the list.'};
+const hot=window.claude?.hot;hot?.snapshot?.(()=>({kept,letters,picked,scroll,fields:[$('wrap').checked,$('size9').value,$('name9').value]}));
+const boot=d=>{if(d&&d.kept){kept=d.kept;letters=d.letters;picked=d.picked;scroll=d.scroll;if(d.fields)[$('wrap').checked,$('size9').value,$('name9').value]=d.fields}if(!d&&!letters.length){begin(things[1]);reply(things[1]);arrive(things[1])}mail();shelf();list();covers();if(!$('fingerSay').textContent)$('fingerSay').textContent='Press a row, or move the list.'};
 boot();hot?.ready?.(boot);
 }
 </script></body></html>
