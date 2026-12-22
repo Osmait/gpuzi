@@ -58,6 +58,9 @@ pub const WaylandWindow = struct {
     layer_shell: ?*zwlr.LayerShellV1 = null,
     /// Null in a desktop that never draws title bars, such as GNOME.
     decorations: ?*zxdg.DecorationManagerV1 = null,
+    /// Gives a window a name for other programs, which put their dialogs over it.
+    exporter: ?*zxdg.ExporterV2 = null,
+    activation: ?*xdg.ActivationV1 = null,
     /// Only while the one with the wanted name is looked for.
     outputs: ?Outputs = null,
     /// One for each window that is open. The first one is the app.
@@ -231,6 +234,8 @@ pub const WaylandWindow = struct {
         if (window.viewporter) |viewporter| viewporter.destroy();
         if (window.layer_shell) |shell| shell.destroy();
         if (window.decorations) |manager| manager.destroy();
+        if (window.exporter) |exporter| exporter.destroy();
+        if (window.activation) |activation| activation.destroy();
         if (window.wm_base) |wm_base| wm_base.destroy();
         if (window.compositor) |compositor| compositor.destroy();
         if (window.registry) |registry| registry.destroy();
@@ -374,6 +379,9 @@ pub const WaylandWindow = struct {
                 toplevel.setFullscreen(null)
             else
                 toplevel.unsetFullscreen(),
+            .raise => |word| if (window.activation) |activation| {
+                activation.activate(word, surface.surface);
+            },
             .move, .pull, .show_menu => {
                 const person = if (window.person) |*person| person else return;
                 // The desktop only believes who was just pressed.
@@ -388,6 +396,12 @@ pub const WaylandWindow = struct {
                 }
             },
         }
+    }
+
+    /// How another program names this window, to put a dialog over it. Empty when it cannot.
+    pub fn name_of(window: *const WaylandWindow, which: u8) []const u8 {
+        const surface = if (window.surfaces[which]) |*some| some else return "";
+        return surface.name[0..surface.name_size];
     }
 
     /// The shape of the pointer over what is under it now.
@@ -416,6 +430,8 @@ pub const WaylandWindow = struct {
         window.bind_global(registry, global, zwlr.LayerShellV1, 4, &window.layer_shell);
         const Decorations = zxdg.DecorationManagerV1;
         window.bind_global(registry, global, Decorations, 1, &window.decorations);
+        window.bind_global(registry, global, zxdg.ExporterV2, 1, &window.exporter);
+        window.bind_global(registry, global, xdg.ActivationV1, 1, &window.activation);
         const outputs = if (window.outputs) |*some| some else return;
         if (global.version < 4) return;
         if (std.mem.orderZ(u8, global.interface, wl.Output.interface.name) != .eq) return;
@@ -451,6 +467,8 @@ pub const WaylandWindow = struct {
 /// One window: its surface and what the compositor says of it. Its callbacks push what happened
 /// with its number.
 const WindowSurface = struct {
+    const name_max = 128;
+
     owner: *WaylandWindow,
     index: u8,
     surface: *wl.Surface,
@@ -459,6 +477,10 @@ const WindowSurface = struct {
     xdg_surface: ?*xdg.Surface = null,
     toplevel: ?*xdg.Toplevel = null,
     decoration: ?*zxdg.ToplevelDecorationV1 = null,
+    exported: ?*zxdg.ExportedV2 = null,
+    /// For the portals, which want to hear the kind of desktop before the name itself.
+    name: [name_max]u8 = undefined,
+    name_size: u8 = 0,
     /// Instead of the two of a window.
     layer_surface: ?*zwlr.LayerSurfaceV1 = null,
     frame: ?*wl.Callback = null,
@@ -525,6 +547,10 @@ const WindowSurface = struct {
         surface.toplevel.?.setTitle(options.title);
         surface.toplevel.?.setAppId(options.app_id);
         surface.size_free = options.size;
+        if (surface.owner.exporter) |exporter| {
+            surface.exported = try exporter.exportToplevel(surface.surface);
+            surface.exported.?.setListener(*WindowSurface, on_exported, surface);
+        }
         const least = options.size_min;
         if (least.width > 0 or least.height > 0) {
             surface.toplevel.?.setMinSize(whole(least.width), whole(least.height));
@@ -565,6 +591,7 @@ const WindowSurface = struct {
         surface.popups.deinit();
         if (surface.layer_surface) |layer_surface| layer_surface.destroy();
         if (surface.decoration) |decoration| decoration.destroy();
+        if (surface.exported) |exported| exported.destroy();
         if (surface.toplevel) |toplevel| toplevel.destroy();
         if (surface.xdg_surface) |xdg_surface| xdg_surface.destroy();
         if (surface.scale) |scale| scale.destroy();
@@ -709,6 +736,16 @@ const WindowSurface = struct {
     }
 
     /// Takes effect with the `configure` of the surface too.
+    fn on_exported(
+        _: *zxdg.ExportedV2,
+        event: zxdg.ExportedV2.Event,
+        surface: *WindowSurface,
+    ) void {
+        const handle = std.mem.span(event.handle.handle);
+        const written = std.fmt.bufPrint(&surface.name, "wayland:{s}", .{handle}) catch return;
+        surface.name_size = @intCast(written.len);
+    }
+
     fn on_decoration(
         _: *zxdg.ToplevelDecorationV1,
         event: zxdg.ToplevelDecorationV1.Event,

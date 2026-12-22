@@ -19,6 +19,8 @@ pub const Channels = runtime.Channels;
 pub const CheckBox = elements.CheckBox;
 pub const Clipboard = runtime.Clipboard;
 pub const ClipboardAnswer = runtime.ClipboardAnswer;
+/// What the person prefers: `Context.color_scheme`.
+pub const ColorScheme = core.ColorScheme;
 pub const Composed = runtime.Composed;
 pub const Color = scene.Color;
 pub const Context = core.Context;
@@ -26,6 +28,13 @@ pub const ControlAction = elements.ControlAction;
 pub const Dragged = core.Dragged;
 pub const Element = core.Element;
 pub const Entity = core.Entity;
+/// The dialogs of files of the desktop: `Context.choose_files`.
+pub const FilesAsked = core.FilesAsked;
+pub const FilesAnswer = core.FilesAnswer;
+pub const Paths = core.Paths;
+/// What the desktop shows for a while: `Context.show_notice`.
+pub const Notice = core.Notice;
+pub const NoticeNews = core.NoticeNews;
 pub const FontFamily = runtime.FontFamily;
 pub const FontOptions = runtime.FontOptions;
 pub const Frame = runtime.Frame;

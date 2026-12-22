@@ -143,6 +143,11 @@ pub const HeadlessApp = struct {
                 if (driver.loop.is_open(which)) driver.loop.close(which);
             }
 
+            /// There is nobody else to say it to.
+            fn name(_: *anyopaque, _: u8) []const u8 {
+                return "";
+            }
+
             /// As a desktop that does everything that it is asked for.
             fn control(context: *anyopaque, which: u8, command: stdx.WindowCommand) void {
                 const driver: *Self = @ptrCast(@alignCast(context));
@@ -304,6 +309,7 @@ pub const HeadlessApp = struct {
             .open = &Driver(Window).open,
             .close = &Driver(Window).close,
             .control = &Driver(Window).control,
+            .name = &Driver(Window).name,
         });
         try loop.run(view);
         for (&app.others, loop.parts[1..]) |*other, part| if (other.*) |*some| {

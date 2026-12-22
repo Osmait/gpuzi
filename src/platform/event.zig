@@ -7,6 +7,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const ClipboardAnswer = @import("clipboard.zig").ClipboardAnswer;
+const DesktopNews = @import("desktop.zig").DesktopNews;
 const Input = @import("input.zig").Input;
 const InputState = @import("input.zig").InputState;
 const Message = @import("message.zig").Message;
@@ -61,6 +62,8 @@ pub const Event = union(enum) {
     /// Seconds since 1970 where the user is: their time zone is already in it. Only for showing
     /// it, because it may go back.
     time_of_day: u64,
+    /// Of what the app asked the desktop for, or of what the person prefers in all of it.
+    desktop: DesktopNews,
     /// Nothing happened but the time, which may be what a timer waits for.
     time_passed,
 };
@@ -93,6 +96,7 @@ const Single = enum {
     reset,
     /// The rest have a room only when the app asks for them.
     time_of_day,
+    desktop,
     end_0,
     end_1,
     end_2,
@@ -107,7 +111,12 @@ const Single = enum {
 const single_count = 6;
 
 /// What an app wants to hear besides its first window. Anything else is dropped.
-pub const Wanted = struct { time_of_day: bool = false, channels: u8 = 0, windows: u8 = 1 };
+pub const Wanted = struct {
+    time_of_day: bool = false,
+    desktop: bool = false,
+    channels: u8 = 0,
+    windows: u8 = 1,
+};
 
 /// Messages may fill one part in this many, so that another program does not leave the user
 /// without room.
@@ -154,13 +163,15 @@ pub const EventQueue = struct {
         assert(wanted.channels <= channels_max);
         assert(wanted.windows >= 1);
         assert(wanted.windows <= windows_max);
-        const rooms = wanted.channels + @as(u32, @intFromBool(wanted.time_of_day));
+        const rooms = wanted.channels + @as(u32, @intFromBool(wanted.time_of_day)) +
+            @intFromBool(wanted.desktop);
         assert(queue.entries.len >= events_min_for(wanted.windows) + rooms);
         // An end that waits in a room that is no longer kept would break every count.
         assert(wanted.channels >= queue.wanted.channels);
         assert(wanted.windows >= queue.wanted.windows);
         queue.wanted = .{
             .time_of_day = wanted.time_of_day or queue.wanted.time_of_day,
+            .desktop = wanted.desktop or queue.wanted.desktop,
             .channels = wanted.channels,
             .windows = wanted.windows,
         };
@@ -198,6 +209,9 @@ pub const EventQueue = struct {
             .time_of_day => |seconds| if (queue.wanted.time_of_day) {
                 queue.push_single(.time_of_day, .{ .time_of_day = seconds });
             },
+            .desktop => |news| if (queue.wanted.desktop) {
+                queue.push_single(.desktop, .{ .desktop = news });
+            },
             // Whoever has a timer asks again, so this one does not need a room of its own.
             .time_passed => if (queue.count + 1 + queue.room_reserved() <= queue.entries.len) {
                 _ = queue.append(.time_passed);
@@ -226,6 +240,11 @@ pub const EventQueue = struct {
     /// Whether a text from the clipboard is in here. Until the app takes it, it must not change.
     pub fn has_answer(queue: *const EventQueue) bool {
         return queue.singles.get(.clipboard) != null;
+    }
+
+    /// Whether news of the desktop wait in here. Others would take their place.
+    pub fn has_desktop(queue: *const EventQueue) bool {
+        return queue.singles.get(.desktop) != null;
     }
 
     /// Replaces the one that waits. It keeps its place, as nobody saw what came after it.
@@ -388,6 +407,7 @@ pub const EventQueue = struct {
         return switch (single) {
             .clipboard, .composed, .reset => true,
             .time_of_day => queue.wanted.time_of_day,
+            .desktop => queue.wanted.desktop,
             else => @backingInt(single) - @backingInt(Single.end_0) < queue.wanted.channels,
         };
     }

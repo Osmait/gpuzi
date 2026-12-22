@@ -85,6 +85,10 @@ pub const HeadlessWindow = struct {
         // Only what the app closed by itself. The script says the rest.
         if (patience.sources) |sources| {
             sources.channels.tell(window.now_ns, window.queue);
+            // A check may be the desktop itself, at the other end of a real bus.
+            if (sources.desktop) |*desktop| if (!desktop.is_scripted) {
+                desktop.pump(window.now_ns, window.queue);
+            };
         }
         for (&window.frames_pending, 0..) |*pending, index| {
             if (!pending.*) continue;

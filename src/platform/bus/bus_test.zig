@@ -1,0 +1,230 @@
+//! The test is the bus, at the other end of a pair of sockets.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const Bus = @import("bus.zig").Bus;
+const Reader = @import("reader.zig").Reader;
+const Writer = @import("writer.zig").Writer;
+const envelope = @import("envelope.zig");
+const expect = std.testing.expect;
+const expect_equal = std.testing.expectEqual;
+const expect_text = std.testing.expectEqualStrings;
+
+const Case = struct {
+    bus: Bus,
+    other: std.c.fd_t,
+
+    fn init(options: Bus.Options) !Case {
+        var pair: [2]std.c.fd_t = undefined;
+        const kind = std.c.SOCK.STREAM | std.c.SOCK.NONBLOCK;
+        try expect_equal(0, std.c.socketpair(std.c.AF.UNIX, kind, 0, &pair));
+        var bus: Bus = try .init(std.testing.allocator, options);
+        bus.adopt(pair[0]);
+        return .{ .bus = bus, .other = pair[1] };
+    }
+
+    /// As one that was greeted, and is called `:1.7`.
+    fn init_open(options: Bus.Options) !Case {
+        var case: Case = try .init(options);
+        errdefer case.deinit();
+        var room: [1024]u8 = undefined;
+        _ = try case.heard(&room);
+        try case.say("OK 0123456789abcdef0123456789abcdef\r\n");
+        var values: [256]u8 = undefined;
+        try case.say(write(&values, .{
+            .kind = .reply,
+            .serial = 1,
+            .reply_to = 1,
+            .signature = "s",
+        }, ":1.7"));
+        case.bus.receive();
+        try expect_equal(null, case.bus.next());
+        try expect_text(":1.7", case.bus.name());
+        return case;
+    }
+
+    fn deinit(case: *Case) void {
+        case.bus.deinit(std.testing.allocator);
+        _ = std.c.close(case.other);
+    }
+
+    fn say(case: *Case, bytes: []const u8) !void {
+        const sent = std.c.send(case.other, bytes.ptr, bytes.len, 0);
+        try expect_equal(@as(isize, @intCast(bytes.len)), sent);
+    }
+
+    fn heard(case: *Case, room: []u8) ![]const u8 {
+        case.bus.flush();
+        const size = std.c.recv(case.other, room.ptr, room.len, 0);
+        try expect(size > 0);
+        return room[0..@intCast(size)];
+    }
+};
+
+/// A message with one string, or with nothing when its signature is empty.
+fn write(room: []u8, head: envelope.Head, value: []const u8) []const u8 {
+    var writer: Writer = .{ .room = room };
+    envelope.write_head(&writer, &head);
+    const body_at = writer.size;
+    if (head.signature.len > 0) writer.string(value);
+    return envelope.finish(&writer, body_at, head.signature).?;
+}
+
+const signal: envelope.Head = .{
+    .kind = .signal,
+    .serial = 9,
+    .path = "/a",
+    .interface = "org.b",
+    .member = "C",
+    .signature = "s",
+};
+
+test "bus: the greeting, and a call byte for byte" {
+    var case: Case = try .init(.{});
+    defer case.deinit();
+    var room: [1024]u8 = undefined;
+    const greeting = try case.heard(&room);
+    try expect_equal(0, greeting[0]);
+    try expect(std.mem.startsWith(u8, greeting[1..], "AUTH EXTERNAL 3"));
+    const end = std.mem.find(u8, greeting, "\r\nBEGIN\r\n").?;
+    // As the specification writes it, not as our own reader would like it.
+    const hello = "l\x01\x00\x01" ++ "\x00\x00\x00\x00" ++ "\x01\x00\x00\x00" ++
+        "\x6d\x00\x00\x00" ++
+        "\x01\x01o\x00\x15\x00\x00\x00/org/freedesktop/DBus\x00\x00\x00" ++
+        "\x02\x01s\x00\x14\x00\x00\x00org.freedesktop.DBus\x00\x00\x00\x00" ++
+        "\x03\x01s\x00\x05\x00\x00\x00Hello\x00\x00\x00" ++
+        "\x06\x01s\x00\x14\x00\x00\x00org.freedesktop.DBus\x00\x00\x00\x00";
+    try std.testing.expectEqualSlices(u8, hello, greeting[end + 9 ..]);
+}
+
+test "bus: one that does not want us is left" {
+    var case: Case = try .init(.{});
+    defer case.deinit();
+    try case.say("REJECTED EXTERNAL\r\n");
+    case.bus.receive();
+    try expect_equal(null, case.bus.next());
+    try expect_equal(.closed, case.bus.state);
+    // The app does not have to know.
+    try std.testing.expectError(error.NotSent, case.bus.listen("type='signal'"));
+}
+
+test "bus: who answers the greeting twice changes nothing" {
+    var case: Case = try .init_open(.{});
+    defer case.deinit();
+    var values: [256]u8 = undefined;
+    const again: envelope.Head = .{
+        .kind = .failure,
+        .serial = 8,
+        .reply_to = 1,
+        .failure = "a.b",
+    };
+    try case.say(write(&values, again, ""));
+    case.bus.receive();
+    try expect_equal(1, case.bus.next().?.head.reply_to);
+    try expect_equal(.open, case.bus.state);
+    try expect_text(":1.7", case.bus.name());
+}
+
+test "bus: messages in pieces of one byte, and two at once" {
+    var case: Case = try .init_open(.{});
+    defer case.deinit();
+    var values: [256]u8 = undefined;
+    const written = write(&values, signal, "niño");
+    for (written, 1..) |*byte, count| {
+        try case.say(byte[0..1]);
+        case.bus.receive();
+        if (count < written.len) try expect_equal(null, case.bus.next());
+    }
+    var body = case.bus.next().?.body;
+    try expect_text("niño", try body.string());
+    try case.say(written);
+    try case.say(written);
+    case.bus.receive();
+    try expect(case.bus.next().?.is_signal("org.b", "C"));
+    try expect(case.bus.next().?.is_signal("org.b", "C"));
+    try expect_equal(null, case.bus.next());
+}
+
+test "bus: of what is too long the head is heard, and the next one whole" {
+    var case: Case = try .init_open(.{ .in_size = 600 });
+    defer case.deinit();
+    const long: [2_000]u8 = @splat('x');
+    var values: [4_096]u8 = undefined;
+    try case.say(write(&values, signal, &long));
+    try case.say(write(&values, signal, "after"));
+    var count: u32 = 0;
+    for (0..20) |_| {
+        case.bus.receive();
+        while (case.bus.next()) |message| : (count += 1) {
+            try expect_equal(count == 0, message.is_cut);
+            try expect_equal(9, message.head.serial);
+            var body = message.body;
+            if (count == 1) try expect_text("after", try body.string());
+        }
+    }
+    try expect_equal(2, count);
+}
+
+test "bus: bytes that are no message end the connection" {
+    var case: Case = try .init_open(.{});
+    defer case.deinit();
+    try case.say("this is not a message of anybody");
+    case.bus.receive();
+    try expect_equal(null, case.bus.next());
+    try expect_equal(.closed, case.bus.state);
+}
+
+test "bus: what does not fit is not sent, and the next one is" {
+    var case: Case = try .init_open(.{ .out_size = 600 });
+    defer case.deinit();
+    const long: [600]u8 = @splat('x');
+    try std.testing.expectError(error.NotSent, case.bus.listen(&long));
+    try case.bus.listen("type='signal'");
+    var room: [1024]u8 = undefined;
+    const heard = try case.heard(&room);
+    const sizes = envelope.Sizes.of(heard[0..16]).?;
+    try expect_equal(heard.len, sizes.whole);
+    const message = envelope.parse(heard, sizes).message;
+    try expect_text("AddMatch", message.head.member);
+    try expect_equal(2, message.head.serial);
+}
+
+test "bus: every kind of value goes and comes back" {
+    var room: [512]u8 = undefined;
+    var writer: Writer = .{ .room = &room };
+    writer.number(u8, 7);
+    writer.number(i16, -3);
+    writer.number(f64, 0.5);
+    const list = writer.open_array("{sv}");
+    writer.option("multiple", .{ .boolean = true });
+    writer.option("title", .{ .string = "Open" });
+    writer.close_array(list);
+    const empty = writer.open_array("t");
+    writer.close_array(empty);
+    writer.structure();
+    writer.path("/a/b");
+    writer.signature("a{sv}");
+    const written = room[0..writer.size];
+    var reader = Reader.init(written, "ynda{sv}at(og)", .little).?;
+    try expect_equal(7, try reader.number(u8));
+    // Another type than the one that is there leaves it where it was.
+    try std.testing.expectError(error.UnexpectedType, reader.number(u32));
+    try expect_equal(-3, try reader.number(i16));
+    try expect_equal(0.5, try reader.number(f64));
+    var options = try reader.open(.array);
+    var multiple = try options.open(.entry);
+    try expect_text("multiple", try multiple.string());
+    var yes = try multiple.open(.variant);
+    try expect(try yes.boolean());
+    try expect(!yes.has_more() and !multiple.has_more() and options.has_more());
+    try options.skip();
+    try expect(!options.has_more());
+    var none = try reader.open(.array);
+    try expect(!none.has_more());
+    var both = try reader.open(.structure);
+    try expect_text("/a/b", try both.string());
+    try expect_text("a{sv}", try both.string());
+    try expect(!reader.has_more());
+    // One byte less is not the same values any more.
+    try expect(Reader.init(written[0 .. written.len - 1], "ynda{sv}at(og)", .little) == null);
+}

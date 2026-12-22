@@ -5,10 +5,17 @@
 
 pub const Arrival = @import("message.zig").Arrival;
 pub const Button = @import("input.zig").Button;
+pub const Bus = @import("bus/bus.zig").Bus;
+pub const BusHead = @import("bus/envelope.zig").Head;
+pub const BusMessage = @import("bus/envelope.zig").Message;
+pub const BusReader = @import("bus/reader.zig").Reader;
+pub const BusWriter = @import("bus/writer.zig").Writer;
 pub const Channels = @import("channels.zig").Channels;
 pub const Clipboard = @import("clipboard.zig").Clipboard;
 pub const ClipboardAnswer = @import("clipboard.zig").ClipboardAnswer;
 pub const ClipboardMemory = @import("clipboard.zig").ClipboardMemory;
+pub const Desktop = @import("desktop.zig").Desktop;
+pub const DesktopNews = @import("desktop.zig").DesktopNews;
 pub const Entry = @import("event.zig").Entry;
 pub const windows_max = @import("event.zig").windows_max;
 pub const Event = @import("event.zig").Event;
@@ -45,12 +52,14 @@ pub const WaylandWindow = @import("wayland.zig").WaylandWindow;
 pub const Writing = @import("writing.zig").Writing;
 pub const channels_max = @import("message.zig").channels_max;
 pub const coordinate_max = @import("input.zig").coordinate_max;
+pub const notices_max = @import("desktop.zig").notices_max;
 pub const now_ns = @import("wayland.zig").now_ns;
 pub const popups_max = @import("popups.zig").popups_max;
 
 test {
     _ = @import("channels.zig");
     _ = @import("clipboard.zig");
+    _ = @import("desktop.zig");
     _ = @import("popups.zig");
     _ = @import("font_finder.zig");
     _ = @import("icons.zig");
@@ -60,6 +69,9 @@ test {
     _ = @import("key_repeat.zig");
     _ = @import("keyboard.zig");
     _ = @import("keymap_test.zig");
+    _ = @import("bus/signature.zig");
+    _ = @import("bus/address.zig");
+    _ = @import("bus/bus_test.zig");
     _ = @import("poll_list.zig");
     _ = @import("text_transfer.zig");
     _ = @import("layer.zig");

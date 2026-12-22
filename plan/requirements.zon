@@ -417,18 +417,8 @@
                 "accessibility.gallery",
             },
         } } },
-        .{ .id = "U19", .verification = .{ .pending = .{
-            .phase = 9,
-            .checks = .{
-                "portals.dialogs",
-            },
-        } } },
-        .{ .id = "U20", .verification = .{ .pending = .{
-            .phase = 9,
-            .checks = .{
-                "portals.notifications",
-            },
-        } } },
+        .{ .id = "U19", .verification = .{ .automatic = .{"portals.dialogs"} } },
+        .{ .id = "U20", .verification = .{ .automatic = .{"portals.notifications"} } },
         .{ .id = "U21", .verification = .{ .pending = .{
             .phase = 9,
             .checks = .{

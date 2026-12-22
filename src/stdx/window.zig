@@ -51,4 +51,7 @@ pub const WindowCommand = union(enum) {
     pull: WindowEdge,
     /// The menu of the desktop for a window, at a point of it.
     show_menu: [2]i32,
+    /// To the front and with the focus. Compositors believe it only with a word that they gave to
+    /// who the person pressed, such as a notice, which does this by itself.
+    raise: [:0]const u8,
 };

@@ -74,6 +74,8 @@ pub const View = struct {
     message: ?*const fn (*anyopaque, platform.Message) Reaction = null,
     /// Called when the minute changes, with the seconds since 1970 where the user is.
     time_of_day: ?*const fn (*anyopaque, u64) Reaction = null,
+    /// Called for what the desktop says to an app that asked for it.
+    desktop: ?*const fn (*anyopaque, platform.DesktopNews) Reaction = null,
     /// Null for an app without timers.
     timers: ?Timers = null,
     /// Called with the answer to each `Clipboard.read`. A text in it stays until the next one.
@@ -117,6 +119,8 @@ pub const Opener = struct {
     close: *const fn (*anyopaque, u8) void,
     /// For any window, also the first one. What cannot be done is not.
     control: *const fn (*anyopaque, u8, stdx.WindowCommand) void,
+    /// How other programs name a window, to put a dialog over it. Empty when they cannot.
+    name: *const fn (*anyopaque, u8) []const u8,
 };
 
 pub const WindowOptions = struct {
@@ -393,6 +397,13 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 },
                 .time_of_day => |seconds| if (view.time_of_day) |hear| {
                     _ = loop.react(view, hear(view.context, seconds));
+                },
+                .desktop => |news| {
+                    const sources = view.sources orelse return;
+                    const desktop = if (sources.desktop) |*some| some else return;
+                    if (!desktop.hears(news)) return;
+                    const hear = view.desktop orelse return;
+                    _ = loop.react(view, hear(view.context, news));
                 },
                 .time_passed => {},
             }

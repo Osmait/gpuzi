@@ -1,4 +1,4 @@
-//! simulator run [--seed N] [--seeds N] [--events N] [--processes N]
+//! simulator run [--system NAME] [--seed N] [--seeds N] [--events N] [--processes N]
 //!               [--ledger FILE] [--digest FILE]
 //! simulator replay DIRECTORY [--ledger FILE]
 //! simulator expect-failure --system NAME --failure TEXT [--check NAME] [--ledger FILE]
@@ -11,6 +11,7 @@ const isolation = @import("isolation.zig");
 const ledger = @import("ledger");
 const options = @import("options");
 const simulation = @import("simulation.zig");
+const BusSystem = @import("bus_system.zig").BusSystem;
 const ComposerSystem = @import("composer_system.zig").ComposerSystem;
 const EntitySystem = @import("entity_system.zig").EntitySystem;
 const FocusSystem = @import("focus_system.zig").FocusSystem;
@@ -29,8 +30,19 @@ const Simulation = simulation.Simulation;
 pub const panic = std.debug.FullPanic(isolation.on_panic);
 
 const systems_all = .{
-    PoolSystem,  GpuSystem,      LayoutSystem, EntitySystem, QueueSystem,   FrameSystem,
-    TextSystem,  ComposerSystem, FocusSystem,  ScrollSystem, OutsideSystem, HoverSystem,
+    BusSystem,
+    PoolSystem,
+    GpuSystem,
+    LayoutSystem,
+    EntitySystem,
+    QueueSystem,
+    FrameSystem,
+    TextSystem,
+    ComposerSystem,
+    FocusSystem,
+    ScrollSystem,
+    OutsideSystem,
+    HoverSystem,
     PopupSystem,
 };
 /// A build with a fault has only the system that must notice it. There are a hundred of them, and
@@ -123,39 +135,55 @@ fn batch_for(comptime System: type, batch: simulation.Batch) simulation.Batch {
 fn run(arena: std.mem.Allocator, io: std.Io, arguments: Arguments) !void {
     var checks: std.ArrayList([]const u8) = .empty;
     var digests: std.ArrayList([]const u8) = .empty;
+    var is_known = false;
     inline for (systems) |System| {
-        switch (try Simulation(System).run(arena, batch_for(System, arguments.batch))) {
-            .passed => |passed| {
-                try checks.append(arena, "simulation." ++ System.name);
-                inline for (System.checks) |check| {
-                    try checks.append(arena, "simulation." ++ System.name ++ "." ++ check);
-                }
-                if (@hasDecl(System, "milestones")) {
-                    inline for (System.milestones) |milestone| {
-                        const check = "simulation." ++ System.name ++ "." ++ milestone.check;
-                        if (passed.applied_count >= milestone.events) {
-                            try checks.append(arena, check);
-                        }
-                    }
-                }
-                const format = System.name ++ " {x:0>16}";
-                try digests.append(arena, try std.fmt.allocPrint(arena, format, .{passed.digest}));
-            },
-            .unreached => |situation| {
-                std.debug.print("{s}: never reached `{t}`; use more seeds or events\n", .{
-                    System.name,
-                    situation,
-                });
-                return error.SituationNotReached;
-            },
-            .failed => |failed| {
-                try report(arena, io, System, failed.seed, failed.trace);
-                return error.SimulationFailed;
-            },
+        if (arguments.system.len == 0 or std.mem.eql(u8, System.name, arguments.system)) {
+            is_known = true;
+            try run_system(System, arena, io, arguments.batch, &checks, &digests);
         }
     }
+    if (!is_known) return error.UnknownSystem;
     if (arguments.ledger) |path| try ledger.write(io, path, checks.items);
     if (arguments.digest) |path| try ledger.write(io, path, digests.items);
+}
+
+fn run_system(
+    comptime System: type,
+    arena: std.mem.Allocator,
+    io: std.Io,
+    batch: simulation.Batch,
+    checks: *std.ArrayList([]const u8),
+    digests: *std.ArrayList([]const u8),
+) !void {
+    switch (try Simulation(System).run(arena, batch_for(System, batch))) {
+        .passed => |passed| {
+            try checks.append(arena, "simulation." ++ System.name);
+            inline for (System.checks) |check| {
+                try checks.append(arena, "simulation." ++ System.name ++ "." ++ check);
+            }
+            if (@hasDecl(System, "milestones")) {
+                inline for (System.milestones) |milestone| {
+                    const check = "simulation." ++ System.name ++ "." ++ milestone.check;
+                    if (passed.applied_count >= milestone.events) {
+                        try checks.append(arena, check);
+                    }
+                }
+            }
+            const format = System.name ++ " {x:0>16}";
+            try digests.append(arena, try std.fmt.allocPrint(arena, format, .{passed.digest}));
+        },
+        .unreached => |situation| {
+            std.debug.print("{s}: never reached `{t}`; use more seeds or events\n", .{
+                System.name,
+                situation,
+            });
+            return error.SituationNotReached;
+        },
+        .failed => |failed| {
+            try report(arena, io, System, failed.seed, failed.trace);
+            return error.SimulationFailed;
+        },
+    }
 }
 
 fn report(

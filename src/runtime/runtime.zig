@@ -248,6 +248,7 @@ pub const App = struct {
             .open = &open_window,
             .close = &close_window,
             .control = &control_window,
+            .name = &name_window,
         });
         try app.loop.run(view);
     }
@@ -298,6 +299,11 @@ pub const App = struct {
     fn control_window(context: *anyopaque, which: u8, command: stdx.WindowCommand) void {
         const app: *App = @ptrCast(@alignCast(context));
         app.window.control(which, command);
+    }
+
+    fn name_window(context: *anyopaque, which: u8) []const u8 {
+        const app: *App = @ptrCast(@alignCast(context));
+        return app.window.name_of(which);
     }
 
     /// The target goes before its surface, and its glyphs stay for the next time.

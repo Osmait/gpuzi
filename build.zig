@@ -52,6 +52,7 @@ pub fn build(b: *std.Build) void {
     harness.add_animation();
     harness.add_text_area();
     harness.add_used_examples();
+    harness.add_portals();
     harness.add_windows();
     harness.add_taffy();
     harness.add_unicode();
@@ -228,6 +229,8 @@ fn add_platform_imports(
     scanner.addSystemProtocol("unstable/primary-selection/primary-selection-unstable-v1.xml");
     scanner.addSystemProtocol("unstable/text-input/text-input-unstable-v3.xml");
     scanner.addSystemProtocol("unstable/xdg-decoration/xdg-decoration-unstable-v1.xml");
+    scanner.addSystemProtocol("unstable/xdg-foreign/xdg-foreign-unstable-v2.xml");
+    scanner.addSystemProtocol("staging/xdg-activation/xdg-activation-v1.xml");
     scanner.generate("wl_compositor", 4);
     scanner.generate("wl_seat", 5);
     scanner.generate("xdg_wm_base", 2);
@@ -241,6 +244,8 @@ fn add_platform_imports(
     scanner.generate("zwp_primary_selection_device_manager_v1", 1);
     scanner.generate("zwp_text_input_manager_v3", 1);
     scanner.generate("zxdg_decoration_manager_v1", 1);
+    scanner.generate("zxdg_exporter_v2", 1);
+    scanner.generate("xdg_activation_v1", 1);
     const bindings = b.createModule(.{ .root_source_file = scanner.result });
     module.addImport("wayland", bindings);
     module.link_libc = true;
@@ -820,6 +825,34 @@ const Harness = struct {
         check.addArg("--ledger");
         harness.record(check.addOutputFileArg(name));
         b.step(name ++ "-check", help).dependOn(&check.step);
+    }
+
+    fn add_portals(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const gpuzi = harness.create_public(.safe, imports);
+        const module = harness.create_module(b.path("tests/portals/portals.zig"), .safe, &.{
+            .{ .name = "gpuzi", .module = gpuzi },
+            .{
+                .name = "stage",
+                .module = harness.create_module(b.path("tests/stage.zig"), .safe, &.{
+                    .{ .name = "gpuzi", .module = gpuzi },
+                }),
+            },
+            .{
+                .name = "ledger",
+                .module = harness.create_module(b.path("tools/ledger.zig"), .safe, &.{}),
+            },
+        });
+        for (imports) |layer| if (std.mem.eql(u8, layer.name, "platform")) {
+            module.addImport(layer.name, layer.module);
+        };
+        const program = b.addExecutable(.{ .name = "portals-check", .root_module = module });
+        const check = run_here(b, program);
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("portals"));
+        const help = "Ask a desktop of our own for files, links and notices";
+        b.step("portals-check", help).dependOn(&check.step);
     }
 
     fn create_golden(harness: *Harness, optimize: Optimize) *Module {

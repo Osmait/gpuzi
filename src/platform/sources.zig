@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const Channels = @import("channels.zig").Channels;
+const Desktop = @import("desktop.zig").Desktop;
 const EventQueue = @import("event.zig").EventQueue;
 const PollList = @import("poll_list.zig").PollList;
 const Wanted = @import("event.zig").Wanted;
@@ -13,14 +14,30 @@ pub const Sources = struct {
     clock: ?WallClock = null,
     tells_time: bool,
     channels: Channels,
+    /// Null when the app asks the desktop for nothing.
+    desktop: ?Desktop = null,
 
     pub const Options = struct {
         /// When the minute changes, and once at the start.
         time_of_day: bool = false,
         /// How many channels there are, and the longest line of each one.
         channels: []const u32 = &.{},
+        /// To hear whether the person prefers light or dark, and for dialogs of files, links and
+        /// notices. Null for an app without them, which then connects to nothing.
+        desktop: ?DesktopOptions = null,
         /// For tests: nothing from outside is opened, and a script says what would have come.
         is_scripted: bool = false,
+        /// How many the app may have. `Ui` says it.
+        windows: u8 = 1,
+    };
+
+    pub const DesktopOptions = struct {
+        /// Of the app, for people.
+        name: []const u8,
+        /// The one of the `.desktop` file of the app, without its end. Empty when it has none.
+        id: []const u8 = "",
+        /// Null for the bus of the session. A test has its own.
+        address: ?[]const u8 = null,
     };
 
     pub const Error = std.mem.Allocator.Error || error{ClockUnavailable};
@@ -31,32 +48,48 @@ pub const Sources = struct {
             .is_scripted = options.is_scripted,
         });
         errdefer channels.deinit(allocator);
+        var desktop: ?Desktop = if (options.desktop) |wanted_desktop| try .init(allocator, .{
+            .name = wanted_desktop.name,
+            .id = wanted_desktop.id,
+            .is_scripted = options.is_scripted,
+            .windows = options.windows,
+            .address = wanted_desktop.address,
+        }) else null;
+        errdefer if (desktop) |*some| some.deinit(allocator);
         const opens_clock = options.time_of_day and !options.is_scripted;
         return .{
             .clock = if (opens_clock) try .init() else null,
             .tells_time = options.time_of_day,
             .channels = channels,
+            .desktop = desktop,
         };
     }
 
     pub fn deinit(sources: *Sources, allocator: std.mem.Allocator) void {
         if (sources.clock) |*clock| clock.deinit();
+        if (sources.desktop) |*desktop| desktop.deinit(allocator);
         sources.channels.deinit(allocator);
         sources.* = undefined;
     }
 
     pub fn wanted(sources: *const Sources) Wanted {
-        return .{ .time_of_day = sources.tells_time, .channels = sources.channels.count };
+        return .{
+            .time_of_day = sources.tells_time,
+            .desktop = sources.desktop != null,
+            .channels = sources.channels.count,
+        };
     }
 
     /// Whether there is something to tell without waiting.
     pub fn is_behind(sources: *const Sources) bool {
         if (sources.clock) |clock| if (clock.is_behind) return true;
+        if (sources.desktop) |*desktop| if (desktop.is_behind()) return true;
         return sources.channels.is_behind();
     }
 
     fn prepare_wait(sources: *Sources, list: *PollList, queue: *const EventQueue) void {
         if (sources.clock) |*clock| clock.prepare_wait(list);
+        if (sources.desktop) |*desktop| desktop.prepare_wait(list);
         sources.channels.prepare_wait(list, queue);
     }
 
@@ -66,6 +99,10 @@ pub const Sources = struct {
         queue: *EventQueue,
     ) error{ClockUnavailable}!void {
         if (sources.clock) |*clock| try clock.after_wait(list, queue);
+        if (sources.desktop) |*desktop| {
+            desktop.after_wait(list);
+            desktop.deliver(now_ns(), queue);
+        }
         sources.channels.after_wait(list, queue);
     }
 };

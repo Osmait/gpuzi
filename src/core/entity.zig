@@ -264,6 +264,60 @@ pub fn Context(comptime T: type) type {
             clipboard.ask(clipboard.context);
         }
 
+        /// Whether the person prefers light or dark in the whole desktop. A view that reads it is
+        /// described again when it changes. The app says in `Sources.Options.desktop` that it
+        /// wants to know, as it does for all the rest of the desktop.
+        pub fn color_scheme(context: *const Self) stdx.ColorScheme {
+            const store = context.store;
+            store.window_readers.add(store.live(context.entity.handle) orelse return .unknown);
+            return store.color_scheme;
+        }
+
+        /// Shows the dialog of the desktop to choose files, over the window whose input is being
+        /// answered. The function `name` runs later, as `fn (*T, *Context(T), FilesAnswer) void`,
+        /// with what was chosen in `chosen_paths()`. A window has one dialog at a time: with one
+        /// open already, nothing happens.
+        pub fn choose_files(
+            context: *Self,
+            asked: stdx.FilesAsked,
+            comptime name: @EnumLiteral(),
+        ) void {
+            const desktop = context.store.desktop orelse return;
+            const listener = context.entity.on_with(name, stdx.FilesAnswer.failed);
+            desktop.choose_files(desktop.context, asked, listener);
+        }
+
+        /// In the function that `choose_files` runs. They are gone when it returns.
+        pub fn chosen_paths(context: *const Self) stdx.Paths {
+            return .{ .rest = context.store.told };
+        }
+
+        /// In the browser of the person, or in whatever opens that kind of link.
+        pub fn open_link(context: *Self, link: []const u8) void {
+            const desktop = context.store.desktop orelse return;
+            desktop.open_link(desktop.context, link);
+        }
+
+        /// Shows a notice of the desktop. The function `name` hears what the person does with it,
+        /// as `fn (*T, *Context(T), NoticeNews) void`. Pressing the notice itself also brings the
+        /// window to the front, where the desktop allows it. Returns the number of the notice.
+        pub fn show_notice(
+            context: *Self,
+            notice: stdx.Notice,
+            comptime name: @EnumLiteral(),
+        ) u32 {
+            const desktop = context.store.desktop orelse return 0;
+            const nothing: stdx.NoticeNews = .{ .ticket = 0, .what = .closed };
+            const listener = context.entity.on_with(name, nothing);
+            return desktop.show_notice(desktop.context, notice, listener);
+        }
+
+        /// Takes a notice away. Its function still hears that it closed.
+        pub fn close_notice(context: *Self, ticket: u32) void {
+            const desktop = context.store.desktop orelse return;
+            if (ticket != 0) desktop.close_notice(desktop.context, ticket);
+        }
+
         pub fn on(context: *const Self, comptime name: @EnumLiteral()) Handler {
             return context.entity.on(name);
         }
@@ -436,6 +490,15 @@ pub const ClipboardAccess = struct {
     ask: *const fn (*anyopaque) void,
 };
 
+/// What an app asks of the desktop. Who runs the app keeps the handlers.
+pub const DesktopAccess = struct {
+    context: *anyopaque,
+    choose_files: *const fn (*anyopaque, stdx.FilesAsked, Handler) void,
+    open_link: *const fn (*anyopaque, []const u8) void,
+    show_notice: *const fn (*anyopaque, stdx.Notice, Handler) u32,
+    close_notice: *const fn (*anyopaque, u32) void,
+};
+
 /// One bit for every index of a handle.
 const ViewSet = struct {
     words: []u64,
@@ -484,10 +547,13 @@ pub const Store = struct {
     /// The views that asked to be described again in the next frame, because something in them
     /// moves (ADR 0039).
     moving: ViewSet,
-    /// The ones that read `window_state` the last time that they were described.
+    /// The ones that read `window_state` or `color_scheme` the last time that they were described.
     window_readers: ViewSet,
     /// Of the window that is described or answered now, from whoever has the windows.
     window_state: stdx.WindowState = .{},
+    color_scheme: stdx.ColorScheme = .unknown,
+    /// Null for an app that asks the desktop for nothing.
+    desktop: ?DesktopAccess = null,
     focus_wish: ?ElementId = null,
     reveal_wish: ?Reveal = null,
     row_move: ?RowMove = null,

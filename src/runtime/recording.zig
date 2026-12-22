@@ -10,7 +10,7 @@ const stdx = @import("stdx");
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 5;
+pub const version = 6;
 const magic = "gpuzi recording\n";
 
 /// What became of the frame at the end of a turn of the loop.
@@ -27,6 +27,7 @@ const Kind = enum(u8) {
     time_passed = 6,
     composed = 7,
     popups_changed = 8,
+    desktop = 9,
     pointer_entered = 16,
     pointer_moved = 17,
     pointer_left = 18,
@@ -177,6 +178,7 @@ pub const Recording = struct {
                 recording.put_bytes(message.bytes);
             },
             .time_of_day => |seconds| recording.put(u64, seconds),
+            .desktop => |news| recording.put_news(news),
             .composed => |composed| {
                 recording.put(u32, @intCast(composed.text.len));
                 recording.put_bytes(composed.text);
@@ -228,6 +230,24 @@ pub const Recording = struct {
                 recording.put(u8, reset.pointer_window);
                 recording.put(u8, reset.focus_window);
                 recording.put(u8, @bitCast(reset.modifiers));
+            },
+        }
+    }
+
+    fn put_news(recording: *Recording, news: platform.DesktopNews) void {
+        recording.put(u8, @backingInt(std.meta.activeTag(news)));
+        switch (news) {
+            .color_scheme => |scheme| recording.put(u8, @backingInt(scheme)),
+            .files => |files| {
+                recording.put(u8, files.window);
+                recording.put(u8, @backingInt(files.answer));
+                recording.put(u32, @intCast(files.paths.len));
+                recording.put_bytes(files.paths);
+            },
+            .notice => |notice| {
+                recording.put(u32, notice.ticket);
+                recording.put(u8, @backingInt(notice.what));
+                recording.put(u8, notice.button);
             },
         }
     }
@@ -349,6 +369,7 @@ pub const Reader = struct {
             .close_requested => .close_requested,
             .time_passed => .time_passed,
             .time_of_day => .{ .time_of_day = try reader.int(u64) },
+            .desktop => .{ .desktop = try reader.news() },
             .message => {
                 const channel = try reader.int(u8);
                 const what = std.enums.fromInt(platform.Arrival, try reader.int(u8)) orelse
@@ -359,6 +380,28 @@ pub const Reader = struct {
             .composed => .{ .composed = try reader.composed() },
             else => .{ .input = try reader.input(kind) },
         };
+    }
+
+    fn news(reader: *Reader) LoadError!platform.DesktopNews {
+        const Tag = std.meta.Tag(platform.DesktopNews);
+        return switch (try reader.option(Tag)) {
+            .color_scheme => .{ .color_scheme = try reader.option(stdx.ColorScheme) },
+            .files => {
+                const which = try reader.window();
+                const answer = try reader.option(stdx.FilesAnswer);
+                const paths = try reader.take(try reader.int(u32));
+                return .{ .files = .{ .window = which, .answer = answer, .paths = paths } };
+            },
+            .notice => .{ .notice = .{
+                .ticket = try reader.int(u32),
+                .what = try reader.option(@FieldType(stdx.NoticeNews, "what")),
+                .button = try reader.int(u8),
+            } },
+        };
+    }
+
+    fn option(reader: *Reader, comptime Option: type) LoadError!Option {
+        return std.enums.fromInt(Option, try reader.int(u8)) orelse error.Broken;
     }
 
     fn composed(reader: *Reader) LoadError!stdx.Composed {

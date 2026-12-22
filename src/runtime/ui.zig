@@ -53,6 +53,9 @@ pub const Ui = struct {
     /// Who hears each channel and the time of day.
     listeners: [platform.channels_max]?core.Handler = @splat(null),
     time_listener: ?core.Handler = null,
+    /// Who hears what was chosen, for each window.
+    file_listeners: [windows_max]?core.Handler = @splat(null),
+    notice_listeners: [platform.notices_max]NoticeListener = @splat(.{}),
     /// What the button went down on. Letting it go somewhere else is not a click.
     pressed: ?core.Handler = null,
     /// The text where the button went down, while it is held.
@@ -94,6 +97,14 @@ pub const Ui = struct {
 
     pub const Error = AppFonts.Error || platform.Sources.Error;
 
+    const NoticeListener = struct {
+        /// Zero when nobody uses this one.
+        ticket: u32 = 0,
+        /// The one that shows it, which a press on the notice brings to the front.
+        window: u8 = 0,
+        handler: core.Handler = undefined,
+    };
+
     /// To tell two presses that are one gesture.
     const LastPress = struct {
         time_ns: u64 = 0,
@@ -119,7 +130,9 @@ pub const Ui = struct {
         for (others[0 .. options.windows - 1]) |*other| {
             other.* = try .init(allocator, limits, .{ .width = 0, .height = 0 });
         }
-        var sources: platform.Sources = try .init(allocator, options.sources);
+        var asked = options.sources;
+        asked.windows = options.windows;
+        var sources: platform.Sources = try .init(allocator, asked);
         errdefer sources.deinit(allocator);
         var images: Images = try .init(allocator, options.images);
         errdefer images.deinit(allocator);
@@ -247,6 +260,7 @@ pub const Ui = struct {
             .sources = &ui.sources,
             .message = &hear_message,
             .time_of_day = &hear_time,
+            .desktop = &hear_desktop,
             .timers = .{ .deadline = &deadline, .pass = &pass_time },
             .clipboard = &hear_clipboard,
             .start = &start,
@@ -477,6 +491,13 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.clipboard = clipboard;
         ui.store.clipboard = .{ .context = ui, .copy = &copy, .ask = &ask };
+        if (ui.sources.desktop != null) ui.store.desktop = .{
+            .context = ui,
+            .choose_files = &choose_files,
+            .open_link = &open_link,
+            .show_notice = &show_notice,
+            .close_notice = &close_notice,
+        };
         ui.store.measure = .{
             .context = ui,
             .size_of = &size_of,
@@ -515,6 +536,74 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         // If another answer is on its way, it is the one that will be pasted.
         _ = ui.clipboard.?.read(.clipboard);
+    }
+
+    /// What the desktop calls the window whose input is being answered.
+    fn name_here(ui: *Ui) []const u8 {
+        const opener = ui.opener orelse return "";
+        return opener.name(opener.context, ui.at);
+    }
+
+    fn choose_files(context: *anyopaque, asked: stdx.FilesAsked, listener: core.Handler) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        const desktop = &ui.sources.desktop.?;
+        if (!desktop.choose_files(ui.at, ui.name_here(), asked)) return;
+        ui.file_listeners[ui.at] = listener;
+    }
+
+    fn open_link(context: *anyopaque, link: []const u8) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.sources.desktop.?.open_link(ui.name_here(), link);
+    }
+
+    fn show_notice(context: *anyopaque, notice: stdx.Notice, listener: core.Handler) u32 {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        const ticket = ui.sources.desktop.?.show_notice(notice);
+        // The same one that the desktop forgets when there are too many.
+        var free = &ui.notice_listeners[0];
+        for (&ui.notice_listeners) |*one| if (one.ticket < free.ticket) {
+            free = one;
+        };
+        free.* = .{ .ticket = ticket, .window = ui.at, .handler = listener };
+        return ticket;
+    }
+
+    fn close_notice(context: *anyopaque, ticket: u32) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.sources.desktop.?.close_notice(ticket);
+    }
+
+    fn hear_desktop(context: *anyopaque, news: platform.DesktopNews) Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        switch (news) {
+            .color_scheme => |scheme| {
+                ui.store.color_scheme = scheme;
+                ui.store.wake_window_readers();
+            },
+            .files => |files| {
+                var listener = ui.file_listeners[files.window] orelse return .same;
+                ui.file_listeners[files.window] = null;
+                listener.argument = @backingInt(files.answer);
+                ui.at = files.window;
+                _ = ui.store.dispatch_told(listener, files.paths);
+            },
+            .notice => |notice| ui.hear_notice(notice),
+        }
+        return ui.look();
+    }
+
+    fn hear_notice(ui: *Ui, news: stdx.NoticeNews) void {
+        const listener = for (&ui.notice_listeners) |*one| {
+            if (one.ticket == news.ticket) break one;
+        } else return;
+        ui.at = listener.window;
+        if (news.what == .opened) if (ui.sources.desktop.?.take_token()) |token| {
+            ui.control(ui.at, .{ .raise = token });
+        };
+        var handler = listener.handler;
+        handler.argument = @bitCast(news);
+        if (news.what == .closed) listener.* = .{};
+        _ = ui.store.dispatch(handler);
     }
 
     fn hear_clipboard(context: *anyopaque, answer: platform.ClipboardAnswer) Reaction {

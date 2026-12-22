@@ -105,6 +105,7 @@ const Offer = union(enum) {
     lost: u8,
     closed: u8,
     time_of_day: u32,
+    desktop: stdx.ColorScheme,
     time_passed,
 };
 
@@ -125,6 +126,7 @@ const Waiting = struct {
         /// Of a channel, and whether it is over or only lost something.
         end: struct { channel: u8, is_closed: bool },
         time_of_day: u64,
+        desktop: stdx.ColorScheme,
         time_passed,
     },
 };
@@ -209,6 +211,8 @@ const App = struct {
     target: gpu.Recorder,
     content: scene.Scene,
     loop: SimulatedLoop,
+    /// Only so that the loop has a desktop to ask.
+    sources: platform.Sources,
     /// What it heard in this turn. The list has room for one turn.
     heard: std.ArrayList(Waiting) = .empty,
     draw_count: u32 = 0,
@@ -268,6 +272,15 @@ const App = struct {
         app.heard.appendAssumeCapacity(.{
             .time_ns = app.loop.now_ns,
             .what = .{ .time_of_day = seconds },
+        });
+        return if (app.reacts) .changed else .same;
+    }
+
+    fn hear_desktop(context: *anyopaque, news: platform.DesktopNews) runtime.Reaction {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.heard.appendAssumeCapacity(.{
+            .time_ns = app.loop.now_ns,
+            .what = .{ .desktop = news.color_scheme },
         });
         return if (app.reacts) .changed else .same;
     }
@@ -344,6 +357,7 @@ pub const QueueSystem = struct {
         events_max: u32,
         events_per_turn: u32,
         time_of_day: bool,
+        desktop: bool,
         channels: u8,
         /// Whether a frame may take the place of another.
         replaces: bool,
@@ -385,6 +399,7 @@ pub const QueueSystem = struct {
         closed_when_channel_full,
         nobody_asked,
         time_of_day_replaced,
+        desktop_replaced,
         time_passed_without_room,
         frame_replaced,
         replaced_once_already,
@@ -424,10 +439,11 @@ pub const QueueSystem = struct {
         const windows: u8 = if (prng.chance(50)) 1 else many;
         const events_min = platform.EventQueue.events_min_for(windows);
         return .{
-            // Every channel, the clock and each window keep a room.
-            .events_max = prng.between(events_min + channels + 1, 48 + 4 * windows),
+            // Every channel, the clock, the desktop and each window keep a room.
+            .events_max = prng.between(events_min + channels + 2, 48 + 4 * windows),
             .events_per_turn = prng.between(1, 12),
             .time_of_day = prng.chance(50),
+            .desktop = channels % 2 == 0,
             .channels = channels,
             .replaces = prng.chance(75),
             .windows = windows,
@@ -445,6 +461,7 @@ pub const QueueSystem = struct {
             .window = .{ .queue = &app.queue },
             .target = try .init(arena, .{ .width = 4, .height = 4 }, 1, .smallest),
             .content = try .init(arena, 1),
+            .sources = try .init(arena, .{ .desktop = .{ .name = "a" }, .is_scripted = true }),
             .loop = .init(.{
                 .window = &app.window,
                 .queue = &app.queue,
@@ -458,6 +475,7 @@ pub const QueueSystem = struct {
         app.target.replaces = options.replaces;
         app.queue.want(.{
             .time_of_day = options.time_of_day,
+            .desktop = options.desktop,
             .channels = options.channels,
             .windows = options.windows,
         });
@@ -494,7 +512,7 @@ pub const QueueSystem = struct {
     fn random_window(prng: *stdx.Prng, what: Offer, windows: u8) u8 {
         const is_input = switch (what) {
             .geometry, .frame_taken, .close, .popups, .paste, .compose => false,
-            .line, .lost, .closed, .time_of_day, .time_passed => false,
+            .line, .lost, .closed, .time_of_day, .desktop, .time_passed => false,
             else => true,
         };
         if (!is_input) return 0;
@@ -562,6 +580,7 @@ pub const QueueSystem = struct {
             70...74 => .{ .lost = channel },
             75...82 => .{ .closed = channel },
             83...90 => .{ .time_of_day = prng.below(100) },
+            95...99 => .{ .desktop = @fromBackingInt(@intCast(channel % 3)) },
             else => .time_passed,
         };
     }
@@ -680,7 +699,7 @@ pub const QueueSystem = struct {
                 if (system.room_left() == 0) system.note(.composed_when_full);
                 try system.expect_single(arena, .{ .compose = to_event(offer, 0).composed });
             },
-            .line, .lost, .closed, .time_of_day, .time_passed => {
+            .line, .lost, .closed, .time_of_day, .desktop, .time_passed => {
                 try system.expect_message(arena, offer);
             },
             else => try system.expect_offered(arena, window, offer),
@@ -807,6 +826,7 @@ pub const QueueSystem = struct {
             .lost => |channel| return .{ .message = .{ .channel = channel, .what = .lost } },
             .closed => |channel| return .{ .message = .{ .channel = channel, .what = .closed } },
             .time_of_day => |seconds| return .{ .time_of_day = seconds },
+            .desktop => |scheme| return .{ .desktop = .{ .color_scheme = scheme } },
             .time_passed => return .time_passed,
             .enter => |place| .{ .pointer_entered = place.point() },
             .move => |place| .{ .pointer_moved = place.point() },
@@ -897,7 +917,7 @@ pub const QueueSystem = struct {
                 } };
             },
             .geometry, .frame_taken, .close, .popups, .paste, .compose => unreachable,
-            .line, .lost, .closed, .time_of_day, .time_passed => unreachable,
+            .line, .lost, .closed, .time_of_day, .desktop, .time_passed => unreachable,
         }
     }
 
@@ -916,6 +936,10 @@ pub const QueueSystem = struct {
             .time_of_day => |seconds| {
                 if (!system.options.time_of_day) return system.note(.nobody_asked);
                 try system.expect_single(arena, .{ .time_of_day = seconds });
+            },
+            .desktop => |scheme| {
+                if (!system.options.desktop) return system.note(.nobody_asked);
+                try system.expect_single(arena, .{ .desktop = scheme });
             },
             .time_passed => {
                 if (system.room_left() <= 0) return system.note(.time_passed_without_room);
@@ -970,6 +994,7 @@ pub const QueueSystem = struct {
             if (std.meta.activeTag(other.what) != std.meta.activeTag(what)) continue;
             if (what == .geometry) system.note(.geometry_replaced);
             if (what == .time_of_day) system.note(.time_of_day_replaced);
+            if (what == .desktop) system.note(.desktop_replaced);
             if (what == .paste) system.note(.paste_replaced);
             if (what == .compose) system.note(.composed_replaced);
             other.what = what;
@@ -1055,17 +1080,19 @@ pub const QueueSystem = struct {
     }
 
     /// Places that nobody took and that are not kept for a release, the size, the frame, the
-    /// close, the popups, the paste, what is composed and the reset, nor for the end of a channel
-    /// and the time of day. Below zero when one of those would have to give up its place.
+    /// close, the popups, the paste, what is composed and the reset, nor for the end of a channel,
+    /// the time of day and the desktop. Below zero when one of those would have to give up its
+    /// place.
     fn room_left(system: *const QueueSystem) i64 {
         // The four of each window after the first one, which only the first one ever uses here.
         const windows_kept = 4 * @as(u64, system.options.windows - 1);
         var kept: u64 = system.held.count() + 7 + system.options.channels + windows_kept;
         kept += @intFromBool(system.options.time_of_day);
+        kept += @intFromBool(system.options.desktop);
         for (system.waiting.items) |other| {
             const is_single = switch (other.what) {
                 .geometry, .frame_taken, .close, .popups, .paste, .compose => true,
-                .end, .time_of_day => true,
+                .end, .time_of_day, .desktop => true,
                 .input => |input| input == .reset,
                 .line, .time_passed => false,
             };
@@ -1136,6 +1163,8 @@ pub const QueueSystem = struct {
             .composed = &App.compose,
             .message = &App.hear_message,
             .time_of_day = &App.hear_time,
+            .desktop = &App.hear_desktop,
+            .sources = &app.sources,
             .outcome = &App.hear_outcome,
         });
         if (app.window.slept_with_work) return error.SleptWithEventsWaiting;
@@ -1172,7 +1201,7 @@ pub const QueueSystem = struct {
                 .close => system.closed = true,
                 .popups => system.needs_frame = true,
                 .time_passed => {},
-                .input, .paste, .compose, .line, .end, .time_of_day => {
+                .input, .paste, .compose, .line, .end, .time_of_day, .desktop => {
                     if (heard_count == heard.len) return error.InputNotTold;
                     if (!std.meta.eql(expected, heard[heard_count])) return error.ToldWrong;
                     heard_count += 1;
