@@ -5,6 +5,7 @@ const std = @import("std");
 const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const Access = @import("access.zig").Access;
 const Handler = @import("handler.zig").Handler;
 const ElementId = @import("keys.zig").ElementId;
 const Keys = @import("keys.zig").Keys;
@@ -140,6 +141,11 @@ pub const Builder = struct {
     paints_count: u32 = 0,
     grids: []layout.Grid,
     grids_count: u32 = 0,
+    /// What the views said of their elements, in the order of the elements.
+    said: []Said,
+    said_count: u32 = 0,
+    /// Somebody wants to hear the window. Otherwise `say` does nothing.
+    is_read: bool = false,
     /// The view that is described now, and who has the focus.
     view: stdx.Handle = .{ .index = 0, .generation = 0 },
     focus: ?ElementId = null,
@@ -163,7 +169,10 @@ pub const Builder = struct {
         scrolls: u32 = 0,
         paints: u32 = 0,
         grids: u32 = 0,
+        said: u32 = 0,
     };
+
+    const Said = struct { element: u32, access: Access };
 
     pub fn init(allocator: std.mem.Allocator, room: Room) std.mem.Allocator.Error!Builder {
         assert(room.elements > 0);
@@ -181,6 +190,8 @@ pub const Builder = struct {
         errdefer allocator.free(scrolling);
         const paints = try allocator.alloc(Paint, room.paints);
         errdefer allocator.free(paints);
+        const said = try allocator.alloc(Said, room.said);
+        errdefer allocator.free(said);
         return .{
             .described = described,
             .bytes = bytes,
@@ -189,6 +200,7 @@ pub const Builder = struct {
             .parts = parts,
             .scrolling = scrolling,
             .paints = paints,
+            .said = said,
             .grids = try allocator.alloc(layout.Grid, room.grids),
         };
     }
@@ -202,6 +214,7 @@ pub const Builder = struct {
         allocator.free(builder.scrolling);
         allocator.free(builder.paints);
         allocator.free(builder.grids);
+        allocator.free(builder.said);
         builder.* = undefined;
     }
 
@@ -214,6 +227,7 @@ pub const Builder = struct {
         builder.scrolling_count = 0;
         builder.paints_count = 0;
         builder.grids_count = 0;
+        builder.said_count = 0;
         builder.first = 0;
         builder.depth = 0;
     }
@@ -272,6 +286,37 @@ pub const Builder = struct {
         builder.grids_count += 1;
     }
 
+    /// Says what the element that was opened last is, for who does not see it: right after `open`
+    /// or `leaf`, and once. An element with a text or an `on_click` that says nothing is a label or
+    /// a button, and its name is the texts inside. A box that says nothing is not told at all.
+    pub fn say(builder: *Builder, access: Access) error{DescriptionFull}!void {
+        assert(builder.count > builder.first);
+        if (!builder.is_read) return;
+        const element = builder.count - 1;
+        if (builder.said_of(element) != null) @panic("an element says twice what it is");
+        if (builder.said_count == builder.said.len) return error.DescriptionFull;
+        if (access.name.len > builder.bytes.len - builder.bytes_count) {
+            return error.DescriptionFull;
+        }
+        const name = builder.bytes[builder.bytes_count..][0..access.name.len];
+        @memcpy(name, access.name);
+        builder.bytes_count += @intCast(name.len);
+        const said = &builder.said[builder.said_count];
+        said.* = .{ .element = element, .access = access };
+        said.access.name = name;
+        builder.said_count += 1;
+    }
+
+    pub fn said_of(builder: *const Builder, element: u32) ?*const Access {
+        const said = builder.said[0..builder.said_count];
+        const index = std.sort.binarySearch(Said, said, element, struct {
+            fn order(wanted: u32, one: Said) std.math.Order {
+                return std.math.order(wanted, one.element);
+            }
+        }.order) orelse return null;
+        return &said[index].access;
+    }
+
     pub const Range = struct { first: u32, end: u32 };
 
     /// Opens a list with `count` rows, all of the same height, and says which ones to describe
@@ -287,7 +332,11 @@ pub const Builder = struct {
         const offset = if (entry) |known| known.down.offset else 0;
         const window = builder.window_height;
         const tallest = if (entry) |known| known.tallest(window) else window;
-        const rows = rows_for(list.count, list.row_height, offset, tallest);
+        var rows = rows_for(list.count, list.row_height, offset, tallest);
+        // The ones that are seen, although a step of the wheel would now describe others.
+        if (builder.is_read) if (entry) |known| if (known.scroll.rows) |seen| {
+            if (seen.count == list.count) rows = seen;
+        };
         var copy = element;
         var scroll: Scroll = if (element.scroll) |scroll| scroll.* else .{};
         scroll.rows = rows;

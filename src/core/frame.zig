@@ -35,6 +35,7 @@ const TextMaker = @import("texts.zig").TextMaker;
 const Tree = @import("tree.zig").Tree;
 const Typed = @import("keys.zig").Typed;
 const Update = @import("tree_update.zig").Update;
+const Reading = @import("reading.zig").Reading;
 const Walk = @import("tree.zig").Walk;
 const none = @import("tree.zig").none;
 const paint = @import("tree_paint.zig");
@@ -367,6 +368,14 @@ pub const Frame = struct {
             return frame.publish();
         }
         return if (frame.is_owed) frame.publish() else .nothing;
+    }
+
+    /// The window for who does not see it, as it was laid out last. Null while something in it is
+    /// about to change: after the next frame it can be read. It lasts until then.
+    pub fn read(frame: *Frame, source: Source) ?Reading {
+        const root = frame.root orelse return null;
+        if (frame.tree.root == none or frame.is_behind(root)) return null;
+        return .of(frame, source);
     }
 
     fn is_behind(frame: *const Frame, root: stdx.Handle) bool {
@@ -1190,7 +1199,7 @@ pub const Frame = struct {
     }
 
     /// In the window, with everything that has scrolled around it.
-    fn bounds_of(frame: *const Frame, node: u32) scene.Rect {
+    pub fn bounds_of(frame: *const Frame, node: u32) scene.Rect {
         const nodes = frame.tree.nodes;
         const rects = frame.engine.rects;
         var result: scene.Rect = .{

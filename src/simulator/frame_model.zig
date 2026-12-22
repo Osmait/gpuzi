@@ -455,6 +455,17 @@ fn can_have_parts(entity: *const Entity) bool {
 
 const FunctionTag = @typeInfo(core.Function).@"enum".tag_type;
 
+/// What a view says of some of its elements, for who does not see them.
+pub fn said_of(element: *const core.Element) ?core.Access {
+    if (element.key % 4 != 1) return null;
+    const roles = [_]core.Role{ .group, .button, .list, .check_box };
+    return .{
+        .role = roles[element.key / 4 % roles.len],
+        .name = if (element.key % 3 == 0) "said" else "",
+        .states = .{ .is_checked = element.key % 5 == 0 },
+    };
+}
+
 pub fn answer(argument: u32) core.Handler {
     return .{
         .function = @fromBackingInt(@as(FunctionTag, argument % 3)),

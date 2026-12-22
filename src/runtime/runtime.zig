@@ -328,6 +328,7 @@ test {
     _ = @import("measure_test.zig");
     _ = @import("keys_test.zig");
     _ = @import("outside_test.zig");
+    _ = @import("reading_test.zig");
     _ = @import("recording_test.zig");
     _ = @import("text_test.zig");
     _ = @import("ui_test.zig");

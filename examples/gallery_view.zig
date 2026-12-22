@@ -83,7 +83,7 @@ pub const Gallery = struct {
         try builder.leaf(.{ .view = state.check_box.view() });
         try builder.leaf(.{ .view = state.switch_.view() });
         try builder.leaf(.{ .view = state.radio.view() });
-        try gpuzi.ProgressBar.add(.{ .done = value / 100, .width = 180 }, builder);
+        try gpuzi.ProgressBar.add(.{ .done = value / 100, .name = "Done", .width = 180 }, builder);
         try builder.leaf(.{ .view = state.slider.view() });
         try builder.leaf(.{ .view = state.select.view() });
         builder.close();
@@ -96,11 +96,13 @@ pub const Gallery = struct {
             .style = .{ .width = .{ .points = 32 }, .height = .{ .points = 32 }, .shrink = 0 },
             .image = state.mark,
         });
+        try builder.say(.{ .role = .image, .name = "Mark" });
         try builder.open(.{
             .style = .{ .width = .{ .points = 120 }, .height = .{ .points = 36 } },
             .fill = theme.surface,
             .radius = 4,
         });
+        try builder.say(.{ .role = .image, .name = "Chart" });
         try gpuzi.Line.add(.{ .points = chart, .width = 2, .color = theme.accent }, builder);
         builder.close();
         builder.close();
@@ -134,10 +136,11 @@ pub fn create(ui: *gpuzi.Ui, allocator: std.mem.Allocator) !gpuzi.Entity(Gallery
         } }),
         .slider = try store.create(gpuzi.Slider, .{
             .state = .{ .value = 40, .min = 0, .max = 100, .step = 1 },
-            .data = .{ .width = 180 },
+            .data = .{ .name = "Level", .width = 180 },
         }),
         .select = try store.create(gpuzi.Select, .{ .data = .{
             .options = &.{ "Mocha", "Macchiato", "Frappé", "Latte", "Espresso", "Cortado" },
+            .name = "Drink",
             .width = 180,
         } }),
         .field = try writable(gpuzi.TextField, ui, allocator, box, "Name", 64),

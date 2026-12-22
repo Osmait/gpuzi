@@ -97,6 +97,7 @@ pub const NoteList = struct {
             },
             .scroll = &.{ .thumb = theme.border },
         }, .{ .count = book.count, .row_height = row_height });
+        try builder.say(.{ .role = .list, .name = "Notes" });
         for (rows.first..rows.end) |index| {
             const row: u32 = @intCast(index);
             const is_chosen = row == book.chosen;
@@ -113,6 +114,11 @@ pub const NoteList = struct {
                 .border_width = 1,
                 .border_color = if (is_chosen and has_focus) theme.focus else .transparent,
                 .on_click = context.on_with(.press_row, row),
+            });
+            try builder.say(.{
+                .role = .list_item,
+                .states = .{ .is_chosen = is_chosen },
+                .row = .{ .index = row, .count = book.count },
             });
             try describe_note(book.text(row), theme, builder);
             builder.close();

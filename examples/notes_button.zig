@@ -9,7 +9,12 @@ pub const IconButton = struct {
     const icon_side = 16;
 
     state: struct { on_press: ?gpuzi.Handler = null } = .{},
-    data: struct { image: gpuzi.Image, theme: gpuzi.Theme },
+    data: struct {
+        image: gpuzi.Image,
+        /// For who does not see the drawing. It has to stay.
+        name: []const u8,
+        theme: gpuzi.Theme,
+    },
 
     /// The image belongs to the interface, so there is nothing to free.
     pub fn deinit(button: *IconButton) void {
@@ -44,5 +49,6 @@ pub const IconButton = struct {
             .image = button.data.image,
             .tint = theme.text.color,
         });
+        try builder.say(.{ .role = .button, .name = button.data.name });
     }
 };

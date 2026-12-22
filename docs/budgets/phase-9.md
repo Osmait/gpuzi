@@ -8,7 +8,7 @@ for less.
 
 | Resource | How it is worked out | Estimate | Limit | Measured |
 | --- | --- | --- | --- | --- |
-| Role, name and state of an element | A store of their own, as the keys have, because a node has no room left (384 B): a role, the states and where the name is, 32 B for each of 1,024 | 32 KiB | 1,024 elements in a window | |
+| Role, name and state of an element | Nothing is kept: the views are described again when a reader asks (ADR 0051). What they say has a place for each of 1,024, 64 B or less | 64 KiB | 1,024 that say it in a window; the rest are left out of what is read | |
 | D-Bus, a connection | A buffer to read and one to write, 64 KiB each. One for the session, and another for the bus of the screen readers, which is a different one | 256 KiB | A message that does not fit is refused, and the connection goes on | |
 | D-Bus, at rest | A socket more in the wait of the loop, and none if the app asks for nothing of this | 0 wakes per second | 0 | |
 | A screen reader, when there is none | One question at the start, whether one is on, and one signal if that changes | 0 per frame | 0 | |

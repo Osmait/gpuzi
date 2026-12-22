@@ -397,6 +397,7 @@ pub fn create(
     for (buttons, &tips, &icons) |button, *tip, *icon| {
         icon.* = try store.create(IconButton, .{ .data = .{
             .image = try ui.load_image(button.svg),
+            .name = button.label,
             .theme = theme,
         } });
         tip.* = try store.create(gpuzi.Tooltip, .{ .data = .{

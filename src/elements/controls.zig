@@ -113,6 +113,7 @@ pub const Button = struct {
             .keys = if (enabled) &.{ .takes_focus = true } else null,
             .text = .{ .bytes = button.data.label, .style = theme.text_of(enabled) },
         });
+        try builder.say(.{ .role = .button, .states = .{ .is_disabled = !enabled } });
     }
 };
 
@@ -158,6 +159,10 @@ pub fn Toggle(comptime look: ToggleLook) type {
                 .pointer = if (enabled) .pointer else .default,
                 .on_click = if (enabled) context.on(.flip) else null,
                 .keys = if (enabled) &.{ .takes_focus = true } else null,
+            });
+            try builder.say(.{
+                .role = if (look == .check_box) .check_box else .switch_,
+                .states = .{ .is_checked = toggle.state.on, .is_disabled = !enabled },
             });
             const focused = builder.has_focus(key);
             switch (look) {
@@ -280,6 +285,7 @@ pub const RadioGroup = struct {
                 .answers = context.answers(ControlAction, ControlAction.all, .act),
             } else null,
         });
+        try builder.say(.{ .role = .radio_group, .states = .{ .is_disabled = !enabled } });
         const focused = builder.has_focus(key);
         for (group.data.options, 0..) |option, index| {
             const is_chosen = index == group.state.chosen;
@@ -288,6 +294,10 @@ pub const RadioGroup = struct {
                 .style = .{ .direction = .row, .align_items = .center, .gap = theme.gap },
                 .pointer = if (enabled) .pointer else .default,
                 .on_click = if (enabled) context.on_with(.choose, @intCast(index)) else null,
+            });
+            try builder.say(.{
+                .role = .radio_button,
+                .states = .{ .is_checked = is_chosen, .is_disabled = !enabled },
             });
             const side = theme.mark;
             try builder.open(.{
@@ -336,6 +346,8 @@ pub const Select = struct {
     data: struct {
         /// They have to stay. At least one.
         options: []const []const u8,
+        /// What it chooses, for who does not see what is around it. It has to stay.
+        name: []const u8 = "",
         width: f32 = 160,
         theme: Theme = .{},
     },
@@ -449,6 +461,15 @@ pub const Select = struct {
                 .answers = context.answers(ControlAction, ControlAction.all, .act),
             } else null,
         });
+        try builder.say(.{
+            .role = .combo_box,
+            .name = select.data.name,
+            .states = .{
+                .is_disabled = !enabled,
+                .can_open = true,
+                .is_open = select.state.list != null,
+            },
+        });
         try builder.leaf(.{
             .style = .{ .grow = 1 },
             .text = .{
@@ -519,6 +540,7 @@ pub const SelectList = struct {
                 .color = .{ .red = 0, .green = 0, .blue = 0, .alpha = 96 },
             },
         });
+        try builder.say(.{ .role = .list });
         for (list.data.options, 0..) |option, index| {
             var pick = list.state.pick;
             pick.argument = index;
@@ -533,6 +555,10 @@ pub const SelectList = struct {
                 .pointer = .pointer,
                 .on_click = pick,
                 .text = .{ .bytes = option, .style = style },
+            });
+            try builder.say(.{
+                .role = .list_item,
+                .states = .{ .is_chosen = index == list.state.highlighted },
             });
         }
         builder.close();
@@ -556,6 +582,8 @@ pub const Slider = struct {
         enabled: bool = true,
     } = .{},
     data: struct {
+        /// What it changes, for who does not see what is around it. It has to stay.
+        name: []const u8 = "",
         width: f32 = 200,
         theme: Theme = .{},
     } = .{},
@@ -616,6 +644,12 @@ pub const Slider = struct {
                 .on_drag = context.on_drag(.dragged),
             } else null,
         });
+        try builder.say(.{
+            .role = .slider,
+            .name = slider.data.name,
+            .states = .{ .is_disabled = !state.enabled },
+            .value = .{ .now = state.value, .min = state.min, .max = state.max },
+        });
         const track = knob / 4;
         const middle = (knob - track) / 2;
         try builder.leaf(.{
@@ -651,6 +685,8 @@ fn absolute(x: f32, y: f32, width: f32, height: f32) layout.Style {
 /// How much of something is done, from 0 to 1. It only shows, so it is not an entity.
 pub const ProgressBar = struct {
     done: f32,
+    /// What is being done, for who does not see what is around it.
+    name: []const u8 = "",
     width: f32 = 200,
     height: f32 = 6,
     theme: Theme = .{},
@@ -668,6 +704,7 @@ pub const ProgressBar = struct {
             .radius = bar.height / 2,
             .clips = true,
         });
+        try builder.say(.{ .role = .progress_bar, .name = bar.name, .value = .{ .now = done } });
         if (done > 0) try builder.leaf(.{
             .style = .{ .width = .{ .percent = done * 100 } },
             .fill = bar.theme.accent,

@@ -279,6 +279,7 @@ pub const Menu = struct {
                 .on_hover = context.on_hover(.point, nowhere),
             },
         });
+        try builder.say(.{ .role = .menu });
         const has_marks = for (entries) |entry| {
             if (entry == .item and entry.item.is_checked) break true;
         } else false;
@@ -293,6 +294,7 @@ pub const Menu = struct {
                     },
                     .fill = theme.border,
                 });
+                try builder.say(.{ .role = .separator });
                 continue;
             }
             try menu.describe_entry(context, builder, @intCast(index), has_marks);
@@ -339,6 +341,17 @@ pub const Menu = struct {
         const check: []const [2]f32 = &.{ .{ 0.1, 0.55 }, .{ 0.4, 0.85 }, .{ 0.9, 0.2 } };
         const arrow: []const [2]f32 = &.{ .{ 0.3, 0 }, .{ 0.75, 0.5 }, .{ 0.3, 1 } };
         const is_checked = entry == .item and entry.item.is_checked;
+        try builder.say(.{
+            .role = if (is_checked) .menu_item_check else .menu_item,
+            // Without the shortcut, which is a text too.
+            .name = label,
+            .states = .{
+                .is_disabled = !enabled,
+                .is_checked = is_checked,
+                .can_open = entry == .submenu,
+                .is_open = child != null,
+            },
+        });
         if (has_marks) try sign(builder, style, if (is_checked) check else &.{});
         try builder.leaf(.{ .style = .{ .grow = 1 }, .text = .{ .bytes = label, .style = style } });
         switch (entry) {
@@ -493,6 +506,14 @@ pub const MenuButton = struct {
                 .takes_focus = true,
                 .answers = context.answers(MenuAction, &.{.open}, .act),
             } else null,
+        });
+        try builder.say(.{
+            .role = .menu_button,
+            .states = .{
+                .is_disabled = !enabled,
+                .can_open = true,
+                .is_open = button.state.opened != null,
+            },
         });
         const style = theme.text_of(enabled);
         try builder.leaf(.{ .text = .{ .bytes = button.data.label, .style = style } });
@@ -698,5 +719,6 @@ pub const TooltipText = struct {
             .border_color = theme.border,
             .text = .{ .bytes = bubble.data.text, .style = theme.text_of(true) },
         });
+        try builder.say(.{ .role = .tooltip });
     }
 };

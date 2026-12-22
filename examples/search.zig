@@ -158,6 +158,7 @@ pub const Search = struct {
                 .fill = if (is_selected) chosen_fill else .transparent,
                 .on_click = context.on_with(.press_row, row),
             });
+            try builder.say(.{ .role = .list_item, .states = .{ .is_chosen = is_selected } });
             try builder.leaf(write(search.data.records.name(record), 14, ink));
             try builder.leaf(.{ .style = .{ .grow = 1 } });
             try builder.leaf(write(search.data.records.kind(record), 12, quiet));

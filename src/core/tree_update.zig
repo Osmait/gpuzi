@@ -142,6 +142,7 @@ pub const Update = struct {
             .scrolls = limits.scrolls,
             .paints = limits.paints,
             .grids = limits.grids,
+            .said = limits.said,
         });
         errdefer builder.deinit(allocator);
         const items = try allocator.alloc(Item, limits.descriptions);
@@ -187,6 +188,18 @@ pub const Update = struct {
         allocator.free(update.glyphs);
         allocator.free(update.spans);
         update.* = undefined;
+    }
+
+    /// Between frames there is nothing to release, and `reading.zig` has room there for one number
+    /// for each node.
+    pub fn element_of(update: *Update) []u32 {
+        update.released_count = 0;
+        return update.released;
+    }
+
+    pub fn element_of_const(update: *const Update) []const u32 {
+        assert(update.released_count == 0);
+        return update.released;
     }
 
     pub fn described(update: *const Update) []const Described {

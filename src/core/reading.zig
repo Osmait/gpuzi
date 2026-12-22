@@ -1,0 +1,329 @@
+//! The window as somebody hears it who does not see it (ADR 0051).
+//!
+//! Between frames, the memory where views are described is free. When it is asked for, every open
+//! view is described there again, and each node of the tree is paired with what describes it. So
+//! an app that nobody listens to pays nothing, and the letters of each text are at hand, which the
+//! tree does not keep. It lasts until the next frame is prepared.
+
+const std = @import("std");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Access = @import("access.zig").Access;
+const Builder = @import("element.zig").Builder;
+const Element = @import("element.zig").Element;
+const ElementId = @import("keys.zig").ElementId;
+const Frame = @import("frame.zig").Frame;
+const Handler = @import("handler.zig").Handler;
+const Source = @import("element.zig").Source;
+const Text = @import("texts.zig").Text;
+const Walk = @import("tree.zig").Walk;
+const assert = stdx.assert;
+const none = @import("tree.zig").none;
+
+/// Names something in the window also after other frames, while it is there.
+pub const Thing = struct {
+    node: u32,
+    /// The attempt that made the node, because another one may take its place.
+    made: u64,
+};
+
+/// What is written in a field.
+pub const Written = struct {
+    bytes: []const u8,
+    /// Where the next letter goes, in bytes.
+    caret: ?u32,
+    selection: ?struct { start: u32, end: u32 },
+};
+
+/// Only `Frame.read` makes one.
+pub const Reading = struct {
+    frame: *const Frame,
+    /// Every view could be described again as it is seen. Of those that could not, what they show
+    /// is left out.
+    is_whole: bool,
+    /// The attempt that made what is read. The next one takes its memory.
+    epoch: u64,
+
+    pub fn of(frame: *Frame, source: Source) Reading {
+        const tree = &frame.tree;
+        const builder = &frame.update.builder;
+        assert(tree.root != none);
+        builder.clear();
+        builder.is_read = true;
+        defer builder.is_read = false;
+        @memset(frame.update.element_of(), none);
+        var is_whole = true;
+        var views = tree.views_inside(tree.root);
+        while (views.next()) |slot| {
+            builder.first = builder.count;
+            builder.view = tree.views[slot].handle;
+            source.describe(source.context, builder.view, builder) catch {
+                // The room is for what changes in one frame, and this is all of the window. What
+                // was described until here is still read.
+                builder.depth = 0;
+                _ = pair(frame, slot, builder.first, builder.count);
+                is_whole = false;
+                break;
+            };
+            assert(builder.depth == 0);
+            is_whole = pair(frame, slot, builder.first, builder.count) and is_whole;
+        }
+        return .{ .frame = frame, .is_whole = is_whole, .epoch = frame.update.epoch };
+    }
+
+    /// Both are in the same order, from the outside in. False when they are not the same.
+    fn pair(frame: *Frame, slot: u32, first: u32, end: u32) bool {
+        const nodes = frame.tree.nodes;
+        const element_of = frame.update.element_of();
+        const described = frame.update.builder.described;
+        var index = first;
+        var is_same = true;
+        var walk: Walk = .{ .tree = &frame.tree, .root = frame.tree.views[slot].root };
+        while (walk.next()) |node| {
+            // What is inside belongs to another view.
+            walk.skips = nodes.items(.mounted)[node] != none;
+            if (index < end and is_same) {
+                const what = &described[index].element;
+                const has_text = nodes.items(.text)[node] != none;
+                is_same = what.key == nodes.items(.key)[node] and
+                    (what.text != null) == has_text and
+                    (what.view != null) == walk.skips;
+                if (is_same) element_of[node] = index;
+            } else is_same = false;
+            index += 1;
+        }
+        return is_same and index == end;
+    }
+
+    fn index_of(reading: *const Reading, node: u32) u32 {
+        assert(reading.epoch == reading.frame.update.epoch);
+        return reading.frame.update.element_of_const()[node];
+    }
+
+    fn element(reading: *const Reading, node: u32) ?*const Element {
+        const index = reading.index_of(node);
+        return if (index == none) null else &reading.frame.update.builder.described[index].element;
+    }
+
+    fn thing(reading: *const Reading, node: u32) Thing {
+        return .{ .node = node, .made = reading.frame.tree.nodes.items(.made)[node] };
+    }
+
+    /// The window itself. Everything else is inside of it.
+    pub fn window(reading: *const Reading) Thing {
+        const tree = &reading.frame.tree;
+        return reading.thing(tree.views[tree.root].root);
+    }
+
+    fn is_window(reading: *const Reading, node: u32) bool {
+        const tree = &reading.frame.tree;
+        return node == tree.views[tree.root].root;
+    }
+
+    /// Whether it is still there.
+    pub fn has(reading: *const Reading, named: Thing) bool {
+        const made = reading.frame.tree.nodes.items(.made);
+        if (named.node >= made.len or named.made == std.math.maxInt(u64)) return false;
+        if (made[named.node] != named.made) return false;
+        return reading.is_thing(named.node);
+    }
+
+    /// What the view said of it, or what can be seen from what it does. Null for what is only a
+    /// box, or a place for others.
+    fn told(reading: *const Reading, node: u32) ?Access {
+        const index = reading.index_of(node);
+        if (index == none) return null;
+        const builder = &reading.frame.update.builder;
+        if (builder.said_of(index)) |told_of| return told_of.*;
+        const what = &builder.described[index].element;
+        // Its click closes what floats, and what floats says what it is.
+        if (what.floats) return null;
+        if (what.keys) |keys| if (keys.on_text != null) return .{ .role = .text_field };
+        if (what.on_click != null) return .{ .role = .button };
+        if (what.keys) |keys| if (keys.takes_focus) return .{ .role = .group };
+        const text = what.text orelse return null;
+        return if (text.bytes.len == 0) null else .{ .role = .label };
+    }
+
+    /// Whether it is one by itself, and not a part of the name of another.
+    fn is_thing(reading: *const Reading, node: u32) bool {
+        if (reading.is_window(node)) return true;
+        const told_of = reading.told(node) orelse return false;
+        if (told_of.role != .label) return true;
+        // Only a text. In a button or a row it is a part of what that is called.
+        var at = node;
+        while (true) {
+            if (reading.element(at)) |what| if (what.floats) return true;
+            at = reading.frame.tree.nodes.items(.parent)[at];
+            if (reading.is_window(at)) return true;
+            if (reading.told(at)) |outer| return outer.role.holds();
+        }
+    }
+
+    /// Its role, its states, its value and its place. The name is in `name`.
+    pub fn access(reading: *const Reading, named: Thing) Access {
+        assert(reading.has(named));
+        const node = named.node;
+        var result = reading.told(node) orelse Access{ .role = .window };
+        if (reading.is_window(node)) result.role = .window;
+        const frame = reading.frame;
+        result.states.is_seen = reading.is_seen(node);
+        const what = reading.element(node) orelse return result;
+        result.states.takes_focus = if (what.keys) |keys| keys.takes_focus else false;
+        const focus = frame.focus.current orelse return result;
+        const own = reading.id(named) orelse return result;
+        result.states.has_focus = std.meta.eql(focus, own);
+        return result;
+    }
+
+    /// Its name for the rest of the core, or null if its view gave it none.
+    pub fn id(reading: *const Reading, named: Thing) ?ElementId {
+        const tree = &reading.frame.tree;
+        const key = tree.nodes.items(.key)[named.node];
+        if (key == 0) return null;
+        return .{ .view = tree.views[tree.nodes.items(.owner)[named.node]].handle, .key = key };
+    }
+
+    /// What a click on it does.
+    pub fn click(reading: *const Reading, named: Thing) ?Handler {
+        const what = reading.element(named.node) orelse return null;
+        return what.on_click;
+    }
+
+    /// In the window, also what is cut or scrolled away.
+    pub fn bounds(reading: *const Reading, named: Thing) scene.Rect {
+        return reading.frame.bounds_of(named.node);
+    }
+
+    fn is_seen(reading: *const Reading, node: u32) bool {
+        const frame = reading.frame;
+        const nodes = frame.tree.nodes;
+        const box = frame.bounds_of(node);
+        var left = @max(0, box.x);
+        var top = @max(0, box.y);
+        var right = @min(frame.window.width, box.x + box.width);
+        var bottom = @min(frame.window.height, box.y + box.height);
+        var at = node;
+        while (nodes.items(.parent)[at] != none) {
+            // Only the window cuts what floats.
+            if (reading.element(at)) |what| if (what.floats) break;
+            at = nodes.items(.parent)[at];
+            if (!nodes.items(.look)[at].clips) continue;
+            const outer = frame.bounds_of(at);
+            left = @max(left, outer.x);
+            top = @max(top, outer.y);
+            right = @min(right, outer.x + outer.width);
+            bottom = @min(bottom, outer.y + outer.height);
+        }
+        return left < right and top < bottom;
+    }
+
+    /// The closest thing around it, or null for the window.
+    pub fn parent(reading: *const Reading, named: Thing) ?Thing {
+        const parents = reading.frame.tree.nodes.items(.parent);
+        var node = parents[named.node];
+        while (node != none) : (node = parents[node]) {
+            if (reading.is_thing(node)) return reading.thing(node);
+        }
+        return null;
+    }
+
+    /// The things right inside of it, in the order in which they are described.
+    pub fn children(reading: *const Reading, named: Thing) Children {
+        assert(reading.has(named));
+        var walk: Walk = .{ .tree = &reading.frame.tree, .root = named.node };
+        assert(walk.next() == named.node);
+        return .{ .reading = reading, .walk = walk };
+    }
+
+    /// What is said of it first: what its view says, or the texts inside, with a space between
+    /// them. As much as fits in `room`, in whole letters.
+    pub fn name(reading: *const Reading, named: Thing, room: []u8) []const u8 {
+        const told_of = reading.told(named.node) orelse return "";
+        var line: Line = .{ .room = room };
+        if (told_of.name.len > 0) {
+            line.add(told_of.name);
+            return line.written();
+        }
+        // The window is one also when its first element is clicked.
+        const holds = told_of.role.holds() or reading.is_window(named.node);
+        return if (holds) "" else reading.texts(named, room);
+    }
+
+    /// The texts inside that are not of another thing: the choice that a combo box shows. What is
+    /// written in a field is in `written`.
+    pub fn texts(reading: *const Reading, named: Thing, room: []u8) []const u8 {
+        const told_of = reading.told(named.node) orelse return "";
+        if (told_of.role.is_written_in()) return "";
+        var line: Line = .{ .room = room };
+        var walk: Walk = .{ .tree = &reading.frame.tree, .root = named.node };
+        while (walk.next()) |node| {
+            const what = reading.element(node) orelse continue;
+            // What floats from it, such as its open menu, is not part of its name. A button in a
+            // row has its own.
+            walk.skips = node != named.node and (what.floats or reading.is_thing(node));
+            if (walk.skips) continue;
+            if (what.text) |text| line.add(text.bytes);
+        }
+        return line.written();
+    }
+
+    /// Null for what is not a field, and for one that keeps a secret.
+    pub fn written(reading: *const Reading, named: Thing) ?Written {
+        const told_of = reading.told(named.node) orelse return null;
+        if (!told_of.role.is_written_in()) return null;
+        const what = reading.element(named.node).?;
+        const text = what.text orelse return null;
+        if (what.keys) |keys| if (keys.is_private) return null;
+        const marks: Text.Marks = if (text.marks) |some| some.* else .{};
+        const is_empty = told_of.states.is_empty;
+        return .{
+            .bytes = if (is_empty) "" else text.bytes,
+            .caret = if (marks.caret) |caret| caret.offset else null,
+            .selection = if (marks.selection) |selection|
+                .{ .start = selection.start, .end = selection.end }
+            else
+                null,
+        };
+    }
+};
+
+pub const Children = struct {
+    reading: *const Reading,
+    walk: Walk,
+
+    pub fn next(children: *Children) ?Thing {
+        while (children.walk.next()) |node| {
+            if (!children.reading.is_thing(node)) continue;
+            children.walk.skips = true;
+            return children.reading.thing(node);
+        }
+        return null;
+    }
+};
+
+/// Words, one after the other.
+const Line = struct {
+    room: []u8,
+    size: u32 = 0,
+    is_full: bool = false,
+
+    fn add(line: *Line, bytes: []const u8) void {
+        if (bytes.len == 0 or line.is_full) return;
+        const space = @intFromBool(line.size > 0);
+        const left = line.room.len - line.size;
+        if (left <= space) return;
+        var count = @min(bytes.len, left - space);
+        // Not in the middle of a letter.
+        while (count > 0 and count < bytes.len and bytes[count] & 0xc0 == 0x80) count -= 1;
+        line.is_full = count < bytes.len;
+        if (count == 0) return;
+        if (space > 0) line.room[line.size] = ' ';
+        @memcpy(line.room[line.size + space ..][0..count], bytes[0..count]);
+        line.size += @intCast(space + count);
+    }
+
+    fn written(line: *const Line) []const u8 {
+        return line.room[0..line.size];
+    }
+};

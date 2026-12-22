@@ -56,6 +56,7 @@ pub const TitleBar = struct {
             .fill = theme.surface,
             .keys = &.{ .moves_window = true },
         });
+        try builder.say(.{ .role = .group });
         var title = theme.text_of(true);
         title.has_ellipsis = true;
         try builder.leaf(.{
@@ -63,13 +64,14 @@ pub const TitleBar = struct {
             .text = .{ .bytes = bar.data.title, .style = title },
         });
         if (!bar.state.only_closes) {
-            try bar.open_button(builder, 2, context.on(.minimize));
+            try bar.open_button(builder, 2, "Minimize", context.on(.minimize));
             try builder.leaf(.{
                 .style = .{ .width = .{ .points = mark }, .height = .{ .points = line } },
                 .fill = theme.text.color,
             });
             builder.close();
-            try bar.open_button(builder, 3, context.on(.maximize));
+            const larger = if (window.is_maximized) "Restore" else "Maximize";
+            try bar.open_button(builder, 3, larger, context.on(.maximize));
             // Smaller when it would become smaller.
             const side: f32 = if (window.is_maximized) mark - 3 else mark;
             try builder.leaf(.{
@@ -79,7 +81,7 @@ pub const TitleBar = struct {
             });
             builder.close();
         }
-        try bar.open_button(builder, 4, context.on(.close));
+        try bar.open_button(builder, 4, "Close", context.on(.close));
         // The letter is much smaller than its line.
         var cross = theme.text_of(true);
         cross.size *= 1.6;
@@ -95,6 +97,7 @@ pub const TitleBar = struct {
         bar: *const TitleBar,
         builder: *core.Builder,
         key: u64,
+        name: []const u8,
         handler: core.Handler,
     ) !void {
         try builder.open(.{
@@ -108,5 +111,6 @@ pub const TitleBar = struct {
             .hovered_fill = bar.data.theme.hovered,
             .on_click = handler,
         });
+        try builder.say(.{ .role = .button, .name = name });
     }
 };

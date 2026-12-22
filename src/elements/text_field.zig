@@ -152,6 +152,9 @@ fn Writable(comptime has_lines: bool) type {
             bytes_max: u32 = if (has_lines) 64 << 10 else 4 << 10,
             /// Shown while nothing is written. It has to stay.
             placeholder: []const u8 = "",
+            /// What is written there, for who does not see what is around it. The placeholder, if
+            /// it is empty. It has to stay.
+            name: []const u8 = "",
             text: core.Text.Style = .{},
             placeholder_color: scene.Color = .{ .red = 128, .green = 128, .blue = 128 },
             caret_color: scene.Color = .{ .red = 0, .green = 0, .blue = 0 },
@@ -416,6 +419,15 @@ fn Writable(comptime has_lines: bool) type {
             return result;
         }
 
+        fn access(field: *const Self, is_empty: bool) core.Access {
+            const options = &field.data.options;
+            return .{
+                .role = if (has_lines) .text_area else .text_field,
+                .name = if (options.name.len > 0) options.name else options.placeholder,
+                .states = .{ .is_empty = is_empty },
+            };
+        }
+
         pub fn describe(
             field: *const Self,
             context: *const Context,
@@ -470,7 +482,10 @@ fn Writable(comptime has_lines: bool) type {
                     context.answers(TextAction, TextAction.all, .act),
                 .is_private = options.is_private,
             };
-            if (!has_lines) return builder.leaf(element);
+            if (!has_lines) {
+                try builder.leaf(element);
+                return builder.say(field.access(is_empty));
+            }
             var box = options.box;
             box.key = box_key;
             box.scroll = box.scroll orelse &.{};
@@ -478,6 +493,7 @@ fn Writable(comptime has_lines: bool) type {
             box.keys = &.{ .answers = context.answers(AreaAction, AreaAction.all, .act_area) };
             try builder.open(box);
             try builder.leaf(element);
+            try builder.say(field.access(is_empty));
             builder.close();
         }
     };

@@ -425,6 +425,15 @@
         .failure = "error: WrongPrimitiveCount",
     },
     .{
+        .name = "reading_pairs_another_element",
+        .layer = "core",
+        .file = "reading.zig",
+        .find = "if (is_same) element_of[node] = index;",
+        .replace = "if (is_same) element_of[node] = first;",
+        .system = "frame",
+        .failure = "error: ReadAnotherElement",
+    },
+    .{
         .name = "refusal_tried_again",
         .layer = "core",
         .file = "frame.zig",
@@ -503,7 +512,7 @@
         .find = "if (!is_right_grid or !numbers.are_right(&item.element)) {",
         .replace = "if (!is_right_grid or (!numbers.are_right(&item.element) and false)) {",
         .system = "frame",
-        .failure = "panic: assertion failed",
+        .failure = "error: AcceptedWrongNumber",
     },
     .{
         .name = "a_change_undone_is_wanted_for_ever",
@@ -521,7 +530,7 @@
         .find = "return std.meta.eql(texts.entries[slot].fingerprint, fingerprint);",
         .replace = "return texts.entries[slot].fingerprint.size == fingerprint.size;",
         .system = "frame",
-        .failure = "panic: assertion failed",
+        .failure = "error: DiffersFromRebuild",
     },
     .{
         .name = "closed_text_keeps_its_room",
@@ -539,7 +548,7 @@
         .find = "if (tree.texts.restyle(slot.*, text, ellipsis)) item.rest.needs_layout = true;",
         .replace = "_ = tree.texts.restyle(slot.*, text, ellipsis);",
         .system = "frame",
-        .failure = "error: DiffersFromRebuild",
+        .failure = "error: WrongRect",
     },
     .{
         .name = "box_of_a_text_that_ended",
@@ -1223,7 +1232,7 @@
         .find = "if (!update.is_away(view.*)) view.is_marked = false;",
         .replace = "view.is_marked = false;",
         .system = "frame",
-        .failure = "error: RefusedWithRoom",
+        .failure = "error: AcceptedWhenFull",
     },
     .{
         .name = "kept_view_back_at_another_depth",
@@ -1241,7 +1250,7 @@
         .find = "const is_outermost = update.outermost(tree, slot) == slot;",
         .replace = "const is_outermost = update.outermost(tree, slot) != none;",
         .system = "frame",
-        .failure = "panic: assertion failed",
+        .failure = "panic: integer overflow",
     },
     .{
         .name = "kept_views_take_the_room",
@@ -1835,6 +1844,6 @@
         .find = "if (write_grid(tree, item.node, grid)) item.rest.needs_layout = true;",
         .replace = "_ = write_grid(tree, item.node, grid);",
         .system = "frame",
-        .failure = "error: DiffersFromRebuild",
+        .failure = "error: WrongRect",
     },
 }

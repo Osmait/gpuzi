@@ -11,6 +11,8 @@ const scene = @import("scene");
 pub const Action = core.Action;
 pub const App = runtime.App;
 pub const Arrival = runtime.Arrival;
+/// What an element is, for who does not see it: `Builder.say`.
+pub const Access = core.Access;
 pub const Builder = core.Builder;
 pub const Button = elements.Button;
 pub const Channels = runtime.Channels;
@@ -66,6 +68,9 @@ pub const Rect = scene.Rect;
 pub const Rectangle = scene.Rectangle;
 pub const Reset = runtime.Reset;
 pub const Scene = scene.Scene;
+/// A window as a screen reader finds it: `Ui.read`.
+pub const Reading = core.Reading;
+pub const Role = core.Role;
 pub const Scroll = core.Scroll;
 pub const Selection = runtime.Selection;
 pub const Shadow = scene.Shadow;

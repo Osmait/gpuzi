@@ -48,6 +48,7 @@ pub const FrameSystem = struct {
         "nothing_dirty_draws_nothing",
         "refusal_changes_nothing",
         "refusal_waits_for_a_change",
+        "reading_is_what_is_shown",
         "no_allocation",
         "styles",
     };
@@ -67,6 +68,8 @@ pub const FrameSystem = struct {
         discard: u32,
         /// In quarters of a pixel.
         click: struct { x: u32, y: u32 },
+        /// A screen reader asks what is in the window.
+        read,
     };
     pub const Options = struct {
         limits: core.FrameLimits,
@@ -125,6 +128,10 @@ pub const FrameSystem = struct {
         image_seen,
         letters_of_several_styles,
         line_cut_short,
+        read_everything,
+        read_what_fits,
+        read_nothing_until_drawn,
+        read_a_thing_inside_a_button,
     };
 
     /// One prepared, two submitted and one presented, and as many that are gone.
@@ -164,6 +171,7 @@ pub const FrameSystem = struct {
     /// What went wrong while the frame was asking for content.
     description: DescriptionError!void = {},
     description_overflowed: bool = false,
+    is_reading: bool = false,
     newest: u64 = 0,
     /// In no order. A number that is not here belongs to a frame that is gone.
     shots: [shots_count]Shot,
@@ -252,7 +260,8 @@ pub const FrameSystem = struct {
             70...78 => .submit,
             79...87 => .{ .present = prng.below(4) },
             88...90 => .{ .discard = prng.below(3) },
-            else => .{ .click = .{ .x = prng.below(80 * 4), .y = prng.below(60 * 4) } },
+            91...97 => .{ .click = .{ .x = prng.below(80 * 4), .y = prng.below(60 * 4) } },
+            else => .read,
         };
     }
 
@@ -306,7 +315,7 @@ pub const FrameSystem = struct {
                 if (point.x == 0 and point.y == 0) return null;
                 return .{ .click = .{ .x = point.x / 2, .y = point.y / 2 } };
             },
-            .build, .submit => return null,
+            .build, .submit, .read => return null,
         }
     }
 
@@ -324,6 +333,7 @@ pub const FrameSystem = struct {
                 .height = @floatFromInt(size.height),
             }),
             .build => return system.build(),
+            .read => return system.read(),
             .submit => return system.submit(),
             .present => |age| return system.present(age),
             .discard => |age| return system.discard(age),
@@ -413,6 +423,9 @@ pub const FrameSystem = struct {
     fn check_question(system: *const FrameSystem, view: stdx.Handle) DescriptionError!void {
         if (!system.model.is_current(view)) return error.DescribedDestroyedView;
         if (system.asked[view.index]) return error.DescribedTwice;
+        if (system.is_reading) {
+            return if (system.is_open(view)) {} else error.DescribedUnmarkedView;
+        }
         if (system.dirty[view.index] or !system.is_open(view)) return;
         // It may have moved inside another element, and then who shows it has been asked too.
         const is_root = view.index == system.model.root;
@@ -435,6 +448,7 @@ pub const FrameSystem = struct {
             if (model.template_of(&element)) |template| {
                 try builder.open_grid(element, template);
             } else try builder.open(element);
+            if (model_zig.said_of(&element)) |access| try builder.say(access);
             depth += 1;
         }
         while (depth > 0) : (depth -= 1) builder.close();
@@ -628,6 +642,35 @@ pub const FrameSystem = struct {
         };
         system.note(situation);
         return is_held;
+    }
+
+    // What somebody hears who does not see it.
+
+    fn read(system: *FrameSystem) !u64 {
+        const can_read = !system.is_behind();
+        system.asked = @splat(false);
+        system.description = {};
+        system.description_overflowed = false;
+        system.is_reading = true;
+        defer system.is_reading = false;
+        const result = system.frame.read(system.source());
+        try system.description;
+        const reading = result orelse {
+            if (can_read) return error.ReadNothing;
+            system.note(.read_nothing_until_drawn);
+            return 0;
+        };
+        if (!can_read) return error.ReadWhatIsNotShown;
+        if (reading.is_whole == system.description_overflowed) return error.ReadInPart;
+        if (!reading.is_whole) {
+            system.note(.read_what_fits);
+            return 1;
+        }
+        const picture = &system.pictures[system.held.?];
+        const heard = try checks_zig.check_reading(&reading, picture);
+        system.note(.read_everything);
+        if (heard.has_thing_inside) system.note(.read_a_thing_inside_a_button);
+        return heard.hash;
     }
 
     // What becomes of a frame.

@@ -168,6 +168,147 @@ fn check_node(frame: *const core.Frame, node: u32, picture: *const Picture, at: 
     if (frame.tree.find(inner.handle) != mounted) return error.WrongView;
 }
 
+pub const Heard = struct { hash: u64, has_thing_inside: bool };
+
+/// Each thing that is read is the one in the picture, in its place, and none is missing.
+pub fn check_reading(reading: *const core.Reading, picture: *const Picture) !Heard {
+    const tree = &reading.frame.tree;
+    var node_of: [model_zig.nodes_max]u32 = undefined;
+    node_of[0] = tree.views[tree.root].root;
+    // In the picture who holds an element has a lower number.
+    for (1..picture.needs.nodes) |at| node_of[at] = none;
+    for (0..picture.needs.nodes) |at| {
+        var child = tree.nodes.items(.first_child)[node_of[at]];
+        var expected = picture.first_child[at];
+        while (expected != none) : (expected = picture.next_sibling[expected]) {
+            node_of[expected] = child;
+            child = tree.nodes.items(.next_sibling)[child];
+        }
+    }
+    var heard: Heard = .{ .hash = 0, .has_thing_inside = false };
+    var things: u32 = 0;
+    for (0..picture.needs.nodes) |index| {
+        const at: u32 = @intCast(index);
+        const made = tree.nodes.items(.made)[node_of[at]];
+        const thing: core.Thing = .{ .node = node_of[at], .made = made };
+        const is_read = is_thing(picture, at);
+        if (reading.has(thing) != is_read) return error.ReadAnotherElement;
+        if (!is_read) continue;
+        things += 1;
+        const outer = holder_of(picture, at);
+        if (outer != none and !role_of(picture, outer).?.holds()) heard.has_thing_inside = true;
+        try check_thing(reading, picture, thing, at);
+        const parent = reading.parent(thing);
+        if ((parent == null) != (outer == none)) return error.ReadInAnotherPlace;
+        if (parent) |found| if (found.node != node_of[outer]) return error.ReadInAnotherPlace;
+        heard.hash = heard.hash *% 31 +% at +% @backingInt(role_of(picture, at).?);
+    }
+    if (try count_things(reading) != things) return error.ReadAnotherCount;
+    return heard;
+}
+
+fn check_thing(
+    reading: *const core.Reading,
+    picture: *const Picture,
+    thing: core.Thing,
+    at: u32,
+) !void {
+    const element = &picture.element[at];
+    const access = reading.access(thing);
+    if (access.role != role_of(picture, at).?) return error.ReadAnotherRole;
+    if (!std.meta.eql(reading.click(thing), element.on_click)) return error.ReadAnotherClick;
+    const said = model_zig.said_of(element);
+    const is_checked = if (said) |some| some.states.is_checked else false;
+    if (access.states.is_checked != is_checked) return error.ReadAnotherState;
+    const rect = picture.engine.rects[at];
+    const bounds = reading.bounds(thing);
+    if (bounds.width != rect.width or bounds.height != rect.height) return error.ReadAnotherPlace;
+
+    var expected: [model_zig.nodes_max * 34]u8 = undefined;
+    var size: usize = 0;
+    if (said != null and said.?.name.len > 0) {
+        size = said.?.name.len;
+        @memcpy(expected[0..size], said.?.name);
+    } else if (!access.role.holds() and !access.role.is_written_in()) {
+        var inside: ?u32 = at;
+        while (inside) |one| {
+            const is_apart = one != at and
+                (picture.element[one].floats or is_thing(picture, one));
+            if (picture.element[one].text) |text| if (text.bytes.len > 0 and !is_apart) {
+                if (size > 0) expected[size] = ' ';
+                size += @intFromBool(size > 0);
+                @memcpy(expected[size..][0..text.bytes.len], text.bytes);
+                size += text.bytes.len;
+            };
+            inside = next_inside(picture, one, at, is_apart);
+        }
+    }
+    var room: [expected.len]u8 = undefined;
+    const name = reading.name(thing, &room);
+    if (!std.mem.eql(u8, name, expected[0..size])) return error.ReadAnotherName;
+}
+
+/// The one after it in the window among those inside of `root`.
+fn next_inside(picture: *const Picture, from: u32, root: u32, skips: bool) ?u32 {
+    if (!skips and picture.first_child[from] != none) return picture.first_child[from];
+    var at = from;
+    while (at != root) : (at = picture.parent[at]) {
+        if (picture.next_sibling[at] != none) return picture.next_sibling[at];
+    }
+    return null;
+}
+
+/// Null for what is only a box.
+fn role_of(picture: *const Picture, at: u32) ?core.Role {
+    if (at == 0) return .window;
+    const element = &picture.element[at];
+    if (model_zig.said_of(element)) |access| return access.role;
+    if (element.floats) return null;
+    if (picture.keys[at]) |keys| if (keys.on_text != null) return .text_field;
+    if (element.on_click != null) return .button;
+    if (picture.keys[at]) |keys| if (keys.takes_focus) return .group;
+    const text = element.text orelse return null;
+    return if (text.bytes.len > 0) .label else null;
+}
+
+/// A text is a part of the button that has it.
+fn is_thing(picture: *const Picture, at: u32) bool {
+    const role = role_of(picture, at) orelse return false;
+    if (role != .label) return true;
+    var inner = at;
+    while (!picture.element[inner].floats) {
+        inner = picture.parent[inner];
+        if (role_of(picture, inner)) |outer| return outer.holds();
+    }
+    return true;
+}
+
+fn holder_of(picture: *const Picture, at: u32) u32 {
+    if (at == 0) return none;
+    var outer = picture.parent[at];
+    while (!is_thing(picture, outer)) outer = picture.parent[outer];
+    return outer;
+}
+
+/// Going from the window into each thing.
+fn count_things(reading: *const core.Reading) !u32 {
+    var waiting: [model_zig.nodes_max]core.Thing = undefined;
+    waiting[0] = reading.window();
+    var count: u32 = 1;
+    var found: u32 = 0;
+    while (count > 0) {
+        count -= 1;
+        found += 1;
+        if (found > model_zig.nodes_max) return error.ReadAnotherCount;
+        var children = reading.children(waiting[count]);
+        while (children.next()) |child| {
+            waiting[count] = child;
+            count += 1;
+        }
+    }
+    return found;
+}
+
 const Kept = struct {
     nodes: u32 = 0,
     views: u32 = 0,

@@ -28,6 +28,9 @@ pub const Limits = struct {
     paints: u32 = 1_024,
     /// Elements that put what is inside in columns and rows.
     grids: u32 = 64,
+    /// Elements that say what they are to a screen reader. The ones after these are left out of
+    /// what it reads, and nothing is refused.
+    said: u32 = 1_024,
     /// Each one holds `tree.shapes_per_block` shapes of one view.
     blocks: u32 = 6_144,
     /// What can be seen at the same time, in shapes of the scene.

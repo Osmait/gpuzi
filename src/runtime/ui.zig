@@ -454,6 +454,13 @@ pub const Ui = struct {
         }, drawn.glyphs, items, scale, target);
     }
 
+    /// What is in a window, for who does not see it. Null until its next frame if something in it
+    /// is about to change. It lasts until that frame.
+    pub fn read(ui: *Ui, window: u8) ?core.Reading {
+        ui.take_marks();
+        return ui.frame_of(window).read(ui.store.source());
+    }
+
     fn take_marks(ui: *Ui) void {
         var views = ui.store.dirty_views();
         while (views.next()) |marked| {
