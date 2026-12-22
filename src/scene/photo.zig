@@ -2,6 +2,7 @@
 //! `movie.zig` has the others.
 
 const std = @import("std");
+const color_profile = @import("color_profile.zig");
 const exif = @import("exif.zig");
 const gif = @import("gif.zig");
 const jpeg = @import("jpeg.zig");
@@ -22,6 +23,19 @@ pub const Header = struct {
             .jpeg => |of| of.orientation,
             .webp => |of| of.orientation,
             .gif => .upright,
+        };
+    }
+
+    fn profile(header: *const Header) ?color_profile.Profile {
+        return switch (header.kind) {
+            .jpeg => |*of| switch (of.count) {
+                1 => .read(of.profile orelse return null, .gray),
+                3 => .read(of.profile orelse return null, .rgb),
+                // Of inks, which only have profiles with large tables.
+                else => null,
+            },
+            .webp => |*of| .read(of.profile orelse return null, .rgb),
+            .gif => null,
         };
     }
 
@@ -81,7 +95,8 @@ fn common(failure: (jpeg.Error || webp.Error || gif.Error)) Error {
     };
 }
 
-/// Red, green, blue and alpha, which does not multiply the others. `header` is the one of `bytes`,
+/// Red, green, blue and alpha, which does not multiply the others, with the colors that the profile
+/// of the file says. `header` is the one of `bytes`,
 /// `room` holds at least its `room_size`, and `pixels` exactly its `pixels_size`.
 pub fn decode(
     bytes: []const u8,
@@ -116,4 +131,5 @@ pub fn decode(
                 return common(failure);
         },
     }
+    if (header.profile()) |*profile| profile.convert(pixels);
 }

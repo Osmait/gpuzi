@@ -107,6 +107,7 @@ test {
     _ = @import("keys.zig");
     _ = @import("numbers.zig");
     _ = @import("scroll.zig");
+    _ = @import("sections.zig");
     _ = @import("scroll_test.zig");
     _ = @import("shortcuts.zig");
     _ = @import("texts_test.zig");

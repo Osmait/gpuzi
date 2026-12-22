@@ -202,11 +202,13 @@ pub const Editor = struct {
     pub fn select_word(editor: *Editor, offset: u32) void {
         editor.history.close();
         const place = @min(offset, editor.size);
-        var words: text.Words = .init(editor.bytes());
+        const line = editor.line_before(place);
+        var words: text.Words = .init(editor.bytes()[line..]);
         while (words.next()) |word| {
-            const end = word.offset + word.size;
+            const start = line + word.offset;
+            const end = start + word.size;
             if (end <= place and end < editor.size) continue;
-            editor.anchor = word.offset;
+            editor.anchor = start;
             editor.cursor = end;
             return;
         }
@@ -223,14 +225,22 @@ pub const Editor = struct {
         if (!extends) editor.anchor = offset;
     }
 
-    // Where characters and words start. Each question reads the text from its start, which takes
-    // a few microseconds for each thousand letters.
+    // Where characters and words start. Each question reads the text from the start of a line, as
+    // both always end at a line break.
+
+    /// The last line that starts before `offset`, or the first one.
+    fn line_before(editor: *const Editor, offset: u32) u32 {
+        if (offset == 0) return 0;
+        const found = std.mem.findScalarLast(u8, editor.room[0 .. offset - 1], '\n');
+        return if (found) |place| @intCast(place + 1) else 0;
+    }
 
     /// The first place that is not before `offset`.
     fn boundary_from(editor: *const Editor, offset: u32) u32 {
-        var graphemes: text.Graphemes = .init(editor.bytes());
+        const line = editor.line_before(offset);
+        var graphemes: text.Graphemes = .init(editor.bytes()[line..]);
         while (graphemes.next()) |grapheme| {
-            if (grapheme.offset >= offset) return grapheme.offset;
+            if (line + grapheme.offset >= offset) return line + grapheme.offset;
         }
         return editor.size;
     }
@@ -240,35 +250,44 @@ pub const Editor = struct {
     }
 
     fn boundary_before(editor: *const Editor, offset: u32) u32 {
-        var before: u32 = 0;
-        var graphemes: text.Graphemes = .init(editor.bytes());
+        const line = editor.line_before(offset);
+        var before = line;
+        var graphemes: text.Graphemes = .init(editor.bytes()[line..]);
         while (graphemes.next()) |grapheme| {
-            if (grapheme.offset >= offset) break;
-            before = grapheme.offset;
+            if (line + grapheme.offset >= offset) break;
+            before = line + grapheme.offset;
         }
         return before;
     }
 
     /// The end of the next word, past spaces and signs.
     fn word_after(editor: *const Editor, offset: u32) u32 {
-        var words: text.Words = .init(editor.bytes());
+        const line = editor.line_before(offset);
+        var words: text.Words = .init(editor.bytes()[line..]);
         while (words.next()) |word| {
-            const end = word.offset + word.size;
-            if (end > offset and is_word(editor.room[word.offset..end])) return end;
+            const start = line + word.offset;
+            const end = start + word.size;
+            if (end > offset and is_word(editor.room[start..end])) return end;
         }
         return editor.size;
     }
 
     /// The start of the word before, past spaces and signs.
     fn word_before(editor: *const Editor, offset: u32) u32 {
-        var before: u32 = 0;
-        var words: text.Words = .init(editor.bytes());
-        while (words.next()) |word| {
-            if (word.offset >= offset) break;
-            const end = word.offset + word.size;
-            if (is_word(editor.room[word.offset..end])) before = word.offset;
+        var line = editor.line_before(offset);
+        while (true) {
+            var before: ?u32 = null;
+            var words: text.Words = .init(editor.bytes()[line..]);
+            while (words.next()) |word| {
+                const start = line + word.offset;
+                if (start >= offset) break;
+                if (is_word(editor.room[start .. start + word.size])) before = start;
+            }
+            if (before) |found| return found;
+            if (line == 0) return 0;
+            // Only spaces and signs up to here.
+            line = editor.line_before(line);
         }
-        return before;
     }
 };
 
@@ -460,6 +479,46 @@ test "editor: whatever is done, the text is good and the cursor is between two c
             try testing.expectEqual(editor.cursor, editor.boundary_from(editor.cursor));
             try testing.expect(editor.anchor <= editor.size);
             try testing.expectEqual(editor.anchor, editor.boundary_from(editor.anchor));
+        }
+    }
+}
+
+test "editor: starting at a line finds the same as starting at the start" {
+    const parts = [_][]const u8{
+        "a",        " ",       "\n",   "\n\n",
+        "👍🏽",
+        "🇩🇴",
+        "\u{200d}", "\u{301}", "word", ", ",
+        "漢",
+        "\t",
+    };
+    for (0..200) |seed| {
+        var prng: stdx.Prng = .init(seed);
+        var room: [64]u8 = undefined;
+        var editor: Editor = .{ .room = &room, .has_lines = true };
+        for (0..30) |_| editor.insert(parts[prng.below(parts.len)]) catch break;
+        for (0..editor.size + 1) |place| {
+            const offset: u32 = @intCast(place);
+            var from = editor.size;
+            var before: u32 = 0;
+            var graphemes: text.Graphemes = .init(editor.bytes());
+            while (graphemes.next()) |grapheme| {
+                if (grapheme.offset < offset) before = grapheme.offset;
+                if (grapheme.offset >= offset) from = @min(from, grapheme.offset);
+            }
+            try testing.expectEqual(from, editor.boundary_from(offset));
+            try testing.expectEqual(before, editor.boundary_before(offset));
+            var word_from = editor.size;
+            var word_back: u32 = 0;
+            var words: text.Words = .init(editor.bytes());
+            while (words.next()) |word| {
+                const end = word.offset + word.size;
+                if (!is_word(editor.room[word.offset..end])) continue;
+                if (word.offset < offset) word_back = word.offset;
+                if (end > offset) word_from = @min(word_from, end);
+            }
+            try testing.expectEqual(word_from, editor.word_after(offset));
+            try testing.expectEqual(word_back, editor.word_before(offset));
         }
     }
 }

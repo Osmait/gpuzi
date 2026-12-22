@@ -121,6 +121,9 @@ const examples_all = [_]struct { name: []const u8, root: []const u8, help: []con
     },
 };
 
+/// It is also a check.
+const measure_long = "measure-long";
+
 const measurements_all = [_]struct { name: []const u8, root: []const u8, help: []const u8 }{
     .{
         .name = "measure-rows",
@@ -151,6 +154,11 @@ const measurements_all = [_]struct { name: []const u8, root: []const u8, help: [
         .name = "measure-chat",
         .root = "tools/measure_chat.zig",
         .help = "Time a chat with 100,000 messages, photos and a chart",
+    },
+    .{
+        .name = measure_long,
+        .root = "tools/measure_long.zig",
+        .help = "Time a letter in a text of 2,000 lines, and a line of 4,096 points",
     },
     .{
         .name = "measure-unicode",
@@ -816,6 +824,7 @@ const Harness = struct {
         // PngSuite, read again whenever a file there changes (ADR 0040).
         check.addDirectoryArg(b.path("tests/png_suite"));
         check.addDirectoryArg(b.path("tests/photos"));
+        check.addDirectoryArg(b.path("tests/profiles"));
         check.addArg("--ledger");
         harness.record(check.addOutputFileArg("images"));
         b.step("images", "Read image files of every kind, damaged ones and PngSuite")
@@ -1275,6 +1284,13 @@ const Harness = struct {
                 .module = harness.create_public(.fast, imports),
             }});
             module.addImport("chat", chat);
+            const notes = harness.create_module(b.path("examples/notes_view.zig"), .fast, &.{.{
+                .name = "gpuzi",
+                .module = harness.create_public(.fast, imports),
+            }});
+            module.addImport("notes", notes);
+            const ledger = harness.create_module(b.path("tools/ledger.zig"), .fast, &.{});
+            module.addImport("ledger", ledger);
             const measure = b.addExecutable(.{ .name = tool.name, .root_module = module });
             // Only looked at, not written: nobody runs these for months.
             const looked_at = b.addExecutable(.{ .name = tool.name, .root_module = module });
@@ -1283,6 +1299,11 @@ const Harness = struct {
             run.has_side_effects = true;
             run.addPassthruArgs();
             b.step(tool.name, tool.help).dependOn(&run.step);
+            if (!std.mem.eql(u8, tool.name, measure_long)) continue;
+            // The only one with limits that a computer can tell by itself.
+            const check = run_here(b, measure);
+            check.addArg("--ledger");
+            harness.record(check.addOutputFileArg("measure-long"));
         }
     }
 

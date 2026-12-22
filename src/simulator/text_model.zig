@@ -186,9 +186,13 @@ fn widest_of(text: core.Text, lines: Lines) f32 {
 }
 
 pub fn height(text: core.Text, width: f32) f32 {
-    var total: f32 = 0;
     const lines = lines_of(text, width);
-    for (lines.slice()) |line| total += height_of(text, line);
+    return scales_of(text, lines.slice()) * (text.style.line_height * text.style.size);
+}
+
+fn scales_of(text: core.Text, lines: []const Line) f32 {
+    var total: f32 = 0;
+    for (lines) |line| total += line.scale(text);
     return total;
 }
 
@@ -211,9 +215,10 @@ pub fn place(text: core.Text, lines: *const Lines, index: usize, box: [3]f32) Pl
     const size = text.style.size;
     const line = lines.list[index];
     const line_height = height_of(text, line);
-    var top = box[1];
-    // Added one by one, as whoever goes down line by line does: a product rounds in another way.
-    for (lines.slice()[0..index]) |before| top += height_of(text, before);
+    // How many usual lines there are above, and only then how tall they are: rounded in the same
+    // way whether somebody goes line by line or passes over many of them.
+    const top = box[1] + scales_of(text, lines.slice()[0..index]) *
+        (text.style.line_height * text.style.size);
     const cut = cut_of(text, line, box[2]);
     const seen: Line = .{ .first = line.first, .end = cut orelse line.end };
     const more: f32 = if (cut != null) advance else 0;

@@ -1082,10 +1082,22 @@ pub const Picture = struct {
         const width = @max(0, bounds[2] - padding.left - padding.right);
         const height = @max(0, bounds[3] - padding.top - padding.bottom);
         if (width == 0 or height == 0) return;
+        // The top left corner is the only one that some element has by itself.
+        const said = if (element.paint) |its| its.corners else null;
+        const others = if (said == null) element.radius else 0;
+        const first = if (said) |each| each.top_left else element.radius;
+        const most = @min(bounds[2], bounds[3]) / 2;
+        const left = padding.left;
+        const right = padding.right;
         picture.add_in(clip, .{ x, y, x + width, y + height }, .{
             .bounds = .{ x, y, width, height },
             .clip = undefined,
-            .parameters = @splat(0),
+            .parameters = .{
+                @max(0, @min(first, most) - @max(left, padding.top)),
+                @max(0, @min(others, most) - @max(right, padding.top)),
+                @max(0, @min(others, most) - @max(right, padding.bottom)),
+                @max(0, @min(others, most) - @max(left, padding.bottom)),
+            },
             .color = faded(.{ .red = 255, .green = 255, .blue = 255, .alpha = 255 }, opacity),
             .border_color = .transparent,
             .kind = .named_image,

@@ -44,7 +44,7 @@ What building it showed, measured on 2026-12-21 in ReleaseFast, without a screen
 - With 2,048 notes, an arrow in the list takes 0.64 ms with its frame, and a step of the wheel 0.59 ms for
   two frames.
 - A note of 2,000 lines, 67 KB with 2,000 parts, is late: an arrow takes 4.1 ms and a letter 20 ms, because
-  all of it is shaped again. ADR 0050 leaves that for phase 11.
+  all of it is shaped again. ADR 0050 left that for later (ADR 0067).
 - Before measuring, an arrow in that note took 19 ms: each line looked for its parts from the first one. Now
   each walk goes on from where it was.
 - A window that scrolled to show the caret drew for ever, and so did one that changed and changed back

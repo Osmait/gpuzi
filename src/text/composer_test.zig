@@ -264,3 +264,15 @@ test "composer: a letter with two thousand marks is cut, and not refused" {
     const glyphs = case.compose(&text);
     try expect(glyphs.len >= 1 and glyphs.len <= 2_001);
 }
+
+test "composer: a line ends after what separates two paragraphs of a text in sections" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    for ([_][]const u8{ "\n", "\r", "\r\n", "\u{85}", "\u{2029}" }) |separator| {
+        var room: [8]u8 = undefined;
+        const glyphs = case.compose(try std.fmt.bufPrint(&room, "a{s}b", .{separator}));
+        try expect(glyphs[glyphs.len - 2].flags.must_end);
+        try expect(!glyphs[0].flags.must_end);
+    }
+}

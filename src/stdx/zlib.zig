@@ -20,6 +20,20 @@ pub fn inflate(compressed: []const u8, window: []u8, out: []u8) error{Damaged}!v
     if (read != 0) return error.Damaged;
 }
 
+/// Of something that does not say how large it is. Returns what it was, which is in `out`.
+pub fn inflate_into(
+    compressed: []const u8,
+    window: []u8,
+    out: []u8,
+) error{ Damaged, NoRoom }![]const u8 {
+    assert(window.len >= window_size);
+    var input: std.Io.Reader = .fixed(compressed);
+    var decompress: flate.Decompress = .init(&input, .zlib, window[0..window_size]);
+    const size = decompress.reader.readSliceShort(out) catch return error.Damaged;
+    if (size == out.len) return error.NoRoom;
+    return out[0..size];
+}
+
 /// The other way, without asking for memory: quickly, and not as small as it could be. What it
 /// returns is in `out`, which has to be larger than 8 bytes.
 pub fn deflate_into(bytes: []const u8, window: []u8, out: []u8) error{NoRoom}![]const u8 {

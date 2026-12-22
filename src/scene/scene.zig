@@ -5,6 +5,7 @@ const stdx = @import("stdx");
 const assert = stdx.assert;
 
 /// Reads PNG files into pixels, with no memory of its own.
+pub const color_profile = @import("color_profile.zig");
 pub const png = @import("png.zig");
 
 /// Pictures of JPEG, WebP and GIF files, and those that move.
@@ -85,6 +86,15 @@ pub const Corners = struct {
     top_right: f32 = 0,
     bottom_right: f32 = 0,
     bottom_left: f32 = 0,
+
+    pub fn all(radius: f32) Corners {
+        return .{
+            .top_left = radius,
+            .top_right = radius,
+            .bottom_right = radius,
+            .bottom_left = radius,
+        };
+    }
 
     fn array(corners: Corners) [4]f32 {
         return .{
@@ -170,6 +180,7 @@ pub const NamedImage = struct {
     name: u32,
     /// Of it only the alpha counts.
     color: Color = .{ .red = 255, .green = 255, .blue = 255, .alpha = 255 },
+    corners: Corners = .{},
 };
 
 pub const Kind = enum(u32) {
@@ -202,7 +213,8 @@ pub const Primitive = extern struct {
     /// nothing, turn and angle. Frame: radius, the widest side and turn. Letter and picture: the
     /// corner and the size in the atlas, in texels. Strip: the corner in the atlas, how far its
     /// first corner is from one color to the other, and how many texels each pixel goes ahead.
-    /// Named drawing: the box inside its padding, from the corner of its bounds.
+    /// Named drawing: the box inside its padding, from the corner of its bounds. Named image: the
+    /// radius of each corner, from the top left one and clockwise.
     parameters: [4]f32,
     color: Color,
     /// Gradient: the other color. Frame: left, top, right and bottom, as a part of the widest one.
@@ -468,7 +480,7 @@ pub const Scene = struct {
         try scene.add(.from(bounds), .{
             .bounds = .{ bounds.x, bounds.y, bounds.width, bounds.height },
             .clip = scene.current_clip(),
-            .parameters = @splat(0),
+            .parameters = image.corners.array(),
             .color = image.color,
             .border_color = .transparent,
             .kind = .named_image,
@@ -601,13 +613,7 @@ fn under(rectangle: Rectangle, sides: Sides) Rectangle {
         .width = @max(0, rectangle.bounds.width - left - right),
         .height = @max(0, rectangle.bounds.height - top - bottom),
     };
-    const radius = rectangle.radius;
-    const corners: Corners = rectangle.corners orelse .{
-        .top_left = radius,
-        .top_right = radius,
-        .bottom_right = radius,
-        .bottom_left = radius,
-    };
+    const corners: Corners = rectangle.corners orelse .all(rectangle.radius);
     result.corners = .{
         .top_left = @max(0, corners.top_left - @max(left, top)),
         .top_right = @max(0, corners.top_right - @max(right, top)),
@@ -727,6 +733,7 @@ test {
     _ = @import("jpeg_transform.zig");
     _ = svg;
     _ = strips;
+    _ = @import("straight.zig");
     _ = drawing;
 }
 

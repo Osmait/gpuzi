@@ -123,6 +123,10 @@ pub const buttons = [_]struct { command: Command, label: []const u8, svg: []cons
 /// The ones about notes come first, and then those about words.
 const buttons_of_notes = 2;
 
+/// How many pieces of a note look different: a bold word is three of them, with its marks. The ones
+/// after these look like the rest.
+const notes_parts_max = 8_192;
+
 /// How much the editor may hold. Everything is reserved at the start.
 pub const Room = struct { notes_max: u32 = 64, note_bytes_max: u32 = 16 << 10 };
 
@@ -146,7 +150,7 @@ pub fn options(room: Room) gpuzi.Ui.Options {
             // Beside the note, there are the rows of the list and the menus.
             .text_size = room.note_bytes_max + (32 << 10),
             .glyphs = room.note_bytes_max + (32 << 10),
-            .text_parts = 4_096,
+            .text_parts = notes_parts_max,
             .keys = 128,
         },
         .fonts = .{ .families = style.families },
@@ -459,7 +463,7 @@ fn create_area(
         .placeholder_color = quiet,
         .caret_color = theme.accent,
         .parts_of = &style.parts_of,
-        .parts_max = 4_096,
+        .parts_max = notes_parts_max,
         .box = .{
             .style = .{
                 .grow = 1,

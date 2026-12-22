@@ -64,6 +64,8 @@ pub const Written = struct {
     bytes: []const u8,
     family: u8 = 0,
     spans: []const Span = &.{},
+    /// Where the bytes start in the text that the spans are about.
+    base: u32 = 0,
 };
 
 const Look = struct { family: u8, scale: f32 = 1 };
@@ -169,7 +171,11 @@ pub const Composer = struct {
     ) error{GlyphsFull}!u32 {
         assert(written.bytes.len <= std.math.maxInt(u32));
         var writer: Writer = .{ .storage = storage };
-        var looks: Looks = .{ .plain = .{ .family = written.family }, .spans = written.spans };
+        var looks: Looks = .{
+            .plain = .{ .family = written.family },
+            .spans = written.spans,
+            .base = written.base,
+        };
         var rest = written.bytes;
         while (rest.len > 0) {
             const paragraph = composer.next_paragraph(rest);

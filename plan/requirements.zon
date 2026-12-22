@@ -472,21 +472,14 @@
         } } },
 
         // What is not right yet, for after the tools (ADR 0062).
-        .{ .id = "V1", .verification = .{ .pending = .{
-            .phase = 12,
-            .checks = .{"measure.a_long_line"},
-        } } },
-        .{ .id = "V2", .verification = .{ .pending = .{
-            .phase = 12,
-            .checks = .{"golden.photos_round_and_larger"},
-        } } },
-        .{ .id = "V3", .verification = .{ .pending = .{
-            .phase = 12,
-            .checks = .{"images.profiles"},
-        } } },
-        .{ .id = "V4", .verification = .{ .pending = .{
-            .phase = 12,
-            .checks = .{"measure.a_long_text"},
+        .{ .id = "V1", .verification = .{ .automatic = .{"measure.a_long_line"} } },
+        .{ .id = "V2", .verification = .{ .automatic = .{"golden.photos_round_and_larger"} } },
+        .{ .id = "V3", .verification = .{ .automatic = .{"images.profiles"} } },
+        .{ .id = "V4", .verification = .{ .automatic = .{
+            "measure.a_long_text",
+            "simulation.sections.answer_as_one_text",
+            "simulation.sections.few_letters_are_composed",
+            "simulation.sections.look_as_one_text",
         } } },
 
         // The open-source project.

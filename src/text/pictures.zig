@@ -25,9 +25,9 @@ pub const Target = struct {
     pub const Part = struct { x: u32, y: u32, width: u32, height: u32 };
 };
 
-/// Each pixel is the average of the part of the source that it covers. That is right to make a
-/// picture smaller, which is what happens: fonts have them larger than a text. Made larger, it
-/// shows its squares.
+/// Each pixel is the average of the part of the source that it covers. Of a picture that is made
+/// larger, it covers as much as one pixel of the source around its middle, so that it goes from
+/// one to the next in a straight line and does not show its squares.
 pub fn resize(source: Source, target: Target) void {
     assert(source.width > 0);
     assert(source.height > 0);
@@ -57,9 +57,12 @@ pub fn resize(source: Source, target: Target) void {
 const Span = struct { from: f32, to: f32 };
 
 fn covered(index: u32, count_target: u32, count_source: u32) Span {
-    const step = @as(f32, @floatFromInt(count_source)) / @as(f32, @floatFromInt(count_target));
+    const end: f32 = @floatFromInt(count_source);
+    const step = end / @as(f32, @floatFromInt(count_target));
     const from = @as(f32, @floatFromInt(index)) * step;
-    return .{ .from = from, .to = @min(from + step, @as(f32, @floatFromInt(count_source))) };
+    if (count_target <= count_source) return .{ .from = from, .to = @min(from + step, end) };
+    const middle = from + step / 2;
+    return .{ .from = @max(middle - 0.5, 0), .to = @min(middle + 0.5, end) };
 }
 
 const Color = @Vector(4, f32);
@@ -126,6 +129,21 @@ test "pictures: half the size is the average, and what is transparent gives no c
         .{ .pixels = &pixels, .width = 1, .height = 1 },
     );
     try std.testing.expectEqualSlices(u8, &.{ 75, 0, 0, 128 }, &pixels);
+}
+
+test "pictures: a larger one goes from each color to the next in a straight line" {
+    const bytes = [_]u8{ 0, 0, 0, 255, 80, 160, 240, 255 };
+    var pixels: [8 * 4]u8 = undefined;
+    resize(
+        .{ .bytes = &bytes, .pitch = 8, .width = 2, .height = 1, .order = .rgba },
+        .{ .pixels = &pixels, .width = 8, .height = 1 },
+    );
+    // Up to the middle of a pixel of the source there is nothing to go from.
+    const reds = [_]u8{ 0, 0, 10, 30, 50, 70, 80, 80 };
+    for (reds, 0..) |red, index| {
+        const expected = [4]u8{ red, 2 * red, 3 * red, 255 };
+        try std.testing.expectEqualSlices(u8, &expected, pixels[index * 4 ..][0..4]);
+    }
 }
 
 test "pictures: the parts of one are the same as the whole" {

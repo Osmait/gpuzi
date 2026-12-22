@@ -165,7 +165,7 @@ test "images: an svg is drawn at the size asked for, and takes no pixels" {
     try expect_equal([2]u32{ 20, 10 }, ui.images.size_of(image).?);
     try expect_equal(0, ui.images.pixels_used);
     for ([_]u32{ 2, 40, 256 }) |side| {
-        const drawn = ui.images.draw(image, .{ side, side }, null).?;
+        const drawn = ui.images.draw(image, .{ side, side }, null, null).?;
         const row = drawn.pixels[(side - 1) * side * 4 ..];
         try std.testing.expectEqualSlices(u8, &.{ 128, 0, 0, 128 }, row[0..4]);
         try std.testing.expectEqualSlices(u8, &.{ 128, 0, 0, 128 }, row[side * 2 - 4 ..][0..4]);
@@ -199,17 +199,19 @@ test "images: one that is forgotten leaves its room, and its name is of nobody e
     try std.testing.expect(images.forget(greens));
     try std.testing.expect(!images.forget(greens));
     try expect_equal(null, images.size_of(greens));
-    try expect_equal(null, images.draw(greens, .{ 1, 1 }, null));
+    try expect_equal(null, images.draw(greens, .{ 1, 1 }, null, null));
     try expect_equal(null, images.encode(greens));
     const whites = try ui.load_pixels(&@as([16]u8, @splat(255)), 4, 1);
     try std.testing.expect(whites != greens);
     try expect_equal(null, images.size_of(greens));
     try expect_equal([2]u32{ 4, 1 }, images.size_of(whites).?);
     // The others are what they were, wherever they are now.
-    try expect_equal([4]u8{ 255, 0, 0, 255 }, images.draw(red, .{ 1, 1 }, null).?.pixels[0..4].*);
-    try expect_equal([4]u8{ 0, 0, 255, 255 }, images.draw(blue, .{ 1, 1 }, null).?.pixels[0..4].*);
+    const as_red = images.draw(red, .{ 1, 1 }, null, null).?.pixels[0..4].*;
+    try expect_equal([4]u8{ 255, 0, 0, 255 }, as_red);
+    const as_blue = images.draw(blue, .{ 1, 1 }, null, null).?.pixels[0..4].*;
+    try expect_equal([4]u8{ 0, 0, 255, 255 }, as_blue);
     const white: [4]u8 = @splat(255);
-    try expect_equal(white, images.draw(whites, .{ 1, 1 }, null).?.pixels[0..4].*);
+    try expect_equal(white, images.draw(whites, .{ 1, 1 }, null, null).?.pixels[0..4].*);
 }
 
 fn draws(app: *HeadlessApp, ui: *Ui, time_ns: u64) ![]const scene.Primitive {
@@ -300,7 +302,7 @@ test "images: one that moves goes on at its time, and only while it is seen" {
     }) |step| {
         const time_ns = @max(step.time_ns, app.queue.time_last_ns);
         _ = try draws(&app, &ui, time_ns);
-        try expect_equal(step.color, ui.images.draw(image, .{ 1, 1 }, null).?.pixels[0..4].*);
+        try expect_equal(step.color, ui.images.draw(image, .{ 1, 1 }, null, null).?.pixels[0..4].*);
         try expect_equal(step.due_ns, view.timers.?.deadline(view.context));
     }
     // So late that it starts to count again.
@@ -332,4 +334,51 @@ test "images: a damaged photo is refused, and leaves the room as it was" {
     try std.testing.expectError(error.Damaged, ui.load_image("RIFF\x00\x00\x00\x00WEBPVP8 "));
     try expect_equal(0, ui.images.count);
     try expect_equal(0, ui.images.pixels_used);
+}
+
+test "images: a round corner is the same in one piece as in many" {
+    const gpa = std.testing.allocator;
+    var ui: Ui = try .init(gpa, .{
+        .entities = &.{.of(Picture, 1)},
+        .images = .{ .count_max = 1, .pixels_bytes_max = 4, .file_bytes_max = 64 },
+    });
+    defer ui.deinit(gpa);
+    const image = try ui.images.load_rgba(&.{ 255, 255, 255, 255 }, 1, 1);
+    const side = 40;
+    const radius = 12.5;
+    for ([_]bool{ false, true }) |is_right| for ([_]bool{ false, true }) |is_low| {
+        const whole = ui.images.draw(image, .{ side, side }, null, .{
+            .radius = radius,
+            .distance = .{ 0, 0 },
+            .is_right = is_right,
+            .is_low = is_low,
+        }).?;
+        var kept: [side * side * 4]u8 = undefined;
+        @memcpy(&kept, whole.pixels);
+        // The pixel of the corner is out of it, and the opposite one is not touched.
+        const across: u32 = if (is_right) side - 1 else 0;
+        const down: u32 = if (is_low) side - 1 else 0;
+        try expect_equal(0, kept[(down * side + across) * 4]);
+        try expect_equal(255, kept[((side - 1 - down) * side + side - 1 - across) * 4]);
+        var index: u32 = 0;
+        while (index < side * side) : (index += 1) {
+            const x = index % side;
+            const y = index / side;
+            const pixel = ui.images.draw(
+                image,
+                .{ side, side },
+                .{ .x = x, .y = y, .width = 1, .height = 1 },
+                .{
+                    .radius = radius,
+                    .distance = .{
+                        if (is_right) side - 1 - x else x,
+                        if (is_low) side - 1 - y else y,
+                    },
+                    .is_right = is_right,
+                    .is_low = is_low,
+                },
+            ).?;
+            try expect_equal(kept[index * 4 ..][0..4].*, pixel.pixels[0..4].*);
+        }
+    };
 }

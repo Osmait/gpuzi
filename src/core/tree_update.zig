@@ -11,6 +11,7 @@ const stdx = @import("stdx");
 const element_zig = @import("element.zig");
 const numbers = @import("numbers.zig");
 const text_zig = @import("text");
+const sections_zig = @import("sections.zig");
 const texts_zig = @import("texts.zig");
 const tree_zig = @import("tree.zig");
 const Builder = element_zig.Builder;
@@ -40,17 +41,26 @@ const Item = struct {
     anonymous: u32 = none,
     /// The last child linked so far.
     tail: u32 = none,
-    /// If the glyphs of its text are not the ones it had, they are here, among the new ones.
-    glyphs_first: u32 = 0,
+    /// If its text is not the one it had, what changes is here, among all the texts that change.
+    changed: u32 = none,
     /// Together, because there is one item for each element of the frame.
     rest: packed struct(u32) {
-        glyphs_count: u29 = 0,
+        _: u29 = 0,
         /// The old children with an identity are in the table, because the order changed.
         is_indexed: bool = false,
         needs_layout: bool = false,
         /// The glyphs of its text are the ones it had.
         keeps_text: bool = false,
     } = .{},
+};
+
+/// A text that is not the one that its element had.
+const ChangedText = struct {
+    /// Its new sections, among all the new ones.
+    first: u32,
+    count: u32,
+    /// How many of the ones it had stay, at its start and at its end.
+    kept: [2]u32,
 };
 
 /// One view described in this frame.
@@ -97,6 +107,11 @@ pub const Update = struct {
     /// Of the text that is being prepared.
     spans: []text_zig.Span,
     glyphs_count: u32 = 0,
+    /// Each one has some of those glyphs.
+    sections: []sections_zig.New,
+    sections_count: u32 = 0,
+    changed: []ChangedText,
+    changed_count: u32 = 0,
     /// What freeing the above gives back.
     closing: Amounts = .{},
     /// What must be free when `commit` ends, so that a wrong count does not go unnoticed.
@@ -166,6 +181,10 @@ pub const Update = struct {
         const glyphs = try allocator.alloc(text_zig.Glyph, limits.glyphs);
         errdefer allocator.free(glyphs);
         const spans = try allocator.alloc(text_zig.Span, limits.text_parts);
+        errdefer allocator.free(spans);
+        const sections_max = text_zig.blocks_for(limits.glyphs);
+        const sections = try allocator.alloc(sections_zig.New, sections_max);
+        errdefer allocator.free(sections);
         return .{
             .builder = builder,
             .items = items,
@@ -177,6 +196,8 @@ pub const Update = struct {
             .table = table,
             .glyphs = glyphs,
             .spans = spans,
+            .sections = sections,
+            .changed = try allocator.alloc(ChangedText, limits.texts),
         };
     }
 
@@ -191,6 +212,8 @@ pub const Update = struct {
         update.table.deinit(allocator);
         allocator.free(update.glyphs);
         allocator.free(update.spans);
+        allocator.free(update.sections);
+        allocator.free(update.changed);
         update.* = undefined;
     }
 
@@ -244,6 +267,8 @@ pub const Update = struct {
         update.forgotten_count = 0;
         update.closing = .{};
         update.glyphs_count = 0;
+        update.sections_count = 0;
+        update.changed_count = 0;
         update.text_maker = options.text_maker;
         update.epoch += 1;
 
@@ -294,39 +319,97 @@ pub const Update = struct {
                     if (item.rest.keeps_text) continue;
                 }
                 update.closing.texts += 1;
-                update.closing.text_blocks += tree.texts.blocks_of(slot);
             }
-            const text = written orelse continue;
-            const maker = update.text_maker orelse @panic("a text was described without fonts");
-            const room = update.glyphs[update.glyphs_count..];
+            const text = written orelse {
+                if (slot != none) update.closing.text_blocks += tree.texts.blocks_of(slot);
+                continue;
+            };
             const composed = update.composed_of(text);
-            item.glyphs_first = update.glyphs_count;
-            const count = maker.compose(maker.context, composed, room) catch
+            var kept: sections_zig.Kept = .{ .to = @intCast(text.bytes.len) };
+            if (slot != none) kept = tree.texts.kept_in(slot, composed);
+            update.closing.text_blocks += kept.blocks_released;
+            if (update.changed_count == update.changed.len) {
+                return update.refuse_full(view.handle, .{
+                    .pool = .texts,
+                    .capacity = @intCast(update.changed.len),
+                    .requested = @intCast(update.changed.len + 1),
+                });
+            }
+            const first = update.sections_count;
+            const size_min = tree.texts.section_size_min;
+            update.compose_sections(composed, kept, size_min) catch
                 return update.refuse_full(view.handle, .{
                     .pool = .glyphs,
                     .capacity = @intCast(update.glyphs.len),
                     .requested = @intCast(update.glyphs.len + 1),
                 });
-            assert(count <= room.len);
-            item.rest.glyphs_count = @intCast(count);
-            update.glyphs_count += count;
+            item.changed = update.changed_count;
+            update.changed_count += 1;
+            update.changed[item.changed] = .{
+                .first = first,
+                .count = update.sections_count - first,
+                .kept = .{ kept.start, kept.end },
+            };
         }
+    }
+
+    /// The glyphs of the bytes that no section has.
+    fn compose_sections(
+        update: *Update,
+        written: text_zig.Written,
+        kept: sections_zig.Kept,
+        size_min: u32,
+    ) error{GlyphsFull}!void {
+        const maker = update.text_maker orelse @panic("a text was described without fonts");
+        var start = kept.from;
+        while (start < kept.to) {
+            const end = sections_zig.end_of(written.bytes, start, kept.to, size_min);
+            const room = update.glyphs[update.glyphs_count..];
+            const count = try maker.compose(maker.context, .{
+                .bytes = written.bytes[start..end],
+                .family = written.family,
+                .spans = sections_zig.spans_in(written.spans, start, end),
+                .base = start,
+            }, room);
+            // Then there are never more sections than blocks of glyphs.
+            assert(count > 0 and count <= room.len);
+            if (update.sections_count == update.sections.len) return error.GlyphsFull;
+            update.sections[update.sections_count] = .{
+                .key = sections_zig.key_of(written, start, end),
+                .size = end - start,
+                .glyphs_first = update.glyphs_count,
+                .glyphs_count = count,
+            };
+            update.sections_count += 1;
+            update.glyphs_count += count;
+            start = end;
+        }
+    }
+
+    fn sections_of(update: *const Update, item: *const Item) []const sections_zig.New {
+        const changed = &update.changed[item.changed];
+        return update.sections[changed.first..][0..changed.count];
     }
 
     /// Only what changes the glyphs.
     fn composed_of(update: *Update, text: texts_zig.Text) text_zig.Written {
         const family = text.style.family;
-        // There are as many spans as parts may be described.
-        for (text.parts, update.spans[0..text.parts.len]) |part, *span| span.* = .{
-            .start = part.start,
-            .end = part.end,
-            .family = part.family orelse family,
-            .scale = part.scale,
-        };
+        var count: u32 = 0;
+        for (text.parts) |*part| {
+            if (!part.is_shaped_apart()) continue;
+            // There are as many spans as parts may be described.
+            update.spans[count] = .{
+                .start = part.start,
+                .end = part.end,
+                .family = part.family orelse family,
+                .scale = part.scale,
+            };
+            count += 1;
+        }
         return .{
             .bytes = text.bytes,
             .family = family,
-            .spans = update.spans[0..text.parts.len],
+            .spans = update.spans[0..count],
         };
     }
 
@@ -791,7 +874,9 @@ pub const Update = struct {
                 update.expected.text_parts += @intCast(text.parts.len);
                 if (item.rest.keeps_text) continue;
                 update.expected.texts += 1;
-                update.expected.text_blocks += text_zig.blocks_for(item.rest.glyphs_count);
+                for (update.sections_of(&item)) |section| {
+                    update.expected.text_blocks += text_zig.blocks_for(section.glyphs_count);
+                }
             }
             try update.fit(tree, view.handle, .texts);
             try update.fit(tree, view.handle, .text_blocks);
@@ -893,12 +978,17 @@ pub const Update = struct {
                 drawing.* = none;
             }
         }
-        for (update.items[view.first..][0..view.count]) |*item| {
+        for (elements, update.items[view.first..][0..view.count]) |element, *item| {
             if (item.node == none) continue;
             const slot = &tree.nodes.items(.text)[item.node];
             if (slot.* == none) continue;
             if (item.rest.keeps_text) {
                 tree.texts.release_parts(slot.*);
+                continue;
+            }
+            if (element.element.text != null) {
+                const kept = update.changed[item.changed].kept;
+                tree.texts.cut(slot.*, kept[0], kept[1]);
                 continue;
             }
             tree.texts.release(slot.*);
@@ -920,13 +1010,14 @@ pub const Update = struct {
             if (tree.texts.restyle(slot.*, text, ellipsis)) item.rest.needs_layout = true;
             return;
         }
-        assert(slot.* == none);
-        slot.* = tree.texts.add(.{
+        const new: texts_zig.Texts.New = .{
             .written = text,
-            .glyphs = update.glyphs[item.glyphs_first..][0..item.rest.glyphs_count],
+            .sections = update.sections_of(item),
+            .glyphs = update.glyphs,
             .measures = maker.measures(maker.context, family),
             .ellipsis = ellipsis,
-        });
+        };
+        if (slot.* == none) slot.* = tree.texts.add(new) else tree.texts.fill(slot.*, new);
         item.rest.needs_layout = true;
     }
 

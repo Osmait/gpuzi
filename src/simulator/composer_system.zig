@@ -191,15 +191,15 @@ pub const ComposerSystem = struct {
             size += write(system.bytes[size..], &prng, index + 1 < written.parts);
             const part = system.bytes[start..size];
             const spans = system.write_spans(part.len, &prng);
-            const part_glyphs = try system.composer.compose(
-                .{ .bytes = part, .spans = spans },
-                system.others[count..],
-            );
-            // From here on, where they are in the whole text.
+            // Where they are in the whole text.
             for (spans) |*span| {
                 span.start += start;
                 span.end += start;
             }
+            const part_glyphs = try system.composer.compose(
+                .{ .bytes = part, .spans = spans, .base = start },
+                system.others[count..],
+            );
             try system.check_lines(part, system.others[count..][0..part_glyphs]);
             count += part_glyphs;
         }

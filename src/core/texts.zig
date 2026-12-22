@@ -9,6 +9,11 @@ const text = @import("text");
 const Handler = @import("handler.zig").Handler;
 const Limits = @import("limits.zig").Limits;
 const Slots = @import("tree.zig").Slots;
+const sections_zig = @import("sections.zig");
+const Measured = sections_zig.Measured;
+const Section = sections_zig.Section;
+const Sections = sections_zig.Sections;
+const SectionStore = sections_zig.SectionStore;
 const assert = stdx.assert;
 const none = layout.none;
 
@@ -48,7 +53,7 @@ pub const Text = struct {
         /// Its letters are clicked apart from the rest of the text, and the pointer shows it.
         on_click: ?Handler = null,
 
-        fn is_shaped_apart(part: *const Part) bool {
+        pub fn is_shaped_apart(part: *const Part) bool {
             return part.family != null or part.scale != 1;
         }
     };
@@ -132,8 +137,10 @@ const Entry = struct {
     marks: Text.Marks,
     /// How far to the left it is painted to show the caret.
     shift: f32 = 0,
-    chain: text.Chain,
-    widths: text.Widths,
+    sections: Sections = .{},
+    /// While it changes: the last section that stays before the new ones.
+    gap: u32 = none,
+    widths: text.Widths = .{ .min = 0, .max = 0, .lines = 0 },
     measures: text.Measures,
     parts: PartChain = .{},
     /// Some line may have another height.
@@ -296,6 +303,9 @@ pub const Texts = struct {
     slots: Slots,
     parts: PartStore,
     glyphs: text.GlyphStore,
+    sections: SectionStore,
+    /// See `sections.zig`.
+    section_size_min: u32 = sections_zig.size_min_default,
     /// One line, while its glyphs are put in order.
     line: *[text.line_glyphs_max]text.Glyph,
     /// And its letters, while their places are looked at.
@@ -310,6 +320,8 @@ pub const Texts = struct {
         errdefer allocator.free(slots.free);
         var glyphs: text.GlyphStore = try .init(allocator, limits.glyphs);
         errdefer glyphs.deinit(allocator);
+        var sections: SectionStore = try .init(allocator, @intCast(glyphs.blocks.len));
+        errdefer sections.deinit(allocator);
         var parts: PartStore = try .init(allocator, limits.text_parts);
         errdefer parts.deinit(allocator);
         const line = try allocator.create([text.line_glyphs_max]text.Glyph);
@@ -319,6 +331,7 @@ pub const Texts = struct {
             .slots = slots,
             .parts = parts,
             .glyphs = glyphs,
+            .sections = sections,
             .line = line,
             .letters = try allocator.create(text.LettersStorage),
         };
@@ -329,6 +342,7 @@ pub const Texts = struct {
         allocator.free(texts.slots.free);
         texts.parts.deinit(allocator);
         texts.glyphs.deinit(allocator);
+        texts.sections.deinit(allocator);
         allocator.destroy(texts.line);
         allocator.destroy(texts.letters);
         texts.* = undefined;
@@ -339,7 +353,7 @@ pub const Texts = struct {
     }
 
     pub fn blocks_of(texts: *const Texts, slot: u32) u32 {
-        return text.blocks_for(texts.entries[slot].chain.count);
+        return texts.entries[slot].sections.blocks;
     }
 
     pub fn parts_of(texts: *const Texts, slot: u32) u32 {
@@ -360,6 +374,8 @@ pub const Texts = struct {
 
     pub const New = struct {
         written: Text,
+        sections: []const sections_zig.New,
+        /// Of all the sections that are new in this frame.
         glyphs: []const text.Glyph,
         measures: text.Measures,
         /// Only for a text that asks for it.
@@ -369,19 +385,71 @@ pub const Texts = struct {
     /// Whoever calls has counted before that there is room.
     pub fn add(texts: *Texts, new: New) u32 {
         const slot = texts.slots.acquire();
-        const chain = texts.glyphs.add(new.glyphs);
+        texts.entries[slot].sections = .{};
+        texts.entries[slot].gap = none;
+        texts.fill(slot, new);
+        return slot;
+    }
+
+    /// Which sections of a text stay when it becomes this one.
+    pub fn kept_in(texts: *const Texts, slot: u32, written: text.Written) sections_zig.Kept {
+        const sections = texts.entries[slot].sections;
+        return texts.sections.kept_in(sections, written, texts.section_size_min);
+    }
+
+    /// Takes out the sections between the first and the last ones that stay, and all the parts.
+    /// `fill` comes later, when everything that goes has gone.
+    pub fn cut(texts: *Texts, slot: u32, start: u32, end: u32) void {
+        texts.release_parts(slot);
+        const sections = &texts.entries[slot].sections;
+        const items = texts.sections.items;
+        var gap: u32 = none;
+        for (0..start) |_| gap = if (gap == none) sections.first else items[gap].after;
+        var after: u32 = none;
+        for (0..end) |_| after = if (after == none) sections.last else items[after].before;
+        texts.entries[slot].gap = gap;
+        var index = if (gap == none) sections.first else items[gap].after;
+        while (index != after) {
+            const next = items[index].after;
+            texts.glyphs.release(items[index].chain);
+            texts.sections.remove(sections, index);
+            index = next;
+        }
+    }
+
+    /// Puts the new sections where `cut` took out the old ones.
+    pub fn fill(texts: *Texts, slot: u32, new: New) void {
         const written = new.written;
+        var sections = texts.entries[slot].sections;
+        var before = texts.entries[slot].gap;
+        for (new.sections) |*section| {
+            const glyphs = new.glyphs[section.glyphs_first..][0..section.glyphs_count];
+            const chain = texts.glyphs.add(glyphs);
+            before = texts.sections.insert(&sections, before, .{
+                .key = section.key,
+                .size = section.size,
+                .chain = chain,
+                .widths = text.widths(texts.glyphs.cursor(chain)),
+                .is_right_to_left = glyphs[glyphs.len - 1].flags.is_right_to_left,
+            });
+        }
         texts.entries[slot] = .{
             .fingerprint = .of(written),
             .style = written.style,
             .marks = marks_of(written),
-            .chain = chain,
-            .widths = text.widths(texts.glyphs.cursor(chain)),
+            .sections = sections,
             .measures = new.measures,
             .ellipsis = new.ellipsis,
         };
+        const all = &texts.entries[slot].widths;
+        var index = sections.first;
+        while (index != none) : (index = texts.sections.items[index].after) {
+            const each = &texts.sections.items[index].widths;
+            all.min = @max(all.min, each.min);
+            all.max = @max(all.max, each.max);
+            all.lines += each.lines;
+        }
         texts.write_parts(slot, written.parts);
-        return slot;
     }
 
     fn write_parts(texts: *Texts, slot: u32, parts: []const Text.Part) void {
@@ -394,6 +462,16 @@ pub const Texts = struct {
             if (part.scale != 1) entry.has_scales = true;
             entry.scale_max = @max(entry.scale_max, part.scale);
         }
+        var walk = texts.parts.walk(entry.parts);
+        var place: u32 = 0;
+        var index = entry.sections.first;
+        while (index != none) {
+            const section = &texts.sections.items[index];
+            _ = walk.at(place);
+            section.part = walk.index;
+            place += section.size;
+            index = section.after;
+        }
     }
 
     /// Before `restyle`, once for every text that stays, so that they do not need room twice.
@@ -404,8 +482,7 @@ pub const Texts = struct {
     }
 
     pub fn release(texts: *Texts, slot: u32) void {
-        texts.release_parts(slot);
-        texts.glyphs.release(texts.entries[slot].chain);
+        texts.cut(slot, 0, 0);
         texts.slots.release(slot);
     }
 
@@ -438,17 +515,11 @@ pub const Texts = struct {
 
     pub fn height(texts: *const Texts, slot: u32, width: f32) f32 {
         const entry = &texts.entries[slot];
-        const limit = entry.limit(width);
-        if (entry.has_scales) {
-            const box: scene.Rect = .{ .x = 0, .y = 0, .width = width, .height = 0 };
-            return texts.height_of(slot, box);
-        }
         // Almost every text of an app has all the room that it wants.
-        const count = if (entry.widths.have_room(limit))
-            entry.widths.lines
-        else
-            text.count(texts.glyphs.cursor(entry.chain), limit);
-        return @as(f32, @floatFromInt(count)) * entry.line_height();
+        if (!entry.has_scales and entry.widths.have_room(entry.limit(width))) {
+            return @as(f32, @floatFromInt(entry.widths.lines)) * entry.line_height();
+        }
+        return texts.height_of(slot, .{ .x = 0, .y = 0, .width = width, .height = 0 });
     }
 
     /// Goes over the glyphs that may be seen, from the first line to the last one.
@@ -470,6 +541,7 @@ pub const Texts = struct {
         const size = texts.entries[slot].fingerprint.size;
         var found: Range = .{ .start = 0, .end = 0 };
         var rows = texts.rows_of(slot, box);
+        rows.pass_before(offset);
         while (rows.next()) |row| {
             found = .{ .start = row.line.offset, .end = rows.lines.offset };
             if (offset < found.end) return found;
@@ -483,10 +555,13 @@ pub const Texts = struct {
 
     fn rows_of(texts: *const Texts, slot: u32, box: scene.Rect) Rows {
         const entry = &texts.entries[slot];
+        const limit = entry.limit(box.width);
         return .{
+            .texts = texts,
             .entry = entry,
             .box = box,
-            .lines = .init(texts.glyphs.cursor(entry.chain), entry.limit(box.width)),
+            .lines = .init(texts.glyphs.cursor(.{}), limit),
+            .after = entry.sections.first,
             .parts = texts.parts.walk(entry.parts),
             .top = box.y,
         };
@@ -495,7 +570,7 @@ pub const Texts = struct {
     /// From the top of its box to the end of its last row.
     pub fn height_of(texts: *const Texts, slot: u32, box: scene.Rect) f32 {
         var rows = texts.rows_of(slot, box);
-        while (rows.next()) |_| {}
+        while (rows.ahead()) |section| rows.pass(section);
         return rows.top - box.y;
     }
 
@@ -507,13 +582,24 @@ pub const Texts = struct {
         if (!entry.has_scales) return y + @as(f32, @floatFromInt(count)) * usual;
         var rows = texts.rows_of(slot, box);
         var index: i32 = 0;
-        while (rows.next()) |row| : (index += 1) {
-            if (y < row.top + row.height) break;
+        while (rows.ahead()) |section| {
+            if (!(section.bottom <= y)) break;
+            index += @intCast(section.measured.lines);
+            rows.pass(section);
+        }
+        while (rows.next()) |_| : (index += 1) {
+            if (y < rows.top) break;
         }
         const wanted = index + count;
         if (wanted < 0) return box.y - usual / 2;
         rows = texts.rows_of(slot, box);
         index = 0;
+        while (rows.ahead()) |section| {
+            const lines: i32 = @intCast(section.measured.lines);
+            if (index + lines > wanted) break;
+            index += lines;
+            rows.pass(section);
+        }
         while (rows.next()) |row| : (index += 1) {
             if (index == wanted) return row.top + row.height / 2;
         }
@@ -535,6 +621,7 @@ pub const Texts = struct {
         var bottom = box.y;
         var end: u32 = 0;
         var rows = texts.rows_of(slot, box);
+        rows.pass_before(offset);
         while (rows.next()) |row| {
             if (row.line.offset > offset) break;
             last = row;
@@ -558,6 +645,15 @@ pub const Texts = struct {
 
     fn scale_at(texts: *const Texts, slot: u32, offset: u32) f32 {
         var parts = texts.walk_parts(slot);
+        var place: u32 = 0;
+        var index = texts.entries[slot].sections.first;
+        while (index != none) {
+            const section = &texts.sections.items[index];
+            if (place > offset) break;
+            parts.index = section.part;
+            place += section.size;
+            index = section.after;
+        }
         const found = parts.at(offset);
         return if (found == unstyled) 1 else texts.parts.parts[found].scale;
     }
@@ -575,9 +671,9 @@ pub const Texts = struct {
         var left: f32 = 0;
         var right: f32 = from + caret.width;
         var rows = texts.rows_of(slot, box);
-        while (rows.next()) |row| {
-            left = @min(left, row.left - box.x);
-            right = @max(right, row.left - box.x + row.line.width * entry.style.size);
+        while (rows.next_extent()) |extent| {
+            left = @min(left, extent[0]);
+            right = @max(right, extent[1]);
         }
         var shift = @max(entry.shift, from + caret.width - box.width);
         shift = @min(shift, from);
@@ -589,6 +685,24 @@ pub const Texts = struct {
     /// Where a part of the text is, piece by piece. Letters that go in two directions make several.
     pub fn pieces_in(texts: *Texts, slot: u32, box: scene.Rect, range: Text.Selection) Pieces {
         return .{ .texts = texts, .rows = texts.rows_of(slot, box), .range = range };
+    }
+
+    /// The parts of a text in the sections that may be seen, and the byte where those end.
+    pub const PartsSeen = struct { walk: PartWalk, end: u32 };
+
+    pub fn parts_in(texts: *const Texts, slot: u32, box: scene.Rect, clip: scene.Clip) PartsSeen {
+        const reach = texts.entries[slot].reach();
+        var rows = texts.rows_of(slot, box);
+        while (rows.ahead()) |section| {
+            if (!(section.bottom + reach <= clip.top)) break;
+            rows.pass(section);
+        }
+        const walk = rows.parts;
+        while (rows.ahead()) |section| {
+            if (rows.top - reach >= clip.bottom) break;
+            rows.pass(section);
+        }
+        return .{ .walk = walk, .end = rows.lines.offset };
     }
 
     /// Of the parts of the text, once `Pieces.turn_to` says which one. The spaces at the end of a
@@ -604,6 +718,10 @@ pub const Texts = struct {
         const entry = &texts.entries[slot];
         var rows = texts.rows_of(slot, box);
         var found: u32 = 0;
+        while (rows.ahead()) |section| {
+            if (section.is_last or !(section.bottom <= y)) break;
+            rows.pass(section);
+        }
         while (rows.next()) |row| {
             const letters = text.letters_of(row.line, texts.letters);
             found = row.line.offset;
@@ -653,25 +771,131 @@ const Row = struct {
     ellipsis: ?f32 = null,
 };
 
-/// Goes over the lines from the first one to the last one.
+/// Goes over the lines from the first one to the last one, or passes over whole sections of them.
 const Rows = struct {
+    texts: *const Texts,
     entry: *const Entry,
     box: scene.Rect,
+    /// Of the section that is open. Between two of them it has no more.
     lines: text.Lines,
+    /// The section that comes after it.
+    after: u32,
     parts: PartWalk,
     /// Of the next line.
     top: f32,
+    /// How far down that is, in times the height of a usual line: the sections that ended, and what
+    /// came of this one. They are added apart, so that passing over a section ends exactly where
+    /// going through its lines does.
+    above: f32 = 0,
+    inside: f32 = 0,
+
+    /// A section before any of its lines.
+    const Ahead = struct {
+        section: *const Section,
+        measured: Measured,
+        /// In bytes of the text.
+        end: u32,
+        bottom: f32,
+        is_last: bool,
+    };
+
+    /// The next section, if none is open.
+    fn ahead(rows: *const Rows) ?Ahead {
+        if (rows.lines.cursor.left > 0 or rows.after == none) return null;
+        const section = &rows.texts.sections.items[rows.after];
+        const measured = rows.measure(section);
+        return .{
+            .section = section,
+            .measured = measured,
+            .end = rows.lines.offset + section.size,
+            .bottom = rows.top_at(rows.above + measured.height),
+            .is_last = section.after == none,
+        };
+    }
+
+    fn pass(rows: *Rows, passed: Ahead) void {
+        rows.lines.offset = passed.end;
+        rows.after = passed.section.after;
+        rows.above += passed.measured.height;
+        rows.top = passed.bottom;
+        if (rows.after != none) rows.parts.index = rows.texts.sections.items[rows.after].part;
+    }
+
+    /// The sections that end at a byte or before it, but never the last one.
+    fn pass_before(rows: *Rows, offset: u32) void {
+        while (rows.ahead()) |section| {
+            if (section.is_last or section.end > offset) return;
+            rows.pass(section);
+        }
+    }
+
+    fn top_at(rows: *const Rows, height: f32) f32 {
+        return rows.box.y + height * rows.entry.line_height();
+    }
+
+    /// The section remembers it for the next time.
+    fn measure(rows: *const Rows, section: *Section) Measured {
+        const limit = rows.lines.width;
+        if (section.measured.limit == limit) return section.measured;
+        var measured: Measured = .{ .limit = limit };
+        const cursor = rows.texts.glyphs.cursor(section.chain);
+        if (!rows.entry.has_scales) {
+            const has_room = section.widths.have_room(limit);
+            measured.lines = if (has_room) section.widths.lines else text.count(cursor, limit);
+            measured.height = @floatFromInt(measured.lines);
+        } else {
+            var lines: text.Lines = .init(cursor, limit);
+            lines.offset = rows.lines.offset;
+            var parts = rows.parts;
+            while (lines.next()) |line| {
+                measured.lines += 1;
+                measured.height += parts.scale_in(line.offset, lines.offset);
+            }
+        }
+        section.measured = measured;
+        return measured;
+    }
+
+    /// Where the next line starts and ends, from the left of the box. A section with only one, as
+    /// they often are when nothing wraps, is not gone through.
+    fn next_extent(rows: *Rows) ?[2]f32 {
+        const size = rows.entry.style.size;
+        if (rows.ahead()) |each| if (each.section.widths.lines == 1) {
+            const width = each.section.widths.max;
+            const is_right_to_left = each.section.is_right_to_left;
+            const left = rows.entry.left_of(rows.box.width, width, is_right_to_left);
+            rows.pass(each);
+            return .{ left, left + width * size };
+        };
+        const row = rows.next() orelse return null;
+        const left = row.left - rows.box.x;
+        return .{ left, left + row.line.width * size };
+    }
+
+    fn open(rows: *Rows) bool {
+        if (rows.after == none) return false;
+        const section = &rows.texts.sections.items[rows.after];
+        rows.lines.cursor = rows.texts.glyphs.cursor(section.chain);
+        rows.after = section.after;
+        return true;
+    }
 
     fn next(rows: *Rows) ?Row {
         const entry = rows.entry;
-        const line = rows.lines.next() orelse return null;
+        if (rows.lines.cursor.left == 0 and !rows.open()) return null;
+        const line = rows.lines.next().?;
         const scale = if (entry.has_scales)
             rows.parts.scale_in(line.offset, rows.lines.offset)
         else
             1;
         const top = rows.top;
         const height = entry.line_height() * scale;
-        rows.top += height;
+        rows.inside += scale;
+        rows.top = rows.top_at(rows.above + rows.inside);
+        if (rows.lines.cursor.left == 0) {
+            rows.above += rows.inside;
+            rows.inside = 0;
+        }
         var row: Row = .{
             .line = line,
             .left = undefined,
@@ -723,6 +947,10 @@ pub const Pieces = struct {
             if (pieces.letters.len == 0) {
                 // The next line starts there, and a later part may be in this one.
                 if (pieces.rows.lines.offset >= range.end) return null;
+                while (pieces.rows.ahead()) |section| {
+                    if (section.end > range.start) break;
+                    pieces.rows.pass(section);
+                }
                 pieces.row = pieces.rows.next() orelse return null;
                 pieces.row_letters = &.{};
                 // Its letters are only worked out if some are in the range.
@@ -852,6 +1080,11 @@ pub const Seen = struct {
         // Letters may leave a line that is low for them. Lines go downwards, so after one that is
         // below, nothing can be seen either.
         const reach = entry.reach();
+        while (seen.rows.ahead()) |section| {
+            if (!(section.bottom + reach <= seen.clip.top)) break;
+            seen.rows.pass(section);
+            seen.parts = seen.rows.parts;
+        }
         if (seen.rows.top - reach >= seen.clip.bottom) return false;
         const row = seen.rows.next() orelse return false;
         seen.row = row;

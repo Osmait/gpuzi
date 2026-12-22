@@ -15,6 +15,7 @@ const height_max = 44;
 const polygons_max = 3;
 const corners_max = 4;
 const points_max = 8;
+const more_max = 24;
 const parts = 4;
 /// How many pixels of a shape are worked out, because each one takes long.
 const samples = 8;
@@ -45,6 +46,8 @@ pub const StripsSystem = struct {
             join: drawing.Join,
             is_dashed: bool,
             is_closed: bool,
+            /// How many points there are between one corner and the next, nearly in line.
+            more: u32 = 0,
         },
     };
     pub const Options = struct {
@@ -66,6 +69,7 @@ pub const StripsSystem = struct {
         two_bands,
         sampled_inside_a_line,
         sampled_between_dashes,
+        points_nearly_in_line,
     };
 
     const Canvas = [height_max][width_max]u8;
@@ -128,6 +132,7 @@ pub const StripsSystem = struct {
             .join = @fromBackingInt(prng.below(3)),
             .is_dashed = prng.chance(40),
             .is_closed = prng.chance(30),
+            .more = if (prng.chance(40)) prng.between(1, more_max) else 0,
         } };
     }
 
@@ -137,7 +142,9 @@ pub const StripsSystem = struct {
             .fill => |*fill| if (fill.count == 1) return null else {
                 fill.count -= 1;
             },
-            .line => |*line| if (line.count == 1) return null else {
+            .line => |*line| if (line.more > 0) {
+                line.more /= 2;
+            } else if (line.count == 1) return null else {
                 line.count -= 1;
             },
         }
@@ -248,9 +255,22 @@ pub const StripsSystem = struct {
             random_between(prng, -4, high + 4),
         };
         var count = line.count;
-        var words: [200]u32 = undefined;
+        var words: [points_max * (more_max + 1) * 3 + 100]u32 = undefined;
         var writer: drawing.Writer = .{ .words = &words };
-        for (points[0..count]) |point| try writer.line(point);
+        // What a dash measures would change with them.
+        const jitter: f32 = if (line.is_dashed) 0 else 0.02;
+        for (points[0..count], 0..) |point, index| {
+            if (index > 0) for (1..line.more + 1) |step| {
+                const part = @as(f32, @floatFromInt(step)) / @as(f32, @floatFromInt(line.more + 1));
+                const on_it = between(points[index - 1], point, part);
+                try writer.line(.{
+                    on_it[0] + random_between(prng, -jitter, jitter),
+                    on_it[1] + random_between(prng, -jitter, jitter),
+                });
+                system.situations.getPtr(.points_nearly_in_line).* += 1;
+            };
+            try writer.line(point);
+        }
         const is_closed = line.is_closed and count > 2;
         if (is_closed) {
             try writer.close();

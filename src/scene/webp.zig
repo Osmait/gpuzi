@@ -19,6 +19,8 @@ pub const Header = struct {
     width: u32,
     height: u32,
     orientation: exif.Orientation = .upright,
+    /// What its colors are, inside the bytes of the file.
+    profile: ?[]const u8 = null,
     /// Null when it does not move.
     movement: ?Movement = null,
     /// The picture, or the first one of those that move.
@@ -88,6 +90,13 @@ pub fn read_header(bytes: []const u8) Error!Header {
     var header: Header = .{ .width = width, .height = height, .first = undefined };
     const orientation_flag = 0x08;
     if (flags & orientation_flag != 0) header.orientation = find_orientation(chunks);
+    const profile_flag = 0x20;
+    if (flags & profile_flag != 0) {
+        // It comes before any picture.
+        var following = chunks;
+        const chunk = try following.next() orelse return error.Damaged;
+        if (is_named(chunk, "ICCP")) header.profile = chunk.data;
+    }
     const movement_flag = 0x02;
     if (flags & movement_flag == 0) {
         header.first = try read_picture(&chunks);

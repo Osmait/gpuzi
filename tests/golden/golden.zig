@@ -74,6 +74,7 @@ pub fn main(init: std.process.Init) !void {
             "golden.svg",
             "golden.paths",
             "golden.photos",
+            "golden.photos_round_and_larger",
             "golden.gallery",
             "golden.notes",
             "golden.chat",

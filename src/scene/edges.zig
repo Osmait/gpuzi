@@ -6,6 +6,7 @@ const std = @import("std");
 const path = @import("svg_path.zig");
 const Matrix = path.Matrix;
 const Point = path.Point;
+const Straight = @import("straight.zig").Straight;
 
 /// How an open line ends.
 pub const Cap = enum(u32) { butt, round, square };
@@ -102,11 +103,18 @@ pub fn Edges(comptime Sink: type) type {
 
         /// Along both sides of the outline.
         pub fn follow(edges: Self, outline: []const u32, line: Line) void {
+            const stretch = edges.matrix.stretch();
+            const half = line.width / 2;
+            const tolerance = edges.tolerance / 2;
             var drawn: Stroke = .{
                 .edges = edges,
                 .shape = line,
-                .half = line.width / 2,
-                .stretch = edges.matrix.stretch(),
+                .half = half,
+                .stretch = stretch,
+                .straight = .{
+                    .tolerance = tolerance / stretch,
+                    .bend = @min(1, tolerance / (half * stretch)),
+                },
             };
             drawn.run(outline);
         }
@@ -120,6 +128,8 @@ pub fn Edges(comptime Sink: type) type {
             half: f32,
             /// How much larger the sink sees it.
             stretch: f32,
+            /// The points that are not drawn yet, because they may be one line with the next ones.
+            straight: Straight,
             at: Point = undefined,
             /// What is being drawn. Null between dashes.
             first: ?Start = null,
@@ -145,6 +155,7 @@ pub fn Edges(comptime Sink: type) type {
                 const join = stroke.shape.join;
                 while (cursor.at < outline.len) {
                     const verb: path.Verb = @fromBackingInt(cursor.next());
+                    if (verb != .line) stroke.finish_straight();
                     switch (verb) {
                         .move => {
                             if (is_drawn) stroke.end_part(start);
@@ -154,7 +165,7 @@ pub fn Edges(comptime Sink: type) type {
                             stroke.is_fresh = true;
                             stroke.begin_dashes();
                         },
-                        .line => stroke.piece(stroke.edges.before.apply(cursor.point()), join),
+                        .line => stroke.go_on(stroke.edges.before.apply(cursor.point())),
                         .curve => {
                             const b = stroke.edges.before.apply(cursor.point());
                             const c = stroke.edges.before.apply(cursor.point());
@@ -167,7 +178,26 @@ pub fn Edges(comptime Sink: type) type {
                     }
                     is_drawn = verb != .move;
                 }
+                stroke.finish_straight();
                 if (is_drawn) stroke.end_part(start);
+            }
+
+            fn go_on(stroke: *Stroke, to: Point) void {
+                const join = stroke.shape.join;
+                // Each dash is somewhere because of how long everything before it is.
+                if (stroke.shape.dashes.len > 0) return stroke.piece(to, join);
+                const straight = &stroke.straight;
+                if (straight.is_empty) straight.start(stroke.at);
+                if (straight.add(to)) return;
+                stroke.piece(straight.to, join);
+                straight.start(stroke.at);
+                if (!straight.add(to)) stroke.piece(to, join);
+            }
+
+            fn finish_straight(stroke: *Stroke) void {
+                if (stroke.straight.is_empty) return;
+                stroke.piece(stroke.straight.to, stroke.shape.join);
+                stroke.straight.is_empty = true;
             }
 
             fn end_part(stroke: *Stroke, start: Point) void {

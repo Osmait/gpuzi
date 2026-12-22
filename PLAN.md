@@ -488,11 +488,11 @@ For who writes an app (ADR 0062). An app that does not ask for them pays nothing
 
 What phase 10 left (ADR 0062). It comes before the tuning of the rest.
 
-- **A line of 4,096 points [V1]** is drawn for the first time in less than 0.5 ms. Today it takes 0.69.
+- **A line of 4,096 points [V1]** is drawn for the first time in less than 0.5 ms. It took 0.69.
 - **Photos [V2]** have round corners when their element has them, and are smooth when they are shown larger
   than they are.
 - **Profiles of color [V3].** A photo that says how its colors are measured is seen with the right ones.
-- **A long text [V4]** of 2,000 lines answers to each letter in less than 1 ms. Today it takes 20.
+- **A long text [V4]** of 2,000 lines answers to each letter in less than 1 ms. It took 20.
 
 ## 8. Open source project
 

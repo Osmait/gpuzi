@@ -31,6 +31,8 @@ pub const Header = struct {
     is_progressive: bool,
     /// How it has to be turned to be seen as it was taken. `decode` does not do it.
     orientation: exif.Orientation,
+    /// What its colors are, inside the bytes of the file.
+    profile: ?[]const u8 = null,
     count: u32,
     components: [4]Component,
     /// The largest ones of all components.
@@ -106,6 +108,7 @@ pub fn read_header(bytes: []const u8) Error!Header {
     if (!is_likely(bytes)) return error.NotJpeg;
     var markers: Markers = .{ .bytes = bytes, .at = 2 };
     var orientation: exif.Orientation = .upright;
+    var profile: ?[]const u8 = null;
     var has_jfif = false;
     var adobe: ?u8 = null;
     while (true) {
@@ -116,6 +119,11 @@ pub fn read_header(bytes: []const u8) Error!Header {
             0xe1 => if (std.mem.startsWith(u8, data, "Exif\x00\x00")) {
                 orientation = exif.orientation_of(data[6..]);
             },
+            // Which one it is and how many there are. Only one with large tables is in several, and
+            // none of those is read.
+            0xe2 => if (std.mem.startsWith(u8, data, "ICC_PROFILE\x00\x01\x01")) {
+                profile = data[14..];
+            },
             0xee => if (std.mem.startsWith(u8, data, "Adobe") and data.len >= 12) {
                 adobe = data[11];
             },
@@ -123,6 +131,7 @@ pub fn read_header(bytes: []const u8) Error!Header {
                 var header = try read_frame(data);
                 header.is_progressive = marker.code == 0xc2;
                 header.orientation = orientation;
+                header.profile = profile;
                 header.color = color_of(&header, has_jfif, adobe);
                 return header;
             },

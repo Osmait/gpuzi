@@ -3,11 +3,12 @@
 //! found by another decoder and Pillow. And the readers of SVG and of photos against files that are
 //! right and damaged ones.
 //!
-//! images SUITE_DIRECTORY PHOTOS_DIRECTORY [--ledger FILE]
+//! images SUITE_DIRECTORY PHOTOS_DIRECTORY PROFILES_DIRECTORY [--ledger FILE]
 
 const std = @import("std");
 const ledger = @import("ledger");
 const photo_files = @import("photo_files.zig");
+const profile_files = @import("profile_files.zig");
 const scene = @import("scene");
 const svg_files = @import("svg_files.zig");
 const stdx = @import("stdx");
@@ -33,12 +34,12 @@ const signature = "\x89PNG\r\n\x1a\n";
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const words = try init.minimal.args.toSlice(arena);
-    if (words.len < 3) return error.WrongArguments;
+    if (words.len < 4) return error.WrongArguments;
     const directory = words[1];
     var ledger_path: ?[]const u8 = null;
-    if (words.len == 5 and std.mem.eql(u8, words[3], "--ledger")) {
-        ledger_path = words[4];
-    } else if (words.len != 3) return error.WrongArguments;
+    if (words.len == 6 and std.mem.eql(u8, words[4], "--ledger")) {
+        ledger_path = words[5];
+    } else if (words.len != 4) return error.WrongArguments;
     const kinds = try every_kind(arena);
     std.debug.print("images: {d} kinds read right\n", .{kinds});
     const damaged = try every_damage(arena);
@@ -59,8 +60,15 @@ pub fn main(init: std.process.Init) !void {
         photos.refused,
         photos.read,
     });
+    const profiles = try profile_files.every_file(arena, init.io, words[3]);
+    std.debug.print("images: {d} profiles seen as LittleCMS shows them\n", .{profiles.files});
+    std.debug.print("images: damaged profiles, {d} refused and {d} read, none crashed\n", .{
+        profiles.refused,
+        profiles.read,
+    });
     const checks = [_][]const u8{
-        "faults.images", "faults.svg", "faults.photos", "images.photos", "images.png_suite",
+        "faults.images", "faults.svg",      "faults.photos",
+        "images.photos", "images.profiles", "images.png_suite",
     };
     if (ledger_path) |path| try ledger.write(init.io, path, &checks);
 }

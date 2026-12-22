@@ -27,6 +27,38 @@ const screen_side_max = 64 * piece_side_max;
 /// Of an image, in the pixels of the screen.
 pub const Part = text.PicturePart;
 
+/// The round corner of an image that a piece of it has.
+pub const Corner = struct {
+    radius: f32,
+    /// From the piece to the sides of the image that meet in the corner, in pixels.
+    distance: [2]u32,
+    is_right: bool,
+    is_low: bool,
+
+    /// Clears what is out of it, as much of each pixel as a box with the same corner does.
+    fn cut(corner: Corner, pixels: []u8, part: Part) void {
+        const reach: u32 = @intFromFloat(@ceil(corner.radius));
+        const height = @min(part.height, reach -| corner.distance[1]);
+        const width = @min(part.width, reach -| corner.distance[0]);
+        for (0..height) |down| for (0..width) |across| {
+            const row = if (corner.is_low) part.height - 1 - down else down;
+            const column = if (corner.is_right) part.width - 1 - across else across;
+            const x = corner.from_middle(corner.distance[0] + across);
+            const y = corner.from_middle(corner.distance[1] + down);
+            if (@min(x, y) <= 0) continue;
+            const covered = std.math.clamp(0.5 + corner.radius - @sqrt(x * x + y * y), 0, 1);
+            for (pixels[(row * part.width + column) * 4 ..][0..4]) |*byte| {
+                byte.* = @intFromFloat(@as(f32, @floatFromInt(byte.*)) * covered + 0.5);
+            }
+        };
+    }
+
+    /// From the middle of the circle to the one of a pixel, towards the side.
+    fn from_middle(corner: Corner, index: usize) f32 {
+        return corner.radius - @as(f32, @floatFromInt(index)) - 0.5;
+    }
+};
+
 pub const Images = struct {
     entries: []Entry,
     count: u32 = 0,
@@ -434,10 +466,25 @@ pub const Images = struct {
 
     /// A piece of an image that has this size on the screen, for the atlas of pictures, or all of a
     /// small one. Null for an image that does not exist.
-    pub fn draw(images: *Images, image: core.Image, size: [2]u32, piece: ?Part) ?gpu.Bitmap {
-        const entry = (images.find(image) orelse return null).*;
-        if (entry.kind == .drawing) return images.draw_whole(image, size[0], size[1]);
+    pub fn draw(
+        images: *Images,
+        image: core.Image,
+        size: [2]u32,
+        piece: ?Part,
+        corner: ?Corner,
+    ) ?gpu.Bitmap {
         const part: Part = piece orelse .{ .x = 0, .y = 0, .width = size[0], .height = size[1] };
+        const drawn = images.draw_part(image, size, part) orelse return null;
+        if (corner) |round| round.cut(images.drawn, part);
+        return drawn;
+    }
+
+    fn draw_part(images: *Images, image: core.Image, size: [2]u32, part: Part) ?gpu.Bitmap {
+        const entry = (images.find(image) orelse return null).*;
+        if (entry.kind == .drawing) {
+            const whole = images.draw_whole(image, size[0], size[1]) orelse return null;
+            return images.keep_part(whole, part);
+        }
         assert(part.width <= piece_side_max and part.height <= piece_side_max);
         const drawn = images.drawn[0 .. part.width * part.height * 4];
         const stride = entry.width * 4;
@@ -453,6 +500,24 @@ pub const Images = struct {
             .height = part.height,
             .pixels = drawn,
             .stride = part.width * 4,
+        };
+    }
+
+    /// Leaves only that part of what has just been drawn, with no empty bytes between its rows.
+    fn keep_part(images: *Images, whole: gpu.Bitmap, part: Part) gpu.Bitmap {
+        assert(part.x + part.width <= whole.width and part.y + part.height <= whole.height);
+        const row_size = part.width * 4;
+        for (0..part.height) |row| {
+            const from = (part.y + row) * whole.stride + part.x * 4;
+            // Never after where it comes from, so what is still to be moved is not lost.
+            const target = images.drawn[row * row_size ..][0..row_size];
+            std.mem.copyForwards(u8, target, images.drawn[from..][0..row_size]);
+        }
+        return .{
+            .width = part.width,
+            .height = part.height,
+            .pixels = images.drawn[0 .. row_size * part.height],
+            .stride = row_size,
         };
     }
 

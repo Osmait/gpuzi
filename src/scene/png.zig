@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const color_profile = @import("color_profile.zig");
 const assert = stdx.assert;
 const zlib = stdx.zlib;
 
@@ -79,11 +80,15 @@ pub const Image = struct {
     pixels: []u8,
 };
 
-/// What `decode` needs besides the place of the pixels: the window of the inflater, the data of
-/// every `IDAT` joined, and the rows before their filters are undone.
+/// What `decode` needs besides the place of the pixels: the window of the inflater, and after it
+/// the data of every `IDAT` joined and the rows before their filters are undone, or later the
+/// profile of its colors.
 pub fn room_size(header: Header, file_size: usize) usize {
-    return zlib.window_size + file_size + header.filtered_size();
+    return zlib.window_size + @max(file_size + header.filtered_size(), profile_size_max);
 }
+
+/// One with a curve for each channel is much smaller. Those with large tables are not read.
+const profile_size_max = 64 << 10;
 
 pub fn pixels_size(header: Header) usize {
     return @as(usize, header.width) * header.height * 4;
@@ -129,16 +134,34 @@ pub fn decode(bytes: []const u8, room: []u8, pixels: []u8) Error!Image {
     const found = try read_chunks(bytes, header, joined);
     try zlib.inflate(joined[0..found.joined_size], window, filtered);
     try unpack(header, filtered, &found.palette, found.key, pixels);
+    // The rows are not needed any more.
+    if (found.profile) |data| correct(header, data, window, room[window.len..], pixels);
     return .{ .width = header.width, .height = header.height, .pixels = pixels };
 }
 
-const Found = struct { palette: Palette, key: ?[3]u16, joined_size: u32 };
+/// To the colors of the screen. A profile that is damaged is as none: the picture is still right.
+fn correct(header: Header, data: []const u8, window: []u8, room: []u8, pixels: []u8) void {
+    // Its name, which ends in a zero, and the only way of packing that there is.
+    const name_size = std.mem.indexOfScalar(u8, data, 0) orelse return;
+    if (data.len < name_size + 2 or data[name_size + 1] != 0) return;
+    const packed_bytes = data[name_size + 2 ..];
+    const bytes = zlib.inflate_into(packed_bytes, window, room[0..profile_size_max]) catch return;
+    const space: color_profile.Space = switch (header.color) {
+        .gray, .gray_alpha => .gray,
+        else => .rgb,
+    };
+    const profile = color_profile.Profile.read(bytes, space) orelse return;
+    profile.convert(pixels);
+}
+
+const Found = struct { palette: Palette, key: ?[3]u16, joined_size: u32, profile: ?[]const u8 };
 
 /// Joins the data of every `IDAT`, and keeps the colors that the pixels may need.
 fn read_chunks(bytes: []const u8, header: Header, joined: []u8) Error!Found {
     var palette: Palette = .{};
     var key: ?[3]u16 = null;
     var joined_size: u32 = 0;
+    var profile: ?[]const u8 = null;
     var chunks: Chunks = .{ .bytes = bytes, .at = signature.len };
     _ = try chunks.next();
     var stage: enum { before_data, data, after_data } = .before_data;
@@ -156,7 +179,9 @@ fn read_chunks(bytes: []const u8, header: Header, joined: []u8) Error!Found {
             continue;
         }
         if (stage == .data) stage = .after_data;
-        if (std.mem.eql(u8, &name, "PLTE")) {
+        if (std.mem.eql(u8, &name, "iCCP")) {
+            profile = chunk.data;
+        } else if (std.mem.eql(u8, &name, "PLTE")) {
             if (stage != .before_data or palette.count > 0) return error.Damaged;
             try palette.read_colors(chunk.data);
         } else if (std.mem.eql(u8, &name, "tRNS")) {
@@ -184,7 +209,7 @@ fn read_chunks(bytes: []const u8, header: Header, joined: []u8) Error!Found {
         }
     } else return error.Damaged;
     if (header.color == .palette and palette.count == 0) return error.Damaged;
-    return .{ .palette = palette, .key = key, .joined_size = joined_size };
+    return .{ .palette = palette, .key = key, .joined_size = joined_size, .profile = profile };
 }
 
 /// Undoes the filters of every pass, and puts each pixel in its place.

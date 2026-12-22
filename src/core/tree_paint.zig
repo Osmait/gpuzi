@@ -475,7 +475,8 @@ pub const Painter = struct {
         };
         painter.opacity = look.opacity;
         painter.add_look(look, paint, bounds) catch return painter.no_room();
-        painter.add_image(tree, shape.node, look, bounds) catch return painter.no_room();
+        painter.add_image(tree, shape.node, look, paint.corners, bounds) catch
+            return painter.no_room();
         painter.add_drawing(tree, shape.node, bounds) catch return painter.no_room();
         if (look.clips and painter.target.clip_count == scene.clip_depth_max) return .{
             .pool = .clips,
@@ -579,15 +580,18 @@ pub const Painter = struct {
         tree: *Tree,
         node: u32,
         look: Look,
+        corners: ?scene.Corners,
         bounds: scene.Rect,
     ) error{SceneFull}!void {
         if (look.image == .none) return;
-        const box = inside_padding(bounds, tree.nodes.items(.style)[node].padding);
+        const padding = tree.nodes.items(.style)[node].padding;
+        const box = inside_padding(bounds, padding);
         const before = painter.target.count;
         try painter.target.add_named_image(.{
             .bounds = box,
             .name = @backingInt(look.image),
             .color = painter.faded(look.tint),
+            .corners = corners_inside(corners orelse .all(look.radius), bounds, padding),
         });
         painter.primitive_count += painter.target.count - before;
         if (painter.areas == null) painter.target.count = 0;
@@ -666,9 +670,10 @@ pub const Painter = struct {
         use: LineUse,
     ) error{SceneFull}!void {
         const color_usual = tree.texts.entries[slot].style.color;
-        var parts = tree.texts.walk_parts(slot);
+        var parts = tree.texts.parts_in(slot, box, clip_of(painter.target));
         var pieces = tree.texts.part_pieces_in(slot, box);
-        while (parts.next()) |part| {
+        while (parts.walk.next()) |part| {
+            if (part.start >= parts.end) break;
             const is_seen = switch (use) {
                 .behind => part.fill.alpha > 0,
                 .over => part.is_underlined or part.is_struck,
@@ -705,9 +710,10 @@ pub const Painter = struct {
         if (slot == none or tree.texts.entries[slot].parts.count == 0) return true;
         var box = inside_padding(bounds, tree.nodes.items(.style)[node].padding);
         box.x -= tree.texts.entries[slot].shift;
-        var parts = tree.texts.walk_parts(slot);
+        var parts = tree.texts.parts_in(slot, box, clip_of(painter.target));
         var pieces = tree.texts.part_pieces_in(slot, box);
-        while (parts.next()) |part| {
+        while (parts.walk.next()) |part| {
+            if (part.start >= parts.end) break;
             var answer = whole;
             answer.handler = part.on_click orelse continue;
             answer.is_link = true;
@@ -815,6 +821,21 @@ test "tree paint: the clip around it cuts a hit area on its four sides" {
     try std.testing.expectEqual(whole, areas[1].box);
     try expect(areas[0].contains(10, 20));
     try expect(!areas[0].contains(40, 30));
+}
+
+/// The corners of what is inside the padding, around the same middle as the ones of the box.
+fn corners_inside(corners: scene.Corners, box: scene.Rect, padding: layout.Edges) scene.Corners {
+    const most = @min(box.width, box.height) / 2;
+    const left = padding.left;
+    const top = padding.top;
+    const right = padding.right;
+    const bottom = padding.bottom;
+    return .{
+        .top_left = @max(0, @min(corners.top_left, most) - @max(left, top)),
+        .top_right = @max(0, @min(corners.top_right, most) - @max(right, top)),
+        .bottom_right = @max(0, @min(corners.bottom_right, most) - @max(right, bottom)),
+        .bottom_left = @max(0, @min(corners.bottom_left, most) - @max(left, bottom)),
+    };
 }
 
 /// Where the text and the image of a box go.
