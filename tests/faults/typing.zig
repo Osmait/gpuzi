@@ -14,6 +14,7 @@ const clipboard_bytes_max = 16;
 const text_copied = "copied here";
 const text_selected = "exactly sixteen!";
 const text_long = "seventeen letters";
+const picture_copied = "\xffdrawn here";
 
 /// Everything that the app should hear, in order: what is written, and what is pasted between < >.
 /// A dot is a key that repeats what it wrote. Between [ ] is what an input method composes, with a
@@ -22,7 +23,8 @@ const text_long = "seventeen letters";
 const story =
     "a..á" ++
     "<copied here>" ++ "a" ++ "<copied here>" ++ "<exactly sixteen!>" ++ "<from outside>" ++
-    "<too_slow>" ++ "<nothing>" ++ "<nothing>" ++
+    "<too_slow>" ++ "<nothing>" ++ "<\xffpicture>" ++ "<" ++ picture_copied ++ ">" ++
+    "<nothing>" ++ "<nothing>" ++ "{/a b}" ++
     "a" ++ "<more>" ++ "a" ++ "aф." ++
     "[に|ほ|]" ++ "[に|ほ|]" ++ "日本" ++ "[||ご]" ++ "#" ++ "+" ++ "[||]" ++ "[x||]" ++ "[||]";
 
@@ -31,6 +33,7 @@ const long_size = 3_071;
 
 pub const Typing = struct {
     clipboard: gpuzi.Clipboard,
+    opener: ?gpuzi.Opener = null,
     heard: [512]u8 = undefined,
     heard_size: u32 = 0,
     /// The last thing that could not be copied.
@@ -59,6 +62,8 @@ pub const Typing = struct {
                     'c' => typing.copy(.clipboard, text_copied),
                     'x' => typing.copy(.primary, text_selected),
                     'v' => _ = typing.clipboard.read(.clipboard),
+                    'b' => _ = typing.clipboard.read_picture(),
+                    'd' => typing.copy_picture(),
                     else => {},
                 }
             },
@@ -69,6 +74,7 @@ pub const Typing = struct {
             },
             .button_pressed => |button| {
                 if (button == .middle) _ = typing.clipboard.read(.primary);
+                if (button == .left) typing.drag_out();
             },
             .text_written => |text| typing.hear_written(text.slice()),
             .focus_gained => typing.focus_gained += 1,
@@ -124,11 +130,53 @@ pub const Typing = struct {
         }
     }
 
+    fn drag_out(typing: *Typing) void {
+        typing.clipboard.drag(0, .{ .files = &.{"/c d"} }) catch |failure| {
+            typing.failure = failure;
+        };
+    }
+
+    fn take_opener(context: *anyopaque, opener: gpuzi.Opener) void {
+        const typing: *Typing = @ptrCast(@alignCast(context));
+        typing.opener = opener;
+    }
+
+    fn drop(context: *anyopaque, window: u8, news: gpuzi.DropNews) gpuzi.Reaction {
+        const typing: *Typing = @ptrCast(@alignCast(context));
+        switch (news) {
+            // Only files, and only where the second move is.
+            .over => |over| {
+                const is_there = over.kinds.files and over.at.x == 5 and over.at.y == 6;
+                const opener = typing.opener.?;
+                opener.control(opener.context, window, .{
+                    .take_drop = if (is_there) .files else null,
+                });
+            },
+            .left => typing.note("{}"),
+            .dropped => |dropped| {
+                assert(dropped.kind == .files and dropped.at.x == 5);
+                var paths: stdx.Paths = .{ .rest = dropped.bytes };
+                while (paths.next()) |path| {
+                    typing.note("{");
+                    typing.note(path);
+                    typing.note("}");
+                }
+            },
+        }
+        return .same;
+    }
+
+    fn copy_picture(typing: *Typing) void {
+        typing.clipboard.write_picture(picture_copied) catch |failure| {
+            typing.failure = failure;
+        };
+    }
+
     fn paste(context: *anyopaque, answer: gpuzi.ClipboardAnswer) gpuzi.Reaction {
         const typing: *Typing = @ptrCast(@alignCast(context));
         typing.note("<");
         typing.note(switch (answer.result) {
-            .text => |text| text,
+            .text, .picture => |bytes| bytes,
             else => |other| @tagName(other),
         });
         typing.note(">");
@@ -154,6 +202,12 @@ pub const Typing = struct {
         try std.testing.expectEqual(5, typing.long_refused);
         try std.testing.expectEqual(.nothing, fake_typist.typist.read_late);
         try std.testing.expect(!fake_typist.typist.asked_for_less);
+        const drag = fake_typist.typist.drag;
+        try std.testing.expect(drag.is_accepted);
+        const counts = [3]u32{ drag.finished, drag.started, drag.taken };
+        try std.testing.expectEqual([3]u32{ 1, 1, 1 }, counts);
+        try std.testing.expectEqual(1, fake_typist.typist.pictures_passed);
+        try std.testing.expectEqual(1, fake_typist.typist.pictures_whole);
         try std.testing.expect(!fake_typist.typist.asked_in_a_hurry);
         try std.testing.expect(!fake_typist.typist.copied_without_proof);
         // Opening, twice to another window and back, and the keyboard that was unplugged.
@@ -185,7 +239,12 @@ pub fn run(allocator: std.mem.Allocator) anyerror!void {
     try app.init(allocator, .{
         .title = "typing",
         .app_id = "dev.gpuzi.faults",
-        .limits = .{ .primitives_max = 1, .clipboard_bytes_max = clipboard_bytes_max },
+        .limits = .{
+            .primitives_max = 1,
+            .clipboard_bytes_max = clipboard_bytes_max,
+            .clipboard_picture_bytes_max = picture_copied.len,
+            .drop_bytes_max = 80,
+        },
         .loader = &fake_driver.loader,
     });
     var typing: Typing = .{ .clipboard = app.clipboard() };
@@ -194,6 +253,8 @@ pub fn run(allocator: std.mem.Allocator) anyerror!void {
         .draw = &Typing.draw,
         .input = &Typing.receive,
         .clipboard = &Typing.paste,
+        .drop = &Typing.drop,
+        .windows = &Typing.take_opener,
         .composed = &Typing.compose,
         .writing = &Typing.writing,
     });

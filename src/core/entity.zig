@@ -10,6 +10,7 @@ const stdx = @import("stdx");
 const Action = @import("shortcuts.zig").Action;
 const Answers = @import("keys.zig").Answers;
 const ArgumentOf = @import("handler.zig").ArgumentOf;
+const Image = @import("element.zig").Image;
 const Builder = @import("element.zig").Builder;
 const Function = @import("handler.zig").Function;
 const ElementId = @import("keys.zig").ElementId;
@@ -256,12 +257,49 @@ pub fn Context(comptime T: type) type {
             if (bytes.len > 0) clipboard.copy(clipboard.context, bytes);
         }
 
+        /// In the function of `on_drag_out`: from here on the person takes this to wherever they
+        /// let the button go, also to another program, which gets a copy. False when it cannot be,
+        /// such as with paths that do not fit in the limits of the app.
+        pub fn start_drag(context: *Self, what: stdx.Dragging) bool {
+            const clipboard = context.store.clipboard orelse return false;
+            return clipboard.drag(clipboard.context, what);
+        }
+
+        /// In the function of `on_drop`, when it takes files. They are gone when it returns.
+        pub fn dropped_paths(context: *const Self) stdx.Paths {
+            return .{ .rest = context.store.told };
+        }
+
         /// Asks for what was copied last. If it is a text, `handler` runs later with it in
         /// `told()`. Only the last one that asked gets it.
         pub fn ask_paste(context: *Self, handler: Handler) void {
-            const clipboard = context.store.clipboard orelse return;
-            context.store.paste_listener = handler;
-            clipboard.ask(clipboard.context);
+            context.store.ask_paste(.{ .handler = handler, .kind = .text });
+        }
+
+        /// The same for a picture. What is in `told()` is the file of a PNG, or so another program
+        /// says: `load_image` finds out. The app says how large in its limits, or gets none.
+        pub fn ask_paste_image(context: *Self, handler: Handler) void {
+            context.store.ask_paste(.{ .handler = handler, .kind = .picture });
+        }
+
+        /// For other programs too, as a PNG. False when there is no such image, or it does not
+        /// fit, and then what was copied before stays.
+        pub fn copy_image(context: *Self, image: Image) bool {
+            const images = context.store.images orelse return false;
+            return images.copy(images.context, image);
+        }
+
+        /// Keeps the image of a PNG or an SVG file, for `Element.image`. Null when it is neither,
+        /// or when the images of the app are as many as its limits say.
+        pub fn load_image(context: *Self, bytes: []const u8) ?LoadedImage {
+            const images = context.store.images orelse return null;
+            return images.load(images.context, bytes);
+        }
+
+        /// Gives its room to others. An element that still names it draws nothing new.
+        pub fn forget_image(context: *Self, image: Image) void {
+            const images = context.store.images orelse return;
+            images.forget(images.context, image);
         }
 
         /// Whether the person prefers light or dark in the whole desktop. A view that reads it is
@@ -487,8 +525,24 @@ pub const Measure = struct {
 pub const ClipboardAccess = struct {
     context: *anyopaque,
     copy: *const fn (*anyopaque, []const u8) void,
-    ask: *const fn (*anyopaque) void,
+    ask: *const fn (*anyopaque, PasteKind) void,
+    drag: *const fn (*anyopaque, stdx.Dragging) bool,
 };
+
+pub const PasteKind = enum { text, picture };
+
+const PasteListener = struct { handler: Handler, kind: PasteKind };
+
+/// The images of the app, as who runs it keeps them.
+pub const ImagesAccess = struct {
+    context: *anyopaque,
+    load: *const fn (*anyopaque, []const u8) ?LoadedImage,
+    forget: *const fn (*anyopaque, Image) void,
+    copy: *const fn (*anyopaque, Image) bool,
+};
+
+/// With its own size, to give one to its element.
+pub const LoadedImage = struct { image: Image, width: u32, height: u32 };
 
 /// What an app asks of the desktop. Who runs the app keeps the handlers.
 pub const DesktopAccess = struct {
@@ -564,9 +618,10 @@ pub const Store = struct {
     window_wish_count: u8 = 0,
     /// Null where there is nothing to copy to, and then nothing is copied.
     clipboard: ?ClipboardAccess = null,
+    images: ?ImagesAccess = null,
     measure: ?Measure = null,
-    /// Who gets the text that was asked for last.
-    paste_listener: ?Handler = null,
+    /// Who gets what was asked for last.
+    paste_listener: ?PasteListener = null,
     /// Run right after the handler that runs now.
     telling: [told_max]Handler = undefined,
     telling_count: u32 = 0,
@@ -916,11 +971,20 @@ pub const Store = struct {
         return ran;
     }
 
-    /// What was copied, for who asked for it last.
-    pub fn paste(store: *Store, bytes: []const u8) void {
+    fn ask_paste(store: *Store, listener: PasteListener) void {
+        const clipboard = store.clipboard orelse return;
+        store.paste_listener = listener;
+        clipboard.ask(clipboard.context, listener.kind);
+    }
+
+    /// What was copied, for who asked for it last. Null when there was nothing of that kind.
+    pub fn paste(store: *Store, kind: PasteKind, copied: ?[]const u8) void {
         const listener = store.paste_listener orelse return;
+        // It answers somebody who asked for the other kind before, and is not wanted any more.
+        if (listener.kind != kind) return store.ask_paste(listener);
         store.paste_listener = null;
-        _ = store.dispatch_told(listener, bytes);
+        const bytes = copied orelse return;
+        _ = store.dispatch_told(listener.handler, bytes);
     }
 
     /// For the tree. A view that is gone is described as an empty box, so there is always one root.

@@ -1,10 +1,12 @@
-//! One text on its way between two programs, through a pipe. Neither side is trusted: the other
-//! one may be slow, dead, or send for ever. Nothing here waits, and everything has an end.
+//! One text or picture on its way between two programs, through a pipe. Neither side is trusted:
+//! the other one may be slow, dead, or send for ever. Nothing here waits, and all of it has an
+//! end.
 //!
 //! It knows nothing about Wayland, so the tests can be the other program.
 
 const std = @import("std");
 const stdx = @import("stdx");
+const Kind = @import("clipboard.zig").Kind;
 const Result = @import("clipboard.zig").ClipboardAnswer.Result;
 const assert = stdx.assert;
 
@@ -19,7 +21,8 @@ const Attempt = union(enum) { bytes: u32, again, broken };
 /// A text that arrives.
 pub const Reading = struct {
     descriptor: std.c.fd_t,
-    /// One more byte than a text may have.
+    kind: Kind = .text,
+    /// One more byte than it may have.
     room: []u8,
     size: u32 = 0,
     due_ns: u64,
@@ -61,6 +64,8 @@ pub const Reading = struct {
     fn finish(reading: *const Reading) Result {
         const text = reading.room[0..reading.size];
         if (text.len == 0) return .nothing;
+        // Whoever draws it finds out whether it is one.
+        if (reading.kind == .picture) return .{ .picture = text };
         return if (std.unicode.utf8ValidateSlice(text)) .{ .text = text } else .not_text;
     }
 };

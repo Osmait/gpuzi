@@ -43,6 +43,20 @@ pub const Keys = struct {
     /// it, and that it went away or pressed a button: a function that takes a `Hovered`. The
     /// element needs a `key` of its own.
     on_hover: ?Handler = null,
+    /// Gets what is let go over the element, or over something inside it that takes none, when it
+    /// was dragged from another program: with `context.dropped_paths()` for files, and with
+    /// `context.told()` for a text. The element needs a `key` of its own.
+    on_drop: ?Handler = null,
+    /// What `on_drop` takes.
+    drops: stdx.DropKind = .files,
+    /// Hears that something that `on_drop` takes came over the element, and that it went away or
+    /// was let go: a function that takes a `Hovered`, as with `on_hover`.
+    on_drop_over: ?Handler = null,
+    /// Runs when the left button goes down over the element, or over something inside it, and then
+    /// moves away while it is held. It may call `context.start_drag`, and it is no click any more.
+    /// What is written in, or dragged inside of the element, goes first. The element needs a `key`
+    /// of its own.
+    on_drag_out: ?Handler = null,
     /// The window follows the pointer when it is pulled from here, a double press maximizes it and
     /// the right button opens the menu of the desktop. For a title bar. What is clicked, written in
     /// or dragged inside of it goes first. The element needs a `key` of its own.
@@ -50,7 +64,8 @@ pub const Keys = struct {
 
     /// Whether it has to be found under the pointer, also when it paints nothing.
     pub fn hears_pointer(keys: *const Keys) bool {
-        return keys.on_press != null or keys.on_hover != null or keys.moves_window;
+        return keys.on_press != null or keys.on_hover != null or keys.moves_window or
+            keys.on_drop != null or keys.on_drag_out != null;
     }
 };
 

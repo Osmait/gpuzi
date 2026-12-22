@@ -7,6 +7,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const ClipboardAnswer = @import("clipboard.zig").ClipboardAnswer;
+const DropNews = @import("drop.zig").DropNews;
 const DesktopNews = @import("desktop.zig").DesktopNews;
 const Input = @import("input.zig").Input;
 const InputState = @import("input.zig").InputState;
@@ -53,6 +54,8 @@ pub const Event = union(enum) {
     popups_changed,
     /// A text that the app asked for, or why there is none. Recordings leave it out.
     clipboard: ClipboardAnswer,
+    /// What is dragged over a window, or let go in it. Recordings leave it out too.
+    drop: DropNews,
     /// What an input method shows now, instead of what it showed before. Its bytes stay until
     /// the next one.
     composed: stdx.Composed,
@@ -111,6 +114,7 @@ const Single = enum {
     composed,
     reset,
     asked,
+    drop,
     /// The rest have a room only when the app asks for them.
     time_of_day,
     desktop,
@@ -125,7 +129,7 @@ const Single = enum {
         return @fromBackingInt(@intCast(@backingInt(Single.end_0) + channel));
     }
 };
-const single_count = 7;
+const single_count = 8;
 
 /// What an app wants to hear besides its first window. Anything else is dropped.
 pub const Wanted = struct {
@@ -219,6 +223,12 @@ pub const EventQueue = struct {
             .popups_changed => queue.push_window_single(window, .popups_changed, .popups_changed),
             // With a place of its own: whoever asked waits for it, also after an overload.
             .clipboard => |answer| queue.push_single(.clipboard, .{ .clipboard = answer }),
+            .drop => |offered| {
+                const news = offered.sane() orelse return;
+                // Nothing takes the place of what was let go, which whoever says it asked before.
+                if (queue.has_dropped()) return;
+                queue.push_single_in(window, .drop, .{ .drop = news });
+            },
             // Only the last one counts, wherever it waits: it says nothing of what is written.
             .composed => |composed| queue.push_single(.composed, .{ .composed = composed }),
             .input => |offered| queue.push_offered(window, offered),
@@ -267,6 +277,12 @@ pub const EventQueue = struct {
         return queue.singles.get(.desktop) != null;
     }
 
+    /// Whether something that was let go waits in here. Until the app takes it, it must not change.
+    pub fn has_dropped(queue: *const EventQueue) bool {
+        const index = queue.singles.get(.drop) orelse return false;
+        return queue.entries[index].event.drop == .dropped;
+    }
+
     /// Whether something that a screen reader asked for waits in here. Another would replace it.
     pub fn has_asked(queue: *const EventQueue) bool {
         return queue.singles.get(.asked) != null;
@@ -274,11 +290,15 @@ pub const EventQueue = struct {
 
     /// Replaces the one that waits. It keeps its place, as nobody saw what came after it.
     fn push_single(queue: *EventQueue, single: Single, event: Event) void {
+        queue.push_single_in(queue.window_of(event), single, event);
+    }
+
+    fn push_single_in(queue: *EventQueue, window: u8, single: Single, event: Event) void {
         if (queue.singles.get(single)) |index| {
             queue.entries[index].event = event;
-            queue.entries[index].window = queue.window_of(event);
+            queue.entries[index].window = window;
         } else {
-            queue.singles.set(single, queue.append(event));
+            queue.singles.set(single, queue.append_in(window, event));
         }
     }
 
@@ -432,7 +452,7 @@ pub const EventQueue = struct {
 
     fn keeps_room(queue: *const EventQueue, single: Single) bool {
         return switch (single) {
-            .clipboard, .composed, .reset, .asked => true,
+            .clipboard, .composed, .reset, .asked, .drop => true,
             .time_of_day => queue.wanted.time_of_day,
             .desktop => queue.wanted.desktop,
             else => @backingInt(single) - @backingInt(Single.end_0) < queue.wanted.channels,
@@ -544,10 +564,10 @@ test "event queue: moves merge, but never across a button" {
 }
 
 test "event queue: exactly full, one too many, and the room that was kept" {
-    var queue: EventQueue = try .init(std.testing.allocator, 15);
+    var queue: EventQueue = try .init(std.testing.allocator, single_count + 8);
     defer queue.deinit(std.testing.allocator);
     queue.push(0, .{ .input = .focus_gained });
-    // 15 = 7 single events + 1 for the focus + 3 keys that go down and up, and one place left.
+    // 1 for the focus, 3 keys that go down and up, and one place left.
     for (1..4) |code| queue.push(0, key_event(@intCast(code), .down));
     try std.testing.expectEqual(4, queue.count);
     queue.push(0, key_event(4, .down));
@@ -577,7 +597,7 @@ test "event queue: exactly full, one too many, and the room that was kept" {
 }
 
 test "event queue: a release always fits" {
-    var queue: EventQueue = try .init(std.testing.allocator, 17);
+    var queue: EventQueue = try .init(std.testing.allocator, single_count + 10);
     defer queue.deinit(std.testing.allocator);
     queue.push(0, .{ .input = .focus_gained });
     for (1..5) |code| queue.push(0, key_event(@intCast(code), .down));
@@ -648,11 +668,11 @@ test "event queue: lines have a share, and one too many is told once" {
 }
 
 test "event queue: the end of a channel always fits, and nothing undoes it" {
-    var queue: EventQueue = try .init(std.testing.allocator, 18);
+    var queue: EventQueue = try .init(std.testing.allocator, single_count + 11);
     defer queue.deinit(std.testing.allocator);
     queue.want(.{ .channels = 1 });
     queue.push(0, .{ .input = .focus_gained });
-    // Places for a press and its release, until only the nine that are kept are left.
+    // Places for a press and its release, until only those that are kept are left.
     for (1..5) |code| queue.push(0, key_event(@intCast(code), .down));
     try std.testing.expectEqual(null, queue.singles.get(.reset));
     try std.testing.expect(!queue.has_room_for_line(0));

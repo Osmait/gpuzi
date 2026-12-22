@@ -19,6 +19,7 @@ pub const Channels = runtime.Channels;
 pub const CheckBox = elements.CheckBox;
 pub const Clipboard = runtime.Clipboard;
 pub const ClipboardAnswer = runtime.ClipboardAnswer;
+pub const DropNews = runtime.DropNews;
 /// What the person prefers: `Context.color_scheme`.
 pub const ColorScheme = core.ColorScheme;
 pub const Composed = runtime.Composed;
@@ -26,6 +27,9 @@ pub const Color = scene.Color;
 pub const Context = core.Context;
 pub const ControlAction = elements.ControlAction;
 pub const Dragged = core.Dragged;
+pub const Dragging = core.Dragging;
+pub const DropKind = core.DropKind;
+pub const DropKinds = core.DropKinds;
 pub const Element = core.Element;
 pub const Entity = core.Entity;
 /// The dialogs of files of the desktop: `Context.choose_files`.
@@ -45,6 +49,7 @@ pub const IconFinder = runtime.IconFinder;
 pub const IconPath = runtime.IconPath;
 /// An image kept by `Ui.load_image`, for `Element.image`.
 pub const Image = core.Image;
+pub const LoadedImage = core.LoadedImage;
 /// How many images an app keeps, and how large: `Ui.Options.images`.
 pub const ImageLimits = runtime.Images.Limits;
 pub const Input = runtime.Input;
@@ -71,6 +76,7 @@ pub const Presses = core.Presses;
 pub const Primitive = scene.Primitive;
 pub const ProgressBar = elements.ProgressBar;
 pub const RadioGroup = elements.RadioGroup;
+pub const Opener = runtime.Opener;
 pub const Reaction = runtime.Reaction;
 pub const Recording = runtime.Recording;
 pub const Rect = scene.Rect;

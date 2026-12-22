@@ -30,7 +30,7 @@ platform → wayland | headless        gpu → vulkan | recorder
 | `text` | `Composer`: from bytes to glyphs (ADR 0015 and 0017). `Lines` and `GlyphStore` (ADR 0018) |
 | `scene` | `Scene`: the list of shapes of a frame, in paint order (ADR 0004) |
 | `core` | `Store` with the entities (ADR 0012), `Frame` with the tree and what is seen (ADR 0014) |
-| `platform` | `EventQueue`, the windows `WaylandWindow` and `HeadlessWindow` (ADR 0013), `Clipboard` (ADR 0022). `Sources`: the time of day and other programs (ADR 0023) |
+| `platform` | `EventQueue`, the windows `WaylandWindow` and `HeadlessWindow` (ADR 0013), `Clipboard` (ADR 0022 and 0056), and what is dragged between programs, `DropNews` (ADR 0057). `Sources`: the time of day and other programs (ADR 0023) |
 | `gpu` | `Window`, `Offscreen`, and `Recorder` for tests. Each has `Glyphs`, the atlases (ADR 0016) |
 | `runtime` | `App`, `Loop`, and `Ui`, which joins a `Store` and a `Frame` |
 | `elements` | `TextField` and `Editor`, with `History` to undo (ADR 0025). Built only with what any app has |

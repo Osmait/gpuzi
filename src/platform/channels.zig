@@ -273,7 +273,7 @@ const Desk = struct {
 
     fn init() !Desk {
         const allocator = std.testing.allocator;
-        var queue: EventQueue = try .init(allocator, 16);
+        var queue: EventQueue = try .init(allocator, 24);
         errdefer queue.deinit(allocator);
         queue.want(.{ .channels = 1 });
         return .{ .queue = queue, .channels = try .init(allocator, .{ .sizes = &.{64} }) };

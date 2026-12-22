@@ -16,6 +16,8 @@ pub const Clipboard = @import("clipboard.zig").Clipboard;
 pub const ClipboardAnswer = @import("clipboard.zig").ClipboardAnswer;
 pub const ClipboardMemory = @import("clipboard.zig").ClipboardMemory;
 pub const Desktop = @import("desktop.zig").Desktop;
+pub const DropNews = @import("drop.zig").DropNews;
+pub const paths_of_list = @import("drop.zig").paths_of_list;
 pub const DesktopNews = @import("desktop.zig").DesktopNews;
 pub const Entry = @import("event.zig").Entry;
 pub const windows_max = @import("event.zig").windows_max;
@@ -61,6 +63,7 @@ pub const popups_max = @import("popups.zig").popups_max;
 test {
     _ = @import("channels.zig");
     _ = @import("clipboard.zig");
+    _ = @import("drop.zig");
     _ = @import("desktop.zig");
     _ = @import("popups.zig");
     _ = @import("font_finder.zig");

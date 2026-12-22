@@ -60,6 +60,8 @@ pub const HeadlessApp = struct {
         primitives_max: u32 = 32_768,
         /// The longest text that can be copied or pasted.
         clipboard_bytes_max: u32 = 1 << 20,
+        clipboard_picture_bytes_max: u32 = 0,
+        drop_bytes_max: u32 = 4 << 10,
         has_popups: bool = false,
         /// How many windows the app may have, the others with `other_size`.
         windows: u8 = 1,
@@ -200,7 +202,11 @@ pub const HeadlessApp = struct {
         var content: scene.Scene = try .init(allocator, options.primitives_max);
         errdefer content.deinit(allocator);
         var clipboard_memory: platform.ClipboardMemory =
-            try .init(allocator, options.clipboard_bytes_max);
+            try .init(allocator, .{
+                .text_bytes_max = options.clipboard_bytes_max,
+                .picture_bytes_max = options.clipboard_picture_bytes_max,
+                .drop_bytes_max = options.drop_bytes_max,
+            });
         errdefer clipboard_memory.deinit(allocator);
         queue.want(.{ .windows = options.windows });
         const size = to_pixels(geometry);

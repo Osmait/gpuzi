@@ -373,7 +373,7 @@
         .{ .id = "U5", .verification = .{ .automatic = .{ "animation.replay", "animation.sleeps" } } },
         .{ .id = "U6", .verification = .{ .automatic = .{"golden.lines"} } },
         .{ .id = "U7", .verification = .{ .automatic = .{"text_area.random"} } },
-        .{ .id = "U8", .verification = .{ .pending = .{ .phase = 9, .checks = .{"drag_and_drop.apps"} } } },
+        .{ .id = "U8", .verification = .{ .automatic = .{"drag_and_drop.apps"} } },
         .{ .id = "U9", .verification = .{ .automatic = .{
             "windows.script",
             "simulation.queue.input_of_its_window",
@@ -414,12 +414,7 @@
         .{ .id = "U18", .verification = .{ .automatic = .{"accessibility.gallery"} } },
         .{ .id = "U19", .verification = .{ .automatic = .{"portals.dialogs"} } },
         .{ .id = "U20", .verification = .{ .automatic = .{"portals.notifications"} } },
-        .{ .id = "U21", .verification = .{ .pending = .{
-            .phase = 9,
-            .checks = .{
-                "clipboard.pictures",
-            },
-        } } },
+        .{ .id = "U21", .verification = .{ .automatic = .{"clipboard.pictures"} } },
         .{ .id = "U22", .verification = .{ .automatic = .{
             "test.runtime.touch: a finger clicks, scrolls and drags",
         } } },

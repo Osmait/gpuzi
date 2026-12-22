@@ -15,6 +15,8 @@ pub const Seat = struct {
     seat: *wl.Seat,
     /// Of the last key or button. Null until the user does something.
     serial: ?u32 = null,
+    /// Of the button or the finger that is held now.
+    held: ?u32 = null,
     pointer: Pointer,
     touch: Touch,
     keyboard: Keyboard,
@@ -29,8 +31,13 @@ pub const Seat = struct {
     ) void {
         seat.* = .{
             .seat = object,
-            .pointer = .{ .queue = queue, .shapes = shapes, .serial = &seat.serial },
-            .touch = .{ .queue = queue, .serial = &seat.serial },
+            .pointer = .{
+                .queue = queue,
+                .shapes = shapes,
+                .serial = &seat.serial,
+                .held = &seat.held,
+            },
+            .touch = .{ .queue = queue, .serial = &seat.serial, .held = &seat.held },
             .keyboard = .{ .queue = queue, .serial = &seat.serial },
         };
         object.setListener(*Seat, on_seat, seat);

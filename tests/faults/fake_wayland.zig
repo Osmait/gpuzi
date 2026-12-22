@@ -336,8 +336,9 @@ export fn wl_proxy_get_user_data(proxy: *Proxy) ?*anyopaque {
     return proxy.data;
 }
 
+/// The one since which what is dragged is agreed on.
 export fn wl_proxy_get_version(_: *Proxy) u32 {
-    return 1;
+    return 3;
 }
 
 export fn wl_proxy_destroy(proxy: *Proxy) void {

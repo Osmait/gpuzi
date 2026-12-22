@@ -77,6 +77,10 @@ pub const Ui = struct {
     float_counts: [windows_max]u32 = @splat(0),
     last_press: LastPress = .{},
     clipboard: ?platform.Clipboard = null,
+    /// Where the left button went down over something that can be dragged out, and who hears it.
+    pulling: ?struct { from: platform.Point, handler: core.Handler } = null,
+    /// Who would take what is dragged from another program now.
+    aimed: ?core.DropTarget = null,
     /// The one on the screen, and what it is doing.
     finger: Finger = .{},
     /// Null when no screen reader may read the app.
@@ -193,9 +197,9 @@ pub const Ui = struct {
         ui.* = undefined;
     }
 
-    /// Keeps the image of a PNG or an SVG file, for `Element.image`, until the app ends. The file
-    /// may come from anywhere: a wrong one is an error. An SVG is drawn again for every size, and
-    /// one that asks for more than shapes and gradients is `error.Unsupported`.
+    /// Keeps the image of a PNG or an SVG file, for `Element.image`, until a view forgets it. The
+    /// file may come from anywhere: a wrong one is an error. An SVG is drawn again for every size,
+    /// and one that asks for more than shapes and gradients is `error.Unsupported`.
     pub fn load_image(ui: *Ui, bytes: []const u8) Images.Error!core.Image {
         return ui.images.load(bytes);
     }
@@ -280,6 +284,7 @@ pub const Ui = struct {
             .desktop = &hear_desktop,
             .timers = .{ .deadline = &deadline, .pass = &pass_time },
             .clipboard = &hear_clipboard,
+            .drop = &hear_drop,
             .start = &start,
             .outcome = &hear,
             .is_private = &is_private,
@@ -600,7 +605,13 @@ pub const Ui = struct {
     fn start(context: *anyopaque, clipboard: platform.Clipboard) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.clipboard = clipboard;
-        ui.store.clipboard = .{ .context = ui, .copy = &copy, .ask = &ask };
+        ui.store.clipboard = .{ .context = ui, .copy = &copy, .ask = &ask, .drag = &start_drag };
+        ui.store.images = .{
+            .context = ui,
+            .load = &load_for_view,
+            .forget = &forget_image,
+            .copy = &copy_image,
+        };
         if (ui.sources.desktop != null) ui.store.desktop = .{
             .context = ui,
             .choose_files = &choose_files,
@@ -642,10 +653,47 @@ pub const Ui = struct {
         };
     }
 
-    fn ask(context: *anyopaque) void {
+    fn ask(context: *anyopaque, kind: core.PasteKind) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         // If another answer is on its way, it is the one that will be pasted.
-        _ = ui.clipboard.?.read(.clipboard);
+        _ = switch (kind) {
+            .text => ui.clipboard.?.read(.clipboard),
+            .picture => ui.clipboard.?.read_picture(),
+        };
+    }
+
+    fn start_drag(context: *anyopaque, what: stdx.Dragging) bool {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.clipboard.?.drag(ui.at, what) catch |failure| {
+            std.log.warn("nothing is dragged: {t}", .{failure});
+            return false;
+        };
+        return true;
+    }
+
+    fn load_for_view(context: *anyopaque, bytes: []const u8) ?core.LoadedImage {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        const image = ui.images.load(bytes) catch |failure| {
+            std.log.warn("an image was not loaded: {t}", .{failure});
+            return null;
+        };
+        const size = ui.images.size_of(image).?;
+        return .{ .image = image, .width = size[0], .height = size[1] };
+    }
+
+    fn forget_image(context: *anyopaque, image: core.Image) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        _ = ui.images.forget(image);
+    }
+
+    fn copy_image(context: *anyopaque, image: core.Image) bool {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        const file = ui.images.encode(image) orelse return false;
+        ui.clipboard.?.write_picture(file) catch |failure| {
+            std.log.warn("no picture was copied: {t}", .{failure});
+            return false;
+        };
+        return true;
     }
 
     /// What the desktop calls the window whose input is being answered.
@@ -718,12 +766,58 @@ pub const Ui = struct {
 
     fn hear_clipboard(context: *anyopaque, answer: platform.ClipboardAnswer) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        switch (answer.result) {
-            .text => |bytes| ui.store.paste(bytes),
+        const kind: core.PasteKind = switch (answer.kind) {
+            .text => .text,
+            .picture => .picture,
+        };
+        ui.store.paste(kind, switch (answer.result) {
+            .text, .picture => |bytes| bytes,
             // There is nothing to paste, whatever the reason.
-            else => ui.store.paste_listener = null,
+            else => null,
+        });
+        return ui.look();
+    }
+
+    /// Something from another program is over a window, or was let go in it.
+    fn hear_drop(context: *anyopaque, window: u8, news: platform.DropNews) Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        if (!ui.is_shown[window]) return .same;
+        ui.at = window;
+        switch (news) {
+            .over => |over| {
+                ui.aim(ui.here().drop_target(over.at.x, over.at.y, over.kinds));
+            },
+            .left => ui.aim(null),
+            .dropped => |dropped| {
+                const kinds: stdx.DropKinds = switch (dropped.kind) {
+                    .files => .{ .files = true },
+                    .text => .{ .text = true },
+                };
+                const target = ui.here().drop_target(dropped.at.x, dropped.at.y, kinds);
+                ui.aim(null);
+                // It took a while to arrive, and there may be something else there now.
+                if (target) |some| _ = ui.store.dispatch_told(some.handler, dropped.bytes);
+            },
         }
         return ui.look();
+    }
+
+    /// Who would take what is being dragged. The other program is told only when that changes.
+    fn aim(ui: *Ui, target: ?core.DropTarget) void {
+        const before = ui.aimed;
+        const is_same = if (before) |old|
+            if (target) |new| std.meta.eql(old.id, new.id) and old.kind == new.kind else false
+        else
+            target == null;
+        ui.aimed = target;
+        if (is_same) return;
+        if (before) |old| if (old.told(false)) |handler| {
+            _ = ui.store.dispatch(handler);
+        };
+        if (target) |new| if (new.told(true)) |handler| {
+            _ = ui.store.dispatch(handler);
+        };
+        ui.control(ui.at, .{ .take_drop = if (target) |new| new.kind else null });
     }
 
     fn hear(context: *anyopaque, window: u8, outcome: loop_zig.Outcome) Reaction {
@@ -874,7 +968,13 @@ pub const Ui = struct {
         ui.dragging = null;
         if (ui.pointing == null) ui.dragging = ui.here().dragged_at(point.x, point.y);
         ui.drag(point, .press);
-        const is_taken = ui.pressed != null or ui.pointing != null or ui.dragging != null;
+        ui.pulling = null;
+        if (ui.pointing == null and ui.dragging == null) {
+            const handler = ui.here().drag_out_at(point.x, point.y);
+            if (handler) |some| ui.pulling = .{ .from = point, .handler = some };
+        }
+        const is_taken = ui.pressed != null or ui.pointing != null or ui.dragging != null or
+            ui.pulling != null;
         ui.grip = null;
         if (is_taken or !ui.here().moves_window(point.x, point.y)) return;
         if (ui.last_press.count == 2) {
@@ -1016,6 +1116,15 @@ pub const Ui = struct {
         if (ui.pointing) |id| {
             ui.point_text(id, point, .{ .offset = 0, .what = .drag, .extends = true });
         }
+        if (ui.pulling) |pulling| {
+            const is_out = @abs(point.x - pulling.from.x) > pull_min or
+                @abs(point.y - pulling.from.y) > pull_min;
+            if (is_out) {
+                ui.pulling = null;
+                ui.pressed = null;
+                _ = ui.store.dispatch(pulling.handler);
+            }
+        }
         ui.drag(point, .drag);
     }
 
@@ -1023,6 +1132,7 @@ pub const Ui = struct {
         ui.pointing = null;
         ui.thumb = null;
         ui.grip = null;
+        ui.pulling = null;
         if (state.pointer) |point| ui.drag(point, .release);
         ui.dragging = null;
         ui.release(state);
@@ -1034,6 +1144,7 @@ pub const Ui = struct {
         ui.dragging = null;
         ui.thumb = null;
         ui.grip = null;
+        ui.pulling = null;
     }
 
     /// Whether a finger there takes hold of something at once, and does not scroll.

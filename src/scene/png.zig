@@ -220,6 +220,81 @@ fn unpack(
     assert(offset == filtered.len);
 }
 
+/// What `encode` needs besides the file that it writes: where to look back, and the rows.
+pub fn encode_room_size(width: u32, height: u32) usize {
+    return zlib.window_size + (@as(usize, width) * 4 + 1) * height;
+}
+
+/// The file of an image whose colors are multiplied by their alpha, as `premultiply` leaves them.
+/// The file is what is left of `room`. Where it is clear, some of the color was lost before.
+pub fn encode(
+    pixels: []const u8,
+    width: u32,
+    height: u32,
+    room: []u8,
+) error{NoRoom}![]const u8 {
+    assert(width > 0 and height > 0);
+    assert(width <= side_max and height <= side_max);
+    const stride = @as(usize, width) * 4;
+    assert(pixels.len == stride * height);
+    const used = encode_room_size(width, height);
+    if (room.len < used + file_size_min) return error.NoRoom;
+    const rows = room[zlib.window_size..used];
+    for (0..height) |row| {
+        const line = rows[row * (stride + 1) ..][0 .. stride + 1];
+        // Each byte less the one of the pixel before, which is what most drawings repeat.
+        line[0] = 1;
+        divide(pixels[row * stride ..][0..stride], line[1..]);
+        var at = stride;
+        while (at > 4) : (at -= 1) line[at] -%= line[at - 4];
+    }
+    const file = room[used..];
+    file[0..signature.len].* = signature.*;
+    var header: [13]u8 = undefined;
+    std.mem.writeInt(u32, header[0..4], width, .big);
+    std.mem.writeInt(u32, header[4..8], height, .big);
+    // Of 8 bits, with alpha, and the only way of the rest.
+    header[8..13].* = .{ 8, @backingInt(ColorType.rgba), 0, 0, 0 };
+    var size: usize = signature.len;
+    size += put_chunk(file[size..], "IHDR", &header);
+    // Room for its name, its size and its sum, and for the last chunk.
+    const data_room = file[size + 8 .. file.len - 16];
+    const data = try zlib.deflate_into(rows, room[0..zlib.window_size], data_room);
+    size += end_chunk(file[size..], "IDAT", data.len);
+    size += put_chunk(file[size..], "IEND", "");
+    return file[0..size];
+}
+
+/// The signature, the header, a little data and the end.
+const file_size_min = 8 + 25 + 12 + 9 + 12 + 4;
+
+fn put_chunk(room: []u8, name: *const [4]u8, data: []const u8) usize {
+    @memcpy(room[8..][0..data.len], data);
+    return end_chunk(room, name, data.len);
+}
+
+/// Its data is already in its place.
+fn end_chunk(room: []u8, name: *const [4]u8, size: usize) usize {
+    std.mem.writeInt(u32, room[0..4], @intCast(size), .big);
+    room[4..8].* = name.*;
+    const sum = std.hash.Crc32.hash(room[4..][0 .. size + 4]);
+    std.mem.writeInt(u32, room[size + 8 ..][0..4], sum, .big);
+    return size + 12;
+}
+
+/// What `premultiply` did, undone as well as it can be.
+fn divide(pixels: []const u8, out: []u8) void {
+    var at: usize = 0;
+    while (at < pixels.len) : (at += 4) {
+        const alpha: u32 = pixels[at + 3];
+        for (pixels[at..][0..3], out[at..][0..3]) |channel, *result| {
+            const full = if (alpha == 0) 0 else (@as(u32, channel) * 255 + alpha / 2) / alpha;
+            result.* = @intCast(@min(full, 255));
+        }
+        out[at + 3] = pixels[at + 3];
+    }
+}
+
 /// For the atlas of pictures, whose colors are already multiplied by their alpha.
 pub fn premultiply(pixels: []u8) void {
     assert(pixels.len % 4 == 0);
@@ -422,4 +497,43 @@ test "png: colors are multiplied by their alpha, rounded" {
     var pixels = [_]u8{ 255, 128, 0, 128, 10, 20, 30, 0, 9, 8, 7, 255 };
     premultiply(&pixels);
     try std.testing.expectEqualSlices(u8, &.{ 128, 64, 0, 128, 0, 0, 0, 0, 9, 8, 7, 255 }, &pixels);
+}
+
+test "png: what is encoded is read again, and is the same where it is not clear" {
+    const allocator = std.testing.allocator;
+    var prng: std.Random.DefaultPrng = .init(7);
+    const random = prng.random();
+    for ([_][2]u32{ .{ 1, 1 }, .{ 3, 2 }, .{ 64, 5 }, .{ 1, 300 }, .{ 200, 1 } }) |size| {
+        const pixels = try allocator.alloc(u8, size[0] * size[1] * 4);
+        defer allocator.free(pixels);
+        random.bytes(pixels);
+        for (pixels, 0..) |*byte, index| if (index % 4 == 3) {
+            byte.* = switch (random.int(u2)) {
+                0 => 0,
+                1, 2 => 255,
+                3 => byte.*,
+            };
+        };
+        premultiply(pixels);
+        // Nothing here can be made smaller, so the file is a little larger than its rows.
+        const used = encode_room_size(size[0], size[1]);
+        const room = try allocator.alloc(u8, 2 * used + 1_000);
+        defer allocator.free(room);
+        const file = try encode(pixels, size[0], size[1], room);
+        const header = try read_header(file);
+        try std.testing.expectEqual(size, .{ header.width, header.height });
+        const decoding = try allocator.alloc(u8, room_size(header, file.len));
+        defer allocator.free(decoding);
+        const back = try allocator.alloc(u8, pixels.len);
+        defer allocator.free(back);
+        _ = try decode(file, decoding, back);
+        premultiply(back);
+        try std.testing.expectEqualSlices(u8, pixels, back);
+        // One byte less than it needs, and as little as it takes to start.
+        const needed = used + file.len;
+        for ([_]usize{ needed - 1, used + 1, used }) |short| {
+            const result = encode(pixels, size[0], size[1], room[0..short]);
+            try std.testing.expectError(error.NoRoom, result);
+        }
+    }
 }

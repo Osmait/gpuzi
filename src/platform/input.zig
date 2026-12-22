@@ -303,7 +303,7 @@ pub const InputState = struct {
 };
 
 /// Null for what is not a place at all. Far away is a place, so it only gets closer.
-fn bounded(point: Point) ?Point {
+pub fn bounded(point: Point) ?Point {
     if (!std.math.isFinite(point.x)) return null;
     if (!std.math.isFinite(point.y)) return null;
     return .{

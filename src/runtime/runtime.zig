@@ -13,6 +13,7 @@ pub const Button = platform.Button;
 pub const Channels = platform.Channels;
 pub const Clipboard = platform.Clipboard;
 pub const ClipboardAnswer = platform.ClipboardAnswer;
+pub const DropNews = platform.DropNews;
 pub const Composed = @import("stdx").Composed;
 pub const Float = @import("loop.zig").Float;
 pub const FontFamily = @import("app_fonts.zig").Family;
@@ -34,6 +35,7 @@ pub const Message = platform.Message;
 pub const Moment = platform.Moment;
 pub const Outcome = @import("loop.zig").Outcome;
 pub const Point = platform.Point;
+pub const Opener = @import("loop.zig").Opener;
 pub const Reaction = @import("loop.zig").Reaction;
 pub const Recording = @import("recording.zig").Recording;
 pub const Reset = platform.Reset;
@@ -61,6 +63,12 @@ pub const Limits = struct {
     /// The longest text that can be copied or pasted, reserved three times: one for what arrives,
     /// and one for each text that other programs may ask for. Zero for an app that does neither.
     clipboard_bytes_max: u32 = 1 << 20,
+    /// The largest picture that can be copied or pasted, as a PNG file. It shares the room of the
+    /// texts, except that of the one that is selected. Zero for an app that does neither.
+    clipboard_picture_bytes_max: u32 = 0,
+    /// The most that can be dragged from another program or to one, reserved twice. The links of
+    /// files take a little more than their paths. Zero for an app that does neither.
+    drop_bytes_max: u32 = 64 << 10,
     /// The two atlases, and how many new glyphs a frame may bring.
     glyphs: gpu.Glyphs.Limits = .{},
 };
@@ -147,16 +155,15 @@ pub const App = struct {
         app.queue.want(.{ .windows = options.windows });
         errdefer app.deinit_others();
         for (app.others[0 .. options.windows - 1]) |*other| {
-            const allocator_now = app.memory.allocator();
-            var content: scene.Scene = try .init(allocator_now, limits.primitives_max);
-            errdefer content.deinit(allocator_now);
-            // Made before, because a failure in the middle would leave half of it in its place.
-            const glyphs: gpu.Glyphs = try .init(allocator_now, options.other_glyphs);
-            other.* = .{ .content = content, .glyphs = glyphs };
+            other.* = try reserve_other(app.memory.allocator(), &options);
         }
         app.content = try .init(app.memory.allocator(), limits.primitives_max);
         errdefer app.deinit_content();
-        app.clipboard_memory = try .init(app.memory.allocator(), limits.clipboard_bytes_max);
+        app.clipboard_memory = try .init(app.memory.allocator(), .{
+            .text_bytes_max = limits.clipboard_bytes_max,
+            .picture_bytes_max = limits.clipboard_picture_bytes_max,
+            .drop_bytes_max = limits.drop_bytes_max,
+        });
         errdefer app.deinit_clipboard();
         try app.window.init(&app.queue, .{
             .title = options.title,
@@ -194,6 +201,12 @@ pub const App = struct {
         });
         app.loop.closer = .{ .context = app, .close = &release_window };
         app.memory.start_running();
+    }
+
+    fn reserve_other(allocator: std.mem.Allocator, options: *const Options) !Other {
+        var content: scene.Scene = try .init(allocator, options.limits.primitives_max);
+        errdefer content.deinit(allocator);
+        return .{ .content = content, .glyphs = try .init(allocator, options.other_glyphs) };
     }
 
     pub fn deinit(app: *App) void {
@@ -334,6 +347,7 @@ test {
     _ = @import("loop.zig");
     _ = @import("area_test.zig");
     _ = @import("controls_test.zig");
+    _ = @import("drop_test.zig");
     _ = @import("bars_test.zig");
     _ = @import("menus_test.zig");
     _ = @import("styles_test.zig");

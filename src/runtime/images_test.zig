@@ -181,3 +181,31 @@ test "images: an svg is drawn at the size asked for, and takes no pixels" {
     try std.testing.expectError(error.ImagesFull, ui.load_image(drawing));
     try expect_equal(2, ui.images.count);
 }
+
+test "images: one that is forgotten leaves its room, and its name is of nobody else" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Picture, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 3, .pixels_bytes_max = 24, .file_bytes_max = 1024 },
+    });
+    defer ui.deinit(allocator);
+    const images = &ui.images;
+    const red = try ui.load_pixels(&.{ 255, 0, 0, 255 }, 1, 1);
+    const greens = try ui.load_pixels(&@as([16]u8, @splat(100)), 2, 2);
+    const blue = try ui.load_pixels(&.{ 0, 0, 255, 255 }, 1, 1);
+    try std.testing.expectError(error.ImagesFull, ui.load_pixels(&.{ 1, 1, 1, 1 }, 1, 1));
+    try std.testing.expect(images.forget(greens));
+    try std.testing.expect(!images.forget(greens));
+    try expect_equal(null, images.size_of(greens));
+    try expect_equal(null, images.draw(greens, 1, 1));
+    try expect_equal(null, images.encode(greens));
+    const whites = try ui.load_pixels(&@as([16]u8, @splat(255)), 4, 1);
+    try std.testing.expect(whites != greens);
+    try expect_equal(null, images.size_of(greens));
+    try expect_equal([2]u32{ 4, 1 }, images.size_of(whites).?);
+    // The others are what they were, wherever they are now.
+    try expect_equal([4]u8{ 255, 0, 0, 255 }, images.draw(red, 1, 1).?.pixels[0..4].*);
+    try expect_equal([4]u8{ 0, 0, 255, 255 }, images.draw(blue, 1, 1).?.pixels[0..4].*);
+    try expect_equal([4]u8{ 255, 255, 255, 255 }, images.draw(whites, 1, 1).?.pixels[0..4].*);
+}

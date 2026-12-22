@@ -18,6 +18,8 @@ pub const Pointer = struct {
     queue: *EventQueue,
     /// The last thing that the user did. Copying needs to prove that it was asked for.
     serial: *?u32,
+    /// The same, only while the button is held: what is dragged out of the app needs it.
+    held: *?u32,
     /// Null in old compositors. Then the pointer keeps the shape that it had outside.
     shapes: ?*wp.CursorShapeManagerV1,
     pointer: ?*wl.Pointer = null,
@@ -75,6 +77,7 @@ pub const Pointer = struct {
             },
             .leave => {
                 pointer.entered = null;
+                pointer.held.* = null;
                 pointer.push(.pointer_left);
             },
             .motion => |motion| pointer.push(.{
@@ -82,6 +85,7 @@ pub const Pointer = struct {
             }),
             .button => |button| {
                 pointer.serial.* = button.serial;
+                pointer.held.* = if (button.state == .pressed) button.serial else null;
                 const which: Button = @fromBackingInt(button.button);
                 switch (button.state) {
                     .pressed => pointer.push(.{ .button_pressed = which }),

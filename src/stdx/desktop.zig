@@ -48,6 +48,30 @@ pub const Paths = struct {
     }
 };
 
+/// What is dragged from one program to another.
+pub const DropKind = enum(u8) { files, text };
+
+/// Something that is dragged may be both: a file, and its name as a text.
+pub const DropKinds = packed struct(u8) {
+    files: bool = false,
+    text: bool = false,
+    _: u6 = 0,
+
+    pub fn has(kinds: DropKinds, kind: DropKind) bool {
+        return switch (kind) {
+            .files => kinds.files,
+            .text => kinds.text,
+        };
+    }
+};
+
+/// What an app lets others take. It may go away afterwards.
+pub const Dragging = union(DropKind) {
+    /// Whole paths, which start with `/`.
+    files: []const []const u8,
+    text: []const u8,
+};
+
 /// Something that the desktop shows for a while, also when the app is not in sight.
 pub const Notice = struct {
     title: []const u8,

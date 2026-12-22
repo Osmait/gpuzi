@@ -80,6 +80,9 @@ pub const View = struct {
     timers: ?Timers = null,
     /// Called with the answer to each `Clipboard.read`. A text in it stays until the next one.
     clipboard: ?*const fn (*anyopaque, platform.ClipboardAnswer) Reaction = null,
+    /// Called for what is dragged over a window from another program, and let go in it. What of it
+    /// the app takes there it says with `Opener.control`.
+    drop: ?*const fn (*anyopaque, u8, platform.DropNews) Reaction = null,
     /// Called with what an input method is composing, each time that it changes.
     composed: ?*const fn (*anyopaque, stdx.Composed) Reaction = null,
     /// Where somebody writes now in the window with the focus, for the input method. Null when
@@ -397,6 +400,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 .clipboard => |answer| {
                     const hear = view.clipboard orelse return;
                     _ = loop.react(view, hear(view.context, answer));
+                },
+                .drop => |news| if (view.drop) |hear| {
+                    _ = loop.react(view, hear(view.context, window, news));
                 },
                 .composed => |composed| if (view.composed) |hear| {
                     _ = loop.react(view, hear(view.context, composed));

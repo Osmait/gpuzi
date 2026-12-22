@@ -6,6 +6,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const EventQueue = @import("event.zig").EventQueue;
+const pack = @import("drop.zig").pack;
 const assert = stdx.assert;
 
 /// The two texts that a desktop keeps.
@@ -16,15 +17,27 @@ pub const Selection = enum {
     primary,
 };
 
+/// What is copied, or asked for.
+pub const Kind = enum {
+    /// UTF-8.
+    text,
+    /// The bytes of a PNG file. Only the clipboard has them, and never the primary selection.
+    picture,
+};
+
 /// What became of a `read`. It arrives in the queue, some time later.
 pub const ClipboardAnswer = struct {
     from: Selection,
+    /// What was asked for.
+    kind: Kind = .text,
     result: Result,
 
     pub const Result = union(enum) {
         /// UTF-8, and never empty. It stays until the next `read`, so whoever wants it copies it.
         text: []const u8,
-        /// Nobody copied anything, or it is not a text.
+        /// What another program says is a PNG, and may not be. It stays as a text does.
+        picture: []const u8,
+        /// Nobody copied anything, or it is not of the kind that was asked for.
         nothing,
         /// Longer than what was reserved. It is refused whole, because a piece would look right.
         too_long,
@@ -43,14 +56,15 @@ pub const Clipboard = struct {
     functions: *const Functions,
 
     pub const Functions = struct {
-        write: *const fn (*anyopaque, Selection, []const u8) WriteError!void,
-        read: *const fn (*anyopaque, Selection) bool,
+        write: *const fn (*anyopaque, Selection, Kind, []const u8) WriteError!void,
+        read: *const fn (*anyopaque, Selection, Kind) bool,
+        drag: *const fn (*anyopaque, u8, stdx.Dragging) WriteError!void,
     };
 
     pub const WriteError = error{
         /// Nothing was copied, and what was there stays.
         TooLong,
-        /// It is not UTF-8.
+        /// It is not UTF-8, or a path that is dragged does not start with `/`.
         NotText,
         /// The desktop does not have it, or the user has not touched the app yet.
         NotAvailable,
@@ -62,103 +76,194 @@ pub const Clipboard = struct {
     pub fn write(clipboard: Clipboard, to: Selection, text: []const u8) WriteError!void {
         if (text.len == 0) return;
         if (!std.unicode.utf8ValidateSlice(text)) return error.NotText;
-        return clipboard.functions.write(clipboard.context, to, text);
+        return clipboard.functions.write(clipboard.context, to, .text, text);
+    }
+
+    /// Copies a picture, as the bytes of a PNG file. Other programs get no text until something
+    /// else is copied.
+    pub fn write_picture(clipboard: Clipboard, png: []const u8) WriteError!void {
+        if (png.len == 0) return;
+        return clipboard.functions.write(clipboard.context, .clipboard, .picture, png);
     }
 
     /// Asks for the text. One `ClipboardAnswer` arrives in the queue, always. False when another
     /// answer is still on its way, and then this one was not asked.
     pub fn read(clipboard: Clipboard, from: Selection) bool {
-        return clipboard.functions.read(clipboard.context, from);
+        return clipboard.functions.read(clipboard.context, from, .text);
+    }
+
+    /// The same for a picture.
+    pub fn read_picture(clipboard: Clipboard) bool {
+        return clipboard.functions.read(clipboard.context, .clipboard, .picture);
+    }
+
+    /// From here on what is under the pointer is taken to wherever the person lets it go, also to
+    /// another program. Only while the button, or the finger, that was pressed in that window is
+    /// held. The pointer leaves the window, as if it had gone away.
+    pub fn drag(clipboard: Clipboard, window: u8, what: stdx.Dragging) WriteError!void {
+        return clipboard.functions.drag(clipboard.context, window, what);
     }
 
     /// For a window that has none. Nothing can be copied, and there is never anything to paste.
     pub fn none(queue: *EventQueue) Clipboard {
-        return .{ .context = queue, .functions = &.{ .write = &refuse, .read = &read_nothing } };
+        const functions: *const Functions = &.{
+            .write = &refuse,
+            .read = &read_nothing,
+            .drag = &refuse_drag,
+        };
+        return .{ .context = queue, .functions = functions };
     }
 
-    fn refuse(_: *anyopaque, _: Selection, _: []const u8) WriteError!void {
+    fn refuse_drag(_: *anyopaque, _: u8, _: stdx.Dragging) WriteError!void {
         return error.NotAvailable;
     }
 
-    fn read_nothing(context: *anyopaque, from: Selection) bool {
+    fn refuse(_: *anyopaque, _: Selection, _: Kind, _: []const u8) WriteError!void {
+        return error.NotAvailable;
+    }
+
+    fn read_nothing(context: *anyopaque, from: Selection, kind: Kind) bool {
         const queue: *EventQueue = @ptrCast(@alignCast(context));
         if (queue.has_answer()) return false;
-        queue.push(0, .{ .clipboard = .{ .from = from, .result = .nothing } });
+        queue.push(0, .{ .clipboard = .{ .from = from, .kind = kind, .result = .nothing } });
         return true;
     }
 };
 
 /// Everything that copying and pasting may need, reserved at the start.
 pub const ClipboardMemory = struct {
-    /// One more byte than fits, to see a text that is too long.
+    limits: Limits,
+    /// One more byte than fits, to see what is too long.
     arriving: []u8,
-    /// The texts that other programs may ask for, until something else is copied.
+    /// What other programs may ask for, until something else is copied.
     leaving: std.EnumArray(Selection, []u8),
+    /// What was let go here, with the byte that is too much.
+    dropped: []u8,
+    /// What was dragged out of here, until something else is.
+    dragged: []u8,
+
+    pub const Limits = struct {
+        text_bytes_max: u32,
+        /// Of a PNG file. Zero for an app that copies and pastes no pictures.
+        picture_bytes_max: u32 = 0,
+        /// Of what is dragged between programs, in each way.
+        drop_bytes_max: u32 = 0,
+
+        pub fn of(limits: Limits, kind: Kind) u32 {
+            return switch (kind) {
+                .text => limits.text_bytes_max,
+                .picture => limits.picture_bytes_max,
+            };
+        }
+    };
 
     pub fn init(
         allocator: std.mem.Allocator,
-        bytes_max: u32,
+        limits: Limits,
     ) std.mem.Allocator.Error!ClipboardMemory {
+        // One thing at a time is copied, so both kinds share their room.
+        const bytes_max = @max(limits.text_bytes_max, limits.picture_bytes_max);
         const arriving = try allocator.alloc(u8, @as(usize, bytes_max) + 1);
         errdefer allocator.free(arriving);
         const copied = try allocator.alloc(u8, bytes_max);
         errdefer allocator.free(copied);
-        const selected = try allocator.alloc(u8, bytes_max);
+        const selected = try allocator.alloc(u8, limits.text_bytes_max);
+        errdefer allocator.free(selected);
+        const dropped = try allocator.alloc(u8, @as(usize, limits.drop_bytes_max) + 1);
+        errdefer allocator.free(dropped);
+        const dragged = try allocator.alloc(u8, limits.drop_bytes_max);
         return .{
+            .limits = limits,
             .arriving = arriving,
             .leaving = .init(.{ .clipboard = copied, .primary = selected }),
+            .dropped = dropped,
+            .dragged = dragged,
         };
     }
 
     pub fn deinit(memory: *ClipboardMemory, allocator: std.mem.Allocator) void {
+        allocator.free(memory.dragged);
+        allocator.free(memory.dropped);
         for (memory.leaving.values) |bytes| allocator.free(bytes);
         allocator.free(memory.arriving);
         memory.* = undefined;
     }
 
-    /// Keeps a text that the app copies. What it returns stays until the next one.
+    /// Keeps what the app copies. What it returns stays until the next one.
     pub fn keep(
         memory: *ClipboardMemory,
         to: Selection,
-        text: []const u8,
-    ) error{TooLong}![]const u8 {
-        const room = memory.leaving.get(to);
-        if (text.len > room.len) return error.TooLong;
+        kind: Kind,
+        bytes: []const u8,
+    ) error{TooLong}!Kept {
+        assert(kind == .text or to == .clipboard);
+        if (bytes.len > memory.limits.of(kind)) return error.TooLong;
+        const room = memory.leaving.get(to)[0..bytes.len];
         // The app may be copying again what it has just pasted, but never what is kept here.
-        @memcpy(room[0..text.len], text);
-        return room[0..text.len];
+        @memcpy(room, bytes);
+        return .{ .kind = kind, .bytes = room };
     }
 
-    /// A text of this same app, without going through the desktop.
-    pub fn arrive(memory: *ClipboardMemory, text: []const u8) []const u8 {
-        assert(text.len < memory.arriving.len);
-        @memcpy(memory.arriving[0..text.len], text);
-        return memory.arriving[0..text.len];
+    /// What this same app copied, without going through the desktop.
+    pub fn arrive(memory: *ClipboardMemory, kept: Kept, wanted: Kind) ClipboardAnswer.Result {
+        if (kept.bytes.len == 0 or kept.kind != wanted) return .nothing;
+        const arrived = memory.arriving[0..kept.bytes.len];
+        @memcpy(arrived, kept.bytes);
+        return switch (wanted) {
+            .text => .{ .text = arrived },
+            .picture => .{ .picture = arrived },
+        };
+    }
+
+    /// Where something of this kind arrives, with the byte that is too much.
+    pub fn room_for(memory: *ClipboardMemory, kind: Kind) []u8 {
+        return memory.arriving[0 .. @as(usize, memory.limits.of(kind)) + 1];
     }
 };
+
+/// The last thing that the app copied.
+pub const Kept = struct { kind: Kind = .text, bytes: []const u8 = "" };
 
 /// The clipboard of an app without a screen. Nobody else has it, and its answers come at once.
 pub const MemoryClipboard = struct {
     queue: *EventQueue,
     memory: *ClipboardMemory,
-    kept: std.EnumArray(Selection, []const u8) = .initFill(""),
+    kept: std.EnumArray(Selection, Kept) = .initFill(.{}),
+    /// The last thing that was dragged out of the app, as another program would get it.
+    dragged: ?struct { kind: stdx.DropKind, bytes: []const u8 } = null,
 
     pub fn access(clipboard: *MemoryClipboard) Clipboard {
-        return .{ .context = clipboard, .functions = &.{ .write = &write, .read = &read } };
+        const functions: *const Clipboard.Functions = &.{
+            .write = &write,
+            .read = &read,
+            .drag = &drag,
+        };
+        return .{ .context = clipboard, .functions = functions };
     }
 
-    fn write(context: *anyopaque, to: Selection, text: []const u8) Clipboard.WriteError!void {
+    fn drag(context: *anyopaque, _: u8, what: stdx.Dragging) Clipboard.WriteError!void {
         const clipboard: *MemoryClipboard = @ptrCast(@alignCast(context));
-        clipboard.kept.set(to, try clipboard.memory.keep(to, text));
+        const bytes = try pack(what, clipboard.memory.dragged);
+        clipboard.dragged = .{ .kind = what, .bytes = bytes };
     }
 
-    fn read(context: *anyopaque, from: Selection) bool {
+    fn write(
+        context: *anyopaque,
+        to: Selection,
+        kind: Kind,
+        bytes: []const u8,
+    ) Clipboard.WriteError!void {
+        const clipboard: *MemoryClipboard = @ptrCast(@alignCast(context));
+        clipboard.kept.set(to, try clipboard.memory.keep(to, kind, bytes));
+    }
+
+    fn read(context: *anyopaque, from: Selection, kind: Kind) bool {
         const clipboard: *MemoryClipboard = @ptrCast(@alignCast(context));
         if (clipboard.queue.has_answer()) return false;
-        const kept = clipboard.kept.get(from);
         clipboard.queue.push(0, .{ .clipboard = .{
             .from = from,
-            .result = if (kept.len == 0) .nothing else .{ .text = clipboard.memory.arrive(kept) },
+            .kind = kind,
+            .result = clipboard.memory.arrive(clipboard.kept.get(from), kind),
         } });
         return true;
     }
@@ -168,7 +273,7 @@ test "clipboard: empty, exactly full, one too many, and what is not a text" {
     const allocator = std.testing.allocator;
     var queue: EventQueue = try .init(allocator, EventQueue.events_min);
     defer queue.deinit(allocator);
-    var memory: ClipboardMemory = try .init(allocator, 4);
+    var memory: ClipboardMemory = try .init(allocator, .{ .text_bytes_max = 4 });
     defer memory.deinit(allocator);
     var kept: MemoryClipboard = .{ .queue = &queue, .memory = &memory };
     const clipboard = kept.access();
@@ -189,6 +294,30 @@ test "clipboard: empty, exactly full, one too many, and what is not a text" {
     try std.testing.expectEqualStrings("ñ", queue.pop().?.event.clipboard.result.text);
 }
 
+test "clipboard: a picture and a text take the place of each other, each with its limit" {
+    const allocator = std.testing.allocator;
+    var queue: EventQueue = try .init(allocator, EventQueue.events_min);
+    defer queue.deinit(allocator);
+    const limits: ClipboardMemory.Limits = .{ .text_bytes_max = 4, .picture_bytes_max = 6 };
+    var memory: ClipboardMemory = try .init(allocator, limits);
+    defer memory.deinit(allocator);
+    var kept: MemoryClipboard = .{ .queue = &queue, .memory = &memory };
+    const clipboard = kept.access();
+    try clipboard.write(.clipboard, "text");
+    try std.testing.expectError(error.TooLong, clipboard.write(.clipboard, "texts"));
+    try std.testing.expectError(error.TooLong, clipboard.write_picture("picture"));
+    try std.testing.expect(clipboard.read_picture());
+    const refused = queue.pop().?.event.clipboard;
+    try std.testing.expectEqual(.picture, refused.kind);
+    try std.testing.expect(refused.result == .nothing);
+    // It is no text, and it does not have to look like one.
+    try clipboard.write_picture("\xffimage");
+    try std.testing.expect(clipboard.read_picture());
+    try std.testing.expectEqualStrings("\xffimage", queue.pop().?.event.clipboard.result.picture);
+    try std.testing.expect(clipboard.read(.clipboard));
+    try std.testing.expect(queue.pop().?.event.clipboard.result == .nothing);
+}
+
 test "clipboard: a window without one still answers" {
     const allocator = std.testing.allocator;
     var queue: EventQueue = try .init(allocator, EventQueue.events_min);
@@ -204,7 +333,10 @@ test "clipboard: every reservation of its memory may fail" {
     const allocator = std.testing.allocator;
     try std.testing.checkAllAllocationFailures(allocator, struct {
         fn reserve(failing: std.mem.Allocator) !void {
-            var memory: ClipboardMemory = try .init(failing, 8);
+            var memory: ClipboardMemory = try .init(failing, .{
+                .text_bytes_max = 8,
+                .drop_bytes_max = 8,
+            });
             memory.deinit(failing);
         }
     }.reserve, .{});

@@ -1,6 +1,8 @@
 //! What an app and the desktop say to each other about a window. It is here because the layer that
 //! talks to the desktop and the one of the views do not know each other.
 
+const DropKind = @import("desktop.zig").DropKind;
+
 /// How the desktop shows a window now. It arrives with its size, so a frame is never drawn with one
 /// of them old.
 pub const WindowState = struct {
@@ -51,6 +53,8 @@ pub const WindowCommand = union(enum) {
     pull: WindowEdge,
     /// The menu of the desktop for a window, at a point of it.
     show_menu: [2]i32,
+    /// Whether what is dragged over the window may be let go where it is now, and as what.
+    take_drop: ?DropKind,
     /// To the front and with the focus. Compositors believe it only with a word that they gave to
     /// who the person pressed, such as a notice, which does this by itself.
     raise: [:0]const u8,

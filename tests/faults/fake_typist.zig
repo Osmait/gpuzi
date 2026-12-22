@@ -27,6 +27,9 @@ pub const Typist = struct {
     copied_without_proof: bool = false,
     /// The app asked for a name of the text that is not the best one.
     asked_for_less: bool = false,
+    /// What came out when the picture of the app was asked for, by its name and by one of a text.
+    pictures_passed: u32 = 0,
+    pictures_whole: u32 = 0,
     /// The app gave a pipe that fails instead of waiting. Simple programs would lose the rest.
     asked_in_a_hurry: bool = false,
     /// Pipes that are full, to ask for a text and never read it.
@@ -35,9 +38,23 @@ pub const Typist = struct {
     /// What came out of one of them, after what filled it.
     read_late: enum { not_read, nothing, something } = .not_read,
     method: Method = .{},
+    drag: Drag = .{},
 
     /// One more than the app serves at once.
     const full_count = 9;
+};
+
+/// Files that go to the app, and others that come from it.
+const Drag = struct {
+    offered: ?*Proxy = null,
+    serial: u32 = 77,
+    is_accepted: bool = false,
+    finished: u32 = 0,
+    source: ?*Proxy = null,
+    /// With the button that is held.
+    started: u32 = 0,
+    /// One, or many when what came out was something else.
+    taken: u32 = 0,
 };
 
 /// What an input method knows of the app.
@@ -71,6 +88,9 @@ const key = struct {
     const x = 45;
     const c = 46;
     const v = 47;
+    /// The same with a picture.
+    const d = 32;
+    const b = 48;
 };
 const ctrl = 4;
 
@@ -103,9 +123,20 @@ const Turn = enum {
     others_still_slow,
     offer_a_picture,
     paste_a_picture,
+    paste_the_picture,
+    the_picture_arrives,
+    copy_a_picture,
+    paste_own_picture,
+    paste_it_as_a_text,
+    pass_the_picture,
     offer_nothing,
     paste_nothing,
     drag_over,
+    drag_files_over,
+    let_them_go,
+    files_arrive,
+    drag_out,
+    others_take_them,
     copy_again,
     ask_and_not_read,
     copy_over,
@@ -158,11 +189,24 @@ pub fn act() void {
         .own_arrives, .own_arrives_later => pass_own(),
         .ask_and_not_read => ask_and_not_read(),
         .read_at_last => read_at_last(),
+        .drag_files_over => drag_files_over(),
+        .let_them_go => if (find("wl_data_device")) |device| send(device, 4, &.{}),
+        .files_arrive => {
+            say("# of a manager of files\r\nfile:///a%20b\r\nhttps://a/b\r\n");
+            hang_up();
+        },
+        .drag_out => drag_out(),
+        .others_take_them => others_take_them(),
         .others_say_half => say("from "),
         .others_say_the_rest => {
             say("outside");
             hang_up();
         },
+        .the_picture_arrives => {
+            say("\xffpicture");
+            hang_up();
+        },
+        .pass_the_picture => pass_the_picture(),
         .others_say_more => {
             say("more");
             hang_up();
@@ -219,6 +263,9 @@ fn type_keys(turn: Turn) void {
         .change_layout => modify(keyboard, 0, 1),
         .copy, .copy_before_others, .copy_again, .copy_over => command(key.c),
         .copy_without_layout => command(key.c),
+        .paste_the_picture, .paste_own_picture => command(key.b),
+        .copy_a_picture => command(key.d),
+        .paste_it_as_a_text => command(key.v),
         .paste_at_once, .paste_own, .paste_others => command(key.v),
         .paste_slow, .paste_a_picture, .paste_nothing, .paste_unannounced => command(key.v),
         // The app does what it has to do, or nothing.
@@ -386,6 +433,83 @@ fn pass_own() void {
     send(source, 1, &.{ kind, of(descriptor) });
 }
 
+/// Two moves, and the second one is where the app takes them.
+fn drag_files_over() void {
+    const device = find("wl_data_device") orelse return;
+    const surface: Argument = .{ .pointer = device };
+    const offered = say_hello(device, &.{ "UTF8_STRING", "text/uri-list" });
+    typist.drag.offered = offered;
+    const start: Argument = .{ .number = 1 << 8 };
+    const enter_serial: Argument = .{ .number = typist.drag.serial };
+    send(device, 1, &.{ enter_serial, surface, start, start, .{ .pointer = offered } });
+    send(device, 3, &.{ zero, .{ .number = 5 << 8 }, .{ .number = 6 << 8 } });
+}
+
+/// The button goes down over the app, which drags something out of itself.
+fn drag_out() void {
+    const pointer = find("wl_pointer") orelse return;
+    const left: Argument = .{ .number = 0x110 };
+    send(pointer, 0, &.{ serial, .{ .pointer = pointer }, zero, zero });
+    send(pointer, 3, &.{ next_serial(), zero, left, .{ .number = 1 } });
+}
+
+fn others_take_them() void {
+    // From here on the pointer is of the compositor.
+    if (find("wl_pointer")) |pointer| send(pointer, 1, &.{ serial, .{ .pointer = pointer } });
+    const source = typist.drag.source orelse return;
+    for ([_][*:0]const u8{ "text/plain", "text/uri-list" }) |kind| {
+        var ends: [2]std.c.fd_t = undefined;
+        if (std.os.linux.pipe2(&ends, .{ .NONBLOCK = true }) != 0) @panic("there are no pipes");
+        defer _ = std.c.close(ends[0]);
+        send(source, 1, &.{ .{ .pointer = kind }, of(ends[1]) });
+        var bytes: [64]u8 = undefined;
+        const size = std.c.read(ends[0], &bytes, bytes.len);
+        if (size <= 0) continue;
+        const is_whole = std.mem.eql(u8, bytes[0..@intCast(size)], "file:///c%20d\r\n");
+        typist.drag.taken += if (is_whole) 1 else 100;
+    }
+    send(source, 3, &.{});
+    send(source, 4, &.{});
+    typist.drag.source = null;
+}
+
+fn hear_drag(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
+    const drag = &typist.drag;
+    if (std.mem.eql(u8, proxy.name, "wl_data_device") and opcode == 0) {
+        drag.source = @ptrCast(@alignCast(@constCast(arguments.?[0].pointer)));
+        if (arguments.?[3].number == typist.serial) drag.started += 1;
+    }
+    if (proxy != drag.offered) return;
+    switch (opcode) {
+        0 => {
+            const kind: ?[*:0]const u8 = @ptrCast(arguments.?[1].pointer);
+            const name = if (kind) |some| std.mem.span(some) else "";
+            drag.is_accepted = std.mem.eql(u8, name, "text/uri-list") and
+                arguments.?[0].number == drag.serial;
+        },
+        2 => drag.offered = null,
+        3 => drag.finished += 1,
+        else => {},
+    }
+}
+
+/// To another program, and nothing to one that asks for a text.
+fn pass_the_picture() void {
+    const source = typist.copied orelse return;
+    for ([_][*:0]const u8{ "UTF8_STRING", "image/png" }) |kind| {
+        var ends: [2]std.c.fd_t = undefined;
+        if (std.os.linux.pipe2(&ends, .{ .NONBLOCK = true }) != 0) @panic("there are no pipes");
+        defer _ = std.c.close(ends[0]);
+        send(source, 1, &.{ .{ .pointer = kind }, of(ends[1]) });
+        var bytes: [32]u8 = undefined;
+        const size = std.c.read(ends[0], &bytes, bytes.len);
+        if (size > 0) typist.pictures_passed += 1;
+        if (size > 0 and std.mem.eql(u8, bytes[0..@intCast(size)], "\xffdrawn here")) {
+            typist.pictures_whole += 1;
+        }
+    }
+}
+
 fn ask_and_not_read() void {
     const source = typist.copied orelse return;
     const kind: Argument = .{ .pointer = @as([*:0]const u8, "text/plain") };
@@ -521,9 +645,14 @@ fn hear_method(opcode: u32, arguments: ?[*]Argument) void {
     }
 }
 
+fn last_turn() Turn {
+    return std.enums.values(Turn)[typist.turn - 1];
+}
+
 /// What the app asks for. Nothing is answered before the next turn, as in a real desktop.
 pub fn hear(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
     if (std.mem.eql(u8, proxy.name, "zwp_text_input_v3")) hear_method(opcode, arguments);
+    hear_drag(proxy, opcode, arguments);
     if (std.mem.eql(u8, proxy.name, "wl_data_device") and opcode == 1) {
         if (arguments.?[1].number != typist.serial) typist.copied_without_proof = true;
         typist.copied = @ptrCast(@alignCast(@constCast(arguments.?[0].pointer)));
@@ -532,7 +661,12 @@ pub fn hear(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
         hang_up();
         const kind: [*:0]const u8 = @ptrCast(arguments.?[0].pointer.?);
         // All that is offered here has this one, and others before and after it.
-        if (!std.mem.eql(u8, std.mem.span(kind), "UTF8_STRING")) typist.asked_for_less = true;
+        const best = if (typist.turn == 0) "" else switch (last_turn()) {
+            .paste_the_picture => "image/png",
+            .let_them_go => "text/uri-list",
+            else => "UTF8_STRING",
+        };
+        if (!std.mem.eql(u8, std.mem.span(kind), best)) typist.asked_for_less = true;
         const descriptor: std.c.fd_t = @intCast(arguments.?[1].number);
         typist.asked = std.c.dup(descriptor);
         const flags: std.os.linux.O = @bitCast(std.c.fcntl(descriptor, std.c.F.GETFL));

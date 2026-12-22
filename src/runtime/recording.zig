@@ -94,8 +94,9 @@ pub const Recording = struct {
     /// What the app is about to hear. With `is_private`, the one with the focus is a private field.
     pub fn add(recording: *Recording, entry: platform.Entry, is_private: bool) void {
         switch (entry.event) {
-            // Whoever does this again gets only what that same run copied.
-            .clipboard => return,
+            // Whoever does this again gets only what that same run copied, and nothing that was
+            // dragged from another program.
+            .clipboard, .drop => return,
             .composed => |composed| if (is_private) {
                 const letters: [stdx.Composed.size_max]u8 = @splat('x');
                 const count: u32 = @intCast(count_letters(composed.text));
@@ -174,7 +175,7 @@ pub const Recording = struct {
         switch (event) {
             .geometry => |geometry| recording.put_geometry(geometry),
             .frame_taken, .close_requested, .time_passed, .popups_changed => {},
-            .clipboard => unreachable,
+            .clipboard, .drop => unreachable,
             .input => |input| recording.put_input(input),
             .message => |message| {
                 recording.put(u8, message.channel);
@@ -314,7 +315,7 @@ fn count_letters(text: []const u8) usize {
 
 fn kind_of(event: platform.Event) Kind {
     return switch (event) {
-        .clipboard => unreachable,
+        .clipboard, .drop => unreachable,
         .input => |input| switch (input) {
             inline else => |_, tag| @field(Kind, @tagName(tag)),
         },

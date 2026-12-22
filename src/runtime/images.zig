@@ -1,6 +1,8 @@
 //! The images of an app: read once into memory reserved at the start, and drawn into the atlas at
 //! the size that the screen asks for. A PNG is kept as its pixels, and an SVG as its shapes, so
 //! that it is sharp at every size.
+//!
+//! One that is forgotten leaves its room to the next one, and its name is never of another.
 
 const std = @import("std");
 const core = @import("core");
@@ -57,17 +59,25 @@ pub const Images = struct {
     };
 
     const Entry = struct {
-        width: u32,
-        height: u32,
-        /// In `pixels`, or in `drawings`.
-        offset: u32,
-        kind: enum { pixels, drawing } = .pixels,
+        width: u32 = 0,
+        height: u32 = 0,
+        /// In `pixels`, or in `drawings`, and how much of it.
+        offset: u32 = 0,
+        size: u32 = 0,
+        kind: enum { none, pixels, drawing } = .none,
+        /// How many were here before.
+        generation: u16 = 0,
     };
+
+    /// What a `core.Image` is.
+    const Name = packed struct(u32) { index: u16, generation: u16 };
 
     pub fn init(allocator: std.mem.Allocator, limits: Limits) !Images {
         assert(limits.drawn_side_max > 0);
+        assert(limits.count_max <= std.math.maxInt(u16));
         const entries = try allocator.alloc(Entry, limits.count_max);
         errdefer allocator.free(entries);
+        @memset(entries, .{});
         const pixels = try allocator.alloc(u8, limits.pixels_bytes_max);
         errdefer allocator.free(pixels);
         const room = try allocator.alloc(u8, room_size_max(limits));
@@ -109,32 +119,102 @@ pub const Images = struct {
             2 * @as(usize, limits.pixels_bytes_max) + rows_max;
     }
 
-    /// Keeps the image of a PNG or an SVG file until the app ends.
+    /// Null when there are as many as there may be. Nothing is taken yet.
+    fn free_slot(images: *const Images) ?u16 {
+        for (images.entries, 0..) |entry, index| if (entry.kind == .none) return @intCast(index);
+        return null;
+    }
+
+    fn keep(images: *Images, slot: u16, entry: Entry) core.Image {
+        const place = &images.entries[slot];
+        assert(place.kind == .none and entry.kind != .none);
+        const generation = place.generation;
+        place.* = entry;
+        place.generation = generation;
+        images.count += 1;
+        const name: Name = .{ .index = slot, .generation = generation };
+        return @fromBackingInt(@as(u32, @bitCast(name)));
+    }
+
+    /// Null for one that does not exist, or that was forgotten.
+    fn find(images: *const Images, image: core.Image) ?*Entry {
+        const name: Name = @bitCast(@backingInt(image));
+        if (name.index >= images.entries.len) return null;
+        const entry = &images.entries[name.index];
+        if (entry.kind == .none or entry.generation != name.generation) return null;
+        return entry;
+    }
+
+    /// Gives its room to others. What still names it draws nothing new. False if it was not there.
+    pub fn forget(images: *Images, image: core.Image) bool {
+        const entry = images.find(image) orelse return false;
+        const gone = entry.*;
+        entry.* = .{ .generation = gone.generation +% 1 };
+        images.count -= 1;
+        const end = gone.offset + gone.size;
+        // Those after it move, so that what is free is always together.
+        switch (gone.kind) {
+            .none => unreachable,
+            .pixels => {
+                const rest = images.pixels[end..images.pixels_used];
+                std.mem.copyForwards(u8, images.pixels[gone.offset..][0..rest.len], rest);
+                images.pixels_used -= gone.size;
+            },
+            .drawing => {
+                const rest = images.drawings[end..images.drawings_used];
+                std.mem.copyForwards(u32, images.drawings[gone.offset..][0..rest.len], rest);
+                images.drawings_used -= gone.size;
+            },
+        }
+        for (images.entries) |*other| {
+            if (other.kind == gone.kind and other.offset > gone.offset) other.offset -= gone.size;
+        }
+        return true;
+    }
+
+    /// The file of a PNG with this image, for other programs. It is there until the next image is
+    /// loaded or encoded. Null for an image that does not exist, and for one that does not fit.
+    pub fn encode(images: *Images, image: core.Image) ?[]const u8 {
+        const entry = (images.find(image) orelse return null).*;
+        const pixels = switch (entry.kind) {
+            .none => unreachable,
+            .pixels => images.pixels[entry.offset..][0..entry.size],
+            .drawing => drawn: {
+                // Nobody says at which size it is wanted, so it is its own.
+                if (@max(entry.width, entry.height) > images.drawn_side_max) return null;
+                if (@min(entry.width, entry.height) == 0) return null;
+                break :drawn images.draw(image, entry.width, entry.height).?.pixels;
+            },
+        };
+        return png.encode(pixels, entry.width, entry.height, images.room) catch null;
+    }
+
+    /// Keeps the image of a PNG or an SVG file until it is forgotten.
     pub fn load(images: *Images, bytes: []const u8) Error!core.Image {
         return if (svg.is_likely(bytes)) images.load_svg(bytes) else images.load_png(bytes);
     }
 
     fn load_svg(images: *Images, bytes: []const u8) Error!core.Image {
-        if (images.count == images.entries.len) return error.ImagesFull;
+        const slot = images.free_slot() orelse return error.ImagesFull;
         var words: svg.Words = .{ .all = images.drawings[images.drawings_used..] };
         const size = svg.read(bytes, &words) catch |failure| switch (failure) {
             error.NoRoom => return error.ImagesFull,
             else => |other| return other,
         };
-        images.entries[images.count] = .{
+        const offset = images.drawings_used;
+        images.drawings_used += words.used;
+        return images.keep(slot, .{
             .width = @intFromFloat(@ceil(size.width)),
             .height = @intFromFloat(@ceil(size.height)),
-            .offset = images.drawings_used,
+            .offset = offset,
+            .size = words.used,
             .kind = .drawing,
-        };
-        images.drawings_used += words.used;
-        images.count += 1;
-        return @fromBackingInt(@intCast(images.count - 1));
+        });
     }
 
     fn load_png(images: *Images, bytes: []const u8) Error!core.Image {
         const header = try png.read_header(bytes);
-        if (images.count == images.entries.len) return error.ImagesFull;
+        const slot = images.free_slot() orelse return error.ImagesFull;
         if (bytes.len > images.file_size_max) return error.ImagesFull;
         const size = png.pixels_size(header);
         if (size > images.pixels.len - images.pixels_used) return error.ImagesFull;
@@ -144,14 +224,21 @@ pub const Images = struct {
         const pixels = images.pixels[images.pixels_used..][0..size];
         _ = try png.decode(bytes, images.room[0..room_size], pixels);
         png.premultiply(pixels);
-        images.entries[images.count] = .{
-            .width = header.width,
-            .height = header.height,
-            .offset = images.pixels_used,
-        };
-        images.pixels_used += @intCast(size);
-        images.count += 1;
-        return @fromBackingInt(@intCast(images.count - 1));
+        return images.keep_pixels(slot, header.width, header.height);
+    }
+
+    /// They are already in their place, after those of all the others.
+    fn keep_pixels(images: *Images, slot: u16, width: u32, height: u32) core.Image {
+        const offset = images.pixels_used;
+        const size = width * height * 4;
+        images.pixels_used += size;
+        return images.keep(slot, .{
+            .width = width,
+            .height = height,
+            .offset = offset,
+            .size = size,
+            .kind = .pixels,
+        });
     }
 
     /// Red, green, blue and alpha, row after row, as an app made them: for drawings of its own,
@@ -166,39 +253,29 @@ pub const Images = struct {
         if (width > png.side_max or height > png.side_max) return error.WrongSize;
         const size = @as(usize, width) * height * 4;
         if (pixels.len != size) return error.WrongSize;
-        if (images.count == images.entries.len) return error.ImagesFull;
+        const slot = images.free_slot() orelse return error.ImagesFull;
         if (size > images.pixels.len - images.pixels_used) return error.ImagesFull;
         const kept = images.pixels[images.pixels_used..][0..size];
         @memcpy(kept, pixels);
         png.premultiply(kept);
-        images.entries[images.count] = .{
-            .width = width,
-            .height = height,
-            .offset = images.pixels_used,
-        };
-        images.pixels_used += @intCast(size);
-        images.count += 1;
-        return @fromBackingInt(@intCast(images.count - 1));
+        return images.keep_pixels(slot, width, height);
     }
 
     /// Of its pixels, or the one that an SVG says for itself.
     pub fn size_of(images: *const Images, image: core.Image) ?[2]u32 {
-        const index = @backingInt(image);
-        if (index >= images.count) return null;
-        const entry = images.entries[index];
+        const entry = images.find(image) orelse return null;
         return .{ entry.width, entry.height };
     }
 
     /// At this size, for the atlas of pictures. Null for an image that does not exist. Larger
     /// than `drawn_side_max` is drawn that large.
     pub fn draw(images: *Images, image: core.Image, width: u32, height: u32) ?gpu.Bitmap {
-        const index = @backingInt(image);
-        if (index >= images.count) return null;
+        const entry = (images.find(image) orelse return null).*;
         assert(width > 0 and height > 0);
         assert(width <= images.drawn_side_max and height <= images.drawn_side_max);
-        const entry = images.entries[index];
         const drawn = images.drawn[0 .. width * height * 4];
         switch (entry.kind) {
+            .none => unreachable,
             .drawing => {
                 const words = images.drawings[entry.offset..];
                 svg.draw(words, images.drawing_room, drawn, width, height);

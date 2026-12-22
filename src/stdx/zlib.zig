@@ -20,6 +20,18 @@ pub fn inflate(compressed: []const u8, window: []u8, out: []u8) error{Damaged}!v
     if (read != 0) return error.Damaged;
 }
 
+/// The other way, without asking for memory: quickly, and not as small as it could be. What it
+/// returns is in `out`, which has to be larger than 8 bytes.
+pub fn deflate_into(bytes: []const u8, window: []u8, out: []u8) error{NoRoom}![]const u8 {
+    assert(window.len >= window_size);
+    var output: std.Io.Writer = .fixed(out);
+    const room = window[0..window_size];
+    var compress = flate.Compress.init(&output, room, .zlib, .fastest) catch return error.NoRoom;
+    compress.writer.writeAll(bytes) catch return error.NoRoom;
+    compress.finish() catch return error.NoRoom;
+    return output.buffered();
+}
+
 /// For tests and tools, which may ask for memory.
 pub fn deflate(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
     // The compressor wants some room from the start.
@@ -31,6 +43,25 @@ pub fn deflate(allocator: std.mem.Allocator, bytes: []const u8) ![]u8 {
     try compress.writer.writeAll(bytes);
     try compress.finish();
     return compressed.toOwnedSlice();
+}
+
+test "zlib: without asking for memory, and an end that is too near" {
+    const allocator = std.testing.allocator;
+    const window = try allocator.alloc(u8, window_size);
+    defer allocator.free(window);
+    var bytes: [5_000]u8 = undefined;
+    var prng: std.Random.DefaultPrng = .init(1);
+    // It repeats, and yet it does not fit in little.
+    for (&bytes, 0..) |*byte, index| byte.* = if (index % 3 == 0) 7 else prng.random().int(u8);
+    var room: [6_000]u8 = undefined;
+    const compressed = try deflate_into(&bytes, window, &room);
+    var out: [bytes.len]u8 = undefined;
+    try inflate(compressed, window, &out);
+    try std.testing.expectEqualStrings(&bytes, &out);
+    const size = compressed.len;
+    for ([_]usize{ 9, 100, size / 2, size - 1 }) |short| {
+        try std.testing.expectError(error.NoRoom, deflate_into(&bytes, window, room[0..short]));
+    }
 }
 
 test "zlib: what is deflated inflates to the same, and nothing more or less" {

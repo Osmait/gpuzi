@@ -112,6 +112,10 @@ const Offer = union(enum) {
     desktop: stdx.ColorScheme,
     /// Of a screen reader, for the thing with this number.
     asked: u8,
+    /// Something dragged from another program: over a place, away, let go, or let go nowhere.
+    drag_over: Place,
+    drag_away,
+    let_go: Place,
     time_passed,
 };
 
@@ -134,6 +138,7 @@ const Waiting = struct {
         time_of_day: u64,
         desktop: stdx.ColorScheme,
         asked: platform.Asked,
+        drop: platform.DropNews,
         time_passed,
     },
 };
@@ -309,6 +314,20 @@ const App = struct {
         return if (app.reacts) .changed else .same;
     }
 
+    fn hear_drop(
+        context: *anyopaque,
+        window: u8,
+        news: platform.DropNews,
+    ) runtime.Reaction {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.heard.appendAssumeCapacity(.{
+            .time_ns = app.loop.now_ns,
+            .window = window,
+            .what = .{ .drop = news },
+        });
+        return if (app.reacts) .changed else .same;
+    }
+
     fn hear_outcome(context: *anyopaque, _: u8, outcome: runtime.Outcome) runtime.Reaction {
         const app: *App = @ptrCast(@alignCast(context));
         switch (outcome) {
@@ -387,6 +406,8 @@ pub const QueueSystem = struct {
         replaces: bool,
         /// Of the app. Only the first one draws: the others hear input.
         windows: u8,
+        /// Of what happens, how much comes from other programs. A few of them never stop talking.
+        messages_percent: u8,
     };
     pub const Situation = enum {
         move_merged,
@@ -426,6 +447,10 @@ pub const QueueSystem = struct {
         desktop_replaced,
         asked_replaced,
         asked_when_full,
+        drag_replaced,
+        drag_when_full,
+        /// Nothing takes the place of what was let go.
+        drag_after_letting_go,
         time_passed_without_room,
         frame_replaced,
         replaced_once_already,
@@ -476,6 +501,7 @@ pub const QueueSystem = struct {
             .channels = channels,
             .replaces = prng.chance(75),
             .windows = windows,
+            .messages_percent = if (prng.chance(10)) 80 else 25,
         };
     }
 
@@ -522,7 +548,7 @@ pub const QueueSystem = struct {
             } },
             101...107 => .{ .pass = prng.below(40 * std.time.ns_per_ms) },
             0...69 => offer: {
-                const what = random_offer(prng);
+                const what = system.random_offer(prng);
                 break :offer .{ .offer = .{
                     .time_ns = random_time(system.time_last_ns, prng),
                     .what = what,
@@ -576,9 +602,12 @@ pub const QueueSystem = struct {
         };
     }
 
-    fn random_offer(prng: *stdx.Prng) Offer {
-        if (prng.chance(25)) return random_message(prng);
-        return switch (prng.below(125)) {
+    fn random_offer(system: *const QueueSystem, prng: *stdx.Prng) Offer {
+        if (prng.chance(system.options.messages_percent)) return random_message(prng);
+        return switch (prng.below(134)) {
+            125...129 => .{ .drag_over = random_place(prng) },
+            130...131 => .drag_away,
+            132...133 => .{ .let_go = random_place(prng) },
             113...115 => .{ .finger_down = random_place(prng) },
             116...121 => .{ .finger_move = random_place(prng) },
             122...123 => .finger_up,
@@ -737,6 +766,7 @@ pub const QueueSystem = struct {
                 if (system.room_left() == 0) system.note(.asked_when_full);
                 try system.expect_single(arena, .{ .asked = to_event(offer, 0).asked });
             },
+            .drag_over, .drag_away, .let_go => try system.expect_drag(arena, window, offer),
             .line, .lost, .closed, .time_of_day, .desktop, .time_passed => {
                 try system.expect_message(arena, offer);
             },
@@ -873,6 +903,16 @@ pub const QueueSystem = struct {
                 .made = number,
             } },
             .time_passed => return .time_passed,
+            .drag_away => return .{ .drop = .left },
+            .drag_over => |place| return .{ .drop = .{ .over = .{
+                .at = place.point(),
+                .kinds = .{ .text = true },
+            } } },
+            .let_go => |place| return .{ .drop = .{ .dropped = .{
+                .at = place.point(),
+                .kind = .text,
+                .bytes = letters,
+            } } },
             .enter => |place| .{ .pointer_entered = place.point() },
             .move => |place| .{ .pointer_moved = place.point() },
             .leave => .pointer_left,
@@ -954,21 +994,24 @@ pub const QueueSystem = struct {
                 system.note(.release_without_press);
                 return null;
             },
-            .reset => |place| {
-                // What it says of windows that the app does not have is not true.
-                const is_open = window < system.options.windows;
-                const pointer = if (is_open) place.expected() else null;
-                return .{ .reset = .{
-                    .lost_count = 1,
-                    .pointer = pointer,
-                    .focused = is_open,
-                    .pointer_window = if (pointer != null) window else 0,
-                    .focus_window = if (is_open) window else 0,
-                } };
-            },
+            .reset => |place| return system.understand_reset(place, window),
             .geometry, .frame_taken, .close, .popups, .paste, .compose, .asked => unreachable,
+            .drag_over, .drag_away, .let_go => unreachable,
             .line, .lost, .closed, .time_of_day, .desktop, .time_passed => unreachable,
         }
+    }
+
+    /// What it says of windows that the app does not have is not true.
+    fn understand_reset(system: *const QueueSystem, place: Place, window: u8) platform.Input {
+        const is_open = window < system.options.windows;
+        const pointer = if (is_open) place.expected() else null;
+        return .{ .reset = .{
+            .lost_count = 1,
+            .pointer = pointer,
+            .focused = is_open,
+            .pointer_window = if (pointer != null) window else 0,
+            .focus_window = if (is_open) window else 0,
+        } };
     }
 
     fn understand_finger(system: *QueueSystem, offer: Offer) ?platform.Input {
@@ -996,6 +1039,38 @@ pub const QueueSystem = struct {
             return null;
         }
         return .{ .modifiers_changed = now };
+    }
+
+    fn expect_drag(
+        system: *QueueSystem,
+        arena: std.mem.Allocator,
+        window: u8,
+        offer: Offer,
+    ) !void {
+        var news = to_event(offer, window).drop;
+        switch (offer) {
+            .drag_over => |place| news.over.at = place.expected() orelse {
+                return system.note(.nowhere);
+            },
+            .let_go => |place| news.dropped.at = place.expected() orelse {
+                return system.note(.nowhere);
+            },
+            else => {},
+        }
+        for (system.waiting.items) |*other| {
+            if (other.what != .drop) continue;
+            if (other.what.drop == .dropped) return system.note(.drag_after_letting_go);
+            system.note(.drag_replaced);
+            other.what = .{ .drop = news };
+            other.window = window;
+            return;
+        }
+        if (system.room_left() == 0) system.note(.drag_when_full);
+        try system.waiting.append(arena, .{
+            .time_ns = system.time_last_ns,
+            .window = window,
+            .what = .{ .drop = news },
+        });
     }
 
     fn expect_message(system: *QueueSystem, arena: std.mem.Allocator, offer: Offer) !void {
@@ -1159,18 +1234,18 @@ pub const QueueSystem = struct {
     }
 
     /// Places that nobody took and that are not kept for a release, the size, the frame, the
-    /// close, the popups, the paste, what is composed, what is asked and the reset, nor for the
-    /// end of a channel, the time of day and the desktop. Below zero when one of those would have
-    /// to give up its place.
+    /// close, the popups, the paste, what is composed, what is asked, what is dragged and the
+    /// reset, nor for the end of a channel, the time of day and the desktop. Below zero when one of
+    /// those would have to give up its place.
     fn room_left(system: *const QueueSystem) i64 {
         // The four of each window after the first one, which only the first one ever uses here.
         const windows_kept = 4 * @as(u64, system.options.windows - 1);
-        var kept: u64 = system.held.count() + 8 + system.options.channels + windows_kept;
+        var kept: u64 = system.held.count() + 9 + system.options.channels + windows_kept;
         kept += @intFromBool(system.options.time_of_day);
         kept += @intFromBool(system.options.desktop);
         for (system.waiting.items) |other| {
             const is_single = switch (other.what) {
-                .geometry, .frame_taken, .close, .popups, .paste, .compose, .asked => true,
+                .geometry, .frame_taken, .close, .popups, .paste, .compose, .asked, .drop => true,
                 .end, .time_of_day, .desktop => true,
                 .input => |input| input == .reset,
                 .line, .time_passed => false,
@@ -1256,6 +1331,7 @@ pub const QueueSystem = struct {
             .time_of_day = &App.hear_time,
             .desktop = &App.hear_desktop,
             .asked = &App.hear_asked,
+            .drop = &App.hear_drop,
             .sources = &app.sources,
             .outcome = &App.hear_outcome,
         });
@@ -1293,7 +1369,7 @@ pub const QueueSystem = struct {
                 .close => system.closed = true,
                 .popups => system.needs_frame = true,
                 .time_passed => {},
-                .input, .paste, .compose, .line, .end, .time_of_day, .desktop, .asked => {
+                .input, .paste, .compose, .line, .end, .time_of_day, .desktop, .asked, .drop => {
                     if (heard_count == heard.len) return error.InputNotTold;
                     if (!std.meta.eql(expected, heard[heard_count])) return error.ToldWrong;
                     heard_count += 1;

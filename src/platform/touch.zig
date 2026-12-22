@@ -16,6 +16,7 @@ pub const Touch = struct {
     queue: *EventQueue,
     /// The last thing that the user did, as `Pointer` keeps it.
     serial: *?u32,
+    held: *?u32,
     touch: ?*wl.Touch = null,
     /// The finger that the app knows of, as the compositor numbers it.
     followed: ?i32 = null,
@@ -47,6 +48,7 @@ pub const Touch = struct {
                 touch.serial.* = down.serial;
                 if (touch.followed != null) return;
                 touch.followed = down.id;
+                touch.held.* = down.serial;
                 touch.offset = .{ .x = 0, .y = 0 };
                 if (down.surface) |surface| if (touch.popups) |popups| {
                     if (popups.corner_of(surface)) |at| {
@@ -74,6 +76,7 @@ pub const Touch = struct {
     fn end(touch: *Touch, input: Input) void {
         if (touch.followed == null) return;
         touch.followed = null;
+        touch.held.* = null;
         touch.push(input);
     }
 

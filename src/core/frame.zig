@@ -115,6 +115,19 @@ fn with_over(handler: Handler, is_over: bool) Handler {
     };
 }
 
+/// Who takes what is dragged from another program.
+pub const DropTarget = struct {
+    id: ElementId,
+    kind: stdx.DropKind,
+    handler: Handler,
+    on_over: ?Handler,
+
+    /// Who has to be told that it is over it, or that it is not any more.
+    pub fn told(target: DropTarget, is_over: bool) ?Handler {
+        return with_over(target.on_over orelse return null, is_over);
+    }
+};
+
 /// In the order in which they have to be told.
 pub const HoverNews = struct { gone: ?Handler = null, come: ?Handler = null };
 
@@ -1112,6 +1125,43 @@ pub const Frame = struct {
         var handler = keys.on_drag orelse return null;
         handler.argument = @bitCast(Dragged.of(frame.bounds_of(node), x, y, what));
         return handler;
+    }
+
+    /// The closest element, from the one under the point outwards, that takes one of these.
+    pub fn drop_target(frame: *const Frame, x: f32, y: f32, kinds: stdx.DropKinds) ?DropTarget {
+        const area = frame.area_at(x, y) orelse return null;
+        const stops = frame.stops_shown();
+        var index = area.stop;
+        while (index != none) : (index = stops[index].outer) {
+            // Those around come before in the list, so this ends.
+            assert(stops[index].outer == none or stops[index].outer < index);
+            const id = stops[index].id;
+            const node = frame.node_of(id) orelse continue;
+            const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
+            const handler = keys.on_drop orelse continue;
+            if (!kinds.has(keys.drops)) continue;
+            return .{
+                .id = id,
+                .kind = keys.drops,
+                .handler = handler,
+                .on_over = keys.on_drop_over,
+            };
+        }
+        return null;
+    }
+
+    /// Who hears that something is dragged out from this point: the closest element that asks.
+    pub fn drag_out_at(frame: *const Frame, x: f32, y: f32) ?Handler {
+        const area = frame.area_at(x, y) orelse return null;
+        const stops = frame.stops_shown();
+        var index = area.stop;
+        while (index != none) : (index = stops[index].outer) {
+            assert(stops[index].outer == none or stops[index].outer < index);
+            const node = frame.node_of(stops[index].id) orelse continue;
+            const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
+            if (keys.on_drag_out) |handler| return handler;
+        }
+        return null;
     }
 
     /// Whether the window is pulled from here: the element under the point, or one around it, says

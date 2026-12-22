@@ -53,6 +53,8 @@ pub fn build(b: *std.Build) void {
     harness.add_text_area();
     harness.add_used_examples();
     harness.add_portals();
+    harness.add_clipboard();
+    harness.add_dragging();
     harness.add_accessibility();
     harness.add_windows();
     harness.add_taffy();
@@ -65,6 +67,54 @@ pub fn build(b: *std.Build) void {
     harness.add_plan();
 }
 
+const examples_all = [_]struct { name: []const u8, root: []const u8, help: []const u8 }{
+    .{
+        .name = "rectangles",
+        .root = "examples/rectangles.zig",
+        .help = "Open the example of phase 1",
+    },
+    .{
+        .name = "lights",
+        .root = "examples/lights.zig",
+        .help = "Open the example of phase 2, a game of putting out lights",
+    },
+    .{
+        .name = "counter",
+        .root = "examples/counter.zig",
+        .help = "Open the example of phase 3, a number and text in three directions",
+    },
+    .{
+        .name = "bar",
+        .root = "examples/bar.zig",
+        .help = "Open the bar for Hyprland, the first example of phase 4",
+    },
+    .{
+        .name = "search",
+        .root = "examples/search.zig",
+        .help = "Open the search tool of phase 4, over 3,000 records",
+    },
+    .{
+        .name = "gallery",
+        .root = "examples/gallery.zig",
+        .help = "Open the controls of phase 6, with a select whose list is a popup",
+    },
+    .{
+        .name = "windows",
+        .root = "examples/windows.zig",
+        .help = "Open the example of phase 7, two windows that share a count",
+    },
+    .{
+        .name = "notes",
+        .root = "examples/notes.zig",
+        .help = "Open the editor of phase 8, notes with menus, styles and a title bar",
+    },
+    .{
+        .name = "shelf",
+        .root = "examples/shelf.zig",
+        .help = "Open the example of phase 9, a place for files and a picture on their way",
+    },
+};
+
 fn add_examples(
     b: *std.Build,
     gpuzi: *Module,
@@ -74,49 +124,7 @@ fn add_examples(
     const all = b.step("examples", "Build the examples into zig-out/bin");
     // ci compiles every example, without installing it: one that no longer builds is found there.
     const compiled = b.step("compile-examples", "Compile every example, as ci does");
-    const examples = [_]struct { name: []const u8, root: []const u8, help: []const u8 }{
-        .{
-            .name = "rectangles",
-            .root = "examples/rectangles.zig",
-            .help = "Open the example of phase 1",
-        },
-        .{
-            .name = "lights",
-            .root = "examples/lights.zig",
-            .help = "Open the example of phase 2, a game of putting out lights",
-        },
-        .{
-            .name = "counter",
-            .root = "examples/counter.zig",
-            .help = "Open the example of phase 3, a number and text in three directions",
-        },
-        .{
-            .name = "bar",
-            .root = "examples/bar.zig",
-            .help = "Open the bar for Hyprland, the first example of phase 4",
-        },
-        .{
-            .name = "search",
-            .root = "examples/search.zig",
-            .help = "Open the search tool of phase 4, over 3,000 records",
-        },
-        .{
-            .name = "gallery",
-            .root = "examples/gallery.zig",
-            .help = "Open the controls of phase 6, with a select whose list is a popup",
-        },
-        .{
-            .name = "windows",
-            .root = "examples/windows.zig",
-            .help = "Open the example of phase 7, two windows that share a count",
-        },
-        .{
-            .name = "notes",
-            .root = "examples/notes.zig",
-            .help = "Open the editor of phase 8, notes with menus, styles and a title bar",
-        },
-    };
-    for (examples) |each| {
+    for (examples_all) |each| {
         const example = b.addExecutable(.{
             .name = each.name,
             .root_module = b.createModule(.{
@@ -852,6 +860,53 @@ const Harness = struct {
         harness.record(check.addOutputFileArg("portals"));
         const help = "Ask a desktop of our own for files, links and notices";
         b.step("portals-check", help).dependOn(&check.step);
+    }
+
+    /// Pictures from one app to another (U21).
+    fn add_clipboard(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const gpuzi = harness.create_public(.safe, imports);
+        const stage = harness.create_module(b.path("tests/stage.zig"), .safe, &.{
+            .{ .name = "gpuzi", .module = gpuzi },
+        });
+        const ledger = harness.create_module(b.path("tools/ledger.zig"), .safe, &.{});
+        const module = harness.create_module(b.path("tests/clipboard/clipboard.zig"), .safe, &.{
+            .{ .name = "gpuzi", .module = gpuzi },
+            .{ .name = "stage", .module = stage },
+            .{ .name = "ledger", .module = ledger },
+        });
+        const program = b.addExecutable(.{ .name = "clipboard-check", .root_module = module });
+        const check = run_here(b, program);
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("clipboard"));
+        const help = "Copy and paste pictures between two apps";
+        b.step("clipboard-check", help).dependOn(&check.step);
+    }
+
+    /// Two apps, and a desktop of our own between them (U8).
+    fn add_dragging(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const gpuzi = harness.create_public(.safe, imports);
+        const stage = harness.create_module(b.path("tests/stage.zig"), .safe, &.{
+            .{ .name = "gpuzi", .module = gpuzi },
+        });
+        const ledger = harness.create_module(b.path("tools/ledger.zig"), .safe, &.{});
+        const module = harness.create_module(b.path("tests/dragging/dragging.zig"), .safe, &.{
+            .{ .name = "gpuzi", .module = gpuzi },
+            .{ .name = "stage", .module = stage },
+            .{ .name = "ledger", .module = ledger },
+        });
+        for (imports) |layer| {
+            if (std.mem.eql(u8, layer.name, "platform")) module.addImport("platform", layer.module);
+        }
+        const program = b.addExecutable(.{ .name = "dragging-check", .root_module = module });
+        const check = run_here(b, program);
+        check.addArg("--ledger");
+        harness.record(check.addOutputFileArg("dragging"));
+        const help = "Drag files and texts between two apps";
+        b.step("dragging-check", help).dependOn(&check.step);
     }
 
     /// For a check that is the other end of a bus of the app.

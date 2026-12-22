@@ -17,8 +17,8 @@ for less.
 | A dialog to open or save | One request that waits for its answer, and the paths that come back | 64 KiB | 1 for each window, 256 paths | |
 | Light or dark | One question at the start and a signal when it changes | 1 event for each change | 0 at rest | |
 | A notification | Its title, its body and its buttons, until it is answered or closed | 1 KiB | 16 that wait | |
-| Dragging between apps | The offer, its kinds and the paths, read as the clipboard does | 64 KiB | 1 drag at a time | |
-| A picture in the clipboard | It is read as a PNG into the room of the images, and written as one | The size of the picture | What `Limits` gives the images | |
+| Dragging between apps | The offer, its kinds and the paths, read as the clipboard does | 64 KiB | 1 drag at a time | 128 KiB: a room for what comes and another for what goes |
+| A picture in the clipboard | It is read as a PNG into the room of the images, and written as one | The size of the picture | What `Limits` gives the images | Nothing unless the app asks for it, and then twice the limit: a room for what comes and another for what goes |
 | Touch | A finger has where it started, where it is and what it holds: 32 B x 10 | 320 B | 10 fingers | |
 | A finger that scrolls, CPU | As a step of the wheel, 0.27 ms in phase 7 | Below 0.3 ms | 1 ms | |
 | Our memory after `init` | Nothing is reserved later | 0 B | 0 B | |

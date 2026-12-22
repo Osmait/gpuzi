@@ -361,9 +361,13 @@ pub const WaylandWindow = struct {
     pub fn control(window: *WaylandWindow, which: u8, command: stdx.WindowCommand) void {
         const surface = if (window.surfaces[which]) |*open_one| open_one else return;
         if (command == .close) return surface.push(.close_requested);
+        if (command == .take_drop) {
+            if (window.clipboard) |*clipboard| clipboard.drag.accept(which, command.take_drop);
+            return;
+        }
         const toplevel = surface.toplevel orelse return;
         switch (command) {
-            .close => unreachable,
+            .close, .take_drop => unreachable,
             .title => |title| toplevel.setTitle(title),
             .size_min => |size| {
                 // A dialog has the size that it opened with.
