@@ -190,6 +190,25 @@ test "layout: a box as wide as its content does not wrap it because of rounding"
     }
 }
 
+test "layout: an item goes to the last column and to a row after the 16th" {
+    var sample: Sample(3) = .{};
+    const root = sample.add(none, .{ .align_items = .start });
+    sample.set_grid(root, .{ .other_rows = .{ .points = 1 } });
+    var far = leaf(3, 1);
+    far.column = .{ .at = 15 };
+    far.row = .{ .at = 200 };
+    _ = sample.add(root, far);
+    // Only the row is said, and the first column of it is taken.
+    var beside = leaf(2, 1);
+    beside.row = .{ .at = 200 };
+    _ = sample.add(root, beside);
+    try expect_rects(&.{
+        .{ .x = 0, .y = 0, .width = 100, .height = 201 },
+        .{ .x = 2, .y = 200, .width = 3, .height = 1 },
+        .{ .x = 0, .y = 200, .width = 2, .height = 1 },
+    }, &sample, .{ .width = 100, .height = 201 });
+}
+
 test "layout: enormous requests stay finite" {
     var sample: Sample(4) = .{};
     const huge = std.math.floatMax(f32);

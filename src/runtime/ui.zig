@@ -96,7 +96,7 @@ pub const Ui = struct {
     /// Null when no screen reader may read the app.
     reader: ?ScreenReader,
     /// Of the windows, for who does not see them.
-    titles: [windows_max][]const u8 = @splat(""),
+    titles: [windows_max]stdx.WindowTitle = @splat(.{}),
     /// Drawn since it opened.
     is_shown: [windows_max]bool = @splat(false),
     /// The window that has the focus now, if one of them has it.
@@ -365,7 +365,7 @@ pub const Ui = struct {
     fn take_opener(context: *anyopaque, opener: loop_zig.Opener) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.opener = opener;
-        ui.titles[0] = opener.title;
+        ui.titles[0] = .of(opener.title);
         // A test that wants to be heard says where.
         if (ui.sources.voice) |*voice| {
             if (opener.is_on_desktop or voice.address != null) voice.start();
@@ -377,7 +377,7 @@ pub const Ui = struct {
         const reader = if (ui.reader) |*some| some else return;
         const voice = &ui.sources.voice.?;
         reader.speak(voice, .{
-            .name = if (voice.name.len > 0) voice.name else ui.titles[0],
+            .name = if (voice.name.len > 0) voice.name else ui.titles[0].slice(),
             .active = ui.active,
             .context = ui,
             .see = &see,
@@ -403,7 +403,7 @@ pub const Ui = struct {
             break :laid_out ui.read(window) orelse return null;
         };
         // One without a title is the app.
-        const title = ui.titles[window];
+        const title = ui.titles[window].slice();
         const name = ui.sources.voice.?.name;
         return .{ .reading = reading, .title = if (title.len > 0) title else name };
     }
@@ -460,7 +460,7 @@ pub const Ui = struct {
                 assert(window < windows_max);
                 assert(ui.others[window - 1] != null);
                 ui.frame_of(window).set_root(open.root);
-                ui.titles[window] = open.asked.title;
+                ui.titles[window] = .of(open.asked.title);
                 const opener = ui.opener orelse continue;
                 const asked = open.asked;
                 const size: platform.Size = .{ .width = asked.width, .height = asked.height };
@@ -489,6 +489,10 @@ pub const Ui = struct {
 
     fn control(ui: *Ui, window: u8, command: stdx.WindowCommand) void {
         assert(window < windows_max);
+        if (command == .title) {
+            ui.titles[window] = .of(command.title);
+            ui.is_news();
+        }
         const opener = ui.opener orelse return;
         opener.control(opener.context, window, command);
     }
@@ -597,6 +601,12 @@ pub const Ui = struct {
             // The window needs its content again, for example after losing the graphics device.
             .nothing => {},
             .refused => unreachable,
+        }
+        if (frame.take_endless_list()) |endless| {
+            const format = "a list of {s} is as tall as its rows, so it needs a height of its own";
+            const name = ui.store.name_of(endless);
+            if (builtin.mode == .debug) std.debug.panic(format, .{name});
+            std.log.warn(format ++ ". It shows only the first ones", .{name});
         }
         defer ui.images_due_ns[window] = ui.images.take_due();
         var is_late = try ui.paint_pieces(drawn, frame, scale, target);
@@ -960,12 +970,12 @@ pub const Ui = struct {
         return ui.look();
     }
 
-    /// After something ran. Whether a window has to change, and in `changed_windows` which ones.
     /// Somebody looks at another moment of the app, which does not hear anything meanwhile.
     fn is_stopped(ui: *const Ui) bool {
         return if (ui.inspector) |inspector| inspector.is_in_the_past() else false;
     }
 
+    /// After something ran. Whether a window has to change, and in `changed_windows` which ones.
     fn look(ui: *Ui) Reaction {
         if (ui.inspector) |inspector| inspector.remember(&ui.store);
         ui.tell_hover(&ui.frame);

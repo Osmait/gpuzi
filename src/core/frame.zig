@@ -51,6 +51,8 @@ pub const submitted_max = 2;
 
 /// Above this many changed views, going through all of them once is simpler and not slower.
 const alone_max = 8;
+/// A view with no more shapes than this is always tried alone.
+const alone_least = 64;
 
 /// Every frame has its own. A later frame has a greater one.
 pub const Number = u64;
@@ -277,6 +279,8 @@ pub const Frame = struct {
     followed: ?Followed = null,
     /// Of the screen, for what may only move in whole ones.
     pixels_per_unit: f32 = 1,
+    /// The view of a list that is as tall as its rows, until somebody takes it.
+    endless_list: ?stdx.Handle = null,
     /// How the last frame was painted, for tests and measurements.
     painted: enum { nothing, some_views, everything } = .nothing,
 
@@ -363,6 +367,13 @@ pub const Frame = struct {
         for (frame.tree.scrolls.entries) |*entry| {
             if (entry.is_live and entry.lacks_rows(window.height)) frame.mark(entry.id.view);
         }
+    }
+
+    /// The view of a list that would need all of its rows, because nothing says how tall it is. It
+    /// is told once for each list, which shows only its first rows.
+    pub fn take_endless_list(frame: *Frame) ?stdx.Handle {
+        defer frame.endless_list = null;
+        return frame.endless_list;
     }
 
     /// The content of `view` changed. A view that is not open needs no frame.
@@ -539,6 +550,11 @@ pub const Frame = struct {
             var moves = entry.settle(down, across, frame.pixels_per_unit);
             if (frame.hold_rows(entry)) moves = true;
             if (moves) frame.add_repaint(tree.nodes.items(.owner)[entry.node]);
+            if (is_laid_out and entry.is_endless()) {
+                if (!entry.is_told) frame.endless_list = entry.id.view;
+                entry.is_told = true;
+                continue;
+            }
             // It is taller than anybody expected. The rest of its rows come in the next frame.
             if (entry.lacks_rows(frame.window.height)) frame.mark(entry.id.view);
         }
@@ -698,6 +714,10 @@ pub const Frame = struct {
             var storage: [2]scene.Primitive = undefined;
             // It was skipped together with others, so nobody knows where it is now.
             if (frame.tree.views[slot].place.whole != frame.wholes_count) return false;
+            // It is counted and then written, so with most of the window in it that takes longer
+            // than writing the window.
+            const count = frame.tree.views[slot].place.primitive_count;
+            if (count > alone_least and count > frame.scene.count / 2) return false;
             var counter = frame.painter(undefined, .count);
             if (frame.compose_view(&counter, slot, &storage) != null) return false;
             // The views in those blocks would go on believing that they are where they were.

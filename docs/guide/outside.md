@@ -1,0 +1,198 @@
+# Time, threads and the desktop
+
+The programs of this page are [work.zig](../../examples/guide/work.zig) and
+[files.zig](../../examples/guide/files.zig).
+
+## Timers
+
+`context.timers().after(handler, nanoseconds)` runs a handler once, and `every` runs it again and again. Both
+return a `Timer`, to stop it with `cancel`. There may be 64 at the same time, and then you get
+`error.TimersFull`.
+
+<!-- from examples/guide/work.zig -->
+```zig
+pub fn start(page: *Page, context: *Context) void {
+    if (page.state.is_working) return;
+    page.state.is_working = true;
+    page.state.percent = 0;
+    page.state.seconds = 0;
+    // Without a timer free the seconds do not move, and the rest works.
+    page.state.timer = context.timers().every(context.on(.tick), std.time.ns_per_s) catch .none;
+    context.notify();
+    // Without one, the app hears that the channel closed.
+    const socket = page.data.channels.open_pair(channel, .lines) orelse return;
+    page.data.job.start(socket) catch {
+        _ = std.c.close(socket);
+    };
+}
+```
+
+`context.now_ns()` is the time of the last event. Use it, and not the clock of the system: in a test the time
+is the one that the test says. It does not say what day it is. For that, set `sources.time_of_day` in the
+options and call `ui.tell_time(entity, .name)`.
+
+For something that moves, do not use a timer. Call `context.next_frame()` in `describe` for as long as it
+moves, and work out the place from `context.now_ns()`.
+
+## Threads
+
+Nothing of gpuzi may be used from another thread. A handler that takes long stops the window, so long work
+goes in a thread, which tells how it goes by writing lines in a **channel**.
+
+You say how many channels there are, with the longest line of each one, in bytes:
+
+<!-- from examples/guide/work.zig -->
+```zig
+const options: gpuzi.Ui.Options = .{
+    .entities = &.{.of(Page, 1)},
+    // One channel, with lines of 32 bytes at most.
+    .sources = .{ .channels = &.{32} },
+};
+```
+
+There may be four, and hot reload takes one of them. `open_pair` in the code above opens the channel and
+returns a socket for the thread. The thread writes lines there with `std.c.send`, and closes it at the end:
+
+<!-- from examples/guide/work.zig -->
+```zig
+/// Adds many numbers, and writes a line with each hundredth part that is done.
+fn work(job: *Job, socket: std.c.fd_t) void {
+    // The app then hears that the channel closed.
+    defer _ = std.c.close(socket);
+    var sum: u64 = 0;
+    for (1..101) |percent| {
+        if (job.is_stopped.load(.monotonic)) return;
+        for (0..1_000_000) |number| sum +%= number *% percent;
+        std.mem.doNotOptimizeAway(sum);
+        var room: [8]u8 = undefined;
+        const line = std.fmt.bufPrint(&room, "{d}\n", .{percent}) catch unreachable;
+        // Without anybody at the other end there is nothing more to do.
+        const sent = std.c.send(socket, line.ptr, line.len, std.c.MSG.NOSIGNAL);
+        if (sent != line.len) return;
+    }
+}
+```
+
+`ui.listen` says which function hears that channel:
+
+<!-- from examples/guide/work.zig -->
+```zig
+fn show_page(ui: *gpuzi.Ui, job: *Job) !gpuzi.Entity(Page) {
+    const page = try ui.store.create(Page, .{
+        .data = .{ .channels = &ui.sources.channels, .job = job },
+    });
+    ui.listen(channel, page, .hear);
+    ui.show(page);
+    return page;
+}
+```
+
+<!-- from examples/guide/work.zig -->
+```zig
+/// `main` says that what comes through the channel is for this one.
+pub fn hear(page: *Page, context: *Context, what: gpuzi.Arrival) void {
+    switch (what) {
+        // Gone when this returns, so what matters is kept now.
+        .line => page.state.percent = std.fmt.parseInt(u32, context.told(), 10) catch return,
+        // The next line says how far it is.
+        .lost => {},
+        .closed => {
+            page.data.job.finish();
+            _ = context.timers().cancel(page.state.timer);
+            page.state.is_working = false;
+        },
+    }
+    context.notify();
+}
+```
+
+`context.told()` is the line, without its end. It is gone when the function returns, so copy what you keep.
+
+An entity that uses channels keeps a pointer to them. A pointer cannot be in the state, so it goes in `data`:
+
+<!-- from examples/guide/work.zig -->
+```zig
+/// Pointers go here: the state has none.
+data: struct { channels: *gpuzi.Channels, job: *Job },
+
+/// Both belong to `main`.
+pub fn deinit(page: *Page) void {
+    page.* = undefined;
+}
+```
+
+A line is for something short. For a large result, write it in memory that the thread and the entity know,
+and send a line that says that it is there.
+
+Before `ui.deinit`, tell the thread to stop and wait for it, as `main` does in the sample with
+`defer job.finish()`.
+
+A channel also talks to another program, through a socket with a path: `channels.open(channel, path, .lines)`
+and `channels.send`. [bar.zig](../../examples/bar.zig) does it with Hyprland.
+
+## Asking the desktop
+
+Dialogs of files, links and notices come from the desktop. They need this option:
+
+<!-- from examples/guide/files.zig -->
+```zig
+const options: gpuzi.Ui.Options = .{
+    .entities = &.{.of(Page, 1)},
+    // Without it, asking for files, a link or a notice does nothing.
+    .sources = .{ .desktop = .{ .name = "Files", .id = "org.example.files" } },
+};
+```
+
+**Without `.desktop`, asking does nothing and says nothing.** `.id` is the name of the `.desktop` file of
+your app.
+
+<!-- from examples/guide/files.zig -->
+```zig
+pub fn ask(page: *Page, context: *Context, wish: Wish) void {
+    switch (wish) {
+        .open => context.choose_files(.{
+            .kind = .open,
+            .title = "Open a picture",
+            .filters = &.{.{ .name = "Pictures", .patterns = &.{ "*.png", "*.jpg" } }},
+        }, .answered),
+        .link => context.open_link("https://example.org/"),
+        .notice => _ = context.show_notice(.{ .title = "It is done" }, .noticed),
+        .copy => context.copy(page.text()),
+        .paste => context.ask_paste(context.on(.pasted)),
+    }
+}
+```
+
+The answer comes later, to the function that you name:
+
+<!-- from examples/guide/files.zig -->
+```zig
+pub fn answered(page: *Page, context: *Context, answer: gpuzi.FilesAnswer) void {
+    page.state.answer = answer;
+    var paths = context.chosen_paths();
+    page.keep(paths.next() orelse "");
+    context.notify();
+}
+```
+
+`.kind` may be `.open`, `.open_many`, `.save` or `.folder`. The answer is `.failed` when the desktop has no
+such dialog. `chosen_paths` has the paths, and they are gone when the function returns. gpuzi does not read
+or write the file: that is for your program.
+
+`open_link` does not say whether it worked.
+
+## The clipboard
+
+`context.copy(bytes)` copies a text. To paste, ask for it and name the handler that gets it:
+
+<!-- from examples/guide/files.zig -->
+```zig
+/// Nothing, when the clipboard has no text.
+pub fn pasted(page: *Page, context: *Context) void {
+    page.keep(context.told());
+    context.notify();
+}
+```
+
+A `TextField` already copies and pastes by itself. Files that are dropped on an element come through
+`keys.on_drop` and `context.dropped_paths()`: see [shelf.zig](../../examples/shelf.zig).

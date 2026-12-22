@@ -15,6 +15,8 @@ pub const tracks_max = 16;
 /// Rows in one grid. What does not fit goes to the last ones, over what is there. A list this long
 /// should describe only what is seen.
 pub const rows_max = 1_024;
+/// The rows that an item can ask for by number, which is all that `Cells` can say.
+const rows_named_max = 256;
 
 /// How wide a column is, or how tall a row.
 pub const Track = union(enum) {
@@ -115,7 +117,7 @@ pub const Placer = struct {
             const wanted = tree.style_of(child);
             const cell = &placer.items[child].rest.cell;
             const column: u32 = @min(wanted.column.at orelse 0, tracks_max - 1);
-            const row: u32 = @min(wanted.row.at orelse 0, tracks_max - 1);
+            const row: u32 = wanted.row.at orelse 0;
             cell.* = .{
                 .column = @intCast(column),
                 .columns = @intCast(std.math.clamp(wanted.column.span, 1, tracks_max - column)),
@@ -133,7 +135,7 @@ pub const Placer = struct {
 
     fn place_in_rows(placer: *Placer, node: u32) void {
         const tree = placer.tree;
-        var after: [tracks_max]u32 = @splat(0);
+        var after: [rows_named_max]u32 = @splat(0);
         var child = tree.first_in_flow(node);
         while (child != none) : (child = tree.next_in_flow(child)) {
             const wanted = tree.style_of(child);

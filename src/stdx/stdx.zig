@@ -25,6 +25,7 @@ pub const TitleBarBy = @import("window.zig").TitleBarBy;
 pub const WindowCommand = @import("window.zig").WindowCommand;
 pub const WindowEdge = @import("window.zig").WindowEdge;
 pub const WindowState = @import("window.zig").WindowState;
+pub const WindowTitle = @import("window.zig").WindowTitle;
 pub const assert = @import("assert.zig").assert;
 pub const shape_of = @import("shape.zig").shape_of;
 pub const fitting = @import("composed.zig").fitting;

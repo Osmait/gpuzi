@@ -48,6 +48,8 @@ pub const HeadlessApp = struct {
     screen: platform.Size,
     /// What the app asked for its windows in the last run, in order. The rest was not kept.
     commands: [commands_max]Asked = undefined,
+    /// What they say of a title.
+    command_titles: [commands_max]stdx.WindowTitle = undefined,
     command_count: u32 = 0,
 
     pub const Asked = struct { window: u8, what: stdx.WindowCommand };
@@ -155,7 +157,13 @@ pub const HeadlessApp = struct {
                 const driver: *Self = @ptrCast(@alignCast(context));
                 const app = driver.app;
                 if (app.command_count < commands_max) {
-                    app.commands[app.command_count] = .{ .window = which, .what = command };
+                    const asked = &app.commands[app.command_count];
+                    asked.* = .{ .window = which, .what = command };
+                    if (command == .title) {
+                        const title = &app.command_titles[app.command_count];
+                        title.* = .of(command.title);
+                        asked.what.title = title.slice();
+                    }
                     app.command_count += 1;
                 }
                 // What the desktop did is in the recording.

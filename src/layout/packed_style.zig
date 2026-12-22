@@ -13,25 +13,34 @@ const lengths_count = 11;
 
 const Unit = enum(u2) { auto, points, percent };
 
-/// No grid has more than 16 columns, nor more than 16 rows that somebody asks for.
-const PackedCells = packed struct(u9) {
-    /// One more than it says, or zero for the next ones that are free.
-    at: u5,
-    /// One less.
-    span: u4,
+/// No grid has more than 16 columns, but an item may ask for any row that `Cells` can say.
+const PackedColumns = PackedCells(16);
+const PackedRows = PackedCells(256);
 
-    fn from(cells: style_zig.Cells) PackedCells {
-        const at = if (cells.at) |at| @min(at, 15) + 1 else 0;
-        return .{ .at = @intCast(at), .span = @intCast(std.math.clamp(cells.span, 1, 16) - 1) };
-    }
+fn PackedCells(comptime count: comptime_int) type {
+    const At = std.math.IntFittingRange(0, count);
+    return packed struct(@Int(.unsigned, @bitSizeOf(At) + 4)) {
+        const Self = @This();
 
-    inline fn unpack(cells: PackedCells) style_zig.Cells {
-        return .{
-            .at = if (cells.at == 0) null else cells.at - 1,
-            .span = @as(u8, cells.span) + 1,
-        };
-    }
-};
+        /// One more than it says, or zero for the next ones that are free.
+        at: At,
+        /// One less.
+        span: u4,
+
+        fn from(cells: style_zig.Cells) Self {
+            const at: u32 = if (cells.at) |at| @as(u32, @min(at, count - 1)) + 1 else 0;
+            const span = std.math.clamp(cells.span, 1, 16) - 1;
+            return .{ .at = @intCast(at), .span = @intCast(span) };
+        }
+
+        inline fn unpack(cells: Self) style_zig.Cells {
+            return .{
+                .at = if (cells.at == 0) null else @intCast(cells.at - 1),
+                .span = @as(u8, cells.span) + 1,
+            };
+        }
+    };
+}
 
 const Choices = packed struct(u64) {
     units: u22,
@@ -45,9 +54,8 @@ const Choices = packed struct(u64) {
     justify_content: style_zig.Justify,
     margin_auto: style_zig.Sides,
     justify_items: style_zig.Align,
-    column: PackedCells,
-    row: PackedCells,
-    _: u4 = 0,
+    column: PackedColumns,
+    row: PackedRows,
 };
 
 pub const PackedStyle = struct {
@@ -231,4 +239,16 @@ fn filled(comptime Field: type) Field {
         style_zig.Insets => .{ .left = .{ .points = 1 }, .bottom = .{ .percent = 2 } },
         else => comptime unreachable,
     };
+}
+
+test "packed style: a grid names each of its columns, and as many rows as a list may skip" {
+    for (0..256) |at| {
+        const asked: style_zig.Style = .{
+            .column = .{ .at = @intCast(@min(at, 15)), .span = 2 },
+            .row = .{ .at = @intCast(at), .span = 3 },
+        };
+        const kept = PackedStyle.from(&asked).unpack();
+        try std.testing.expectEqual(asked.column, kept.column);
+        try std.testing.expectEqual(asked.row, kept.row);
+    }
 }

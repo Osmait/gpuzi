@@ -1,0 +1,224 @@
+# Boxes and texts
+
+The programs of this page are [boxes.zig](../../examples/guide/boxes.zig) and
+[texts.zig](../../examples/guide/texts.zig).
+
+## Where a box goes
+
+`Element.style` has the rules of flexbox, with the names of CSS and `_` in place of `-`. If you know them,
+these are the differences:
+
+- `direction` is `.column` by default, and not a row.
+- A size includes the padding. The border takes no room: it is painted over the edge, so give the box some
+  padding.
+- `min_width` and `min_height` are `.auto`: a box does not get smaller than what is in it. A box that scrolls,
+  or that has to be smaller than its content, needs a minimum of zero.
+- There is no `z-index`, and no layout from right to left. What is described later is painted over what came
+  before.
+
+A length is `.auto`, `.{ .points = 20 }` or `.{ .percent = 50 }`. Points are units of the desktop: with a
+scale of 1.5, each one is 1.5 pixels.
+
+This is a bar at the side, as tall as the window, with something at its bottom:
+
+<!-- from examples/guide/boxes.zig -->
+```zig
+fn add_sidebar(page: *const Page, context: *const Context, builder: *gpuzi.Builder) !void {
+    try builder.open(.{
+        .style = .{ .width = .{ .points = 180 }, .shrink = 0, .padding = .all(8), .gap = 4 },
+        .fill = theme.surface,
+    });
+    for ([_][]const u8{ "Inbox", "Sent", "Archive" }, 0..) |name, index| {
+        try builder.leaf(.{
+            .key = 1 + index,
+            .style = .{ .padding = theme.padding },
+            .fill = if (index == page.state.chosen) theme.border else .transparent,
+            .hovered_fill = theme.hovered,
+            .pointer = .pointer,
+            .radius = theme.radius,
+            .on_click = context.on_with(.choose, @intCast(index)),
+            .text = .{ .bytes = name, .style = theme.text },
+        });
+    }
+    // Takes what is left, so the last one is at the bottom.
+    try builder.leaf(.{ .style = .{ .grow = 1 } });
+    try builder.leaf(.{ .text = .{ .bytes = "3 folders", .style = theme.text } });
+    builder.close();
+}
+```
+
+- `width` with `shrink = 0` keeps the width, also in a narrow window.
+- An empty box with `grow = 1` takes the space that is left, and pushes the last text to the bottom.
+- `fill` is the color. `hovered_fill` is the color while the pointer is over the box.
+- `key` is the name of the element in its view. An element needs one when something is asked of it later: the
+  focus, scrolling, its size, or the keyboard. Zero means that it has none. Give each row or button its own.
+
+The first view of a window takes all of it.
+
+## Sharing the space
+
+<!-- from examples/guide/boxes.zig -->
+```zig
+/// Three that share the width, and go on in another line when they would be too narrow.
+fn add_cards(builder: *gpuzi.Builder) !void {
+    try builder.open(.{ .style = .{ .direction = .row, .wrap = true, .gap = 12 } });
+    for ([_][]const u8{ "Today", "This week", "Later" }, 0..) |name, index| {
+        try builder.open(.{
+            .style = .{
+                .grow = 1,
+                .basis = .{ .points = 140 },
+                .height = .{ .points = 90 },
+                .padding = .all(12),
+            },
+            .fill = theme.surface,
+            .paint = &.{ .gradient = .{ .to = theme.hovered } },
+            .radius = 10,
+            .border_width = 1,
+            .border_color = theme.border,
+            .shadow = .{ .y = 2, .blur = 8, .color = .{ .red = 0, .green = 0, .blue = 0 } },
+        });
+        try builder.leaf(.{ .text = .{ .bytes = name, .style = theme.text } });
+        if (index == 0) try add_badge(builder);
+        builder.close();
+    }
+    builder.close();
+}
+```
+
+With `grow = 1` and the same `basis`, the three get the same width. With `wrap`, those that do not fit in a
+line go on in the next one.
+
+`paint` has what few boxes need: a gradient, corners that are not all equal, and borders on some sides only.
+It is a pointer to a value that may be temporary, because it is copied.
+
+## A grid
+
+<!-- from examples/guide/boxes.zig -->
+```zig
+fn add_keypad(builder: *gpuzi.Builder) !void {
+    try builder.open_grid(
+        .{ .style = .{ .width = .{ .points = 200 }, .gap = 6 } },
+        .{ .columns = &.{ .{ .share = 1 }, .{ .share = 1 }, .{ .share = 1 } } },
+    );
+    var style = theme.text;
+    style.alignment = .center;
+    for ("123456789", 0..) |_, index| {
+        try builder.leaf(.{
+            .style = .{ .padding = .all(8) },
+            .fill = theme.surface,
+            .radius = theme.radius,
+            .text = .{ .bytes = "123456789"[index..][0..1], .style = style },
+        });
+    }
+    builder.close();
+}
+```
+
+Each column is `.auto`, `.{ .points = 80 }` or `.{ .share = 1 }`, which is `1fr` in CSS. There may be 16
+columns at most. Rows come by themselves. `style.column` and `style.row` say where something goes and how many
+it takes.
+
+## Over the rest
+
+<!-- from examples/guide/boxes.zig -->
+```zig
+/// In a corner of what it is in, over the rest and without moving it.
+fn add_badge(builder: *gpuzi.Builder) !void {
+    try builder.leaf(.{
+        .style = .{
+            .position = .absolute,
+            .inset = .{ .top = .{ .points = 8 }, .right = .{ .points = 8 } },
+            .width = .{ .points = 10 },
+            .height = .{ .points = 10 },
+        },
+        .fill = theme.accent,
+        .radius = 5,
+    });
+}
+```
+
+An element with `.position = .absolute` takes no room among the others. `inset` is its distance to the edges
+of the element that it is in. What has to go out of the window, such as a menu, is in
+[controls.md](controls.md).
+
+## Texts
+
+An element with `.text` is a text. `Text.Style` has its size, color, alignment and the height of its lines.
+The color is black by default, which cannot be seen over the dark background of a new window.
+
+A family is a number: its place in the list that you give at the start. Bold and italic are families of their
+own:
+
+<!-- from examples/guide/texts.zig -->
+```zig
+const options: gpuzi.Ui.Options = .{
+    .entities = &.{.of(Page, 1)},
+    .fonts = .{ .families = &.{
+        .{ .name = "sans-serif" },
+        .{ .name = "sans-serif", .weight = 700 },
+        .{ .name = "monospace" },
+    } },
+};
+```
+
+`.name` is what Fontconfig finds. With `.bytes`, the family is a font file that your program brings, for
+example with `@embedFile`. Letters that the family does not have come from other fonts of the system.
+
+Part of a text may look different. It may have another family, size or color, be underlined, or be a link:
+
+<!-- from examples/guide/texts.zig -->
+```zig
+/// The places are in bytes, so they are written next to the words that they are about.
+fn add_paragraph(builder: *gpuzi.Builder, on_click: gpuzi.Handler) !void {
+    const words = [_][]const u8{ "This version is ", "much faster", ". See ", "the list", "." };
+    const bytes = words[0] ++ words[1] ++ words[2] ++ words[3] ++ words[4];
+    const bold_start = words[0].len;
+    const link_start = bold_start + words[1].len + words[2].len;
+    try builder.leaf(.{ .text = .{ .bytes = bytes, .style = theme.text, .parts = &.{
+        .{
+            .start = bold_start,
+            .end = bold_start + words[1].len,
+            .family = @backingInt(Family.bold),
+        },
+        .{
+            .start = link_start,
+            .end = link_start + words[3].len,
+            .color = theme.accent,
+            .is_underlined = true,
+            .on_click = on_click,
+        },
+    } } });
+}
+```
+
+`start` and `end` are in bytes. They must be where a character starts, in order, and never one inside of
+another.
+
+A text goes on in the next line when it does not fit. With `wraps = false` it stays in one line, and with
+`has_ellipsis` that line ends in "…":
+
+<!-- from examples/guide/texts.zig -->
+```zig
+/// One line, which ends in "…" when it does not fit.
+fn add_file_name(builder: *gpuzi.Builder) !void {
+    var style = theme.text;
+    style.family = @backingInt(Family.mono);
+    style.wraps = false;
+    style.has_ellipsis = true;
+    try builder.leaf(.{
+        .style = .{ .width = .{ .points = 160 } },
+        .text = .{ .bytes = "a-file-with-a-long-name.tar.gz", .style = style },
+    });
+}
+```
+
+## Numbers that make no sense
+
+A size that is negative or not a number is not drawn: the frame is refused, as when a limit is not enough.
+See [limits.md](limits.md).
+
+## What is not here
+
+`Builder.open_drawing` draws lines and curves of your own. [chat_view.zig](../../examples/chat_view.zig) makes
+a chart with it. `shadow`, `opacity`, `turn` and `clips` are fields of `Element`, with a comment for each one
+in [element.zig](../../src/core/element.zig).

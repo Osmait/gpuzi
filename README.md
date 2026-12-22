@@ -32,6 +32,7 @@ driver. The images also need the Khronos validation layer and a driver in softwa
 
 | Read | To learn |
 | --- | --- |
+| [docs/guide](docs/guide/README.md) | How to make an app with gpuzi, from an empty folder |
 | [PLAN.md](PLAN.md) | What gets built, in which order, and when a phase is done |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The layers and what each may use |
 | [docs/STYLE.md](docs/STYLE.md) | How the code is written |

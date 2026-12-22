@@ -29,7 +29,7 @@ pub const RowsAsked = struct { rows: i32, extends: bool, from: u32, bytes: []con
 
 /// How another window of the app looks when it opens (ADR 0041).
 pub const WindowAsked = struct {
-    /// It has to stay while the window is open.
+    /// It is copied, and cut after 255 bytes.
     title: [:0]const u8,
     /// In units of the app. The desktop may choose another.
     width: u32,
@@ -42,10 +42,10 @@ pub const WindowAsked = struct {
     size_min: [2]u32 = .{ 0, 0 },
 };
 
-/// What the app asked of its windows since the last time somebody looked.
 /// Each window may open and close in the same turn, and four is the most an app has.
 const window_wishes_max = 8;
 
+/// What the app asked of its windows since the last time somebody looked.
 pub const WindowWish = union(enum) {
     open: struct { window: u8, root: stdx.Handle, asked: WindowAsked },
     close: u8,
@@ -207,8 +207,6 @@ pub fn Context(comptime T: type) type {
             context.store.focus_wish = id;
         }
 
-        /// The caret of the text of the element with that key goes up or down by rows, as they are
-        /// seen, and its `on_point` hears where, as from a press.
         /// Window `window`, which is not the first one, opens showing `root`.
         pub fn open_window(context: *Self, window: u8, root: anytype, asked: WindowAsked) void {
             context.store.open_window(window, root, asked);
@@ -238,6 +236,8 @@ pub fn Context(comptime T: type) type {
             context.store.wish_window(wish);
         }
 
+        /// The caret of the text of the element with that key goes up or down by rows, as they are
+        /// seen, and its `on_point` hears where, as from a press.
         pub fn move_rows(context: *Self, key: u64, move: RowsAsked) void {
             context.store.move_rows(context.entity, key, move);
         }
@@ -515,7 +515,6 @@ const Storage = struct {
     }
 };
 
-/// How copying and pasting gets out of here. `ask` is answered later, with `Store.paste`.
 /// What the last layout said of the size of an element, from whoever has the frames.
 pub const Measure = struct {
     context: *anyopaque,
@@ -524,6 +523,7 @@ pub const Measure = struct {
     focus: *const fn (*anyopaque) ?ElementId,
 };
 
+/// How copying and pasting gets out of here. `ask` is answered later, with `Store.paste`.
 pub const ClipboardAccess = struct {
     context: *anyopaque,
     copy: *const fn (*anyopaque, []const u8) void,
@@ -617,6 +617,8 @@ pub const Store = struct {
     modifiers: stdx.Modifiers = .{},
     /// Of the windows after the first one, in the order asked. Few are asked at once.
     window_wishes: [window_wishes_max]WindowWish = undefined,
+    /// What the wishes say of a title, which may be gone when they are looked at.
+    wish_titles: [window_wishes_max]stdx.WindowTitle = undefined,
     window_wish_count: u8 = 0,
     /// Null where there is nothing to copy to, and then nothing is copied.
     clipboard: ?ClipboardAccess = null,
@@ -782,7 +784,6 @@ pub const Store = struct {
         if (store.history) |history| history.retire(store, entity.index);
     }
 
-    /// Marks the view until `take_dirty`. Does nothing when it is gone.
     /// An element of `entity` gets the focus, now or in the first frame that shows it. `key` is
     /// the one of the element.
     pub fn ask_focus(store: *Store, entity: anytype, key: u64) void {
@@ -828,8 +829,21 @@ pub const Store = struct {
     /// More than fit in one turn is a mistake of the app.
     fn wish_window(store: *Store, wish: WindowWish) void {
         assert(store.window_wish_count < window_wishes_max);
-        store.window_wishes[store.window_wish_count] = wish;
+        const title = &store.wish_titles[store.window_wish_count];
+        const kept = &store.window_wishes[store.window_wish_count];
         store.window_wish_count += 1;
+        kept.* = wish;
+        switch (kept.*) {
+            .open => |*open| {
+                title.* = .of(open.asked.title);
+                open.asked.title = title.slice();
+            },
+            .command => |*command| if (command.what == .title) {
+                title.* = .of(command.what.title);
+                command.what.title = title.slice();
+            },
+            .close => {},
+        }
     }
 
     /// All of them, once, in order.
@@ -854,6 +868,7 @@ pub const Store = struct {
         return store.focus_wish;
     }
 
+    /// Marks the view until `take_dirty`. Does nothing when it is gone.
     pub fn notify(store: *Store, entity: anytype) void {
         comptime require_view(@TypeOf(entity).Target);
         store.mark(entity.handle);

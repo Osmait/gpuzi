@@ -97,6 +97,14 @@ pub const Entry = struct {
     outer: Ref = .nobody,
     /// Only of a list whose rows have any height.
     measured: measured_zig.Measured = .{},
+    /// How many times in a row it was exactly as tall as the rows that are described.
+    grown_count: u8 = 0,
+    /// Whether somebody heard that it has no end.
+    is_told: bool = false,
+
+    /// Once may be a coincidence. The next time what is described is taller than the list was, so
+    /// if they are equal again, it is because the list grows with them.
+    const grown_max = 2;
 
     pub fn track(entry: *Entry, axis: Axis) *Track {
         return switch (axis) {
@@ -128,6 +136,19 @@ pub const Entry = struct {
         if (rows.own != null) return entry.lacks_measured(rows, window);
         const wanted = rows_for(rows.count, rows.height, entry.down.offset, entry.tallest(window));
         return wanted.first < rows.first or wanted.end > rows.end;
+    }
+
+    /// After a layout. True when the list is as tall as its rows, and then no number of them would
+    /// ever be enough.
+    pub fn is_endless(entry: *Entry) bool {
+        const rows = entry.scroll.rows orelse return false;
+        const height = if (rows.own != null)
+            entry.measured.block_height
+        else
+            @as(f64, @floatFromInt(rows.end - rows.first)) * rows.height;
+        const is_as_tall = rows.end < rows.count and @abs(height - entry.down.viewport) < 0.5;
+        entry.grown_count = if (is_as_tall) @min(entry.grown_count + 1, grown_max) else 0;
+        return entry.grown_count == grown_max;
     }
 
     fn lacks_measured(entry: *const Entry, rows: Rows, window: f32) bool {

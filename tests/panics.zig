@@ -17,6 +17,7 @@ pub fn main(init: std.process.Init) !void {
         repeated_kind,
         unlisted_kind,
         unfinished_view,
+        drag_without_key,
     };
     switch (std.meta.stringToEnum(Case, arguments[1]).?) {
         .assert => stdx.assert(arguments.len == 0),
@@ -50,6 +51,13 @@ pub fn main(init: std.process.Init) !void {
             const source = store.source();
             try source.describe(source.context, view, &builder);
         },
+        .drag_without_key => {
+            var store: core.Store = try .init(arena, &.{.of(Dragged, 1)});
+            const window: @FieldType(core.Frame, "window") = .{ .width = 10, .height = 10 };
+            var frame: core.Frame = try .init(arena, .{ .nodes = 4, .keys = 2 }, window);
+            frame.set_root((try store.create(Dragged, .{})).view());
+            _ = frame.build(store.source());
+        },
     }
 }
 
@@ -62,6 +70,21 @@ const Counter = struct {
         defer lease.release();
         lease.value.state.count += 1;
         counter.state.count += 1;
+    }
+};
+
+/// Another element like this one would get what is dragged over it.
+const Dragged = struct {
+    state: struct {} = .{},
+
+    pub fn drag(_: *Dragged, _: *core.Context(Dragged), _: core.Dragged) void {}
+
+    pub fn describe(
+        _: *const Dragged,
+        context: *const core.Context(Dragged),
+        builder: *core.Builder,
+    ) !void {
+        try builder.leaf(.{ .keys = &.{ .on_drag = context.on_drag(.drag) } });
     }
 };
 

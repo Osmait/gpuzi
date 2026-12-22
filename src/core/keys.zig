@@ -31,7 +31,8 @@ pub const Keys = struct {
     /// What is written here is never recorded, only how long it is. For a password.
     is_private: bool = false,
     /// Gets the press of the left button over the element, each move while it is held, also far
-    /// from it, and letting it go: a function that takes a `Dragged`. For a slider.
+    /// from it, and letting it go: a function that takes a `Dragged`. For a slider. The element
+    /// needs a `key` of its own.
     on_drag: ?Handler = null,
     /// Gets the press of any button but the left one over the element, or over something inside it
     /// that does not hear them: a function that takes a `Pressed`. For a menu that opens where the
@@ -61,6 +62,12 @@ pub const Keys = struct {
     /// the right button opens the menu of the desktop. For a title bar. What is clicked, written in
     /// or dragged inside of it goes first. The element needs a `key` of its own.
     moves_window: bool = false,
+
+    /// What the pointer does over an element is looked for by its key when it happens.
+    pub fn needs_key(keys: *const Keys) bool {
+        return keys.takes_focus or keys.hears_pointer() or keys.on_drag != null or
+            keys.on_point != null;
+    }
 
     /// Whether it has to be found under the pointer, also when it paints nothing.
     pub fn hears_pointer(keys: *const Keys) bool {

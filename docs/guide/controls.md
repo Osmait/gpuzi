@@ -1,0 +1,303 @@
+# Controls, keyboard and menus
+
+The programs of this page are [form.zig](../../examples/guide/form.zig) and
+[menus.zig](../../examples/guide/menus.zig).
+
+## The controls that there are
+
+`Button`, `CheckBox`, `Switch`, `RadioGroup`, `Slider`, `Select`, `TextField`, `TextArea`, `MenuButton`,
+`ContextMenu`, `Tooltip` and `TitleBar`. Each one is an entity with its own view, so you create it, keep its
+`Entity` and show it with `.view`. `ProgressBar` and `Line` are not entities: `(gpuzi.ProgressBar{ .done = 0.5
+}).add(builder)` puts one where you are.
+
+Each type goes in the list of entities. Some of them open something that is an entity too, and it has to be
+in the list as well:
+
+| Control | Also needs |
+| --- | --- |
+| `Select` | `SelectList` |
+| `MenuButton`, `ContextMenu` | `Menu`, one for each menu inside of another |
+| `Tooltip` | `TooltipText` |
+
+**If you forget one, the program stops when the user opens it**, and not when it starts.
+
+<!-- from examples/guide/form.zig -->
+```zig
+const options: gpuzi.Ui.Options = .{
+    .entities = &.{
+        .of(Form, 1),
+        .of(gpuzi.TextField, 1),
+        .of(gpuzi.CheckBox, 1),
+        .of(gpuzi.Select, 1),
+        // What a select opens is an entity too.
+        .of(gpuzi.SelectList, 1),
+        .of(gpuzi.Button, 1),
+    },
+    .shortcuts = gpuzi.shortcuts(Action, .{
+        .{ "ctrl+s", .save },
+        .{ "ctrl+l", .clear },
+    }),
+};
+```
+
+## Making one and hearing it
+
+<!-- from examples/guide/form.zig -->
+```zig
+fn show_form(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !void {
+    const store = &ui.store;
+    const name = try create_field(gpa, ui);
+    const news = try store.create(gpuzi.CheckBox, .{ .data = .{ .label = "Send me news" } });
+    const plan = try store.create(gpuzi.Select, .{
+        .data = .{ .options = &plans, .name = "Plan" },
+    });
+    const save = try store.create(gpuzi.Button, .{ .data = .{ .label = "Save" } });
+    const form = try store.create(Form, .{
+        .state = .{ .name = name, .news = news, .plan = plan, .save = save },
+    });
+    connect(ui, form);
+    ui.show(form);
+    store.ask_focus(name, gpuzi.TextField.key);
+}
+```
+
+- What a control shows is in `data`: its label, its options and its `theme`. The letters of the label and of
+  the options are not copied, so they have to stay as long as the control.
+- What it is now is in `state`: `on`, `chosen`, `value`, `enabled`.
+- `on_press`, `on_change`, `on_submit` and `on_choose` are handlers in its state. The controls are made
+  before the view that shows them, so you give them the handler afterwards, with a lease:
+
+<!-- from examples/guide/form.zig -->
+```zig
+/// The controls are made before the form, so each one hears of it here.
+fn connect(ui: *gpuzi.Ui, form: gpuzi.Entity(Form)) void {
+    const state = ui.store.read(form).?.state;
+    var name = ui.store.lease(state.name).?;
+    defer name.release();
+    name.value.state.on_change = form.on(.changed);
+    name.value.state.on_submit = form.on(.save);
+    var news = ui.store.lease(state.news).?;
+    defer news.release();
+    news.value.state.on_change = form.on(.changed);
+    var plan = ui.store.lease(state.plan).?;
+    defer plan.release();
+    plan.value.state.on_change = form.on(.changed);
+    var save = ui.store.lease(state.save).?;
+    defer save.release();
+    save.value.state.on_press = form.on(.save);
+}
+```
+
+The handler gets no value. Read it from the control: `context.read(form.state.plan).?.state.chosen`.
+
+## Text fields
+
+A field reserves all of its memory when it is made, so it takes an allocator and may fail:
+
+<!-- from examples/guide/form.zig -->
+```zig
+fn create_field(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !gpuzi.Entity(gpuzi.TextField) {
+    var field: gpuzi.TextField = try .init(gpa, .{
+        .bytes_max = 64,
+        .placeholder = "Name",
+        .text = theme.text,
+        .caret_color = theme.text.color,
+        .border_focused = theme.focus,
+        .box = .{
+            .style = .{ .padding = theme.padding },
+            .fill = theme.surface,
+            .radius = theme.radius,
+            .border_width = 1,
+            .border_color = theme.border,
+        },
+    });
+    // It is of the store only once it is there.
+    errdefer field.deinit();
+    return ui.store.create(gpuzi.TextField, field);
+}
+```
+
+- `box` is the element around the text. Without it there is only text, without a border or a background.
+- `text` and `caret_color` are black by default, so give both.
+- What does not fit in `bytes_max` is left out, and nobody is told. It is 4 KiB by default, and 16 KiB is the
+  most that a `TextField` may have.
+- `field.text()` is what is written. It stays until the field changes.
+- `set_text` changes it from the code. It does not call `on_change`, and it clears what undo knows.
+- `is_private` keeps what is written out of recordings. **It is still shown in the window**: there is no field
+  that shows dots.
+
+`TextArea` is the same with many lines. Give its `box` a height, or let it grow into what is left, and it
+scrolls.
+
+## Shortcuts
+
+Shortcuts are the values of an enum of yours, up to 64. You say the keys once, in `Ui.Options.shortcuts`, as
+`form.zig` does above. Names are as in `"ctrl+shift+s"`, `"alt+left"`, `"f5"` or `"page_down"`. A
+name that does not exist does not compile.
+
+An element says which ones it answers:
+
+<!-- from examples/guide/form.zig -->
+```zig
+pub fn describe(form: *const Form, context: *const Context, builder: *gpuzi.Builder) !void {
+    try builder.open(.{
+        .key = page_key,
+        .style = .{ .padding = .all(24), .gap = 12, .align_items = .start },
+        .keys = &.{ .answers = context.answers(Action, std.enums.values(Action), .act) },
+    });
+    try builder.leaf(.{
+        .style = .{ .width = .{ .points = 240 } },
+        .view = form.state.name.view(),
+    });
+    try builder.leaf(.{ .view = form.state.news.view() });
+    try builder.leaf(.{ .view = form.state.plan.view() });
+    try builder.leaf(.{ .view = form.state.save.view() });
+    var room: [256]u8 = undefined;
+    try builder.leaf(.{ .text = .{
+        .bytes = form.summary(context, &room),
+        .style = theme.text,
+    } });
+    builder.close();
+}
+```
+
+<!-- from examples/guide/form.zig -->
+```zig
+/// What the shortcuts do.
+pub fn act(form: *Form, context: *Context, action: Action) void {
+    switch (action) {
+        .save => form.save(context),
+        .clear => form.clear(context),
+    }
+}
+```
+
+The element with the focus is asked first, then those around it. So a shortcut for the whole window goes in
+the first element of the view that fills it. That one is asked too when nothing has the focus.
+
+Copying, pasting, undo, the arrows in a control and the keys of a menu work without doing anything.
+
+## The focus
+
+Tab and shift+tab move it. Enter and space press what has it. An element of yours takes it with a `key`, and
+with `.takes_focus = true` in its `keys`. `builder.has_focus(key)` says whether it has it now, to paint a
+border.
+
+To move it from the code:
+
+- `context.ask_focus(key)`, for an element of this view;
+- `context.store.ask_focus(entity, key)`, for an element of another one.
+
+The key is `gpuzi.TextField.key` for a field, and `gpuzi.controls_key` for the other controls.
+
+## Menus
+
+The entries are a constant list. Each one has a number that says what was chosen, and an enum is the easy way
+to have them:
+
+<!-- from examples/guide/menus.zig -->
+```zig
+const Choice = enum(u32) { open, rename, delete, copy_name, copy_path };
+
+const entries = [_]gpuzi.MenuEntry{
+    item("Open", .open),
+    item("Rename", .rename),
+    .{ .submenu = .{ .label = "Copy", .entries = &.{
+        item("Its name", .copy_name),
+        item("Its path", .copy_path),
+    } } },
+    .separator,
+    item("Delete", .delete),
+};
+```
+
+`MenuButton` is a button with a menu under it. `ContextMenu` goes around a view, and opens with the right
+button or with the key for the menu. `Tooltip` goes around a view too, so they can be put one inside of the
+other:
+
+<!-- from examples/guide/menus.zig -->
+```zig
+fn show_page(ui: *gpuzi.Ui) !void {
+    const store = &ui.store;
+    const file = try store.create(File, .{});
+    const tooltip = try store.create(gpuzi.Tooltip, .{
+        .data = .{ .content = file.view(), .text = "Press the right button" },
+    });
+    const around = try store.create(gpuzi.ContextMenu, .{
+        .data = .{ .content = tooltip.view(), .menu = .{ .entries = &entries } },
+    });
+    const menu = try store.create(gpuzi.MenuButton, .{
+        .data = .{ .label = "File", .menu = .{ .entries = &entries } },
+    });
+    const page = try store.create(Page, .{ .state = .{ .menu = menu, .file = around } });
+    // The menu puts the choice in the place of this one.
+    const on_choose = page.on_with(.choose, .open);
+    var menu_lease = store.lease(menu).?;
+    defer menu_lease.release();
+    menu_lease.value.state.on_choose = on_choose;
+    var around_lease = store.lease(around).?;
+    defer around_lease.release();
+    around_lease.value.state.on_choose = on_choose;
+    ui.show(page);
+}
+```
+
+<!-- from examples/guide/menus.zig -->
+```zig
+/// Both menus say here what was chosen.
+pub fn choose(page: *Page, context: *Context, choice: Choice) void {
+    page.state.last = choice;
+    if (choice == .delete) page.ask(context);
+    context.notify();
+}
+```
+
+`MenuEntry.Item.shortcut` is only a text at the right of the entry. The shortcut itself goes in
+`Ui.Options.shortcuts`.
+
+## A popup of your own
+
+Everything that floats over the window is a view, in an element with `.floats = true`:
+
+<!-- from examples/guide/menus.zig -->
+```zig
+if (page.state.question) |question| try builder.leaf(.{
+    .view = question.view(),
+    .floats = true,
+    .on_click = context.on(.dismiss),
+    .style = .{
+        .position = .absolute,
+        .inset = .{ .left = .{ .points = 200 }, .top = .{ .points = 120 } },
+    },
+});
+```
+
+Its place counts from the element that it is in. `on_click` runs with a press outside of it. On the desktop it
+is a popup, so it may go past the edge of the window. In a test it is drawn inside of the window.
+
+The view is made when it opens and destroyed when it closes:
+
+<!-- from examples/guide/menus.zig -->
+```zig
+fn ask(page: *Page, context: *Context) void {
+    if (page.state.question != null) return;
+    // The list has room for one, and there is none now.
+    page.state.question = context.create(Question, .{
+        .state = .{ .on_yes = context.on(.delete) },
+    }) catch unreachable;
+}
+```
+
+<!-- from examples/guide/menus.zig -->
+```zig
+/// A press outside of the question.
+pub fn dismiss(page: *Page, context: *Context) void {
+    const question = page.state.question orelse return;
+    page.state.question = null;
+    _ = context.destroy(question);
+    context.notify();
+}
+```
+
+There is no dialog that stops the rest of the window. A second window is another way:
+[windows.zig](../../examples/windows.zig) opens one with `context.open_window`.

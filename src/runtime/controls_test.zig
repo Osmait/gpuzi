@@ -321,6 +321,28 @@ test "controls: a select opens its list with the keyboard, and the arrows move i
     try expect_equal(4, case.page_state().changed);
 }
 
+test "controls: a select shows nothing when its choice left the list, and goes on" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const select = case.page_state().select;
+    const lists = [_][]const []const u8{ &.{"Red"}, &.{} };
+    for (lists) |options| {
+        {
+            var lease = case.ui.store.lease(select).?;
+            defer lease.release();
+            lease.value.data.options = options;
+            lease.value.state.chosen = 2;
+            lease.context.notify();
+        }
+        // The focus goes to the select, the last one, and all that it answers is tried.
+        try case.run(&.{ key("shift+tab"), key("space"), key("up"), key("escape") });
+        try case.run(&.{ key("down"), key("end"), key("space"), key("enter") });
+        const state = case.ui.store.read(select).?.state;
+        try expect_equal(null, state.list);
+        try expect_equal(@as(u32, if (options.len > 0) 0 else 2), state.chosen);
+    }
+}
+
 test "controls: a select opens its list with the mouse, over the rest, and a click chooses" {
     var case: Case = try .init();
     defer case.deinit();

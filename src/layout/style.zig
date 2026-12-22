@@ -47,7 +47,8 @@ pub const Insets = struct {
 };
 
 /// Which columns or rows of its parent an item takes, when that is a grid. Null is the next ones
-/// that are free. The first one is 0.
+/// that are free. The first one is 0. No grid has more than 16 columns, so one after them is the
+/// last one.
 pub const Cells = struct { at: ?u8 = null, span: u8 = 1 };
 
 pub const Direction = enum(u1) { row, column };

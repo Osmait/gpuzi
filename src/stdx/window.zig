@@ -1,6 +1,7 @@
 //! What an app and the desktop say to each other about a window. It is here because the layer that
 //! talks to the desktop and the one of the views do not know each other.
 
+const std = @import("std");
 const DropKind = @import("desktop.zig").DropKind;
 
 /// How the desktop shows a window now. It arrives with its size, so a frame is never drawn with one
@@ -13,6 +14,28 @@ pub const WindowState = struct {
     has_title_bar: bool = true,
     /// Its edges are of the app, so pulling them has to be asked for. `Ui` does it.
     has_own_edges: bool = false,
+};
+
+/// A copy of the title of a window, cut if it is longer.
+pub const WindowTitle = struct {
+    bytes: [bytes_max:0]u8 = @splat(0),
+    size: u8 = 0,
+
+    pub const bytes_max = 255;
+
+    pub fn of(text: []const u8) WindowTitle {
+        var title: WindowTitle = .{};
+        var size = @min(text.len, bytes_max);
+        // Not in the middle of a letter, which would be no text for the desktop.
+        while (size > 0 and size < text.len and text[size] & 0xc0 == 0x80) size -= 1;
+        @memcpy(title.bytes[0..size], text[0..size]);
+        title.size = @intCast(size);
+        return title;
+    }
+
+    pub fn slice(title: *const WindowTitle) [:0]const u8 {
+        return title.bytes[0..title.size :0];
+    }
 };
 
 /// Who draws the title bar.
@@ -38,7 +61,7 @@ pub const WindowEdge = enum {
 /// What an app asks of the desktop for one of its windows. The desktop may not do it: a tiling one
 /// does not minimize, for example. What it did is seen in `WindowState`.
 pub const WindowCommand = union(enum) {
-    /// It has to stay until the function that asks returns, and for as long as it does not change.
+    /// It is copied, and cut after 255 bytes.
     title: [:0]const u8,
     /// In units of the app. Zero for no limit.
     size_min: [2]u32,
@@ -59,3 +82,15 @@ pub const WindowCommand = union(enum) {
     /// who the person pressed, such as a notice, which does this by itself.
     raise: [:0]const u8,
 };
+
+test "window: a title is copied, and cut between two letters" {
+    var room = "notes".*;
+    const short: WindowTitle = .of(&room);
+    room[0] = 'x';
+    try std.testing.expectEqualStrings("notes", short.slice());
+    try std.testing.expectEqualStrings("", WindowTitle.of("").slice());
+    // 128 letters of 2 bytes are one byte too many.
+    const letters: [128][2]u8 = @splat("ñ".*);
+    const long: WindowTitle = .of(std.mem.asBytes(&letters));
+    try std.testing.expectEqualStrings(std.mem.asBytes(letters[0..127]), long.slice());
+}

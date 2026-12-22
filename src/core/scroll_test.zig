@@ -34,6 +34,9 @@ const Window = struct {
     count: u32,
     described_count: u32 = 0,
     with_stops: bool = false,
+    /// A mistake: the list is as tall as its rows.
+    is_endless: bool = false,
+    height: ?f32 = null,
 
     fn init(count: u32) !Window {
         var frame: Frame = try .init(std.testing.allocator, .{
@@ -69,7 +72,14 @@ const Window = struct {
         try builder.leaf(.{ .style = .{ .height = .{ .points = 20 }, .shrink = 0 } });
         const rows = try builder.open_rows(.{
             .key = list_key,
-            .style = .{ .grow = 1, .basis = .{ .points = 0 }, .min_height = .{ .points = 0 } },
+            .style = if (window.height) |height| .{
+                .height = .{ .points = height },
+                .shrink = 0,
+            } else if (window.is_endless) .{} else .{
+                .grow = 1,
+                .basis = .{ .points = 0 },
+                .min_height = .{ .points = 0 },
+            },
             .scroll = &.{ .thumb = .{ .red = 9, .green = 9, .blue = 9, .alpha = 99 } },
         }, .{ .count = window.count, .row_height = 10 });
         for (rows.first..rows.end) |index| {
@@ -361,5 +371,32 @@ test "scroll: the focus goes over messages of any height, and each one is seen" 
         const top = chat.place_of(@intCast(number)).?;
         const height: f32 = @floatFromInt((number % 4 + 1) * 10);
         try expect(top >= 0 and top + height <= 100);
+    }
+}
+
+test "scroll: a list that is as tall as its rows is told once, and rests" {
+    var window: Window = try .init(100_000);
+    defer window.deinit();
+    window.is_endless = true;
+    try window.show();
+    try expect_equal(view, window.frame.take_endless_list());
+    try expect(window.described_count <= 3);
+    // Also when it is described again.
+    window.frame.mark(view);
+    try window.show();
+    try expect_equal(null, window.frame.take_endless_list());
+    try expect(window.described_count <= 4);
+}
+
+test "scroll: a list with a height of its own may be taller than the window" {
+    // As tall as what is described before its height is known, and not.
+    for ([_]f32{ 160, 170, 400 }) |height| {
+        var window: Window = try .init(100_000);
+        defer window.deinit();
+        window.height = height;
+        try window.show();
+        try expect_equal(null, window.frame.take_endless_list());
+        const rows = window.frame.tree.node_slots.used() - 3;
+        try expect(@as(f32, @floatFromInt(rows)) * 10 > height);
     }
 }

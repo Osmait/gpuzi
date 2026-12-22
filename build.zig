@@ -60,6 +60,7 @@ pub fn build(b: *std.Build) void {
     harness.add_taffy();
     harness.add_unicode();
     harness.add_example_checks();
+    harness.add_guide();
     harness.add_reload();
     harness.add_search_check();
     harness.add_external_consumer();
@@ -68,7 +69,9 @@ pub fn build(b: *std.Build) void {
     harness.add_plan();
 }
 
-const examples_all = [_]struct { name: []const u8, root: []const u8, help: []const u8 }{
+const Example = struct { name: []const u8, root: []const u8, help: []const u8 };
+
+const examples_all = [_]Example{
     .{
         .name = "rectangles",
         .root = "examples/rectangles.zig",
@@ -118,6 +121,70 @@ const examples_all = [_]struct { name: []const u8, root: []const u8, help: []con
         .name = "chat",
         .root = "examples/chat.zig",
         .help = "Open the chat of phase 10, with long messages, photos and a chart",
+    },
+};
+
+/// The programs that docs/guide shows parts of. Each one has its tests in it.
+const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const u8 }{
+    .{
+        .name = "hello",
+        .file = "hello/src/main.zig",
+        .help = "Open the first window of the guide",
+    },
+    .{
+        .name = "model",
+        .file = "model.zig",
+        .help = "Open two counters and their sum, of the guide",
+    },
+    .{
+        .name = "boxes",
+        .file = "boxes.zig",
+        .help = "Open the boxes of the guide",
+    },
+    .{
+        .name = "texts",
+        .file = "texts.zig",
+        .help = "Open the texts of the guide",
+    },
+    .{
+        .name = "lists",
+        .file = "lists.zig",
+        .help = "Open the two long lists of the guide",
+    },
+    .{
+        .name = "form",
+        .file = "form.zig",
+        .help = "Open the form of the guide",
+    },
+    .{
+        .name = "menus",
+        .file = "menus.zig",
+        .help = "Open the menus of the guide",
+    },
+    .{
+        .name = "pictures",
+        .file = "pictures.zig",
+        .help = "Open the pictures of the guide: -- PHOTO",
+    },
+    .{
+        .name = "work",
+        .file = "work.zig",
+        .help = "Open the work in a thread of the guide",
+    },
+    .{
+        .name = "files",
+        .file = "files.zig",
+        .help = "Open what the guide asks the desktop for",
+    },
+    .{
+        .name = "limits",
+        .file = "limits.zig",
+        .help = "Open the notes of the guide, which are three at most",
+    },
+    .{
+        .name = "reload",
+        .file = "reload/src/main.zig",
+        .help = "Open the window of the guide that loads its code again",
     },
 };
 
@@ -172,6 +239,37 @@ const measurements_all = [_]struct { name: []const u8, root: []const u8, help: [
     },
 };
 
+const guide_examples = examples: {
+    var examples: [guide_all.len]Example = undefined;
+    for (guide_all, &examples) |each, *example| example.* = .{
+        .name = "guide-" ++ each.name,
+        .root = "examples/guide/" ++ each.file,
+        .help = each.help,
+    };
+    break :examples examples;
+};
+
+/// The views of an example as a library, for its window to load them again.
+const codes_all = [_]struct {
+    name: []const u8,
+    library: []const u8,
+    root: []const u8,
+    help: []const u8,
+}{
+    .{
+        .name = "chat-code",
+        .library = "chat",
+        .root = "examples/chat_code.zig",
+        .help = "Compile the views of the chat for a window that is open",
+    },
+    .{
+        .name = "guide-reload-code",
+        .library = "views",
+        .root = "examples/guide/reload/src/code.zig",
+        .help = "Compile the views of guide-reload for its window",
+    },
+};
+
 fn add_examples(
     b: *std.Build,
     gpuzi: *Module,
@@ -181,7 +279,7 @@ fn add_examples(
     const all = b.step("examples", "Build the examples into zig-out/bin");
     // ci compiles every example, without installing it: one that no longer builds is found there.
     const compiled = b.step("compile-examples", "Compile every example, as ci does");
-    for (examples_all) |each| {
+    for (examples_all ++ guide_examples) |each| {
         const example = b.addExecutable(.{
             .name = each.name,
             .root_module = b.createModule(.{
@@ -198,21 +296,20 @@ fn add_examples(
         compiled.dependOn(&example.step);
     }
     // Only a debug build loads its code again.
-    if (optimize == .debug) {
+    if (optimize == .debug) for (codes_all) |each| {
         const code = b.addLibrary(.{
-            .name = "chat",
+            .name = each.library,
             .linkage = .dynamic,
             .root_module = b.createModule(.{
-                .root_source_file = b.path("examples/chat_code.zig"),
+                .root_source_file = b.path(each.root),
                 .target = target,
                 .optimize = optimize,
                 .imports = &.{.{ .name = "gpuzi", .module = gpuzi }},
             }),
         });
-        b.step("chat-code", "Compile the views of the chat for a window that is open")
-            .dependOn(&b.addInstallArtifact(code, .{}).step);
+        b.step(each.name, each.help).dependOn(&b.addInstallArtifact(code, .{}).step);
         compiled.dependOn(&code.step);
-    }
+    };
     return compiled;
 }
 
@@ -564,7 +661,7 @@ const Harness = struct {
                 harness.add_test(step, layer.name, layer.module);
             }
             harness.add_test(step, "simulator", harness.create_simulator(optimize, null, ""));
-            for ([_][]const u8{ "tidy", "plan", "mutate", "taffy_cases" }) |name| {
+            for ([_][]const u8{ "tidy", "plan", "mutate", "taffy_cases", "guide" }) |name| {
                 const root = b.path(b.fmt("tools/{s}.zig", .{name}));
                 harness.add_test(step, name, harness.create_module(root, optimize, &.{}));
             }
@@ -681,6 +778,7 @@ const Harness = struct {
             .{ .name = "repeated_kind", .message = "panics.Counter is twice in the list" },
             .{ .name = "unlisted_kind", .message = "panics.Unfinished is not in the list" },
             .{ .name = "unfinished_view", .message = "panics.Unfinished did not close" },
+            .{ .name = "drag_without_key", .message = "what hears the pointer has no key" },
         };
         for (std.enums.values(Optimize)) |optimize| {
             const imports = harness.create_layers(optimize, null);
@@ -1217,6 +1315,28 @@ const Harness = struct {
         step.dependOn(&run.step);
         const view = b.path("examples/bar_view.zig");
         harness.add_test(step, "bar", harness.create_module(view, .safe, &.{gpuzi}));
+    }
+
+    /// Uses each program of the guide without a desktop, and looks for the code that the documents
+    /// show in the files that it comes from.
+    fn add_guide(harness: *Harness) void {
+        const b = harness.b;
+        const step = b.step("check-guide", "Use the programs of docs/guide and check its code");
+        const documents = run_here(b, harness.create_tool("guide"));
+        documents.addArg("docs/guide");
+        documents.has_side_effects = true;
+        documents.expectExitCode(0);
+        step.dependOn(&documents.step);
+        harness.examples.dependOn(&documents.step);
+        // As an app is while somebody writes it, with what only a debug build looks at.
+        const gpuzi: Module.Import = .{
+            .name = "gpuzi",
+            .module = harness.create_public(.debug, harness.create_layers(.debug, null)),
+        };
+        for (guide_examples) |each| {
+            const module = harness.create_module(b.path(each.root), .debug, &.{gpuzi});
+            harness.add_test(step, each.name, module);
+        }
     }
 
     /// The search tool of G4.1, used only with keys.

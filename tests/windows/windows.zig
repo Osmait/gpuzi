@@ -335,7 +335,12 @@ const Framed = struct {
 
     pub fn rename(framed: *Framed, context: *Context) void {
         framed.state.clicks += 1;
-        context.ask_window_in(0, .{ .title = "renamed" });
+        // Gone when this returns.
+        var room: [32]u8 = undefined;
+        const clicks = framed.state.clicks;
+        const title = std.fmt.bufPrintSentinel(&room, "renamed {d}", .{clicks}, 0) catch
+            unreachable;
+        context.ask_window_in(0, .{ .title = title });
         context.notify();
     }
 
@@ -460,6 +465,7 @@ fn check_controls(allocator: std.mem.Allocator) !void {
     defer other.deinit(allocator);
     const none = try other.run(&.{ enter(right - 1, bar_y), press, release });
     try expect(none.len == 1 and none[0].what == .title, error.BarWhereTheDesktopHasOne);
+    try expect(std.mem.eql(u8, none[0].what.title, "renamed 1"), error.TitleNotChanged);
 }
 
 fn check_edges(case: *FramedCase) !void {
@@ -486,9 +492,14 @@ fn check_edges(case: *FramedCase) !void {
     const menu = try case.run(&.{ enter(50, 17), .{ .button_pressed = .right } });
     const wanted: stdx.WindowCommand = .{ .show_menu = .{ 50, 17 } };
     try expect(menu.len == 1 and is_same(menu[0].what, wanted), error.MenuNotShown);
-    const renamed = try case.run(&.{ enter(100, 100), press, release });
-    try expect(renamed.len == 1 and renamed[0].what == .title, error.TitleNotChanged);
-    try expect(std.mem.eql(u8, renamed[0].what.title, "renamed"), error.TitleNotChanged);
+    const renamed = try case.run(&.{ enter(100, 100), press, release, press, release });
+    try expect(renamed.len == 2, error.TitleNotChanged);
+    for (renamed, now + 1..) |asked, number| {
+        var room: [32]u8 = undefined;
+        const title = std.fmt.bufPrint(&room, "renamed {d}", .{number}) catch unreachable;
+        try expect(asked.what == .title, error.TitleNotChanged);
+        try expect(std.mem.eql(u8, asked.what.title, title), error.TitleNotChanged);
+    }
 }
 
 pub fn main(init: std.process.Init) !void {

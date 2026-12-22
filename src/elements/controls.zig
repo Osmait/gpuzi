@@ -344,7 +344,7 @@ pub const Select = struct {
         enabled: bool = true,
     } = .{},
     data: struct {
-        /// They have to stay. At least one.
+        /// They have to stay. Without any it does not open.
         options: []const []const u8,
         /// What it chooses, for who does not see what is around it. It has to stay.
         name: []const u8 = "",
@@ -359,7 +359,7 @@ pub const Select = struct {
 
     /// A click, enter or space: opens it, or chooses what is highlighted.
     pub fn toggle(select: *Select, context: *Context) void {
-        if (!select.state.enabled) return;
+        if (!select.state.enabled or select.data.options.len == 0) return;
         if (select.state.list != null) {
             select.choose(context, select.state.highlighted);
             return;
@@ -394,12 +394,13 @@ pub const Select = struct {
     }
 
     pub fn act(select: *Select, context: *Context, action: ControlAction) void {
+        if (select.data.options.len == 0) return;
         const last: u32 = @intCast(select.data.options.len - 1);
         const list = select.state.list orelse {
             const chosen = select.state.chosen;
             select.choose(context, switch (action) {
                 .previous => chosen -| 1,
-                .next => chosen + 1,
+                .next => chosen +| 1,
                 .first, .page_previous => 0,
                 .last, .page_next => last,
                 .close => return,
@@ -408,8 +409,8 @@ pub const Select = struct {
         };
         const at = select.state.highlighted;
         select.state.highlighted = switch (action) {
-            .previous => at -| 1,
-            .next => @min(at + 1, last),
+            .previous => @min(at -| 1, last),
+            .next => @min(at +| 1, last),
             .first, .page_previous => 0,
             .last, .page_next => last,
             .close => {
@@ -440,6 +441,10 @@ pub const Select = struct {
     pub fn describe(select: *const Select, context: *const Context, builder: *core.Builder) !void {
         const theme = &select.data.theme;
         const enabled = select.state.enabled;
+        const options = select.data.options;
+        const chosen = select.state.chosen;
+        // The list is of the app, and may have become shorter than what was chosen.
+        const shown = if (chosen < options.len) options[chosen] else "";
         try builder.open(.{
             .key = key,
             .style = .{
@@ -473,7 +478,7 @@ pub const Select = struct {
         try builder.leaf(.{
             .style = .{ .grow = 1 },
             .text = .{
-                .bytes = select.data.options[select.state.chosen],
+                .bytes = shown,
                 .style = theme.text_of(enabled),
             },
         });

@@ -1,0 +1,8 @@
+.{
+    .name = .hello,
+    .version = "0.0.0",
+    .fingerprint = 0x3610a686ef860312,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{ .gpuzi = .{ .path = "../gpuzi" } },
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}
