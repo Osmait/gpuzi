@@ -10,6 +10,7 @@ const core = @import("core");
 const platform = @import("platform");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const KeptInk = @import("kept_ink.zig").KeptInk;
 const Panel = @import("inspector_panel.zig").Panel;
 const Report = @import("inspector_report.zig").Report;
 const Page = @import("inspector_panel.zig").Page;
@@ -22,6 +23,7 @@ const toggle = core.stroke("ctrl+shift+i");
 pub const Inspector = struct {
     /// Of the panel, with room for nothing else.
     frame: core.Frame,
+    kept_ink: KeptInk,
     panel: core.Entity(Panel),
     report: *Report,
     /// Who opened each element of the window, while it is looked at.
@@ -99,6 +101,8 @@ pub const Inspector = struct {
         own.entities = app.entities;
         var frame: core.Frame = try .init(allocator, own, .{ .width = 0, .height = 0 });
         errdefer frame.deinit(allocator);
+        var kept_ink: KeptInk = try .init(allocator, own.primitives);
+        errdefer kept_ink.deinit(allocator);
         const report = try allocator.create(Report);
         errdefer allocator.destroy(report);
         report.* = .{};
@@ -118,6 +122,7 @@ pub const Inspector = struct {
         }
         var inspector: Inspector = .{
             .frame = frame,
+            .kept_ink = kept_ink,
             .panel = panel,
             .report = report,
             .origins = origins,
@@ -145,6 +150,7 @@ pub const Inspector = struct {
         inspector.lines.deinit();
         allocator.free(inspector.origins);
         allocator.destroy(inspector.report);
+        inspector.kept_ink.deinit(allocator);
         inspector.frame.deinit(allocator);
         inspector.* = undefined;
     }

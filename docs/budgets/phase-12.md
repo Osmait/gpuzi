@@ -16,5 +16,7 @@ maintainer, with `zig build measure-long` for the first two.
 | The app of S6, start | The pipeline while the first view is drawn: 45 ms and 34 ms at once | 178 ms | 213 ms, what the table has | Not official yet: 38 ms less in the best start, on a busy computer (ADR 0073) |
 | A light in the side bar of the app of S6, CPU | The window is written once and not counted before: 29 µs less | 57 µs | 86 µs, what it took on a busy computer | 29 µs, and 44 before in the same turns (ADR 0074) |
 | Telling the driver what a frame draws, CPU | Recorded once for each slot and image: 0 µs, and up to 5 µs more to send it | 5 µs | 25.7 µs with the mouse and 16.3 µs in a scroll, before | 0.2 µs and 0.1 µs, and 1.7 µs more to send it with the mouse (ADR 0076) |
+| Turning into pixels what did not change, CPU | It is compared and copied, and no letter is looked for: 640 shapes at 64 B | 12 µs in a letter | 45 µs, what it took | 15 µs in a letter and 8 µs with the mouse over a row (ADR 0077) |
+| Turning into pixels, memory | 137 B for each shape of the largest scene | 4.3 MiB reserved, 86 KiB used | 4.5 MiB reserved for each window | Worked out from the sizes. The app of S6 has the same memory as before: 117 MB |
 
 - The check takes the fastest of many tries, which hardly changes when the computer is busy.

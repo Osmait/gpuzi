@@ -55,11 +55,17 @@ const Slot = struct {
     key: u128,
     /// The last frame that asked for it.
     used: u64,
+    /// Since when it is there. Zero in a free slot.
+    life: u64,
     entry: Entry,
     /// The neighbours in the order of use. In a free slot, `older` is the next free one.
     newer: u32,
     older: u32,
 };
+
+/// A glyph in its place, to use it again without looking for it. No two glyphs have the same
+/// `life`, also when one takes the place of the other.
+pub const Use = packed struct(u63) { life: u47, index: u16 };
 
 const Tiles = struct {
     columns: u32,
@@ -92,6 +98,8 @@ pub const Atlas = struct {
     count: u32 = 0,
     /// The GPU is done with this frame and with all before it.
     finished: u64 = 0,
+    /// How many glyphs ever got a place. It goes on when all are forgotten.
+    life_last: u64 = 0,
     /// Since the start, for measuring.
     evicted_count: u64 = 0,
 
@@ -135,7 +143,10 @@ pub const Atlas = struct {
             (@as(Row, 1) << @intCast(columns)) - 1;
         @memset(atlas.rows, ~inside);
         @memset(atlas.buckets, 0);
-        for (atlas.slots, 1..) |*slot, next| slot.older = @intCast(next);
+        for (atlas.slots, 1..) |*slot, next| {
+            slot.older = @intCast(next);
+            slot.life = 0;
+        }
         atlas.slots[atlas.slots.len - 1].older = none;
         atlas.free = 0;
         atlas.newest = none;
@@ -149,12 +160,33 @@ pub const Atlas = struct {
         const bucket = atlas.bucket_of(key) orelse return null;
         const index = slot_in(atlas.buckets[bucket]);
         const slot = &atlas.slots[index];
+        atlas.note_use(index, frame);
+        return slot.entry;
+    }
+
+    fn note_use(atlas: *Atlas, index: u32, frame: u64) void {
+        const slot = &atlas.slots[index];
         // A text repeats its letters, so most of the time there is nothing to do.
         if (slot.used != frame) {
             atlas.unlink(index);
             atlas.link_newest(index, frame);
         }
-        return slot.entry;
+    }
+
+    /// Of one that is there, for `use_again`.
+    pub fn use_of(atlas: *const Atlas, key: u128) Use {
+        const index = slot_in(atlas.buckets[atlas.bucket_of(key).?]);
+        return .{ .life = @intCast(atlas.slots[index].life), .index = @intCast(index) };
+    }
+
+    /// As `find`, for a glyph that was there before. False when it had to leave, also if it came
+    /// back to another place.
+    pub fn use_again(atlas: *Atlas, use: Use, frame: u64) bool {
+        assert(frame > atlas.finished);
+        assert(use.life > 0);
+        if (atlas.slots[use.index].life != use.life) return false;
+        atlas.note_use(use.index, frame);
+        return true;
     }
 
     /// Whether it is there, without using it.
@@ -198,6 +230,8 @@ pub const Atlas = struct {
         atlas.free = atlas.slots[index].older;
         atlas.slots[index].key = key;
         atlas.slots[index].entry = entry;
+        atlas.life_last += 1;
+        atlas.slots[index].life = atlas.life_last;
         atlas.link_newest(index, frame);
         atlas.insert_bucket(key, index);
         atlas.count += 1;
@@ -268,6 +302,7 @@ pub const Atlas = struct {
         atlas.remove_bucket(atlas.bucket_of(slot.key).?);
         atlas.set_taken(slot.entry, false);
         atlas.unlink(index);
+        slot.life = 0;
         slot.older = atlas.free;
         atlas.free = index;
         atlas.count -= 1;
@@ -468,6 +503,30 @@ test "atlas: a key is found after many others came and went" {
         }
     }
     try std.testing.expectEqual(13, atlas.count);
+}
+
+test "atlas: a glyph is used again only while it keeps its place" {
+    const allocator = std.testing.allocator;
+    var atlas: Atlas = try .init(allocator, .{ .side = 16, .entries_max = 8 });
+    defer atlas.deinit(allocator);
+    for (0..4) |key| _ = try atlas.reserve(key, square(8), 1);
+    const first = atlas.use_of(0);
+    const second = atlas.use_of(1);
+    atlas.frame_finished(1);
+    // As with `find`, the frame that is being built keeps it.
+    try std.testing.expect(atlas.use_again(first, 2));
+    _ = try atlas.reserve(9, square(8), 2);
+    try std.testing.expect(!atlas.use_again(second, 2));
+    try std.testing.expect(atlas.use_again(first, 2));
+    // It comes back to the same place, and it is not the same any more.
+    atlas.forget(0);
+    try std.testing.expect(!atlas.use_again(first, 2));
+    _ = try atlas.reserve(0, square(8), 2);
+    try std.testing.expectEqual(first.index, atlas.use_of(0).index);
+    try std.testing.expect(!atlas.use_again(first, 2));
+    const again = atlas.use_of(0);
+    atlas.forget_all();
+    try std.testing.expect(!atlas.use_again(again, 3));
 }
 
 test "atlas: two keys that look alike in the table are not the same" {

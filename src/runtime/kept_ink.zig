@@ -1,0 +1,287 @@
+//! What each shape of a window became when it was painted last, so that one that did not change is
+//! not worked out again (ADR 0077). Most of that work was looking for letters in the atlas.
+//!
+//! A letter is used again only if its place in the atlas still has it. So nothing here has to hear
+//! that a letter had to leave or that the graphics card was lost.
+
+const std = @import("std");
+const gpu = @import("gpu");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const assert = stdx.assert;
+
+pub const Letter = struct { glyph: scene.Glyph, use: gpu.GlyphUse };
+
+/// What a painter answers about a letter.
+pub const Found = union(enum) {
+    /// As a space. It will be the same the next time.
+    nothing,
+    /// There was no room for it in this frame.
+    missing,
+    letter: Letter,
+};
+
+const State = enum(u8) {
+    /// Nobody knows what was there.
+    unknown,
+    /// Depends on more than itself, or did not arrive.
+    always_again,
+    nothing,
+    box,
+    letter,
+};
+
+/// The free places are together where shapes last came or went, and not at the end. So a letter
+/// that is written in the middle of a window moves nothing of what follows it.
+pub const KeptInk = struct {
+    /// As the interface wanted them, in lists of their own because all of them are read each time.
+    sources: []scene.Primitive,
+    /// Only of a box and of a letter.
+    painted: []scene.Primitive,
+    /// Only of a letter.
+    uses: []gpu.GlyphUse,
+    states: []State,
+    /// Zero when nothing is known.
+    count: u32 = 0,
+    /// The first shape that is after the free places.
+    gap: u32 = 0,
+    scale: f32 = 0,
+    /// Whose letters `uses` are. A window that opens again has others.
+    glyphs_id: u64 = 0,
+    /// `start` saw that the first ones and the last ones did not change.
+    head: u32 = 0,
+    tail_first: u32 = 0,
+
+    pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!KeptInk {
+        const sources = try allocator.alloc(scene.Primitive, capacity);
+        errdefer allocator.free(sources);
+        const painted = try allocator.alloc(scene.Primitive, capacity);
+        errdefer allocator.free(painted);
+        const uses = try allocator.alloc(gpu.GlyphUse, capacity);
+        errdefer allocator.free(uses);
+        return .{
+            .sources = sources,
+            .painted = painted,
+            .uses = uses,
+            .states = try allocator.alloc(State, capacity),
+        };
+    }
+
+    pub fn deinit(kept: *KeptInk, allocator: std.mem.Allocator) void {
+        allocator.free(kept.states);
+        allocator.free(kept.uses);
+        allocator.free(kept.painted);
+        allocator.free(kept.sources);
+        kept.* = undefined;
+    }
+
+    pub fn forget(kept: *KeptInk) void {
+        kept.count = 0;
+        kept.gap = 0;
+    }
+
+    /// Where a shape is in the lists.
+    fn at(kept: *const KeptInk, index: usize) usize {
+        return if (index < kept.gap) index else index + (kept.sources.len - kept.count);
+    }
+
+    /// Before `paint`, which has to follow for all of `source`, in one or more pieces. When shapes
+    /// came or went in the middle, those after them keep what is known of them.
+    pub fn start(
+        kept: *KeptInk,
+        glyphs: *const gpu.Glyphs,
+        source: []const scene.Primitive,
+        scale: f32,
+    ) void {
+        assert(source.len <= kept.sources.len);
+        if (kept.scale != scale) kept.forget();
+        kept.scale = scale;
+        if (kept.glyphs_id != glyphs.id) kept.forget();
+        kept.glyphs_id = glyphs.id;
+        const new: u32 = @intCast(source.len);
+        const old = kept.count;
+        const most = @min(old, new);
+        var head: u32 = 0;
+        while (head < most and is_same(&kept.sources[kept.at(head)], &source[head])) head += 1;
+        var tail: u32 = 0;
+        while (tail < most - head and
+            is_same(&kept.sources[kept.at(old - 1 - tail)], &source[new - 1 - tail])) tail += 1;
+        kept.head = head;
+        kept.tail_first = new - tail;
+        if (new == old) return;
+        kept.move_gap(old - tail);
+        kept.gap = new - tail;
+        kept.count = new;
+        @memset(kept.states[head..kept.gap], .unknown);
+    }
+
+    fn move_gap(kept: *KeptInk, gap: u32) void {
+        const room = kept.sources.len - kept.count;
+        const first = @min(gap, kept.gap);
+        const count = @max(gap, kept.gap) - first;
+        inline for (.{ kept.sources, kept.painted, kept.uses, kept.states }) |list| {
+            const before = list[first..][0..count];
+            const after = list[first + room ..][0..count];
+            if (gap < kept.gap) @memmove(after, before) else @memmove(before, after);
+        }
+        kept.gap = gap;
+    }
+
+    /// `source` is a piece of what `start` got, and `first` is where it starts there. The painter
+    /// has `glyphs`, and says what a letter is with `glyph`. What it adds itself, with `image` and
+    /// `drawing`, is asked for each time.
+    pub fn paint(
+        kept: *KeptInk,
+        painter: anytype,
+        source: []const scene.Primitive,
+        first: u32,
+        target: *scene.Scene,
+    ) error{SceneFull}!void {
+        assert(first + source.len <= kept.count);
+        assert(painter.glyphs.id == kept.glyphs_id);
+        errdefer kept.forget();
+        for (source, first..) |*primitive, number| {
+            const index = kept.at(number);
+            const state = kept.states[index];
+            const is_known = switch (state) {
+                .unknown, .always_again => false,
+                .nothing, .box => kept.is_as_before(number, primitive),
+                .letter => kept.is_as_before(number, primitive) and
+                    painter.glyphs.use_again(kept.uses[index]),
+            };
+            if (!is_known) {
+                try kept.paint_again(painter, primitive, index, target);
+            } else if (state != .nothing) try add(target, &kept.painted[index]);
+        }
+    }
+
+    fn is_as_before(kept: *const KeptInk, number: usize, primitive: *const scene.Primitive) bool {
+        if (number < kept.head or number >= kept.tail_first) return true;
+        return is_same(&kept.sources[kept.at(number)], primitive);
+    }
+
+    fn paint_again(
+        kept: *KeptInk,
+        painter: anytype,
+        primitive: *const scene.Primitive,
+        index: usize,
+        target: *scene.Scene,
+    ) error{SceneFull}!void {
+        kept.sources[index] = primitive.*;
+        kept.states[index] = .always_again;
+        const before = target.count;
+        const state: State = switch (primitive.kind) {
+            .named_image => return painter.image(primitive.*, target),
+            .named_drawing => return painter.drawing(primitive.*, target),
+            .named_glyph => switch (painter.glyph(primitive.*)) {
+                .missing => return,
+                .nothing => .nothing,
+                .letter => |letter| found: {
+                    kept.uses[index] = letter.use;
+                    const clip = scaled_clip(primitive.clip, kept.scale);
+                    try target.add_glyph_in(letter.glyph, clip);
+                    // It may be out of its clip.
+                    break :found if (target.count == before) .nothing else .letter;
+                },
+            },
+            .rectangle, .shadow, .gradient, .frame, .letter, .picture, .strip => box: {
+                try target.add_scaled(&.{primitive.*}, kept.scale);
+                break :box .box;
+            },
+        };
+        if (state != .nothing) kept.painted[index] = target.primitives[before];
+        kept.states[index] = state;
+    }
+};
+
+/// As it was painted before.
+fn add(target: *scene.Scene, painted: *const scene.Primitive) error{SceneFull}!void {
+    if (target.count == target.primitives.len) return error.SceneFull;
+    target.primitives[target.count] = painted.*;
+    target.count += 1;
+}
+
+pub fn scaled_clip(clip: scene.Clip, scale: f32) scene.Clip {
+    return .{
+        .left = clip.left * scale,
+        .top = clip.top * scale,
+        .right = clip.right * scale,
+        .bottom = clip.bottom * scale,
+    };
+}
+
+/// Bit by bit, which is faster than field by field and never says that two are the same when they
+/// are not.
+fn is_same(one: *const scene.Primitive, other: *const scene.Primitive) bool {
+    const Words = [@sizeOf(scene.Primitive) / 4]u32;
+    const left: @Vector(@typeInfo(Words).array.len, u32) = @as(*const Words, @ptrCast(one)).*;
+    const right: @Vector(@typeInfo(Words).array.len, u32) = @as(*const Words, @ptrCast(other)).*;
+    return @reduce(.And, left == right);
+}
+
+/// Boxes and nothing else. It says which ones were not known.
+const NoPainter = struct {
+    glyphs: *gpu.Glyphs,
+
+    pub fn glyph(_: *NoPainter, _: scene.Primitive) Found {
+        return .missing;
+    }
+    pub fn image(_: *NoPainter, _: scene.Primitive, _: *scene.Scene) error{SceneFull}!void {}
+    pub fn drawing(_: *NoPainter, _: scene.Primitive, _: *scene.Scene) error{SceneFull}!void {}
+};
+
+test "kept ink: exactly full, empty, and a shape that comes and goes in the middle" {
+    const allocator = std.testing.allocator;
+    var kept: KeptInk = try .init(allocator, 4);
+    defer kept.deinit(allocator);
+    var source: scene.Scene = try .init(allocator, 4);
+    defer source.deinit(allocator);
+    var target: scene.Scene = try .init(allocator, 4);
+    defer target.deinit(allocator);
+    for (0..4) |index| try source.add_rectangle(.{
+        .bounds = .{ .x = @floatFromInt(index), .y = 0, .width = 1, .height = 1 },
+        .color = .transparent,
+    });
+    const all = source.items();
+    const without = [_]scene.Primitive{ all[0], all[2], all[3] };
+    var glyphs: gpu.Glyphs = try .init(allocator, .smallest);
+    defer glyphs.deinit(allocator);
+    var painter: NoPainter = .{ .glyphs = &glyphs };
+    for ([_][]const scene.Primitive{ all, &without, all, &.{}, all, &without, &without }) |shown| {
+        target.clear();
+        kept.start(&glyphs, shown, 1);
+        try kept.paint(&painter, shown, 0, &target);
+        try std.testing.expectEqualSlices(
+            u8,
+            std.mem.sliceAsBytes(shown),
+            std.mem.sliceAsBytes(target.items()),
+        );
+    }
+    // What follows the one that went was not worked out again.
+    kept.start(&glyphs, all, 1);
+    try std.testing.expectEqual(1, kept.head);
+    try std.testing.expectEqual(2, kept.tail_first);
+    try std.testing.expectEqual(.unknown, kept.states[1]);
+    try std.testing.expectEqual(.box, kept.states[kept.at(3)]);
+}
+
+test "kept ink: without room for the frame nothing is known afterwards" {
+    const allocator = std.testing.allocator;
+    var kept: KeptInk = try .init(allocator, 2);
+    defer kept.deinit(allocator);
+    var source: scene.Scene = try .init(allocator, 2);
+    defer source.deinit(allocator);
+    var target: scene.Scene = try .init(allocator, 1);
+    defer target.deinit(allocator);
+    for (0..2) |_| try source.add_rectangle(.{
+        .bounds = .{ .x = 0, .y = 0, .width = 1, .height = 1 },
+        .color = .transparent,
+    });
+    var glyphs: gpu.Glyphs = try .init(allocator, .smallest);
+    defer glyphs.deinit(allocator);
+    var painter: NoPainter = .{ .glyphs = &glyphs };
+    kept.start(&glyphs, source.items(), 1);
+    const result = kept.paint(&painter, source.items(), 0, &target);
+    try std.testing.expectError(error.SceneFull, result);
+    try std.testing.expectEqual(0, kept.count);
+}

@@ -12,6 +12,9 @@ const Drawings = @import("drawings.zig").Drawings;
 const Images = @import("images.zig").Images;
 const Corner = @import("images.zig").Corner;
 const Part = @import("images.zig").Part;
+const Found = @import("kept_ink.zig").Found;
+const KeptInk = @import("kept_ink.zig").KeptInk;
+const scaled_clip = @import("kept_ink.zig").scaled_clip;
 const assert = stdx.assert;
 
 /// What tells one drawing of a glyph from another. An image is a picture too, so it says so.
@@ -46,36 +49,21 @@ pub const Sources = struct {
     now_ns: u64 = 0,
 };
 
-/// Adds `source` to `target`, `scale` times larger. True when some letter or image did not arrive
-/// in time and drawing the same again would show it.
+/// Adds `source` to `target`, `scale` times larger. `kept.start` got what it is a piece of, and
+/// `first` is where it starts there. True when some letter or image did not arrive in time and
+/// drawing the same again would show it.
 pub fn paint(
     sources: Sources,
     glyphs: *gpu.Glyphs,
+    kept: *KeptInk,
     source: []const scene.Primitive,
-    scale: f32,
+    first: u32,
     target: *scene.Scene,
 ) error{SceneFull}!bool {
-    assert(std.math.isFinite(scale));
-    assert(scale > 0);
-    var painter: Painter = .{ .sources = sources, .glyphs = glyphs, .scale = scale };
-    for (source) |primitive| {
-        const glyph = switch (primitive.kind) {
-            .named_glyph => painter.glyph(primitive),
-            .named_image => {
-                try painter.image(primitive, target);
-                continue;
-            },
-            .named_drawing => {
-                try painter.drawing(primitive, target);
-                continue;
-            },
-            .rectangle, .shadow, .gradient, .frame, .letter, .picture, .strip => {
-                try target.add_scaled(&.{primitive}, scale);
-                continue;
-            },
-        };
-        try target.add_glyph_in(glyph orelse continue, scaled_clip(primitive.clip, scale));
-    }
+    assert(std.math.isFinite(kept.scale));
+    assert(kept.scale > 0);
+    var painter: Painter = .{ .sources = sources, .glyphs = glyphs, .scale = kept.scale };
+    try kept.paint(&painter, source, first, target);
     return glyphs.wants_another_frame();
 }
 
@@ -87,7 +75,7 @@ const Painter = struct {
     is_full: bool = false,
 
     /// At whole pixels, so that it only has to be worked out again when its size changes.
-    fn drawing(
+    pub fn drawing(
         painter: *Painter,
         primitive: scene.Primitive,
         target: *scene.Scene,
@@ -121,7 +109,7 @@ const Painter = struct {
 
     /// At whole pixels, so that it is not blurred. A large one goes in pieces, and the ones that
     /// are not seen are not asked for.
-    fn image(
+    pub fn image(
         painter: *Painter,
         primitive: scene.Primitive,
         target: *scene.Scene,
@@ -190,8 +178,8 @@ const Painter = struct {
         return painter.add(.picture, key, bitmap);
     }
 
-    fn glyph(painter: *Painter, primitive: scene.Primitive) ?scene.Glyph {
-        const fonts = painter.sources.fonts orelse return null;
+    pub fn glyph(painter: *Painter, primitive: scene.Primitive) Found {
+        const fonts = painter.sources.fonts orelse return .missing;
         const name: text.Name = @bitCast(primitive.name);
         const font: text.FontId = @fromBackingInt(name.font);
         const is_picture = fonts.has_pictures(font);
@@ -208,9 +196,9 @@ const Painter = struct {
         };
         const kind: gpu.GlyphKind = if (is_picture) .picture else .letter;
         const entry = painter.glyphs.find(kind, @bitCast(key)) orelse
-            painter.draw(kind, font, name.index, key) orelse return null;
-        if (entry.is_empty()) return null;
-        return .{
+            painter.draw(kind, font, name.index, key) orelse return .missing;
+        if (entry.is_empty()) return .nothing;
+        const found: scene.Glyph = .{
             .bounds = .{
                 .x = x + @as(f32, @floatFromInt(entry.offset[0])),
                 .y = y + @as(f32, @floatFromInt(entry.offset[1])),
@@ -221,6 +209,10 @@ const Painter = struct {
             .color = primitive.color,
             .is_picture = is_picture,
         };
+        return .{ .letter = .{
+            .glyph = found,
+            .use = painter.glyphs.use_of(kind, @bitCast(key)),
+        } };
     }
 
     fn draw(
@@ -357,13 +349,4 @@ fn untinted(color: scene.Color) scene.Color {
 
 fn to_offset(distance: i32) i16 {
     return @intCast(std.math.clamp(distance, std.math.minInt(i16), std.math.maxInt(i16)));
-}
-
-fn scaled_clip(clip: scene.Clip, scale: f32) scene.Clip {
-    return .{
-        .left = clip.left * scale,
-        .top = clip.top * scale,
-        .right = clip.right * scale,
-        .bottom = clip.bottom * scale,
-    };
 }

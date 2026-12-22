@@ -17,6 +17,7 @@ const EntitySystem = @import("entity_system.zig").EntitySystem;
 const FocusSystem = @import("focus_system.zig").FocusSystem;
 const FrameSystem = @import("frame_system.zig").FrameSystem;
 const GpuSystem = @import("gpu_system.zig").GpuSystem;
+const InkSystem = @import("ink_system.zig").InkSystem;
 const LayoutSystem = @import("layout_system.zig").LayoutSystem;
 const OutsideSystem = @import("outside_system.zig").OutsideSystem;
 const PoolSystem = @import("pool_system.zig").PoolSystem;
@@ -50,6 +51,7 @@ const systems_all = .{
     OutsideSystem,
     HoverSystem,
     PopupSystem,
+    InkSystem,
 };
 /// A build with a fault has only the system that must notice it. There are a hundred of them, and
 /// most of what each one takes is compiling.

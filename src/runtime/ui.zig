@@ -15,6 +15,7 @@ const elements = @import("elements");
 const AppFonts = @import("app_fonts.zig").AppFonts;
 const FontOptions = @import("app_fonts.zig").Options;
 const ink = @import("ink.zig");
+const KeptInk = @import("kept_ink.zig").KeptInk;
 const Finger = @import("finger.zig").Finger;
 const loop_zig = @import("loop.zig");
 const ScreenReader = @import("screen_reader.zig").ScreenReader;
@@ -37,6 +38,8 @@ pub const Ui = struct {
     frame: core.Frame,
     /// Of the other windows that the app may open, reserved in `init` (ADR 0041).
     others: [windows_max - 1]?core.Frame = @splat(null),
+    /// What each window painted last, for those that `Options.windows` reserved.
+    kept_inks: [windows_max]?KeptInk,
     /// Null in an app that writes nothing.
     fonts: ?*AppFonts,
     images: Images,
@@ -172,6 +175,11 @@ pub const Ui = struct {
         for (others[0 .. options.windows - 1]) |*other| {
             other.* = try .init(allocator, limits, .{ .width = 0, .height = 0 });
         }
+        var kept_inks: [windows_max]?KeptInk = @splat(null);
+        errdefer for (&kept_inks) |*kept| if (kept.*) |*some| some.deinit(allocator);
+        for (kept_inks[0..options.windows]) |*kept| {
+            kept.* = try .init(allocator, limits.primitives);
+        }
         const reload = wanted_reload(&options);
         var sources = try create_sources(allocator, &options, reload != null);
         errdefer sources.deinit(allocator);
@@ -198,6 +206,7 @@ pub const Ui = struct {
             .store = store,
             .frame = frame,
             .others = others,
+            .kept_inks = kept_inks,
             .fonts = fonts,
             .images = images,
             .drawings = drawings,
@@ -245,6 +254,7 @@ pub const Ui = struct {
         if (ui.reload) |*reload| reload.deinit(&ui.sources.channels);
         ui.frame.deinit(allocator);
         for (&ui.others) |*other| if (other.*) |*some| some.deinit(allocator);
+        for (&ui.kept_inks) |*kept| if (kept.*) |*some| some.deinit(allocator);
         ui.images.deinit(allocator);
         ui.drawings.deinit(allocator);
         if (ui.reader) |*reader| reader.deinit(allocator);
@@ -623,6 +633,8 @@ pub const Ui = struct {
         // the target is when its piece starts.
         const floats_in_scene = frame.floats_in_scene();
         ui.float_counts[window] = @intCast(floats_in_scene.len);
+        const kept = &ui.kept_inks[window].?;
+        kept.start(drawn.glyphs, items, scale);
         var is_late = false;
         // The first piece is the window, and each one after it a float.
         var piece_start: u32 = 0;
@@ -634,7 +646,7 @@ pub const Ui = struct {
             assert(piece_start <= end);
             const first = target.count;
             const piece = items[piece_start..end];
-            is_late = try ui.paint(drawn, frame, piece, scale, target) or is_late;
+            is_late = try ui.paint(drawn, frame, kept, piece, piece_start, target) or is_late;
             piece_start = end;
             if (index == 0) continue;
             const box = floats_in_scene[index - 1].box;
@@ -660,7 +672,8 @@ pub const Ui = struct {
     ) error{SceneFull}!bool {
         const inspector = ui.inspector.?;
         const items = inspector.build(ui.frame_of(drawn.window), &ui.store);
-        return ui.paint(drawn, &inspector.frame, items, scale, target);
+        inspector.kept_ink.start(drawn.glyphs, items, scale);
+        return ui.paint(drawn, &inspector.frame, &inspector.kept_ink, items, 0, target);
     }
 
     /// Null when the app gets the input.
@@ -690,13 +703,16 @@ pub const Ui = struct {
         ui: *Ui,
         drawn_in: loop_zig.Frame,
         frame: *const core.Frame,
+        kept: *KeptInk,
         items: []const scene.Primitive,
-        scale: f32,
+        first: u32,
         target: *scene.Scene,
     ) error{SceneFull}!bool {
         const drawn = &frame.tree.drawings;
         if (ui.fonts == null and ui.images.count == 0 and drawn.used_count == 0) {
-            try target.add_scaled(items, scale);
+            // Boxes alone cost less than finding out which ones changed.
+            try target.add_scaled(items, kept.scale);
+            kept.forget();
             return false;
         }
         return ink.paint(.{
@@ -705,7 +721,7 @@ pub const Ui = struct {
             .drawings = &ui.drawings,
             .drawn = drawn,
             .now_ns = drawn_in.time_ns,
-        }, drawn_in.glyphs, items, scale, target);
+        }, drawn_in.glyphs, kept, items, first, target);
     }
 
     /// What is in a window, for who does not see it. Null until its next frame if something in it

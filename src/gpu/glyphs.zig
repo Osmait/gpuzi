@@ -8,6 +8,7 @@ const std = @import("std");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Atlas = @import("atlas.zig").Atlas;
+const AtlasUse = @import("atlas.zig").Use;
 const Entry = @import("atlas.zig").Entry;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
 const assert = stdx.assert;
@@ -50,6 +51,12 @@ pub const Upload = struct {
 /// Vulkan wants a copy to start at a multiple of the size of a texel.
 const alignment = 4;
 
+/// How many `Glyphs` this program ever made, in any thread.
+var made_count: std.atomic.Value(u64) = .init(0);
+
+/// A glyph of an earlier frame, with the place that it had.
+pub const Use = packed struct(u64) { place: AtlasUse, kind: Kind };
+
 pub const Glyphs = struct {
     atlases: std.EnumArray(Kind, Atlas),
     upload_list: []Upload,
@@ -58,6 +65,9 @@ pub const Glyphs = struct {
     staging: []u8 = &.{},
     staging_used: u32 = 0,
     limits: Limits,
+    /// No other one of this program has it, not even one that takes its place in memory later. A
+    /// `Use` is only good for the one that gave it.
+    id: u64,
     /// The one being built, or the last one that was.
     frame: u64 = 0,
     is_building: bool = false,
@@ -114,6 +124,7 @@ pub const Glyphs = struct {
             .atlases = .init(.{ .letter = letters, .picture = pictures }),
             .upload_list = try allocator.alloc(Upload, limits.uploads_max),
             .limits = limits,
+            .id = made_count.fetchAdd(1, .monotonic) + 1,
         };
     }
 
@@ -128,6 +139,18 @@ pub const Glyphs = struct {
     pub fn find(glyphs: *Glyphs, kind: Kind, key: u128) ?Entry {
         assert(glyphs.is_building);
         return glyphs.atlas_of(kind).find(key, glyphs.frame);
+    }
+
+    /// Of a glyph that this frame found or added, for the next ones.
+    pub fn use_of(glyphs: *Glyphs, kind: Kind, key: u128) Use {
+        assert(glyphs.is_building);
+        return .{ .kind = kind, .place = glyphs.atlas_of(kind).use_of(key) };
+    }
+
+    /// As `find`, without looking for it. False when it has to be asked for with `find` again.
+    pub fn use_again(glyphs: *Glyphs, use: Use) bool {
+        assert(glyphs.is_building);
+        return glyphs.atlas_of(use.kind).use_again(use.place, glyphs.frame);
     }
 
     /// Adds a glyph that `find` did not find. The pixels are copied before it returns.

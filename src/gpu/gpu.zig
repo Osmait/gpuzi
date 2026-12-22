@@ -6,6 +6,7 @@ pub const FrameSchedule = @import("frame_schedule.zig").FrameSchedule;
 pub const Frame = @import("frame_schedule.zig").Frame;
 pub const Glyph = @import("atlas.zig").Entry;
 pub const GlyphKind = @import("glyphs.zig").Kind;
+pub const GlyphUse = @import("glyphs.zig").Use;
 pub const Glyphs = @import("glyphs.zig").Glyphs;
 pub const KeptCommands = @import("kept_commands.zig").KeptCommands;
 pub const Loader = @import("device.zig").Loader;
