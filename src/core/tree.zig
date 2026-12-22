@@ -291,35 +291,41 @@ pub const Reach = struct {
     }
 };
 
-/// Indices that are free. The last one given back is the first one to be used again.
+/// Indices that are free. The last one given back is the first one to be used again, and one that
+/// nobody had comes only when there is no other: a large limit then takes no memory by itself.
 pub const Slots = struct {
+    /// The ones given back.
     free: []u32,
-    free_count: u32,
+    free_count: u32 = 0,
+    /// The first one that nobody had yet.
+    fresh: u32 = 0,
 
     pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!Slots {
         assert(capacity > 0);
         assert(capacity < none);
-        const free = try allocator.alloc(u32, capacity);
-        for (free, 0..) |*slot, position| slot.* = capacity - 1 - @as(u32, @intCast(position));
-        return .{ .free = free, .free_count = capacity };
+        return .{ .free = try allocator.alloc(u32, capacity) };
     }
 
     pub fn acquire(slots: *Slots) u32 {
-        // Whoever calls has counted before that there is room.
-        assert(slots.free_count > 0);
+        if (slots.free_count == 0) {
+            // Whoever calls has counted before that there is room.
+            assert(slots.fresh < slots.free.len);
+            defer slots.fresh += 1;
+            return slots.fresh;
+        }
         slots.free_count -= 1;
         return slots.free[slots.free_count];
     }
 
     pub fn release(slots: *Slots, slot: u32) void {
-        assert(slot < slots.free.len);
-        assert(slots.free_count < slots.free.len);
+        assert(slot < slots.fresh);
+        assert(slots.free_count < slots.fresh);
         slots.free[slots.free_count] = slot;
         slots.free_count += 1;
     }
 
     pub fn used(slots: *const Slots) u32 {
-        return @as(u32, @intCast(slots.free.len)) - slots.free_count;
+        return slots.fresh - slots.free_count;
     }
 };
 
@@ -399,8 +405,6 @@ pub const Tree = struct {
         errdefer drawings.deinit(allocator);
         const scrolls: Scrolls = try .init(allocator, limits.scrolls);
         @memset(view_of_entity, none);
-        // Painting compares with what was there, so it has to be something.
-        @memset(shapes, .{});
         return .{
             .nodes = nodes.slice(),
             .node_slots = node_slots,
@@ -667,7 +671,11 @@ pub const Tree = struct {
             tree.block_slots.release(block);
         }
         while (view.block_count < target) : (view.block_count += 1) {
+            const fresh = tree.block_slots.fresh;
             const block = tree.block_slots.acquire();
+            // Painting compares with what was there, so it has to be something.
+            const shapes = tree.shapes[block * shapes_per_block ..][0..shapes_per_block];
+            if (block == fresh) @memset(shapes, .{});
             tree.block_next[block] = view.block_first;
             view.block_first = block;
         }

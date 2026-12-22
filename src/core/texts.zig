@@ -200,19 +200,20 @@ const PartChain = struct { first: u32 = none, count: u32 = 0 };
 const PartStore = struct {
     parts: []Text.Part,
     next: []u32,
-    free_first: u32,
+    /// The last one that was given back, and through `next` the ones before it.
+    free_first: u32 = none,
+    /// The first one that nobody had yet. It is taken when none was given back.
+    fresh: u32 = 0,
+    /// Of both kinds.
     free_count: u32,
 
     fn init(allocator: std.mem.Allocator, count: u32) std.mem.Allocator.Error!PartStore {
         assert(count < unstyled);
         const parts = try allocator.alloc(Text.Part, count);
         errdefer allocator.free(parts);
-        const next = try allocator.alloc(u32, count);
-        for (next, 1..) |*link, index| link.* = if (index == count) none else @intCast(index);
         return .{
             .parts = parts,
-            .next = next,
-            .free_first = if (count == 0) none else 0,
+            .next = try allocator.alloc(u32, count),
             .free_count = count,
         };
     }
@@ -228,8 +229,7 @@ const PartStore = struct {
         var chain: PartChain = .{ .count = @intCast(parts.len) };
         var link: *u32 = &chain.first;
         for (parts) |part| {
-            const index = store.free_first;
-            store.free_first = store.next[index];
+            const index = store.take();
             store.parts[index] = part;
             link.* = index;
             link = &store.next[index];
@@ -237,6 +237,17 @@ const PartStore = struct {
         }
         store.free_count -= chain.count;
         return chain;
+    }
+
+    fn take(store: *PartStore) u32 {
+        const index = store.free_first;
+        if (index != none) {
+            store.free_first = store.next[index];
+            return index;
+        }
+        assert(store.fresh < store.parts.len);
+        defer store.fresh += 1;
+        return store.fresh;
     }
 
     fn release(store: *PartStore, chain: PartChain) void {

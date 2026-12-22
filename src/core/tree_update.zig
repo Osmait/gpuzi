@@ -271,6 +271,7 @@ pub const Update = struct {
         update.changed_count = 0;
         update.text_maker = options.text_maker;
         update.epoch += 1;
+        update.table.begin(tree.node_slots.used());
 
         const root_stays = tree.root != none and
             std.meta.eql(tree.views[tree.root].handle, options.root);
@@ -689,11 +690,11 @@ pub const Update = struct {
             // The order changed. From here on this parent looks them up.
             while (child != none) : (child = next[child]) {
                 if (Identity.of_node(tree, child).is_anonymous()) continue;
-                update.table.put(tree, child, update.epoch);
+                update.table.put(tree, child);
             }
             parent.rest.is_indexed = true;
         }
-        const child = update.table.get(tree, parent.node, identity, update.epoch);
+        const child = update.table.get(tree, parent.node, identity);
         // Two siblings with the same key: the first one keeps the node.
         if (child != none and tree.nodes.items(.kept)[child] == update.epoch) return none;
         return child;
@@ -1239,16 +1240,36 @@ fn identity_of(element: Element) Identity {
 /// Old children by parent and identity. Only used when their order changed, so that moving a row
 /// of a long list does not compare every row with every other. Emptied by changing the epoch.
 const Table = struct {
+    /// Only the first `count` were ever written, and `size` of them are used in this frame.
     entries: []Entry,
+    count: u32 = 0,
+    size: u32 = 0,
+    /// Its own one, and never zero.
+    epoch: u32 = 0,
 
-    const Entry = struct { node: u32, epoch: u64 };
+    const Entry = struct { node: u32, epoch: u32 };
+    const size_min = 64;
 
     fn init(allocator: std.mem.Allocator, nodes_max: u32) std.mem.Allocator.Error!Table {
         // At most half full, so that a search always ends in an empty entry.
-        const capacity = std.math.ceilPowerOfTwoAssert(u32, nodes_max * 2);
-        const entries = try allocator.alloc(Entry, capacity);
-        @memset(entries, .{ .node = none, .epoch = 0 });
-        return .{ .entries = entries };
+        const capacity = @max(size_min, std.math.ceilPowerOfTwoAssert(u32, nodes_max * 2));
+        return .{ .entries = try allocator.alloc(Entry, capacity) };
+    }
+
+    /// Before each frame, with the nodes that there are: only those are looked up. A window with
+    /// few elements then writes in little of the memory, whatever its limits are.
+    fn begin(table: *Table, nodes_used: u32) void {
+        table.size = @max(size_min, std.math.ceilPowerOfTwoAssert(u32, @max(nodes_used, 1) * 2));
+        assert(table.size <= table.entries.len);
+        table.epoch +%= 1;
+        if (table.epoch == 0) {
+            // The epochs start again, and the entries of the ones before must not be taken for new.
+            table.count = 0;
+            table.epoch = 1;
+        }
+        if (table.size <= table.count) return;
+        @memset(table.entries[table.count..table.size], .{ .node = none, .epoch = 0 });
+        table.count = table.size;
     }
 
     fn deinit(table: *Table, allocator: std.mem.Allocator) void {
@@ -1256,12 +1277,12 @@ const Table = struct {
         table.* = undefined;
     }
 
-    fn put(table: *Table, tree: *const Tree, node: u32, epoch: u64) void {
+    fn put(table: *Table, tree: *const Tree, node: u32) void {
         const parent = tree.nodes.items(.parent)[node];
-        const entry = table.search(tree, parent, .of_node(tree, node), epoch);
+        const entry = table.search(tree, parent, .of_node(tree, node));
         // Of two siblings with the same key, the first one counts.
-        if (entry.epoch == epoch) return;
-        entry.* = .{ .node = node, .epoch = epoch };
+        if (entry.epoch == table.epoch) return;
+        entry.* = .{ .node = node, .epoch = table.epoch };
     }
 
     fn get(
@@ -1269,10 +1290,9 @@ const Table = struct {
         tree: *const Tree,
         parent: u32,
         identity: Identity,
-        epoch: u64,
     ) u32 {
-        const entry = table.search(tree, parent, identity, epoch);
-        return if (entry.epoch == epoch) entry.node else none;
+        const entry = table.search(tree, parent, identity);
+        return if (entry.epoch == table.epoch) entry.node else none;
     }
 
     /// The entry of that child, or the empty one where it would go.
@@ -1281,13 +1301,12 @@ const Table = struct {
         tree: *const Tree,
         parent: u32,
         identity: Identity,
-        epoch: u64,
     ) *Entry {
-        const mask = table.entries.len - 1;
+        const mask = table.size - 1;
         const start = identity.hash(parent);
-        for (0..table.entries.len) |step| {
+        for (0..table.size) |step| {
             const entry = &table.entries[@intCast((start +% step) & mask)];
-            if (entry.epoch != epoch) return entry;
+            if (entry.epoch != table.epoch) return entry;
             if (tree.nodes.items(.parent)[entry.node] != parent) continue;
             if (identity.eql(.of_node(tree, entry.node))) return entry;
         }

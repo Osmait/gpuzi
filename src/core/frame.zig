@@ -290,7 +290,7 @@ pub const Frame = struct {
         errdefer tree.deinit(allocator);
         var update: Update = try .init(allocator, limits);
         errdefer update.deinit(allocator);
-        var engine: layout.Engine = try .init(allocator, limits.nodes);
+        var engine: layout.Engine = try .init_unwritten(allocator, limits.nodes);
         errdefer engine.deinit(allocator);
         var target: scene.Scene = try .init(allocator, limits.primitives);
         errdefer target.deinit(allocator);

@@ -105,7 +105,7 @@ test "frame: exactly full and one too many" {
     content.views[0] = &.{ .{}, box(10, 10, red), box(10, 10, red) };
     frame.set_root(view_of(0));
     try show(&frame, &content);
-    try testing.expectEqual(0, frame.tree.node_slots.free_count);
+    try testing.expectEqual(frame.limits.nodes, frame.tree.node_slots.used());
 
     content.views[0] = &.{ .{}, box(10, 10, blue), box(10, 10, blue), box(10, 10, blue) };
     frame.mark(view_of(0));

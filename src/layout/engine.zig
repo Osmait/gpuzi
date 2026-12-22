@@ -97,6 +97,8 @@ const width_unknown = -1;
 
 pub const Engine = struct {
     rects: []Rect,
+    /// The nodes before this one have something in `rects`, `nodes` and `items`.
+    written: u32 = 0,
     /// Nodes whose rectangle changed in the last `compute`.
     changed: []u32,
     changed_count: u32 = 0,
@@ -117,7 +119,19 @@ pub const Engine = struct {
     sizing: Queue,
     placing: Queue,
 
+    /// Every node can be used at once.
     pub fn init(allocator: std.mem.Allocator, nodes_max: u32) std.mem.Allocator.Error!Engine {
+        var engine: Engine = try .init_unwritten(allocator, nodes_max);
+        engine.write_until(nodes_max);
+        return engine;
+    }
+
+    /// Each node needs a `reset` before it is in the tree. A large limit then takes no memory by
+    /// itself.
+    pub fn init_unwritten(
+        allocator: std.mem.Allocator,
+        nodes_max: u32,
+    ) std.mem.Allocator.Error!Engine {
         assert(nodes_max > 0);
         assert(nodes_max < none);
         const rects = try allocator.alloc(Rect, nodes_max);
@@ -134,9 +148,6 @@ pub const Engine = struct {
         errdefer allocator.free(occupied);
         const count: usize = nodes_max;
         const memory = try allocator.alloc(u32, count * queues_count);
-        @memset(rects, .{});
-        @memset(nodes, .{});
-        @memset(items, .{});
         return .{
             .rects = rects,
             .changed = changed,
@@ -164,9 +175,18 @@ pub const Engine = struct {
         engine.* = undefined;
     }
 
+    fn write_until(engine: *Engine, end: u32) void {
+        if (end <= engine.written) return;
+        @memset(engine.rects[engine.written..end], .{});
+        @memset(engine.nodes[engine.written..end], .{});
+        @memset(engine.items[engine.written..end], .{});
+        engine.written = end;
+    }
+
     /// The slot holds a new node. What was known about the old one is forgotten.
     pub fn reset(engine: *Engine, node: u32) void {
         assert(node < engine.rects.len);
+        engine.write_until(node + 1);
         engine.rects[node] = .{};
         // The list of marked nodes may already have this slot.
         engine.nodes[node] = .{ .flags = .{ .marked = engine.nodes[node].flags.marked } };

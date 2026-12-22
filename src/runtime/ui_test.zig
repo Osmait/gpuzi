@@ -438,3 +438,28 @@ test "ui: the pointer takes the shape of what is under it, and nothing is drawn 
         try expect_equal(1, desk.window.commit_count);
     }
 }
+
+test "ui: what nobody uses yet is reserved and not written" {
+    // The system gives a page when somebody writes in it, so this is what large limits cost.
+    const gpa = std.testing.allocator;
+    const memory = try gpa.alloc(u8, 512 << 20);
+    defer gpa.free(memory);
+    var fixed: std.heap.FixedBufferAllocator = .init(memory);
+    var ui: Ui = try .init(fixed.allocator(), .{
+        .entities = &.{.of(Switch, 1)},
+        .limits = .{
+            .nodes = 100_000,
+            .views = 10_000,
+            .descriptions = 100_000,
+            .texts = 50_000,
+            .glyphs = 1_600_000,
+            .blocks = 50_000,
+        },
+    });
+    defer ui.deinit(fixed.allocator());
+    var written: usize = 0;
+    // With the checks of Zig, what is reserved and not written holds this byte.
+    for (memory[0..fixed.end_index]) |byte| written += @intFromBool(byte != 0xaa);
+    try expect(fixed.end_index > 100 << 20);
+    try expect(written < 2 << 20);
+}

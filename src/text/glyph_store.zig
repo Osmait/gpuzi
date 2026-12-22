@@ -55,7 +55,11 @@ pub const Chain = struct { block_first: u32 = none, count: u32 = 0 };
 pub const GlyphStore = struct {
     blocks: []Block,
     next: []u32,
-    free_first: u32,
+    /// The last one that was given back, and through `next` the ones before it.
+    free_first: u32 = none,
+    /// The first one that nobody had yet. It is taken when none was given back.
+    fresh: u32 = 0,
+    /// Of both kinds.
     free_count: u32,
 
     pub fn init(allocator: std.mem.Allocator, glyphs_max: u32) std.mem.Allocator.Error!GlyphStore {
@@ -65,8 +69,7 @@ pub const GlyphStore = struct {
         const blocks = try allocator.alloc(Block, count);
         errdefer allocator.free(blocks);
         const next = try allocator.alloc(u32, count);
-        for (next, 1..) |*link, index| link.* = if (index == count) none else @intCast(index);
-        return .{ .blocks = blocks, .next = next, .free_first = 0, .free_count = count };
+        return .{ .blocks = blocks, .next = next, .free_count = count };
     }
 
     pub fn deinit(store: *GlyphStore, allocator: std.mem.Allocator) void {
@@ -83,9 +86,7 @@ pub const GlyphStore = struct {
         var link: *u32 = &chain.block_first;
         var done: u32 = 0;
         while (done < count) : (done += glyphs_per_block) {
-            const block = store.free_first;
-            store.free_first = store.next[block];
-            store.free_count -= 1;
+            const block = store.take();
             link.* = block;
             link = &store.next[block];
             link.* = none;
@@ -93,6 +94,18 @@ pub const GlyphStore = struct {
             @memcpy(store.blocks[block].glyphs[0..part.len], part);
         }
         return chain;
+    }
+
+    fn take(store: *GlyphStore) u32 {
+        store.free_count -= 1;
+        const block = store.free_first;
+        if (block != none) {
+            store.free_first = store.next[block];
+            return block;
+        }
+        assert(store.fresh < store.blocks.len);
+        defer store.fresh += 1;
+        return store.fresh;
     }
 
     pub fn release(store: *GlyphStore, chain: Chain) void {

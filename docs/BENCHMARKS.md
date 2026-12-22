@@ -28,9 +28,9 @@ The computer is a Ryzen 5 5600X with an RTX 5060 Ti, NVIDIA 620.85 and Linux 7.3
 was watched to its end. The most was a fifth of a core, so none was repeated.
 
 **What the bench marked:** 65 of the 582 measurements have the mark of a disturbed computer, after three tries.
-It is always the same reason: the compositor woke over 2 ms late in a few frames. They are nearly all in the same
-three steps, for the six apps: the two changes of page, and sorting the list. The median of the marked ones and
-that of the others differ by less than the rounds do, so they are kept. The waits for the screen would not be
+It is always the same reason: the compositor woke over 2 ms late in a few frames. They are nearly all in the
+same three steps, for the six apps: the two changes of page, and sorting the list. The median of the marked
+ones and that of the others differ by less than the rounds do, so they are kept. The waits for the screen would not be
 right in them, and are not in the tables.
 
 ## Who wrote each app
@@ -116,8 +116,9 @@ scrolling, a new size and values that change by themselves.
 - **zui wins the start by 15 to 50 ms, and in the app it needs 49 MB less.** Its app draws the data by hand;
   gpuzi keeps a tree of 33,228 elements with their layout. In the lists, where nobody keeps that tree, gpuzi
   needs 6 to 8 MB less than zui.
-- **gpuzi needs more memory than before:** in the app 149 MB, against 130 MB in a session of 2026-12-20. Why is
-  not known yet.
+- **The memory of gpuzi was too high here,** and it is already less. The 149 MB of the app were 130 two days
+  before. Lists of free places were written whole at the start, and since then they are not
+  ([ADR 0072](adr/0072-a-limit-costs-nothing-until-it-is-used.md)). The table keeps what was measured.
 - **With a virtual list every framework is fast.** GPUI then answers in 1 to 2.4 ms, except to sort a million
   rows. The app of 3,000 rows that are all real elements is a hard case on purpose.
 - **dvui draws the whole app again on each frame.** That costs it about 20 ms, also at rest. Its cache keeps a
