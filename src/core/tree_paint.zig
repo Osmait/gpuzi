@@ -646,6 +646,7 @@ pub const Painter = struct {
     ) error{SceneFull}!void {
         const color_usual = tree.texts.entries[slot].style.color;
         var parts = tree.texts.walk_parts(slot);
+        var pieces = tree.texts.part_pieces_in(slot, box);
         while (parts.next()) |part| {
             const is_seen = switch (use) {
                 .behind => part.fill.alpha > 0,
@@ -653,7 +654,7 @@ pub const Painter = struct {
             };
             if (!is_seen) continue;
             const color = painter.faded(part.color orelse color_usual);
-            var pieces = tree.texts.part_pieces_in(slot, box, part);
+            pieces.turn_to(part);
             while (pieces.next()) |piece| switch (use) {
                 .behind => try painter.add_box(.{
                     .bounds = pieces.behind(piece, part.scale),
@@ -684,11 +685,12 @@ pub const Painter = struct {
         var box = inside_padding(bounds, tree.nodes.items(.style)[node].padding);
         box.x -= tree.texts.entries[slot].shift;
         var parts = tree.texts.walk_parts(slot);
+        var pieces = tree.texts.part_pieces_in(slot, box);
         while (parts.next()) |part| {
             var answer = whole;
             answer.handler = part.on_click orelse continue;
             answer.is_link = true;
-            var pieces = tree.texts.part_pieces_in(slot, box, part);
+            pieces.turn_to(part);
             while (pieces.next()) |piece| if (!painter.add_area(piece, answer)) return false;
         }
         return true;

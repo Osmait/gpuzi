@@ -518,7 +518,11 @@ pub const ContextMenu = struct {
     state: struct {
         /// A function that takes the choice.
         on_choose: ?core.Handler = null,
+        /// Told when a press opens it, and not when a key does, so that the app first chooses
+        /// what was pressed.
+        on_press: ?core.Handler = null,
         opened: ?Opened = null,
+        /// Where it was opened, from the corner of what it is around.
         x: f32 = 0,
         y: f32 = 0,
     } = .{},
@@ -538,6 +542,7 @@ pub const ContextMenu = struct {
         assert(pressed.button == .right);
         // Nothing is lit until the pointer comes over an entry, and the arrows work already.
         if (!around.open(context, pressed.x_points(), pressed.y_points())) return;
+        if (around.state.on_press) |handler| context.tell(handler);
         context.store.ask_focus(around.state.opened.?.menu, key);
     }
 

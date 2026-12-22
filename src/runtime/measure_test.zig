@@ -52,3 +52,55 @@ test "measure: a view that measures a box is described again when the box change
     try expect_equal([2]f32{ 180, 40 }, items[items.len - 1].?);
     try expect_equal(3, items.len);
 }
+
+/// Ten rows of 10 in a list that shows three.
+const Rows = struct {
+    const Context = core.Context(Rows);
+
+    state: struct { scrolled: ?[2]f64 = null, other: ?[2]f64 = null } = .{},
+
+    pub fn ask(rows: *Rows, context: *Context) void {
+        rows.state = .{ .scrolled = context.scroll_of(1), .other = context.scroll_of(2) };
+    }
+
+    pub fn describe(_: *const Rows, _: *const Context, builder: *core.Builder) !void {
+        const rows = try builder.open_rows(.{
+            .key = 1,
+            .style = .{ .height = .{ .points = 30 } },
+            .scroll = &.{},
+        }, .{ .count = 10, .row_height = 10 });
+        for (rows.first..rows.end) |row| try builder.leaf(.{
+            .key = 2 + row,
+            .style = .{ .height = .{ .points = 10 } },
+        });
+        builder.close();
+    }
+};
+
+test "measure: a view knows how far its list is scrolled" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Rows, 1)}, .fonts = null });
+    defer ui.deinit(allocator);
+    const rows = try ui.store.create(Rows, .{});
+    ui.show(rows);
+    var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 100, .height = 30 } });
+    defer app.deinit(allocator);
+    for ([_]f32{ 0, 24, 1_000 }, [_]f64{ 0, 24, 70 }, 1..) |distance, wanted, turn| {
+        const time_ns = turn * std.time.ns_per_s;
+        try app.run(ui.view(), &.{
+            .{ .time_ns = time_ns, .event = .{ .input = .{
+                .pointer_entered = .{ .x = 5, .y = 5 },
+            } } },
+            .{ .time_ns = time_ns + 1 },
+            .{ .time_ns = time_ns + 2, .event = .{ .input = .{
+                .scrolled = .{ .x = 0, .y = distance },
+            } } },
+            .{ .time_ns = time_ns + 3 },
+            .{ .time_ns = time_ns + 4 },
+        });
+        _ = ui.store.dispatch(rows.on(.ask));
+        const state = ui.store.read(rows).?.state;
+        try expect_equal([2]f64{ 0, wanted }, state.scrolled);
+        try expect_equal(null, state.other);
+    }
+}

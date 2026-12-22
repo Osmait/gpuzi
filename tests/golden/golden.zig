@@ -14,6 +14,7 @@ const glyph_cases = @import("glyph_cases.zig");
 const png = @import("png.zig");
 const control_cases = @import("control_cases.zig");
 const gallery_case = @import("gallery_case.zig");
+const notes_case = @import("notes_case.zig");
 const image_cases = @import("image_cases.zig");
 const menu_cases = @import("menu_cases.zig");
 const text_cases = @import("text_cases.zig");
@@ -68,6 +69,7 @@ pub fn main(init: std.process.Init) !void {
             "golden.decoded_images",
             "golden.svg",
             "golden.gallery",
+            "golden.notes",
             "golden.lines",
             "golden.fills",
             "golden.glyphs_in_flight",
@@ -163,18 +165,21 @@ fn draw_all(
         const pixels = try offscreen.draw(cases.background, content.items());
         failures += @intFromBool(!try album.take(arguments.command, case.name, pixels));
     }
-    failures += @intFromBool(!try draw_gallery(arena, device, album, arguments.command));
+    inline for (.{ gallery_case, notes_case }) |case| {
+        failures += @intFromBool(!try draw_window(case, arena, device, album, arguments.command));
+    }
     return failures;
 }
 
-/// At the size of its own window, with a target of its own.
-fn draw_gallery(
+/// A whole example, at the size of its own window, with a target of its own.
+fn draw_window(
+    comptime case: type,
     arena: std.mem.Allocator,
     device: *const gpu.Device,
     album: Album,
     command: @FieldType(Arguments, "command"),
 ) !bool {
-    const size: gpu.Size = .{ .width = gallery_case.width, .height = gallery_case.height };
+    const size: gpu.Size = .{ .width = case.width, .height = case.height };
     var offscreen: gpu.Offscreen = try .init(arena, device, .{
         .size = size,
         .primitives_max = cases.primitives_max,
@@ -182,10 +187,10 @@ fn draw_gallery(
     defer offscreen.deinit(arena);
     var content: scene.Scene = try .init(arena, cases.primitives_max);
     _ = offscreen.start();
-    try gallery_case.build(&content, &offscreen.glyphs);
+    try case.build(&content, &offscreen.glyphs);
     try offscreen.glyphs.check_drawn(content.items());
-    const pixels = try offscreen.draw(gallery_case.background, content.items());
-    return album.take_sized(command, gallery_case.name, pixels, size);
+    const pixels = try offscreen.draw(case.background, content.items());
+    return album.take_sized(command, case.name, pixels, size);
 }
 
 const Album = struct {

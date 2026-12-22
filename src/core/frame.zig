@@ -355,10 +355,15 @@ pub const Frame = struct {
 
     pub fn build(frame: *Frame, source: Source) Result {
         const root = frame.root orelse return .nothing;
-        if (frame.has_changed and frame.is_behind(root)) {
-            frame.has_changed = false;
+        const has_changed = frame.has_changed;
+        // Also when it changed back before anybody drew it.
+        frame.has_changed = false;
+        if (has_changed and frame.is_behind(root)) {
             frame.refusal = frame.attempt(source, root);
             if (frame.refusal) |refusal| return .{ .refused = refusal };
+            // What scrolled to show the caret is already in this one. Only views that were marked
+            // meanwhile, such as a list that needs other rows, want another.
+            frame.has_changed = frame.is_behind(root);
             return frame.publish();
         }
         return if (frame.is_owed) frame.publish() else .nothing;

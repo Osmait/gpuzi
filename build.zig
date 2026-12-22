@@ -51,7 +51,7 @@ pub fn build(b: *std.Build) void {
     harness.add_images();
     harness.add_animation();
     harness.add_text_area();
-    harness.add_gallery();
+    harness.add_used_examples();
     harness.add_windows();
     harness.add_taffy();
     harness.add_unicode();
@@ -107,6 +107,11 @@ fn add_examples(
             .name = "windows",
             .root = "examples/windows.zig",
             .help = "Open the example of phase 7, two windows that share a count",
+        },
+        .{
+            .name = "notes",
+            .root = "examples/notes.zig",
+            .help = "Open the editor of phase 8, notes with menus, styles and a title bar",
         },
     };
     for (examples) |each| {
@@ -783,30 +788,38 @@ const Harness = struct {
             .dependOn(&check.step);
     }
 
-    /// The gallery of phase 6, used with the keyboard alone and with the mouse alone.
-    fn add_gallery(harness: *Harness) void {
+    /// The gallery of phase 6 and the notes of phase 8, each one used with the keyboard alone and
+    /// with the mouse alone.
+    fn add_used_examples(harness: *Harness) void {
+        harness.add_used("gallery", "Use the gallery with the keyboard alone and the mouse alone");
+        harness.add_used("notes", "Use the notes with the keyboard alone and the mouse alone");
+    }
+
+    fn add_used(harness: *Harness, comptime name: []const u8, help: []const u8) void {
         const b = harness.b;
         const imports = harness.create_layers(.safe, null);
         const gpuzi = harness.create_public(.safe, imports);
-        const view = harness.create_module(b.path("examples/gallery_view.zig"), .safe, &.{
+        const with_gpuzi: []const Module.Import = &.{.{ .name = "gpuzi", .module = gpuzi }};
+        const view = b.path("examples/" ++ name ++ "_view.zig");
+        const check_file = b.path("tests/" ++ name ++ "/" ++ name ++ ".zig");
+        const module = harness.create_module(check_file, .safe, &.{
             .{ .name = "gpuzi", .module = gpuzi },
-        });
-        const module = harness.create_module(b.path("tests/gallery/gallery.zig"), .safe, &.{
-            .{ .name = "gpuzi", .module = gpuzi },
-            .{ .name = "gallery_view", .module = view },
-            .{ .name = "ledger", .module = harness.create_module(
-                b.path("tools/ledger.zig"),
-                .safe,
-                &.{},
-            ) },
+            .{ .name = name ++ "_view", .module = harness.create_module(view, .safe, with_gpuzi) },
+            .{
+                .name = "stage",
+                .module = harness.create_module(b.path("tests/stage.zig"), .safe, with_gpuzi),
+            },
+            .{
+                .name = "ledger",
+                .module = harness.create_module(b.path("tools/ledger.zig"), .safe, &.{}),
+            },
         });
         share_test_fonts(module, imports);
-        const program = b.addExecutable(.{ .name = "gallery-check", .root_module = module });
+        const program = b.addExecutable(.{ .name = name ++ "-check", .root_module = module });
         const check = run_here(b, program);
         check.addArg("--ledger");
-        harness.record(check.addOutputFileArg("gallery"));
-        b.step("gallery-check", "Use the gallery with the keyboard alone and the mouse alone")
-            .dependOn(&check.step);
+        harness.record(check.addOutputFileArg(name));
+        b.step(name ++ "-check", help).dependOn(&check.step);
     }
 
     fn create_golden(harness: *Harness, optimize: Optimize) *Module {
@@ -824,6 +837,11 @@ const Harness = struct {
             .{ .name = "gpuzi", .module = gpuzi },
         });
         module.addImport("gallery_view", view);
+        // And the notes of phase 8.
+        const notes = harness.create_module(b.path("examples/notes_view.zig"), optimize, &.{
+            .{ .name = "gpuzi", .module = gpuzi },
+        });
+        module.addImport("notes_view", notes);
         const samples = harness.create_module(b.path("tests/svg_samples.zig"), optimize, &.{});
         module.addImport("svg_samples", samples);
         return module;

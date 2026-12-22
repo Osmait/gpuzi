@@ -334,7 +334,15 @@
             } },
         },
         .{ .id = "G7.1", .lock = "deac79e1", .verification = .{ .attested = .{ .phase = 7 } } },
-        .{ .id = "G8.1", .lock = "7924ea96", .verification = .{ .attested = .{ .phase = 8 } } },
+        .{
+            .id = "G8.1",
+            .lock = "7924ea96",
+            .verification = .{ .automatic = .{
+                "notes.keyboard_only",
+                "notes.mouse_only",
+                "golden.notes",
+            } },
+        },
         .{ .id = "G9.1", .lock = "c0c6843f", .verification = .{ .attested = .{ .phase = 9 } } },
         .{ .id = "G10.1", .lock = "44cb47f3", .verification = .{ .attested = .{ .phase = 10 } } },
         .{ .id = "G11.1", .lock = "ec0c34e9", .verification = .{ .attested = .{ .phase = 11 } } },

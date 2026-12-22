@@ -6,11 +6,13 @@ const core = @import("core");
 const elements = @import("elements");
 const files = @import("test_fonts");
 const platform = @import("platform");
+const scene = @import("scene");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const TextArea = elements.TextArea;
 const Ui = @import("ui.zig").Ui;
 const field_test = @import("field_test.zig");
 const key = field_test.key;
+const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
 const expect_text = std.testing.expectEqualStrings;
 
@@ -32,6 +34,24 @@ const Page = struct {
         builder.close();
     }
 };
+
+fn repeated(comptime count: u32) []const u8 {
+    return &@as([count]u8, @splat('y'));
+}
+
+/// The letters that are capitals are red.
+fn shouted(bytes: []const u8, room: []core.Text.Part) []const core.Text.Part {
+    var count: u32 = 0;
+    for (bytes, 0..) |byte, index| {
+        if (!std.ascii.isUpper(byte) or count == room.len) continue;
+        const start: u32 = @intCast(index);
+        room[count] = .{ .start = start, .end = start + 1, .color = red };
+        count += 1;
+    }
+    return room[0..count];
+}
+
+const red: scene.Color = .{ .red = 255, .green = 0, .blue = 0 };
 
 const Case = struct {
     ui: Ui,
@@ -56,6 +76,8 @@ const Case = struct {
             .bytes_max = 256,
             .text = .{ .size = 10, .line_height = 1 },
             .box = .{ .style = .{ .width = .{ .points = 50 }, .height = .{ .points = 30 } } },
+            .parts_of = &shouted,
+            .parts_max = 2,
         });
         const area = ui.store.create(TextArea, made) catch |failure| {
             made.deinit();
@@ -105,6 +127,12 @@ const Case = struct {
             } };
         }
         try case.run(events[0..written.len]);
+    }
+
+    fn surround(case: *Case, mark: []const u8) !void {
+        var lease = case.ui.store.lease(case.area).?;
+        defer lease.release();
+        try lease.value.surround(&lease.context, mark);
     }
 
     fn editor(case: *const Case) *const elements.Editor {
@@ -164,10 +192,76 @@ test "area: rows that wrap scroll to show the caret, and the wheel may take it a
     try expect_equal(0, case.scrolled());
 }
 
+test "area: it rests after the caret made it scroll" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.type_text("a\n\n\n\n");
+    try expect_equal(20, case.scrolled());
+    const count = case.app.frame_count;
+    // The first frame of each run is the one of its window. The focus comes in another.
+    try case.run(&@as([40]platform.Input, @splat(.{ .key_released = @fromBackingInt(99) })));
+    try expect(case.app.frame_count <= count + 3);
+}
+
 test "area: empty lines at the end are rows too, and the caret is seen on the last one" {
     var case: Case = try .init();
     defer case.deinit();
     try case.type_text("a\n\n\n\n");
     // Five rows, the last one with nothing yet.
     try expect_equal(20, case.scrolled());
+}
+
+test "area: what looks different follows what is written, as far as there is room for it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const red_letters = struct {
+        fn count(from: *const Case) u32 {
+            var found: u32 = 0;
+            for (from.app.content.items()) |primitive| {
+                found += @intFromBool(std.meta.eql(primitive.color, red));
+            }
+            return found;
+        }
+    }.count;
+    try case.type_text("aBc");
+    try expect_equal(1, red_letters(&case));
+    try case.type_text("DE");
+    // There is room for two.
+    try expect_equal(2, red_letters(&case));
+    try case.run(&.{ key("backspace"), key("backspace"), key("backspace"), key("backspace") });
+    try expect_equal(0, red_letters(&case));
+}
+
+test "area: a mark goes around what is selected, and away when it is there" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.type_text("one two");
+    try case.run(&.{key("ctrl+shift+left")});
+    const Step = struct { mark: []const u8, text: []const u8 };
+    for ([_]Step{
+        .{ .mark = "**", .text = "one **two**" },
+        .{ .mark = "_", .text = "one **_two_**" },
+        .{ .mark = "_", .text = "one **two**" },
+        .{ .mark = "**", .text = "one two" },
+    }) |step| {
+        try case.surround(step.mark);
+        try expect_text(step.text, case.editor().bytes());
+        try expect_text("two", case.editor().selected());
+    }
+    // Each one is undone at once.
+    try case.run(&.{ key("ctrl+z"), key("ctrl+z") });
+    try expect_text("one **_two_**", case.editor().bytes());
+    // Without anything selected, the cursor stays between both.
+    try case.run(&.{key("ctrl+end")});
+    try case.surround("`");
+    try case.type_text("x");
+    try expect_text("one **_two_**`x`", case.editor().bytes());
+    // And what does not fit changes nothing.
+    try case.type_text(comptime repeated(63));
+    try case.type_text(comptime repeated(63));
+    try case.type_text(comptime repeated(63));
+    try case.type_text(comptime repeated(50));
+    try expect_equal(255, case.editor().size);
+    try std.testing.expectError(error.TooLong, case.surround("`"));
+    try expect_equal(255, case.editor().size);
 }

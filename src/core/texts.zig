@@ -459,6 +459,7 @@ pub const Texts = struct {
             .entry = entry,
             .clip = clip,
             .rows = texts.rows_of(slot, box),
+            .parts = texts.parts.walk(entry.parts),
         };
     }
 
@@ -511,23 +512,27 @@ pub const Texts = struct {
     pub fn caret_at(texts: *Texts, slot: u32, box: scene.Rect, offset: u32) scene.Rect {
         const entry = &texts.entries[slot];
         const size = entry.style.size;
-        var x = box.x + entry.left_of(box.width, 0, false);
-        var baseline = entry.baseline_of(box.y, 1);
-        // It is as tall as the letter that was written last.
-        var scale: f32 = 1;
+        // The last line that starts at the caret or before it, and what there is after it.
+        var last: ?Row = null;
+        var bottom = box.y;
+        var end: u32 = 0;
         var rows = texts.rows_of(slot, box);
         while (rows.next()) |row| {
             if (row.line.offset > offset) break;
+            last = row;
+            bottom = rows.top;
+            end = rows.lines.offset;
+        }
+        var x = box.x + entry.left_of(box.width, 0, false);
+        var baseline = entry.baseline_of(bottom, 1);
+        // It is as tall as the letter that was written last.
+        var scale: f32 = 1;
+        if (last) |row| if (offset != end or !text.ends_with_break(row.line)) {
             const letters = text.letters_of(row.line, texts.letters);
             x = row.left + text.x_of(letters, offset) * size;
             baseline = row.baseline;
             scale = texts.scale_at(slot, if (offset > row.line.offset) offset - 1 else offset);
-            const is_after = offset == rows.lines.offset and text.ends_with_break(row.line);
-            if (!is_after) continue;
-            x = box.x + entry.left_of(box.width, 0, false);
-            baseline = entry.baseline_of(rows.top, 1);
-            scale = 1;
-        }
+        };
         const letters = entry.letters_box(baseline, scale);
         // On a whole pixel it is sharp. Letters have some room before them, and none after.
         return .{ .x = @round(x), .y = letters[0], .width = caret_width, .height = letters[1] };
@@ -568,20 +573,10 @@ pub const Texts = struct {
         return .{ .texts = texts, .rows = texts.rows_of(slot, box), .range = range };
     }
 
-    /// Of a part of the text. The spaces at the end of a line have no line under them and no fill,
-    /// as they are not seen.
-    pub fn part_pieces_in(
-        texts: *Texts,
-        slot: u32,
-        box: scene.Rect,
-        part: *const Text.Part,
-    ) Pieces {
-        const range: Text.Selection = .{
-            .start = part.start,
-            .end = part.end,
-            .color = .transparent,
-        };
-        var pieces = texts.pieces_in(slot, box, range);
+    /// Of the parts of the text, once `Pieces.turn_to` says which one. The spaces at the end of a
+    /// line have no line under them and no fill, as they are not seen.
+    pub fn part_pieces_in(texts: *Texts, slot: u32, box: scene.Rect) Pieces {
+        var pieces = texts.pieces_in(slot, box, .{ .start = 0, .end = 0, .color = .transparent });
         pieces.has_last_spaces = false;
         return pieces;
     }
@@ -690,7 +685,17 @@ pub const Pieces = struct {
     range: Text.Selection,
     has_last_spaces: bool = true,
     row: Row = undefined,
+    /// Of the whole line, and the ones that are left of it.
+    row_letters: []const text.Letters = &.{},
     letters: []const text.Letters = &.{},
+
+    /// To a part that starts where the one before it ended, or after. It goes on from that line,
+    /// so all the parts of a text cost one walk over its lines.
+    pub fn turn_to(pieces: *Pieces, part: *const Text.Part) void {
+        assert(part.start >= pieces.range.end);
+        pieces.range = .{ .start = part.start, .end = part.end, .color = .transparent };
+        pieces.letters = pieces.row_letters;
+    }
 
     pub fn next(pieces: *Pieces) ?scene.Rect {
         const entry = pieces.rows.entry;
@@ -698,11 +703,16 @@ pub const Pieces = struct {
         if (range.start >= range.end) return null;
         while (true) {
             if (pieces.letters.len == 0) {
+                // The next line starts there, and a later part may be in this one.
+                if (pieces.rows.lines.offset >= range.end) return null;
                 pieces.row = pieces.rows.next() orelse return null;
-                if (pieces.row.line.offset >= range.end) return null;
+                pieces.row_letters = &.{};
+                // Its letters are only worked out if some are in the range.
+                if (pieces.rows.lines.offset <= range.start) continue;
                 const line = &pieces.row.line;
                 if (!pieces.has_last_spaces) line.count_whole = line.count;
-                pieces.letters = text.letters_of(pieces.row.line, pieces.texts.letters);
+                pieces.row_letters = text.letters_of(line.*, pieces.texts.letters);
+                pieces.letters = pieces.row_letters;
                 if (pieces.letters.len == 0) continue;
             }
             const piece = pieces.take_piece(range) orelse continue;
@@ -776,6 +786,8 @@ pub const Seen = struct {
     entry: *const Entry,
     clip: scene.Clip,
     rows: Rows,
+    /// Of the letters that come next.
+    parts: PartWalk,
     glyphs: []const text.Glyph = &.{},
     x: f32 = 0,
     row: Row = .{ .line = undefined, .left = 0, .top = 0, .height = 0, .baseline = 0 },
@@ -838,16 +850,15 @@ pub const Seen = struct {
     }
 
     /// The glyphs from left to right, each one with the number of its part instead of its size.
-    fn with_parts(seen: *const Seen, line: text.Line) []const text.Glyph {
+    fn with_parts(seen: *Seen, line: text.Line) []const text.Glyph {
         const glyphs = seen.texts.line[0..line.count];
-        var parts = seen.texts.parts.walk(seen.entry.parts);
         var cursor = line.start;
         var offset = line.offset;
         var number: u16 = unstyled;
         for (glyphs) |*glyph| {
             glyph.* = cursor.next().?.*;
             // One without bytes is a mark of the letter before it.
-            if (glyph.size > 0) number = parts.at(offset);
+            if (glyph.size > 0) number = seen.parts.at(offset);
             offset += glyph.size;
             glyph.size = number;
         }

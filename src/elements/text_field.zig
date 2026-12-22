@@ -138,6 +138,8 @@ fn Writable(comptime has_lines: bool) type {
             options: Options,
             /// Where the text is joined with what an input method composes.
             joining: []u8,
+            /// Where `Options.parts_of` writes.
+            parts: []core.Text.Part,
         };
 
         /// The key of the element that is written, for `ask_focus`.
@@ -157,6 +159,15 @@ fn Writable(comptime has_lines: bool) type {
             /// Its box. With `border_focused` it shows that it has the focus.
             box: core.Element = .{},
             border_focused: ?scene.Color = null,
+            /// Says what looks different in what is written, such as the words between two
+            /// marks, each time that it is shown. It writes in the room that it gets, which is
+            /// of `parts_max`, and gives back what it wrote. A click only moves the cursor, so
+            /// the parts have no handler.
+            parts_of: ?*const fn (
+                bytes: []const u8,
+                room: []core.Text.Part,
+            ) []const core.Text.Part = null,
+            parts_max: u32 = 0,
             /// What is written is left out of recordings. It is still shown.
             is_private: bool = false,
 
@@ -198,6 +209,8 @@ fn Writable(comptime has_lines: bool) type {
             errdefer allocator.free(room);
             const joining = try allocator.alloc(u8, options.bytes_max);
             errdefer allocator.free(joining);
+            const parts = try allocator.alloc(core.Text.Part, options.parts_max);
+            errdefer allocator.free(parts);
             return .{ .data = .{
                 .allocator = allocator,
                 .editor = .{
@@ -207,11 +220,13 @@ fn Writable(comptime has_lines: bool) type {
                 },
                 .options = options,
                 .joining = joining,
+                .parts = parts,
             } };
         }
 
         pub fn deinit(field: *Self) void {
             field.data.editor.history.deinit(field.data.allocator);
+            field.data.allocator.free(field.data.parts);
             field.data.allocator.free(field.data.joining);
             field.data.allocator.free(field.data.editor.room);
             field.* = undefined;
@@ -238,20 +253,61 @@ fn Writable(comptime has_lines: bool) type {
 
         pub fn write(field: *Self, context: *Context, typed: core.Typed) void {
             var storage: [core.Typed.size_max]u8 = undefined;
-            field.insert(context, typed.slice(&storage));
+            // There is nobody to tell that a letter does not fit.
+            field.insert(context, typed.slice(&storage)) catch return;
         }
 
         /// What the clipboard had, if it had a text.
         pub fn pasted(field: *Self, context: *Context) void {
             field.data.editor.history.close();
-            field.insert(context, context.told());
+            // The same for what does not fit whole.
+            field.insert(context, context.told()) catch {};
             field.data.editor.history.close();
         }
 
-        /// A text that does not fit is left out whole. There is nobody to tell.
-        fn insert(field: *Self, context: *Context, given: []const u8) void {
+        /// Puts something around what is selected, which stays selected, or takes it away when it
+        /// is there already. One undo brings back what there was.
+        pub fn surround(
+            field: *Self,
+            context: *Context,
+            mark: []const u8,
+        ) error{TooLong}!void {
+            const editor = &field.data.editor;
+            const written = editor.bytes();
+            const cursor: Editor.Range = .{ .start = editor.cursor, .end = editor.cursor };
+            const range = editor.selection() orelse cursor;
+            const size = range.end - range.start;
+            const width: u32 = @intCast(mark.len);
+            var start = range.start;
+            editor.history.close();
+            const is_there = std.mem.endsWith(u8, written[0..range.start], mark) and
+                std.mem.startsWith(u8, written[range.end..], mark);
+            if (is_there) {
+                start -= width;
+                @memcpy(field.data.joining[0..size], written[range.start..range.end]);
+                editor.press(start, false);
+                editor.press(range.end + width, true);
+                // It is shorter than what it takes the place of.
+                editor.insert(field.data.joining[0..size]) catch unreachable;
+            } else {
+                if (editor.size + 2 * width > editor.room.len) return error.TooLong;
+                const joined = field.data.joining[0 .. size + 2 * width];
+                @memcpy(joined[0..width], mark);
+                @memcpy(joined[width..][0..size], written[range.start..range.end]);
+                @memcpy(joined[width + size ..], mark);
+                try editor.insert(joined);
+                start += width;
+            }
+            editor.press(start, false);
+            editor.press(start + size, true);
+            field.changed(context);
+        }
+
+        /// As if it were written: where the cursor is, instead of what is selected. A text that
+        /// does not fit is left out whole.
+        pub fn insert(field: *Self, context: *Context, given: []const u8) error{TooLong}!void {
             if (given.len == 0) return;
-            field.data.editor.insert(given) catch return;
+            try field.data.editor.insert(given);
             field.changed(context);
         }
 
@@ -318,7 +374,8 @@ fn Writable(comptime has_lines: bool) type {
                         .bytes = editor.bytes(),
                     });
                 },
-                .new_line => return field.insert(context, "\n"),
+                // A full field stays as it is, as when a letter does not fit.
+                .new_line => return field.insert(context, "\n") catch {},
                 .submit => {
                     if (field.state.on_submit) |handler| context.tell(handler);
                     return;
@@ -392,7 +449,11 @@ fn Writable(comptime has_lines: bool) type {
                 .marks = &marks,
             };
             element.text.?.style.wraps = has_lines;
-            if (is_empty) element.text.?.style.color = options.placeholder_color;
+            if (is_empty) {
+                element.text.?.style.color = options.placeholder_color;
+            } else if (options.parts_of) |parts_of| {
+                element.text.?.parts = parts_of(element.text.?.bytes, field.data.parts);
+            }
             // After a line break at the end the caret goes to a row with nothing yet, which a
             // text does not measure. The area keeps room for it, so that it can be scrolled to.
             const shown = element.text.?.bytes;

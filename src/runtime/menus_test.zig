@@ -50,7 +50,14 @@ const Page = struct {
         sinks: f32 = 0,
         chosen: Choice = .none,
         count: u32 = 0,
+        /// Where the menu was opened by a press.
+        pressed_at: ?[2]f32 = null,
     },
+
+    pub fn pressed(page: *Page, context: *Context) void {
+        const around = context.read(page.state.around).?.state;
+        page.state.pressed_at = .{ around.x, around.y };
+    }
 
     pub fn choose(page: *Page, _: *Context, choice: Choice) void {
         page.state.chosen = choice;
@@ -249,7 +256,12 @@ test "menus: a menu is used with the keyboard alone, and with the mouse alone" {
     // A press outside only closes, whatever is there.
     try case.press(.left, 390, 250);
     try case.expect(0, .copy, 5);
-    // Where the right button was pressed, and only that one.
+    // Where the right button was pressed, and only that one. The app is told.
+    {
+        var around = case.ui.store.lease(case.ui.store.read(case.page).?.state.around).?;
+        defer around.release();
+        around.value.state.on_press = case.page.on(.pressed);
+    }
     try case.press(.middle, 30, 40);
     try case.expect(0, .copy, 5);
     try case.press(.right, 30, 40);
@@ -257,6 +269,8 @@ test "menus: a menu is used with the keyboard alone, and with the mouse alone" {
     const box = case.ui.frame.floats_in_scene()[0].box;
     try expect_equal(30, box.x);
     try expect_equal(40, box.y);
+    // From the corner of the pad, which is below the button.
+    try expect_equal([2]f32{ 30, 18 }, case.ui.store.read(case.page).?.state.pressed_at);
     try case.press(.left, 60, 55);
     try case.expect(0, .new, 6);
 }

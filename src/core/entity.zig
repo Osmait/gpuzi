@@ -329,6 +329,15 @@ pub fn Context(comptime T: type) type {
             return measure.size_of(measure.context, .{ .view = context.entity.handle, .key = key });
         }
 
+        /// How far the element of this view with that key is scrolled, across and down, in points.
+        /// Null when it does not scroll. With it, a list finds the row at a point: a press counts
+        /// as leaving the row, so `on_hover` does not say it.
+        pub fn scroll_of(context: *const Self, key: u64) ?[2]f64 {
+            const measure = context.store.measure orelse return null;
+            const id: ElementId = .{ .view = context.entity.handle, .key = key };
+            return measure.scroll_of(measure.context, id);
+        }
+
         pub fn lease(context: *Self, entity: anytype) ?Lease(@TypeOf(entity).Target) {
             return context.store.lease(entity);
         }
@@ -417,6 +426,7 @@ const Storage = struct {
 pub const Measure = struct {
     context: *anyopaque,
     size_of: *const fn (*anyopaque, ElementId) ?[2]f32,
+    scroll_of: *const fn (*anyopaque, ElementId) ?[2]f64,
     focus: *const fn (*anyopaque) ?ElementId,
 };
 

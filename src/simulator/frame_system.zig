@@ -458,6 +458,9 @@ pub const FrameSystem = struct {
         system.description_overflowed = false;
         const result = system.frame.build(system.source());
         try system.description;
+        // Or the window would draw for ever. One that was refused is seen in the next build.
+        const wants_more = result != .refused and system.frame.has_changed;
+        if (wants_more) return error.WantsMoreWithoutChange;
         if (!is_tried) return system.check_untried(result);
 
         system.has_changed = false;
