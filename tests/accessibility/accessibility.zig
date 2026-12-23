@@ -351,6 +351,48 @@ fn describe(case: *Case, path: []const u8, said: *std.Io.Writer) !void {
     try said.writeByte('\n');
 }
 
+/// Readers throw away a number of another type than the one of the protocol, so each property has
+/// to have its own: those of the files `Accessible.xml`, `Action.xml` and so on of AT-SPI.
+fn expect_types(case: *Case) !void {
+    const Typed = struct { []const u8, []const u8 };
+    const button = [_]Typed{
+        .{ "Accessible.version", "u" },      .{ "Accessible.Name", "s" },
+        .{ "Accessible.Description", "s" },  .{ "Accessible.Parent", "(so)" },
+        .{ "Accessible.ChildCount", "i" },   .{ "Accessible.Locale", "s" },
+        .{ "Accessible.AccessibleId", "s" }, .{ "Accessible.HelpText", "s" },
+        .{ "Action.version", "u" },          .{ "Action.NActions", "i" },
+        .{ "Component.version", "u" },
+    };
+    const slider = [_]Typed{
+        .{ "Value.version", "u" },      .{ "Value.MinimumValue", "d" },
+        .{ "Value.MaximumValue", "d" }, .{ "Value.MinimumIncrement", "d" },
+        .{ "Value.CurrentValue", "d" }, .{ "Value.Text", "s" },
+    };
+    const field = [_]Typed{
+        .{ "Text.version", "u" }, .{ "Text.CharacterCount", "i" }, .{ "Text.CaretOffset", "i" },
+    };
+    const app = [_]Typed{
+        .{ "Application.version", "u" },          .{ "Application.ToolkitName", "s" },
+        .{ "Application.Version", "s" },          .{ "Application.ToolkitVersion", "s" },
+        .{ "Application.AtspiVersion", "s" },     .{ "Application.Id", "i" },
+        .{ "Application.InterfaceVersion", "u" },
+    };
+    for ([_][]const u8{
+        try case.find("button", "Press me"),
+        try case.find("slider", "Level"),
+        try case.find("text field", "Name"),
+        root_path,
+    }, [_][]const Typed{ &button, &slider, &field, &app }) |path, all| for (all) |typed| {
+        const dot = std.mem.indexOfScalar(u8, typed[0], '.').?;
+        const interface = try std.mem.concat(case.arena(), u8, &.{ atspi, typed[0][0..dot] });
+        const held = try case.property(path, interface, typed[0][dot + 1 ..]);
+        try std.testing.expectEqualStrings(typed[1], held.next_type() orelse return error.Empty);
+    };
+    const actions = atspi ++ "Action";
+    const button_path = try case.find("button", "Press me");
+    try std.testing.expectEqual(1, try case.number_of(button_path, actions, "NActions"));
+}
+
 /// Each control is used from the outside, and the window is not touched.
 fn use(gpa: std.mem.Allocator) !void {
     var case: Case = undefined;
@@ -358,6 +400,7 @@ fn use(gpa: std.mem.Allocator) !void {
     defer case.deinit(gpa);
     const stage = &case.stage;
     const s = stage.state();
+    try expect_types(&case);
     try case.press(try case.find("button", "Press me"));
     try expect(stage.state().pressed == 1, "the button is pressed");
     const check_box = try case.find("check box", "Wifi");

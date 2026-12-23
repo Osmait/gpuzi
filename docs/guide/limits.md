@@ -60,6 +60,8 @@ pub fn add(page: *Page, context: *Context) void {
   `view 0 does not fit: it needs 103 nodes and there are 64`. `nodes` is the name of the limit to raise. The
   number is the place of the view in the store, and not its type.
 - In other builds the message is a warning, and the program goes on. The next change is tried again.
+- An image or a drawing becomes more `primitives` on a screen with a larger scale. One that does not fit there
+  is left out, with the same message once, and the rest of the window is shown.
 
 First ask why the view is so large. A few thousand rows belong in a list: see [lists.md](lists.md).
 

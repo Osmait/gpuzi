@@ -103,6 +103,8 @@ pub const Ui = struct {
     titles: [windows_max]stdx.WindowTitle = @splat(.{}),
     /// Drawn since it opened.
     is_shown: [windows_max]bool = @splat(false),
+    /// Whether the last frame of each one was without some image or drawing, for lack of room.
+    leaves_out: [windows_max]bool = @splat(false),
     /// The window that has the focus now, if one of them has it.
     active: ?u8 = null,
 
@@ -122,7 +124,8 @@ pub const Ui = struct {
         /// From `core.shortcuts`. When several have the same keys, the first one that somebody
         /// answers.
         shortcuts: []const core.Shortcut = &.{},
-        /// Called when a change does not fit. The window stays as it was.
+        /// Called when a change does not fit. The window stays as it was, or without the images and
+        /// drawings that did not fit at the scale of its screen.
         on_refusal: *const fn (core.FrameRefusal) void = &complain,
         /// How many windows the app may have open at once, each with a frame of these limits.
         windows: u8 = 1,
@@ -490,7 +493,7 @@ pub const Ui = struct {
                 };
             },
             .close => |window| {
-                ui.on_its_way[window] = null;
+                ui.forget_frame(window);
                 ui.float_counts[window] = 0;
                 ui.is_shown[window] = false;
                 ui.is_news();
@@ -518,7 +521,7 @@ pub const Ui = struct {
 
     fn closed(context: *anyopaque, window: u8) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.on_its_way[window] = null;
+        ui.forget_frame(window);
         ui.float_counts[window] = 0;
         ui.is_shown[window] = false;
         ui.is_news();
@@ -626,9 +629,22 @@ pub const Ui = struct {
         defer ui.images_due_ns[window] = ui.images.take_due();
         var is_late = try ui.paint_pieces(drawn, frame, scale, target);
         if (ui.is_inspected(window)) is_late = try ui.inspect(drawn, scale, target) or is_late;
+        ui.tell_left_out(window, target.primitives.len);
         // Soon, the letters that did not arrive will be there. What moves wants the next frame.
         const wants_more = is_late or frame.has_changed or ui.store.moving.count > 0;
         return if (wants_more) .animate else .rest;
+    }
+
+    /// Images and drawings that did not fit at the scale of this screen, once until they fit.
+    fn tell_left_out(ui: *Ui, window: u8, capacity: usize) void {
+        const is_short = ui.kept_inks[window].?.left_out_count > 0;
+        defer ui.leaves_out[window] = is_short;
+        if (!is_short or ui.leaves_out[window]) return;
+        ui.on_refusal(.{ .view = ui.frame_of(window).root.?, .cause = .{ .full = .{
+            .pool = .primitives,
+            .capacity = @intCast(capacity),
+            .requested = @intCast(capacity + 1),
+        } } });
     }
 
     /// The scene of a window, and where each of its floats is in `target`. Returns whether letters,
@@ -758,6 +774,8 @@ pub const Ui = struct {
     /// The interface stays in its place from here on, so others may point to it.
     fn start(context: *anyopaque, clipboard: platform.Clipboard) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
+        // Those of another app that showed the same and ended.
+        for (0..windows_max) |window| ui.forget_frame(window);
         if (ui.reload) |*reload| reload.start(&ui.sources.channels);
         ui.clipboard = clipboard;
         ui.store.clipboard = .{ .context = ui, .copy = &copy, .ask = &ask, .drag = &start_drag };
@@ -1010,6 +1028,15 @@ pub const Ui = struct {
         assert(is_known);
         // The focus may be somewhere else now.
         return ui.look();
+    }
+
+    /// The frame on its way of a surface that is gone: nobody will say what became of it. The next
+    /// one shows its content again.
+    fn forget_frame(ui: *Ui, window: usize) void {
+        const number = ui.on_its_way[window] orelse return;
+        ui.on_its_way[window] = null;
+        const was_known = ui.frame_of(@intCast(window)).discard(number);
+        assert(was_known);
     }
 
     /// Somebody looks at another moment of the app, which does not hear anything meanwhile.
@@ -1430,5 +1457,5 @@ fn complain(refusal: core.FrameRefusal) void {
 
 fn report(comptime format: []const u8, values: anytype) void {
     if (builtin.mode == .debug) std.debug.panic(format, values);
-    std.log.warn(format ++ ". The window stays as it was", values);
+    std.log.warn(format ++ ". The window does not show it", values);
 }

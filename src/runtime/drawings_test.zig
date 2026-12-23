@@ -86,6 +86,46 @@ fn change(ui: *Ui, page: core.Entity(Page), state: @FieldType(Page, "state")) vo
     lease.context.notify();
 }
 
+var refused_count: u32 = 0;
+
+fn count_refusal(refusal: core.FrameRefusal) void {
+    if (refusal.cause.full.pool == .primitives) refused_count += 1;
+}
+
+test "drawings: one that does not fit in the scene of this screen is left out, and told once" {
+    const allocator = std.testing.allocator;
+    refused_count = 0;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Page, 1)},
+        .fonts = null,
+        .on_refusal = &count_refusal,
+    });
+    defer ui.deinit(allocator);
+    const page = try ui.store.create(Page, .{ .state = .{ .points = 20 } });
+    ui.show(page);
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    try app.run(ui.view(), &.{.{ .time_ns = app.queue.time_last_ns + 1 }});
+    const strips = count_strips(app.shown());
+    try expect_equal(0, refused_count);
+    // As many as it needs here, and on a screen with twice the pixels it needs more.
+    for ([_]struct { u32, u32 }{ .{ 120, 0 }, .{ 240, 1 } }) |case| {
+        var small: HeadlessApp = try .init(allocator, .{
+            .scale_120 = case[0],
+            .primitives_max = strips,
+        });
+        defer small.deinit(allocator);
+        for (0..3) |step| {
+            const color: scene.Color = .{ .red = @intCast(step + 1), .green = 0, .blue = 0 };
+            change(&ui, page, .{ .points = 20, .color = color });
+            try small.run(ui.view(), &.{.{ .time_ns = small.queue.time_last_ns + 1 }});
+        }
+        const is_seen = count_strips(small.shown()) > 0;
+        try expect_equal(case[1] == 0, is_seen);
+        try expect_equal(case[1], refused_count);
+    }
+}
+
 test "drawings: with little room the ones that leave come back, and a huge one is left out" {
     const allocator = std.testing.allocator;
     var ui: Ui = try .init(allocator, .{

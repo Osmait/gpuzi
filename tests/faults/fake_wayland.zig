@@ -74,6 +74,9 @@ pub const Compositor = struct {
     part: ?[2]u32 = null,
     /// How many frames showed only a part of their image.
     part_count: u32 = 0,
+    /// The numbers of the last question whether the app is alive, and of its last answer.
+    ping: u32 = 0,
+    pong: u32 = 0,
 
     pub fn alive_count() u32 {
         var count: u32 = 0;
@@ -140,8 +143,19 @@ pub fn send(proxy: *Proxy, opcode: u32, arguments: []const Argument) void {
     _ = proxy.dispatcher.?(proxy.implementation, proxy, opcode, null, &list);
 }
 
+/// Whoever has the shell is asked, listening or not. The answer comes before the next one.
+fn ask_whether_alive() void {
+    if (compositor.ping != compositor.pong) return;
+    for (&compositor.proxies) |*proxy| {
+        if (!proxy.alive or !std.mem.eql(u8, proxy.name, "xdg_wm_base")) continue;
+        compositor.ping += 1;
+        if (proxy.dispatcher != null) send(proxy, 0, &.{.{ .number = compositor.ping }});
+    }
+}
+
 fn deliver() void {
     compositor.rounds += 1;
+    ask_whether_alive();
     if (typist.typist.writes) typist.act() else {
         for (0..mouse_turns_per_round) |_| move_mouse();
     }
@@ -363,6 +377,10 @@ export fn wl_proxy_marshal_array_flags(
         // The new object, its surface, the screen and the depth.
         compositor.layer.has_output = arguments.?[2].pointer != null;
         compositor.layer.depth = arguments.?[3].number;
+    }
+    const pong = 3;
+    if (std.mem.eql(u8, proxy.name, "xdg_wm_base") and opcode == pong) {
+        compositor.pong = arguments.?[0].number;
     }
     const set_source = 1;
     if (std.mem.eql(u8, proxy.name, "wp_viewport") and opcode == set_source) {

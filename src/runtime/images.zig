@@ -21,6 +21,9 @@ const photo_side_max = 16_384;
 /// Four of these are what a frame brings with the usual limits, so that a photo that has just come
 /// takes a little of each frame and not all of one.
 const piece_side_max = 128;
+/// A file of an SVG says its shapes in fewer bytes than what is kept of them. The rest is what
+/// programs write of themselves.
+const svg_size_factor = 16;
 /// On the screen. More is painted at this size.
 const screen_side_max = 64 * piece_side_max;
 
@@ -87,7 +90,8 @@ pub const Images = struct {
         count_max: u32 = 0,
         /// Of all of them, four bytes for each pixel. An SVG takes none.
         pixels_bytes_max: u32 = 0,
-        /// Of the largest PNG file, and of the largest file of one that moves.
+        /// Of the largest PNG file, and of the largest file of one that moves. An SVG may also be
+        /// larger, up to 16 times `drawings_bytes_max`.
         file_bytes_max: u32 = 0,
         /// The longest side that is kept of a photo of a JPEG or a WebP file, in pixels. A larger
         /// one is kept at a half, a quarter or an eighth of its size, so as not to give it more
@@ -377,6 +381,8 @@ pub const Images = struct {
 
     fn load_svg(images: *Images, bytes: []const u8) Error!core.Image {
         const slot = images.free_slot() orelse return error.ImagesFull;
+        const size_max = @max(images.file_size_max, svg_size_factor * 4 * images.drawings.len);
+        if (bytes.len > size_max) return error.ImagesFull;
         var words: svg.Words = .{ .all = images.drawings[images.drawings_used..] };
         const size = svg.read(bytes, &words) catch |failure| switch (failure) {
             error.NoRoom => return error.ImagesFull,

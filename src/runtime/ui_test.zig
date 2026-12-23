@@ -7,6 +7,7 @@ const gpu = @import("gpu");
 const platform = @import("platform");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Loop = @import("loop.zig").Loop;
 const Ui = @import("ui.zig").Ui;
 const to_pixels = @import("loop.zig").to_pixels;
@@ -374,6 +375,66 @@ test "ui: a click is for what the user sees, not for what comes next" {
     try expect(desk.ui.store.read(desk.switches[0]).?.state.is_on);
     try expect(!desk.ui.store.read(desk.switches[1]).?.state.is_on);
     _ = hear(view.context, 0, .taken);
+}
+
+test "ui: a window that closes before its last frame is seen works when it opens again" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Switch, 2)},
+        .limits = .{ .nodes = 16 },
+        .fonts = null,
+        .windows = 2,
+    });
+    defer ui.deinit(allocator);
+    const first = try ui.store.create(Switch, .{});
+    const second = try ui.store.create(Switch, .{});
+    ui.show(first);
+    ui.show_in(1, second);
+    const view = ui.view();
+    // The first one ends with its app, and the same interface goes to another.
+    for ([_]core.Entity(Switch){ first, second }, 0..) |shown, window| {
+        for (0..10) |_| {
+            var lease = ui.store.lease(shown).?;
+            lease.value.state.is_on = !lease.value.state.is_on;
+            lease.context.notify();
+            lease.release();
+            try draw_in(&ui, &app, @intCast(window));
+            if (window == 0) {
+                view.start.?(view.context, app.clipboard());
+            } else _ = view.closed.?(view.context, 1);
+        }
+        try draw_in(&ui, &app, @intCast(window));
+        _ = view.outcome.?(view.context, @intCast(window), .taken);
+        const was_on = ui.store.read(shown).?.state.is_on;
+        var state: platform.InputState = .{};
+        for ([_]platform.Input{
+            .{ .pointer_entered = .{ .x = 5, .y = 5 } },
+            .{ .button_pressed = .left },
+            .{ .button_released = .left },
+        }) |value| {
+            state.apply(value);
+            _ = view.input.?(view.context, .{
+                .time_ns = 0,
+                .input = value,
+                .state = &state,
+                .window = @intCast(window),
+            });
+        }
+        try expect_equal(!was_on, ui.store.read(shown).?.state.is_on);
+    }
+}
+
+fn draw_in(ui: *Ui, app: *HeadlessApp, window: u8) !void {
+    const view = ui.view();
+    app.content.clear();
+    _ = try view.draw(view.context, .{
+        .time_ns = 0,
+        .geometry = .{ .size = .{ .width = 60, .height = 30 }, .scale_120 = 120 },
+        .glyphs = &app.target.glyphs,
+        .window = window,
+    }, &app.content);
 }
 
 fn draw_once(desk: *Desk) !void {

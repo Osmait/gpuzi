@@ -534,6 +534,10 @@ fn run_bar(allocator: std.mem.Allocator) anyerror!void {
         .acknowledged = 8,
     };
     try std.testing.expectEqual(asked, fake_wayland.compositor.layer);
+    if (std.mem.eql(u8, fake_wayland.compositor.lacks, "xdg_wm_base")) return;
+    // The first window is a layer, and the compositor still knows that the app is alive.
+    try std.testing.expect(fake_wayland.compositor.ping > 1);
+    try std.testing.expectEqual(fake_wayland.compositor.ping, fake_wayland.compositor.pong);
 }
 
 /// A program that goes away is something that the app hears, and not an error.

@@ -64,7 +64,8 @@ pub const Outcome = enum {
 /// is given, it is which one of the app (ADR 0041).
 pub const View = struct {
     context: *anyopaque,
-    /// Also called to draw the last scene again when the graphics device was lost.
+    /// Also called to draw the last scene again when the graphics device was lost. When the scene
+    /// has no more room, what fitted is shown.
     draw: *const fn (*anyopaque, Frame, *scene.Scene) error{SceneFull}!Wish,
     /// Null for an app that only shows something.
     input: ?*const fn (*anyopaque, InputEvent) Reaction = null,
@@ -193,6 +194,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         queue: *platform.EventQueue,
         /// One for each window that is open. The first one is the app.
         parts: [windows_max]?Part = @splat(null),
+        /// How many times each one was closed. Whoever hears something may close any of them, also
+        /// the one that is being drawn, and open another in its place.
+        closed_counts: [windows_max]u32 = @splat(0),
         /// For measuring. The clock is read only when this is set.
         on_frame: ?*const fn (Times) void = null,
         events_per_turn: u32 = events_per_turn_max,
@@ -224,6 +228,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             /// A key or a button changed something that no frame shows yet.
             owes_answer: bool = false,
             needs_frame: bool = true,
+            /// The app wanted to show more than its scene holds, and somebody was told.
+            is_overfull: bool = false,
         };
 
         pub const Options = struct {
@@ -274,6 +280,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             assert(window > 0);
             assert(loop.parts[window] != null);
             loop.parts[window] = null;
+            loop.closed_counts[window] +%= 1;
             if (loop.closer) |closer| closer.close(closer.context, window);
         }
 
@@ -391,7 +398,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     part.frame_pending = false;
                     part.pending_replaced = false;
                     part.target.taken();
-                    if (!part.pending_is_lost) loop.tell(view, window, .taken);
+                    if (!part.pending_is_lost) _ = loop.tell(view, window, .taken);
                 },
                 .close_requested => {
                     if (window == 0) {
@@ -484,20 +491,17 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             var started = try part.target.start() orelse return .nothing;
             const begin_ns = loop.clock();
             part.pending_replaced = part.frame_pending;
-            if (part.frame_pending) loop.give_up_pending(view, window, part);
+            if (part.frame_pending) {
+                if (!loop.give_up_pending(view, window, part)) return .nothing;
+            }
             part.owes_answer = false;
             part.content.clear();
-            const wish = try view.draw(view.context, .{
-                .time_ns = loop.now_ns,
-                .geometry = part.geometry,
-                .glyphs = &part.target.glyphs,
-                .window = window,
-            }, part.content);
+            const wish = loop.ask_draw(view, window, part);
             // The first frame does not wait for the GPU until here (ADR 0083).
             if (comptime @hasDecl(Target, "end_opening")) {
                 if (!try part.target.end_opening(&started)) {
-                    loop.tell(view, window, .lost);
                     part.needs_frame = true;
+                    _ = loop.tell(view, window, .lost);
                     return .lost;
                 }
             }
@@ -511,17 +515,37 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             const in_window = if (float_count > 0) floats[0].first else items.len;
             const shown = try part.target.finish(started, part.background, items[0..in_window]);
             part.pending_is_lost = !shown;
-            if (!shown) {
-                loop.window.commit(window);
-                loop.tell(view, window, .lost);
-            }
+            if (!shown) loop.window.commit(window);
             if (shown) try loop.draw_popups(window, part, floats[0..float_count], items);
             part.needs_frame = wish == .animate or !shown;
             if (loop.on_frame) |on_frame| on_frame(.{
                 .cpu_ns = loop.clock() - begin_ns,
                 .gpu_ns = part.target.take_duration_ns(),
             });
-            return if (shown) .shown else .lost;
+            if (shown) return .shown;
+            // The last thing, because the window may close when the app hears it.
+            _ = loop.tell(view, window, .lost);
+            return .lost;
+        }
+
+        /// A scene without room for everything shows what fitted, and the app goes on.
+        fn ask_draw(loop: *const Self, view: View, window: u8, part: *Part) Wish {
+            const wish = view.draw(view.context, .{
+                .time_ns = loop.now_ns,
+                .geometry = part.geometry,
+                .glyphs = &part.target.glyphs,
+                .window = window,
+            }, part.content) catch |failure| switch (failure) {
+                error.SceneFull => {
+                    const capacity = part.content.primitives.len;
+                    const format = "window {d} shows only {d} shapes: there is no more room";
+                    if (!part.is_overfull) std.log.warn(format, .{ window, capacity });
+                    part.is_overfull = true;
+                    return .rest;
+                },
+            };
+            part.is_overfull = false;
+            return wish;
         }
 
         /// Asks the window for a popup for each float. Returns how many floats the popups take:
@@ -589,17 +613,22 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             }
         }
 
-        /// A new frame takes the place of the one that waits, which no longer counts.
-        fn give_up_pending(loop: *Self, view: View, window: u8, part: *Part) void {
+        /// A new frame takes the place of the one that waits, which no longer counts. False when
+        /// the window closed meanwhile.
+        fn give_up_pending(loop: *Self, view: View, window: u8, part: *Part) bool {
             part.target.taken();
-            loop.tell(view, window, .replaced);
+            return loop.tell(view, window, .replaced);
         }
 
-        fn tell(loop: *Self, view: View, window: u8, outcome: Outcome) void {
-            const hear = view.outcome orelse return;
+        /// Returns whether the window is still the same one. The app may close it when it hears
+        /// this, and then nothing of it may be used.
+        fn tell(loop: *Self, view: View, window: u8, outcome: Outcome) bool {
+            const hear = view.outcome orelse return true;
+            const closed_count = loop.closed_counts[window];
             if (hear(view.context, window, outcome) == .changed) {
                 _ = loop.react(view, .changed);
             }
+            return loop.closed_counts[window] == closed_count;
         }
 
         fn clock(loop: *const Self) u64 {
@@ -812,6 +841,98 @@ test "loop: a device that is always lost is an error, not a loop without end" {
         try std.testing.expectEqual(3, harness.recovery_count);
         try std.testing.expectEqual(0, harness.shown_count);
     }
+}
+
+/// It closes a window as soon as it hears what became of its last frame, as a preview that goes
+/// away with the pointer.
+const Hasty = struct {
+    loop: *Harness.TestLoop,
+    draw_count: u32 = 0,
+
+    fn draw(context: *anyopaque, _: Frame, _: *scene.Scene) error{SceneFull}!Wish {
+        const hasty: *Hasty = @ptrCast(@alignCast(context));
+        hasty.draw_count += 1;
+        return .rest;
+    }
+
+    fn hear(context: *anyopaque, window: u8, outcome: Outcome) Reaction {
+        const hasty: *Hasty = @ptrCast(@alignCast(context));
+        assert(outcome == .replaced);
+        hasty.loop.close(window);
+        return .same;
+    }
+};
+
+test "loop: a window that closes when it hears of its last frame is not drawn" {
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.HeadlessWindow = undefined;
+    try window.init(&queue, .{ .geometry = wide(10), .script = &.{} });
+    var contents: [2]scene.Scene = undefined;
+    for (&contents) |*content| content.* = try .init(allocator, 4);
+    defer for (&contents) |*content| content.deinit(allocator);
+    var targets: [2]gpu.Recorder = undefined;
+    for (&targets) |*target| target.* = try .init(allocator, to_pixels(wide(10)), 4, .smallest);
+    defer for (&targets) |*target| target.deinit(allocator);
+    var loop: Harness.TestLoop = .init(.{
+        .window = &window,
+        .queue = &queue,
+        .target = &targets[0],
+        .content = &contents[0],
+        .background = .transparent,
+        .geometry = wide(10),
+    });
+    loop.open(1, .{
+        .target = &targets[1],
+        .content = &contents[1],
+        .background = .transparent,
+        .geometry = wide(10),
+    });
+    var hasty: Hasty = .{ .loop = &loop };
+    const view: View = .{ .context = &hasty, .draw = &Hasty.draw, .outcome = &Hasty.hear };
+    const part = &loop.parts[1].?;
+    try std.testing.expectEqual(.shown, try loop.draw(view, 1, part));
+    try std.testing.expect(part.frame_pending);
+    // Its last frame still waits, and a newer one would take its place.
+    try std.testing.expectEqual(.nothing, try loop.draw(view, 1, part));
+    try std.testing.expect(!loop.is_open(1));
+    try std.testing.expectEqual(1, hasty.draw_count);
+}
+
+/// It always has one shape more than there is room for.
+const Crowd = struct {
+    fn draw(_: *anyopaque, _: Frame, target: *scene.Scene) error{SceneFull}!Wish {
+        for (0..target.primitives.len + 1) |_| try target.add_rectangle(.{
+            .bounds = .{ .x = 0, .y = 0, .width = 1, .height = 1 },
+            .color = .{ .red = 1, .green = 2, .blue = 3 },
+        });
+        unreachable;
+    }
+};
+
+test "loop: a scene without room for everything shows what fits, and the app goes on" {
+    var harness: Harness = .{};
+    const allocator = std.testing.allocator;
+    harness.queue = try .init(allocator, 64);
+    defer harness.queue.deinit(allocator);
+    harness.content = try .init(allocator, 4);
+    defer harness.content.deinit(allocator);
+    harness.target = try .init(allocator, to_pixels(wide(10)), 4, .smallest);
+    defer harness.target.deinit(allocator);
+    const script: [4]platform.Moment = @splat(.{ .time_ns = 5 });
+    try harness.window.init(&harness.queue, .{ .geometry = wide(10), .script = &script });
+    var loop: Harness.TestLoop = .init(.{
+        .window = &harness.window,
+        .queue = &harness.queue,
+        .target = &harness.target,
+        .content = &harness.content,
+        .background = .transparent,
+        .geometry = wide(10),
+    });
+    try loop.run(.{ .context = &harness, .draw = &Crowd.draw });
+    try std.testing.expectEqual(4, harness.target.items().len);
+    try std.testing.expectEqual(1, harness.target.frame_count);
 }
 
 test "loop: a script that goes back in time and repeats itself does no harm" {

@@ -463,7 +463,10 @@ pub const Answers = struct {
     ) void {
         switch (property) {
             .Accessible => |name| answers.put_accessible(values, found, name),
-            .Action => put_number(values, u32, 1),
+            .Action => |name| switch (name) {
+                .version => put_number(values, u32, 1),
+                .NActions => put_number(values, i32, 1),
+            },
             .Component => put_number(values, u32, 1),
             .Application => |name| switch (name) {
                 .version, .InterfaceVersion => put_number(values, u32, 1),

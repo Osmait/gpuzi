@@ -137,6 +137,9 @@ pub fn next_frame(bytes: []const u8, at: *u64, header: *const Header) Error!?Fra
                     .code_size = undefined,
                     .data = undefined,
                 };
+                const seen = @as(u64, header.width) * header.height;
+                const all = @as(u64, frame.width) * frame.height;
+                if (all > 4 * seen + pixels_out_max) return error.Damaged;
                 const own = try take_colors(bytes, at, start[9]);
                 frame.colors = if (own.len > 0) own else header.colors;
                 if (at.* >= bytes.len) return error.Damaged;
@@ -160,6 +163,9 @@ pub fn next_frame(bytes: []const u8, at: *u64, header: *const Header) Error!?Fra
 }
 
 const codes_max = 4_096;
+/// A frame may go out of the canvas, as in some real files. But each of its pixels takes time, also
+/// those that nobody sees.
+const pixels_out_max = 1 << 16;
 
 /// Over the canvas, which has the size of the header: red, green, blue and alpha.
 pub fn paint(frame: *const Frame, header: *const Header, canvas: []u8) Error!void {
@@ -290,3 +296,31 @@ const Painter = struct {
         }
     }
 };
+
+/// A canvas of two by two, and one frame of the size that is asked. Its data is of two pixels.
+fn test_file(width: u16, height: u16) [35]u8 {
+    var file = ("GIF89a" ++ "\x02\x00\x02\x00\x80\x00\x00" ++ "\x00\x00\x00\xff\xff\xff" ++
+        ",\x00\x00\x00\x00\x00\x00\x00\x00\x00" ++ "\x02\x02\x4c\x01\x00" ++ ";").*;
+    std.mem.writeInt(u16, file[24..26], width, .little);
+    std.mem.writeInt(u16, file[26..28], height, .little);
+    return file;
+}
+
+test "gif: a frame may leave its canvas, and not by so much that it only takes time" {
+    const cases = [_]struct { u16, u16, bool }{
+        .{ 2, 1, true },      .{ 40, 30, true },          .{ 256, 256, true },
+        .{ 257, 257, false }, .{ 65_535, 65_535, false },
+    };
+    for (cases) |case| {
+        const file = test_file(case[0], case[1]);
+        const header = try read_header(&file);
+        var at = header.start;
+        if (!case[2]) {
+            try std.testing.expectError(error.Damaged, next_frame(&file, &at, &header));
+            continue;
+        }
+        const frame = (try next_frame(&file, &at, &header)).?;
+        try std.testing.expectEqual(case[0], frame.width);
+        try std.testing.expectEqual(null, try next_frame(&file, &at, &header));
+    }
+}

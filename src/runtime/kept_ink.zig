@@ -51,6 +51,8 @@ pub const KeptInk = struct {
     /// `start` saw that the first ones and the last ones did not change.
     head: u32 = 0,
     tail_first: u32 = 0,
+    /// Images and drawings of this frame that became more shapes than there was room for.
+    left_out_count: u32 = 0,
 
     pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!KeptInk {
         const sources = try allocator.alloc(scene.Primitive, capacity);
@@ -108,6 +110,7 @@ pub const KeptInk = struct {
             is_same(&kept.sources[kept.at(old - 1 - tail)], &source[new - 1 - tail])) tail += 1;
         kept.head = head;
         kept.tail_first = new - tail;
+        kept.left_out_count = 0;
         if (new == old) return;
         kept.move_gap(old - tail);
         kept.gap = new - tail;
@@ -150,7 +153,7 @@ pub const KeptInk = struct {
                     painter.glyphs.use_again(kept.uses[index]),
             };
             if (!is_known) {
-                try kept.paint_again(painter, primitive, index, target);
+                try kept.paint_again(painter, primitive, number, target);
             } else if (state != .nothing) try add(target, &kept.painted[index]);
         }
     }
@@ -164,15 +167,17 @@ pub const KeptInk = struct {
         kept: *KeptInk,
         painter: anytype,
         primitive: *const scene.Primitive,
-        index: usize,
+        number: usize,
         target: *scene.Scene,
     ) error{SceneFull}!void {
+        const index = kept.at(number);
         kept.sources[index] = primitive.*;
         kept.states[index] = .always_again;
         const before = target.count;
         const state: State = switch (primitive.kind) {
-            .named_image => return painter.image(primitive.*, target),
-            .named_drawing => return painter.drawing(primitive.*, target),
+            .named_image, .named_drawing => {
+                return kept.paint_many(painter, primitive, number, target);
+            },
             .named_glyph => switch (painter.glyph(primitive.*)) {
                 .missing => return,
                 .nothing => .nothing,
@@ -191,6 +196,31 @@ pub const KeptInk = struct {
         };
         if (state != .nothing) kept.painted[index] = target.primitives[before];
         kept.states[index] = state;
+    }
+
+    /// One that becomes as many shapes as this screen asks for. When they do not fit it is left
+    /// out, and everything after it keeps its place: one shape for each (ADR 0086).
+    fn paint_many(
+        kept: *KeptInk,
+        painter: anytype,
+        primitive: *const scene.Primitive,
+        number: usize,
+        target: *scene.Scene,
+    ) void {
+        const room = target.primitives;
+        const before = target.count;
+        target.primitives = room[0..@max(before, room.len -| (kept.count - 1 - number))];
+        defer target.primitives = room;
+        const result = if (primitive.kind == .named_image)
+            painter.image(primitive.*, target)
+        else
+            painter.drawing(primitive.*, target);
+        result catch |failure| switch (failure) {
+            error.SceneFull => {
+                target.count = before;
+                kept.left_out_count += 1;
+            },
+        };
     }
 };
 

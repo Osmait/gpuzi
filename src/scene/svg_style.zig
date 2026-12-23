@@ -81,20 +81,41 @@ pub const Style = struct {
 
     /// Of a tag inside of what has the style `outer`: its attributes, then the rules of the sheet,
     /// and then its attribute `style`.
-    pub fn of(tag: Tag, outer: *const Style, sheet: *const Sheet, view: View) Error!Style {
+    pub fn of(tag: Tag, outer: *const Style, sheet: *Sheet, view: View) Error!Style {
         var style = outer.*;
         style.own = .{};
         var attributes: text.Attributes = .{ .bytes = tag.attributes };
         while (try attributes.next()) |attribute| {
-            style.set(attribute.name, attribute.value, outer, view);
+            const property = names.get(attribute.name) orelse continue;
+            _ = style.set(property, attribute.value, outer, view);
         }
         try sheet.apply(tag, &style, outer, view);
-        if (tag.get("style")) |value| style.set_all(value, outer, view);
+        if (tag.get("style")) |value| style.set_all(value, outer, view, null);
         return style;
     }
 
-    /// Declarations separated by semicolons.
-    fn set_all(style: *Style, value: []const u8, outer: *const Style, view: View) void {
+    /// How much the rule weighs that said each property last. The ones of the arrows are one.
+    const Said = struct {
+        weights: [std.enums.values(Property).len]u64 = @splat(0),
+
+        fn weight(said: *Said, property: Property) *u64 {
+            return &said.weights[
+                @backingInt(switch (property) {
+                    .@"marker-start", .@"marker-mid", .@"marker-end" => .marker,
+                    else => property,
+                })
+            ];
+        }
+    };
+
+    /// Declarations separated by semicolons. With a `rule`, only what no heavier one said.
+    fn set_all(
+        style: *Style,
+        value: []const u8,
+        outer: *const Style,
+        view: View,
+        rule: ?struct { weight: u64, said: *Said },
+    ) void {
         var declarations = std.mem.splitScalar(u8, value, ';');
         while (declarations.next()) |declaration| {
             const colon = std.mem.indexOfScalar(u8, declaration, ':') orelse continue;
@@ -104,7 +125,11 @@ pub const Style = struct {
             // As an attribute this one is read with the place of the tag, and here it is not.
             const moves = std.mem.eql(u8, name, "transform") and !std.mem.eql(u8, wanted, "none");
             if (moves) style.own.is_beyond = true;
-            style.set(name, wanted, outer, view);
+            const property = names.get(name) orelse continue;
+            const heaviest = if (rule) |heavy| heavy.said.weight(property) else null;
+            if (heaviest) |weight| if (weight.* > rule.?.weight) continue;
+            if (!style.set(property, wanted, outer, view)) continue;
+            if (heaviest) |weight| weight.* = rule.?.weight;
         }
     }
 
@@ -146,48 +171,47 @@ pub const Style = struct {
         break :pairs pairs;
     });
 
-    /// A value that is not understood leaves what there was, as style sheets ask.
+    /// A value that is not understood leaves what there was, as style sheets ask, and then this
+    /// is false.
     fn set(
         style: *Style,
-        name: []const u8,
+        property: Property,
         raw: []const u8,
         outer: *const Style,
         view: View,
-    ) void {
-        const property = names.get(name) orelse return;
+    ) bool {
         const value = text.trim(raw);
-        if (std.mem.eql(u8, value, "inherit")) return style.inherit(property, outer);
+        if (std.mem.eql(u8, value, "inherit")) {
+            style.inherit(property, outer);
+            return true;
+        }
         const is_none = std.mem.eql(u8, value, "none");
         switch (property) {
-            .fill => if (parse_paint(value)) |paint| {
-                style.fill = paint;
+            .fill => return set_paint(&style.fill, value),
+            .stroke => return set_paint(&style.stroke, value),
+            .@"stop-color" => return set_paint(&style.own.stop_color, value),
+            .color => style.color = parse_color(value) orelse return false,
+            .@"fill-opacity" => return set_part(&style.fill_opacity, value),
+            .@"stroke-opacity" => return set_part(&style.stroke_opacity, value),
+            .@"stop-opacity" => return set_part(&style.own.stop_opacity, value),
+            .opacity => return set_part(&style.own.opacity, value),
+            .@"fill-rule" => return set_word(Rule, &style.fill_rule, value),
+            .@"clip-rule" => return set_word(Rule, &style.clip_rule, value),
+            .@"stroke-linecap" => return set_word(Cap, &style.cap, value),
+            .@"stroke-linejoin" => return set_word(Join, &style.join, value),
+            .@"stroke-width" => {
+                const width = text.length_of(value, view.diagonal()) orelse return false;
+                if (!(width >= 0)) return false;
+                style.stroke_width = width;
             },
-            .stroke => if (parse_paint(value)) |paint| {
-                style.stroke = paint;
-            },
-            .@"stop-color" => if (parse_paint(value)) |paint| {
-                style.own.stop_color = paint;
-            },
-            .color => if (parse_color(value)) |color| {
-                style.color = color;
-            },
-            .@"fill-opacity" => set_part(&style.fill_opacity, value),
-            .@"stroke-opacity" => set_part(&style.stroke_opacity, value),
-            .@"stop-opacity" => set_part(&style.own.stop_opacity, value),
-            .opacity => set_part(&style.own.opacity, value),
-            .@"fill-rule" => set_word(Rule, &style.fill_rule, value),
-            .@"clip-rule" => set_word(Rule, &style.clip_rule, value),
-            .@"stroke-linecap" => set_word(Cap, &style.cap, value),
-            .@"stroke-linejoin" => set_word(Join, &style.join, value),
-            .@"stroke-width" => if (text.length_of(value, view.diagonal())) |width| {
-                if (width >= 0) style.stroke_width = width;
-            },
-            .@"stroke-miterlimit" => if (text.length_of(value, 1)) |limit| {
-                if (limit >= 1) style.miter = limit;
+            .@"stroke-miterlimit" => {
+                const limit = text.length_of(value, 1) orelse return false;
+                if (!(limit >= 1)) return false;
+                style.miter = limit;
             },
             .@"stroke-dasharray" => style.dash = if (is_none) "" else value,
-            .@"stroke-dashoffset" => if (text.length_of(value, view.diagonal())) |offset| {
-                style.dash_offset = offset;
+            .@"stroke-dashoffset" => {
+                style.dash_offset = text.length_of(value, view.diagonal()) orelse return false;
             },
             .visibility => style.is_visible = std.mem.eql(u8, value, "visible"),
             .display => style.own.is_shown = !is_none,
@@ -203,6 +227,7 @@ pub const Style = struct {
                 style.own.is_beyond = true;
             },
         }
+        return true;
     }
 
     fn set_clip(style: *Style, value: []const u8, is_none: bool) void {
@@ -247,12 +272,19 @@ pub const Style = struct {
     }
 };
 
-fn set_part(part: *f32, value: []const u8) void {
-    part.* = std.math.clamp(text.length_of(value, 1) orelse return, 0, 1);
+fn set_paint(paint: *Paint, value: []const u8) bool {
+    paint.* = parse_paint(value) orelse return false;
+    return true;
 }
 
-fn set_word(comptime Word: type, word: *Word, value: []const u8) void {
-    word.* = std.meta.stringToEnum(Word, value) orelse return;
+fn set_part(part: *f32, value: []const u8) bool {
+    part.* = std.math.clamp(text.length_of(value, 1) orelse return false, 0, 1);
+    return true;
+}
+
+fn set_word(comptime Word: type, word: *Word, value: []const u8) bool {
+    word.* = std.meta.stringToEnum(Word, value) orelse return false;
+    return true;
 }
 
 fn is_before(value: []const u8, first: []const u8, second: []const u8) bool {
@@ -354,6 +386,8 @@ fn from_hue(hue: f32, saturation: f32, light: f32, alpha: f32) [4]f32 {
 pub const Sheet = struct {
     sheets: [sheets_max][]const u8 = undefined,
     count: u32 = 0,
+    /// How many more bytes of rules may be read, for all the tags together.
+    bytes_left: u64 = 32 << 20,
 
     const sheets_max = 8;
 
@@ -365,35 +399,43 @@ pub const Sheet = struct {
         sheet.count += 1;
     }
 
-    /// The rules that speak of this tag, from the one that weighs the least.
+    /// The rules that speak of this tag. All of them are read once, and the last one of those that
+    /// weigh the most says each property.
     fn apply(
-        sheet: *const Sheet,
+        sheet: *Sheet,
         tag: Tag,
         style: *Style,
         outer: *const Style,
         view: View,
     ) Error!void {
         if (sheet.count == 0) return;
-        var last: u64 = 0;
-        while (true) {
-            var lightest: ?struct { weight: u64, body: []const u8 } = null;
-            var order: u32 = 1;
-            for (sheet.sheets[0..sheet.count]) |bytes| {
-                var rules: Rules = .{ .bytes = bytes };
-                while (try rules.next()) |rule| : (order += 1) {
-                    const heavy = try weight_of(rule.selectors, tag) orelse continue;
-                    const weight = @as(u64, heavy) << 32 | order;
-                    if (weight <= last) continue;
-                    if (lightest) |found| if (weight > found.weight) continue;
-                    lightest = .{ .weight = weight, .body = rule.body };
-                }
+        const named: Named = .{
+            .name = tag.name,
+            .id = tag.get("id"),
+            .classes = tag.get("class") orelse "",
+        };
+        // Each class that a rule names is looked for in all the ones of the tag.
+        const times = 1 + named.classes.len / 64;
+        var said: Style.Said = .{};
+        var order: u32 = 1;
+        for (sheet.sheets[0..sheet.count]) |bytes| {
+            const cost = @as(u64, bytes.len) * times;
+            if (cost > sheet.bytes_left) return error.TooLarge;
+            sheet.bytes_left -= cost;
+            var rules: Rules = .{ .bytes = bytes };
+            while (try rules.next()) |rule| : (order += 1) {
+                const heavy = try weight_of(rule.selectors, &named) orelse continue;
+                style.set_all(rule.body, outer, view, .{
+                    .weight = @as(u64, heavy) << 32 | order,
+                    .said = &said,
+                });
             }
-            const found = lightest orelse return;
-            style.set_all(found.body, outer, view);
-            last = found.weight;
         }
     }
 };
+
+/// What a selector may ask of a tag.
+const Named = struct { name: []const u8, id: ?[]const u8, classes: []const u8 };
 
 const Rules = struct {
     bytes: []const u8,
@@ -458,7 +500,7 @@ const Rules = struct {
 };
 
 /// Of the heaviest selector of a list that speaks of the tag. Null when none does.
-fn weight_of(selectors: []const u8, tag: Tag) Error!?u32 {
+fn weight_of(selectors: []const u8, tag: *const Named) Error!?u32 {
     var heaviest: ?u32 = null;
     var each = std.mem.splitScalar(u8, selectors, ',');
     while (each.next()) |raw| {
@@ -470,36 +512,42 @@ fn weight_of(selectors: []const u8, tag: Tag) Error!?u32 {
 
 /// A name, classes and an identifier, all of the same tag. What asks for the tags around it is
 /// refused: leaving it out would draw something else.
-fn weight_of_one(selector: []const u8, tag: Tag) Error!?u32 {
+fn weight_of_one(selector: []const u8, tag: *const Named) Error!?u32 {
     if (selector.len == 0) return error.Damaged;
     if (std.mem.indexOfAny(u8, selector, " \t\r\n>+~[") != null) return error.Unsupported;
     // Such as `:hover`: never, in a picture.
     if (std.mem.indexOfScalar(u8, selector, ':') != null) return null;
-    var weight: u32 = 0;
+    // Apart, so that no number of the ones that weigh less is worth one that weighs more.
+    var names: u32 = 0;
+    var classes: u32 = 0;
+    var ids: u32 = 0;
     var at: usize = std.mem.indexOfAny(u8, selector, ".#") orelse selector.len;
     const name = selector[0..at];
     if (name.len > 0 and !std.mem.eql(u8, name, "*")) {
         if (!std.mem.eql(u8, name, tag.name)) return null;
-        weight += 1;
+        names = 1;
     }
     while (at < selector.len) {
         const end = std.mem.indexOfAnyPos(u8, selector, at + 1, ".#") orelse selector.len;
         const wanted = selector[at + 1 .. end];
         if (selector[at] == '#') {
-            if (!std.mem.eql(u8, tag.get("id") orelse return null, wanted)) return null;
-            weight += 1 << 20;
+            if (!std.mem.eql(u8, tag.id orelse return null, wanted)) return null;
+            ids = @min(ids + 1, same_max);
         } else {
-            if (!has_class(tag, wanted)) return null;
-            weight += 1 << 10;
+            if (!has_class(tag.classes, wanted)) return null;
+            classes = @min(classes + 1, same_max);
         }
         at = end;
     }
-    return weight;
+    return ids << 20 | classes << 10 | names;
 }
 
-fn has_class(tag: Tag, wanted: []const u8) bool {
-    var classes = std.mem.tokenizeAny(u8, tag.get("class") orelse return false, " \t\r\n");
-    while (classes.next()) |class| if (std.mem.eql(u8, class, wanted)) return true;
+/// The same class or identifier many times weighs no more than this many.
+const same_max = 1_023;
+
+fn has_class(classes: []const u8, wanted: []const u8) bool {
+    var each = std.mem.tokenizeAny(u8, classes, " \t\r\n");
+    while (each.next()) |class| if (std.mem.eql(u8, class, wanted)) return true;
     return false;
 }
 
@@ -707,6 +755,38 @@ test "svg_style: what weighs more wins, and what is not said comes from outside"
     const named = try test_style(sheet, "<path id='b' class='a c' opacity='inherit'/>");
     try std.testing.expectEqual(Color{ 0, 255, 0, 255 }, named.fill.color);
     try std.testing.expectEqual(0.5, named.own.opacity);
+}
+
+const TestText = struct {
+    room: [9 << 10]u8 = undefined,
+    used: u32 = 0,
+
+    fn add(all: *TestText, piece: []const u8, times: u32) void {
+        for (0..times) |_| {
+            @memcpy(all.room[all.used..][0..piece.len], piece);
+            all.used += @intCast(piece.len);
+        }
+    }
+};
+
+test "svg_style: an identifier weighs more than any number of classes, however many there are" {
+    const tag = "<path id='b' class='a'/>";
+    var sheet: TestText = .{};
+    sheet.add(".a", 1_024);
+    sheet.add("{fill:red;stroke:red}#b{fill:lime}", 1);
+    sheet.add(".a", 1_024);
+    sheet.add("{fill:blue}", 1);
+    const style = try test_style(sheet.room[0..sheet.used], tag);
+    try std.testing.expectEqual(Color{ 0, 255, 0, 255 }, style.fill.color);
+    try std.testing.expectEqual(Color{ 255, 0, 0, 255 }, style.stroke.color);
+    sheet.used = 0;
+    sheet.add("#b", 4_096);
+    sheet.add("{fill:red}", 1);
+    const many = try test_style(sheet.room[0..sheet.used], tag);
+    try std.testing.expectEqual(Color{ 255, 0, 0, 255 }, many.fill.color);
+    // What is not understood leaves what a lighter rule said, also when that one comes later.
+    const wrong = try test_style("#b{fill:nothing}.a{fill:lime}", tag);
+    try std.testing.expectEqual(Color{ 0, 255, 0, 255 }, wrong.fill.color);
 }
 
 test "svg_style: what is not drawn here is told, and what is not understood is left" {

@@ -49,6 +49,7 @@ pub fn every_file(arena: std.mem.Allocator) !Counts {
         .pixels = try arena.alloc(u8, side_max * side_max * 4 + 1),
     };
     try refusals(&room);
+    try too_much(arena, &room);
     var counts: Counts = .{};
     for (samples, 0..) |sample, seed| {
         try room.take(sample.bytes);
@@ -153,6 +154,49 @@ fn refusals(room: *const Room) !void {
         return error.ReadWhatIsNotDrawn;
     }
 }
+
+/// Small files that would take seconds, each one for another reason.
+fn too_much(arena: std.mem.Allocator, room: *const Room) !void {
+    const start = "<svg width='9' height='9'>";
+    const Part = struct { []const u8, u32 };
+    const files = [_][]const Part{
+        // Rules times tags.
+        &.{ .{ start ++ "<style>", 1 }, .{ "*{}", 60_000 }, .{ "</style>", 1 }, .{ "<g/>", 900 } },
+        // The same class many times, in the tag and in the rule.
+        &.{
+            .{ start ++ "<style>", 1 }, .{ ".a", 20_000 }, .{ "{}</style><g class='", 1 },
+            .{ "b ", 60_000 },          .{ "a'/>", 1 },
+        },
+        // Names that share a place in the table, each one behind the one before.
+        &.{
+            .{ start, 1 },        .{ clash_tags, 1 },      .{ "<!---->", 30_000 },
+            .{ clash_uses, 100 }, .{ "<g id='b72'/>", 1 },
+        },
+        // Dashes that are few in each line and many in all.
+        &.{ .{ start, 1 }, .{
+            "<path d='M0 0L9 9' stroke='red' stroke-dasharray='.002'/>",
+            100,
+        } },
+        &.{ .{ start, 1 }, .{ "<path d='M0 0h9v9H0z'/>", 500 } },
+        &.{ .{ start, 1 }, .{ "<g opacity='.5'/>", 2_000 } },
+    };
+    for (files, 0..) |parts, index| {
+        var file: std.Io.Writer.Allocating = .init(arena);
+        for (parts) |part| try file.writer.splatBytesAll(part[0], part[1]);
+        try file.writer.writeAll("</svg>");
+        room.take(file.written()) catch |failure| {
+            if (failure == error.TooLarge) continue;
+            std.debug.print("images: {t} for the large file {d}\n", .{ failure, index });
+            return error.RefusedForAnotherReason;
+        };
+        std.debug.print("images: the large file {d} was read\n", .{index});
+        return error.ReadWhatIsNotDrawn;
+    }
+}
+
+/// Two names with the same place, found once by trying. The second one is after everything.
+const clash_tags = "<g id='a'/>";
+const clash_uses = "<use href='#b72'/>";
 
 /// One group more than there are layers.
 const faded = text: {

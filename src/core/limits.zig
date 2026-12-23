@@ -66,7 +66,8 @@ pub const Pool = enum {
 };
 
 /// Why there is no new frame. The previous one stays, and nothing is tried again until something
-/// changes.
+/// changes. Only when the images and drawings of a frame become more `primitives` than the scene of
+/// its window holds there is a frame, without those that did not fit (ADR 0086).
 pub const Refusal = struct {
     /// The view that no longer fitted, which is not always the one that takes most.
     view: stdx.Handle,

@@ -66,6 +66,7 @@ reached through another name. The reviewer still looks for those.
 | A handle to a destroyed entity | `null`: it is normal |
 | Compositor, fonts, files, clipboard, GPU | An error |
 | A budget ran out | Keep the previous frame |
+| A drawing has no room at the scale of a screen | Leave it out, and say so once (ADR 0086) |
 
 No external input may cause a panic by itself.
 

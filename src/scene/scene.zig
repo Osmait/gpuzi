@@ -728,6 +728,7 @@ test {
     _ = photo;
     _ = Movie;
     _ = @import("exif.zig");
+    _ = @import("gif.zig");
     _ = @import("photo_target.zig");
     _ = @import("webp.zig");
     _ = @import("jpeg_transform.zig");

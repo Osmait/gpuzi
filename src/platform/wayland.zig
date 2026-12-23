@@ -110,6 +110,9 @@ pub const WaylandWindow = struct {
         window.registry.?.setListener(*WaylandWindow, on_registry, window);
         if (display.roundtrip() != .SUCCESS) return error.ConnectionLost;
         try window.check_memory();
+        // One for the app, also when its first window is a layer: the others and the popups come
+        // from it. An app that does not answer its pings looks as if it hung.
+        if (window.wm_base) |wm_base| wm_base.setListener(*WaylandWindow, on_wm_base, window);
         try window.open_surface(0, options);
         try window.init_person(options.clipboard);
         try window.wait_configured(0);
@@ -548,10 +551,6 @@ const WindowSurface = struct {
 
     fn init_toplevel(surface: *WindowSurface, options: WaylandWindow.Options) !void {
         const wm_base = surface.owner.wm_base orelse return error.XdgShellMissing;
-        // The shell is one for the app, and so is who answers its pings.
-        if (surface.index == 0) {
-            wm_base.setListener(*WaylandWindow, WaylandWindow.on_wm_base, surface.owner);
-        }
         surface.xdg_surface = try wm_base.getXdgSurface(surface.surface);
         surface.xdg_surface.?.setListener(*WindowSurface, on_xdg_surface, surface);
         surface.toplevel = try surface.xdg_surface.?.getToplevel();
