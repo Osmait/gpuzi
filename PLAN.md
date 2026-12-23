@@ -494,6 +494,11 @@ What phase 10 left (ADR 0062). It comes before the tuning of the rest.
 - **Profiles of color [V3].** A photo that says how its colors are measured is seen with the right ones.
 - **A long text [V4]** of 2,000 lines answers to each letter in less than 1 ms. It took 20.
 
+And before the API is stable (ADR 0081):
+
+- **An interface for other systems [V5].** What is only of Linux has a place of its own in the API, so that
+  Windows and macOS can come after 1.0 without breaking an app.
+
 ## 8. Open source project
 
 - **License: Apache 2.0**, like GPUI and TigerBeetle [R1].
