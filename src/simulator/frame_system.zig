@@ -664,7 +664,7 @@ pub const FrameSystem = struct {
             .drawings => .{ .refused_drawings, false },
             .drawing_words => .{ .refused_drawing_words, false },
             // `check_full` refused it already.
-            .scrolls => unreachable,
+            .scrolls, .drawing_sheet => unreachable,
             .view_depth => .{ .refused_view_depth, false },
             .views => .{ .refused_views, false },
             .nodes => .{ .refused_nodes, false },

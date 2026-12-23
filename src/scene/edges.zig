@@ -27,7 +27,6 @@ pub const Line = struct {
     dashes: []const u32 = &.{},
 };
 
-const pieces_max = 256;
 /// A line that asks for more dashes than this goes on without them, or a tiny one along a huge line
 /// would never end.
 const cuts_max = 16_384;
@@ -89,7 +88,7 @@ pub fn Edges(comptime Sink: type) type {
                         const c = place.apply(cursor.point());
                         const d = place.apply(cursor.point());
                         const from = at;
-                        const count = pieces(from, b, c, d, edges.tolerance);
+                        const count = path.pieces(from, b, c, d, edges.tolerance);
                         for (1..count + 1) |index| {
                             const t = ratio(index, count);
                             const to = if (index == count) d else path.point_of(from, b, c, d, t);
@@ -283,7 +282,7 @@ pub fn Edges(comptime Sink: type) type {
             fn curve(stroke: *Stroke, b: Point, c: Point, d: Point) void {
                 const a = stroke.at;
                 const place = stroke.edges.matrix;
-                const count = pieces(
+                const count = path.pieces(
                     place.apply(a),
                     place.apply(b),
                     place.apply(c),
@@ -495,8 +494,7 @@ pub fn Edges(comptime Sink: type) type {
 
             fn arc(stroke: *const Stroke, at: Point, a: Point, b: Point, angle: f32) void {
                 const radius = stroke.half * stroke.stretch;
-                const step = 2 * std.math.acos(1 - @min(1, stroke.edges.tolerance / radius));
-                const count = std.math.clamp(@ceil(angle / step), 1, 64);
+                const count = arc_edges(radius, stroke.edges.tolerance, angle);
                 const sin = -@sin(angle / count);
                 const cos = @cos(angle / count);
                 var side = a;
@@ -523,12 +521,10 @@ fn ratio(index: usize, count: u32) f32 {
     return @as(f32, @floatFromInt(index)) / @as(f32, @floatFromInt(count));
 }
 
-/// In how many lines a curve is drawn, from how far its points pull it.
-fn pieces(a: Point, b: Point, c: Point, d: Point, tolerance: f32) u32 {
-    const first = std.math.hypot(a.x - 2 * b.x + c.x, a.y - 2 * b.y + c.y);
-    const second = std.math.hypot(b.x - 2 * c.x + d.x, b.y - 2 * c.y + d.y);
-    const count = @sqrt(@max(first, second) * 6 / (8 * tolerance));
-    return @intFromFloat(std.math.clamp(@ceil(count), 1, pieces_max));
+/// In how many edges a part of a circle is drawn.
+pub fn arc_edges(radius: f32, tolerance: f32, angle: f32) f32 {
+    const step = 2 * std.math.acos(1 - @min(1, tolerance / radius));
+    return std.math.clamp(@ceil(angle / step), 1, 64);
 }
 
 fn plus(a: Point, b: Point) Point {

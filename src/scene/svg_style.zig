@@ -382,14 +382,36 @@ fn from_hue(hue: f32, saturation: f32, light: f32, alpha: f32) [4]f32 {
     return parts;
 }
 
-/// The style sheets inside of a file.
+/// The style sheets inside of a file. Their selectors are read once and kept by what they ask for,
+/// so that a tag only looks at those that may speak of it.
 pub const Sheet = struct {
     sheets: [sheets_max][]const u8 = undefined,
     count: u32 = 0,
-    /// How many more bytes of rules may be read, for all the tags together.
+    /// How much more may be done for all the tags together, in bytes of rules that are read.
     bytes_left: u64 = 32 << 20,
+    state: enum { unread, kept, too_many } = .unread,
+    selectors: [selectors_max]Selector = undefined,
+    selector_count: u16 = 0,
+    /// For the hash of what a selector asks for, one more than the last one of its list.
+    lists: [lists_count]u16 = @splat(0),
 
     const sheets_max = 8;
+    /// With more, all the rules are read again for each tag.
+    const selectors_max = 1_024;
+    const lists_count = 256;
+    /// Looking at a selector and at what it says takes as long as reading this many bytes.
+    const bytes_per_selector = 64;
+
+    const Selector = struct {
+        text: []const u8,
+        body: []const u8,
+        /// Of one thing that the tag needs to have.
+        hash: u32,
+        /// Of its rule. Of two that weigh the same, the last one wins.
+        order: u32,
+        /// One more than the next one of the list. Zero at the end.
+        next: u16,
+    };
 
     /// `tag` was just read, and it is a `style`.
     pub fn add(sheet: *Sheet, tags: *const text.Tags, tag: Tag) Error!void {
@@ -399,8 +421,8 @@ pub const Sheet = struct {
         sheet.count += 1;
     }
 
-    /// The rules that speak of this tag. All of them are read once, and the last one of those that
-    /// weigh the most says each property.
+    /// The rules that speak of this tag. The last one of those that weigh the most says each
+    /// property.
     fn apply(
         sheet: *Sheet,
         tag: Tag,
@@ -409,30 +431,140 @@ pub const Sheet = struct {
         view: View,
     ) Error!void {
         if (sheet.count == 0) return;
+        if (sheet.state == .unread) try sheet.read();
         const named: Named = .{
             .name = tag.name,
             .id = tag.get("id"),
             .classes = tag.get("class") orelse "",
         };
-        // Each class that a rule names is looked for in all the ones of the tag.
-        const times = 1 + named.classes.len / 64;
         var said: Style.Said = .{};
+        var target: Target = .{
+            .named = &named,
+            .style = style,
+            .outer = outer,
+            .view = view,
+            .said = &said,
+        };
+        if (sheet.state == .too_many) return sheet.apply_all(&target);
+        try sheet.apply_list(hash_of(.any, ""), &target);
+        try sheet.apply_list(hash_of(.name, named.name), &target);
+        if (named.id) |id| try sheet.apply_list(hash_of(.id, id), &target);
+        var classes = std.mem.tokenizeAny(u8, named.classes, " \t\r\n");
+        while (classes.next()) |class| try sheet.apply_list(hash_of(.class, class), &target);
+    }
+
+    const Target = struct {
+        named: *const Named,
+        style: *Style,
+        outer: *const Style,
+        view: View,
+        said: *Style.Said,
+
+        fn set(target: *Target, weight: u32, order: u32, body: []const u8) void {
+            target.style.set_all(body, target.outer, target.view, .{
+                .weight = @as(u64, weight) << 32 | order,
+                .said = target.said,
+            });
+        }
+    };
+
+    fn spend(sheet: *Sheet, bytes: u64) Error!void {
+        if (bytes > sheet.bytes_left) return error.TooLarge;
+        sheet.bytes_left -= bytes;
+    }
+
+    /// Each class that a selector names is looked for in all the ones of the tag, letter by letter.
+    fn times_of(named: *const Named) u64 {
+        return 1 + named.classes.len / 8;
+    }
+
+    fn apply_list(sheet: *Sheet, hash: u32, target: *Target) Error!void {
+        var next = sheet.lists[hash % lists_count];
+        while (next != 0) {
+            const selector = &sheet.selectors[next - 1];
+            next = selector.next;
+            try sheet.spend(1);
+            if (selector.hash != hash) continue;
+            const cost = selector.text.len * times_of(target.named) + selector.body.len;
+            try sheet.spend(bytes_per_selector + cost);
+            const weight = try weight_of_one(selector.text, target.named) orelse continue;
+            target.set(weight, selector.order, selector.body);
+        }
+    }
+
+    fn apply_all(sheet: *Sheet, target: *Target) Error!void {
         var order: u32 = 1;
         for (sheet.sheets[0..sheet.count]) |bytes| {
-            const cost = @as(u64, bytes.len) * times;
-            if (cost > sheet.bytes_left) return error.TooLarge;
-            sheet.bytes_left -= cost;
+            try sheet.spend(bytes.len * times_of(target.named));
             var rules: Rules = .{ .bytes = bytes };
             while (try rules.next()) |rule| : (order += 1) {
-                const heavy = try weight_of(rule.selectors, &named) orelse continue;
-                style.set_all(rule.body, outer, view, .{
-                    .weight = @as(u64, heavy) << 32 | order,
-                    .said = &said,
-                });
+                const weight = try weight_of(rule.selectors, target.named) orelse continue;
+                target.set(weight, order, rule.body);
             }
         }
     }
+
+    fn read(sheet: *Sheet) Error!void {
+        var order: u32 = 1;
+        for (sheet.sheets[0..sheet.count]) |bytes| {
+            try sheet.spend(bytes.len);
+            var rules: Rules = .{ .bytes = bytes };
+            while (try rules.next()) |rule| : (order += 1) {
+                var each = std.mem.splitScalar(u8, rule.selectors, ',');
+                while (each.next()) |raw| {
+                    const selector = text.trim(raw);
+                    const hash = try hash_of_selector(selector) orelse continue;
+                    if (sheet.selector_count == selectors_max) {
+                        sheet.state = .too_many;
+                        return;
+                    }
+                    const list = &sheet.lists[hash % lists_count];
+                    sheet.selectors[sheet.selector_count] = .{
+                        .text = selector,
+                        .body = rule.body,
+                        .hash = hash,
+                        .order = order,
+                        .next = list.*,
+                    };
+                    sheet.selector_count += 1;
+                    list.* = sheet.selector_count;
+                }
+            }
+        }
+        sheet.state = .kept;
+    }
 };
+
+const Asked = enum(u8) { any, name, class, id };
+
+fn hash_of(asked: Asked, name: []const u8) u32 {
+    var hash: std.hash.Fnv1a_32 = .init();
+    hash.update(&.{@backingInt(asked)});
+    hash.update(name);
+    return hash.final();
+}
+
+/// Of what few tags have: its identifier, or else its first class, or else its name. Null when it
+/// speaks of no tag.
+fn hash_of_selector(selector: []const u8) Error!?u32 {
+    if (!try may_match(selector)) return null;
+    const start = std.mem.indexOfAny(u8, selector, ".#") orelse selector.len;
+    const id = std.mem.indexOfScalar(u8, selector, '#');
+    if (id orelse std.mem.indexOfScalar(u8, selector, '.')) |at| {
+        const end = std.mem.indexOfAnyPos(u8, selector, at + 1, ".#") orelse selector.len;
+        return hash_of(if (id == null) .class else .id, selector[at + 1 .. end]);
+    }
+    const name = selector[0..start];
+    return if (std.mem.eql(u8, name, "*")) hash_of(.any, "") else hash_of(.name, name);
+}
+
+/// What asks for the tags around it is refused: leaving it out would draw something else.
+fn may_match(selector: []const u8) Error!bool {
+    if (selector.len == 0) return error.Damaged;
+    if (std.mem.indexOfAny(u8, selector, " \t\r\n>+~[") != null) return error.Unsupported;
+    // Such as `:hover`: never, in a picture.
+    return std.mem.indexOfScalar(u8, selector, ':') == null;
+}
 
 /// What a selector may ask of a tag.
 const Named = struct { name: []const u8, id: ?[]const u8, classes: []const u8 };
@@ -510,13 +642,9 @@ fn weight_of(selectors: []const u8, tag: *const Named) Error!?u32 {
     return heaviest;
 }
 
-/// A name, classes and an identifier, all of the same tag. What asks for the tags around it is
-/// refused: leaving it out would draw something else.
+/// A name, classes and an identifier, all of the same tag.
 fn weight_of_one(selector: []const u8, tag: *const Named) Error!?u32 {
-    if (selector.len == 0) return error.Damaged;
-    if (std.mem.indexOfAny(u8, selector, " \t\r\n>+~[") != null) return error.Unsupported;
-    // Such as `:hover`: never, in a picture.
-    if (std.mem.indexOfScalar(u8, selector, ':') != null) return null;
+    if (!try may_match(selector)) return null;
     // Apart, so that no number of the ones that weigh less is worth one that weighs more.
     var names: u32 = 0;
     var classes: u32 = 0;
@@ -757,6 +885,15 @@ test "svg_style: what weighs more wins, and what is not said comes from outside"
     try std.testing.expectEqual(0.5, named.own.opacity);
 }
 
+test "svg_style: of two rules that weigh the same, the last one wins" {
+    const sheet = ".a{fill:red;stroke:lime}.b{fill:lime;fill:blue}" ++
+        "path{fill:lime}path{stroke:red}.a{opacity:.5}";
+    const style = try test_style(sheet, "<path class='b a'/>");
+    try std.testing.expectEqual(Color{ 0, 0, 255, 255 }, style.fill.color);
+    try std.testing.expectEqual(Color{ 0, 255, 0, 255 }, style.stroke.color);
+    try std.testing.expectEqual(0.5, style.own.opacity);
+}
+
 const TestText = struct {
     room: [9 << 10]u8 = undefined,
     used: u32 = 0,
@@ -805,4 +942,31 @@ test "svg_style: what is not drawn here is told, and what is not understood is l
     try std.testing.expectError(error.Unsupported, test_style("g > g {}", "<g/>"));
     for ([_][]const u8{ "g {", "g", "/*", "@media {", "{}" }) |sheet|
         try std.testing.expectError(error.Damaged, test_style(sheet, "<g/>"));
+}
+
+test "svg_style: with more selectors than are kept, a tag gets the same" {
+    const Text = struct { room: [16_384]u8 = undefined, used: u32 = 0 };
+    const rules = "*{fill:red;stroke:red}path{fill:blue}.a,.b{fill:lime;opacity:.5}" ++
+        "path.b{stroke:blue}#c.a{opacity:.25}g{fill:none}.a:hover{fill:none}";
+    var many: Text = .{};
+    for (0..1_100) |index| {
+        const rule = try std.fmt.bufPrint(many.room[many.used..], ".x{d}{{}}", .{index});
+        many.used += @intCast(rule.len);
+    }
+    @memcpy(many.room[many.used..][0..rules.len], rules);
+    many.used += rules.len;
+    for ([_][]const u8{
+        "<path/>",
+        "<g/>",
+        "<path class='a'/>",
+        "<g class=' b\ta '/>",
+        "<path id='c'/>",
+        "<rect id='c' class='a b'/>",
+        "<path class='x7 b'/>",
+        "<rect class='aa'/>",
+    }) |tag| {
+        const few = try test_style(rules, tag);
+        const all = try test_style(many.room[0..many.used], tag);
+        try std.testing.expectEqualDeep(few, all);
+    }
 }

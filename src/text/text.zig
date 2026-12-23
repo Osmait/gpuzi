@@ -27,6 +27,7 @@ pub const Letters = @import("caret.zig").Letters;
 pub const LettersStorage = @import("caret.zig").Storage;
 pub const Line = @import("lines.zig").Line;
 pub const Lines = @import("lines.zig").Lines;
+pub const Bitmap = @import("fonts.zig").Bitmap;
 pub const Measures = @import("fonts.zig").Measures;
 pub const Name = @import("glyph_store.zig").Name;
 pub const Paragraph = @import("bidi.zig").Paragraph;

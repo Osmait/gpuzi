@@ -571,6 +571,10 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             assert(count <= platform.popups_max);
             if (count == 0) part.popups_refused = false;
             if (part.popups_refused) return 0;
+            if (!part.target.can_show_popups()) {
+                try loop.window.show_popups(window, &.{});
+                return 0;
+            }
             var boxes: [platform.popups_max]platform.PopupBox = undefined;
             for (floats[0..count], boxes[0..count]) |float, *box| box.* = float.box;
             try loop.window.show_popups(window, boxes[0..count]);
@@ -595,7 +599,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         ) !bool {
             if (comptime !@hasDecl(Window, "show_popups")) return true;
             var is_whole = true;
-            const scale = @as(f32, @floatFromInt(part.geometry.scale_120)) / 120;
+            const scale_120 = part.geometry.scale_120;
+            const scale = @as(f32, @floatFromInt(scale_120)) / 120;
             for (floats, 0..) |float, index| {
                 const surface = switch (loop.window.popup_state(window, @intCast(index))) {
                     .ready => |surface| surface,
@@ -604,8 +609,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 const size = float.box.size();
                 const corner = float.box.corner();
                 const pixels: gpu.Size = .{
-                    .width = @intFromFloat(@ceil(@as(f32, @floatFromInt(size.width)) * scale)),
-                    .height = @intFromFloat(@ceil(@as(f32, @floatFromInt(size.height)) * scale)),
+                    .width = platform.Geometry.pixels_of(size.width, scale_120),
+                    .height = platform.Geometry.pixels_of(size.height, scale_120),
                 };
                 loop.window.prepare_popup(window, @intCast(index), .{
                     .width = pixels.width,

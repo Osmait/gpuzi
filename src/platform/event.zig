@@ -28,6 +28,16 @@ pub const Geometry = struct {
     /// Larger than any screen. The graphics card may allow less.
     pub const side_max = 16_384;
     pub const scale_120_max = 120 * 32;
+    /// How many parts of a scale are a whole one.
+    const scale_unit = 120;
+
+    /// How many pixels some units of the app take, to the closest one, for a window and for what
+    /// floats over it. In whole numbers: 180 units at 1.2 are 216, and as a float somewhat more.
+    /// Others choose both numbers, so their product may not fit in 32 bits.
+    pub fn pixels_of(length: u32, scale_120: u32) u32 {
+        const exact = (@as(u64, length) * scale_120 + scale_unit / 2) / scale_unit;
+        return @intCast(std.math.clamp(exact, 1, side_max));
+    }
 
     /// Null for a scale of zero, with which no length means anything. Without size is fine: there
     /// is nothing to draw on.
@@ -607,6 +617,17 @@ test "event queue: a release always fits" {
     for (1..5) |code| queue.push(0, key_event(@intCast(code), .up));
     try std.testing.expectEqual(null, queue.singles.get(.reset));
     try std.testing.expectEqual(13, queue.count);
+}
+
+test "geometry: lengths are rounded as the protocol says and never reach zero" {
+    const pixels_of = Geometry.pixels_of;
+    try std.testing.expectEqual(100, pixels_of(100, 120));
+    try std.testing.expectEqual(150, pixels_of(100, 180));
+    try std.testing.expectEqual(126, pixels_of(101, 150));
+    try std.testing.expectEqual(216, pixels_of(180, 144));
+    try std.testing.expectEqual(1, pixels_of(1, 1));
+    const most = std.math.maxInt(u32);
+    try std.testing.expectEqual(Geometry.side_max, pixels_of(most, most));
 }
 
 test "event queue: no size, no scale and no clock can break it" {

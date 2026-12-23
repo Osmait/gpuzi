@@ -30,6 +30,8 @@ fn capacity_of(limits: core.FrameLimits, pool: core.FramePool) u32 {
         .clips => scene.clip_depth_max,
         .primitives => limits.primitives,
         .hit_areas => limits.hit_areas,
+        // `Ui` tells it, and no frame is refused.
+        .drawing_sheet => 0,
     };
 }
 
@@ -49,7 +51,7 @@ pub fn check_full(full: Full, needs: model_zig.Needs, limits: core.FrameLimits) 
         .text_parts => needs.text_parts,
         .keys => @max(needs.keys, needs.marks),
         // Nothing scrolls in that app. The system `scroll` does it.
-        .scrolls => return error.RefusedWithRoom,
+        .scrolls, .drawing_sheet => return error.RefusedWithRoom,
         .paints => needs.paints,
         .grids => needs.grids,
         .drawings => needs.drawings,

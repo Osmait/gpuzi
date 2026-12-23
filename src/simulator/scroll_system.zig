@@ -76,6 +76,7 @@ pub const ScrollSystem = struct {
         "few_rows_are_described",
         "nothing_is_described_in_vain",
         "both_axes",
+        "says_where_it_is",
     };
     pub const Event = union(enum) {
         wheel: struct { y: u32, distance: i32 },
@@ -106,6 +107,8 @@ pub const ScrollSystem = struct {
         dragged_down,
         dragged_across,
         two_bars,
+        is_at_the_end,
+        row_cut_above,
     };
 
     frame: core.Frame,
@@ -116,6 +119,8 @@ pub const ScrollSystem = struct {
     /// What the user is looking at: where the list is in the window.
     list_shown: struct { top: f64 = 0, bottom: f64 = 0 } = .{},
     window_shown: f64 = 0,
+    /// How many rows the frame knows of.
+    count_shown: u32 = 0,
     described: core.Builder.Range = .{ .first = 0, .end = 0 },
     /// How tall the window or the list was then.
     described_for: f32 = 0,
@@ -279,6 +284,7 @@ pub const ScrollSystem = struct {
             },
             .show => try system.show(),
         }
+        if (system.window_shown > 0) try system.check_place();
         return @intFromFloat(system.list.offset * 8 + system.list_across.offset * 3);
     }
 
@@ -448,6 +454,7 @@ pub const ScrollSystem = struct {
         const top = page.header - system.outer.painted();
         system.list_shown = .{ .top = top, .bottom = top + page.list_height };
         system.window_shown = page.window;
+        system.count_shown = page.count;
         try system.check_rows();
         try system.check_bars();
         const enough = 2 * (system.described_for / page.row_height + 1) + 20;
@@ -505,6 +512,29 @@ pub const ScrollSystem = struct {
         const bars = @as(u32, @intFromBool(system.bar_of(false) != null)) +
             @intFromBool(system.bar_of(true) != null);
         if (index + bars != primitives.len) return error.RowsLeft;
+    }
+
+    /// What an app is told of the first row that is seen, also between two frames.
+    fn check_place(system: *ScrollSystem) !void {
+        const place = system.frame.row_place(.{ .view = handle_of(1), .key = list_key }) orelse {
+            return if (system.count_shown == 0) {} else error.NoPlace;
+        };
+        if (place.number < 0 or place.number >= system.count_shown) return error.PlaceElsewhere;
+        const height: f64 = system.page.row_height;
+        const offset = system.list.offset;
+        const doubt = 0.6 + 1e-6 * system.list.offset_max();
+        const said = height * @as(f64, @floatFromInt(place.number)) + place.hidden;
+        if (@abs(said - offset) > doubt) return error.PlaceElsewhere;
+        // Right after `reveal_row` it may be past the rows of the last frame.
+        const is_last = place.number == system.count_shown - 1;
+        if (place.hidden < 0) return error.PlaceElsewhere;
+        if (place.hidden > height and !is_last) return error.PlaceElsewhere;
+        if (place.hidden > 1) system.note(.row_cut_above);
+        const left = system.list.offset_max() - offset;
+        // Half a pixel is as good as nothing, and there a rounding decides.
+        if (@abs(left - 0.5) < 0.1) return;
+        if (place.is_at_end != (left < 0.5)) return error.PlaceForgetsTheEnd;
+        if (place.is_at_end) system.note(.is_at_the_end);
     }
 
     /// After every row, the one that goes down first.

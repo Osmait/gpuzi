@@ -629,6 +629,14 @@ pub const Slider = struct {
         slider.* = undefined;
     }
 
+    /// What is shown. The app may say a first value that is not between the ends, or none.
+    fn shown(slider: *const Slider) f32 {
+        const state = &slider.state;
+        if (state.min >= state.max) return state.value;
+        if (!std.math.isFinite(state.value)) return state.min;
+        return std.math.clamp(state.value, state.min, state.max);
+    }
+
     /// Kept between the ends and on a step.
     fn put(slider: *Slider, context: *Context, wanted: f32) void {
         const state = &slider.state;
@@ -650,11 +658,12 @@ pub const Slider = struct {
     pub fn act(slider: *Slider, context: *Context, action: ControlAction) void {
         const state = slider.state;
         const step = if (state.step > 0) state.step else (state.max - state.min) / 100;
+        const value = slider.shown();
         slider.put(context, switch (action) {
-            .previous => state.value - step,
-            .next => state.value + step,
-            .page_previous => state.value - 10 * step,
-            .page_next => state.value + 10 * step,
+            .previous => value - step,
+            .next => value + step,
+            .page_previous => value - 10 * step,
+            .page_next => value + 10 * step,
             .first => state.min,
             .last => state.max,
             .close => return,
@@ -672,7 +681,8 @@ pub const Slider = struct {
         const width = slider.data.width;
         const knob = theme.mark;
         const length = state.max - state.min;
-        const done = if (length > 0) (state.value - state.min) / length else 0;
+        const value = slider.shown();
+        const done = if (length > 0) (value - state.min) / length else 0;
         try builder.open(.{
             .key = key,
             .style = .{ .width = .{ .points = width }, .height = .{ .points = knob } },
@@ -687,7 +697,7 @@ pub const Slider = struct {
             .role = .slider,
             .name = slider.data.name,
             .states = .{ .is_disabled = !state.is_enabled },
-            .value = .{ .now = state.value, .min = state.min, .max = state.max },
+            .value = .{ .now = value, .min = state.min, .max = state.max },
         });
         const track = knob / 4;
         const middle = (knob - track) / 2;
@@ -723,6 +733,7 @@ fn absolute(x: f32, y: f32, width: f32, height: f32) layout.Style {
 
 /// How much of something is done, from 0 to 1. It only shows, so it is not an entity.
 pub const ProgressBar = struct {
+    /// One that is not a number is none, as in what is left of something whose size is not known.
     done: f32,
     /// What is being done, for who does not see what is around it.
     name: []const u8 = "",
@@ -731,8 +742,7 @@ pub const ProgressBar = struct {
     theme: Theme = .{},
 
     pub fn add(bar: ProgressBar, builder: *core.Builder) error{DescriptionFull}!void {
-        assert(std.math.isFinite(bar.done));
-        const done = std.math.clamp(bar.done, 0, 1);
+        const done = if (std.math.isNan(bar.done)) 0 else std.math.clamp(bar.done, 0, 1);
         try builder.open(.{
             .style = .{
                 .direction = .row,
@@ -756,7 +766,10 @@ pub const ProgressBar = struct {
 test "controls: a progress bar is as full as what is done, and never more" {
     var builder: core.Builder = try .init(std.testing.allocator, .{ .elements = 8 });
     defer builder.deinit(std.testing.allocator);
-    for ([_]f32{ 0, 0.25, 2 }, [_]u32{ 1, 2, 2 }) |done, count| {
+    const nan = std.math.nan(f32);
+    const infinite = std.math.inf(f32);
+    const parts = [_]f32{ 0, 0.25, 2, nan, infinite, -infinite };
+    for (parts, [_]u32{ 1, 2, 2, 1, 2, 1 }) |done, count| {
         builder.clear();
         try (ProgressBar{ .done = done }).add(&builder);
         try std.testing.expectEqual(count, builder.count);

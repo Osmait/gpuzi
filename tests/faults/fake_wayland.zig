@@ -14,6 +14,7 @@
 //! It can also be hostile: then it sends sizes and scales that make no sense, again and again.
 
 const std = @import("std");
+const fake_driver = @import("fake_driver.zig");
 const blame = @import("calls.zig").blame;
 const fails = @import("calls.zig").fails;
 const typist = @import("fake_typist.zig");
@@ -178,7 +179,10 @@ fn deliver() void {
     }
     // The first commit has no content, so no frame belongs to it.
     if (compositor.commit_count > 1) {
-        if (find("wl_callback")) |callback| send(callback, 0, &.{.{ .number = 0 }});
+        if (find("wl_callback")) |callback| {
+            fake_driver.driver.is_unanswered = @splat(false);
+            send(callback, 0, &.{.{ .number = 0 }});
+        }
     }
 }
 

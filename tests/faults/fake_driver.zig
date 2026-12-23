@@ -15,6 +15,12 @@ const objects_max = 2048;
 const swapchain_images = 3;
 const memory_bytes = 1 << 20;
 pub const image_side_max = 8_192;
+/// The images of all the swapchains, and the lists of commands of all the pools. Their numbers come
+/// after those of the objects.
+const images_max = 64;
+const commands_max = 1_024;
+const images_first = 2 * objects_max;
+const commands_first = images_first + images_max;
 const never = std.math.maxInt(u32);
 
 pub const Loss = enum {
@@ -49,6 +55,13 @@ pub const Loss = enum {
     }
 };
 
+/// Which swapchain has it, and a number that no other image had. The place of an image that is gone
+/// goes to the next one, as in a real driver, and with it its handle.
+const Image = struct { swapchain: u32 = 0, age: u32 = 0 };
+
+/// The image that they draw, by its place and by its age when they were recorded.
+const Commands = struct { pool: u32 = 0, place: u32 = 0, age: u32 = 0 };
+
 pub const Driver = struct {
     alive: [objects_max]bool = @splat(false),
     /// What each object was created from.
@@ -61,6 +74,12 @@ pub const Driver = struct {
     copied: [objects_max]bool = @splat(false),
     /// Number 0 is the null handle.
     created: u32 = 1,
+    /// The handle of a view that is gone goes to the next one too.
+    is_view: [objects_max]bool = @splat(false),
+    images: [images_max]Image = @splat(.{}),
+    images_count: u32 = 0,
+    commands: [commands_max]Commands = @splat(.{}),
+    commands_count: u32 = 0,
     /// Counting the calls that acquire and present: the one that finds that the window changed.
     outdated_at: ?u32 = null,
     window_calls: u32 = 0,
@@ -75,6 +94,13 @@ pub const Driver = struct {
     is_lost: bool = false,
     devices_created: u32 = 0,
     has_unfit_device: bool = false,
+    /// The only mode is the one in which `present` waits for the compositor.
+    has_only_fifo: bool = false,
+    /// Of a swapchain, whether its `present` waits, and whether it has one without an answer.
+    waits: [objects_max]bool = @splat(false),
+    is_unanswered: [objects_max]bool = @splat(false),
+    /// How many times a real driver would have waited inside of `present`.
+    waits_count: u32 = 0,
     /// Since the newest device exists.
     present_count: u32 = 0,
     /// The same: how many different images got something from a buffer.
@@ -111,8 +137,7 @@ pub const Driver = struct {
     }
 
     fn create(comptime Handle: type, owner: u32) Handle {
-        const number = driver.created;
-        driver.created += 1;
+        const number = if (Handle == vk.ImageView) place_of_view() else new_place();
         driver.alive[number] = true;
         driver.owners[number] = owner;
         if (Handle == vk.Device) {
@@ -123,6 +148,20 @@ pub const Driver = struct {
         if (Handle == vk.Device and driver.loss == .device) driver.is_lost = false;
         if (Handle == vk.SurfaceKHR and driver.loss == .surface) driver.is_lost = false;
         return to_handle(Handle, number);
+    }
+
+    fn new_place() u32 {
+        defer driver.created += 1;
+        return driver.created;
+    }
+
+    fn place_of_view() u32 {
+        for (driver.is_view, driver.alive, 0..) |is_view, is_alive, number| {
+            if (is_view and !is_alive) return @intCast(number);
+        }
+        const number = new_place();
+        driver.is_view[number] = true;
+        return number;
     }
 
     fn destroy(handle: anytype, name: []const u8) void {
@@ -137,15 +176,45 @@ pub const Driver = struct {
 
     /// The null handle is not alive either.
     fn check_alive(handle: anytype, name: []const u8) void {
-        const number = to_number(handle);
-        const owner = if (number > objects_max) number - objects_max else number;
-        if (!driver.alive[owner]) blame(name);
+        if (!driver.alive[owner_number(handle)]) blame(name);
     }
 
-    /// For what is not created but obtained: a queue, a command buffer, the image of a swapchain.
-    /// It exists for as long as its owner.
+    /// For what is not created but obtained, such as a queue. It exists for as long as its owner.
     fn part_of(comptime Handle: type, owner: anytype) Handle {
         return to_handle(Handle, objects_max + to_number(owner));
+    }
+
+    /// The first place whose swapchain is gone.
+    fn new_image(swapchain: vk.SwapchainKHR) vk.Image {
+        for (&driver.images, 0..) |*image, place| {
+            if (driver.alive[image.swapchain]) continue;
+            driver.images_count += 1;
+            image.* = .{ .swapchain = to_number(swapchain), .age = driver.images_count };
+            return to_handle(vk.Image, @intCast(images_first + place));
+        }
+        @panic("more images than the fake driver has");
+    }
+
+    fn new_commands(pool: vk.CommandPool) vk.CommandBuffer {
+        const place = driver.commands_count;
+        driver.commands_count += 1;
+        driver.commands[place] = .{ .pool = to_number(pool) };
+        return to_handle(vk.CommandBuffer, commands_first + place);
+    }
+
+    /// These commands were just recorded for that image.
+    fn note_drawn(command: vk.CommandBuffer, image: u32) void {
+        const commands = &driver.commands[to_number(command) - commands_first];
+        commands.place = image - images_first;
+        commands.age = driver.images[commands.place].age;
+    }
+
+    /// Commands for an image that is gone draw on another one, or on nothing.
+    fn check_drawn(command: vk.CommandBuffer, name: []const u8) void {
+        const commands = driver.commands[to_number(command) - commands_first];
+        if (commands.age == 0) return;
+        const image = driver.images[commands.place];
+        if (image.age != commands.age or !driver.alive[image.swapchain]) blame(name);
     }
 
     pub fn alive_count() u32 {
@@ -303,7 +372,11 @@ fn creates(comptime name: []const u8, comptime Function: type) Entry {
             out.* = Driver.create(Handle, owner_number(owner));
             const size = &driver.sizes[to_number(out.*)];
             if (Handle == vk.Image) size.* = info.extent.width;
-            if (Handle == vk.SwapchainKHR) driver.extents[to_number(out.*)] = info.image_extent;
+            if (Handle == vk.SwapchainKHR) {
+                driver.extents[to_number(out.*)] = info.image_extent;
+                driver.waits[to_number(out.*)] = info.present_mode == .fifo_khr;
+                driver.is_unanswered[to_number(out.*)] = false;
+            }
             if (Handle == vk.Buffer) size.* = @intCast(info.size);
             return result;
         }
@@ -336,9 +409,16 @@ fn DestroyOwner(comptime Handle: type, comptime name: []const u8) type {
     };
 }
 
-/// The instance is the owner of what a physical device creates.
+/// The object that this one ends with, or itself. The instance is the owner of what a physical
+/// device creates.
 fn owner_number(owner: anytype) u32 {
     const number = to_number(owner);
+    if (number >= commands_first and number < commands_first + commands_max) {
+        return driver.commands[number - commands_first].pool;
+    }
+    if (number >= images_first and number < commands_first) {
+        return driver.images[number - images_first].swapchain;
+    }
     return if (number > objects_max) number - objects_max else number;
 }
 
@@ -454,7 +534,7 @@ fn allocate_commands(
     const result = Driver.may_fail("vkAllocateCommandBuffers");
     if (result != .success) return result;
     for (out[0..info.command_buffer_count]) |*command| {
-        command.* = Driver.part_of(vk.CommandBuffer, info.command_pool);
+        command.* = Driver.new_commands(info.command_pool);
     }
     return result;
 }
@@ -544,7 +624,10 @@ fn change_images(
         Driver.check_alive(barrier.image, name);
         const number = to_number(barrier.image);
         // The image of a swapchain is drawn again from nothing.
-        if (number >= objects_max) continue;
+        if (number >= images_first) {
+            Driver.note_drawn(command, number);
+            continue;
+        }
         if (barrier.old_layout == .undefined and driver.copied[number]) blame(name);
     }
 }
@@ -696,8 +779,9 @@ fn get_present_modes(
     out: ?[*]vk.PresentModeKHR,
 ) callconv(vk.vulkan_call_conv) vk.Result {
     Driver.check_alive(surface, "vkGetPhysicalDeviceSurfacePresentModesKHR");
-    count.* = 2;
-    out.?[0..2].* = .{ .fifo_khr, .mailbox_khr };
+    count.* = if (driver.has_only_fifo) 1 else 2;
+    out.?[0] = .fifo_khr;
+    if (!driver.has_only_fifo) out.?[1] = .mailbox_khr;
     return Driver.may_fail("vkGetPhysicalDeviceSurfacePresentModesKHR");
 }
 
@@ -710,7 +794,7 @@ fn get_images(
 ) callconv(vk.vulkan_call_conv) vk.Result {
     Driver.check_alive(swapchain, "vkGetSwapchainImagesKHR");
     count.* = swapchain_images;
-    for (out.?[0..swapchain_images]) |*image| image.* = Driver.part_of(vk.Image, swapchain);
+    for (out.?[0..swapchain_images]) |*image| image.* = Driver.new_image(swapchain);
     return Driver.may_fail("vkGetSwapchainImagesKHR");
 }
 
@@ -741,7 +825,10 @@ fn present(
     const result = Driver.may_be_outdated(name);
     if (result != .success) return result;
     driver.present_count += 1;
-    const extent = driver.extents[to_number(info.p_swapchains[0])];
+    const swapchain = to_number(info.p_swapchains[0]);
+    if (driver.waits[swapchain] and driver.is_unanswered[swapchain]) driver.waits_count += 1;
+    driver.is_unanswered[swapchain] = true;
+    const extent = driver.extents[swapchain];
     fake_wayland.compositor.image = .{ extent.width, extent.height };
     fake_wayland.commit();
     return result;
@@ -759,6 +846,7 @@ fn submit(
     for (list.?[0..count]) |info| {
         for (info.p_command_buffer_infos.?[0..info.command_buffer_info_count]) |commands| {
             Driver.check_alive(commands.command_buffer, name);
+            Driver.check_drawn(commands.command_buffer, name);
         }
         for (0..info.wait_semaphore_info_count) |index| {
             Driver.check_alive(info.p_wait_semaphore_infos.?[index].semaphore, name);

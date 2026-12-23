@@ -19,6 +19,8 @@ pub const Found = union(enum) {
     /// There was no room for it in this frame.
     missing,
     letter: Letter,
+    /// An emoji that goes in several pieces. `large_glyph` paints it.
+    large,
 };
 
 const State = enum(u8) {
@@ -53,6 +55,8 @@ pub const KeptInk = struct {
     tail_first: u32 = 0,
     /// Images and drawings of this frame that became more shapes than there was room for.
     left_out_count: u32 = 0,
+    /// Nothing in this frame is a letter, an image or a drawing.
+    has_only_boxes: bool = false,
 
     pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!KeptInk {
         const sources = try allocator.alloc(scene.Primitive, capacity);
@@ -181,6 +185,7 @@ pub const KeptInk = struct {
             .named_glyph => switch (painter.glyph(primitive.*)) {
                 .missing => return,
                 .nothing => .nothing,
+                .large => return kept.paint_many(painter, primitive, number, target),
                 .letter => |letter| found: {
                     kept.uses[index] = letter.use;
                     const clip = scene.clip_in_pixels(primitive.clip, kept.scale);
@@ -211,10 +216,11 @@ pub const KeptInk = struct {
         const before = target.count;
         target.primitives = room[0..@max(before, room.len -| (kept.count - 1 - number))];
         defer target.primitives = room;
-        const result = if (primitive.kind == .named_image)
-            painter.image(primitive.*, target)
-        else
-            painter.drawing(primitive.*, target);
+        const result = switch (primitive.kind) {
+            .named_image => painter.image(primitive.*, target),
+            .named_drawing => painter.drawing(primitive.*, target),
+            else => painter.large_glyph(primitive.*, target),
+        };
         result catch |failure| switch (failure) {
             error.SceneFull => {
                 target.count = before;
@@ -249,6 +255,7 @@ const NoPainter = struct {
     }
     pub fn image(_: *NoPainter, _: scene.Primitive, _: *scene.Scene) error{SceneFull}!void {}
     pub fn drawing(_: *NoPainter, _: scene.Primitive, _: *scene.Scene) error{SceneFull}!void {}
+    pub fn large_glyph(_: *NoPainter, _: scene.Primitive, _: *scene.Scene) error{SceneFull}!void {}
 };
 
 test "kept ink: exactly full, empty, and a shape that comes and goes in the middle" {

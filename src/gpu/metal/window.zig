@@ -151,6 +151,11 @@ pub const Window = struct {
         return false;
     }
 
+    /// A layer without a free image says so, and nobody waits.
+    pub fn can_show_popups(_: *const Window) bool {
+        return true;
+    }
+
     /// The screen is ready for another frame.
     pub fn taken(window: *Window) void {
         window.schedule.taken();

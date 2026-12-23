@@ -540,3 +540,32 @@ fn row_of_part(part: f64, count: u32) struct { index: u32, inside: f64 } {
 fn whole(amount: f64) u32 {
     return @intFromFloat(@min(@floor(amount), std.math.maxInt(u32) - 1));
 }
+
+test "measured: until the next frame, the place of a list is where it goes" {
+    // None of its rows is here.
+    const block: Block = .{
+        .first = 0,
+        .end = 0,
+        .count = 10,
+        .child = none,
+        .padding_top = 0,
+        .gap = 0,
+        .next_siblings = &.{},
+        .rects = &.{},
+    };
+    const own: Own = .{ .numbered_from = -4 };
+    var measured: Measured = .{};
+    const cases = [_]struct { Aim, RowPlace }{
+        .{ .end, .{ .number = 5, .is_at_end = true } },
+        .{ .{ .part = 0 }, .{ .number = -4 } },
+        .{ .{ .part = 0.35 }, .{ .number = -1 } },
+        .{ .{ .part = 1 }, .{ .number = 5 } },
+        .{ .{ .first = 2 }, .{ .number = 2 } },
+        .{ .{ .last = 3 }, .{ .number = 3 } },
+        .{ .{ .at = .{ .number = 1, .hidden = 7 } }, .{ .number = 1, .hidden = 7 } },
+    };
+    for (cases) |case| {
+        measured.aim = case[0];
+        try std.testing.expectEqual(case[1], measured.place_seen(&block, own, 0).?);
+    }
+}

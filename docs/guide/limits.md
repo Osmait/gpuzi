@@ -62,6 +62,10 @@ pub fn add(page: *Page, context: *Context) void {
 - In other builds the message is a warning, and the program goes on. The next change is tried again.
 - An image or a drawing becomes more `primitives` on a screen with a larger scale. One that does not fit there
   is left out, with the same message once, and the rest of the window is shown.
+- One shape of a drawing may have more pixels than are worked out at once, such as a dense line in a wide chart
+  on a screen with a larger scale. It is left out too, with a message that names `drawing_sheet`. Raise
+  `sheet_size` in `Ui.Options.drawings.raster`, and with it `upload_bytes`, because the sheet travels whole. A
+  line with very many points may need `strips_max` there, and the one of `Ui.Options.drawings`.
 
 First ask why the view is so large. A few thousand rows belong in a list: see [lists.md](lists.md).
 

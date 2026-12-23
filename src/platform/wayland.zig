@@ -614,8 +614,8 @@ const WindowSurface = struct {
     fn geometry(surface: *const WindowSurface) Geometry {
         const asked: Geometry = .{
             .size = .{
-                .width = scaled(surface.size.width, surface.scale_120),
-                .height = scaled(surface.size.height, surface.scale_120),
+                .width = Geometry.pixels_of(surface.size.width, surface.scale_120),
+                .height = Geometry.pixels_of(surface.size.height, surface.scale_120),
             },
             .scale_120 = surface.scale_120,
             .state = surface.state_now(),
@@ -820,25 +820,10 @@ fn whole(length: u32) i32 {
     return @intCast(@min(length, Geometry.side_max));
 }
 
-/// The compositor chooses both numbers, so their product may not fit in 32 bits.
-fn scaled(length: u32, scale_120: u32) u32 {
-    const exact = (@as(u64, length) * scale_120 + scale_unit / 2) / scale_unit;
-    return @intCast(std.math.clamp(exact, 1, Geometry.side_max));
-}
-
 /// Monotonic, with no relation to the time of day.
 pub fn now_ns() u64 {
     var time: std.c.timespec = undefined;
     const result = std.c.clock_gettime(.MONOTONIC, &time);
     assert(result == 0);
     return @as(u64, @intCast(time.sec)) * std.time.ns_per_s + @as(u64, @intCast(time.nsec));
-}
-
-test "wayland: lengths are rounded as the protocol says and never reach zero" {
-    try std.testing.expectEqual(100, scaled(100, 120));
-    try std.testing.expectEqual(150, scaled(100, 180));
-    try std.testing.expectEqual(126, scaled(101, 150));
-    try std.testing.expectEqual(1, scaled(1, 1));
-    const most = std.math.maxInt(u32);
-    try std.testing.expectEqual(Geometry.side_max, scaled(most, most));
 }

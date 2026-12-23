@@ -1094,6 +1094,7 @@ gpuzi.FramePool: enum
   .clips
   .primitives
   .hit_areas
+  .drawing_sheet
 
 gpuzi.InspectorOptions: struct
   on_open: ?*const fn ([]const u8, u32) void
@@ -1207,6 +1208,7 @@ gpuzi.testing.Geometry: struct
   state: WindowState
   const side_max
   const scale_120_max
+  fn pixels_of(u32, u32) u32
   fn bounded(testing.Geometry) ?testing.Geometry
 
 gpuzi.testing.DesktopNews: union

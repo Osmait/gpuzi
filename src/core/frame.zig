@@ -56,6 +56,8 @@ pub const submitted_max = 2;
 const alone_max = 8;
 /// A view with no more shapes than this is always tried alone.
 const alone_least = 64;
+/// In the numbers of the views that were painted alone, and in no other.
+const alone_mark = 1 << 63;
 
 /// Every frame has its own. A later frame has a greater one.
 pub const Number = u64;
@@ -264,6 +266,8 @@ pub const Frame = struct {
     taken_count: u32 = 0,
     /// How many times the whole window was put together.
     wholes_count: u64 = 0,
+    /// How many times a view was painted alone.
+    alones_count: u64 = 0,
     /// The views that floated in the last whole frame. Their primitives are after all the others.
     floats: [paint.Painter.floats_max]u32 = undefined,
     float_count: u32 = 0,
@@ -842,13 +846,17 @@ pub const Frame = struct {
             if (counter.stop_count != place.stop_count) return false;
         }
         for (slots) |slot| {
+            // The one around it was just painted, and it is not seen any more.
+            if (!frame.has_place(slot)) continue;
             const place = frame.tree.views[slot].place;
             const shift = frame.shift_around(slot);
             const first = paint.moved(place.primitive_first, shift);
             const room = frame.scene.primitives[first..][0..place.primitive_count];
             var writer = frame.painter(undefined, .write);
-            // What is inside of it now has to be found from it.
-            writer.whole = place.since;
+            // What is inside of it now has to be found from it, and what is left out must not. So
+            // each time has a number of its own, which is none of those of the whole window.
+            frame.alones_count += 1;
+            writer.whole = alone_mark | frame.alones_count;
             writer.primitive_first = first;
             writer.area_first = place.area_first;
             writer.stop_first = place.stop_first;
@@ -858,6 +866,7 @@ pub const Frame = struct {
             const refusal = frame.compose_view(&writer, slot, room);
             assert(refusal == null);
             painted.primitive_first = place.primitive_first;
+            painted.since = writer.whole;
             // What is inside says now where it is.
             painted.shift = -shift;
             assert(writer.primitive_count == place.primitive_count);
@@ -1672,11 +1681,7 @@ pub const Frame = struct {
     pub fn click_focus(frame: *const Frame) ?Handler {
         const shot = frame.presented() orelse return null;
         const index = frame.focus.index_in(shot.stops[0..shot.stop_count]) orelse return null;
-        // Its own area comes before the ones inside it.
-        for (shot.areas[0..shot.area_count]) |area| {
-            if (area.stop == index) return area.handler;
-        }
-        return null;
+        return shot.stops[index].on_click;
     }
 };
 

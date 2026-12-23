@@ -525,6 +525,7 @@ test "ui: a window that closes leaves nothing for the next one, apart from who h
     window.now.title = .of("Colors");
     window.now.images_due_ns = 5;
     window.now.leaves_out = true;
+    window.now.draws_too_much = true;
     window.now.float_count = 1;
     const state: platform.InputState = .{};
     _ = view.input.?(view.context, .{

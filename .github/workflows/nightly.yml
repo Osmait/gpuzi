@@ -31,5 +31,6 @@ jobs:
           tar --extract --file zig.tar.xz --strip-components 1 --directory "$RUNNER_TEMP/zig"
           rm zig.tar.xz
           echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      # Some eleven minutes. Cut by the time limit, the last systems would never get a new seed.
       - name: Simulate with seeds nobody has tried
-        run: zig build simulate -- run --seed "${GITHUB_RUN_ID}000000" --seeds 200000
+        run: zig build simulate -- run --seed "${GITHUB_RUN_ID}000000" --seeds 20000 --processes 4

@@ -20,6 +20,8 @@ pub const Drawings = struct {
     drawn_count: u64 = 0,
     /// How many shapes were not shown because they have more than the limits.
     refused_count: u64 = 0,
+    /// Those of them that do not fit alone, however much room the others leave.
+    too_large_count: u64 = 0,
 
     pub const Limits = struct {
         /// Shapes whose strips are remembered.
@@ -141,10 +143,7 @@ pub const Drawings = struct {
             const place = painter.place;
             const key = key_of(outline, rule, place);
             const known = drawings.kept.find(key);
-            if (known) |kept| if (kept.is_refused) {
-                drawings.refused_count += 1;
-                return;
-            };
+            if (known) |kept| if (kept.is_refused) return drawings.count_refused();
             const entry = painter.glyphs.find(.letter, key);
             if (known != null and entry != null) {
                 return drawings.show(known.?, entry.?, look, place, painter.target);
@@ -217,8 +216,13 @@ pub const Drawings = struct {
     }
 
     fn refuse(drawings: *Drawings, key: u128) void {
-        drawings.refused_count += 1;
+        drawings.count_refused();
         drawings.kept.refuse(key);
+    }
+
+    fn count_refused(drawings: *Drawings) void {
+        drawings.refused_count += 1;
+        drawings.too_large_count += 1;
     }
 };
 

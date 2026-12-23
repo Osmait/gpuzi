@@ -301,6 +301,12 @@ pub const Window = struct {
         return window.present_mode == .mailbox_khr;
     }
 
+    /// Whether what floats may have images of its own. Only with a mode that never waits for the
+    /// compositor (ADR 0094).
+    pub fn can_show_popups(window: *const Window) bool {
+        return window.present_mode == .mailbox_khr;
+    }
+
     /// The compositor took a frame, or a newer one takes its place.
     pub fn taken(window: *Window) void {
         window.schedule.taken();
@@ -432,6 +438,7 @@ pub const Window = struct {
     /// image it showed, which the next frame draws again.
     pub fn draw_popup(window: *Window, index: u32, content: PopupDraw) !bool {
         assert(index < popups_max);
+        assert(window.can_show_popups());
         if (window.schedule.lost) return false;
         const popup = &window.popups[index];
         const renderer = &window.renderer.?;

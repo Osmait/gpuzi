@@ -151,3 +151,5 @@ there.
 - `ui.hear_color_scheme(entity.on(.name))` tells that the person prefers dark or light, for what keeps colors.
 - An entity with `before_destroy(*T, *Context(T)) void` is told right before it is destroyed, to destroy what
   only it knows of. A function with that name that took something else has to be called otherwise.
+- `gpuzi.FramePool` has `drawing_sheet`, for a shape of a drawing that is left out because it has too many
+  pixels. A `switch` over all of them needs it.

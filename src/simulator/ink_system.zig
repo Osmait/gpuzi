@@ -14,6 +14,8 @@ const names_count = 24;
 /// These have nothing to show, as a space.
 const empty_every = 7;
 const bytes_max = 1_024;
+/// The most that an image becomes.
+const boxes_max = 5;
 const scales = [_]f32{ 1, 1.25, 2 };
 
 pub const InkSystem = struct {
@@ -21,11 +23,13 @@ pub const InkSystem = struct {
     pub const checks = [_][]const u8{
         "kept_equals_painted_again",
         "nobody_is_left_out",
+        "what_does_not_fit_leaves_the_rest",
     };
     /// Places that do not fit wrap around, so any event is right.
     pub const Event = union(enum) {
         insert: struct { place: u32, count: u32, seed: u32 },
         remove: struct { place: u32, count: u32 },
+        /// Another shape, or one word of the same one.
         change: struct { place: u32, seed: u32 },
         scale: u32,
         /// Builds a frame, in so many pieces.
@@ -49,6 +53,9 @@ pub const InkSystem = struct {
         opened_again,
         scale_changed,
         image_moved,
+        image_left_out,
+        image_fits_again,
+        one_word_changed,
     };
 
     options: Options,
@@ -64,6 +71,7 @@ pub const InkSystem = struct {
     again: scene.Scene,
     has_missing: bool = false,
     is_other_list: bool = false,
+    was_left_out: bool = false,
     situations: *std.EnumArray(Situation, u64),
 
     pub fn random_options(prng: *stdx.Prng) Options {
@@ -89,7 +97,8 @@ pub const InkSystem = struct {
             .glyphs = try .init(arena, options.limits),
             .staging = staging,
             .kept = try .init(arena, shapes_max),
-            .painted = try .init(arena, 2 * shapes_max),
+            // There is always room for one shape of each, and not always for a whole image.
+            .painted = try .init(arena, shapes_max + options.limits.letters_max % 4 * 6),
             .again = try .init(arena, 2 * shapes_max),
             .situations = situations,
         };
@@ -135,7 +144,7 @@ pub const InkSystem = struct {
             .insert => |some| system.add(some.place, some.count, some.seed),
             .remove => |some| system.remove_some(some.place, some.count),
             .change => |change| if (system.count > 0) {
-                system.shapes[change.place % system.count] = random_shape(change.seed);
+                system.change_shape(&system.shapes[change.place % system.count], change.seed);
             },
             .scale => |index| {
                 const scale = scales[index % scales.len];
@@ -165,6 +174,26 @@ pub const InkSystem = struct {
 
     fn note(system: *InkSystem, situation: Situation) void {
         system.situations.getPtr(situation).* += 1;
+    }
+
+    fn change_shape(system: *InkSystem, shape: *scene.Primitive, seed: u32) void {
+        if (seed % 2 == 0) {
+            shape.* = random_shape(seed);
+            return;
+        }
+        var prng: stdx.Prng = .init(seed);
+        const amount: f32 = @floatFromInt(prng.between(1, 9));
+        system.note(.one_word_changed);
+        switch (prng.below(13)) {
+            0...3 => |index| shape.bounds[index] = amount * 4,
+            // The radius, the border or the blur, the turn, and what only a gradient has.
+            4...7 => |index| shape.parameters[index - 4] = amount / 8,
+            8 => shape.clip.left = amount,
+            9 => shape.clip.top = amount,
+            10 => shape.clip.right = 30 + amount,
+            11 => shape.clip.bottom = 30 + amount,
+            else => shape.border_color.green +%= 1,
+        }
     }
 
     fn add(system: *InkSystem, place_wanted: u32, count_wanted: u32, seed: u32) void {
@@ -228,11 +257,20 @@ pub const InkSystem = struct {
         system.again.clear();
         var letters_count: u32 = 0;
         var missing_count: u32 = 0;
-        for (system.shapes[0..system.count]) |shape| {
+        var left_out_count: u32 = 0;
+        for (system.shapes[0..system.count], 1..) |shape, number| {
+            if (shape.kind == .named_image) {
+                // Each one that follows may need its place.
+                const room = system.painted.primitives.len - (system.count - number);
+                var boxes: [boxes_max]scene.Primitive = undefined;
+                const some = boxes_of(&shape, system.time, &boxes);
+                if (system.again.count + some.len > room) {
+                    left_out_count += 1;
+                } else try system.again.add_scaled(some, system.scale);
+                continue;
+            }
             if (shape.kind != .named_glyph) {
-                const is_image = shape.kind == .named_image;
-                const box = if (is_image) of_time(shape, system.time) else shape;
-                try system.again.add_scaled(&.{box}, system.scale);
+                try system.again.add_scaled(&.{shape}, system.scale);
                 continue;
             }
             const letter: Letter = .of(&shape, system.scale);
@@ -250,6 +288,10 @@ pub const InkSystem = struct {
         const actual = std.mem.sliceAsBytes(system.painted.items());
         const expected = std.mem.sliceAsBytes(system.again.items());
         if (!std.mem.eql(u8, actual, expected)) return error.KeptSomethingElse;
+        if (system.kept.left_out_count != left_out_count) return error.LeftOutCountDiffers;
+        if (left_out_count > 0) system.note(.image_left_out);
+        if (left_out_count == 0 and system.was_left_out) system.note(.image_fits_again);
+        system.was_left_out = left_out_count > 0;
         const kept_count = letters_count -| painter.found_count;
         if (kept_count > 0) system.note(.letter_kept);
         if (kept_count > 0 and system.is_other_list) system.note(.letter_moved_in_the_list);
@@ -296,10 +338,19 @@ const Painter = struct {
         target: *scene.Scene,
     ) error{SceneFull}!void {
         painter.has_image = true;
-        try target.add_scaled(&.{of_time(shape, painter.time)}, painter.scale);
+        var boxes: [boxes_max]scene.Primitive = undefined;
+        // One by one, so that some of them are there when the next one does not fit.
+        for (boxes_of(&shape, painter.time, &boxes)) |box| {
+            try target.add_scaled(&.{box}, painter.scale);
+        }
     }
 
     pub fn drawing(_: *Painter, _: scene.Primitive, _: *scene.Scene) error{SceneFull}!void {
+        unreachable;
+    }
+
+    /// `glyph` never says that one is large.
+    pub fn large_glyph(_: *Painter, _: scene.Primitive, _: *scene.Scene) error{SceneFull}!void {
         unreachable;
     }
 };
@@ -355,13 +406,21 @@ fn clip_of(shape: *const scene.Primitive, scale: f32) scene.Clip {
     };
 }
 
-/// An image, as a box whose color says which of its pictures it shows.
-fn of_time(shape: scene.Primitive, time: u32) scene.Primitive {
-    var box = shape;
-    box.kind = .rectangle;
-    box.name = 0;
-    box.color.red = @truncate(time);
-    return box;
+/// An image, in one or more boxes whose color says which of its pictures it shows.
+fn boxes_of(
+    shape: *const scene.Primitive,
+    time: u32,
+    boxes: *[boxes_max]scene.Primitive,
+) []const scene.Primitive {
+    const some = boxes[0 .. 1 + shape.name % boxes_max];
+    for (some, 0..) |*box, index| {
+        box.* = shape.*;
+        box.kind = .rectangle;
+        box.name = 0;
+        box.color.red = @truncate(time);
+        box.color.blue = @intCast(index);
+    }
+    return some;
 }
 
 /// The same few letters again and again, some of them out of their clip.

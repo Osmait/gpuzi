@@ -50,6 +50,7 @@ pub const Recorder = struct {
     busy_every: u32 = 0,
     start_count: u32 = 0,
     replaces: bool = true,
+    shows_popups: bool = true,
 
     pub const Started = Frame;
     pub const Trouble = enum {
@@ -100,6 +101,10 @@ pub const Recorder = struct {
 
     pub fn can_replace(recorder: *const Recorder) bool {
         return recorder.replaces;
+    }
+
+    pub fn can_show_popups(recorder: *const Recorder) bool {
+        return recorder.shows_popups;
     }
 
     pub fn start(recorder: *Recorder) !?Started {

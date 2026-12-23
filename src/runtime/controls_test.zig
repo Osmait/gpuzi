@@ -7,6 +7,7 @@ const elements = @import("elements");
 const files = @import("test_fonts");
 const gpu = @import("gpu");
 const platform = @import("platform");
+const scene = @import("scene");
 const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
@@ -482,4 +483,127 @@ test "controls: a slider without a length is drawn, and nothing moves it" {
     try expect_equal(slider.handle, case.ui.frame_of(0).focus.current.?.view);
     try expect_equal(0, case.ui.store.read(slider).?.state.value);
     try std.testing.expect(case.ui.frame_of(0).scene.items().len > 0);
+}
+
+test "controls: a slider whose first value is out of its ends starts at the closest one" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const slider = case.page_state().slider;
+    for ([_]f32{ 0, 30, std.math.nan(f32), 15 }, [_]f32{ 0, 1, 0, 0.5 }) |value, wanted| {
+        {
+            var lease = case.ui.store.lease(slider).?;
+            defer lease.release();
+            lease.value.state.min = 10;
+            lease.value.state.max = 20;
+            lease.value.state.step = 0;
+            lease.value.state.value = value;
+            lease.context.notify();
+        }
+        // Refused, it would stop here.
+        try case.run(&.{.{ .pointer_moved = .{ .x = 1, .y = 1 } }});
+        // The track, what is done of it, which is not there when it is nothing, and the knob.
+        var shapes: [3]scene.Primitive = undefined;
+        var count: u32 = 0;
+        for (case.ui.frame_of(0).scene.items()) |shape| {
+            if (shape.bounds[1] < 134 or shape.bounds[1] + shape.bounds[3] > 134 + 22) continue;
+            shapes[count] = shape;
+            count += 1;
+        }
+        try expect_equal(@as(u32, if (wanted == 0) 2 else 3), count);
+        const knob = shapes[count - 1].bounds;
+        try expect_equal(wanted * (shapes[0].bounds[2] - knob[2]), knob[0]);
+    }
+}
+
+test "controls: space and enter keep what a group has chosen" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const group = case.page_state().radio;
+    const tab = key("tab");
+    try case.run(&.{ tab, tab, tab, tab, key("end") });
+    try expect_equal(group.handle, case.ui.frame_of(0).focus.current.?.view);
+    const chosen = case.ui.store.read(group).?.state.chosen;
+    try std.testing.expect(chosen > 0);
+    try case.run(&.{ key("space"), key("enter") });
+    try expect_equal(chosen, case.ui.store.read(group).?.state.chosen);
+}
+
+/// A box that takes the focus, shows nothing and has a button inside, and far below it another
+/// button with the focus.
+const Tall = struct {
+    const Context = core.Context(Tall);
+
+    state: struct { inner: u32 = 0, button: u32 = 0 } = .{},
+
+    pub fn press_inner(tall: *Tall, _: *Context) void {
+        tall.state.inner += 1;
+    }
+
+    pub fn press_button(tall: *Tall, _: *Context) void {
+        tall.state.button += 1;
+    }
+
+    pub fn describe(_: *const Tall, context: *const Context, builder: *core.Builder) !void {
+        const focus: core.Keys = .{ .takes_focus = true };
+        const height: core.Element = .{ .style = .{
+            .height = .{ .points = 20 },
+            .shrink = 0,
+        } };
+        try builder.open(.{
+            .key = 1,
+            .style = .{ .height = .{ .points = 40 } },
+            .scroll = &.{},
+        });
+        var box = height;
+        box.key = 2;
+        box.keys = &focus;
+        try builder.open(box);
+        var inner = height;
+        inner.on_click = context.on(.press_inner);
+        try builder.leaf(inner);
+        builder.close();
+        for (0..10) |_| try builder.leaf(height);
+        var button = height;
+        button.key = 3;
+        button.keys = &focus;
+        button.on_click = context.on(.press_button);
+        try builder.leaf(button);
+        builder.close();
+    }
+};
+
+test "controls: enter runs what the focused element says, seen or not, and nothing inside of it" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Tall, 1)}, .fonts = null });
+    defer ui.deinit(allocator);
+    const tall = try ui.store.create(Tall, .{});
+    ui.show(tall);
+    var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 50, .height = 40 } });
+    defer app.deinit(allocator);
+    const Step = struct { platform.Input, u32 };
+    for ([_]Step{
+        .{ key("tab"), 0 },
+        .{ key("enter"), 0 },
+        .{ key("tab"), 0 },
+        .{ key("enter"), 1 },
+        // Back to the start, where the button is not seen.
+        .{ .{ .pointer_entered = .{ .x = 5, .y = 5 } }, 1 },
+        .{ .{ .scrolled = .{ .x = 0, .y = -900 } }, 1 },
+        .{ key("enter"), 2 },
+        .{ key("space"), 3 },
+    }) |step| {
+        var script: [8]platform.Moment = undefined;
+        const start_ns = app.queue.time_last_ns + std.time.ns_per_s;
+        for (&script, 1..) |*moment, number| {
+            moment.* = .{ .time_ns = start_ns + number * std.time.ns_per_ms };
+        }
+        script[2].event = .{ .input = .focus_gained };
+        script[4].event = .{ .input = step[0] };
+        try app.run(ui.view(), &script);
+        const state = ui.store.read(tall).?.state;
+        try expect_equal(step[1], state.button);
+        try expect_equal(0, state.inner);
+    }
+    try std.testing.expect(ui.frame_of(0).focus.current != null);
+    for (app.shown()) |_| return error.SomethingIsPainted;
 }

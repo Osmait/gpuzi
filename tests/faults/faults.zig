@@ -298,7 +298,11 @@ fn draw_tall_popup(allocator: std.mem.Allocator) anyerror!void {
     var display: u32 = 0;
     var surfaces: [2]u32 = @splat(0);
     var device: gpu.Device = undefined;
-    device.prepare(.{ .loader = &fake_driver.loader, .display = &display });
+    device.prepare(.{
+        .loader = &fake_driver.loader,
+        .display = &display,
+        .in_threads = false,
+    });
     defer device.deinit();
     const size: gpu.Size = .{ .width = 8, .height = 8 };
     var window: gpu.Window = try .init(allocator, &device, .{
@@ -327,6 +331,152 @@ fn draw_tall_popup(allocator: std.mem.Allocator) anyerror!void {
 test "faults: a popup asks for no image that is larger than the device can draw" {
     start_again();
     try draw_tall_popup(std.testing.allocator);
+    try expect_clean();
+}
+
+/// Draws a popup again and again while the compositor answers nothing, as when it is not seen.
+fn draw_unseen_popup(allocator: std.mem.Allocator) !void {
+    var display: u32 = 0;
+    var surfaces: [2]u32 = @splat(0);
+    var device: gpu.Device = undefined;
+    device.prepare(.{
+        .loader = &fake_driver.loader,
+        .display = &display,
+        .in_threads = false,
+    });
+    defer device.deinit();
+    var window: gpu.Window = try .init(allocator, &device, .{
+        .surface = &surfaces[0],
+        .size = .{ .width = 8, .height = 8 },
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    defer window.deinit(allocator);
+    var started = (try window.start()).?;
+    if (!try window.end_opening(&started)) return error.DeviceLost;
+    _ = try window.finish(started, white, &.{});
+    try std.testing.expectEqual(!fake_driver.driver.has_only_fifo, window.can_show_popups());
+    if (!window.can_show_popups()) return;
+    const before = fake_driver.driver.present_count;
+    for (0..8) |_| _ = try window.draw_popup(0, .{
+        .surface = &surfaces[1],
+        .size = .{ .width = 8, .height = 8 },
+        .offset = .{ 0, 0 },
+        .primitives = &.{},
+    });
+    try std.testing.expect(fake_driver.driver.present_count > before + 1);
+}
+
+test "faults: a popup that nobody sees never stops the app" {
+    for ([_]bool{ false, true }) |has_only_fifo| {
+        start_again();
+        fake_driver.driver.has_only_fifo = has_only_fifo;
+        try draw_unseen_popup(std.testing.allocator);
+        try std.testing.expectEqual(0, fake_driver.driver.waits_count);
+        try expect_clean();
+    }
+}
+
+/// A popup that draws more frames than images it has, changes its size, and then goes to another
+/// surface, as when another menu opens in its place.
+fn draw_popups(allocator: std.mem.Allocator) anyerror!void {
+    var display: u32 = 0;
+    var surfaces: [3]u32 = @splat(0);
+    var device: gpu.Device = undefined;
+    device.prepare(.{
+        .loader = &fake_driver.loader,
+        .display = &display,
+        .in_threads = false,
+    });
+    defer device.deinit();
+    var window: gpu.Window = try .init(allocator, &device, .{
+        .surface = &surfaces[0],
+        .size = .{ .width = 8, .height = 8 },
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    defer window.deinit(allocator);
+    var started = (try window.start()).?;
+    if (!try window.end_opening(&started)) return error.DeviceLost;
+    _ = try window.finish(started, white, &.{});
+    var content: scene.Scene = try .init(allocator, 4);
+    defer content.deinit(allocator);
+    try content.add_rectangle(.{ .bounds = bounds, .color = white });
+    for (0..15) |step| _ = try window.draw_popup(0, .{
+        .surface = &surfaces[if (step < 10) 1 else 2],
+        .size = .{ .width = if (step < 5) 8 else 16, .height = 8 },
+        .offset = .{ 0, 0 },
+        .primitives = content.items(),
+    });
+    // From here on an error has nobody to go to.
+    calls.closing = true;
+}
+
+test "faults: every call of a popup may fail" {
+    try fail_each_call(&draw_popups, 150);
+}
+
+test "faults: a popup that changes at the wrong moment is drawn again" {
+    start_again();
+    try draw_popups(std.testing.allocator);
+    const count = fake_driver.driver.window_calls;
+    const present_count = fake_driver.driver.present_count;
+    try std.testing.expectEqual(1 + 15, present_count);
+    // The first two are of the window.
+    for (2..count) |call| {
+        start_again();
+        fake_driver.driver.outdated_at = @intCast(call);
+        try draw_popups(std.testing.allocator);
+        try std.testing.expectEqual(present_count - 1, fake_driver.driver.present_count);
+        try expect_clean();
+    }
+}
+
+/// The images of a window are made again twice with the same size, while its commands are kept for
+/// each image. So the last ones have the handles of the first ones.
+fn draw_with_other_images(allocator: std.mem.Allocator) !void {
+    var display: u32 = 0;
+    var surface: u32 = 0;
+    var device: gpu.Device = undefined;
+    device.prepare(.{
+        .loader = &fake_driver.loader,
+        .display = &display,
+        .in_threads = false,
+    });
+    defer device.deinit();
+    var window: gpu.Window = try .init(allocator, &device, .{
+        .surface = &surface,
+        .size = .{ .width = 8, .height = 8 },
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    defer window.deinit(allocator);
+    const driver = &fake_driver.driver;
+    for (0..48) |step| {
+        if (step == 16 or step == 32) driver.outdated_at = driver.window_calls;
+        var started = try window.start() orelse continue;
+        if (!try window.end_opening(&started)) return error.DeviceLost;
+        _ = try window.finish(started, white, &.{});
+        window.taken();
+        _ = try window.check();
+    }
+    try std.testing.expect(driver.present_count > 40);
+    // Three swapchains with three images each.
+    try std.testing.expectEqual(9, driver.images_count);
+}
+
+test "faults: commands that were recorded for an image are never sent for another one" {
+    start_again();
+    try draw_with_other_images(std.testing.allocator);
+    try expect_clean();
+}
+
+test "faults: a window whose driver may wait only draws what the compositor asked for" {
+    start_again();
+    fake_driver.driver.has_only_fifo = true;
+    try run_app(std.testing.allocator);
+    try std.testing.expect(fake_driver.driver.present_count > 1);
+    try std.testing.expectEqual(0, fake_driver.driver.waits_count);
     try expect_clean();
 }
 
@@ -852,6 +1002,42 @@ test "faults: sizes that make no sense do not stop a bar" {
     try run_bar(std.testing.allocator);
     try expect_clean();
     try std.testing.expect(fake_wayland.compositor.commit_count >= 6);
+}
+
+/// So many boxes the first time, and one from then on.
+const Crowd = struct {
+    const Context = gpuzi.Context(Crowd);
+
+    state: struct { count: u32 },
+
+    pub fn describe(crowd: *const Crowd, _: *const Context, builder: *gpuzi.Builder) !void {
+        try builder.open(.{});
+        for (0..crowd.state.count) |_| try builder.leaf(.{});
+        builder.close();
+    }
+};
+
+test "faults: the system hears of small pages, and of the memory that a long description leaves" {
+    const allocator = std.testing.allocator;
+    const system = &fake_system.system;
+    start_again();
+    var ui: gpuzi.Ui = try .init(allocator, .{ .entities = &.{.of(Crowd, 1)}, .fonts = null });
+    defer ui.deinit(allocator);
+    // Nearly everything that it reserves is in large pieces.
+    try std.testing.expect(system.small_bytes > 4 << 20);
+    const crowd = try ui.create(Crowd, .{ .state = .{ .count = 12_000 } });
+    ui.show(crowd);
+    var app: gpuzi.testing.HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    for (0..64) |step| {
+        try app.run(ui.view(), &.{.{ .time_ns = app.queue.time_last_ns + 1 }});
+        try std.testing.expect(step > 8 or system.returned_bytes == 0);
+        var lease = ui.lease(crowd).?;
+        defer lease.release();
+        lease.value.state.count = 1;
+        lease.context.notify();
+    }
+    try std.testing.expect(system.returned_bytes > 1 << 20);
 }
 
 test {

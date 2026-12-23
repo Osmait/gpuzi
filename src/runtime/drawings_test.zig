@@ -7,6 +7,7 @@ const scene = @import("scene");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
 const gpu = @import("gpu");
+const platform = @import("platform");
 const Drawings = @import("drawings.zig").Drawings;
 const expect_equal = std.testing.expectEqual;
 
@@ -18,20 +19,27 @@ const Page = struct {
         above: f32 = 0,
         height: f32 = 40,
         points: u32 = 3,
+        /// From one point to the next, to the right.
+        step: f32 = 20,
         is_shown: bool = true,
+        boxes: u32 = 0,
     } = .{},
 
     pub fn describe(page: *const Page, _: *const Context, builder: *core.Builder) !void {
         const state = page.state;
         try builder.open(.{});
         try builder.leaf(.{ .style = .{ .height = .{ .points = state.above }, .shrink = 0 } });
+        for (0..state.boxes) |_| try builder.leaf(.{
+            .style = .{ .height = .{ .points = 1 }, .shrink = 0 },
+            .fill = state.color,
+        });
         if (state.is_shown) {
             var pen = try builder.open_drawing(.{
                 .style = .{ .height = .{ .points = state.height }, .shrink = 0 },
             }, .{});
             for (0..state.points) |index| {
-                const x: f32 = @floatFromInt(index * 20);
-                try pen.line(.{ x, if (index % 2 == 0) 5 else 35 });
+                const x = @as(f32, @floatFromInt(index)) * state.step;
+                try pen.line(.{ x, if (index % 2 == 0) 5 else state.height - 5 });
             }
             try pen.paint(.{ .line = .{ .color = state.color, .width = 3 } });
             builder.close();
@@ -286,4 +294,71 @@ test "drawings: one that moves does not make the others be worked out again" {
         try std.testing.expect(try bench.frame(&.{ 5, 20, 40, moving }, false) > 0);
         try expect_equal(3 + step + 1, bench.drawings.drawn_count);
     }
+}
+
+fn count_sheet(refusal: core.FrameRefusal) void {
+    if (refusal.cause.full.pool == .drawing_sheet) refused_count += 1;
+}
+
+test "drawings: a shape with more pixels than its sheet is left out, and told once" {
+    const allocator = std.testing.allocator;
+    refused_count = 0;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Page, 1)},
+        .fonts = null,
+        // Little room for the pixels, and enough for everything else.
+        .drawings = .{ .raster = .{ .sheet_size = 8 * 1_024 } },
+        .on_refusal = &count_sheet,
+    });
+    defer ui.deinit(allocator);
+    const page = try ui.store.create(Page, .{});
+    ui.show(page);
+    var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 300, .height = 300 } });
+    defer app.deinit(allocator);
+    // It fits, then it does not three times, and the same again.
+    for ([_]u32{ 0, 1, 2 }) |told| {
+        change(&ui, page, .{});
+        try app.run(ui.view(), &.{.{ .time_ns = app.queue.time_last_ns + 1 }});
+        try std.testing.expect(count_strips(app.shown()) > 0);
+        try expect_equal(told, refused_count);
+        if (told == 2) break;
+        for (0..3) |step| {
+            const color: scene.Color = .{ .red = @intCast(step + 1), .green = 0, .blue = 0 };
+            const dense: @FieldType(Page, "state") = .{
+                .points = 40,
+                .step = 6,
+                .height = 250,
+                .color = color,
+            };
+            change(&ui, page, dense);
+            try app.run(ui.view(), &.{.{ .time_ns = app.queue.time_last_ns + 1 }});
+            try expect_equal(0, count_strips(app.shown()));
+            try expect_equal(told + 1, refused_count);
+        }
+    }
+}
+
+test "drawings: an app without letters keeps its last scene when the next one is refused" {
+    const allocator = std.testing.allocator;
+    refused_count = 0;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Page, 1)},
+        .fonts = null,
+        .limits = .{ .primitives = 8 },
+        .on_refusal = &count_refusal,
+    });
+    defer ui.deinit(allocator);
+    const page = try ui.store.create(Page, .{});
+    ui.show(page);
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    try app.run(ui.view(), &.{.{ .time_ns = app.queue.time_last_ns + 1 }});
+    const strips = count_strips(app.shown());
+    try std.testing.expect(strips > 0);
+    // The drawing goes, and what comes is more than fits.
+    change(&ui, page, .{ .is_shown = false, .boxes = 20 });
+    const time_ns = app.queue.time_last_ns + 1;
+    const again: platform.Input = .{ .reset = .{} };
+    try app.run(ui.view(), &.{.{ .time_ns = time_ns, .event = .{ .input = again } }});
+    try std.testing.expect(refused_count > 0);
 }

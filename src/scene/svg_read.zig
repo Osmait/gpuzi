@@ -2,7 +2,8 @@
 //! are drawn, with every style, reference and gradient already worked out.
 //!
 //! What it writes, in words of 32 bits: the width and the height, and then one after the other
-//! - `group`, its opacity, and whether shapes that cut it follow until `clipped`;
+//! - `group`, its opacity, whether shapes that cut it follow until `clipped`, where what it shows
+//!   starts and ends from the top to the bottom, and how many words follow until after its `close`;
 //! - `shape`, how many words it takes, its bounds, its matrix, its flags, its outline with how many
 //!   words that takes, what fills it, and what draws its line with how the line is;
 //! - `close`, for the last group that is open, and `end`.
@@ -10,6 +11,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const arc_edges = @import("edges.zig").arc_edges;
 const path = @import("svg_path.zig");
 const style_zig = @import("svg_style.zig");
 const text = @import("svg_text.zig");
@@ -55,31 +57,38 @@ const tags_max = 16_384;
 /// How many times a line may be cut into dashes.
 const cuts_max = 10_000;
 const chain_max = 8;
-/// How many bytes may be passed over to find what `use` and paints name, all of them together.
+/// How many bytes may be read again, besides once the whole file: to find what `use` and paints
+/// name, and what is inside of it.
 const search_max = 8 << 20;
+/// A stop of a gradient takes as long as passing over this many bytes.
+const bytes_per_stop = 32;
 /// How much a drawing may take to draw, in times that all of it is painted once. Drawing cannot
 /// fail, so what would take too long is refused here.
 const work_max = 128;
 /// Out of the pixels, a shape also takes as much as this part of the width.
 const work_of_shape = 1.0 / 32.0;
-/// A layer is cleared, and put over what is under it.
+/// A layer is cleared, and put over what is under it, as far as what the group shows.
 const work_of_group = 0.25;
-/// How many dashes, from the top to the bottom, take as much as painting everything once.
-const dashes_per_work = 400;
-/// And how many words of an outline are like one dash.
-const words_per_dash = 8;
+/// How many edges, from the top to the bottom, take as much as painting everything once.
+const edges_per_work = 1_600;
+/// Of a line: two sides, and what joins them to the ones before.
+const edges_per_piece = 4;
 
 /// `words` keeps the shapes, and `words.used` says how many it took.
 pub fn read(bytes: []const u8, words: *path.Words) Error!Size {
     if (bytes.len > std.math.maxInt(u32)) return error.TooLarge;
-    var reader: Reader = .{ .tags = .{ .bytes = bytes }, .words = words };
+    var reader: Reader = .{
+        .tags = .{ .bytes = bytes },
+        .words = words,
+        .search_left = search_max + bytes.len,
+    };
     const root = try reader.first_tag();
     try reader.collect_sheets();
     reader.tags.at = root.end;
     const size = try reader.open_root(root);
     if (root.is_empty) try reader.leave();
     while (reader.level_count > 0) {
-        switch (try reader.tags.next() orelse return error.Damaged) {
+        switch (try reader.next_token(&reader.tags) orelse return error.Damaged) {
             .open => |tag| {
                 var wanted: ?Tag = tag;
                 while (wanted) |now| wanted = try reader.open(now);
@@ -94,6 +103,47 @@ pub fn read(bytes: []const u8, words: *path.Words) Error!Size {
     try words.put(@backingInt(Operation.end));
     return size;
 }
+
+/// Where each name is, by its hash. A page of a document may have thousands of them.
+const Names = struct {
+    places: [4_096]Place = @splat(.{}),
+
+    const Place = struct {
+        hash: u32 = 0,
+        /// One more than where its tag starts. Zero when nobody is here.
+        start: u32 = 0,
+    };
+    /// How many places a name may take, from its own one on.
+    const tries_max = 16;
+
+    /// They come in the order of the file, so the first tag of each name is the one that stays.
+    fn add(names: *Names, name: []const u8, start: u32) void {
+        const hash = std.hash.Fnv1a_32.hash(name);
+        for (0..tries_max) |step| {
+            const spot = &names.places[(hash +% step) % names.places.len];
+            if (spot.start != 0 and spot.hash != hash) continue;
+            if (spot.start == 0) spot.* = .{ .hash = hash, .start = start + 1 };
+            return;
+        }
+    }
+
+    /// Where to start looking for its tag. Null when no tag has it.
+    fn start_of(names: *const Names, name: []const u8) ?u32 {
+        const hash = std.hash.Fnv1a_32.hash(name);
+        var last: u32 = 0;
+        for (0..tries_max) |step| {
+            const spot = names.places[(hash +% step) % names.places.len];
+            if (spot.start == 0) return null;
+            if (spot.hash == hash) return spot.start - 1;
+            last = @max(last, spot.start - 1);
+        }
+        // There was no place left for it, so it comes after all of those.
+        return last;
+    }
+};
+
+/// Before what is inside of a group.
+pub const group_words = 6;
 
 const Kind = enum { group, use, shape, gradient, beyond };
 
@@ -119,6 +169,32 @@ const Level = struct {
     after: u32 = 0,
 };
 
+/// From the top to the bottom, as parts of the drawing. Without anything, it ends before it starts.
+const Rise = struct {
+    top: f32 = std.math.inf(f32),
+    bottom: f32 = -std.math.inf(f32),
+
+    fn add(rise: *Rise, other: Rise) void {
+        rise.top = @min(rise.top, other.top);
+        rise.bottom = @max(rise.bottom, other.bottom);
+    }
+
+    /// How much of the drawing it takes.
+    fn seen(rise: Rise) f32 {
+        return @max(0, @min(1, rise.bottom) - @max(0, rise.top));
+    }
+};
+
+/// A group that is being read.
+const Group = struct {
+    /// Where its words start.
+    at: u32,
+    has_clip: bool,
+    shown: Rise = .{},
+    /// Of the shapes that cut it.
+    clip: Rise = .{},
+};
+
 const Reader = struct {
     tags: text.Tags,
     words: *path.Words,
@@ -126,12 +202,13 @@ const Reader = struct {
     view: style_zig.View = .{ .width = 0, .height = 0 },
     levels: [depth_max]Level = undefined,
     level_count: u32 = 0,
+    groups: [layers_max]Group = undefined,
     layer_count: u32 = 0,
+    /// The shapes of now cut the last group.
+    is_clipping: bool = false,
     tag_count: u32 = 0,
-    /// For each name, by its hash, one more than where to start looking for its tag. Zero when no
-    /// tag has it.
-    names: [1_024]u32 = @splat(0),
-    search_left: u32 = search_max,
+    names: Names = .{},
+    search_left: u64,
     work_left: f32 = work_max,
 
     fn top(reader: *Reader) *Level {
@@ -155,8 +232,7 @@ const Reader = struct {
             const token = try tags.next() orelse return;
             if (token != .open) continue;
             if (token.open.get("id")) |name| {
-                const first = reader.place_of_name(name);
-                if (first.* == 0) first.* = start + 1;
+                reader.names.add(name, start);
             }
             if (token.open.has_own_reference()) return error.Unsupported;
             if (std.mem.eql(u8, token.open.name, "style")) try reader.sheet.add(&tags, token.open);
@@ -225,8 +301,27 @@ const Reader = struct {
         }
     }
 
+    /// The next one of these tags. What is passed over counts, because it may be read many times.
+    fn next_token(reader: *Reader, tags: *text.Tags) Error!?text.Token {
+        const start = tags.at;
+        const token = try tags.next();
+        try reader.search(tags.at - start);
+        return token;
+    }
+
+    fn skip(reader: *Reader, tags: *text.Tags, tag: Tag) Error!void {
+        const start = tags.at;
+        try tags.skip(tag);
+        try reader.search(tags.at -| start);
+    }
+
+    fn search(reader: *Reader, bytes: u32) Error!void {
+        if (bytes > reader.search_left) return error.TooLarge;
+        reader.search_left -= bytes;
+    }
+
     fn pass(reader: *Reader, tag: Tag) Error!?Tag {
-        try reader.tags.skip(tag);
+        try reader.skip(&reader.tags, tag);
         try reader.leave_uses();
         return null;
     }
@@ -234,7 +329,7 @@ const Reader = struct {
     fn open_use(reader: *Reader, tag: Tag, style: Style, matrix: Matrix) Error!?Tag {
         const name = tag.target() orelse return reader.pass(tag);
         const target = try reader.find(name) orelse return reader.pass(tag);
-        try reader.tags.skip(tag);
+        try reader.skip(&reader.tags, tag);
         const moved = matrix.over(reader.offset_of(tag));
         try reader.enter(tag, style, moved, .{ .is_use = true, .after = reader.tags.at });
         reader.tags.at = target.end;
@@ -298,13 +393,17 @@ const Reader = struct {
             null;
         if (clip == null and opacity == 1) return false;
         if (reader.layer_count == layers_max) return error.TooLarge;
+        reader.groups[reader.layer_count] = .{ .at = reader.words.used, .has_clip = clip != null };
         reader.layer_count += 1;
-        try reader.spend(work_of_group);
         try reader.words.put(@backingInt(Operation.group));
         try reader.words.put_float(opacity);
         try reader.words.put(@intFromBool(clip != null));
+        // Known when it ends.
+        for (0..3) |_| try reader.words.put(0);
         if (clip) |tag| {
+            reader.is_clipping = true;
             try reader.clip_shapes(tag, matrix);
+            reader.is_clipping = false;
             try reader.words.put(@backingInt(Operation.clipped));
         }
         return true;
@@ -314,6 +413,25 @@ const Reader = struct {
         assert(reader.layer_count > 0);
         reader.layer_count -= 1;
         try reader.words.put(@backingInt(Operation.close));
+        const group = &reader.groups[reader.layer_count];
+        var shown = group.shown;
+        if (group.has_clip) shown = .{
+            .top = @max(shown.top, group.clip.top),
+            .bottom = @min(shown.bottom, group.clip.bottom),
+        };
+        const words = reader.words;
+        words.all[group.at + 3] = @bitCast(shown.top);
+        words.all[group.at + 4] = @bitCast(shown.bottom);
+        words.all[group.at + 5] = words.used - (group.at + group_words);
+        try reader.spend(shown.seen() * work_of_group);
+        reader.show(shown);
+    }
+
+    /// Something of the group that is open, or of what cuts it, is there.
+    fn show(reader: *Reader, rise: Rise) void {
+        if (reader.layer_count == 0 or rise.seen() == 0) return;
+        const group = &reader.groups[reader.layer_count - 1];
+        if (reader.is_clipping) group.clip.add(rise) else group.shown.add(rise);
     }
 
     fn clip_shapes(reader: *Reader, clip: Tag, matrix: Matrix) Error!void {
@@ -324,12 +442,12 @@ const Reader = struct {
         const placed = try place_of(clip, matrix);
         if (clip.is_empty) return;
         var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = clip.end };
-        while (try tags.next()) |token| {
+        while (try reader.next_token(&tags)) |token| {
             if (token == .close) return;
             reader.tag_count += 1;
             if (reader.tag_count > tags_max) return error.TooLarge;
             try reader.clip_shape(token.open, &outer, placed);
-            try tags.skip(token.open);
+            try reader.skip(&tags, token.open);
         }
         return error.Damaged;
     }
@@ -357,23 +475,14 @@ const Reader = struct {
     }
 
     fn find(reader: *Reader, name: []const u8) Error!?Tag {
-        const first = reader.place_of_name(name).*;
-        if (first == 0) return null;
         // The first one with this hash, which is nearly always the one.
-        var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = first - 1 };
+        const first = reader.names.start_of(name) orelse return null;
+        var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = first };
         while (true) {
-            const start = tags.at;
-            // Every tag was read once already, in the same way.
-            const token = tags.next() catch unreachable orelse return null;
-            if (tags.at - start > reader.search_left) return error.TooLarge;
-            reader.search_left -= tags.at - start;
+            const token = try reader.next_token(&tags) orelse return null;
             if (token != .open) continue;
             if (std.mem.eql(u8, token.open.get("id") orelse continue, name)) return token.open;
         }
-    }
-
-    fn place_of_name(reader: *Reader, name: []const u8) *u32 {
-        return &reader.names[std.hash.Fnv1a_32.hash(name) % reader.names.len];
     }
 
     fn spend(reader: *Reader, work: f32) Error!void {
@@ -441,12 +550,14 @@ const Reader = struct {
         }, start + 2..) |side, at| words.all[at] = @bitCast(side);
         // What is out of the drawing is passed over.
         const wide = @min(1, reach.right + margin) - @max(0, reach.left - margin);
-        const tall = @min(1, reach.bottom + margin) - @max(0, reach.top - margin);
+        const rise: Rise = .{ .top = reach.top - margin, .bottom = reach.bottom + margin };
+        const tall = rise.seen();
         if (!(wide > 0 and tall > 0)) return;
-        const points = @as(f32, @floatFromInt(outline_size)) / words_per_dash;
+        reader.show(rise);
         const both: f32 = if (style.fill != .none and line.is_seen) 2 else 1;
         try reader.spend(tall * both * (wide + work_of_shape));
-        try reader.spend(tall * (both * points + line.dashes) / dashes_per_work);
+        const fill_edges = if (style.fill != .none) outline.edges else 0;
+        try reader.spend(tall * (fill_edges + line.edges) / edges_per_work);
     }
 
     fn outline_of(reader: *const Reader, tag: Tag, outline: *Outline) Error!void {
@@ -491,8 +602,8 @@ const Reader = struct {
         is_seen: bool = false,
         /// How far from its outline it may reach.
         margin: f32 = 0,
-        /// No fewer than there are, for one that is cut.
-        dashes: f32 = 0,
+        /// In how many it is drawn, or somewhat more.
+        edges: f32 = 0,
     };
 
     fn put_line(
@@ -513,11 +624,16 @@ const Reader = struct {
         try words.put_float(style.miter);
         try words.put_float(style.dash_offset);
         const dashes = try reader.put_dashes(tag, style, outline.length);
+        const radius = style.stroke_width / 2 * outline.matrix.stretch();
+        const half_turn = arc_edges(radius, Outline.counted_tolerance, std.math.pi);
+        const ends: f32 = if (style.cap == .round) 2 * half_turn else 0;
+        const edges = edges_per_piece * outline.edges + half_turn * outline.turns +
+            (edges_per_piece + ends) * dashes;
         const miter = if (style.join == .miter) style.miter else 1;
         const corner = @max(miter, std.math.sqrt2);
         const margin = style.stroke_width / 2 * corner * outline.matrix.stretch();
         if (!(margin <= Outline.far)) return error.TooLarge;
-        return .{ .is_seen = true, .margin = margin, .dashes = dashes };
+        return .{ .is_seen = true, .margin = margin, .edges = edges };
     }
 
     /// Returns how many times they cut a line of this length, or more.
@@ -718,10 +834,11 @@ const Reader = struct {
             const outer: Style = try .of(gradient, &.{}, &reader.sheet, reader.view);
             var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = gradient.end };
             var offset: f32 = 0;
-            while (try tags.next()) |token| {
+            while (try reader.next_token(&tags)) |token| {
                 if (token == .close) break;
                 const tag = token.open;
-                try tags.skip(tag);
+                try reader.skip(&tags, tag);
+                try reader.search(bytes_per_stop);
                 if (!std.mem.eql(u8, tag.name, "stop")) continue;
                 const style: Style = try .of(tag, &outer, &reader.sheet, reader.view);
                 const said = text.length_of(tag.get("offset"), 1) orelse 0;
@@ -794,4 +911,28 @@ fn part_of(value: []const u8, before: []const u8) f32 {
     if (std.mem.startsWith(u8, rest, "in")) return 0;
     if (std.mem.startsWith(u8, rest, "ax")) return 1;
     return 0.5;
+}
+
+test "svg_read: every name is found from its first tag on, also when there is no place for it" {
+    var names: Names = .{};
+    var room: [8]u8 = undefined;
+    const count = 5_000;
+    for (0..2) |round| for (0..count) |index| {
+        const name = try std.fmt.bufPrint(&room, "c{d}", .{index});
+        names.add(name, @intCast(round * count + index));
+    };
+    var far_count: u32 = 0;
+    for (0..count) |index| {
+        const name = try std.fmt.bufPrint(&room, "c{d}", .{index});
+        const start = names.start_of(name).?;
+        try std.testing.expect(start <= index);
+        if (start < index) far_count += 1;
+    }
+    try std.testing.expect(far_count > 0);
+    names = .{};
+    try std.testing.expectEqual(null, names.start_of("a"));
+    // Two names with the same hash.
+    names.add("costarring", 7);
+    names.add("liquid", 9);
+    try std.testing.expectEqual(7, names.start_of("liquid"));
 }

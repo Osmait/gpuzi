@@ -4,6 +4,9 @@
 //! A popup is not paced: the window is. When its image is not ready at once, it keeps showing the
 //! last one, and the next frame draws it again. The swapchain of a popup that closed stays for the
 //! next one, which saves the slow part of opening it (ADR 0034).
+//!
+//! So its mode is always `MAILBOX`. With `FIFO` the driver waits inside of `present` until the
+//! compositor answered the last image, and nobody answers for a popup that is not seen (ADR 0094).
 
 const std = @import("std");
 const vk = @import("vulkan");
@@ -19,8 +22,8 @@ const assert = stdx.assert;
 pub const popups_max = 4;
 
 const images_max = 8;
-/// Its images are few and small: one shown, one leaving, one drawn.
-const images_wanted = 3;
+/// Its images are small: one shown, one leaving, one that waits and the one that replaces it.
+const images_wanted = 4;
 const release_wait_max_ns = std.time.ns_per_s;
 
 /// What one popup shows now.
@@ -115,7 +118,10 @@ pub const Popup = struct {
 
     /// Draws on another surface from now on. Surfaces of popups stay, so this is rare.
     fn take(popup: *Popup, device: *Device, surface: *anyopaque) !void {
-        if (popup.owner != null) try device.handle.deviceWaitIdle();
+        if (popup.owner != null) {
+            try device.handle.deviceWaitIdle();
+            try popup.wait_released(device);
+        }
         popup.destroy(device);
         popup.surface = try device.instance.createWaylandSurfaceKHR(&.{
             .display = @ptrCast(device.options.display.?),
@@ -206,7 +212,7 @@ pub const Popup = struct {
             .image_sharing_mode = .exclusive,
             .pre_transform = capabilities.current_transform,
             .composite_alpha = alpha,
-            .present_mode = .fifo_khr,
+            .present_mode = .mailbox_khr,
             .clipped = .true,
         }, null);
         const handle = device.handle;

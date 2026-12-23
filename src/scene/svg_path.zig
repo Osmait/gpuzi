@@ -171,6 +171,16 @@ pub const Bounds = struct {
 
 pub const Error = error{ Damaged, TooLarge, NoRoom };
 
+const pieces_max = 256;
+
+/// In how many lines a curve is drawn, from how far its points pull it.
+pub fn pieces(a: Point, b: Point, c: Point, d: Point, tolerance: f32) u32 {
+    const first = std.math.hypot(a.x - 2 * b.x + c.x, a.y - 2 * b.y + c.y);
+    const second = std.math.hypot(b.x - 2 * c.x + d.x, b.y - 2 * c.y + d.y);
+    const count = @sqrt(@max(first, second) * 6 / (8 * tolerance));
+    return @intFromFloat(std.math.clamp(@ceil(count), 1, pieces_max));
+}
+
 /// Writes an outline as it is said, and measures it.
 pub const Outline = struct {
     words: *Words,
@@ -185,6 +195,15 @@ pub const Outline = struct {
     reach: Bounds = .{},
     /// Never less than its length.
     length: f32 = 0,
+    /// In how many straight edges it is drawn at the size with which work is counted.
+    edges: f32 = 0,
+    /// Where the line along it may turn, as a half turn each. A curve may turn twice.
+    turns: f32 = 0,
+
+    /// How far an edge may be from its curve, when what a drawing takes is counted. It is the
+    /// tenth of a pixel of one with this many of them on each side.
+    pub const counted_side = 256;
+    pub const counted_tolerance = 0.1 / @as(f32, counted_side);
 
     /// How many times the box of the drawing a point may be away from it. Pixels are counted with
     /// 32 bits, and past here they would not be right.
@@ -209,6 +228,8 @@ pub const Outline = struct {
         }
         outline.at = from;
         outline.exact.add(from);
+        if (verb == .line) outline.edges += 1;
+        outline.turns += 1;
     }
 
     pub fn move(outline: *Outline, to: Point) Error!void {
@@ -230,6 +251,15 @@ pub const Outline = struct {
         try outline.begin();
         const from = outline.at;
         try outline.put(.curve, &.{ first, second, to });
+        outline.turns += 1;
+        const place = outline.matrix;
+        outline.edges += @floatFromInt(pieces(
+            place.apply(from),
+            place.apply(first),
+            place.apply(second),
+            place.apply(to),
+            counted_tolerance,
+        ));
         for (turns(from.x, first.x, second.x, to.x) ++ turns(from.y, first.y, second.y, to.y)) |t| {
             outline.exact.add(point_of(from, first, second, to, t orelse continue));
         }
@@ -243,6 +273,7 @@ pub const Outline = struct {
     pub fn close(outline: *Outline) Error!void {
         const start = outline.start orelse return;
         try outline.words.put(@backingInt(Verb.close));
+        outline.edges += 1;
         outline.length += distance(outline.at, start);
         outline.at = start;
         outline.start = null;

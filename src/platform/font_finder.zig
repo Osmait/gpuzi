@@ -27,11 +27,13 @@ const List = struct {
     }
 };
 
-/// Null with an older Fontconfig, which does not have it.
-const set_defaults = @extern(?*const fn (*c.FcConfig, *c.FcPattern) callconv(.c) void, .{
-    .name = "FcConfigSetDefaultSubstitute",
-    .linkage = .weak,
-});
+const SetDefaults = fn (*c.FcConfig, *c.FcPattern) callconv(.c) void;
+
+/// Null with an older Fontconfig, which does not have it. It is asked while the program runs: Zig
+/// takes the address of a weak symbol as never null, and its linker wants it to be there.
+fn find_set_defaults(name: [:0]const u8) ?*const SetDefaults {
+    return @ptrCast(@alignCast(std.c.dlsym(null, name.ptr)));
+}
 
 pub const FontFinder = struct {
     config: *c.FcConfig,
@@ -58,10 +60,11 @@ pub const FontFinder = struct {
         // Not the one that other libraries of the process share, so nobody else can change it.
         const config = c.FcInitLoadConfigAndFonts() orelse return error.FontsUnavailable;
         errdefer c.FcConfigDestroy(config);
+        const set_defaults = find_set_defaults("FcConfigSetDefaultSubstitute");
         var ready: u32 = 0;
         errdefer for (lists[0..ready]) |list| c.FcFontSetDestroy(list.set);
         for (options.families, lists) |family, *list| {
-            list.* = .{ .set = try sort(config, family) };
+            list.* = .{ .set = try sort(config, family, set_defaults) };
             ready += 1;
         }
         return .{ .config = config, .lists = lists, .maps = maps };
@@ -76,7 +79,11 @@ pub const FontFinder = struct {
         finder.* = undefined;
     }
 
-    fn sort(config: *c.FcConfig, family: Family) Error!*c.FcFontSet {
+    fn sort(
+        config: *c.FcConfig,
+        family: Family,
+        set_defaults: ?*const SetDefaults,
+    ) Error!*c.FcFontSet {
         const pattern = c.FcPatternCreate() orelse return error.OutOfMemory;
         defer c.FcPatternDestroy(pattern);
         const weight = c.FcWeightFromOpenType(family.weight);
@@ -162,4 +169,17 @@ test "font finder: it finds letters, skips the previous one and opens the file" 
     // There is no place for another file.
     const again = finder.find(0, 'a', null).?;
     try std.testing.expectEqual(null, finder.open(again));
+}
+
+test "font finder: an older Fontconfig, without the function that is looked for, also works" {
+    try std.testing.expectEqual(null, find_set_defaults("FcThereIsNoFunctionOfThisName"));
+    const config = c.FcInitLoadConfigAndFonts() orelse return error.FontsUnavailable;
+    defer c.FcConfigDestroy(config);
+    const set = FontFinder.sort(config, .{ .name = "sans" }, null) catch |failure| {
+        // A machine without fonts is right to say so.
+        try std.testing.expectEqual(error.NoFonts, failure);
+        return;
+    };
+    defer c.FcFontSetDestroy(set);
+    try std.testing.expect(set.nfont > 0);
 }

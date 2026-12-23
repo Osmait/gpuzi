@@ -50,6 +50,7 @@ pub fn every_file(arena: std.mem.Allocator) !Counts {
     };
     try refusals(&room);
     try too_much(arena, &room);
+    try large_ones(arena);
     var counts: Counts = .{};
     for (samples, 0..) |sample, seed| {
         try room.take(sample.bytes);
@@ -116,7 +117,6 @@ const Refusal = struct { svg.Error, []const u8 };
 
 /// Each reason, with the smallest file that has it.
 fn refusals(room: *const Room) !void {
-    const start = "<svg width='9' height='9'>";
     const cases = [_]Refusal{
         .{ error.NotSvg, "" },
         .{ error.NotSvg, "<html/>" },
@@ -155,32 +155,74 @@ fn refusals(room: *const Room) !void {
     }
 }
 
+const start = "<svg width='9' height='9'>";
+/// Some bytes, and how many times.
+const Part = struct { []const u8, u32 };
 /// Small files that would take seconds, each one for another reason.
+const large_files = [_][]const Part{
+    // Rules times tags.
+    &.{ .{ start ++ "<style>", 1 }, .{ "*{}", 60_000 }, .{ "</style>", 1 }, .{ "<g/>", 900 } },
+    // The same class many times, in the tag and in the rule.
+    &.{
+        .{ start ++ "<style>", 1 }, .{ ".a", 20_000 }, .{ "{}</style><g class='", 1 },
+        .{ "b ", 60_000 },          .{ "a'/>", 1 },
+    },
+    // Two names with the same hash, one far behind the other.
+    &.{
+        .{ start, 1 },        .{ clash_tags, 1 },         .{ "<!---->", 30_000 },
+        .{ clash_uses, 100 }, .{ "<g id='liquid'/>", 1 },
+    },
+    // Dashes that are few in each line and many in all.
+    &.{ .{ start, 1 }, .{
+        "<path d='M0 0L9 9' fill='none' stroke='red' stroke-dasharray='.002'/>",
+        100,
+    } },
+    &.{ .{ start, 1 }, .{ "<path d='M0 0h9v9H0z'/>", 500 } },
+    &.{ .{ start, 1 }, .{ "<g opacity='.5'><path d='M0 0v9h1'/></g>", 2_000 } },
+    // What is inside of something that is used many times, and that shows nothing.
+    &.{
+        .{ start ++ "<path id='a'>", 1 }, .{ "<b/>", 100_000 },
+        .{ "</path>", 1 },                .{ "<use href='#a'/>", 200 },
+    },
+    &.{
+        .{ start ++ "<g id='a'><!--", 1 }, .{ "-", 400_000 },
+        .{ "--></g>", 1 },                 .{ "<use href='#a'/>", 200 },
+    },
+    &.{
+        .{ start ++ "<linearGradient id='a'>", 1 },
+        .{ "<b/>", 100_000 },
+        .{ "</linearGradient>", 1 },
+        .{ "<path d='M0 0h1v1' fill='url(#a)'/>", 200 },
+    },
+    &.{
+        .{ start ++ "<clipPath id='a'><title>", 1 }, .{ "<b/>", 100_000 },
+        .{ "</title></clipPath>", 1 },               .{ "<g clip-path='url(#a)'/>", 200 },
+    },
+    // One rule that asks for the same class many times, of a tag that has it many times.
+    &.{
+        .{ start ++ "<style>", 1 }, .{ ".a", 32_000 }, .{ "{}</style><g class='", 1 },
+        .{ "a ", 16_000 },          .{ "'/>", 1 },
+    },
+    // Rules for all the tags, which are not too many to keep.
+    &.{
+        .{ start ++ "<style>", 1 }, .{ "*{}", 1_000 },
+        .{ "</style>", 1 },         .{ "<g/>", 16_000 },
+    },
+    // Curves with their points far away, and the corners of a wide line.
+    &.{ .{ start, 1 }, .{
+        "<path stroke='red' d='M0 0C0 90000 9 -90000 9 0'/>",
+        400,
+    } },
+    &.{
+        .{ start ++ "<path stroke='red' stroke-width='9' stroke-linejoin='round' d='M0 0", 1 },
+        .{ "L9 9 9 0 0 9 0 0", 4_000 },
+        .{ "'/>", 1 },
+    },
+};
+
+/// Each one of them is refused, because it is too large and not for another reason.
 fn too_much(arena: std.mem.Allocator, room: *const Room) !void {
-    const start = "<svg width='9' height='9'>";
-    const Part = struct { []const u8, u32 };
-    const files = [_][]const Part{
-        // Rules times tags.
-        &.{ .{ start ++ "<style>", 1 }, .{ "*{}", 60_000 }, .{ "</style>", 1 }, .{ "<g/>", 900 } },
-        // The same class many times, in the tag and in the rule.
-        &.{
-            .{ start ++ "<style>", 1 }, .{ ".a", 20_000 }, .{ "{}</style><g class='", 1 },
-            .{ "b ", 60_000 },          .{ "a'/>", 1 },
-        },
-        // Names that share a place in the table, each one behind the one before.
-        &.{
-            .{ start, 1 },        .{ clash_tags, 1 },      .{ "<!---->", 30_000 },
-            .{ clash_uses, 100 }, .{ "<g id='b72'/>", 1 },
-        },
-        // Dashes that are few in each line and many in all.
-        &.{ .{ start, 1 }, .{
-            "<path d='M0 0L9 9' stroke='red' stroke-dasharray='.002'/>",
-            100,
-        } },
-        &.{ .{ start, 1 }, .{ "<path d='M0 0h9v9H0z'/>", 500 } },
-        &.{ .{ start, 1 }, .{ "<g opacity='.5'/>", 2_000 } },
-    };
-    for (files, 0..) |parts, index| {
+    for (large_files, 0..) |parts, index| {
         var file: std.Io.Writer.Allocating = .init(arena);
         for (parts) |part| try file.writer.splatBytesAll(part[0], part[1]);
         try file.writer.writeAll("</svg>");
@@ -194,9 +236,42 @@ fn too_much(arena: std.mem.Allocator, room: *const Room) !void {
     }
 }
 
+/// Large drawings such as programs write, which take little time and have to be read.
+fn large_ones(arena: std.mem.Allocator) !void {
+    const words = try arena.alloc(u32, 1 << 19);
+    // A page of a document gives each thing a group and a clip of its own.
+    var page: std.Io.Writer.Allocating = .init(arena);
+    try page.writer.writeAll("<svg width='99' height='99'>");
+    for (0..1_500) |index| try page.writer.print(
+        "<clipPath id='c{0d}'><path d='M{1d} {2d}h2v2h-2z'/></clipPath>" ++
+            "<g clip-path='url(#c{0d})'><path d='M{1d} {2d}h3v3h-3z'/></g>",
+        .{ index, index % 97, index / 97 * 6 },
+    );
+    // One with colors that are classes.
+    var sheet: std.Io.Writer.Allocating = .init(arena);
+    try sheet.writer.writeAll("<svg width='99' height='99'><style>");
+    for (0..600) |index| try sheet.writer.print(
+        ".cls-{d}{{fill:#{x:0>6};stroke:none;opacity:1}}",
+        .{ index, index * 1_021 },
+    );
+    try sheet.writer.writeAll("</style>");
+    for (0..5_000) |index| try sheet.writer.print(
+        "<path class='cls-{d}' d='M{d} {d}h2v2h-2z'/>",
+        .{ index % 600, index % 97, index / 97 },
+    );
+    for ([_]*std.Io.Writer.Allocating{ &page, &sheet }, 0..) |file, index| {
+        try file.writer.writeAll("</svg>");
+        var kept: svg.Words = .{ .all = words };
+        _ = svg.read(file.written(), &kept) catch |failure| {
+            std.debug.print("images: {t} for the drawing {d}\n", .{ failure, index });
+            return error.RefusedWhatIsQuick;
+        };
+    }
+}
+
 /// Two names with the same place, found once by trying. The second one is after everything.
-const clash_tags = "<g id='a'/>";
-const clash_uses = "<use href='#b72'/>";
+const clash_tags = "<g id='costarring'/>";
+const clash_uses = "<use href='#liquid'/>";
 
 /// One group more than there are layers.
 const faded = text: {

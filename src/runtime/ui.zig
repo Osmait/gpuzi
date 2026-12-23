@@ -594,11 +594,15 @@ pub const Ui = struct {
         ui.tell_wrong_lists(frame);
         if (core.take_left_over(&frame.update.builder)) |bytes| platform.give_back(bytes);
         defer window.now.images_due_ns = ui.images.take_due();
+        const drew_too_much = window.now.draws_too_much;
         var is_late = try ui.paint_pieces(drawn, window, scale, target);
         if (ui.is_inspected(drawn.window)) {
             is_late = try ui.inspect(drawn, scale, target) or is_late;
         }
         ui.tell_left_out(window, target.primitives.len);
+        if (window.now.draws_too_much and !drew_too_much) {
+            ui.tell_full(window, .drawing_sheet, ui.drawings.raster.sheet.len);
+        }
         // Soon, the letters that did not arrive will be there. What moves wants the next frame.
         const wants_more = is_late or frame.has_changed or ui.store.moving.count > 0;
         return if (wants_more) .animate else .rest;
@@ -625,9 +629,12 @@ pub const Ui = struct {
     fn tell_left_out(ui: *Ui, window: *AppWindow, capacity: usize) void {
         const is_short = window.kept_ink.left_out_count > 0;
         defer window.now.leaves_out = is_short;
-        if (!is_short or window.now.leaves_out) return;
+        if (is_short and !window.now.leaves_out) ui.tell_full(window, .primitives, capacity);
+    }
+
+    fn tell_full(ui: *Ui, window: *AppWindow, pool: core.FramePool, capacity: usize) void {
         ui.on_refusal(.{ .view = window.frame.root.?, .cause = .{ .full = .{
-            .pool = .primitives,
+            .pool = pool,
             .capacity = @intCast(capacity),
             .requested = @intCast(capacity + 1),
         } } });
@@ -650,6 +657,9 @@ pub const Ui = struct {
         window.now.float_count = @intCast(floats_in_scene.len);
         const kept = &window.kept_ink;
         kept.start(drawn.glyphs, items, scale);
+        kept.has_only_boxes = ui.has_only_boxes(frame, items);
+        const refused_before = ui.drawings.too_large_count;
+        defer window.now.draws_too_much = ui.drawings.too_large_count != refused_before;
         var is_late = false;
         // The first piece is the window, and each one after it a float.
         var piece_start: u32 = 0;
@@ -674,6 +684,22 @@ pub const Ui = struct {
         return is_late;
     }
 
+    /// Asked of the whole scene. It may still name an image that was forgotten since, or a drawing
+    /// that is gone in a change that was refused.
+    fn has_only_boxes(
+        ui: *const Ui,
+        frame: *const core.Frame,
+        items: []const scene.Primitive,
+    ) bool {
+        if (ui.fonts != null or ui.images.count > 0) return false;
+        if (frame.tree.drawings.used_count > 0) return false;
+        for (items) |*item| switch (item.kind) {
+            .named_glyph, .named_image, .named_drawing => return false,
+            .rectangle, .shadow, .gradient, .frame, .letter, .picture, .strip => {},
+        };
+        return true;
+    }
+
     fn is_inspected(ui: *const Ui, window: u8) bool {
         return if (ui.inspector) |inspector| inspector.window == window else false;
     }
@@ -688,6 +714,7 @@ pub const Ui = struct {
         const inspector = ui.inspector.?;
         const items = inspector.build(ui.frame_of(drawn.window), &ui.store);
         inspector.kept_ink.start(drawn.glyphs, items, scale);
+        inspector.kept_ink.has_only_boxes = ui.has_only_boxes(&inspector.frame, items);
         return ui.paint(drawn, &inspector.frame, &inspector.kept_ink, items, 0, target);
     }
 
@@ -731,7 +758,7 @@ pub const Ui = struct {
         target: *scene.Scene,
     ) error{SceneFull}!bool {
         const drawn = &frame.tree.drawings;
-        if (ui.fonts == null and ui.images.count == 0 and drawn.used_count == 0) {
+        if (kept.has_only_boxes) {
             // Boxes alone cost less than finding out which ones changed.
             try target.add_scaled(items, kept.scale);
             kept.forget();

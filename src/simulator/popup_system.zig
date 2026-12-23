@@ -184,6 +184,7 @@ pub const PopupSystem = struct {
         several_popups,
         popup_without_image,
         fractional_scale,
+        no_popups_at_all,
     };
 
     app: *App,
@@ -225,6 +226,8 @@ pub const PopupSystem = struct {
             }),
         };
         app.target.popup_busy_every = 5;
+        // Taken from another option, so that the seeds that were kept still say the same.
+        app.target.shows_popups = options.events_per_turn != 3;
         app.queue.push(0, .{ .geometry = geometry });
         if (options.scale_120 % 120 != 0) situations.getPtr(.fractional_scale).* += 1;
         return .{ .app = app, .situations = situations };
@@ -347,7 +350,7 @@ pub const PopupSystem = struct {
         for (app.drawn[0..app.drawn_count], app.floats[0..app.float_count]) |drawn, float| {
             if (!std.meta.eql(drawn.box, float.box())) return error.ChangeNeverDrawn;
         }
-        if (system.refused) return;
+        if (system.refused or !app.target.shows_popups) return;
         for (app.window.slots[0..app.drawn_count], app.target.popups[0..app.drawn_count]) |
             slot,
             popup,
@@ -366,7 +369,10 @@ pub const PopupSystem = struct {
             system.refused = false;
             system.note(.refusal_ended);
         }
-        if (!system.refused and count > 0) {
+        if (!app.target.shows_popups) {
+            show(&expected, &.{}, &opened);
+            if (count > 0) system.note(.no_popups_at_all);
+        } else if (!system.refused and count > 0) {
             var boxes: [popups_max]platform.PopupBox = undefined;
             for (app.drawn[0..count], boxes[0..count]) |float, *box| box.* = float.box;
             show(&expected, boxes[0..count], &opened);
@@ -381,8 +387,8 @@ pub const PopupSystem = struct {
             show(&expected, &.{}, &opened);
         }
         if (!std.meta.eql(expected, app.window.slots)) return error.PopupsDiffer;
-        const in_popups = count > 0 and !system.refused;
-        if (count > 0 and system.refused) {
+        const in_popups = count > 0 and !system.refused and app.target.shows_popups;
+        if (count > 0 and !in_popups) {
             if (app.target.popup_draw_count != popup_draws) return error.RefusedButShown;
         }
         try system.check_window(in_popups);
@@ -434,8 +440,10 @@ pub const PopupSystem = struct {
             }
             const size = float.box.size();
             const corner = float.box.corner();
-            const width: u32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(size.width)) * scale));
-            const height: u32 = @intFromFloat(@ceil(@as(f32, @floatFromInt(size.height)) * scale));
+            // Half a pixel or more is one more, as in a window.
+            const scale_120 = app.loop.first().geometry.scale_120;
+            const width = (size.width * scale_120 + 60) / 120;
+            const height = (size.height * scale_120 + 60) / 120;
             if (popup.size.width != width or popup.size.height != height) {
                 return error.PopupMisplaced;
             }

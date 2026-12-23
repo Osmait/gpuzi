@@ -26,7 +26,7 @@ const Key = packed struct(u128) {
     is_image: bool = false,
     /// Of an image with round corners, which is cut in other pieces.
     is_round: bool = false,
-    /// Which of its pieces, and which frame of one that moves.
+    /// Which of its pieces, and which frame of one that moves. A large emoji has pieces too.
     piece: u16 = 0,
     frame: u16 = 0,
     /// Of the only corner that the piece has, in 256ths of a pixel.
@@ -36,6 +36,8 @@ const Key = packed struct(u128) {
 };
 
 const steps = text.steps_per_pixel;
+/// The pieces of a large emoji, as the ones of a photo.
+const glyph_piece_side = 128;
 
 /// What letters and images come from. Either may be missing in an app that has none.
 pub const Sources = struct {
@@ -192,12 +194,98 @@ const Painter = struct {
         return painter.add(.picture, key, bitmap);
     }
 
+    /// The pieces of an emoji that is too large to go in one frame, each one with its own place in
+    /// the atlas. How large it is, only its font knows. So there are enough pieces for one that is
+    /// twice as wide and as tall as its size, and those that have nothing are remembered as empty.
+    pub fn large_glyph(
+        painter: *Painter,
+        primitive: scene.Primitive,
+        target: *scene.Scene,
+    ) error{SceneFull}!void {
+        const name: text.Name = @bitCast(primitive.name);
+        const across = @round(primitive.bounds[0] * painter.scale * steps);
+        const x = @round(across / steps);
+        const y = @round(primitive.bounds[1] * painter.scale);
+        const size_64 = painter.size_of(primitive);
+        const count = std.math.divCeil(u32, 2 * size_64, glyph_piece_side * 64) catch unreachable;
+        const clip = scene.clip_in_pixels(primitive.clip, painter.scale);
+        // It is drawn whole, and only once in a frame.
+        var bitmap: ?text.Bitmap = null;
+        var is_drawn = false;
+        for (0..count * count) |index| {
+            const key: Key = .{
+                .name = primitive.name,
+                .size = size_64,
+                // The whole glyph has none.
+                .piece = @intCast(index + 1),
+            };
+            const entry = painter.glyphs.find(.picture, @bitCast(key)) orelse added: {
+                if (painter.is_full or painter.has_no_share) continue;
+                if (!is_drawn) bitmap = painter.sources.fonts.?.draw(
+                    @fromBackingInt(name.font),
+                    .{ .glyph = name.index, .size_64 = size_64, .step = 0 },
+                );
+                is_drawn = true;
+                const left: u32 = @intCast(index % count * glyph_piece_side);
+                const top: u32 = @intCast(index / count * glyph_piece_side);
+                const piece = piece_of_glyph(bitmap, left, top);
+                const bytes = piece.width * piece.height * 4;
+                painter.has_no_share = !painter.glyphs.take_image_share(bytes);
+                if (painter.has_no_share) continue;
+                break :added painter.add(.picture, key, piece) orelse continue;
+            };
+            if (entry.is_empty()) continue;
+            try target.add_glyph_in(.{
+                .bounds = .{
+                    .x = x + @as(f32, @floatFromInt(entry.offset[0])),
+                    .y = y + @as(f32, @floatFromInt(entry.offset[1])),
+                    .width = @floatFromInt(entry.width),
+                    .height = @floatFromInt(entry.height),
+                },
+                .source = entry.source(),
+                .color = primitive.color,
+                .is_picture = true,
+            }, clip);
+        }
+    }
+
+    fn piece_of_glyph(bitmap: ?text.Bitmap, left: u32, top: u32) gpu.Bitmap {
+        const nothing: gpu.Bitmap = .{ .width = 0, .height = 0, .pixels = &.{}, .stride = 0 };
+        const whole = bitmap orelse return nothing;
+        if (left >= whole.width or top >= whole.height) return nothing;
+        const stride = whole.width * 4;
+        return .{
+            .width = @min(glyph_piece_side, whole.width - left),
+            .height = @min(glyph_piece_side, whole.height - top),
+            .offset = .{
+                to_offset(whole.left + @as(i32, @intCast(left))),
+                to_offset(whole.top + @as(i32, @intCast(top))),
+            },
+            .pixels = whole.pixels[top * stride + left * 4 ..],
+            .stride = stride,
+        };
+    }
+
+    /// Whether it may be more than what one frame brings. With room for less than a piece, cutting
+    /// it does not help.
+    fn is_large(painter: *const Painter, size_64: u32) bool {
+        const side = size_64 * 3 / 2 / 64;
+        if (painter.glyphs.may_hold(.picture, side, side)) return false;
+        return painter.glyphs.may_hold(.picture, glyph_piece_side, glyph_piece_side);
+    }
+
+    fn size_of(painter: *const Painter, primitive: scene.Primitive) u32 {
+        const size = @round(primitive.bounds[2] * painter.scale * 64);
+        return @intFromFloat(std.math.clamp(size, 1, text.size_max * 64));
+    }
+
     pub fn glyph(painter: *Painter, primitive: scene.Primitive) Found {
         const fonts = painter.sources.fonts orelse return .missing;
         const name: text.Name = @bitCast(primitive.name);
         const font: text.FontId = @fromBackingInt(name.font);
         const is_picture = fonts.has_pictures(font);
-        const size = @round(primitive.bounds[2] * painter.scale * 64);
+        const size_64 = painter.size_of(primitive);
+        if (is_picture and painter.is_large(size_64)) return .large;
         // Letters stand on whole pixels, or every line would be blurred in another way. To the
         // sides a quarter of a pixel is enough for the spaces between them to look even.
         const across = @round(primitive.bounds[0] * painter.scale * steps);
@@ -205,7 +293,7 @@ const Painter = struct {
         const y = @round(primitive.bounds[1] * painter.scale);
         const key: Key = .{
             .name = primitive.name,
-            .size = @intFromFloat(std.math.clamp(size, 1, text.size_max * 64)),
+            .size = size_64,
             .step = if (is_picture) 0 else @intFromFloat(across - x * steps),
         };
         const kind: gpu.GlyphKind = if (is_picture) .picture else .letter;

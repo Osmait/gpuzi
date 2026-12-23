@@ -251,6 +251,8 @@ pub const Stop = struct {
     group: u64,
     actions: u64,
     on_action: Target,
+    /// What a click on the element itself runs, and not on something inside of it.
+    on_click: ?Handler,
 
     /// A handler without its argument, which the key gives.
     const Target = struct {
@@ -270,7 +272,7 @@ pub const Stop = struct {
         }
     };
 
-    pub fn of(id: ElementId, node: u32, outer: u32, keys: Keys) Stop {
+    pub fn of(id: ElementId, node: u32, outer: u32, keys: Keys, on_click: ?Handler) Stop {
         const answers = keys.answers orelse Answers{
             .group = 0,
             .actions = 0,
@@ -290,6 +292,7 @@ pub const Stop = struct {
             .group = answers.group,
             .actions = answers.actions,
             .on_action = .of(answers.handler),
+            .on_click = on_click,
         };
     }
 
@@ -428,7 +431,7 @@ fn id_of(key: u64) ElementId {
 }
 
 fn stop_of(key: u64, outer: u32, keys: Keys) Stop {
-    return .of(id_of(key), none, outer, keys);
+    return .of(id_of(key), none, outer, keys, null);
 }
 
 fn handler_of(number: u64) Handler {

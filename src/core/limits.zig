@@ -63,6 +63,9 @@ pub const Pool = enum {
     clips,
     primitives,
     hit_areas,
+    /// The pixels of one shape of a drawing. `Ui.Options.drawings.raster` has its limits:
+    /// `sheet_size`, and `strips_max` for one with many edges.
+    drawing_sheet,
 };
 
 /// Why there is no new frame. The previous one stays, and nothing is tried again until something

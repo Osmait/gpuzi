@@ -583,3 +583,26 @@ test "images: a thumbnail comes from a smaller copy, and looks the same" {
     try expect_equal(128, images.source_for(&entry, .{ 33, 33 }).width);
     try expect_equal(side, images.source_for(&entry, .{ 129, 129 }).width);
 }
+
+test "images: an app without letters goes on when the only one that it shows is forgotten" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Picture, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 1, .pixels_bytes_max = 64, .file_bytes_max = 1024 },
+    });
+    defer ui.deinit(allocator);
+    const white: [4]u8 = @splat(255);
+    const file = try encode(allocator, 1, 1, &white);
+    defer allocator.free(file);
+    const image = try ui.images.load(file);
+    ui.show(try ui.store.create(Picture, .{ .state = .{ .image = image } }));
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    try app.run(ui.view(), &.{.{ .time_ns = 1 }});
+    try expect_equal(1, app.shown().len);
+    try std.testing.expect(ui.images.forget(image));
+    // The element still names it, and the window is painted again.
+    try app.run(ui.view(), &.{.{ .time_ns = 2, .event = .{ .input = .{ .reset = .{} } } }});
+    try expect_equal(0, app.shown().len);
+}

@@ -197,6 +197,9 @@ fn check_workflow(file: File, report: *Report) void {
     }
 }
 
+/// More of them do not end in the time of the run, and then the last systems never get a new one.
+const nightly_seeds_max = 50_000;
+
 /// Seeds that repeat would try every night what is already known to pass.
 fn check_nightly(file: File, report: *Report) void {
     const parts = [_][]const u8{
@@ -206,7 +209,14 @@ fn check_nightly(file: File, report: *Report) void {
     for (parts) |part| {
         if (std.mem.indexOf(u8, file.text, part) != null) continue;
         report.add(.nightly_seeds, file.path, 1, "must simulate on a schedule, with new seeds");
+        return;
     }
+    const start = std.mem.indexOf(u8, file.text, parts[1]).? + parts[1].len;
+    var words = std.mem.tokenizeAny(u8, file.text[start..], " \n");
+    const count = std.fmt.parseInt(u32, words.next() orelse "", 10) catch 0;
+    const has_processes = std.mem.eql(u8, words.next() orelse "", "--processes");
+    if (count > 0 and count <= nightly_seeds_max and has_processes) return;
+    report.add(.nightly_seeds, file.path, 1, "must end in its time: fewer seeds, in `--processes`");
 }
 
 fn contains(list: []const []const u8, text: []const u8) bool {

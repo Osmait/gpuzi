@@ -109,6 +109,7 @@ pub const RowsSystem = struct {
         described_again,
         opened_again,
         opened_at_its_end,
+        asked_during_an_aim,
     };
 
     frame: core.Frame,
@@ -435,8 +436,9 @@ pub const RowsSystem = struct {
         const chat = &system.chat;
         const laid = &system.laid;
         // After a guess nobody knows where it is.
-        if (!system.has_shown or system.is_guess or system.aim != null) return;
+        if (!system.has_shown or system.is_guess) return;
         const id: core.ElementId = .{ .view = view, .key = list_key };
+        if (system.aim) |aim| return system.check_aim(aim, system.frame.row_place(id));
         const place = system.frame.row_place(id) orelse {
             if (laid.count > 0) return error.NoPlace;
             return;
@@ -465,6 +467,25 @@ pub const RowsSystem = struct {
         const first = system.row_first orelse return error.OpenedElsewhere;
         const has_moved = @abs(first.place - items[0].bounds[1]) > 0.1;
         if (has_moved or !std.meta.eql(first.color, items[0].color)) return error.OpenedElsewhere;
+    }
+
+    /// Before the frame that goes there, the list is said to be there already.
+    fn check_aim(system: *RowsSystem, aim: Aim, said: ?core.RowPlace) !void {
+        const laid = &system.laid;
+        const place = said orelse return if (laid.count == 0) {} else error.NoPlace;
+        const row = place.number - laid.numbered_from;
+        switch (aim) {
+            .first, .last => |number| if (place.number != number) return error.PlaceElsewhere,
+            .at => |at| if (!std.meta.eql(place, at)) return error.PlaceElsewhere,
+            .part => |part| {
+                const wanted = part * @as(f64, @floatFromInt(laid.count));
+                const start: f64 = @floatFromInt(row);
+                // The last row is also what comes after it, and the bar goes in 32 bits.
+                const is_there = start <= wanted + 0.01 and wanted <= start + 1.01;
+                if (!is_there) return error.PlaceElsewhere;
+            },
+        }
+        system.note(.asked_during_an_aim);
     }
 
     /// What separates two rows belongs to the first one.

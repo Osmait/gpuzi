@@ -118,7 +118,8 @@ const samples = std.EnumArray(Rule, Sample).init(.{
 const nightly = tree_rules.nightly;
 const schedule = "on:\n  schedule:\n    - cron: \"17 4 * * *\"\n";
 const simulate = "run: zig build simulate -- run --seed ";
-const new_seeds = "\"${GITHUB_RUN_ID}000000\" --seeds 9\n";
+const too_many_seeds = "\"${GITHUB_RUN_ID}000000\" --seeds 200000\n";
+const new_seeds = "\"${GITHUB_RUN_ID}000000\" --seeds 9 --processes 4\n";
 
 const decision = "# Title\nStatus: proposed\nCloses: S3\n## Decision\n## Why\n";
 const permissions = "on: push\npermissions:\n  contents: read\n";
@@ -182,6 +183,10 @@ test "tidy: other ways to break a rule" {
         .{
             .rule = .nightly_seeds,
             .files = file(nightly, permissions ++ simulate ++ new_seeds),
+        },
+        .{
+            .rule = .nightly_seeds,
+            .files = file(nightly, schedule ++ permissions ++ simulate ++ too_many_seeds),
         },
     };
     for (cases) |case| {

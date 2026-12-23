@@ -604,6 +604,93 @@ test "frame: a row that went where nobody sees it paints nothing where it was" {
     try testing.expectEqual(blue, frame.scene.items()[0].color);
 }
 
+/// A list of eight rows that shows two. Each one is a view with its light inside, another view.
+const Lamps = struct {
+    first: u32 = 0,
+    lit: ?usize = null,
+
+    fn describe(
+        context: *anyopaque,
+        view: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const lamps: *const Lamps = @ptrCast(@alignCast(context));
+        if (view.index == 0) {
+            try builder.open(.{});
+            for (0..8) |index| {
+                const row: u32 = (lamps.first + @as(u32, @intCast(index))) % 8;
+                try builder.leaf(.{ .key = 1 + row, .view = view_of(1 + row) });
+            }
+            return builder.close();
+        }
+        const row = (view.index - 1) % 8;
+        const is_light = view.index > 8;
+        const green: u8 = if (is_light and lamps.lit == row) 255 else 0;
+        var element = solid(20, 20, .{ .red = @intCast(row), .green = green, .blue = 0 });
+        element.on_click = answer(row);
+        if (is_light) return builder.leaf(element);
+        try builder.open(element);
+        try builder.leaf(.{ .view = view_of(view.index + 8) });
+        builder.close();
+    }
+
+    fn expect(lamps: *Lamps, frame: *Frame) !void {
+        const built = frame.build(.{ .context = lamps, .describe = &describe });
+        try testing.expect(built != .refused);
+        const shapes = frame.scene.items();
+        try testing.expectEqual(4, shapes.len);
+        try testing.expectEqual(4, frame.area_count);
+        for (shapes, frame.areas[0..4], 0..) |shape, area, index| {
+            const row = (lamps.first + index / 2) % 8;
+            try testing.expectEqual(row, shape.color.red);
+            const is_lit = index % 2 == 1 and lamps.lit == row;
+            try testing.expectEqual(is_lit, shape.color.green == 255);
+            try testing.expectEqual(row, area.handler.?.argument);
+        }
+    }
+};
+
+test "frame: what is inside of a row that left is neither painted nor clicked where it was" {
+    const limits: Limits = .{
+        .nodes = 64,
+        .views = 17,
+        .view_depth = 3,
+        .entities = 17,
+        .descriptions = 64,
+        .text_size = 1,
+        .texts = 1,
+        .glyphs = 16,
+        .blocks = 32,
+        .primitives = 32,
+        .hit_areas = 32,
+    };
+    // The list changes alone, and then with everything.
+    for ([_]bool{ false, true }) |is_whole| {
+        var frame: Frame = try .init(testing.allocator, limits, .{ .width = 20, .height = 40 });
+        defer frame.deinit(testing.allocator);
+        frame.set_root(view_of(0));
+        var lamps: Lamps = .{};
+        try lamps.expect(&frame);
+        lamps.first = 3;
+        frame.mark(view_of(0));
+        try lamps.expect(&frame);
+        try testing.expectEqual(.some_views, frame.painted);
+        lamps.lit = 0;
+        frame.mark(view_of(9));
+        try lamps.expect(&frame);
+        lamps.first = 0;
+        frame.mark(view_of(0));
+        if (is_whole) frame.is_composed = false;
+        try lamps.expect(&frame);
+        // Both at the same time.
+        lamps = .{ .first = 4, .lit = 1 };
+        frame.mark(view_of(0));
+        frame.mark(view_of(9));
+        frame.mark(view_of(10));
+        try lamps.expect(&frame);
+    }
+}
+
 test "frame: an element that takes the place of another one is new for the layout too" {
     var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
     defer frame.deinit(testing.allocator);

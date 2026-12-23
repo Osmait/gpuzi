@@ -561,7 +561,7 @@ pub const Painter = struct {
         if (look.clips) painter.target.push_clip(bounds);
         painter.add_text(tree, shape.node, bounds) catch return painter.no_room();
         if (look.clips) painter.target.pop_clip();
-        if (tree.nodes.items(.keys)[shape.node] != none) painter.add_stop(tree, place, shape.node);
+        if (tree.nodes.items(.keys)[shape.node] != none) painter.add_stop(tree, place, shape);
         const text = tree.nodes.items(.text)[shape.node];
         const answers = tree.nodes.items(.on_click)[shape.node] != null;
         const slot = tree.nodes.items(.scroll)[shape.node];
@@ -821,7 +821,8 @@ pub const Painter = struct {
     }
 
     /// What is around it is already in the list, because it is painted before.
-    fn add_stop(painter: *Painter, tree: *Tree, place: Place, node: u32) void {
+    fn add_stop(painter: *Painter, tree: *Tree, place: Place, shape: Shape) void {
+        const node = shape.node;
         const keyed = &tree.keyed[tree.nodes.items(.keys)[node]];
         const index = painter.stop_first + painter.stop_count;
         painter.stop_count += 1;
@@ -830,7 +831,9 @@ pub const Painter = struct {
         const outer = if (keyed.outer == none) place.keyed else keyed.outer;
         const view = tree.views[slot_of(tree, node)].handle;
         const id: ElementId = .{ .view = view, .key = tree.nodes.items(.key)[node] };
-        stops[index] = .of(id, node, index_of(tree, outer), keyed.keys);
+        const clicked = if (shape.handler == none) place.handler else shape.handler;
+        const on_click = answer_of(tree, clicked);
+        stops[index] = .of(id, node, index_of(tree, outer), keyed.keys, on_click);
     }
 
     const Answer = struct {

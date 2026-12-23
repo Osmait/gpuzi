@@ -166,3 +166,64 @@ test "text: letters that do not fit in one frame come in the next ones" {
     try case.run(&@as([12]platform.Moment, @splat(.{ .time_ns = 1 })));
     try expect_equal(count + 1, case.app.frame_count);
 }
+
+const Smile = struct {
+    const Context = core.Context(Smile);
+
+    state: struct { size: f32, color: scene.Color = .{ .red = 0, .green = 0, .blue = 0 } },
+
+    pub fn describe(smile: *const Smile, _: *const Context, builder: *core.Builder) !void {
+        try builder.leaf(.{ .text = .{
+            .bytes = "\u{1f600}",
+            .style = .{ .size = smile.state.size, .color = smile.state.color },
+        } });
+    }
+};
+
+test "text: an emoji of any size is seen, in pieces when one frame does not bring it all" {
+    const allocator = std.testing.allocator;
+    for ([_]f32{ 160, 180, 300, 512 }, [_]bool{ false, true, true, true }) |size, is_cut| {
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Smile, 1)},
+            .fonts = .{ .families = &.{.{ .name = "emoji", .bytes = files.emoji }} },
+        });
+        defer ui.deinit(allocator);
+        const smile = try ui.store.create(Smile, .{ .state = .{ .size = size } });
+        ui.show(smile);
+        var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 900, .height = 900 } });
+        defer app.deinit(allocator);
+        const moments: [12]platform.Moment = @splat(.{ .time_ns = 1 });
+        try app.run(ui.view(), &moments);
+        // The pieces are one beside the other, and together as large as the emoji.
+        const pieces = app.shown();
+        try expect_equal(is_cut, pieces.len > 1);
+        var box: scene.Clip = .from(rect_of(pieces[0]));
+        var covered: f32 = 0;
+        for (pieces) |piece| {
+            const bounds = rect_of(piece);
+            covered += bounds.width * bounds.height;
+            box.left = @min(box.left, bounds.x);
+            box.top = @min(box.top, bounds.y);
+            box.right = @max(box.right, bounds.x + bounds.width);
+            box.bottom = @max(box.bottom, bounds.y + bounds.height);
+        }
+        try expect_equal((box.right - box.left) * (box.bottom - box.top), covered);
+        try expect(box.right - box.left >= size);
+        // Painted again, everything is in the atlas already.
+        const count = app.target.glyphs.atlas_of(.picture).count;
+        {
+            var lease = ui.store.lease(smile).?;
+            defer lease.release();
+            lease.value.state.color.red = 9;
+            lease.context.notify();
+        }
+        try app.run(ui.view(), &quiet);
+        try expect_equal(pieces.len, app.shown().len);
+        try expect_equal(count, app.target.glyphs.atlas_of(.picture).count);
+    }
+}
+
+fn rect_of(shape: scene.Primitive) scene.Rect {
+    const bounds = shape.bounds;
+    return .{ .x = bounds[0], .y = bounds[1], .width = bounds[2], .height = bounds[3] };
+}

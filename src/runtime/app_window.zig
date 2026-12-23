@@ -36,6 +36,8 @@ pub const AppWindow = struct {
         images_due_ns: ?u64 = null,
         /// Whether its last frame was without some image or drawing, for lack of room.
         leaves_out: bool = false,
+        /// The same, for a shape of a drawing that has more pixels or strips than are worked out.
+        draws_too_much: bool = false,
         /// Where the floats of its last scene are in what it drew, for the popups (ADR 0038).
         floats: [platform.popups_max]Float = undefined,
         float_count: u32 = 0,

@@ -116,10 +116,16 @@ const Canvas = struct {
         while (true) {
             const operation: read_zig.Operation = @fromBackingInt(cursor.next());
             switch (operation) {
-                .group => canvas.begin(.{
-                    .opacity = cursor.float(),
-                    .has_clip = cursor.next() != 0,
-                }),
+                .group => {
+                    const group: Group = .{
+                        .opacity = cursor.float(),
+                        .has_clip = cursor.next() != 0,
+                    };
+                    const top = cursor.float();
+                    const bottom = cursor.float();
+                    const size = cursor.next();
+                    if (canvas.has(top, bottom)) canvas.begin(group) else cursor.at += size;
+                },
                 .clipped => canvas.is_clipping = false,
                 .close => canvas.close(),
                 .shape => {
@@ -130,6 +136,13 @@ const Canvas = struct {
             }
         }
         assert(canvas.depth == 0 and !canvas.is_clipping);
+    }
+
+    /// Whether what goes from one part of the height to another is in this strip.
+    fn has(canvas: *const Canvas, top: f32, bottom: f32) bool {
+        const tall: f32 = @floatFromInt(canvas.height);
+        return bottom * tall > @as(f32, @floatFromInt(canvas.top)) and
+            top * tall < @as(f32, @floatFromInt(canvas.top + canvas.row_count));
     }
 
     /// The pixels of a layer in this strip. The one with number zero is the picture.
@@ -177,8 +190,7 @@ const Canvas = struct {
         const wide: f32 = @floatFromInt(canvas.width);
         const tall: f32 = @floatFromInt(canvas.height);
         const top: f32 = @floatFromInt(canvas.top);
-        const bottom: f32 = @floatFromInt(canvas.top + canvas.row_count);
-        if (last.y * tall <= top or first.y * tall >= bottom) return;
+        if (!canvas.has(first.y, last.y)) return;
         if (last.x <= 0 or first.x >= 1) return;
         const placed: Matrix = .{
             .a = wide * parts_per_side,

@@ -87,6 +87,11 @@ An SVG is drawn again for each size, so it is sharp. gpuzi knows shapes and grad
 such as text or filters, is `error.Unsupported`. It is drawn with 256 pixels on its longest side at most, and
 made larger from there, unless you change `drawn_side_max`.
 
+Drawing cannot fail, so what would take too long is refused when it is loaded, with `error.TooLarge`. What counts
+is how much is painted and how many edges there are, and the limit is some tenth of a second. The icons and the
+drawings that programs write are far from it. These also have a limit: 16,384 tags, counting again those that
+`use` repeats, and four groups with a clip or an opacity one inside of another.
+
 ## Photos
 
 `load_image` reads the file at once, and the window waits. That is right for icons. A photo of a camera takes

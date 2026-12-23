@@ -37,6 +37,9 @@ pub const System = struct {
     clock_moved_s: i64 = 0,
     /// The last alarm, as the app asked for it.
     alarm_s: i64 = 0,
+    /// Bytes that should be in small pages, and those that nobody needs any more.
+    small_bytes: u64 = 0,
+    returned_bytes: u64 = 0,
 };
 
 pub var system: System = .{};
@@ -62,6 +65,15 @@ export fn clock_gettime(clock: c_int, time: *std.c.timespec) c_int {
         .nsec = @intCast(system.now_ns % std.time.ns_per_s),
     };
     return 0;
+}
+
+export fn madvise(bytes: [*]align(std.heap.page_size_min) u8, size: usize, advice: u32) c_int {
+    switch (advice) {
+        linux.MADV.NOHUGEPAGE => system.small_bytes += size,
+        linux.MADV.DONTNEED => system.returned_bytes += size,
+        else => {},
+    }
+    return @intCast(answer(linux.madvise(bytes, size, advice)));
 }
 
 export fn poll(descriptors: [*]linux.pollfd, count: u64, timeout_ms: c_int) c_int {
