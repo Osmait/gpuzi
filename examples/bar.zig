@@ -94,15 +94,14 @@ fn show(init: std.process.Init, arguments: Arguments) !void {
     try app.init(init.gpa, .{
         .title = "gpuzi bar",
         .app_id = "gpuzi-bar",
-        .layer = .{
+        .linux = .{ .layer = .{
             .edge = .top,
             .size = .{ .width = 0, .height = view.height },
             .reserved = view.height,
             .output = arguments.output,
-        },
+        } },
         .background = view.base,
-        .validation = arguments.validation,
-        .complaints = &complaints,
+        .vulkan = .{ .validation = arguments.validation, .complaints = &complaints },
     }, ui.view());
     const result = app.run();
     app.deinit();

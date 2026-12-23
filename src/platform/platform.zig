@@ -3,6 +3,7 @@
 //! Every kind of window has `init`, `deinit`, `geometry`, `wait`, `prepare_commit`, `commit` and
 //! `tell_writing`, and speaks through an `EventQueue`. `runtime` is written once for all of them.
 
+pub const ChannelEnd = @import("channel_end.zig").ChannelEnd;
 pub const ChannelNews = @import("message.zig").ChannelNews;
 pub const Button = @import("input.zig").Button;
 pub const Asked = @import("event.zig").Asked;
@@ -63,6 +64,7 @@ pub const now_ns = @import("wayland.zig").now_ns;
 pub const popups_max = @import("popups.zig").popups_max;
 
 test {
+    _ = @import("channel_end.zig");
     _ = @import("channels.zig");
     _ = @import("clipboard.zig");
     _ = @import("drop.zig");

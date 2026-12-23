@@ -88,8 +88,7 @@ pub fn main(init: std.process.Init) !void {
         .size = view.size,
         .size_min = .{ .width = 420, .height = 320 },
         .background = view.background,
-        .validation = validation,
-        .complaints = &complaints,
+        .vulkan = .{ .validation = validation, .complaints = &complaints },
     }, ui.view());
     const result = app.run();
     app.deinit();

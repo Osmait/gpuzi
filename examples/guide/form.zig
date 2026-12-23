@@ -90,8 +90,8 @@ const options: gpuzi.Ui.Options = .{
         .of(gpuzi.Button, 1),
     },
     .shortcuts = gpuzi.shortcuts(Action, .{
-        .{ "ctrl+s", .save },
-        .{ "ctrl+l", .clear },
+        .{ "primary+s", .save },
+        .{ "primary+l", .clear },
     }),
 };
 

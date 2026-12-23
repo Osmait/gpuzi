@@ -20,10 +20,8 @@ pub fn start(page: *Page, context: *Context) void {
     page.state.timer = context.timers().every(context.on(.tick), std.time.ns_per_s) catch .none;
     context.notify();
     // Without one, the app hears that the channel closed.
-    const socket = page.data.channels.open_pair(channel, .lines) orelse return;
-    page.data.job.start(socket) catch {
-        _ = std.c.close(socket);
-    };
+    const end = page.data.channels.open_pair(channel, .lines) orelse return;
+    page.data.job.start(end) catch end.close();
 }
 ```
 
@@ -51,14 +49,15 @@ const options: gpuzi.Ui.Options = .{
 ```
 
 There may be four, and hot reload takes one of them. `open_pair` in the code above opens the channel and
-returns a socket for the thread. The thread writes lines there with `std.c.send`, and closes it at the end:
+returns its other end, a `gpuzi.ChannelEnd`, for the thread. The thread writes lines there with `send`, and
+closes it at the end:
 
 <!-- from examples/guide/work.zig -->
 ```zig
 /// Adds many numbers, and writes a line with each hundredth part that is done.
-fn work(job: *Job, socket: std.c.fd_t) void {
+fn work(job: *Job, end: gpuzi.ChannelEnd) void {
     // The app then hears that the channel closed.
-    defer _ = std.c.close(socket);
+    defer end.close();
     var sum: u64 = 0;
     for (1..101) |percent| {
         if (job.is_stopped.load(.monotonic)) return;
@@ -67,8 +66,7 @@ fn work(job: *Job, socket: std.c.fd_t) void {
         var room: [8]u8 = undefined;
         const line = std.fmt.bufPrint(&room, "{d}\n", .{percent}) catch unreachable;
         // Without anybody at the other end there is nothing more to do.
-        const sent = std.c.send(socket, line.ptr, line.len, std.c.MSG.NOSIGNAL);
-        if (sent != line.len) return;
+        if (!end.send(line)) return;
     }
 }
 ```

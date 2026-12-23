@@ -56,7 +56,10 @@ pub const AppFonts = struct {
             fonts.finder = init_finder(allocator, options) catch |failure| switch (failure) {
                 error.OutOfMemory => return failure,
                 // Then the app has only its own fonts, which is enough if it brought them all.
-                error.NoFontconfig, error.NoFonts => if (all_have_bytes) null else return failure,
+                error.FontsUnavailable, error.NoFonts => if (all_have_bytes)
+                    null
+                else
+                    return failure,
             };
         }
         errdefer if (fonts.finder) |*finder| finder.deinit(allocator);

@@ -3,6 +3,7 @@
 //! and that arrives through the event queue. So what the app does depends only on its events.
 
 const std = @import("std");
+const ChannelEnd = @import("channel_end.zig").ChannelEnd;
 const stdx = @import("stdx");
 const EventQueue = @import("event.zig").EventQueue;
 const Framing = @import("message.zig").Framing;
@@ -80,7 +81,7 @@ pub const Channels = struct {
     /// goes: what it writes there arrives as lines, through the queue, and closing it ends the
     /// channel. Whoever gets the end closes it. Null when there is none, and then the app hears
     /// that the channel closed. With a script there is never one: the script speaks for it.
-    pub fn open_pair(channels: *Channels, channel: u8, framing: Framing) ?std.c.fd_t {
+    pub fn open_pair(channels: *Channels, channel: u8, framing: Framing) ?ChannelEnd {
         assert(channel < channels.count);
         const link = &channels.links[channel];
         assert(!link.is_open);
@@ -89,17 +90,15 @@ pub const Channels = struct {
         link.is_open = true;
         link.sent_size = 0;
         if (channels.is_scripted) return null;
-        var ends: [2]std.c.fd_t = undefined;
-        const flags = std.c.SOCK.STREAM | std.c.SOCK.CLOEXEC;
-        if (std.c.socketpair(std.c.AF.UNIX, flags, 0, &ends) != 0) {
+        const ends = ChannelEnd.pair() orelse {
             link.buffer.end(.broken);
             return null;
-        }
+        };
         // Only this end never waits; the thread may.
-        const status = std.c.fcntl(ends[0], std.c.F.GETFL);
+        const status = std.c.fcntl(ends[0].socket, std.c.F.GETFL);
         const no_wait: c_int = @bitCast(std.c.O{ .NONBLOCK = true });
-        _ = std.c.fcntl(ends[0], std.c.F.SETFL, status | no_wait);
-        link.socket = ends[0];
+        _ = std.c.fcntl(ends[0].socket, std.c.F.SETFL, status | no_wait);
+        link.socket = ends[0].socket;
         return ends[1];
     }
 
@@ -385,11 +384,9 @@ test "channels: a pair gives the app the other end, for a thread of its own to t
     defer desk.deinit();
     const other = desk.channels.open_pair(0, .lines) orelse return error.NoPair;
     const Worker = struct {
-        fn work(socket: std.c.fd_t) void {
-            for ([_][]const u8{ "10%\n", "50%\n", "done\n" }) |line| {
-                _ = std.c.send(socket, line.ptr, line.len, std.c.MSG.NOSIGNAL);
-            }
-            _ = std.c.close(socket);
+        fn work(end: ChannelEnd) void {
+            for ([_][]const u8{ "10%\n", "50%\n", "done\n" }) |line| assert(end.send(line));
+            end.close();
         }
     };
     const thread = try std.Thread.spawn(.{}, Worker.work, .{other});

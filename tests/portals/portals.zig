@@ -100,11 +100,12 @@ const Case = struct {
             .entities = &.{.of(Asker, 1)},
             .limits = .{ .nodes = 16, .descriptions = 16 },
             .fonts = null,
-            .sources = .{ .desktop = .{
-                .name = "Asker",
-                .id = "org.example.Asker",
-                .address = case.desk.address(),
-            } },
+            .sources = .{
+                .desktop = .{ .name = "Asker", .id = "org.example.Asker" },
+                // This desktop has no screen reader to talk to.
+                .voice = null,
+                .linux = .{ .session_bus = case.desk.address() },
+            },
         });
         errdefer ui.deinit(gpa);
         const root = try ui.create(Asker, .{});
@@ -367,10 +368,8 @@ fn expect_ends(news: []const gpuzi.NoticeNews, shown: u32) !void {
 }
 
 fn expect_raised(app: *const gpuzi.testing.HeadlessApp, word: []const u8) !void {
-    for (app.commands[0..app.command_count]) |asked| {
-        if (asked.what == .raise and std.mem.eql(u8, asked.what.raise, word)) return;
-    }
-    return error.NotRaised;
+    const raised = app.raised orelse return error.NotRaised;
+    try std.testing.expectEqualStrings(word, raised.word);
 }
 
 fn expect_news(case: *const Case, wanted: []const gpuzi.NoticeNews) !void {

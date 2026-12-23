@@ -34,8 +34,8 @@ const options: gpuzi.Ui.Options = .{
         .of(gpuzi.Button, 1),
     },
     .shortcuts = gpuzi.shortcuts(Action, .{
-        .{ "ctrl+s", .save },
-        .{ "ctrl+l", .clear },
+        .{ "primary+s", .save },
+        .{ "primary+l", .clear },
     }),
 };
 ```
@@ -135,7 +135,8 @@ scrolls.
 
 Shortcuts are the values of an enum of yours, up to 64. You say the keys once, in `Ui.Options.shortcuts`, as
 `form.zig` does above. Names are as in `"ctrl+shift+s"`, `"alt+left"`, `"f5"` or `"page_down"`. A
-name that does not exist does not compile.
+name that does not exist does not compile. `"primary+s"` is ctrl+s, and will be command+s on macOS when gpuzi
+works there.
 
 An element says which ones it answers:
 

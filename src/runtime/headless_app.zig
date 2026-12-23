@@ -52,7 +52,11 @@ pub const HeadlessApp = struct {
     command_titles: [commands_max]stdx.WindowTitle = undefined,
     command_count: u32 = 0,
 
+    /// The last window that was brought to the front, with the word of the desktop.
+    raised: ?Raised = null,
+
     pub const Asked = struct { window: u8, what: stdx.WindowCommand };
+    pub const Raised = struct { window: u8, word: [:0]const u8 };
     const commands_max = 16;
 
     pub const Options = struct {
@@ -150,6 +154,11 @@ pub const HeadlessApp = struct {
             /// There is nobody else to say it to.
             fn name(_: *anyopaque, _: u8) []const u8 {
                 return "";
+            }
+
+            fn raise(context: *anyopaque, which: u8, word: [:0]const u8) void {
+                const driver: *Self = @ptrCast(@alignCast(context));
+                driver.app.raised = .{ .window = which, .word = word };
             }
 
             /// As a desktop that does everything that it is asked for.
@@ -329,6 +338,7 @@ pub const HeadlessApp = struct {
             .open = &Driver(Window).open,
             .close = &Driver(Window).close,
             .control = &Driver(Window).control,
+            .raise = &Driver(Window).raise,
             .name = &Driver(Window).name,
         });
         try loop.run(view);

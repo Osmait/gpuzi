@@ -51,7 +51,7 @@ pub const FontFinder = struct {
         files_max: u32,
     };
 
-    pub const Error = error{ OutOfMemory, NoFontconfig, NoFonts };
+    pub const Error = error{ OutOfMemory, FontsUnavailable, NoFonts };
 
     pub fn init(allocator: std.mem.Allocator, options: Options) Error!FontFinder {
         assert(options.families.len > 0);
@@ -61,7 +61,7 @@ pub const FontFinder = struct {
         const lists = try allocator.alloc(List, options.families.len);
         errdefer allocator.free(lists);
         // Not the one that other libraries of the process share, so nobody else can change it.
-        const config = c.FcInitLoadConfigAndFonts() orelse return error.NoFontconfig;
+        const config = c.FcInitLoadConfigAndFonts() orelse return error.FontsUnavailable;
         errdefer c.FcConfigDestroy(config);
         var ready: u32 = 0;
         errdefer for (lists[0..ready]) |list| c.FcFontSetDestroy(list.set);

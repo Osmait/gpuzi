@@ -31,7 +31,11 @@ pub const Button = enum(u32) {
 };
 
 /// The place of a key on the keyboard, as the Linux kernel numbers it.
-pub const Key = enum(u32) { _ };
+pub const Key = enum(u32) {
+    /// For a test that does not care which one it is.
+    any = 0,
+    _,
+};
 
 /// What a key writes, with the dead keys before it already joined (ADR 0020).
 pub const KeyText = struct {

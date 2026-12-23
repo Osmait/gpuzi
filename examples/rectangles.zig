@@ -212,8 +212,7 @@ pub fn main(init: std.process.Init) !void {
     app.init(init.gpa, .{
         .title = "gpuzi rectangles",
         .app_id = "dev.gpuzi.rectangles",
-        .validation = arguments.validation,
-        .complaints = &complaints,
+        .vulkan = .{ .validation = arguments.validation, .complaints = &complaints },
         .on_frame = if (measures) &on_frame else null,
     }, .{ .context = &demo, .draw = &Demo.draw }) catch |failure| {
         if (failure == error.ConnectFailed) std.debug.print("{s}\n", .{no_desktop});

@@ -1,7 +1,7 @@
 //! Everything that an app uses. What is not named here is not for apps, and any version may change
-//! it. The same goes for the fields of `Context`, `Ui`, `App`, `Builder`, `Pen`, `Timers` and
-//! `Reading`, which are for the framework: an app uses their functions. `Context.entity` is the
-//! exception (ADR 0075).
+//! it. The same goes for the fields of `Context`, `Ui`, `App`, `Builder`, `Pen`, `Timers`,
+//! `ChannelEnd` and `Reading`, which are for the framework: an app uses their functions.
+//! `Context.entity` is the exception (ADR 0075).
 //!
 //! What a test of an app needs is in `testing`, and what a window without a `Ui` needs is in `low`.
 
@@ -22,8 +22,6 @@ pub const App = runtime.App;
 pub const Ui = runtime.Ui;
 /// In units of the app, which are pixels only at scale 1.
 pub const Size = stdx.Size;
-/// A part of the desktop instead of a window, such as a bar: `App.Options.layer`.
-pub const Layer = runtime.Layer;
 /// How long each part of a frame took: `App.Options.on_frame`.
 pub const Times = runtime.Times;
 /// How another window opens: `Context.open_window`.
@@ -231,6 +229,8 @@ pub const DropKind = core.DropKind;
 pub const Channels = runtime.Channels;
 /// What arrived from a channel: `Ui.listen`.
 pub const ChannelNews = runtime.ChannelNews;
+/// Where a thread of the app writes: `Ui.open_channel_pair`.
+pub const ChannelEnd = runtime.ChannelEnd;
 /// How what arrives is cut in pieces: `Channels.open`.
 pub const Framing = runtime.Framing;
 
@@ -303,6 +303,12 @@ pub const testing = struct {
     pub const Recording = runtime.Recording;
     /// One that was read from a file.
     pub const Loaded = runtime.Loaded;
+};
+
+/// What only an app for Linux can use. An app for other systems too asks `builtin.os.tag` first.
+pub const linux = struct {
+    /// A part of the desktop instead of a window, such as a bar: `App.Options.linux`.
+    pub const Layer = runtime.Layer;
 };
 
 /// For a window without a `Ui`, which draws shapes and answers the input by itself.

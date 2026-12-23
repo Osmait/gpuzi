@@ -89,18 +89,16 @@ pub const Person = struct {
     }
 
     pub fn presses(person: *Person, comptime stroke: []const u8) !void {
-        const key: gpuzi.testing.Key = @fromBackingInt(1);
         try person.does(&.{
-            .{ .key_pressed = .{ .key = key, .stroke = gpuzi.testing.stroke(stroke) } },
-            .{ .key_released = key },
+            .{ .key_pressed = .{ .key = .any, .stroke = gpuzi.testing.stroke(stroke) } },
+            .{ .key_released = .any },
         });
     }
 
     pub fn writes(person: *Person, text: []const u8) !void {
-        const key: gpuzi.testing.Key = @fromBackingInt(1);
         for (text) |letter| try person.does(&.{
-            .{ .key_pressed = .{ .key = key, .text = gpuzi.testing.KeyText.of(&.{letter}).? } },
-            .{ .key_released = key },
+            .{ .key_pressed = .{ .key = .any, .text = gpuzi.testing.KeyText.of(&.{letter}).? } },
+            .{ .key_released = .any },
         });
     }
 

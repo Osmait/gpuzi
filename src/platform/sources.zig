@@ -30,6 +30,8 @@ pub const Sources = struct {
         desktop: ?DesktopOptions = null,
         /// For who does not see the windows (ADR 0054). It is connected when one is on the desktop.
         voice: ?VoiceOptions = .{},
+        /// What only Linux has.
+        linux: LinuxOptions = .{},
         /// For tests: nothing from outside is opened, and a script says what would have come.
         is_scripted: bool = false,
         /// How many the app may have. `Ui` says it.
@@ -41,17 +43,19 @@ pub const Sources = struct {
         name: []const u8,
         /// The one of the `.desktop` file of the app, without its end. Empty when it has none.
         id: []const u8 = "",
-        /// Null for the bus of the session. A test has its own.
-        address: ?[]const u8 = null,
     };
 
     pub const VoiceOptions = struct {
         /// Of the app, for people. Empty for the one of `desktop`, or the title of the window.
         name: []const u8 = "",
-        /// Null for the bus of the session. A test has its own.
-        address: ?[]const u8 = null,
-        /// The one of the readers, for a test. Null for what the desktop says.
-        readers: ?[]const u8 = null,
+    };
+
+    /// Where the desktop is, for a test that brings its own. An app leaves it as it is.
+    pub const LinuxOptions = struct {
+        /// The address of the bus of the session. Null for the one that there is.
+        session_bus: ?[]const u8 = null,
+        /// The one of the screen readers. Null for what the desktop says.
+        readers_bus: ?[]const u8 = null,
     };
 
     pub const Error = std.mem.Allocator.Error || error{ClockUnavailable};
@@ -67,15 +71,15 @@ pub const Sources = struct {
             .id = wanted_desktop.id,
             .is_scripted = options.is_scripted,
             .windows = options.windows,
-            .address = wanted_desktop.address,
+            .address = options.linux.session_bus,
         }) else null;
         errdefer if (desktop) |*some| some.deinit(allocator);
         var voice: ?Voice = null;
         if (options.voice) |wanted_voice| if (!options.is_scripted) {
             const known = if (options.desktop) |some| some.name else "";
             voice = try .init(allocator, .{
-                .address = wanted_voice.address,
-                .readers = wanted_voice.readers,
+                .address = options.linux.session_bus,
+                .readers = options.linux.readers_bus,
                 .name = if (wanted_voice.name.len > 0) wanted_voice.name else known,
             });
         };

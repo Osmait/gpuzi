@@ -2,6 +2,7 @@
 //! app. It waits in a thread of its own, so the app sleeps as always.
 
 const std = @import("std");
+const ChannelEnd = @import("channel_end.zig").ChannelEnd;
 const stdx = @import("stdx");
 const assert = stdx.assert;
 
@@ -13,8 +14,8 @@ pub const FileWatch = struct {
 
     /// `end` is the one that `Channels.open_pair` gave, and it is closed here. When the channel
     /// closes, the thread ends. `path` is copied.
-    pub fn start(path: []const u8, end: std.c.fd_t) Error!FileWatch {
-        errdefer _ = std.c.close(end);
+    pub fn start(path: []const u8, end: ChannelEnd) Error!FileWatch {
+        errdefer end.close();
         const linux = std.os.linux;
         const created = linux.inotify_init1(linux.IN.CLOEXEC);
         if (linux.errno(created) != .SUCCESS) return error.FileNotWatched;
@@ -47,12 +48,12 @@ pub const FileWatch = struct {
     const name_max = 255;
     const Name = struct { bytes: [name_max]u8 = undefined, size: u8 };
 
-    fn wait(watched: std.c.fd_t, end: std.c.fd_t, wanted: Name) void {
-        defer _ = std.c.close(end);
+    fn wait(watched: std.c.fd_t, end: ChannelEnd, wanted: Name) void {
+        defer end.close();
         while (true) {
             var list = [_]std.c.pollfd{
                 .{ .fd = watched, .events = std.c.POLL.IN, .revents = 0 },
-                .{ .fd = end, .events = 0, .revents = 0 },
+                .{ .fd = end.socket, .events = 0, .revents = 0 },
             };
             if (std.c.poll(&list, list.len, -1) < 0) continue;
             // Nobody listens any more.
@@ -62,9 +63,7 @@ pub const FileWatch = struct {
             const size = std.c.read(watched, &room, room.len);
             if (size <= 0) return;
             if (!has_name(room[0..@intCast(size)], wanted.bytes[0..wanted.size])) continue;
-            const line = "changed\n";
-            const flags = std.c.MSG.NOSIGNAL;
-            if (std.c.send(end, line, line.len, flags) != line.len) return;
+            if (!end.send("changed\n")) return;
         }
     }
 
@@ -90,18 +89,14 @@ test "file watch: a file that is put in its place is heard, and another one is n
     var room: [std.fs.max_path_bytes]u8 = undefined;
     const size = try folder.dir.realPath(io, &room);
     const path = try std.fmt.bufPrint(room[size..], "/wanted.so", .{});
-    var ends: [2]std.c.fd_t = undefined;
-    const kind = std.c.SOCK.STREAM | std.c.SOCK.CLOEXEC;
-    const made = std.c.socketpair(std.c.AF.UNIX, kind, 0, &ends);
-    try std.testing.expectEqual(0, made);
+    const ends = ChannelEnd.pair() orelse return error.NoPair;
     var watch: FileWatch = try .start(room[0 .. size + path.len], ends[1]);
     try folder.dir.writeFile(io, .{ .sub_path = "other.so", .data = "a" });
     try folder.dir.writeFile(io, .{ .sub_path = "half", .data = "b" });
     // As a compiler does it: whole, and then with its name.
     try folder.dir.rename("half", folder.dir, "wanted.so", io);
     var line: [64]u8 = undefined;
-    const got = std.c.recv(ends[0], &line, line.len, 0);
-    try std.testing.expectEqualStrings("changed\n", line[0..@intCast(got)]);
-    _ = std.c.close(ends[0]);
+    try std.testing.expectEqualStrings("changed\n", ends[0].receive(&line).?);
+    ends[0].close();
     watch.deinit();
 }

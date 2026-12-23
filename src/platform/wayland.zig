@@ -357,6 +357,15 @@ pub const WaylandWindow = struct {
         if (window.method) |*method| method.tell(writing);
     }
 
+    /// To the front and with the focus. Compositors believe it only with a word that they gave to
+    /// who the person pressed, such as a notice.
+    pub fn raise(window: *WaylandWindow, which: u8, word: [:0]const u8) void {
+        const surface = if (window.surfaces[which]) |*open_one| open_one else return;
+        if (surface.toplevel == null) return;
+        const activation = window.activation orelse return;
+        activation.activate(word, surface.surface);
+    }
+
     /// What the app asks for one of its windows. A bar of the desktop is not one that moves.
     pub fn control(window: *WaylandWindow, which: u8, command: stdx.WindowCommand) void {
         const surface = if (window.surfaces[which]) |*open_one| open_one else return;
@@ -385,9 +394,6 @@ pub const WaylandWindow = struct {
                 toplevel.setFullscreen(null)
             else
                 toplevel.unsetFullscreen(),
-            .raise => |word| if (window.activation) |activation| {
-                activation.activate(word, surface.surface);
-            },
             .move, .pull, .show_menu => {
                 const person = if (window.person) |*person| person else return;
                 // The desktop only believes who was just pressed.

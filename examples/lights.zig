@@ -151,8 +151,7 @@ pub fn main(init: std.process.Init) !void {
         .title = "gpuzi lights",
         .app_id = "dev.gpuzi.lights",
         .size = .{ .width = 480, .height = 480 },
-        .validation = validation,
-        .complaints = &complaints,
+        .vulkan = .{ .validation = validation, .complaints = &complaints },
     }, ui.view()) catch |failure| {
         if (failure == error.ConnectFailed) std.debug.print("{s}\n", .{no_desktop});
         return failure;

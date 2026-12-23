@@ -111,7 +111,7 @@ pub const Ui = struct {
     /// Opens a channel whose other end is returned, for a thread of the app that tells how its
     /// work goes. Whoever gets the end closes it. Null when the system gives none, and always in
     /// an app with a script.
-    pub fn open_channel_pair(ui: *Ui, channel: u8, framing: platform.Framing) ?std.c.fd_t {
+    pub fn open_channel_pair(ui: *Ui, channel: u8, framing: platform.Framing) ?platform.ChannelEnd {
         return ui.inner.sources.channels.open_pair(channel, framing);
     }
 

@@ -482,7 +482,7 @@
             "simulation.sections.look_as_one_text",
         } } },
         // The interface is made ready for other systems (ADR 0081).
-        .{ .id = "V5", .verification = .{ .recorded = .{ .phase = 12 } } },
+        .{ .id = "V5", .verification = .{ .recorded = .{ .phase = 12, .adr = "0082" } } },
 
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },

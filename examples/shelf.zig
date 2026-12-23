@@ -237,8 +237,7 @@ pub fn main(init: std.process.Init) !void {
         .size = .{ .width = 380, .height = 440 },
         .background = background,
         .limits = .{ .clipboard_picture_bytes_max = file_bytes_max },
-        .validation = validation,
-        .complaints = &complaints,
+        .vulkan = .{ .validation = validation, .complaints = &complaints },
     }, ui.view());
     const result = app.run();
     app.deinit();

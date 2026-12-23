@@ -274,8 +274,7 @@ pub fn main(init: std.process.Init) !void {
         .app_id = "dev.gpuzi.search",
         .size = .{ .width = 640, .height = 520 },
         .background = base,
-        .validation = validation,
-        .complaints = &complaints,
+        .vulkan = .{ .validation = validation, .complaints = &complaints },
         .recording = if (records) &recording else null,
     }, tool.ui.view());
     const result = app.run();

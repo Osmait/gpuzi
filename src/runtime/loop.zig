@@ -133,6 +133,8 @@ pub const Opener = struct {
     close: *const fn (*anyopaque, u8) void,
     /// For any window, also the first one. What cannot be done is not.
     control: *const fn (*anyopaque, u8, stdx.WindowCommand) void,
+    /// To the front and with the focus, with the word that the desktop gave for it.
+    raise: *const fn (*anyopaque, u8, [:0]const u8) void,
     /// How other programs name a window, to put a dialog over it. Empty when they cannot.
     name: *const fn (*anyopaque, u8) []const u8,
     /// Of the first window. The others said theirs.

@@ -92,8 +92,8 @@ gpuzi.App: struct, used through its functions
   fn close(*App) void
 
 gpuzi.Ui: struct, used through its functions
-  Error = error{ClockUnavailable,NoFont,NoFontconfig,NoFonts,OutOfMemory}
-  fn init(mem.Allocator, Ui.Options) error{ClockUnavailable,NoFont,NoFontconfig,NoFonts,OutOfMemory}!Ui
+  Error = error{ClockUnavailable,FontsUnavailable,NoFont,NoFonts,OutOfMemory}
+  fn init(mem.Allocator, Ui.Options) error{ClockUnavailable,FontsUnavailable,NoFont,NoFonts,OutOfMemory}!Ui
   fn deinit(*Ui, mem.Allocator) void
   fn create(*Ui, type, anytype) anytype
   fn lease(*Ui, anytype) anytype
@@ -109,22 +109,13 @@ gpuzi.Ui: struct, used through its functions
   fn hear_time(*Ui, HandlerOf(u64)) void
   fn hear_color_scheme(*Ui, HandlerOf(ColorScheme)) void
   fn channels(*Ui) *Channels
-  fn open_channel_pair(*Ui, u8, Framing) ?i32
+  fn open_channel_pair(*Ui, u8, Framing) ?ChannelEnd
   fn reading(*Ui, u8) ?Reading
   fn view(*Ui) low.View
 
 gpuzi.Size: struct
   width: u32
   height: u32
-
-gpuzi.Layer: struct
-  edge: Layer.Edge
-  size: Size
-  margin: Layer.Margin
-  reserved: ?u32
-  depth: Layer.Depth
-  keyboard: Layer.Keyboard
-  output: ?[]const u8
 
 gpuzi.Times: struct
   cpu_ns: u64
@@ -148,7 +139,6 @@ gpuzi.WindowCommand: union
   pull: WindowEdge
   show_menu: [2]i32
   take_drop: ?DropKind
-  raise: [:0]const u8
 
 gpuzi.WindowEdge: enum
   .top
@@ -575,6 +565,7 @@ gpuzi.Modifiers: struct
   alt: bool
   super: bool
   _: u4
+  const primary
 
 gpuzi.Typed: struct
   bytes: u56
@@ -921,7 +912,7 @@ gpuzi.DropKind: enum
 gpuzi.Channels: struct, used through its functions
   fn is_open(*const Channels, u8) bool
   fn open(*Channels, u8, []const u8, Framing) void
-  fn open_pair(*Channels, u8, Framing) ?i32
+  fn open_pair(*Channels, u8, Framing) ?ChannelEnd
   fn send(*Channels, u8, []const u8) void
   fn close(*Channels, u8) void
   fn sent(*const Channels, u8) []const u8
@@ -930,6 +921,13 @@ gpuzi.ChannelNews: enum
   .line
   .lost
   .closed
+
+gpuzi.ChannelEnd: struct, used through its functions
+  fn pair() ?[2]ChannelEnd
+  fn send(ChannelEnd, []const u8) bool
+  fn send_or_drop(ChannelEnd, []const u8) void
+  fn receive(ChannelEnd, []u8) ?[]u8
+  fn close(ChannelEnd) void
 
 gpuzi.Framing: enum
   .lines
@@ -1097,6 +1095,8 @@ gpuzi.HistoryOptions: struct
 gpuzi.ReloadOptions: struct
   path: []const u8
 
+gpuzi.linux: struct
+
 gpuzi.testing.HeadlessApp: struct, used through its functions
   fn init(mem.Allocator, testing.HeadlessApp.Options) !testing.HeadlessApp
   fn deinit(*testing.HeadlessApp, mem.Allocator) void
@@ -1164,6 +1164,7 @@ gpuzi.testing.MouseButton: enum
   .task
 
 gpuzi.testing.Key: enum
+  .any
 
 gpuzi.testing.KeyPress: struct
   key: testing.Key
@@ -1336,6 +1337,7 @@ gpuzi.low.Opener: struct
   open: *const fn (*anyopaque, u8, loop.WindowOptions) error{OpenFailed,WindowOpen}!void
   close: *const fn (*anyopaque, u8) void
   control: *const fn (*anyopaque, u8, window.WindowCommand) void
+  raise: *const fn (*anyopaque, u8, [:0]const u8) void
   name: *const fn (*anyopaque, u8) []const u8
   title: []const u8
   is_on_desktop: bool
@@ -1461,15 +1463,13 @@ gpuzi.App.Options: struct
   title: [*:0]const u8
   app_id: [*:0]const u8
   size: Size
-  layer: ?Layer
   title_bar: TitleBarBy
   size_min: Size
   background: Color
   limits: App.Limits
-  validation: bool
-  loader: ?*const fn (?*vk.Instance__opaque_35, [*:0]const u8) callconv(.c) ?*const fn () callconv(.c) void
   in_threads: bool
-  complaints: ?*u32
+  vulkan: App.Vulkan
+  linux: App.Linux
   on_frame: ?*const fn (loop.Times) void
   recording: ?*testing.Recording
   other_glyphs: GlyphLimits
@@ -1480,6 +1480,14 @@ gpuzi.App.Limits: struct
   clipboard_picture_bytes_max: u32
   drop_bytes_max: u32
   glyphs: GlyphLimits
+
+gpuzi.App.Vulkan: struct
+  validation: bool
+  complaints: ?*u32
+  loader: ?*const fn (?*vk.Instance__opaque_35, [*:0]const u8) callconv(.c) ?*const fn () callconv(.c) void
+
+gpuzi.App.Linux: struct
+  layer: ?linux.Layer
 
 gpuzi.Ui.Options: struct
   entities: []const Kind
@@ -1493,29 +1501,6 @@ gpuzi.Ui.Options: struct
   windows: u8
   inspector: ?InspectorOptions
   reload: ?ReloadOptions
-
-gpuzi.Layer.Edge: enum
-  .top
-  .bottom
-  .left
-  .right
-
-gpuzi.Layer.Depth: enum
-  .background
-  .bottom
-  .top
-  .overlay
-
-gpuzi.Layer.Keyboard: enum
-  .none
-  .on_demand
-  .exclusive
-
-gpuzi.Layer.Margin: struct
-  top: u16
-  right: u16
-  bottom: u16
-  left: u16
 
 gpuzi.Builder.Range: struct
   first: u32
@@ -1805,9 +1790,22 @@ gpuzi.FrameRefusal.cause: union
   full: FrameFull
   wrong_number: void
 
+gpuzi.linux.Layer: struct
+  edge: linux.Layer.Edge
+  size: Size
+  margin: linux.Layer.Margin
+  reserved: ?u32
+  depth: linux.Layer.Depth
+  keyboard: linux.Layer.Keyboard
+  output: ?[]const u8
+
 gpuzi.testing.HeadlessApp.Asked: struct
   window: u8
   what: WindowCommand
+
+gpuzi.testing.HeadlessApp.Raised: struct
+  window: u8
+  word: [:0]const u8
 
 gpuzi.testing.HeadlessApp.Options: struct
   size: Size
@@ -1843,18 +1841,20 @@ gpuzi.low.Sources.Options: struct
   channels: []const u32
   desktop: ?low.Sources.DesktopOptions
   voice: ?low.Sources.VoiceOptions
+  linux: low.Sources.LinuxOptions
   is_scripted: bool
   windows: u8
 
 gpuzi.low.Sources.DesktopOptions: struct
   name: []const u8
   id: []const u8
-  address: ?[]const u8
 
 gpuzi.low.Sources.VoiceOptions: struct
   name: []const u8
-  address: ?[]const u8
-  readers: ?[]const u8
+
+gpuzi.low.Sources.LinuxOptions: struct
+  session_bus: ?[]const u8
+  readers_bus: ?[]const u8
 
 gpuzi.low.Clipboard.Functions: struct
   write: *const fn (*anyopaque, clipboard.Selection, clipboard.Kind, []const u8) error{NotAvailable,NotText,OutOfMemory,TooLong}!void
@@ -1891,3 +1891,26 @@ gpuzi.low.Writing.Place: struct
 
 gpuzi.Entity(T).Target.state: struct
   count: u32
+
+gpuzi.linux.Layer.Edge: enum
+  .top
+  .bottom
+  .left
+  .right
+
+gpuzi.linux.Layer.Depth: enum
+  .background
+  .bottom
+  .top
+  .overlay
+
+gpuzi.linux.Layer.Keyboard: enum
+  .none
+  .on_demand
+  .exclusive
+
+gpuzi.linux.Layer.Margin: struct
+  top: u16
+  right: u16
+  bottom: u16
+  left: u16

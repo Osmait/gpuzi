@@ -1,6 +1,7 @@
 //! One key with what is held at the same time, as a person would write it: "ctrl+shift+p".
 
 const std = @import("std");
+const builtin = @import("builtin");
 
 /// What a key means with the layout of the keyboard, numbered as X11 and Wayland do. A character
 /// of Latin-1 is its own number, and any other is its code with a one above it.
@@ -45,11 +46,20 @@ pub const Modifiers = packed struct(u8) {
     ctrl: bool = false,
     shift: bool = false,
     alt: bool = false,
+    /// The key of Windows, and command on macOS.
     super: bool = false,
     _: u4 = 0,
 
-    fn with(modifiers: Modifiers, name: []const u8) Stroke.ParseError!Modifiers {
+    /// What "primary" says in a shortcut: the key that most shortcuts of a system use.
+    pub const primary = primary_of(builtin.os.tag);
+
+    fn primary_of(system: std.Target.Os.Tag) []const u8 {
+        return if (system.isDarwin()) "super" else "ctrl";
+    }
+
+    fn with(modifiers: Modifiers, said: []const u8) Stroke.ParseError!Modifiers {
         var result = modifiers;
+        const name = if (std.ascii.eqlIgnoreCase(said, "primary")) primary else said;
         inline for (.{ "ctrl", "shift", "alt", "super" }) |known| {
             if (std.ascii.eqlIgnoreCase(name, known)) {
                 if (@field(modifiers, known)) return error.RepeatedModifier;
@@ -119,6 +129,16 @@ test "stroke: modifiers in any order, and then one key" {
     try expect_stroke(.{ .symbol = .of('+'), .modifiers = .{ .ctrl = true } }, "ctrl++");
     try expect_stroke(.{ .symbol = .of('-'), .modifiers = .{ .ctrl = true } }, "ctrl+-");
     try expect_stroke(.{ .symbol = .of('ñ'), .modifiers = .{ .ctrl = true } }, "ctrl+ñ");
+}
+
+test "stroke: primary is the key that most shortcuts of the system use" {
+    try std.testing.expectEqualStrings("ctrl", Modifiers.primary_of(.linux));
+    try std.testing.expectEqualStrings("ctrl", Modifiers.primary_of(.windows));
+    try std.testing.expectEqualStrings("super", Modifiers.primary_of(.macos));
+    const usual = try Stroke.parse(Modifiers.primary ++ "+shift+s");
+    try std.testing.expectEqual(usual, try Stroke.parse("Primary+shift+s"));
+    const twice = Stroke.parse("primary+" ++ Modifiers.primary ++ "+s");
+    try std.testing.expectError(error.RepeatedModifier, twice);
 }
 
 test "stroke: what is not one is an error that says why" {

@@ -23,8 +23,7 @@ pub fn main(init: std.process.Init) !void {
         .app_id = "dev.gpuzi.gallery",
         .size = view.size,
         .background = view.background,
-        .validation = validation,
-        .complaints = &complaints,
+        .vulkan = .{ .validation = validation, .complaints = &complaints },
     }, ui.view());
     const result = app.run();
     app.deinit();

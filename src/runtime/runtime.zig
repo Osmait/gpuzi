@@ -8,6 +8,7 @@ const stdx = @import("stdx");
 const assert = stdx.assert;
 const to_pixels = @import("loop.zig").to_pixels;
 
+pub const ChannelEnd = platform.ChannelEnd;
 pub const ChannelNews = platform.ChannelNews;
 pub const Button = platform.Button;
 pub const Channels = platform.Channels;
@@ -95,24 +96,19 @@ const AppOptions = struct {
     title: [*:0]const u8,
     app_id: [*:0]const u8,
     size: platform.Size = .{ .width = 900, .height = 600 },
-    /// Instead of a window, a part of the desktop such as a bar, which has its own size. Without
-    /// the protocol for it `init` gives `LayerShellMissing`, and without the screen that it names,
-    /// `OutputMissing`. When its screen goes away `run` returns, as for a window that was closed.
-    layer: ?platform.Layer = null,
     /// Who draws the title bar of the first window, where the desktop can.
     title_bar: stdx.TitleBarBy = .desktop,
     /// The user cannot make it smaller. Zero for no limit.
     size_min: platform.Size = .{ .width = 0, .height = 0 },
     background: scene.Color = .{ .red = 24, .green = 24, .blue = 37 },
     limits: AppLimits = .{},
-    /// Needs the Khronos validation layer to be installed.
-    validation: bool = false,
-    loader: ?gpu.Loader = null,
     /// Part of the start is done in a thread. Without it the driver is always called in the same
     /// order, for tests.
     in_threads: bool = true,
-    /// Gets how many times the validation layer complained, counted after closing everything.
-    complaints: ?*u32 = null,
+    /// What only Vulkan has.
+    vulkan: VulkanOptions = .{},
+    /// What only Linux has.
+    linux: LinuxOptions = .{},
     /// Called after each frame, for measuring.
     on_frame: ?*const fn (Times) void = null,
     /// Gets all that the app hears, to do it again with `HeadlessApp.replay`. It is made with the
@@ -120,6 +116,23 @@ const AppOptions = struct {
     recording: ?*Recording = null,
     /// The atlases of the other windows, which are often small.
     other_glyphs: gpu.Glyphs.Limits = .{ .letters_side = 1_024, .pictures_side = 512 },
+};
+
+const VulkanOptions = struct {
+    /// Looks for mistakes in how Vulkan is used. It needs the Khronos validation layer to be
+    /// installed.
+    validation: bool = false,
+    /// Gets how many times it complained, counted after closing everything.
+    complaints: ?*u32 = null,
+    /// Another way to find the driver, for tests. Null for the one of the system.
+    loader: ?gpu.Loader = null,
+};
+
+const LinuxOptions = struct {
+    /// Instead of a window, a part of the desktop such as a bar, which has its own size. Without
+    /// the protocol for it `init` gives `LayerShellMissing`, and without the screen that it names,
+    /// `OutputMissing`. When its screen goes away `run` returns, as for a window that was closed.
+    layer: ?platform.Layer = null,
 };
 
 const windows_max = platform.windows_max;
@@ -130,6 +143,8 @@ const WindowOptions = @import("loop.zig").WindowOptions;
 pub const App = struct {
     pub const Options = AppOptions;
     pub const Limits = AppLimits;
+    pub const Vulkan = VulkanOptions;
+    pub const Linux = LinuxOptions;
 
     memory: stdx.PhasedAllocator,
     queue: platform.EventQueue,
@@ -163,7 +178,7 @@ pub const App = struct {
         assert(view.window_count >= 1);
         assert(view.window_count <= windows_max);
         app.memory = .{ .parent = allocator };
-        app.complaints = options.complaints;
+        app.complaints = options.vulkan.complaints;
         app.others = @splat(null);
         app.app_id = options.app_id;
         app.title = options.title;
@@ -192,7 +207,7 @@ pub const App = struct {
             .title = options.title,
             .app_id = options.app_id,
             .size = options.size,
-            .layer = options.layer,
+            .layer = options.linux.layer,
             .title_bar = options.title_bar,
             .size_min = options.size_min,
             .clipboard = &app.clipboard_memory,
@@ -200,9 +215,9 @@ pub const App = struct {
         errdefer app.window.deinit();
         const handles = app.window.handles();
         try app.device.init(.{
-            .loader = options.loader orelse @ptrCast(&vkGetInstanceProcAddr),
+            .loader = options.vulkan.loader orelse @ptrCast(&vkGetInstanceProcAddr),
             .in_threads = options.in_threads,
-            .validation = options.validation,
+            .validation = options.vulkan.validation,
             .display = handles.display,
         });
         errdefer app.device.deinit();
@@ -292,6 +307,7 @@ pub const App = struct {
             .open = &open_window,
             .close = &close_window,
             .control = &control_window,
+            .raise = &raise_window,
             .name = &name_window,
             .title = std.mem.span(app.title),
             .is_on_desktop = true,
@@ -345,6 +361,11 @@ pub const App = struct {
     fn control_window(context: *anyopaque, which: u8, command: stdx.WindowCommand) void {
         const app: *App = @ptrCast(@alignCast(context));
         app.window.control(which, command);
+    }
+
+    fn raise_window(context: *anyopaque, which: u8, word: [:0]const u8) void {
+        const app: *App = @ptrCast(@alignCast(context));
+        app.window.raise(which, word);
     }
 
     fn name_window(context: *anyopaque, which: u8) []const u8 {

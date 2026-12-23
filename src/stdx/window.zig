@@ -81,9 +81,6 @@ pub const WindowCommand = union(enum) {
     show_menu: [2]i32,
     /// Whether what is dragged over the window may be let go where it is now, and as what.
     take_drop: ?DropKind,
-    /// To the front and with the focus. Compositors believe it only with a word that they gave to
-    /// who the person pressed, such as a notice, which does this by itself.
-    raise: [:0]const u8,
 };
 
 test "window: a title is copied, and cut between two letters" {

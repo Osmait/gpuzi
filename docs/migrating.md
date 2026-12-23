@@ -2,6 +2,30 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
+## From 0.1.0 to 0.2.0
+
+What only one system has gets a place of its own, so that Windows and macOS can come later without breaking an
+app. The reasons are in [ADR 0082](adr/0082-what-is-of-one-system-has-its-own-place.md).
+
+| Before | Now |
+| --- | --- |
+| `.layer = .{ … }`, in `App.Options` | `.linux = .{ .layer = .{ … } }` |
+| `gpuzi.Layer` | `gpuzi.linux.Layer` |
+| `.validation = true, .complaints = &count` | `.vulkan = .{ .validation = true, .complaints = &count }` |
+| `.loader = …` | `.vulkan = .{ .loader = … }` |
+| `ui.open_channel_pair(…)` gives a `std.c.fd_t` | It gives a `gpuzi.ChannelEnd` |
+| `std.c.send(end, bytes.ptr, bytes.len, std.c.MSG.NOSIGNAL)` | `end.send(bytes)`, which is false when nobody listens |
+| The same with `std.c.MSG.DONTWAIT` | `end.send_or_drop(bytes)` |
+| `std.c.close(end)` | `end.close()` |
+| `error.NoFontconfig` | `error.FontsUnavailable` |
+| `WindowCommand.raise` | Nothing: a notice that is pressed raises its window by itself |
+| `.address` and `.readers`, in `sources.desktop` and `sources.voice` | `.session_bus` and `.readers_bus`, in `sources.linux` |
+
+- In a test, `.key = .any` is a key when it does not matter which one.
+- `"primary+s"` in a shortcut is the usual key of the system: ctrl on Linux.
+- `gpuzi.ChannelEnd.pair()` gives two ends that are joined, to test what a thread says.
+- `low.Opener` has one more function, `raise`.
+
 ## From 0.0.0 to 0.1.0
 
 This version fixes the names and the types of the interface before anybody else uses them. Everything breaks

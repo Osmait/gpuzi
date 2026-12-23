@@ -85,8 +85,7 @@ pub fn main(init: std.process.Init) !void {
         .app_id = "dev.gpuzi.counter",
         .size = .{ .width = 480, .height = 420 },
         .background = ink,
-        .validation = validation,
-        .complaints = &complaints,
+        .vulkan = .{ .validation = validation, .complaints = &complaints },
     }, ui.view());
     const result = app.run();
     app.deinit();

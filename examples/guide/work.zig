@@ -13,15 +13,15 @@ const Job = struct {
     thread: ?std.Thread = null,
     is_stopped: std.atomic.Value(bool) = .init(false),
 
-    fn start(job: *Job, socket: std.c.fd_t) !void {
+    fn start(job: *Job, end: gpuzi.ChannelEnd) !void {
         job.is_stopped.store(false, .monotonic);
-        job.thread = try std.Thread.spawn(.{}, work, .{ job, socket });
+        job.thread = try std.Thread.spawn(.{}, work, .{ job, end });
     }
 
     /// Adds many numbers, and writes a line with each hundredth part that is done.
-    fn work(job: *Job, socket: std.c.fd_t) void {
+    fn work(job: *Job, end: gpuzi.ChannelEnd) void {
         // The app then hears that the channel closed.
-        defer _ = std.c.close(socket);
+        defer end.close();
         var sum: u64 = 0;
         for (1..101) |percent| {
             if (job.is_stopped.load(.monotonic)) return;
@@ -30,8 +30,7 @@ const Job = struct {
             var room: [8]u8 = undefined;
             const line = std.fmt.bufPrint(&room, "{d}\n", .{percent}) catch unreachable;
             // Without anybody at the other end there is nothing more to do.
-            const sent = std.c.send(socket, line.ptr, line.len, std.c.MSG.NOSIGNAL);
-            if (sent != line.len) return;
+            if (!end.send(line)) return;
         }
     }
 
@@ -69,10 +68,8 @@ const Page = struct {
         page.state.timer = context.timers().every(context.on(.tick), std.time.ns_per_s) catch .none;
         context.notify();
         // Without one, the app hears that the channel closed.
-        const socket = page.data.channels.open_pair(channel, .lines) orelse return;
-        page.data.job.start(socket) catch {
-            _ = std.c.close(socket);
-        };
+        const end = page.data.channels.open_pair(channel, .lines) orelse return;
+        page.data.job.start(end) catch end.close();
     }
 
     pub fn tick(page: *Page, context: *Context) void {
@@ -173,20 +170,14 @@ test "work: the page shows what the thread says, which here is a script" {
 }
 
 test "work: the thread says each part, and closes" {
-    var ends: [2]std.c.fd_t = undefined;
-    const kind = std.c.SOCK.STREAM | std.c.SOCK.CLOEXEC;
-    try std.testing.expectEqual(0, std.c.socketpair(std.c.AF.UNIX, kind, 0, &ends));
-    defer _ = std.c.close(ends[0]);
+    const ends = gpuzi.ChannelEnd.pair() orelse return error.NoPair;
+    defer ends[0].close();
     var job: Job = .{};
     try job.start(ends[1]);
     defer job.finish();
     var room: [1_024]u8 = undefined;
     var size: usize = 0;
-    while (true) {
-        const read = std.c.recv(ends[0], room[size..].ptr, room.len - size, 0);
-        if (read <= 0) break;
-        size += @intCast(read);
-    }
+    while (ends[0].receive(room[size..])) |read| size += read.len;
     try expect(std.mem.startsWith(u8, room[0..size], "1\n2\n"));
     try expect(std.mem.endsWith(u8, room[0..size], "\n100\n"));
 }

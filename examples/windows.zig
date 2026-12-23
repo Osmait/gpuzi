@@ -179,8 +179,7 @@ pub fn main(init: std.process.Init) !void {
         .title_bar = title_bar,
         .size_min = .{ .width = 260, .height = 200 },
         .background = background,
-        .validation = validation,
-        .complaints = &complaints,
+        .vulkan = .{ .validation = validation, .complaints = &complaints },
     }, ui.view());
     const result = app.run();
     app.deinit();

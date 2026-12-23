@@ -250,7 +250,7 @@ pub fn run(allocator: std.mem.Allocator) anyerror!void {
             .clipboard_picture_bytes_max = picture_copied.len,
             .drop_bytes_max = 80,
         },
-        .loader = &fake_driver.loader,
+        .vulkan = .{ .loader = &fake_driver.loader },
         .in_threads = false,
     }, .{
         .context = &typing,

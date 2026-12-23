@@ -58,7 +58,7 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
             .glyphs = glyph_limits,
             .clipboard_bytes_max = 16,
         },
-        .loader = &fake_driver.loader,
+        .vulkan = .{ .loader = &fake_driver.loader },
         .in_threads = false,
     }, view);
     calls.running = true;
@@ -486,19 +486,19 @@ fn run_bar(allocator: std.mem.Allocator) anyerror!void {
     try app.init(allocator, .{
         .title = "bar",
         .app_id = "dev.gpuzi.bar",
-        .layer = .{
+        .linux = .{ .layer = .{
             .edge = .bottom,
             .size = .{ .width = 0, .height = 32 },
             .reserved = 40,
             .depth = .overlay,
             .keyboard = .on_demand,
             .output = bar_output,
-        },
+        } },
         .limits = .{
             .glyphs = glyph_limits,
             .clipboard_bytes_max = 16,
         },
-        .loader = &fake_driver.loader,
+        .vulkan = .{ .loader = &fake_driver.loader },
         .in_threads = false,
     }, .{
         .context = &ears,

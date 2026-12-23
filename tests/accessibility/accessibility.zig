@@ -50,10 +50,11 @@ const Case = struct {
         case.reader.is_enabled = is_enabled;
         var options = view.options;
         options.fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} };
-        options.sources.voice = .{
-            .name = "Gallery",
-            .address = case.reader.session_listener.address(),
-            .readers = if (is_enabled == null) case.reader.readers_listener.address() else null,
+        options.sources.voice = .{ .name = "Gallery" };
+        const readers = if (is_enabled == null) case.reader.readers_listener.address() else null;
+        options.sources.linux = .{
+            .session_bus = case.reader.session_listener.address(),
+            .readers_bus = readers,
         };
         var ui: gpuzi.Ui = try .init(gpa, options);
         errdefer ui.deinit(gpa);

@@ -314,7 +314,11 @@ pub fn main(init: std.process.Init) !void {
         .app_id = "dev.gpuzi.frames",
         .on_frame = &on_frame,
         // From edge to edge, over everything else.
-        .layer = .{ .size = .{ .width = 0, .height = 0 }, .depth = .overlay, .reserved = null },
+        .linux = .{ .layer = .{
+            .size = .{ .width = 0, .height = 0 },
+            .depth = .overlay,
+            .reserved = null,
+        } },
     }, bench.view());
     const result = app.run();
     app.deinit();

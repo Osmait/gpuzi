@@ -926,7 +926,7 @@ pub const Ui = struct {
         } else return;
         ui.at = listener.window;
         if (news.what == .opened) if (ui.sources.desktop.?.take_token()) |token| {
-            ui.control(ui.at, .{ .raise = token });
+            if (ui.opener) |opener| opener.raise(opener.context, ui.at, token);
         };
         const handler = listener.handler.with(news);
         if (news.what == .closed) listener.* = .{};
