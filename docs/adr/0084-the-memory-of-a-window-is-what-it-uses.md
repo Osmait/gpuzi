@@ -29,8 +29,8 @@ Closes: nothing.
 
 In six rounds of the same clicks, in turns, the main thread took the same with both, within what a busy
 computer moves it: a light in the side bar 599 µs and 554 before, sorting 3.9 ms and 3.9, a filter 3.4 ms and
-3.7. The official table changes when it is measured on a quiet one, and this decision is looked at again if a
-step is slower there.
+3.7. On a quiet one, in five rounds in turns with the version of before, no step was slower by more than the
+rounds differ, and the memory went from 140 to 121 MB.
 
 ## Consequences
 

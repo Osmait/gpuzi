@@ -21,7 +21,9 @@ Closes: nothing.
   step were painting tables and charts that nobody had touched.
 - In the app of S6 with 3,000 rows, 27 lights in the side bar went from 11.3 to 6.8 million instructions of the
   whole program, in turns and three rounds. zui takes 5.3. Instructions hardly depend on how busy the computer
-  is. The time waits for a quiet one.
+  is.
+- On a quiet one the response did not change by more than the rounds differ. It is 0.16 to 0.21 ms with and
+  without this, and much of it is not painting. What this saves is work of the processor.
 - A changed view that is small is still painted alone. This is for the ones that are not.
 - The third condition is stricter than it has to be: with one shape more before it, a view is painted again.
   To take it then, each place would count from the one around it, and the stops from each other. The usual

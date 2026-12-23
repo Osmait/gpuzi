@@ -106,55 +106,91 @@ scrolling, a new size and values that change by themselves.
 
 ## Again, with a newer gpuzi
 
-The evening of the same day, only gpuzi (`e5dbb67`) and the same zui: two rounds in turns, no pass repeated, and
-other programs with at most 0.26 of a core. Between both versions, the memory of the lists is not written before
-it is used ([ADR 0072](adr/0072-a-limit-costs-nothing-until-it-is-used.md)), the pipeline is made in a thread
-([ADR 0073](adr/0073-the-pipeline-is-made-while-the-first-view-is-drawn.md)), and the orders for the GPU and the
-shapes are kept from one frame to the next.
+The night after, only gpuzi (`982c13d`, 0.3.0) and the same zui, in turns. A round of zui was thrown away because
+other programs were building, and one more of both was made. These are the two whole rounds: others used 1.1
+cores at most in any ten seconds, and mostly under half of one. After three tries, 15 measurements of both keep
+the mark of a disturbed computer.
+
+Since the first tables, the memory of the lists is not written before it is used
+([ADR 0072](adr/0072-a-limit-costs-nothing-until-it-is-used.md)), the orders for the GPU and the shapes are kept
+from one frame to the next, the graphics card is opened while the first view is drawn
+([ADR 0083](adr/0083-the-device-opens-while-the-first-view-is-drawn.md)), the memory of a window is what it
+uses ([ADR 0084](adr/0084-the-memory-of-a-window-is-what-it-uses.md)), and what did not change is taken from the
+frame before ([ADR 0085](adr/0085-what-did-not-change-is-taken-from-the-frame-before.md)).
 
 The app, 3,000 rows:
 
-| Step | gpuzi before | gpuzi | zui |
+| Step | first gpuzi | gpuzi | zui |
 | --- | ---: | ---: | ---: |
-| Mouse over a row | 0.20 | **0.15** | 0.20 |
-| Mouse over the menu | 0.22 | 0.18 | **0.17** |
-| Sort | 1.29 | **1.19** | 2.05 |
-| Filter | 1.12 | **1.04** | 3.45 |
-| Chart switch | 0.25 | 0.21 | 0.22 |
-| Export menu | 0.27 | 0.21 | **0.15** |
-| A key | 0.31 | 0.26 | **0.20** |
-| Search | 0.96 | **0.91** | 1.60 |
-| To the messages | 0.64 | **0.52** | 2.71 |
-| To the orders | 0.48 | **0.54** | 2.70 |
+| Mouse over a row | 0.20 | **0.17** | 0.22 |
+| Mouse over the menu | 0.22 | 0.16 | 0.18 |
+| Sort | 1.29 | **1.44** | 2.26 |
+| Filter | 1.12 | **1.19** | 3.58 |
+| Chart switch | 0.25 | 0.24 | 0.23 |
+| Export menu | 0.27 | 0.21 | **0.18** |
+| A key | 0.31 | 0.33 | **0.20** |
+| Search | 0.96 | **0.94** | 1.99 |
+| To the messages | 0.64 | **0.57** | 2.73 |
+| To the orders | 0.48 | **0.60** | 2.76 |
 | Scroll, CPU per frame | 0.19 | 0.16 | **0.13** |
-| Wheel, CPU per frame | 0.25 | 0.22 | **0.20** |
-| Fling, CPU per frame | 0.19 | 0.16 | **0.14** |
+| Wheel, CPU per frame | 0.25 | 0.22 | 0.24 |
+| Fling, CPU per frame | 0.19 | 0.16 | 0.14 |
 | Live values, CPU per frame | 0.15 | 0.11 | 0.12 |
-| New size | 1.94 | **1.94** | 3.24 |
-| New size, on the messages | 2.91 | **2.99** | 4.10 |
-| At rest, CPU ms per second | 0.04 | 0.04 | 0.04 |
-| At rest, memory (MB) | 149 | 132 | **105** |
-| Start, to the first full frame | 213 | 210 | **167** |
+| New size | 1.94 | **2.00** | 3.24 |
+| New size, on the messages | 2.91 | **3.17** | 4.06 |
+| At rest, CPU ms per second | 0.04 | 0.05 | 0.04 |
+| At rest, memory (MB) | 149 | 121 | **107** |
+| Start, to the first full frame | 213 | 185 | **168** |
 
 The list, 1,000,000 rows and 10,000 rows:
 
 | Step | gpuzi, 1M | zui, 1M | gpuzi, 10k | zui, 10k |
 | --- | ---: | ---: | ---: | ---: |
-| Mouse over a row | 0.17 | 0.17 | 0.17 | 0.17 |
-| Sort | **0.48** | 2.72 | 0.47 | **0.32** |
-| Scroll, CPU per frame | 0.15 | 0.15 | 0.15 | 0.15 |
-| Wheel, CPU per frame | 0.22 | 0.22 | 0.21 | 0.23 |
-| Fling, CPU per frame | 0.16 | 0.15 | 0.16 | 0.15 |
-| At rest, CPU ms per second | 0.05 | 0.04 | 0.05 | 0.04 |
-| At rest, memory (MB) | 92 | 99 | 87 | 91 |
-| Start, to the first full frame | 209 | **157** | 171 | **151** |
+| Mouse over a row | 0.18 | 0.19 | 0.18 | 0.20 |
+| Sort | **0.50** | 2.71 | 0.50 | **0.34** |
+| Scroll, CPU per frame | 0.15 | 0.16 | 0.16 | 0.15 |
+| Wheel, CPU per frame | 0.22 | 0.23 | 0.24 | 0.23 |
+| Fling, CPU per frame | 0.16 | 0.15 | 0.16 | 0.16 |
+| At rest, CPU ms per second | 0.05 | 0.04 | 0.05 | 0.05 |
+| At rest, memory (MB) | **92** | 101 | **87** | 95 |
+| Start, to the first full frame | 216 | **157** | 185 | **154** |
 
-- **In the lists the small steps are even now.** Differences of 0.01 or 0.02 ms are what two rounds differ by.
-- **In the app zui still wins** a key and the export menu by 0.06 ms, scrolling by 0.02 to 0.03, the memory
-  by 27 MB and the start by 42 ms.
-- **The start is almost the same as before.** Making the pipeline in a thread gave 38 ms on a busy computer, and
-  gives about 4 on a quiet one.
-- **The lists need 5 MB more than before,** and going to the orders takes 0.06 ms more.
+- **What is in bold differs by more than the rounds do.** 0.01 or 0.02 ms do not.
+- **In the app zui still wins** a key by 0.13 ms, the export menu and scrolling by 0.03, the memory by 14 MB and
+  the start by 17 ms. In the lists it starts 31 to 59 ms before.
+- **Two sessions are not compared by their milliseconds.** Sorting looked slower than in the first tables, for zui
+  too. So the gpuzi of the evening before (`e5dbb67`) was measured again in the same turns as this one, five short
+  rounds each: it sorts in 1.45 ms and this one in 1.49, and their rounds overlap in nearly all the steps.
+- **What did change in those turns:** the memory went from 140 to 122 MB and the start from 212 to 195 ms. A new
+  size may take a little more, 2.05 ms and 1.92 before.
+
+## An app that people use
+
+A chat with agents, made with GPUI, whose main screen was written again with gpuzi (`e5dbb67`): the side bar, the
+conversation with Markdown, tables and code, the writing field, and the answer that comes live. Both ran against
+the same server with invented chats, with the same input by the same clock, five rounds in turns, on the
+same computer and at rest otherwise. The numbers are medians, and the CPU is of one core.
+
+| | gpuzi | GPUI |
+| --- | ---: | ---: |
+| Start | **252 ms** | 414 ms |
+| Memory after opening a chat | **116 MB** | 160 MB |
+| Memory with a long chat read whole | **120 MB** | 189 MB |
+| Scrolling that chat, 60 frames per second | **1.6 %** | 5.8 % |
+| The mouse over the side bar | **0.8 %** | 2.5 % |
+| Writing | **0.9 %** | 2.5 % |
+| An answer that comes live, 60 frames per second | **1.5 %** | 5.9 % |
+| Another chat four times each second | **1.2 %** | 3.3 % |
+| The slowest frames (p95) with the mouse over the side bar | 3.9 ms | **2.0 ms** |
+
+- **It is not the same app.** The one with gpuzi has only that screen, and lacks menus, dialogs and attachments.
+  Some of its memory and of its start is due to that.
+- **The author of gpuzi wrote it,** and somebody else wrote the original.
+- The row of changing chats is without the animations of the original, which the other does not have. With them
+  the original takes 5.2 %. The other rows have them.
+- **Its slowest frames are slower** in that step. They are also slower when a chat changes, 3.5 ms and 2.6, but
+  not than those of the original without animations, 4.2. All are far under the 16.7 ms of a screen of 60 Hz.
+  Each app times its own frames.
 
 ## What they say
 
