@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const system = @import("system.zig");
 const assert = stdx.assert;
 
 /// Longer paths are skipped, as if their file did not exist.
@@ -480,12 +481,7 @@ fn existing(path: *Path, parts: []const []const u8) ?[:0]const u8 {
 
 /// When a folder last got something new or lost something. Null when it is not there.
 fn changed_at(path: *Path, parts: []const []const u8) ?i128 {
-    const linux = std.os.linux;
-    const joined = join(path, parts) orelse return null;
-    var found: linux.Statx = undefined;
-    const wanted: linux.STATX = .{ .MTIME = true };
-    if (std.c.statx(std.c.AT.FDCWD, joined, 0, wanted, &found) != 0) return null;
-    return @as(i128, found.mtime.sec) * std.time.ns_per_s + found.mtime.nsec;
+    return system.changed_ns(join(path, parts) orelse return null);
 }
 
 /// All of the file, which has to fit in `buffer`.

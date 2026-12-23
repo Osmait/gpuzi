@@ -12,6 +12,7 @@ const PollList = @import("../poll_list.zig").PollList;
 const Writer = @import("writer.zig").Writer;
 const address_zig = @import("address.zig");
 const envelope = @import("envelope.zig");
+const system = @import("../system.zig");
 const assert = stdx.assert;
 
 /// Longer than any answer to who we are.
@@ -352,9 +353,7 @@ pub const Bus = struct {
 };
 
 fn open_socket(place: *const address_zig.Place) ?std.c.fd_t {
-    const kind = std.c.SOCK.STREAM | std.c.SOCK.CLOEXEC | std.c.SOCK.NONBLOCK;
-    const descriptor = std.c.socket(std.c.AF.UNIX, kind, 0);
-    if (descriptor < 0) return null;
+    const descriptor = system.open_socket() orelse return null;
     // A socket of this kind connects at once or not at all.
     if (std.c.connect(descriptor, @ptrCast(&place.socket), place.size) == 0) return descriptor;
     _ = std.c.close(descriptor);

@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const system = @import("../system.zig");
 const Bus = @import("bus.zig").Bus;
 const Reader = @import("reader.zig").Reader;
 const Writer = @import("writer.zig").Writer;
@@ -16,8 +17,7 @@ const Case = struct {
 
     fn init(options: Bus.Options) !Case {
         var pair: [2]std.c.fd_t = undefined;
-        const kind = std.c.SOCK.STREAM | std.c.SOCK.NONBLOCK;
-        try expect_equal(0, std.c.socketpair(std.c.AF.UNIX, kind, 0, &pair));
+        try std.testing.expect(system.open_socket_pair(&pair, .fail));
         var bus: Bus = try .init(std.testing.allocator, options);
         bus.adopt(pair[0]);
         return .{ .bus = bus, .other = pair[1] };

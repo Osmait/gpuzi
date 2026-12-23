@@ -138,8 +138,8 @@ scrolls.
 
 Shortcuts are the values of an enum of yours, up to 64. You say the keys once, in `Ui.Options.shortcuts`, as
 `form.zig` does above. Names are as in `"ctrl+shift+s"`, `"alt+left"`, `"f5"` or `"page_down"`. A
-name that does not exist does not compile. `"primary+s"` is ctrl+s, and will be command+s on macOS when gpuzi
-works there.
+name that does not exist does not compile. `"primary+s"` is the usual key of the system: ctrl+s on
+Linux and command+s on macOS.
 
 An element says which ones it answers:
 

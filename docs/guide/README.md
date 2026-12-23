@@ -17,8 +17,8 @@ others can be read when you need them.
 
 ## What to expect
 
-- gpuzi works only on Linux, with Wayland and a driver of Vulkan 1.3. There is no version for X11, macOS or
-  Windows.
+- gpuzi is for Linux, with Wayland and a driver of Vulkan 1.3. There is no version for X11 or Windows. The one for
+  macOS is being tried: [the report](../macos/REPORT.md) says what works there and what does not.
 - The version is 0.3.0. The API may still change, and [migrating.md](../migrating.md) says how to follow it.
 - It needs Zig 0.17.1 and no other version.
 

@@ -29,6 +29,7 @@ pub const WindowState = @import("window.zig").WindowState;
 pub const WindowTitle = @import("window.zig").WindowTitle;
 pub const assert = @import("assert.zig").assert;
 pub const shape_of = @import("shape.zig").shape_of;
+pub const objc = @import("objc.zig");
 pub const fitting = @import("composed.zig").fitting;
 pub const zlib = @import("zlib.zig");
 
@@ -38,6 +39,7 @@ test {
     _ = @import("composed.zig");
     _ = @import("letters.zig");
     _ = @import("desktop.zig");
+    _ = @import("objc.zig");
     _ = @import("origin.zig");
     _ = @import("phased_allocator.zig");
     _ = @import("pointer_shape.zig");

@@ -1,0 +1,560 @@
+//! The app on a Mac: what AppKit says to all of it, how it waits, and its windows. What happened is
+//! only noted in the queue, as with Wayland.
+//!
+//! AppKit has one thread for its windows, and it is the one that calls everything here.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const Clipboard = @import("../clipboard.zig").Clipboard;
+const ClipboardMemory = @import("../clipboard.zig").ClipboardMemory;
+const EventQueue = @import("../event.zig").EventQueue;
+const Geometry = @import("../event.zig").Geometry;
+const Id = objc.Id;
+const InputMethod = @import("input_method.zig").InputMethod;
+const Layer = @import("../layer.zig").Layer;
+const MacClipboard = @import("clipboard.zig").MacClipboard;
+const MacDrag = @import("drag.zig").MacDrag;
+const Patience = @import("../sources.zig").Patience;
+const PopupBox = @import("../popups.zig").Box;
+const PopupState = @import("../popups.zig").State(*anyopaque);
+const PollList = @import("../poll_list.zig").PollList;
+const Size = @import("../event.zig").Size;
+const Surface = @import("surface.zig").Surface;
+const Watcher = @import("run_loop.zig").Watcher;
+const Writing = @import("../writing.zig").Writing;
+const cursor_of = @import("surface.zig").cursor_of;
+const now_ns = @import("../wayland.zig").now_ns;
+const windows_max = @import("../event.zig").windows_max;
+const objc = stdx.objc;
+const send = objc.send;
+const assert = stdx.assert;
+
+/// More than arrive between two frames. What is left comes in the next wait.
+const events_per_wait_max = 256;
+/// A real app, with its icon in the Dock and its menu.
+const policy_regular: isize = 0;
+const any_event = std.math.maxInt(usize);
+/// The type of an event that only ends the wait.
+const type_of_wake: usize = 15;
+const type_key_up: usize = 11;
+const command_held: usize = 1 << 20;
+const terminate_cancel: usize = 0;
+/// `kCoreEventClass` and `kAEQuitApplication`, which are four letters each.
+const event_class_core = std.mem.readInt(u32, "aevt", .big);
+const event_quit = std.mem.readInt(u32, "quit", .big);
+/// What names an event that waits for its answer.
+const Suspension = ?*opaque {};
+
+/// What runs a turn of the app when AppKit does not return, because somebody pulls from an edge of
+/// a window or holds a menu open.
+const Busy = struct {
+    context: *anyopaque,
+    turn: *const fn (*anyopaque) anyerror!void,
+};
+
+pub const MacWindow = struct {
+    application: Id,
+    delegate: Id = null,
+    watcher: Watcher = undefined,
+    has_watcher: bool = false,
+    /// One for each window that is open. The first one is the app.
+    surfaces: [windows_max]?Surface = @splat(null),
+    queue: *EventQueue,
+    clipboard: ?MacClipboard = null,
+    /// Null for an app that neither drags nor takes what is dragged.
+    drag: ?MacDrag = null,
+    input_method: InputMethod,
+    /// The shape over what is under the pointer now.
+    shape: stdx.PointerShape = .default,
+    busy: ?Busy = null,
+    /// Inside of `wait`, so what arrives has to end it.
+    is_waiting: bool = false,
+    is_woken: bool = false,
+    /// AppKit handles an event, which may take as long as the person holds the button.
+    is_sending: bool = false,
+    is_turning: bool = false,
+    /// The system asked the app to end, and hears about it once it closed.
+    quit_asked: Suspension = null,
+    /// Of a turn inside of a callback, which cannot return an error.
+    failure: ?anyerror = null,
+
+    pub const Options = struct {
+        title: [*:0]const u8,
+        /// Of the desktop files of Linux. On a Mac it is written in the bundle of the app.
+        app_id: [*:0]const u8,
+        size: Size,
+        clipboard: ?*ClipboardMemory = null,
+        /// There is none on a Mac.
+        layer: ?Layer = null,
+        /// The one of the app is not done yet, so the system always draws it, and says so.
+        title_bar: stdx.TitleBarBy = .desktop,
+        size_min: Size = .{ .width = 0, .height = 0 },
+    };
+
+    pub const WindowOptions = struct {
+        title: [*:0]const u8,
+        app_id: [*:0]const u8,
+        size: Size,
+        dialog: bool = false,
+        title_bar: stdx.TitleBarBy = .desktop,
+        size_min: Size = .{ .width = 0, .height = 0 },
+    };
+
+    pub const Handles = struct { display: *anyopaque, surface: *anyopaque };
+
+    /// In place, because AppKit keeps pointers to it. `queue` must outlive it. Only in the first
+    /// thread of the program.
+    pub fn init(window: *MacWindow, queue: *EventQueue, options: Options) !void {
+        if (options.layer != null) return error.LayerShellMissing;
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        const application = send(Id, objc.class("NSApplication"), "sharedApplication", .{}) orelse
+            return error.DesktopMissing;
+        window.* = .{
+            .application = application,
+            .queue = queue,
+            .input_method = .{ .queue = queue },
+        };
+        repeat_held_keys();
+        if (options.clipboard) |memory| {
+            window.clipboard = .{
+                .queue = queue,
+                .memory = memory,
+                .dragger = .{ .context = window, .start = &start_drag },
+            };
+            if (memory.limits.drop_bytes_max > 0) {
+                window.drag = .{ .queue = queue, .memory = memory };
+            }
+        }
+        errdefer window.deinit();
+        _ = send(objc.Bool, application, "setActivationPolicy:", .{policy_regular});
+        window.delegate = create_delegate(window);
+        send(void, application, "setDelegate:", .{window.delegate});
+        add_menu(application, options.title);
+        try window.watcher.init(window, wake_from_watcher);
+        window.has_watcher = true;
+        send(void, application, "finishLaunching", .{});
+        hear_quit(window.delegate);
+        try window.open(0, .{
+            .title = options.title,
+            .app_id = options.app_id,
+            .size = options.size,
+            .size_min = options.size_min,
+        });
+    }
+
+    pub fn open(window: *MacWindow, which: u8, options: WindowOptions) !void {
+        assert(window.surfaces[which] == null);
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        window.surfaces[which] = @as(Surface, undefined);
+        errdefer window.surfaces[which] = null;
+        try window.surfaces[which].?.init(window, which, options);
+    }
+
+    pub fn close_window(window: *MacWindow, which: u8) void {
+        assert(which > 0);
+        if (window.surfaces[which]) |*surface| surface.deinit();
+        window.surfaces[which] = null;
+    }
+
+    /// Also cleans up an `init` that stopped half way.
+    pub fn deinit(window: *MacWindow) void {
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        for (&window.surfaces) |*slot| if (slot.*) |*surface| surface.deinit();
+        if (window.has_watcher) window.watcher.deinit();
+        if (window.drag) |*drag| drag.deinit();
+        window.answer_quit();
+        send(void, window.application, "setDelegate:", .{@as(Id, null)});
+        if (window.delegate) |delegate| {
+            objc.set_owner(delegate, null);
+            objc.release(delegate);
+        }
+        window.* = undefined;
+    }
+
+    /// It belongs to the window. Without memory for it nothing is copied, and what is asked for
+    /// gets an answer without it.
+    pub fn clipboard_access(window: *MacWindow) Clipboard {
+        if (window.clipboard) |*clipboard| return clipboard.access();
+        return .none(window.queue);
+    }
+
+    pub fn start_drag(
+        context: *anyopaque,
+        which: u8,
+        what: stdx.Dragging,
+    ) Clipboard.WriteError!void {
+        const window: *MacWindow = @ptrCast(@alignCast(context));
+        const drag = if (window.drag) |*some| some else return error.NotAvailable;
+        const surface = if (window.surfaces[which]) |*some| some else return error.NotAvailable;
+        try drag.start(surface.drag_start() orelse return error.NotAvailable, what);
+        surface.pointer_taken();
+    }
+
+    pub fn handles(window: *const MacWindow) Handles {
+        return window.handles_of(0);
+    }
+
+    pub fn handles_of(window: *const MacWindow, which: u8) Handles {
+        const layer = window.surfaces[which].?.layer;
+        return .{ .display = @ptrCast(window.application.?), .surface = @ptrCast(layer.?) };
+    }
+
+    pub fn geometry(window: *const MacWindow) Geometry {
+        return window.geometry_of(0);
+    }
+
+    pub fn geometry_of(window: *const MacWindow, which: u8) Geometry {
+        return window.surfaces[which].?.geometry();
+    }
+
+    pub fn crops(_: *const MacWindow, _: u8) bool {
+        return false;
+    }
+
+    /// While somebody pulls from an edge, AppKit does not return from an event. Then this draws.
+    pub fn while_busy(
+        window: *MacWindow,
+        context: *anyopaque,
+        turn: *const fn (*anyopaque) anyerror!void,
+    ) void {
+        window.busy = .{ .context = context, .turn = turn };
+    }
+
+    /// Returns once something arrives from anywhere, or when the patience ends.
+    pub fn wait(window: *MacWindow, patience: Patience) !void {
+        assert(!window.is_waiting);
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        var list: PollList = .{};
+        const asked = patience.prepare_wait(&list, window.queue);
+        const limit_ms = if (window.queue.count > 0) 0 else list.timeout(now_ns(), asked);
+        window.watcher.prepare(&list);
+        window.is_waiting = true;
+        window.take_events(limit_ms);
+        window.is_waiting = false;
+        if (window.failure) |failure| {
+            window.failure = null;
+            return failure;
+        }
+        // Only to ask who is ready.
+        list.wait(0);
+        try patience.after_wait(&list, window.queue);
+    }
+
+    fn take_events(window: *MacWindow, limit_ms: ?u31) void {
+        const mode = objc.string("kCFRunLoopDefaultMode");
+        const date = objc.class("NSDate");
+        const past = send(Id, date, "distantPast", .{});
+        var until = if (limit_ms) |ms| send(Id, date, "dateWithTimeIntervalSinceNow:", .{
+            @as(f64, @floatFromInt(ms)) / std.time.ms_per_s,
+        }) else send(Id, date, "distantFuture", .{});
+        for (0..events_per_wait_max) |_| {
+            const event = send(
+                Id,
+                window.application,
+                "nextEventMatchingMask:untilDate:inMode:dequeue:",
+                .{ @as(usize, any_event), until, mode, objc.bool_of(true) },
+            ) orelse return;
+            until = past;
+            window.pass_event(event);
+        }
+    }
+
+    fn pass_event(window: *MacWindow, event: Id) void {
+        const kind = send(usize, event, "type", .{});
+        if (kind == type_of_wake) {
+            window.is_woken = false;
+            return;
+        }
+        window.is_sending = true;
+        defer window.is_sending = false;
+        if (is_press(kind)) window.hear_press(event);
+        const flags = send(usize, event, "modifierFlags", .{});
+        if (kind == type_key_up and flags & command_held != 0) {
+            // AppKit tells nobody that a key went up while command is held, and it would be held
+            // for ever.
+            const focused = send(Id, window.application, "keyWindow", .{});
+            return send(void, focused, "sendEvent:", .{event});
+        }
+        send(void, window.application, "sendEvent:", .{event});
+    }
+
+    /// A press in the title bar is told to nobody else.
+    fn hear_press(window: *MacWindow, event: Id) void {
+        const pressed = send(Id, event, "window", .{}) orelse return;
+        for (&window.surfaces) |*slot| if (slot.*) |*surface| {
+            if (surface.object != pressed) continue;
+            const place = send(objc.Point, event, "locationInWindow", .{});
+            const inside = send(objc.Point, surface.view, "convertPoint:fromView:", .{
+                place, @as(Id, null),
+            });
+            if (inside.y < 0) surface.pressed_frame();
+        };
+    }
+
+    fn ask_to_close(window: *MacWindow) void {
+        window.queue.push(now_ns(), .close_requested);
+        window.wake();
+    }
+
+    /// The app closed, so whoever asked for it may go on.
+    fn answer_quit(window: *MacWindow) void {
+        const manager = send(Id, objc.class("NSAppleEventManager"), "sharedAppleEventManager", .{});
+        send(void, manager, "removeEventHandlerForEventClass:andEventID:", .{
+            event_class_core, event_quit,
+        });
+        const asked = window.quit_asked orelse return;
+        window.quit_asked = null;
+        send(void, manager, "resumeWithSuspensionID:", .{asked});
+    }
+
+    fn wake_from_watcher(context: *anyopaque) void {
+        const window: *MacWindow = @ptrCast(@alignCast(context));
+        window.wake();
+    }
+
+    /// Ends the wait, which otherwise only ends with an event of AppKit.
+    pub fn wake(window: *MacWindow) void {
+        if (!window.is_waiting or window.is_woken) return;
+        post_wake(window.application);
+        window.is_woken = true;
+    }
+
+    /// Something that the next frame shows is here. When AppKit does not return, the turn of the
+    /// app happens here instead of after the wait.
+    pub fn arrived(window: *MacWindow) void {
+        window.wake();
+        if (window.is_sending) window.turn_now();
+    }
+
+    /// For when the system wants an answer of the app, and not only to tell it something.
+    pub fn turn_now(window: *MacWindow) void {
+        if (!window.is_waiting) return;
+        if (window.is_turning or window.failure != null) return;
+        const busy = window.busy orelse return;
+        window.is_turning = true;
+        defer window.is_turning = false;
+        busy.turn(busy.context) catch |failure| {
+            window.failure = failure;
+        };
+    }
+
+    pub fn prepare_commit(window: *MacWindow, which: u8, _: Size) !void {
+        window.surfaces[which].?.expect_frame();
+    }
+
+    /// What floats in a window, after its frame is on its way. See `popups.zig`.
+    pub fn show_popups(window: *MacWindow, which: u8, boxes: []const PopupBox) !void {
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        window.surfaces[which].?.show_popups(boxes);
+    }
+
+    pub fn popup_state(window: *const MacWindow, which: u8, index: u32) PopupState {
+        return window.surfaces[which].?.popups.state(index);
+    }
+
+    /// Nothing waits for its image, as the surface of Wayland does.
+    pub fn prepare_popup(_: *MacWindow, _: u8, _: u32, _: Size) void {}
+
+    /// The frame was lost. The screen says when it wants another one all the same.
+    pub fn commit(_: *MacWindow, _: u8) void {}
+
+    /// Whoever writes in the window with the focus. The system asks for it when a key arrives.
+    pub fn tell_writing(window: *MacWindow, writing: ?Writing) void {
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        window.input_method.tell(writing);
+    }
+
+    pub fn tell_pointer(window: *MacWindow, shape: stdx.PointerShape) void {
+        if (window.shape == shape) return;
+        window.shape = shape;
+        window.show_pointer();
+    }
+
+    /// AppKit forgets it when the pointer enters a window.
+    pub fn show_pointer(window: *MacWindow) void {
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        send(void, cursor_of(window.shape), "set", .{});
+    }
+
+    /// The word is of Wayland. A Mac asks for none.
+    pub fn raise(window: *MacWindow, which: u8, _: [:0]const u8) void {
+        const surface = if (window.surfaces[which]) |*some| some else return;
+        surface.show();
+        send(void, window.application, "activate", .{});
+    }
+
+    pub fn control(window: *MacWindow, which: u8, command: stdx.WindowCommand) void {
+        const surface = if (window.surfaces[which]) |*some| some else return;
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        surface.control(command);
+    }
+
+    /// For the dialogs of `MacDesktop`, which open over it.
+    pub fn name_of(window: *MacWindow, which: u8) []const u8 {
+        const surface = if (window.surfaces[which]) |*some| some else return "";
+        return surface.name();
+    }
+};
+
+/// An event that says nothing. For what the system tells in another way than with an event, which
+/// does not end the wait.
+pub fn post_wake(application: Id) void {
+    const event = send(
+        Id,
+        objc.class("NSEvent"),
+        "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:" ++
+            "subtype:data1:data2:",
+        .{
+            type_of_wake,    @as(objc.Point, .{ .x = 0, .y = 0 }),
+            @as(usize, 0),   @as(f64, 0),
+            @as(isize, 0),   @as(Id, null),
+            @as(c_short, 0), @as(isize, 0),
+            @as(isize, 0),
+        },
+    );
+    send(void, application, "postEvent:atStart:", .{ event, objc.bool_of(true) });
+}
+
+fn is_press(kind: usize) bool {
+    const left = 1;
+    const right = 3;
+    const other = 25;
+    return kind == left or kind == right or kind == other;
+}
+
+fn create_delegate(window: *MacWindow) Id {
+    const class = objc.define("GpuziDelegate", "NSObject", &.{
+        .{
+            .name = "applicationShouldTerminate:",
+            .types = "Q@:@",
+            .function = @ptrCast(&should_terminate),
+        },
+        .{
+            .name = "gpuziQuit:withReplyEvent:",
+            .types = "v@:@@",
+            .function = @ptrCast(&on_quit),
+        },
+    });
+    const delegate = send(Id, send(Id, class, "alloc", .{}), "init", .{});
+    objc.set_owner(delegate, window);
+    return delegate;
+}
+
+/// The system would show accents to choose from over a key that is held, and then put one in the
+/// place of the letter before the caret, which it cannot do here. So the key repeats, as on Linux.
+/// Only for this program, and nothing of it is saved.
+fn repeat_held_keys() void {
+    const no = send(Id, objc.class("NSNumber"), "numberWithBool:", .{objc.bool_of(false)});
+    const usual = send(Id, objc.class("NSDictionary"), "dictionaryWithObject:forKey:", .{
+        no, objc.string("ApplePressAndHoldEnabled"),
+    });
+    const defaults = send(Id, objc.class("NSUserDefaults"), "standardUserDefaults", .{});
+    send(void, defaults, "registerDefaults:", .{usual});
+}
+
+/// From the menu of the app. AppKit would end the program right here, and it could not finish what
+/// it does after `run`. The app closes as when its first window is closed.
+fn should_terminate(delegate: Id, _: objc.Selector, _: Id) callconv(.c) usize {
+    if (objc.owner_of(MacWindow, delegate)) |window| window.ask_to_close();
+    return terminate_cancel;
+}
+
+/// The Dock, and the end of the session, ask with an event. AppKit would answer it with what
+/// `should_terminate` says, and a no stops the end of the session. "Later" is no way out: then
+/// AppKit does not return, and ends the program as soon as it hears yes. So the event waits here.
+fn hear_quit(delegate: Id) void {
+    const manager = send(Id, objc.class("NSAppleEventManager"), "sharedAppleEventManager", .{});
+    const name = "setEventHandler:andSelector:forEventClass:andEventID:";
+    send(void, manager, name, .{
+        delegate, objc.selector("gpuziQuit:withReplyEvent:"), event_class_core, event_quit,
+    });
+}
+
+fn on_quit(delegate: Id, _: objc.Selector, _: Id, _: Id) callconv(.c) void {
+    const window = objc.owner_of(MacWindow, delegate) orelse return;
+    window.ask_to_close();
+    // The app is closing already, so whoever asks twice needs no other answer.
+    if (window.quit_asked != null) return;
+    const manager = send(Id, objc.class("NSAppleEventManager"), "sharedAppleEventManager", .{});
+    window.quit_asked = send(Suspension, manager, "suspendCurrentAppleEvent", .{});
+}
+
+/// Only what every app of a Mac has: a way to quit, with command and Q.
+fn add_menu(application: Id, title: [*:0]const u8) void {
+    const bar = objc.new("NSMenu");
+    defer objc.release(bar);
+    const first = objc.new("NSMenuItem");
+    defer objc.release(first);
+    const menu = objc.new("NSMenu");
+    defer objc.release(menu);
+    const said = send(Id, objc.string("Quit "), "stringByAppendingString:", .{objc.string(title)});
+    _ = send(Id, menu, "addItemWithTitle:action:keyEquivalent:", .{
+        said, objc.selector("terminate:"), objc.string("q"),
+    });
+    send(void, bar, "addItem:", .{first});
+    send(void, first, "setSubmenu:", .{menu});
+    send(void, application, "setMainMenu:", .{bar});
+}
+
+test {
+    _ = @import("input_method.zig");
+    _ = @import("input_method_test.zig");
+    _ = @import("popups.zig");
+    _ = @import("popups_test.zig");
+    _ = @import("surface.zig");
+}
+
+/// As the system does at the end of a session, but from this program to itself. Gives the error
+/// of the answer, or null while there is none.
+fn ask_to_quit(limit_s: f64) isize {
+    const kind = objc.class("NSAppleEventDescriptor");
+    const target = send(Id, kind, "currentProcessDescriptor", .{});
+    const event = send(
+        Id,
+        kind,
+        "appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:",
+        .{ event_class_core, event_quit, target, @as(c_short, -1), @as(c_int, 0) },
+    );
+    const wait_for_answer: usize = 3;
+    var failure: Id = null;
+    const answer = send(Id, event, "sendEventWithOptions:timeout:error:", .{
+        wait_for_answer, limit_s, &failure,
+    });
+    if (failure != null) return send(isize, failure, "code", .{});
+    const error_key = std.mem.readInt(u32, "errn", .big);
+    const said = send(Id, answer, "paramDescriptorForKeyword:", .{error_key});
+    return send(i32, said, "int32Value", .{});
+}
+
+test "mac window: the end of the session waits for the app to close, and nobody says no" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const allocator = std.testing.allocator;
+    var queue: EventQueue = try .init(allocator, EventQueue.events_min);
+    defer queue.deinit(allocator);
+    const application = send(Id, objc.class("NSApplication"), "sharedApplication", .{});
+    var window: MacWindow = .{
+        .application = application,
+        .queue = &queue,
+        .input_method = .{ .queue = &queue },
+    };
+    window.delegate = create_delegate(&window);
+    defer window.deinit();
+    hear_quit(window.delegate);
+    const still_waiting = -1712;
+    try std.testing.expectEqual(still_waiting, ask_to_quit(0.2));
+    try std.testing.expect(queue.pop().?.event == .close_requested);
+    try std.testing.expect(window.quit_asked != null);
+    // Another one meanwhile changes nothing, and both are over when the app is.
+    _ = ask_to_quit(0.01);
+    window.answer_quit();
+    try std.testing.expectEqual(null, window.quit_asked);
+}

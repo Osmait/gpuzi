@@ -692,7 +692,7 @@ test "faults: a window says that time has passed, at the moment and not before" 
     const allocator = std.testing.allocator;
     var queue: platform.EventQueue = try .init(allocator, 64);
     defer queue.deinit(allocator);
-    var window: platform.WaylandWindow = undefined;
+    var window: platform.Window = undefined;
     try window.init(&queue, .{
         .title = "bar",
         .app_id = "dev.gpuzi.bar",
@@ -710,7 +710,7 @@ test "faults: a window says that time has passed, at the moment and not before" 
     while (queue.pop()) |entry| try std.testing.expect(entry.event != .time_passed);
 }
 
-fn is_told_size(window: *platform.WaylandWindow) !bool {
+fn is_told_size(window: *platform.Window) !bool {
     try window.wait(.{});
     var told = false;
     while (window.queue.pop()) |entry| told = told or entry.event == .geometry;
@@ -723,7 +723,7 @@ test "faults: a configuration with the same size is answered at once, and nothin
     const allocator = std.testing.allocator;
     var queue: platform.EventQueue = try .init(allocator, 64);
     defer queue.deinit(allocator);
-    var window: platform.WaylandWindow = undefined;
+    var window: platform.Window = undefined;
     try window.init(&queue, .{
         .title = "bar",
         .app_id = "dev.gpuzi.bar",
@@ -758,7 +758,7 @@ test "faults: a configuration with the same size is answered at once, and nothin
 }
 
 /// Waits once, and returns the time of day that came.
-fn hear_time(window: *platform.WaylandWindow, sources: *platform.Sources) !i64 {
+fn hear_time(window: *platform.Window, sources: *platform.Sources) !i64 {
     try window.wait(.{ .sources = sources });
     var told: ?i64 = null;
     while (window.queue.pop()) |entry| switch (entry.event) {
@@ -814,7 +814,7 @@ fn expect_time_told(case: ClockCase) !void {
     var queue: platform.EventQueue = try .init(allocator, 64);
     defer queue.deinit(allocator);
     queue.want(sources.wanted());
-    var window: platform.WaylandWindow = undefined;
+    var window: platform.Window = undefined;
     try window.init(&queue, .{
         .title = "bar",
         .app_id = "dev.gpuzi.bar",

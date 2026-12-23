@@ -4,6 +4,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const now_ns = @import("wayland.zig").now_ns;
+const open_socket_pair = @import("system.zig").open_socket_pair;
 const assert = stdx.assert;
 
 pub const PollList = struct {
@@ -57,7 +58,7 @@ pub const PollList = struct {
         return list.descriptors[index].revents != 0;
     }
 
-    fn timeout(list: *const PollList, now: u64, timeout_ms: ?u31) ?u31 {
+    pub fn timeout(list: *const PollList, now: u64, timeout_ms: ?u31) ?u31 {
         const due_ns = list.due_ns orelse return timeout_ms;
         // Rounded up, or the last wait would end too early and repeat itself.
         const left_ms = std.math.divCeil(u64, due_ns -| now, std.time.ns_per_ms) catch unreachable;
@@ -86,7 +87,7 @@ test "poll list: the closest moment wins, rounded up, and nothing means no limit
 
 test "poll list: says which one is ready, and full is still fine" {
     var pipe: [2]std.c.fd_t = undefined;
-    try std.testing.expectEqual(0, std.c.pipe2(&pipe, .{ .CLOEXEC = true }));
+    try std.testing.expect(open_socket_pair(&pipe, .wait));
     defer for (pipe) |descriptor| {
         _ = std.c.close(descriptor);
     };

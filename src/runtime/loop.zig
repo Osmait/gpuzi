@@ -305,6 +305,12 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         pub fn step(loop: *Self, view: View) !void {
             assert(loop.events_per_turn > 0);
             try loop.window.wait(loop.patience(view));
+            try loop.after_wait(view);
+        }
+
+        /// A step without its wait. Also for a window whose system stays inside of `wait` while
+        /// somebody pulls from its edge, and calls this from there.
+        pub fn after_wait(loop: *Self, view: View) !void {
             const shown = try loop.turn(view);
             if (loop.recording) |recording| recording.end_turn(shown);
             if (view.speak) |speak| if (!loop.closing) speak(view.context, loop.queue);

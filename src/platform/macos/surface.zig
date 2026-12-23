@@ -1,0 +1,791 @@
+//! One window of a Mac: the object of AppKit, the layer that is drawn to, and what the person does
+//! in it. A class of ours hears AppKit and pushes what happened, with the number of the window.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const Box = @import("../popups.zig").Box;
+const Button = @import("../input.zig").Button;
+const Event = @import("../event.zig").Event;
+const Flags = keys.Flags;
+const Geometry = @import("../event.zig").Geometry;
+const Id = objc.Id;
+const Input = @import("../input.zig").Input;
+const InputMethod = @import("input_method.zig").InputMethod;
+const KeyPress = @import("../input.zig").KeyPress;
+const KeyText = @import("../input.zig").KeyText;
+const MacDrag = @import("drag.zig").MacDrag;
+const MacPopups = @import("popups.zig").MacPopups;
+const MacWindow = @import("window.zig").MacWindow;
+const Parent = @import("popups.zig").Parent;
+const Point = @import("../input.zig").Point;
+const Selector = objc.Selector;
+const Start = @import("drag.zig").Start;
+const cf = @import("core_foundation.zig");
+const input_method = @import("input_method.zig");
+const keys = @import("keys.zig");
+const now_ns = @import("../wayland.zig").now_ns;
+const objc = stdx.objc;
+const send = objc.send;
+const assert = stdx.assert;
+
+const scale_unit = 120;
+/// Of the edges of a frame. A corner is two of them.
+const position_top: usize = 1 << 0;
+const position_left: usize = 1 << 1;
+const position_right: usize = 1 << 3;
+/// A step of a wheel that says lines and not lengths, in units of the app.
+const wheel_line = 16;
+
+const style_titled = 1 << 0;
+const style_closable = 1 << 1;
+const style_minimizable = 1 << 2;
+const style_resizable = 1 << 3;
+const style_full_screen = 1 << 14;
+const backing_buffered: usize = 2;
+const no_animation: isize = 2;
+const no_tabs: isize = 2;
+
+/// Entering, moving and the shape of the pointer, while the app is the one in use, in all of the
+/// view, also with a button held.
+const tracking: usize = 0x01 | 0x02 | 0x04 | 0x40 | 0x200 | 0x400;
+
+pub const Surface = struct {
+    owner: *MacWindow,
+    index: u8,
+    object: Id = null,
+    view: Id = null,
+    layer: Id = null,
+    link: Id = null,
+    /// What the app knows about its size.
+    told: ?Geometry = null,
+    /// The first frame is ready, so the window is on the screen.
+    is_shown: bool = false,
+    /// A frame was sent and the screen has not asked for the next one.
+    expects_frame: bool = false,
+    /// How many buttons of the mouse are down.
+    buttons_count: u8 = 0,
+    /// A click with control is one of the right button, until it goes up.
+    left_is_right: bool = false,
+    popups: MacPopups = .{},
+    name_bytes: [20]u8 = undefined,
+    /// Where the first of the buttons that are down was pressed, until all of them are up: the
+    /// popup, or null for the window itself.
+    pressed_in: ?u8 = null,
+    /// Of the left button while it is down, which a drag out of the window starts with.
+    press_event: Id = null,
+    press_view: Id = null,
+
+    /// In place, because the view keeps a pointer to it.
+    pub fn init(
+        surface: *Surface,
+        owner: *MacWindow,
+        index: u8,
+        options: MacWindow.WindowOptions,
+    ) error{WindowRefused}!void {
+        assert(options.size.width > 0 and options.size.width <= Geometry.side_max);
+        assert(options.size.height > 0 and options.size.height <= Geometry.side_max);
+        surface.* = .{ .owner = owner, .index = index };
+        errdefer surface.deinit();
+        const area: objc.Rect = .{ .origin = .{ .x = 0, .y = 0 }, .size = size_of(options.size) };
+        var style: usize = style_titled | style_closable;
+        // A dialog has the size that it opened with.
+        if (!options.dialog) style |= style_minimizable | style_resizable;
+        const object = send(Id, objc.class("NSWindow"), "alloc", .{});
+        surface.object = send(Id, object, "initWithContentRect:styleMask:backing:defer:", .{
+            area, style, backing_buffered, objc.bool_of(false),
+        }) orelse return error.WindowRefused;
+        send(void, surface.object, "setReleasedWhenClosed:", .{objc.bool_of(false)});
+        send(void, surface.object, "setAnimationBehavior:", .{no_animation});
+        send(void, surface.object, "setTabbingMode:", .{no_tabs});
+        send(void, surface.object, "setTitle:", .{objc.string(options.title)});
+        if (options.size_min.width > 0 or options.size_min.height > 0) {
+            send(void, surface.object, "setContentMinSize:", .{size_of(options.size_min)});
+        }
+        surface.init_view(area);
+        send(void, surface.object, "setDelegate:", .{surface.view});
+        send(void, surface.object, "center", .{});
+        _ = surface.tell_geometry();
+    }
+
+    fn init_view(surface: *Surface, area: objc.Rect) void {
+        const view = send(Id, view_class(), "alloc", .{});
+        surface.view = send(Id, view, "initWithFrame:", .{area});
+        objc.set_owner(surface.view, surface);
+        surface.layer = objc.new("CAMetalLayer");
+        // While somebody pulls from an edge the last image stays as it is, instead of stretching.
+        // It is the corner at the top: the view counts from there, so its layer is turned over.
+        send(void, surface.layer, "setContentsGravity:", .{objc.string("bottomLeft")});
+        send(void, surface.layer, "setOpaque:", .{objc.bool_of(true)});
+        send(void, surface.view, "setLayer:", .{surface.layer});
+        send(void, surface.view, "setWantsLayer:", .{objc.bool_of(true)});
+        track_pointer(surface.view, area);
+        if (surface.owner.drag != null) MacDrag.register(surface.view);
+        send(void, surface.object, "setContentView:", .{surface.view});
+        _ = send(objc.Bool, surface.object, "makeFirstResponder:", .{surface.view});
+        surface.link = objc.retain(send(Id, surface.view, "displayLinkWithTarget:selector:", .{
+            surface.view, objc.selector("gpuziTick:"),
+        }));
+        send(void, surface.link, "setPaused:", .{objc.bool_of(true)});
+        // The common modes are also the ones of pulling from an edge and of a menu.
+        const loop = send(Id, objc.class("NSRunLoop"), "mainRunLoop", .{});
+        // This very constant: another string with the same letters is a mode that never runs.
+        const modes: Id = @ptrCast(@constCast(cf.kCFRunLoopCommonModes));
+        send(void, surface.link, "addToRunLoop:forMode:", .{ loop, modes });
+    }
+
+    /// Also after an `init` that stopped half way.
+    pub fn deinit(surface: *Surface) void {
+        // It keeps the view, which would never go.
+        send(void, surface.link, "invalidate", .{});
+        objc.release(surface.link);
+        surface.owner.input_method.leave(surface.view);
+        surface.forget_press();
+        surface.popups.deinit(surface.object);
+        if (send(Id, surface.object, "attachedSheet", .{})) |sheet| {
+            send(void, surface.object, "endSheet:", .{sheet});
+        }
+        if (surface.view != null) objc.set_owner(surface.view, null);
+        send(void, surface.object, "setDelegate:", .{@as(Id, null)});
+        send(void, surface.object, "close", .{});
+        objc.release(surface.layer);
+        objc.release(surface.view);
+        objc.release(surface.object);
+        surface.* = undefined;
+    }
+
+    pub fn geometry(surface: *const Surface) Geometry {
+        const area = send(objc.Rect, surface.view, "bounds", .{});
+        const scale = send(f64, surface.object, "backingScaleFactor", .{});
+        const style = send(usize, surface.object, "styleMask", .{});
+        const is_full_screen = style & style_full_screen != 0;
+        const is_zoomed = objc.is_yes(send(objc.Bool, surface.object, "isZoomed", .{}));
+        return geometry_from(area.size, scale, .{
+            .is_full_screen = is_full_screen,
+            .is_maximized = is_zoomed and !is_full_screen,
+        });
+    }
+
+    /// False when the app already knows it.
+    fn tell_geometry(surface: *Surface) bool {
+        const now = surface.geometry();
+        if (surface.told) |told| if (std.meta.eql(told, now)) return false;
+        surface.told = now;
+        const scale = @as(f64, @floatFromInt(now.scale_120)) / scale_unit;
+        send(void, surface.layer, "setContentsScale:", .{scale});
+        surface.push(.{ .geometry = now });
+        return true;
+    }
+
+    /// About the frame that is on its way. The first one shows the window.
+    pub fn expect_frame(surface: *Surface) void {
+        surface.expects_frame = true;
+        send(void, surface.link, "setPaused:", .{objc.bool_of(false)});
+        if (surface.is_shown) return;
+        surface.show();
+        if (surface.index > 0) return;
+        // Whoever started the app wants to use it. `activate` waits for the program in front to
+        // give way, and a terminal never does, so the window would open behind it.
+        const application = surface.owner.application;
+        send(void, application, "activateIgnoringOtherApps:", .{objc.bool_of(true)});
+    }
+
+    pub fn show(surface: *Surface) void {
+        surface.is_shown = true;
+        send(void, surface.object, "makeKeyAndOrderFront:", .{@as(Id, null)});
+    }
+
+    pub fn control(surface: *Surface, command: stdx.WindowCommand) void {
+        const object = surface.object;
+        const nobody: Id = null;
+        const state = surface.geometry().state;
+        switch (command) {
+            .close => surface.push(.close_requested),
+            .title => |title| send(void, object, "setTitle:", .{objc.string(title)}),
+            .size_min => |size| send(void, object, "setContentMinSize:", .{size_of(size)}),
+            .minimize => send(void, object, "miniaturize:", .{nobody}),
+            .maximize => |is_on| if (is_on != state.is_maximized) {
+                send(void, object, "zoom:", .{nobody});
+            },
+            .full_screen => |is_on| if (is_on != state.is_full_screen) {
+                send(void, object, "toggleFullScreen:", .{nobody});
+            },
+            // They are for a title bar of the app, and here the system draws it.
+            .move, .pull, .show_menu => {},
+            .take_drop => |kind| if (surface.owner.drag) |*drag| drag.accept(surface.index, kind),
+        }
+    }
+
+    fn push(surface: *Surface, event: Event) void {
+        surface.owner.queue.push_in(now_ns(), surface.index, event);
+        // After an event of AppKit the wait ends by itself.
+        if (!surface.owner.is_sending) surface.owner.wake();
+    }
+
+    fn push_input(surface: *Surface, input: Input) void {
+        surface.push(.{ .input = input });
+    }
+
+    /// The number that the system has for it, which is how a dialog finds it.
+    pub fn name(surface: *Surface) []const u8 {
+        const number = send(isize, surface.object, "windowNumber", .{});
+        return std.fmt.bufPrint(&surface.name_bytes, "{d}", .{number}) catch unreachable;
+    }
+
+    /// What the popups are placed against.
+    pub fn popup_parent(surface: *Surface) Parent {
+        return .{
+            .window = surface.object,
+            .view = surface.view,
+            .scale = @as(f64, @floatFromInt(surface.geometry().scale_120)) / scale_unit,
+            .make_view = &make_popup_view,
+            .context = surface,
+        };
+    }
+
+    pub fn show_popups(surface: *Surface, boxes: []const Box) void {
+        // What was pressed in one that goes away will not go up in it.
+        if (surface.pressed_in) |index| if (index >= boxes.len and surface.buttons_count > 0) {
+            surface.pointer_taken();
+        };
+        surface.popups.show(surface.popup_parent(), boxes);
+    }
+
+    /// On the screens. An event made by a program may not say its window, and then it is of the one
+    /// that hears it.
+    fn screen_point(view: Id, event: Id) objc.Point {
+        const place = send(objc.Point, event, "locationInWindow", .{});
+        const window = send(Id, event, "window", .{}) orelse send(Id, view, "window", .{});
+        return send(objc.Point, window, "convertPointToScreen:", .{place});
+    }
+
+    /// In the window, also over a popup. While a button is down, all of it is of where it was
+    /// pressed.
+    fn point_of(surface: *const Surface, view: Id, event: Id) Point {
+        return surface.point_from(screen_point(view, event));
+    }
+
+    fn point_from(surface: *const Surface, place: objc.Point) Point {
+        const is_held = surface.buttons_count > 0;
+        const popup = if (is_held) surface.pressed_in else surface.popups.at(place);
+        if (popup) |index| if (surface.popups.point_in(index, place)) |point| return point;
+        const in_window = send(objc.Point, surface.object, "convertPointFromScreen:", .{place});
+        const inside = send(objc.Point, surface.view, "convertPoint:fromView:", .{
+            in_window, @as(Id, null),
+        });
+        return .{ .x = @floatCast(inside.x), .y = @floatCast(inside.y) };
+    }
+
+    /// Whether a point of the screens is in the window or in a popup of it.
+    fn holds(surface: *const Surface, place: objc.Point) bool {
+        if (surface.popups.at(place) != null) return true;
+        const point = surface.point_from(place);
+        const size = send(objc.Rect, surface.view, "bounds", .{}).size;
+        return point.x >= 0 and point.y >= 0 and point.x < size.width and point.y < size.height;
+    }
+
+    /// The queue turns entering twice into moving, so nobody here remembers where it was.
+    fn pointer_at(surface: *Surface, point: Point) void {
+        surface.push_input(.{ .pointer_entered = point });
+    }
+
+    fn press(surface: *Surface, view: Id, event: Id, button: Button) void {
+        const place = screen_point(view, event);
+        if (surface.buttons_count == 0) surface.pressed_in = surface.popups.at(place);
+        surface.pointer_at(surface.point_from(place));
+        surface.buttons_count +|= 1;
+        if (button == .left) {
+            surface.forget_press();
+            surface.press_event = objc.retain(event);
+            surface.press_view = objc.retain(view);
+        }
+        surface.push_input(.{ .button_pressed = button });
+    }
+
+    /// A button that goes up outside of the window ends what the pointer did in it.
+    fn release(surface: *Surface, view: Id, event: Id, button: Button) void {
+        const place = screen_point(view, event);
+        surface.pointer_at(surface.point_from(place));
+        surface.push_input(.{ .button_released = button });
+        if (button == .left) surface.forget_press();
+        surface.buttons_count -|= 1;
+        if (surface.buttons_count > 0) return;
+        surface.pressed_in = null;
+        if (!surface.holds(place)) surface.push_input(.pointer_left);
+    }
+
+    fn forget_press(surface: *Surface) void {
+        objc.release(surface.press_event);
+        objc.release(surface.press_view);
+        surface.press_event = null;
+        surface.press_view = null;
+    }
+
+    /// The buttons that are down will not go up here: the pointer is of a drag, or what was pressed
+    /// is gone.
+    pub fn pointer_taken(surface: *Surface) void {
+        surface.buttons_count = 0;
+        surface.pressed_in = null;
+        surface.forget_press();
+        surface.push_input(.pointer_left);
+    }
+
+    /// Null when the left button is not down.
+    pub fn drag_start(surface: *const Surface) ?Start {
+        const event = surface.press_event orelse return null;
+        const view = surface.press_view;
+        const place = send(objc.Point, event, "locationInWindow", .{});
+        return .{
+            .view = view,
+            .event = event,
+            .at = send(objc.Point, view, "convertPoint:fromView:", .{ place, @as(Id, null) }),
+        };
+    }
+
+    /// Where something from another program is, in the window.
+    fn point_of_drag(surface: *const Surface, view: Id, info: Id) Point {
+        const place = send(objc.Point, info, "draggingLocation", .{});
+        const window = send(Id, view, "window", .{});
+        return surface.point_from(send(objc.Point, window, "convertPointToScreen:", .{place}));
+    }
+
+    /// The pointer went out of the window or of a popup, and is over the window of the system with
+    /// this number. Between both of them it has not left.
+    pub fn exited(surface: *Surface, place: objc.Point, number: isize) void {
+        // With a button held it is still of this window, wherever it goes.
+        if (surface.buttons_count > 0) return;
+        const own = send(isize, surface.object, "windowNumber", .{});
+        const is_ours = number == own or surface.popups.has_number(number);
+        if (is_ours and surface.holds(place)) return surface.pointer_at(surface.point_from(place));
+        surface.push_input(.pointer_left);
+    }
+
+    /// Somebody pressed the title bar, which only the system hears. What floats closes as with a
+    /// press anywhere else outside of it.
+    pub fn pressed_frame(surface: *Surface) void {
+        if (surface.popups.count() == 0) return;
+        surface.pointer_at(.{ .x = -1, .y = -1 });
+        surface.push_input(.{ .button_pressed = .left });
+        surface.push_input(.{ .button_released = .left });
+        surface.push_input(.pointer_left);
+    }
+
+    fn focus_gained(surface: *Surface) void {
+        surface.owner.input_method.enter(surface.view);
+        surface.push_input(.focus_gained);
+        const flags = send(usize, objc.class("NSEvent"), "modifierFlags", .{});
+        const held = @as(Flags, @bitCast(@as(u64, flags))).held();
+        surface.push_input(.{ .modifiers_changed = held });
+    }
+
+    fn key_down(surface: *Surface, event: Id) void {
+        const method = &surface.owner.input_method;
+        const held = flags_of(event).held();
+        // A key that gpuzi does not know may still change what is being composed.
+        var pressed = press_of(event) orelse {
+            if (method.wants(held)) _ = method.read_key(event, "");
+            return;
+        };
+        if (method.wants(held)) {
+            const text = pressed.text;
+            switch (method.read_key(event, text.slice())) {
+                .whole => {},
+                .without_text => pressed.text = .{},
+                .none => return,
+            }
+        } else if (held.super) {
+            // A command ends what was being composed, as a click does.
+            method.end();
+        }
+        if (objc.is_yes(send(objc.Bool, event, "isARepeat", .{}))) {
+            return surface.push_input(.{ .key_repeated = pressed });
+        }
+        // It may have gone up where nobody told. The queue drops this when it is not held.
+        surface.push_input(.{ .key_released = pressed.key });
+        surface.push_input(.{ .key_pressed = pressed });
+    }
+
+    fn modifier_changed(surface: *Surface, event: Id) void {
+        const code = send(c_ushort, event, "keyCode", .{});
+        const flags = flags_of(event);
+        surface.push_input(.{ .modifiers_changed = flags.held() });
+        const is_down = keys.is_down(code, flags) orelse return;
+        const key = keys.key_of(code) orelse return;
+        surface.push_input(if (is_down)
+            .{ .key_pressed = .{ .key = key } }
+        else
+            .{ .key_released = key });
+    }
+
+    fn scrolled(surface: *Surface, view: Id, event: Id) void {
+        const is_exact = objc.is_yes(send(objc.Bool, event, "hasPreciseScrollingDeltas", .{}));
+        const unit: f64 = if (is_exact) 1 else wheel_line;
+        // AppKit says how the content moves, and gpuzi how far the view goes.
+        const x = -send(f64, event, "scrollingDeltaX", .{}) * unit;
+        const y = -send(f64, event, "scrollingDeltaY", .{}) * unit;
+        if (x == 0 and y == 0) return;
+        surface.pointer_at(surface.point_of(view, event));
+        surface.push_input(.{ .scrolled = .{ .x = @floatCast(x), .y = @floatCast(y) } });
+    }
+
+    fn ticked(surface: *Surface) void {
+        if (!surface.expects_frame) {
+            // Nobody draws, so the screen does not wake up the app.
+            send(void, surface.link, "setPaused:", .{objc.bool_of(true)});
+            return;
+        }
+        surface.expects_frame = false;
+        surface.push(.frame_taken);
+        surface.owner.arrived();
+    }
+};
+
+fn track_pointer(view: Id, area: objc.Rect) void {
+    const made = send(Id, objc.class("NSTrackingArea"), "alloc", .{});
+    const tracked = send(Id, made, "initWithRect:options:owner:userInfo:", .{
+        area, tracking, view, @as(Id, null),
+    });
+    defer objc.release(tracked);
+    send(void, view, "addTrackingArea:", .{tracked});
+}
+
+/// It hears the mouse for the window that it belongs to.
+fn make_popup_view(context: *anyopaque, area: objc.Rect) Id {
+    const made = send(Id, popup_view_class(), "alloc", .{});
+    const view = send(Id, made, "initWithFrame:", .{area});
+    objc.set_owner(view, context);
+    track_pointer(view, area);
+    const surface: *Surface = @ptrCast(@alignCast(context));
+    if (surface.owner.drag != null) MacDrag.register(view);
+    return view;
+}
+
+fn size_of(size: stdx.Size) objc.Size {
+    return .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) };
+}
+
+/// What the key means without an input method. Null for one that no other keyboard has.
+fn press_of(event: Id) ?KeyPress {
+    const code = send(c_ushort, event, "keyCode", .{});
+    const key = keys.key_of(code) orelse return null;
+    const held = flags_of(event).held();
+    const shift: usize = if (held.shift) 1 << 17 else 0;
+    const none: usize = 0;
+    const apply = "charactersByApplyingModifiers:";
+    const alone = objc.bytes_of(send(Id, event, apply, .{none}));
+    const shifted = objc.bytes_of(send(Id, event, apply, .{shift}));
+    var text = keys.text_of(objc.bytes_of(send(Id, event, "characters", .{})), held);
+    return .{
+        .key = key,
+        .stroke = keys.stroke_of(code, alone, shifted, held),
+        // No key of a keyboard writes more than what fits.
+        .text = KeyText.take(&text),
+    };
+}
+
+fn flags_of(event: Id) Flags {
+    return @bitCast(@as(u64, send(usize, event, "modifierFlags", .{})));
+}
+
+/// AppKit gives units and how many pixels one of them has.
+fn geometry_from(size: objc.Size, scale: f64, state: stdx.WindowState) Geometry {
+    const side_max: f64 = Geometry.side_max;
+    const asked: Geometry = .{
+        .size = .{
+            .width = @intFromFloat(std.math.clamp(@round(size.width * scale), 1, side_max)),
+            .height = @intFromFloat(std.math.clamp(@round(size.height * scale), 1, side_max)),
+        },
+        .scale_120 = @intFromFloat(std.math.clamp(@round(scale * scale_unit), 1, 32 * scale_unit)),
+        .state = state,
+    };
+    return asked.bounded().?;
+}
+
+/// Those that a Mac does not have look as the closest one, or as the arrow.
+pub fn cursor_of(shape: stdx.PointerShape) Id {
+    const cursors = objc.class("NSCursor");
+    return switch (shape) {
+        .default, .wait, .progress, .help, .move, .zoom_in, .zoom_out => {
+            return send(Id, cursors, "arrowCursor", .{});
+        },
+        .pointer => send(Id, cursors, "pointingHandCursor", .{}),
+        .text => send(Id, cursors, "IBeamCursor", .{}),
+        .crosshair => send(Id, cursors, "crosshairCursor", .{}),
+        .not_allowed => send(Id, cursors, "operationNotAllowedCursor", .{}),
+        .grab => send(Id, cursors, "openHandCursor", .{}),
+        .grabbing => send(Id, cursors, "closedHandCursor", .{}),
+        .ew_resize, .col_resize => send(Id, cursors, "resizeLeftRightCursor", .{}),
+        .ns_resize, .row_resize => send(Id, cursors, "resizeUpDownCursor", .{}),
+        .nesw_resize => corner_cursor(position_top | position_right),
+        .nwse_resize => corner_cursor(position_top | position_left),
+    };
+}
+
+/// Public since macOS 15. An older one shows the arrow.
+fn corner_cursor(position: usize) Id {
+    const cursors = objc.class("NSCursor");
+    const name = "frameResizeCursorFromPosition:inDirections:";
+    const is_there = send(objc.Bool, cursors, "respondsToSelector:", .{objc.selector(name)});
+    if (!objc.is_yes(is_there)) return send(Id, cursors, "arrowCursor", .{});
+    const inward_and_outward: usize = 1 | 2;
+    return send(Id, cursors, name, .{ position, inward_and_outward });
+}
+
+const on_event = "v@:@";
+
+/// What the view of a window and the one of a popup hear.
+const of_pointer = [_]objc.Added{
+    .{ .name = "isFlipped", .types = "B@:", .function = @ptrCast(&says_yes) },
+    .{ .name = "mouseDown:", .types = on_event, .function = @ptrCast(&on_left_down) },
+    .{ .name = "mouseUp:", .types = on_event, .function = @ptrCast(&on_left_up) },
+    .{ .name = "rightMouseDown:", .types = on_event, .function = @ptrCast(&on_right_down) },
+    .{ .name = "rightMouseUp:", .types = on_event, .function = @ptrCast(&on_right_up) },
+    .{ .name = "otherMouseDown:", .types = on_event, .function = @ptrCast(&on_other_down) },
+    .{ .name = "otherMouseUp:", .types = on_event, .function = @ptrCast(&on_other_up) },
+    .{ .name = "mouseEntered:", .types = on_event, .function = @ptrCast(&on_moved) },
+    .{ .name = "mouseMoved:", .types = on_event, .function = @ptrCast(&on_moved) },
+    .{ .name = "mouseDragged:", .types = on_event, .function = @ptrCast(&on_moved) },
+    .{ .name = "rightMouseDragged:", .types = on_event, .function = @ptrCast(&on_moved) },
+    .{ .name = "otherMouseDragged:", .types = on_event, .function = @ptrCast(&on_moved) },
+    .{ .name = "mouseExited:", .types = on_event, .function = @ptrCast(&on_exited) },
+    .{ .name = "cursorUpdate:", .types = on_event, .function = @ptrCast(&on_cursor) },
+    .{ .name = "scrollWheel:", .types = on_event, .function = @ptrCast(&on_scroll) },
+    .{ .name = "draggingEntered:", .types = "Q@:@", .function = @ptrCast(&on_drag_enter) },
+    .{ .name = "draggingUpdated:", .types = "Q@:@", .function = @ptrCast(&on_drag_move) },
+    .{ .name = "draggingExited:", .types = on_event, .function = @ptrCast(&on_drag_end) },
+    .{ .name = "draggingEnded:", .types = on_event, .function = @ptrCast(&on_drag_end) },
+    .{ .name = "prepareForDragOperation:", .types = "B@:@", .function = @ptrCast(&says_yes_to) },
+    .{ .name = "performDragOperation:", .types = "B@:@", .function = @ptrCast(&on_drop) },
+};
+
+fn popup_view_class() objc.Class {
+    return objc.define("GpuziPopupView", "NSView", &(of_pointer ++ [_]objc.Added{
+        // Its window never has the focus, and a press in it counts all the same.
+        .{ .name = "acceptsFirstMouse:", .types = "B@:@", .function = @ptrCast(&says_yes_to) },
+    }));
+}
+
+/// The view, which is also who hears about the window.
+fn view_class() objc.Class {
+    const own = [_]objc.Added{
+        .{ .name = "acceptsFirstResponder", .types = "B@:", .function = @ptrCast(&says_yes) },
+        .{ .name = "keyDown:", .types = on_event, .function = @ptrCast(&on_key_down) },
+        .{ .name = "keyUp:", .types = on_event, .function = @ptrCast(&on_key_up) },
+        .{ .name = "flagsChanged:", .types = on_event, .function = @ptrCast(&on_flags) },
+        .{ .name = "gpuziTick:", .types = on_event, .function = @ptrCast(&on_tick) },
+        .{ .name = "windowShouldClose:", .types = "B@:@", .function = @ptrCast(&on_close) },
+        .{ .name = "windowDidResize:", .types = on_event, .function = @ptrCast(&on_size) },
+        .{ .name = "windowDidMove:", .types = on_event, .function = @ptrCast(&on_place) },
+        .{ .name = "windowDidChangeScreen:", .types = on_event, .function = @ptrCast(&on_place) },
+        .{
+            .name = "windowDidChangeBackingProperties:",
+            .types = on_event,
+            .function = @ptrCast(&on_size),
+        },
+        .{ .name = "windowDidBecomeKey:", .types = on_event, .function = @ptrCast(&on_focus) },
+        .{ .name = "windowDidResignKey:", .types = on_event, .function = @ptrCast(&on_blur) },
+    };
+    const all = of_pointer ++ own ++ input_method.MethodsOf(method_of).list;
+    const made = objc.define("GpuziView", "NSView", &all);
+    // Without it there is no input method for the view.
+    objc.conform(made, "NSTextInputClient");
+    return made;
+}
+
+fn surface_of(view: Id) ?*Surface {
+    return objc.owner_of(Surface, view);
+}
+
+fn method_of(view: Id) ?*InputMethod {
+    const surface = surface_of(view) orelse return null;
+    return &surface.owner.input_method;
+}
+
+fn says_yes(_: Id, _: Selector) callconv(.c) objc.Bool {
+    return objc.bool_of(true);
+}
+
+fn says_yes_to(_: Id, _: Selector, _: Id) callconv(.c) objc.Bool {
+    return objc.bool_of(true);
+}
+
+fn on_left_down(view: Id, _: Selector, event: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    surface.left_is_right = flags_of(event).ctrl;
+    surface.press(view, event, if (surface.left_is_right) .right else .left);
+}
+
+fn on_left_up(view: Id, _: Selector, event: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    surface.release(view, event, if (surface.left_is_right) .right else .left);
+}
+
+fn on_right_down(view: Id, _: Selector, event: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.press(view, event, .right);
+}
+
+fn on_right_up(view: Id, _: Selector, event: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.release(view, event, .right);
+}
+
+fn on_other_down(view: Id, _: Selector, event: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    if (other_button(send(isize, event, "buttonNumber", .{}))) |button| {
+        surface.press(view, event, button);
+    }
+}
+
+fn on_other_up(view: Id, _: Selector, event: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    if (other_button(send(isize, event, "buttonNumber", .{}))) |button| {
+        surface.release(view, event, button);
+    }
+}
+
+/// A Mac counts them from zero and gives no names after the middle one.
+fn other_button(number: isize) ?Button {
+    return switch (number) {
+        2 => .middle,
+        3 => .side,
+        4 => .extra,
+        else => null,
+    };
+}
+
+fn on_moved(view: Id, _: Selector, event: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.pointer_at(surface.point_of(view, event));
+}
+
+fn on_exited(view: Id, _: Selector, event: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    const place = Surface.screen_point(view, event);
+    const name = "windowNumberAtPoint:belowWindowWithWindowNumber:";
+    const below: isize = 0;
+    surface.exited(place, send(isize, objc.class("NSWindow"), name, .{ place, below }));
+}
+
+fn on_cursor(view: Id, _: Selector, _: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.owner.show_pointer();
+}
+
+fn on_scroll(view: Id, _: Selector, event: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.scrolled(view, event);
+}
+
+fn on_drag_enter(view: Id, _: Selector, info: Id) callconv(.c) usize {
+    const surface = surface_of(view) orelse return 0;
+    const owner = surface.owner;
+    const drag = if (owner.drag) |*some| some else return 0;
+    const at = surface.point_of_drag(view, info);
+    drag.enter(surface.index, view, at, info);
+    return answer_drag(owner);
+}
+
+fn on_drag_move(view: Id, _: Selector, info: Id) callconv(.c) usize {
+    const surface = surface_of(view) orelse return 0;
+    const owner = surface.owner;
+    const drag = if (owner.drag) |*some| some else return 0;
+    drag.move(surface.point_of_drag(view, info));
+    return answer_drag(owner);
+}
+
+/// The system asks what would become of it, and the app knows once it heard where it is. The window
+/// may be closed when it returns.
+fn answer_drag(owner: *MacWindow) usize {
+    if (owner.queue.count > 0) {
+        owner.wake();
+        owner.turn_now();
+    }
+    return if (owner.drag) |*drag| drag.operation() else 0;
+}
+
+fn on_drag_end(view: Id, _: Selector, _: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    const drag = if (surface.owner.drag) |*some| some else return;
+    drag.leave(view);
+    surface.owner.wake();
+}
+
+fn on_drop(view: Id, _: Selector, info: Id) callconv(.c) objc.Bool {
+    const surface = surface_of(view) orelse return objc.bool_of(false);
+    const drag = if (surface.owner.drag) |*some| some else return objc.bool_of(false);
+    const is_taken = drag.take(info);
+    surface.owner.wake();
+    return objc.bool_of(is_taken);
+}
+
+fn on_key_down(view: Id, _: Selector, event: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.key_down(event);
+}
+
+fn on_key_up(view: Id, _: Selector, event: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    const key = keys.key_of(send(c_ushort, event, "keyCode", .{})) orelse return;
+    surface.push_input(.{ .key_released = key });
+}
+
+fn on_flags(view: Id, _: Selector, event: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.modifier_changed(event);
+}
+
+fn on_tick(view: Id, _: Selector, _: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.ticked();
+}
+
+/// The app closes it, once it knows.
+fn on_close(view: Id, _: Selector, _: Id) callconv(.c) objc.Bool {
+    if (surface_of(view)) |surface| surface.push(.close_requested);
+    return objc.bool_of(false);
+}
+
+fn on_size(view: Id, _: Selector, _: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    surface.popups.place_again(surface.popup_parent());
+    if (surface.tell_geometry()) surface.owner.arrived();
+}
+
+/// The system moves the popups with it, and here they are kept on the screen.
+fn on_place(view: Id, _: Selector, _: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    surface.popups.place_again(surface.popup_parent());
+}
+
+fn on_focus(view: Id, _: Selector, _: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.focus_gained();
+}
+
+/// The buttons that go up in another window are not told here.
+fn on_blur(view: Id, _: Selector, _: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    surface.owner.input_method.leave(view);
+    surface.push_input(.focus_lost);
+}
+
+test "surface: pixels are the units by the scale of the screen, and never none" {
+    const twice = geometry_from(.{ .width = 300.5, .height = 200 }, 2, .{});
+    try std.testing.expectEqual(601, twice.size.width);
+    try std.testing.expectEqual(400, twice.size.height);
+    try std.testing.expectEqual(240, twice.scale_120);
+    const none = geometry_from(.{ .width = 0, .height = 1e9 }, 1, .{});
+    try std.testing.expectEqual(1, none.size.width);
+    try std.testing.expectEqual(Geometry.side_max, none.size.height);
+}
+
+test "surface: each corner has its own pointer, where the system has them" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const name = objc.selector("frameResizeCursorFromPosition:inDirections:");
+    const cursors = objc.class("NSCursor");
+    if (!objc.is_yes(send(objc.Bool, cursors, "respondsToSelector:", .{name}))) return;
+    const arrow = cursor_of(.default);
+    const rising = cursor_of(.nesw_resize);
+    const falling = cursor_of(.nwse_resize);
+    try std.testing.expect(rising != null and falling != null);
+    for ([_][2]Id{ .{ arrow, rising }, .{ arrow, falling }, .{ rising, falling } }) |pair| {
+        const is_same = send(objc.Bool, picture_of(pair[0]), "isEqual:", .{picture_of(pair[1])});
+        try std.testing.expect(!objc.is_yes(is_same));
+    }
+}
+
+fn picture_of(cursor: Id) Id {
+    return send(Id, send(Id, cursor, "image", .{}), "TIFFRepresentation", .{});
+}

@@ -105,7 +105,7 @@ fn check_validation_listens(arena: std.mem.Allocator, options: gpu.Device.Option
 }
 
 /// Exactly the tolerance passes, and one more in a single channel of a single pixel does not.
-fn check_tolerance() !void {
+pub fn check_tolerance() !void {
     const expected: [8]u8 = @splat(100);
     var actual = expected;
     actual[5] += channel_difference_max;
@@ -118,7 +118,7 @@ fn tiny(pixels: []const u8) png.Image {
     return .{ .width = 2, .height = 1, .pixels = pixels };
 }
 
-fn parse(words: []const [:0]const u8) !Arguments {
+pub fn parse(words: []const [:0]const u8) !Arguments {
     if (words.len < 3) return error.WrongArguments;
     const Command = @FieldType(Arguments, "command");
     var arguments: Arguments = .{
@@ -141,7 +141,7 @@ fn parse(words: []const [:0]const u8) !Arguments {
 }
 
 /// Returns how many images differ.
-fn draw_all(
+pub fn draw_all(
     arena: std.mem.Allocator,
     io: std.Io,
     device: *const gpu.Device,

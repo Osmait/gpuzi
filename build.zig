@@ -48,6 +48,14 @@ pub fn build(b: *std.Build) void {
     harness.add_simulation();
     harness.add_faults();
     harness.add_golden();
+    if (is_macos(target)) harness.add_window_check();
+    if (is_macos(target)) harness.add_text_check();
+    if (is_macos(target)) {
+        const popup = b.path("tests/macos/popup_check.zig");
+        harness.add_mac_check("popup", popup, "a menu that leaves its window");
+        const dialog = b.path("tests/macos/dialog_check.zig");
+        harness.add_mac_check("dialog", dialog, "two dialogs that close by themselves");
+    }
     harness.add_images();
     harness.add_animation();
     harness.add_text_area();
@@ -117,6 +125,11 @@ const examples_all = [_]Example{
         .name = "shelf",
         .root = "examples/shelf.zig",
         .help = "Open the example of phase 9, a place for files and a picture on their way",
+    },
+    .{
+        .name = "basket",
+        .root = "examples/basket.zig",
+        .help = "Open a counter and a list, the example that also runs on a Mac",
     },
     .{
         .name = "chat",
@@ -384,14 +397,17 @@ fn create_all_layers(b: *std.Build, options: LayerOptions) []const Module.Import
                 if (std.mem.eql(u8, below.name, name)) module.addImport(name, below.module);
             }
         }
-        if (std.mem.eql(u8, layer.name, "gpu")) add_gpu_imports(b, module);
+        if (std.mem.eql(u8, layer.name, "stdx") and is_macos(target)) {
+            add_frameworks(module, &.{"Foundation"});
+        }
+        if (std.mem.eql(u8, layer.name, "gpu")) add_gpu_imports(b, module, target);
         if (std.mem.eql(u8, layer.name, "platform")) add_platform_imports(b, module, target);
         if (std.mem.eql(u8, layer.name, "text")) {
             add_text_imports(b, module, target);
             if (options.with_tests) module.addImport("test_fonts", test_fonts);
         }
         if (std.mem.eql(u8, layer.name, "runtime")) {
-            module.linkSystemLibrary("vulkan", .{});
+            if (!is_macos(target)) module.linkSystemLibrary("vulkan", .{});
             if (options.with_tests) module.addImport("test_fonts", test_fonts);
         }
         modules.append(b.graph.arena, .{ .name = layer.name, .module = module }) catch
@@ -400,11 +416,27 @@ fn create_all_layers(b: *std.Build, options: LayerOptions) []const Module.Import
     return modules.items;
 }
 
+/// The only question that this file asks about the system. The one of the sources is in
+/// `src/platform/system.zig` and `src/gpu/system.zig`.
+fn is_macos(target: std.Build.ResolvedTarget) bool {
+    return target.result.os.tag == .macos;
+}
+
+/// All that a Mac needs is part of it, so nothing is looked for. Foundation brings the runtime of
+/// Objective-C with it.
+fn add_frameworks(module: *Module, names: []const []const u8) void {
+    module.link_libc = true;
+    for (names) |name| module.linkFramework(name, .{});
+}
+
 fn add_platform_imports(
     b: *std.Build,
     module: *Module,
     target: std.Build.ResolvedTarget,
 ) void {
+    if (is_macos(target)) {
+        return add_frameworks(module, &.{ "AppKit", "CoreText", "QuartzCore" });
+    }
     const scanner = Scanner.create(b, .{});
     scanner.addSystemProtocol("stable/xdg-shell/xdg-shell.xml");
     scanner.addSystemProtocol("stable/viewporter/viewporter.xml");
@@ -485,7 +517,11 @@ fn run_here(b: *std.Build, program: *std.Build.Step.Compile) *std.Build.Step.Run
 }
 
 /// The bindings and the compiled shaders that `src/gpu` embeds.
-fn add_gpu_imports(b: *std.Build, module: *Module) void {
+fn add_gpu_imports(b: *std.Build, module: *Module, target: std.Build.ResolvedTarget) void {
+    // The shader for Metal is a source that the system compiles when the app starts.
+    if (is_macos(target)) {
+        return add_frameworks(module, &.{ "CoreGraphics", "Metal", "QuartzCore" });
+    }
     module.addImport("vulkan", vulkan_bindings(b));
     for ([_][]const u8{ "primitive.vert", "primitive.frag" }) |name| {
         const compile = b.addSystemCommand(&.{"glslc"});
@@ -695,7 +731,8 @@ const Harness = struct {
             faults_module.addImport("vulkan", vulkan_bindings(b));
             const public = harness.create_public(optimize, layer_modules);
             faults_module.addImport("gpuzi", public);
-            harness.add_test(step, "faults", faults_module);
+            // They take the place of the libraries of Linux, which a Mac does not have.
+            if (!is_macos(harness.target)) harness.add_test(step, "faults", faults_module);
             harness.add_test(step, "gpuzi", public);
         }
     }
@@ -909,6 +946,79 @@ const Harness = struct {
         }
     }
 
+    /// The example of a Mac, used in a real window that closes by itself.
+    fn add_window_check(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const gpuzi: Module.Import = .{
+            .name = "gpuzi",
+            .module = harness.create_public(.safe, imports),
+        };
+        const view = b.path("examples/basket_view.zig");
+        const stdx = for (imports) |import| {
+            if (std.mem.eql(u8, import.name, "stdx")) break import;
+        } else unreachable;
+        const program = b.addExecutable(.{
+            .name = "window-check",
+            .root_module = harness.create_module(b.path("tests/macos/window_check.zig"), .safe, &.{
+                gpuzi,
+                stdx,
+                .{ .name = "basket_view", .module = harness.create_module(view, .safe, &.{gpuzi}) },
+            }),
+        });
+        const run = run_here(b, program);
+        run.has_side_effects = true;
+        run.addPassthruArgs();
+        const help = "Use the basket in a window of this Mac: -- DIRECTORY for its pictures";
+        b.step("window-check", help).dependOn(&run.step);
+    }
+
+    /// A field of a Mac, written in with real keys of AppKit.
+    fn add_text_check(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const stdx = for (imports) |import| {
+            if (std.mem.eql(u8, import.name, "stdx")) break import;
+        } else unreachable;
+        const program = b.addExecutable(.{
+            .name = "text-check",
+            .root_module = harness.create_module(b.path("tests/macos/text_check.zig"), .safe, &.{
+                .{ .name = "gpuzi", .module = harness.create_public(.safe, imports) },
+                stdx,
+            }),
+        });
+        const run = run_here(b, program);
+        run.has_side_effects = true;
+        const help = "Write in a field in a window of this Mac";
+        b.step("text-check", help).dependOn(&run.step);
+    }
+
+    /// Something that only a window of a Mac can show. It closes by itself.
+    fn add_mac_check(
+        harness: *Harness,
+        comptime name: []const u8,
+        file: std.Build.LazyPath,
+        comptime what: []const u8,
+    ) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const stdx = for (imports) |import| {
+            if (std.mem.eql(u8, import.name, "stdx")) break import;
+        } else unreachable;
+        const program = b.addExecutable(.{
+            .name = name ++ "-check",
+            .root_module = harness.create_module(file, .safe, &.{
+                .{ .name = "gpuzi", .module = harness.create_public(.safe, imports) },
+                stdx,
+            }),
+        });
+        const run = run_here(b, program);
+        run.has_side_effects = true;
+        run.addPassthruArgs();
+        const help = "Use " ++ what ++ " on this Mac: -- DIRECTORY of its own";
+        b.step(name ++ "-check", help).dependOn(&run.step);
+    }
+
     /// A driver in software, so that every machine gives the same picture.
     fn add_golden(harness: *Harness) void {
         const b = harness.b;
@@ -917,7 +1027,7 @@ const Harness = struct {
             .root_module = harness.create_golden(.safe),
         });
         golden.root_module.link_libc = true;
-        golden.root_module.linkSystemLibrary("vulkan", .{});
+        if (!is_macos(harness.target)) golden.root_module.linkSystemLibrary("vulkan", .{});
         const check = run_here(b, golden);
         // It depends on the installed driver and layer, which the build cannot see.
         check.has_side_effects = true;
@@ -1237,8 +1347,10 @@ const Harness = struct {
     fn create_golden(harness: *Harness, optimize: Optimize) *Module {
         const b = harness.b;
         const imports = harness.create_layers(optimize, null);
-        const module = harness.create_module(b.path("tests/golden/golden.zig"), optimize, imports);
-        module.addImport("vulkan", vulkan_bindings(b));
+        const on_mac = is_macos(harness.target);
+        const root = if (on_mac) "tests/golden/golden_macos.zig" else "tests/golden/golden.zig";
+        const module = harness.create_module(b.path(root), optimize, imports);
+        if (!on_mac) module.addImport("vulkan", vulkan_bindings(b));
         share_test_fonts(module, imports);
         const ledger = harness.create_module(b.path("tools/ledger.zig"), optimize, &.{});
         module.addImport("ledger", ledger);
@@ -1365,6 +1477,8 @@ const Harness = struct {
         step.dependOn(&run.step);
         const view = b.path("examples/bar_view.zig");
         harness.add_test(step, "bar", harness.create_module(view, .safe, &.{gpuzi}));
+        const basket = b.path("examples/basket_view.zig");
+        harness.add_test(step, "basket", harness.create_module(basket, .safe, &.{gpuzi}));
     }
 
     /// Uses each program of the guide without a desktop, and looks for the code that the documents

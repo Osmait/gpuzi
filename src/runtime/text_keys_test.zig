@@ -1,0 +1,101 @@
+//! The keys that write on a Mac, used in a field and in an area. They are given as shortcuts of the
+//! app, which go first, so this is the same in every system. The last test looks at which table
+//! this one has.
+
+const std = @import("std");
+const builtin = @import("builtin");
+const core = @import("core");
+const elements = @import("elements");
+const AreaCase = @import("area_test.zig").Case;
+const Case = @import("field_test.zig").Case;
+const key = @import("field_test.zig").key;
+const expect_equal = std.testing.expectEqual;
+const expect_text = std.testing.expectEqualStrings;
+
+const all: []const core.Shortcut = elements.mac_keys.text_shortcuts ++
+    elements.mac_keys.area_shortcuts;
+
+fn field_with(comptime written: []const u8) !Case {
+    var case: Case = try .init(64);
+    errdefer case.deinit();
+    case.ui.shortcuts = all;
+    try case.type_text(written);
+    return case;
+}
+
+test "text keys: on a Mac option goes by words, and command to the edges of the line" {
+    var case = try field_with("one two three");
+    defer case.deinit();
+    try case.run(&.{key("alt+shift+left")});
+    try expect_text("three", case.selected());
+    try case.run(&.{ key("alt+left"), key("alt+shift+left") });
+    try expect_text("one ", case.selected());
+    try case.run(&.{ key("super+left"), key("alt+shift+right") });
+    try expect_text("one", case.selected());
+    try case.run(&.{ key("alt+right"), key("super+shift+right") });
+    try expect_text(" three", case.selected());
+    try case.run(&.{ key("super+right"), key("super+shift+left") });
+    try expect_text("one two three", case.selected());
+    // A field has one line, so these go to its edges too.
+    try case.run(&.{ key("super+up"), key("super+shift+down") });
+    try expect_text("one two three", case.selected());
+    // Those of Emacs, which every text of a Mac has.
+    try case.run(&.{ key("ctrl+a"), key("ctrl+f"), key("ctrl+shift+e") });
+    try expect_text("ne two three", case.selected());
+}
+
+test "text keys: on a Mac option deletes a word, and command up to the start of the line" {
+    var case = try field_with("one two three four");
+    defer case.deinit();
+    try case.run(&.{key("alt+backspace")});
+    try expect_text("one two three ", case.text());
+    try case.run(&.{ key("alt+left"), key("super+backspace") });
+    try expect_text("three ", case.text());
+    // With nothing before it, nobody hears anything.
+    const before = case.ui.store.read(case.page).?.state.changed;
+    try case.run(&.{key("super+backspace")});
+    try expect_equal(before, case.ui.store.read(case.page).?.state.changed);
+    // One undo brings back all that went away at once.
+    try case.run(&.{key("super+z")});
+    try expect_text("one two three ", case.text());
+    try case.run(&.{key("super+shift+z")});
+    try case.run(&.{ key("super+left"), key("alt+delete") });
+    try expect_text(" ", case.text());
+    try case.run(&.{ key("super+z"), key("super+left"), key("alt+right"), key("ctrl+k") });
+    try expect_text("three", case.text());
+}
+
+test "text keys: on a Mac an area has lines, and command goes to the edges of all of it" {
+    var case: AreaCase = try .init();
+    defer case.deinit();
+    case.ui.shortcuts = all;
+    try case.type_text("ab cd\nef gh");
+    try case.run(&.{key("super+shift+left")});
+    try expect_text("ef gh", case.editor().selected());
+    try case.run(&.{ key("super+up"), key("super+shift+right") });
+    try expect_text("ab cd", case.editor().selected());
+    try case.run(&.{key("super+shift+down")});
+    try expect_text("ab cd\nef gh", case.editor().selected());
+    try case.run(&.{ key("super+down"), key("super+shift+up") });
+    try expect_text("ab cd\nef gh", case.editor().selected());
+    // Only its line goes away.
+    try case.run(&.{ key("super+down"), key("super+backspace") });
+    try expect_text("ab cd\n", case.ui.store.read(case.area).?.text());
+    try case.run(&.{ key("super+up"), key("ctrl+n"), key("ctrl+p"), key("ctrl+k") });
+    try expect_text("\n", case.ui.store.read(case.area).?.text());
+    try expect_equal(0, case.ui.store.read(case.page).?.state.submitted);
+    try case.run(&.{key("super+enter")});
+    try expect_equal(1, case.ui.store.read(case.page).?.state.submitted);
+}
+
+test "text keys: each system has its own table, without asking the app" {
+    const is_mac = comptime builtin.os.tag.isDarwin();
+    var case: Case = try .init(64);
+    defer case.deinit();
+    try case.type_text("one two");
+    try case.run(&.{if (is_mac) key("alt+shift+left") else key("ctrl+shift+left")});
+    try expect_text("two", case.selected());
+    // The one of the other system goes to the edge of the line, or nowhere.
+    try case.run(&.{ key("end"), if (is_mac) key("ctrl+shift+left") else key("alt+shift+left") });
+    try expect_text(if (is_mac) "one two" else "", case.selected());
+}

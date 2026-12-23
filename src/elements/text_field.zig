@@ -32,6 +32,9 @@ pub const TextAction = enum {
     delete_right,
     delete_word_left,
     delete_word_right,
+    /// Up to the start and the end of the line, as `start` and `end`.
+    delete_start,
+    delete_end,
     copy,
     cut,
     paste,
@@ -384,6 +387,8 @@ fn Writable(comptime has_lines: bool) type {
                 .delete_right => return field.delete(context, .right),
                 .delete_word_left => return field.delete(context, .word_left),
                 .delete_word_right => return field.delete(context, .word_right),
+                .delete_start => return field.delete(context, .line_start),
+                .delete_end => return field.delete(context, .line_end),
                 .copy => return context.copy(editor.selected()),
                 .cut => {
                     if (editor.selection() == null) return;

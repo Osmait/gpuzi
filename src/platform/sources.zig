@@ -2,12 +2,13 @@
 
 const std = @import("std");
 const Channels = @import("channels.zig").Channels;
-const Desktop = @import("desktop.zig").Desktop;
+const Desktop = system.Desktop;
 const EventQueue = @import("event.zig").EventQueue;
 const PollList = @import("poll_list.zig").PollList;
 const Wanted = @import("event.zig").Wanted;
 const Voice = @import("voice.zig").Voice;
-const WallClock = @import("wall_clock.zig").WallClock;
+const WallClock = system.WallClock;
+const system = @import("system.zig");
 const now_ns = @import("wayland.zig").now_ns;
 
 pub const Sources = struct {
@@ -182,7 +183,7 @@ test "sources: nobody sleeps past a timer, nor with something to tell" {
     sources.clock.?.is_behind = false;
     list = .{};
     try std.testing.expectEqual(null, patient.prepare_wait(&list, &queue));
-    try std.testing.expectEqual(null, list.due_ns);
+    if (system.clock_has_alarm) try std.testing.expectEqual(null, list.due_ns);
     list = .{};
     try std.testing.expectEqual(2, hasty.prepare_wait(&list, &queue));
     try std.testing.expectEqual(8, list.due_ns);

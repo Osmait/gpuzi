@@ -10,6 +10,10 @@ const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const TextField = elements.TextField;
 const Ui = @import("ui.zig").Ui;
+const is_mac = @import("builtin").os.tag.isDarwin();
+/// These have other keys in each system. On a Mac there is only one to do something again.
+const select_word_left = if (is_mac) key("alt+shift+left") else key("ctrl+shift+left");
+const redo = if (is_mac) key("super+shift+z") else key("ctrl+y");
 const expect_equal = std.testing.expectEqual;
 const expect_text = std.testing.expectEqualStrings;
 
@@ -186,14 +190,14 @@ test "field: copy, cut and paste" {
     var case: Case = try .init(16);
     defer case.deinit();
     try case.type_text("one two");
-    try case.run(&.{ key("ctrl+shift+left"), key("ctrl+c"), key("home"), key("ctrl+v") });
+    try case.run(&.{ select_word_left, key("primary+c"), key("home"), key("primary+v") });
     try expect_text("twoone two", case.text());
-    try case.run(&.{ key("ctrl+a"), key("ctrl+x") });
+    try case.run(&.{ key("primary+a"), key("primary+x") });
     try expect_text("", case.text());
-    try case.run(&.{key("ctrl+v")});
+    try case.run(&.{key("primary+v")});
     try expect_text("twoone two", case.text());
     // It does not fit, so none of it is pasted.
-    try case.run(&.{key("ctrl+v")});
+    try case.run(&.{key("primary+v")});
     try expect_text("twoone two", case.text());
 }
 
@@ -203,9 +207,9 @@ test "field: what could not be copied is not cut" {
     try case.type_text("one two");
     case.app.clipboard_memory.deinit(std.testing.allocator);
     case.app.clipboard_memory = try .init(std.testing.allocator, .{ .text_bytes_max = 3 });
-    try case.run(&.{ key("ctrl+a"), key("ctrl+x") });
+    try case.run(&.{ key("primary+a"), key("primary+x") });
     try expect_text("one two", case.text());
-    try case.run(&.{ key("end"), key("ctrl+shift+left"), key("ctrl+x") });
+    try case.run(&.{ key("end"), select_word_left, key("primary+x") });
     try expect_text("one ", case.text());
 }
 
@@ -213,16 +217,17 @@ test "field: undo and redo, and the app hears of both" {
     var case: Case = try .init(64);
     defer case.deinit();
     try case.type_text("one two");
-    try case.run(&.{ key("ctrl+a"), key("ctrl+c"), key("end"), key("ctrl+v"), key("ctrl+v") });
+    try case.run(&.{ key("primary+a"), key("primary+c"), key("end") });
+    try case.run(&.{ key("primary+v"), key("primary+v") });
     try expect_text("one twoone twoone two", case.text());
     const before = case.ui.store.read(case.page).?.state.changed;
-    try case.run(&.{ key("ctrl+z"), key("ctrl+z"), key("ctrl+z") });
+    try case.run(&.{ key("primary+z"), key("primary+z"), key("primary+z") });
     try expect_text("one ", case.text());
     try expect_equal(before + 3, case.ui.store.read(case.page).?.state.changed);
-    try case.run(&.{ key("ctrl+shift+z"), key("ctrl+y") });
+    try case.run(&.{ key("primary+shift+z"), redo });
     try expect_text("one twoone two", case.text());
     // With nothing to undo nobody hears anything.
-    try case.run(&.{ key("ctrl+z"), key("ctrl+z"), key("ctrl+z"), key("ctrl+z") });
+    try case.run(&.{ key("primary+z"), key("primary+z"), key("primary+z"), key("primary+z") });
     try expect_text("", case.text());
     try expect_equal(before + 8, case.ui.store.read(case.page).?.state.changed);
 }
@@ -325,7 +330,7 @@ test "field: what an input method writes at once goes in whole, or not at all" {
     var case: Case = try .init(16);
     defer case.deinit();
     try case.type_text("abcdef");
-    try case.run(&.{key("ctrl+a")});
+    try case.run(&.{key("primary+a")});
     try hear_commit(&case, "漢字漢字漢字漢字");
     try expect_text("abcdef", case.text());
     try expect_text("abcdef", case.selected());
@@ -333,7 +338,7 @@ test "field: what an input method writes at once goes in whole, or not at all" {
     defer other.deinit();
     // The caret stays before what was there, and no piece of a flag or of a family joins it.
     for ([_][2][]const u8{ .{ "🇪🇸", "🇩🇴" }, .{ "😀", "👨‍👩‍👧" } }) |pair| {
-        try other.run(&.{key("ctrl+a")});
+        try other.run(&.{key("primary+a")});
         try hear_commit(&other, pair[0]);
         try other.run(&.{key("home")});
         try hear_commit(&other, pair[1]);
@@ -506,7 +511,7 @@ test "field: each thing that an input method writes is undone alone" {
     try case.hear(&.{ commit("c"), commit("d"), commit("漢"), commit("e") });
     try case.type_text("fg");
     for ([_][]const u8{ "abcd漢e", "abcd漢", "abcd", "abc", "ab", "" }) |expected| {
-        try case.run(&.{key("ctrl+z")});
+        try case.run(&.{key("primary+z")});
         try expect_text(expected, case.text());
     }
 }

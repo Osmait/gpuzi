@@ -1,0 +1,32 @@
+//! golden_macos check DIRECTORY
+//!
+//! The same cases and the same reference images, which Vulkan drew on Linux, against Metal. The
+//! tolerance is the same too. What differs is left in `zig-out/golden`.
+//!
+//! It leaves out what only Vulkan has: the validation layer, and the glyphs in flight, which
+//! `flight.zig` looks at with commands of Vulkan.
+
+const std = @import("std");
+const gpu = @import("gpu");
+const golden = @import("golden.zig");
+
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const arguments = try golden.parse(try init.minimal.args.toSlice(arena));
+    // The reference images are of Linux, and only Linux draws them again.
+    if (arguments.command != .check) return error.OnlyChecks;
+    try golden.check_tolerance();
+    var device: gpu.Device = undefined;
+    try device.init(.{ .loader = &nobody });
+    defer device.deinit();
+    std.debug.print("golden: {s}\n", .{std.mem.sliceTo(&device.name, 0)});
+    const failures = try golden.draw_all(arena, init.io, &device, arguments);
+    std.debug.print("golden: {d} images differ\n", .{failures});
+    if (failures > 0) return error.ImagesDiffer;
+}
+
+fn nobody() callconv(.c) void {}
+
+test {
+    _ = @import("png.zig");
+}

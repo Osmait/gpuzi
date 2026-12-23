@@ -2,6 +2,14 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
+## After 0.3.0
+
+| Before | Now |
+| --- | --- |
+| A `switch` over every value of `gpuzi.TextAction` | It also needs `.delete_start` and `.delete_end` |
+
+- They delete up to the start or the end of the line. Only the usual keys of macOS ask for them.
+
 ## From 0.2.0 to 0.3.0
 
 The GPU opens while the first view is drawn, so what fails there is heard later. The reasons are in

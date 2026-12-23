@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const system = @import("system.zig");
 const assert = stdx.assert;
 
 pub const ChannelEnd = struct {
@@ -12,8 +13,7 @@ pub const ChannelEnd = struct {
     /// Two that are joined, for a test of what a thread says: what one sends, the other receives.
     pub fn pair() ?[2]ChannelEnd {
         var ends: [2]std.c.fd_t = undefined;
-        const kind = std.c.SOCK.STREAM | std.c.SOCK.CLOEXEC;
-        if (std.c.socketpair(std.c.AF.UNIX, kind, 0, &ends) != 0) return null;
+        if (!system.open_socket_pair(&ends, .wait)) return null;
         return .{ .{ .socket = ends[0] }, .{ .socket = ends[1] } };
     }
 
@@ -23,8 +23,8 @@ pub const ChannelEnd = struct {
         while (rest.len > 0) {
             const size = std.c.send(end.socket, rest.ptr, rest.len, std.c.MSG.NOSIGNAL);
             if (size < 0) {
-                if (std.c.errno(size) == .INTR) continue;
-                return false;
+                if (!system.can_try_again(std.c.errno(size), end.socket, .write)) return false;
+                continue;
             }
             rest = rest[@intCast(size)..];
         }
@@ -44,8 +44,8 @@ pub const ChannelEnd = struct {
         while (true) {
             const size = std.c.recv(end.socket, room.ptr, room.len, 0);
             if (size > 0) return room[0..@intCast(size)];
-            if (size < 0 and std.c.errno(size) == .INTR) continue;
-            return null;
+            if (size == 0) return null;
+            if (!system.can_try_again(std.c.errno(size), end.socket, .read)) return null;
         }
     }
 

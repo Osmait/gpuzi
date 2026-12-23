@@ -1,0 +1,50 @@
+//! The one place where this layer chooses what it draws with: Vulkan, or Metal on a Mac. The
+//! books of the frames and of the glyphs are above both.
+
+const builtin = @import("builtin");
+
+/// Whether somebody has to say where the driver of Vulkan is.
+pub const has_vulkan = builtin.os.tag != .macos;
+
+const device_zig = if (has_vulkan) @import("device.zig") else @import("metal/device.zig");
+
+pub const Device = device_zig.Device;
+pub const Loader = device_zig.Loader;
+
+pub const Offscreen = if (has_vulkan)
+    @import("offscreen.zig").Offscreen
+else
+    @import("metal/offscreen.zig").Offscreen;
+
+pub const PipelineMaker = if (has_vulkan)
+    @import("pipeline_maker.zig").PipelineMaker
+else
+    @import("metal/renderer.zig").PipelineMaker;
+
+pub const Renderer = if (has_vulkan)
+    @import("renderer.zig").Renderer
+else
+    @import("metal/renderer.zig").Renderer;
+
+pub const Window = if (has_vulkan)
+    @import("window.zig").Window
+else
+    @import("metal/window.zig").Window;
+
+test {
+    if (has_vulkan) {
+        _ = @import("device.zig");
+        _ = @import("glyph_textures.zig");
+        _ = @import("offscreen.zig");
+        _ = @import("pipeline.zig");
+        _ = @import("pipeline_maker.zig");
+        _ = @import("renderer.zig");
+        _ = @import("window.zig");
+    } else {
+        _ = @import("metal/device.zig");
+        _ = @import("metal/offscreen.zig");
+        _ = @import("metal/popups.zig");
+        _ = @import("metal/renderer.zig");
+        _ = @import("metal/window.zig");
+    }
+}

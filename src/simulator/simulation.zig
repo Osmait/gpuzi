@@ -74,7 +74,7 @@ pub fn Simulation(comptime System: type) type {
             assert(batch.processes > 0);
             assert(batch.processes <= processes_max);
             var jobs: [processes_max]Job = undefined;
-            var pids: [processes_max]std.os.linux.pid_t = undefined;
+            var pids: [processes_max]isolation.pid_t = undefined;
             const job_count: u32 = @intCast(@min(batch.processes, batch.seed_count));
             for (jobs[0..job_count], pids[0..job_count], 0..) |*job, *pid, index| {
                 const shared = try isolation.create_shared(Shared);

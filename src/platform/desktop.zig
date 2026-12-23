@@ -606,7 +606,7 @@ const text_max = 1 << 10;
 
 /// Text of the app as the bus takes it. What is no text would close the connection, so it becomes
 /// the sign for that, and what does not fit is cut between two letters.
-fn clean(
+pub fn clean(
     room: *[text_max]u8,
     bytes: []const u8,
     how: enum { as_it_is, without_marks },

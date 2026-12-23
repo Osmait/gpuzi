@@ -180,9 +180,9 @@ test "form: it is filled with the keyboard and with the mouse" {
     try person.presses("down");
     try expect(person.sees("Ada, Team, with news, saved 0"));
     try person.clicks("Save");
-    try person.presses("ctrl+s");
+    try person.presses("primary+s");
     try expect(person.sees("Ada, Team, with news, saved 2"));
-    try person.presses("ctrl+l");
+    try person.presses("primary+l");
     try person.writes("Bo");
     try person.presses("enter");
     try expect(person.sees("Bo, Team, with news, saved 3"));

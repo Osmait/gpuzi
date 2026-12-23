@@ -146,6 +146,8 @@ pub const Reload = struct {
     /// The loader gives back the library that it has when the file is the same one, and the
     /// compiler may write over it. So each time it is a copy in memory, which has no name.
     fn open_copy(from: []const u8) ?*anyopaque {
+        // A Mac has no files without a name. The app is told that there is no library.
+        if (comptime !platform.can_load_code) return null;
         const io = std.Options.debug_io;
         const file = std.Io.Dir.cwd().openFile(io, from, .{}) catch return null;
         defer file.close(io);

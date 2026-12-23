@@ -1,0 +1,295 @@
+//! Asks for dialogs, links and colors, and looks at what the system would be asked. Nothing is ever
+//! opened, and the answers are given here, as the panel would give them.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const Calls = @import("desktop.zig").Calls;
+const DesktopNews = @import("../desktop.zig").DesktopNews;
+const EventQueue = @import("../event.zig").EventQueue;
+const Handler = @import("desktop.zig").Handler;
+const Id = objc.Id;
+const MacDesktop = @import("desktop.zig").MacDesktop;
+const objc = stdx.objc;
+const read_paths = @import("desktop.zig").read_paths;
+const send = objc.send;
+const expect = std.testing.expect;
+const expect_equal = std.testing.expectEqual;
+const expect_text = std.testing.expectEqualStrings;
+
+/// What the system was asked for. One test runs at a time.
+const Asked = struct {
+    var link: [256]u8 = undefined;
+    var link_size: ?usize = null;
+    var link_count: u32 = 0;
+    var panel: Id = null;
+    var window: Id = null;
+    var handler: ?Handler = null;
+
+    const calls: Calls = .{ .open_link = &note_link, .show_panel = &note_panel };
+
+    fn note_link(url: Id) void {
+        const said = objc.bytes_of(send(Id, url, "absoluteString", .{}));
+        @memcpy(link[0..said.len], said);
+        link_size = said.len;
+        link_count += 1;
+    }
+
+    fn note_panel(shown: Id, over: Id, asks: *const Handler) void {
+        panel = shown;
+        window = over;
+        handler = asks.*;
+    }
+
+    fn answer(response: isize) void {
+        const asks = handler.?;
+        handler = null;
+        asks.invoke(&asks, response);
+    }
+};
+
+const Case = struct {
+    pool: objc.Pool,
+    queue: EventQueue,
+    desktop: MacDesktop,
+
+    fn init(case: *Case) !void {
+        const allocator = std.testing.allocator;
+        case.pool = .start();
+        errdefer case.pool.end();
+        case.queue = try .init(allocator, EventQueue.events_min + 1);
+        errdefer case.queue.deinit(allocator);
+        case.queue.want(.{ .desktop = true });
+        case.desktop = try .init(allocator, .{ .name = "test" });
+        case.desktop.calls = Asked.calls;
+        // What the person prefers comes first, and most of the tests are not about it.
+        _ = case.news();
+    }
+
+    fn deinit(case: *Case) void {
+        case.desktop.deinit(std.testing.allocator);
+        case.queue.deinit(std.testing.allocator);
+        case.pool.end();
+        const application = send(Id, objc.class("NSApplication"), "sharedApplication", .{});
+        send(void, application, "setAppearance:", .{@as(Id, null)});
+    }
+
+    /// What the app hears in one turn.
+    fn news(case: *Case) ?DesktopNews {
+        case.desktop.pump(0, &case.queue);
+        const entry = case.queue.pop() orelse return null;
+        expect(case.desktop.hears(entry.event.desktop)) catch return null;
+        return entry.event.desktop;
+    }
+
+    fn property(_: *Case, comptime name: [:0]const u8) bool {
+        return objc.is_yes(send(objc.Bool, Asked.panel, name, .{}));
+    }
+
+    fn enables(_: *Case, path: [*:0]const u8) bool {
+        const url = send(Id, objc.class("NSURL"), "fileURLWithPath:", .{objc.string(path)});
+        const delegate = send(Id, Asked.panel, "delegate", .{});
+        return objc.is_yes(send(objc.Bool, delegate, "panel:shouldEnableURL:", .{
+            Asked.panel, url,
+        }));
+    }
+};
+
+test "mac desktop: the dialog is asked as the app wants, and its end is told once" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const desktop = &case.desktop;
+    try expect(desktop.choose_files(0, "", .{
+        .kind = .open_many,
+        .title = "Which \xff ones",
+        .folder = "/",
+        .filters = &.{
+            .{ .name = "Images", .patterns = &.{ "*.png", "*.svg" } },
+            .{ .name = "Notes", .patterns = &.{"note-?.txt"} },
+        },
+    }));
+    try expect(case.property("allowsMultipleSelection") and case.property("canChooseFiles"));
+    try expect(!case.property("canChooseDirectories"));
+    try expect_text("Which \u{FFFD} ones", objc.bytes_of(send(Id, Asked.panel, "message", .{})));
+    // Any of the filters, and the folders to go into them.
+    try expect(case.enables("/nowhere/a.png") and case.enables("/nowhere/A.PNG"));
+    try expect(case.enables("/nowhere/note-1.txt") and case.enables("/usr"));
+    try expect(!case.enables("/nowhere/note-12.txt") and !case.enables("/nowhere/png"));
+    // One at a time.
+    try expect(!desktop.choose_files(0, "", .{ .title = "Another" }));
+    try expect_equal(null, case.news());
+    Asked.answer(0);
+    try expect(desktop.is_choosing(0));
+    try expect_equal(stdx.FilesAnswer.cancelled, case.news().?.files.answer);
+    try expect(!desktop.is_choosing(0));
+    try expect_equal(null, case.news());
+}
+
+test "mac desktop: the dialog of a window that is gone closes, and a late answer is of nobody" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const desktop = &case.desktop;
+    desktop.forget(0);
+    try expect_equal(null, case.news());
+    try expect(desktop.choose_files(0, "", .{ .title = "Which" }));
+    desktop.forget(0);
+    try expect_equal(stdx.FilesAnswer.cancelled, case.news().?.files.answer);
+    Asked.answer(1);
+    try expect_equal(null, case.news());
+    // And the next window with its number may ask.
+    try expect(desktop.choose_files(0, "", .{ .title = "Another" }));
+    Asked.answer(0);
+    try expect_equal(stdx.FilesAnswer.cancelled, case.news().?.files.answer);
+}
+
+test "mac desktop: a folder, and a name to save with" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    try expect(case.desktop.choose_files(0, "", .{ .kind = .folder, .title = "Where" }));
+    try expect(case.property("canChooseDirectories") and !case.property("canChooseFiles"));
+    Asked.answer(0);
+    _ = case.news();
+    try expect(case.desktop.choose_files(0, "", .{
+        .kind = .save,
+        .title = "Save",
+        .name = "año.txt",
+        .filters = &.{.{ .name = "Images", .patterns = &.{"*.png"} }},
+    }));
+    const name = send(Id, Asked.panel, "nameFieldStringValue", .{});
+    try expect_text("año.txt", objc.bytes_of(name));
+    try expect(!case.property("isExtensionHidden"));
+    // It goes away with the app, and what the system says later is for nobody.
+    case.desktop.deinit(std.testing.allocator);
+    Asked.answer(1);
+    case.desktop = try .init(std.testing.allocator, .{ .name = "test" });
+}
+
+test "mac desktop: the dialog is over the window that asked" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const frame: objc.Rect = .{
+        .origin = .{ .x = 0, .y = 0 },
+        .size = .{ .width = 50, .height = 50 },
+    };
+    // Never on the screen.
+    const made = send(Id, objc.class("NSWindow"), "alloc", .{});
+    const window = send(Id, made, "initWithContentRect:styleMask:backing:defer:", .{
+        frame, @as(usize, 0), @as(usize, 2), objc.bool_of(false),
+    });
+    defer objc.release(window);
+    var room: [20]u8 = undefined;
+    const number = send(isize, window, "windowNumber", .{});
+    const name = try std.fmt.bufPrint(&room, "{d}", .{number});
+    try expect(case.desktop.choose_files(0, name, .{ .title = "Which" }));
+    try expect_equal(window, Asked.window);
+    Asked.answer(0);
+}
+
+fn urls_of(paths: []const [:0]const u8) Id {
+    const list = send(Id, objc.class("NSMutableArray"), "array", .{});
+    for (paths) |path| {
+        const url = if (path[0] == '/')
+            send(Id, objc.class("NSURL"), "fileURLWithPath:", .{objc.string(path)})
+        else
+            send(Id, objc.class("NSURL"), "URLWithString:", .{objc.string(path)});
+        send(void, list, "addObject:", .{url});
+    }
+    return list;
+}
+
+test "mac desktop: the paths that were chosen, whole or none" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var room: [16]u8 = undefined;
+    var size: u32 = 0;
+    // A path with spaces and signs, up to the last byte.
+    const both = urls_of(&.{ "/no/a b#%", "/no/c" });
+    try expect_equal(.chosen, read_paths(both, &room, &size));
+    try expect_text("/no/a b#%\x00/no/c\x00", room[0..size]);
+    try expect_equal(.failed, read_paths(both, room[0..15], &size));
+    try expect_equal(.failed, read_paths(urls_of(&.{}), &room, &size));
+    try expect_equal(.failed, read_paths(urls_of(&.{"https://a/b"}), &room, &size));
+    var many: [257][:0]const u8 = @splat("/a");
+    var large: [1_024]u8 = undefined;
+    try expect_equal(.failed, read_paths(urls_of(&many), &large, &size));
+    try expect_equal(.chosen, read_paths(urls_of(many[0..256]), &large, &size));
+}
+
+test "mac desktop: the links that Linux opens, and no other" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    for ([_][2][]const u8{
+        .{ "https://example.org/?a=1&b=2", "https://example.org/?a=1&b=2" },
+        .{ "https://example.org/ñ", "https://example.org/%C3%B1" },
+        .{ "mailto:someone@example.org", "mailto:someone@example.org" },
+        .{ "file:///Applications", "" },
+        .{ "FILE:///Applications", "" },
+        .{ "/Applications", "" },
+        .{ "example.org", "" },
+        .{ "1a:b", "" },
+        .{ ":", "" },
+        .{ "", "" },
+        .{ "https://a\x00b", "" },
+        .{ "https://\xff", "" },
+    }) |pair| {
+        Asked.link_size = null;
+        case.desktop.open_link("", pair[0]);
+        try expect_equal(pair[1].len == 0, Asked.link_size == null);
+        if (Asked.link_size) |size| try expect_text(pair[1], Asked.link[0..size]);
+    }
+}
+
+test "mac desktop: light or dark at the start, and each time that it changes" {
+    const allocator = std.testing.allocator;
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const application = send(Id, objc.class("NSApplication"), "sharedApplication", .{});
+    // Only of this program. What the person has for all of the Mac is left as it is.
+    for ([_]struct { [:0]const u8, stdx.ColorScheme }{
+        .{ "NSAppearanceNameDarkAqua", .dark },
+        .{ "NSAppearanceNameAqua", .light },
+        .{ "NSAppearanceNameDarkAqua", .dark },
+    }, 0..) |step, index| {
+        const appearance = send(Id, objc.class("NSAppearance"), "appearanceNamed:", .{
+            objc.string(step[0]),
+        });
+        send(void, application, "setAppearance:", .{appearance});
+        const news = case.news();
+        // The first one may be what the person already has.
+        if (index > 0) try expect_equal(step[1], news.?.color_scheme);
+    }
+    // Another app starts, and hears it without a change.
+    var other: MacDesktop = try .init(allocator, .{ .name = "other" });
+    defer other.deinit(allocator);
+    other.pump(0, &case.queue);
+    try expect_equal(stdx.ColorScheme.dark, case.queue.pop().?.event.desktop.color_scheme);
+}
+
+test "mac desktop: there are no notices, and the app is told so" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const ticket = case.desktop.show_notice(.{ .title = "Done" });
+    const news = case.news().?.notice;
+    try expect_equal(ticket, news.ticket);
+    try expect_equal(.closed, news.what);
+}
+
+test "mac desktop: with a script nothing of the system is touched" {
+    const allocator = std.testing.allocator;
+    var desktop: MacDesktop = try .init(allocator, .{ .name = "test", .is_scripted = true });
+    defer desktop.deinit(allocator);
+    desktop.calls = Asked.calls;
+    const before = Asked.link_count;
+    Asked.panel = null;
+    try expect(desktop.choose_files(0, "", .{ .title = "Which" }));
+    desktop.open_link("", "https://example.org/");
+    try expect_equal(null, Asked.panel);
+    try expect_equal(before, Asked.link_count);
+    try expect_equal(null, desktop.listener);
+}
