@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gpuzi phase 5</title>
+<meta name="claude:search" content="An interactive explainer of phase 5 of gpuzi, a UI framework for Linux written in Zig: measuring it, and doing again what somebody did. The reader moves along the real frames of a list to see how slow the slowest ones are, records what they write in a field and plays it again, and composes a Chinese word from its sounds. Deep teal and white with orange, a wide chart of thin bars, large monospaced titles.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b2024);--ink:light-dark(#0c2b31,#e6f3f3);--soft:light-dark(#46646a,#9dbcc0);--field:light-dark(#d5ecec,#12333a);--line:light-dark(#8fb9bc,#2f5a62);--hot:light-dark(#b83a12,#ff8a5c);--on:light-dark(#ffffff,#26100a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+section{padding-block:clamp(32px,5vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.field{background:var(--field)}.deep{background:#0e4a52;color:#eef9f8}
+h1,h2,h3,button,.mono,pre{font-family:"JetBrains Mono",ui-monospace,monospace}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin:0 0 16px;letter-spacing:-.03em}
+h2{font-size:clamp(24px,3.2vw,34px);line-height:1.15;margin:0 0 12px;letter-spacing:-.02em}
+h3{font-size:17px;margin:0 0 4px}p{margin:0 0 14px}
+.wide{max-width:1160px;margin-inline:auto}.wide>p{max-width:70ch}
+.two{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:28px;align-items:stretch;margin-top:24px}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+button{font-size:15px;font-weight:700;min-height:44px;padding:8px 16px;border-radius:22px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--hot)}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.deep button{background:#0b363d;color:#eef9f8;border-color:#4f8a92}.deep button.go{background:#ff8a5c;border-color:#ff8a5c;color:#26100a}.deep :focus-visible{outline-color:#ffb08d}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0;align-items:center}
+.frames{display:flex;align-items:flex-end;height:190px;gap:1px;margin-top:24px;border-bottom:1px solid #4f8a92;position:relative}.frames i{flex:1;background:#5fb3bd;min-height:1px}.frames i.hot{background:#ff8a5c}
+.frames b{position:absolute;left:0;right:0;border-top:2px dashed #eef9f8;font:500 14px/1.6 "JetBrains Mono",monospace;opacity:.85}
+input[type=range]{width:100%;height:44px;accent-color:#ff8a5c;margin:0}
+.big{font:700 clamp(34px,4.6vw,52px)/1 "JetBrains Mono",monospace;margin:20px 0 6px}
+.say{font-weight:600;min-height:3.2em;max-width:70ch;margin-top:12px}
+.note{color:var(--soft);font-size:15px}.deep .note{color:#b4d6d8}
+input[type=text]{font:16px Inter,sans-serif;width:100%;min-height:48px;padding:8px 14px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink)}input[type=text][readonly]{border-style:dashed}
+.tape{background:#07282d;color:#d7eeee;border-radius:12px;padding:14px 16px;font:500 14px/1.7 "JetBrains Mono",monospace;height:230px;overflow-y:auto}.tape div.lit{color:#ffb08d}
+.ime{background:var(--bg);border-radius:12px;padding:20px;font-size:24px;min-height:72px}.ime u{text-decoration-thickness:2px;text-underline-offset:5px;text-decoration-color:var(--hot)}
+.got{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:24px 32px;margin-top:20px}.got p{margin:0;color:var(--soft)}.got .big{color:var(--ink);margin:0 0 6px;font-size:clamp(30px,4vw,42px)}
+ul{padding-left:20px;margin:0}li{margin-bottom:8px;max-width:80ch}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<section class="deep"><div class="wide">
+<h1>The slowest one in a hundred</h1>
+<p>Gpuzi will be a toolkit for writing desktop programs for Linux in the Zig language. Phase 5 asks how fast it is. An average hides what bothers people: a window that is quick 99 times and stops once feels slow. So the limit is for the slowest frame in a hundred. These bars are real: a second and a half of a list of 3,000 rows moving, on a screen that shows 165 frames per second.</p>
+<div class="frames" id="frames" role="img" aria-label="Time of 240 frames, nearly all of them far below the limit of one millisecond"></div>
+<p class="big" id="ms"></p>
+<label for="pc" id="of"></label><input type="range" id="pc" min="0" max="200" value="180">
+<p class="say" id="say" aria-live="polite"></p>
+<p class="note">The worst of five runs of 30 seconds. It is the time of the processor for a whole frame, and the taller bars are cut at 1.2 ms. A new picture is due every 6 ms.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>Do again what somebody did</h2>
+<p>A mistake that a person finds is hard to find again. All that a window hears comes through one queue, so writing down that queue is enough. Write something, correct it, and play it again:</p>
+<div class="two"><div><label for="field">A field of the program</label><input type="text" id="field" autocomplete="off" maxlength="60" placeholder="Write here">
+<div class="bar"><button id="undo">Undo</button><button id="play">Play it again</button><button id="clear">Start again</button></div>
+<label style="display:flex;gap:10px;align-items:center;min-height:44px"><input type="checkbox" id="priv" style="width:20px;height:20px"> This field is private</label>
+<p class="say" id="rsay" aria-live="polite"></p></div><div class="tape" id="tape" tabindex="0" aria-label="The recording"></div></div>
+<p class="note" style="margin-top:14px">In gpuzi it is turned on by hand, stays in memory and is never sent anywhere. What is pasted is not written in it.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>More letters than keys</h2>
+<p>Chinese has thousands of letters. Another program, the input method, hears the keys, shows the sounds and lets the person choose the word. Until then nothing is written: the program does not search for half a word, and undo takes back the whole one.</p>
+<div class="ime" id="ime" aria-live="polite"></div>
+<div class="bar"><button id="sound">Next sound</button><button id="choose">Choose the word</button><button id="away">Click somewhere else</button></div>
+<p class="say" id="isay"></p>
+</div></section>
+
+<section><div class="wide">
+<h2>What it takes</h2>
+<div class="got">
+<div><p class="big">0.48 ms</p><h3>The list, one in a hundred</h3><p>In the worst of its five runs. The limit is 1 ms.</p></div>
+<div><p class="big">0.29 ms</p><h3>The cursor, one in a hundred</h3><p>Writing over a list of 3,000 rows, in its worst run.</p></div>
+<div><p class="big">3</p><h3>Frames over the limit</h3><p>Of 49,507. The slowest took 2.07 ms, of the 6 that there are.</p></div>
+<div><p class="big">1.3 MiB</p><h3>An hour of work, recorded</h3><p>19 bytes for each move of the mouse.</p></div>
+</div></div></section>
+
+<section class="field"><div class="wide">
+<h2>What is not good yet</h2>
+<ul>
+<li>These numbers are from 22 December. The phase closes with the exact code that is measured, so they will be taken again.</li>
+<li>To do a recording again, the program has to start as it did then, with the same data. That is not in the recording.</li>
+<li>All that is written in a field that is not private is in the recording. Who sends one to somebody has to know it.</li>
+<li>Some input methods for Korean and Vietnamese correct letters that are already written. Here they cannot, and they compose instead.</li>
+<li>It is one computer, with one graphics card.</li>
+</ul>
+</div></section>
+<script>
+{
+const $=i=>document.getElementById(i),el=(t,x)=>{const e=document.createElement(t);if(x!==undefined)e.textContent=x;return e};
+const seq=[18,24,23,18,48,33,56,30,33,32,31,48,33,34,33,50,33,33,33,48,36,62,40,56,35,41,60,32,51,36,36,48,50,36,36,32,50,35,40,36,60,36,34,32,32,53,37,35,35,50,43,35,36,52,47,28,38,33,55,35,32,35,50,35,36,38,46,37,32,34,48,31,31,33,30,48,32,33,35,49,34,45,32,63,34,33,35,46,31,32,33,33,61,32,33,45,55,37,33,36,49,32,40,40,49,34,34,36,34,45,40,36,32,49,37,33,35,50,35,37,33,34,52,32,42,35,58,34,33,34,49,34,34,38,50,33,37,32,31,48,33,37,35,59,35,34,36,49,30,32,207,43,34,33,34,45,46,38,38,36,53,39,39,39,50,35,52,25,58,33,32,38,40,52,50,33,35,49,30,36,38,49,35,38,32,32,45,34,31,30,34,33,31,43,48,31,49,30,56,42,33,34,40,51,34,35,38,51,33,34,38,42,22,25,22,37,18,19,21,25,29,17,15,24,29,19,18,18,34,19,18,19,29,17,18,16,16,24,16,16],q=[12,14,14,14,14,14,14,14,14,14,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,15,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,17,18,18,18,18,18,18,18,18,18,18,18,18,18,18,18,18,18,18,18,19,19,19,20,20,20,20,21,21,21,21,22,22,22,22,23,23,23,23,23,23,23,23,23,23,23,23,23,23,24,24,24,24,24,24,24,24,24,24,24,24,25,25,25,25,25,25,25,26,26,27,29,31,32,33,34,35,37,40,48,50,207],top=120;
+$('frames').append(...seq.map(v=>{const i=el('i');i.style.height=Math.min(100,v/top*100)+'%';return i}));
+const line=el('b','the limit, 1 ms');line.style.bottom=100/top*100+'%';$('frames').append(line);
+function look(){const p=+$('pc').value/2,v=q[$('pc').value];$('ms').textContent=(v/100).toFixed(2)+' ms';$('of').textContent=p>=100?'The slowest of all':p+' of every 100 frames are this fast or faster';
+ [...$('frames').querySelectorAll('i')].forEach((e,i)=>e.classList.toggle('hot',seq[i]>v));
+ $('say').textContent=p>=100?'One frame of 30 seconds is over the limit. Nobody sees it, but it is written down.':p>=99?'This is the one that counts. It has to be under 1 ms, and it is.':p>=90?'Now the rare ones begin. The bars in orange are slower than this.':'Most frames are alike. Pull to the right to find the slow ones.'}
+$('pc').oninput=look;look();
+
+let log=[],start=0,last='',playing=false;const field=$('field');
+const same=()=>log.length;
+function tape(lit){$('tape').replaceChildren(...(log.length?log.map((e,i)=>{const d=el('div',String(e.t).padStart(5)+' ms  '+e.say);if(i===lit)d.className='lit';return d}):[el('div','Nothing yet.')]));$('tape').scrollTop=lit===undefined?1e6:Math.max(0,lit*24-90)}
+function note(say,text){if(!log.length)start=performance.now();log.push({t:Math.round(performance.now()-start),say,text});tape()}
+const hide=s=>$('priv').checked?s.replace(/./gu,'x'):s;
+field.oninput=()=>{if(playing)return;const now=field.value,a=last;let i=0;while(i<a.length&&i<now.length&&a[i]===now[i])i++;const add=now.length>a.length?now.slice(i,i+now.length-a.length):'';
+ note(add?(add.length>1?'pasted, not written down':'letter  '+hide(add)):'erase',now);past.push(a);last=now;$('rsay').textContent=log.length+' things in the recording.'};
+let past=[];
+$('undo').onclick=()=>{if(playing||!past.length){if(!playing)$('rsay').textContent='There is nothing to take back.';return}last=past.pop();field.value=last;note('undo',last)};
+$('priv').onchange=()=>{$('clear').click();$('rsay').textContent=$('priv').checked?'Each letter will be written down as an x, so only the length is known.':'The letters will be written down.'};
+$('clear').onclick=()=>{playing=false;log=[];past=[];last=field.value='';field.readOnly=false;tape();$('rsay').textContent=''};
+$('play').onclick=()=>{if(playing||!same()){if(!playing)$('rsay').textContent='Write something first.';return}playing=true;field.readOnly=true;field.value='';let i=0;const mine=log;$('rsay').textContent='Again, with the same waits.';
+ const step=()=>{if(!playing||log!==mine)return;const e=log[i];field.value=hide(e.text);tape(i);i++;if(i<log.length)setTimeout(step,Math.min(1200,log[i].t-e.t));else{playing=false;field.readOnly=false;field.value=last;$('rsay').textContent='The same steps gave the same text.'}};step()};
+tape();
+
+const sounds=['n','ni','nih','niha','nihao'];let at=0,done='';
+function ime(t){$('ime').replaceChildren(done,at?el('u',sounds[at-1]):'',at||done?'':'…');$('sound').disabled=at===sounds.length;$('choose').disabled=at<sounds.length;$('away').disabled=!at;$('isay').textContent=t}
+$('sound').onclick=()=>{at++;ime(at===sounds.length?'All of its sounds are there. The line under them says that they are not written yet.':'Shown, and not written.')};
+$('choose').onclick=()=>{done+='你好';at=0;ime('Now it is written, in one step. It means hello.')};
+$('away').onclick=()=>{at=0;ime('What was being composed is gone, and nothing was written.')};
+ime('Press “Next sound” to compose a word.');
+}
+</script></body></html>
