@@ -215,8 +215,12 @@ pub const Place = struct {
     clip_depth: u32 = 0,
     /// The node around the view that answers the clicks that nobody inside answers.
     handler: u32 = none,
+    /// What it answered them with.
+    answer: ?Handler = null,
     /// The closest one around the view that says something about keys.
     keyed: u32 = none,
+    /// Where that one was in the list of the frame.
+    keyed_index: u32 = none,
     /// The closest one around the view that changes under the mouse.
     hovered: u32 = none,
     /// The closest thing around the view that scrolls.
@@ -230,8 +234,29 @@ pub const Place = struct {
     stop_first: u32 = 0,
     stop_count: u32 = 0,
     /// The last time that the whole window was put together and somebody came by here. The rest of
-    /// the place is from then.
+    /// the place is from then. Zero when it was not there yet.
     whole: u64 = 0,
+    /// The one when the views inside of it were painted, which is an earlier one if everything
+    /// was taken as it was. They have it in `whole`.
+    since: u64 = 0,
+    /// While the window is put together: what `since` was in the frame before. Zero when this view
+    /// was not in it.
+    since_last: u64 = 0,
+    /// Somebody only counted since then, and the place is another one. What was painted is still in
+    /// the one before.
+    is_counted: bool = false,
+
+    /// Whether what is painted from here is the same as from there, shape by shape, as long as
+    /// nothing inside changed. The places inside, and what the areas say of the list of stops,
+    /// count from the first ones of each list.
+    pub fn is_like(place: *const Place, other: *const Place) bool {
+        const around = .{ "handler", "answer", "keyed", "keyed_index", "hovered", "scroll" };
+        const firsts = .{ "primitive_first", "area_first", "stop_first" };
+        inline for (.{ "origin", "clip", "clip_depth" } ++ around ++ firsts) |name| {
+            if (!std.meta.eql(@field(place, name), @field(other, name))) return false;
+        }
+        return true;
+    }
 };
 
 pub const View = struct {
@@ -265,6 +290,8 @@ pub const View = struct {
     returning: u64 = 0,
     /// The last frame that had to look at its shapes again.
     repainted: u64 = 0,
+    /// The last whole one that had something new in it or inside of it.
+    touched: u64 = 0,
     /// With all the views inside it. It is never less than what they paint, and it may be more.
     reach: Reach = .nowhere,
     place: Place = .{},
@@ -644,6 +671,8 @@ pub const Tree = struct {
         tree.nodes.items(.mounted)[mount] = slot;
         tree.nodes.items(.first_child)[mount] = view.root;
         tree.nodes.items(.parent)[view.root] = mount;
+        // What is left of its place is of where it was.
+        view.place.whole = 0;
         view.mount = mount;
     }
 

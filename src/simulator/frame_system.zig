@@ -107,6 +107,8 @@ pub const FrameSystem = struct {
         painted_everything,
         skipped_unseen_views,
         skipped_unseen_blocks,
+        /// Painted everything, and some of it was taken from the frame before.
+        took_views_as_they_were,
         kept_views,
         forgot_kept_views,
         brought_views_back,
@@ -556,6 +558,9 @@ pub const FrameSystem = struct {
         });
         if (system.frame.unseen_count > 0) system.note(.skipped_unseen_views);
         if (system.frame.unseen_blocks_count > 0) system.note(.skipped_unseen_blocks);
+        if (system.frame.painted == .everything and system.frame.taken_count > 0) {
+            system.note(.took_views_as_they_were);
+        }
         system.note_kept();
         system.hold(now);
         system.seen = now;

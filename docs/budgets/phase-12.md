@@ -20,5 +20,6 @@ maintainer, with `zig build measure-long` for the first two.
 | Turning into pixels, memory | 137 B for each shape of the largest scene | 4.3 MiB reserved, 86 KiB used | 4.5 MiB reserved for each window | Worked out from the sizes. The app of S6 has the same memory as before: 117 MB |
 | The app of S6, start, once more | The driver and the first view at once: 175 ms and 100 ms | None was made | 210 ms, what the table has | 289 ms, and 338 before in the same turns, on a busy computer (ADR 0083). The table waits for a quiet one |
 | The app of S6, memory, once more | 36 MB in pages of 2 MB, half of them empty, and 10 MB of the first description | 106 MB | 132 MB, and no step slower | 109 MB, and 132 before in the same turns, on a busy computer (ADR 0084). The table waits for a quiet one |
+| A light in the side bar of the app of S6, once more, CPU | More than half of the step was painting views that had not changed | 60 % of what it took | 100 %, and the wheel no slower | 27 lights: 6.8 million instructions, and 11.3 before in the same turns. 20 turns of the wheel: 14.0, and 14.4 before (ADR 0085) |
 
 - The check takes the fastest of many tries, which hardly changes when the computer is busy.

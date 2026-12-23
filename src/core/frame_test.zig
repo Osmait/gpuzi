@@ -263,6 +263,66 @@ test "frame: only the view that changes is asked and painted" {
     try testing.expectEqual(blue, frame.scene.items()[0].color);
 }
 
+test "frame: what did not change nor move is taken from the frame before" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    content.views[0] = &.{ .{}, .{ .view = view_of(1) }, .{ .view = view_of(2) } };
+    content.views[1] = &.{ .{}, box(10, 10, red) };
+    content.views[2] = &.{ .{}, box(10, 10, red), .{ .view = view_of(3) } };
+    content.views[3] = &.{ .{}, box(10, 10, red) };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(0, frame.taken_count);
+
+    // One more box at the end, so the window is put together again. The third view goes inside of
+    // the second one.
+    const views = [_]Element{ .{ .view = view_of(1) }, .{ .view = view_of(2) } };
+    content.views[0] = &(.{Element{}} ++ views ++ .{box(10, 10, red)});
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(.everything, frame.painted);
+    try testing.expectEqual(2, frame.taken_count);
+    try testing.expectEqual(4, frame.scene.items().len);
+
+    // What was taken still knows where it is, also the one inside.
+    content.views[3] = &.{ .{}, box(10, 10, blue) };
+    frame.mark(view_of(3));
+    try show(&frame, &content);
+    try testing.expectEqual(.some_views, frame.painted);
+    try testing.expectEqual(blue, frame.scene.items()[2].color);
+
+    // It has something new inside, so only the other one is taken.
+    content.views[0] = &(.{Element{}} ++ views);
+    content.views[3] = &.{ .{}, box(10, 10, red) };
+    frame.mark(view_of(0));
+    frame.mark(view_of(3));
+    try show(&frame, &content);
+    try testing.expectEqual(1, frame.taken_count);
+    try testing.expectEqual(3, frame.scene.items().len);
+    try testing.expectEqual(red, frame.scene.items()[2].color);
+}
+
+test "frame: a view that is not taken when who answers for it says something else" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var button: Element = .{ .view = view_of(1), .on_click = answer(1) };
+    content.views[0] = &.{ .{}, button };
+    content.views[1] = &.{ .{}, box(10, 10, red) };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(answer(1), frame.resolve(5, 5).?);
+
+    button.on_click = answer(2);
+    content.views[0] = &.{ .{}, button, box(10, 10, red) };
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(.everything, frame.painted);
+    try testing.expectEqual(0, frame.taken_count);
+    try testing.expectEqual(answer(2), frame.resolve(5, 5).?);
+}
+
 test "frame: a view that comes back is only asked if it changed, and the oldest one makes room" {
     var limits = small;
     // The one of the window has two, and each of the others two more.
@@ -405,6 +465,8 @@ test "frame: what comes after a clip is seen although what the clip cuts is not"
 const Table = struct {
     order: [rows]u32,
     changed: ?u32 = null,
+    /// A box before all of them, as tall as this.
+    gap: ?f32 = null,
 
     const rows = 100;
     const limits: Limits = .{ .views = 128, .nodes = 512, .blocks = 256 };
@@ -428,6 +490,7 @@ const Table = struct {
         const color = if (table.changed == view.index) blue else red;
         if (view.index > 0) return builder.leaf(solid(100, 20, color));
         try builder.open(.{ .style = .{ .direction = .column } });
+        if (table.gap) |height| try builder.leaf(solid(100, height, blue));
         for (table.order) |row| try builder.leaf(.{ .view = view_of(row) });
         builder.close();
     }
@@ -442,6 +505,25 @@ test "frame: the rows that nobody sees are not even asked, also when they are vi
     try testing.expectEqual(5, frame.scene.items().len);
     try testing.expect(frame.unseen_count < tree_zig.shapes_per_block);
     try testing.expect(frame.unseen_blocks_count > Table.rows / tree_zig.shapes_per_block - 3);
+}
+
+test "frame: rows that nobody saw are not taken from the frame before when they are back" {
+    // Seven rows are in the first block of shapes. The others are skipped without looking at them.
+    var frame: Frame = try .init(testing.allocator, Table.limits, .{ .width = 100, .height = 300 });
+    defer frame.deinit(testing.allocator);
+    var table: Table = .init();
+    frame.set_root(view_of(0));
+    for ([_]f32{ 20, 1000, 20, 20 }, [_]u32{ 15, 1, 15, 15 }) |gap, seen| {
+        table.gap = gap;
+        frame.mark(view_of(0));
+        try testing.expect(frame.build(table.source()) == .prepared);
+        const shapes = frame.scene.items();
+        try testing.expectEqual(seen, shapes.len);
+        for (shapes[1..], 1..) |shape, row| {
+            try testing.expectEqual(red, shape.color);
+            try testing.expectEqual(20 * @as(f32, @floatFromInt(row)), shape.bounds[1]);
+        }
+    }
 }
 
 test "frame: a row that went where nobody sees it paints nothing where it was" {

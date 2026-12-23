@@ -247,6 +247,10 @@ pub const Painter = struct {
     unseen_blocks_count: u32 = 0,
     /// Written in the place of every view that this one comes by.
     whole: u64,
+    /// The last frame, when what did not change can be taken from it.
+    last: ?Last = null,
+    /// Views that were taken from it, with everything inside.
+    taken_count: u32 = 0,
     /// For each clip of the scene, the first shape of its view that is outside.
     clip_ends: [scene.clip_depth_max]u32 = undefined,
     /// And the closest thing that scrolls, which may be the one that clips.
@@ -259,6 +263,12 @@ pub const Painter = struct {
     float_count: u32 = 0,
 
     pub const floats_max = 4;
+
+    pub const Last = struct {
+        primitives: []const scene.Primitive,
+        areas: []const HitArea,
+        stops: []const Stop,
+    };
 
     pub const Float = struct { slot: u32, origin: Point, keyed: u32 };
 
@@ -290,7 +300,7 @@ pub const Painter = struct {
             const mounted = tree.nodes.items(.mounted)[shape.node];
             if (mounted == none) continue;
             const inner = &tree.views[mounted];
-            painter.enter_view(&inner.place, view.place, shape, cursor);
+            if (painter.enter_view(tree, inner, view.place, shape, cursor)) continue;
             if (inner.reach.is_outside(inner.place.origin.y, inner.place.clip)) {
                 painter.leave_view(&inner.place);
                 painter.unseen_count += 1;
@@ -339,6 +349,7 @@ pub const Painter = struct {
                 .clip_depth = 1,
                 .keyed = float.keyed,
                 .whole = painter.whole,
+                .since = painter.whole,
                 .primitive_first = painter.primitive_first + painter.primitive_count,
                 .area_first = painter.area_first + painter.area_count,
                 .stop_first = painter.stop_first + painter.stop_count,
@@ -370,7 +381,17 @@ pub const Painter = struct {
         return true;
     }
 
-    fn enter_view(painter: *Painter, place: *Place, outer: Place, shape: Shape, back: Cursor) void {
+    /// True when all that is inside was taken from the last frame, and there is nothing to do.
+    fn enter_view(
+        painter: *Painter,
+        tree: *const Tree,
+        inner: *View,
+        outer: Place,
+        shape: Shape,
+        back: Cursor,
+    ) bool {
+        const place = &inner.place;
+        const was = place.*;
         place.origin = .{
             .x = outer.origin.x + shape.bounds.x,
             .y = outer.origin.y + shape.bounds.y,
@@ -378,15 +399,47 @@ pub const Painter = struct {
         place.clip = clip_of(painter.target);
         place.clip_depth = painter.target.clip_count;
         place.handler = if (shape.handler == none) outer.handler else shape.handler;
+        place.answer = answer_of(tree, place.handler);
         place.keyed = if (shape.keyed == none) outer.keyed else shape.keyed;
+        place.keyed_index = index_of(tree, place.keyed);
         place.hovered = if (shape.hovered == none) outer.hovered else shape.hovered;
         place.scroll = painter.innermost();
         place.back = back;
-        if (painter.areas == null) return;
+        if (painter.areas == null) {
+            if (!place.is_like(&was)) place.is_counted = true;
+            return false;
+        }
+        place.is_counted = false;
         place.whole = painter.whole;
+        place.since = painter.whole;
         place.primitive_first = painter.primitive_first + painter.primitive_count;
         place.area_first = painter.area_first + painter.area_count;
         place.stop_first = painter.stop_first + painter.stop_count;
+        const last = painter.last orelse return false;
+        const was_there = was.whole != 0 and was.whole == outer.since_last;
+        place.since_last = if (was_there) was.since else 0;
+        if (!was_there or was.is_counted) return false;
+        if (inner.touched == painter.whole or !place.is_like(&was)) return false;
+        place.since = was.since;
+        painter.take(last, place);
+        return true;
+    }
+
+    /// It starts where it was, so there is as much room as there was.
+    fn take(painter: *Painter, last: Last, place: *const Place) void {
+        const target = painter.target;
+        assert(target.count == place.primitive_first);
+        const shapes = last.primitives[place.primitive_first..][0..place.primitive_count];
+        @memcpy(target.primitives[target.count..][0..shapes.len], shapes);
+        target.count += place.primitive_count;
+        const areas = last.areas[place.area_first..][0..place.area_count];
+        @memcpy(painter.areas.?[place.area_first..][0..areas.len], areas);
+        const stops = last.stops[place.stop_first..][0..place.stop_count];
+        @memcpy(painter.stops.?[place.stop_first..][0..stops.len], stops);
+        painter.primitive_count += place.primitive_count;
+        painter.area_count += place.area_count;
+        painter.stop_count += place.stop_count;
+        painter.taken_count += 1;
     }
 
     fn leave_view(painter: *const Painter, place: *Place) void {
@@ -512,7 +565,7 @@ pub const Painter = struct {
             const node = if (shape.handler == none) place.handler else shape.handler;
             const keyed = if (shape.keyed == none) place.keyed else shape.keyed;
             const answer: Answer = .{
-                .handler = if (node == none) null else tree.nodes.items(.on_click)[node],
+                .handler = answer_of(tree, node),
                 .stop = index_of(tree, keyed),
                 .scroll = scroll,
                 .hovered = if (shape.hovered == none) place.hovered else shape.hovered,
@@ -763,9 +816,9 @@ pub const Painter = struct {
     fn add_stop(painter: *Painter, tree: *Tree, place: Place, node: u32) void {
         const keyed = &tree.keyed[tree.nodes.items(.keys)[node]];
         const index = painter.stop_first + painter.stop_count;
-        keyed.index = index;
         painter.stop_count += 1;
         const stops = painter.stops orelse return;
+        keyed.index = index;
         const outer = if (keyed.outer == none) place.keyed else keyed.outer;
         const view = tree.views[slot_of(tree, node)].handle;
         const id: ElementId = .{ .view = view, .key = tree.nodes.items(.key)[node] };
@@ -812,6 +865,10 @@ pub const Painter = struct {
 
 fn slot_of(tree: *const Tree, node: u32) u32 {
     return tree.nodes.items(.owner)[node];
+}
+
+fn answer_of(tree: *const Tree, node: u32) ?Handler {
+    return if (node == none) null else tree.nodes.items(.on_click)[node];
 }
 
 /// Its place in the list that is being painted.

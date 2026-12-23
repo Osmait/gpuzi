@@ -256,6 +256,8 @@ pub const Frame = struct {
     unseen_count: u32 = 0,
     /// And the blocks of shapes that it left out in the others.
     unseen_blocks_count: u32 = 0,
+    /// The views that it took from the frame before as they were, each with all that is inside.
+    taken_count: u32 = 0,
     /// How many times the whole window was put together.
     wholes_count: u64 = 0,
     /// The views that floated in the last whole frame. Their primitives are after all the others.
@@ -644,8 +646,10 @@ pub const Frame = struct {
             frame.place_floats();
             return null;
         }
+        const last = frame.last_painted();
         frame.is_composed = false;
         frame.wholes_count += 1;
+        frame.touch();
         const root = frame.tree.root;
         const window: scene.Rect = .{
             .x = 0,
@@ -658,12 +662,16 @@ pub const Frame = struct {
         next.scene.clear();
         next.scene.push_clip(window);
         const place = &frame.tree.views[root].place;
+        const since_last = if (last == null) 0 else place.since;
         place.* = .{
             .clip = paint.clip_of(&next.scene),
             .clip_depth = 1,
             .whole = frame.wholes_count,
+            .since = frame.wholes_count,
+            .since_last = since_last,
         };
         var writer = frame.painter(&next.scene, .write);
+        writer.last = last;
         writer.areas = next.areas;
         writer.stops = next.stops;
         if (writer.compose(&frame.tree, root)) |refusal| return refusal;
@@ -681,11 +689,50 @@ pub const Frame = struct {
         }
         frame.unseen_count = writer.unseen_count;
         frame.unseen_blocks_count = writer.unseen_blocks_count;
+        frame.taken_count = writer.taken_count;
         frame.is_composed = true;
         frame.epoch_seen = frame.update.epoch;
         frame.painted = .everything;
         frame.place_floats();
         return null;
+    }
+
+    /// Null when it is not complete, or something floated in it: what floats is after everything
+    /// else, and not inside of the views around it.
+    fn last_painted(frame: *const Frame) ?paint.Painter.Last {
+        if (!frame.is_composed or frame.float_count > 0) return null;
+        return .{
+            .primitives = frame.scene.items(),
+            .areas = frame.areas[0..frame.area_count],
+            .stops = frame.stops[0..frame.stop_count],
+        };
+    }
+
+    /// Marks the views that changed and the ones around them.
+    fn touch(frame: *Frame) void {
+        const tree = &frame.tree;
+        for (frame.repaints[0..frame.repaints_count]) |slot| {
+            var at = slot;
+            while (tree.views[at].touched != frame.wholes_count) {
+                tree.views[at].touched = frame.wholes_count;
+                const mount = tree.views[at].mount;
+                if (mount == none) break;
+                at = tree.nodes.items(.owner)[mount];
+            }
+        }
+    }
+
+    /// Whether the place of a view is where it is in `scene`. It is not when it was skipped
+    /// together with others.
+    fn has_place(frame: *const Frame, slot: u32) bool {
+        const tree = &frame.tree;
+        var at = slot;
+        while (tree.views[at].mount != none) {
+            const outer = tree.nodes.items(.owner)[tree.views[at].mount];
+            if (tree.views[at].place.whole != tree.views[outer].place.since) return false;
+            at = outer;
+        }
+        return tree.views[at].place.whole == frame.wholes_count;
     }
 
     const Pass = enum { count, write };
@@ -710,8 +757,7 @@ pub const Frame = struct {
         std.sort.insertion(u32, slots, &frame.tree, is_less_deep);
         for (slots) |slot| {
             var storage: [2]scene.Primitive = undefined;
-            // It was skipped together with others, so nobody knows where it is now.
-            if (frame.tree.views[slot].place.whole != frame.wholes_count) return false;
+            if (!frame.has_place(slot)) return false;
             // It is counted and then written, so with most of the window in it that takes longer
             // than writing the window.
             const count = frame.tree.views[slot].place.primitive_count;
@@ -735,6 +781,8 @@ pub const Frame = struct {
             const place = frame.tree.views[slot].place;
             const room = frame.scene.primitives[place.primitive_first..][0..place.primitive_count];
             var writer = frame.painter(undefined, .write);
+            // What is inside of it now has to be found from it.
+            writer.whole = place.since;
             writer.primitive_first = place.primitive_first;
             writer.area_first = place.area_first;
             writer.stop_first = place.stop_first;

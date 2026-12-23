@@ -69,7 +69,8 @@ When nothing changed, the loop sleeps and draws nothing. An element may have ano
 app.
 
 When the whole window has to be put together again, the views that nobody sees are skipped (ADR 0030),
-eight at a time when they are one after the other (ADR 0033).
+eight at a time when they are one after the other (ADR 0033). The ones that did not change nor move are taken
+from the frame before, with all that is inside (ADR 0085).
 
 A view that nobody shows any more is kept with all that it has inside, while there is room for it. If
 something shows it again it goes back to its place without being asked (ADR 0031).
