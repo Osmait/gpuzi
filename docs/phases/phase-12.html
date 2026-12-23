@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gpuzi phase 12</title>
+<meta name="claude:search" content="An interactive explainer of phase 12 of gpuzi, a UI framework for Linux written in Zig: making it fast by not doing work again. The reader lights the menu of a small window and sees which shapes are painted and which are copied, puts two parts of the start at the same time, and reads how it compares with zui and with an app made with GPUI. Deep teal and white with orange, large monospaced titles, a strip of shapes under a window.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b2024);--ink:light-dark(#0c2b31,#e6f3f3);--soft:light-dark(#46646a,#9dbcc0);--field:light-dark(#d5ecec,#12333a);--line:light-dark(#8fb9bc,#2f5a62);--hot:light-dark(#b83a12,#ff8a5c);--on:light-dark(#ffffff,#26100a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+section{padding-block:clamp(32px,5vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.field{background:var(--field)}.deep{background:#0e4a52;color:#eef9f8}
+h1,h2,h3,button,.mono,pre{font-family:"JetBrains Mono",ui-monospace,monospace}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin:0 0 16px;letter-spacing:-.03em}
+h2{font-size:clamp(24px,3.2vw,34px);line-height:1.15;margin:0 0 12px;letter-spacing:-.02em}
+h3{font-size:17px;margin:0 0 4px}p{margin:0 0 14px}
+.wide{max-width:1160px;margin-inline:auto}.wide>p{max-width:70ch}
+.two{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:28px;align-items:stretch;margin-top:24px}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+button{font-size:15px;font-weight:700;min-height:44px;padding:8px 16px;border-radius:22px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--hot)}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.deep button{background:#0b363d;color:#eef9f8;border-color:#4f8a92}.deep button.go{background:#ff8a5c;border-color:#ff8a5c;color:#26100a}.deep :focus-visible{outline-color:#ffb08d}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0;align-items:center}
+.app{background:#1e1e2e;color:#cdd6f4;border-radius:12px;padding:12px;display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:12px;box-shadow:0 18px 36px #04181c77;margin-top:20px}
+.app .side{display:grid;gap:6px;align-content:start}.app .side button{background:transparent;color:#cdd6f4;border:0;border-radius:8px;text-align:left;font-size:13px;padding:8px;align-items:center;display:flex;justify-content:space-between;gap:6px}
+.app .side button.on{background:#45475a}.app .side em{font-style:normal;align-self:center;flex:none;background:#f38ba8;color:#11111b;border-radius:10px;padding:0 8px}
+.app .main{display:grid;gap:8px;align-content:space-between}.chart{display:flex;align-items:flex-end;gap:5px;height:96px}.chart i{flex:1;background:#89b4fa;border-radius:3px 3px 0 0}
+.row{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px;font-size:14px;padding:6px 8px;background:#313244;border-radius:6px}
+.strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(16px,1fr));gap:4px;margin:18px 0 8px}.strip i{height:22px;border-radius:4px;background:#2f7f8a}.strip i.hot{background:#ff8a5c}
+.key{display:flex;flex-wrap:wrap;gap:6px 22px;font-size:15px}.key span::before{content:"";display:inline-block;width:14px;height:14px;border-radius:4px;background:#2f7f8a;margin-right:8px;vertical-align:-2px}.key .h::before{background:#ff8a5c}
+.say{font-weight:600;min-height:3.2em;max-width:70ch;margin-top:12px}
+.note{color:var(--soft);font-size:15px}.deep .note{color:#b4d6d8}
+.lane{position:relative;height:46px;margin-bottom:8px}.lane i{position:absolute;inset-block:0;border-radius:8px;display:flex;align-items:center;padding:0 12px;font:700 14px "JetBrains Mono",monospace;font-style:normal;white-space:nowrap;overflow:hidden;transition:left .35s ease-out}
+.gpu{background:#0e4a52;color:#eef9f8}.ours{background:var(--hot);color:var(--on)}
+.cmp{display:grid;gap:18px;margin-top:20px}.cmp>div{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:6px 18px;align-items:center}
+@media(max-width:600px){.cmp>div{grid-template-columns:minmax(0,1fr)}}
+.bars{display:grid;gap:5px}.bars div{display:grid;grid-template-columns:52px minmax(0,1fr) 72px;gap:10px;align-items:center;font:500 14px "JetBrains Mono",monospace}.bars u{height:12px;display:block;border-radius:6px;background:light-dark(#8fb9bc,#3f717a)}.bars .g u{background:var(--hot)}.bars .best{font-weight:700}
+.got{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:24px 32px;margin-top:20px}.got p{margin:0;color:var(--soft)}.big{font:700 clamp(30px,4.2vw,44px)/1.05 "JetBrains Mono",monospace;margin:0 0 6px!important;color:var(--ink)!important}
+ul{padding-left:20px;margin:0}li{margin-bottom:8px;max-width:80ch}code{font-family:"JetBrains Mono",monospace;font-size:.9em;overflow-wrap:anywhere}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<section class="deep"><div class="wide">
+<h1>Do not do it twice</h1>
+<p>Gpuzi will be a toolkit for writing desktop programs for Linux in the Zig language. Phase 12 makes it fast, and nearly everything it does is one idea: what did not change since the last frame is not worked out again. Go over the menu of this window. Under it is the list of shapes that the window is made of, in the order in which they are painted.</p>
+<div class="app"><div class="side" id="side"></div><div class="main"><div class="chart" id="chart"></div><div id="rows" style="display:grid;gap:6px"></div></div></div>
+<div class="strip" id="strip" aria-hidden="true"></div>
+<div class="key"><span class="h">Painted again</span><span>Copied from the frame before</span></div>
+<p class="say" id="say" aria-live="polite"></p>
+<div class="bar"><button id="how" class="go">Paint everything each time</button><button id="badge">A message arrives</button></div>
+<p class="note">A copy is not free, but it is far less than asking each part what it looks like and where its letters go.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>When it may be copied</h2>
+<p>A wrong copy would show an old window, so three things have to be true. Nothing changed in that part or inside of it. What is around it is the same: where it is, what cuts it, who answers a click. And it starts at the same place of the list. The message breaks the third one, because it puts two shapes before all of the others.</p>
+<p>To be sure, a simulator makes up windows and changes by the thousand. It compares each frame, shape by shape, with one that is painted from nothing. Mistakes are also put in the code on purpose, to see that the simulator finds them.</p>
+<p>The same idea is in a text field. In one with 2,000 lines, a letter took 20 ms, because all of the text was placed again. Now only the piece where it is written is, and it takes 0.35 ms.</p>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>Two waits at the same time</h2>
+<p>When a program starts, the driver of the graphics card needs a while to open, and gpuzi another to read the letters and draw the first view. The second does not need the first until the end.</p>
+<div style="margin-top:20px"><div class="lane"><i class="gpu" id="l1">The driver, 175 ms</i></div><div class="lane"><i class="ours" id="l2">View, 100 ms</i></div></div>
+<div class="bar"><button id="par">Put them at the same time</button></div>
+<p class="say" id="wait" aria-live="polite"></p>
+<p class="note">Work of the processor in the best of 14 starts, on a busy computer. On a quiet one the whole start of the test program went from 212 to 195 ms.</p>
+</div></section>
+
+<section><div class="wide">
+<h2>Next to zui</h2>
+<p>Zui is the fastest toolkit for Zig that we know. Both draw the same program, with 3,000 orders and as many messages, on the same computer and in turns. The program for zui draws everything by hand, and the one for gpuzi is made of parts that the toolkit places. Shorter is better.</p>
+<div class="cmp" id="cmp"></div>
+</div></section>
+
+<section class="field"><div class="wide">
+<h2>And in a real program</h2>
+<p>The main screen of a chat made with GPUI was written again with gpuzi. It does not have all that the original has, such as its menus and its attachments, and some of the difference is due to that.</p>
+<div class="got">
+<div><p class="big">1.6 %</p><h3>Of a core, moving a long chat</h3><p>The original takes 5.8 %, both at 60 frames each second.</p></div>
+<div><p class="big">120 MB</p><h3>With that chat read whole</h3><p>The original has 189 MB.</p></div>
+<div><p class="big">252 ms</p><h3>To start</h3><p>The original takes 414 ms.</p></div>
+<div><p class="big">1.5 %</p><h3>An answer that comes live</h3><p>The original takes 5.9 % to show the same words.</p></div>
+</div></div></section>
+
+<section><div class="wide">
+<h2>What is not good yet</h2>
+<ul>
+<li>Zui still wins a key, scrolling, the memory of that program, and the start.</li>
+<li>The light in the menu takes 40 % fewer instructions with the copies, but the time to answer did not change by more than it does by chance. What is saved is work, not a wait that somebody notices.</li>
+<li>In the chat, the slowest frames with the mouse over the side bar take 3.9 ms, and 2.0 in the original.</li>
+<li>A list that scrolls gains nothing from the copies, because everything in it moves.</li>
+<li>Everything here is from one computer, with one graphics card.</li>
+</ul>
+<h2 style="margin-top:40px">What the phase still needs</h2>
+<p>That does not depend on speed. Two real programs have to use gpuzi, one of them written by somebody else. Two versions in a row have to come out without breaking any program. And then the code is opened to everybody.</p>
+</div></section>
+<script>
+{
+const $=i=>document.getElementById(i),names=['Overview','Orders','Messages','Reports','Settings'];
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
+let on=0,msg=0,all=false;
+const orders=[['Olivia','Paid','$84'],['Lucas','Sent','$19'],['Hanna','Paid','$42']];
+[34,60,48,82,70,92,55,40,66,78].forEach(h=>{const i=el('i');i.style.height=h+'%';$('chart').append(i)});
+orders.forEach(o=>{const r=el('div','row');o.forEach(t=>r.append(el('span','',t)));$('rows').append(r)});
+const rest=10+orders.length*4;
+names.forEach((n,i)=>{const b=el('button','',n);b.id='m'+i;b.onpointerenter=b.onfocus=b.onclick=()=>go(i);$('side').append(b)});
+// Each item has its light, its icon and its name. The message has a circle and a number.
+function side(changed){const out=[];names.forEach((n,i)=>{for(let k=0;k<3;k++)out.push(changed(i));if(i===2&&msg)out.push(changed(i),changed(i))});return out}
+function draw(changed,moved,text){
+ names.forEach((n,i)=>{const b=$('m'+i);b.classList.toggle('on',i===on);b.replaceChildren(n,...(i===2&&msg?[el('em','',String(msg))]:[]))});
+ const s=side(i=>all||changed(i)),hot=s.concat(Array(rest).fill(all||moved));
+ $('strip').replaceChildren(...hot.map(h=>el('i',h?'hot':'')));
+ const n=hot.filter(Boolean).length;$('say').textContent=n+' of '+hot.length+' shapes painted. '+text;
+ $('how').textContent=all?'Paint only what changed':'Paint everything each time'}
+function go(i){if(i===on)return;const was=on;on=i;draw(k=>k===i||k===was,false,all?'The chart and the table too, though nobody touched them.':'One light goes off and another goes on. The chart and the table are copied whole.')}
+$('badge').onclick=()=>{const had=msg;msg=had?0:3;$('badge').textContent=msg?'Read the messages':'A message arrives';draw(k=>k>=2,true,had?'Two shapes fewer, so all that comes after them has another place in the list and is painted again.':'Two shapes more, so all that comes after them has another place in the list and is painted again.')};
+$('how').onclick=()=>{all=!all;draw(()=>false,false,all?'This is how it was before: any change painted it all.':'Nothing changed, so nothing is painted. Go over the menu.')};
+draw(()=>true,true,'The first frame has nothing to copy from. Go over the menu.');
+let par=false;function lanes(){const w=275;$('l1').style.cssText='left:0;width:'+175/w*100+'%';$('l2').style.cssText='left:'+(par?0:175/w*100)+'%;width:'+100/w*100+'%';$('par').textContent=par?'One after the other':'Put them at the same time';$('wait').textContent=par?'175 ms. The first view waits for the driver, and it is already drawn.':'275 ms. The window has nothing to do while the driver opens.'}
+$('par').onclick=()=>{par=!par;lanes()};lanes();
+[['Sorting the orders',1.44,2.26,'ms'],['Filtering them',1.19,3.58,'ms'],['Another page',.57,2.73,'ms'],['Another size of window',2,3.24,'ms'],['Writing a letter',.33,.2,'ms'],['A frame of scrolling',.16,.13,'ms'],['Memory',121,107,'MB'],['Starting',185,168,'ms']].forEach(([n,g,z,u])=>{const d=el('div'),b=el('div','bars'),m=Math.max(g,z);d.append(el('h3','',n),b);[['gpuzi',g,z],['zui',z,g]].forEach(([w,v,o])=>{const r=el('div',(w==='gpuzi'?'g':'')+(v<o?' best':'')),bar=el('u');bar.style.width=v/m*100+'%';const t=el('span');t.append(bar);r.append(el('span','',w),t,el('span','',(u==='ms'&&v<10?v.toFixed(2):v)+' '+u));b.append(r)});$('cmp').append(d)});
+}
+</script></body></html>

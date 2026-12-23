@@ -27,8 +27,8 @@ Closes: nothing.
   In another 24, gpuzi took 241 and zui 235.
 - The fonts went from 27 to 10 ms of CPU.
 
-These times are from a busy computer. They say how the versions compare, and not how long a start takes. The
-official table changes when it is measured again on a quiet one.
+These times are from a busy computer. They say how the versions compare, and not how long a start takes. On a
+quiet one, in turns, the start went from 212 to 195 ms with this and what came after it.
 
 ## What did not help
 
