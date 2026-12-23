@@ -1,6 +1,6 @@
 //! Which fonts this computer has, in the order in which Fontconfig would use them (ADR 0015).
 //!
-//! Fontconfig is asked once, while starting, because it takes some 14 ms. From then on, looking
+//! Fontconfig is asked once, while starting, because it takes some 10 ms. From then on, looking
 //! for a font that has a character goes over a list and asks for no memory. A font installed later
 //! is not seen until the app starts again.
 
@@ -37,6 +37,12 @@ const List = struct {
         return list.set.fonts[0..@min(count, list_length_max)];
     }
 };
+
+/// Null with an older Fontconfig, which does not have it.
+const set_defaults = @extern(?*const fn (*c.FcConfig, *c.FcPattern) callconv(.c) void, .{
+    .name = "FcConfigSetDefaultSubstitute",
+    .linkage = .weak,
+});
 
 pub const FontFinder = struct {
     config: *c.FcConfig,
@@ -91,7 +97,8 @@ pub const FontFinder = struct {
             c.FcPatternAddInteger(pattern, c.FC_SLANT, slant) != 0;
         if (!is_added) return error.OutOfMemory;
         if (c.FcConfigSubstitute(config, pattern, c.FcMatchPattern) == 0) return error.OutOfMemory;
-        c.FcDefaultSubstitute(pattern);
+        // The old one loads all the fonts of the system again to know the languages.
+        if (set_defaults) |set| set(config, pattern) else c.FcDefaultSubstitute(pattern);
         var result: c.FcResult = undefined;
         // Trimmed: the ones that add no character to those before are left out.
         const set = c.FcFontSort(config, pattern, c.FcTrue, null, &result);

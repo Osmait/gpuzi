@@ -96,12 +96,17 @@ pub const Device = struct {
 
     /// In place, because the proxies point to the wrappers and the driver points to the counter.
     pub fn init(device: *Device, options: Options) !void {
+        device.prepare(options);
+        try device.open();
+    }
+
+    /// The part of `init` that calls nobody. Then `open` can be called from any thread.
+    pub fn prepare(device: *Device, options: Options) void {
         device.message_count = .init(0);
         device.options = options;
         device.is_open = false;
         device.windows_count = 0;
         device.maker = .{};
-        try device.open();
     }
 
     pub fn deinit(device: *Device) void {
@@ -115,7 +120,7 @@ pub const Device = struct {
         try device.open();
     }
 
-    fn open(device: *Device) !void {
+    pub fn open(device: *Device) !void {
         assert(!device.is_open);
         try device.init_instance(device.options);
         errdefer device.deinit_instance();

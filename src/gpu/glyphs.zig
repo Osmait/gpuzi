@@ -257,6 +257,16 @@ pub const Glyphs = struct {
         glyphs.staging = staging;
     }
 
+    /// The first frame is built before the target has memory to lend (ADR 0083). This is the one
+    /// that it has now, as large as the other.
+    pub fn move_staging(glyphs: *Glyphs, staging: []u8) void {
+        assert(glyphs.is_building);
+        assert(staging.len == glyphs.staging.len);
+        const used = glyphs.staging_used;
+        @memcpy(staging[0..used], glyphs.staging[0..used]);
+        glyphs.staging = staging;
+    }
+
     /// What the target has to copy before it draws this frame.
     pub fn uploads(glyphs: *const Glyphs) []const Upload {
         return glyphs.upload_list[0..glyphs.upload_count];

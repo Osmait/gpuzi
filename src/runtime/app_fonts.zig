@@ -39,7 +39,7 @@ pub const AppFonts = struct {
 
     pub const Error = text.Composer.Error || platform.FontFinder.Error;
 
-    /// Takes some 20 ms, most of them in Fontconfig. In place, because its parts keep pointers.
+    /// Takes some 10 ms, most of them in Fontconfig. In place, because its parts keep pointers.
     pub fn init(fonts: *AppFonts, allocator: std.mem.Allocator, options: Options) Error!void {
         const count = options.families.len;
         assert(count > 0);

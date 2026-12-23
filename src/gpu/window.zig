@@ -66,6 +66,18 @@ pub const Window = struct {
     durations: [frames_in_flight]?u64 = @splat(null),
     /// Each one is drawn after a frame of the window (ADR 0038).
     popups: [popups_max]Popup = @splat(.{}),
+    /// Not null until the device is open, which only the first window waits for.
+    opening: ?Opening = null,
+    /// Where the glyphs of the first frame wait for the memory of the device.
+    early_staging: []u8 = &.{},
+
+    /// The first frame is drawn while a thread opens the device (ADR 0083).
+    const Opening = struct {
+        /// Null when there is none to have, and then the first frame does the work.
+        thread: ?std.Thread = null,
+        /// Written by the thread, and read when it ended.
+        failure: ?anyerror = null,
+    };
 
     pub const Options = struct {
         /// The `wl_surface`. It must outlive the window.
@@ -78,13 +90,88 @@ pub const Window = struct {
     };
 
     /// A frame that has its image and only needs its content.
-    pub const Started = struct { frame: Frame, image: u32 };
+    pub const Started = struct {
+        /// Null while the device opens. Then `end_opening` has to give it.
+        ready: ?Ready,
 
-    /// `device` is replaced when it is lost, so nothing else may be built on it.
-    pub fn init(allocator: std.mem.Allocator, device: *Device, options: Options) !Window {
+        const Ready = struct { frame: Frame, image: u32 };
+    };
+
+    /// The first window, with a device that was only prepared. The first frame opens it, or waits
+    /// for `start_opening`. It is replaced when it is lost, so nothing else may be built on it.
+    pub fn init(
+        allocator: std.mem.Allocator,
+        device: *Device,
+        options: Options,
+    ) std.mem.Allocator.Error!Window {
+        assert(!device.is_open);
+        assert(device.windows_count == 0);
         var glyphs: Glyphs = try .init(allocator, options.glyphs);
         errdefer glyphs.deinit(allocator);
-        return .attach(device, options, glyphs);
+        const staging = try allocator.alloc(u8, options.glyphs.upload_bytes);
+        device.windows_count = 1;
+        return .{
+            .device = device,
+            .options = options,
+            .schedule = .init(options.size),
+            .glyphs = glyphs,
+            .opening = .{},
+            .early_staging = staging,
+        };
+    }
+
+    /// Opens it in a thread, which ends with the first frame. The window may not move from here on.
+    /// Without a thread the app still starts, only later.
+    pub fn start_opening(window: *Window) void {
+        const opening = &window.opening.?;
+        assert(opening.thread == null);
+        opening.thread = std.Thread.spawn(.{}, open_in_thread, .{window}) catch null;
+    }
+
+    /// It writes only what nobody else touches until it ended.
+    fn open_in_thread(window: *Window) void {
+        const opening = &window.opening.?;
+        window.open() catch |failure| {
+            opening.failure = failure;
+        };
+    }
+
+    fn open(window: *Window) !void {
+        // It is open after an attempt that failed later than that.
+        if (!window.device.is_open) try window.device.open();
+        try window.create_objects();
+    }
+
+    /// Waits until the device is open, and opens it if nobody does. Doing it again after a failure
+    /// tries once more.
+    pub fn need_open(window: *Window) !void {
+        const opening = &(window.opening orelse return);
+        if (opening.thread) |thread| {
+            thread.join();
+            opening.thread = null;
+            const failure = opening.failure;
+            opening.failure = null;
+            if (failure) |some| return @as(ErrorOf(open), @errorCast(some));
+        } else try window.open();
+        window.opening = null;
+        window.allow_room();
+        window.schedule.resize(limited(window.device, window.options.size));
+    }
+
+    /// For the frame that was drawn meanwhile, before anything is said to the compositor about it.
+    /// Returns false when it was lost, and then `finish` must not follow.
+    pub fn end_opening(window: *Window, started: *Started) !bool {
+        if (started.ready != null) return true;
+        started.ready = window.open_and_make_ready() catch |failure| {
+            if (!is_lost(failure)) return failure;
+            // The recovery opens it, also when it was never open.
+            window.opening = null;
+            window.schedule.device_lost();
+            return false;
+        };
+        const ready = started.ready orelse return false;
+        window.glyphs.move_staging(window.renderer.?.staging(ready.frame.slot));
+        return true;
     }
 
     /// With glyphs reserved before, for a window that opens while the app runs (ADR 0041).
@@ -115,6 +202,8 @@ pub const Window = struct {
 
     /// The only place, with a recovery, where waiting for the whole GPU is right.
     pub fn deinit(window: *Window, allocator: std.mem.Allocator) void {
+        if (window.opening) |opening| if (opening.thread) |thread| thread.join();
+        allocator.free(window.early_staging);
         var glyphs = window.detach();
         glyphs.deinit(allocator);
     }
@@ -215,8 +304,18 @@ pub const Window = struct {
         window.schedule.taken();
     }
 
-    /// Null when there is nothing to do yet. Otherwise `finish` must follow.
+    fn open_and_make_ready(window: *Window) !?Started.Ready {
+        try window.need_open();
+        return window.make_ready();
+    }
+
+    /// Null when there is nothing to do yet. Otherwise `finish` must follow, after `end_opening`.
     pub fn start(window: *Window) !?Started {
+        if (window.opening != null) {
+            if (window.schedule.window.is_empty()) return null;
+            window.glyphs.start_frame(window.schedule.slot_next, window.early_staging);
+            return .{ .ready = null };
+        }
         return window.try_start() catch |failure| {
             if (!is_lost(failure)) return failure;
             // After too many losses in a row the caller has to know.
@@ -227,6 +326,13 @@ pub const Window = struct {
     }
 
     fn try_start(window: *Window) !?Started {
+        const ready = try window.make_ready() orelse return null;
+        const slot = ready.frame.slot;
+        window.glyphs.start_frame(slot, window.renderer.?.staging(slot));
+        return .{ .ready = ready };
+    }
+
+    fn make_ready(window: *Window) !?Started.Ready {
         if (!window.schedule.lost) try window.listen();
         for (0..attempts_max) |_| switch (window.schedule.next()) {
             .wait => return null,
@@ -245,7 +351,6 @@ pub const Window = struct {
                     window.schedule.swapchain_stale();
                     continue;
                 };
-                window.glyphs.start_frame(frame.slot, window.renderer.?.staging(frame.slot));
                 return .{ .frame = frame, .image = image };
             },
         };
@@ -274,9 +379,10 @@ pub const Window = struct {
         background: scene.Color,
         content: []const scene.Primitive,
     ) !bool {
-        const frame = started.frame;
+        const ready = started.ready.?;
+        const frame = ready.frame;
         const swapchain = &window.swapchains[frame.swapchain];
-        const image = &swapchain.images[started.image];
+        const image = &swapchain.images[ready.image];
         // Whatever happens next, the compositor was already promised a frame and will answer.
         window.schedule.submitted(frame);
         try window.renderer.?.draw(frame.slot, .{
@@ -306,7 +412,7 @@ pub const Window = struct {
             .p_wait_semaphores = @ptrCast(&image.rendered),
             .swapchain_count = 1,
             .p_swapchains = @ptrCast(&swapchain.handle),
-            .p_image_indices = @ptrCast(&started.image),
+            .p_image_indices = @ptrCast(&ready.image),
         }) catch |failure| switch (failure) {
             error.OutOfDateKHR => {
                 window.schedule.swapchain_stale();
@@ -530,4 +636,9 @@ fn choose_present_mode(device: *const Device, surface: vk.SurfaceKHR) !vk.Presen
     for (modes[0..count]) |mode| if (mode == .mailbox_khr) return mode;
     // The only one that every driver has.
     return .fifo_khr;
+}
+
+fn ErrorOf(comptime function: anytype) type {
+    const Result = @typeInfo(@TypeOf(function)).@"fn".return_type.?;
+    return @typeInfo(Result).error_union.error_set;
 }

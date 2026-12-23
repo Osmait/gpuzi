@@ -481,7 +481,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         }
 
         fn draw(loop: *Self, view: View, window: u8, part: *Part) !Shown {
-            const started = try part.target.start() orelse return .nothing;
+            var started = try part.target.start() orelse return .nothing;
             const begin_ns = loop.clock();
             part.pending_replaced = part.frame_pending;
             if (part.frame_pending) loop.give_up_pending(view, window, part);
@@ -493,6 +493,14 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 .glyphs = &part.target.glyphs,
                 .window = window,
             }, part.content);
+            // The first frame does not wait for the GPU until here (ADR 0083).
+            if (comptime @hasDecl(Target, "end_opening")) {
+                if (!try part.target.end_opening(&started)) {
+                    loop.tell(view, window, .lost);
+                    part.needs_frame = true;
+                    return .lost;
+                }
+            }
             const drawn = part.target.frame_size();
             const size: platform.Size = .{ .width = drawn.width, .height = drawn.height };
             try loop.window.prepare_commit(window, size);

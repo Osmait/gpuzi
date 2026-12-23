@@ -2,6 +2,17 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
+## From 0.2.0 to 0.3.0
+
+The GPU opens while the first view is drawn, so what fails there is heard later. The reasons are in
+[ADR 0083](adr/0083-the-device-opens-while-the-first-view-is-drawn.md).
+
+| Before | Now |
+| --- | --- |
+| `App.init` gives the errors of Vulkan, such as `error.VulkanMissing` or `error.NoSuitableDevice` | `App.run` gives them |
+
+- An app that writes only `try` before both has nothing to change.
+
 ## From 0.1.0 to 0.2.0
 
 What only one system has gets a place of its own, so that Windows and macOS can come later without breaking an

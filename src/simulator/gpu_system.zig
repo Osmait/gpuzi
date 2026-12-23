@@ -81,6 +81,7 @@ pub const GpuSystem = struct {
         asked_for_another_frame,
         shared_by_two_frames,
         glyphs_lost,
+        staging_moved,
         commands_sent_again,
         commands_recorded_over_others,
     };

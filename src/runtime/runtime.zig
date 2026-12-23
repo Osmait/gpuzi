@@ -214,13 +214,13 @@ pub const App = struct {
         });
         errdefer app.window.deinit();
         const handles = app.window.handles();
-        try app.device.init(.{
+        // The first frame opens it, or waits for it.
+        app.device.prepare(.{
             .loader = options.vulkan.loader orelse @ptrCast(&vkGetInstanceProcAddr),
             .in_threads = options.in_threads,
             .validation = options.vulkan.validation,
             .display = handles.display,
         });
-        errdefer app.device.deinit();
         app.target = try .init(app.memory.allocator(), &app.device, .{
             .surface = handles.surface,
             .size = to_pixels(app.window.geometry()),
@@ -238,6 +238,7 @@ pub const App = struct {
             .on_frame = options.on_frame,
             .recording = options.recording,
         });
+        if (options.in_threads) app.target.start_opening();
         app.loop.closer = .{ .context = app, .close = &release_window };
         app.memory.start_running();
     }
@@ -321,6 +322,11 @@ pub const App = struct {
         if (which == 0 or which >= windows_max) return error.OpenFailed;
         const other = &(app.others[which - 1] orelse return error.OpenFailed);
         if (other.target != null) return error.WindowOpen;
+        // They share the device, which the first window opens.
+        app.target.need_open() catch |failure| {
+            std.log.warn("the GPU did not open: {t}", .{failure});
+            return error.OpenFailed;
+        };
         app.window.open(which, .{
             .title = options.title,
             .app_id = app.app_id,

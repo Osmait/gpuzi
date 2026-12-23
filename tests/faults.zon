@@ -812,6 +812,15 @@
         .failure = "error: GlyphThrownWhileInUse",
     },
     .{
+        .name = "first_glyphs_left_behind",
+        .layer = "gpu",
+        .file = "glyphs.zig",
+        .find = "@memcpy(staging[0..used], glyphs.staging[0..used]);",
+        .replace = "_ = used;",
+        .system = "gpu",
+        .failure = "error: WrongPixels",
+    },
+    .{
         .name = "glyphs_survive_the_device",
         .layer = "gpu",
         .file = "glyphs.zig",

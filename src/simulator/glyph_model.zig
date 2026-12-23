@@ -27,11 +27,13 @@ pub const Text = struct {
     count: u32 = 0,
     /// What happens before the frame that counts.
     before: enum { nothing, repeats, abandons } = .nothing,
+    /// Built before there is memory of the device, as the first frame of a window (ADR 0083).
+    is_early: bool = false,
 
     const count_max = 14;
 
     pub fn random(prng: *stdx.Prng) Text {
-        return .{
+        var text: Text = .{
             // Few different ones, so that some come back.
             .seed = prng.below(64),
             .count = prng.below(count_max + 1),
@@ -41,12 +43,19 @@ pub const Text = struct {
                 else => .nothing,
             },
         };
+        // From a copy, so that the texts of older seeds stay the same.
+        var copy = prng.*;
+        var extra: stdx.Prng = .init(copy.next() ^ 0x9e37_79b9_7f4a_7c15);
+        text.is_early = extra.below(8) == 0;
+        return text;
     }
 
     pub fn simpler(text: Text) ?Text {
         var other = text;
         if (text.before != .nothing) {
             other.before = .nothing;
+        } else if (text.is_early) {
+            other.is_early = false;
         } else if (text.count > 0) {
             other.count -= 1;
         } else return null;
@@ -71,6 +80,7 @@ pub const GlyphModel = struct {
     glyphs: gpu.Glyphs,
     limits: gpu.Glyphs.Limits,
     staging: [gpu.frames_in_flight][]u8,
+    early_staging: []u8,
     /// Which glyph each texel belongs to, plus one.
     textures: std.EnumArray(gpu.GlyphKind, [side_max][side_max]u8) =
         .initFill(@splat(@splat(0))),
@@ -109,13 +119,15 @@ pub const GlyphModel = struct {
             .glyphs = try .init(arena, limits),
             .limits = limits,
             .staging = staging,
+            .early_staging = try arena.alloc(u8, limits.upload_bytes),
             .situations = situations,
         };
     }
 
     /// Builds a frame and gives it to the GPU. Returns false if the app gave it up half way.
     pub fn draw(model: *GlyphModel, text: Text, slot: u32) !bool {
-        model.glyphs.start_frame(slot, model.staging[slot]);
+        const staging = if (text.is_early) model.early_staging else model.staging[slot];
+        model.glyphs.start_frame(slot, staging);
         try model.start_attempt();
         if (text.before != .nothing) {
             try model.ask_for(.{ .seed = text.seed + 1, .count = Text.count_max });
@@ -129,6 +141,12 @@ pub const GlyphModel = struct {
         }
         try model.ask_for(text);
         try model.check_wish();
+        if (text.is_early) {
+            model.note(.staging_moved);
+            model.glyphs.move_staging(model.staging[slot]);
+            // Nobody may look there from now on.
+            @memset(model.early_staging, 0xaa);
+        }
         try model.submit(slot);
         return true;
     }
