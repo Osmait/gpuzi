@@ -292,6 +292,12 @@ fn Writable(comptime has_lines: bool) type {
             field.insert(context, typed.slice(&storage)) catch return;
         }
 
+        /// What a key or an input method wrote, whole. Half of it would be another text.
+        pub fn hear_written(field: *Self, context: *Context, _: core.Typed) void {
+            // There is nobody to tell that it does not fit.
+            field.insert(context, context.told()) catch return;
+        }
+
         /// What the clipboard had, if it had a text.
         pub fn pasted(field: *Self, context: *Context, answer: core.PasteAnswer) void {
             // What is selected stays when there is nothing to put in its place.
@@ -376,7 +382,8 @@ fn Writable(comptime has_lines: bool) type {
                 .copy => return context.copy(editor.selected()),
                 .cut => {
                     if (editor.selection() == null) return;
-                    context.copy(editor.selected());
+                    // Or the text would be nowhere.
+                    if (!context.try_copy(editor.selected())) return;
                     return field.delete(context, .left);
                 },
                 .paste => return context.ask_paste(context.on(.pasted)),
@@ -508,7 +515,8 @@ fn Writable(comptime has_lines: bool) type {
             }
             element.keys = &.{
                 .takes_focus = true,
-                .on_text = context.on(.write),
+                .on_text = context.on(.hear_written),
+                .takes_whole = true,
                 .on_point = context.on(.point),
                 .answers = if (has_lines)
                     context.answers(TextAction, TextAction.all_but_submit, .act)

@@ -24,6 +24,7 @@ const Drawings = @import("drawings.zig").Drawings;
 const Images = @import("images.zig").Images;
 const Inspector = @import("inspector.zig").Inspector;
 const Reload = @import("reload.zig").Reload;
+const Written = @import("written.zig").Written;
 const InputEvent = loop_zig.InputEvent;
 const Reaction = loop_zig.Reaction;
 const View = loop_zig.View;
@@ -62,6 +63,8 @@ pub const Ui = struct {
     changed_windows: u8 = 0,
     /// Who hears that a window other than the first one was closed by the user.
     close_listeners: [windows_max]?core.Handler = @splat(null),
+    /// A bit for each window that was closed, until its listener hears of it.
+    closed_unheard: u8 = 0,
     /// What opens and closes the other windows, from whoever runs the app.
     opener: ?loop_zig.Opener = null,
     /// What the app hears besides its window. Its functions open and close the channels here.
@@ -97,6 +100,8 @@ pub const Ui = struct {
     aimed: ?core.DropTarget = null,
     /// The one on the screen, and what it is doing.
     finger: Finger = .{},
+    /// What an input method is writing, until all of it came.
+    written: Written = .{},
     /// Null when no screen reader may read the app.
     reader: ?ScreenReader,
     /// Of the windows, for who does not see them.
@@ -418,7 +423,8 @@ pub const Ui = struct {
         };
         // One without a title is the app.
         const title = ui.titles[window].slice();
-        const name = ui.sources.voice.?.name;
+        // A recording may have what a screen reader asked for, also in an app without a voice.
+        const name = if (ui.sources.voice) |voice| voice.name else "";
         return .{ .reading = reading, .title = if (title.len > 0) title else name };
     }
 
@@ -525,8 +531,7 @@ pub const Ui = struct {
         ui.float_counts[window] = 0;
         ui.is_shown[window] = false;
         ui.is_news();
-        const listener = ui.close_listeners[window] orelse return .same;
-        _ = ui.store.dispatch(listener);
+        ui.closed_unheard |= @as(u8, 1) << @intCast(window);
         return ui.look();
     }
 
@@ -716,9 +721,9 @@ pub const Ui = struct {
             .open => {
                 const said = inspector.report;
                 if (said.file.len > 0) {
-                    copy(ui, said.place);
+                    const is_copied = copy(ui, said.place);
                     if (inspector.on_open) |on_open| on_open(said.file, said.line);
-                    inspector.say_copied(&ui.store);
+                    if (is_copied) inspector.say_copied(&ui.store);
                 }
             },
         }
@@ -825,12 +830,14 @@ pub const Ui = struct {
         return ui.here().focus.current;
     }
 
-    fn copy(context: *anyopaque, bytes: []const u8) void {
+    fn copy(context: *anyopaque, bytes: []const u8) bool {
         const ui: *Ui = @ptrCast(@alignCast(context));
         // It may be a password, so the message says nothing of it.
         ui.clipboard.?.write(.clipboard, bytes) catch |failure| {
             std.log.warn("nothing was copied: {t}", .{failure});
+            return false;
         };
+        return true;
     }
 
     fn ask(context: *anyopaque, kind: core.PasteKind) void {
@@ -1046,6 +1053,7 @@ pub const Ui = struct {
 
     /// After something ran. Whether a window has to change, and in `changed_windows` which ones.
     fn look(ui: *Ui) Reaction {
+        ui.tell_closed();
         if (ui.inspector) |inspector| inspector.remember(&ui.store);
         ui.tell_hover(&ui.frame);
         for (&ui.others) |*other| if (other.*) |*frame| ui.tell_hover(frame);
@@ -1060,6 +1068,17 @@ pub const Ui = struct {
             if (frame.has_changed) ui.changed_windows |= @as(u8, 1) << @intCast(window);
         }
         return if (ui.changed_windows != 0) .changed else .same;
+    }
+
+    /// An app that is stopped hears of its windows when it goes on.
+    fn tell_closed(ui: *Ui) void {
+        if (ui.closed_unheard == 0 or ui.is_stopped()) return;
+        const unheard = ui.closed_unheard;
+        ui.closed_unheard = 0;
+        for (ui.close_listeners, 0..) |listener, window| {
+            if (unheard >> @intCast(window) & 1 == 0) continue;
+            _ = ui.store.dispatch(listener orelse continue);
+        }
     }
 
     fn tell_hover(ui: *Ui, frame: *core.Frame) void {
@@ -1159,17 +1178,23 @@ pub const Ui = struct {
             // What was held is cancelled, not finished.
             .pointer_left, .reset => {
                 ui.hold_nothing();
-                if (event.input == .reset) ui.here().end_composition();
+                if (event.input == .reset) {
+                    ui.here().end_composition();
+                    ui.written.forget();
+                }
             },
             .finger_pressed, .finger_moved => ui.finger.hear(ui, event),
             .finger_released, .finger_cancelled => ui.finger.hear(ui, event),
             .focus_lost => {
                 ui.here().end_composition();
+                ui.written.forget();
                 // As a press in another app: what floats closes.
                 const every = ui.here().every_float();
                 for (every.handlers[0..every.count]) |handler| _ = ui.store.dispatch(handler);
             },
-            .text_written => |text| _ = ui.write(text.slice()),
+            .text_written => |piece| if (ui.written.add(&piece)) |text| {
+                _ = ui.write(text);
+            },
             .key_pressed, .key_repeated => |press| ui.press_key(press),
             .scrolled => |distance| if (event.state.pointer) |point| {
                 // As everywhere: a wheel that only goes up and down goes sideways with shift.
@@ -1302,6 +1327,12 @@ pub const Ui = struct {
 
     /// False when nobody writes.
     fn write(ui: *Ui, text: []const u8) bool {
+        if (text.len > 0 and ui.here().takes_whole()) {
+            const beginning = text[0..core.Typed.fitting(text)];
+            const handler = ui.here().write(.of(beginning)) orelse return false;
+            _ = ui.store.dispatch_told(handler, text);
+            return true;
+        }
         var rest = text;
         while (rest.len > 0) {
             const size = core.Typed.fitting(rest);

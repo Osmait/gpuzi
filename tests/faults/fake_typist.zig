@@ -537,8 +537,9 @@ fn hang_up() void {
     typist.asked = null;
 }
 
-/// Letters that are cut where the app cannot take them, and some that are no letters.
-const much = "ab" ++ @as([3 * 1_400]u8, @bitCast(@as([1_400][3]u8, @splat("漢".*))));
+/// More letters than the app takes, as many as it takes, and some that are no letters.
+const much = "ab" ++ @as([3 * 1_023]u8, @bitCast(@as([1_023][3]u8, @splat("漢".*))));
+const too_much = much ++ "漢";
 const nonsense: [400:0]u8 = @splat(0x80);
 
 fn write_with_method(turn: Turn) void {
@@ -581,8 +582,10 @@ fn write_with_method(turn: Turn) void {
             answer(input, method.commits);
         },
         .write_a_lot => {
-            write(input, much);
-            answer(input, method.commits);
+            for ([_][*:0]const u8{ too_much, much }) |text| {
+                write(input, text);
+                answer(input, method.commits);
+            }
         },
         .compose_again => {
             compose(input, "x", 1, 1);

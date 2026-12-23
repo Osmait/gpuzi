@@ -25,8 +25,10 @@ pub fn shared_shape() u64 {
 pub const TypeId = enum(u64) {
     _,
 
+    /// The name has the file and not the module, so the `controls.Button` of an app has the name
+    /// of the one of gpuzi. How they are in memory tells them apart.
     pub fn of(comptime T: type) TypeId {
-        return @fromBackingInt(handler.hash(@typeName(T)));
+        return @fromBackingInt(comptime handler.hash(@typeName(T)) ^ stdx.shape_of(T));
     }
 };
 

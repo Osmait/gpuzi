@@ -420,8 +420,9 @@ pub const Builder = struct {
         builder.described[builder.count].element.scroll = scroll;
         builder.described[builder.count].element.paint = paint;
         const item = &builder.described[builder.count].element;
-        assert(!std.math.isNan(element.opacity));
-        item.opacity = std.math.clamp(element.opacity, 0, 1);
+        // `clamp` would hide one that is not a number, and it has to refuse the frame.
+        const is_number = !std.math.isNan(element.opacity);
+        if (is_number) item.opacity = std.math.clamp(element.opacity, 0, 1);
         if (!is_root) {
             const outer = &builder.described[builder.stack[builder.depth - 1]].element;
             if (outer.scroll) |around| {
@@ -540,6 +541,9 @@ pub const Builder = struct {
         element: Element,
         list: Rows,
     ) error{DescriptionFull}!Range {
+        if (!is_length(list.row_height)) {
+            return builder.open_wrong_list(element, list.row_height, .of_caller());
+        }
         const id: ElementId = .{ .view = builder.view, .key = element.key };
         const entry = if (builder.scrolls) |scrolls| scrolls.find(id) else null;
         const offset = if (entry) |known| known.down.offset else 0;
@@ -557,6 +561,9 @@ pub const Builder = struct {
         list: measured_zig.Asked,
     ) error{DescriptionFull}!Range {
         if (element.style.direction != .column) @panic("the rows of a list go one below the other");
+        if (!is_length(list.least_height)) {
+            return builder.open_wrong_list(element, list.least_height, .of_caller());
+        }
         const id: ElementId = .{ .view = builder.view, .key = element.key };
         const entry = if (builder.scrolls) |scrolls| scrolls.find(id) else null;
         const nobody: measured_zig.Measured = .{};
@@ -572,6 +579,17 @@ pub const Builder = struct {
             .end = chosen.end,
             .own = chosen.own,
         }, .of_caller());
+    }
+
+    /// With no rows, because nobody could say which ones. Its height goes on, and then the frame is
+    /// refused for it.
+    fn open_wrong_list(
+        builder: *Builder,
+        element: Element,
+        height: f32,
+        origin: Origin,
+    ) error{DescriptionFull}!Range {
+        return builder.open_list(element, null, .{ .count = 0, .height = height }, origin);
     }
 
     fn open_list(

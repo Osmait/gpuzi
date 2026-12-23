@@ -197,6 +197,18 @@ test "field: copy, cut and paste" {
     try expect_text("twoone two", case.text());
 }
 
+test "field: what could not be copied is not cut" {
+    var case: Case = try .init(16);
+    defer case.deinit();
+    try case.type_text("one two");
+    case.app.clipboard_memory.deinit(std.testing.allocator);
+    case.app.clipboard_memory = try .init(std.testing.allocator, .{ .text_bytes_max = 3 });
+    try case.run(&.{ key("ctrl+a"), key("ctrl+x") });
+    try expect_text("one two", case.text());
+    try case.run(&.{ key("end"), key("ctrl+shift+left"), key("ctrl+x") });
+    try expect_text("one ", case.text());
+}
+
 test "field: undo and redo, and the app hears of both" {
     var case: Case = try .init(64);
     defer case.deinit();
@@ -298,6 +310,41 @@ pub fn compose(text: []const u8, start: u32, end: u32) platform.Event {
 
 pub fn commit(comptime text: []const u8) platform.Event {
     return .{ .input = .{ .text_written = platform.KeyText.of(text).? } };
+}
+
+/// What an input method writes at once, as it goes through the queue.
+fn hear_commit(case: *Case, text: []const u8) !void {
+    var events: [16]platform.Event = undefined;
+    var count: u32 = 0;
+    var pieces: platform.KeyText.Pieces = .{ .rest = text };
+    while (pieces.next()) |piece| : (count += 1) {
+        events[count] = .{ .input = .{ .text_written = piece } };
+    }
+    try case.hear(events[0..count]);
+}
+
+test "field: what an input method writes at once goes in whole, or not at all" {
+    var case: Case = try .init(16);
+    defer case.deinit();
+    try case.type_text("abcdef");
+    try case.run(&.{key("ctrl+a")});
+    try hear_commit(&case, "漢字漢字漢字漢字");
+    try expect_text("abcdef", case.text());
+    try expect_text("abcdef", case.selected());
+    var other: Case = try .init(128);
+    defer other.deinit();
+    // The caret stays before what was there, and no piece of a flag or of a family joins it.
+    for ([_][2][]const u8{ .{ "🇪🇸", "🇩🇴" }, .{ "😀", "👨‍👩‍👧" } }) |pair| {
+        try other.run(&.{key("ctrl+a")});
+        try hear_commit(&other, pair[0]);
+        try other.run(&.{key("home")});
+        try hear_commit(&other, pair[1]);
+        var both: [64]u8 = undefined;
+        try expect_text(try std.fmt.bufPrint(&both, "{s}{s}", .{ pair[1], pair[0] }), other.text());
+    }
+    const before = other.ui.store.read(other.page).?.state.changed;
+    try hear_commit(&other, "日本語を書いています");
+    try expect_equal(before + 1, other.ui.store.read(other.page).?.state.changed);
 }
 
 /// The boxes of a frame, without the letters.

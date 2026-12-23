@@ -125,7 +125,11 @@ pub const Reload = struct {
         // It is never closed: the state may point to words that are in it, and its lines are looked
         // for in the file.
         const library = open_copy(reload.path) orelse return .not_loaded;
-        const said = std.c.dlsym(library, symbol) orelse return .not_loaded;
+        const said = std.c.dlsym(library, symbol) orelse {
+            // Nothing points into this one.
+            _ = std.c.dlclose(library);
+            return .not_loaded;
+        };
         const say: *const fn () callconv(.c) *const Code = @ptrCast(@alignCast(said));
         const code = say();
         if (code.version != Code.version_now) return .other_gpuzi;
@@ -156,12 +160,65 @@ pub const Reload = struct {
                 return null;
             }
         }
+        // The loader does not look, and ends the program when it reads after the end of the file.
+        if (!is_whole_library(created, size)) {
+            _ = std.c.close(created);
+            return null;
+        }
         var name: [32]u8 = undefined;
         const place = std.fmt.bufPrintSentinel(&name, "/proc/self/fd/{d}", .{created}, 0) catch
             unreachable;
         const library = std.c.dlopen(place, .{ .NOW = true });
         // Its file stays open, for who looks for the lines of the code.
-        if (library == null) _ = std.c.close(created);
+        if (library == null) {
+            const why = if (std.c.dlerror()) |text| std.mem.span(text) else "nobody says why";
+            std.log.warn("the code was not loaded: {s}", .{why});
+            _ = std.c.close(created);
+        }
         return library;
     }
 };
+
+/// Whether everything that the header of an ELF file names is inside of the file: what is loaded,
+/// and each section, because what names the lines of the code is not loaded and may be the last.
+fn is_whole_library(file: std.c.fd_t, size: u64) bool {
+    var header: [64]u8 = undefined;
+    if (!read_at(file, 0, &header)) return false;
+    // Of 64 bits, with the lowest byte first, as every processor that we compile for.
+    if (!std.mem.startsWith(u8, &header, "\x7fELF\x02\x01")) return false;
+    const program_size = std.mem.readInt(u16, header[54..56], .little);
+    const program_count = std.mem.readInt(u16, header[56..58], .little);
+    const section_size = std.mem.readInt(u16, header[58..60], .little);
+    const section_count = std.mem.readInt(u16, header[60..62], .little);
+    const sections = std.mem.readInt(u64, header[40..48], .little);
+    if (!is_inside(sections, @as(u64, section_size) * section_count, size)) return false;
+    var program: [56]u8 = undefined;
+    if (program_size != program.len) return false;
+    var section: [64]u8 = undefined;
+    if (section_count > 0 and section_size != section.len) return false;
+    for (0..section_count) |index| {
+        if (!read_at(file, sections + index * section.len, &section)) return false;
+        const is_in_file = std.mem.readInt(u32, section[4..8], .little) != std.elf.SHT_NOBITS;
+        const offset = std.mem.readInt(u64, section[24..32], .little);
+        const length = std.mem.readInt(u64, section[32..40], .little);
+        if (is_in_file and !is_inside(offset, length, size)) return false;
+    }
+    const programs = std.mem.readInt(u64, header[32..40], .little);
+    if (!is_inside(programs, @as(u64, program_size) * program_count, size)) return false;
+    for (0..program_count) |index| {
+        if (!read_at(file, programs + index * program.len, &program)) return false;
+        const is_loaded = std.mem.readInt(u32, program[0..4], .little) == 1;
+        const offset = std.mem.readInt(u64, program[8..16], .little);
+        const length = std.mem.readInt(u64, program[32..40], .little);
+        if (is_loaded and !is_inside(offset, length, size)) return false;
+    }
+    return program_count > 0;
+}
+
+fn is_inside(offset: u64, length: u64, size: u64) bool {
+    return offset <= size and length <= size - offset;
+}
+
+fn read_at(file: std.c.fd_t, offset: u64, into: []u8) bool {
+    return std.c.pread(file, into.ptr, into.len, @intCast(offset)) == into.len;
+}

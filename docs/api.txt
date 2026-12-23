@@ -37,6 +37,7 @@ gpuzi.Context(T): struct, used through its functions
   fn reveal_row(*Context(T), u64, u32) void
   fn tell(*Context(T), Handler) void
   fn copy(*Context(T), []const u8) void
+  fn try_copy(*Context(T), []const u8) bool
   fn start_drag(*Context(T), Dragging) bool
   fn told_paths(*const Context(T)) Paths
   fn ask_paste(*Context(T), HandlerOf(PasteAnswer)) void
@@ -531,6 +532,7 @@ gpuzi.Keys: struct
   takes_focus: bool
   measures_size: bool
   on_text: ?HandlerOf(Typed)
+  takes_whole: bool
   on_point: ?HandlerOf(Pointed)
   answers: ?Answers
   is_private: bool
@@ -689,6 +691,7 @@ gpuzi.TextField: struct
   fn text(*const TextField) []const u8
   fn set_text(*TextField, *Context(TextField), []const u8) error{TooLong}!void
   fn write(*TextField, *Context(TextField), Typed) void
+  fn hear_written(*TextField, *Context(TextField), Typed) void
   fn pasted(*TextField, *Context(TextField), PasteAnswer) void
   fn surround(*TextField, *Context(TextField), []const u8) error{TooLong}!void
   fn insert(*TextField, *Context(TextField), []const u8) error{TooLong}!void
@@ -718,6 +721,7 @@ gpuzi.TextArea: struct
   fn text(*const TextArea) []const u8
   fn set_text(*TextArea, *Context(TextArea), []const u8) error{TooLong}!void
   fn write(*TextArea, *Context(TextArea), Typed) void
+  fn hear_written(*TextArea, *Context(TextArea), Typed) void
   fn pasted(*TextArea, *Context(TextArea), PasteAnswer) void
   fn surround(*TextArea, *Context(TextArea), []const u8) error{TooLong}!void
   fn insert(*TextArea, *Context(TextArea), []const u8) error{TooLong}!void
@@ -1176,6 +1180,7 @@ gpuzi.testing.KeyPress: struct
 gpuzi.testing.KeyText: struct
   bytes: [16]u8
   size: u8
+  part: testing.KeyText.Part
   const size_max
   fn of([]const u8) ?testing.KeyText
   fn take(*[]const u8) testing.KeyText
@@ -1822,6 +1827,17 @@ gpuzi.testing.HeadlessApp.Options: struct
   other_size: Size
   screen: Size
   has_title_bars: bool
+
+gpuzi.testing.KeyText.Part: enum
+  .whole
+  .first
+  .middle
+  .last
+
+gpuzi.testing.KeyText.Pieces: struct
+  rest: []const u8
+  is_first: bool
+  fn next(*testing.KeyText.Pieces) ?testing.KeyText
 
 gpuzi.testing.DesktopNews.files: struct
   window: u8

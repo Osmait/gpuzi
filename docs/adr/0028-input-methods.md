@@ -38,8 +38,8 @@ write those languages in an app, whatever its fonts are.
 
 - **Some Korean and Vietnamese input methods correct letters that are already written.** They need point 8, and
   without it they compose instead, which all of them can do. It can be added without changing the rest.
-- Up to 256 bytes are shown while composing, and up to 3 KiB are written at once. The rest is cut between two
-  letters, and the log says so.
+- Up to 256 bytes are shown while composing, and up to 3 KiB are written at once. A longer text is left out
+  whole, and the log says so (ADR 0087).
 - A text that would not fit in the field is not shown while composing, and is refused when it is written.
 - The window with the words to choose from belongs to the input method, and its look too.
 - In a desktop without the protocol the keys write as always.

@@ -41,6 +41,7 @@ pub const Key = @import("input.zig").Key;
 pub const KeyPress = @import("input.zig").KeyPress;
 pub const KeyRepeat = @import("key_repeat.zig").KeyRepeat;
 pub const KeyText = @import("input.zig").KeyText;
+pub const written_max = @import("input.zig").written_max;
 pub const MemoryClipboard = @import("clipboard.zig").MemoryClipboard;
 pub const Layer = @import("layer.zig").Layer;
 pub const LineBuffer = @import("message.zig").LineBuffer;

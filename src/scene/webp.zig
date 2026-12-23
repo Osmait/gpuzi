@@ -121,7 +121,7 @@ pub fn read_header(bytes: []const u8) Error!Header {
     }
 }
 
-pub const side_max = 16_384;
+const side_max = @import("png.zig").side_max;
 
 fn is_named(chunk: Chunk, name: *const [4]u8) bool {
     return std.mem.eql(u8, &chunk.name, name);

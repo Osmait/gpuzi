@@ -261,7 +261,11 @@ pub const EntitySystem = struct {
             .take, .describe, .frame, .go_to, .go_on => false,
             else => system.seen != null,
         };
-        if (is_stopped) return 0;
+        if (is_stopped) {
+            if (event != .click) return 0;
+            // As a click in another window, which must not reach what is of the past.
+            return system.click_while_stopped(event.click.ordinal, event.click.value);
+        }
         const observed: u64 = switch (event) {
             .create => |create| try system.apply_create(arena, create.type, create.value),
             .destroy => |ordinal| try system.apply_destroy(ordinal),
@@ -532,8 +536,21 @@ pub const EntitySystem = struct {
                 system.reached(.stale_click);
             },
             .function_unknown => return error.FunctionNotFound,
+            .stopped => return error.StoppedWithoutReason,
         }
         return record.live;
+    }
+
+    /// The rest of `check` then sees that nothing changed.
+    fn click_while_stopped(system: *EntitySystem, ordinal: u32, value: u32) !u64 {
+        const record = system.find(ordinal) orelse return 0;
+        const handler = switch (record.type) {
+            .note => note_of(record.*).on_with(.set, value),
+            .model => model_of(record.*).on_with(.set, value),
+        };
+        if (system.store.dispatch(handler) != .stopped) return error.RanInThePast;
+        try system.check();
+        return 0;
     }
 
     fn apply_update(system: *EntitySystem, ordinal: u32, value: u32) !u64 {

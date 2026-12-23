@@ -37,10 +37,36 @@ pub const Key = enum(u32) {
     _,
 };
 
+/// What an input method may write at once: a thousand letters of Chinese. More could come, but
+/// nobody writes so fast.
+pub const written_max = 3 << 10;
+
 /// What a key writes, with the dead keys before it already joined (ADR 0020).
 pub const KeyText = struct {
     bytes: [size_max]u8 = @splat(0),
     size: u8 = 0,
+    /// Of a longer text that an input method wrote at once. It counts when all of it is there.
+    part: Part = .whole,
+
+    pub const Part = enum(u2) { whole, first, middle, last };
+
+    /// A text of any length, as the pieces that go in the queue one after the other.
+    pub const Pieces = struct {
+        rest: []const u8,
+        is_first: bool = true,
+
+        pub fn next(pieces: *Pieces) ?KeyText {
+            if (pieces.rest.len == 0) return null;
+            var piece = take(&pieces.rest);
+            const is_last = pieces.rest.len == 0;
+            piece.part = if (pieces.is_first)
+                (if (is_last) .whole else .first)
+            else
+                (if (is_last) .last else .middle);
+            pieces.is_first = false;
+            return piece;
+        }
+    };
 
     pub const size_max = 16;
 

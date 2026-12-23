@@ -8,7 +8,7 @@ const png = @import("png.zig");
 const webp = @import("webp.zig");
 const assert = stdx.assert;
 
-pub const Error = error{ Damaged, Unsupported, NoRoom };
+pub const Error = error{ Damaged, TooLarge, Unsupported, NoRoom };
 
 /// Browsers show for a tenth of a second the frames that say less than this, because old programs
 /// wrote any number there.
@@ -50,7 +50,10 @@ pub const Movie = struct {
     }
 
     fn init_gif(bytes: []const u8) Error!?Movie {
-        const header = gif.read_header(bytes) catch return error.Damaged;
+        const header = gif.read_header(bytes) catch |failure| return switch (failure) {
+            error.TooLarge => error.TooLarge,
+            error.NotGif, error.Damaged => error.Damaged,
+        };
         var at = header.start;
         _ = try next_gif(bytes, &at, &header);
         const second = next_gif(bytes, &at, &header) catch null;
@@ -151,7 +154,10 @@ pub const Movie = struct {
     }
 
     fn step_gif(movie: *Movie, bytes: []const u8, canvas: []u8, behind: []u8) Error!?u32 {
-        const header = gif.read_header(bytes) catch return error.Damaged;
+        const header = gif.read_header(bytes) catch |failure| return switch (failure) {
+            error.TooLarge => error.TooLarge,
+            error.NotGif, error.Damaged => error.Damaged,
+        };
         const frame = try next_gif(bytes, &movie.at, &header) orelse return null;
         const box: Box = .{
             .x = frame.x,

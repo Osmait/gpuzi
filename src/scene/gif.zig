@@ -4,7 +4,9 @@ const std = @import("std");
 const stdx = @import("stdx");
 const assert = stdx.assert;
 
-pub const Error = error{ NotGif, Damaged };
+const side_max = @import("png.zig").side_max;
+
+pub const Error = error{ NotGif, Damaged, TooLarge };
 
 pub const Header = struct {
     width: u32,
@@ -49,6 +51,7 @@ pub fn read_header(bytes: []const u8) Error!Header {
         .colors = &.{},
     };
     if (header.width == 0 or header.height == 0) return error.Damaged;
+    if (header.width > side_max or header.height > side_max) return error.TooLarge;
     header.colors = try take_colors(bytes, &header.start, bytes[10]);
     // How many times it is seen comes before the first frame, among other things.
     var at = header.start;
@@ -322,5 +325,19 @@ test "gif: a frame may leave its canvas, and not by so much that it only takes t
         const frame = (try next_frame(&file, &at, &header)).?;
         try std.testing.expectEqual(case[0], frame.width);
         try std.testing.expectEqual(null, try next_frame(&file, &at, &header));
+    }
+}
+
+test "gif: a side longer than what a PNG takes is refused, as in every other kind of file" {
+    for ([_][2]u16{ .{ side_max, 4 }, .{ side_max + 1, 4 }, .{ 4, side_max + 1 } }) |size| {
+        var file = "GIF89a\x00\x00\x00\x00\x00\x00\x00;".*;
+        std.mem.writeInt(u16, file[6..8], size[0], .little);
+        std.mem.writeInt(u16, file[8..10], size[1], .little);
+        const header = read_header(&file);
+        if (@max(size[0], size[1]) > side_max) {
+            try std.testing.expectError(error.TooLarge, header);
+        } else {
+            try std.testing.expectEqual(size[0], (try header).width);
+        }
     }
 }

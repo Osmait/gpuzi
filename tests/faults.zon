@@ -2324,6 +2324,15 @@
         .failure = "error: UsageDiffers",
     },
     .{
+        .name = "past_hears",
+        .layer = "core",
+        .file = "entity.zig",
+        .find = "if (history.stops(storage.kind.id)) return .stopped;",
+        .replace = "_ = history;",
+        .system = "entities",
+        .failure = "error: RanInThePast",
+    },
+    .{
         .name = "state_does_not_go_back",
         .layer = "core",
         .file = "history.zig",

@@ -19,7 +19,9 @@ const text_size_min = 0.1;
 const line_height_max = 100;
 
 pub fn are_right(element: *const Element) bool {
-    if (!is_amount(element.radius) or !is_amount(element.border_width)) return false;
+    comptime expect_fields(Element, 21);
+    if (!is_length(element.radius) or !is_length(element.border_width)) return false;
+    if (!is_amount(element.opacity) or !std.math.isFinite(element.turn)) return false;
     {
         // Also one that is not seen: a wrong number is wrong anywhere.
         const shadow = element.shadow;
@@ -41,12 +43,12 @@ fn is_right_paint(paint: *const Paint) bool {
     if (paint.gradient) |gradient| if (!std.math.isFinite(gradient.angle)) return false;
     if (paint.corners) |corners| {
         inline for (@typeInfo(scene.Corners).@"struct".field_names) |name| {
-            if (!is_amount(@field(corners, name))) return false;
+            if (!is_length(@field(corners, name))) return false;
         }
     }
     if (paint.sides) |sides| {
         inline for (@typeInfo(scene.Sides).@"struct".field_names) |name| {
-            if (!is_amount(@field(sides, name))) return false;
+            if (!is_length(@field(sides, name))) return false;
         }
     }
     return true;
@@ -111,6 +113,10 @@ fn is_amount(value: f32) bool {
     return std.math.isFinite(value) and value >= 0;
 }
 
+fn is_length(value: f32) bool {
+    return is_amount(value) and value <= distance_max;
+}
+
 fn is_distance(value: f32) bool {
     return std.math.isFinite(value) and @abs(value) <= distance_max;
 }
@@ -126,7 +132,15 @@ test "numbers: each kind of wrong number is found, and the odd ones that are rig
     const nan = std.math.nan(f32);
     const wrong = [_]Element{
         .{ .radius = -1 },
+        .{ .radius = 1e37 },
         .{ .border_width = nan },
+        .{ .turn = nan },
+        .{ .turn = -infinity },
+        .{ .opacity = nan },
+        .{ .paint = &.{ .corners = .{ .top_left = 1e37 } } },
+        .{ .paint = &.{ .sides = .{ .top = 1e37 } } },
+        .{ .scroll = &.{ .rows = .{ .count = 1, .height = nan } } },
+        .{ .scroll = &.{ .rows = .{ .count = 1, .height = 0 } } },
         .{ .paint = &.{ .corners = .{ .top_right = -1 } } },
         .{ .paint = &.{ .shadow_spread = nan } },
         .{ .paint = &.{ .sides = .{ .left = infinity } } },

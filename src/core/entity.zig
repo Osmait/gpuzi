@@ -251,8 +251,14 @@ pub fn Context(comptime T: type) type {
 
         /// For other programs too. An empty text changes nothing.
         pub fn copy(context: *Self, bytes: []const u8) void {
-            const clipboard = context.inner.clipboard orelse return;
-            if (bytes.len > 0) clipboard.copy(clipboard.context, bytes);
+            _ = context.try_copy(bytes);
+        }
+
+        /// The same for a text that goes away once it is copied, as when somebody cuts it. False
+        /// when it was not, such as one that does not fit in the limits of the app.
+        pub fn try_copy(context: *Self, bytes: []const u8) bool {
+            const clipboard = context.inner.clipboard orelse return false;
+            return bytes.len > 0 and clipboard.copy(clipboard.context, bytes);
         }
 
         /// In the function of `on_drag_out`: from here on the person takes this to wherever they
@@ -477,7 +483,13 @@ pub fn Lease(comptime T: type) type {
     };
 }
 
-pub const Dispatched = enum { ran, entity_destroyed, function_unknown };
+pub const Dispatched = enum {
+    ran,
+    entity_destroyed,
+    function_unknown,
+    /// Somebody looks at another moment of the app, which hears nothing meanwhile (ADR 0066).
+    stopped,
+};
 
 const Slot = struct {
     leased: bool = false,
@@ -540,7 +552,8 @@ pub const Measure = struct {
 /// How copying and pasting gets out of here. `ask` is answered later, with `Store.paste`.
 pub const ClipboardAccess = struct {
     context: *anyopaque,
-    copy: *const fn (*anyopaque, []const u8) void,
+    /// False when nothing was copied.
+    copy: *const fn (*anyopaque, []const u8) bool,
     ask: *const fn (*anyopaque, PasteKind) void,
     drag: *const fn (*anyopaque, stdx.Dragging) bool,
 };
@@ -705,7 +718,8 @@ pub const Store = struct {
         errdefer for (storages[0..ready]) |*storage| storage.deinit(allocator);
         for (kinds, storages) |kind, *storage| {
             for (storages[0..ready]) |other| if (other.kind.id == kind.id) {
-                std.debug.panic("{s} is twice in the list of entities", .{kind.name});
+                std.debug.panic("{s} is twice in the list of entities, or there are two equal " ++
+                    "types in files of that name", .{kind.name});
             };
             assert(kind.entities_max <= std.math.maxInt(u32) - 64 - total);
             storage.* = try .init(allocator, kind, total);
@@ -748,6 +762,7 @@ pub const Store = struct {
         const storage = for (store.storages) |*storage| {
             if (storage.kind.id == TypeId.of(T)) break storage;
         } else @panic(@typeName(T) ++ " is not in the list of entities given to the store");
+        assert(storage.kind.size == @sizeOf(T));
         const local = storage.slots.create(.{}) catch return error.EntitiesFull;
         const typed: *T = @ptrCast(@alignCast(storage.value_at(local.index)));
         typed.* = value;
@@ -1013,6 +1028,7 @@ pub const Store = struct {
 
     fn run(store: *Store, handler: Handler) Dispatched {
         const storage = store.storage_for(handler.entity);
+        if (store.history) |history| if (history.stops(storage.kind.id)) return .stopped;
         const value = take_lease(storage, handler.entity) orelse {
             store.dropped_destroyed_count += 1;
             return .entity_destroyed;
@@ -1043,6 +1059,7 @@ pub const Store = struct {
         while (store.timers.take_due()) |due| {
             switch (store.dispatch(due.handler)) {
                 .ran => ran = true,
+                .stopped => {},
                 .entity_destroyed, .function_unknown => _ = store.timers.cancel(due.timer),
             }
         }
@@ -1109,6 +1126,9 @@ pub const Store = struct {
             culprit.* = kind.name;
             const storage = for (store.storages) |*storage| {
                 if (storage.kind.id == kind.id) break storage;
+            } else for (store.storages) |*storage| {
+                // With what it keeps in another way, it is known only by its name.
+                if (std.mem.eql(u8, storage.kind.name, kind.name)) return error.OtherShape;
             } else return error.NewType;
             const is_same = storage.kind.shape == kind.shape and storage.kind.size == kind.size;
             if (!is_same) return error.OtherShape;

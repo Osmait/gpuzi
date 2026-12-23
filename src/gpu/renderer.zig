@@ -401,10 +401,29 @@ pub const Renderer = struct {
             .{ .@"64" = true },
         );
         if (result != .success) return null;
-        const elapsed: f64 = @floatFromInt(ticks[1] -% ticks[0]);
-        return @intFromFloat(elapsed * period);
+        return elapsed_ns(ticks, renderer.device.timestamp_bits, period);
     }
 };
+
+/// The counter of a GPU has as many bits as it says, and starts again from zero after the last one.
+/// What is in the bits above is not promised.
+fn elapsed_ns(ticks: [timestamps_per_frame]u64, bits: u32, period: f32) u64 {
+    assert(bits > 0 and bits <= 64);
+    const mask = @as(u64, std.math.maxInt(u64)) >> @intCast(64 - bits);
+    const elapsed: f64 = @floatFromInt((ticks[1] -% ticks[0]) & mask);
+    return std.math.lossyCast(u64, elapsed * period);
+}
+
+test "renderer: the time of a frame is right when the counter starts again inside of it" {
+    const last_36 = (1 << 36) - 1;
+    try std.testing.expectEqual(1_000, elapsed_ns(.{ last_36 - 9, 90 }, 36, 10));
+    // As a driver that leaves something above its bits.
+    try std.testing.expectEqual(20, elapsed_ns(.{ 5 | 1 << 40, 7 }, 36, 10));
+    try std.testing.expectEqual(30, elapsed_ns(.{ std.math.maxInt(u64), 2 }, 64, 10));
+    // Nobody waits that long, and still it is a number.
+    const most: u64 = std.math.maxInt(u64);
+    try std.testing.expectEqual(most, elapsed_ns(.{ 0, most }, 64, 83.333));
+}
 
 fn said_of(target: Target, background: scene.Color) Said {
     return .{

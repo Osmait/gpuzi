@@ -87,6 +87,8 @@ pub const Window = struct {
         crops: bool = false,
         primitives_max: u32,
         glyphs: Glyphs.Limits = .{},
+        /// Without it, `take_duration_ns` is always null, and nothing is asked of the driver.
+        times_frames: bool = false,
     };
 
     /// A frame that has its image and only needs its content.
@@ -318,6 +320,9 @@ pub const Window = struct {
         }
         return window.try_start() catch |failure| {
             if (!is_lost(failure)) return failure;
+            // Nothing will open it again while other windows draw with it.
+            const is_shared = window.device.windows_count > 1;
+            if (window.schedule.lost and is_shared) return failure;
             // After too many losses in a row the caller has to know.
             if (window.schedule.next() == .give_up) return failure;
             window.schedule.device_lost();
@@ -471,7 +476,9 @@ pub const Window = struct {
             const slot: u32 = @intCast(index);
             const renderer = &window.renderer.?;
             if (!try renderer.is_finished(slot)) continue;
-            window.durations[slot] = try renderer.duration_ns(slot);
+            if (window.options.times_frames) {
+                window.durations[slot] = try renderer.duration_ns(slot);
+            }
             window.schedule.rendered(slot);
             window.glyphs.rendered(slot);
         }

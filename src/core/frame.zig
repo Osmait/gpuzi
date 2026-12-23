@@ -523,6 +523,36 @@ pub const Frame = struct {
         }
     }
 
+    /// Whether a list that grows with its rows will stop, because it or something around it says
+    /// how tall it may be. Inside of something that scrolls nothing else limits it.
+    fn has_limit(frame: *Frame, entry: *const ScrollEntry) bool {
+        const tree = &frame.tree;
+        const rects = frame.engine.rects;
+        const height = rects[entry.node].height;
+        const outer = if (tree.scrolls.get(entry.outer)) |around| around.node else layout.none;
+        const styles = tree.nodes.items(.style);
+        const parents = tree.nodes.items(.parent);
+        var at = entry.node;
+        while (at != layout.none and at != outer) : (at = parents[at]) {
+            const parent = parents[at];
+            const style = styles[at].unpack();
+            const most: ?f32 = switch (style.max_height) {
+                .auto => null,
+                .points => |points| points,
+                // Of a parent as tall as what is in it there is nothing to take a part of.
+                .percent => |percent| if (parent == layout.none)
+                    frame.window.height * percent / 100
+                else if (styles[parent].unpack().height != .auto)
+                    rects[parent].height * percent / 100
+                else
+                    null,
+            };
+            if (most) |limit| if (height <= limit) return true;
+            if (style.height != .auto) return false;
+        }
+        return false;
+    }
+
     /// Now that everything has its size, brings each thing that scrolls inside its limits. A list
     /// may have more rows without any change in those that are described.
     fn settle_scrolls(frame: *Frame, is_laid_out: bool) void {
@@ -550,7 +580,7 @@ pub const Frame = struct {
             var moves = entry.settle(down, across, frame.pixels_per_unit);
             if (frame.hold_rows(entry)) moves = true;
             if (moves) frame.add_repaint(tree.nodes.items(.owner)[entry.node]);
-            if (is_laid_out and entry.is_endless()) {
+            if (is_laid_out and entry.is_endless() and !frame.has_limit(entry)) {
                 if (!entry.is_told) frame.endless_list = entry.id.view;
                 entry.is_told = true;
                 continue;
@@ -1512,6 +1542,10 @@ pub const Frame = struct {
 
     pub fn write(frame: *const Frame, typed: Typed) ?Handler {
         return frame.focus.write(frame.stops_shown(), typed);
+    }
+
+    pub fn takes_whole(frame: *const Frame) bool {
+        return frame.focus.takes_whole(frame.stops_shown());
     }
 
     /// Whether the element with the focus takes what is written.

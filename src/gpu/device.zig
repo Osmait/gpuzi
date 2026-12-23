@@ -65,6 +65,8 @@ pub const Device = struct {
     family: u32,
     /// Null where the GPU cannot measure time.
     timestamp_period_ns: ?f32,
+    /// How many bits its counter has.
+    timestamp_bits: u32,
     name: [vk.MAX_PHYSICAL_DEVICE_NAME_SIZE]u8,
     /// The longest side of an image.
     side_max: u32,
@@ -92,7 +94,8 @@ pub const Device = struct {
         in_threads: bool = true,
     };
 
-    const Choice = struct { physical: vk.PhysicalDevice, family: u32 };
+    const Family = struct { index: u32, timestamp_bits: u32 };
+    const Choice = struct { physical: vk.PhysicalDevice, family: Family };
 
     /// In place, because the proxies point to the wrappers and the driver points to the counter.
     pub fn init(device: *Device, options: Options) !void {
@@ -126,7 +129,8 @@ pub const Device = struct {
         errdefer device.deinit_instance();
         const choice = try device.choose(device.options.prefer);
         device.physical = choice.physical;
-        device.family = choice.family;
+        device.family = choice.family.index;
+        device.timestamp_bits = choice.family.timestamp_bits;
         device.memory = device.instance.getPhysicalDeviceMemoryProperties(device.physical);
         try device.init_handle();
         device.is_open = true;
@@ -241,26 +245,41 @@ pub const Device = struct {
                 },
             };
             if (score <= best_score) continue;
+            // With only one there is nothing to choose, and opening it says what is wrong.
+            if (count > 1 and !device.can_show(physical)) continue;
             best = .{ .physical = physical, .family = family };
             best_score = score;
         }
         return best orelse error.NoSuitableDevice;
     }
 
-    fn find_family(device: *const Device, physical: vk.PhysicalDevice) ?u32 {
+    /// Whether it has what `init_handle` asks for beyond Vulkan 1.3. A device that does not know
+    /// the feature leaves it as it was, and with it come its extension and the one of swapchains.
+    fn can_show(device: *const Device, physical: vk.PhysicalDevice) bool {
+        if (device.options.display == null) return true;
+        var maintenance: vk.PhysicalDeviceSwapchainMaintenance1FeaturesEXT = .{};
+        var features: vk.PhysicalDeviceFeatures2 = .{ .p_next = &maintenance, .features = .{} };
+        device.instance.getPhysicalDeviceFeatures2(physical, &features);
+        return maintenance.swapchain_maintenance_1 == .true;
+    }
+
+    fn find_family(device: *const Device, physical: vk.PhysicalDevice) ?Family {
         var families: [families_max]vk.QueueFamilyProperties = undefined;
         var count: u32 = families.len;
         device.instance.getPhysicalDeviceQueueFamilyProperties(physical, &count, &families);
         for (families[0..count], 0..) |family, position| {
             if (!family.queue_flags.graphics) continue;
-            const index: u32 = @intCast(position);
-            const display = device.options.display orelse return index;
+            const found: Family = .{
+                .index = @intCast(position),
+                .timestamp_bits = family.timestamp_valid_bits,
+            };
+            const display = device.options.display orelse return found;
             const shows = device.instance.getPhysicalDeviceWaylandPresentationSupportKHR(
                 physical,
-                index,
+                found.index,
                 @ptrCast(display),
             );
-            if (shows == .true) return index;
+            if (shows == .true) return found;
         }
         return null;
     }
@@ -294,7 +313,7 @@ pub const Device = struct {
         const properties = device.instance.getPhysicalDeviceProperties(device.physical);
         device.name = properties.device_name;
         device.side_max = properties.limits.max_image_dimension_2d;
-        const measures = properties.limits.timestamp_compute_and_graphics == .true;
+        const measures = device.timestamp_bits > 0;
         device.timestamp_period_ns = if (measures) properties.limits.timestamp_period else null;
     }
 

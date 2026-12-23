@@ -99,6 +99,7 @@ fn check(gpa: std.mem.Allocator, paths: []const []const u8) !void {
     // The library that is not one, before any other.
     try case.load("build.zig", .not_loaded);
     try case.load("there/is/nothing.so", .not_loaded);
+    try cut_libraries(gpa, &case, paths[0]);
     try case.load(paths[0], .loaded);
     try expect(case.count() == 2, "the state stays");
     try expect(try case.width() == 80, "every view is described by the new code");
@@ -119,6 +120,24 @@ fn check(gpa: std.mem.Allocator, paths: []const []const u8) !void {
     try case.click();
     try expect(case.count() == 32, "and after many of them too");
     try expect(case.ui.inner.reload.?.count == 9, "each one was counted");
+}
+
+/// As a copy that somebody stopped, or a disk that is full.
+fn cut_libraries(gpa: std.mem.Allocator, case: *Case, path: []const u8) !void {
+    const io = std.Options.debug_io;
+    const cwd = std.Io.Dir.cwd();
+    const whole = try cwd.readFileAlloc(io, path, gpa, .limited(64 << 20));
+    defer gpa.free(whole);
+    const cut = try std.fmt.allocPrint(gpa, "{s}.cut", .{path});
+    defer gpa.free(cut);
+    // It is in the cache of the compiler, where one more file is no harm.
+    defer cwd.deleteFile(io, cut) catch {};
+    // The linker leaves some room after the last thing, and without it nothing is lost.
+    for ([_]u64{ 0, 10, 63, 64, 100, 500, 700, 900 }) |part| {
+        const size = if (part < 100) part else whole.len * part / 1_000;
+        try cwd.writeFile(io, .{ .sub_path = cut, .data = whole[0..size] });
+        try case.load(cut, .not_loaded);
+    }
 }
 
 /// What closes phase 11 (G11.1): a failure is found, the app goes back to before it, the code that

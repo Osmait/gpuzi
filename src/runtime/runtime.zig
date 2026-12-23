@@ -227,6 +227,7 @@ pub const App = struct {
             .crops = app.window.crops(0),
             .primitives_max = view.primitives_max,
             .glyphs = limits.glyphs,
+            .times_frames = options.on_frame != null,
         });
         app.loop = .init(.{
             .window = &app.window,
@@ -345,6 +346,7 @@ pub const App = struct {
             .crops = app.window.crops(which),
             .primitives_max = app.view.primitives_max,
             .glyphs = app.other_glyphs,
+            .times_frames = app.loop.on_frame != null,
         }, other.glyphs.?) catch |failure| {
             std.log.warn("the GPU did not take window {d}: {t}", .{ which, failure });
             app.window.close_window(which);
@@ -417,6 +419,7 @@ test {
     _ = @import("outside_test.zig");
     _ = @import("reading_test.zig");
     _ = @import("recording_test.zig");
+    _ = @import("written.zig");
     _ = @import("text_test.zig");
     _ = @import("touch_test.zig");
     _ = @import("ui_test.zig");

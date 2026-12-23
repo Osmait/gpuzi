@@ -19,8 +19,7 @@ comptime {
     stdx.assert(@sizeOf(InputMethod) + Composed.size_max <= 4 << 10);
 }
 
-/// A thousand letters of Chinese. More could come at once, but nobody writes so fast.
-const written_max = 3 << 10;
+const written_max = @import("input.zig").written_max;
 
 pub const InputMethod = struct {
     queue: *EventQueue,
@@ -113,11 +112,15 @@ pub const InputMethod = struct {
             },
             .commit_string => |given| {
                 const text = if (given.text) |text| std.mem.span(text) else "";
-                const size = stdx.fitting(text, written_max);
-                @memcpy(method.next_written[0..size], text[0..size]);
-                method.next.written_size = size;
-                // It may be a secret, so the message says nothing of it.
-                if (size < text.len) std.log.warn("an input method wrote too much at once", .{});
+                method.next.written_size = 0;
+                if (text.len > written_max) {
+                    // Half of a text looks right and is not. It may be a secret, so the message
+                    // says nothing of it.
+                    std.log.warn("an input method wrote too much at once, and it is left out", .{});
+                    return;
+                }
+                @memcpy(method.next_written[0..text.len], text);
+                method.next.written_size = @intCast(text.len);
             },
             // Only for an app that says what is around the caret.
             .delete_surrounding_text => {},
@@ -131,9 +134,10 @@ pub const InputMethod = struct {
         // Also true for one that has not been sent yet, which nobody can have seen.
         const age = method.commit_count -% serial;
         if (age > method.commit_count -% method.session_first) return;
-        var rest: []const u8 = method.next_written[0..method.next.written_size];
-        // Ends because each piece has at least one byte.
-        while (rest.len > 0) method.push(.{ .input = .{ .text_written = KeyText.take(&rest) } });
+        var pieces: KeyText.Pieces = .{
+            .rest = method.next_written[0..method.next.written_size],
+        };
+        while (pieces.next()) |piece| method.push(.{ .input = .{ .text_written = piece } });
         method.show(method.next.composed);
     }
 

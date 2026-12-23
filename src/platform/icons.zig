@@ -48,6 +48,11 @@ pub const IconFinder = struct {
     const themes_max = 16;
     const names_size = 256 * 1024;
 
+    /// Of an icon, in points, and of how many pixels each point has. A theme is a file of somebody
+    /// else, and beyond these the arithmetic of the sizes would overflow.
+    const size_max = 16_384;
+    const scale_max = 32;
+
     const Text = struct { start: u32, len: u32 };
 
     const Theme = struct { name: Text, first: u32, count: u32 };
@@ -155,6 +160,7 @@ pub const IconFinder = struct {
         path: *Path,
     ) ?[:0]const u8 {
         assert(size > 0 and scale > 0);
+        assert(size <= size_max and scale <= scale_max);
         if (name.len == 0 or std.mem.indexOfScalar(u8, name, 0) != null) return null;
         // An icon of a desktop file may be the path of a file.
         if (name[0] == '/') return existing(path, &.{name});
@@ -316,6 +322,12 @@ pub const IconFinder = struct {
         };
         directory.scale = @max(1, number(keys, "Scale") orelse 1);
         directory.threshold = number(keys, "Threshold") orelse 2;
+        const sizes = [_]u32{
+            directory.size,      directory.size_min, directory.size_max,
+            directory.threshold,
+        };
+        // No icon is like that, so the directory is as good as missing.
+        if (std.mem.max(u32, &sizes) > size_max or directory.scale > scale_max) return;
         const kind = value(keys, "Type") orelse "Threshold";
         if (std.mem.eql(u8, kind, "Fixed")) directory.kind = .fixed;
         if (std.mem.eql(u8, kind, "Scalable")) directory.kind = .scalable;
@@ -500,6 +512,29 @@ fn test_finder(tree: *const Tree, directories_max: u32) IconFinder.Error!IconFin
         .bases = &.{tree.base()},
         .directories_max = directories_max,
     });
+}
+
+test "icons: a number of a theme that makes no sense leaves its directory out" {
+    const lines = [_][]const u8{
+        "Size=4294967295",               "Size=16\nThreshold=4294967295",
+        "Size=16\nScale=4294967295",     "Size=16\nType=Scalable\nMaxSize=4294967295",
+        "Size=16\nScale=33\nType=Fixed", "Size=16\nType=Scalable\nMinSize=16385",
+    };
+    for (lines) |line| {
+        var tree: Tree = try .init();
+        defer tree.directory.cleanup();
+        var index: Path = undefined;
+        const start = "[Icon Theme]\nDirectories=wrong,right\n[right]\nSize=16\n[wrong]\n";
+        try tree.write("mine/index.theme", join(&index, &.{ start, line, "\n" }).?);
+        try tree.write("mine/wrong/x.png", "png");
+        try tree.write("mine/right/x.png", "png");
+        var finder = try test_finder(&tree, 64);
+        defer finder.deinit(std.testing.allocator);
+        for ([_][2]u32{ .{ 16, 1 }, .{ 1, 32 }, .{ 16_384, 32 } }) |asked| {
+            const found = tree.found(&finder, "x", asked[0], asked[1]).?;
+            try std.testing.expectEqualStrings("/mine/right/x.png", found);
+        }
+    }
 }
 
 test "icons: the size asked for, else the nearest, in the order of the theme" {

@@ -415,6 +415,12 @@ pub const History = struct {
         generation.* = highest.*;
     }
 
+    /// Whether what is of this type hears nothing now: only the inspector does.
+    pub fn stops(history: *const History, id: TypeId) bool {
+        return history.seen != null and history.left_out != id;
+    }
+
+    /// One that no moment has is of the newest one, which is where the app was.
     fn last_with(history: *const History, handle: stdx.Handle) u64 {
         var index = history.count;
         while (index > 0) {
@@ -422,7 +428,7 @@ pub const History = struct {
             const moment = history.moment_at(index);
             if (history.has(moment, handle)) return moment.number;
         }
-        unreachable;
+        return history.moment_at(history.count - 1).number;
     }
 
     fn revive(history: *History, store: *Store, kept: *const Reader.Kept) void {

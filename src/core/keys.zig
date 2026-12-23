@@ -24,6 +24,9 @@ pub const Keys = struct {
     measures_size: bool = false,
     /// Gets what is written while the element has the focus: a function that takes a `Typed`.
     on_text: ?HandlerOf(Typed) = null,
+    /// Then `on_text` runs once for all that is written at once, which may be much with an input
+    /// method, and it is in `context.told()`. Its `Typed` has only the start.
+    takes_whole: bool = false,
     /// Gets the press and the drag of the left button over the text of the element: a function that
     /// takes a `Pointed`.
     on_point: ?HandlerOf(Pointed) = null,
@@ -196,7 +199,8 @@ pub const Answers = struct {
     handler: Handler,
 };
 
-/// Some whole characters, as an argument of a handler. A longer text comes in several calls.
+/// Some whole characters, as an argument of a handler. A longer text comes in several calls, but
+/// for `Keys.takes_whole`.
 pub const Typed = packed struct(u64) {
     bytes: u56,
     size: u8,
@@ -238,6 +242,7 @@ pub const Stop = struct {
     takes_focus: bool,
     is_private: bool,
     on_text: ?Target,
+    takes_whole: bool,
     group: u64,
     actions: u64,
     on_action: Target,
@@ -275,6 +280,7 @@ pub const Stop = struct {
             .takes_focus = keys.takes_focus,
             .is_private = keys.is_private,
             .on_text = if (keys.on_text) |handler| .of(handler) else null,
+            .takes_whole = keys.takes_whole,
             .group = answers.group,
             .actions = answers.actions,
             .on_action = .of(answers.handler),
@@ -385,6 +391,12 @@ pub const Focus = struct {
         const index = find(stops, focus.current orelse return null) orelse return null;
         const target = stops[index].on_text orelse return null;
         return target.with(@bitCast(typed));
+    }
+
+    /// Whether the one that writes wants all of a text in one call.
+    pub fn takes_whole(focus: *const Focus, stops: []const Stop) bool {
+        const index = find(stops, focus.current orelse return false) orelse return false;
+        return stops[index].on_text != null and stops[index].takes_whole;
     }
 
     fn start(focus: *const Focus, stops: []const Stop) u32 {

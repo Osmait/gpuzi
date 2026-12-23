@@ -11,7 +11,8 @@ const zlib = stdx.zlib;
 
 const signature = "\x89PNG\r\n\x1a\n";
 
-/// As the other kinds of files. An app says in its limits how much memory it gives them.
+/// Of every kind of picture that is read or written. The other files take it from here, so that
+/// what was read from any of them can be copied as a PNG.
 pub const side_max = 16_384;
 
 pub const Error = error{

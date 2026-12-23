@@ -26,9 +26,9 @@ const story =
     "<too_slow>" ++ "<nothing>" ++ "<\xffpicture>" ++ "<" ++ picture_copied ++ ">" ++
     "<nothing>" ++ "<nothing>" ++ "{/a b}" ++
     "a" ++ "<more>" ++ "a" ++ "aф." ++
-    "[に|ほ|]" ++ "[に|ほ|]" ++ "日本" ++ "[||ご]" ++ "#" ++ "+" ++ "[||]" ++ "[x||]" ++ "[||]";
+    "[に|ほ|]" ++ "[に|ほ|]" ++ "日本" ++ "[||ご]" ++ "#" ++ "[||]" ++ "+" ++ "[x||]" ++ "[||]";
 
-/// What is left of it when it is cut between two letters.
+/// Of the longest one that is taken. One that is longer leaves nothing.
 const long_size = 3_071;
 
 pub const Typing = struct {

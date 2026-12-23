@@ -1,6 +1,7 @@
 //! Windows with things that scroll. Each row has the color of its number.
 
 const std = @import("std");
+const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Builder = @import("element.zig").Builder;
@@ -9,6 +10,7 @@ const ElementId = @import("keys.zig").ElementId;
 const Frame = @import("frame.zig").Frame;
 const Function = @import("handler.zig").Function;
 const HandlerOf = @import("handler.zig").HandlerOf;
+const Source = @import("element.zig").Source;
 const Typed = @import("keys.zig").Typed;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
@@ -37,9 +39,15 @@ const Window = struct {
     with_stops: bool = false,
     /// A mistake: the list is as tall as its rows.
     is_endless: bool = false,
+    height_most: ?layout.Length = null,
+    row_height: f32 = 10,
     height: ?f32 = null,
 
     fn init(count: u32) !Window {
+        return init_with(count, 100);
+    }
+
+    fn init_with(count: u32, height: f32) !Window {
         var frame: Frame = try .init(std.testing.allocator, .{
             .nodes = 64,
             .views = 1,
@@ -53,7 +61,7 @@ const Window = struct {
             .blocks = 16,
             .primitives = 64,
             .hit_areas = 64,
-        }, .{ .width = 100, .height = 100 });
+        }, .{ .width = 100, .height = height });
         frame.set_root(view);
         return .{ .frame = frame, .count = count };
     }
@@ -76,18 +84,21 @@ const Window = struct {
             .style = if (window.height) |height| .{
                 .height = .{ .points = height },
                 .shrink = 0,
+            } else if (window.height_most) |most| .{
+                .max_height = most,
+                .shrink = 0,
             } else if (window.is_endless) .{} else .{
                 .grow = 1,
                 .basis = .{ .points = 0 },
                 .min_height = .{ .points = 0 },
             },
             .scroll = &.{ .thumb = .{ .red = 9, .green = 9, .blue = 9, .alpha = 99 } },
-        }, .{ .count = window.count, .row_height = 10 });
+        }, .{ .count = window.count, .row_height = window.row_height });
         for (rows.first..rows.end) |index| {
             const row: u32 = @intCast(index);
             try builder.leaf(.{
                 .key = row + 1,
-                .style = .{ .height = .{ .points = 10 } },
+                .style = .{ .height = .{ .points = window.row_height } },
                 .fill = color_of(row),
                 .keys = if (window.with_stops) &.{
                     .takes_focus = true,
@@ -102,7 +113,12 @@ const Window = struct {
 
     fn show(window: *Window) !void {
         // A wish may need a second one.
-        for (0..3) |_| switch (window.frame.build(.{ .context = window, .describe = &describe })) {
+        return window.show_within(3);
+    }
+
+    fn show_within(window: *Window, frames_max: u32) !void {
+        const source: Source = .{ .context = window, .describe = &describe };
+        for (0..frames_max) |_| switch (window.frame.build(source)) {
             .prepared => |number| {
                 window.frame.submit(number);
                 _ = window.frame.present(number);
@@ -387,6 +403,30 @@ test "scroll: a list that is as tall as its rows is told once, and rests" {
     try window.show();
     try expect_equal(null, window.frame.take_endless_list());
     try expect(window.described_count <= 4);
+}
+
+test "scroll: a list that says how tall it may be grows up to there in any window" {
+    for ([_]f32{ 250, 470, 480, 600, 800 }) |height| for ([_]f32{ 720, 800, 1_000 }) |most| {
+        var window: Window = try .init_with(1_000, height);
+        defer window.deinit();
+        window.height_most = .{ .points = most };
+        window.row_height = 30;
+        // It grows by about a window each time.
+        try window.show_within(8);
+        try expect_equal(null, window.frame.take_endless_list());
+        const list = window.frame.bounds(.{ .view = view, .key = list_key }).?;
+        try expect_equal(most, list.height);
+    };
+}
+
+test "scroll: rows of a height that cannot be refuse the frame" {
+    for ([_]f32{ 0, -1, std.math.nan(f32), std.math.inf(f32) }) |height| {
+        var window: Window = try .init(100);
+        defer window.deinit();
+        window.row_height = height;
+        const source: Source = .{ .context = &window, .describe = &Window.describe };
+        try expect_equal(.wrong_number, window.frame.build(source).refused.cause);
+    }
 }
 
 test "scroll: a list with a height of its own may be taller than the window" {

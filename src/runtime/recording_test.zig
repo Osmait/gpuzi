@@ -280,6 +280,53 @@ test "recording: doing it again shows the same, also when frames were lost" {
     }
 }
 
+test "recording: what a screen reader asked for is done again without one" {
+    var recording: Recording = try .init(allocator, 1 << 12);
+    defer recording.deinit(allocator);
+    var case: Case = try .init(24);
+    defer case.deinit();
+    case.app.recording = &recording;
+    var asked: [4]platform.Event = undefined;
+    for (&asked, std.enums.values(platform.Asked.What)) |*event, what| {
+        event.* = .{ .asked = .{ .window = 0, .what = what, .node = 1, .made = 1 } };
+    }
+    try case.hear(&asked);
+    var other: Case = try .init(24);
+    defer other.deinit();
+    // As if the app had been made without a voice.
+    other.ui.reader.?.deinit(allocator);
+    other.ui.reader = null;
+    other.ui.sources.voice.?.deinit(allocator);
+    other.ui.sources.voice = null;
+    try other.app.replay(other.ui.view(), try .load(recording.contents()));
+    try expect_equal(case.app.frame_count, other.app.frame_count);
+}
+
+test "recording: the parts of a long text are kept, also in a private field" {
+    var recording: Recording = try .init(allocator, 1 << 12);
+    defer recording.deinit(allocator);
+    recording.start(geometry);
+    const long = "日本語を書いています";
+    for ([_]bool{ false, true }) |is_private| {
+        var pieces: platform.KeyText.Pieces = .{ .rest = long };
+        while (pieces.next()) |piece| {
+            const input: platform.Input = .{ .text_written = piece };
+            recording.add(.{ .time_ns = 1, .event = .{ .input = input } }, is_private);
+        }
+    }
+    const loaded: Loaded = try .load(recording.contents());
+    var turns = loaded.turns;
+    for ([_]bool{ false, true }) |is_private| {
+        var pieces: platform.KeyText.Pieces = .{ .rest = long };
+        while (pieces.next()) |piece| {
+            const again = (try turns.next()).?.entry.event.input.text_written;
+            try expect_equal(piece.part, again.part);
+            try expect_equal(is_private, !std.mem.eql(u8, piece.slice(), again.slice()));
+        }
+    }
+    try expect_equal(null, try turns.next());
+}
+
 test "recording: timers, lines and the time come again from the recording alone" {
     var recording: Recording = try .init(allocator, 1 << 16);
     defer recording.deinit(allocator);

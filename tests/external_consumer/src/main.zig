@@ -5,6 +5,8 @@
 const std = @import("std");
 const gpuzi = @import("gpuzi");
 
+const Button = @import("controls.zig").Button;
+
 const Counter = struct {
     const Context = gpuzi.Context(Counter);
 
@@ -39,18 +41,28 @@ pub fn main(init: std.process.Init) !void {
     const is_check = words.len > 1 and std.mem.eql(u8, words[1], "--check");
 
     var ui: gpuzi.Ui = try .init(init.gpa, .{
-        .entities = &.{.of(Counter, 1)},
+        .entities = &.{ .of(Counter, 1), .of(Button, 1), .of(gpuzi.Button, 1) },
         .fonts = .{ .families = &.{.{ .name = "sans", .bytes = @embedFile("font.ttf") }} },
     });
     defer ui.deinit(init.gpa);
     const counter = try ui.create(Counter, .{});
     ui.show(counter);
-    if (is_check) return check(init.gpa, &ui, counter);
+    if (is_check) {
+        try both_buttons(&ui);
+        return check(init.gpa, &ui, counter);
+    }
 
     var app: gpuzi.App = undefined;
     try app.init(init.gpa, .{ .title = "Counter", .app_id = "org.example.counter" }, ui.view());
     defer app.deinit();
     try app.run();
+}
+
+/// They have the same name in files with the same name, and each one is its own.
+fn both_buttons(ui: *gpuzi.Ui) !void {
+    const mine = try ui.create(Button, .{ .state = .{ .presses = 7 } });
+    _ = try ui.create(gpuzi.Button, .{ .data = .{ .label = "" } });
+    if (ui.read(mine).?.state.presses != 7) return error.MixedTypes;
 }
 
 fn check(gpa: std.mem.Allocator, ui: *gpuzi.Ui, counter: gpuzi.Entity(Counter)) !void {

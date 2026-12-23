@@ -269,7 +269,9 @@ pub const Recording = struct {
     }
 
     fn put_text(recording: *Recording, text: *const platform.KeyText) void {
-        recording.put(u8, text.size);
+        // Which part of a longer text it is goes in the bits that its size leaves, and a whole one
+        // is written as it always was.
+        recording.put(u8, text.size | @as(u8, @backingInt(text.part)) << part_shift);
         recording.put_bytes(text.slice());
     }
 
@@ -306,7 +308,15 @@ pub const Recording = struct {
 /// As many as there are, and none of them.
 fn hidden_text(text: *const platform.KeyText) platform.KeyText {
     const letters: [platform.KeyText.size_max]u8 = @splat('x');
-    return platform.KeyText.of(letters[0..count_letters(text.slice())]).?;
+    var result = platform.KeyText.of(letters[0..count_letters(text.slice())]).?;
+    result.part = text.part;
+    return result;
+}
+
+const part_shift = 6;
+
+comptime {
+    assert(platform.KeyText.size_max < 1 << part_shift);
 }
 
 fn count_letters(text: []const u8) usize {
@@ -491,8 +501,11 @@ pub const Reader = struct {
     }
 
     fn text(reader: *Reader) LoadError!platform.KeyText {
-        const bytes = try reader.take(try reader.int(u8));
-        return platform.KeyText.of(bytes) orelse error.Broken;
+        const said = try reader.int(u8);
+        const bytes = try reader.take(said & (1 << part_shift) - 1);
+        var result = platform.KeyText.of(bytes) orelse return error.Broken;
+        result.part = @fromBackingInt(@as(u2, @intCast(said >> part_shift)));
+        return result;
     }
 
     /// As a window would give it.

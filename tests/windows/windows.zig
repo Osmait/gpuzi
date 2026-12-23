@@ -132,10 +132,22 @@ const Case = struct {
     time_ns: u64 = 0,
 
     fn init(case: *Case, allocator: std.mem.Allocator) !void {
+        try case.init_with(allocator, null);
+    }
+
+    fn init_with(
+        case: *Case,
+        allocator: std.mem.Allocator,
+        inspector: @FieldType(runtime.Ui.Options, "inspector"),
+    ) !void {
         case.ui = try .init(allocator, .{
+            .inspector = inspector,
             .entities = &.{ .of(Page, 1), .of(Dialog, 2), .of(Counter, 1) },
             .limits = .{ .nodes = 16, .keys = 8 },
-            .fonts = null,
+            .fonts = if (inspector == null)
+                null
+            else
+                .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
             .windows = 3,
         });
         errdefer case.ui.deinit(allocator);
@@ -228,6 +240,10 @@ fn enter(x: f32, y: f32) platform.Input {
 }
 
 const Failure = error{
+    ClickLost,
+    NotInThePast,
+    HeardInThePast,
+    NotBack,
     NotMaximized,
     NotRestored,
     StateNotShown,
@@ -328,6 +344,39 @@ fn open_and_close(case: *Case) !void {
     const shut_frames = case.app.frames_in[2];
     try case.run(&.{input(0, enter(side / 2, side + side / 2))});
     try expect(case.app.frames_in[2] == shut_frames, error.NotClosedByTheApp);
+}
+
+/// While somebody looks at an earlier moment in the first window, the second one hears nothing, and
+/// what is closed meanwhile is told when the app goes on.
+fn look_at_the_past(allocator: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init_with(allocator, .{});
+    defer case.deinit(allocator);
+    const below = side + side / 2;
+    const click = [_]Step{ input(1, enter(side / 2, below)), input(1, press), input(1, release) };
+    try case.run(&click);
+    try case.run(&click);
+    try expect(case.count() == 2, error.ClickLost);
+    try type_in_first(&case, &.{ "ctrl+shift+i", "t", "left" });
+    try expect(case.count() == 1, error.NotInThePast);
+    try case.run(&click);
+    try expect(case.count() == 1, error.HeardInThePast);
+    try case.run(&.{.{ .window = 1, .event = .close_requested }});
+    try expect(!case.page_state().dialog_closed, error.HeardInThePast);
+    // Back to now, where everything is as it was, and the app hears of its window.
+    try type_in_first(&case, &.{"escape"});
+    try expect(case.count() == 2, error.NotBack);
+    try expect(case.page_state().dialog_closed, error.CloseNotHeard);
+}
+
+fn type_in_first(case: *Case, comptime strokes: []const []const u8) !void {
+    inline for (strokes) |stroke| {
+        try case.run(&.{
+            input(0, .focus_gained),
+            input(0, key(stroke)),
+            input(0, release_key),
+        });
+    }
 }
 
 /// An app with its own title bar, over a box that a click paints and that renames the window.
@@ -519,6 +568,10 @@ pub fn main(init: std.process.Init) !void {
     };
     check_controls(debug.allocator()) catch |failure| {
         std.debug.print("windows: controls: {s}\n", .{@errorName(failure)});
+        return failure;
+    };
+    look_at_the_past(debug.allocator()) catch |failure| {
+        std.debug.print("windows: at another moment: {s}\n", .{@errorName(failure)});
         return failure;
     };
     if (debug.deinit() == .leak) return error.MemoryLeaked;

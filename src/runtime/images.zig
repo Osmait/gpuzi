@@ -17,7 +17,7 @@ const png = scene.png;
 const svg = scene.svg;
 
 /// Of the photos that are read.
-const photo_side_max = 16_384;
+const photo_side_max = png.side_max;
 /// Four of these are what a frame brings with the usual limits, so that a photo that has just come
 /// takes a little of each frame and not all of one.
 const piece_side_max = 128;
@@ -273,6 +273,7 @@ pub const Images = struct {
                 break :drawn images.draw_whole(image, entry.width, entry.height).?.pixels;
             },
         };
+        if (@max(entry.width, entry.height) > png.side_max) return null;
         return png.encode(pixels, entry.width, entry.height, images.room) catch null;
     }
 

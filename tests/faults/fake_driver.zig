@@ -74,6 +74,7 @@ pub const Driver = struct {
     loss_calls: u32 = 0,
     is_lost: bool = false,
     devices_created: u32 = 0,
+    has_unfit_device: bool = false,
     /// Since the newest device exists.
     present_count: u32 = 0,
     /// The same: how many different images got something from a buffer.
@@ -193,6 +194,7 @@ const table = [_]Entry{
     .{ "vkGetDeviceProcAddr", @ptrCast(&device_loader) },
     .{ "vkEnumeratePhysicalDevices", @ptrCast(&enumerate_physical_devices) },
     .{ "vkGetPhysicalDeviceProperties", @ptrCast(&get_properties) },
+    .{ "vkGetPhysicalDeviceFeatures2", @ptrCast(&get_features) },
     .{ "vkGetPhysicalDeviceMemoryProperties", @ptrCast(&get_memory_properties) },
     .{ "vkGetPhysicalDeviceQueueFamilyProperties", @ptrCast(&get_families) },
     .{ "vkGetDeviceQueue", @ptrCast(&get_queue) },
@@ -567,16 +569,33 @@ fn enumerate_physical_devices(
 ) callconv(vk.vulkan_call_conv) vk.Result {
     count.* = 1;
     out.?[0] = Driver.part_of(vk.PhysicalDevice, instance);
+    if (driver.has_unfit_device) {
+        out.?[1] = out.?[0];
+        out.?[0] = unfit_device;
+        count.* = 2;
+    }
     return Driver.may_fail("vkEnumeratePhysicalDevices");
 }
 
+/// The first one of two, faster than the other, which cannot show windows.
+const unfit_device = to_handle(vk.PhysicalDevice, 3 * objects_max);
+
+fn get_features(
+    physical: vk.PhysicalDevice,
+    out: *vk.PhysicalDeviceFeatures2,
+) callconv(vk.vulkan_call_conv) void {
+    const maintenance: *vk.PhysicalDeviceSwapchainMaintenance1FeaturesEXT =
+        @ptrCast(@alignCast(out.p_next.?));
+    if (physical != unfit_device) maintenance.swapchain_maintenance_1 = .true;
+}
+
 fn get_properties(
-    _: vk.PhysicalDevice,
+    physical: vk.PhysicalDevice,
     out: *vk.PhysicalDeviceProperties,
 ) callconv(vk.vulkan_call_conv) void {
     out.* = std.mem.zeroes(vk.PhysicalDeviceProperties);
     out.api_version = vk.API_VERSION_1_3.toU32();
-    out.device_type = .cpu;
+    out.device_type = if (physical == unfit_device) .discrete_gpu else .cpu;
     out.limits.timestamp_compute_and_graphics = .true;
     out.limits.timestamp_period = 1;
     out.limits.max_image_dimension_2d = image_side_max;
@@ -603,6 +622,7 @@ fn get_families(
     count.* = 1;
     out.?[0] = std.mem.zeroes(vk.QueueFamilyProperties);
     out.?[0].queue_flags = .{ .graphics = true };
+    out.?[0].timestamp_valid_bits = 36;
 }
 
 fn get_queue(

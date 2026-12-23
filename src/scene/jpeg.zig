@@ -14,7 +14,7 @@ const Reduction = photo_target.Reduction;
 const Target = photo_target.Target;
 const assert = stdx.assert;
 
-pub const side_max = 16_384;
+const side_max = @import("png.zig").side_max;
 /// More than any program writes. A small file could ask for endless work with them.
 const scans_max = 500;
 

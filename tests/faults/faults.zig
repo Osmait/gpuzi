@@ -26,6 +26,10 @@ var retries = false;
 var retried_count: u32 = 0;
 /// Whether the app draws all the time, or only when it has to.
 var wish: gpuzi.low.Wish = .animate;
+/// As if another window drew with the same device.
+var has_other_window = false;
+
+fn hear_times(_: gpuzi.Times) void {}
 
 fn may_try_again() bool {
     const names = [_][]const u8{
@@ -60,7 +64,13 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
         },
         .vulkan = .{ .loader = &fake_driver.loader },
         .in_threads = false,
+        // So that the driver is asked for its times too.
+        .on_frame = &hear_times,
     }, view);
+    if (has_other_window) app.device.windows_count += 1;
+    defer if (has_other_window) {
+        has_other_window = false;
+    };
     calls.running = true;
     const result = if (app.run()) |_| {} else |failure| retry: {
         if (!retries or !may_try_again()) break :retry failure;
@@ -68,6 +78,7 @@ fn run_app(allocator: std.mem.Allocator) anyerror!void {
         break :retry app.run();
     };
     calls.closing = true;
+    if (has_other_window) app.device.windows_count -= 1;
     app.deinit();
     try result;
     // After a failure these would pass for the error that the app should have given.
@@ -367,6 +378,26 @@ test "faults: a device lost again while recovering is recovered too" {
             try std.testing.expect(recovered_count >= 4);
         }
     }
+}
+
+test "faults: a device that is lost while two windows draw with it is an error" {
+    for (1..20) |call| {
+        start_again();
+        has_other_window = true;
+        fake_driver.driver.loss = .device;
+        fake_driver.driver.loss_at = @intCast(call);
+        fake_wayland.compositor.commits_before_close = std.math.maxInt(u32);
+        try std.testing.expectError(error.DeviceLost, run_app(std.testing.allocator));
+        try expect_clean();
+    }
+}
+
+test "faults: of two devices, the one that cannot show windows is not chosen" {
+    start_again();
+    fake_driver.driver.has_unfit_device = true;
+    // Nothing is created from the other one, or its owner would not be alive.
+    try run_app(std.testing.allocator);
+    try expect_clean();
 }
 
 test "faults: a device that is always lost is an error, after a few attempts" {
