@@ -103,6 +103,8 @@ pub const Fonts = struct {
     buffer: *c.hb_buffer_t,
     fonts: []Font,
     count: u32 = 0,
+    /// How many times HarfBuzz was asked, for tests.
+    pieces_count: u64 = 0,
     /// Where pictures are made smaller.
     pixels: []u8,
 
@@ -263,6 +265,7 @@ pub const Fonts = struct {
         assert(piece.size > 0);
         assert(piece.size <= piece_size_max);
         assert(piece.offset + piece.size <= piece.text.len);
+        fonts.pieces_count += 1;
         const buffer = fonts.buffer;
         c.hb_buffer_clear_contents(buffer);
         c.hb_buffer_add_utf8(

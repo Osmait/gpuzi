@@ -104,6 +104,12 @@ pub const Composer = struct {
     bidi: Bidi,
     /// The first font of each family.
     families: []FontId,
+    /// The glyph of the space of each family, for what takes room and shows nothing.
+    spaces: []Space,
+    /// Which of them have every letter of a plain text.
+    has_plain: []bool,
+    /// For tests, which compare both paths.
+    avoids_plain: bool = false,
     opened: []Opened,
     opened_count: u32 = 0,
     answers: *[answers_count]Answer,
@@ -123,12 +129,17 @@ pub const Composer = struct {
         assert(limits.characters >= fonts_zig.piece_size_max);
         composer.source = source;
         composer.opened_count = 0;
+        composer.avoids_plain = false;
         try composer.fonts.init(allocator, limits.fonts);
         errdefer composer.fonts.deinit(allocator);
         composer.bidi = try .init(allocator, limits.characters);
         errdefer composer.bidi.deinit(allocator);
         composer.families = try allocator.alloc(FontId, options.families);
         errdefer allocator.free(composer.families);
+        composer.spaces = try allocator.alloc(Space, options.families);
+        errdefer allocator.free(composer.spaces);
+        composer.has_plain = try allocator.alloc(bool, options.families);
+        errdefer allocator.free(composer.has_plain);
         composer.opened = try allocator.alloc(Opened, limits.fonts.fonts);
         errdefer allocator.free(composer.opened);
         composer.answers = try allocator.create([answers_count]Answer);
@@ -141,12 +152,18 @@ pub const Composer = struct {
                 .is_emoji = false,
             };
             font.* = composer.open_for(wanted) orelse return error.NoFont;
+            composer.spaces[family] = composer.read_space(font.*);
+            composer.has_plain[family] = for (plain_first..plain_last + 1) |code| {
+                if (!composer.fonts.has_character(font.*, @intCast(code))) break false;
+            } else true;
         }
     }
 
     pub fn deinit(composer: *Composer, allocator: std.mem.Allocator) void {
         allocator.destroy(composer.answers);
         allocator.free(composer.opened);
+        allocator.free(composer.has_plain);
+        allocator.free(composer.spaces);
         allocator.free(composer.families);
         composer.bidi.deinit(allocator);
         composer.fonts.deinit(allocator);
@@ -160,7 +177,11 @@ pub const Composer = struct {
 
     /// An app may name a family that it did not give. It gets the first one.
     fn first_font(composer: *const Composer, family: u8) FontId {
-        return composer.families[if (family < composer.families.len) family else 0];
+        return composer.families[composer.known_family(family)];
+    }
+
+    fn known_family(composer: *const Composer, family: u8) u8 {
+        return if (family < composer.families.len) family else 0;
     }
 
     /// Writes the glyphs in the order in which they are read, and returns how many.
@@ -177,13 +198,59 @@ pub const Composer = struct {
             .base = written.base,
         };
         var rest = written.bytes;
+        const may_be_plain = written.spans.len == 0 and !composer.avoids_plain and
+            composer.has_plain[composer.known_family(written.family)];
         while (rest.len > 0) {
-            const paragraph = composer.next_paragraph(rest);
-            try composer.compose_paragraph(paragraph, &looks, &writer);
+            const plain = if (may_be_plain) composer.plain_paragraph(rest) else null;
+            const paragraph = plain orelse composer.next_paragraph(rest);
+            if (plain == null) {
+                try composer.compose_paragraph(paragraph, &looks, &writer);
+            } else try composer.compose_plain(paragraph, looks.plain, &writer);
             rest = rest[paragraph.len..];
             looks.base += @intCast(paragraph.len);
         }
         return writer.count;
+    }
+
+    /// The first paragraph, if it only has what is most common: letters, digits and signs that go
+    /// from left to right, all in the first font of the family. Then there is nothing to ask the
+    /// tables of Unicode.
+    fn plain_paragraph(composer: *const Composer, bytes: []const u8) ?[]const u8 {
+        const most = bytes[0..@min(bytes.len, composer.bidi.levels.len)];
+        for (most, 1..) |byte, end| {
+            if (byte == '\n') return bytes[0..end];
+            if (byte < plain_first or byte > plain_last) return null;
+        }
+        // One that is too long is cut as any other.
+        return if (most.len == bytes.len) bytes else null;
+    }
+
+    /// Gives the same as `compose_paragraph`.
+    fn compose_plain(
+        composer: *Composer,
+        paragraph: []const u8,
+        look: Look,
+        writer: *Writer,
+    ) error{GlyphsFull}!void {
+        writer.start(paragraph, 0);
+        const ends_line = paragraph[paragraph.len - 1] == '\n';
+        const size: u32 = @intCast(paragraph.len - @intFromBool(ends_line));
+        if (size > 0) {
+            // Signs alone have no script. With a letter, they have its script.
+            const has_letters = for (paragraph[0..size]) |byte| {
+                if (std.ascii.isAlphabetic(byte)) break true;
+            } else false;
+            try composer.shape(paragraph, .{
+                .offset = 0,
+                .size = size,
+                .level = 0,
+                .script = if (has_letters) "Latn".* else "Zyyy".*,
+                .font = composer.first_font(look.family),
+                .look = look,
+            }, writer);
+        }
+        if (ends_line) try writer.add_control(composer.space_of(look), .line_break, size, 0);
+        writer.end();
     }
 
     /// What is drawn after a text that was cut.
@@ -306,9 +373,13 @@ pub const Composer = struct {
         }
     }
 
-    /// The glyph of a space, for what takes room and shows nothing.
-    fn space_of(composer: *Composer, look: Look) Space {
-        const font = composer.first_font(look.family);
+    fn space_of(composer: *const Composer, look: Look) Space {
+        var space = composer.spaces[composer.known_family(look.family)];
+        space.advance *= look.scale;
+        return space;
+    }
+
+    fn read_space(composer: *Composer, font: FontId) Space {
         const shaped = composer.fonts.shape(font, .{
             .text = " ",
             .offset = 0,
@@ -318,7 +389,7 @@ pub const Composer = struct {
         });
         // A font without a space gives an empty box, which is not drawn either.
         const glyph = shaped.glyph(0);
-        return .{ .font = font, .index = glyph.index, .advance = glyph.advance * look.scale };
+        return .{ .font = font, .index = glyph.index, .advance = glyph.advance };
     }
 
     // Which font draws a character.
@@ -376,6 +447,10 @@ pub const Composer = struct {
     }
 };
 
+/// What a plain text may have, besides the end of a line.
+const plain_first = ' ';
+const plain_last = '~';
+
 /// Among the answers. Others may have the same one.
 pub fn place_of(wanted: FontSource.Wanted) u32 {
     const number = @as(u32, wanted.code) << 1 | @intFromBool(wanted.is_emoji);
@@ -413,6 +488,8 @@ fn control_at(paragraph: []const u8, offset: u32) ?Control {
 /// Whether it starts with a space that has nothing on it. With a mark it is how that mark is
 /// written alone, and that is seen.
 fn is_empty(bytes: []const u8) bool {
+    // Nothing of these goes on a space.
+    if (bytes[0] < 0x80 and (bytes.len == 1 or bytes[1] < 0x80)) return is_space(bytes[0]);
     var reader: Utf8 = .init(bytes);
     if (!is_space(reader.next().?.code)) return false;
     var graphemes: Graphemes = .init(bytes);

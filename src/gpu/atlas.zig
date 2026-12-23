@@ -55,7 +55,7 @@ const Slot = struct {
     key: u128,
     /// The last frame that asked for it.
     used: u64,
-    /// Since when it is there. Zero in a free slot.
+    /// Since when it is there. Zero in one that was given back.
     life: u64,
     entry: Entry,
     /// The neighbours in the order of use. In a free slot, `older` is the next free one.
@@ -92,7 +92,12 @@ pub const Atlas = struct {
     /// Open addressing, at most half full. Zero is free. Otherwise the lower half is the index of
     /// the slot plus one, and the upper half some bits of the hash that avoid most comparisons.
     buckets: []u32,
-    free: u32 = none,
+    /// The first of the free ones. Those that were given back go before `fresh`, which is the last
+    /// one that is linked.
+    free: u32 = 0,
+    /// From here on nobody ever had them, and nothing in them may be read. So a limit with room to
+    /// spare takes no memory (ADR 0072).
+    fresh: u32 = 0,
     newest: u32 = none,
     oldest: u32 = none,
     count: u32 = 0,
@@ -143,11 +148,10 @@ pub const Atlas = struct {
             (@as(Row, 1) << @intCast(columns)) - 1;
         @memset(atlas.rows, ~inside);
         @memset(atlas.buckets, 0);
-        for (atlas.slots, 1..) |*slot, next| {
-            slot.older = @intCast(next);
+        for (atlas.slots[0..atlas.fresh], 1..) |*slot, next| {
+            slot.older = atlas.free_or_none(@intCast(next));
             slot.life = 0;
         }
-        atlas.slots[atlas.slots.len - 1].older = none;
         atlas.free = 0;
         atlas.newest = none;
         atlas.oldest = none;
@@ -184,6 +188,8 @@ pub const Atlas = struct {
     pub fn use_again(atlas: *Atlas, use: Use, frame: u64) bool {
         assert(frame > atlas.finished);
         assert(use.life > 0);
+        // It may be of another atlas, which was there before this one.
+        if (use.index >= atlas.fresh) return false;
         if (atlas.slots[use.index].life != use.life) return false;
         atlas.note_use(use.index, frame);
         return true;
@@ -226,8 +232,7 @@ pub const Atlas = struct {
             .offset = shape.offset,
         };
         atlas.set_taken(entry, true);
-        const index = atlas.free;
-        atlas.free = atlas.slots[index].older;
+        const index = atlas.take_slot();
         atlas.slots[index].key = key;
         atlas.slots[index].entry = entry;
         atlas.life_last += 1;
@@ -236,6 +241,20 @@ pub const Atlas = struct {
         atlas.insert_bucket(key, index);
         atlas.count += 1;
         return entry;
+    }
+
+    fn take_slot(atlas: *Atlas) u32 {
+        const index = atlas.free;
+        assert(index <= atlas.fresh);
+        if (index == atlas.fresh) {
+            atlas.fresh += 1;
+            atlas.free = atlas.free_or_none(atlas.fresh);
+        } else atlas.free = atlas.slots[index].older;
+        return index;
+    }
+
+    fn free_or_none(atlas: *const Atlas, index: u32) u32 {
+        return if (index == atlas.slots.len) none else index;
     }
 
     /// Neither this frame nor any before it is read by the GPU any more.
@@ -551,4 +570,29 @@ test "atlas: the largest one is filled to its last tile" {
     try std.testing.expectEqual(0, (try atlas.reserve(0, half, 1)).x);
     try std.testing.expectEqual(side_max / 2, (try atlas.reserve(1, half, 1)).x);
     try std.testing.expectError(error.AtlasFull, atlas.reserve(2, square(1), 1));
+}
+
+test "atlas: a slot that no glyph had is not written" {
+    const allocator = std.testing.allocator;
+    var atlas: Atlas = try .init(allocator, .{ .side = 64, .entries_max = 100 });
+    defer atlas.deinit(allocator);
+    // With the checks of Zig, what is reserved and not written holds this byte.
+    const is_new = struct {
+        fn all(slots: []const Slot) bool {
+            return std.mem.allEqual(u8, std.mem.sliceAsBytes(slots), 0xaa);
+        }
+    }.all;
+    try std.testing.expect(is_new(atlas.slots));
+    for (0..3) |key| _ = try atlas.reserve(key, square(8), 1);
+    const old = atlas.use_of(2);
+    // One that was given back goes before those that nobody had.
+    atlas.forget(1);
+    _ = try atlas.reserve(3, square(8), 1);
+    try std.testing.expectEqual(1, atlas.use_of(3).index);
+    try std.testing.expect(is_new(atlas.slots[3..]));
+    atlas.forget_all();
+    try std.testing.expect(!atlas.use_again(old, 1));
+    for (0..3) |key| _ = try atlas.reserve(key, square(8), 1);
+    try std.testing.expect(!atlas.use_again(old, 1));
+    try std.testing.expect(is_new(atlas.slots[3..]));
 }

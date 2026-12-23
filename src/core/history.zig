@@ -188,7 +188,7 @@ pub const History = struct {
         const start = history.moment_at(0).offset;
         if (start == 0) return false;
         const size = history.end() - start;
-        std.mem.copyForwards(u8, history.bytes[0..size], history.bytes[start..][0..size]);
+        @memmove(history.bytes[0..size], history.bytes[start..][0..size]);
         for (0..history.count) |index| history.moment_at(@intCast(index)).offset -= start;
         return true;
     }
@@ -302,7 +302,7 @@ pub const History = struct {
         for (index + 1..history.grave_count) |at| {
             const grave = history.graves[at];
             const source = history.grave_bytes[grave.offset..][0..grave.size];
-            std.mem.copyForwards(u8, history.grave_bytes[offset..][0..grave.size], source);
+            @memmove(history.grave_bytes[offset..][0..grave.size], source);
             history.graves[at - 1] = grave;
             history.graves[at - 1].offset = offset;
             offset += padded(grave.size);

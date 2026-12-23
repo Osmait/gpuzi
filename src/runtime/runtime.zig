@@ -407,6 +407,7 @@ test {
     _ = @import("area_test.zig");
     _ = @import("controls_test.zig");
     _ = @import("drawings_test.zig");
+    _ = @import("kept_shapes.zig");
     _ = @import("drop_test.zig");
     _ = @import("bars_test.zig");
     _ = @import("menus_test.zig");

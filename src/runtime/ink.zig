@@ -14,7 +14,6 @@ const Corner = @import("images.zig").Corner;
 const Part = @import("images.zig").Part;
 const Found = @import("kept_ink.zig").Found;
 const KeptInk = @import("kept_ink.zig").KeptInk;
-const scaled_clip = @import("kept_ink.zig").scaled_clip;
 const assert = stdx.assert;
 
 /// What tells one drawing of a glyph from another. An image is a picture too, so it says so.
@@ -73,6 +72,10 @@ const Painter = struct {
     scale: f32,
     /// This frame can bring no more pixels, so there is no need to draw letters for it.
     is_full: bool = false,
+    /// The images took their part of it.
+    has_no_share: bool = false,
+    /// A piece of the image that is painted now has to wait for another frame.
+    waits: bool = false,
 
     /// At whole pixels, so that it only has to be worked out again when its size changes.
     pub fn drawing(
@@ -82,7 +85,6 @@ const Painter = struct {
     ) error{SceneFull}!void {
         const drawings = painter.sources.drawings orelse return;
         const drawn = painter.sources.drawn orelse return;
-        if (painter.is_full) return;
         const scale = painter.scale;
         const x = @round(primitive.bounds[0] * scale);
         const y = @round(primitive.bounds[1] * scale);
@@ -92,7 +94,7 @@ const Painter = struct {
             .corner = .{ x, y },
             .width = to_pixels(primitive.bounds[2] * scale),
             .height = to_pixels(primitive.bounds[3] * scale),
-            .clip = scaled_clip(primitive.clip, scale),
+            .clip = scene.clip_in_pixels(primitive.clip, scale),
             .opacity = @as(f32, @floatFromInt(primitive.color.alpha)) / 255,
             .before = .{
                 .a = if (space[0] > 0) inside[2] / space[0] else 1,
@@ -101,7 +103,7 @@ const Painter = struct {
                 .f = inside[1],
             },
             .scale = scale,
-        }, painter.glyphs, target) catch |failure| switch (failure) {
+        }, painter.is_full, painter.glyphs, target) catch |failure| switch (failure) {
             error.SceneFull => return error.SceneFull,
             error.UploadsFull => painter.is_full = true,
         };
@@ -116,19 +118,23 @@ const Painter = struct {
     ) error{SceneFull}!void {
         const images = painter.sources.images orelse return;
         const id: core.Image = @fromBackingInt(@intCast(primitive.name));
-        const sides = images.sides_of(id) orelse return;
-        const side_max: f32 = @floatFromInt(sides.most);
-        const x = @round(primitive.bounds[0] * painter.scale);
-        const y = @round(primitive.bounds[1] * painter.scale);
+        const edges = scene.edges_in_pixels(primitive.bounds, painter.scale);
+        const x = edges[0];
+        const y = edges[1];
         const size: [2]u32 = .{
-            @intFromFloat(std.math.clamp(@round(primitive.bounds[2] * painter.scale), 1, side_max)),
-            @intFromFloat(std.math.clamp(@round(primitive.bounds[3] * painter.scale), 1, side_max)),
+            @intFromFloat(@min(edges[2], Images.side_max)),
+            @intFromFloat(@min(edges[3], Images.side_max)),
         };
-        const clip = scaled_clip(primitive.clip, painter.scale);
+        const piece_side = images.side_of_pieces(id, size) orelse return;
+        const clip = scene.clip_in_pixels(primitive.clip, painter.scale);
         const frames = images.show(id, painter.sources.now_ns);
         var radii = primitive.parameters;
         for (&radii) |*radius| radius.* *= painter.scale;
-        const pieces: Pieces = .init(size, sides.piece, radii);
+        const pieces: Pieces = .init(size, piece_side, radii);
+        painter.waits = false;
+        // One that moves stays in this frame until all that is seen of it has arrived. Otherwise
+        // the next one would come before, and its last pieces would never be seen.
+        defer if (painter.waits) images.wait(id);
         for (0..pieces.rows.count * pieces.columns.count) |index| {
             const part = pieces.at(@intCast(index));
             const corner = pieces.corner_of(part);
@@ -173,8 +179,16 @@ const Painter = struct {
         corner: ?Corner,
     ) ?gpu.Glyph {
         if (painter.glyphs.find(.picture, @bitCast(key))) |entry| return entry;
-        if (painter.is_full) return null;
+        if (!painter.is_full and !painter.has_no_share) {
+            painter.has_no_share = !painter.glyphs.take_image_share(part.width * part.height * 4);
+        }
+        if (painter.is_full or painter.has_no_share) {
+            painter.waits = true;
+            return null;
+        }
         const bitmap = painter.sources.images.?.draw(id, size, part, corner) orelse return null;
+        // In an atlas with no room for all of it, waiting would not help.
+        defer painter.waits = painter.waits or painter.is_full;
         return painter.add(.picture, key, bitmap);
     }
 

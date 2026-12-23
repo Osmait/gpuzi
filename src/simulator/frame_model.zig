@@ -893,7 +893,7 @@ pub const Picture = struct {
                     .view = view,
                     .key = picture.element[visit.node].key,
                 };
-                picture.stops[stop_count] = .of(id, visit.stop, keys);
+                picture.stops[stop_count] = .of(id, none, visit.stop, keys);
                 visit.stop = stop_count;
                 stop_count += 1;
             }
@@ -1059,7 +1059,11 @@ pub const Picture = struct {
             .bounds = .{ bounds[0] + x, bounds[1] + y, bounds[2] - x - x, bounds[3] - y - y },
             .clip = undefined,
             .parameters = .{
-                @max(0, element.radius - @max(x, y)), 0, element.turn, gradient.angle,
+                @max(0, element.radius - @max(x, y)),
+                // Its edge is not seen, so it does not go to a whole pixel.
+                if (hidden > 0) 1 else 0,
+                element.turn,
+                gradient.angle,
             },
             .color = from,
             .border_color = to,

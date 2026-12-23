@@ -1037,6 +1037,15 @@
         .failure = "error: WrongStyle",
     },
     .{
+        .name = "plain_text_from_the_right",
+        .layer = "text",
+        .file = "composer.zig",
+        .find = "writer.start(paragraph, 0);",
+        .replace = "writer.start(paragraph, 1);",
+        .system = "composer",
+        .failure = "error: PathsDiffer",
+    },
+    .{
         .name = "last_place_not_used",
         .layer = "text",
         .file = "composer.zig",
@@ -2493,5 +2502,14 @@
         .replace = "if (broke_words and !broke_words) {",
         .system = "sections",
         .failure = "error: AnswersSomethingElse",
+    },
+    .{
+        .name = "stop_without_its_node",
+        .layer = "core",
+        .file = "tree_paint.zig",
+        .find = ".of(id, node, index_of(",
+        .replace = ".of(id, 0, index_of(",
+        .system = "frame",
+        .failure = "error: WrongStopNode",
     },
 }

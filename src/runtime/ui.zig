@@ -150,6 +150,10 @@ pub const Ui = struct {
         if (fonts) |some| for (&windows) |*window| if (window.*) |*made| {
             made.frame.text_maker = some.text_maker();
         };
+        errdefer if (fonts) |some| {
+            some.deinit(allocator);
+            allocator.destroy(some);
+        };
         const inspector: ?*Inspector = if (has_inspector)
             try .make(allocator, options.inspector.?, &store, limits)
         else
@@ -692,7 +696,14 @@ pub const Ui = struct {
         const inspector = ui.inspector orelse return null;
         const app = ui.here();
         const input = event.input;
-        switch (inspector.hear(event.window, input, event.state, app, &ui.store)) {
+        const before = inspector.keeps();
+        const heard = inspector.hear(event.window, input, event.state, app, &ui.store);
+        if (inspector.keeps().is_more_than(before)) {
+            // The app will not hear that they are let go.
+            ui.gesture.hold_nothing();
+            ui.finger = .{};
+        }
+        switch (heard) {
             .not_mine => return null,
             .mine => {},
             .open => {

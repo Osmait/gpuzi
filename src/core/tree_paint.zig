@@ -830,7 +830,7 @@ pub const Painter = struct {
         const outer = if (keyed.outer == none) place.keyed else keyed.outer;
         const view = tree.views[slot_of(tree, node)].handle;
         const id: ElementId = .{ .view = view, .key = tree.nodes.items(.key)[node] };
-        stops[index] = .of(id, index_of(tree, outer), keyed.keys);
+        stops[index] = .of(id, node, index_of(tree, outer), keyed.keys);
     }
 
     const Answer = struct {

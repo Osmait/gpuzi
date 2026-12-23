@@ -183,7 +183,7 @@ pub const KeptInk = struct {
                 .nothing => .nothing,
                 .letter => |letter| found: {
                     kept.uses[index] = letter.use;
-                    const clip = scaled_clip(primitive.clip, kept.scale);
+                    const clip = scene.clip_in_pixels(primitive.clip, kept.scale);
                     try target.add_glyph_in(letter.glyph, clip);
                     // It may be out of its clip.
                     break :found if (target.count == before) .nothing else .letter;
@@ -229,15 +229,6 @@ fn add(target: *scene.Scene, painted: *const scene.Primitive) error{SceneFull}!v
     if (target.count == target.primitives.len) return error.SceneFull;
     target.primitives[target.count] = painted.*;
     target.count += 1;
-}
-
-pub fn scaled_clip(clip: scene.Clip, scale: f32) scene.Clip {
-    return .{
-        .left = clip.left * scale,
-        .top = clip.top * scale,
-        .right = clip.right * scale,
-        .bottom = clip.bottom * scale,
-    };
 }
 
 /// Bit by bit, which is faster than field by field and never says that two are the same when they

@@ -51,6 +51,9 @@ pub const Look = struct {
 /// More points than this would not be a pattern that anybody sees.
 pub const dashes_max = 16;
 
+/// Each one is a quarter of a turn or less. A larger part of a circle is not close to one curve.
+const arc_curves_max = 64;
+
 const Flags = packed struct(u32) {
     has_fill: bool,
     has_fill_gradient: bool,
@@ -127,9 +130,8 @@ pub const Writer = struct {
     /// goes from where the pen was to where it starts.
     pub fn arc(writer: *Writer, center: [2]f32, radius: [2]f32, from: f32, to: f32) Error!void {
         try writer.line(on_ellipse(center, radius, from));
-        const turn = to - from;
-        // One that goes around many times only paints the same again.
-        const count = std.math.clamp(@ceil(@abs(turn) / (std.math.pi / 2.0)), 1, 64);
+        const turn = shorter_turn(from, to);
+        const count = std.math.clamp(@ceil(@abs(turn) / (std.math.pi / 2.0)), 1, arc_curves_max);
         const step = turn / count;
         const pull = 4.0 / 3.0 * @tan(step / 4);
         if (!std.math.isFinite(pull)) return writer.refuse();
@@ -239,6 +241,19 @@ pub const Writer = struct {
 
 fn on_ellipse(center: [2]f32, radius: [2]f32, angle: f32) [2]f32 {
     return .{ center[0] + radius[0] * @cos(angle), center[1] + radius[1] * @sin(angle) };
+}
+
+/// From one angle to the other, without the turns that would need too many curves. They only go
+/// again over the same circle. An even number of them is left out, because with `evenodd` one turn
+/// is painted and two are a hole.
+fn shorter_turn(from: f32, to: f32) f32 {
+    const pair = 4 * std.math.pi;
+    const most = arc_curves_max * std.math.pi / 2.0;
+    comptime assert(most > pair);
+    // With fewer bits, what is left of a large angle would end somewhere else.
+    const turn = @as(f64, to) - from;
+    if (!(@abs(turn) > most)) return @floatCast(turn);
+    return @floatCast(@rem(turn, pair) + std.math.copysign(@as(f64, most - pair), turn));
 }
 
 fn sum_of(dashes: []const f32) f32 {
@@ -390,4 +405,43 @@ test "drawing: a number that is not one is noticed, and so is the end of the roo
     try std.testing.expect(writer.is_wrong);
     for (0..5) |_| try writer.line(.{ 1, 1 });
     try std.testing.expectError(error.NoRoom, writer.line(.{ 1, 1 }));
+}
+
+test "drawing: an arc of any number of turns stays on its circle and ends where it says" {
+    const radius = 100;
+    for ([_][2]f32{ .{ 0, 200 }, .{ 0, 500 }, .{ 1, -500 }, .{ 0.5, 101 }, .{ 0, 1e6 } }) |angles| {
+        var words: [1_000]u32 = undefined;
+        var writer: Writer = .{ .words = &words };
+        try writer.arc(.{ 0, 0 }, .{ radius, radius }, angles[0], angles[1]);
+        try writer.paint(.{ .fill = .{ .color = .transparent } });
+        try std.testing.expect(!writer.is_wrong);
+        var shapes: Shapes = .{ .words = words[0..writer.count] };
+        const outline = shapes.next().?.outline;
+        // A move, and then only curves.
+        var at: path.Point = .{ .x = @bitCast(outline[1]), .y = @bitCast(outline[2]) };
+        var turned: f64 = 0;
+        var index: u32 = 3;
+        while (index < outline.len) : (index += 7) {
+            const p: [6]f32 = @bitCast(outline[index + 1 ..][0..6].*);
+            const b: path.Point = .{ .x = p[0], .y = p[1] };
+            const c: path.Point = .{ .x = p[2], .y = p[3] };
+            const d: path.Point = .{ .x = p[4], .y = p[5] };
+            var last = at;
+            for (1..9) |step| {
+                const next = path.point_of(at, b, c, d, @as(f32, @floatFromInt(step)) / 8);
+                const away = std.math.hypot(next.x, next.y);
+                try std.testing.expectApproxEqAbs(radius, away, 0.05);
+                const across = last.x * next.y - last.y * next.x;
+                turned += std.math.atan2(across, last.x * next.x + last.y * next.y);
+                last = next;
+            }
+            at = d;
+        }
+        const wanted = on_ellipse(.{ 0, 0 }, .{ radius, radius }, angles[1]);
+        try std.testing.expectApproxEqAbs(wanted[0], at.x, 0.05);
+        try std.testing.expectApproxEqAbs(wanted[1], at.y, 0.05);
+        // An even number of turns less, or `evenodd` would paint the opposite.
+        const pairs = (@as(f64, angles[1]) - angles[0] - turned) / (4 * std.math.pi);
+        try std.testing.expectApproxEqAbs(@round(pairs), pairs, 0.001);
+    }
 }

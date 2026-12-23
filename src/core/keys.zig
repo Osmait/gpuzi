@@ -240,6 +240,8 @@ pub const ElementId = struct { view: stdx.Handle, key: u64 };
 /// One element of the list of a frame.
 pub const Stop = struct {
     id: ElementId,
+    /// Where it was in the tree when it was painted. Something else may be there now.
+    node: u32,
     /// The closest one around it in the same list, or `none`.
     outer: u32,
     takes_focus: bool,
@@ -268,7 +270,7 @@ pub const Stop = struct {
         }
     };
 
-    pub fn of(id: ElementId, outer: u32, keys: Keys) Stop {
+    pub fn of(id: ElementId, node: u32, outer: u32, keys: Keys) Stop {
         const answers = keys.answers orelse Answers{
             .group = 0,
             .actions = 0,
@@ -279,6 +281,7 @@ pub const Stop = struct {
         };
         return .{
             .id = id,
+            .node = node,
             .outer = outer,
             .takes_focus = keys.takes_focus,
             .is_private = keys.is_private,
@@ -425,7 +428,7 @@ fn id_of(key: u64) ElementId {
 }
 
 fn stop_of(key: u64, outer: u32, keys: Keys) Stop {
-    return .of(id_of(key), outer, keys);
+    return .of(id_of(key), none, outer, keys);
 }
 
 fn handler_of(number: u64) Handler {

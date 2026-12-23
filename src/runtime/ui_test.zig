@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const files = @import("test_fonts");
 const gpu = @import("gpu");
 const platform = @import("platform");
 const scene = @import("scene");
@@ -653,4 +654,19 @@ test "ui: what nobody uses yet is reserved and not written" {
     for (memory[0..fixed.end_index]) |byte| written += @intFromBool(byte != 0xaa);
     try expect(fixed.end_index > 100 << 20);
     try expect(written < 2 << 20);
+}
+
+test "ui: every failed allocation of init is reported and leaks nothing" {
+    const attempt = struct {
+        fn run(allocator: std.mem.Allocator) !void {
+            var ui: Ui = try .init(allocator, .{
+                .entities = &.{.of(Switch, 1)},
+                .limits = .{ .nodes = 32, .texts = 8, .glyphs = 256, .text_size = 256 },
+                .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+                .inspector = .{},
+            });
+            ui.deinit(allocator);
+        }
+    };
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, attempt.run, .{});
 }

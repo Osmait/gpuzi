@@ -15,8 +15,10 @@ const Target = photo_target.Target;
 const assert = stdx.assert;
 
 const side_max = @import("png.zig").side_max;
-/// More than any program writes. A small file could ask for endless work with them.
-const scans_max = 500;
+/// How many times each block may be visited, one with another. Every scan of a progressive file
+/// visits all of the blocks of its components, and programs write about ten. A file of a few bytes
+/// for each scan could ask for endless work.
+const visits_max = 64;
 
 pub const Error = error{ NotJpeg, Damaged, TooLarge, Unsupported, NoRoom };
 
@@ -39,6 +41,17 @@ pub const Header = struct {
     across_max: u32,
     down_max: u32,
     color: Color,
+
+    /// How many pixels of a side of a block are kept for a component. One that has less than the
+    /// others, as the colors of nearly every photo, is reduced less, or not at all, so that it
+    /// loses nothing that the picture still has. One that has less only across, or only down, is
+    /// then the average of two in the other direction.
+    fn side_of(header: *const Header, component: *const Component, reduction: Reduction) u32 {
+        const less = @max(header.across_max / component.across, header.down_max / component.down);
+        // Of three, two: a block is only kept at 1, 2, 4 or 8.
+        const larger = @min(std.math.floorPowerOfTwo(u32, less), reduction.side());
+        return block_side(reduction) * larger;
+    }
 
     fn unit_columns(header: *const Header) u32 {
         return divide_up(header.width, 8 * header.across_max);
@@ -225,9 +238,10 @@ fn color_of(header: *const Header, has_jfif: bool, adobe: ?u8) Color {
 /// progressive file all that was read of each block, because every scan adds something to it.
 pub fn room_size(header: *const Header, reduction: Reduction) usize {
     var size: usize = @alignOf(i16);
-    for (header.components[0..header.count]) |component| {
+    for (header.components[0..header.count]) |*component| {
         const blocks = @as(usize, component.columns_all) * component.rows_all;
-        size += blocks * block_side(reduction) * block_side(reduction);
+        const side = header.side_of(component, reduction);
+        size += blocks * side * side;
         if (header.is_progressive) size += blocks * 64 * @sizeOf(i16);
     }
     return size;
@@ -246,19 +260,20 @@ pub fn decode(
     assert(target.height == reduction.of(header.height));
     var decoder: Decoder = .{
         .header = &header,
-        .side = block_side(reduction),
+        .reduction = reduction,
         .bits = .{ .bytes = bytes, .at = 0 },
     };
     decoder.share(room);
     try decoder.read_all(bytes);
     if (header.is_progressive) try decoder.transform_all();
-    decoder.paint(target, reduction);
+    decoder.paint(target);
 }
 
 const Decoder = struct {
     header: *const Header,
-    /// Of a block, in the pixels that are kept.
-    side: u32,
+    reduction: Reduction,
+    /// How many blocks the scans that follow may still visit.
+    visits_left: u64 = 0,
     quantization: [4]?[64]u16 = @splat(null),
     direct: [4]?Codes = @splat(null),
     alternating: [4]?Codes = @splat(null),
@@ -302,9 +317,11 @@ const Decoder = struct {
             }
         }
         for (0..header.count) |index| {
-            const component = header.components[index];
+            const component = &header.components[index];
             const blocks = @as(usize, component.columns_all) * component.rows_all;
-            const size = blocks * decoder.side * decoder.side;
+            const side = header.side_of(component, decoder.reduction);
+            const size = blocks * side * side;
+            decoder.visits_left += blocks * visits_max;
             decoder.planes[index] = rest[0..size];
             // One that no scan brings is in the middle: no color.
             @memset(decoder.planes[index], 128);
@@ -314,7 +331,6 @@ const Decoder = struct {
 
     fn read_all(decoder: *Decoder, bytes: []const u8) Error!void {
         var markers: Markers = .{ .bytes = bytes, .at = 2 };
-        var scans: u32 = 0;
         while (true) {
             // Many files end without saying so. What matters is that every component came.
             const marker = markers.next() catch |failure| {
@@ -329,8 +345,6 @@ const Decoder = struct {
                     decoder.restart_interval = std.mem.readInt(u16, marker.data[0..2], .big);
                 },
                 0xda => {
-                    scans += 1;
-                    if (scans > scans_max) return error.TooLarge;
                     const scan = try decoder.read_scan(marker.data);
                     decoder.bits = .{ .bytes = bytes, .at = markers.at };
                     try decoder.run(&scan);
@@ -444,6 +458,14 @@ const Decoder = struct {
         const only = header.components[scan.members[0]];
         const columns = if (is_alone) only.columns else header.unit_columns();
         const rows = if (is_alone) only.rows else header.unit_rows();
+        var blocks: u64 = 0;
+        for (scan.members[0..scan.count]) |member| {
+            const component = header.components[member];
+            blocks += if (is_alone) 1 else component.across * component.down;
+        }
+        blocks *= @as(u64, columns) * rows;
+        if (blocks > decoder.visits_left) return error.TooLarge;
+        decoder.visits_left -= blocks;
         var left = decoder.restart_interval;
         for (0..rows) |y| for (0..columns) |x| {
             if (decoder.restart_interval > 0) {
@@ -596,6 +618,10 @@ const Decoder = struct {
         };
         if (decoder.empty_blocks == 0) return;
         decoder.empty_blocks -= 1;
+        // Nearly all of them in the first scans, and there is nothing to look for.
+        var known: @Vector(64, i16) = block.*;
+        known[0] = 0;
+        if (@reduce(.Or, known) == 0) return;
         while (place <= scan.last) : (place += 1) {
             const coefficient = &block[zigzag[place]];
             if (coefficient.* != 0) decoder.refine_one(coefficient, bit);
@@ -614,8 +640,8 @@ const Decoder = struct {
         row: u32,
         block: *const [64]i16,
     ) void {
-        const component = decoder.header.components[member];
-        const side = decoder.side;
+        const component = &decoder.header.components[member];
+        const side = decoder.header.side_of(component, decoder.reduction);
         const stride = @as(usize, component.columns_all) * side;
         const target = decoder.planes[member][row * side * stride + column * side ..];
         const table = &decoder.quantization[component.quantization].?;
@@ -635,7 +661,7 @@ const Decoder = struct {
     }
 
     /// Every component at the size of the picture, and then its colors.
-    fn paint(decoder: *const Decoder, target: *const Target, reduction: Reduction) void {
+    fn paint(decoder: *const Decoder, target: *const Target) void {
         const header = decoder.header;
         const width = target.width;
         // A piece of a row at a time, so that nothing as wide as the picture is needed.
@@ -646,7 +672,7 @@ const Decoder = struct {
             while (x < width) : (x += piece_max) {
                 const count: u32 = @min(piece_max, width - x);
                 for (0..header.count) |index| {
-                    decoder.sample(index, x, @intCast(y), reduction, channels[index][0..count]);
+                    decoder.sample(index, x, @intCast(y), channels[index][0..count]);
                 }
                 convert(header.color, &channels, piece[0 .. count * 4]);
                 target.put(x, @intCast(y), piece[0 .. count * 4]);
@@ -661,19 +687,25 @@ const Decoder = struct {
         index: u64,
         x: u32,
         y: u32,
-        reduction: Reduction,
         out: []u8,
     ) void {
         const header = decoder.header;
-        const component = header.components[index];
-        const stride = @as(usize, component.columns_all) * decoder.side;
+        const component = &header.components[index];
+        const side = header.side_of(component, decoder.reduction);
+        const stride = @as(usize, component.columns_all) * side;
         const plane = decoder.planes[index];
-        const wide = reduction.of(divide_up(header.width * component.across, header.across_max));
-        const high = reduction.of(divide_up(header.height * component.down, header.down_max));
-        const upper, const lower, const part = near(y, component.down, header.down_max, high);
+        // One that was reduced less than the picture has that many more for each of its pixels.
+        const larger = side / block_side(decoder.reduction);
+        const each_across = component.across * larger;
+        const each_down = component.down * larger;
+        const whole_wide = divide_up(header.width * component.across, header.across_max);
+        const whole_high = divide_up(header.height * component.down, header.down_max);
+        const wide = divide_up(whole_wide * side, 8);
+        const high = divide_up(whole_high * side, 8);
+        const upper, const lower, const part = near(y, each_down, header.down_max, high);
         const above = plane[upper * stride ..][0..stride];
         const below = plane[lower * stride ..][0..stride];
-        if (component.across == header.across_max) {
+        if (each_across == header.across_max) {
             if (part == 0) {
                 @memcpy(out, above[x..][0..out.len]);
                 return;
@@ -683,7 +715,7 @@ const Decoder = struct {
             }
             return;
         }
-        if (2 * component.across == header.across_max) {
+        if (2 * each_across == header.across_max) {
             // Nearly every photo. Each one is a quarter of the way to a neighbor. A piece starts
             // in an even place.
             const last = wide - 1;
@@ -704,7 +736,7 @@ const Decoder = struct {
         }
         for (out, x..) |*result, column| {
             const left, const right, const across =
-                near(@intCast(column), component.across, header.across_max, wide);
+                near(@intCast(column), each_across, header.across_max, wide);
             const a = above[left] * (256 - part) + below[left] * part;
             const b = above[right] * (256 - part) + below[right] * part;
             result.* = @intCast((a * (256 - across) + b * across + (1 << 15)) >> 16);
@@ -952,3 +984,37 @@ const Codes = struct {
         return error.Damaged;
     }
 };
+
+test "jpeg: scans that go over every block again and again are refused, and not for being many" {
+    // A gray one of 64 by 64, which are 64 blocks, where every scan says that nothing changes.
+    const ones: [64]u8 = @splat(1);
+    const zeros: [15]u8 = @splat(0);
+    const start = "\xff\xd8" ++
+        "\xff\xdb\x00\x43\x00" ++ ones ++
+        "\xff\xc2\x00\x0b\x08\x00\x40\x00\x40\x01\x01\x11\x00" ++
+        // One code of a single bit for each table: no change, and the end of 64 blocks.
+        "\xff\xc4\x00\x14\x00\x01" ++ zeros ++ "\x00" ++
+        "\xff\xc4\x00\x14\x10\x01" ++ zeros ++ "\x60" ++
+        "\xff\xda\x00\x08\x01\x01\x00\x00\x00\x00" ++ "\x00\x00\x00\x00\x00\x00\x00\x00";
+    // A zero, six zeros for the length of the run, and what is left of the byte.
+    const again = "\xff\xda\x00\x08\x01\x01\x00\x01\x3f\x00" ++ "\x01";
+    var room: [64 * 64 * 3 + 2]u8 = undefined;
+    var pixels: [64 * 64 * 4]u8 = undefined;
+    const target: Target = .{ .pixels = &pixels, .width = 64, .height = 64 };
+    var file: [2_048]u8 = undefined;
+    for ([_]u32{ 0, 9, visits_max - 1, visits_max, 100 }) |scans| {
+        @memcpy(file[0..start.len], start);
+        var size: usize = start.len;
+        for (0..scans) |_| {
+            @memcpy(file[size..][0..again.len], again);
+            size += again.len;
+        }
+        file[size..][0..2].* = "\xff\xd9".*;
+        const result = decode(file[0 .. size + 2], &room, &target, .none);
+        // The averages were the first visit.
+        if (scans < visits_max) {
+            try result;
+            try std.testing.expectEqual(128, pixels[0]);
+        } else try std.testing.expectError(error.TooLarge, result);
+    }
+}

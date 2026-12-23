@@ -632,7 +632,8 @@ pub const Slider = struct {
     /// Kept between the ends and on a step.
     fn put(slider: *Slider, context: *Context, wanted: f32) void {
         const state = &slider.state;
-        assert(state.min < state.max);
+        // Without a length there is nowhere to go, as in a video that is still loading.
+        if (state.min >= state.max) return;
         assert(state.step >= 0);
         if (!state.is_enabled or !std.math.isFinite(wanted)) return;
         var value = std.math.clamp(wanted, state.min, state.max);
@@ -670,7 +671,8 @@ pub const Slider = struct {
         const state = slider.state;
         const width = slider.data.width;
         const knob = theme.mark;
-        const done = (state.value - state.min) / (state.max - state.min);
+        const length = state.max - state.min;
+        const done = if (length > 0) (state.value - state.min) / length else 0;
         try builder.open(.{
             .key = key,
             .style = .{ .width = .{ .points = width }, .height = .{ .points = knob } },

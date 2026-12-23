@@ -60,6 +60,7 @@ pub fn every_file(arena: std.mem.Allocator, io: std.Io, path: []const u8) !Count
         const expected_bytes = try directory.readFileAlloc(io, expected_name, arena, limit);
         errdefer std.debug.print("images: {s}\n", .{entry.name});
         const expected = try decode_png(arena, expected_bytes);
+        try check_png(&room, expected_bytes, &expected);
         png.premultiply(expected.pixels);
         try check_file(&room, bytes, &expected);
         try damage(arena, &room, bytes, std.hash.Wyhash.hash(0, entry.name), &counts);
@@ -73,6 +74,15 @@ fn decode_png(arena: std.mem.Allocator, bytes: []const u8) !png.Image {
     const room = try arena.alloc(u8, png.room_size(header, bytes.len));
     const pixels = try arena.alloc(u8, png.pixels_size(header));
     return png.decode(bytes, room, pixels);
+}
+
+/// An app reads a PNG in a thread of its own with the same functions as a photo.
+fn check_png(room: *const Room, bytes: []const u8, expected: *const png.Image) !void {
+    const header = try photo.read_header(bytes);
+    const pixels = Room.take(room.pixels, header.pixels_size(.none)) orelse return error.TooLarge;
+    const work = Room.take(room.room, header.room_size(.none)) orelse return error.TooLarge;
+    try photo.decode(bytes, &header, work, pixels, .none);
+    try compare(pixels, expected.pixels, 0);
 }
 
 /// How far a byte may be from the one of another program. The format says every number of what has
@@ -112,15 +122,15 @@ fn check_file(room: *const Room, bytes: []const u8, expected: *const png.Image) 
     png.premultiply(pixels);
     try compare(pixels, expected.pixels, difference_max(bytes));
     if (header.kind == .gif) return;
-    // The colors as a whole do not change when it is kept smaller.
-    const whole = mean_of(expected.pixels);
     for ([_]photo.Reduction{ .half, .quarter, .eighth }) |reduction| {
         const less = room.pixels[0..header.pixels_size(reduction)];
         const work = room.room[0..header.room_size(reduction)];
         try photo.decode(bytes, &header, work, less, reduction);
         png.premultiply(less);
-        for (whole, mean_of(less)) |one, other| {
-            if (@abs(one - other) > 8) return error.SmallerOneDiffers;
+        const difference = difference_of(&header, less, expected, reduction);
+        if (difference > 4) {
+            std.debug.print("images: {t}, {d:.2} away\n", .{ reduction, difference });
+            return error.SmallerOneDiffers;
         }
     }
 }
@@ -132,11 +142,51 @@ fn compare(pixels: []const u8, expected: []const u8, most: u32) !void {
     }
 }
 
-fn mean_of(pixels: []const u8) [4]f64 {
-    var sums: [4]f64 = @splat(0);
-    for (pixels, 0..) |byte, index| sums[index % 4] += @floatFromInt(byte);
-    for (&sums) |*sum| sum.* /= @floatFromInt(pixels.len / 4);
-    return sums;
+/// How far each byte of a smaller one is from the mean of the pixels of the file that it stands
+/// for, one with another. A photo is made smaller first and turned afterwards, so the squares are
+/// counted from the corner where the file starts.
+fn difference_of(
+    header: *const photo.Header,
+    less: []const u8,
+    whole: *const png.Image,
+    reduction: photo.Reduction,
+) f64 {
+    const orientation = switch (header.kind) {
+        .jpeg => |of| of.orientation,
+        .webp => |of| of.orientation,
+        .png, .gif => unreachable,
+    };
+    const is_turned = orientation.swaps_sides();
+    const width = if (is_turned) whole.height else whole.width;
+    const height = if (is_turned) whole.width else whole.height;
+    const side = reduction.side();
+    const columns = reduction.of(width);
+    const rows = reduction.of(height);
+    var sum: f64 = 0;
+    for (0..rows) |row| for (0..columns) |column| {
+        const x: u32 = @intCast(column);
+        const y: u32 = @intCast(row);
+        const small = orientation.place(x, y, columns, rows);
+        const seen = pixel_at(less, small, reduction.of(whole.width));
+        var inside: @Vector(4, u32) = @splat(0);
+        var count: u32 = 0;
+        for (y * side..@min((y + 1) * side, height)) |down| {
+            for (x * side..@min((x + 1) * side, width)) |across| {
+                const place = orientation.place(@intCast(across), @intCast(down), width, height);
+                inside += pixel_at(whole.pixels, place, whole.width);
+                count += 1;
+            }
+        }
+        const mean = @as(@Vector(4, f64), @floatFromInt(inside)) /
+            @as(@Vector(4, f64), @splat(@floatFromInt(count)));
+        sum += @reduce(.Add, @abs(mean - @as(@Vector(4, f64), @floatFromInt(seen))));
+    };
+    return sum / @as(f64, @floatFromInt(less.len));
+}
+
+fn pixel_at(pixels: []const u8, place: [2]u32, width: u32) @Vector(4, u32) {
+    const bytes: @Vector(4, u8) = pixels[(place[1] * width + place[0]) * 4 ..][0..4].*;
+    return bytes;
 }
 
 /// Cut at every length, and with bytes changed.

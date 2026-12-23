@@ -1115,7 +1115,7 @@ pub const Frame = struct {
             assert(stops[index].outer == none or stops[index].outer < index);
             const id = stops[index].id;
             // It may be gone already, or not hear any more, in a frame that is on its way.
-            const node = frame.node_of(id) orelse continue;
+            const node = frame.node_of_stop(&stops[index]) orelse continue;
             const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
             return .{ .id = id, .handler = keys.on_hover orelse continue };
         }
@@ -1284,10 +1284,24 @@ pub const Frame = struct {
         const nodes = frame.tree.nodes;
         var walk: Walk = .{ .tree = &frame.tree, .root = frame.tree.views[slot].root };
         while (walk.next()) |node| {
-            if (nodes.items(.owner)[node] != slot or nodes.items(.keys)[node] == none) continue;
+            // What another view shows is never of this one.
+            walk.skips = nodes.items(.mounted)[node] != none;
+            if (nodes.items(.keys)[node] == none) continue;
+            assert(nodes.items(.owner)[node] == slot);
             if (nodes.items(.key)[node] == id.key) return node;
         }
         return null;
+    }
+
+    /// As `node_of`, without going through the view while the element is where it was painted.
+    fn node_of_stop(frame: *const Frame, stop: *const Stop) ?u32 {
+        const slot = frame.tree.find_shown(stop.id.view) orelse return null;
+        const nodes = frame.tree.nodes;
+        const is_there = nodes.items(.made)[stop.node] != std.math.maxInt(u64) and
+            nodes.items(.owner)[stop.node] == slot and
+            nodes.items(.key)[stop.node] == stop.id.key and
+            nodes.items(.keys)[stop.node] != none;
+        return if (is_there) stop.node else frame.node_of(stop.id);
     }
 
     // The mouse inside of a text.
@@ -1357,8 +1371,9 @@ pub const Frame = struct {
     pub fn pointed_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
         const area = frame.area_at(x, y) orelse return null;
         if (area.stop == none) return null;
-        const id = frame.stops_shown()[area.stop].id;
-        const node = frame.node_of(id) orelse return null;
+        const stop = &frame.stops_shown()[area.stop];
+        const id = stop.id;
+        const node = frame.node_of_stop(stop) orelse return null;
         const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
         return if (keys.on_point == null) null else id;
     }
@@ -1367,8 +1382,9 @@ pub const Frame = struct {
     pub fn dragged_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
         const area = frame.area_at(x, y) orelse return null;
         if (area.stop == none) return null;
-        const id = frame.stops_shown()[area.stop].id;
-        const node = frame.node_of(id) orelse return null;
+        const stop = &frame.stops_shown()[area.stop];
+        const id = stop.id;
+        const node = frame.node_of_stop(stop) orelse return null;
         const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
         return if (keys.on_drag == null) null else id;
     }
@@ -1391,7 +1407,7 @@ pub const Frame = struct {
             // Those around come before in the list, so this ends.
             assert(stops[index].outer == none or stops[index].outer < index);
             const id = stops[index].id;
-            const node = frame.node_of(id) orelse continue;
+            const node = frame.node_of_stop(&stops[index]) orelse continue;
             const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
             const handler = keys.on_drop orelse continue;
             if (!kinds.has(keys.drops)) continue;
@@ -1412,7 +1428,7 @@ pub const Frame = struct {
         var index = area.stop;
         while (index != none) : (index = stops[index].outer) {
             assert(stops[index].outer == none or stops[index].outer < index);
-            const node = frame.node_of(stops[index].id) orelse continue;
+            const node = frame.node_of_stop(&stops[index]) orelse continue;
             const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
             if (keys.on_drag_out) |handler| return handler;
         }
@@ -1428,7 +1444,7 @@ pub const Frame = struct {
         while (index != none) : (index = stops[index].outer) {
             // Those around come before in the list, so this ends.
             assert(stops[index].outer == none or stops[index].outer < index);
-            const node = frame.node_of(stops[index].id) orelse continue;
+            const node = frame.node_of_stop(&stops[index]) orelse continue;
             const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
             if (keys.moves_window) return true;
         }
@@ -1444,7 +1460,7 @@ pub const Frame = struct {
         while (index != none) : (index = stops[index].outer) {
             // Those around come before in the list, so this ends.
             assert(stops[index].outer == none or stops[index].outer < index);
-            const node = frame.node_of(stops[index].id) orelse continue;
+            const node = frame.node_of_stop(&stops[index]) orelse continue;
             const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
             const handler = keys.on_other_press orelse continue;
             if (!keys.presses.has(button)) continue;
@@ -1516,7 +1532,8 @@ pub const Frame = struct {
         const nodes = frame.tree.nodes;
         var walk: Walk = .{ .tree = &frame.tree, .root = frame.tree.views[slot].root };
         while (walk.next()) |node| {
-            if (nodes.items(.owner)[node] != slot) continue;
+            walk.skips = nodes.items(.mounted)[node] != none;
+            assert(nodes.items(.owner)[node] == slot);
             if (nodes.items(.key)[node] == id.key) return frame.bounds_of(node);
         }
         return null;

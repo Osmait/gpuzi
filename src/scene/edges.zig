@@ -3,10 +3,12 @@
 //! and `strips.zig` for what an app draws.
 
 const std = @import("std");
+const stdx = @import("stdx");
 const path = @import("svg_path.zig");
 const Matrix = path.Matrix;
 const Point = path.Point;
 const Straight = @import("straight.zig").Straight;
+const assert = stdx.assert;
 
 /// How an open line ends.
 pub const Cap = enum(u32) { butt, round, square };
@@ -56,6 +58,9 @@ pub fn Edges(comptime Sink: type) type {
         before: Matrix = .{},
         /// How far an edge may be from the curve that it stands for, as the sink measures.
         tolerance: f32,
+        /// The sink shows nothing before zero nor after this, so dashes out of there are passed
+        /// over. Null when all of them are wanted.
+        seen: ?Point = null,
 
         const Self = @This();
 
@@ -147,6 +152,63 @@ pub fn Edges(comptime Sink: type) type {
             cuts_left: u32 = cuts_max,
 
             const Start = struct { at: Point, side: Point, length: f32, is_opening: bool };
+
+            /// A straight piece that is cut into dashes. A long one needs more bits than a point
+            /// has, or its dashes would be somewhere else.
+            const Way = struct {
+                from: Point,
+                to: Point,
+                length: f64,
+                /// How much is left of it where it comes into sight, and where it goes out.
+                left_near: f64,
+                left_far: f64,
+
+                fn of(stroke: *const Stroke, from: Point, to: Point) Way {
+                    const length = std.math.hypot(@as(f64, to.x) - from.x, @as(f64, to.y) - from.y);
+                    const part = stroke.seen_part(from, to);
+                    return .{
+                        .from = from,
+                        .to = to,
+                        .length = length,
+                        .left_near = length * (1 - part[0]),
+                        .left_far = length * (1 - part[1]),
+                    };
+                }
+
+                fn point(way: *const Way, left: f64) Point {
+                    if (left == 0) return way.to;
+                    const part = left / way.length;
+                    return .{
+                        .x = @floatCast(way.to.x + (@as(f64, way.from.x) - way.to.x) * part),
+                        .y = @floatCast(way.to.y + (@as(f64, way.from.y) - way.to.y) * part),
+                    };
+                }
+            };
+
+            /// From where to where something of a piece may be seen, from 0 to 1. Both are 1 when
+            /// nothing is.
+            fn seen_part(stroke: *const Stroke, from: Point, to: Point) [2]f64 {
+                const seen = stroke.edges.seen orelse return .{ 0, 1 };
+                // As far as the corner of a square end, and a pixel for what is rounded.
+                const reach = stroke.half * stroke.stretch * std.math.sqrt2 + 1;
+                const a = stroke.edges.matrix.apply(from);
+                const b = stroke.edges.matrix.apply(to);
+                var part = [2]f64{ 0, 1 };
+                for ([_][3]f64{ .{ a.x, b.x, seen.x }, .{ a.y, b.y, seen.y } }) |axis| {
+                    const first, const last, const size = axis;
+                    const low = -reach - first;
+                    const high = size + reach - first;
+                    if (first == last) {
+                        if (low > 0 or high < 0) return .{ 1, 1 };
+                        continue;
+                    }
+                    const one = low / (last - first);
+                    const other = high / (last - first);
+                    part[0] = @max(part[0], @min(one, other));
+                    part[1] = @min(part[1], @max(one, other));
+                }
+                return if (part[0] < part[1]) part else .{ 1, 1 };
+            }
 
             fn run(stroke: *Stroke, outline: []const u32) void {
                 var cursor: Cursor = .{ .words = outline };
@@ -246,18 +308,50 @@ pub fn Edges(comptime Sink: type) type {
                     .y = (to.x - from.x) / length * half,
                 };
                 if (stroke.shape.dashes.len == 0) return stroke.box(to, side, length, join);
-                var left = length;
+                stroke.dashed(.of(stroke, from, to), side, join);
+            }
+
+            fn dashed(stroke: *Stroke, way: Way, side: Point, join: Join) void {
+                var left = stroke.pass_over(&way, way.length);
                 while (left > 0) {
-                    while (stroke.dash_left <= 0 and stroke.cuts_left > 0) stroke.next_dash(side);
-                    if (stroke.cuts_left == 0) return stroke.box(to, side, left, join);
-                    const step = @min(left, stroke.dash_left);
-                    left -= step;
+                    while (stroke.dash_left <= 0 and stroke.cuts_left > 0) {
+                        stroke.next_dash(side);
+                        left = stroke.pass_over(&way, left);
+                    }
+                    if (stroke.cuts_left == 0) {
+                        return stroke.box(way.to, side, @floatCast(left), join);
+                    }
+                    const step: f32 = @floatCast(@min(left, @as(f64, stroke.dash_left)));
+                    left = if (left <= stroke.dash_left) 0 else left - step;
                     stroke.dash_left -= step;
-                    const next = if (left == 0) to else path.between(to, from, left / length);
+                    const next = way.point(left);
                     if (stroke.dash % 2 == 0) {
                         stroke.box(next, side, step, join);
                     } else stroke.at = next;
                 }
+            }
+
+            /// Goes on by whole rounds of dashes where nobody sees them, which leaves the dashes
+            /// as they were. Only between two of them, so what is left out is closed by itself.
+            /// Returns how much is left of the piece, which is never nothing.
+            fn pass_over(stroke: *Stroke, way: *const Way, left: f64) f64 {
+                assert(left > 0);
+                // Without more cuts it is one line until its end.
+                if (stroke.cuts_left == 0 or stroke.dash % 2 == 0) return left;
+                assert(stroke.first == null);
+                const goal = if (left > way.left_near)
+                    way.left_near
+                else if (left <= way.left_far) 0 else return left;
+                var round: f64 = 0;
+                for (stroke.shape.dashes) |dash| round += @as(f32, @bitCast(dash));
+                // So long that its numbers do not tell one dash from the next.
+                if (way.length * std.math.floatEps(f64) * 1_024 > round) return left;
+                const rounds = @ceil((left - goal) / round) - 1;
+                if (rounds < 1) return left;
+                const rest = left - rounds * round;
+                if (rest <= 0) return left;
+                stroke.at = way.point(rest);
+                return rest;
             }
 
             /// The dashes with even numbers are drawn, and the others are the room between them.

@@ -348,10 +348,10 @@ const Letter = struct {
 
 fn clip_of(shape: *const scene.Primitive, scale: f32) scene.Clip {
     return .{
-        .left = shape.clip.left * scale,
-        .top = shape.clip.top * scale,
-        .right = shape.clip.right * scale,
-        .bottom = shape.clip.bottom * scale,
+        .left = @round(shape.clip.left * scale),
+        .top = @round(shape.clip.top * scale),
+        .right = @round(shape.clip.right * scale),
+        .bottom = @round(shape.clip.bottom * scale),
     };
 }
 

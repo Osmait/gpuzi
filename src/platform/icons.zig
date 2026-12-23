@@ -2,6 +2,9 @@
 //!
 //! The index of each theme is read once, while starting: the theme that the app names, the themes
 //! it inherits, and hicolor last. Then looking for an icon only asks whether files exist.
+//!
+//! What was not found is remembered until one of the folders of the themes changes. The
+//! specification asks whoever installs an icon to touch the folder of its theme.
 
 const std = @import("std");
 const stdx = @import("stdx");
@@ -23,6 +26,9 @@ pub const IconFinder = struct {
     theme_count: u32 = 0,
     directories: []Directory,
     directory_count: u32 = 0,
+    /// Which icons are not there. Each one says its name, its size and how the folders were then,
+    /// all in one number, so that several threads may look for icons at once.
+    missing: []std.atomic.Value(u64),
 
     pub const Options = struct {
         /// The theme of the desktop, such as "breeze" or "Adwaita".
@@ -47,6 +53,8 @@ pub const IconFinder = struct {
     /// The one asked for, those it inherits from, and hicolor.
     const themes_max = 16;
     const names_size = 256 * 1024;
+    /// A power of two. Two that need the same place are looked for again each time.
+    const missing_max = 1024;
 
     /// Of an icon, in points, and of how many pixels each point has. A theme is a file of somebody
     /// else, and beyond these the arithmetic of the sizes would overflow.
@@ -56,6 +64,13 @@ pub const IconFinder = struct {
     const Text = struct { start: u32, len: u32 };
 
     const Theme = struct { name: Text, first: u32, count: u32 };
+
+    /// Where themes are now, and when their folders changed.
+    const Places = struct {
+        stamp: u64,
+        /// A bit for each base that has the folder of the theme.
+        bases: [themes_max]u16,
+    };
 
     const Directory = struct {
         name: Text,
@@ -102,9 +117,16 @@ pub const IconFinder = struct {
         errdefer allocator.free(names);
         const directories = try allocator.alloc(Directory, options.directories_max);
         errdefer allocator.free(directories);
+        const missing = try allocator.alloc(std.atomic.Value(u64), missing_max);
+        errdefer allocator.free(missing);
+        @memset(missing, .init(0));
         const index = try allocator.alloc(u8, options.index_bytes_max);
         defer allocator.free(index);
-        var finder: IconFinder = .{ .names = names, .directories = directories };
+        var finder: IconFinder = .{
+            .names = names,
+            .directories = directories,
+            .missing = missing,
+        };
         if (options.bases) |bases| {
             for (bases) |base| finder.add_base(base);
         } else {
@@ -121,6 +143,7 @@ pub const IconFinder = struct {
     }
 
     pub fn deinit(finder: *IconFinder, allocator: std.mem.Allocator) void {
+        allocator.free(finder.missing);
         allocator.free(finder.directories);
         allocator.free(finder.names);
         finder.* = undefined;
@@ -165,8 +188,18 @@ pub const IconFinder = struct {
         // An icon of a desktop file may be the path of a file.
         if (name[0] == '/') return existing(path, &.{name});
         if (std.mem.indexOfScalar(u8, name, '/') != null) return null;
-        for (finder.themes[0..finder.theme_count]) |theme| {
-            if (finder.find_in(theme, name, size, scale, endings, path)) |found| return found;
+        const places = finder.look_at_places(path);
+        var hash: std.hash.Wyhash = .init(places.stamp);
+        hash.update(name);
+        hash.update(std.mem.asBytes(&[_]u64{ size, scale, endings.len }));
+        // Zero is of an empty place.
+        const asked = hash.final() | 1;
+        const missing = &finder.missing[asked >> 32 & (missing_max - 1)];
+        if (missing.load(.monotonic) == asked) return null;
+        const wanted: Wanted = .{ .name = name, .size = size, .scale = scale, .endings = endings };
+        for (finder.themes[0..finder.theme_count], 0..) |theme, position| {
+            const bases = places.bases[position];
+            if (finder.find_in(theme, bases, &wanted, path)) |found| return found;
         }
         for (finder.bases[0..finder.base_count]) |base| {
             for (endings) |ending| {
@@ -174,49 +207,75 @@ pub const IconFinder = struct {
                 if (existing(path, &parts)) |found| return found;
             }
         }
+        missing.store(asked, .monotonic);
         return null;
     }
+
+    fn look_at_places(finder: *const IconFinder, path: *Path) Places {
+        var hash: std.hash.Wyhash = .init(0);
+        var places: Places = .{ .stamp = 0, .bases = @splat(0) };
+        for (finder.bases[0..finder.base_count], 0..) |base, base_index| {
+            const base_text = finder.text(base);
+            const base_time = changed_at(path, &.{base_text}) orelse continue;
+            hash.update(std.mem.asBytes(&[_]i128{ base_index, base_time }));
+            for (finder.themes[0..finder.theme_count], 0..) |theme, position| {
+                const parts = [_][]const u8{ base_text, "/", finder.text(theme.name) };
+                const time = changed_at(path, &parts) orelse continue;
+                hash.update(std.mem.asBytes(&[_]i128{ position, time }));
+                places.bases[position] |= @as(u16, 1) << @intCast(base_index);
+            }
+        }
+        places.stamp = hash.final();
+        return places;
+    }
+
+    const Wanted = struct {
+        name: []const u8,
+        size: u32,
+        scale: u32,
+        endings: []const []const u8,
+    };
 
     /// Of the spec, `LookupIcon`: a directory of that size, else the one of the nearest size.
     fn find_in(
         finder: *const IconFinder,
         theme: Theme,
-        name: []const u8,
-        size: u32,
-        scale: u32,
-        endings: []const []const u8,
+        bases: u16,
+        wanted: *const Wanted,
         path: *Path,
     ) ?[:0]const u8 {
+        if (bases == 0) return null;
         const directories = finder.directories[theme.first..][0..theme.count];
         for (directories) |directory| {
-            if (!directory.matches(size, scale)) continue;
-            if (finder.in_bases(theme, directory, name, endings, path)) |found| return found;
+            if (!directory.matches(wanted.size, wanted.scale)) continue;
+            if (finder.in_bases(theme, bases, directory, wanted, path)) |found| return found;
         }
         var nearest: ?Directory = null;
         var distance_min: u32 = std.math.maxInt(u32);
         for (directories) |directory| {
-            const distance = directory.distance(size, scale);
+            const distance = directory.distance(wanted.size, wanted.scale);
             if (distance >= distance_min) continue;
-            if (finder.in_bases(theme, directory, name, endings, path) == null) continue;
+            if (finder.in_bases(theme, bases, directory, wanted, path) == null) continue;
             nearest = directory;
             distance_min = distance;
         }
-        return finder.in_bases(theme, nearest orelse return null, name, endings, path);
+        return finder.in_bases(theme, bases, nearest orelse return null, wanted, path);
     }
 
     fn in_bases(
         finder: *const IconFinder,
         theme: Theme,
+        bases: u16,
         directory: Directory,
-        name: []const u8,
-        endings: []const []const u8,
+        wanted: *const Wanted,
         path: *Path,
     ) ?[:0]const u8 {
-        for (finder.bases[0..finder.base_count]) |base| {
-            for (endings) |ending| {
+        for (finder.bases[0..finder.base_count], 0..) |base, base_index| {
+            if (bases >> @intCast(base_index) & 1 == 0) continue;
+            for (wanted.endings) |ending| {
                 const parts = [_][]const u8{
                     finder.text(base),           "/", finder.text(theme.name), "/",
-                    finder.text(directory.name), "/", name,                    ending,
+                    finder.text(directory.name), "/", wanted.name,             ending,
                 };
                 if (existing(path, &parts)) |found| return found;
             }
@@ -288,7 +347,8 @@ pub const IconFinder = struct {
 
     /// The directories in the order of `Directories`, which is the order of the search.
     fn parse(finder: *IconFinder, position: u32, bytes: []const u8) Error!void {
-        const header = section(bytes, "Icon Theme") orelse return;
+        var sections: Sections = .{ .bytes = bytes };
+        const header = sections.find("Icon Theme") orelse return;
         var lists = [_][]const u8{
             value(header, "Directories") orelse "",
             value(header, "ScaledDirectories") orelse "",
@@ -297,7 +357,7 @@ pub const IconFinder = struct {
             var names = std.mem.tokenizeScalar(u8, list, ',');
             while (names.next()) |raw| {
                 const name = std.mem.trim(u8, raw, " \t");
-                const keys = section(bytes, name) orelse continue;
+                const keys = sections.find(name) orelse continue;
                 try finder.add_directory(position, name, keys);
             }
         }
@@ -346,6 +406,21 @@ pub const IconFinder = struct {
 
     fn text(finder: *const IconFinder, kept: Text) []const u8 {
         return finder.names[kept.start..][0..kept.len];
+    }
+};
+
+/// Finds the sections of a file. The index of a theme has as many as directories, nearly always in
+/// the order in which it lists them, so each one is looked for from where the last one ended.
+const Sections = struct {
+    bytes: []const u8,
+    at: u32 = 0,
+
+    fn find(sections: *Sections, name: []const u8) ?[]const u8 {
+        const lines = section(sections.bytes[sections.at..], name) orelse
+            section(sections.bytes, name) orelse return null;
+        const start = @intFromPtr(lines.ptr) - @intFromPtr(sections.bytes.ptr);
+        sections.at = @intCast(start + lines.len);
+        return lines;
     }
 };
 
@@ -401,6 +476,16 @@ fn join(path: *Path, parts: []const []const u8) ?[:0]const u8 {
 fn existing(path: *Path, parts: []const []const u8) ?[:0]const u8 {
     const joined = join(path, parts) orelse return null;
     return if (std.c.access(joined, std.c.R_OK) == 0) joined else null;
+}
+
+/// When a folder last got something new or lost something. Null when it is not there.
+fn changed_at(path: *Path, parts: []const []const u8) ?i128 {
+    const linux = std.os.linux;
+    const joined = join(path, parts) orelse return null;
+    var found: linux.Statx = undefined;
+    const wanted: linux.STATX = .{ .MTIME = true };
+    if (std.c.statx(std.c.AT.FDCWD, joined, 0, wanted, &found) != 0) return null;
+    return @as(i128, found.mtime.sec) * std.time.ns_per_s + found.mtime.nsec;
 }
 
 /// All of the file, which has to fit in `buffer`.
@@ -643,4 +728,35 @@ test "icons: a file is read whole, or said to be too large" {
     var buffer: [12]u8 = undefined;
     try std.testing.expectEqualStrings("twelve bytes", try read_file(whole, &buffer));
     try std.testing.expectError(error.TooLarge, read_file(whole, buffer[0..11]));
+}
+
+test "icons: one that is missing is looked for once, until a folder of a theme changes" {
+    var tree: Tree = try .init();
+    defer tree.directory.cleanup();
+    try tree.write("mine/index.theme", mine);
+    try tree.write("mine/16x16/apps/other.png", "png");
+    var finder = try test_finder(&tree, 64);
+    defer finder.deinit(std.testing.allocator);
+    try std.testing.expectEqual(null, tree.found(&finder, "late", 16, 1));
+    // Whoever puts it there without touching the folder of the theme is not seen.
+    try tree.write("mine/16x16/apps/late.png", "png");
+    try std.testing.expectEqual(null, tree.found(&finder, "late", 16, 1));
+    // Another size is another question.
+    try std.testing.expect(tree.found(&finder, "late", 17, 1) != null);
+    try tree.write("mine/icon-theme.cache", "");
+    const found = tree.found(&finder, "late", 16, 1).?;
+    try std.testing.expectEqualStrings("/mine/16x16/apps/late.png", found);
+    // The same for a loose one.
+    try std.testing.expectEqual(null, tree.found(&finder, "loose", 16, 1));
+    try tree.write("loose.png", "png");
+    try std.testing.expectEqualStrings("/loose.png", tree.found(&finder, "loose", 16, 1).?);
+}
+
+test "icons: the sections of an index are found in any order" {
+    var sections: Sections = .{ .bytes = "[a]\nx=1\n[b]\n[c]\nx=3\n" };
+    try std.testing.expectEqualStrings("x=1\n", sections.find("a").?);
+    try std.testing.expectEqualStrings("x=3\n", sections.find("c").?);
+    try std.testing.expectEqualStrings("", sections.find("b").?);
+    try std.testing.expectEqual(null, sections.find("d"));
+    try std.testing.expectEqualStrings("x=1\n", sections.find("a").?);
 }

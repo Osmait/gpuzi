@@ -6,6 +6,8 @@ const core = @import("core");
 const scene = @import("scene");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
+const gpu = @import("gpu");
+const Drawings = @import("drawings.zig").Drawings;
 const expect_equal = std.testing.expectEqual;
 
 const Page = struct {
@@ -149,4 +151,139 @@ test "drawings: with little room the ones that leave come back, and a huge one i
     try app.run(ui.view(), &.{.{ .time_ns = app.queue.time_last_ns + 1 }});
     try expect_equal(strips, count_strips(app.shown()));
     try expect_equal(0, ui.drawings.refused_count);
+}
+
+/// Paints without a window, where the test says how much a frame may bring.
+const Bench = struct {
+    drawings: Drawings,
+    glyphs: gpu.Glyphs,
+    target: scene.Scene,
+    staging: []u8,
+    words: []u32,
+    /// Something of the last frame has to wait for another one.
+    waits: bool = false,
+
+    fn init(limits: gpu.Glyphs.Limits, kept: Drawings.Limits) !Bench {
+        const allocator = std.testing.allocator;
+        var drawings: Drawings = try .init(allocator, kept);
+        errdefer drawings.deinit(allocator);
+        var glyphs: gpu.Glyphs = try .init(allocator, limits);
+        errdefer glyphs.deinit(allocator);
+        var target: scene.Scene = try .init(allocator, 32_768);
+        errdefer target.deinit(allocator);
+        const staging = try allocator.alloc(u8, limits.upload_bytes);
+        errdefer allocator.free(staging);
+        return .{
+            .drawings = drawings,
+            .glyphs = glyphs,
+            .target = target,
+            .staging = staging,
+            .words = try allocator.alloc(u32, 32 * 1_024),
+        };
+    }
+
+    fn deinit(bench: *Bench) void {
+        const allocator = std.testing.allocator;
+        bench.drawings.deinit(allocator);
+        bench.glyphs.deinit(allocator);
+        bench.target.deinit(allocator);
+        allocator.free(bench.staging);
+        allocator.free(bench.words);
+    }
+
+    /// Slanted lines that start in each of these places. Returns how many strips there are.
+    fn frame(bench: *Bench, starts: []const f32, is_full: bool) !u32 {
+        bench.target.clear();
+        bench.glyphs.start_frame(0, bench.staging);
+        defer {
+            bench.glyphs.submitted(0);
+            bench.glyphs.rendered(0);
+        }
+        var writer: scene.drawing.Writer = .{ .words = bench.words };
+        for (starts) |start| {
+            try writer.move(.{ start, 1 });
+            try writer.line(.{ start + 20, 30 });
+            try writer.paint(.{ .line = .{ .color = .{ .red = 9, .green = 9, .blue = 9 } } });
+        }
+        writer.finish();
+        const place: Drawings.Place = .{
+            .corner = .{ 0, 0 },
+            .width = 200,
+            .height = 40,
+            .clip = .everywhere,
+            .opacity = 1,
+            .before = .{},
+            .scale = 1,
+        };
+        const shapes: scene.drawing.Shapes = .{ .words = bench.words[0..writer.count] };
+        bench.drawings.paint(shapes, place, is_full, &bench.glyphs, &bench.target) catch |failure| {
+            try expect_equal(error.UploadsFull, failure);
+            bench.waits = true;
+            return bench.target.count;
+        };
+        bench.waits = false;
+        return bench.target.count;
+    }
+};
+
+test "drawings: one that never fits is worked out once, and again only when it changes" {
+    var bench: Bench = try .init(.smallest, .smallest);
+    defer bench.deinit();
+    for (1..4) |times| {
+        try expect_equal(0, try bench.frame(&.{5}, false));
+        try expect_equal(1, bench.drawings.drawn_count);
+        try expect_equal(times, bench.drawings.refused_count);
+        try expect_equal(false, bench.waits);
+    }
+    try expect_equal(0, try bench.frame(&.{6}, false));
+    try expect_equal(2, bench.drawings.drawn_count);
+}
+
+test "drawings: when a frame can bring no more pixels, those that are there are painted" {
+    var bench: Bench = try .init(.{ .uploads_max = 1 }, .smallest);
+    defer bench.deinit();
+    const strips = try bench.frame(&.{5}, false);
+    try std.testing.expect(strips > 0);
+    // The first two are new, and there is only room for one of them.
+    const both = try bench.frame(&.{ 40, 80, 5 }, false);
+    try expect_equal(true, bench.waits);
+    try std.testing.expect(both > strips);
+    // Something else used all of the frame before.
+    const drawn_before = bench.drawings.drawn_count;
+    try expect_equal(strips, try bench.frame(&.{ 120, 5 }, true));
+    try expect_equal(true, bench.waits);
+    // What cannot be shown is not worked out either.
+    try expect_equal(drawn_before, bench.drawings.drawn_count);
+    try std.testing.expect(try bench.frame(&.{ 120, 5 }, false) > strips);
+    try expect_equal(false, bench.waits);
+}
+
+test "drawings: a thousand shapes that do not change are worked out once" {
+    var bench: Bench = try .init(.{}, .{});
+    defer bench.deinit();
+    var starts: [1_000]f32 = undefined;
+    for (&starts, 0..) |*start, index| start.* = @as(f32, @floatFromInt(index)) * 0.15;
+    // The first frames may not have room for the pixels of all of them.
+    for (0..20) |_| {
+        _ = try bench.frame(&starts, false);
+        if (!bench.waits) break;
+    }
+    const strips = bench.target.count;
+    const drawn_count = bench.drawings.drawn_count;
+    try std.testing.expect(drawn_count >= starts.len);
+    for (0..5) |_| {
+        try expect_equal(strips, try bench.frame(&starts, false));
+        try expect_equal(false, bench.waits);
+        try expect_equal(drawn_count, bench.drawings.drawn_count);
+    }
+}
+
+test "drawings: one that moves does not make the others be worked out again" {
+    var bench: Bench = try .init(.{}, .smallest);
+    defer bench.deinit();
+    for (0..300) |step| {
+        const moving = 60 + @as(f32, @floatFromInt(step)) * 0.25;
+        try std.testing.expect(try bench.frame(&.{ 5, 20, 40, moving }, false) > 0);
+        try expect_equal(3 + step + 1, bench.drawings.drawn_count);
+    }
 }

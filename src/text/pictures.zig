@@ -12,6 +12,9 @@ pub const Source = struct {
     width: u32,
     height: u32,
     order: enum { bgra, rgba } = .bgra,
+    /// How much of the picture it has, when its last row and column are only a part of a pixel, as
+    /// in a copy that was made smaller. Null for all of it.
+    reach: ?[2]f32 = null,
 };
 
 /// Red, green, blue and alpha, also with the colors multiplied, and no empty bytes between rows.
@@ -38,11 +41,13 @@ pub fn resize(source: Source, target: Target) void {
         .{ .x = 0, .y = 0, .width = target.width, .height = target.height };
     assert(part.x + part.width <= target.width and part.y + part.height <= target.height);
     assert(target.pixels.len >= part.width * part.height * 4);
+    const reach = source.reach orelse
+        .{ @as(f32, @floatFromInt(source.width)), @as(f32, @floatFromInt(source.height)) };
     for (0..part.height) |row| {
-        const vertical = covered(part.y + @as(u32, @intCast(row)), target.height, source.height);
+        const vertical = covered(part.y + @as(u32, @intCast(row)), target.height, reach[1]);
         for (0..part.width) |column| {
             const across = part.x + @as(u32, @intCast(column));
-            const horizontal = covered(across, target.width, source.width);
+            const horizontal = covered(across, target.width, reach[0]);
             const color = average(source, vertical, horizontal);
             const bytes = switch (source.order) {
                 .bgra => reordered(color),
@@ -56,11 +61,10 @@ pub fn resize(source: Source, target: Target) void {
 /// Part of a row or of a column, in pixels of the source.
 const Span = struct { from: f32, to: f32 };
 
-fn covered(index: u32, count_target: u32, count_source: u32) Span {
-    const end: f32 = @floatFromInt(count_source);
+fn covered(index: u32, count_target: u32, end: f32) Span {
     const step = end / @as(f32, @floatFromInt(count_target));
     const from = @as(f32, @floatFromInt(index)) * step;
-    if (count_target <= count_source) return .{ .from = from, .to = @min(from + step, end) };
+    if (step >= 1) return .{ .from = from, .to = @min(from + step, end) };
     const middle = from + step / 2;
     return .{ .from = @max(middle - 0.5, 0), .to = @min(middle + 0.5, end) };
 }

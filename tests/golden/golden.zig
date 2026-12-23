@@ -18,6 +18,7 @@ const notes_case = @import("notes_case.zig");
 const chat_case = @import("chat_case.zig");
 const inspector_case = @import("inspector_case.zig");
 const image_cases = @import("image_cases.zig");
+const edge_cases = @import("edge_cases.zig");
 const path_cases = @import("path_cases.zig");
 const photo_cases = @import("photo_cases.zig");
 const menu_cases = @import("menu_cases.zig");
@@ -73,6 +74,7 @@ pub fn main(init: std.process.Init) !void {
             "golden.decoded_images",
             "golden.svg",
             "golden.paths",
+            "golden.edges",
             "golden.photos",
             "golden.photos_round_and_larger",
             "golden.gallery",
@@ -163,7 +165,7 @@ fn draw_all(
         failures += @intFromBool(!try album.take(arguments.command, case.name, pixels));
     }
     const written = glyph_cases.all ++ text_cases.all ++ control_cases.all ++ menu_cases.all;
-    const drawn = image_cases.all ++ path_cases.all ++ photo_cases.all;
+    const drawn = image_cases.all ++ edge_cases.all ++ path_cases.all ++ photo_cases.all;
     for (written ++ drawn) |case| {
         content.clear();
         _ = offscreen.start();

@@ -465,3 +465,21 @@ test "controls: what floats closes when the window loses the focus" {
     try expect_equal(null, select_state(&case).list);
     try expect_equal(0, select_state(&case).chosen);
 }
+
+test "controls: a slider without a length is drawn, and nothing moves it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const slider = case.page_state().slider;
+    {
+        var lease = case.ui.store.lease(slider).?;
+        defer lease.release();
+        lease.value.state.value = 0;
+        lease.value.state.max = 0;
+    }
+    // Down to the slider, which is after four others.
+    for (0..5) |_| try case.run(&.{key("tab")});
+    try case.run(&.{ key("right"), key("page_up"), key("end"), key("home") });
+    try expect_equal(slider.handle, case.ui.frame_of(0).focus.current.?.view);
+    try expect_equal(0, case.ui.store.read(slider).?.state.value);
+    try std.testing.expect(case.ui.frame_of(0).scene.items().len > 0);
+}

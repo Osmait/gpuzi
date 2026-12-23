@@ -64,6 +64,8 @@ pub const Glyphs = struct {
     /// Lent by the target for the frame being built. The GPU reads it, so nobody reads it here.
     staging: []u8 = &.{},
     staging_used: u32 = 0,
+    /// How much of it images took.
+    images_used: u32 = 0,
     limits: Limits,
     /// No other one of this program has it, not even one that takes its place in memory later. A
     /// `Use` is only good for the one that gave it.
@@ -166,12 +168,10 @@ pub const Glyphs = struct {
     ) error{ UploadsFull, AtlasFull }!Entry {
         assert(glyphs.is_building);
         const atlas = glyphs.atlas_of(kind);
-        const largest = @max(bitmap.width, bitmap.height);
-        // Too large for any frame, so asking for another one would not help.
-        if (largest > atlas.side) return error.AtlasFull;
+        // Asking for another frame would not help.
+        if (!glyphs.may_hold(kind, bitmap.width, bitmap.height)) return error.AtlasFull;
         const row_bytes = bitmap.width * kind.bytes_per_texel();
         const size = row_bytes * bitmap.height;
-        if (size > glyphs.staging.len) return error.AtlasFull;
         if (size > 0) {
             assert(bitmap.stride >= row_bytes);
             assert(bitmap.pixels.len >= bitmap.stride * (bitmap.height - 1) + row_bytes);
@@ -192,6 +192,26 @@ pub const Glyphs = struct {
         };
         if (size > 0) glyphs.upload(kind, key, entry, bitmap);
         return entry;
+    }
+
+    /// Asked before each new piece of an image, with its bytes. An image may need many frames, so a
+    /// quarter of what each one brings is left for letters and drawings. The first piece of a frame
+    /// may always come. False when it has to wait for another frame.
+    pub fn take_image_share(glyphs: *Glyphs, size: u32) bool {
+        assert(glyphs.is_building);
+        const share = glyphs.staging.len - glyphs.staging.len / 4;
+        if (glyphs.images_used > 0 and size > share -| glyphs.images_used) {
+            glyphs.lacks_staging = true;
+            return false;
+        }
+        glyphs.images_used += size;
+        return true;
+    }
+
+    /// False for what is too large for every frame, also for one with nothing else.
+    pub fn may_hold(glyphs: *const Glyphs, kind: Kind, width: u32, height: u32) bool {
+        if (@max(width, height) > glyphs.limits.side(kind)) return false;
+        return width * kind.bytes_per_texel() * height <= glyphs.staging.len;
     }
 
     fn upload(glyphs: *Glyphs, kind: Kind, key: u128, entry: Entry, bitmap: Bitmap) void {
@@ -243,6 +263,7 @@ pub const Glyphs = struct {
         glyphs.is_building = true;
         glyphs.upload_count = 0;
         glyphs.staging_used = 0;
+        glyphs.images_used = 0;
         glyphs.lacks_staging = false;
         glyphs.lacks_room = .initFill(false);
         glyphs.release();

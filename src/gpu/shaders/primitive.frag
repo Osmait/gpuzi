@@ -49,7 +49,9 @@ vec4 rectangle() {
     float distance = rounded_box(of_corner(radii, local));
     vec4 body = multiplied(color);
     if (border_width > 0.0) {
-        body = mix(multiplied(border_color), body, coverage(distance + border_width));
+        // Over the inside, as in a box with a gradient, whose border is a shape of its own.
+        vec4 line = multiplied(border_color);
+        body = mix(line + body * (1.0 - line.a), body, coverage(distance + border_width));
     }
     return body * coverage(distance);
 }

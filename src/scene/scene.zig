@@ -210,11 +210,11 @@ pub const Primitive = extern struct {
     bounds: [4]f32,
     clip: Clip,
     /// Rectangle: radius, border width and turn. Shadow: radius, blur and turn. Gradient: radius,
-    /// nothing, turn and angle. Frame: radius, the widest side and turn. Letter and picture: the
-    /// corner and the size in the atlas, in texels. Strip: the corner in the atlas, how far its
-    /// first corner is from one color to the other, and how many texels each pixel goes ahead.
-    /// Named drawing: the box inside its padding, from the corner of its bounds. Named image: the
-    /// radius of each corner, from the top left one and clockwise.
+    /// whether its edge is under a border, turn and angle. Frame: radius, the widest side and turn.
+    /// Letter and picture: the corner and the size in the atlas, in texels. Strip: the corner in
+    /// the atlas, how far its first corner is from one color to the other, and how many texels each
+    /// pixel goes ahead. Named drawing: the box inside its padding, from the corner of its bounds.
+    /// Named image: the radius of each corner, from the top left one and clockwise.
     parameters: [4]f32,
     color: Color,
     /// Gradient: the other color. Frame: left, top, right and bottom, as a part of the widest one.
@@ -228,6 +228,16 @@ pub const Primitive = extern struct {
 
     comptime {
         assert(@sizeOf(Primitive) == 64);
+    }
+
+    /// Of an upright box whose edge is seen. What turns goes over the pixels anyway, a shadow has
+    /// no edge, and what is under a border has to stay under it.
+    fn has_whole_pixels(primitive: *const Primitive) bool {
+        return switch (primitive.kind) {
+            .rectangle, .frame => primitive.parameters[2] == 0,
+            .gradient => primitive.parameters[2] == 0 and primitive.parameters[1] == 0,
+            else => false,
+        };
     }
 };
 
@@ -381,7 +391,13 @@ pub const Scene = struct {
             try scene.add(turned(.from(inner.bounds), rectangle.turn), .{
                 .bounds = corner_and_size(inner.bounds),
                 .clip = clip,
-                .parameters = .{ rounding.radius, 0, rectangle.turn, angle },
+                // The second one is not zero when its edge is hidden. No shader reads it.
+                .parameters = .{
+                    rounding.radius,
+                    if (hides) under_border else 0,
+                    rectangle.turn,
+                    angle,
+                },
                 .color = rectangle.color,
                 .border_color = to,
                 .kind = .gradient,
@@ -528,7 +544,8 @@ pub const Scene = struct {
         });
     }
 
-    /// Adds what another scene holds, `scale` times larger. The clips of this one do not cut it.
+    /// Adds what another scene holds, in the pixels of a screen that has `scale` of them for each
+    /// unit. The clips of this one do not cut it.
     pub fn add_scaled(scene: *Scene, others: []const Primitive, scale: f32) error{SceneFull}!void {
         assert(std.math.isFinite(scale));
         assert(scale > 0);
@@ -538,15 +555,13 @@ pub const Scene = struct {
             // A glyph has to be drawn again at its new size, not made larger.
             assert(@backingInt(other.kind) < @backingInt(Kind.letter));
             primitive.* = other;
-            for (&primitive.bounds) |*length| length.* *= scale;
+            primitive.bounds = if (other.has_whole_pixels())
+                edges_in_pixels(other.bounds, scale)
+            else
+                @as(@Vector(4, f32), other.bounds) * @as(@Vector(4, f32), @splat(scale));
             // The last two are a turn and nothing, which do not grow.
             for (primitive.parameters[0..2]) |*length| length.* *= scale;
-            primitive.clip = .{
-                .left = other.clip.left * scale,
-                .top = other.clip.top * scale,
-                .right = other.clip.right * scale,
-                .bottom = other.clip.bottom * scale,
-            };
+            primitive.clip = clip_in_pixels(other.clip, scale);
         }
         scene.count += @intCast(others.len);
     }
@@ -623,6 +638,31 @@ fn under(rectangle: Rectangle, sides: Sides) Rectangle {
     return result;
 }
 
+const under_border: f32 = 1;
+
+/// A corner and a size, with each edge on the closest whole pixel. Two boxes that touch have the
+/// same edge there, so nothing is seen between them. A thin one never disappears (ADR 0092).
+pub fn edges_in_pixels(bounds: [4]f32, scale: f32) [4]f32 {
+    var result: [4]f32 = undefined;
+    for (0..2) |axis| {
+        const from = @round(bounds[axis] * scale);
+        const to = @round((bounds[axis] + bounds[axis + 2]) * scale);
+        result[axis] = from;
+        result[axis + 2] = @max(to - from, 1);
+    }
+    return result;
+}
+
+/// A clip ends where the box that it is of does.
+pub fn clip_in_pixels(clip: Clip, scale: f32) Clip {
+    return .{
+        .left = @round(clip.left * scale),
+        .top = @round(clip.top * scale),
+        .right = @round(clip.right * scale),
+        .bottom = @round(clip.bottom * scale),
+    };
+}
+
 fn corner_and_size(rect: Rect) [4]f32 {
     return .{ rect.x, rect.y, rect.width, rect.height };
 }
@@ -667,13 +707,68 @@ test "scene: what another one holds is added larger, whole or not at all" {
     try second.add_rectangle(square(0, 0, 1));
     try second.add_scaled(first.items(), 1.5);
     const added = second.items()[1];
-    try std.testing.expectEqual([4]f32{ 1.5, 3, 4.5, 6 }, added.bounds);
+    try std.testing.expectEqual([4]f32{ 2, 3, 4, 6 }, added.bounds);
     try std.testing.expectEqual([4]f32{ 3, 1.5, 0, 0 }, added.parameters);
-    const clip: Clip = .{ .left = 0, .top = 1.5, .right = 15, .bottom = 16.5 };
+    const clip: Clip = .{ .left = 0, .top = 2, .right = 15, .bottom = 17 };
     try std.testing.expectEqual(clip, added.clip);
     try second.add_scaled(first.items(), 1);
     try std.testing.expectError(error.SceneFull, second.add_scaled(first.items(), 1));
     try std.testing.expectEqual(3, second.items().len);
+}
+
+test "scene: boxes that touch have the same edge in pixels, and their clips too" {
+    const rows_count = 40;
+    var units: Scene = try .init(std.testing.allocator, rows_count);
+    defer units.deinit(std.testing.allocator);
+    var pixels: Scene = try .init(std.testing.allocator, rows_count);
+    defer pixels.deinit(std.testing.allocator);
+    const sides = [_]f32{ 0.3, 1, 33, 200.0 / 7.0 };
+    for ([_]f32{ 1, 1.25, 1.5, 1.75, 2, 2.4 }) |scale| for (sides) |side| {
+        units.clear();
+        pixels.clear();
+        for (0..rows_count) |index| {
+            const start = 0.4 + @as(f32, @floatFromInt(index)) * side;
+            const bounds: Rect = .{ .x = 3, .y = start, .width = 10, .height = side };
+            units.push_clip(bounds);
+            defer units.pop_clip();
+            const gradient: ?Gradient = if (index % 2 == 0) null else .{ .to = white };
+            try units.add_rectangle(.{ .bounds = bounds, .color = white, .gradient = gradient });
+        }
+        try pixels.add_scaled(units.items(), scale);
+        for (pixels.items(), 0..) |row, index| {
+            try std.testing.expectEqual(@round(row.bounds[1]), row.bounds[1]);
+            try std.testing.expect(row.bounds[3] >= 1);
+            if (side * scale < 1) continue;
+            try std.testing.expectEqual(row.bounds[1], row.clip.top);
+            try std.testing.expectEqual(row.bounds[1] + row.bounds[3], row.clip.bottom);
+            if (index == 0) continue;
+            const above = pixels.items()[index - 1].bounds;
+            try std.testing.expectEqual(above[1] + above[3], row.bounds[1]);
+        }
+    };
+}
+
+test "scene: what turns, a shadow and what is under a border keep their place between pixels" {
+    var units: Scene = try .init(std.testing.allocator, 4);
+    defer units.deinit(std.testing.allocator);
+    var pixels: Scene = try .init(std.testing.allocator, 4);
+    defer pixels.deinit(std.testing.allocator);
+    const bounds: Rect = .{ .x = 1, .y = 1, .width = 5, .height = 5 };
+    try units.add_rectangle(.{ .bounds = bounds, .color = white, .turn = 0.5 });
+    try units.add_shadow(.{ .bounds = bounds, .color = white, .blur = 3 });
+    try units.add_rectangle(.{
+        .bounds = bounds,
+        .color = white,
+        .gradient = .{ .to = white },
+        .border_width = 1,
+        .border_color = .{ .red = 0, .green = 0, .blue = 0 },
+    });
+    try pixels.add_scaled(units.items(), 1.25);
+    for (pixels.items()[0..2]) |item| {
+        try std.testing.expectEqual([4]f32{ 1.25, 1.25, 6.25, 6.25 }, item.bounds);
+    }
+    try std.testing.expectEqual([4]f32{ 1.875, 1.875, 5, 5 }, pixels.items()[2].bounds);
+    try std.testing.expectEqual([4]f32{ 1, 1, 7, 7 }, pixels.items()[3].bounds);
 }
 
 test "scene: empty, exactly full and one too many" {

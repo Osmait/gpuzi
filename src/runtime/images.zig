@@ -11,6 +11,7 @@ const gpu = @import("gpu");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const text = @import("text");
+const smaller = @import("smaller.zig");
 const assert = stdx.assert;
 const photo = scene.photo;
 const png = scene.png;
@@ -24,8 +25,6 @@ const piece_side_max = 128;
 /// A file of an SVG says its shapes in fewer bytes than what is kept of them. The rest is what
 /// programs write of themselves.
 const svg_size_factor = 16;
-/// On the screen. More is painted at this size.
-const screen_side_max = 64 * piece_side_max;
 
 /// Of an image, in the pixels of the screen.
 pub const Part = text.PicturePart;
@@ -68,6 +67,9 @@ pub const Images = struct {
     /// Of every image, one after the other, with their colors multiplied by their alpha.
     pixels: []u8,
     pixels_used: u32 = 0,
+    /// Of the large ones, at a part of their size, for their thumbnails.
+    copies: []u8,
+    copies_used: u32 = 0,
     /// Where a file is decoded.
     room: []u8,
     /// The shapes of every SVG, one after the other.
@@ -78,17 +80,22 @@ pub const Images = struct {
     file_size_max: u32,
     /// Where an SVG is drawn for the atlas, or a piece of another image.
     drawn: []u8,
+    /// Which SVG is in `drawn` as it was drawn, for the next piece of it.
+    whole: ?Whole = null,
+    /// Where a piece of an SVG is made larger. Empty without them.
+    stretched: []u8,
     drawn_side_max: u32,
     kept_side_max: u32,
     /// What the ones that move are doing, in the same places as `entries`.
     moving: []Moving,
-    /// When the first one changes of those that were painted since `take_due`.
-    due_ns: ?u64 = null,
+    /// One of those that move was painted since `take_due`.
+    has_moved: bool = false,
 
     /// None by default, so that an app without images reserves nothing.
     pub const Limits = struct {
         count_max: u32 = 0,
-        /// Of all of them, four bytes for each pixel. An SVG takes none.
+        /// Of all of them, four bytes for each pixel. An SVG takes none. A fourteenth more is
+        /// reserved for copies of the large ones, from which their thumbnails are made.
         pixels_bytes_max: u32 = 0,
         /// Of the largest PNG file, and of the largest file of one that moves. An SVG may also be
         /// larger, up to 16 times `drawings_bytes_max`.
@@ -102,12 +109,17 @@ pub const Images = struct {
         photo_pixels_max: u32 = 0,
         /// Of the shapes of every SVG together: an icon of a theme takes 1 KiB, more or less.
         drawings_bytes_max: u32 = 0,
-        /// The longest side of an SVG on the screen, in pixels. More is drawn at this size. The
-        /// other images may be as large as they want, and go in pieces to the atlas of pictures.
+        /// The longest side at which an SVG is drawn, in pixels. On the screen it may be larger,
+        /// and then it is less sharp. All images go in pieces to the atlas of pictures.
         /// That one has 1,024 pixels on each side, and a window full of photos needs more: see
         /// `pictures_side` and `upload_bytes` in the limits of the glyphs.
         drawn_side_max: u32 = 256,
     };
+
+    /// On the screen. More is painted at this size.
+    pub const side_max = 64 * piece_side_max;
+
+    const Whole = struct { image: core.Image, size: [2]u32 };
 
     pub const Error = core.ImageError;
     pub const PixelsError = core.PixelsError;
@@ -118,6 +130,9 @@ pub const Images = struct {
         /// In `pixels`, or in `drawings`, and how much of it.
         offset: u32 = 0,
         size: u32 = 0,
+        /// The same in `copies`.
+        copies_offset: u32 = 0,
+        copies_size: u32 = 0,
         kind: enum { none, pixels, drawing, moving } = .none,
         /// How many were here before.
         generation: u16 = 0,
@@ -133,6 +148,11 @@ pub const Images = struct {
         is_over: bool = false,
         /// The number of the frame before, whose pixels may still be in the atlas.
         before: u16 = 0,
+        /// Since `take_due`. It may be in several places of a window.
+        is_painted: bool = false,
+        /// Some piece of it did not arrive in time, now and the last time that it was painted.
+        lacks_pieces: bool = false,
+        waits: bool = false,
 
         fn frame(moving: *const Moving) u16 {
             return @truncate(moving.movie.frame_count);
@@ -150,6 +170,8 @@ pub const Images = struct {
         @memset(entries, .{});
         const pixels = try allocator.alloc(u8, limits.pixels_bytes_max);
         errdefer allocator.free(pixels);
+        const copies = try allocator.alloc(u8, limits.pixels_bytes_max / smaller.share);
+        errdefer allocator.free(copies);
         const room = try allocator.alloc(u8, room_size_max(limits));
         errdefer allocator.free(room);
         const side = if (limits.count_max == 0) 0 else limits.drawn_side_max;
@@ -162,16 +184,21 @@ pub const Images = struct {
         errdefer allocator.free(moving);
         const drawings = try allocator.alloc(u32, limits.drawings_bytes_max / 4);
         errdefer allocator.free(drawings);
+        const stretched_side: u32 = if (drawings.len == 0) 0 else piece_side;
+        const stretched = try allocator.alloc(u8, stretched_side * stretched_side * 4);
+        errdefer allocator.free(stretched);
         const drawing_side = if (drawings.len == 0) 0 else side;
         const drawing_room = try allocator.alloc(u32, svg.room_size(drawing_side));
         return .{
             .entries = entries,
             .pixels = pixels,
+            .copies = copies,
             .room = room,
             .drawings = drawings,
             .drawing_room = drawing_room,
             .file_size_max = limits.file_bytes_max,
             .drawn = drawn,
+            .stretched = stretched,
             .drawn_side_max = limits.drawn_side_max,
             .kept_side_max = limits.kept_side_max,
             .moving = moving,
@@ -182,8 +209,10 @@ pub const Images = struct {
         allocator.free(images.moving);
         allocator.free(images.drawing_room);
         allocator.free(images.drawings);
+        allocator.free(images.stretched);
         allocator.free(images.drawn);
         allocator.free(images.room);
+        allocator.free(images.copies);
         allocator.free(images.pixels);
         allocator.free(images.entries);
         images.* = undefined;
@@ -241,12 +270,17 @@ pub const Images = struct {
             .none => unreachable,
             .pixels, .moving => {
                 const rest = images.pixels[end..images.pixels_used];
-                std.mem.copyForwards(u8, images.pixels[gone.offset..][0..rest.len], rest);
+                @memmove(images.pixels[gone.offset..][0..rest.len], rest);
                 images.pixels_used -= gone.size;
+                const copies_end = gone.copies_offset + gone.copies_size;
+                const others = images.copies[copies_end..images.copies_used];
+                const free = images.copies[gone.copies_offset..][0..others.len];
+                @memmove(free, others);
+                images.copies_used -= gone.copies_size;
             },
             .drawing => {
                 const rest = images.drawings[end..images.drawings_used];
-                std.mem.copyForwards(u32, images.drawings[gone.offset..][0..rest.len], rest);
+                @memmove(images.drawings[gone.offset..][0..rest.len], rest);
                 images.drawings_used -= gone.size;
             },
         }
@@ -254,6 +288,7 @@ pub const Images = struct {
             const is_drawing = other.kind == .drawing;
             if (other.kind == .none or is_drawing != (gone.kind == .drawing)) continue;
             if (other.offset > gone.offset) other.offset -= gone.size;
+            if (other.copies_offset > gone.copies_offset) other.copies_offset -= gone.copies_size;
         }
         return true;
     }
@@ -284,13 +319,19 @@ pub const Images = struct {
             if (moving) |movie| return images.load_moving(bytes, movie);
             return images.load_photo(bytes);
         }
-        return if (svg.is_likely(bytes)) images.load_svg(bytes) else images.load_png(bytes);
+        if (!svg.is_likely(bytes)) return error.NotAnImage;
+        return images.load_svg(bytes);
     }
 
     fn load_photo(images: *Images, bytes: []const u8) Error!core.Image {
         const header = photo.read_header(bytes) catch |failure| return known(failure);
         const slot = images.free_slot() orelse return error.ImagesFull;
-        const reduction = header.reduction_for(images.kept_side_max) orelse return error.TooLarge;
+        const is_png = header.kind == .png;
+        if (is_png and bytes.len > images.file_size_max) return error.ImagesFull;
+        const reduction = if (is_png)
+            .none
+        else
+            header.reduction_for(images.kept_side_max) orelse return error.TooLarge;
         const size = header.pixels_size(reduction);
         if (size > images.pixels.len - images.pixels_used) return error.ImagesFull;
         const room_size = header.room_size(reduction);
@@ -348,8 +389,18 @@ pub const Images = struct {
 
     /// When the images that were painted since the last time want to be painted again.
     pub fn take_due(images: *Images) ?u64 {
-        defer images.due_ns = null;
-        return images.due_ns;
+        if (!images.has_moved) return null;
+        images.has_moved = false;
+        var first: ?u64 = null;
+        for (images.entries, images.moving) |*entry, *moving| {
+            if (entry.kind != .moving or !moving.is_painted) continue;
+            moving.is_painted = false;
+            // Its pieces bring the next frame. Its time may be gone already, and nobody may wait
+            // for a time that is gone.
+            if (moving.is_over or moving.lacks_pieces) continue;
+            first = @min(first orelse moving.due_ns.?, moving.due_ns.?);
+        }
+        return first;
     }
 
     /// Two numbers that tell the frame that is seen now, and the one before it, from others of the
@@ -359,10 +410,16 @@ pub const Images = struct {
         if (entry.kind != .moving) return .{ 0, 0 };
         const name: Name = @bitCast(@backingInt(image));
         const moving = &images.moving[name.index];
+        if (!moving.is_painted) {
+            moving.is_painted = true;
+            images.has_moved = true;
+            moving.waits = moving.lacks_pieces;
+            moving.lacks_pieces = false;
+        }
         const lasts = @as(u64, moving.milliseconds) * std.time.ns_per_ms;
         const due_ns = moving.due_ns orelse now_ns + lasts;
         moving.due_ns = due_ns;
-        if (!moving.is_over and now_ns >= due_ns) {
+        if (!moving.is_over and !moving.waits and now_ns >= due_ns) {
             const before = moving.frame();
             const place = images.pixels[entry.offset..][0..entry.size];
             // One frame each time: nobody sees the ones that are late.
@@ -374,10 +431,15 @@ pub const Images = struct {
                 moving.due_ns = if (next_ns > now_ns) next_ns else late_ns;
             } else moving.is_over = true;
         }
-        if (!moving.is_over) {
-            images.due_ns = @min(images.due_ns orelse moving.due_ns.?, moving.due_ns.?);
-        }
         return .{ moving.frame(), moving.before };
+    }
+
+    /// Some piece of what `show` said did not arrive in time, so the next frame has to wait for it.
+    pub fn wait(images: *Images, image: core.Image) void {
+        const entry = images.find(image) orelse return;
+        if (entry.kind != .moving) return;
+        const name: Name = @bitCast(@backingInt(image));
+        images.moving[name.index].lacks_pieces = true;
     }
 
     fn load_svg(images: *Images, bytes: []const u8) Error!core.Image {
@@ -401,42 +463,23 @@ pub const Images = struct {
         });
     }
 
-    fn load_png(images: *Images, bytes: []const u8) Error!core.Image {
-        const header = png.read_header(bytes) catch |failure| return known_png(failure);
-        const slot = images.free_slot() orelse return error.ImagesFull;
-        if (bytes.len > images.file_size_max) return error.ImagesFull;
-        const size = png.pixels_size(header);
-        if (size > images.pixels.len - images.pixels_used) return error.ImagesFull;
-        const room_size = png.room_size(header, bytes.len);
-        // The limits keep room for any file that fits them.
-        assert(room_size <= images.room.len);
-        const pixels = images.pixels[images.pixels_used..][0..size];
-        _ = png.decode(bytes, images.room[0..room_size], pixels) catch |failure| {
-            return known_png(failure);
-        };
-        png.premultiply(pixels);
-        return images.keep_pixels(slot, header.width, header.height);
-    }
-
-    fn known_png(failure: png.Error) Error {
-        return switch (failure) {
-            // The last kind that is tried.
-            error.NotPng => error.NotAnImage,
-            error.NoRoom => error.ImagesFull,
-            else => |other| other,
-        };
-    }
-
     /// They are already in their place, after those of all the others.
     fn keep_pixels(images: *Images, slot: u16, width: u32, height: u32) core.Image {
         const offset = images.pixels_used;
         const size = width * height * 4;
         images.pixels_used += size;
+        const copies_offset = images.copies_used;
+        const copies_size = smaller.size_of(width, height);
+        images.copies_used += copies_size;
+        const copies = images.copies[copies_offset..][0..copies_size];
+        smaller.make(images.pixels[offset..][0..size], width, height, copies);
         return images.keep(slot, .{
             .width = width,
             .height = height,
             .offset = offset,
             .size = size,
+            .copies_offset = copies_offset,
+            .copies_size = copies_size,
             .kind = .pixels,
         });
     }
@@ -474,15 +517,20 @@ pub const Images = struct {
         return .{ .image = image, .width = size[0], .height = size[1] };
     }
 
-    /// The longest side that an image may have on the screen, and the one of each of its pieces.
-    pub fn sides_of(images: *const Images, image: core.Image) ?struct { most: u32, piece: u32 } {
+    /// The longest side of the pieces of an image that has this size on the screen.
+    pub fn side_of_pieces(images: *const Images, image: core.Image, size: [2]u32) ?u32 {
         const entry = images.find(image) orelse return null;
         return switch (entry.kind) {
             .none => unreachable,
-            // Its shapes are gone through again for each one, so it is not cut.
-            .drawing => .{ .most = images.drawn_side_max, .piece = images.drawn_side_max },
-            .pixels, .moving => .{ .most = screen_side_max, .piece = piece_side_max },
+            // Its shapes are gone through again for each one, so it is not cut if it is small.
+            .drawing => if (images.draws_at(size)) images.drawn_side_max else piece_side_max,
+            .pixels, .moving => piece_side_max,
         };
+    }
+
+    /// Whether an SVG is drawn at this size, and not smaller.
+    fn draws_at(images: *const Images, size: [2]u32) bool {
+        return @max(size[0], size[1]) <= images.drawn_side_max;
     }
 
     /// A piece of an image that has this size on the screen, for the atlas of pictures, or all of a
@@ -496,31 +544,80 @@ pub const Images = struct {
     ) ?gpu.Bitmap {
         const part: Part = piece orelse .{ .x = 0, .y = 0, .width = size[0], .height = size[1] };
         const drawn = images.draw_part(image, size, part) orelse return null;
-        if (corner) |round| round.cut(images.drawn, part);
+        const is_stretched = drawn.pixels.ptr == images.stretched.ptr;
+        if (corner) |round| {
+            round.cut(if (is_stretched) images.stretched else images.drawn, part);
+        }
         return drawn;
     }
 
     fn draw_part(images: *Images, image: core.Image, size: [2]u32, part: Part) ?gpu.Bitmap {
         const entry = (images.find(image) orelse return null).*;
         if (entry.kind == .drawing) {
+            if (!images.draws_at(size)) return images.stretch(image, size, part);
             const whole = images.draw_whole(image, size[0], size[1]) orelse return null;
             return images.keep_part(whole, part);
         }
         assert(part.width <= piece_side_max and part.height <= piece_side_max);
+        images.whole = null;
         const drawn = images.drawn[0 .. part.width * part.height * 4];
-        const stride = entry.width * 4;
-        text.resize_picture(.{
-            .bytes = images.pixels[entry.offset..][0 .. stride * entry.height],
-            .pitch = stride,
-            .width = entry.width,
-            .height = entry.height,
-            .order = .rgba,
-        }, .{ .pixels = drawn, .width = size[0], .height = size[1], .part = part });
+        text.resize_picture(images.source_for(&entry, size), .{
+            .pixels = drawn,
+            .width = size[0],
+            .height = size[1],
+            .part = part,
+        });
         return .{
             .width = part.width,
             .height = part.height,
             .pixels = drawn,
             .stride = part.width * 4,
+        };
+    }
+
+    /// A piece of an SVG that is larger than what is drawn of it. It is drawn once at the largest
+    /// size with the shape of its box, and the pieces are made of that.
+    fn stretch(images: *Images, image: core.Image, size: [2]u32, part: Part) gpu.Bitmap {
+        const inner = shrunk(size, images.drawn_side_max);
+        const wanted: Whole = .{ .image = image, .size = inner };
+        if (!std.meta.eql(images.whole, wanted)) {
+            _ = images.draw_whole(image, inner[0], inner[1]);
+            images.whole = wanted;
+        }
+        const pixels = images.stretched[0 .. part.width * part.height * 4];
+        text.resize_picture(.{
+            .bytes = images.drawn[0 .. inner[0] * inner[1] * 4],
+            .pitch = inner[0] * 4,
+            .width = inner[0],
+            .height = inner[1],
+            .order = .rgba,
+        }, .{ .pixels = pixels, .width = size[0], .height = size[1], .part = part });
+        return .{
+            .width = part.width,
+            .height = part.height,
+            .pixels = pixels,
+            .stride = part.width * 4,
+        };
+    }
+
+    /// The image, or the copy of it that has enough for this size.
+    pub fn source_for(images: *const Images, entry: *const Entry, size: [2]u32) text.PictureSource {
+        const copies = images.copies[entry.copies_offset..][0..entry.copies_size];
+        if (smaller.choose(copies, entry.width, entry.height, size)) |copy| return .{
+            .bytes = copy.pixels,
+            .pitch = copy.width * 4,
+            .width = copy.width,
+            .height = copy.height,
+            .order = .rgba,
+            .reach = copy.reach,
+        };
+        const stride = entry.width * 4;
+        return .{
+            .bytes = images.pixels[entry.offset..][0 .. stride * entry.height],
+            .pitch = stride,
+            .width = entry.width,
+            .height = entry.height,
+            .order = .rgba,
         };
     }
 
@@ -547,9 +644,21 @@ pub const Images = struct {
         assert(entry.kind == .drawing);
         assert(width > 0 and height > 0);
         assert(width <= images.drawn_side_max and height <= images.drawn_side_max);
+        images.whole = null;
         const drawn = images.drawn[0 .. width * height * 4];
         const words = images.drawings[entry.offset..];
         svg.draw(words, images.drawing_room, drawn, width, height);
         return .{ .width = width, .height = height, .pixels = drawn, .stride = width * 4 };
     }
 };
+
+/// The largest size with the same shape whose longest side is this one.
+fn shrunk(size: [2]u32, longest: u32) [2]u32 {
+    const most: u64 = @max(size[0], size[1]);
+    assert(longest > 0 and most >= longest);
+    var result: [2]u32 = undefined;
+    for (&result, size) |*side, wanted| {
+        side.* = @intCast(@max(1, (@as(u64, wanted) * longest + most / 2) / most));
+    }
+    return result;
+}

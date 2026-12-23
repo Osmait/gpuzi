@@ -78,6 +78,8 @@ pub const Outline = struct {
             .matrix = outline.matrix,
             .before = outline.before,
             .tolerance = tolerance,
+            // All of the picture and not only the strips of now, so that each time is the same.
+            .seen = .{ .x = @floatFromInt(raster.width), .y = @floatFromInt(raster.height) },
         };
         if (outline.line) |line| edges.follow(outline.words, line) else edges.fill(outline.words);
     }
@@ -557,14 +559,143 @@ test "strips: a line that asks for endless dashes ends" {
     const words = [_]u32{
         0, @bitCast(-far), @bitCast(@as(f32, 30)),
         1, @bitCast(far),  @bitCast(@as(f32, 30)),
+        // After the last dash that is allowed it goes on, also around a corner.
+        1, @bitCast(far),  @bitCast(@as(f32, 50)),
+        1, @bitCast(-far), @bitCast(@as(f32, 50)),
     };
-    for ([_][2]f32{ .{ 1e-20, 1e-20 }, .{ 1, 1 }, .{ 0, 1e-30 } }) |dashes| {
+    const some = [_][2]f32{ .{ 1e-20, 1e-20 }, .{ 1, 1 }, .{ 0, 1e-30 }, .{ 1e-3, 1e-3 } };
+    // It may start in a dash or between two, and stops being cut in the same one.
+    for (some) |dashes| for ([_]f32{ 0, dashes[0] }) |offset| {
         const outline: Outline = .{
             .words = &words,
-            .line = .{ .width = 4, .dashes = &@as([2]u32, @bitCast(dashes)) },
+            .line = .{
+                .width = 4,
+                .offset = offset,
+                .dashes = &@as([2]u32, @bitCast(dashes)),
+            },
             .before = .{},
             .matrix = .{},
         };
         _ = try raster.draw(64, 64, .nonzero, &outline);
+    };
+}
+
+/// How much of a pixel is painted.
+fn byte_at(result: *const Result, x: u32, y: u32) u8 {
+    for (result.strips) |strip| {
+        if (x < strip.x or x >= strip.x + strip.width) continue;
+        if (y < strip.y or y >= strip.y + strip.height) continue;
+        const column = strip.sheet[0] + if (strip.is_even) 0 else x - strip.x;
+        return result.pixels[(strip.sheet[1] + y - strip.y) * sheet_width + column];
     }
+    return 0;
+}
+
+test "strips: a line that is much longer than the picture has its dashes" {
+    const allocator = std.testing.allocator;
+    var raster: Raster = try .init(allocator, .{ .width_max = 1_280, .height_max = 800 });
+    defer raster.deinit(allocator);
+    // There and back, so that the way back needs all that was passed over.
+    const far: f32 = 1_000_000;
+    const points = [_][2]f32{ .{ -far, 30 }, .{ far, 30 }, .{ far, 50 }, .{ -far, 50 } };
+    for ([_]bool{ false, true }) |is_down| for ([_]edges_zig.Cap{ .butt, .round }) |cap| {
+        var words: [3 * points.len]u32 = undefined;
+        for (points, 0..) |point, index| {
+            words[3 * index] = @intFromBool(index > 0);
+            words[3 * index + 1] = @bitCast(point[@intFromBool(is_down)]);
+            words[3 * index + 2] = @bitCast(point[@intFromBool(!is_down)]);
+        }
+        const outline: Outline = .{
+            .words = &words,
+            .line = .{ .width = 4, .cap = cap, .dashes = &@as([2]u32, @bitCast([2]f32{ 12, 8 })) },
+            .before = .{},
+            .matrix = .{},
+        };
+        const result = try raster.draw(1_280, 800, .nonzero, &outline);
+        for (0..800) |index| {
+            const along: u32 = @intCast(index);
+            for ([_]u32{ 30, 50 }) |across| {
+                // Both ways count from a multiple of 20.
+                const there = along % 20;
+                const phase = if (across == 30) there else 19 - there;
+                const byte = if (is_down)
+                    byte_at(&result, across, along)
+                else
+                    byte_at(&result, along, across);
+                if (phase >= 1 and phase < 11) try std.testing.expect(byte >= 253);
+                // A round end takes two pixels of the gap.
+                if (phase >= 15 and phase < 17) try std.testing.expect(byte <= 2);
+            }
+        }
+    };
+}
+
+/// An outline whose dashes are all cut, also where nobody sees them.
+const Slow = struct {
+    outline: Outline,
+
+    pub fn trace(slow: *const Slow, raster: *Raster) void {
+        const edges: edges_zig.Edges(Raster) = .{
+            .sink = raster,
+            .matrix = slow.outline.matrix,
+            .before = slow.outline.before,
+            .tolerance = tolerance,
+        };
+        edges.follow(slow.outline.words, slow.outline.line.?);
+    }
+};
+
+test "strips: passing over the dashes that nobody sees changes nothing" {
+    const allocator = std.testing.allocator;
+    const limits: Limits = .{ .width_max = 64, .height_max = 64 };
+    var raster: Raster = try .init(allocator, limits);
+    defer raster.deinit(allocator);
+    var other: Raster = try .init(allocator, limits);
+    defer other.deinit(allocator);
+    var prng: stdx.Prng = .init(68);
+    var painted: u32 = 0;
+    for (0..400) |round| {
+        const count = prng.between(2, 5);
+        var words: [3 * 5 + 1]u32 = undefined;
+        for (0..count) |index| {
+            words[3 * index] = @intFromBool(index > 0);
+            for (words[3 * index + 1 ..][0..2]) |*word| {
+                word.* = @bitCast(@as(f32, @floatFromInt(prng.between(0, 500))) - 230);
+            }
+        }
+        // Half of them are closed, where the last dash joins the first one.
+        const is_closed = prng.chance(50);
+        if (is_closed) words[3 * count] = 3;
+        var dashes: [4]u32 = undefined;
+        for (&dashes, 0..) |*dash, index| {
+            // Some have no length: a dot, or no room between two.
+            const least: u32 = if (index == 0) 1 else 0;
+            dash.* = @bitCast(@as(f32, @floatFromInt(prng.between(least, 40))) / 2);
+        }
+        const outline: Outline = .{
+            .words = words[0 .. 3 * count + @intFromBool(is_closed)],
+            .line = .{
+                .width = @floatFromInt(prng.between(1, 20)),
+                .cap = @fromBackingInt(prng.below(3)),
+                .join = @fromBackingInt(prng.below(3)),
+                .offset = @floatFromInt(prng.below(50)),
+                .dashes = dashes[0 .. 2 + 2 * prng.below(2)],
+            },
+            .before = .{ .e = @floatFromInt(prng.below(30)) },
+            .matrix = .{ .a = 1.5, .d = 1.5 },
+        };
+        const slow: Slow = .{ .outline = outline };
+        const fast = try raster.draw(64, 64, .nonzero, &outline);
+        const all = try other.draw(64, 64, .nonzero, &slow);
+        errdefer std.debug.print("round {d}\n", .{round});
+        for (0..64 * 64) |index| {
+            const x: u32 = @intCast(index % 64);
+            const y: u32 = @intCast(index / 64);
+            const one = byte_at(&fast, x, y);
+            const two = byte_at(&all, x, y);
+            try std.testing.expect(@max(one, two) - @min(one, two) <= 3);
+        }
+        painted += @intFromBool(all.strips.len > 0);
+    }
+    try std.testing.expect(painted > 100);
 }

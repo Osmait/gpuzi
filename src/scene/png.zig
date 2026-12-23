@@ -95,9 +95,13 @@ pub fn pixels_size(header: Header) usize {
     return @as(usize, header.width) * header.height * 4;
 }
 
+pub fn is_likely(bytes: []const u8) bool {
+    return std.mem.startsWith(u8, bytes, signature);
+}
+
 pub fn read_header(bytes: []const u8) Error!Header {
-    if (bytes.len < signature.len + 8 + 13 + 4) return error.NotPng;
-    if (!std.mem.eql(u8, bytes[0..signature.len], signature)) return error.NotPng;
+    if (!is_likely(bytes)) return error.NotPng;
+    if (bytes.len < signature.len + 8 + 13 + 4) return error.Damaged;
     var chunks: Chunks = .{ .bytes = bytes, .at = signature.len };
     const first = try chunks.next() orelse return error.Damaged;
     if (!std.mem.eql(u8, &first.name, "IHDR")) return error.Damaged;

@@ -109,7 +109,16 @@ pub fn check_seen(frame: *const core.Frame, picture: *const Picture) !void {
     }
     if (frame.stop_count != picture.needs.keys) return error.WrongStopCount;
     for (frame.stops[0..frame.stop_count], picture.stops[0..frame.stop_count]) |stop, expected| {
-        if (!std.meta.eql(stop, expected)) return error.WrongStop;
+        // The model has no nodes. The one that it says has to be the one of that element, unless
+        // the tree went on and what it has now did not fit in the frame.
+        const nodes = frame.tree.nodes;
+        const owner = nodes.items(.owner)[stop.node];
+        const is_there = nodes.items(.key)[stop.node] == expected.id.key and
+            std.meta.eql(frame.tree.views[owner].handle, expected.id.view);
+        if (!is_there and frame.epoch_seen == frame.update.epoch) return error.WrongStopNode;
+        var same = expected;
+        same.node = stop.node;
+        if (!std.meta.eql(stop, same)) return error.WrongStop;
     }
 }
 
@@ -453,6 +462,9 @@ pub fn check_same(frame: *const core.Frame, other: *const core.Frame) !void {
     }
     if (frame.stop_count != other.stop_count) return error.DiffersFromRebuild;
     for (frame.stops[0..frame.stop_count], other.stops[0..frame.stop_count]) |stop, rebuilt| {
-        if (!std.meta.eql(stop, rebuilt)) return error.DiffersFromRebuild;
+        // Each one has its own nodes.
+        var other_stop = rebuilt;
+        other_stop.node = stop.node;
+        if (!std.meta.eql(stop, other_stop)) return error.DiffersFromRebuild;
     }
 }

@@ -163,6 +163,24 @@ pub const Inspector = struct {
         open,
     };
 
+    /// How much of the input it keeps from the app.
+    pub const Keeps = enum {
+        nothing,
+        /// The keys and the mouse.
+        most,
+        /// The fingers too, because the app is stopped.
+        everything,
+
+        pub fn is_more_than(some: Keeps, other: Keeps) bool {
+            return @backingInt(some) > @backingInt(other);
+        }
+    };
+
+    pub fn keeps(inspector: *const Inspector) Keeps {
+        if (inspector.window == null) return .nothing;
+        return if (inspector.is_in_the_past()) .everything else .most;
+    }
+
     /// `app` is the frame of the window that the input is for.
     pub fn hear(
         inspector: *Inspector,

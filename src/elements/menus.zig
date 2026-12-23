@@ -139,6 +139,7 @@ pub const Menu = struct {
     fn move(menu: *Menu, context: *Context, action: MenuAction) void {
         const entries = menu.data.entries;
         const count: u32 = @intCast(entries.len);
+        if (count == 0) return;
         const is_back = action == .previous or action == .last;
         const at: ?u32 = switch (action) {
             .previous, .next => menu.focused(context),

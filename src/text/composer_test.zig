@@ -299,3 +299,55 @@ test "composer: tabs between hebrew columns keep the order of the paragraph" {
     try expect_equal(0, glyphs[4].level);
     try expect_equal(1, glyphs[5].level);
 }
+
+test "composer: a plain text gives the same glyphs by the short path and by the long one" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    try expect(case.composer.has_plain[0]);
+    const long = try std.testing.allocator.create(Case);
+    defer std.testing.allocator.destroy(long);
+    long.* = .{};
+    try long.init();
+    defer long.deinit();
+    long.composer.avoids_plain = true;
+    // What is not plain comes too, so that a text goes from one path to the other.
+    const rare = [_][]const u8{ "\t", "\r\n", "é", "م", "😀", "\u{301}", "\u{7f}" };
+    for (0..2_000) |seed| {
+        var prng: stdx.Prng = .init(seed);
+        var bytes: [2_600]u8 = undefined;
+        // Some are longer than what goes to HarfBuzz in one call.
+        const wanted = 1 + prng.below(if (seed % 40 == 0) bytes.len - 8 else 300);
+        const has_rare = prng.below(4) == 0;
+        const only_signs = prng.below(4) == 0;
+        var size: u32 = 0;
+        while (size < wanted) {
+            const kind = prng.below(40);
+            if (kind == 0 and has_rare) {
+                const part = rare[prng.below(rare.len)];
+                @memcpy(bytes[size..][0..part.len], part);
+                size += @intCast(part.len);
+                continue;
+            }
+            const codes: u32 = if (only_signs) 32 else 95;
+            const code: u8 = @intCast(' ' + prng.below(codes));
+            bytes[size] = if (kind == 1) '\n' else if (kind < 8) ' ' else code;
+            size += 1;
+        }
+        const short = case.compose(bytes[0..size]);
+        const other = long.compose(bytes[0..size]);
+        try expect_equal(other.len, short.len);
+        for (other, short) |expected, found| try expect_equal(expected, found);
+    }
+}
+
+test "composer: a text with many lines does not ask for the space of each one" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const asked = case.composer.fonts.pieces_count;
+    var bytes: [300]u8 = @splat('\n');
+    for (0..100) |index| bytes[3 * index] = '\t';
+    try expect_equal(300, case.compose(&bytes).len);
+    try expect_equal(asked, case.composer.fonts.pieces_count);
+}

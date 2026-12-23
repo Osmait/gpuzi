@@ -53,6 +53,7 @@ const Case = struct {
             .entities = &.{ .of(Page, 1), .of(elements.Slider, 1) },
             .limits = .{ .nodes = 32, .keys = 4, .scrolls = 1 },
             .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+            .inspector = .{},
         });
         errdefer ui.deinit(allocator);
         const slider = try ui.store.create(elements.Slider, .{
@@ -135,4 +136,48 @@ test "touch: a finger that is taken away, and one with a mouse that holds someth
         .{ .button_released = .left },
     });
     try case.expect(0, 0, 100);
+}
+
+fn key(comptime stroke: []const u8) platform.Input {
+    return .{ .key_pressed = .{ .key = @fromBackingInt(31), .stroke = core.stroke(stroke) } };
+}
+
+test "touch: what was held is let go when the inspector takes the input" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // All in one, because each run starts with nothing held.
+    try case.run(&.{
+        .focus_gained,
+        .{ .pointer_entered = .{ .x = 50, .y = 9 } },
+        .{ .button_pressed = .left },
+        key("ctrl+shift+i"),
+        .{ .key_released = @fromBackingInt(31) },
+        .{ .button_released = .left },
+        key("escape"),
+        .{ .key_released = @fromBackingInt(31) },
+        .{ .pointer_moved = .{ .x = 300, .y = 9 } },
+    });
+    try std.testing.expect(case.ui.inspector.?.window == null);
+    try case.expect(0, 0, 50);
+}
+
+test "touch: a finger that goes up in the past holds nothing after it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // The app hears a finger while the inspector is on, but not from another moment.
+    try case.run(&.{
+        .focus_gained,
+        key("ctrl+shift+i"),
+        .{ .key_released = @fromBackingInt(31) },
+        pressed(50, 9),
+        key("t"),
+        .{ .key_released = @fromBackingInt(31) },
+        .finger_released,
+        key("escape"),
+        .{ .key_released = @fromBackingInt(31) },
+        .{ .pointer_entered = .{ .x = 300, .y = 9 } },
+        .{ .pointer_moved = .{ .x = 300, .y = 9 } },
+    });
+    try std.testing.expect(case.ui.inspector.?.window == null);
+    try case.expect(0, 0, 50);
 }

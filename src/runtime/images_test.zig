@@ -5,6 +5,8 @@ const core = @import("core");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+const images_file = @import("images.zig");
+const Images = images_file.Images;
 const Ui = @import("ui.zig").Ui;
 const expect_equal = std.testing.expectEqual;
 
@@ -183,6 +185,84 @@ test "images: an svg is drawn at the size asked for, and takes no pixels" {
     try expect_equal(2, ui.images.count);
 }
 
+test "images: an svg that is larger than what is drawn of it keeps its shape and fills its box" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Photo, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 1, .drawings_bytes_max = 280, .drawn_side_max = 100 },
+    });
+    defer ui.deinit(allocator);
+    const image = try ui.images.load(drawing);
+    // In its last row, the left half has a color and the right one is clear.
+    const size = [2]u32{ 400, 200 };
+    for ([_]u32{ 0, 128, 256 }) |x| {
+        const part: images_file.Part = .{ .x = x, .y = 128, .width = 128, .height = 72 };
+        const drawn = ui.images.draw(image, size, part, null).?;
+        const row = drawn.pixels[71 * 128 * 4 ..];
+        for ([_]u32{ 0, 60, 127 }) |column| {
+            const expected: [4]u8 = if (x + column < 200) .{ 128, 0, 0, 128 } else @splat(0);
+            try expect_equal(expected, row[column * 4 ..][0..4].*);
+        }
+    }
+    ui.show(try ui.store.create(Photo, .{ .state = .{ .image = image } }));
+    var app: HeadlessApp = try .init(allocator, .{
+        .size = .{ .width = 300, .height = 1_000 },
+        .primitives_max = 64,
+    });
+    defer app.deinit(allocator);
+    for (1..12) |time_ns| _ = try draws(&app, &ui, time_ns);
+    var area: f32 = 0;
+    for (app.shown()) |piece| {
+        area += piece.bounds[2] * piece.bounds[3];
+        try std.testing.expect(piece.bounds[0] + piece.bounds[2] <= 300);
+        try std.testing.expect(piece.bounds[1] + piece.bounds[3] <= 1_000);
+    }
+    try expect_equal(300 * 1_000, area);
+}
+
+const Tiles = struct {
+    const Context = core.Context(Tiles);
+    const count = 8;
+
+    state: struct { image: core.Image },
+
+    pub fn describe(it: *const Tiles, _: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .direction = .row, .align_items = .start } });
+        for (0..count) |_| try builder.leaf(.{
+            .style = .{ .width = .{ .points = 33 }, .height = .{ .points = 33 }, .shrink = 0 },
+            .image = it.state.image,
+        });
+        builder.close();
+    }
+};
+
+test "images: those side by side leave no gap between them on any screen" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Tiles, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 1, .pixels_bytes_max = 64, .file_bytes_max = 1_024 },
+    });
+    defer ui.deinit(allocator);
+    const image = try ui.images.load_rgba(&@as([16]u8, @splat(255)), 2, 2);
+    ui.show(try ui.store.create(Tiles, .{ .state = .{ .image = image } }));
+    for ([_]u32{ 120, 150, 180, 210 }) |scale_120| {
+        var app: HeadlessApp = try .init(allocator, .{
+            .size = .{ .width = 600, .height = 100 },
+            .scale_120 = scale_120,
+            .primitives_max = 64,
+        });
+        defer app.deinit(allocator);
+        for (1..4) |step| _ = try draws(&app, &ui, app.queue.time_last_ns + step);
+        const tiles = app.shown();
+        try expect_equal(Tiles.count, tiles.len);
+        for (tiles[0 .. tiles.len - 1], tiles[1..]) |tile, next| {
+            try expect_equal(next.bounds[0], tile.bounds[0] + tile.bounds[2]);
+        }
+    }
+}
+
 test "images: one that is forgotten leaves its room, and its name is of nobody else" {
     const allocator = std.testing.allocator;
     var ui: Ui = try .init(allocator, .{
@@ -250,8 +330,8 @@ test "images: a large one goes in pieces, and only those that are seen" {
         .primitives_max = 64,
     });
     defer app.deinit(allocator);
-    // What a frame may bring, and then the rest.
-    try expect_equal(4, (try draws(&app, &ui, 1)).len);
+    // What a frame may bring of images, and then the rest.
+    try expect_equal(3, (try draws(&app, &ui, 1)).len);
     const pieces = try draws(&app, &ui, 2);
     // Two of the three columns, and three of the eight rows.
     try expect_equal(6, pieces.len);
@@ -321,6 +401,81 @@ test "images: one that moves goes on at its time, and only while it is seen" {
     try expect_equal(0, ui.images.pixels_used);
 }
 
+const Film = struct {
+    const Context = core.Context(Film);
+
+    state: struct { image: core.Image },
+
+    pub fn describe(it: *const Film, _: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .align_items = .start } });
+        try builder.leaf(.{
+            .style = .{ .width = .{ .points = 480 }, .height = .{ .points = 270 }, .shrink = 0 },
+            .image = it.state.image,
+        });
+        var pen = try builder.open_drawing(.{
+            .style = .{ .width = .{ .points = 200 }, .height = .{ .points = 20 }, .shrink = 0 },
+        }, .{});
+        try pen.line(.{ 0, 5 });
+        try pen.line(.{ 190, 15 });
+        try pen.paint(.{ .line = .{ .color = .{ .red = 9, .green = 9, .blue = 9 } } });
+        builder.close();
+        builder.close();
+    }
+};
+
+test "images: a large one that moves is seen whole, and leaves room for what comes after it" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Film, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 1, .pixels_bytes_max = 256, .file_bytes_max = 1_024 },
+    });
+    defer ui.deinit(allocator);
+    const image = try ui.images.load(blinking);
+    ui.show(try ui.store.create(Film, .{ .state = .{ .image = image } }));
+    var app: HeadlessApp = try .init(allocator, .{
+        .size = .{ .width = 960, .height = 800 },
+        .scale_120 = 240,
+        .primitives_max = 256,
+    });
+    defer app.deinit(allocator);
+    const pieces_count = 8 * 5;
+    var last: u32 = 0;
+    var changes_count: u32 = 0;
+    // Where each piece is in the atlas: now, and when the frame before was about to end.
+    var places: [pieces_count][2]f32 = @splat(.{ -1, -1 });
+    var places_before = places;
+    for (0..200) |step| {
+        const shown = try draws(&app, &ui, 1 + step * 16 * std.time.ns_per_ms);
+        const now = ui.images.moving[0].movie.frame_count;
+        if (now != last and step > 0) {
+            changes_count += 1;
+            // Every piece was the one of its own frame. One that did not arrive in time would
+            // still be in the place of the frame before.
+            for (places, places_before) |place, before| {
+                try std.testing.expect(!std.meta.eql(place, before));
+            }
+            places_before = places;
+        }
+        last = now;
+        var count: u32 = 0;
+        var strips_count: u32 = 0;
+        for (shown) |item| switch (item.kind) {
+            .picture => {
+                places[count] = item.parameters[0..2].*;
+                count += 1;
+            },
+            .strip => strips_count += 1,
+            else => {},
+        };
+        // The drawing is there from the first one, and the image when it had time to arrive.
+        try std.testing.expect(strips_count > 0);
+        if (changes_count > 0) try expect_equal(pieces_count, count);
+    }
+    // It goes on, although not as fast as it wants.
+    try std.testing.expect(changes_count >= 8);
+}
+
 test "images: a damaged photo is refused, and leaves the room as it was" {
     const allocator = std.testing.allocator;
     var ui: Ui = try .init(allocator, .{
@@ -381,4 +536,50 @@ test "images: a round corner is the same in one piece as in many" {
             try expect_equal(kept[index * 4 ..][0..4].*, pixel.pixels[0..4].*);
         }
     };
+}
+
+test "images: a thumbnail comes from a smaller copy, and looks the same" {
+    const allocator = std.testing.allocator;
+    const side = 512;
+    var images: Images = try .init(allocator, .{
+        .count_max = 2,
+        .pixels_bytes_max = 2 * side * side * 4,
+    });
+    defer images.deinit(allocator);
+    const pixels = try allocator.alloc(u8, side * side * 4);
+    defer allocator.free(pixels);
+    for (0..side) |y| for (0..side) |x| {
+        const color = [4]u8{ @truncate(x / 2), @truncate(y / 2), @truncate((x ^ y) / 4), 255 };
+        pixels[(y * side + x) * 4 ..][0..4].* = color;
+    };
+    const first = try images.load_rgba(pixels, side, side);
+    const second = try images.load_rgba(pixels, side, side);
+    // What the second one has moves into the place of the first one, with its copies, and another
+    // one takes the place where they were.
+    try std.testing.expect(images.forget(first));
+    const black = try allocator.alloc(u8, pixels.len);
+    defer allocator.free(black);
+    @memset(black, 0);
+    _ = try images.load_rgba(black, side, side);
+    for ([_]u32{ 32, 50, 128, 200 }) |small| {
+        const whole = try allocator.alloc(u8, small * small * 4);
+        defer allocator.free(whole);
+        @import("text").resize_picture(.{
+            .bytes = pixels,
+            .pitch = side * 4,
+            .width = side,
+            .height = side,
+            .order = .rgba,
+        }, .{ .pixels = whole, .width = small, .height = small });
+        const part: images_file.Part = .{ .x = 0, .y = 0, .width = @min(small, 128), .height = 1 };
+        const drawn = images.draw(second, .{ small, small }, part, null).?.pixels;
+        for (drawn, whole[0..drawn.len]) |one, other| {
+            try std.testing.expect(@max(one, other) - @min(one, other) <= 2);
+        }
+    }
+    // From the least copy, a pixel goes through no more than a few.
+    const entry = images.entries[1];
+    try expect_equal(32, images.source_for(&entry, .{ 32, 32 }).width);
+    try expect_equal(128, images.source_for(&entry, .{ 33, 33 }).width);
+    try expect_equal(side, images.source_for(&entry, .{ 129, 129 }).width);
 }

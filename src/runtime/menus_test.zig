@@ -362,3 +362,20 @@ test "menus: a tooltip waits, follows the element and goes away" {
     // A press counts as going away, until it comes again.
     try expect_equal(null, try tooltip_after(900, 0, true));
 }
+
+test "menus: a submenu without entries opens, and its arrows do nothing" {
+    var case: Case = try .init();
+    defer case.deinit();
+    {
+        var lease = case.ui.store.lease(case.ui.store.read(case.page).?.state.file).?;
+        defer lease.release();
+        lease.value.data.menu.entries = &.{
+            .{ .submenu = .{ .label = "Recent", .entries = &.{} } },
+        };
+    }
+    try case.run(&.{ key("tab"), key("enter"), key("right") }, 0);
+    try case.expect(2, .none, 0);
+    try case.run(&.{ key("down"), key("up"), key("home"), key("end"), key("enter") }, 0);
+    try case.run(&.{ key("escape"), key("escape") }, 0);
+    try case.expect(0, .none, 0);
+}

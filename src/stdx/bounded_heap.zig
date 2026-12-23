@@ -1,8 +1,9 @@
 //! Memory for the C libraries that ask for pieces of any size while the app runs. All of it is
 //! reserved once, so what they can use has a limit, and reaching it is an error that they report.
 //!
-//! The sizes are rounded up to powers of two, and a piece that comes back waits for another request
-//! of its size. Nothing is joined or split, so taking and giving back cost the same every time.
+//! The sizes are rounded up to powers of two. A piece that is too large is split in halves, and two
+//! halves that are free again are joined, so a small piece never takes the place of a large one.
+//! Either takes one step for each size that there is.
 
 const std = @import("std");
 const assert = @import("assert.zig").assert;
@@ -16,9 +17,9 @@ const classes_count = 27;
 const Header = extern struct {
     class: u32,
     is_taken: u32,
-    /// The next free one of the same size.
+    /// The free ones of the same size around it.
     next: u32,
-    reserved: u32 = 0,
+    previous: u32,
 
     comptime {
         assert(@sizeOf(Header) == alignment);
@@ -27,15 +28,25 @@ const Header = extern struct {
 
 pub const BoundedHeap = struct {
     memory: []align(alignment) u8,
-    /// What was never given yet starts here.
-    fresh: u32 = 0,
     free: [classes_count]u32 = @splat(none),
     taken_count: u32 = 0,
 
+    /// What is left after the last multiple of the smallest piece is never used.
     pub fn init(allocator: std.mem.Allocator, size: u32) std.mem.Allocator.Error!BoundedHeap {
         assert(size >= size_min);
         assert(size <= size_min << (classes_count - 1));
-        return .{ .memory = try allocator.alignedAlloc(u8, .fromByteUnits(alignment), size) };
+        const memory = try allocator.alignedAlloc(u8, .fromByteUnits(alignment), size);
+        var heap: BoundedHeap = .{ .memory = memory };
+        // The largest one first, so that each one starts at a multiple of its size.
+        var start: u32 = 0;
+        var class: u32 = classes_count;
+        while (class > 0) {
+            class -= 1;
+            if (size - start < size_at(class)) continue;
+            heap.put(start, class);
+            start += size_at(class);
+        }
+        return heap;
     }
 
     /// Whatever was taken stops being valid.
@@ -46,53 +57,75 @@ pub const BoundedHeap = struct {
 
     pub fn take(heap: *BoundedHeap, size: u64) ?[]align(alignment) u8 {
         const wanted = class_of(size) orelse return null;
-        // A larger piece also works. It keeps its size, so it goes back to its own list.
-        for (heap.free[wanted..], wanted..) |*first, class| {
-            if (first.* == none) continue;
-            const start = first.*;
-            const header = heap.header_at(start);
-            assert(header.class == class);
-            assert(header.is_taken == 0);
-            first.* = header.next;
-            return heap.give(start, @intCast(class));
+        var class = for (heap.free[wanted..], wanted..) |first, class| {
+            if (first != none) break @as(u32, @intCast(class));
+        } else return null;
+        const start = heap.free[class];
+        heap.remove(start);
+        while (class > wanted) {
+            class -= 1;
+            heap.put(start + size_at(class), class);
         }
-        const total = @as(u32, size_min) << @intCast(wanted);
-        if (total > heap.memory.len - heap.fresh) return null;
-        const start = heap.fresh;
-        heap.fresh += total;
-        return heap.give(start, wanted);
-    }
-
-    fn give(heap: *BoundedHeap, start: u32, class: u32) []align(alignment) u8 {
-        heap.header_at(start).* = .{ .class = class, .is_taken = 1, .next = none };
+        const header = heap.header_at(start);
+        header.* = .{ .class = wanted, .is_taken = 1, .next = none, .previous = none };
         heap.taken_count += 1;
-        const total = @as(u32, size_min) << @intCast(class);
-        return @alignCast(heap.memory[start + @sizeOf(Header) .. start + total]);
+        return @alignCast(heap.memory[start + @sizeOf(Header) .. start + size_at(wanted)]);
     }
 
     /// `piece` is the address that `take` gave.
     pub fn give_back(heap: *BoundedHeap, piece: *anyopaque) void {
-        const start = heap.start_of(piece);
+        var start = heap.start_of(piece);
         const header = heap.header_at(start);
         if (header.is_taken != 1) @panic("a piece of memory was given back twice");
         header.is_taken = 0;
-        header.next = heap.free[header.class];
-        heap.free[header.class] = start;
         heap.taken_count -= 1;
+        var class = header.class;
+        while (heap.other_half(start, class)) |other| : (class += 1) {
+            heap.remove(other);
+            start = @min(start, other);
+        }
+        heap.put(start, class);
+    }
+
+    /// The one that it can be joined with, when it is there, whole and free.
+    fn other_half(heap: *BoundedHeap, start: u32, class: u32) ?u32 {
+        const other = start ^ size_at(class);
+        if (other >= heap.memory.len or heap.memory.len - other < size_at(class)) return null;
+        // Something always starts there: whoever split them wrote both.
+        const header = heap.header_at(other);
+        return if (header.is_taken == 0 and header.class == class) other else null;
+    }
+
+    fn put(heap: *BoundedHeap, start: u32, class: u32) void {
+        const next = heap.free[class];
+        if (next != none) heap.header_at(next).previous = start;
+        const header = heap.header_at(start);
+        header.* = .{ .class = class, .is_taken = 0, .next = next, .previous = none };
+        heap.free[class] = start;
+    }
+
+    fn remove(heap: *BoundedHeap, start: u32) void {
+        const header = heap.header_at(start);
+        assert(header.is_taken == 0);
+        if (header.next != none) heap.header_at(header.next).previous = header.previous;
+        if (header.previous == none) {
+            assert(heap.free[header.class] == start);
+            heap.free[header.class] = header.next;
+        } else heap.header_at(header.previous).next = header.next;
     }
 
     /// How much fits in a piece that is taken. At least what was asked for.
     pub fn size_of(heap: *BoundedHeap, piece: *anyopaque) u32 {
         const header = heap.header_at(heap.start_of(piece));
         assert(header.is_taken == 1);
-        return (@as(u32, size_min) << @intCast(header.class)) - @sizeOf(Header);
+        return size_at(header.class) - @sizeOf(Header);
     }
 
     fn start_of(heap: *BoundedHeap, piece: *anyopaque) u32 {
         const distance = @intFromPtr(piece) - @intFromPtr(heap.memory.ptr);
         assert(distance >= @sizeOf(Header));
-        assert(distance < heap.fresh);
-        assert(distance % alignment == 0);
+        assert(distance < heap.memory.len);
+        assert(distance % size_min == @sizeOf(Header));
         return @intCast(distance - @sizeOf(Header));
     }
 
@@ -101,6 +134,10 @@ pub const BoundedHeap = struct {
         return @ptrCast(@alignCast(heap.memory[start..][0..@sizeOf(Header)]));
     }
 };
+
+fn size_at(class: u32) u32 {
+    return @as(u32, size_min) << @intCast(class);
+}
 
 /// Null when no heap could have it.
 fn class_of(size: u64) ?u32 {
@@ -124,7 +161,7 @@ test "bounded heap: empty, exactly full and one too many" {
     try expect_equal(4, heap.taken_count);
 }
 
-test "bounded heap: no size can break it, and a larger piece serves a smaller request" {
+test "bounded heap: no size can break it, and a small piece leaves the rest to others" {
     var heap: BoundedHeap = try .init(std.testing.allocator, 1024);
     defer heap.deinit(std.testing.allocator);
     for ([_]u64{ 1009, 1 << 31, 1 << 40, std.math.maxInt(u64) }) |size| {
@@ -135,7 +172,24 @@ test "bounded heap: no size can break it, and a larger piece serves a smaller re
     heap.give_back(whole.ptr);
     const small = heap.take(5).?;
     try expect_equal(whole.ptr, small.ptr);
-    try expect_equal(1008, heap.size_of(small.ptr));
+    try expect_equal(16, heap.size_of(small.ptr));
+    // The other half is free, and the first one is whole again when the small one comes back.
+    const half = heap.take(496).?;
+    try expect_equal(null, heap.take(497));
+    heap.give_back(small.ptr);
+    heap.give_back(half.ptr);
+    try expect_equal(1008, heap.take(1008).?.len);
+}
+
+test "bounded heap: small pieces that stay do not use up the memory of a large one" {
+    var heap: BoundedHeap = try .init(std.testing.allocator, 4 << 20);
+    defer heap.deinit(std.testing.allocator);
+    for (0..2) |_| {
+        heap.give_back(heap.take(1_900_000).?.ptr);
+        _ = heap.take(16).?;
+    }
+    try std.testing.expect(heap.take(100_000) != null);
+    try std.testing.expect(heap.take(1_900_000) != null);
 }
 
 test "bounded heap: pieces never touch each other, whatever the order" {
@@ -164,5 +218,8 @@ test "bounded heap: pieces never touch each other, whatever the order" {
         var count: u32 = 0;
         for (pieces) |piece| count += @intFromBool(piece != null);
         try expect_equal(count, heap.taken_count);
+        // Everything is joined again, whatever the order was.
+        for (pieces) |piece| if (piece) |left| heap.give_back(left.ptr);
+        try expect_equal((1 << 14) - @sizeOf(Header), heap.take((1 << 14) - 16).?.len);
     }
 }

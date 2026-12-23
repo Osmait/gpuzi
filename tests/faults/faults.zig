@@ -311,12 +311,17 @@ fn draw_tall_popup(allocator: std.mem.Allocator) anyerror!void {
     var started = (try window.start()).?;
     if (!try window.end_opening(&started)) return error.DeviceLost;
     _ = try window.finish(started, white, &.{});
+    // Nothing is reserved for popups before the first one.
+    const popup_frames = &window.renderer.?.popup_frames;
+    for (popup_frames) |*frame| try std.testing.expectEqual(0, frame.instances.bytes.len);
     _ = try window.draw_popup(0, .{
         .surface = &surfaces[1],
         .size = .{ .width = 8, .height = 3 * fake_driver.image_side_max },
         .offset = .{ 0, 0 },
         .primitives = &.{},
     });
+    try std.testing.expect(popup_frames[0].instances.bytes.len > 0);
+    try std.testing.expectEqual(0, popup_frames[1].instances.bytes.len);
 }
 
 test "faults: a popup asks for no image that is larger than the device can draw" {

@@ -81,7 +81,9 @@ pub const Renderer = struct {
     queries: vk.QueryPool = .null,
     textures: ?GlyphTextures = null,
     frames: [frames_in_flight]FrameResources = @splat(.{}),
-    /// The same for popups, which upload no glyphs and are not timed.
+    primitives_max: u32,
+    /// The same for popups, which upload no glyphs and are not timed. Each one is made when it is
+    /// needed for the first time: most windows never show a popup.
     popup_frames: [popup_slots]FrameResources = @splat(.{}),
 
     pub const Options = struct {
@@ -100,7 +102,11 @@ pub const Renderer = struct {
 
     pub fn init(device: *const Device, format: vk.Format, options: Options) !Renderer {
         assert(options.primitives_max > 0);
-        var renderer: Renderer = .{ .device = device, .format = format };
+        var renderer: Renderer = .{
+            .device = device,
+            .format = format,
+            .primitives_max = options.primitives_max,
+        };
         errdefer renderer.deinit();
         const handle = device.handle;
         renderer.textures = try .init(device, options.glyphs);
@@ -128,38 +134,43 @@ pub const Renderer = struct {
                 .query_count = timestamps_per_frame * frames_in_flight,
             }, null);
         }
-        for (&renderer.frames) |*frame| try renderer.init_frame(frame, options, true);
-        for (&renderer.popup_frames) |*frame| try renderer.init_frame(frame, options, false);
+        const upload_bytes = options.glyphs.upload_bytes;
+        for (&renderer.frames) |*frame| try renderer.init_frame(frame, upload_bytes);
         return renderer;
     }
 
-    fn init_frame(
-        renderer: *Renderer,
-        frame: *FrameResources,
-        options: Options,
-        uploads: bool,
-    ) !void {
+    /// `upload_bytes` is null for a popup.
+    fn init_frame(renderer: *Renderer, frame: *FrameResources, upload_bytes: ?u32) !void {
         const device = renderer.device;
-        const size = options.primitives_max * @sizeOf(scene.Primitive) + @sizeOf(Count);
+        errdefer renderer.deinit_frame(frame);
+        const size = renderer.primitives_max * @sizeOf(scene.Primitive) + @sizeOf(Count);
         const usage: vk.BufferUsageFlags = .{ .vertex_buffer = true, .indirect_buffer = true };
         frame.instances = try .init(device, size, usage, &instance_memory);
-        if (uploads) frame.staging = try .init(
+        if (upload_bytes) |bytes| frame.staging = try .init(
             device,
-            options.glyphs.upload_bytes,
+            bytes,
             .{ .transfer_src = true },
             &staging_memory,
         );
+        frame.fence = try device.handle.createFence(&.{}, null);
         var commands: [1 + kept_max]vk.CommandBuffer = undefined;
-        const count: u32 = if (uploads) commands.len else 1;
+        const count: u32 = if (upload_bytes != null) commands.len else 1;
         try device.handle.allocateCommandBuffers(&.{
             .command_pool = renderer.commands,
             .level = .primary,
             .command_buffer_count = count,
         }, &commands);
-        if (uploads) frame.copying = commands[kept_max];
+        if (upload_bytes != null) frame.copying = commands[kept_max];
         const drawing = commands[0..@min(count, kept_max)];
         for (drawing, frame.drawing[0..drawing.len]) |command, *place| place.* = command;
-        frame.fence = try device.handle.createFence(&.{}, null);
+    }
+
+    /// Its commands go with the pool.
+    fn deinit_frame(renderer: *Renderer, frame: *FrameResources) void {
+        renderer.device.handle.destroyFence(frame.fence, null);
+        frame.staging.deinit(renderer.device);
+        frame.instances.deinit(renderer.device);
+        frame.* = .{};
     }
 
     /// The GPU must have finished. Also cleans up an `init` that stopped half way: Vulkan ignores
@@ -171,9 +182,7 @@ pub const Renderer = struct {
         }
         const handle = renderer.device.handle;
         inline for (.{ &renderer.frames, &renderer.popup_frames }) |frames| for (frames) |*frame| {
-            handle.destroyFence(frame.fence, null);
-            frame.staging.deinit(renderer.device);
-            frame.instances.deinit(renderer.device);
+            renderer.deinit_frame(frame);
         };
         handle.destroyQueryPool(renderer.queries, null);
         handle.destroyCommandPool(renderer.commands, null);
@@ -213,9 +222,11 @@ pub const Renderer = struct {
         primitives: []const scene.Primitive,
     ) !void {
         assert(renderer.textures.?.is_ready);
+        const frame = &renderer.popup_frames[slot];
+        if (frame.fence == .null) try renderer.init_frame(frame, null);
         // It has one place for its commands, and its images come and go with its size.
-        renderer.popup_frames[slot].kept = .{};
-        try renderer.draw_with(&renderer.popup_frames[slot], null, target, .{
+        frame.kept = .{};
+        try renderer.draw_with(frame, null, target, .{
             .background = background,
             .primitives = primitives,
             .uploads = &.{},

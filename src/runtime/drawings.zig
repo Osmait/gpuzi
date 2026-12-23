@@ -7,6 +7,7 @@ const std = @import("std");
 const gpu = @import("gpu");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const KeptShapes = @import("kept_shapes.zig").KeptShapes;
 const drawing = scene.drawing;
 const strips = scene.strips;
 const Matrix = scene.Matrix;
@@ -14,25 +15,21 @@ const assert = stdx.assert;
 
 pub const Drawings = struct {
     raster: strips.Raster,
-    /// Around and around: the newest ones take the place of the oldest.
-    strips: []strips.Strip,
-    /// How many were ever kept. The next one goes at the rest of dividing it by their room.
-    written: u64 = 0,
-    kept: []Kept,
+    kept: KeptShapes,
     /// How many shapes were worked out, for who wants to know what a drawing costs.
     drawn_count: u64 = 0,
     /// How many shapes were not shown because they have more than the limits.
     refused_count: u64 = 0,
 
     pub const Limits = struct {
-        /// Shapes whose strips are remembered. A multiple of `ways`.
+        /// Shapes whose strips are remembered.
         shapes_max: u32 = 1_024,
         strips_max: u32 = 32_768,
         raster: strips.Limits = .{},
 
         /// For an app that does not draw freely, or only small things.
         pub const smallest: Limits = .{
-            .shapes_max = ways,
+            .shapes_max = 4,
             .strips_max = 256,
             .raster = .{
                 .width_max = 256,
@@ -42,16 +39,6 @@ pub const Drawings = struct {
                 .sheet_size = 8 * 1_024,
             },
         };
-    };
-
-    /// A shape may be in one of these places, which its key says.
-    const ways = 4;
-
-    const Kept = struct {
-        /// Zero when there is nothing.
-        key: u128 = 0,
-        first: u64 = 0,
-        count: u32 = 0,
     };
 
     /// Where a drawing goes, in pixels.
@@ -70,49 +57,54 @@ pub const Drawings = struct {
     const Failure = error{ SceneFull, UploadsFull };
 
     pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Drawings {
-        assert(limits.shapes_max >= ways and limits.shapes_max % ways == 0);
         // What was just worked out is always there.
         assert(limits.strips_max >= limits.raster.strips_max);
         var raster: strips.Raster = try .init(allocator, limits.raster);
         errdefer raster.deinit(allocator);
-        const all = try allocator.alloc(strips.Strip, limits.strips_max);
-        errdefer allocator.free(all);
-        const kept = try allocator.alloc(Kept, limits.shapes_max);
-        @memset(kept, .{});
-        return .{ .raster = raster, .strips = all, .kept = kept };
+        const kept: KeptShapes = try .init(allocator, limits.shapes_max, limits.strips_max);
+        return .{ .raster = raster, .kept = kept };
     }
 
     pub fn deinit(drawings: *Drawings, allocator: std.mem.Allocator) void {
         drawings.raster.deinit(allocator);
-        allocator.free(drawings.strips);
-        allocator.free(drawings.kept);
+        drawings.kept.deinit(allocator);
         drawings.* = undefined;
     }
 
-    /// Adds every shape of a drawing. After `UploadsFull` the ones that are missing have to wait
-    /// for another frame.
+    /// Adds every shape of a drawing. `is_full` says that this frame brings no more pixels: then,
+    /// and after one that gives `UploadsFull`, those whose pixels are there already are added
+    /// anyway, and the others have to wait for another frame.
     pub fn paint(
         drawings: *Drawings,
         shapes: drawing.Shapes,
         place: Place,
+        is_full: bool,
         glyphs: *gpu.Glyphs,
         target: *scene.Scene,
     ) Failure!void {
         if (place.width == 0 or place.height == 0) return;
+        var painter: Painter = .{
+            .drawings = drawings,
+            .place = place,
+            .glyphs = glyphs,
+            .target = target,
+            .is_full = is_full,
+        };
         var rest = shapes;
         while (rest.next()) |shape| {
             if (shape.fill) |fill| {
                 const outline = outline_of(&shape, place, null);
                 const look: Look = .of(fill.color, fill.gradient, place);
-                try drawings.add(&outline, fill.rule, look, place, glyphs, target);
+                try painter.add(&outline, fill.rule, look);
             }
             if (shape.line) |line| {
                 const outline = outline_of(&shape, place, shape.line_of());
                 const look: Look = .of(line.color, line.gradient, place);
                 // A line that goes over itself is not lighter there.
-                try drawings.add(&outline, .nonzero, look, place, glyphs, target);
+                try painter.add(&outline, .nonzero, look);
             }
         }
+        if (painter.is_missing) return error.UploadsFull;
     }
 
     fn outline_of(
@@ -128,55 +120,80 @@ pub const Drawings = struct {
         };
     }
 
-    fn add(
+    /// The shapes of one drawing, in one frame.
+    const Painter = struct {
         drawings: *Drawings,
-        outline: *const strips.Outline,
-        rule: strips.Rule,
-        look: Look,
         place: Place,
         glyphs: *gpu.Glyphs,
         target: *scene.Scene,
-    ) Failure!void {
-        if (look.is_clear()) return;
-        const key = key_of(outline, rule, place);
-        const known = drawings.find(key);
-        const entry = glyphs.find(.letter, key);
-        if (known != null and entry != null) {
-            return drawings.show(known.?, entry.?, look, place, target);
-        }
-        drawings.drawn_count += 1;
-        const result = drawings.raster.draw(place.width, place.height, rule, outline) catch {
-            drawings.refused_count += 1;
-            return;
-        };
-        const added = entry orelse glyphs.add(.letter, key, .{
-            .width = result.width,
-            .height = result.height,
-            .pixels = result.pixels,
-            .stride = strips.sheet_width,
-        }) catch |failure| switch (failure) {
-            error.UploadsFull => return error.UploadsFull,
-            // The others may still fit.
-            error.AtlasFull => {
+        is_full: bool,
+        /// Some shape has to wait.
+        is_missing: bool = false,
+
+        fn add(
+            painter: *Painter,
+            outline: *const strips.Outline,
+            rule: strips.Rule,
+            look: Look,
+        ) error{SceneFull}!void {
+            if (look.is_clear()) return;
+            const drawings = painter.drawings;
+            const place = painter.place;
+            const key = key_of(outline, rule, place);
+            const known = drawings.kept.find(key);
+            if (known) |kept| if (kept.is_refused) {
                 drawings.refused_count += 1;
                 return;
-            },
-        };
-        // The same shape gives the same strips, so an entry that was there is still right.
-        return drawings.show(drawings.keep(key, result.strips), added, look, place, target);
-    }
+            };
+            const entry = painter.glyphs.find(.letter, key);
+            if (known != null and entry != null) {
+                return drawings.show(known.?, entry.?, look, place, painter.target);
+            }
+            if (entry == null and painter.is_full) {
+                painter.is_missing = true;
+                return;
+            }
+            drawings.drawn_count += 1;
+            const result = drawings.raster.draw(place.width, place.height, rule, outline) catch {
+                return drawings.refuse(key);
+            };
+            const added = entry orelse painter.glyphs.add(.letter, key, .{
+                .width = result.width,
+                .height = result.height,
+                .pixels = result.pixels,
+                .stride = strips.sheet_width,
+            }) catch |failure| switch (failure) {
+                error.UploadsFull => {
+                    painter.is_full = true;
+                    painter.is_missing = true;
+                    return;
+                },
+                // The others may still fit, and this one too when others leave.
+                error.AtlasFull => {
+                    if (!painter.glyphs.may_hold(.letter, result.width, result.height)) {
+                        return drawings.refuse(key);
+                    }
+                    drawings.refused_count += 1;
+                    return;
+                },
+            };
+            // The same shape gives the same strips, so an entry that was there is still right.
+            const kept = drawings.kept.keep(key, result.strips);
+            return drawings.show(kept, added, look, place, painter.target);
+        }
+    };
 
     fn show(
         drawings: *const Drawings,
-        kept: Kept,
+        kept: *const KeptShapes.Shape,
         sheet: gpu.Glyph,
         look: Look,
         place: Place,
         target: *scene.Scene,
     ) error{SceneFull}!void {
         const source = sheet.source();
-        for (0..kept.count) |index| {
-            const strip = drawings.strips[(kept.first + index) % drawings.strips.len];
+        var steps = drawings.kept.walk(kept);
+        while (steps.next()) |piece| for (piece) |strip| {
             const x: f32 = @floatFromInt(strip.x);
             const y: f32 = @floatFromInt(strip.y);
             try target.add_strip_in(.{
@@ -196,41 +213,12 @@ pub const Drawings = struct {
                 .part = look.part + x * look.slope[0] + y * look.slope[1],
                 .slope = look.slope,
             }, place.clip);
-        }
+        };
     }
 
-    fn set_of(drawings: *Drawings, key: u128) []Kept {
-        const sets = @divExact(drawings.kept.len, ways);
-        const set: usize = @intCast(@as(u64, @truncate(key)) % sets);
-        return drawings.kept[set * ways ..][0..ways];
-    }
-
-    fn find(drawings: *Drawings, key: u128) ?Kept {
-        for (drawings.set_of(key)) |kept| {
-            if (kept.key != key) continue;
-            // Newer ones may have been written over its strips.
-            return if (drawings.written - kept.first <= drawings.strips.len) kept else null;
-        }
-        return null;
-    }
-
-    fn keep(drawings: *Drawings, key: u128, all: []const strips.Strip) Kept {
-        assert(all.len <= drawings.strips.len);
-        const set = drawings.set_of(key);
-        var place = &set[0];
-        for (set) |*kept| {
-            if (kept.key == key) {
-                place = kept;
-                break;
-            }
-            if (kept.first < place.first) place = kept;
-        }
-        place.* = .{ .key = key, .first = drawings.written, .count = @intCast(all.len) };
-        for (all) |strip| {
-            drawings.strips[drawings.written % drawings.strips.len] = strip;
-            drawings.written += 1;
-        }
-        return place.*;
+    fn refuse(drawings: *Drawings, key: u128) void {
+        drawings.refused_count += 1;
+        drawings.kept.refuse(key);
     }
 };
 

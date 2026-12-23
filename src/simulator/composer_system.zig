@@ -57,6 +57,7 @@ pub const ComposerSystem = struct {
         "lines_end_where_they_must",
         "room_is_counted_right",
         "styles",
+        "short_path",
     };
     /// Each one shapes hundreds of letters, twice.
     pub const events_divisor = 20;
@@ -207,6 +208,7 @@ pub const ComposerSystem = struct {
             .bytes = system.bytes[0..size],
             .spans = system.spans[0..system.spans_count],
         };
+        try system.check_paths(whole.bytes);
         const glyphs = system.glyphs[0..count];
         // Exactly as many as there is room for, and one less.
         const result = system.composer.compose(whole, glyphs) catch return error.OtherCount;
@@ -240,6 +242,18 @@ pub const ComposerSystem = struct {
     }
 
     /// Up to three in each paragraph. They may start anywhere, also inside a letter.
+    /// A plain text skips most of the way. It may not be noticed.
+    fn check_paths(system: *ComposerSystem, bytes: []const u8) !void {
+        const composer = system.composer;
+        const short = try composer.compose(.{ .bytes = bytes }, system.glyphs);
+        composer.avoids_plain = true;
+        defer composer.avoids_plain = false;
+        const kept = std.hash.Wyhash.hash(short, bytes_of(system.glyphs[0..short]));
+        const long = try composer.compose(.{ .bytes = bytes }, system.glyphs);
+        const other = std.hash.Wyhash.hash(long, bytes_of(system.glyphs[0..long]));
+        if (short != long or kept != other) return error.PathsDiffer;
+    }
+
     fn write_spans(system: *ComposerSystem, size: usize, prng: *stdx.Prng) []text.Span {
         const first = system.spans_count;
         const scales = [_]f32{ 1, 0.5, 1.5, 3 };

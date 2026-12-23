@@ -84,8 +84,8 @@ fn add_image(
 tint, so one file is enough for every theme.
 
 An SVG is drawn again for each size, so it is sharp. gpuzi knows shapes and gradients. One that asks for more,
-such as text or filters, is `error.Unsupported`. It is drawn with 256 pixels on its longest side at most,
-unless you change `drawn_side_max`.
+such as text or filters, is `error.Unsupported`. It is drawn with 256 pixels on its longest side at most, and
+made larger from there, unless you change `drawn_side_max`.
 
 ## Photos
 
@@ -94,7 +94,7 @@ longer. There are two ways to have less of it:
 
 - `kept_side_max` keeps a large photo at a half, a quarter or an eighth of its size. It is still read whole,
   so `photo_pixels_max` has to hold the largest one.
-- `gpuzi.photo` reads a photo without a window, in a thread of yours. `photo.read_header` says its size,
+- `gpuzi.photo` reads a PNG, a JPEG, a WebP or a GIF without a window, in a thread of yours. `photo.read_header` says its size,
   `photo.decode` writes the pixels in your memory, and `ui.load_pixels` takes them. No sample does it yet.
   [outside.md](outside.md) shows how a thread tells the window that it is ready.
 
