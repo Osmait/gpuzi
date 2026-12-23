@@ -29,6 +29,7 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
     const gpuzi = create_public_module(b, target, optimize);
     const examples = add_examples(b, gpuzi, target, optimize);
+    if (is_macos(target)) add_mac_app(b, gpuzi, target, optimize);
 
     const help = "With `zig build test`, only this module, such as runtime";
     var harness: Harness = .{
@@ -335,6 +336,59 @@ fn add_examples(
         compiled.dependOn(&code.step);
     };
     return compiled;
+}
+
+/// Only on a Mac, whose system signs it.
+fn add_mac_app(
+    b: *std.Build,
+    gpuzi: *Module,
+    target: std.Build.ResolvedTarget,
+    optimize: Optimize,
+) void {
+    const help = "With `zig build mac-app`, which example, such as guide-files";
+    const name = b.option([]const u8, "app", help) orelse "basket";
+    const step = b.step("mac-app", "Make a bundle of an example in zig-out, signed for this Mac");
+    const each = for (examples_all ++ guide_examples) |each| {
+        if (std.mem.eql(u8, each.name, name)) break each;
+    } else return step.dependOn(&b.addFail(b.fmt("no example is called {s}", .{name})).step);
+    const program = b.addExecutable(.{
+        .name = each.name,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path(each.root),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "gpuzi", .module = gpuzi }},
+        }),
+    });
+    const module = create_mac_app_tool(b, b.graph.host, .safe);
+    const make = run_here(b, b.addExecutable(.{ .name = "mac_app", .root_module = module }));
+    make.addArtifactArg(program);
+    make.addFileArg(b.path(each.root));
+    make.addArg(manifest.version);
+    const file_name = b.fmt("{s}.app", .{each.name});
+    step.dependOn(&b.addInstallDirectory(.{
+        .source_dir = make.addOutputDirectoryArg(file_name),
+        .install_dir = .prefix,
+        .install_subdir = file_name,
+    }).step);
+}
+
+fn create_mac_app_tool(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    optimize: Optimize,
+) *Module {
+    const png = b.createModule(.{
+        .root_source_file = b.path("tests/golden/png.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    return b.createModule(.{
+        .root_source_file = b.path("tools/mac_app.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{.{ .name = "png", .module = png }},
+    });
 }
 
 fn create_public_module(
@@ -722,6 +776,9 @@ const Harness = struct {
             for ([_][]const u8{ "tidy", "plan", "mutate", "taffy_cases", "guide" }) |name| {
                 const root = b.path(b.fmt("tools/{s}.zig", .{name}));
                 harness.add_test(step, name, harness.create_module(root, optimize, &.{}));
+            }
+            if (is_macos(harness.target)) {
+                harness.add_test(step, "mac_app", create_mac_app_tool(b, harness.target, optimize));
             }
             harness.add_test(step, "golden", harness.create_golden(optimize));
             harness.add_test(step, "taffy", harness.create_taffy(optimize));
