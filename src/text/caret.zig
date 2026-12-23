@@ -93,6 +93,22 @@ pub fn offset_at(letters: []const Letters, x: f32) u32 {
     return if (is_after != each.is_right_to_left()) each.offset + each.size else each.offset;
 }
 
+/// Where the letter at `x` starts. `end` is where the next line starts, if there is one: what is
+/// right before it ends this line, and to the right of everything it is not the last letter.
+pub fn letter_at(letters: []const Letters, x: f32, end: ?u32) u32 {
+    assert(letters.len > 0);
+    for (letters) |each| {
+        if (x < each.left + each.width) return each.offset;
+    }
+    const last = letters[letters.len - 1];
+    if (last.offset + last.size != end) return last.offset;
+    var found: ?u32 = null;
+    for (letters) |each| {
+        if (each.offset < last.offset) found = @max(found orelse 0, each.offset);
+    }
+    return found orelse last.offset;
+}
+
 /// Whether its last glyph is a line break and not only the end of the text. After it there is
 /// another line, even if nothing is written there yet.
 pub fn ends_with_break(line: Line) bool {

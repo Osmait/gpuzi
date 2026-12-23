@@ -7,6 +7,7 @@ const stdx = @import("stdx");
 const Builder = @import("element.zig").Builder;
 const Element = @import("element.zig").Element;
 const ElementId = @import("keys.zig").ElementId;
+const Focus = @import("keys.zig").Focus;
 const Frame = @import("frame.zig").Frame;
 const Function = @import("handler.zig").Function;
 const HandlerOf = @import("handler.zig").HandlerOf;
@@ -42,6 +43,7 @@ const Window = struct {
     height_most: ?layout.Length = null,
     row_height: f32 = 10,
     height: ?f32 = null,
+    justify: layout.Justify = .start,
 
     fn init(count: u32) !Window {
         return init_with(count, 100);
@@ -91,6 +93,7 @@ const Window = struct {
                 .grow = 1,
                 .basis = .{ .points = 0 },
                 .min_height = .{ .points = 0 },
+                .justify_content = window.justify,
             },
             .scroll = &.{ .thumb = .{ .red = 9, .green = 9, .blue = 9, .alpha = 99 } },
         }, .{ .count = window.count, .row_height = window.row_height });
@@ -295,6 +298,9 @@ const Chat = struct {
     frame: Frame,
     first: i64 = 0,
     count: u32 = 50,
+    justify: layout.Justify = .start,
+    /// A mistake, when it is less than zero.
+    margin: f32 = 0,
 
     fn describe(
         context: *anyopaque,
@@ -304,7 +310,7 @@ const Chat = struct {
         const chat: *Chat = @ptrCast(@alignCast(context));
         const rows = try builder.open_measured_rows(.{
             .key = list_key,
-            .style = .{ .height = .{ .percent = 100 } },
+            .style = .{ .height = .{ .percent = 100 }, .justify_content = chat.justify },
             .scroll = &.{},
         }, .{
             .count = chat.count,
@@ -317,7 +323,10 @@ const Chat = struct {
             const tens: f32 = @floatFromInt(@mod(number, 4) + 1);
             try builder.leaf(.{
                 .key = @intCast(1_000 + number),
-                .style = .{ .height = .{ .points = tens * 10 } },
+                .style = .{
+                    .height = .{ .points = tens * 10 },
+                    .margin = .{ .top = chat.margin },
+                },
                 .fill = color_of(@intCast(1_000 + number)),
                 .keys = &.{ .takes_focus = true },
             });
@@ -440,4 +449,168 @@ test "scroll: a list with a height of its own may be taller than the window" {
         const rows = window.frame.tree.node_slots.used() - 3;
         try expect(@as(f32, @floatFromInt(rows)) * 10 > height);
     }
+}
+
+test "scroll: a row that is asked for while its list opens is shown, also in a low list" {
+    for (0..40) |row| for ([_]f32{ 30, 50, 80 }) |height| {
+        var window: Window = try .init(100);
+        defer window.deinit();
+        window.height = height;
+        window.frame.reveal_row(.{
+            .list = .{ .view = view, .key = list_key },
+            .row = @intCast(row),
+        });
+        try window.show();
+        const place = window.frame.bounds(.{ .view = view, .key = row + 1 }).?;
+        try expect(place.y >= 20 and place.y + 10 <= 20 + height);
+        for (window.frame.scene.items()) |primitive| {
+            if (std.meta.eql(primitive.color, color_of(@intCast(row)))) break;
+        } else return error.NotPainted;
+    };
+}
+
+test "scroll: a row that is asked for before the rows came is shown" {
+    var window: Window = try .init(0);
+    defer window.deinit();
+    var chat: Chat = .{ .frame = window.frame, .count = 0 };
+    defer window.frame = chat.frame;
+    try chat.show();
+    chat.frame.reveal_row(.{ .list = .{ .view = view, .key = list_key }, .row = 200 });
+    chat.count = 500;
+    chat.frame.mark(view);
+    try chat.show();
+    // Of 10, and the end of the chat is far from it.
+    const top = chat.place_of(200).?;
+    try expect(top >= 0 and top + 10 <= 100);
+}
+
+/// Boxes in something that scrolls to a side, inside of something that scrolls down, or the other
+/// way round.
+const Nested = struct {
+    frame: Frame,
+    is_across_inside: bool,
+
+    fn describe(
+        context: *anyopaque,
+        _: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const nested: *Nested = @ptrCast(@alignCast(context));
+        const outer: layout.Direction = if (nested.is_across_inside) .column else .row;
+        const inner: layout.Direction = if (nested.is_across_inside) .row else .column;
+        const zero: layout.Length = .{ .points = 0 };
+        const whole: layout.Length = .{ .percent = 100 };
+        try builder.open(.{
+            .key = 1,
+            .style = .{ .direction = outer, .width = whole, .height = whole },
+            .scroll = &.{ .axes = if (nested.is_across_inside) .vertical else .horizontal },
+        });
+        const before: layout.Length = .{ .points = 300 };
+        try builder.leaf(.{ .style = .{ .width = before, .height = before, .shrink = 0 } });
+        try builder.open(.{
+            .key = 2,
+            .style = .{
+                .direction = inner,
+                .width = .{ .points = 80 },
+                .height = .{ .points = 80 },
+                .min_width = zero,
+                .min_height = zero,
+                .shrink = 0,
+            },
+            .scroll = &.{ .axes = if (nested.is_across_inside) .horizontal else .vertical },
+        });
+        for (0..6) |index| try builder.leaf(.{
+            .key = 10 + index,
+            .style = .{
+                .width = .{ .points = 40 },
+                .height = .{ .points = 40 },
+                .margin = .{ .left = 20, .top = 20 },
+                .shrink = 0,
+            },
+            .keys = &.{ .takes_focus = true },
+        });
+        builder.close();
+        try builder.leaf(.{ .style = .{ .width = before, .height = before, .shrink = 0 } });
+        builder.close();
+    }
+};
+
+test "scroll: the focus is seen through two that scroll on different axes" {
+    for ([_]bool{ false, true }) |is_across_inside| {
+        var window: Window = try .init(0);
+        defer window.deinit();
+        var nested: Nested = .{ .frame = window.frame, .is_across_inside = is_across_inside };
+        defer window.frame = nested.frame;
+        const source: Source = .{ .context = &nested, .describe = &Nested.describe };
+        for ([_]Focus.Direction{ .forward, .backward }) |direction| for (0..7) |_| {
+            for (0..4) |_| switch (nested.frame.build(source)) {
+                .prepared => |number| {
+                    nested.frame.submit(number);
+                    _ = nested.frame.present(number);
+                },
+                .nothing => break,
+                .refused => return error.Refused,
+            } else return error.NeverRests;
+            if (nested.frame.focus.current) |focused| {
+                const place = nested.frame.bounds(focused).?;
+                try expect(place.x >= 0 and place.x + place.width <= 100);
+                try expect(place.y >= 0 and place.y + place.height <= 100);
+            }
+            nested.frame.move_focus(direction);
+        };
+    }
+}
+
+test "scroll: a chat that starts at the bottom rests, and shows its last message" {
+    var window: Window = try .init(0);
+    defer window.deinit();
+    var chat: Chat = .{ .frame = window.frame, .count = 0, .justify = .end };
+    defer window.frame = chat.frame;
+    for (0..60) |number| {
+        chat.count += 1;
+        chat.frame.mark(view);
+        try chat.show();
+        const height: f32 = @floatFromInt((number % 4 + 1) * 10);
+        try expect_equal(100 - height, chat.place_of(@intCast(number)).?);
+    }
+    // Up to the first one, which nothing is before.
+    for (0..40) |_| {
+        chat.frame.scroll(50, 50, .{ .x = 0, .y = -100 });
+        try chat.show();
+    }
+    try expect_equal(0, chat.place_of(0).?);
+}
+
+test "scroll: a list that says to start at the bottom has its first row and its last one" {
+    var window: Window = try .init(1_000);
+    defer window.deinit();
+    window.justify = .end;
+    try window.show();
+    try expect_equal(20, window.frame.bounds(.{ .view = view, .key = 1 }).?.y);
+    window.frame.scroll(50, 50, .{ .x = 0, .y = 1e9 });
+    try window.show();
+    try expect_equal(90, window.frame.bounds(.{ .view = view, .key = 1_000 }).?.y);
+}
+
+test "scroll: a list whose rows are never enough is told once, and rests" {
+    var window: Window = try .init(0);
+    defer window.deinit();
+    // Each message is over the one before.
+    var chat: Chat = .{ .frame = window.frame, .margin = -40 };
+    defer window.frame = chat.frame;
+    const source: Source = .{ .context = &chat, .describe = &Chat.describe };
+    var told_count: u32 = 0;
+    for (0..2) |_| {
+        for (0..30) |_| switch (chat.frame.build(source)) {
+            .prepared => |number| {
+                chat.frame.submit(number);
+                _ = chat.frame.present(number);
+                if (chat.frame.take_restless_list() != null) told_count += 1;
+            },
+            .nothing => break,
+            .refused => return error.Refused,
+        } else return error.NeverRests;
+        chat.frame.scroll(50, 50, .{ .x = 0, .y = -10 });
+    }
+    try expect_equal(1, told_count);
 }

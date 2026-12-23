@@ -265,3 +265,54 @@ test "area: a mark goes around what is selected, and away when it is there" {
     try std.testing.expectError(error.TooLong, case.surround("`"));
     try expect_equal(255, case.editor().size);
 }
+
+fn press_twice(x: f32, y: f32) [5]platform.Input {
+    const press: platform.Input = .{ .button_pressed = .left };
+    const release: platform.Input = .{ .button_released = .left };
+    return .{ .{ .pointer_entered = .{ .x = x, .y = y } }, press, release, press, release };
+}
+
+test "area: a double press to the right of a line selects its last word, and never the break" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.type_text("ab cd\n\nef");
+    try case.run(&press_twice(45, 5));
+    try expect_text("cd", case.editor().selected());
+    // Nothing is there.
+    try case.run(&press_twice(45, 15));
+    try expect_text("", case.editor().selected());
+    try expect_equal(6, case.editor().cursor);
+    try case.run(&press_twice(45, 25));
+    try expect_text("ef", case.editor().selected());
+}
+
+test "area: a press ends what is composed, also when the rows were others" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.type_text("aaaa bbbb");
+    try case.run(&.{key("ctrl+home")});
+    const before = case.app.queue.time_last_ns + std.time.ns_per_s;
+    var script: [16]platform.Moment = undefined;
+    for (&script, 1..) |*moment, number| {
+        moment.* = .{ .time_ns = before + number * std.time.ns_per_ms };
+    }
+    script[2].event = .{ .input = .focus_gained };
+    // The second word goes to the second row, because of what is composed.
+    script[4].event = field_test.compose("wxyz", 4, 4);
+    script[8].event = .{ .input = .{ .pointer_entered = .{ .x = 11, .y = 15 } } };
+    script[9].event = .{ .input = .{ .button_pressed = .left } };
+    script[10].event = .{ .input = .{ .button_released = .left } };
+    try case.app.run(case.ui.view(), &script);
+    try expect_equal(7, case.editor().cursor);
+}
+
+test "area: undoing goes line by line" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // Without letters, because a word is a step too.
+    try case.type_text("--\n--\n--");
+    for ([_][]const u8{ "--\n--\n", "--\n", "" }) |expected| {
+        try case.run(&.{key("ctrl+z")});
+        try expect_text(expected, case.editor().bytes());
+    }
+}

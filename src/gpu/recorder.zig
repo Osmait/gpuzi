@@ -20,6 +20,8 @@ pub const PopupShown = struct {
     count: u32 = 0,
     /// Of the bytes of what it drew, which is not kept.
     digest: u64 = 0,
+    /// It could not be drawn the last time, so what it shows is from before.
+    is_old: bool = false,
 };
 
 pub const Recorder = struct {
@@ -34,6 +36,9 @@ pub const Recorder = struct {
     /// The last thing drawn in each popup.
     popups: [popups_max]PopupShown = @splat(.{}),
     popup_draw_count: u32 = 0,
+    /// One popup in this many finds no free image. Zero for none.
+    popup_busy_every: u32 = 0,
+    popup_asked_count: u32 = 0,
     frame_count: u32 = 0,
     recovery_count: u32 = 0,
     /// What goes wrong with the next frames, and with how many.
@@ -185,6 +190,12 @@ pub const Recorder = struct {
         assert(index < popups_max);
         assert(!content.size.is_empty());
         try recorder.glyphs.check_submitted(content.primitives);
+        recorder.popup_asked_count += 1;
+        const every = recorder.popup_busy_every;
+        if (every > 0 and recorder.popup_asked_count % every == 0) {
+            recorder.popups[index].is_old = true;
+            return false;
+        }
         recorder.popups[index] = .{
             .size = content.size,
             .offset = content.offset,

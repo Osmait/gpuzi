@@ -36,7 +36,9 @@ pub const Straight = struct {
             // Written so that what is not a number ends the line too.
             const is_close = cross(straight.low, whole) >= 0 and cross(whole, straight.high) >= 0;
             const turned = @abs(cross(piece, whole));
-            if (!(is_close and turned <= straight.bend * dot(piece, whole))) return false;
+            // Back at the start there is no direction any more, and all of these are zero.
+            const ahead = dot(piece, whole);
+            if (!(is_close and ahead > 0 and turned <= straight.bend * ahead)) return false;
         }
         straight.narrow(piece, straight.bend);
         const distance = @sqrt(dot(whole, whole));
@@ -127,4 +129,9 @@ test "straight: a corner and a way back are never lost" {
     try std.testing.expect(!straight.add(.{ .x = 20, .y = 5 }));
     try std.testing.expect(!straight.add(.{ .x = std.math.nan(f32), .y = 0 }));
     try std.testing.expectEqual(20, straight.to.x);
+    // Also when it goes back to where it started.
+    straight.start(.{ .x = 20, .y = 60 });
+    try std.testing.expect(straight.add(.{ .x = 20, .y = 10 }));
+    try std.testing.expect(!straight.add(.{ .x = 20, .y = 60 }));
+    try std.testing.expectEqual(10, straight.to.y);
 }

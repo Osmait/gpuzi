@@ -206,6 +206,9 @@ pub const Typed = packed struct(u64) {
     size: u8,
 
     pub const size_max = 7;
+    /// For `Keys.takes_whole`, what an input method wrote. It is a step of its own, however short,
+    /// and is only in `Context.told`.
+    pub const by_input_method: Typed = .{ .bytes = 0, .size = 0 };
 
     pub fn of(text: []const u8) Typed {
         assert(text.len > 0);

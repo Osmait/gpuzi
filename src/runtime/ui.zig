@@ -630,6 +630,13 @@ pub const Ui = struct {
             if (builtin.mode == .debug) std.debug.panic(format, .{name});
             std.log.warn(format ++ ". It shows only the first ones", .{name});
         }
+        if (frame.take_restless_list()) |restless| {
+            const format = "the rows of a list of {s} are lower than it says, " ++
+                "or one is over another, so there are never enough of them";
+            const name = ui.store.name_of(restless);
+            if (builtin.mode == .debug) std.debug.panic(format, .{name});
+            std.log.warn(format ++ ". Some are missing", .{name});
+        }
         if (core.take_left_over(&frame.update.builder)) |bytes| platform.give_back(bytes);
         defer ui.images_due_ns[window] = ui.images.take_due();
         var is_late = try ui.paint_pieces(drawn, frame, scale, target);
@@ -1092,16 +1099,25 @@ pub const Ui = struct {
     fn move_rows(ui: *Ui, wish: core.RowMove) void {
         const frame = ui.frame_showing(wish.id.view);
         const handler = frame.move_rows(wish) catch laid_out: {
-            ui.take_marks();
-            switch (frame.build(ui.store.source())) {
-                .prepared => |number| assert(frame.discard(number)),
-                .nothing => {},
-                .refused => |refusal| return ui.on_refusal(refusal),
-            }
+            if (!ui.lay_out(frame)) return;
             // Not even now: it shows something else, such as what an input method composes.
             break :laid_out frame.move_rows(wish) catch null;
         };
         if (handler) |found| _ = ui.store.dispatch(found);
+    }
+
+    /// Lays out what the app has now, in a frame that nobody sees. False when it is refused.
+    fn lay_out(ui: *Ui, frame: *core.Frame) bool {
+        ui.take_marks();
+        switch (frame.build(ui.store.source())) {
+            .prepared => |number| assert(frame.discard(number)),
+            .nothing => {},
+            .refused => |refusal| {
+                ui.on_refusal(refusal);
+                return false;
+            },
+        }
+        return true;
     }
 
     fn deadline(context: *anyopaque) ?u64 {
@@ -1193,7 +1209,7 @@ pub const Ui = struct {
                 for (every.handlers[0..every.count]) |handler| _ = ui.store.dispatch(handler);
             },
             .text_written => |piece| if (ui.written.add(&piece)) |text| {
-                _ = ui.write(text);
+                _ = ui.write(text, .input_method);
             },
             .key_pressed, .key_repeated => |press| ui.press_key(press),
             .scrolled => |distance| if (event.state.pointer) |point| {
@@ -1305,7 +1321,7 @@ pub const Ui = struct {
                 }
             }
         }
-        if (ui.write(press.text.slice())) return;
+        if (ui.write(press.text.slice(), .key)) return;
         const stroke = press.stroke orelse return;
         // As a click on what has the focus. If it writes, these are letters like any other.
         const space: stdx.Symbol = .of(' ');
@@ -1326,10 +1342,13 @@ pub const Ui = struct {
     }
 
     /// False when nobody writes.
-    fn write(ui: *Ui, text: []const u8) bool {
+    fn write(ui: *Ui, text: []const u8, by: enum { key, input_method }) bool {
         if (text.len > 0 and ui.here().takes_whole()) {
-            const beginning = text[0..core.Typed.fitting(text)];
-            const handler = ui.here().write(.of(beginning)) orelse return false;
+            const typed: core.Typed = switch (by) {
+                .key => .of(text[0..core.Typed.fitting(text)]),
+                .input_method => .by_input_method,
+            };
+            const handler = ui.here().write(typed) orelse return false;
             _ = ui.store.dispatch_told(handler, text);
             return true;
         }
@@ -1353,17 +1372,37 @@ pub const Ui = struct {
         last.* = .{ .time_ns = event.time_ns, .x = point.x, .y = point.y, .count = count };
         ui.pointing = ui.here().pointed_at(point.x, point.y);
         const id = ui.pointing orelse return;
+        const near: core.Near = if (count == 1) .caret else .letter;
+        const found = ui.here().point(id, point.x, point.y, near) orelse {
+            return ui.here().end_composition();
+        };
         // The caret goes somewhere else.
-        ui.here().end_composition();
-        ui.point_text(id, point, .{
-            .offset = 0,
+        const pointed: core.Pointed = .{
+            .offset = ui.without_composition(id, found.offset),
             .what = switch (count) {
                 1 => .press,
                 2 => .double_press,
                 else => .triple_press,
             },
             .extends = event.state.holds_shift(),
-        });
+        };
+        _ = ui.store.dispatch(pointed.told_to(found.handler));
+    }
+
+    /// Ends what an input method composes. A place in the text with it becomes the same place in
+    /// the text without it, where what was selected is back.
+    fn without_composition(ui: *Ui, id: core.ElementId, offset: u32) u32 {
+        const frame = ui.here();
+        const before = frame.laid_text(id);
+        frame.end_composition();
+        const with = before orelse return offset;
+        if (with.start == with.end) return offset;
+        if (!ui.lay_out(frame)) return @min(offset, with.start);
+        const after = frame.laid_text(id) orelse return offset;
+        const composed = with.end - with.start;
+        const returned = (after.size + composed) -| with.size;
+        if (offset >= with.end) return offset - composed + returned;
+        return @min(offset, with.start);
     }
 
     /// The left button, or a finger, moved while it is down.
@@ -1377,9 +1416,7 @@ pub const Ui = struct {
                 ui.control(ui.at, .move);
             }
         }
-        if (ui.pointing) |id| {
-            ui.point_text(id, point, .{ .offset = 0, .what = .drag, .extends = true });
-        }
+        if (ui.pointing) |id| ui.drag_text(id, point);
         if (ui.pulling) |pulling| {
             const is_out = @abs(point.x - pulling.from.x) > pull_min or
                 @abs(point.y - pulling.from.y) > pull_min;
@@ -1419,16 +1456,12 @@ pub const Ui = struct {
             frame.dragged_at(point.x, point.y) != null or frame.moves_window(point.x, point.y);
     }
 
-    fn point_text(
-        ui: *Ui,
-        id: core.ElementId,
-        point: platform.Point,
-        given: core.Pointed,
-    ) void {
-        const found = ui.here().point(id, point.x, point.y) orelse return;
-        var pointed = given;
-        pointed.offset = found.offset;
-        _ = ui.store.dispatch(pointed.told_to(found.handler));
+    fn drag_text(ui: *Ui, id: core.ElementId, point: platform.Point) void {
+        // After a double press it goes by words, and then what counts is the letter.
+        const near: core.Near = if (ui.last_press.count > 1) .letter else .caret;
+        const found = ui.here().point(id, point.x, point.y, near) orelse return;
+        const dragged: core.Pointed = .{ .offset = found.offset, .what = .drag, .extends = true };
+        _ = ui.store.dispatch(dragged.told_to(found.handler));
     }
 
     /// Whether the press was outside of the views that float, which were told.

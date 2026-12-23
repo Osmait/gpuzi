@@ -48,6 +48,7 @@ pub const is_emoji = @import("emoji.zig").is_emoji;
 pub const level_max = @import("bidi.zig").level_max;
 pub const letters_of = @import("caret.zig").letters_of;
 pub const line_glyphs_max = @import("lines.zig").line_glyphs_max;
+pub const letter_at = @import("caret.zig").letter_at;
 pub const offset_at = @import("caret.zig").offset_at;
 pub const parts_per_em = @import("glyph_store.zig").parts_per_em;
 pub const reorder = @import("lines.zig").reorder;

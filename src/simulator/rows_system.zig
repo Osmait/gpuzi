@@ -134,6 +134,9 @@ pub const RowsSystem = struct {
     row_first: ?struct { color: scene.Color, place: f32 } = null,
     /// How tall the window or the list was then.
     described_for: f32 = 0,
+    /// The tallest that the window was when the wheel turned, since the last `show`. Up to there
+    /// the rows that were passed are described, also when it is lower by now.
+    turned_for: f32 = 0,
     has_shown: bool = false,
     has_changed: bool = false,
     situations: *std.EnumArray(Situation, u64),
@@ -309,6 +312,7 @@ pub const RowsSystem = struct {
 
     fn turn(system: *RowsSystem, distance: f64) void {
         if (!system.has_shown) return;
+        system.turned_for = @max(system.turned_for, system.chat.window, system.laid.seen);
         system.frame.scroll(width / 2, header + 0.5, .{ .x = 0, .y = @floatCast(distance) });
         if (system.laid.seen == 0) return;
         const was_guess = system.is_guess or system.aim != null;
@@ -533,7 +537,9 @@ pub const RowsSystem = struct {
         try system.build();
         system.lay_out();
         const chat = &system.chat;
-        const enough = 3 * (system.described_for + 2) / chat.least + 24;
+        const tallest = @max(system.described_for, system.turned_for);
+        system.turned_for = 0;
+        const enough = 3 * (tallest + 2) / chat.least + 24;
         const count: f32 = @floatFromInt(system.described.end - system.described.first);
         if (count > enough) return error.TooManyRows;
         const times = system.described_count - described_before;

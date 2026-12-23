@@ -60,6 +60,10 @@ pub const Recording = struct {
     has_news: bool = false,
     /// Those that went down in a private field. Letting them go would say which ones they were.
     hidden: std.StaticBitSet(keys_max) = .empty,
+    /// What is held, and what the recording says of it. In a private field it does not say when
+    /// shift is, because that tells which letters are capital ones.
+    held: stdx.Modifiers = .{},
+    held_written: stdx.Modifiers = .{},
 
     const keys_max = 768;
     pub const size_min = 64;
@@ -105,10 +109,56 @@ pub const Recording = struct {
                     .caret = .{ .start = count, .end = count },
                 } });
             },
-            .input => |input| if (recording.hide(entry, input, is_private)) return,
+            .input => |input| {
+                recording.tell_held(entry, input, is_private);
+                if (recording.hide(entry, input, is_private)) return;
+            },
             else => {},
         }
         recording.write(entry.time_ns, entry.window, entry.event);
+    }
+
+    /// A click with shift is the same when it is done again, wherever shift was pressed. What is
+    /// written in a private field is not told from what is written without it.
+    fn tell_held(
+        recording: *Recording,
+        entry: platform.Entry,
+        input: platform.Input,
+        is_private: bool,
+    ) void {
+        var wanted = recording.held;
+        switch (input) {
+            .modifiers_changed => |modifiers| {
+                recording.held = modifiers;
+                wanted = modifiers;
+                if (!is_private) {
+                    recording.held_written = modifiers;
+                    return;
+                }
+                wanted.shift = false;
+            },
+            .key_pressed, .key_repeated, .key_released, .text_written => {
+                if (is_private) wanted.shift = false;
+            },
+            .focus_lost => {
+                recording.held = .{};
+                recording.held_written = .{};
+                return;
+            },
+            .reset => |reset| {
+                recording.held = reset.modifiers;
+                recording.held_written = reset.modifiers;
+                if (is_private) recording.held_written.shift = false;
+                return;
+            },
+            // These do something else with shift.
+            .button_pressed, .scrolled => {},
+            else => if (is_private) return,
+        }
+        if (wanted == recording.held_written) return;
+        recording.held_written = wanted;
+        const changed: platform.Input = .{ .modifiers_changed = wanted };
+        recording.write(entry.time_ns, entry.window, .{ .input = changed });
     }
 
     /// Turns without anything are left out, because repeating them changes nothing.
@@ -159,7 +209,17 @@ pub const Recording = struct {
                 recording.write(time_ns, window, .{ .input = written });
                 return true;
             },
-            .focus_lost, .reset => recording.hidden = .empty,
+            // `tell_held` wrote what may be said.
+            .modifiers_changed => return is_private,
+            .reset => |reset| {
+                recording.hidden = .empty;
+                if (!is_private or !reset.modifiers.shift) return false;
+                var told = reset;
+                told.modifiers.shift = false;
+                recording.write(time_ns, window, .{ .input = .{ .reset = told } });
+                return true;
+            },
+            .focus_lost => recording.hidden = .empty,
             else => {},
         }
         return false;

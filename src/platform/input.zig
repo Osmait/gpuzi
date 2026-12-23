@@ -320,11 +320,12 @@ pub const InputState = struct {
         return state.buttons.isSet(button_index(button) orelse return false);
     }
 
-    /// Whatever the layout is, these two keys are there.
+    /// Whatever the layout is, these two keys are there. A shift that sticks holds none of them,
+    /// and neither does a recording of a private field.
     pub fn holds_shift(state: *const InputState) bool {
         const left = 42;
         const right = 54;
-        return state.keys.isSet(left) or state.keys.isSet(right);
+        return state.modifiers.shift or state.keys.isSet(left) or state.keys.isSet(right);
     }
 
     pub fn holds_key(state: *const InputState, key: Key) bool {

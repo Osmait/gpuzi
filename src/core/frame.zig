@@ -27,6 +27,7 @@ const HitArea = paint.HitArea;
 const Limits = @import("limits.zig").Limits;
 const Refusal = @import("limits.zig").Refusal;
 const Source = @import("element.zig").Source;
+const goes_along = @import("scroll.zig").goes_along;
 const Block = @import("measured.zig").Block;
 const RowPlace = @import("measured.zig").RowPlace;
 const Extent = @import("scroll.zig").Extent;
@@ -160,6 +161,9 @@ pub const Outside = struct {
 const Next = struct { scene: scene.Scene, areas: []HitArea, stops: []Stop };
 
 /// Who wants to know where its text is pressed, and where that is, in bytes.
+/// What a point of a text means: the closest place for the caret, or the letter under it.
+pub const Near = enum { caret, letter };
+pub const LaidText = struct { size: u32, start: u32 = 0, end: u32 = 0 };
 pub const PointedAt = struct { handler: HandlerOf(Pointed), offset: u32 };
 
 /// What an input method is composing in the element with the focus. Nobody has written it yet.
@@ -281,6 +285,8 @@ pub const Frame = struct {
     pixels_per_unit: f32 = 1,
     /// The view of a list that is as tall as its rows, until somebody takes it.
     endless_list: ?stdx.Handle = null,
+    /// The same for one that never has enough rows.
+    restless_list: ?stdx.Handle = null,
     /// How the last frame was painted, for tests and measurements.
     painted: enum { nothing, some_views, everything } = .nothing,
 
@@ -374,6 +380,13 @@ pub const Frame = struct {
     pub fn take_endless_list(frame: *Frame) ?stdx.Handle {
         defer frame.endless_list = null;
         return frame.endless_list;
+    }
+
+    /// The view of a list that asked for more rows frame after frame, and still lacks some. It is
+    /// told once for each list, which waits for something to happen before it asks again.
+    pub fn take_restless_list(frame: *Frame) ?stdx.Handle {
+        defer frame.restless_list = null;
+        return frame.restless_list;
     }
 
     /// The content of `view` changed. A view that is not open needs no frame.
@@ -481,7 +494,6 @@ pub const Frame = struct {
         frame.place_rows();
         frame.follow_caret();
         frame.settle_scrolls(needs_layout);
-        frame.has_scrolled = false;
         frame.repaint(described_count);
         if (frame.compose()) |refusal| return refusal;
         tree.drawings.publish();
@@ -557,6 +569,8 @@ pub const Frame = struct {
     /// may have more rows without any change in those that are described.
     fn settle_scrolls(frame: *Frame, is_laid_out: bool) void {
         const tree = &frame.tree;
+        // Everything up to here is in this frame. What a wish moves below needs another one.
+        frame.has_scrolled = false;
         if (tree.scrolls.used_count == 0) return;
         for (tree.scrolls.entries) |*entry| {
             if (!entry.is_live) continue;
@@ -586,7 +600,14 @@ pub const Frame = struct {
                 continue;
             }
             // It is taller than anybody expected. The rest of its rows come in the next frame.
-            if (entry.lacks_rows(frame.window.height)) frame.mark(entry.id.view);
+            switch (entry.ask(frame.window.height)) {
+                .rests => {},
+                .asks => frame.mark(entry.id.view),
+                .never_rests => {
+                    if (!entry.is_told) frame.restless_list = entry.id.view;
+                    entry.is_told = true;
+                },
+            }
         }
         const wish = frame.reveal_wish orelse return;
         // If it is not here by now, it does not exist.
@@ -1173,6 +1194,7 @@ pub const Frame = struct {
         frame.has_scrolled = true;
         frame.has_changed = true;
         _ = frame.hold_rows(entry);
+        entry.asked_count = 0;
         if (entry.lacks_rows(frame.window.height)) frame.mark(entry.id.view);
     }
 
@@ -1192,11 +1214,15 @@ pub const Frame = struct {
         };
         const rows = entry.scroll.rows orelse return;
         if (rows.own) |own| {
+            // They may come in the same turn, after this.
+            if (rows.count == 0) {
+                frame.reveal_wish = wish;
+                return;
+            }
             const block = frame.block_of(entry, rows);
             const row = block.row_at(wish.row) orelse {
                 const number = own.numbered_from + wish.row;
                 const is_before = wish.row < rows.first;
-                if (rows.count == 0) return;
                 entry.aim(&block, if (is_before) .{ .first = number } else .{ .last = number });
                 return frame.scrolled(entry);
             };
@@ -1233,8 +1259,12 @@ pub const Frame = struct {
                 const padding = nodes.items(.style)[parent].padding;
                 const start = top - padding.top;
                 const side = left - padding.left;
-                const has_down = entry.down.reveal(start, start + part.height);
-                const has_across = entry.across.reveal(side, side + part.width);
+                // Of an axis that does not scroll nobody knows how much is seen.
+                const axes = entry.scroll.axes;
+                const has_down = goes_along(axes, .down) and
+                    entry.down.reveal(start, start + part.height);
+                const has_across = goes_along(axes, .across) and
+                    entry.across.reveal(side, side + part.width);
                 if (has_down or has_across) frame.scrolled(entry);
                 top -= entry.down.offset;
                 left -= entry.across.offset;
@@ -1419,14 +1449,34 @@ pub const Frame = struct {
 
     /// Which place of its text is closest to a point, which may be outside of it, and who wants to
     /// know. The text is the one that the app has now: it may be one frame ahead of what is seen.
-    pub fn point(frame: *Frame, id: ElementId, x: f32, y: f32) ?PointedAt {
+    pub fn point(frame: *Frame, id: ElementId, x: f32, y: f32, near: Near) ?PointedAt {
         const node = frame.node_of(id) orelse return null;
         const nodes = frame.tree.nodes;
         const handler = frame.tree.keyed[nodes.items(.keys)[node]].keys.on_point orelse return null;
         const slot = nodes.items(.text)[node];
         if (slot == none) return null;
         const box = frame.text_box_of(node, slot);
-        return .{ .handler = handler, .offset = frame.tree.texts.offset_at(slot, box, x, y) };
+        const texts = &frame.tree.texts;
+        const offset = switch (near) {
+            .caret => texts.offset_at(slot, box, x, y),
+            .letter => texts.letter_at(slot, box, x, y),
+        };
+        return .{ .handler = handler, .offset = offset };
+    }
+
+    /// The text of an element as it was laid out last: how long it is, and which part of it an
+    /// input method is composing.
+    pub fn laid_text(frame: *const Frame, id: ElementId) ?LaidText {
+        const node = frame.node_of(id) orelse return null;
+        const slot = frame.tree.nodes.items(.text)[node];
+        if (slot == none) return null;
+        const entry = &frame.tree.texts.entries[slot];
+        const composed = entry.marks.underline orelse return .{ .size = entry.fingerprint.size };
+        return .{
+            .size = entry.fingerprint.size,
+            .start = composed.start,
+            .end = composed.end,
+        };
     }
 
     /// In the window, where its text is painted.

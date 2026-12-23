@@ -12,8 +12,10 @@ pub const TextSelection = struct {
     /// Where the button went down, and where it is now, in bytes from the start of the text.
     anchor: u32 = 0,
     cursor: u32 = 0,
+    hold: Hold = .{},
 
-    pub const Range = struct { start: u32, end: u32 };
+    pub const Range = places.Range;
+    pub const Hold = places.Hold;
 
     /// For the function that `on_point` runs, with the text that has that tag. A double press takes
     /// a word, and a triple one all of the text.
@@ -23,18 +25,30 @@ pub const TextSelection = struct {
         const is_same = selection.tag == pointed.tag;
         selection.tag = pointed.tag;
         switch (pointed.what) {
-            .press, .drag => {
+            .press => {
+                selection.hold = .{};
                 selection.cursor = offset;
                 if (!is_same or !pointed.extends) selection.anchor = offset;
+            },
+            .drag => {
+                // The text may be shorter than when it was pressed.
+                if (selection.hold.first.end > bytes.len) selection.hold = .{};
+                if (!is_same) selection.anchor = offset;
+                const ends = selection.hold.drag(bytes, selection.anchor, offset);
+                selection.anchor = ends.anchor;
+                selection.cursor = ends.cursor;
             },
             .double_press => {
                 const word = places.word_at(bytes, offset);
                 selection.anchor = word.start;
                 selection.cursor = word.end;
+                selection.hold = .{ .by = .word, .first = word };
             },
             .triple_press => {
                 selection.anchor = 0;
                 selection.cursor = size_of(bytes);
+                const all: places.Range = .{ .start = 0, .end = selection.cursor };
+                selection.hold = .{ .by = .all, .first = all };
             },
         }
     }
@@ -125,4 +139,23 @@ test "text selection: a word, all of it, and whole letters in a text that change
     try testing.expectEqualStrings("", selection.selected(1, ""));
     selection.clear();
     try testing.expect(selection.is_empty());
+}
+
+test "text selection: after a double press it grows by words, and after a triple one it stays" {
+    const written = "one two three";
+    var selection: TextSelection = .{};
+    selection.point(pointed_at(1, 5, .double_press), written);
+    for ([_]struct { u32, []const u8 }{
+        .{ 5, "two" }, .{ 9, "two three" }, .{ 1, "one two" }, .{ 6, "two" },
+    }) |step| {
+        selection.point(pointed_at(1, step[0], .drag), written);
+        try testing.expectEqualStrings(step[1], selection.selected(1, written));
+    }
+    selection.point(pointed_at(1, 5, .triple_press), written);
+    selection.point(pointed_at(1, 2, .drag), written);
+    try testing.expectEqualStrings(written, selection.selected(1, written));
+    // The text is another one while the button is held.
+    selection.point(pointed_at(1, 9, .double_press), written);
+    selection.point(pointed_at(1, 1, .drag), "ab");
+    _ = selection.selected(1, "ab");
 }

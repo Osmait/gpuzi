@@ -46,15 +46,16 @@ pub const Axes = enum(u8) {
     vertical,
     horizontal,
     both,
-
-    fn has(axes: Axes, axis: Axis) bool {
-        return switch (axes) {
-            .vertical => axis == .down,
-            .horizontal => axis == .across,
-            .both => true,
-        };
-    }
 };
+
+/// Apart from `Axes`, which apps use and know nothing of `Axis`.
+pub fn goes_along(axes: Axes, axis: Axis) bool {
+    return switch (axes) {
+        .vertical => axis == .down,
+        .horizontal => axis == .across,
+        .both => true,
+    };
+}
 
 pub const Axis = enum(u8) { down, across };
 
@@ -102,6 +103,12 @@ pub const Entry = struct {
     grown_count: u8 = 0,
     /// Whether somebody heard that it has no end.
     is_told: bool = false,
+    /// How many frames in a row it asked for by itself, while it was this tall.
+    asked_count: u8 = 0,
+    asked_height: f32 = 0,
+
+    /// Two or three are enough for any list whose rows are as tall as it says.
+    const asked_max = 16;
 
     /// Once may be a coincidence. The next time what is described is taller than the list was, so
     /// if they are equal again, it is because the list grows with them.
@@ -119,8 +126,8 @@ pub const Entry = struct {
     pub fn settle(entry: *Entry, down: Extent, across: Extent, pixels_per_unit: f32) bool {
         const axes = entry.scroll.axes;
         const above = entry.block_top();
-        const extent_down: Extent = if (axes.has(.down)) down else .{};
-        const extent_across: Extent = if (axes.has(.across)) across else .{};
+        const extent_down: Extent = if (goes_along(axes, .down)) down else .{};
+        const extent_across: Extent = if (goes_along(axes, .across)) across else .{};
         const moves_down = entry.down.settle(extent_down, above, pixels_per_unit);
         const moves_across = entry.across.settle(extent_across, 0, pixels_per_unit);
         return moves_down or moves_across;
@@ -137,6 +144,17 @@ pub const Entry = struct {
         if (rows.own != null) return entry.lacks_measured(rows, window);
         const wanted = rows_for(rows.count, rows.height, entry.down.offset, entry.tallest(window));
         return wanted.first < rows.first or wanted.end > rows.end;
+    }
+
+    /// After a layout. Another frame would describe the rows that this one lacks.
+    pub fn ask(entry: *Entry, window: f32) enum { rests, asks, never_rests } {
+        const is_as_tall = entry.asked_height == entry.down.viewport;
+        entry.asked_height = entry.down.viewport;
+        if (!is_as_tall or !entry.lacks_rows(window)) entry.asked_count = 0;
+        if (!entry.lacks_rows(window)) return .rests;
+        if (entry.asked_count == asked_max) return .never_rests;
+        entry.asked_count += 1;
+        return .asks;
     }
 
     /// After a layout. True when the list is as tall as its rows, and then no number of them would

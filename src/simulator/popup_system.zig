@@ -182,6 +182,7 @@ pub const PopupSystem = struct {
         float_moved,
         float_without_primitives,
         several_popups,
+        popup_without_image,
         fractional_scale,
     };
 
@@ -223,6 +224,7 @@ pub const PopupSystem = struct {
                 .events_per_turn = options.events_per_turn,
             }),
         };
+        app.target.popup_busy_every = 5;
         app.queue.push(0, .{ .geometry = geometry });
         if (options.scale_120 % 120 != 0) situations.getPtr(.fractional_scale).* += 1;
         return .{ .app = app, .situations = situations };
@@ -345,6 +347,13 @@ pub const PopupSystem = struct {
         for (app.drawn[0..app.drawn_count], app.floats[0..app.float_count]) |drawn, float| {
             if (!std.meta.eql(drawn.box, float.box())) return error.ChangeNeverDrawn;
         }
+        if (system.refused) return;
+        for (app.window.slots[0..app.drawn_count], app.target.popups[0..app.drawn_count]) |
+            slot,
+            popup,
+        | {
+            if (slot.state == .placed and popup.is_old) return error.PopupLeftOld;
+        }
     }
 
     /// What the frame that was just drawn must show, from what the compositor had done before it.
@@ -413,6 +422,11 @@ pub const PopupSystem = struct {
             system.note(.popup_drawn);
             if (float.count == 0) system.note(.float_without_primitives);
             const popup = app.target.popups[index];
+            if (popup.is_old) {
+                shown -= 1;
+                system.note(.popup_without_image);
+                continue;
+            }
             const primitives = items[float.first..][0..float.count];
             const digest = std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(primitives));
             if (popup.count != float.count or popup.digest != digest) {

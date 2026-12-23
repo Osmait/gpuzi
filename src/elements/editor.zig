@@ -24,6 +24,8 @@ pub const Editor = struct {
     history: History = .{},
     /// Keeps line breaks, each as one `\n`. Without them, they become spaces.
     has_lines: bool = false,
+    /// How the last press took hold of it, until the text changes.
+    hold: places.Hold = .{},
 
     pub const Range = struct { start: u32, end: u32 };
 
@@ -93,6 +95,7 @@ pub const Editor = struct {
         if (size_wanted > editor.room.len - left) return error.TooLong;
         const size: u32 = @intCast(size_wanted);
         if (size == 0 and range.start == range.end) return;
+        if (editor.starts_word(range, given)) editor.history.close();
         const kept = editor.history.add(.{
             .start = range.start,
             .removed_size = range.end - range.start,
@@ -103,14 +106,41 @@ pub const Editor = struct {
         const room = editor.make_room(range, size);
         write_clean(given, room, editor.has_lines);
         if (kept.len > 0) @memcpy(kept, room);
-        // Undoing goes word by word.
-        if (size > 0 and room[size - 1] == ' ') editor.history.close();
+        // Undoing goes word by word, and line by line.
+        if (size > 0 and (room[size - 1] == ' ' or room[size - 1] == '\n')) editor.history.close();
         // A mark that was written may have joined the letter after it.
         editor.put_cursor(editor.boundary_from(range.start + size), false);
     }
 
+    /// Whether what is written is another word right after the last one, as in the languages that
+    /// have no spaces.
+    fn starts_word(editor: *const Editor, range: Range, given: []const u8) bool {
+        if (!editor.history.is_open or range.start != range.end or range.start == 0) return false;
+        const written = editor.bytes()[0..range.start];
+        // Between two letters of English there is never one.
+        const is_plain = std.ascii.isAlphanumeric(written[written.len - 1]) and
+            given.len > 0 and std.ascii.isAlphanumeric(given[0]);
+        if (is_plain or needs_dictionary(given)) return false;
+        // A few letters on each side say it.
+        const side_max = 32;
+        var room: [2 * side_max]u8 = undefined;
+        var start = written.len - @min(written.len, side_max);
+        while (start < written.len and written[start] & 0xc0 == 0x80) start += 1;
+        const before = written[start..];
+        const after = given[0..stdx.fitting(given, side_max)];
+        @memcpy(room[0..before.len], before);
+        @memcpy(room[before.len..][0..after.len], after);
+        var words: text.Words = .init(room[0 .. before.len + after.len]);
+        while (words.next()) |word| {
+            if (word.offset < before.len) continue;
+            return word.offset == before.len and is_word(after);
+        }
+        return false;
+    }
+
     /// Changes the size of a piece of the text, and returns it for somebody to write.
     fn make_room(editor: *Editor, range: Range, size: u32) []u8 {
+        editor.hold = .{};
         const rest = editor.room[range.end..editor.size];
         @memmove(editor.room[range.start + size ..][0..rest.len], rest);
         editor.size = editor.size - (range.end - range.start) + size;
@@ -191,11 +221,22 @@ pub const Editor = struct {
         editor.history.close();
         editor.anchor = 0;
         editor.cursor = editor.size;
+        editor.hold = .{ .by = .all, .first = .{ .start = 0, .end = editor.size } };
+    }
+
+    /// The mouse moved to another place with the button down.
+    pub fn drag(editor: *Editor, offset: u32) void {
+        editor.history.close();
+        const at = @min(offset, editor.size);
+        const ends = editor.hold.drag(editor.bytes(), editor.anchor, at);
+        editor.anchor = ends.anchor;
+        editor.cursor = ends.cursor;
     }
 
     /// Where the mouse pressed. Any byte, also one that is not there any more.
     pub fn press(editor: *Editor, offset: u32, extends: bool) void {
         editor.history.close();
+        editor.hold = .{};
         editor.put_cursor(editor.boundary_from(@min(offset, editor.size)), extends);
     }
 
@@ -205,6 +246,7 @@ pub const Editor = struct {
         const word = places.word_at(editor.bytes(), @min(offset, editor.size));
         editor.anchor = word.start;
         editor.cursor = word.end;
+        editor.hold = .{ .by = .word, .first = .{ .start = word.start, .end = word.end } };
     }
 
     /// Where this place is once the text is clean.
@@ -277,6 +319,18 @@ fn is_word(piece: []const u8) bool {
     return for (piece) |byte| {
         if (std.ascii.isAlphanumeric(byte) or byte == '_' or byte >= 0x80) break true;
     } else false;
+}
+
+/// Whether where its words end is known only with a dictionary. Without one each letter would be a
+/// word. Thai and Lao, Burmese, and Khmer.
+fn needs_dictionary(given: []const u8) bool {
+    const size = std.unicode.utf8ByteSequenceLength(given[0]) catch return false;
+    if (size != 3 or given.len < size) return false;
+    const code = std.unicode.utf8Decode(given[0..size]) catch return false;
+    return switch (code) {
+        0x0e00...0x0eff, 0x1000...0x109f, 0x1780...0x17ff => true,
+        else => false,
+    };
 }
 
 /// What a letter becomes, or nothing.
@@ -748,4 +802,18 @@ test "editor: home and end stay in their line, and the start and the end are of 
     try expect(&editor, "one\ntwo\nthree\n", 14);
     try testing.expect(editor.undo());
     try expect(&editor, "one\ntwo\nthree", 13);
+}
+
+test "editor: what is written without spaces is undone word by word, and Thai at once" {
+    var room: [128]u8 = undefined;
+    var editor: Editor = .{ .room = &room, .history = try .init(testing.allocator, 128) };
+    defer editor.history.deinit(testing.allocator);
+    for ([_][]const u8{ "a", "b", "漢", "字" }) |letter| try editor.insert(letter);
+    for ([_][]const u8{ "ab漢", "ab", "" }) |written| {
+        try testing.expect(editor.undo());
+        try testing.expectEqualStrings(written, editor.bytes());
+    }
+    for ([_][]const u8{ "ก", "ข", "ค" }) |letter| try editor.insert(letter);
+    try testing.expect(editor.undo());
+    try testing.expectEqualStrings("", editor.bytes());
 }

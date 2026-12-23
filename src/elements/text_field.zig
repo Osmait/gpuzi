@@ -265,6 +265,7 @@ fn Writable(comptime has_lines: bool) type {
             }
             editor.cursor = kept.cursor;
             editor.anchor = kept.anchor;
+            editor.hold = .{};
         }
 
         /// What is written. It stays until the field changes.
@@ -293,9 +294,12 @@ fn Writable(comptime has_lines: bool) type {
         }
 
         /// What a key or an input method wrote, whole. Half of it would be another text.
-        pub fn hear_written(field: *Self, context: *Context, _: core.Typed) void {
+        pub fn hear_written(field: *Self, context: *Context, typed: core.Typed) void {
+            const is_step = typed == core.Typed.by_input_method;
+            if (is_step) field.data.editor.history.close();
             // There is nobody to tell that it does not fit.
             field.insert(context, context.told()) catch return;
+            if (is_step) field.data.editor.history.close();
         }
 
         /// What the clipboard had, if it had a text.
@@ -436,7 +440,7 @@ fn Writable(comptime has_lines: bool) type {
             const editor = &field.data.editor;
             switch (pointed.what) {
                 .press => editor.press(pointed.offset, pointed.extends),
-                .drag => editor.press(pointed.offset, true),
+                .drag => editor.drag(pointed.offset),
                 .double_press => editor.select_word(pointed.offset),
                 .triple_press => editor.select_all(),
             }

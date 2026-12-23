@@ -354,13 +354,13 @@ test "texts: the mouse finds a letter under what has scrolled and after the padd
     try expect_equal(null, window.build(&.{lines}));
     const id: ElementId = .{ .view = Window.view, .key = 1 };
     // Each line is 10 tall, and takes a letter and its end.
-    try expect_equal(0, window.frame.point(id, 11, 5).?.offset);
-    try expect_equal(4, window.frame.point(id, 11, 45).?.offset);
-    try expect_equal(5, window.frame.point(id, 14, 45).?.offset);
+    try expect_equal(0, window.frame.point(id, 11, 5, .caret).?.offset);
+    try expect_equal(4, window.frame.point(id, 11, 45, .caret).?.offset);
+    try expect_equal(5, window.frame.point(id, 14, 45, .caret).?.offset);
     window.frame.scroll(50, 50, .{ .y = 30 });
     try expect_equal(null, window.build(&.{lines}));
-    try expect_equal(2, window.frame.point(id, 11, 5).?.offset);
-    try expect_equal(10, window.frame.point(id, 11, 45).?.offset);
+    try expect_equal(2, window.frame.point(id, 11, 5, .caret).?.offset);
+    try expect_equal(10, window.frame.point(id, 11, 45, .caret).?.offset);
 }
 
 /// Where `move_rows` sends the caret, for a text with it at `offset`.
@@ -427,9 +427,9 @@ test "texts: up and down go by the rows that are seen, also inside a line that w
     try expect_equal(1, try moved(&window, words, 7, -2));
     // Where a row wraps, its last place is before the space: after it is the next row.
     const id: ElementId = .{ .view = Window.view, .key = 1 };
-    try expect_equal(2, window.frame.point(id, 19, 5).?.offset);
-    try expect_equal(5, window.frame.point(id, 19, 15).?.offset);
-    try expect_equal(8, window.frame.point(id, 19, 25).?.offset);
+    try expect_equal(2, window.frame.point(id, 19, 5, .caret).?.offset);
+    try expect_equal(5, window.frame.point(id, 19, 15, .caret).?.offset);
+    try expect_equal(8, window.frame.point(id, 19, 25, .caret).?.offset);
 }
 
 test "texts: below a line break at the end is the end, where a new line starts" {
@@ -441,9 +441,9 @@ test "texts: below a line break at the end is the end, where a new line starts" 
     lines.keys = &.{ .on_point = .{ .function = @fromBackingInt(1), .entity = Window.view } };
     try expect_equal(null, window.build(&.{lines}));
     const id: ElementId = .{ .view = Window.view, .key = 1 };
-    try expect_equal(2, window.frame.point(id, 90, 5).?.offset);
-    try expect_equal(3, window.frame.point(id, 0, 15).?.offset);
-    try expect_equal(3, window.frame.point(id, 90, 95).?.offset);
+    try expect_equal(2, window.frame.point(id, 90, 5, .caret).?.offset);
+    try expect_equal(3, window.frame.point(id, 0, 15, .caret).?.offset);
+    try expect_equal(3, window.frame.point(id, 90, 95, .caret).?.offset);
     try expect_equal(0, try moved(&window, lines, 3, -1));
     try expect_equal(3, try moved(&window, lines, 2, 1));
 }

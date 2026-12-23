@@ -59,6 +59,7 @@ pub const StripsSystem = struct {
         strips_max: u32,
     };
     pub const Situation = enum {
+        came_back,
         out_of_every_side,
         turned_around_twice,
         turned_back,
@@ -254,6 +255,14 @@ pub const StripsSystem = struct {
             random_between(prng, -4, wide + 4),
             random_between(prng, -4, high + 4),
         };
+        // Some go to a point and come back to the one before, as the spikes of a chart do.
+        if (line.seed % 4 == 0 and line.count > 2) {
+            for (2..line.count) |index| {
+                if (line.seed >> @intCast(index % 32) & 1 == 0) continue;
+                points[index] = points[index - 2];
+                system.situations.getPtr(.came_back).* += 1;
+            }
+        }
         var count = line.count;
         var words: [points_max * (more_max + 1) * 3 + 100]u32 = undefined;
         var writer: drawing.Writer = .{ .words = &words };

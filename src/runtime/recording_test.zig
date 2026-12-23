@@ -403,3 +403,62 @@ test "recording: bytes that are cut or changed are refused, or can be done witho
     }
     try std.testing.expect(done > 50);
 }
+
+/// What a recording says, without when.
+fn expect_same_events(one: []const u8, other: []const u8) !void {
+    var turns = (try Loaded.load(one)).turns;
+    var others = (try Loaded.load(other)).turns;
+    while (try next_event(&turns)) |event| {
+        try std.testing.expectEqualDeep(event, (try next_event(&others)).?);
+    }
+    try expect_equal(null, try next_event(&others));
+}
+
+fn next_event(turns: anytype) !?platform.Event {
+    while (try turns.next()) |step| if (step == .entry) return step.entry.event;
+    return null;
+}
+
+test "recording: a private field does not say which letters are capital ones" {
+    const shift: platform.Input = .{ .modifiers_changed = .{ .shift = true } };
+    const nothing: platform.Input = .{ .modifiers_changed = .{} };
+    var recordings: [2]Recording = undefined;
+    for (&recordings) |*recording| recording.* = try .init(allocator, 1 << 16);
+    defer for (&recordings) |*recording| recording.deinit(allocator);
+    for (&recordings, [_][]const platform.Input{
+        &.{ letter(30, "a"), letter(31, "b") },
+        &.{ letter(30, "a"), shift, letter(31, "B"), nothing },
+    }) |*recording, inputs| {
+        var case: Case = try .init(64);
+        defer case.deinit();
+        case.set_private(true);
+        case.app.recording = recording;
+        try case.run(inputs);
+    }
+    try expect_same_events(recordings[0].contents(), recordings[1].contents());
+}
+
+test "recording: a press with shift is the same again, also in a private field" {
+    const enter: platform.Input = .{ .pointer_entered = .{ .x = 10, .y = 5 } };
+    for ([_]bool{ false, true }) |is_private| {
+        var recording: Recording = try .init(allocator, 1 << 16);
+        defer recording.deinit(allocator);
+        var case: Case = try .init(64);
+        defer case.deinit();
+        case.set_private(is_private);
+        case.app.recording = &recording;
+        try case.run(&.{
+            letter(30, "a"),                              letter(31, "b"),
+            letter(30, "c"),                              letter(31, "d"),
+            .{ .modifiers_changed = .{ .shift = true } }, enter,
+            .{ .button_pressed = .left },                 .{ .button_released = .left },
+            .{ .modifiers_changed = .{} },
+        });
+        try expect_text("cd", case.selected());
+        var other: Case = try .init(64);
+        defer other.deinit();
+        other.set_private(is_private);
+        try other.app.replay(other.ui.view(), try .load(recording.contents()));
+        try expect_text(if (is_private) "xx" else "cd", other.selected());
+    }
+}

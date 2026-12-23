@@ -575,6 +575,7 @@ gpuzi.Typed: struct
   bytes: u56
   size: u8
   const size_max
+  const by_input_method
   fn of([]const u8) Typed
   fn slice(Typed, *[7]u8) []const u8
   fn fitting([]const u8) u32
@@ -703,6 +704,7 @@ gpuzi.TextSelection: struct
   tag: u28
   anchor: u32
   cursor: u32
+  hold: TextSelection.Hold
   fn point(*TextSelection, Pointed, []const u8) void
   fn is_empty(*const TextSelection) bool
   fn clear(*TextSelection) void
@@ -1491,7 +1493,7 @@ gpuzi.App.Limits: struct
 gpuzi.App.Vulkan: struct
   validation: bool
   complaints: ?*u32
-  loader: ?*const fn (?*vk.Instance__opaque_35, [*:0]const u8) callconv(.c) ?*const fn () callconv(.c) void
+  loader: ?*const fn (?*vk.Instance__opaque_36, [*:0]const u8) callconv(.c) ?*const fn () callconv(.c) void
 
 gpuzi.App.Linux: struct
   layer: ?linux.Layer
@@ -1677,6 +1679,11 @@ gpuzi.TextField.data: struct
 gpuzi.TextSelection.Range: struct
   start: u32
   end: u32
+
+gpuzi.TextSelection.Hold: struct
+  by: TextSelection.Hold.by
+  first: TextSelection.Range
+  fn drag(TextSelection.Hold, []const u8, u32, u32) TextSelection.Hold.Ends
 
 gpuzi.TextArea.Options: struct
   bytes_max: u32
@@ -1909,6 +1916,15 @@ gpuzi.low.Writing.Place: struct
 
 gpuzi.Entity(T).Target.state: struct
   count: u32
+
+gpuzi.TextSelection.Hold.Ends: struct
+  anchor: u32
+  cursor: u32
+
+gpuzi.TextSelection.Hold.by: enum
+  .letter
+  .word
+  .all
 
 gpuzi.linux.Layer.Edge: enum
   .top

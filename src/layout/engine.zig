@@ -59,7 +59,9 @@ const Flags = packed struct(u16) {
     shrunk: bool = false,
     /// Its style changed in something that its parent looks at, since the last `compute`.
     outside_changed: bool = false,
-    _: u3 = 0,
+    /// See `keep_start`.
+    keeps_start: bool = false,
+    _: u2 = 0,
 };
 
 const Node = struct {
@@ -213,6 +215,16 @@ pub const Engine = struct {
         engine.mark(tree, node);
         if (style_rules.looks_same_outside(&before.unpack(), &tree.style_of(node))) return;
         engine.nodes[node].flags.outside_changed = true;
+    }
+
+    /// Whether what does not fit in a line of this box goes out of it only at the end, whatever
+    /// `justify_content` says, as `safe` does in CSS. Nobody could scroll to what is before the
+    /// start.
+    pub fn keep_start(engine: *Engine, tree: Tree, node: u32, keeps_start: bool) void {
+        const flags = &engine.nodes[node].flags;
+        if (flags.keeps_start == keeps_start) return;
+        flags.keeps_start = keeps_start;
+        engine.mark(tree, node);
     }
 
     fn enlist(engine: *Engine, node: u32) void {
@@ -904,6 +916,7 @@ pub const Engine = struct {
         }
         const auto_margin = if (autos > 0) @max(free, 0) / autos else 0;
         if (autos > 0 and free > 0) free = 0;
+        if (engine.nodes[node].flags.keeps_start) free = @max(free, 0);
         const spacing = style_rules.justify(style.justify_content, free, count);
         var at = Side.of(style, inside.axis).padding_before + spacing.before;
         child = line.first;

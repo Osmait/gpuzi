@@ -727,6 +727,23 @@ pub const Texts = struct {
 
     /// The byte that is closest to a point, between two letters.
     pub fn offset_at(texts: *Texts, slot: u32, box: scene.Rect, x: f32, y: f32) u32 {
+        return texts.place_at(slot, box, x, y, false);
+    }
+
+    /// Where the letter under a point starts. To the right of a line it is its last one, and never
+    /// what ends it.
+    pub fn letter_at(texts: *Texts, slot: u32, box: scene.Rect, x: f32, y: f32) u32 {
+        return texts.place_at(slot, box, x, y, true);
+    }
+
+    fn place_at(
+        texts: *Texts,
+        slot: u32,
+        box: scene.Rect,
+        x: f32,
+        y: f32,
+        is_letter: bool,
+    ) u32 {
         const entry = &texts.entries[slot];
         var rows = texts.rows_of(slot, box);
         var found: u32 = 0;
@@ -744,7 +761,10 @@ pub const Texts = struct {
                 // cursor stays before what ends it: a line break, or a space where it wraps.
                 const is_next = has_break or rows.lines.offset < entry.fingerprint.size;
                 const is_past = found == rows.lines.offset and is_next;
-                if (is_past and y < rows.top) found = before_end(letters, found);
+                if (is_letter) {
+                    const end: ?u32 = if (is_next) rows.lines.offset else null;
+                    found = text.letter_at(letters, (x - row.left) / entry.style.size, end);
+                } else if (is_past and y < rows.top) found = before_end(letters, found);
             }
             if (y < rows.top) break;
             // Below a break at the very end is a line with nothing yet.

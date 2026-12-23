@@ -6,6 +6,33 @@ const text = @import("text");
 
 pub const Range = struct { start: u32, end: u32 };
 
+/// How a press took hold of a text, which says how a drag after it goes on: by letters, by words,
+/// or not at all when it has everything already.
+pub const Hold = struct {
+    by: enum { letter, word, all } = .letter,
+    /// What the press selected.
+    first: Range = .{ .start = 0, .end = 0 },
+
+    pub const Ends = struct { anchor: u32, cursor: u32 };
+
+    pub fn drag(hold: Hold, bytes: []const u8, anchor: u32, offset: u32) Ends {
+        switch (hold.by) {
+            .letter => return .{ .anchor = anchor, .cursor = boundary_from(bytes, offset) },
+            .word => {
+                const word = word_at(bytes, offset);
+                if (word.start < hold.first.start) {
+                    return .{ .anchor = hold.first.end, .cursor = word.start };
+                }
+                return .{
+                    .anchor = hold.first.start,
+                    .cursor = @max(word.end, hold.first.end),
+                };
+            },
+            .all => return .{ .anchor = hold.first.start, .cursor = hold.first.end },
+        }
+    }
+};
+
 /// The last line that starts before `offset`, or the first one.
 pub fn line_before(bytes: []const u8, offset: u32) u32 {
     if (offset == 0) return 0;
@@ -25,6 +52,10 @@ pub fn boundary_from(bytes: []const u8, offset: u32) u32 {
 
 /// What is around `offset` between two places where a word may start or end.
 pub fn word_at(bytes: []const u8, offset: u32) Range {
+    // On an empty line there is no word, and to select what ends it would join two lines.
+    if (offset < bytes.len and (bytes[offset] == '\n' or bytes[offset] == '\r')) {
+        return .{ .start = offset, .end = offset };
+    }
     const line = line_before(bytes, offset);
     var words: text.Words = .init(bytes[line..]);
     while (words.next()) |word| {

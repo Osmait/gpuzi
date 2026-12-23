@@ -44,6 +44,7 @@ pub const Float = @import("frame.zig").Float;
 pub const Outside = @import("frame.zig").Outside;
 pub const PlainText = @import("plain_text.zig").PlainText;
 pub const Dragged = @import("keys.zig").Dragged;
+pub const Near = @import("frame.zig").Near;
 pub const Pointed = @import("keys.zig").Pointed;
 pub const PointerShape = @import("stdx").PointerShape;
 pub const ColorScheme = @import("stdx").ColorScheme;

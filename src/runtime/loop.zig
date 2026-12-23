@@ -516,8 +516,10 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             const shown = try part.target.finish(started, part.background, items[0..in_window]);
             part.pending_is_lost = !shown;
             if (!shown) loop.window.commit(window);
-            if (shown) try loop.draw_popups(window, part, floats[0..float_count], items);
-            part.needs_frame = wish == .animate or !shown;
+            // One that found no free image shows what it had, and nobody else would notice.
+            const is_whole = shown and
+                try loop.draw_popups(window, part, floats[0..float_count], items);
+            part.needs_frame = wish == .animate or !is_whole;
             if (loop.on_frame) |on_frame| on_frame(.{
                 .cpu_ns = loop.clock() - begin_ns,
                 .gpu_ns = part.target.take_duration_ns(),
@@ -577,14 +579,16 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         }
 
         /// After the frame of the window. A popup that waits for the compositor shows nothing yet.
+        /// False when one of the others could not be drawn.
         fn draw_popups(
             loop: *Self,
             window: u8,
             part: *Part,
             floats: []const Float,
             items: []const scene.Primitive,
-        ) !void {
-            if (comptime !@hasDecl(Window, "show_popups")) return;
+        ) !bool {
+            if (comptime !@hasDecl(Window, "show_popups")) return true;
+            var is_whole = true;
             const scale = @as(f32, @floatFromInt(part.geometry.scale_120)) / 120;
             for (floats, 0..) |float, index| {
                 const surface = switch (loop.window.popup_state(window, @intCast(index))) {
@@ -601,7 +605,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     .width = pixels.width,
                     .height = pixels.height,
                 });
-                _ = try part.target.draw_popup(@intCast(index), .{
+                const is_drawn = try part.target.draw_popup(@intCast(index), .{
                     .surface = surface,
                     .size = pixels,
                     .offset = .{
@@ -610,7 +614,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     },
                     .primitives = items[float.first..][0..float.count],
                 });
+                is_whole = is_whole and is_drawn;
             }
+            return is_whole;
         }
 
         /// A new frame takes the place of the one that waits, which no longer counts. False when

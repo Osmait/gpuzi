@@ -231,8 +231,6 @@ test "field: the mouse puts the cursor, selects, and selects words" {
     var case: Case = try .init(64);
     defer case.deinit();
     try case.type_text("one two three");
-    const press: platform.Input = .{ .button_pressed = .left };
-    const release: platform.Input = .{ .button_released = .left };
     try case.run(&.{
         .{ .pointer_entered = .{ .x = 21, .y = 5 } }, press,
         .{ .pointer_moved = .{ .x = 34, .y = 5 } },   release,
@@ -390,10 +388,10 @@ test "field: what was being composed goes away with the focus, with a press and 
         key("tab"),
     }) |input| {
         const session = case.app.writing.?.session;
-        const enter: platform.Event = .{ .input = .{ .pointer_entered = .{ .x = 10, .y = 5 } } };
-        try case.hear(&.{ enter, compose("xyz", 3, 3) });
+        const over: platform.Event = .{ .input = enter(10) };
+        try case.hear(&.{ over, compose("xyz", 3, 3) });
         try expect_equal(3, case.ui.frame.composition.size);
-        try case.hear(&.{ enter, compose("xyz", 3, 3), .{ .input = input } });
+        try case.hear(&.{ over, compose("xyz", 3, 3), .{ .input = input } });
         if (input == .key_pressed) continue;
         try expect_equal(0, case.ui.frame.composition.size);
         // So that the input method forgets it too.
@@ -424,4 +422,91 @@ test "field: an input method knows when the text is private" {
     case.set_private(true);
     try case.type_text("b");
     try expect_equal(true, case.app.writing.?.is_private);
+}
+
+const press: platform.Input = .{ .button_pressed = .left };
+const release: platform.Input = .{ .button_released = .left };
+
+fn enter(x: f32) platform.Input {
+    return .{ .pointer_entered = .{ .x = x, .y = 5 } };
+}
+
+fn move_to(x: f32) platform.Input {
+    return .{ .pointer_moved = .{ .x = x, .y = 5 } };
+}
+
+test "field: a double press on any part of a letter selects its word" {
+    var case: Case = try .init(64);
+    defer case.deinit();
+    try case.type_text("one two three");
+    for (0..65) |x| {
+        const at: f32 = @floatFromInt(x);
+        try case.run(&.{ enter(at + 0.5), press, release, press, release });
+        const expected = switch (x / 5) {
+            0...2 => "one",
+            3, 7 => " ",
+            4...6 => "two",
+            else => "three",
+        };
+        try expect_text(expected, case.selected());
+    }
+    // After everything is its last word.
+    try case.run(&.{ enter(90), press, release, press, release });
+    try expect_text("three", case.selected());
+}
+
+test "field: a drag after a double press goes by words, and after a triple one changes nothing" {
+    var case: Case = try .init(64);
+    defer case.deinit();
+    try case.type_text("one two three");
+    try case.run(&.{ enter(27), press, release, press, move_to(28), move_to(21) });
+    try expect_text("two", case.selected());
+    for ([_]struct { f32, []const u8 }{
+        .{ 47, "two three" }, .{ 28, "two" }, .{ 2, "one two" }, .{ 27, "two" },
+    }) |step| {
+        const x, const expected = step;
+        try case.run(&.{ release, enter(27), press, release, press, move_to(40), move_to(x) });
+        try expect_text(expected, case.selected());
+    }
+    try case.run(&.{release});
+    try case.run(&.{ enter(27), press, release, press, release, press, move_to(47), move_to(2) });
+    try expect_text("one two three", case.selected());
+}
+
+test "field: a press while something is composed is where the person sees it" {
+    var case: Case = try .init(64);
+    defer case.deinit();
+    try case.type_text("abcdef");
+    // After the composed text, inside of it and before it.
+    for ([_]struct { f32, u32 }{ .{ 31, 2 }, .{ 13, 1 }, .{ 1, 0 }, .{ 90, 6 } }) |step| {
+        const x, const expected = step;
+        try case.run(&.{ key("home"), key("right") });
+        try case.hear(&.{
+            compose("wxyz", 4, 4),
+            .{ .input = enter(x) },
+            .{ .input = press },
+            .{ .input = release },
+        });
+        try expect_equal(0, case.ui.frame.composition.size);
+        try expect_equal(expected, case.ui.store.read(case.field).?.data.editor.cursor);
+    }
+    // What was selected is back.
+    try case.run(&.{ key("home"), key("shift+right"), key("shift+right") });
+    try case.hear(&.{
+        compose("wxyz", 4, 4), .{ .input = enter(26) }, .{ .input = press }, .{ .input = release },
+    });
+    try expect_equal(3, case.ui.store.read(case.field).?.data.editor.cursor);
+}
+
+test "field: each thing that an input method writes is undone alone" {
+    var case: Case = try .init(64);
+    defer case.deinit();
+    try case.type_text("ab");
+    // Also in the middle of a word.
+    try case.hear(&.{ commit("c"), commit("d"), commit("漢"), commit("e") });
+    try case.type_text("fg");
+    for ([_][]const u8{ "abcd漢e", "abcd漢", "abcd", "abc", "ab", "" }) |expected| {
+        try case.run(&.{key("ctrl+z")});
+        try expect_text(expected, case.text());
+    }
 }

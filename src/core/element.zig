@@ -541,6 +541,7 @@ pub const Builder = struct {
         element: Element,
         list: Rows,
     ) error{DescriptionFull}!Range {
+        check_list(&element.style);
         if (!is_length(list.row_height)) {
             return builder.open_wrong_list(element, list.row_height, .of_caller());
         }
@@ -560,7 +561,7 @@ pub const Builder = struct {
         element: Element,
         list: measured_zig.Asked,
     ) error{DescriptionFull}!Range {
-        if (element.style.direction != .column) @panic("the rows of a list go one below the other");
+        check_list(&element.style);
         if (!is_length(list.least_height)) {
             return builder.open_wrong_list(element, list.least_height, .of_caller());
         }
@@ -579,6 +580,11 @@ pub const Builder = struct {
             .end = chosen.end,
             .own = chosen.own,
         }, .of_caller());
+    }
+
+    fn check_list(style: *const layout.Style) void {
+        const is_column = style.direction == .column and !style.wrap;
+        if (!is_column) @panic("the rows of a list go one below the other");
     }
 
     /// With no rows, because nobody could say which ones. Its height goes on, and then the frame is
