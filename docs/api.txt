@@ -388,6 +388,8 @@ gpuzi.Paint: struct
   corners: ?Corners
   sides: ?Sides
   hovered_color: Color
+  keeps_color: bool
+  shadow_spread: f32
 
 gpuzi.Gradient: struct
   to: Color

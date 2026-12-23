@@ -176,8 +176,12 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
     var reach: Reach = .{ .top = highest, .bottom = highest + tall };
     const shadow = look.shadow;
     if (shadow.is_seen()) {
-        const above = highest + shadow.y - shadow.blur;
-        reach.add(above, above + tall + 2 * shadow.blur);
+        // What it grows on each side also turns.
+        const slot = nodes.items(.paint)[node];
+        const spread = if (slot == none) 0 else tree.paints[slot].shadow_spread;
+        const grows = @max(spread, 0) * (@abs(@sin(look.turn)) + @abs(@cos(look.turn)));
+        const above = highest + shadow.y - shadow.blur - grows;
+        reach.add(above, above + tall + 2 * (shadow.blur + grows));
     }
     // Where it is clicked does not turn.
     if (look.turn != 0) reach.add(top, top + rect.height);
@@ -276,11 +280,7 @@ pub const Painter = struct {
                 slot = tree.nodes.items(.owner)[view.mount];
                 continue;
             }
-            if (painter.is_block_unseen(tree, view, cursor)) {
-                cursor.skip_block(tree, view.shape_count);
-                painter.unseen_blocks_count += 1;
-                continue;
-            }
+            if (painter.skip_unseen(tree, view, &cursor)) continue;
             const shape = cursor.shape(tree).*;
             cursor.advance(tree);
             if (painter.put_aside(tree, view.place, shape)) continue;
@@ -348,15 +348,26 @@ pub const Painter = struct {
         return null;
     }
 
-    /// Only at the first shape of a block, and when the same clip is for all of it.
-    fn is_block_unseen(painter: *const Painter, tree: *Tree, view: *const View, at: Cursor) bool {
+    /// Goes over the blocks that nobody sees, from the one that starts here. A long list has
+    /// hundreds of them, one after the other. A block counts only when the same clip is for all of
+    /// it. False when there was none.
+    fn skip_unseen(painter: *Painter, tree: *const Tree, view: *const View, at: *Cursor) bool {
         if (at.index % shapes_per_block != 0) return false;
-        if (painter.target.clip_count > view.place.clip_depth) {
-            const end = @min(at.index + shapes_per_block, view.shape_count);
-            if (painter.clip_ends[painter.target.clip_count - 1] < end) return false;
+        const clip_count = painter.target.clip_count;
+        const has_own_clip = clip_count > view.place.clip_depth;
+        const clip_end = if (has_own_clip) painter.clip_ends[clip_count - 1] else view.shape_count;
+        const clip = clip_of(painter.target);
+        const origin = view.place.origin.y;
+        var cursor = at.*;
+        while (cursor.index < view.shape_count) {
+            if (@min(cursor.index + shapes_per_block, view.shape_count) > clip_end) break;
+            if (!tree.block_reach[cursor.block].is_outside(origin, clip)) break;
+            cursor.skip_block(tree, view.shape_count);
+            painter.unseen_blocks_count += 1;
         }
-        const reach = tree.block_reach[at.block];
-        return reach.is_outside(view.place.origin.y, clip_of(painter.target));
+        if (cursor.index == at.index) return false;
+        at.* = cursor;
+        return true;
     }
 
     fn enter_view(painter: *Painter, place: *Place, outer: Place, shape: Shape, back: Cursor) void {
@@ -529,6 +540,43 @@ pub const Painter = struct {
         return result;
     }
 
+    fn add_shadow(
+        painter: *Painter,
+        look: Look,
+        paint: *const Paint,
+        bounds: scene.Rect,
+    ) error{SceneFull}!void {
+        const shadow = look.shadow;
+        const spread = paint.shadow_spread;
+        const caster: scene.Rect = .{
+            .x = bounds.x + shadow.x - spread,
+            .y = bounds.y + shadow.y - spread,
+            .width = bounds.width + 2 * spread,
+            .height = bounds.height + 2 * spread,
+        };
+        // Smaller than nothing.
+        if (caster.width < 0 or caster.height < 0) return;
+        const grown = if (paint.corners) |each| corners_grown(each, spread) else null;
+        const radius = radius_grown(look.radius, spread);
+        const color = painter.faded(shadow.color);
+        if (shadow.blur > 0) return painter.target.add_shadow(.{
+            .bounds = caster,
+            .color = color,
+            .radius = radius,
+            .blur = shadow.blur,
+            .turn = look.turn,
+            .corners = grown,
+        });
+        // A shadow that does not fade is a box like any other.
+        try painter.target.add_rectangle(.{
+            .bounds = caster,
+            .color = color,
+            .radius = radius,
+            .turn = look.turn,
+            .corners = grown,
+        });
+    }
+
     fn add_look(
         painter: *Painter,
         look: Look,
@@ -538,30 +586,7 @@ pub const Painter = struct {
         var paint = shown;
         const before = painter.target.count;
         const shadow = look.shadow;
-        if (shadow.is_seen()) {
-            var caster = bounds;
-            caster.x += shadow.x;
-            caster.y += shadow.y;
-            if (shadow.blur > 0) {
-                try painter.target.add_shadow(.{
-                    .bounds = caster,
-                    .color = painter.faded(shadow.color),
-                    .radius = look.radius,
-                    .blur = shadow.blur,
-                    .turn = look.turn,
-                    .corners = paint.corners,
-                });
-            } else {
-                // A shadow that does not fade is a box like any other.
-                try painter.target.add_rectangle(.{
-                    .bounds = caster,
-                    .color = painter.faded(shadow.color),
-                    .radius = look.radius,
-                    .turn = look.turn,
-                    .corners = paint.corners,
-                });
-            }
-        }
+        if (shadow.is_seen()) try painter.add_shadow(look, &paint, bounds);
         if (paint.gradient) |*gradient| gradient.to = painter.faded(gradient.to);
         if (look.paints_box()) try painter.target.add_rectangle(.{
             .bounds = bounds,
@@ -832,6 +857,20 @@ test "tree paint: the clip around it cuts a hit area on its four sides" {
     try std.testing.expectEqual(whole, areas[1].box);
     try expect(areas[0].contains(10, 20));
     try expect(!areas[0].contains(40, 30));
+}
+
+/// So that a ring is as wide in a corner as on a side. A corner without radius has none.
+fn radius_grown(radius: f32, spread: f32) f32 {
+    return if (radius > 0) @max(radius + spread, 0) else 0;
+}
+
+fn corners_grown(corners: scene.Corners, spread: f32) scene.Corners {
+    return .{
+        .top_left = radius_grown(corners.top_left, spread),
+        .top_right = radius_grown(corners.top_right, spread),
+        .bottom_right = radius_grown(corners.bottom_right, spread),
+        .bottom_left = radius_grown(corners.bottom_left, spread),
+    };
 }
 
 /// The corners of what is inside the padding, around the same middle as the ones of the box.

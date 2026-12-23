@@ -169,17 +169,19 @@ pub const Ui = struct {
         assert(options.windows >= 1);
         assert(options.windows <= windows_max);
         // The window says its size before the first frame.
-        var frame: core.Frame = try .init(allocator, limits, .{ .width = 0, .height = 0 });
+        var pages: platform.SmallPages = .{ .inner = allocator };
+        const small = pages.allocator();
+        var frame: core.Frame = try .init(small, limits, .{ .width = 0, .height = 0 });
         errdefer frame.deinit(allocator);
         var others: [windows_max - 1]?core.Frame = @splat(null);
         errdefer for (&others) |*other| if (other.*) |*some| some.deinit(allocator);
         for (others[0 .. options.windows - 1]) |*other| {
-            other.* = try .init(allocator, limits, .{ .width = 0, .height = 0 });
+            other.* = try .init(small, limits, .{ .width = 0, .height = 0 });
         }
         var kept_inks: [windows_max]?KeptInk = @splat(null);
         errdefer for (&kept_inks) |*kept| if (kept.*) |*some| some.deinit(allocator);
         for (kept_inks[0..options.windows]) |*kept| {
-            kept.* = try .init(allocator, limits.primitives);
+            kept.* = try .init(small, limits.primitives);
         }
         const reload = wanted_reload(&options);
         var sources = try create_sources(allocator, &options, reload != null);
@@ -620,6 +622,7 @@ pub const Ui = struct {
             if (builtin.mode == .debug) std.debug.panic(format, .{name});
             std.log.warn(format ++ ". It shows only the first ones", .{name});
         }
+        if (core.take_left_over(&frame.update.builder)) |bytes| platform.give_back(bytes);
         defer ui.images_due_ns[window] = ui.images.take_due();
         var is_late = try ui.paint_pieces(drawn, frame, scale, target);
         if (ui.is_inspected(window)) is_late = try ui.inspect(drawn, scale, target) or is_late;

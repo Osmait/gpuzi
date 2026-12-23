@@ -92,8 +92,8 @@ pub fn ArgumentOf(comptime T: type, comptime name: []const u8) type {
     const parameters = @typeInfo(@TypeOf(@field(T, name))).@"fn".param_types;
     if (parameters.len == 2) return void;
     if (!fits(parameters[2].?)) @compileError(path ++ " takes a " ++ @typeName(parameters[2].?) ++
-        ". The argument of a handler is an unsigned integer, a float, a packed struct, a bool, " ++
-        "an enum or an Entity");
+        ". The argument of a handler is an integer of up to 64 bits, a float, a packed " ++
+        "struct, a bool, an enum or an Entity");
     return parameters[2].?;
 }
 
@@ -113,7 +113,7 @@ pub fn is_handler(comptime T: type, comptime name: []const u8) bool {
 fn fits(comptime Argument: type) bool {
     return switch (@typeInfo(Argument)) {
         .bool => true,
-        .int => |info| info.signedness == .unsigned and info.bits <= 64,
+        .int => |info| info.bits <= 64,
         .float => |info| info.bits <= 64,
         .@"enum" => |info| fits_tag(info.tag_type),
         .@"struct" => |info| is_entity(Argument) or is_number(info),
@@ -136,14 +136,18 @@ fn is_entity(comptime T: type) bool {
     return @hasDecl(T, "Target") and T == @import("entity.zig").Entity(T.Target);
 }
 
+/// A negative number keeps its bits, and nothing else of the 64.
+fn Bits(comptime Number: type) type {
+    return @Int(.unsigned, @bitSizeOf(Number));
+}
+
 pub fn encode(argument: anytype) u64 {
     const Argument = @TypeOf(argument);
     if (Argument == void) return 0;
     comptime assert(fits(Argument));
     return switch (@typeInfo(Argument)) {
         .bool => @intFromBool(argument),
-        .int => argument,
-        .float => |info| @as(@Int(.unsigned, info.bits), @bitCast(argument)),
+        .int, .float => @as(Bits(Argument), @bitCast(argument)),
         .@"enum" => @backingInt(argument),
         .@"struct" => |info| if (comptime is_number(info))
             @as(info.backing_integer.?, @bitCast(argument))
@@ -160,9 +164,7 @@ pub fn decode(comptime Argument: type, number: u64) ?Argument {
     comptime assert(fits(Argument));
     return switch (@typeInfo(Argument)) {
         .bool => if (number <= 1) number == 1 else null,
-        .int => std.math.cast(Argument, number),
-        .float => |info| @bitCast(std.math.cast(@Int(.unsigned, info.bits), number) orelse
-            return null),
+        .int, .float => @bitCast(std.math.cast(Bits(Argument), number) orelse return null),
         .@"enum" => std.enums.fromInt(Argument, number),
         .@"struct" => |info| if (comptime is_number(info))
             @bitCast(std.math.cast(info.backing_integer.?, number) orelse return null)
@@ -185,9 +187,14 @@ test "handler: an argument survives the trip, and a number without meaning is nu
     const Pair = packed struct(u16) { left: u4, right: u12 };
     const pair: Pair = .{ .left = 15, .right = 4_000 };
     const greatest: u64 = std.math.maxInt(u64);
+    const least: i64 = std.math.minInt(i64);
     inline for (.{ true, pair, @as(u8, 255), greatest, Option.second, @as(f32, -0.5) }) |value| {
         try std.testing.expectEqual(value, decode(@TypeOf(value), encode(value)).?);
     }
+    inline for (.{ least, @as(i64, -1), @as(i8, -128), @as(i8, 127) }) |value| {
+        try std.testing.expectEqual(value, decode(@TypeOf(value), encode(value)).?);
+    }
+    try std.testing.expectEqual(null, decode(i8, 256));
     try std.testing.expectEqual(null, decode(u8, 256));
     try std.testing.expectEqual(null, decode(bool, 2));
     try std.testing.expectEqual(null, decode(f32, 1 << 32));

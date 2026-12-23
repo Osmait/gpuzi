@@ -36,7 +36,8 @@ pub fn are_right(element: *const Element) bool {
 }
 
 fn is_right_paint(paint: *const Paint) bool {
-    comptime expect_fields(Paint, 4);
+    comptime expect_fields(Paint, 6);
+    if (!is_distance(paint.shadow_spread)) return false;
     if (paint.gradient) |gradient| if (!std.math.isFinite(gradient.angle)) return false;
     if (paint.corners) |corners| {
         inline for (@typeInfo(scene.Corners).@"struct".field_names) |name| {
@@ -127,6 +128,7 @@ test "numbers: each kind of wrong number is found, and the odd ones that are rig
         .{ .radius = -1 },
         .{ .border_width = nan },
         .{ .paint = &.{ .corners = .{ .top_right = -1 } } },
+        .{ .paint = &.{ .shadow_spread = nan } },
         .{ .paint = &.{ .sides = .{ .left = infinity } } },
         .{ .paint = &.{ .gradient = .{ .to = .transparent, .angle = nan } } },
         .{ .shadow = .{ .blur = -1, .color = .transparent } },

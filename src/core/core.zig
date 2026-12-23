@@ -89,6 +89,7 @@ pub const Paint = @import("element.zig").Paint;
 pub const Pen = @import("element.zig").Pen;
 pub const Drawings = @import("drawings.zig").Drawings;
 pub const Shadow = @import("element.zig").Shadow;
+pub const take_left_over = @import("element.zig").take_left_over;
 pub const Shortcut = @import("shortcuts.zig").Shortcut;
 pub const Source = @import("element.zig").Source;
 pub const Stop = @import("keys.zig").Stop;

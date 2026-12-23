@@ -45,6 +45,8 @@ pub const Look = struct {
     is_box: bool,
     /// Its paint gives another color to what is inside while the mouse is over it.
     has_hovered_color: bool,
+    /// Its paint says that what is around it does not color it.
+    keeps_color: bool,
 
     pub fn from(element: Element) Look {
         return .{
@@ -64,6 +66,7 @@ pub const Look = struct {
             .floats = element.floats and element.view != null,
             .is_box = has_box(element),
             .has_hovered_color = gives_color(element),
+            .keeps_color = if (element.paint) |paint| paint.keeps_color else false,
         };
     }
 
@@ -477,10 +480,11 @@ pub const Tree = struct {
         const owner = nodes.items(.owner)[node];
         var at = node;
         while (at != none and nodes.items(.owner)[at] == owner) : (at = nodes.items(.parent)[at]) {
-            const says = nodes.items(.look)[at].has_hovered_color;
-            if (says and tree.is_hovered(at)) {
+            const look = nodes.items(.look)[at];
+            if (look.has_hovered_color and tree.is_hovered(at)) {
                 return tree.paints[nodes.items(.paint)[at]].hovered_color;
             }
+            if (look.keeps_color) return null;
         }
         return null;
     }

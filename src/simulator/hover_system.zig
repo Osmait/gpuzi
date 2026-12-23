@@ -58,6 +58,11 @@ const Row = struct {
         return row.id % 5 < 2;
     }
 
+    /// Whether the icon of the button ignores the colors of what is around the button.
+    fn keeps(row: Row) bool {
+        return row.id % 7 < 2;
+    }
+
     fn is_lit(row: Row) bool {
         return row.changes or row.colors();
     }
@@ -146,6 +151,7 @@ pub const HoverSystem = struct {
         heard_only_around,
         icon_by_its_button,
         icon_by_its_row,
+        icon_kept_its_color,
         icon_by_the_page,
     };
 
@@ -383,7 +389,10 @@ pub const HoverSystem = struct {
             },
             .fill = dark,
             .hovered_fill = color_if(row.button_changes),
-            .paint = &.{ .hovered_color = color_if(row.button_colors()) },
+            .paint = &.{
+                .hovered_color = color_if(row.button_colors()),
+                .keeps_color = row.keeps(),
+            },
             .image = @fromBackingInt(1),
             .tint = dark,
         });
@@ -618,6 +627,10 @@ pub const HoverSystem = struct {
         if (in_button and row.button_colors()) {
             system.note(.icon_by_its_button);
             return bright;
+        }
+        if (row.keeps()) {
+            if (in_row and row.colors()) system.note(.icon_kept_its_color);
+            return dark;
         }
         if (in_row and row.colors()) {
             system.note(.icon_by_its_row);

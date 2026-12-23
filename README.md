@@ -4,11 +4,19 @@ A native UI framework for Linux, written in Zig and drawn with Vulkan. State liv
 outside the tree, views are described in code, and the tree is retained: the work of a frame depends
 on what changed, not on the size of the window.
 
-**Status: phase 4.** It opens a window, places boxes with the rules of flexbox, keeps the state of the
-app in entities, answers to the mouse and the keyboard, and writes text in any direction. It
-has text fields with undo and with input methods for Chinese, Japanese and Korean, shortcuts, copy and
-paste, long lists that scroll, timers and bars for the desktop. What somebody did can be recorded and
-done again without a screen.
+**Status: 0.3.0, before 1.0.** What the plan builds is there, and what is left is mostly use: apps that people
+have open every day, and one that somebody else wrote. `zig build gate` lists what the current phase lacks. A
+version may still break something, and then [docs/migrating.md](docs/migrating.md) says how to follow it.
+
+- **Layout and text.** Rows, columns and grids. Text in any direction, with parts of different looks, selected
+  and copied also where it is only read.
+- **Controls.** Text fields and areas with undo and input methods, buttons, check boxes, switches, sliders,
+  lists to choose from, menus and tooltips. All of them work with the keyboard and with a screen reader.
+- **Content.** Lists of any length with rows of any height, photos, icons in SVG, and drawings of your own.
+- **The desktop.** Several windows, popups, bars, dialogs for files, notices, touch, and files and pictures
+  that go from one program to another.
+- **Tools.** An inspector that says which line made each box and what each view takes, code that loads again in
+  an open window, going back in time, and tests without a screen.
 
 ```sh
 zig build ci      # every check; the same command that CI runs
@@ -18,6 +26,9 @@ zig build lights                           # open the game of examples/lights.zi
 zig build search                           # open the search tool of examples/search.zig, for the keyboard
 zig build notes                            # open the editor of notes of examples/notes.zig
 zig build chat                             # open the chat of examples/chat.zig, with photos and a chart
+zig build gallery                          # open every control, in examples/gallery.zig
+zig build shelf                            # open the place to leave files and pictures of examples/shelf.zig
+zig build windows                          # open an app with two windows, examples/windows.zig
 zig build bar                              # open the bar for Hyprland of examples/bar.zig
 zig build measure-rows                     # time a list of 3,000 rows
 zig build measure-text                     # time a window full of text

@@ -531,8 +531,8 @@ const mistakes = [_]Mistake{
     .{
         .name = "handler_argument",
         .message = "compile_errors.Counter.rename takes a []const u8. The argument of " ++
-            "a handler is an unsigned integer, a float, a packed struct, a bool, an enum or an " ++
-            "Entity",
+            "a handler is an integer of up to 64 bits, a float, a packed struct, a bool, an " ++
+            "enum or an Entity",
     },
     .{
         .name = "handler_in_another_field",

@@ -112,6 +112,12 @@ pub const Paint = struct {
     /// color of its own keeps it, and so does an image without a `tint` that says none of these,
     /// such as a photo.
     hovered_color: scene.Color = .transparent,
+    /// Its text and its image, and what is inside it, do not take the `hovered_color` of what is
+    /// around it.
+    keeps_color: bool = false,
+    /// How much larger than the element its shadow is, on each side. Less than zero is smaller. A
+    /// shadow without blur is then a ring around the element.
+    shadow_spread: f32 = 0,
 };
 
 pub const Described = struct {
@@ -240,6 +246,12 @@ pub const Drawing = struct {
     space: ?[2]f32 = null,
 };
 
+/// A description is short when it needs this part of the longest one, or less.
+const left_over_share = 8;
+/// Taking memory again costs about a millisecond for 10 MB, so it is not done in turns.
+const shorts_min = 32;
+const left_over_min = 1 << 20;
+
 pub const Builder = struct {
     described: []Described,
     count: u32 = 0,
@@ -286,6 +298,10 @@ pub const Builder = struct {
     first: u32 = 0,
     stack: [depth_max]u32 = undefined,
     depth: u32 = 0,
+    /// The most elements that a description had since the last time that `take_left_over` gave any,
+    /// and how many in a row have needed much less than that.
+    longest: u32 = 0,
+    short_count: u32 = 0,
 
     pub const Room = struct {
         elements: u32,
@@ -355,6 +371,9 @@ pub const Builder = struct {
     }
 
     pub fn clear(builder: *Builder) void {
+        builder.longest = @max(builder.longest, builder.count);
+        const is_short = builder.count <= builder.longest / left_over_share;
+        builder.short_count = if (is_short) builder.short_count +| 1 else 0;
         builder.count = 0;
         builder.bytes_count = 0;
         builder.keys_count = 0;
@@ -668,6 +687,19 @@ fn is_length(value: f32) bool {
     return std.math.isFinite(value) and value > 0;
 }
 
+/// The memory of a long description, such as the first one of a window, once many short ones
+/// have come after it. Nobody reads it again, so the system may have it (ADR 0084).
+pub fn take_left_over(builder: *Builder) ?[]u8 {
+    if (builder.short_count < shorts_min) return null;
+    const kept = @max(builder.longest / left_over_share, builder.count);
+    if (kept >= builder.longest) return null;
+    const bytes = std.mem.sliceAsBytes(builder.described[kept..builder.longest]);
+    if (bytes.len < left_over_min) return null;
+    builder.longest = kept;
+    builder.short_count = 0;
+    return bytes;
+}
+
 test "element: a description keeps its parents" {
     var builder: Builder = try .init(std.testing.allocator, .{ .elements = 4 });
     defer builder.deinit(std.testing.allocator);
@@ -681,6 +713,40 @@ test "element: a description keeps its parents" {
     const parents = [_]u32{ none, 0, 0, 2 };
     for (builder.described, parents) |described, parent| {
         try std.testing.expectEqual(parent, described.parent);
+    }
+}
+
+test "element: a long description is given back after many short ones" {
+    const count: u32 = 2 * left_over_min / @sizeOf(Described);
+    var builder: Builder = try .init(std.testing.allocator, .{ .elements = count });
+    defer builder.deinit(std.testing.allocator);
+    const describe = struct {
+        fn describe(of: *Builder, elements: u32) !void {
+            of.clear();
+            try of.open(.{});
+            for (1..elements) |_| try of.leaf(.{});
+            of.close();
+        }
+    }.describe;
+    try describe(&builder, count);
+    for (0..shorts_min) |_| {
+        try std.testing.expectEqual(null, take_left_over(&builder));
+        try describe(&builder, 3);
+    }
+    // The first one that is short comes after the long one, and it is counted when it ends.
+    try std.testing.expectEqual(null, take_left_over(&builder));
+    try describe(&builder, 3);
+    const bytes = take_left_over(&builder).?;
+    const kept = builder.described[0 .. count / left_over_share];
+    const all = std.mem.sliceAsBytes(builder.described);
+    try std.testing.expectEqual(all.len, std.mem.sliceAsBytes(kept).len + bytes.len);
+    // Once is enough, and one that is not short starts the count again.
+    try std.testing.expectEqual(null, take_left_over(&builder));
+    try describe(&builder, count);
+    for (0..2) |_| {
+        for (0..shorts_min) |_| try describe(&builder, 3);
+        try std.testing.expectEqual(null, take_left_over(&builder));
+        try describe(&builder, count);
     }
 }
 

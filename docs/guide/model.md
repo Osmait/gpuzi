@@ -84,7 +84,7 @@ pub fn move(counter: *Counter, context: *Context, step: Step) void {
 ```
 
 `context.on(.clear)` is the handler for `clear`. `context.on_with(.move, .more)` also carries an argument: an
-unsigned integer of up to 64 bits, a bool, an enum, a packed struct or an `Entity`.
+integer of up to 64 bits, a float, a bool, an enum, a packed struct or an `Entity`.
 
 A handler that belongs to another entity is `entity.on(.name)`. To call one, use `context.tell(handler)`. It
 runs after the function that is running now has finished.

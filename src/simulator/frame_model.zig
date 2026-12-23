@@ -517,6 +517,8 @@ fn random_element(prng: *stdx.Prng) core.Element {
     if (extra.chance(10)) element.image = @fromBackingInt(@intCast(extra.below(4)));
     if (extra.chance(15)) element.opacity = @as(f32, @floatFromInt(extra.below(5))) / 4;
     if (extra.chance(20)) element.paint = &paints[extra.below(paints.len)];
+    // After all the others, for the same reason.
+    if (extra.chance(8)) element.paint = &paints_spread[extra.below(paints_spread.len)];
     return element;
 }
 
@@ -526,6 +528,11 @@ const paints = [_]core.Paint{
     .{ .gradient = .{ .to = .transparent } },
     .{ .corners = .{ .top_left = 4 } },
     .{},
+};
+
+const paints_spread = [_]core.Paint{
+    .{ .shadow_spread = 1.5 },
+    .{ .shadow_spread = -2.25, .corners = .{ .top_left = 4 } },
 };
 
 fn told_text(handler: core.Handler) core.HandlerOf(core.Typed) {
@@ -944,6 +951,33 @@ pub const Picture = struct {
         return element.floats and picture.inner[node] != none and picture.keys[node] == null;
     }
 
+    /// As its box, moved, and larger on each side.
+    fn paint_shadow(
+        picture: *Picture,
+        clip: [4]f32,
+        element: core.Element,
+        bounds: [4]f32,
+        opacity: f32,
+    ) void {
+        const shadow = element.shadow;
+        const said: core.Paint = if (element.paint) |its| its.* else .{};
+        const more = said.shadow_spread;
+        const width = bounds[2] + 2 * more;
+        const height = bounds[3] + 2 * more;
+        if (!shadow.is_seen() or width < 0 or height < 0) return;
+        const radius = if (said.corners) |each| each.top_left else element.radius;
+        const rounded = if (radius > 0) @max(radius + more, 0) else 0;
+        picture.add(clip, shadow.blur, .{
+            .bounds = .{ bounds[0] + shadow.x - more, bounds[1] + shadow.y - more, width, height },
+            .clip = undefined,
+            .parameters = .{ rounded, shadow.blur, element.turn, 0 },
+            .color = faded(shadow.color, opacity),
+            .border_color = .transparent,
+            .kind = if (shadow.blur > 0) .shadow else .rectangle,
+            .name = if (said.corners == null) 0 else 0xffff_ff00,
+        });
+    }
+
     /// Returns what its children start from.
     fn paint_one(picture: *Picture, visit: Visit) Visit {
         const element = picture.element[visit.node];
@@ -954,20 +988,11 @@ pub const Picture = struct {
         const x = visit.origin[0] + offset[0];
         const y = visit.origin[1] + offset[1];
         const bounds = [4]f32{ x, y, rect.width, rect.height };
-        const shadow = element.shadow;
         const corners = if (element.paint) |said| said.corners else null;
         const radius = if (corners) |each| each.top_left else element.radius;
         // How much smaller than the first one each corner is. The others have none.
         const name: u32 = if (corners == null) 0 else 0xffff_ff00;
-        if (shadow.is_seen()) picture.add(visit.clip, shadow.blur, .{
-            .bounds = .{ x + shadow.x, y + shadow.y, rect.width, rect.height },
-            .clip = undefined,
-            .parameters = .{ radius, shadow.blur, element.turn, 0 },
-            .color = faded(shadow.color, opacity),
-            .border_color = .transparent,
-            .kind = if (shadow.blur > 0) .shadow else .rectangle,
-            .name = name,
-        });
+        picture.paint_shadow(visit.clip, element, bounds, opacity);
         const gradient = if (element.paint) |said| said.gradient else null;
         if (gradient) |to| {
             picture.paint_gradient(visit.clip, element, to, bounds, opacity);

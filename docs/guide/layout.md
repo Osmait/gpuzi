@@ -52,7 +52,8 @@ fn add_sidebar(page: *const Page, context: *const Context, builder: *gpuzi.Build
 - An empty box with `grow = 1` takes the space that is left, and pushes the last text to the bottom.
 - `fill` is the color. `hovered_fill` is the color while the pointer is over the box.
 - `paint` holds what few elements need. Its `hovered_color` is the color of the text and the icon while the
-  pointer is over the box, also of those inside it. A photo without a `tint` keeps its colors.
+  pointer is over the box, also of those inside it. A photo without a `tint` keeps its colors, and so does what
+  says `keeps_color` in its own `paint`, such as an arrow that stays quiet at the end of a row.
 - `key` is the name of the element in its view. An element needs one when something is asked of it later: the
   focus, scrolling, its size, or the keyboard. Zero means that it has none. Give each row or button its own.
 
@@ -271,4 +272,5 @@ See [limits.md](limits.md).
 
 `Builder.open_drawing` draws lines and curves of your own. [chat_view.zig](../../examples/chat_view.zig) makes
 a chart with it. `shadow`, `opacity`, `turn` and `clips` are fields of `Element`, with a comment for each one
-in [element.zig](../../src/core/element.zig).
+in [element.zig](../../src/core/element.zig). With `shadow_spread`, in
+`paint`, a shadow without blur is a ring around its box.
