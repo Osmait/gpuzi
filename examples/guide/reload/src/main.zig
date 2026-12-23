@@ -4,10 +4,13 @@ const std = @import("std");
 const gpuzi = @import("gpuzi");
 const views = @import("views.zig");
 
+/// `.so`, and `.dylib` on a Mac.
+const ending = @import("builtin").target.dynamicLibSuffix();
+
 pub fn main(init: std.process.Init) !void {
     var ui: gpuzi.Ui = try .init(init.gpa, .{
         .entities = views.entities,
-        .reload = .{ .path = "zig-out/lib/libviews.so" },
+        .reload = .{ .path = "zig-out/lib/libviews" ++ ending },
     });
     defer ui.deinit(init.gpa);
     ui.show(try ui.create(views.Page, .{}));

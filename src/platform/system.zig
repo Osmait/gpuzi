@@ -32,8 +32,9 @@ pub const FileWatch = if (is_macos)
 else
     @import("file_watch.zig").FileWatch;
 
-/// Whether an app that runs can take its code from a library again (ADR 0065).
-pub const can_load_code = !is_macos;
+/// Where the libraries are copied that an app takes its code from while it runs (ADR 0065). Null
+/// where a file needs no name.
+pub const CodeCopies: ?type = if (is_macos) @import("macos/code_copies.zig").CodeCopies else null;
 
 /// For what is large and mostly never written. Null where the pages are always small.
 pub const advice_small_pages: ?u32 = if (is_macos) null else std.c.MADV.NOHUGEPAGE;
@@ -111,6 +112,7 @@ fn prepare(socket: std.c.fd_t) void {
 test {
     if (is_macos) {
         _ = @import("macos/clipboard.zig");
+        _ = @import("macos/code_copies.zig");
         _ = @import("macos/desktop.zig");
         _ = @import("macos/drag.zig");
         _ = @import("macos/file_watch.zig");

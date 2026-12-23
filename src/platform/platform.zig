@@ -19,6 +19,7 @@ pub const Clipboard = @import("clipboard.zig").Clipboard;
 pub const ClipboardAnswer = @import("clipboard.zig").ClipboardAnswer;
 pub const ClipboardKind = @import("clipboard.zig").Kind;
 pub const ClipboardMemory = @import("clipboard.zig").ClipboardMemory;
+pub const CodeCopies = system.CodeCopies;
 pub const Desktop = @import("desktop.zig").Desktop;
 pub const DropNews = @import("drop.zig").DropNews;
 pub const paths_of_list = @import("drop.zig").paths_of_list;
@@ -63,7 +64,6 @@ pub const Voice = @import("voice.zig").Voice;
 /// The one of the system that this is compiled for.
 pub const Window = system.Window;
 pub const Writing = @import("writing.zig").Writing;
-pub const can_load_code = system.can_load_code;
 pub const channels_max = @import("message.zig").channels_max;
 pub const coordinate_max = @import("input.zig").coordinate_max;
 pub const notices_max = @import("desktop.zig").notices_max;

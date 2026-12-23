@@ -51,6 +51,9 @@ pub const Reload = struct {
     last: Outcome = .nothing_yet,
     /// The type that could not go on, or empty.
     culprit: []const u8 = "",
+    copies: Copies = .{},
+
+    const Copies = platform.CodeCopies orelse struct {};
 
     pub const Options = struct {
         /// The library with the views of the app. It does not need to be there yet. The words have
@@ -90,6 +93,7 @@ pub const Reload = struct {
     pub fn deinit(reload: *Reload, channels: *platform.Channels) void {
         channels.close(reload.channel);
         if (reload.watch) |*watch| watch.deinit();
+        if (comptime platform.CodeCopies != null) reload.copies.deinit();
         reload.* = undefined;
     }
 
@@ -124,7 +128,7 @@ pub const Reload = struct {
     fn take(reload: *Reload, store: *core.Store) Outcome {
         // It is never closed: the state may point to words that are in it, and its lines are looked
         // for in the file.
-        const library = open_copy(reload.path) orelse return .not_loaded;
+        const library = reload.open_copy(reload.path) orelse return .not_loaded;
         const said = std.c.dlsym(library, symbol) orelse {
             // Nothing points into this one.
             _ = std.c.dlclose(library);
@@ -145,9 +149,8 @@ pub const Reload = struct {
 
     /// The loader gives back the library that it has when the file is the same one, and the
     /// compiler may write over it. So each time it is a copy in memory, which has no name.
-    fn open_copy(from: []const u8) ?*anyopaque {
-        // A Mac has no files without a name. The app is told that there is no library.
-        if (comptime !platform.can_load_code) return null;
+    fn open_copy(reload: *Reload, from: []const u8) ?*anyopaque {
+        if (comptime platform.CodeCopies != null) return reload.copies.open(from);
         const io = std.Options.debug_io;
         const file = std.Io.Dir.cwd().openFile(io, from, .{}) catch return null;
         defer file.close(io);
