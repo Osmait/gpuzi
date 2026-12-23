@@ -5,6 +5,46 @@
 **gpuzi draws, hears and closes on a Mac, and no public name had to change.** The same `examples/basket.zig` is
 for both systems, and `examples/counter.zig`, which was written for Linux, runs without touching a line.
 
+## Stage 4: an app as the others of a Mac
+
+| What | How it was seen |
+| --- | --- |
+| `zig build mac-app` makes a bundle of any example in `zig-out`, with its icon | Tests of what is written. `plutil` and `codesign --verify --strict` accept it each time. It was opened, and the system knew it as `dev.gpuzi.basket` |
+| Notices of an app with a bundle: buttons, what is pressed, closing them, a person who says no | Tests that play the center of the system. With our signature the real one is there and says that nobody was asked yet. **It was never asked to show one** |
+| Code that loads again with the app open | `reload-check`, the same one as on Linux, whole. In a window of `chat` the new code ran, and no copy was left |
+| The title bar of the app, with the three buttons of the system | Tests, and `title-bar-check` in a real window: a button of the app in the bar, a double press that counts once, and the red button |
+
+Each part was taken away, one by one, and a test failed each time.
+
+**The public API has one field more:** `WindowState.system_buttons`, a `Size` in units of the app. It says how much of
+the corner at the top left is of the buttons of the system. An app that draws its own bar leaves that room free, and
+draws no buttons when it is not zero. `gpuzi.TitleBar` already does both. It is zero by default, so nobody has to
+change anything. It is in `docs/api.txt`.
+
+What changed in files that Linux also uses: that field in `src/stdx/window.zig`, `TitleBar`, one bit in
+`src/runtime/recording.zig`, who copies the library in `src/runtime/reload.zig`, and the ending of the library in the
+guide.
+
+### To try by hand
+
+1. **A notice.** `zig build mac-app -Dapp=guide-files`, open `zig-out/guide-files.app` and ask for the notice. The
+   system asks for the permission: say yes. Press the notice with another program in front, and the window comes back.
+   Then forbid them in the settings and ask for another one: the app goes on.
+2. **The bundle.** Its icon, in the Finder and in the Dock.
+3. **The title bar.** `zig build notes -- --own-title-bar`. Move the window from the bar, press it twice, try the
+   three buttons and full screen, and come back from it. The same with another choice for the double press, in the
+   settings of the desktop and the Dock.
+4. **Code that loads again.** `zig build chat -- --reload zig-out/lib/libchat.dylib`, and in another terminal
+   `zig build chat-code --watch`. Change a color in `examples/chat_view.zig`.
+
+### What is missing
+
+- The title bar in full screen was not tried, neither by a program nor by a hand. Nor was moving the window: a test
+  only sees that the system is asked to.
+- `TitleBar` is 34 units tall and the bar of the system 32 here, so the buttons are one unit above the middle.
+- With a system that writes from right to left, the buttons are at the right. That was not looked at.
+- The inspector may not find the lines of code that was loaded again. It was not tried.
+
 ## Stage 3: what goes out of the window
 
 | What | How it was seen |
@@ -19,7 +59,7 @@ for both systems, and `examples/counter.zig`, which was written for Linux, runs 
 
 Each part was taken away, one by one, and a test failed each time. **No public name changed.**
 
-Notices are not done, and the app is told that there are none: decision 20.
+Notices came in stage 4.
 
 ### To try by hand
 
@@ -125,14 +165,13 @@ Its last version passed 12 times in a row with the processor busy.
 
 ## The checks of gpuzi on a Mac
 
-`zig build ci` was run whole on the Mac, the last time at the end of stage 3. It cannot pass there, but almost all of it does: 4 steps fail, and each
-one is about something that a Mac does not have, or that this stage leaves out.
+`zig build ci` was run whole on the Mac, the last time at the end of stage 4. It cannot pass there, but almost all of
+it does: 3 steps fail, and each one is about something that a Mac does not have, or that this stage leaves out.
 
 | Step | Why it fails on a Mac |
 | --- | --- |
 | `portals-check` | It plays the other end of the D-Bus of Linux |
 | `accessibility-check` | AT-SPI, by D-Bus |
-| `reload-check` | Loading code again is not done |
 | `api` | One line: the type of `App.Vulkan.loader`. All the rest of the public API is the same |
 
 And these are not even built there:
@@ -156,8 +195,7 @@ text area against its model; the guide, the gallery, the chat, the notes and the
 
 ## What was not tried
 
-- `zig build ci` on Linux with stage 3. **It is the first thing to do there.** With stage 2, the session on Linux said
-  that it passed whole.
+- `zig build ci` on Linux with stage 4. **It is the first thing to do there.** Stage 3 is already in `main`.
 - Pulling from an edge of the window with the mouse. The code for it is there (`while_busy`), and it only ran for
   the sizes that AeroSpace and the check asked for, which arrive in another way.
 - A trackpad, a screen that is not Retina, two screens, going from one to another, full screen, and minimizing.
@@ -171,12 +209,9 @@ Sizes: *small* is one file and its test, *medium* is a few files, *large* is a s
 
 | What | Today | What it would take | Size |
 | --- | --- | --- | --- |
+| An app to give to others | The bundle is only for the Mac that made it | FreeType and HarfBuzz inside of it, the account of a developer, and the approval of Apple | Medium |
 | VoiceOver | Hears only the window | Objects of `NSAccessibility` made from `Reading`, which already has all that they need. The AT-SPI side shows how to say what changed | Large |
-| Title bars of the app | The system always draws its own, also when the app asks for `.app` | `fullSizeContentView`, a transparent bar, and room for the three buttons at the left. `move` is `performWindowDragWithEvent:` | Medium |
 | System fonts | "sans" is Helvetica Neue. San Francisco is not used, and Chinese gets another font, because PingFang has only outlines that FreeType cannot read (`hvgl`) | To draw those two, the letters have to come from CoreText instead of FreeType, for these fonts only | Medium |
-| Notices | The app is told that there are none | A bundle, the permission of the person, and `UNUserNotificationCenter`. Behind the same `Desktop` | Small, after the bundle |
-| Code that loads again while the app runs | Refused, and says so | The app is opened from a file without a name, which a Mac does not have. A copy with a name of its own | Small |
-| An app to give to others | A program for the terminal | A bundle with `Info.plist` and an icon, signed | Small |
 
 Known faults of what is there:
 
@@ -202,12 +237,12 @@ None of these changes is made. `docs/api.txt` is the same on both systems except
 | The usual keys of `TextField` and `TextArea` | `ctrl+left` moves by words, `home` goes to the start of the line. On a Mac they are `option+left` and `command+left`, and `ctrl+left` belongs to the system | Done in stage 2, with a second table |
 | `ctrl+y` and `ctrl+insert` in the same table | Nobody expects them on a Mac | Done: they are not in the one of the Mac |
 | `ctrl+shift+i` of the inspector | It says `ctrl`, and not `primary` | Decide if it should be `primary+shift+i` |
-| `TitleBar`, `WindowState.has_title_bar` | The buttons are at the right, and the app draws them. On a Mac they are at the left, and the system draws them on top | A field in `WindowState` with the room that the system takes |
+| `TitleBar`, `WindowState.has_title_bar` | The buttons are at the right, and the app draws them. On a Mac they are at the left, and the system draws them on top | Done in stage 4: `WindowState.system_buttons` |
 | `WindowCommand.show_menu` | The menu of the window, of Wayland. A Mac has none | Say that it may do nothing |
 | There is nothing for the menu of the app | A Mac app has a bar at the top, with Quit, Copy and Paste. Now it has only Quit | A list of actions in `App.Options`, which Linux ignores. It is the only new idea in this table |
 | Scrolling | Only the distance arrives. A trackpad of a Mac also says when the fingers go away, and goes on by itself | Nothing for now: the system already sends the rest of the movement. For the bounce at the end, a phase in the event |
 | `ChannelEnd` | It is a socket inside. On a Mac `MSG_DONTWAIT` is not respected when sending, so both ends do not wait and the function does | None: it is behind the function, and it works |
-| `Ui.Options.reload` | Needs a file without a name | None in the API: it says that it could not |
+| `Ui.Options.reload` | The library ends in `.so` on Linux and in `.dylib` on a Mac, and the app says the whole path | None: `builtin.target.dynamicLibSuffix()` says it |
 
 ## What was learned
 
@@ -231,6 +266,8 @@ zig build window-check -- /tmp     # Uses the example by itself, some seconds. I
 zig build text-check               # Writes in a field by itself, some seconds. It takes the focus too.
 zig build popup-check -- /tmp      # Opens a menu that is larger than its window, and uses it.
 zig build dialog-check -- /tmp     # Opens two dialogs of files and closes them. It writes nothing.
+zig build title-bar-check -- /tmp  # Uses a title bar of the app.
+zig build mac-app                  # Makes zig-out/basket.app. With -Dapp=guide-files, another example.
 zig build golden -- check tests/golden
 ```
 

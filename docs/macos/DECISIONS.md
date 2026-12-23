@@ -119,11 +119,10 @@ things are of a Mac:
 
 As the portals of Linux. `file:` is refused: a link that came from somewhere else could open a program.
 
-## 20. There are no notices
+## 20. There are no notices without a bundle
 
-`UNUserNotificationCenter` needs a bundle and a permission of the person. Neither was there to try it, and code that
-nobody saw working would be a promise. The app hears that its notice closed, as on a Linux without notices. That is
-so with a bundle too.
+`UNUserNotificationCenter` ends a program without one. So the bundle is looked for first, and without it the app
+hears that its notice closed, as on a Linux without notices. Decision 24 says what happens with a bundle.
 
 ## 21. A drag is always a copy, and the app answers inside of the call
 
@@ -136,3 +135,43 @@ other bytes.
 
 `pasteboardWithUniqueName` makes its names of the time. Two tests that started together got the same one, and failed
 some times. It was so since stage 2, and was seen in stage 3.
+
+## 23. The bundle is made by a tool of ours, and signed by nobody
+
+`tools/mac_app.zig` reads the identifier and the name in the source of the example, from its `App.Options`, so they
+are the ones that the app says. They have to be plain texts there. The icon is drawn from its shapes at each size.
+`codesign --sign -` uses no account, no certificate and no keychain. The bundle is for the Mac that made it: it looks
+for FreeType and HarfBuzz where Homebrew has them.
+
+## 24. The person is asked about notices with the first one, and the system is asked with each one
+
+The system remembers the answer and shows its question only once, so asking again is free, and an app hears it if they
+change their mind in the settings. Notices that come before the answer wait for it. Four things to know:
+
+- After a press the notice is gone, so the app hears the press and then that it closed, as on Linux.
+- Pressing the notice brings its window to the front. Pressing one of its buttons does not.
+- `.critical` is shown as `.normal`: more than that needs a permission that Apple gives. `.low` does not light up the
+  screen. There are no sounds.
+- One that stayed from another run of the app is of nobody.
+
+## 25. The code that loads again is copied with a name
+
+The loader of a Mac gives back the library that it has when the file is the same one, and there are no files without
+a name. Each copy goes to a folder made by `mkdtemp`, which only the person can read, and which goes when the app
+ends. If the app is killed, the folder stays until the system cleans its temporary files. A library that is cut is
+refused by the loader itself, so nothing here looks inside of it.
+
+`kqueue` does not say when whoever writes has finished, as `inotify` does. The file has to rest 40 ms first.
+
+## 26. The three buttons stay, and the app is told how much room they take
+
+`WindowState.system_buttons` is a new field, zero by default and always zero on Linux. The place is always the corner
+at the top left, so it is only a size. `TitleBar` leaves it free and draws no buttons, also in a dialog. In full
+screen it is zero, because the system hides them. In a recording it takes a bit that was always zero, so the format
+has the same version and the old recordings are read as before.
+
+The system moves the window, from the event of the press. A double press does what the person chose in the settings:
+to zoom, to minimize, or nothing. To fill the screen is newer and has no public name, so it zooms. If the second press
+of a double one is on a button of the app that maximizes, it counts as one of the bar.
+
+A window with only one size said that it was maximized, because `isZoomed` says so. Not any more.
