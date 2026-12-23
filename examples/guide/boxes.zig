@@ -37,6 +37,7 @@ const Page = struct {
                 .style = .{ .padding = theme.padding },
                 .fill = if (index == page.state.chosen) theme.border else .transparent,
                 .hovered_fill = theme.hovered,
+                .paint = &.{ .hovered_color = theme.accent },
                 .pointer = .pointer,
                 .radius = theme.radius,
                 .on_click = context.on_with(.choose, @intCast(index)),

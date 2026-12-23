@@ -20,6 +20,8 @@ const submitted_max = 2;
 
 const dark: scene.Color = .{ .red = 1, .green = 0, .blue = 0 };
 const bright: scene.Color = .{ .red = 2, .green = 0, .blue = 0 };
+/// What the page gives to the icons in its own rows.
+const pale: scene.Color = .{ .red = 3, .green = 0, .blue = 0 };
 
 const Row = struct {
     /// It is also its key. The odd ones are views of their own.
@@ -45,6 +47,23 @@ const Row = struct {
 
     fn is_view(row: Row) bool {
         return row.id % 2 == 1;
+    }
+
+    /// Whether the icon inside takes another color while the mouse is over the row.
+    fn colors(row: Row) bool {
+        return row.id % 3 == 0;
+    }
+
+    fn button_colors(row: Row) bool {
+        return row.id % 5 < 2;
+    }
+
+    fn is_lit(row: Row) bool {
+        return row.changes or row.colors();
+    }
+
+    fn is_button_lit(row: Row) bool {
+        return row.button_changes or row.button_colors();
     }
 };
 
@@ -85,6 +104,7 @@ pub const HoverSystem = struct {
     /// What a passing run proves. Each one has a fault in `tests/faults.zon` that breaks it.
     pub const checks = [_][]const u8{
         "lit_under_the_mouse",
+        "icons_take_the_color_around",
         "hovering_describes_nothing",
         "still_mouse_draws_nothing",
         "told_who_is_under",
@@ -124,6 +144,9 @@ pub const HoverSystem = struct {
         told_under_a_still_mouse,
         told_nothing_after_a_press,
         heard_only_around,
+        icon_by_its_button,
+        icon_by_its_row,
+        icon_by_the_page,
     };
 
     frame: core.Frame,
@@ -328,6 +351,7 @@ pub const HoverSystem = struct {
             .key = page_key,
             .fill = dark,
             .hovered_fill = color_if(system.page.changes),
+            .paint = &.{ .hovered_color = if (system.page.changes) pale else .transparent },
             .keys = &.{ .on_hover = handler_for(core.Hovered, page_key) },
         });
         for (system.page.slice()) |row| {
@@ -348,6 +372,7 @@ pub const HoverSystem = struct {
             },
             .fill = dark,
             .hovered_fill = color_if(row.changes),
+            .paint = &.{ .hovered_color = color_if(row.colors()) },
             .keys = keys_of(&row),
         });
         if (row.has_button) try builder.leaf(.{
@@ -358,6 +383,9 @@ pub const HoverSystem = struct {
             },
             .fill = dark,
             .hovered_fill = color_if(row.button_changes),
+            .paint = &.{ .hovered_color = color_if(row.button_colors()) },
+            .image = @fromBackingInt(1),
+            .tint = dark,
         });
         builder.close();
     }
@@ -419,8 +447,8 @@ pub const HoverSystem = struct {
             .button => |button| button.row,
         };
         const row = system.held.find(id) orelse return under;
-        if (over == .button and row.button_changes) return over;
-        return if (row.changes) .{ .row = id } else under;
+        if (over == .button and row.is_button_lit()) return over;
+        return if (row.is_lit()) .{ .row = id } else under;
     }
 
     fn find_under(system: *HoverSystem) Thing {
@@ -430,8 +458,8 @@ pub const HoverSystem = struct {
         const at = point.y / row_height;
         if (at >= page.count or point.x >= row_width) return under;
         const row = page.rows[at];
-        const is_button = row.has_button and row.button_changes and point.x < button_width;
-        if (!is_button and !row.changes) return under;
+        const is_button = row.has_button and row.is_button_lit() and point.x < button_width;
+        if (!is_button and !row.is_lit()) return under;
         // What the user sees may be gone already.
         const held = system.held.find(row.id) orelse {
             system.note(.gone_before_it_was_seen);
@@ -568,10 +596,36 @@ pub const HoverSystem = struct {
             };
             try check_color(items, &at, in_row and row.changes, &lit);
             if (!row.has_button) continue;
-            try check_color(items, &at, in_row and over == .button and row.button_changes, &lit);
+            const in_button = in_row and over == .button;
+            try check_color(items, &at, in_button and row.button_changes, &lit);
+            const color = system.icon_color(row, in_row, in_button, page_lit);
+            if (at == items.len) return error.WrongPrimitiveCount;
+            if (!std.meta.eql(items[at].color, color)) return error.WrongIconColor;
+            at += 1;
         }
         if (at != items.len) return error.WrongPrimitiveCount;
         if (lit == 3) system.note(.lit_three_deep);
+    }
+
+    /// The closest one that says a color counts, inside one view.
+    fn icon_color(
+        system: *HoverSystem,
+        row: Row,
+        in_row: bool,
+        in_button: bool,
+        page_lit: bool,
+    ) scene.Color {
+        if (in_button and row.button_colors()) {
+            system.note(.icon_by_its_button);
+            return bright;
+        }
+        if (in_row and row.colors()) {
+            system.note(.icon_by_its_row);
+            return bright;
+        }
+        if (!page_lit or row.is_view()) return dark;
+        system.note(.icon_by_the_page);
+        return pale;
     }
 
     fn check_color(items: []const scene.Primitive, at: *u32, is_lit: bool, lit: *u32) !void {

@@ -69,6 +69,7 @@ pub const Ui = struct {
     /// Who hears each channel and the time of day.
     listeners: [platform.channels_max]?core.HandlerOf(platform.ChannelNews) = @splat(null),
     time_listener: ?core.HandlerOf(u64) = null,
+    colors_listener: ?core.HandlerOf(stdx.ColorScheme) = null,
     /// Who hears what was chosen, for each window.
     file_listeners: [windows_max]?core.HandlerOf(stdx.FilesAnswer) = @splat(null),
     notice_listeners: [platform.notices_max]NoticeListener = @splat(.{}),
@@ -319,6 +320,14 @@ pub const Ui = struct {
         ui.time_listener = handler;
     }
 
+    /// `handler` is told whether the person prefers dark or light: when that changes, and at the
+    /// start if the desktop says it. For what keeps colors, such as a `TextField`. A view that only
+    /// paints with them reads `Context.color_scheme` instead.
+    pub fn hear_color_scheme(ui: *Ui, handler: core.HandlerOf(stdx.ColorScheme)) void {
+        if (ui.sources.desktop == null) @panic("`Ui.Options.sources.desktop` is null");
+        ui.colors_listener = handler;
+    }
+
     /// For `App.run`. The interface must not move meanwhile.
     pub fn view(ui: *Ui) View {
         return .{
@@ -441,11 +450,12 @@ pub const Ui = struct {
         offset: u32,
         what: core.Pointed.What,
     ) void {
-        _ = ui.store.dispatch(handler.with(.{
+        const pointed: core.Pointed = .{
             .offset = offset,
             .what = what,
             .extends = what == .drag,
-        }));
+        };
+        _ = ui.store.dispatch(pointed.told_to(handler));
     }
 
     /// Somebody who listens has to be told of the windows again.
@@ -894,6 +904,9 @@ pub const Ui = struct {
             .color_scheme => |scheme| {
                 ui.store.color_scheme = scheme;
                 ui.store.wake_window_readers();
+                if (ui.is_stopped()) return ui.look();
+                const listener = ui.colors_listener orelse return ui.look();
+                _ = ui.store.dispatch(listener.with(scheme));
             },
             .files => |files| {
                 if (ui.is_stopped()) return .same;
@@ -1354,7 +1367,7 @@ pub const Ui = struct {
         const found = ui.here().point(id, point.x, point.y) orelse return;
         var pointed = given;
         pointed.offset = found.offset;
-        _ = ui.store.dispatch(found.handler.with(pointed));
+        _ = ui.store.dispatch(pointed.told_to(found.handler));
     }
 
     /// Whether the press was outside of the views that float, which were told.

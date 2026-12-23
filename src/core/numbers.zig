@@ -36,7 +36,7 @@ pub fn are_right(element: *const Element) bool {
 }
 
 fn is_right_paint(paint: *const Paint) bool {
-    comptime expect_fields(Paint, 3);
+    comptime expect_fields(Paint, 4);
     if (paint.gradient) |gradient| if (!std.math.isFinite(gradient.angle)) return false;
     if (paint.corners) |corners| {
         inline for (@typeInfo(scene.Corners).@"struct".field_names) |name| {

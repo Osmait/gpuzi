@@ -4,6 +4,7 @@
 const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
+const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
 const expect = std.testing.expect;
@@ -57,6 +58,12 @@ const Diary = struct {
         diary.note(context, if (seconds == 60) "m" else "M");
     }
 
+    pub fn tell_colors(diary: *Diary, context: *Context, scheme: core.ColorScheme) void {
+        // It is already what the views read.
+        stdx.assert(scheme == context.color_scheme());
+        diary.note(context, if (scheme == .dark) "D" else "L");
+    }
+
     pub fn describe(_: *const Diary, context: *const Context, builder: *core.Builder) !void {
         try builder.leaf(.{
             .fill = .{ .red = 1, .green = 2, .blue = 3 },
@@ -79,7 +86,12 @@ pub const Desk = struct {
             .entities = &.{.of(Diary, 1)},
             .limits = .{ .nodes = 4, .descriptions = 4 },
             .fonts = null,
-            .sources = .{ .time_of_day = true, .channels = &.{ 16, 16 }, .is_scripted = true },
+            .sources = .{
+                .time_of_day = true,
+                .channels = &.{ 16, 16 },
+                .desktop = .{ .name = "Diary" },
+                .is_scripted = true,
+            },
         });
         errdefer desk.ui.deinit(allocator);
         desk.app = try .init(allocator, .{
@@ -140,6 +152,23 @@ test "outside: timers run at their own time, in order with the clicks" {
     try expect(timers.has_time);
     // At 10 and so on until 120, with the two that run once, the click, and 130.
     try desk.expect_notes("to" ++ "l" ++ "ttttttttttt" ++ "c" ++ "t");
+}
+
+test "outside: who keeps colors is told that the person prefers others" {
+    var desk: Desk = undefined;
+    try desk.init();
+    defer desk.deinit();
+    try desk.app.run(desk.ui.view(), &.{
+        at(1, .{ .desktop = .{ .color_scheme = .light } }), at(2, null),
+    });
+    try desk.expect_notes("");
+    desk.ui.hear_color_scheme(desk.diary.on(.tell_colors));
+    try desk.app.run(desk.ui.view(), &.{
+        at(3, .{ .desktop = .{ .color_scheme = .dark } }),
+        at(4, .{ .desktop = .{ .color_scheme = .light } }),
+        at(5, null),
+    });
+    try desk.expect_notes("DL");
 }
 
 test "outside: a script can skip a day, and each timer still runs" {

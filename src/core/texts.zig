@@ -539,6 +539,7 @@ pub const Texts = struct {
         return .{
             .texts = texts,
             .entry = entry,
+            .color = entry.style.color,
             .clip = clip,
             .rows = texts.rows_of(slot, box),
             .parts = texts.parts.walk(entry.parts),
@@ -1041,6 +1042,8 @@ pub const Pieces = struct {
 pub const Seen = struct {
     texts: *const Texts,
     entry: *const Entry,
+    /// Of the letters that are in no part, or in one without a color.
+    color: scene.Color,
     clip: scene.Clip,
     rows: Rows,
     /// Of the letters that come next.
@@ -1054,7 +1057,7 @@ pub const Seen = struct {
         while (seen.glyphs.len == 0) {
             if (seen.row.ellipsis) |x| {
                 seen.row.ellipsis = null;
-                return seen.place(&seen.entry.ellipsis.?, x, style.size, style.color);
+                return seen.place(&seen.entry.ellipsis.?, x, style.size, seen.color);
             }
             if (!seen.next_line()) return null;
         }
@@ -1062,9 +1065,9 @@ pub const Seen = struct {
         seen.glyphs = seen.glyphs[1..];
         defer seen.x += glyph.advance * style.size;
         const number = if (seen.entry.parts.count == 0) unstyled else glyph.size;
-        if (number == unstyled) return seen.place(glyph, seen.x, style.size, style.color);
+        if (number == unstyled) return seen.place(glyph, seen.x, style.size, seen.color);
         const part = &seen.texts.parts.parts[number];
-        const color = part.color orelse style.color;
+        const color = part.color orelse seen.color;
         return seen.place(glyph, seen.x, style.size * part.scale, color);
     }
 

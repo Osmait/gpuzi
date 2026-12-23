@@ -112,6 +112,19 @@ pub fn Entity(comptime T: type) type {
             return handler;
         }
 
+        /// For a press over a text, with a function that takes a `Pointed`. `tag` is for the app,
+        /// to tell its texts apart.
+        pub fn on_point(
+            entity: Self,
+            comptime name: @EnumLiteral(),
+            tag: u28,
+        ) HandlerOf(Pointed) {
+            var handler: HandlerOf(Pointed) = entity.on(name);
+            const pointed: Pointed = .{ .offset = 0, .what = .press, .extends = false, .tag = tag };
+            handler.argument = @bitCast(pointed);
+            return handler;
+        }
+
         /// For some actions of an enum, with a function that takes a value of it.
         pub fn answers(
             entity: Self,
@@ -375,6 +388,14 @@ pub fn Context(comptime T: type) type {
             tag: u32,
         ) HandlerOf(Hovered) {
             return context.entity.on_hover(name, tag);
+        }
+
+        pub fn on_point(
+            context: *const Self,
+            comptime name: @EnumLiteral(),
+            tag: u28,
+        ) HandlerOf(Pointed) {
+            return context.entity.on_point(name, tag);
         }
 
         pub fn answers(

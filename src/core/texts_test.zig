@@ -1,6 +1,7 @@
 //! Texts in a window, with letters that are easy to count.
 
 const std = @import("std");
+const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Builder = @import("element.zig").Builder;
@@ -87,6 +88,12 @@ const Window = struct {
             try expect_equal(letter[0], primitive.name);
             try expect_equal([2]f32{ letter[1], letter[2] }, primitive.bounds[0..2].*);
         }
+    }
+
+    fn expect_colors(window: *const Window, expected: []const scene.Color) !void {
+        const primitives = window.frame.scene.items();
+        try expect_equal(expected.len, primitives.len);
+        for (expected, primitives) |color, primitive| try expect_equal(color, primitive.color);
     }
 
     const Letter = struct { u8, f32, f32 };
@@ -483,4 +490,35 @@ test "texts: what clips also cuts its own text, and not its box" {
     try expect_equal(true, seen.len < 9);
     try expect_equal([4]f32{ 0, 0, 20, 10 }, seen[0].bounds);
     for (seen[1..]) |letter| try expect_equal(20, letter.clip.right);
+}
+
+test "texts: letters and icons take the color of what the mouse is over" {
+    const white: scene.Color = .{ .red = 255, .green = 255, .blue = 255 };
+    var window: Window = .{ .outer = .{ .paint = &.{ .hovered_color = blue } } };
+    try window.init(100);
+    defer window.deinit();
+    var parts = written("abc");
+    // The second letter has a color of its own.
+    parts.text.?.parts = &.{.{ .start = 1, .end = 2, .color = green }};
+    const size: layout.Style = .{ .width = .{ .points = 10 }, .height = .{ .points = 10 } };
+    const icon: Element = .{ .image = @fromBackingInt(1), .tint = red, .style = size };
+    const photo: Element = .{ .image = @fromBackingInt(2), .style = size };
+    var own = photo;
+    own.paint = &.{ .hovered_color = green };
+    const elements = [_]Element{ parts, icon, photo, own };
+    const usual = [_]scene.Color{ red, green, red, red, white, white };
+    try expect_equal(null, window.build(&elements));
+    try window.expect_colors(&usual);
+    // Over the letters: everything in the box takes its color, except what has its own.
+    window.frame.hover(.{ .x = 5, .y = 5 });
+    try expect_equal(null, window.build(&elements));
+    // The last one says a color, so it is an icon and not a photo.
+    try window.expect_colors(&.{ blue, green, blue, blue, white, blue });
+    // Over that one, its own color is closer.
+    window.frame.hover(.{ .x = 5, .y = 35 });
+    try expect_equal(null, window.build(&elements));
+    try window.expect_colors(&.{ blue, green, blue, blue, white, green });
+    window.frame.hover(null);
+    try expect_equal(null, window.build(&elements));
+    try window.expect_colors(&usual);
 }

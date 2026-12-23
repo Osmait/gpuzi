@@ -260,6 +260,12 @@ pub const HeadlessApp = struct {
         return app.kept.access();
     }
 
+    /// The text that another program would paste now. Empty when nothing was copied.
+    pub fn copied(app: *const HeadlessApp) []const u8 {
+        const kept = app.kept.kept.get(.clipboard);
+        return if (kept.kind == .text) kept.bytes else "";
+    }
+
     /// Does what the script says and closes the window. The app may run again after it.
     pub fn run(app: *HeadlessApp, view: View, script: []const platform.Moment) !void {
         app.start(view);

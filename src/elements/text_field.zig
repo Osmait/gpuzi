@@ -159,7 +159,8 @@ fn Writable(comptime has_lines: bool) type {
             placeholder_color: scene.Color = .{ .red = 128, .green = 128, .blue = 128 },
             caret_color: scene.Color = .{ .red = 0, .green = 0, .blue = 0 },
             selection_color: scene.Color = .{ .red = 120, .green = 160, .blue = 255, .alpha = 110 },
-            /// Its box. With `border_focused` it shows that it has the focus.
+            /// Its box. What it points to, such as its `scroll`, has to stay too. With
+            /// `border_focused` it shows that it has the focus.
             box: core.Element = .{},
             border_focused: ?scene.Color = null,
             /// Says what looks different in what is written, such as the words between two

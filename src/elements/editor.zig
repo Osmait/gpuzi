@@ -7,6 +7,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const text = @import("text");
+const places = @import("places.zig");
 const History = @import("history.zig").History;
 const assert = stdx.assert;
 
@@ -201,17 +202,9 @@ pub const Editor = struct {
     /// What is between two places where a word may start or end.
     pub fn select_word(editor: *Editor, offset: u32) void {
         editor.history.close();
-        const place = @min(offset, editor.size);
-        const line = editor.line_before(place);
-        var words: text.Words = .init(editor.bytes()[line..]);
-        while (words.next()) |word| {
-            const start = line + word.offset;
-            const end = start + word.size;
-            if (end <= place and end < editor.size) continue;
-            editor.anchor = start;
-            editor.cursor = end;
-            return;
-        }
+        const word = places.word_at(editor.bytes(), @min(offset, editor.size));
+        editor.anchor = word.start;
+        editor.cursor = word.end;
     }
 
     /// Where this place is once the text is clean.
@@ -225,24 +218,12 @@ pub const Editor = struct {
         if (!extends) editor.anchor = offset;
     }
 
-    // Where characters and words start. Each question reads the text from the start of a line, as
-    // both always end at a line break.
-
-    /// The last line that starts before `offset`, or the first one.
     fn line_before(editor: *const Editor, offset: u32) u32 {
-        if (offset == 0) return 0;
-        const found = std.mem.findScalarLast(u8, editor.room[0 .. offset - 1], '\n');
-        return if (found) |place| @intCast(place + 1) else 0;
+        return places.line_before(editor.bytes(), offset);
     }
 
-    /// The first place that is not before `offset`.
     fn boundary_from(editor: *const Editor, offset: u32) u32 {
-        const line = editor.line_before(offset);
-        var graphemes: text.Graphemes = .init(editor.bytes()[line..]);
-        while (graphemes.next()) |grapheme| {
-            if (line + grapheme.offset >= offset) return line + grapheme.offset;
-        }
-        return editor.size;
+        return places.boundary_from(editor.bytes(), offset);
     }
 
     fn boundary_after(editor: *const Editor, offset: u32) u32 {
@@ -384,8 +365,7 @@ test "editor: the cursor never stops inside of a character" {
     var room: [64]u8 = undefined;
     const family = "👨\u{200d}👩\u{200d}👧";
     var editor = editor_of(&room, "e\u{301}" ++ family ++ "z");
-    const places = [_]u32{ 3 + family.len, 3, 0, 0 };
-    for (places) |place| {
+    for ([_]u32{ 3 + family.len, 3, 0, 0 }) |place| {
         editor.move(.left, false);
         try testing.expectEqual(place, editor.cursor);
     }

@@ -179,6 +179,8 @@ pub const Select = elements.Select;
 /// The open list of a `Select`, which needs room for one in `Ui.Options.entities`.
 pub const SelectList = elements.SelectList;
 pub const TextField = elements.TextField;
+/// What is selected in the texts that are only read.
+pub const TextSelection = elements.TextSelection;
 pub const TextArea = elements.TextArea;
 pub const MenuButton = elements.MenuButton;
 pub const ContextMenu = elements.ContextMenu;

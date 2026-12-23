@@ -1188,7 +1188,8 @@ pub const Frame = struct {
         else
             texts.offset_at(slot, box, x, y);
         frame.row_goal = .{ .id = wish.id, .text = entry.fingerprint, .x = x, .offset = offset };
-        return handler.with(.{ .offset = offset, .what = .press, .extends = wish.extends });
+        const pointed: Pointed = .{ .offset = offset, .what = .press, .extends = wish.extends };
+        return pointed.told_to(handler);
     }
 
     /// Scrolls whatever is around the focus to show the row of its caret, when the caret or the

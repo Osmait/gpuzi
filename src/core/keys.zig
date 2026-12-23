@@ -174,9 +174,18 @@ pub const Pointed = packed struct(u64) {
     what: What,
     /// With shift, what is selected grows up to here.
     extends: bool,
-    _: u23 = 0,
+    /// What the app said with `context.on_point`, to tell its texts apart.
+    tag: u28 = 0,
 
-    pub const What = enum(u8) { press, double_press, triple_press, drag };
+    pub const What = enum(u3) { press, double_press, triple_press, drag };
+
+    /// Ready to run, with the tag that the handler has.
+    pub fn told_to(pointed: Pointed, handler: HandlerOf(Pointed)) Handler {
+        const said: Pointed = @bitCast(handler.argument);
+        var whole = pointed;
+        whole.tag = said.tag;
+        return handler.with(whole);
+    }
 };
 
 /// Some actions of one enum, for one function that takes the action.

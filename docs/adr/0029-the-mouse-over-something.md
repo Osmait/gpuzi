@@ -32,6 +32,6 @@ Closes: nothing.
 
 - It is seen one frame after the mouse arrives, like everything that answers to input.
 - A node takes 12 bytes more, and each place where a click stops 4 more.
-- Only the fill. The shape of the pointer, the color of the letters and a handler for who wants more will
-  come when an app needs them.
+- Only the fill. The shape of the pointer and a handler came later (ADR 0043), and the color of the letters
+  too (ADR 0079).
 - A view with thousands of elements is painted again whole. Rows that are views of their own are not.

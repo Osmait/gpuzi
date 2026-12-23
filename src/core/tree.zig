@@ -31,7 +31,7 @@ pub const Look = struct {
     radius: f32,
     border_width: f32,
     border_color: scene.Color,
-    shadow: ?Shadow,
+    shadow: Shadow,
     /// May be `none`.
     image: Image,
     tint: scene.Color,
@@ -43,6 +43,8 @@ pub const Look = struct {
     floats: bool,
     /// Without the mouse over it.
     is_box: bool,
+    /// Its paint gives another color to what is inside while the mouse is over it.
+    has_hovered_color: bool,
 
     pub fn from(element: Element) Look {
         return .{
@@ -51,7 +53,8 @@ pub const Look = struct {
             .radius = element.radius,
             .border_width = element.border_width,
             .border_color = element.border_color,
-            .shadow = if (element.shadow.is_seen()) element.shadow else null,
+            // Two that nobody sees are the same look.
+            .shadow = if (element.shadow.is_seen()) element.shadow else .none,
             .image = element.image,
             .tint = element.tint,
             .opacity = element.opacity,
@@ -60,7 +63,13 @@ pub const Look = struct {
             .turn = element.turn,
             .floats = element.floats and element.view != null,
             .is_box = has_box(element),
+            .has_hovered_color = gives_color(element),
         };
+    }
+
+    fn gives_color(element: Element) bool {
+        const paint = element.paint orelse return false;
+        return paint.hovered_color.alpha > 0;
     }
 
     pub fn paints_box(look: Look) bool {
@@ -89,9 +98,9 @@ pub const Look = struct {
         return look.is_lit() or look.pointer != .default;
     }
 
-    /// It has another fill under the mouse.
+    /// It has another fill under the mouse, or gives another color to what is inside.
     pub fn is_lit(look: Look) bool {
-        return look.hovered_fill.alpha > 0;
+        return look.hovered_fill.alpha > 0 or look.has_hovered_color;
     }
 
     pub const Use = struct {
@@ -107,7 +116,7 @@ pub const Look = struct {
         if (use.has_handler or use.has_view or use.has_text or use.has_keys) return true;
         if (use.has_drawing) return true;
         if (look.clips or look.hears_mouse()) return true;
-        return look.paints_box() or look.shadow != null or look.image != .none;
+        return look.paints_box() or look.shadow.is_seen() or look.image != .none;
     }
 };
 
@@ -458,6 +467,22 @@ pub const Tree = struct {
             if (at == node) return true;
         }
         return false;
+    }
+
+    /// The color that the mouse gives to the text and the image of this node: from the closest one
+    /// in its view that says one and has the mouse over it.
+    pub fn hovered_color(tree: *const Tree, node: u32) ?scene.Color {
+        if (tree.hovered == none) return null;
+        const nodes = tree.nodes;
+        const owner = nodes.items(.owner)[node];
+        var at = node;
+        while (at != none and nodes.items(.owner)[at] == owner) : (at = nodes.items(.parent)[at]) {
+            const says = nodes.items(.look)[at].has_hovered_color;
+            if (says and tree.is_hovered(at)) {
+                return tree.paints[nodes.items(.paint)[at]].hovered_color;
+            }
+        }
+        return null;
     }
 
     /// The innermost one that looks different because the mouse is over this node, or `none`. The

@@ -39,15 +39,15 @@ pub const Element = struct {
     border_width: f32 = 0,
     border_color: scene.Color = .transparent,
     shadow: Shadow = .none,
-    /// What few elements have: a gradient, a radius for each corner, a border for each side. It is
-    /// copied, so it may be a temporary.
+    /// What few elements have: a gradient, a radius for each corner, a border for each side,
+    /// another color for its text under the mouse. It is copied, so it may be a temporary.
     paint: ?*const Paint = null,
     /// Fills its box inside the padding, over its fill and under its text. It is stretched to
     /// that box, so an element keeps the proportions of its image by its own size.
     image: Image = .none,
     /// Multiplies the colors of its image: white leaves them as they are, and makes a white mask,
     /// such as an icon, take this color.
-    tint: scene.Color = .{ .red = 255, .green = 255, .blue = 255 },
+    tint: scene.Color = untinted,
     /// From 0, unseen, to 1. It fades what this element paints and every element inside it in the
     /// same view; a view shown inside keeps its own (ADR 0039). It is still clicked.
     opacity: f32 = 1,
@@ -74,6 +74,8 @@ pub const Element = struct {
     floats: bool = false,
 };
 
+pub const untinted: scene.Color = .{ .red = 255, .green = 255, .blue = 255 };
+
 /// An image that the app loaded, such as with `Ui.load_image`. The core only passes it on.
 pub const Image = enum(u32) {
     /// Without the flag of an optional, an element stays smaller.
@@ -95,7 +97,7 @@ pub const Shadow = struct {
     }
 };
 
-/// How a box is painted beyond one color, one radius and one border. Its shadow has the same
+/// How an element is painted beyond one color, one radius and one border. Its shadow has the same
 /// corners.
 pub const Paint = struct {
     /// From the `fill` of the element. Under the mouse, `hovered_fill` takes the place of both.
@@ -105,6 +107,11 @@ pub const Paint = struct {
     /// Instead of `border_width`. All of them have the `border_color` of the element, and none
     /// takes room: the padding does.
     sides: ?scene.Sides = null,
+    /// The color that its text and its image take while the mouse is over it, and also what is
+    /// inside it in the same view, unless something closer says another. A part of a text with a
+    /// color of its own keeps it, and so does an image without a `tint` that says none of these,
+    /// such as a photo.
+    hovered_color: scene.Color = .transparent,
 };
 
 pub const Described = struct {

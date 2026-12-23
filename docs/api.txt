@@ -54,6 +54,7 @@ gpuzi.Context(T): struct, used through its functions
   fn on_with(*const Context(T), @EnumLiteral(), anytype) Handler
   fn timers(*Context(T)) *Timers
   fn on_hover(*const Context(T), @EnumLiteral(), u32) HandlerOf(Hovered)
+  fn on_point(*const Context(T), @EnumLiteral(), u28) HandlerOf(Pointed)
   fn answers(*const Context(T), type, anytype, @EnumLiteral()) Answers
   fn told(*const Context(T)) []const u8
   fn read(*const Context(T), anytype) anytype
@@ -70,6 +71,7 @@ gpuzi.Entity(T): struct
   fn on(Entity(T), @EnumLiteral()) anytype
   fn on_with(Entity(T), @EnumLiteral(), anytype) Handler
   fn on_hover(Entity(T), @EnumLiteral(), u32) HandlerOf(Hovered)
+  fn on_point(Entity(T), @EnumLiteral(), u28) HandlerOf(Pointed)
   fn answers(Entity(T), type, anytype, @EnumLiteral()) Answers
 
 gpuzi.Lease(T): struct, used through its functions
@@ -394,6 +396,7 @@ gpuzi.Paint: struct
   gradient: ?Gradient
   corners: ?Corners
   sides: ?Sides
+  hovered_color: Color
 
 gpuzi.Gradient: struct
   to: Color
@@ -584,7 +587,8 @@ gpuzi.Pointed: struct
   offset: u32
   what: Pointed.What
   extends: bool
-  _: u23
+  tag: u28
+  fn told_to(Pointed, HandlerOf(Pointed)) Handler
 
 gpuzi.Dragged: struct
   x: u16
@@ -697,6 +701,17 @@ gpuzi.TextField: struct
   fn act(*TextField, *Context(TextField), TextAction) void
   fn act_area(*TextField, *Context(TextField), AreaAction) void
   fn point(*TextField, *Context(TextField), Pointed) void
+
+gpuzi.TextSelection: struct
+  tag: u28
+  anchor: u32
+  cursor: u32
+  fn point(*TextSelection, Pointed, []const u8) void
+  fn is_empty(*const TextSelection) bool
+  fn clear(*TextSelection) void
+  fn range(*const TextSelection, u28, []const u8) ?TextSelection.Range
+  fn marks(*const TextSelection, u28, []const u8, Color) Text.Marks
+  fn selected(*const TextSelection, u28, []const u8) []const u8
 
 gpuzi.TextArea: struct
   state: TextField.state
@@ -1085,6 +1100,7 @@ gpuzi.testing.HeadlessApp: struct, used through its functions
   fn init(mem.Allocator, testing.HeadlessApp.Options) !testing.HeadlessApp
   fn deinit(*testing.HeadlessApp, mem.Allocator) void
   fn clipboard(*testing.HeadlessApp) low.Clipboard
+  fn copied(*const testing.HeadlessApp) []const u8
   fn run(*testing.HeadlessApp, low.View, []const testing.Moment) !void
   fn replay(*testing.HeadlessApp, low.View, testing.Loaded) !void
   fn shown(*const testing.HeadlessApp) []const testing.Primitive
@@ -1664,6 +1680,10 @@ gpuzi.TextField.data: struct
   options: TextField.Options
   joining: []u8
   parts: []Text.Part
+
+gpuzi.TextSelection.Range: struct
+  start: u32
+  end: u32
 
 gpuzi.TextArea.Options: struct
   bytes_max: u32

@@ -117,7 +117,9 @@ fn create_field(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !gpuzi.Entity(gpuzi.TextF
 }
 ```
 
-- `box` is the element around the text. Without it there is only text, without a border or a background.
+- `box` is the element around the text. Without it there is only text, without a border or a background. The
+  field keeps it, so what its `scroll` and its `paint` point to has to stay as long as the field: a constant,
+  and not something made on the way.
 - `text` and `caret_color` are black by default, so give both.
 - What does not fit in `bytes_max` is left out, and nobody is told. It is 4 KiB by default, and 16 KiB is the
   most that a `TextField` may have.

@@ -99,3 +99,10 @@ there.
 
 - `context.row_place(key)` says which row of a list is the first one that is seen, how much of it is hidden
   and whether the end is seen. `MeasuredRows.opens_at` takes it back.
+- `Paint.hovered_color` is the color that a text and an icon take while the pointer is over them, or over what
+  is around them.
+- `context.on_point(.name, tag)` says which text was pressed, in `Pointed.tag`. `context.on(.name)` still works,
+  with a tag of zero.
+- `gpuzi.TextSelection` is what is selected in the texts that are only read.
+- `HeadlessApp.copied()` is what was copied, for the tests of an app.
+- `ui.hear_color_scheme(entity.on(.name))` tells that the person prefers dark or light, for what keeps colors.

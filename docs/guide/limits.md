@@ -30,6 +30,10 @@ elements inside of each other in one view, 64 actions, 16 columns in a grid and 
 
 To know how much your app uses, open the inspector with Ctrl+Shift+I and press M.
 
+All of it is reserved at the start, and most of it is not used yet. With an allocator that asks the system for
+large pieces, such as `std.heap.page_allocator`, a system that always gives pages of 2 MB counts 2 MB from the
+first byte that is written in each piece. If the memory of your app looks too high, look there first.
+
 ## When one is not enough
 
 **Entities, timers and images** give you an error, and you decide:

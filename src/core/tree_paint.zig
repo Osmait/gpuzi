@@ -16,6 +16,7 @@ const Full = @import("limits.zig").Full;
 const Refusal = @import("limits.zig").Refusal;
 const ScrollAxis = @import("scroll.zig").Axis;
 const Paint = @import("element.zig").Paint;
+const untinted = @import("element.zig").untinted;
 const ScrollRef = @import("scroll.zig").Ref;
 const thumb_margin = @import("scroll.zig").thumb_margin;
 const Stop = @import("keys.zig").Stop;
@@ -173,7 +174,8 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
         highest = top + rect.height / 2 - tall / 2;
     }
     var reach: Reach = .{ .top = highest, .bottom = highest + tall };
-    if (look.shadow) |shadow| {
+    const shadow = look.shadow;
+    if (shadow.is_seen()) {
         const above = highest + shadow.y - shadow.blur;
         reach.add(above, above + tall + 2 * shadow.blur);
     }
@@ -463,7 +465,7 @@ pub const Painter = struct {
         var look = tree.nodes.items(.look)[shape.node];
         const paint_slot = tree.nodes.items(.paint)[shape.node];
         var paint: Paint = if (paint_slot == none) .{} else tree.paints[paint_slot];
-        if (look.is_lit() and tree.is_hovered(shape.node)) {
+        if (look.hovered_fill.alpha > 0 and tree.is_hovered(shape.node)) {
             look.fill = look.hovered_fill;
             paint.gradient = null;
         }
@@ -535,7 +537,8 @@ pub const Painter = struct {
     ) error{SceneFull}!void {
         var paint = shown;
         const before = painter.target.count;
-        if (look.shadow) |shadow| {
+        const shadow = look.shadow;
+        if (shadow.is_seen()) {
             var caster = bounds;
             caster.x += shadow.x;
             caster.y += shadow.y;
@@ -584,13 +587,18 @@ pub const Painter = struct {
         bounds: scene.Rect,
     ) error{SceneFull}!void {
         if (look.image == .none) return;
+        var tint = look.tint;
+        const is_icon = !std.meta.eql(tint, untinted) or look.has_hovered_color;
+        if (is_icon) if (tree.hovered_color(node)) |color| {
+            tint = color;
+        };
         const padding = tree.nodes.items(.style)[node].padding;
         const box = inside_padding(bounds, padding);
         const before = painter.target.count;
         try painter.target.add_named_image(.{
             .bounds = box,
             .name = @backingInt(look.image),
-            .color = painter.faded(look.tint),
+            .color = painter.faded(tint),
             .corners = corners_inside(corners orelse .all(look.radius), bounds, padding),
         });
         painter.primitive_count += painter.target.count - before;
@@ -634,8 +642,11 @@ pub const Painter = struct {
                 try painter.add_box(.{ .bounds = piece, .color = painter.faded(selection.color) });
             }
         }
-        if (entry.parts.count > 0) try painter.add_part_boxes(tree, slot, box, .behind);
+        const color_usual = tree.hovered_color(node) orelse entry.style.color;
+        const has_parts = entry.parts.count > 0;
+        if (has_parts) try painter.add_part_boxes(tree, slot, box, color_usual, .behind);
         var glyphs = tree.texts.glyphs_in(slot, box, clip_of(painter.target));
+        glyphs.color = color_usual;
         while (glyphs.next()) |glyph| {
             const before = painter.target.count;
             var seen = glyph;
@@ -644,7 +655,7 @@ pub const Painter = struct {
             painter.primitive_count += painter.target.count - before;
             if (painter.areas == null) painter.target.count = 0;
         }
-        if (entry.parts.count > 0) try painter.add_part_boxes(tree, slot, box, .over);
+        if (has_parts) try painter.add_part_boxes(tree, slot, box, color_usual, .over);
         if (entry.marks.underline) |underline| {
             var pieces = tree.texts.pieces_in(slot, box, underline);
             while (pieces.next()) |piece| {
@@ -667,9 +678,9 @@ pub const Painter = struct {
         tree: *Tree,
         slot: u32,
         box: scene.Rect,
+        color_usual: scene.Color,
         use: LineUse,
     ) error{SceneFull}!void {
-        const color_usual = tree.texts.entries[slot].style.color;
         var parts = tree.texts.parts_in(slot, box, clip_of(painter.target));
         var pieces = tree.texts.part_pieces_in(slot, box);
         while (parts.walk.next()) |part| {

@@ -148,6 +148,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open the texts of the guide",
     },
     .{
+        .name = "selecting",
+        .file = "selecting.zig",
+        .help = "Open the messages to select of the guide",
+    },
+    .{
         .name = "lists",
         .file = "lists.zig",
         .help = "Open the two long lists of the guide",

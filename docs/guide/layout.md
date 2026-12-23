@@ -34,6 +34,7 @@ fn add_sidebar(page: *const Page, context: *const Context, builder: *gpuzi.Build
             .style = .{ .padding = theme.padding },
             .fill = if (index == page.state.chosen) theme.border else .transparent,
             .hovered_fill = theme.hovered,
+            .paint = &.{ .hovered_color = theme.accent },
             .pointer = .pointer,
             .radius = theme.radius,
             .on_click = context.on_with(.choose, @intCast(index)),
@@ -50,6 +51,8 @@ fn add_sidebar(page: *const Page, context: *const Context, builder: *gpuzi.Build
 - `width` with `shrink = 0` keeps the width, also in a narrow window.
 - An empty box with `grow = 1` takes the space that is left, and pushes the last text to the bottom.
 - `fill` is the color. `hovered_fill` is the color while the pointer is over the box.
+- `paint` holds what few elements need. Its `hovered_color` is the color of the text and the icon while the
+  pointer is over the box, also of those inside it. A photo without a `tint` keeps its colors.
 - `key` is the name of the element in its view. An element needs one when something is asked of it later: the
   focus, scrolling, its size, or the keyboard. Zero means that it has none. Give each row or button its own.
 
@@ -211,6 +214,51 @@ fn add_file_name(builder: *gpuzi.Builder) !void {
     });
 }
 ```
+
+## Texts that are selected
+
+A text is not selected unless you say so. [selecting.zig](../../examples/guide/selecting.zig) has a
+conversation that is. `on_point` hears the press and the drag over a text, with a tag of yours that says which
+one it is. A `gpuzi.TextSelection` in your state turns that into what is selected:
+
+<!-- from examples/guide/selecting.zig -->
+```zig
+/// One for all of the messages: only one of them has something selected.
+state: struct { selection: gpuzi.TextSelection = .{} } = .{},
+
+pub fn point(conversation: *Conversation, context: *Context, pointed: gpuzi.Pointed) void {
+    conversation.state.selection.point(pointed, messages[pointed.tag]);
+    context.notify();
+}
+
+pub fn act(conversation: *Conversation, context: *Context, _: gpuzi.TextAction) void {
+    const selection = &conversation.state.selection;
+    // An empty text changes nothing.
+    context.copy(selection.selected(selection.tag, messages[selection.tag]));
+}
+```
+
+Each text shows its part of it:
+
+<!-- from examples/guide/selecting.zig -->
+```zig
+for (messages, 0..) |message, index| {
+    const tag: u28 = @intCast(index);
+    const marks = selection.marks(tag, message, selected_color);
+    try builder.leaf(.{
+        .key = 2 + index,
+        .pointer = .text,
+        .keys = &.{ .on_point = context.on_point(.point, tag) },
+        .text = .{ .bytes = message, .style = theme.text, .marks = &marks },
+    });
+}
+```
+
+- A double press selects a word, a triple one all of the text, and shift goes on from where it started.
+- What is selected stays inside of one text.
+- `ctrl+c` goes to what has the focus. Here it is the box around the messages, with `takes_focus` and
+  `.answers = context.answers(gpuzi.TextAction, &.{.copy}, .act)`.
+- Each text with `on_point` takes one of `limits.keys`.
 
 ## Numbers that make no sense
 
