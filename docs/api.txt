@@ -156,6 +156,7 @@ gpuzi.WindowState: struct
   is_full_screen: bool
   has_title_bar: bool
   has_own_edges: bool
+  system_buttons: Size
 
 gpuzi.TitleBarBy: enum
   .desktop

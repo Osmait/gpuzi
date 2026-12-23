@@ -41,6 +41,11 @@ const style_closable = 1 << 1;
 const style_minimizable = 1 << 2;
 const style_resizable = 1 << 3;
 const style_full_screen = 1 << 14;
+const style_full_content = 1 << 15;
+const title_hidden: isize = 1;
+/// Of the three buttons, from the left.
+const button_close: usize = 0;
+const button_zoom: usize = 2;
 const backing_buffered: usize = 2;
 const no_animation: isize = 2;
 const no_tabs: isize = 2;
@@ -56,6 +61,8 @@ pub const Surface = struct {
     view: Id = null,
     layer: Id = null,
     link: Id = null,
+    /// Who draws the title bar. The three buttons are always of the system.
+    title_bar: stdx.TitleBarBy = .desktop,
     /// What the app knows about its size.
     told: ?Geometry = null,
     /// The first frame is ready, so the window is on the screen.
@@ -74,6 +81,8 @@ pub const Surface = struct {
     /// Of the left button while it is down, which a drag out of the window starts with.
     press_event: Id = null,
     press_view: Id = null,
+    /// The last press was the second one of a double press, and nobody used it yet.
+    is_double: bool = false,
 
     /// In place, because the view keeps a pointer to it.
     pub fn init(
@@ -84,12 +93,13 @@ pub const Surface = struct {
     ) error{WindowRefused}!void {
         assert(options.size.width > 0 and options.size.width <= Geometry.side_max);
         assert(options.size.height > 0 and options.size.height <= Geometry.side_max);
-        surface.* = .{ .owner = owner, .index = index };
+        surface.* = .{ .owner = owner, .index = index, .title_bar = options.title_bar };
         errdefer surface.deinit();
         const area: objc.Rect = .{ .origin = .{ .x = 0, .y = 0 }, .size = size_of(options.size) };
         var style: usize = style_titled | style_closable;
         // A dialog has the size that it opened with.
         if (!options.dialog) style |= style_minimizable | style_resizable;
+        if (options.title_bar == .app) style |= style_full_content;
         const object = send(Id, objc.class("NSWindow"), "alloc", .{});
         surface.object = send(Id, object, "initWithContentRect:styleMask:backing:defer:", .{
             area, style, backing_buffered, objc.bool_of(false),
@@ -98,6 +108,11 @@ pub const Surface = struct {
         send(void, surface.object, "setAnimationBehavior:", .{no_animation});
         send(void, surface.object, "setTabbingMode:", .{no_tabs});
         send(void, surface.object, "setTitle:", .{objc.string(options.title)});
+        if (options.title_bar == .app) {
+            send(void, surface.object, "setTitlebarAppearsTransparent:", .{objc.bool_of(true)});
+            // The system still knows it, for the list of windows.
+            send(void, surface.object, "setTitleVisibility:", .{title_hidden});
+        }
         if (options.size_min.width > 0 or options.size_min.height > 0) {
             send(void, surface.object, "setContentMinSize:", .{size_of(options.size_min)});
         }
@@ -161,8 +176,38 @@ pub const Surface = struct {
         const is_zoomed = objc.is_yes(send(objc.Bool, surface.object, "isZoomed", .{}));
         return geometry_from(area.size, scale, .{
             .is_full_screen = is_full_screen,
-            .is_maximized = is_zoomed and !is_full_screen,
+            // The system says it of every window that has only one size.
+            .is_maximized = is_zoomed and !is_full_screen and style & style_resizable != 0,
+            .has_title_bar = surface.title_bar == .desktop,
+            .system_buttons = if (is_full_screen) .{ .width = 0, .height = 0 } else buttons: {
+                break :buttons surface.system_buttons();
+            },
         });
+    }
+
+    /// With the same room after the last button as before the first one. In full screen they only
+    /// come with the bar of menus, over whatever is there.
+    fn system_buttons(surface: *const Surface) stdx.Size {
+        const nothing: stdx.Size = .{ .width = 0, .height = 0 };
+        if (surface.title_bar == .desktop) return nothing;
+        const first = surface.frame_of_button(button_close) orelse return nothing;
+        const last = surface.frame_of_button(button_zoom) orelse return nothing;
+        const whole = send(objc.Rect, surface.view, "bounds", .{}).size;
+        // Below the bar of the system, though all of the window is of the app.
+        const free = send(objc.Rect, surface.object, "contentLayoutRect", .{}).size;
+        const width = last.origin.x + last.size.width + first.origin.x;
+        return .{
+            .width = @intFromFloat(@ceil(std.math.clamp(width, 0, whole.width))),
+            .height = @intFromFloat(@ceil(std.math.clamp(whole.height - free.height, 0, 1_000))),
+        };
+    }
+
+    /// In the view.
+    fn frame_of_button(surface: *const Surface, which: usize) ?objc.Rect {
+        const button = send(Id, surface.object, "standardWindowButton:", .{which}) orelse
+            return null;
+        const inside = send(objc.Rect, button, "bounds", .{});
+        return send(objc.Rect, surface.view, "convertRect:fromView:", .{ inside, button });
     }
 
     /// False when the app already knows it.
@@ -203,16 +248,43 @@ pub const Surface = struct {
             .title => |title| send(void, object, "setTitle:", .{objc.string(title)}),
             .size_min => |size| send(void, object, "setContentMinSize:", .{size_of(size)}),
             .minimize => send(void, object, "miniaturize:", .{nobody}),
-            .maximize => |is_on| if (is_on != state.is_maximized) {
-                send(void, object, "zoom:", .{nobody});
+            .maximize => |is_on| {
+                if (surface.is_double) return surface.do_double_press();
+                if (is_on != state.is_maximized) send(void, object, "zoom:", .{nobody});
             },
             .full_screen => |is_on| if (is_on != state.is_full_screen) {
                 send(void, object, "toggleFullScreen:", .{nobody});
             },
-            // They are for a title bar of the app, and here the system draws it.
-            .move, .pull, .show_menu => {},
+            .move => {
+                const event = surface.press_event orelse return;
+                surface.owner.title_bar.move(object, event);
+                // The system has the pointer until the button goes up, and tells nobody.
+                surface.pointer_taken();
+            },
+            // The edges are always of the system, and a window has no menu of its own here.
+            .pull, .show_menu => {},
             .take_drop => |kind| if (surface.owner.drag) |*drag| drag.accept(surface.index, kind),
         }
+    }
+
+    /// What the person chose for the title bar of every window. The second press may have gone up
+    /// already when the app asks: a touch of the trackpad is that short.
+    fn do_double_press(surface: *Surface) void {
+        surface.is_double = false;
+        const nobody: Id = null;
+        switch (surface.owner.title_bar.double_press()) {
+            .zoom => send(void, surface.object, "zoom:", .{nobody}),
+            .minimize => send(void, surface.object, "miniaturize:", .{nobody}),
+            .nothing => {},
+        }
+    }
+
+    /// Whether only the system hears a press there, at a point of the view.
+    pub fn is_of_system(surface: *const Surface, point: objc.Point) bool {
+        if (point.y < 0) return true;
+        const taken = surface.geometry().state.system_buttons;
+        return point.x < @as(f64, @floatFromInt(taken.width)) and
+            point.y < @as(f64, @floatFromInt(taken.height));
     }
 
     fn push(surface: *Surface, event: Event) void {
@@ -296,6 +368,7 @@ pub const Surface = struct {
         if (button == .left) {
             surface.forget_press();
             surface.press_event = objc.retain(event);
+            surface.is_double = send(isize, event, "clickCount", .{}) == 2;
             surface.press_view = objc.retain(view);
         }
         surface.push_input(.{ .button_pressed = button });
@@ -535,6 +608,8 @@ const on_event = "v@:@";
 /// What the view of a window and the one of a popup hear.
 const of_pointer = [_]objc.Added{
     .{ .name = "isFlipped", .types = "B@:", .function = @ptrCast(&says_yes) },
+    // Otherwise the system would move the window from any place of a title bar of the app.
+    .{ .name = "mouseDownCanMoveWindow", .types = "B@:", .function = @ptrCast(&says_no) },
     .{ .name = "mouseDown:", .types = on_event, .function = @ptrCast(&on_left_down) },
     .{ .name = "mouseUp:", .types = on_event, .function = @ptrCast(&on_left_up) },
     .{ .name = "rightMouseDown:", .types = on_event, .function = @ptrCast(&on_right_down) },
@@ -602,6 +677,10 @@ fn method_of(view: Id) ?*InputMethod {
 
 fn says_yes(_: Id, _: Selector) callconv(.c) objc.Bool {
     return objc.bool_of(true);
+}
+
+fn says_no(_: Id, _: Selector) callconv(.c) objc.Bool {
+    return objc.bool_of(false);
 }
 
 fn says_yes_to(_: Id, _: Selector, _: Id) callconv(.c) objc.Bool {
@@ -784,6 +863,10 @@ test "surface: each corner has its own pointer, where the system has them" {
         const is_same = send(objc.Bool, picture_of(pair[0]), "isEqual:", .{picture_of(pair[1])});
         try std.testing.expect(!objc.is_yes(is_same));
     }
+}
+
+test {
+    _ = @import("title_bar_test.zig");
 }
 
 fn picture_of(cursor: Id) Id {

@@ -56,6 +56,8 @@ pub fn build(b: *std.Build) void {
         harness.add_mac_check("popup", popup, "a menu that leaves its window");
         const dialog = b.path("tests/macos/dialog_check.zig");
         harness.add_mac_check("dialog", dialog, "two dialogs that close by themselves");
+        const title_bar = b.path("tests/macos/title_bar_check.zig");
+        harness.add_mac_check("title-bar", title_bar, "a title bar of the app");
     }
     harness.add_images();
     harness.add_animation();

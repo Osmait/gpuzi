@@ -3,7 +3,8 @@
 //! chat [--validation] [--reload LIBRARY]
 //!
 //! With `zig-out/lib/libchat.so` as the library (`.dylib` on a Mac), and
-//! `zig build chat-code --watch` in another terminal, the window shows each change of `chat_view.zig` without closing.
+//! `zig build chat-code --watch` in another terminal, the window shows each
+//! change of `chat_view.zig` without closing.
 
 const std = @import("std");
 const gpuzi = @import("gpuzi");

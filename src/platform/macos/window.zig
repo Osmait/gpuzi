@@ -20,6 +20,7 @@ const PopupState = @import("../popups.zig").State(*anyopaque);
 const PollList = @import("../poll_list.zig").PollList;
 const Size = @import("../event.zig").Size;
 const Surface = @import("surface.zig").Surface;
+const TitleBar = @import("title_bar.zig").TitleBar;
 const Watcher = @import("run_loop.zig").Watcher;
 const Writing = @import("../writing.zig").Writing;
 const cursor_of = @import("surface.zig").cursor_of;
@@ -64,6 +65,8 @@ pub const MacWindow = struct {
     /// Null for an app that neither drags nor takes what is dragged.
     drag: ?MacDrag = null,
     input_method: InputMethod,
+    /// What a title bar of the app asks of the system.
+    title_bar: TitleBar = .{},
     /// The shape over what is under the pointer now.
     shape: stdx.PointerShape = .default,
     busy: ?Busy = null,
@@ -86,7 +89,6 @@ pub const MacWindow = struct {
         clipboard: ?*ClipboardMemory = null,
         /// There is none on a Mac.
         layer: ?Layer = null,
-        /// The one of the app is not done yet, so the system always draws it, and says so.
         title_bar: stdx.TitleBarBy = .desktop,
         size_min: Size = .{ .width = 0, .height = 0 },
     };
@@ -139,6 +141,7 @@ pub const MacWindow = struct {
             .title = options.title,
             .app_id = options.app_id,
             .size = options.size,
+            .title_bar = options.title_bar,
             .size_min = options.size_min,
         });
     }
@@ -282,7 +285,7 @@ pub const MacWindow = struct {
         send(void, window.application, "sendEvent:", .{event});
     }
 
-    /// A press in the title bar is told to nobody else.
+    /// A press in the title bar, or in its buttons, is told to nobody else.
     fn hear_press(window: *MacWindow, event: Id) void {
         const pressed = send(Id, event, "window", .{}) orelse return;
         for (&window.surfaces) |*slot| if (slot.*) |*surface| {
@@ -291,7 +294,7 @@ pub const MacWindow = struct {
             const inside = send(objc.Point, surface.view, "convertPoint:fromView:", .{
                 place, @as(Id, null),
             });
-            if (inside.y < 0) surface.pressed_frame();
+            if (surface.is_of_system(inside)) surface.pressed_frame();
         };
     }
 

@@ -14,6 +14,10 @@ pub const WindowState = struct {
     has_title_bar: bool = true,
     /// Its edges are of the app, so pulling them has to be asked for. `Ui` does it.
     has_own_edges: bool = false,
+    /// What the buttons of the system take in the corner at the top left, over what the app draws.
+    /// A Mac has them there when the app draws its title bar. Nothing of the app goes below them,
+    /// and it draws none of its own. Zero where there are none, as on Linux.
+    system_buttons: Size = .{ .width = 0, .height = 0 },
 };
 
 /// A copy of the title of a window, cut if it is longer.

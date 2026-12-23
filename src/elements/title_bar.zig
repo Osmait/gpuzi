@@ -1,5 +1,6 @@
 //! The title bar of a window, for where the desktop draws none (U14). Where it does, this describes
-//! nothing, so an app has it always and it is seen only when somebody has to draw it.
+//! nothing, so an app has it always and it is seen only when somebody has to draw it. A Mac keeps
+//! its own buttons over it, and then this has none.
 
 const core = @import("core");
 const scene = @import("scene");
@@ -44,14 +45,19 @@ pub const TitleBar = struct {
         const window = context.window_state();
         if (window.has_title_bar or window.is_full_screen) return builder.leaf(.{});
         const theme = &bar.data.theme;
+        const taken = window.system_buttons;
+        const has_buttons = taken.width == 0;
         try builder.open(.{
             .key = 1,
             .style = .{
                 .direction = .row,
                 .align_items = .center,
-                .height = .{ .points = height },
+                .height = .{ .points = @max(height, @as(f32, @floatFromInt(taken.height))) },
                 .shrink = 0,
-                .padding = .{ .left = 12 },
+                .padding = if (has_buttons)
+                    .{ .left = 12 }
+                else
+                    .{ .left = @floatFromInt(taken.width), .right = 12 },
             },
             .fill = theme.surface,
             .keys = &.{ .moves_window = true },
@@ -63,7 +69,7 @@ pub const TitleBar = struct {
             .style = .{ .grow = 1, .basis = .{ .points = 0 } },
             .text = .{ .bytes = bar.data.title, .style = title },
         });
-        if (!bar.state.only_closes) {
+        if (has_buttons and !bar.state.only_closes) {
             try bar.open_button(builder, 2, "Minimize", context.on(.minimize));
             try builder.leaf(.{
                 .style = .{ .width = .{ .points = mark }, .height = .{ .points = line } },
@@ -81,12 +87,14 @@ pub const TitleBar = struct {
             });
             builder.close();
         }
-        try bar.open_button(builder, 4, "Close", context.on(.close));
-        // The letter is much smaller than its line.
-        var cross = theme.text_of(true);
-        cross.size *= 1.6;
-        try builder.leaf(.{ .text = .{ .bytes = "\u{d7}", .style = cross } });
-        builder.close();
+        if (has_buttons) {
+            try bar.open_button(builder, 4, "Close", context.on(.close));
+            // The letter is much smaller than its line.
+            var cross = theme.text_of(true);
+            cross.size *= 1.6;
+            try builder.leaf(.{ .text = .{ .bytes = "\u{d7}", .style = cross } });
+            builder.close();
+        }
         builder.close();
     }
 
