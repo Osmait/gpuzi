@@ -86,10 +86,10 @@ gpuzi.HandlerOf(T): struct, used through its functions
   with_number
 
 gpuzi.App: struct, used through its functions
-  fn init(*App, mem.Allocator, App.Options, low.View) !void
+  fn init(*App, mem.Allocator, App.Options, low.View) error{CompositorDoesNotAnswer,CompositorMissing,ConnectFailed,ConnectionLost,LayerShellMissing,OutOfMemory,OutputMissing,SurfaceClosed,XdgShellMissing}!void
   fn deinit(*App) void
   fn clipboard(*App) low.Clipboard
-  fn run(*App) !void
+  fn run(*App) error{AcquireTimeout,ClockUnavailable,CompressionExhaustedEXT,ConnectionLost,DeviceLost,ExtensionNotPresent,FeatureNotPresent,FragmentationEXT,FragmentedPool,FullScreenExclusiveModeLostEXT,GpuTimeout,IncompatibleDriver,InitializationFailed,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,InvalidVideoStdParametersKHR,LayerNotPresent,MemoryMapFailed,NativeWindowInUseKHR,NoSuitableDevice,NoSuitableFormat,NoSuitableMemory,OutOfDateKHR,OutOfDeviceMemory,OutOfHostMemory,OutOfMemory,OutOfPoolMemory,PresentTimeout,PresentTimingQueueFullEXT,SurfaceLostKHR,TooManyImages,TooManyObjects,Unknown,VulkanMissing,XdgShellMissing}!void
   fn close(*App) void
 
 gpuzi.Ui: struct, used through its functions
@@ -490,8 +490,12 @@ gpuzi.FontFamily: struct
 
 gpuzi.FontSource: struct
   context: *anyopaque
-  find: *const fn (*anyopaque, composer.FontSource.Wanted, ?u32) ?u32
-  load: *const fn (*anyopaque, u32) ?fonts.FontFile
+  find: *const fn (*anyopaque, FontSource.Wanted, ?u32) ?u32
+  load: *const fn (*anyopaque, u32) ?FontFile
+
+gpuzi.FontFile: struct
+  bytes: []const u8
+  index: u32
 
 gpuzi.Image: enum
   .none
@@ -1113,12 +1117,12 @@ gpuzi.ReloadOptions: struct
 gpuzi.linux: struct
 
 gpuzi.testing.HeadlessApp: struct, used through its functions
-  fn init(mem.Allocator, testing.HeadlessApp.Options) !testing.HeadlessApp
+  fn init(mem.Allocator, testing.HeadlessApp.Options) error{OutOfMemory}!testing.HeadlessApp
   fn deinit(*testing.HeadlessApp, mem.Allocator) void
   fn clipboard(*testing.HeadlessApp) low.Clipboard
   fn copied(*const testing.HeadlessApp) []const u8
-  fn run(*testing.HeadlessApp, low.View, []const testing.Moment) !void
-  fn replay(*testing.HeadlessApp, low.View, testing.Loaded) !void
+  fn run(*testing.HeadlessApp, low.View, []const testing.Moment) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched}!void
+  fn replay(*testing.HeadlessApp, low.View, testing.Loaded) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched}!void
   fn shown(*const testing.HeadlessApp) []const testing.Primitive
   fn shown_in(*const testing.HeadlessApp, u8) []const testing.Primitive
 
@@ -1306,27 +1310,26 @@ gpuzi.testing.Loaded: struct, used through its functions
 
 gpuzi.low.View: struct
   context: *anyopaque
-  draw: *const fn (*anyopaque, loop.Frame, *scene.Scene) error{SceneFull}!loop.Wish
-  input: ?*const fn (*anyopaque, loop.InputEvent) loop.Reaction
+  draw: *const fn (*anyopaque, low.Frame, *low.Scene) error{SceneFull}!low.Wish
+  input: ?*const fn (*anyopaque, low.InputEvent) low.Reaction
   sources: ?*low.Sources
-  message: ?*const fn (*anyopaque, message.Message) loop.Reaction
-  time_of_day: ?*const fn (*anyopaque, u64) loop.Reaction
-  desktop: ?*const fn (*anyopaque, desktop.DesktopNews) loop.Reaction
+  message: ?*const fn (*anyopaque, low.Message) low.Reaction
+  time_of_day: ?*const fn (*anyopaque, u64) low.Reaction
+  desktop: ?*const fn (*anyopaque, testing.DesktopNews) low.Reaction
   timers: ?low.Timers
-  clipboard: ?*const fn (*anyopaque, clipboard.ClipboardAnswer) loop.Reaction
-  drop: ?*const fn (*anyopaque, u8, drop.DropNews) loop.Reaction
-  composed: ?*const fn (*anyopaque, composed.Composed) loop.Reaction
-  writing: ?*const fn (*anyopaque, u8) ?writing.Writing
-  floats: ?*const fn (*anyopaque, u8, *[4]loop.Float) u32
-  pointer_shape: ?*const fn (*anyopaque, u8) pointer_shape.PointerShape
-  start: ?*const fn (*anyopaque, clipboard.Clipboard) void
-  outcome: ?*const fn (*anyopaque, u8, loop.Outcome) loop.Reaction
+  clipboard: ?*const fn (*anyopaque, low.ClipboardAnswer) low.Reaction
+  drop: ?*const fn (*anyopaque, u8, low.DropNews) low.Reaction
+  composed: ?*const fn (*anyopaque, low.Composed) low.Reaction
+  writing: ?*const fn (*anyopaque, u8) ?low.Writing
+  floats: ?*const fn (*anyopaque, u8, *[4]low.Float) u32
+  pointer_shape: ?*const fn (*anyopaque, u8) PointerShape
+  start: ?*const fn (*anyopaque, low.Clipboard) void
+  outcome: ?*const fn (*anyopaque, u8, low.Outcome) low.Reaction
   is_private: ?*const fn (*anyopaque) bool
   changed: ?*const fn (*anyopaque) u8
-  closed: ?*const fn (*anyopaque, u8) loop.Reaction
-  windows: ?*const fn (*anyopaque, loop.Opener) void
-  speak: ?*const fn (*anyopaque, *event.EventQueue) void
-  asked: ?*const fn (*anyopaque, event.Asked) loop.Reaction
+  closed: ?*const fn (*anyopaque, u8) low.Reaction
+  windows: ?*const fn (*anyopaque, low.Opener) void
+  asked: ?*const fn (*anyopaque, testing.Asked) low.Reaction
   window_count: u8
   primitives_max: u32
 
@@ -1351,17 +1354,37 @@ gpuzi.low.Outcome: enum
 
 gpuzi.low.Opener: struct
   context: *anyopaque
-  open: *const fn (*anyopaque, u8, loop.WindowOptions) error{OpenFailed,WindowOpen}!void
+  open: *const fn (*anyopaque, u8, low.WindowOptions) error{OpenFailed,WindowOpen}!void
   close: *const fn (*anyopaque, u8) void
-  control: *const fn (*anyopaque, u8, window.WindowCommand) void
+  control: *const fn (*anyopaque, u8, WindowCommand) void
   raise: *const fn (*anyopaque, u8, [:0]const u8) void
   name: *const fn (*anyopaque, u8) []const u8
   title: []const u8
   is_on_desktop: bool
 
+gpuzi.low.WindowOptions: struct
+  title: [:0]const u8
+  size: Size
+  dialog: bool
+  title_bar: TitleBarBy
+  size_min: Size
+
+gpuzi.low.Float: struct
+  box: low.FloatBox
+  first: u32
+  count: u32
+
+gpuzi.low.FloatBox: struct
+  x: f32
+  y: f32
+  width: f32
+  height: f32
+  fn corner(low.FloatBox) [2]i32
+  fn size(low.FloatBox) Size
+
 gpuzi.low.Timers: struct
   deadline: *const fn (*anyopaque) ?u64
-  pass: *const fn (*anyopaque, u64) loop.Reaction
+  pass: *const fn (*anyopaque, u64) low.Reaction
 
 gpuzi.low.InputEvent: struct
   time_ns: u64
@@ -1487,7 +1510,7 @@ gpuzi.App.Options: struct
   in_threads: bool
   vulkan: App.Vulkan
   linux: App.Linux
-  on_frame: ?*const fn (loop.Times) void
+  on_frame: ?*const fn (Times) void
   recording: ?*testing.Recording
   other_glyphs: GlyphLimits
 
@@ -1501,7 +1524,7 @@ gpuzi.App.Limits: struct
 gpuzi.App.Vulkan: struct
   validation: bool
   complaints: ?*u32
-  loader: ?*const fn (?*vk.Instance__opaque_36, [*:0]const u8) callconv(.c) ?*const fn () callconv(.c) void
+  loader: ?*const fn (?*vk.Instance__opaque_36, [*:0]const u8) ?*const fn () void
 
 gpuzi.App.Linux: struct
   layer: ?linux.Layer
@@ -1514,7 +1537,7 @@ gpuzi.Ui.Options: struct
   drawings: DrawingLimits
   sources: low.Sources.Options
   shortcuts: []const Shortcut
-  on_refusal: *const fn (limits.Refusal) void
+  on_refusal: *const fn (FrameRefusal) void
   windows: u8
   inspector: ?InspectorOptions
   reload: ?ReloadOptions
@@ -1671,7 +1694,7 @@ gpuzi.TextField.Options: struct
   selection_color: Color
   box: Element
   border_focused: ?Color
-  parts_of: ?*const fn ([]const u8, []texts.Text.Part) []const texts.Text.Part
+  parts_of: ?*const fn ([]const u8, []Text.Part) []const Text.Part
   parts_max: u32
   is_private: bool
 
@@ -1704,7 +1727,7 @@ gpuzi.TextArea.Options: struct
   selection_color: Color
   box: Element
   border_focused: ?Color
-  parts_of: ?*const fn ([]const u8, []texts.Text.Part) []const texts.Text.Part
+  parts_of: ?*const fn ([]const u8, []Text.Part) []const Text.Part
   parts_max: u32
   is_private: bool
 
@@ -1891,9 +1914,9 @@ gpuzi.low.Sources.LinuxOptions: struct
   readers_bus: ?[]const u8
 
 gpuzi.low.Clipboard.Functions: struct
-  write: *const fn (*anyopaque, clipboard.Selection, clipboard.Kind, []const u8) error{NotAvailable,NotText,OutOfMemory,TooLong}!void
-  read: *const fn (*anyopaque, clipboard.Selection, clipboard.Kind) bool
-  drag: *const fn (*anyopaque, u8, desktop.Dragging) error{NotAvailable,NotText,OutOfMemory,TooLong}!void
+  write: *const fn (*anyopaque, low.Selection, low.ClipboardKind, []const u8) error{NotAvailable,NotText,OutOfMemory,TooLong}!void
+  read: *const fn (*anyopaque, low.Selection, low.ClipboardKind) bool
+  drag: *const fn (*anyopaque, u8, Dragging) error{NotAvailable,NotText,OutOfMemory,TooLong}!void
 
 gpuzi.low.ClipboardAnswer.Result: union
   text: []const u8

@@ -63,6 +63,8 @@ pub const HeadlessApp = struct {
         size: platform.Size = .{ .width = 900, .height = 600 },
         /// In parts of 120, as the desktop says it: 180 is one and a half.
         scale_120: u32 = 120,
+        /// The app never has more than its own `Ui.Options.limits.primitives`. One that asks for
+        /// more than this says it here too.
         primitives_max: u32 = 32_768,
         /// The longest text that can be copied or pasted.
         clipboard_bytes_max: u32 = 1 << 20,

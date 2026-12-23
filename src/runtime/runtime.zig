@@ -16,12 +16,14 @@ pub const Clipboard = platform.Clipboard;
 pub const ClipboardAnswer = platform.ClipboardAnswer;
 pub const DropNews = platform.DropNews;
 pub const Composed = @import("stdx").Composed;
-pub const Float = @import("loop.zig").Float;
 pub const Drawings = @import("drawings.zig").Drawings;
 pub const FontFamily = @import("app_fonts.zig").Family;
 pub const Asked = platform.Asked;
 pub const ClipboardKind = platform.ClipboardKind;
 pub const DesktopNews = platform.DesktopNews;
+pub const Float = @import("loop.zig").Float;
+pub const FloatBox = platform.PopupBox;
+pub const FontFile = @import("text").FontFile;
 pub const FontSource = @import("text").FontSource;
 pub const Geometry = platform.Geometry;
 pub const GlyphLimits = gpu.Glyphs.Limits;
@@ -144,7 +146,7 @@ const LinuxOptions = struct {
 const windows_max = platform.windows_max;
 
 const OpenError = @import("loop.zig").OpenError;
-const WindowOptions = @import("loop.zig").WindowOptions;
+pub const WindowOptions = @import("loop.zig").WindowOptions;
 
 pub const App = struct {
     pub const Options = AppOptions;

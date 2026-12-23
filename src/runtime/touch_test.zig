@@ -4,6 +4,7 @@ const std = @import("std");
 const core = @import("core");
 const elements = @import("elements");
 const platform = @import("platform");
+const scene = @import("scene");
 const files = @import("test_fonts");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
@@ -180,4 +181,89 @@ test "touch: a finger that goes up in the past holds nothing after it" {
     });
     try std.testing.expect(case.ui.inspector.?.window == null);
     try case.expect(0, 0, 50);
+}
+
+/// A box of 100 by 20 that hears a drag, with three things in it: one that hears the mouse, one
+/// that takes the focus and one that hears a drag of its own.
+const Board = struct {
+    const Context = core.Context(Board);
+
+    state: struct { outer: u32 = 0, inner: u32 = 0 } = .{},
+
+    pub fn drag_outer(board: *Board, _: *Context, _: core.Dragged) void {
+        board.state.outer += 1;
+    }
+
+    pub fn drag_inner(board: *Board, _: *Context, _: core.Dragged) void {
+        board.state.inner += 1;
+    }
+
+    pub fn hover(_: *Board, _: *Context, _: core.Hovered) void {}
+
+    pub fn describe(_: *const Board, context: *const Context, builder: *core.Builder) !void {
+        const fill: scene.Color = .{ .red = 9, .green = 9, .blue = 9 };
+        try builder.open(.{
+            .key = 1,
+            .style = .{
+                .direction = .row,
+                .width = .{ .points = 100 },
+                .height = .{ .points = 20 },
+            },
+            .fill = fill,
+            .keys = &.{ .on_drag = context.on(.drag_outer) },
+        });
+        for ([_]core.Keys{
+            .{ .on_hover = context.on(.hover) },
+            .{ .takes_focus = true },
+            .{ .on_drag = context.on(.drag_inner) },
+        }, 2..) |keys, key_| try builder.leaf(.{
+            .key = key_,
+            .style = .{ .width = .{ .points = 30 }, .height = .{ .points = 20 } },
+            .fill = fill,
+            .keys = &keys,
+        });
+        builder.close();
+    }
+};
+
+test "touch: a drag is heard over what is inside, unless that hears the press by itself" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Board, 1)},
+        .limits = .{ .nodes = 16, .keys = 8 },
+        .fonts = null,
+    });
+    defer ui.deinit(allocator);
+    const board = try ui.store.create(Board, .{});
+    ui.show(board);
+    const size: platform.Size = .{ .width = 100, .height = 40 };
+    var app: HeadlessApp = try .init(allocator, .{ .size = size });
+    defer app.deinit(allocator);
+    // The press, one move and letting it go, each time.
+    for ([_]struct { f32, u32, u32 }{
+        .{ 10, 3, 0 },
+        .{ 40, 0, 0 },
+        .{ 70, 0, 3 },
+        .{ 95, 3, 0 },
+    }) |case| for ([_]bool{ false, true }) |with_finger| {
+        const x, const outer, const inner = case;
+        const inputs: [4]platform.Input = if (with_finger) .{
+            .{ .pointer_left = {} }, pressed(x, 10), moved(x, 30), .finger_released,
+        } else .{
+            .{ .pointer_entered = .{ .x = x, .y = 10 } },
+            .{ .button_pressed = .left },
+            .{ .pointer_moved = .{ .x = x, .y = 30 } },
+            .{ .button_released = .left },
+        };
+        var script: [6]platform.Moment = undefined;
+        for (&script, 1..) |*moment, number| moment.* = .{
+            .time_ns = app.queue.time_last_ns + number * 20 * std.time.ns_per_ms,
+        };
+        for (inputs, script[1..5]) |input, *moment| moment.event = .{ .input = input };
+        const before = ui.store.read(board).?.state;
+        try app.run(ui.view(), &script);
+        const after = ui.store.read(board).?.state;
+        try expect_equal(outer, after.outer - before.outer);
+        try expect_equal(inner, after.inner - before.inner);
+    };
 }

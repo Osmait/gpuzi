@@ -446,7 +446,7 @@ pub const Texts = struct {
                 .size = section.size,
                 .chain = chain,
                 .widths = text.widths(texts.glyphs.cursor(chain), breaks_words),
-                .is_right_to_left = glyphs[glyphs.len - 1].flags.is_right_to_left,
+                .is_right_to_left = glyphs[0].flags.is_right_to_left,
             });
         }
         texts.entries[slot] = .{

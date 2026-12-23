@@ -73,6 +73,8 @@ pub fn show_last(_: *Files, context: *Context) void {
 }
 ```
 
+Up to eight lists can be asked in the same function. The last row asked of a list is the one that counts.
+
 ## Rows of any height
 
 <!-- from examples/guide/lists.zig -->

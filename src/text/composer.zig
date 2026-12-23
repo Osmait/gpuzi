@@ -44,7 +44,8 @@ pub const FontSource = struct {
 
 pub const Limits = struct {
     fonts: fonts_zig.Limits = .{},
-    /// Characters of one paragraph. A longer one is read as if it ended there.
+    /// Characters of one paragraph. A longer one is read in pieces: its lines end where they would,
+    /// and only its direction is found again in each piece.
     characters: u32 = 16_384,
 };
 
@@ -191,7 +192,7 @@ pub const Composer = struct {
         storage: []Glyph,
     ) error{GlyphsFull}!u32 {
         assert(written.bytes.len <= std.math.maxInt(u32));
-        var writer: Writer = .{ .storage = storage };
+        var writer: Writer = .init(written.bytes, storage);
         var looks: Looks = .{
             .plain = .{ .family = written.family },
             .spans = written.spans,
@@ -209,6 +210,7 @@ pub const Composer = struct {
             rest = rest[paragraph.len..];
             looks.base += @intCast(paragraph.len);
         }
+        assert(writer.break_next == null);
         return writer.count;
     }
 
@@ -284,7 +286,7 @@ pub const Composer = struct {
         }
         // No more bytes than characters may be, so this always fits.
         const limit = @min(bytes.len, composer.bidi.levels.len);
-        const cut = bytes[0..whole_characters(bytes, @intCast(limit))];
+        const cut = bytes[0..piece_of(bytes, @intCast(limit))];
         const paragraph = composer.bidi.analyze(cut, .automatic) catch unreachable;
         return cut[0..paragraph.size];
     }
@@ -457,6 +459,23 @@ pub fn place_of(wanted: FontSource.Wanted) u32 {
     return (number ^ @as(u32, wanted.family) << 24) *% 0x9e37_79b1 >> 16 & (answers_count - 1);
 }
 
+/// How much of a paragraph that is too long goes in one piece: up to the last place where a line
+/// may end, because letters are not joined there. Without any, no character that a person sees is
+/// cut, unless it does not fit alone.
+fn piece_of(bytes: []const u8, limit: u32) u32 {
+    const size = whole_characters(bytes, limit);
+    if (size == bytes.len) return size;
+    var last: u32 = 0;
+    var breaks: LineBreaks = .init(bytes[0..size]);
+    while (breaks.next()) |found| if (found.offset < size) {
+        last = found.offset;
+    };
+    if (last > 0) return last;
+    var graphemes: Graphemes = .init(bytes[0..size]);
+    while (graphemes.next()) |grapheme| last = grapheme.offset;
+    return if (last > 0) last else size;
+}
+
 /// As many bytes as possible, at least one character, and none cut in two.
 fn whole_characters(bytes: []const u8, limit: u32) u32 {
     assert(bytes.len > 0);
@@ -550,18 +569,26 @@ const Writer = struct {
     /// Of the first glyph of the paragraph.
     first: u32 = 0,
     paragraph: []const u8 = "",
-    breaks: LineBreaks = undefined,
-    break_next: ?LineBreak = null,
+    /// Where the paragraph starts in the text.
+    base: u32 = 0,
+    /// Of the whole text: a paragraph may end where no line does.
+    breaks: LineBreaks,
+    break_next: ?LineBreak,
     is_right_to_left: bool = false,
     /// Where the letters of the last glyph start, and which one has them.
     cluster: u32 = 0,
     cluster_glyph: u32 = 0,
 
+    fn init(text: []const u8, storage: []Glyph) Writer {
+        var breaks: LineBreaks = .init(text);
+        const first = breaks.next();
+        return .{ .storage = storage, .breaks = breaks, .break_next = first };
+    }
+
     fn start(writer: *Writer, paragraph: []const u8, level: u8) void {
         writer.first = writer.count;
+        writer.base += @intCast(writer.paragraph.len);
         writer.paragraph = paragraph;
-        writer.breaks = .init(paragraph);
-        writer.break_next = writer.breaks.next();
         writer.is_right_to_left = level % 2 == 1;
     }
 
@@ -620,12 +647,12 @@ const Writer = struct {
     /// glyph draws is lost, unless the line has to end.
     fn pass_breaks(writer: *Writer, offset: u32) void {
         while (writer.break_next) |found| {
-            if (found.offset > offset) return;
+            if (found.offset > writer.base + offset) return;
             writer.break_next = writer.breaks.next();
             if (writer.count == writer.first) continue;
             const flags = &writer.storage[writer.count - 1].flags;
             if (found.mandatory) flags.must_end = true;
-            if (found.offset == offset) flags.may_end = true;
+            if (found.offset == writer.base + offset) flags.may_end = true;
         }
     }
 
@@ -633,7 +660,6 @@ const Writer = struct {
         writer.pass_breaks(@intCast(writer.paragraph.len));
         assert(writer.count > writer.first);
         writer.end_cluster(@intCast(writer.paragraph.len));
-        assert(writer.break_next == null);
     }
 };
 

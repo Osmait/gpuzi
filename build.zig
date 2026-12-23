@@ -795,6 +795,10 @@ const Harness = struct {
             if (!is_macos(harness.target)) harness.add_test(step, "faults", faults_module);
             harness.add_test(step, "gpuzi", public);
         }
+        // Without this, a name with a mistake would run nothing and end well.
+        if (step.dependencies.items.len > 0) return;
+        const wanted = harness.module orelse unreachable;
+        step.dependOn(&b.addFail(b.fmt("there is no module called {s}", .{wanted})).step);
     }
 
     fn create_public(
@@ -1004,6 +1008,9 @@ const Harness = struct {
             const wanted = harness.fault orelse "";
             if (std.mem.indexOf(u8, fault.name, wanted) != null) step.dependOn(&run.step);
         }
+        if (step.dependencies.items.len > 0) return;
+        const wanted = harness.fault orelse unreachable;
+        step.dependOn(&b.addFail(b.fmt("no fault has {s} in its name", .{wanted})).step);
     }
 
     /// The example of a Mac, used in a real window that closes by itself.
@@ -1115,7 +1122,8 @@ const Harness = struct {
         module.addImport("svg_samples", samples);
         const images = b.addExecutable(.{ .name = "images", .root_module = module });
         const check = run_here(b, images);
-        // PngSuite, read again whenever a file there changes (ADR 0040).
+        // PngSuite and others (ADR 0040). The build does not see what is in a directory.
+        check.has_side_effects = true;
         check.addDirectoryArg(b.path("tests/png_suite"));
         check.addDirectoryArg(b.path("tests/photos"));
         check.addDirectoryArg(b.path("tests/profiles"));

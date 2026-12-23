@@ -178,23 +178,33 @@ pub const Popups = struct {
     };
 
     pub fn deinit(popups: *Popups) void {
+        popups.close_from(0);
         for (&popups.slots) |*slot| slot.deinit();
     }
 
-    /// Opens, moves and closes popups so that there is one in each box, in order.
+    /// Opens, moves and closes popups so that there is one in each box, in order. A new one goes
+    /// over those that are open, and only the last one may be closed, so those after one that
+    /// changes are opened again too.
     pub fn show(popups: *Popups, parent: Parent, boxes: []const Box) !void {
         assert(boxes.len <= popups_max);
-        for (&popups.slots, 0..) |*slot, index| {
-            if (index >= boxes.len) {
-                slot.close();
-                slot.is_dismissed = false;
-                continue;
-            }
-            const box = boxes[index];
-            const same = std.meta.eql(slot.box, box);
-            if (same and (slot.popup != null or slot.is_dismissed)) continue;
-            slot.close();
-            try slot.open(parent, box);
+        const same_count = for (boxes, 0..) |box, index| {
+            const slot = &popups.slots[index];
+            const is_there = slot.popup != null or slot.is_dismissed;
+            if (!is_there or !std.meta.eql(slot.box, box)) break index;
+        } else boxes.len;
+        popups.close_from(same_count);
+        for (boxes[same_count..], same_count..) |box, index| {
+            try popups.slots[index].open(parent, box);
+        }
+    }
+
+    /// From the last one, which is over the others.
+    fn close_from(popups: *Popups, first: usize) void {
+        var index = popups.slots.len;
+        while (index > first) {
+            index -= 1;
+            popups.slots[index].close();
+            popups.slots[index].is_dismissed = false;
         }
     }
 

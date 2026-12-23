@@ -9,6 +9,8 @@ const Composer = @import("composer.zig").Composer;
 const FontFile = @import("fonts.zig").FontFile;
 const FontSource = @import("composer.zig").FontSource;
 const Glyph = glyph_store.Glyph;
+const Graphemes = @import("grapheme.zig").Graphemes;
+const LineBreaks = @import("line_break.zig").LineBreaks;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
 
@@ -220,6 +222,65 @@ test "composer: a paragraph longer than the limit is cut, and nothing of it is l
     const text: [5_000]u8 = @splat('x');
     var storage: [5_000]Glyph = undefined;
     try expect_equal(5_000, try composer.compose(.{ .bytes = &text }, &storage));
+}
+
+test "composer: a line does not end where a long paragraph is cut, nor is a character" {
+    var fonts: TestFonts = .{};
+    var composer: Composer = undefined;
+    const options: Composer.Options = .{ .families = 1, .limits = .{ .characters = 1_024 } };
+    try composer.init(std.testing.allocator, fonts.source(), options);
+    defer composer.deinit(std.testing.allocator);
+    // With room for all of it, to compare.
+    var whole: Composer = undefined;
+    try whole.init(std.testing.allocator, fonts.source(), .{ .families = 1 });
+    defer whole.deinit(std.testing.allocator);
+    var bytes: [4_096]u8 = undefined;
+    const family = "👨‍👩‍👧‍👦";
+    for ([_]struct { before: u32, part: []const u8 }{
+        .{ .before = 0, .part = "The quick brown fox. " },
+        .{ .before = 0, .part = "漢字" },
+        // Its letters are joined, and change where a word is cut.
+        .{ .before = 4, .part = "بسم " },
+        // In several places of the limit, without any other place for a line to end.
+        .{ .before = 1_010, .part = family },
+        .{ .before = 1_022, .part = family },
+        .{ .before = 1_023, .part = "e\u{301}" },
+        .{ .before = 0, .part = "one\u{1e}two" },
+    }) |case| {
+        @memset(bytes[0..case.before], 'x');
+        var size = case.before;
+        while (size + case.part.len <= 3_000) : (size += @intCast(case.part.len)) {
+            @memcpy(bytes[size..][0..case.part.len], case.part);
+        }
+        const text = bytes[0..size];
+        var storage: [4_096]Glyph = undefined;
+        const glyphs = storage[0..try composer.compose(.{ .bytes = text }, &storage)];
+        for (glyphs[0 .. glyphs.len - 1]) |glyph| try expect(!glyph.flags.must_end);
+        try expect(glyphs[glyphs.len - 1].flags.must_end);
+        var others: [4_096]Glyph = undefined;
+        const uncut = others[0..try whole.compose(.{ .bytes = text }, &others)];
+        try expect_equal(uncut.len, glyphs.len);
+        for (uncut, glyphs) |expected, glyph| try expect_equal(expected.name, glyph.name);
+        // Every place where a line may end is the one of the whole text.
+        var breaks: LineBreaks = .init(text);
+        var graphemes: Graphemes = .init(text);
+        var grapheme_end: u32 = 0;
+        var offset: u32 = 0;
+        var break_next = breaks.next();
+        for (glyphs) |glyph| {
+            offset += glyph.size;
+            while (grapheme_end < offset) {
+                const grapheme = graphemes.next().?;
+                grapheme_end = grapheme.offset + grapheme.size;
+            }
+            try expect_equal(offset, grapheme_end);
+            const is_break = break_next != null and break_next.?.offset == offset;
+            // Several glyphs may draw one character, and the last one says it.
+            if (glyph.size > 0) try expect(is_break or !glyph.flags.may_end);
+            if (is_break and glyph.flags.may_end) break_next = breaks.next();
+        }
+        try expect_equal(null, break_next);
+    }
 }
 
 test "composer: any bytes become glyphs" {

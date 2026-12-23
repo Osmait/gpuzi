@@ -230,6 +230,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             needs_frame: bool = true,
             /// The app wanted to show more than its scene holds, and somebody was told.
             is_overfull: bool = false,
+            /// What the view asked for when all of it fitted.
+            last_wish: Wish = .rest,
         };
 
         pub const Options = struct {
@@ -549,10 +551,12 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     const format = "window {d} shows only {d} shapes: there is no more room";
                     if (!part.is_overfull) std.log.warn(format, .{ window, capacity });
                     part.is_overfull = true;
-                    return .rest;
+                    // The view could not say it. What was moving goes on, and nothing else starts.
+                    return part.last_wish;
                 },
             };
             part.is_overfull = false;
+            part.last_wish = wish;
             return wish;
         }
 
@@ -950,6 +954,50 @@ test "loop: a scene without room for everything shows what fits, and the app goe
     try loop.run(.{ .context = &harness, .draw = &Crowd.draw });
     try std.testing.expectEqual(4, harness.target.items().len);
     try std.testing.expectEqual(1, harness.target.frame_count);
+}
+
+/// It moves without end, and in some of its frames it does not fit.
+const Swell = struct {
+    wish: Wish = .animate,
+    draw_count: u32 = 0,
+
+    fn draw(context: *anyopaque, _: Frame, target: *scene.Scene) error{SceneFull}!Wish {
+        const swell: *Swell = @ptrCast(@alignCast(context));
+        swell.draw_count += 1;
+        const has_more = swell.draw_count % 3 == 0;
+        for (0..target.primitives.len + @intFromBool(has_more)) |_| try target.add_rectangle(.{
+            .bounds = .{ .x = 0, .y = 0, .width = 1, .height = 1 },
+            .color = .{ .red = 1, .green = 2, .blue = 3 },
+        });
+        return swell.wish;
+    }
+};
+
+test "loop: what moves goes on after a frame that did not fit, and what is still rests" {
+    for ([_]Wish{ .animate, .rest }) |wish| {
+        var harness: Harness = .{};
+        const allocator = std.testing.allocator;
+        harness.queue = try .init(allocator, 64);
+        defer harness.queue.deinit(allocator);
+        harness.content = try .init(allocator, 4);
+        defer harness.content.deinit(allocator);
+        harness.target = try .init(allocator, to_pixels(wide(10)), 4, .smallest);
+        defer harness.target.deinit(allocator);
+        const script: [20]platform.Moment = @splat(.{ .time_ns = 5 });
+        try harness.window.init(&harness.queue, .{ .geometry = wide(10), .script = &script });
+        var loop: Harness.TestLoop = .init(.{
+            .window = &harness.window,
+            .queue = &harness.queue,
+            .target = &harness.target,
+            .content = &harness.content,
+            .background = .transparent,
+            .geometry = wide(10),
+        });
+        var swell: Swell = .{ .wish = wish };
+        try loop.run(.{ .context = &swell, .draw = &Swell.draw });
+        const wanted: u32 = if (wish == .animate) script.len else 1;
+        try std.testing.expectEqual(wanted, swell.draw_count);
+    }
 }
 
 test "loop: a script that goes back in time and repeats itself does no harm" {

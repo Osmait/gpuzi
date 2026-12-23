@@ -122,6 +122,16 @@ fn check_part() void {
     if (part[0] < image[0] or part[1] < image[1]) compositor.part_count += 1;
 }
 
+/// A real compositor may end the connection when a popup goes before one that opened later.
+fn check_topmost(proxy: *const Proxy) void {
+    const name = "xdg_popup";
+    if (!std.mem.eql(u8, proxy.name, name)) return;
+    const index = proxy - &compositor.proxies[0];
+    for (compositor.proxies[index + 1 ..]) |later| {
+        if (later.alive and std.mem.eql(u8, later.name, name)) blame(name);
+    }
+}
+
 pub fn create(name: []const u8) *Proxy {
     const proxy = &compositor.proxies[compositor.used];
     compositor.used += 1;
@@ -395,7 +405,10 @@ export fn wl_proxy_marshal_array_flags(
     const surface_commit = 6;
     if (std.mem.eql(u8, proxy.name, "wl_surface") and opcode == surface_commit) commit();
     const destroys = 1;
-    if (flags & destroys != 0) proxy.alive = false;
+    if (flags & destroys != 0) {
+        check_topmost(proxy);
+        proxy.alive = false;
+    }
     const wanted = interface orelse return null;
     if (fails(std.mem.span(wanted.name))) return null;
     return create(std.mem.span(wanted.name));

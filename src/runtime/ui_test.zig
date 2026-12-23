@@ -11,6 +11,7 @@ const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Loop = @import("loop.zig").Loop;
 const Ui = @import("ui.zig").Ui;
+const key = @import("field_test.zig").key;
 const to_pixels = @import("loop.zig").to_pixels;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
@@ -670,4 +671,118 @@ test "ui: every failed allocation of init is reported and leaks nothing" {
         }
     };
     try std.testing.checkAllAllocationFailures(std.testing.allocator, attempt.run, .{});
+}
+
+test "ui: closing the window that the inspector stopped in the past lets the app go on" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{ .windows = 2 });
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{ .of(Lamp, 1), .of(Counter, 1) },
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        .windows = 2,
+        .inspector = .{},
+    });
+    defer ui.deinit(allocator);
+    const counter = try ui.store.create(Counter, .{});
+    ui.show(counter);
+    ui.show_in(1, try ui.store.create(Lamp, .{}));
+    _ = try ui.store.timers.every(counter.on(.tick), 10);
+    // Each half ends at a time that the timers reach only if the app is not stopped.
+    try app.run(ui.view(), &.{
+        .{ .time_ns = 1, .window = 1, .event = .{ .input = .focus_gained } },
+        .{ .time_ns = 2, .event = .{ .input = key("ctrl+shift+i") } },
+        .{ .time_ns = 3, .event = .{ .input = .{ .key_released = @fromBackingInt(31) } } },
+        .{ .time_ns = 4, .event = .{ .input = key("t") } },
+        .{ .time_ns = 5, .event = .{ .input = .{ .key_released = @fromBackingInt(31) } } },
+        .{ .time_ns = 60 },
+    });
+    try expect(ui.inspector.?.is_in_the_past());
+    try expect_equal(1, ui.inspector.?.window);
+    try expect_equal(0, ui.store.read(counter).?.state.count);
+    try app.run(ui.view(), &.{
+        .{ .time_ns = 61, .window = 1, .event = .close_requested },
+        .{ .time_ns = 62 },
+        .{ .time_ns = 150 },
+        .{ .time_ns = 151 },
+    });
+    try expect(!ui.inspector.?.is_in_the_past());
+    try expect_equal(null, ui.inspector.?.window);
+    try expect(ui.store.read(counter).?.state.count > 0);
+}
+
+const Counter = struct {
+    const Context = core.Context(Counter);
+
+    state: struct { count: u32 = 0 } = .{},
+
+    pub fn tick(counter: *Counter, _: *Context) void {
+        counter.state.count += 1;
+    }
+
+    pub fn describe(_: *const Counter, _: *const Context, builder: *core.Builder) !void {
+        try builder.leaf(.{});
+    }
+};
+
+/// Two lists side by side, as two versions of a file.
+const Two = struct {
+    const Context = core.Context(Two);
+
+    state: struct { row: u32 = 500 } = .{},
+
+    pub fn show_both(two: *Two, context: *Context) void {
+        two.state.row -= 100;
+        context.reveal_row(1, 7);
+        for ([_]u32{ 1, 2 }) |list| context.reveal_row(list, two.state.row * list);
+    }
+
+    pub fn describe(_: *const Two, _: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .direction = .row, .height = .{ .points = 100 } } });
+        for ([_]u64{ 1, 2 }) |list| {
+            const rows = try builder.open_rows(.{
+                .key = list,
+                .style = .{ .grow = 1, .basis = .{ .points = 0 }, .min_height = .{ .points = 0 } },
+                .scroll = &.{},
+            }, .{ .count = 1_000, .row_height = 20 });
+            for (rows.first..rows.end) |row| try builder.leaf(.{
+                .key = list * 10_000 + row,
+                .style = .{ .height = .{ .points = 20 } },
+            });
+            builder.close();
+        }
+        builder.close();
+    }
+};
+
+test "ui: two lists show their rows when both are asked at once, also before they are there" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 200, .height = 100 } });
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Two, 1)},
+        .limits = .{ .nodes = 64, .keys = 32, .scrolls = 2 },
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+    });
+    defer ui.deinit(allocator);
+    const two = try ui.store.create(Two, .{});
+    ui.show(two);
+    ui.store.reveal_row(two, 1, 300);
+    ui.store.reveal_row(two, 2, 600);
+    _ = try ui.store.timers.after(two.on(.show_both), 50);
+    // The last row that is seen ends at the bottom of its list, which is 100 points tall. Going
+    // back, the row is at the top.
+    try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 } });
+    try expect_offsets(&ui, two, .{ 301 * 20 - 100, 601 * 20 - 100 });
+    const ms = std.time.ns_per_ms;
+    try app.run(ui.view(), &.{ .{ .time_ns = 60 * ms }, .{ .time_ns = 80 * ms } });
+    try expect_offsets(&ui, two, .{ 401 * 20 - 100, 801 * 20 - 100 });
+}
+
+fn expect_offsets(ui: *Ui, two: core.Entity(Two), wanted: [2]f64) !void {
+    for (wanted, [_]u64{ 1, 2 }) |offset, list| {
+        const id: core.ElementId = .{ .view = two.handle, .key = list };
+        try expect_equal(offset, ui.frame_of(0).tree.scrolls.find(id).?.down.offset);
+    }
 }

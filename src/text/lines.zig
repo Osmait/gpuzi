@@ -73,7 +73,8 @@ pub const Lines = struct {
                 letter = .{ .line = line, .rest = before, .offset = offset };
             }
             offset += glyph.size;
-            line.is_right_to_left = glyph.flags.is_right_to_left;
+            // It goes as the paragraph where it starts.
+            if (index == 0) line.is_right_to_left = glyph.flags.is_right_to_left;
             width += glyph.advance;
             if (!glyph.flags.is_space) {
                 if (width > lines.width + tolerance) if (ended orelse letter) |end| {

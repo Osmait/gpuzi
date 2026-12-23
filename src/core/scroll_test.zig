@@ -11,6 +11,8 @@ const Focus = @import("keys.zig").Focus;
 const Frame = @import("frame.zig").Frame;
 const Function = @import("handler.zig").Function;
 const HandlerOf = @import("handler.zig").HandlerOf;
+const Reveals = @import("frame.zig").Reveals;
+const reveals_max = @import("frame.zig").reveals_max;
 const Source = @import("element.zig").Source;
 const Typed = @import("keys.zig").Typed;
 const expect = std.testing.expect;
@@ -613,4 +615,41 @@ test "scroll: a list whose rows are never enough is told once, and rests" {
         chat.frame.scroll(50, 50, .{ .x = 0, .y = -10 });
     }
     try expect_equal(1, told_count);
+}
+
+test "scroll: what scrolled is on whole pixels again in a screen with another scale" {
+    var window: Window = try .init(100);
+    defer window.deinit();
+    window.frame.set_scale(2);
+    try window.show();
+    window.frame.scroll(50, 50, .{ .y = 10.5 });
+    try window.show();
+    try expect_equal(20 - 10.5 + 10, window.frame.scene.items()[0].bounds[1]);
+    const described_count = window.described_count;
+    for ([_]f32{ 1, 1.5, 2 }) |scale| {
+        window.frame.set_scale(scale);
+        try window.show();
+        const top = window.frame.scene.items()[0].bounds[1] * scale;
+        try std.testing.expectApproxEqAbs(@round(top), top, 1e-4);
+    }
+    // Back where it was, and nobody described anything for it.
+    try expect_equal(20 - 10.5 + 10, window.frame.scene.items()[0].bounds[1]);
+    try expect_equal(described_count, window.described_count);
+    window.frame.set_scale(2);
+    const source: Source = .{ .context = &window, .describe = &Window.describe };
+    try expect_equal(.nothing, window.frame.build(source));
+}
+
+test "scroll: of too many lists asked at once the first one is forgotten, and each has one row" {
+    var reveals: Reveals = .{};
+    for (0..reveals_max + 1) |key|
+        reveals.add(.{ .list = .{ .view = view, .key = key }, .row = 1 });
+    reveals.add(.{ .list = .{ .view = view, .key = 3 }, .row = 2 });
+    const taken = reveals.take();
+    try expect_equal(0, reveals.count);
+    try expect_equal(reveals_max, taken.count);
+    for (taken.items(), 1..) |wish, key| {
+        try expect_equal(key, wish.list.key);
+        try expect_equal(@as(u32, if (key == 3) 2 else 1), wish.row);
+    }
 }

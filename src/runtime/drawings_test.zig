@@ -8,6 +8,7 @@ const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
 const gpu = @import("gpu");
 const platform = @import("platform");
+const files = @import("test_fonts");
 const Drawings = @import("drawings.zig").Drawings;
 const expect_equal = std.testing.expectEqual;
 
@@ -97,9 +98,12 @@ fn change(ui: *Ui, page: core.Entity(Page), state: @FieldType(Page, "state")) vo
 }
 
 var refused_count: u32 = 0;
+var refused_capacity: u32 = 0;
 
 fn count_refusal(refusal: core.FrameRefusal) void {
-    if (refusal.cause.full.pool == .primitives) refused_count += 1;
+    if (refusal.cause.full.pool != .primitives) return;
+    refused_count += 1;
+    refused_capacity = refusal.cause.full.capacity;
 }
 
 test "drawings: one that does not fit in the scene of this screen is left out, and told once" {
@@ -133,6 +137,39 @@ test "drawings: one that does not fit in the scene of this screen is left out, a
         const is_seen = count_strips(small.shown()) > 0;
         try expect_equal(case[1] == 0, is_seen);
         try expect_equal(case[1], refused_count);
+    }
+}
+
+test "drawings: one is left out with the inspector as without it, and the limit is the app's" {
+    const allocator = std.testing.allocator;
+    var strips: u32 = 1_024;
+    // First with room for all, to know how many are needed, and then with only those.
+    for ([_]struct { scale: u32, has_inspector: bool, is_seen: bool }{
+        .{ .scale = 120, .has_inspector = false, .is_seen = true },
+        .{ .scale = 120, .has_inspector = true, .is_seen = true },
+        .{ .scale = 240, .has_inspector = false, .is_seen = false },
+        .{ .scale = 240, .has_inspector = true, .is_seen = false },
+    }) |case| {
+        refused_count = 0;
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Page, 1)},
+            .fonts = if (case.has_inspector)
+                .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} }
+            else
+                null,
+            .inspector = if (case.has_inspector) .{} else null,
+            .limits = .{ .primitives = strips },
+            .on_refusal = &count_refusal,
+        });
+        defer ui.deinit(allocator);
+        ui.show(try ui.store.create(Page, .{ .state = .{ .points = 20 } }));
+        var app: HeadlessApp = try .init(allocator, .{ .scale_120 = case.scale });
+        defer app.deinit(allocator);
+        try app.run(ui.view(), &.{.{ .time_ns = 1 }});
+        const count = count_strips(app.shown());
+        try expect_equal(case.is_seen, count > 0);
+        try expect_equal(@intFromBool(!case.is_seen), refused_count);
+        if (case.is_seen) strips = count else try expect_equal(strips, refused_capacity);
     }
 }
 
@@ -344,7 +381,7 @@ test "drawings: an app without letters keeps its last scene when the next one is
     var ui: Ui = try .init(allocator, .{
         .entities = &.{.of(Page, 1)},
         .fonts = null,
-        .limits = .{ .primitives = 8 },
+        .limits = .{ .primitives = 48 },
         .on_refusal = &count_refusal,
     });
     defer ui.deinit(allocator);
@@ -356,7 +393,7 @@ test "drawings: an app without letters keeps its last scene when the next one is
     const strips = count_strips(app.shown());
     try std.testing.expect(strips > 0);
     // The drawing goes, and what comes is more than fits.
-    change(&ui, page, .{ .is_shown = false, .boxes = 20 });
+    change(&ui, page, .{ .is_shown = false, .boxes = 60 });
     const time_ns = app.queue.time_last_ns + 1;
     const again: platform.Input = .{ .reset = .{} };
     try app.run(ui.view(), &.{.{ .time_ns = time_ns, .event = .{ .input = again } }});

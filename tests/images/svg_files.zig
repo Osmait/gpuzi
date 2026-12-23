@@ -131,7 +131,7 @@ fn refusals(room: *const Room) !void {
         .{ error.Unsupported, start ++ "<g mask='url(#a)'/></svg>" },
         .{ error.Unsupported, start ++ "<g style='&a;'/></svg>" },
         .{ error.Unsupported, start ++ "<pattern id='a'/><circle r='1' fill='url(#a)'/></svg>" },
-        .{ error.Unsupported, start ++ "<style>g g {}</style><g/></svg>" },
+        .{ error.Unsupported, start ++ "<style>g g{fill:red}</style><g/></svg>" },
         .{ error.TooLarge, "<svg width='1e9' height='9'/>" },
         .{ error.TooLarge, start ++ "<path d='M0 0h1e9'/></svg>" },
         // Drawings that contain themselves, once and twice at each step.

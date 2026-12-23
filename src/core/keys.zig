@@ -35,8 +35,9 @@ pub const Keys = struct {
     /// What is written here is never recorded, only how long it is. For a password.
     is_private: bool = false,
     /// Gets the press of the left button over the element, each move while it is held, also far
-    /// from it, and letting it go: a function that takes a `Dragged`. For a slider. The element
-    /// needs a `key` of its own.
+    /// from it, and letting it go: a function that takes a `Dragged`. For a slider. It also hears
+    /// what happens over something inside it, unless that hears a drag too, takes the focus or is
+    /// a text that is pointed at. The element needs a `key` of its own.
     on_drag: ?HandlerOf(Dragged) = null,
     /// Gets the press of any button but the left one over the element, or over something inside it
     /// that does not hear them: a function that takes a `Pressed`. For a menu that opens where the

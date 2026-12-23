@@ -339,6 +339,13 @@ pub const Inspector = struct {
         return store.read(inspector.panel).?.state.page;
     }
 
+    /// It closed. If it was the one that is looked at, the app goes on from now.
+    pub fn forget_window(inspector: *Inspector, window: u8, store: *core.Store) void {
+        if (inspector.window != window) return;
+        inspector.leave_the_past(store);
+        inspector.window = null;
+    }
+
     /// The app runs from the moment that is seen.
     fn go_on(inspector: *Inspector, store: *core.Store) void {
         inspector.history.?.go_on(store);
@@ -447,7 +454,7 @@ pub const Inspector = struct {
         }
         const frame = &inspector.frame;
         frame.text_maker = app.text_maker;
-        frame.pixels_per_unit = app.pixels_per_unit;
+        frame.set_scale(app.pixels_per_unit);
         frame.resize(app.window);
         frame.mark(inspector.panel.view());
         switch (frame.build(store.source())) {

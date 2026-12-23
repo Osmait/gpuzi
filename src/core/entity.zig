@@ -21,7 +21,7 @@ const Hovered = @import("keys.zig").Hovered;
 const Pressed = @import("keys.zig").Pressed;
 const Pointed = @import("keys.zig").Pointed;
 const Typed = @import("keys.zig").Typed;
-const Reveal = @import("frame.zig").Reveal;
+const Reveals = @import("frame.zig").Reveals;
 const RowPlace = @import("measured.zig").RowPlace;
 const RowMove = @import("frame.zig").RowMove;
 const Fingerprint = @import("texts.zig").Fingerprint;
@@ -239,7 +239,8 @@ pub fn Context(comptime T: type) type {
             context.inner.move_rows(context.entity, key, move);
         }
 
-        /// The list of this view with that key moves as little as possible to show one row.
+        /// The list of this view with that key moves as little as possible to show one row, now or
+        /// in the first frame that has it. Up to eight lists can be asked in the same turn.
         pub fn reveal_row(context: *Self, key: u64, row: u32) void {
             context.inner.reveal_row(context.entity, key, row);
         }
@@ -677,7 +678,7 @@ pub const Store = struct {
     /// Null for an app that asks the desktop for nothing.
     desktop: ?DesktopAccess = null,
     focus_wish: ?ElementId = null,
-    reveal_wish: ?Reveal = null,
+    reveals: Reveals = .{},
     row_move: ?RowMove = null,
     /// Held during the input that is being answered, as the window says.
     modifiers: stdx.Modifiers = .{},
@@ -885,7 +886,7 @@ pub const Store = struct {
     /// A row of a list of `entity` is scrolled to where it can be seen.
     pub fn reveal_row(store: *Store, entity: anytype, key: u64, row: u32) void {
         comptime require_view(@TypeOf(entity).Target);
-        store.reveal_wish = .{ .list = .{ .view = entity.handle, .key = key }, .row = row };
+        store.reveals.add(.{ .list = .{ .view = entity.handle, .key = key }, .row = row });
     }
 
     /// The caret of the text of an element of `entity` goes up or down by rows, as they are seen,
@@ -948,9 +949,8 @@ pub const Store = struct {
         return store.row_move;
     }
 
-    pub fn take_reveal_wish(store: *Store) ?Reveal {
-        defer store.reveal_wish = null;
-        return store.reveal_wish;
+    pub fn take_reveals(store: *Store) Reveals {
+        return store.reveals.take();
     }
 
     /// The last wish, once.
@@ -1205,7 +1205,7 @@ pub const Store = struct {
             views.count = 0;
         }
         store.focus_wish = null;
-        store.reveal_wish = null;
+        store.reveals.count = 0;
         store.row_move = null;
         store.window_wish_count = 0;
         store.paste_listener = null;

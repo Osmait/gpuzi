@@ -53,6 +53,8 @@ const hidden = [_]struct { type, []const []const u8 }{
     .{ @FieldType(gpuzi.ContextMenu, "state"), &.{"opened"} },
     .{ gpuzi.HistoryOptions, &.{"left_out"} },
     .{ gpuzi.GlyphLimits, &.{"side"} },
+    // With the queue of the platform, which has no promise.
+    .{ gpuzi.low.View, &.{"speak"} },
     .{ gpuzi.low.Glyphs, std.meta.declarations(gpuzi.low.Glyphs) },
     .{ gpuzi.low.Sources, &.{"wanted"} },
     .{ gpuzi.low.Clipboard, &.{"none"} },
@@ -175,7 +177,9 @@ fn is_container(comptime T: type) bool {
 }
 
 fn is_foreign(comptime T: type) bool {
-    return std.mem.findScalar(type, &foreign, T) != null;
+    // Vulkan has its own names, and an app meets them only where it brings its own loader.
+    const is_vulkan = std.mem.startsWith(u8, @typeName(T), "vk.");
+    return is_vulkan or std.mem.findScalar(type, &foreign, T) != null;
 }
 
 /// As it is written in Zig, with the public names.
@@ -196,13 +200,13 @@ fn text_of(comptime Whole: ?type) []const u8 {
                 T = of.child;
             },
             .error_union => |of| {
-                const errors = @typeName(of.error_set);
-                // A name of the compiler, for what it worked out by itself.
-                text = text ++ (if (errors[0] == '@') "" else errors) ++ "!";
+                text = text ++ errors_of(of.error_set) ++ "!";
                 T = of.payload;
             },
             .pointer => |of| {
                 const name = @typeName(T);
+                if (@typeInfo(of.child) == .@"fn")
+                    return text ++ "*const fn " ++ signature_of(of.child);
                 const size = std.mem.findPos(u8, name, 0, @typeName(of.child)) orelse return name;
                 text = text ++ name[0..size];
                 T = of.child;
@@ -229,6 +233,38 @@ fn text_of(comptime Whole: ?type) []const u8 {
 }
 
 const unnamed = "UNNAMED ";
+
+/// What a function takes and gives. It ends, because a type has an end.
+fn signature_of(comptime Function: type) []const u8 {
+    comptime {
+        const of = @typeInfo(Function).@"fn";
+        var text: []const u8 = "(";
+        for (of.param_types, 0..) |Param, index| {
+            text = text ++ (if (index > 0) ", " else "") ++ text_of(Param);
+        }
+        return text ++ ") " ++ text_of(of.return_type);
+    }
+}
+
+/// Also those that the compiler worked out by itself, because an app that answers to each one
+/// notices when there is another.
+fn errors_of(comptime Errors: type) []const u8 {
+    comptime {
+        const name = @typeName(Errors);
+        if (name[0] != '@') return name;
+        const found = @typeInfo(Errors).error_set.error_names orelse return "anyerror";
+        var names: [found.len][]const u8 = undefined;
+        for (found, &names) |each, *kept| kept.* = each;
+        std.mem.sort([]const u8, &names, {}, is_before);
+        var text: []const u8 = "error{";
+        for (names, 0..) |each, index| text = text ++ (if (index > 0) "," else "") ++ each;
+        return text ++ "}";
+    }
+}
+
+fn is_before(_: void, a: []const u8, b: []const u8) bool {
+    return std.mem.lessThan(u8, a, b);
+}
 
 const Writer = std.Io.Writer;
 
@@ -262,14 +298,7 @@ fn write_decls(comptime owner: Named, writer: *Writer) !void {
         if (comptime is_hidden(owner.type, name)) continue;
         const Decl = @TypeOf(@field(owner.type, name));
         switch (@typeInfo(Decl)) {
-            .@"fn" => |of| {
-                try writer.print("  fn {s}(", .{name});
-                inline for (of.param_types, 0..) |Param, index| {
-                    if (index > 0) try writer.writeAll(", ");
-                    try writer.writeAll(comptime text_of(Param));
-                }
-                try writer.print(") {s}\n", .{comptime text_of(of.return_type)});
-            },
+            .@"fn" => try writer.print("  fn {s}{s}\n", .{ name, comptime signature_of(Decl) }),
             .type => {
                 const T = @field(owner.type, name);
                 const is_root = comptime for (roots) |root| {

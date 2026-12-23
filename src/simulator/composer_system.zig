@@ -359,11 +359,8 @@ pub const ComposerSystem = struct {
 
     /// Every place where the line has to end is after some glyph, and there are no others.
     fn check_lines(system: *ComposerSystem, part: []const u8, glyphs: []const text.Glyph) !void {
-        if (part.len > system.options.characters) {
-            // It was cut, so it has one more end for each piece.
-            system.note(.paragraph_too_long);
-            return;
-        }
+        // It is read in pieces, and that is not seen in its lines.
+        if (part.len > system.options.characters) system.note(.paragraph_too_long);
         var breaks: text.LineBreaks = .init(part);
         var expected: u32 = 0;
         while (breaks.next()) |found| expected += @intFromBool(found.mandatory);

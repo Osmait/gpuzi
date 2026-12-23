@@ -19,6 +19,7 @@ const Hovered = @import("keys.zig").Hovered;
 const Pressed = @import("keys.zig").Pressed;
 const ElementId = @import("keys.zig").ElementId;
 const Focus = @import("keys.zig").Focus;
+const Keys = @import("keys.zig").Keys;
 const Handler = @import("handler.zig").Handler;
 const HandlerOf = @import("handler.zig").HandlerOf;
 const Pointed = @import("keys.zig").Pointed;
@@ -188,6 +189,39 @@ pub const Pointer = struct { x: f32, y: f32 };
 
 pub const Reveal = struct { list: ElementId, row: u32 };
 
+/// The rows that somebody asked to see, one for each list.
+pub const Reveals = struct {
+    all: [reveals_max]Reveal = undefined,
+    count: u32 = 0,
+
+    /// The last row asked of a list is the one that counts. When too many lists are asked at once,
+    /// the first one is forgotten.
+    pub fn add(reveals: *Reveals, wish: Reveal) void {
+        for (reveals.all[0..reveals.count]) |*each| if (std.meta.eql(each.list, wish.list)) {
+            each.row = wish.row;
+            return;
+        };
+        if (reveals.count == reveals_max) {
+            std.mem.copyForwards(Reveal, reveals.all[0 .. reveals_max - 1], reveals.all[1..]);
+            reveals.count -= 1;
+        }
+        reveals.all[reveals.count] = wish;
+        reveals.count += 1;
+    }
+
+    pub fn take(reveals: *Reveals) Reveals {
+        defer reveals.count = 0;
+        return reveals.*;
+    }
+
+    pub fn items(reveals: *const Reveals) []const Reveal {
+        return reveals.all[0..reveals.count];
+    }
+};
+
+/// Two lists side by side are usual, and more are rare.
+pub const reveals_max = 8;
+
 /// The caret of a text goes up or down by rows as they are seen, also where a line wraps.
 pub const RowMove = struct {
     id: ElementId,
@@ -278,8 +312,8 @@ pub const Frame = struct {
     lit_count: u32 = 0,
     /// When what `scene` shows was prepared.
     epoch_seen: u64 = 0,
-    /// A row of a list that was not in any frame yet.
-    reveal_wish: ?Reveal = null,
+    /// Rows of lists that were not in any frame yet.
+    reveals: Reveals = .{},
     /// Where a caret that goes up and down wants to be, so that after a short line it comes back
     /// to its column. It counts while the caret is where the last move left it.
     row_goal: ?RowGoal = null,
@@ -613,10 +647,10 @@ pub const Frame = struct {
                 },
             }
         }
-        const wish = frame.reveal_wish orelse return;
-        // If it is not here by now, it does not exist.
-        frame.reveal_wish = null;
-        if (tree.scrolls.find(wish.list) != null) frame.reveal_row(wish);
+        for (frame.reveals.take().items()) |wish| {
+            // If it is not here by now, it does not exist.
+            if (tree.scrolls.find(wish.list) != null) frame.reveal_row(wish);
+        }
     }
 
     /// True when the bar of a list has to be painted again.
@@ -1116,17 +1150,10 @@ pub const Frame = struct {
 
     fn find_hearing(frame: *const Frame) ?HoverTold {
         const pointer = frame.pointer orelse return null;
-        const area = frame.area_at(pointer.x, pointer.y) orelse return null;
-        const stops = frame.stops_shown();
-        var index = area.stop;
-        while (index != none) : (index = stops[index].outer) {
-            // Those around come before in the list, so this ends.
-            assert(stops[index].outer == none or stops[index].outer < index);
-            const id = stops[index].id;
-            // It may be gone already, or not hear any more, in a frame that is on its way.
-            const node = frame.node_of_stop(&stops[index]) orelse continue;
-            const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
-            return .{ .id = id, .handler = keys.on_hover orelse continue };
+        var around = frame.outwards(pointer.x, pointer.y);
+        while (around.next()) |found| {
+            // It may not hear any more, in a frame that is on its way.
+            return .{ .id = found.id, .handler = found.keys.on_hover orelse continue };
         }
         return null;
     }
@@ -1205,6 +1232,18 @@ pub const Frame = struct {
         if (track.move_to(offset)) frame.scrolled(entry);
     }
 
+    /// How many pixels of its screen there are in a unit. With another number, what scrolled goes
+    /// to whole pixels again.
+    pub fn set_scale(frame: *Frame, pixels_per_unit: f32) void {
+        assert(pixels_per_unit > 0);
+        if (frame.pixels_per_unit == pixels_per_unit) return;
+        frame.pixels_per_unit = pixels_per_unit;
+        for (frame.tree.scrolls.entries) |*entry| if (entry.is_live) {
+            frame.has_scrolled = true;
+            frame.has_changed = true;
+        };
+    }
+
     fn scrolled(frame: *Frame, entry: *ScrollEntry) void {
         frame.has_scrolled = true;
         frame.has_changed = true;
@@ -1223,17 +1262,11 @@ pub const Frame = struct {
     /// Scrolls a list as little as possible to show one of its rows, now or in the first frame that
     /// has the list.
     pub fn reveal_row(frame: *Frame, wish: Reveal) void {
-        const entry = frame.tree.scrolls.find(wish.list) orelse {
-            frame.reveal_wish = wish;
-            return;
-        };
+        const entry = frame.tree.scrolls.find(wish.list) orelse return frame.reveals.add(wish);
         const rows = entry.scroll.rows orelse return;
         if (rows.own) |own| {
             // They may come in the same turn, after this.
-            if (rows.count == 0) {
-                frame.reveal_wish = wish;
-                return;
-            }
+            if (rows.count == 0) return frame.reveals.add(wish);
             const block = frame.block_of(entry, rows);
             const row = block.row_at(wish.row) orelse {
                 const number = own.numbered_from + wish.row;
@@ -1387,15 +1420,45 @@ pub const Frame = struct {
         return if (keys.on_point == null) null else id;
     }
 
-    /// The element under a point that wants to hear the pointer while the button is held.
+    /// The closest element that wants to hear the pointer while the button is held, from the one
+    /// under a point outwards. What hears the press by itself keeps it: a text that is pointed at,
+    /// and what takes the focus.
     pub fn dragged_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
-        const area = frame.area_at(x, y) orelse return null;
-        if (area.stop == none) return null;
-        const stop = &frame.stops_shown()[area.stop];
-        const id = stop.id;
-        const node = frame.node_of_stop(stop) orelse return null;
-        const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
-        return if (keys.on_drag == null) null else id;
+        var around = frame.outwards(x, y);
+        while (around.next()) |found| {
+            if (found.keys.on_drag != null) return found.id;
+            if (found.keys.on_point != null or found.keys.takes_focus) return null;
+        }
+        return null;
+    }
+
+    /// What has keys under a point, from the closest one outwards. One that is gone already, in a
+    /// frame that is on its way, is passed over.
+    const Outwards = struct {
+        frame: *const Frame,
+        index: u32,
+
+        const Found = struct { id: ElementId, node: u32, keys: *const Keys };
+
+        fn next(around: *Outwards) ?Found {
+            const frame = around.frame;
+            const stops = frame.stops_shown();
+            while (around.index != none) {
+                const stop = &stops[around.index];
+                // Those around come before in the list, so this ends.
+                assert(stop.outer == none or stop.outer < around.index);
+                around.index = stop.outer;
+                const node = frame.node_of_stop(stop) orelse continue;
+                const keyed = frame.tree.nodes.items(.keys)[node];
+                return .{ .id = stop.id, .node = node, .keys = &frame.tree.keyed[keyed].keys };
+            }
+            return null;
+        }
+    };
+
+    fn outwards(frame: *const Frame, x: f32, y: f32) Outwards {
+        const area = frame.area_at(x, y);
+        return .{ .frame = frame, .index = if (area) |some| some.stop else none };
     }
 
     /// Who wants to hear where the pointer is, with where it is in the element now. The element
@@ -1409,22 +1472,15 @@ pub const Frame = struct {
 
     /// The closest element, from the one under the point outwards, that takes one of these.
     pub fn drop_target(frame: *const Frame, x: f32, y: f32, kinds: stdx.DropKinds) ?DropTarget {
-        const area = frame.area_at(x, y) orelse return null;
-        const stops = frame.stops_shown();
-        var index = area.stop;
-        while (index != none) : (index = stops[index].outer) {
-            // Those around come before in the list, so this ends.
-            assert(stops[index].outer == none or stops[index].outer < index);
-            const id = stops[index].id;
-            const node = frame.node_of_stop(&stops[index]) orelse continue;
-            const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
-            const handler = keys.on_drop orelse continue;
-            if (!kinds.has(keys.drops)) continue;
+        var around = frame.outwards(x, y);
+        while (around.next()) |found| {
+            const handler = found.keys.on_drop orelse continue;
+            if (!kinds.has(found.keys.drops)) continue;
             return .{
-                .id = id,
-                .kind = keys.drops,
+                .id = found.id,
+                .kind = found.keys.drops,
                 .handler = handler,
-                .on_over = keys.on_drop_over,
+                .on_over = found.keys.on_drop_over,
             };
         }
         return null;
@@ -1432,48 +1488,27 @@ pub const Frame = struct {
 
     /// Who hears that something is dragged out from this point: the closest element that asks.
     pub fn drag_out_at(frame: *const Frame, x: f32, y: f32) ?Handler {
-        const area = frame.area_at(x, y) orelse return null;
-        const stops = frame.stops_shown();
-        var index = area.stop;
-        while (index != none) : (index = stops[index].outer) {
-            assert(stops[index].outer == none or stops[index].outer < index);
-            const node = frame.node_of_stop(&stops[index]) orelse continue;
-            const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
-            if (keys.on_drag_out) |handler| return handler;
-        }
+        var around = frame.outwards(x, y);
+        while (around.next()) |found| if (found.keys.on_drag_out) |handler| return handler;
         return null;
     }
 
     /// Whether the window is pulled from here: the element under the point, or one around it, says
     /// so.
     pub fn moves_window(frame: *const Frame, x: f32, y: f32) bool {
-        const area = frame.area_at(x, y) orelse return false;
-        const stops = frame.stops_shown();
-        var index = area.stop;
-        while (index != none) : (index = stops[index].outer) {
-            // Those around come before in the list, so this ends.
-            assert(stops[index].outer == none or stops[index].outer < index);
-            const node = frame.node_of_stop(&stops[index]) orelse continue;
-            const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
-            if (keys.moves_window) return true;
-        }
+        var around = frame.outwards(x, y);
+        while (around.next()) |found| if (found.keys.moves_window) return true;
         return false;
     }
 
     /// Who hears a button that is not the left one: the closest element that asks, from the one
     /// under the point outwards.
     pub fn press(frame: *const Frame, x: f32, y: f32, button: Pressed.Button) ?Handler {
-        const area = frame.area_at(x, y) orelse return null;
-        const stops = frame.stops_shown();
-        var index = area.stop;
-        while (index != none) : (index = stops[index].outer) {
-            // Those around come before in the list, so this ends.
-            assert(stops[index].outer == none or stops[index].outer < index);
-            const node = frame.node_of_stop(&stops[index]) orelse continue;
-            const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
-            const handler = keys.on_other_press orelse continue;
-            if (!keys.presses.has(button)) continue;
-            return handler.with(.of(frame.bounds_of(node), x, y, button));
+        var around = frame.outwards(x, y);
+        while (around.next()) |found| {
+            const handler = found.keys.on_other_press orelse continue;
+            if (!found.keys.presses.has(button)) continue;
+            return handler.with(.of(frame.bounds_of(found.node), x, y, button));
         }
         return null;
     }

@@ -840,7 +840,12 @@ const Reader = struct {
                 try reader.skip(&tags, tag);
                 try reader.search(bytes_per_stop);
                 if (!std.mem.eql(u8, tag.name, "stop")) continue;
-                const style: Style = try .of(tag, &outer, &reader.sheet, reader.view);
+                var style: Style = try .of(tag, &outer, &reader.sheet, reader.view);
+                if (style.own.stop_color == .current) {
+                    const around: Style = .{ .color = try reader.color_around(gradient) };
+                    const inner: Style = try .of(gradient, &around, &reader.sheet, reader.view);
+                    style = try .of(tag, &inner, &reader.sheet, reader.view);
+                }
                 const said = text.length_of(tag.get("offset"), 1) orelse 0;
                 offset = std.math.clamp(said, offset, 1);
                 const color = style.color_of(style.own.stop_color) orelse style_zig.black;
@@ -853,6 +858,30 @@ const Reader = struct {
         }
         words.all[count_at] = found.count;
         return found;
+    }
+
+    /// What `currentColor` is where a gradient is written, which is not where it is used.
+    fn color_around(reader: *Reader, gradient: Tag) Error!style_zig.Color {
+        var colors: [depth_max + 1]style_zig.Color = undefined;
+        colors[0] = style_zig.black;
+        var depth: u32 = 0;
+        var tags: text.Tags = .{ .bytes = reader.tags.bytes };
+        while (try reader.next_token(&tags)) |token| {
+            if (token == .close) {
+                if (depth == 0) return error.Damaged;
+                depth -= 1;
+                continue;
+            }
+            const tag = token.open;
+            if (tag.end == gradient.end) return colors[depth];
+            if (tag.is_empty) continue;
+            if (depth == depth_max) return error.TooLarge;
+            const outer: Style = .{ .color = colors[depth] };
+            const style: Style = try .of(tag, &outer, &reader.sheet, reader.view);
+            depth += 1;
+            colors[depth] = style.color;
+        }
+        return error.Damaged;
     }
 };
 

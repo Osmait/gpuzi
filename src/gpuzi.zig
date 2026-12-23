@@ -126,6 +126,8 @@ pub const DrawingLimits = runtime.Drawings.Limits;
 pub const FontOptions = runtime.FontOptions;
 pub const FontFamily = runtime.FontFamily;
 pub const FontSource = runtime.FontSource;
+/// What `FontSource.load` returns.
+pub const FontFile = runtime.FontFile;
 
 // Images.
 
@@ -320,6 +322,11 @@ pub const low = struct {
     pub const Reaction = runtime.Reaction;
     pub const Outcome = runtime.Outcome;
     pub const Opener = runtime.Opener;
+    /// What `Opener.open` needs to know of a window.
+    pub const WindowOptions = runtime.WindowOptions;
+    /// What `View.floats` says of each one.
+    pub const Float = runtime.Float;
+    pub const FloatBox = runtime.FloatBox;
     pub const Timers = runtime.LoopTimers;
     pub const InputEvent = runtime.InputEvent;
     pub const InputState = runtime.InputState;

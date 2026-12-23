@@ -89,10 +89,18 @@ pub const Style = struct {
             const property = names.get(attribute.name) orelse continue;
             _ = style.set(property, attribute.value, outer, view);
         }
-        try sheet.apply(tag, &style, outer, view);
-        if (tag.get("style")) |value| style.set_all(value, outer, view, null);
+        var said: Said = .{};
+        try sheet.apply(tag, &style, outer, view, &said);
+        if (tag.get("style")) |value| {
+            try style.set_all(value, outer, view, .{ .weight = weight_of_own, .said = &said });
+        }
         return style;
     }
+
+    /// Of the attribute `style`: more than any selector. What is important weighs more than all
+    /// that is not.
+    const weight_of_own = 1 << 62;
+    const weight_of_important = 1 << 63;
 
     /// How much the rule weighs that said each property last. The ones of the arrows are one.
     const Said = struct {
@@ -108,29 +116,45 @@ pub const Style = struct {
         }
     };
 
-    /// Declarations separated by semicolons. With a `rule`, only what no heavier one said.
+    /// Declarations separated by semicolons. Each one counts when no heavier rule said the same.
     fn set_all(
         style: *Style,
         value: []const u8,
         outer: *const Style,
         view: View,
-        rule: ?struct { weight: u64, said: *Said },
-    ) void {
-        var declarations = std.mem.splitScalar(u8, value, ';');
-        while (declarations.next()) |declaration| {
-            const colon = std.mem.indexOfScalar(u8, declaration, ':') orelse continue;
-            const name = text.trim(declaration[0..colon]);
-            var wanted = text.trim(declaration[colon + 1 ..]);
-            if (std.mem.indexOfScalar(u8, wanted, '!')) |end| wanted = text.trim(wanted[0..end]);
+        rule: struct { weight: u64, said: *Said },
+    ) Error!void {
+        var declarations: Declarations = .{ .bytes = value };
+        while (try declarations.next()) |declaration| {
+            const name = declaration.name;
+            var wanted = try without_comments(declaration.value);
+            var weight = rule.weight;
+            if (std.mem.indexOfScalar(u8, wanted, '!')) |mark| {
+                const word = try without_comments(wanted[mark + 1 ..]);
+                // Something else there makes it wrong, and what is wrong is left.
+                if (!std.ascii.eqlIgnoreCase(word, "important")) continue;
+                wanted = try without_comments(wanted[0..mark]);
+                weight |= weight_of_important;
+            }
             // As an attribute this one is read with the place of the tag, and here it is not.
             const moves = std.mem.eql(u8, name, "transform") and !std.mem.eql(u8, wanted, "none");
             if (moves) style.own.is_beyond = true;
             const property = names.get(name) orelse continue;
-            const heaviest = if (rule) |heavy| heavy.said.weight(property) else null;
-            if (heaviest) |weight| if (weight.* > rule.?.weight) continue;
-            if (!style.set(property, wanted, outer, view)) continue;
-            if (heaviest) |weight| weight.* = rule.?.weight;
+            const heaviest = rule.said.weight(property);
+            if (heaviest.* > weight) continue;
+            if (style.set(property, wanted, outer, view)) heaviest.* = weight;
         }
+    }
+
+    /// Whether something here changes a drawing. The style of a page, such as its animations, does
+    /// not.
+    fn is_heard(body: []const u8) Error!bool {
+        var declarations: Declarations = .{ .bytes = body };
+        while (try declarations.next()) |declaration| {
+            if (names.has(declaration.name)) return true;
+            if (std.mem.eql(u8, declaration.name, "transform")) return true;
+        }
+        return false;
     }
 
     const Property = enum {
@@ -429,6 +453,7 @@ pub const Sheet = struct {
         style: *Style,
         outer: *const Style,
         view: View,
+        said: *Style.Said,
     ) Error!void {
         if (sheet.count == 0) return;
         if (sheet.state == .unread) try sheet.read();
@@ -437,13 +462,12 @@ pub const Sheet = struct {
             .id = tag.get("id"),
             .classes = tag.get("class") orelse "",
         };
-        var said: Style.Said = .{};
         var target: Target = .{
             .named = &named,
             .style = style,
             .outer = outer,
             .view = view,
-            .said = &said,
+            .said = said,
         };
         if (sheet.state == .too_many) return sheet.apply_all(&target);
         try sheet.apply_list(hash_of(.any, ""), &target);
@@ -460,8 +484,8 @@ pub const Sheet = struct {
         view: View,
         said: *Style.Said,
 
-        fn set(target: *Target, weight: u32, order: u32, body: []const u8) void {
-            target.style.set_all(body, target.outer, target.view, .{
+        fn set(target: *Target, weight: u32, order: u32, body: []const u8) Error!void {
+            try target.style.set_all(body, target.outer, target.view, .{
                 .weight = @as(u64, weight) << 32 | order,
                 .said = target.said,
             });
@@ -488,7 +512,7 @@ pub const Sheet = struct {
             const cost = selector.text.len * times_of(target.named) + selector.body.len;
             try sheet.spend(bytes_per_selector + cost);
             const weight = try weight_of_one(selector.text, target.named) orelse continue;
-            target.set(weight, selector.order, selector.body);
+            try target.set(weight, selector.order, selector.body);
         }
     }
 
@@ -498,8 +522,10 @@ pub const Sheet = struct {
             try sheet.spend(bytes.len * times_of(target.named));
             var rules: Rules = .{ .bytes = bytes };
             while (try rules.next()) |rule| : (order += 1) {
-                const weight = try weight_of(rule.selectors, target.named) orelse continue;
-                target.set(weight, order, rule.body);
+                const found = weight_of(rule.selectors, target.named) catch |failure|
+                    try leave_out(failure, rule.body);
+                const weight = found orelse continue;
+                try target.set(weight, order, rule.body);
             }
         }
     }
@@ -513,7 +539,9 @@ pub const Sheet = struct {
                 var each = std.mem.splitScalar(u8, rule.selectors, ',');
                 while (each.next()) |raw| {
                     const selector = text.trim(raw);
-                    const hash = try hash_of_selector(selector) orelse continue;
+                    const found = hash_of_selector(selector) catch |failure|
+                        try leave_out(failure, rule.body);
+                    const hash = found orelse continue;
                     if (sheet.selector_count == selectors_max) {
                         sheet.state = .too_many;
                         return;
@@ -535,6 +563,12 @@ pub const Sheet = struct {
     }
 };
 
+/// A selector that is not understood matters only when its rule changes the drawing.
+fn leave_out(failure: Error, body: []const u8) Error!?u32 {
+    if (failure != error.Unsupported or try Style.is_heard(body)) return failure;
+    return null;
+}
+
 const Asked = enum(u8) { any, name, class, id };
 
 fn hash_of(asked: Asked, name: []const u8) u32 {
@@ -548,22 +582,91 @@ fn hash_of(asked: Asked, name: []const u8) u32 {
 /// speaks of no tag.
 fn hash_of_selector(selector: []const u8) Error!?u32 {
     if (!try may_match(selector)) return null;
-    const start = std.mem.indexOfAny(u8, selector, ".#") orelse selector.len;
+    const start = std.mem.indexOfAny(u8, selector, ".#:") orelse selector.len;
     const id = std.mem.indexOfScalar(u8, selector, '#');
     if (id orelse std.mem.indexOfScalar(u8, selector, '.')) |at| {
-        const end = std.mem.indexOfAnyPos(u8, selector, at + 1, ".#") orelse selector.len;
+        const end = std.mem.indexOfAnyPos(u8, selector, at + 1, ".#:") orelse selector.len;
         return hash_of(if (id == null) .class else .id, selector[at + 1 .. end]);
     }
     const name = selector[0..start];
-    return if (std.mem.eql(u8, name, "*")) hash_of(.any, "") else hash_of(.name, name);
+    const is_any = name.len == 0 or std.mem.eql(u8, name, "*");
+    return if (is_any) hash_of(.any, "") else hash_of(.name, name);
 }
+
+/// Whether a tag of a picture can be so. The names that are not here depend on other tags.
+const states: std.StaticStringMapWithEql(bool, std.ascii.eqlIgnoreCase) = .initComptime(.{
+    .{ "root", true },
+    .{ "hover", false },
+    .{ "active", false },
+    .{ "focus", false },
+    .{ "focus-visible", false },
+    .{ "focus-within", false },
+    .{ "visited", false },
+});
 
 /// What asks for the tags around it is refused: leaving it out would draw something else.
 fn may_match(selector: []const u8) Error!bool {
     if (selector.len == 0) return error.Damaged;
-    if (std.mem.indexOfAny(u8, selector, " \t\r\n>+~[") != null) return error.Unsupported;
-    // Such as `:hover`: never, in a picture.
-    return std.mem.indexOfScalar(u8, selector, ':') == null;
+    if (std.mem.indexOfAny(u8, selector, " \t\r\n>+~[/") != null) return error.Unsupported;
+    var may = true;
+    var rest = selector;
+    while (std.mem.indexOfScalar(u8, rest, ':')) |colon| {
+        rest = rest[colon + 1 ..];
+        // Such as `::before`: a part that no tag of a picture has.
+        if (std.mem.startsWith(u8, rest, ":")) return false;
+        const end = std.mem.indexOfAny(u8, rest, ".#:") orelse rest.len;
+        if (!(states.get(rest[0..end]) orelse return error.Unsupported)) may = false;
+    }
+    return may;
+}
+
+/// Where `mark` is for the first time from `start` on, not counting comments, or else the end.
+fn end_of(bytes: []const u8, start: usize, mark: u8) Error!usize {
+    var at = start;
+    while (std.mem.indexOfAnyPos(u8, bytes, at, &.{ mark, '/' })) |found| {
+        if (bytes[found] == mark) return found;
+        at = found + 1;
+        if (!std.mem.startsWith(u8, bytes[found..], "/*")) continue;
+        at = (std.mem.indexOfPos(u8, bytes, found + 2, "*/") orelse return error.Damaged) + 2;
+    }
+    return bytes.len;
+}
+
+/// What is between the semicolons, comments aside.
+const Declarations = struct {
+    bytes: []const u8,
+    at: u32 = 0,
+
+    const Found = struct { name: []const u8, value: []const u8 };
+
+    fn next(declarations: *Declarations) Error!?Found {
+        const bytes = declarations.bytes;
+        while (declarations.at < bytes.len) {
+            const end = try end_of(bytes, declarations.at, ';');
+            const one = bytes[declarations.at..end];
+            declarations.at = @intCast(end + 1);
+            const colon = try end_of(one, 0, ':');
+            if (colon == one.len) continue;
+            return .{ .name = try without_comments(one[0..colon]), .value = one[colon + 1 ..] };
+        }
+        return null;
+    }
+};
+
+/// Without the spaces and comments around it. One in the middle is refused, because nothing here
+/// is copied.
+fn without_comments(piece: []const u8) Error![]const u8 {
+    var rest = text.trim(piece);
+    while (std.mem.startsWith(u8, rest, "/*")) {
+        const end = std.mem.indexOfPos(u8, rest, 2, "*/") orelse return error.Damaged;
+        rest = text.trim(rest[end + 2 ..]);
+    }
+    while (std.mem.endsWith(u8, rest, "*/")) {
+        const start = std.mem.lastIndexOf(u8, rest, "/*") orelse return error.Damaged;
+        rest = text.trim(rest[0..start]);
+    }
+    if (std.mem.indexOf(u8, rest, "/*") != null) return error.Unsupported;
+    return rest;
 }
 
 /// What a selector may ask of a tag.
@@ -578,22 +681,23 @@ const Rules = struct {
     fn next(rules: *Rules) Error!?Found {
         while (try rules.skip()) {
             const rest = rules.bytes[rules.at..];
-            const open = std.mem.indexOfScalar(u8, rest, '{');
+            const open = try end_of(rest, 0, '{');
             if (rest[0] == '@') {
-                const end = std.mem.indexOfScalar(u8, rest, ';') orelse rest.len;
-                if (open == null or end < open.?) {
+                const end = try end_of(rest, 0, ';');
+                if (end <= open) {
                     if (end == rest.len) return error.Damaged;
                     rules.at += @intCast(end + 1);
                     continue;
                 }
                 // What is said for some screens or for letters changes nothing here.
-                try rules.skip_block(rules.at + open.?);
+                try rules.skip_block(rules.at + open);
                 continue;
             }
-            const start = open orelse return error.Damaged;
-            const end = std.mem.indexOfScalarPos(u8, rest, start, '}') orelse return error.Damaged;
+            if (open == rest.len) return error.Damaged;
+            const end = try end_of(rest, open, '}');
+            if (end == rest.len) return error.Damaged;
             rules.at += @intCast(end + 1);
-            return .{ .selectors = rest[0..start], .body = rest[start + 1 .. end] };
+            return .{ .selectors = rest[0..open], .body = rest[open + 1 .. end] };
         }
         return null;
     }
@@ -620,9 +724,15 @@ const Rules = struct {
 
     fn skip_block(rules: *Rules, open: usize) Error!void {
         var depth: u32 = 0;
-        for (rules.bytes[open..], open..) |byte, at| {
-            if (byte == '{') depth += 1;
-            if (byte == '}') depth -= 1;
+        var at = open;
+        while (at < rules.bytes.len) : (at += 1) {
+            if (std.mem.startsWith(u8, rules.bytes[at..], "/*")) {
+                const end = std.mem.indexOfPos(u8, rules.bytes, at + 2, "*/");
+                at = (end orelse return error.Damaged) + 1;
+                continue;
+            }
+            if (rules.bytes[at] == '{') depth += 1;
+            if (rules.bytes[at] == '}') depth -= 1;
             if (depth > 0) continue;
             rules.at = @intCast(at + 1);
             return;
@@ -649,16 +759,20 @@ fn weight_of_one(selector: []const u8, tag: *const Named) Error!?u32 {
     var names: u32 = 0;
     var classes: u32 = 0;
     var ids: u32 = 0;
-    var at: usize = std.mem.indexOfAny(u8, selector, ".#") orelse selector.len;
+    var at: usize = std.mem.indexOfAny(u8, selector, ".#:") orelse selector.len;
     const name = selector[0..at];
     if (name.len > 0 and !std.mem.eql(u8, name, "*")) {
         if (!std.mem.eql(u8, name, tag.name)) return null;
         names = 1;
     }
     while (at < selector.len) {
-        const end = std.mem.indexOfAnyPos(u8, selector, at + 1, ".#") orelse selector.len;
+        const end = std.mem.indexOfAnyPos(u8, selector, at + 1, ".#:") orelse selector.len;
         const wanted = selector[at + 1 .. end];
-        if (selector[at] == '#') {
+        if (selector[at] == ':') {
+            // Only `:root` comes this far, and an `svg` inside of another is not drawn here.
+            if (!std.mem.eql(u8, tag.name, "svg")) return null;
+            classes = @min(classes + 1, same_max);
+        } else if (selector[at] == '#') {
             if (!std.mem.eql(u8, tag.id orelse return null, wanted)) return null;
             ids = @min(ids + 1, same_max);
         } else {
@@ -939,7 +1053,7 @@ test "svg_style: what is not drawn here is told, and what is not understood is l
         "<g filter='url(#a)'/>",           "<g mask='url(#a)'/>", "<g clip-path='circle(1)'/>",
         "<g style='transform:scale(2)'/>",
     }) |other| try std.testing.expect((try test_style("", other)).own.is_beyond);
-    try std.testing.expectError(error.Unsupported, test_style("g > g {}", "<g/>"));
+    try std.testing.expectError(error.Unsupported, test_style("g > g{fill:red}", "<g/>"));
     for ([_][]const u8{ "g {", "g", "/*", "@media {", "{}" }) |sheet|
         try std.testing.expectError(error.Damaged, test_style(sheet, "<g/>"));
 }
@@ -969,4 +1083,41 @@ test "svg_style: with more selectors than are kept, a tag gets the same" {
         const all = try test_style(many.room[0..many.used], tag);
         try std.testing.expectEqualDeep(few, all);
     }
+}
+
+test "svg_style: comments, what is important, and the states of a tag" {
+    const red: Color = .{ 255, 0, 0, 255 };
+    const tag = "<rect class='a' id='i'/>";
+    for ([_][2][]const u8{
+        .{ ".a{/* a; } comment: */ fill:red}", tag },
+        .{ ".a{fill:/* a comment */red /* and; another */}", tag },
+        .{ ".a{fill/**/:red}", tag },
+        .{ "@media print{/* } */.a{fill:lime}}.a{fill:red}", tag },
+        .{ "", "<rect style='/* a; comment */fill:red'/>" },
+        .{ ".a{fill:red!important}#i{fill:lime}", tag },
+        .{ ".a{fill:red ! IMPORTANT;fill:lime}", tag },
+        .{ ".a{fill:red!important}", "<rect class='a' style='fill:lime'/>" },
+        .{ "#i{fill:lime!important}", "<rect id='i' style='fill:red!important'/>" },
+        // What is wrong is left.
+        .{ ".a{fill:red;fill:lime!much}", tag },
+        .{ ":root{fill:red}", "<svg/>" },
+        .{ "svg:root{fill:red}svg{fill:lime}", "<svg/>" },
+        .{ ".a:root{fill:red}.a{fill:lime}", "<svg class='a'/>" },
+        .{ "rect{fill:red}:root{fill:lime}.a:root{fill:lime}", tag },
+        .{ ".a{fill:red}.a:hover,.a:Focus,.a::before,.a:root:active{fill:lime}", tag },
+    }) |case| {
+        const style = try test_style(case[0], case[1]);
+        errdefer std.debug.print("{s}\n", .{case[0]});
+        try std.testing.expectEqual(red, style.fill.color);
+    }
+    for ([_][]const u8{
+        "rect:not(.b){fill:red}",          "rect:first-of-type{fill:red}",
+        ".a:hover:nth-child(2){fill:red}", ".a/**/{fill:red}",
+        ".a{fill:re/**/d}",
+    }) |sheet| try std.testing.expectError(error.Unsupported, test_style(sheet, tag));
+    // What is not understood, for something that is not drawn anyway.
+    const moving = "rect{fill:red}rect:nth-child(2){animation-delay:1s}g > rect{cursor:help}";
+    try std.testing.expectEqual(red, (try test_style(moving, tag)).fill.color);
+    for ([_][]const u8{ ".a{fill:red/*}", ".a{/*}*/", "@media print{/*}" }) |sheet|
+        try std.testing.expectError(error.Damaged, test_style(sheet, tag));
 }

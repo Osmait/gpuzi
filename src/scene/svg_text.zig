@@ -26,6 +26,16 @@ pub const Tag = struct {
         return null;
     }
 
+    /// With any prefix: SVG has no two attributes that differ only in that.
+    fn get_older(tag: Tag, name: []const u8) ?[]const u8 {
+        var attributes: Attributes = .{ .bytes = tag.attributes };
+        while (attributes.next() catch unreachable) |attribute| {
+            const colon = std.mem.indexOfScalar(u8, attribute.name, ':') orelse continue;
+            if (std.mem.eql(u8, attribute.name[colon + 1 ..], name)) return attribute.value;
+        }
+        return null;
+    }
+
     /// Whether something here is said in another place, with a name that the file made up. Those of
     /// its spaces do not count: nothing here reads them.
     pub fn has_own_reference(tag: Tag) bool {
@@ -46,9 +56,10 @@ pub const Tag = struct {
         return false;
     }
 
-    /// The name after `#`, in the attribute of today or in the older one.
+    /// The name after `#`, in the attribute of today or in the older one, whose prefix is chosen
+    /// by each file.
     pub fn target(tag: Tag) ?[]const u8 {
-        const value = tag.get("href") orelse tag.get("xlink:href") orelse return null;
+        const value = tag.get("href") orelse tag.get_older("href") orelse return null;
         const name = trim(value);
         return if (name.len > 1 and name[0] == '#') name[1..] else null;
     }
@@ -370,6 +381,22 @@ test "svg_text: tags, their attributes, and what is passed over" {
     try std.testing.expect(path.is_empty);
     try std.testing.expectEqualStrings("svg", (try tags.next()).?.close);
     try std.testing.expectEqual(null, try tags.next());
+}
+
+test "svg_text: what a tag points at is found with any prefix, and the one of today comes first" {
+    const Case = struct { tag: []const u8, wanted: ?[]const u8 };
+    for ([_]Case{
+        .{ .tag = "<use href='#a'/>", .wanted = "a" },
+        .{ .tag = "<use xlink:href=' #a '/>", .wanted = "a" },
+        .{ .tag = "<use x:href='#b'/>", .wanted = "b" },
+        .{ .tag = "<use x:href='#b' href='#a'/>", .wanted = "a" },
+        .{ .tag = "<use x:hrefs='#b' xhref='#b'/>", .wanted = null },
+        .{ .tag = "<use x:href='b'/>", .wanted = null },
+    }) |case| {
+        var tags: Tags = .{ .bytes = case.tag };
+        const found = (try tags.next()).?.open.target();
+        try std.testing.expectEqualDeep(case.wanted, found);
+    }
 }
 
 test "svg_text: a name that the file made up is told apart" {

@@ -288,6 +288,7 @@ pub const Ui = struct {
     fn forget_window(ui: *Ui, window: u8) void {
         assert(window > 0);
         ui.window_at(window).close();
+        if (ui.inspector) |inspector| inspector.forget_window(window, &ui.store);
         if (ui.sources.desktop) |*desktop| desktop.forget(window);
         if (ui.at == window) {
             ui.gesture.hold_nothing();
@@ -563,7 +564,7 @@ pub const Ui = struct {
         ui.is_news();
         const frame = &window.frame;
         const scale = scale_of(drawn.geometry);
-        frame.pixels_per_unit = scale;
+        frame.set_scale(scale);
         frame.resize(.{
             .width = @as(f32, @floatFromInt(drawn.geometry.size.width)) / scale,
             .height = @as(f32, @floatFromInt(drawn.geometry.size.height)) / scale,
@@ -595,11 +596,19 @@ pub const Ui = struct {
         if (core.take_left_over(&frame.update.builder)) |bytes| platform.give_back(bytes);
         defer window.now.images_due_ns = ui.images.take_due();
         const drew_too_much = window.now.draws_too_much;
-        var is_late = try ui.paint_pieces(drawn, window, scale, target);
+        // The app has the room that it asked for, also when the inspector brought its own. If not,
+        // a debug build would show what the release build leaves out.
+        const room = target.primitives;
+        target.primitives = room[0..@min(room.len, frame.scene.primitives.len)];
+        const capacity = target.primitives.len;
+        var is_late = is_late: {
+            defer target.primitives = room;
+            break :is_late try ui.paint_pieces(drawn, window, scale, target);
+        };
         if (ui.is_inspected(drawn.window)) {
             is_late = try ui.inspect(drawn, scale, target) or is_late;
         }
-        ui.tell_left_out(window, target.primitives.len);
+        ui.tell_left_out(window, capacity);
         if (window.now.draws_too_much and !drew_too_much) {
             ui.tell_full(window, .drawing_sheet, ui.drawings.raster.sheet.len);
         }
@@ -1072,7 +1081,8 @@ pub const Ui = struct {
         if (ui.inspector) |inspector| inspector.remember(&ui.store);
         for (&ui.windows) |*window| if (window.*) |*some| ui.tell_hover(&some.frame);
         if (ui.store.take_focus_wish()) |id| ui.frame_showing(id.view).ask_focus(id);
-        if (ui.store.take_reveal_wish()) |wish| ui.frame_showing(wish.list.view).reveal_row(wish);
+        for (ui.store.take_reveals().items()) |wish|
+            ui.frame_showing(wish.list.view).reveal_row(wish);
         if (ui.store.take_row_move()) |wish| ui.move_rows(wish);
         ui.open_and_close();
         ui.take_marks();

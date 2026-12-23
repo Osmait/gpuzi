@@ -860,6 +860,44 @@ test "faults: a window says that time has passed, at the moment and not before" 
     while (queue.pop()) |entry| try std.testing.expect(entry.event != .time_passed);
 }
 
+test "faults: a popup never goes while one that opened later is there" {
+    start_again();
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "menus",
+        .app_id = "dev.gpuzi.menus",
+        .size = .{ .width = 90, .height = 90 },
+    });
+    {
+        defer window.deinit();
+        try std.testing.expect(try is_told_size(&window));
+        const wide: platform.PopupBox = .{ .x = 5, .y = 5, .width = 30, .height = 9 };
+        var tall = wide;
+        tall.height = 30;
+        for ([_][]const platform.PopupBox{
+            &.{ wide, tall, wide },
+            &.{ wide, tall },
+            // Only the first one changes, and only the last one.
+            &.{ tall, tall },
+            &.{ tall, wide },
+            &.{wide},
+            &.{},
+            &.{ wide, tall, wide },
+        }) |boxes| {
+            try window.show_popups(0, boxes);
+            var count: u32 = 0;
+            for (fake_wayland.compositor.proxies) |proxy| {
+                count += @intFromBool(proxy.alive and std.mem.eql(u8, proxy.name, "xdg_popup"));
+            }
+            try std.testing.expectEqual(boxes.len, count);
+        }
+    }
+    try std.testing.expectEqual(null, calls.misuse);
+}
+
 fn is_told_size(window: *platform.Window) !bool {
     try window.wait(.{});
     var told = false;

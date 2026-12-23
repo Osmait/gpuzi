@@ -5,7 +5,6 @@ const stdx = @import("stdx");
 
 const system = @import("system.zig");
 const assert = stdx.assert;
-const page_size = std.heap.page_size_min;
 
 /// Pieces that are smaller share their pages with others.
 const piece_min = 64 << 10;
@@ -77,7 +76,10 @@ fn advise(bytes: []u8, advice: u32) void {
     _ = std.c.madvise(inside.ptr, inside.len, advice);
 }
 
-fn whole_pages(bytes: []u8) []align(page_size) u8 {
+/// The pages are the ones that the system has now, which may be larger than the smallest ones of
+/// this kind of processor.
+fn whole_pages(bytes: []u8) []align(std.heap.page_size_min) u8 {
+    const page_size = std.heap.pageSize();
     const start = std.mem.alignForward(usize, @intFromPtr(bytes.ptr), page_size);
     const end = std.mem.alignBackward(usize, @intFromPtr(bytes.ptr) + bytes.len, page_size);
     if (end <= start) return &.{};
@@ -88,6 +90,7 @@ fn whole_pages(bytes: []u8) []align(page_size) u8 {
 
 test "memory: only whole pages are given back, and they can be written again" {
     const expect_equal = std.testing.expectEqual;
+    const page_size = std.heap.pageSize();
     var pages: SmallPages = .{ .inner = std.testing.allocator };
     const bytes = try pages.allocator().alloc(u8, 5 * page_size + 100);
     // In the one below, as the parts of an app do.

@@ -41,16 +41,20 @@ pub fn is_likely(bytes: []const u8) bool {
     return false;
 }
 
-fn expect_alpha(wanted: u8, inside: []const u8) !void {
+fn pixel_of(bytes: []const u8) ![4]u8 {
     var words_room: [256]u32 = undefined;
     var words: Words = .{ .all = &words_room };
-    var file: [512]u8 = undefined;
-    const start = "<svg width='1' height='1'>";
-    const bytes = try std.fmt.bufPrint(&file, "{s}{s}</svg>", .{ start, inside });
     _ = try read(bytes, &words);
     var room: [room_size(1)]u32 = undefined;
     var pixel: [4]u8 = undefined;
     draw(words.all[0..words.used], &room, &pixel, 1, 1);
+    return pixel;
+}
+
+fn expect_alpha(wanted: u8, inside: []const u8) !void {
+    var file: [512]u8 = undefined;
+    const start = "<svg width='1' height='1'>";
+    const pixel = try pixel_of(try std.fmt.bufPrint(&file, "{s}{s}</svg>", .{ start, inside }));
     try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(wanted)), pixel[3], 1);
 }
 
@@ -68,6 +72,33 @@ test "svg: a pixel is covered as much as it should, also with several edges in i
     try expect_alpha(128, "<path d='M0 .5h1' stroke='red' stroke-width='.5'/>");
     // A layer has its opacity once, over two boxes of half a pixel that cover three quarters.
     try expect_alpha(96, "<g opacity='.5'><path d='M0 0h.5v1H0z'/><path d='M0 0h.5v1H0z'/></g>");
+}
+
+test "svg: the color of a stop is the one around its gradient, not around what uses it" {
+    const shape = "<g color='blue'><path fill='url(#a)' d='M0 0h1v1H0z'/></g></svg>";
+    const stop = "<stop stop-color='currentColor'/></linearGradient></g></defs>";
+    const root = "<svg width='1' height='1' color='red'><defs>";
+    const red = [4]u8{ 255, 0, 0, 255 };
+    const lime = [4]u8{ 0, 255, 0, 255 };
+    const Case = struct { wanted: [4]u8, bytes: []const u8 };
+    for ([_]Case{
+        .{ .wanted = red, .bytes = root ++ "<g/><g><linearGradient id='a'>" ++ stop ++ shape },
+        .{
+            .wanted = lime,
+            .bytes = root ++ "<g color='lime'><linearGradient id='a'>" ++ stop ++ shape,
+        },
+        .{
+            .wanted = lime,
+            .bytes = root ++ "<g color='red'></g><g>" ++
+                "<linearGradient id='a' color='lime'>" ++ stop ++ shape,
+        },
+        // With the prefix that the file chose for what it points at.
+        .{
+            .wanted = lime,
+            .bytes = root ++ "<linearGradient id='a' x:href='#b'/><g color='lime'>" ++
+                "<linearGradient id='b'>" ++ stop ++ shape,
+        },
+    }) |case| try std.testing.expectEqual(case.wanted, try pixel_of(case.bytes));
 }
 
 test {
