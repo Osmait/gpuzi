@@ -10,6 +10,7 @@ const ClipboardMemory = @import("../clipboard.zig").ClipboardMemory;
 const EventQueue = @import("../event.zig").EventQueue;
 const Geometry = @import("../event.zig").Geometry;
 const Id = objc.Id;
+const InputMethod = @import("input_method.zig").InputMethod;
 const Layer = @import("../layer.zig").Layer;
 const MacClipboard = @import("clipboard.zig").MacClipboard;
 const Patience = @import("../sources.zig").Patience;
@@ -52,6 +53,7 @@ pub const MacWindow = struct {
     surfaces: [windows_max]?Surface = @splat(null),
     queue: *EventQueue,
     clipboard: ?MacClipboard = null,
+    input_method: InputMethod,
     /// The shape over what is under the pointer now.
     shape: stdx.PointerShape = .default,
     busy: ?Busy = null,
@@ -96,7 +98,12 @@ pub const MacWindow = struct {
         defer pool.end();
         const application = send(Id, objc.class("NSApplication"), "sharedApplication", .{}) orelse
             return error.DesktopMissing;
-        window.* = .{ .application = application, .queue = queue };
+        window.* = .{
+            .application = application,
+            .queue = queue,
+            .input_method = .{ .queue = queue },
+        };
+        repeat_held_keys();
         if (options.clipboard) |memory| {
             window.clipboard = .{ .queue = queue, .memory = memory };
         }
@@ -286,8 +293,12 @@ pub const MacWindow = struct {
     /// The frame was lost. The screen says when it wants another one all the same.
     pub fn commit(_: *MacWindow, _: u8) void {}
 
-    /// Input methods are not done yet.
-    pub fn tell_writing(_: *MacWindow, _: ?Writing) void {}
+    /// Whoever writes in the window with the focus. The system asks for it when a key arrives.
+    pub fn tell_writing(window: *MacWindow, writing: ?Writing) void {
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        window.input_method.tell(writing);
+    }
 
     pub fn tell_pointer(window: *MacWindow, shape: stdx.PointerShape) void {
         if (window.shape == shape) return;
@@ -333,6 +344,18 @@ fn create_delegate(window: *MacWindow) Id {
     return delegate;
 }
 
+/// The system would show accents to choose from over a key that is held, and then put one in the
+/// place of the letter before the caret, which it cannot do here. So the key repeats, as on Linux.
+/// Only for this program, and nothing of it is saved.
+fn repeat_held_keys() void {
+    const no = send(Id, objc.class("NSNumber"), "numberWithBool:", .{objc.bool_of(false)});
+    const usual = send(Id, objc.class("NSDictionary"), "dictionaryWithObject:forKey:", .{
+        no, objc.string("ApplePressAndHoldEnabled"),
+    });
+    const defaults = send(Id, objc.class("NSUserDefaults"), "standardUserDefaults", .{});
+    send(void, defaults, "registerDefaults:", .{usual});
+}
+
 /// AppKit would end the program right here. The app closes as when its first window is closed.
 fn should_terminate(delegate: Id, _: objc.Selector, _: Id) callconv(.c) usize {
     if (objc.owner_of(MacWindow, delegate)) |window| {
@@ -360,5 +383,7 @@ fn add_menu(application: Id, title: [*:0]const u8) void {
 }
 
 test {
+    _ = @import("input_method.zig");
+    _ = @import("input_method_test.zig");
     _ = @import("surface.zig");
 }

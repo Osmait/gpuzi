@@ -16,6 +16,7 @@ pub const Selector = *opaque {};
 pub const Bool = if (builtin.cpu.arch == .aarch64) bool else i8;
 const Method = *const fn () callconv(.c) void;
 const Variable = ?*opaque {};
+const Protocol = ?*opaque {};
 
 pub const Point = extern struct { x: f64, y: f64 };
 pub const Size = extern struct { width: f64, height: f64 };
@@ -29,6 +30,8 @@ extern fn objc_allocateClassPair(Class, [*:0]const u8, usize) callconv(.c) Class
 extern fn objc_registerClassPair(Class) callconv(.c) void;
 extern fn class_addMethod(Class, Selector, Method, [*:0]const u8) callconv(.c) Bool;
 extern fn class_addIvar(Class, [*:0]const u8, usize, u8, [*:0]const u8) callconv(.c) Bool;
+extern fn objc_getProtocol([*:0]const u8) callconv(.c) Protocol;
+extern fn class_addProtocol(Class, Protocol) callconv(.c) Bool;
 extern fn object_setInstanceVariable(Id, [*:0]const u8, ?*anyopaque) callconv(.c) Variable;
 extern fn object_getInstanceVariable(Id, [*:0]const u8, *?*anyopaque) callconv(.c) Variable;
 extern fn objc_autoreleasePoolPush() callconv(.c) ?*anyopaque;
@@ -146,6 +149,14 @@ pub fn define(name: [:0]const u8, parent: [:0]const u8, comptime methods: []cons
     }
     objc_registerClassPair(made);
     return made;
+}
+
+/// Says that a class of ours answers to all of a protocol. AppKit looks at it before it asks.
+pub fn conform(made: Class, name: [:0]const u8) void {
+    const protocol = objc_getProtocol(name);
+    assert(protocol != null);
+    // False when it was said before, which is as good.
+    _ = class_addProtocol(made, protocol);
 }
 
 /// Of an object of a class of ours. Null once what it is for is gone.

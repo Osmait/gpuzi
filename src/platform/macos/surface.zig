@@ -9,12 +9,14 @@ const Flags = keys.Flags;
 const Geometry = @import("../event.zig").Geometry;
 const Id = objc.Id;
 const Input = @import("../input.zig").Input;
+const InputMethod = @import("input_method.zig").InputMethod;
 const KeyPress = @import("../input.zig").KeyPress;
 const KeyText = @import("../input.zig").KeyText;
 const MacWindow = @import("window.zig").MacWindow;
 const Point = @import("../input.zig").Point;
 const Selector = objc.Selector;
 const cf = @import("core_foundation.zig");
+const input_method = @import("input_method.zig");
 const keys = @import("keys.zig");
 const now_ns = @import("../wayland.zig").now_ns;
 const objc = stdx.objc;
@@ -123,6 +125,7 @@ pub const Surface = struct {
         // It keeps the view, which would never go.
         send(void, surface.link, "invalidate", .{});
         objc.release(surface.link);
+        surface.owner.input_method.leave(surface.view);
         if (surface.view != null) objc.set_owner(surface.view, null);
         send(void, surface.object, "setDelegate:", .{@as(Id, null)});
         send(void, surface.object, "close", .{});
@@ -241,6 +244,7 @@ pub const Surface = struct {
     }
 
     fn focus_gained(surface: *Surface) void {
+        surface.owner.input_method.enter(surface.view);
         surface.push_input(.focus_gained);
         const flags = send(usize, objc.class("NSEvent"), "modifierFlags", .{});
         const held = @as(Flags, @bitCast(@as(u64, flags))).held();
@@ -248,26 +252,29 @@ pub const Surface = struct {
     }
 
     fn key_down(surface: *Surface, event: Id) void {
-        const code = send(c_ushort, event, "keyCode", .{});
-        const key = keys.key_of(code) orelse return;
+        const method = &surface.owner.input_method;
         const held = flags_of(event).held();
-        const shift: usize = if (held.shift) 1 << 17 else 0;
-        const none: usize = 0;
-        const apply = "charactersByApplyingModifiers:";
-        const alone = objc.bytes_of(send(Id, event, apply, .{none}));
-        const shifted = objc.bytes_of(send(Id, event, apply, .{shift}));
-        var text = keys.text_of(objc.bytes_of(send(Id, event, "characters", .{})), held);
-        const pressed: KeyPress = .{
-            .key = key,
-            .stroke = keys.stroke_of(code, alone, shifted, held),
-            // No key of a keyboard writes more than what fits.
-            .text = KeyText.take(&text),
+        // A key that gpuzi does not know may still change what is being composed.
+        var pressed = press_of(event) orelse {
+            if (method.wants(held)) _ = method.read_key(event, "");
+            return;
         };
+        if (method.wants(held)) {
+            const text = pressed.text;
+            switch (method.read_key(event, text.slice())) {
+                .whole => {},
+                .without_text => pressed.text = .{},
+                .none => return,
+            }
+        } else if (held.super) {
+            // A command ends what was being composed, as a click does.
+            method.end();
+        }
         if (objc.is_yes(send(objc.Bool, event, "isARepeat", .{}))) {
             return surface.push_input(.{ .key_repeated = pressed });
         }
         // It may have gone up where nobody told. The queue drops this when it is not held.
-        surface.push_input(.{ .key_released = key });
+        surface.push_input(.{ .key_released = pressed.key });
         surface.push_input(.{ .key_pressed = pressed });
     }
 
@@ -310,6 +317,25 @@ fn size_of(size: stdx.Size) objc.Size {
     return .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) };
 }
 
+/// What the key means without an input method. Null for one that no other keyboard has.
+fn press_of(event: Id) ?KeyPress {
+    const code = send(c_ushort, event, "keyCode", .{});
+    const key = keys.key_of(code) orelse return null;
+    const held = flags_of(event).held();
+    const shift: usize = if (held.shift) 1 << 17 else 0;
+    const none: usize = 0;
+    const apply = "charactersByApplyingModifiers:";
+    const alone = objc.bytes_of(send(Id, event, apply, .{none}));
+    const shifted = objc.bytes_of(send(Id, event, apply, .{shift}));
+    var text = keys.text_of(objc.bytes_of(send(Id, event, "characters", .{})), held);
+    return .{
+        .key = key,
+        .stroke = keys.stroke_of(code, alone, shifted, held),
+        // No key of a keyboard writes more than what fits.
+        .text = KeyText.take(&text),
+    };
+}
+
 fn flags_of(event: Id) Flags {
     return @bitCast(@as(u64, send(usize, event, "modifierFlags", .{})));
 }
@@ -350,7 +376,7 @@ pub fn cursor_of(shape: stdx.PointerShape) Id {
 /// The view, which is also who hears about the window.
 fn view_class() objc.Class {
     const on_event = "v@:@";
-    return objc.define("GpuziView", "NSView", &.{
+    const own = [_]objc.Added{
         .{ .name = "isFlipped", .types = "B@:", .function = @ptrCast(&says_yes) },
         .{ .name = "acceptsFirstResponder", .types = "B@:", .function = @ptrCast(&says_yes) },
         .{ .name = "mouseDown:", .types = on_event, .function = @ptrCast(&on_left_down) },
@@ -380,11 +406,21 @@ fn view_class() objc.Class {
         },
         .{ .name = "windowDidBecomeKey:", .types = on_event, .function = @ptrCast(&on_focus) },
         .{ .name = "windowDidResignKey:", .types = on_event, .function = @ptrCast(&on_blur) },
-    });
+    };
+    const all = own ++ input_method.MethodsOf(method_of).list;
+    const made = objc.define("GpuziView", "NSView", &all);
+    // Without it there is no input method for the view.
+    objc.conform(made, "NSTextInputClient");
+    return made;
 }
 
 fn surface_of(view: Id) ?*Surface {
     return objc.owner_of(Surface, view);
+}
+
+fn method_of(view: Id) ?*InputMethod {
+    const surface = surface_of(view) orelse return null;
+    return &surface.owner.input_method;
 }
 
 fn says_yes(_: Id, _: Selector) callconv(.c) objc.Bool {
@@ -487,7 +523,9 @@ fn on_focus(view: Id, _: Selector, _: Id) callconv(.c) void {
 
 /// The buttons that go up in another window are not told here.
 fn on_blur(view: Id, _: Selector, _: Id) callconv(.c) void {
-    if (surface_of(view)) |surface| surface.push_input(.focus_lost);
+    const surface = surface_of(view) orelse return;
+    surface.owner.input_method.leave(view);
+    surface.push_input(.focus_lost);
 }
 
 test "surface: pixels are the units by the scale of the screen, and never none" {
