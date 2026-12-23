@@ -52,3 +52,16 @@ One commit for each point, each with a test that was seen to fail without it.
 5. The end of the session with an app open, and the diagonal pointers.
 
 Left out: VoiceOver, menus that go out of the window, title bars of the app, dialogs, and dragging files.
+
+# Stage 3: what goes out of the window
+
+One commit for each point, each with tests that were seen to fail without it.
+
+1. What floats, in windows of its own: `src/platform/macos/popups.zig` and `src/gpu/metal/popups.zig`, behind what
+   `Loop` already asked of Wayland. `tests/macos/popup_check.zig` uses a menu in a real window.
+2. The desktop: `src/platform/macos/desktop.zig`, behind the same `Desktop`. `tests/macos/dialog_check.zig` opens two
+   real dialogs, which close by themselves.
+3. Dragging, in and out: `src/platform/macos/drag.zig`.
+
+Left out: notices, VoiceOver, title bars of the app, the fonts of the system with CoreText, loading code again, and a
+signed bundle.

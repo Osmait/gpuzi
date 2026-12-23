@@ -1,6 +1,6 @@
 # Where the port to macOS is
 
-**Stages 1 and 2 are finished, 2026-12-23.** It stops here, until the owner says how to go on.
+**Stages 1, 2 and 3 are finished, 2026-12-23.** It stops here, until the owner says how to go on.
 
 | Step of `PLAN.md` | State |
 | --- | --- |
@@ -19,9 +19,16 @@
 | 4. Dead keys and input methods | Done. "´" and "a" were seen in a real window. No Japanese nor Chinese was tried |
 | 5. The end of the session, and the diagonal pointers | Done. The session of the Mac was not closed to try it |
 
+| Point of stage 3 | State |
+| --- | --- |
+| 1. What floats leaves the window | Done, and used by a program in a real window |
+| 2. Dialogs, links, light or dark | Done. Two real dialogs were opened. No link was opened for real |
+| 2. Notices | Not done. The app is told that there are none. See decision 20 |
+| 3. Dragging, in and out | Done with calls of a program. **Nobody dragged anything with a hand yet** |
+
 ## For who comes next
 
-1. On Linux: `zig build ci` with this branch.
+1. On Linux: `zig build ci` with this branch. With stage 2 it passed whole.
 2. On the Mac: the list "To try by hand" in `REPORT.md`.
 3. Decide about the table of the public API in `REPORT.md`.
 

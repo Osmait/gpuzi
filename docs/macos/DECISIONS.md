@@ -98,3 +98,41 @@ It was asked for `should_terminate` to answer later. With `NSTerminateLater` App
 and ends the program as soon as it hears yes, so nothing after `App.run` would happen, such as saving. Instead, the
 event of the system is suspended with `NSAppleEventManager` and goes on when the window ends. For whoever asked it is
 the same: no answer until the app closed.
+
+## 17. What floats is a panel without a border, child of its window
+
+It never gets the keys, and a press in it does not bring the app to the front. The system moves it with its window.
+It stays inside of `visibleFrame`, which leaves out the Dock and the bar of menus. If the system gives no window, it
+is drawn inside of the first one, as before. A press in the title bar closes what floats, because the app hears it as
+a press elsewhere.
+
+## 18. The dialogs of files are sheets, and the books are the ones of `Desktop`
+
+`MacDesktop` keeps a `Desktop` without a bus, so the order and the limits of the answers are the same code. Three
+things are of a Mac:
+
+- An `NSOpenPanel` has no list to choose one filter from, so all of them count together. Capitals do not matter.
+- When saving, the filters do nothing: every file is shown.
+- When a dialog ends, the window is asked to take the keys again. AppKit did not give them back by itself.
+
+## 19. Links: a whole text with a scheme, and never a file
+
+As the portals of Linux. `file:` is refused: a link that came from somewhere else could open a program.
+
+## 20. There are no notices
+
+`UNUserNotificationCenter` needs a bundle and a permission of the person. Neither was there to try it, and code that
+nobody saw working would be a promise. The app hears that its notice closed, as on a Linux without notices. That is
+so with a bundle too.
+
+## 21. A drag is always a copy, and the app answers inside of the call
+
+AppKit wants to know at once what would become of what is over the window, so the app has a turn inside of
+`draggingEntered:` and `draggingUpdated:`. What arrives goes through the same list of links as on Linux, to have the
+same limits. The system may give the accents of the name of a file apart from their letters: it is the same file, and
+other bytes.
+
+## 22. The pasteboards of the tests have the number of their process
+
+`pasteboardWithUniqueName` makes its names of the time. Two tests that started together got the same one, and failed
+some times. It was so since stage 2, and was seen in stage 3.

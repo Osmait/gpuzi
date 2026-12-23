@@ -5,6 +5,40 @@
 **gpuzi draws, hears and closes on a Mac, and no public name had to change.** The same `examples/basket.zig` is
 for both systems, and `examples/counter.zig`, which was written for Linux, runs without touching a line.
 
+## Stage 3: what goes out of the window
+
+| What | How it was seen |
+| --- | --- |
+| Menus leave the window, follow it, and stay on the screen | Tests, and `popup-check` in a real window: a menu larger than the window, one inside of another, choosing with a click |
+| They close with escape, with a press elsewhere and when the app hides | `popup-check` |
+| Dialogs to open, to save and for folders, as a sheet | Tests of what would be asked, and `dialog-check` with one that is cancelled and one that saves |
+| The keys go back to the window after a dialog | `dialog-check`. Before, they did not |
+| Links, with the rules of Linux | A test looks at what the system would get. **None was opened for real** |
+| Light or dark, at the start and when it changes | A test changes it for its own program only |
+| Files and texts from other programs, and out to them | Tests that call the views as the system does, with a pasteboard of their own. **Nobody dragged with a hand** |
+
+Each part was taken away, one by one, and a test failed each time. **No public name changed.**
+
+Notices are not done, and the app is told that there are none: decision 20.
+
+### To try by hand
+
+`zig build guide-menus` has menus, `zig build guide-files` dialogs and a link, `zig build guide-colors` the colors,
+and `zig build shelf` dragging in and out.
+
+1. **Menus.** Put the window next to an edge, and next to the Dock, and open one: it is whole. The wheel and the
+   pointer work in it. Move the window, go to another program, open Mission Control. With two screens, on both.
+2. **Dialogs.** Open one or more files, a folder, and save, and cancel each one. With filters, the other files are
+   gray. Saving over a file asks first.
+3. **A link.** It opens in the browser.
+4. **Light and dark.** Change it in the settings with the app open, also with "Increase contrast" on. A program
+   cannot make those of more contrast, so no test has them.
+5. **Drag in**, with `shelf`. From Finder one file and several. The pointer shows the plus only where the app takes
+   them. Leave without letting go, and press escape.
+6. **Drag out**, with `shelf` and a file that has a copy. To Finder it makes a copy, and the first one stays. Then the
+   app still hears clicks.
+7. **Texts that are dragged** have no example yet, on any system: `shelf` only takes files. They only have tests.
+
 ## Stage 2: to write as on a Mac
 
 | What | How it was seen |
@@ -91,12 +125,12 @@ Its last version passed 12 times in a row with the processor busy.
 
 ## The checks of gpuzi on a Mac
 
-`zig build ci` was run whole on the Mac. It cannot pass there, but almost all of it does: 4 steps fail, and each
+`zig build ci` was run whole on the Mac, the last time at the end of stage 3. It cannot pass there, but almost all of it does: 4 steps fail, and each
 one is about something that a Mac does not have, or that this stage leaves out.
 
 | Step | Why it fails on a Mac |
 | --- | --- |
-| `portals-check` | The dialogs, notices and links of Linux, by D-Bus |
+| `portals-check` | It plays the other end of the D-Bus of Linux |
 | `accessibility-check` | AT-SPI, by D-Bus |
 | `reload-check` | Loading code again is not done |
 | `api` | One line: the type of `App.Vulkan.loader`. All the rest of the public API is the same |
@@ -122,8 +156,8 @@ text area against its model; the guide, the gallery, the chat, the notes and the
 
 ## What was not tried
 
-- `zig build ci` on Linux with stage 2. **It is the first thing to do there.** With stage 1, the session on Linux said
-  that the API, the style, the images, the guide, the windows, the dialogs and the accessibility pass.
+- `zig build ci` on Linux with stage 3. **It is the first thing to do there.** With stage 2, the session on Linux said
+  that it passed whole.
 - Pulling from an edge of the window with the mouse. The code for it is there (`while_busy`), and it only ran for
   the sizes that AeroSpace and the check asked for, which arrive in another way.
 - A trackpad, a screen that is not Retina, two screens, going from one to another, full screen, and minimizing.
@@ -138,11 +172,9 @@ Sizes: *small* is one file and its test, *medium* is a few files, *large* is a s
 | What | Today | What it would take | Size |
 | --- | --- | --- | --- |
 | VoiceOver | Hears only the window | Objects of `NSAccessibility` made from `Reading`, which already has all that they need. The AT-SPI side shows how to say what changed | Large |
-| Popups | What floats is cut by the edge of the window | A window without a border for each one, child of the first, with its own layer. `Loop` already knows windows with popups | Medium |
 | Title bars of the app | The system always draws its own, also when the app asks for `.app` | `fullSizeContentView`, a transparent bar, and room for the three buttons at the left. `move` is `performWindowDragWithEvent:` | Medium |
 | System fonts | "sans" is Helvetica Neue. San Francisco is not used, and Chinese gets another font, because PingFang has only outlines that FreeType cannot read (`hvgl`) | To draw those two, the letters have to come from CoreText instead of FreeType, for these fonts only | Medium |
-| Dragging files and texts | Nothing | `NSDraggingDestination` in the view, and `NSDraggingSource` | Medium |
-| Dialogs of files, links, notices, light or dark | They go by D-Bus, so they answer that there is none | `NSOpenPanel`, `NSWorkspace`, `UNUserNotificationCenter` (needs a bundle), `effectiveAppearance`. Behind the same `Desktop` | Medium |
+| Notices | The app is told that there are none | A bundle, the permission of the person, and `UNUserNotificationCenter`. Behind the same `Desktop` | Small, after the bundle |
 | Code that loads again while the app runs | Refused, and says so | The app is opened from a file without a name, which a Mac does not have. A copy with a name of its own | Small |
 | An app to give to others | A program for the terminal | A bundle with `Info.plist` and an icon, signed | Small |
 
@@ -197,6 +229,8 @@ zig build basket                   # The example. It closes with its button, or 
 zig build counter                  # The one that already existed.
 zig build window-check -- /tmp     # Uses the example by itself, some seconds. It takes the focus.
 zig build text-check               # Writes in a field by itself, some seconds. It takes the focus too.
+zig build popup-check -- /tmp      # Opens a menu that is larger than its window, and uses it.
+zig build dialog-check -- /tmp     # Opens two dialogs of files and closes them. It writes nothing.
 zig build golden -- check tests/golden
 ```
 
