@@ -12,6 +12,12 @@ const TextArea = elements.TextArea;
 const Ui = @import("ui.zig").Ui;
 const field_test = @import("field_test.zig");
 const key = field_test.key;
+const is_mac = @import("builtin").os.tag.isDarwin();
+/// Each system goes to the edges of all of a text with other keys.
+const text_start = if (is_mac) key("super+up") else key("ctrl+home");
+const select_word_left = if (is_mac) key("alt+shift+left") else key("ctrl+shift+left");
+const text_end = if (is_mac) key("super+down") else key("ctrl+end");
+const select_text_end = if (is_mac) key("super+shift+down") else key("ctrl+shift+end");
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
 const expect_text = std.testing.expectEqualStrings;
@@ -53,14 +59,14 @@ fn shouted(bytes: []const u8, room: []core.Text.Part) []const core.Text.Part {
 
 const red: scene.Color = .{ .red = 255, .green = 0, .blue = 0 };
 
-const Case = struct {
+pub const Case = struct {
     ui: Ui,
     app: HeadlessApp,
     page: core.Entity(Page),
     area: core.Entity(TextArea),
     letters: *core.PlainText,
 
-    fn init() !Case {
+    pub fn init() !Case {
         const allocator = std.testing.allocator;
         var ui: Ui = try .init(allocator, .{
             .entities = &.{ .of(Page, 1), .of(TextArea, 1) },
@@ -95,14 +101,14 @@ const Case = struct {
         return .{ .ui = ui, .app = app, .page = page, .area = area, .letters = letters };
     }
 
-    fn deinit(case: *Case) void {
+    pub fn deinit(case: *Case) void {
         const allocator = std.testing.allocator;
         case.app.deinit(allocator);
         case.ui.deinit(allocator);
         allocator.destroy(case.letters);
     }
 
-    fn run(case: *Case, events: []const platform.Input) !void {
+    pub fn run(case: *Case, events: []const platform.Input) !void {
         var script: [256]platform.Moment = undefined;
         const start_ns = case.app.queue.time_last_ns + std.time.ns_per_s;
         for (&script, 1..) |*moment, number| {
@@ -118,7 +124,7 @@ const Case = struct {
         try case.app.run(case.ui.view(), script[0 .. 6 + 3 * events.len]);
     }
 
-    fn type_text(case: *Case, comptime written: []const u8) !void {
+    pub fn type_text(case: *Case, comptime written: []const u8) !void {
         var events: [64]platform.Input = undefined;
         for (written, 0..) |letter, index| {
             events[index] = if (letter == '\n') key("enter") else .{ .key_pressed = .{
@@ -135,7 +141,7 @@ const Case = struct {
         try lease.value.surround(&lease.context, mark);
     }
 
-    fn editor(case: *const Case) *const elements.Editor {
+    pub fn editor(case: *const Case) *const elements.Editor {
         return &case.ui.store.read(case.area).?.data.editor;
     }
 
@@ -145,7 +151,7 @@ const Case = struct {
     }
 };
 
-test "area: enter starts a line, ctrl+enter submits, and home and end stay in their line" {
+test "area: enter starts a line, primary+enter submits, and home and end stay in their line" {
     var case: Case = try .init();
     defer case.deinit();
     try case.type_text("ab\ncd");
@@ -153,9 +159,9 @@ test "area: enter starts a line, ctrl+enter submits, and home and end stay in th
     try expect_equal(0, case.ui.store.read(case.page).?.state.submitted);
     try case.run(&.{ key("home"), key("shift+end") });
     try expect_text("cd", case.editor().selected());
-    try case.run(&.{ key("ctrl+home"), key("ctrl+shift+end") });
+    try case.run(&.{ text_start, select_text_end });
     try expect_text("ab\ncd", case.editor().selected());
-    try case.run(&.{key("ctrl+enter")});
+    try case.run(&.{key("primary+enter")});
     try expect_equal(1, case.ui.store.read(case.page).?.state.submitted);
 }
 
@@ -181,7 +187,7 @@ test "area: rows that wrap scroll to show the caret, and the wheel may take it a
     // Ten letters fit in a row, so this is five rows, two more than are seen.
     try case.type_text("aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj");
     try expect_equal(20, case.scrolled());
-    try case.run(&.{key("ctrl+home")});
+    try case.run(&.{text_start});
     try expect_equal(0, case.scrolled());
     try case.run(&.{ key("down"), key("down"), key("down") });
     try expect_equal(10, case.scrolled());
@@ -236,7 +242,7 @@ test "area: a mark goes around what is selected, and away when it is there" {
     var case: Case = try .init();
     defer case.deinit();
     try case.type_text("one two");
-    try case.run(&.{key("ctrl+shift+left")});
+    try case.run(&.{select_word_left});
     const Step = struct { mark: []const u8, text: []const u8 };
     for ([_]Step{
         .{ .mark = "**", .text = "one **two**" },
@@ -252,7 +258,7 @@ test "area: a mark goes around what is selected, and away when it is there" {
     try case.run(&.{ key("primary+z"), key("primary+z") });
     try expect_text("one **_two_**", case.editor().bytes());
     // Without anything selected, the cursor stays between both.
-    try case.run(&.{key("ctrl+end")});
+    try case.run(&.{text_end});
     try case.surround("`");
     try case.type_text("x");
     try expect_text("one **_two_**`x`", case.editor().bytes());

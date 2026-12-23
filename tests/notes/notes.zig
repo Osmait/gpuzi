@@ -10,6 +10,10 @@ const files = @import("test_fonts");
 const view = @import("notes_view");
 const Stage = @import("stage").Stage(view.Notes);
 
+/// Each system goes by words with another key.
+const is_mac = @import("builtin").os.tag.isDarwin();
+const select_word_left = if (is_mac) "alt+shift+left" else "ctrl+shift+left";
+
 const given: []const []const u8 = &.{
     "# First\none two three",
     "Second\nwith **bold** words",
@@ -83,7 +87,7 @@ fn keyboard_only(gpa: std.mem.Allocator) !void {
     try stage.keys(&.{"ctrl+t"});
     try stage.keys(&.{ "end", "enter" });
     try stage.type_text("very good");
-    try stage.keys(&.{ "ctrl+shift+left", "ctrl+b" });
+    try stage.keys(&.{ select_word_left, "ctrl+b" });
     try expect_note(&stage, "# My day\nvery **good**");
     try stage.keys(&.{"ctrl+b"});
     try expect_note(&stage, "# My day\nvery good");

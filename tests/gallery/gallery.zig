@@ -56,11 +56,11 @@ fn keyboard_only(gpa: std.mem.Allocator) !void {
     try stage.type_text("one");
     try stage.keys(&.{"enter"});
     try stage.type_text("two");
-    try stage.keys(&.{ "up", "end", "shift+down", "ctrl+enter" });
+    try stage.keys(&.{ "up", "end", "shift+down", "primary+enter" });
     const notes = stage.read(s.area);
     try expect(std.mem.eql(u8, notes.text(), "one\ntwo"), "enter starts a line in the area");
     try expect(std.mem.eql(u8, notes.data.editor.selected(), "\ntwo"), "up and down move in it");
-    try expect(stage.state().submitted == 2, "ctrl+enter sends the area");
+    try expect(stage.state().submitted == 2, "primary+enter sends the area");
     // And back, through all of them.
     try stage.keys(&.{ "shift+tab", "shift+tab", "shift+tab", "shift+tab" });
     try expect(stage.has_focus(s.radio.view(), gpuzi.controls_key), "shift+tab goes back");

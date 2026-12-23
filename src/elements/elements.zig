@@ -29,13 +29,22 @@ pub const Theme = @import("controls.zig").Theme;
 pub const TitleBar = @import("title_bar.zig").TitleBar;
 pub const control_shortcuts = @import("controls.zig").shortcuts;
 pub const controls_key = @import("controls.zig").key;
-pub const area_shortcuts = @import("text_field.zig").area_shortcuts;
-pub const text_shortcuts = @import("text_field.zig").shortcuts;
+pub const area_shortcuts = usual_keys.area_shortcuts;
+pub const text_shortcuts = usual_keys.text_shortcuts;
+/// For the checks, which use both tables in every system.
+pub const mac_keys = @import("mac_keys.zig");
+
+/// The one place that chooses the keys that write by the system.
+const usual_keys = if (@import("builtin").os.tag.isDarwin()) mac_keys else struct {
+    const area_shortcuts = @import("text_field.zig").area_shortcuts;
+    const text_shortcuts = @import("text_field.zig").shortcuts;
+};
 
 test {
     _ = @import("controls.zig");
     _ = @import("editor.zig");
     _ = @import("line.zig");
+    _ = @import("mac_keys.zig");
     _ = @import("menus.zig");
     _ = @import("text_field.zig");
     _ = @import("text_selection.zig");

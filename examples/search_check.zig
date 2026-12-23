@@ -7,6 +7,10 @@ const search_zig = @import("search.zig");
 const Search = search_zig.Search;
 const Tool = search_zig.Tool;
 
+/// Each system deletes a word with another key.
+const is_mac = @import("builtin").os.tag.isDarwin();
+const delete_word = if (is_mac) stroke("alt+backspace") else stroke("ctrl+backspace");
+
 const Desk = struct {
     tool: *Tool,
     app: gpuzi.testing.HeadlessApp,
@@ -116,7 +120,7 @@ pub fn check(init: std.process.Init, font_path: []const u8) !void {
     // Correcting what was written, also when nothing matches.
     try desk.write("zzz");
     try desk.expect(0, 0);
-    try desk.press(&.{ stroke("down"), stroke("enter"), stroke("ctrl+backspace") });
+    try desk.press(&.{ stroke("down"), stroke("enter"), delete_word });
     try desk.expect(search_zig.records_count, 0);
     if (desk.state().state.opened != opened) return error.OpenedNothing;
     try check_replay(init, font);

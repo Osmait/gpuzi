@@ -845,6 +845,8 @@ gpuzi.TextAction: enum
   .delete_right
   .delete_word_left
   .delete_word_right
+  .delete_start
+  .delete_end
   .copy
   .cut
   .paste

@@ -13,6 +13,10 @@ const runtime = @import("runtime");
 const stdx = @import("stdx");
 const assert = stdx.assert;
 
+/// Each system has its own keys for these.
+const is_mac = @import("builtin").os.tag.isDarwin();
+const redo = if (is_mac) "super+shift+z" else "ctrl+y";
+
 const columns = 10;
 const rows_seen = 3;
 const letter_width = 5;
@@ -75,8 +79,8 @@ const Action = enum {
             .down => "down",
             .select_up => "shift+up",
             .select_down => "shift+down",
-            .text_start => "ctrl+home",
-            .text_end => "ctrl+end",
+            .text_start => if (is_mac) "super+up" else "ctrl+home",
+            .text_end => if (is_mac) "super+down" else "ctrl+end",
             .select_all => "primary+a",
         };
     }
@@ -330,7 +334,7 @@ const Case = struct {
                 time_ns += std.time.ns_per_ms;
             } else if (count > 1) script[count - 1].and_next = true;
             const strokes: []const []const u8 = switch (action) {
-                .undo_redo => &.{ "primary+z", "ctrl+y" },
+                .undo_redo => &.{ "primary+z", redo },
                 else => &.{""},
             };
             for (strokes) |stroke| {

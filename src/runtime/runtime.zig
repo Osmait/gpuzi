@@ -418,6 +418,7 @@ test {
     _ = @import("headless_app.zig");
     _ = @import("loop.zig");
     _ = @import("area_test.zig");
+    _ = @import("text_keys_test.zig");
     _ = @import("controls_test.zig");
     _ = @import("drawings_test.zig");
     _ = @import("drop_test.zig");

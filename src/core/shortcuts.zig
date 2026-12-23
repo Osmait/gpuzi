@@ -33,6 +33,8 @@ pub fn group_of(comptime Actions: type) u64 {
 }
 
 fn check(comptime Actions: type) void {
+    // Whoever answers to all of them asks this once for each one.
+    @setEvalBranchQuota(1_000 + 8 * actions_max * actions_max);
     const name = @typeName(Actions);
     const info = switch (@typeInfo(Actions)) {
         .@"enum" => |info| info,
