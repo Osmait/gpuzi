@@ -301,4 +301,5 @@ test {
     _ = isolation;
     _ = simulation;
     _ = @import("shrink.zig");
+    _ = @import("text_model.zig");
 }

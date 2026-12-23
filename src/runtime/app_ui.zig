@@ -95,6 +95,13 @@ pub const Ui = struct {
         ui.inner.hear_time(handler);
     }
 
+    /// `handler` is told whether the person prefers dark or light: when that changes, and at the
+    /// start if the desktop says it. For what keeps colors, such as a `TextField`. A view that only
+    /// paints with them reads `Context.color_scheme` instead. It needs `Options.sources.desktop`.
+    pub fn hear_color_scheme(ui: *Ui, handler: core.HandlerOf(core.ColorScheme)) void {
+        ui.inner.hear_color_scheme(handler);
+    }
+
     /// Those of `Options.sources.channels`, for a view that opens and closes them. They stay where
     /// they are while the interface does.
     pub fn channels(ui: *Ui) *platform.Channels {
@@ -118,3 +125,20 @@ pub const Ui = struct {
         return ui.inner.view();
     }
 };
+
+test "ui: what the inner one offers is offered to apps, or is said here to be of the runtime" {
+    const kept_inside = [_][]const u8{
+        "close_floats", "frame_of",   "here",       "hold_nothing", "let_go",
+        "move_held",    "press_left", "takes_hold",
+    };
+    inline for (comptime std.meta.declarations(InnerUi)) |name| {
+        const is_function = @typeInfo(@TypeOf(@field(InnerUi, name))) == .@"fn";
+        const is_inside = for (kept_inside) |one| {
+            if (std.mem.eql(u8, one, name)) break true;
+        } else false;
+        if (is_function and !is_inside and !@hasDecl(Ui, name)) {
+            std.debug.print("`Ui.{s}` is not for apps yet\n", .{name});
+            return error.NotOffered;
+        }
+    }
+}

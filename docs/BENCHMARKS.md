@@ -104,7 +104,61 @@ scrolling, a new size and values that change by themselves.
 | At rest, memory (MB) | 82 | 88 | **52** | 217 | 123 | 123 |
 | Start, to the first full frame | 172 | 157 | **144** | 199 | 241 | 241 |
 
+## Again, with a newer gpuzi
+
+The evening of the same day, only gpuzi (`e5dbb67`) and the same zui: two rounds in turns, no pass repeated, and
+other programs with at most 0.26 of a core. Between both versions, the memory of the lists is not written before
+it is used ([ADR 0072](adr/0072-a-limit-costs-nothing-until-it-is-used.md)), the pipeline is made in a thread
+([ADR 0073](adr/0073-the-pipeline-is-made-while-the-first-view-is-drawn.md)), and the orders for the GPU and the
+shapes are kept from one frame to the next.
+
+The app, 3,000 rows:
+
+| Step | gpuzi before | gpuzi | zui |
+| --- | ---: | ---: | ---: |
+| Mouse over a row | 0.20 | **0.15** | 0.20 |
+| Mouse over the menu | 0.22 | 0.18 | **0.17** |
+| Sort | 1.29 | **1.19** | 2.05 |
+| Filter | 1.12 | **1.04** | 3.45 |
+| Chart switch | 0.25 | 0.21 | 0.22 |
+| Export menu | 0.27 | 0.21 | **0.15** |
+| A key | 0.31 | 0.26 | **0.20** |
+| Search | 0.96 | **0.91** | 1.60 |
+| To the messages | 0.64 | **0.52** | 2.71 |
+| To the orders | 0.48 | **0.54** | 2.70 |
+| Scroll, CPU per frame | 0.19 | 0.16 | **0.13** |
+| Wheel, CPU per frame | 0.25 | 0.22 | **0.20** |
+| Fling, CPU per frame | 0.19 | 0.16 | **0.14** |
+| Live values, CPU per frame | 0.15 | 0.11 | 0.12 |
+| New size | 1.94 | **1.94** | 3.24 |
+| New size, on the messages | 2.91 | **2.99** | 4.10 |
+| At rest, CPU ms per second | 0.04 | 0.04 | 0.04 |
+| At rest, memory (MB) | 149 | 132 | **105** |
+| Start, to the first full frame | 213 | 210 | **167** |
+
+The list, 1,000,000 rows and 10,000 rows:
+
+| Step | gpuzi, 1M | zui, 1M | gpuzi, 10k | zui, 10k |
+| --- | ---: | ---: | ---: | ---: |
+| Mouse over a row | 0.17 | 0.17 | 0.17 | 0.17 |
+| Sort | **0.48** | 2.72 | 0.47 | **0.32** |
+| Scroll, CPU per frame | 0.15 | 0.15 | 0.15 | 0.15 |
+| Wheel, CPU per frame | 0.22 | 0.22 | 0.21 | 0.23 |
+| Fling, CPU per frame | 0.16 | 0.15 | 0.16 | 0.15 |
+| At rest, CPU ms per second | 0.05 | 0.04 | 0.05 | 0.04 |
+| At rest, memory (MB) | 92 | 99 | 87 | 91 |
+| Start, to the first full frame | 209 | **157** | 171 | **151** |
+
+- **In the lists the small steps are even now.** Differences of 0.01 or 0.02 ms are what two rounds differ by.
+- **In the app zui still wins** a key and the export menu by 0.06 ms, scrolling by 0.02 to 0.03, the memory
+  by 27 MB and the start by 42 ms.
+- **The start is almost the same as before.** Making the pipeline in a thread gave 38 ms on a busy computer, and
+  gives about 4 on a quiet one.
+- **The lists need 5 MB more than before,** and going to the orders takes 0.06 ms more.
+
 ## What they say
+
+This is about the first tables, with the six apps.
 
 - **With thousands of elements, gpuzi and zui are alone.** What takes them 0.2 to 4 ms takes 6 to 62 ms in
   dvui and gooey, and 100 to 316 ms in most steps of GPUI.

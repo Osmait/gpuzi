@@ -24,6 +24,8 @@ Closes: nothing.
   and the median from 368 to 305.
 - These times are from a busy computer, so they say how the parts compare and not how long a start takes.
   The official time comes from gui-bench.
+- **The official time is almost the same:** 210 ms, and 213 before. On a quiet computer the thread saves about
+  4 ms. It stays, because it helps when the computer is busy.
 
 ## What did not help
 

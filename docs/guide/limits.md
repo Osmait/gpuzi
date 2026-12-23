@@ -33,6 +33,8 @@ To know how much your app uses, open the inspector with Ctrl+Shift+I and press M
 All of it is reserved at the start, and most of it is not used yet. With an allocator that asks the system for
 large pieces, such as `std.heap.page_allocator`, a system that always gives pages of 2 MB counts 2 MB from the
 first byte that is written in each piece. If the memory of your app looks too high, look there first.
+The system may also join small pages into large ones some seconds later, whatever the allocator. A program that
+does not want that says it at its start, with `prctl` and `PR_SET_THP_DISABLE`.
 
 ## When one is not enough
 

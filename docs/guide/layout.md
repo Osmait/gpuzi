@@ -256,6 +256,8 @@ for (messages, 0..) |message, index| {
 
 - A double press selects a word, a triple one all of the text, and shift goes on from where it started.
 - What is selected stays inside of one text.
+- The tag has to name the same text later. When messages can come before the others, an index does not: use
+  something of the message itself. Keep its bytes too, because it may be copied after it was scrolled away.
 - `ctrl+c` goes to what has the focus. Here it is the box around the messages, with `takes_focus` and
   `.answers = context.answers(gpuzi.TextAction, &.{.copy}, .act)`.
 - Each text with `on_point` takes one of `limits.keys`.

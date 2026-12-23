@@ -12,8 +12,8 @@ maintainer, with `zig build measure-long` for the first two.
 | A photo with round corners, memory | Four more pieces at most in each side of the atlas, and no pixels more | 0 B | 0 B | Not measured apart |
 | A photo with a profile, time | Three tables and nine products for each pixel, 2 ns: 1600 x 1200 | 4 ms | 20 ms, when it is loaded | 4.1 ms, and 0.03 ms to read the profile |
 | A photo with a profile, memory | It uses the room where the file is read | 0 B | 0 B | 0 B. The room for a PNG is 96 KiB or more |
-| The app of S6, memory | 149 MB in the table, and 17 MB were lists that nobody used yet | 132 MB | 149 MB, and no step slower | 126 MB in one round (ADR 0072). A letter took 0.38 ms and not 0.31, so it is measured again |
-| The app of S6, start | The pipeline while the first view is drawn: 45 ms and 34 ms at once | 178 ms | 213 ms, what the table has | Not official yet: 38 ms less in the best start, on a busy computer (ADR 0073) |
+| The app of S6, memory | 149 MB in the table, and 17 MB were lists that nobody used yet | 132 MB | 149 MB, and no step slower | 132 MB in two rounds (ADR 0072). A letter takes 0.26 ms |
+| The app of S6, start | The pipeline while the first view is drawn: 45 ms and 34 ms at once | 178 ms | 213 ms, what the table has | 210 ms: the 178 are not reached. The 38 ms less were on a busy computer (ADR 0073) |
 | A light in the side bar of the app of S6, CPU | The window is written once and not counted before: 29 µs less | 57 µs | 86 µs, what it took on a busy computer | 29 µs, and 44 before in the same turns (ADR 0074) |
 | Telling the driver what a frame draws, CPU | Recorded once for each slot and image: 0 µs, and up to 5 µs more to send it | 5 µs | 25.7 µs with the mouse and 16.3 µs in a scroll, before | 0.2 µs and 0.1 µs, and 1.7 µs more to send it with the mouse (ADR 0076) |
 | Turning into pixels what did not change, CPU | It is compared and copied, and no letter is looked for: 640 shapes at 64 B | 12 µs in a letter | 45 µs, what it took | 15 µs in a letter and 8 µs with the mouse over a row (ADR 0077) |

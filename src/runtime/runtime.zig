@@ -368,6 +368,7 @@ pub const App = struct {
 };
 
 test {
+    _ = @import("app_ui.zig");
     _ = @import("atspi/answers.zig");
     _ = @import("atspi/field_text.zig");
     _ = @import("atspi/names.zig");

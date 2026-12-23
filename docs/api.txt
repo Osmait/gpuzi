@@ -107,6 +107,7 @@ gpuzi.Ui: struct, used through its functions
   fn hear_closed(*Ui, u8, Handler) void
   fn listen(*Ui, u8, HandlerOf(ChannelNews)) void
   fn hear_time(*Ui, HandlerOf(u64)) void
+  fn hear_color_scheme(*Ui, HandlerOf(ColorScheme)) void
   fn channels(*Ui) *Channels
   fn open_channel_pair(*Ui, u8, Framing) ?i32
   fn reading(*Ui, u8) ?Reading

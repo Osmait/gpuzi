@@ -185,10 +185,23 @@ or write the file: that is for your program.
 
 `context.color_scheme()` says what the person prefers, and a view that reads it is described again when that
 changes. That is enough for what paints with those colors. A `TextField` keeps its colors in its options, so
-somebody has to give it the new ones. `ui.hear_color_scheme(page.on(.recolor))` runs a function that takes a
-`gpuzi.ColorScheme`, at the start if the desktop says it and each time that it changes. There you lease the
-field and change `data.options`. Both need `.sources = .{ .desktop = .{ .name = "…" } }` in the options of the
-`Ui`: without it, `color_scheme` is always `.unknown`.
+somebody has to give it the new ones. `ui.hear_color_scheme(page.on(.recolor))` tells it at the start, if the
+desktop says it, and each time that it changes. This is from [colors.zig](../../examples/guide/colors.zig):
+
+<!-- from examples/guide/colors.zig -->
+```zig
+pub fn recolor(page: *Page, context: *Context, scheme: gpuzi.ColorScheme) void {
+    var field = context.lease(page.state.field) orelse return;
+    defer field.release();
+    const letters = if (scheme == .light) dark else light;
+    field.value.data.options.text.color = letters;
+    field.value.data.options.caret_color = letters;
+    field.context.notify();
+}
+```
+
+Both need `.sources = .{ .desktop = .{ .name = "…" } }` in the options of the `Ui`. Without it `color_scheme` is
+always `.unknown`, and `hear_color_scheme` stops the program.
 
 ## The clipboard
 
