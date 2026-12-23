@@ -65,6 +65,7 @@ pub const Surface = struct {
     /// A click with control is one of the right button, until it goes up.
     left_is_right: bool = false,
     popups: MacPopups = .{},
+    name_bytes: [20]u8 = undefined,
     /// Where the first of the buttons that are down was pressed, until all of them are up: the
     /// popup, or null for the window itself.
     pressed_in: ?u8 = null,
@@ -133,6 +134,9 @@ pub const Surface = struct {
         objc.release(surface.link);
         surface.owner.input_method.leave(surface.view);
         surface.popups.deinit(surface.object);
+        if (send(Id, surface.object, "attachedSheet", .{})) |sheet| {
+            send(void, surface.object, "endSheet:", .{sheet});
+        }
         if (surface.view != null) objc.set_owner(surface.view, null);
         send(void, surface.object, "setDelegate:", .{@as(Id, null)});
         send(void, surface.object, "close", .{});
@@ -213,6 +217,12 @@ pub const Surface = struct {
 
     fn push_input(surface: *Surface, input: Input) void {
         surface.push(.{ .input = input });
+    }
+
+    /// The number that the system has for it, which is how a dialog finds it.
+    pub fn name(surface: *Surface) []const u8 {
+        const number = send(isize, surface.object, "windowNumber", .{});
+        return std.fmt.bufPrint(&surface.name_bytes, "{d}", .{number}) catch unreachable;
     }
 
     /// What the popups are placed against.

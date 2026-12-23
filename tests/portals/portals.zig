@@ -114,7 +114,10 @@ const Case = struct {
             .size = .{ .width = 100, .height = 100 },
         });
         case.stage = .{ .ui = ui, .app = app, .root = root };
-        try case.desk.greet(&case.stage.ui.inner.sources.desktop.?);
+        const desktop = &case.stage.ui.inner.sources.desktop.?;
+        // The one of a Mac has the one of the bus inside.
+        const has_books = @hasField(@TypeOf(desktop.*), "books");
+        try case.desk.greet(if (has_books) &desktop.books else desktop);
         // The first frame, and the first question.
         try case.stage.run(&.{});
         try case.desk.listen();

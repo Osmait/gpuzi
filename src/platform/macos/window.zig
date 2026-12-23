@@ -296,20 +296,7 @@ pub const MacWindow = struct {
     /// Ends the wait, which otherwise only ends with an event of AppKit.
     pub fn wake(window: *MacWindow) void {
         if (!window.is_waiting or window.is_woken) return;
-        const event = send(
-            Id,
-            objc.class("NSEvent"),
-            "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:" ++
-                "subtype:data1:data2:",
-            .{
-                type_of_wake,    @as(objc.Point, .{ .x = 0, .y = 0 }),
-                @as(usize, 0),   @as(f64, 0),
-                @as(isize, 0),   @as(Id, null),
-                @as(c_short, 0), @as(isize, 0),
-                @as(isize, 0),
-            },
-        );
-        send(void, window.application, "postEvent:atStart:", .{ event, objc.bool_of(true) });
+        post_wake(window.application);
         window.is_woken = true;
     }
 
@@ -382,11 +369,31 @@ pub const MacWindow = struct {
         surface.control(command);
     }
 
-    /// Dialogs of other programs are not put over a window by its name on a Mac.
-    pub fn name_of(_: *const MacWindow, _: u8) []const u8 {
-        return "";
+    /// For the dialogs of `MacDesktop`, which open over it.
+    pub fn name_of(window: *MacWindow, which: u8) []const u8 {
+        const surface = if (window.surfaces[which]) |*some| some else return "";
+        return surface.name();
     }
 };
+
+/// An event that says nothing. For what the system tells in another way than with an event, which
+/// does not end the wait.
+pub fn post_wake(application: Id) void {
+    const event = send(
+        Id,
+        objc.class("NSEvent"),
+        "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:" ++
+            "subtype:data1:data2:",
+        .{
+            type_of_wake,    @as(objc.Point, .{ .x = 0, .y = 0 }),
+            @as(usize, 0),   @as(f64, 0),
+            @as(isize, 0),   @as(Id, null),
+            @as(c_short, 0), @as(isize, 0),
+            @as(isize, 0),
+        },
+    );
+    send(void, application, "postEvent:atStart:", .{ event, objc.bool_of(true) });
+}
 
 fn is_press(kind: usize) bool {
     const left = 1;

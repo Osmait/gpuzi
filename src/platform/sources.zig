@@ -2,7 +2,7 @@
 
 const std = @import("std");
 const Channels = @import("channels.zig").Channels;
-const Desktop = @import("desktop.zig").Desktop;
+const Desktop = system.Desktop;
 const EventQueue = @import("event.zig").EventQueue;
 const PollList = @import("poll_list.zig").PollList;
 const Wanted = @import("event.zig").Wanted;

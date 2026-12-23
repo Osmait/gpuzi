@@ -11,6 +11,12 @@ pub const Window = if (is_macos)
 else
     @import("wayland.zig").WaylandWindow;
 
+/// The one of a Mac keeps the same books, without a bus.
+pub const Desktop = if (is_macos)
+    @import("macos/desktop.zig").MacDesktop
+else
+    @import("desktop.zig").Desktop;
+
 pub const FontFinder = if (is_macos)
     @import("macos/font_finder.zig").FontFinder
 else
@@ -90,6 +96,7 @@ fn prepare(socket: std.c.fd_t) void {
 test {
     if (is_macos) {
         _ = @import("macos/clipboard.zig");
+        _ = @import("macos/desktop.zig");
         _ = @import("macos/file_watch.zig");
         _ = @import("macos/font_finder.zig");
         _ = @import("macos/keys.zig");
