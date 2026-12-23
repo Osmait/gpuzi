@@ -1,0 +1,203 @@
+// The shaders of `src/gpu/shaders`, for Metal. They have to draw the same: a change in one of them
+// goes in the other too, and the reference images of `tests/golden` compare both.
+#include <metal_stdlib>
+using namespace metal;
+
+// `scene.Primitive`, 64 bytes.
+struct Primitive {
+    float4 bounds;
+    float4 clip;
+    float4 parameters;
+    uchar4 color;
+    uchar4 border_color;
+    uint kind;
+    // How much smaller each corner is, or the two numbers of the slope of a strip.
+    uchar4 name;
+};
+
+struct Shape {
+    float4 position [[position]];
+    // From the center of a shape, or from the corner of a glyph.
+    float2 local;
+    float2 half_size [[flat]];
+    float4 clip [[flat]];
+    float4 parameters [[flat]];
+    float4 color [[flat]];
+    float4 border_color [[flat]];
+    // Of each corner, from the top left one and clockwise. None is larger than what fits.
+    float4 radii [[flat]];
+    // Of a strip: how much its color changes for each pixel.
+    float2 slope [[flat]];
+    uint kind [[flat]];
+};
+
+constant uint kind_rectangle = 0;
+constant uint kind_shadow = 1;
+constant uint kind_gradient = 2;
+constant uint kind_letter = 4;
+constant uint kind_strip = 6;
+
+vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
+                              uint instance_index [[instance_id]],
+                              constant float2 &viewport [[buffer(0)]],
+                              const device Primitive *primitives [[buffer(1)]]) {
+    const device Primitive &shape = primitives[instance_index];
+    float4 parameters = shape.parameters;
+    float2 corner = float2(vertex_index & 1, vertex_index >> 1);
+    float2 half_size = shape.bounds.zw * 0.5;
+    float2 origin;
+    float2 position;
+    if (shape.kind >= kind_letter) {
+        // From whole pixels and as large as in the atlas, so every pixel gets exactly one texel.
+        origin = floor(shape.bounds.xy + 0.5);
+        position = origin + corner * (shape.kind == kind_strip ? shape.bounds.zw : parameters.zw);
+    } else {
+        // One more pixel than the shape, for its soft edge.
+        float margin = 1.0 + (shape.kind == kind_shadow ? parameters.y : 0.0);
+        origin = shape.bounds.xy + half_size;
+        // A turned shape gets the upright quad around it.
+        float2 reach = half_size + margin;
+        float2 turn = abs(float2(cos(parameters.z), sin(parameters.z)));
+        reach = float2(turn.x * reach.x + turn.y * reach.y, turn.y * reach.x + turn.x * reach.y);
+        position = origin - reach + corner * 2.0 * reach;
+    }
+    // Nothing is painted outside the clip, so the quad does not need to reach further.
+    position = clamp(position, shape.clip.xy - 1.0, shape.clip.zw + 1.0);
+
+    Shape out;
+    out.local = position - origin;
+    if (shape.kind < kind_letter && parameters.z != 0.0) {
+        // Back to the shape as it is before it turns, which is linear, so it can be interpolated.
+        float cosine = cos(parameters.z);
+        float sine = sin(parameters.z);
+        out.local = float2(cosine * out.local.x + sine * out.local.y,
+                           cosine * out.local.y - sine * out.local.x);
+    }
+    out.half_size = half_size;
+    out.clip = shape.clip;
+    out.parameters = parameters;
+    out.color = float4(shape.color) / 255.0;
+    out.border_color = float4(shape.border_color) / 255.0;
+    out.kind = shape.kind;
+    out.slope = float2(as_type<half2>(shape.name));
+    float4 reductions = float4(shape.name) / 255.0;
+    out.radii = min(parameters.x * (1.0 - reductions), float4(min(half_size.x, half_size.y)));
+    // Up is positive here, and down in Vulkan.
+    float2 place = position / viewport * 2.0 - 1.0;
+    out.position = float4(place.x, -place.y, 0.0, 1.0);
+    return out;
+}
+
+// Distance from the edge in pixels, negative inside.
+static float rounded_box(Shape in, float radius) {
+    float2 q = abs(in.local) - in.half_size + radius;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+}
+
+// The one of these four that belongs to the corner on this side of a center.
+static float of_corner(float4 each, float2 side) {
+    float2 of_top_and_bottom = side.x < 0.0 ? each.xw : each.yz;
+    return side.y < 0.0 ? of_top_and_bottom.x : of_top_and_bottom.y;
+}
+
+// How much of a pixel lies inside an edge at this distance.
+static float coverage(float distance) {
+    return clamp(0.5 - distance, 0.0, 1.0);
+}
+
+static float4 multiplied(float4 straight) {
+    return float4(straight.rgb * straight.a, straight.a);
+}
+
+static float4 rectangle(Shape in) {
+    float border_width = in.parameters.y;
+    float distance = rounded_box(in, of_corner(in.radii, in.local));
+    float4 body = multiplied(in.color);
+    if (border_width > 0.0) {
+        body = mix(multiplied(in.border_color), body, coverage(distance + border_width));
+    }
+    return body * coverage(distance);
+}
+
+// From one color to the other, as wide as the shape is along its direction. The other color is
+// where a rectangle has the one of its border.
+static float4 gradient(Shape in) {
+    float2 direction = float2(cos(in.parameters.w), sin(in.parameters.w));
+    float reach = dot(in.half_size, abs(direction));
+    float part = clamp(dot(in.local, direction) / max(2.0 * reach, 1e-6) + 0.5, 0.0, 1.0);
+    float4 body = mix(multiplied(in.color), multiplied(in.border_color), part);
+    return body * coverage(rounded_box(in, of_corner(in.radii, in.local)));
+}
+
+// What is inside the box and not inside of its border, whose corners are ellipses when its sides
+// are not equally wide.
+static float4 frame(Shape in) {
+    // Left, top, right and bottom. A side without border goes out of the box, so that its soft
+    // edge does not leave a line there.
+    float4 widths = in.border_color * in.parameters.y;
+    float4 inset = select(widths, float4(-1.0), widths == 0.0);
+    float2 low = inset.xy - in.half_size;
+    float2 high = in.half_size - inset.zw;
+    float2 inner_half = (high - low) * 0.5;
+    float2 from_center = in.local - (low + high) * 0.5;
+    float2 beside = float2(from_center.x < 0.0 ? inset.x : inset.z,
+                           from_center.y < 0.0 ? inset.y : inset.w);
+    float2 radius = max(float2(of_corner(in.radii, from_center)) - beside, 0.0);
+    float2 q = abs(from_center) - inner_half + radius;
+    float inner = max(q.x - radius.x, q.y - radius.y);
+    if (min(q.x, q.y) > 0.0 && min(radius.x, radius.y) > 0.0) {
+        float near = length(q / radius);
+        inner = near * (near - 1.0) / length(q / (radius * radius));
+    }
+    float outer = coverage(rounded_box(in, of_corner(in.radii, in.local)));
+    return multiplied(in.color) * outer * (1.0 - coverage(inner));
+}
+
+static float4 shadow(Shape in) {
+    float blur = in.parameters.y;
+    // A blurred corner is never sharper than the blur. It also hides the crease that the distance
+    // has along the diagonals.
+    float fitting = min(in.half_size.x, in.half_size.y);
+    float distance = rounded_box(in, min(max(of_corner(in.radii, in.local), blur), fitting));
+    return multiplied(in.color) * (1.0 - smoothstep(-blur, blur, distance));
+}
+
+// Outside of an atlas nothing is drawn, as in Vulkan with its robust access.
+static float4 texel_of(texture2d<float> atlas, float2 place) {
+    int2 texel = int2(place);
+    if (any(texel < 0) || any(uint2(texel) >= uint2(atlas.get_width(), atlas.get_height()))) {
+        return float4(0.0);
+    }
+    return atlas.read(uint2(texel));
+}
+
+// A piece of a drawing. When it is even, all of its columns are the first one.
+static float4 strip(Shape in, texture2d<float> letters) {
+    float2 texel = in.parameters.xy + floor(in.local) * float2(in.parameters.w, 1.0);
+    float part = clamp(in.parameters.z + dot(in.local, in.slope), 0.0, 1.0);
+    float4 body = mix(multiplied(in.color), multiplied(in.border_color), part);
+    return body * texel_of(letters, texel).r;
+}
+
+static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictures) {
+    if (in.kind == kind_rectangle) return rectangle(in);
+    if (in.kind == kind_shadow) return shadow(in);
+    if (in.kind == kind_gradient) return gradient(in);
+    if (in.kind < kind_letter) return frame(in);
+    if (in.kind == kind_strip) return strip(in, letters);
+    // The middle of a pixel is half a texel away from every edge.
+    float2 texel = in.parameters.xy + floor(in.local);
+    if (in.kind == kind_letter) return multiplied(in.color) * texel_of(letters, texel).r;
+    // Its colors are already multiplied by its own alpha. Its tint, in the border color that a
+    // picture does not have, multiplies them: white leaves them as they are.
+    return texel_of(pictures, texel) * float4(in.border_color.rgb, 1.0) * in.color.a;
+}
+
+// Colors arrive with straight alpha and leave multiplied by it.
+fragment float4 primitive_fragment(Shape in [[stage_in]],
+                                   texture2d<float> letters [[texture(0)]],
+                                   texture2d<float> pictures [[texture(1)]]) {
+    float2 inside = min(in.position.xy - in.clip.xy, in.clip.zw - in.position.xy);
+    float visible = coverage(-min(inside.x, inside.y));
+    return painted(in, letters, pictures) * visible;
+}

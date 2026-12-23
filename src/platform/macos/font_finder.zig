@@ -1,0 +1,330 @@
+//! Which fonts this Mac has, in the order in which CoreText would use them. The files are drawn by
+//! FreeType, as on Linux, so only the search is of the system.
+//!
+//! CoreText names the files of the fonts of the system too. What it adds when it draws them, such
+//! as another width for small letters, is not in the file, so "sans" is a font without that.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const cf = @import("core_foundation.zig");
+const files = @import("../font_files.zig");
+const Candidate = files.Candidate;
+const Family = files.Family;
+const FoundFile = files.FoundFile;
+const assert = stdx.assert;
+
+/// The font itself and those that the system would use for what it lacks, which are some sixty.
+const list_length_max = 256;
+const path_size_max = 1_024;
+const name_size_max = 128;
+
+extern const kCTFontFamilyNameAttribute: cf.Ref;
+extern const kCTFontTraitsAttribute: cf.Ref;
+extern const kCTFontWeightTrait: cf.Ref;
+extern const kCTFontSlantTrait: cf.Ref;
+extern const kCTFontURLAttribute: cf.Ref;
+extern const kCTFontNameAttribute: cf.Ref;
+extern const kCTFontCharacterSetAttribute: cf.Ref;
+extern fn CTFontDescriptorCreateWithAttributes(cf.Ref) callconv(.c) ?cf.Ref;
+extern fn CTFontDescriptorCopyAttribute(cf.Ref, cf.Ref) callconv(.c) ?cf.Ref;
+extern fn CTFontCreateWithFontDescriptor(cf.Ref, f64, ?*const anyopaque) callconv(.c) ?cf.Ref;
+extern fn CTFontCopyFontDescriptor(cf.Ref) callconv(.c) ?cf.Ref;
+extern fn CTFontCopyDefaultCascadeListForLanguages(cf.Ref, ?cf.Ref) callconv(.c) ?cf.Ref;
+
+const Font = struct {
+    descriptor: cf.Ref,
+    /// Asked for when a character is looked for, because it reads the file.
+    characters: union(enum) { unknown, none, known: cf.Ref } = .unknown,
+};
+
+const List = struct { fonts: []Font, count: u32 = 0 };
+
+pub const FontFinder = struct {
+    lists: []List,
+    /// Of the files that were opened, to close them at the end.
+    maps: []files.Map,
+    maps_count: u32 = 0,
+
+    pub const Options = struct {
+        families: []const Family,
+        /// How many files may be open. The same as the fonts that the app may open.
+        files_max: u32,
+    };
+
+    pub const Error = error{ OutOfMemory, FontsUnavailable, NoFonts };
+
+    pub fn init(allocator: std.mem.Allocator, options: Options) Error!FontFinder {
+        assert(options.families.len > 0);
+        assert(options.files_max > 0);
+        const maps = try allocator.alloc(files.Map, options.files_max);
+        errdefer allocator.free(maps);
+        const lists = try allocator.alloc(List, options.families.len);
+        errdefer allocator.free(lists);
+        var ready: u32 = 0;
+        errdefer for (lists[0..ready]) |*list| free_list(allocator, list);
+        for (options.families, lists) |family, *list| {
+            list.* = .{ .fonts = try allocator.alloc(Font, list_length_max) };
+            ready += 1;
+            try fill(list, family);
+        }
+        return .{ .lists = lists, .maps = maps };
+    }
+
+    pub fn deinit(finder: *FontFinder, allocator: std.mem.Allocator) void {
+        for (finder.maps[0..finder.maps_count]) |map| std.posix.munmap(map);
+        for (finder.lists) |*list| free_list(allocator, list);
+        allocator.free(finder.lists);
+        allocator.free(finder.maps);
+        finder.* = undefined;
+    }
+
+    fn free_list(allocator: std.mem.Allocator, list: *List) void {
+        for (list.fonts[0..list.count]) |font| {
+            cf.CFRelease(font.descriptor);
+            if (font.characters == .known) cf.CFRelease(font.characters.known);
+        }
+        allocator.free(list.fonts);
+    }
+
+    /// The first font of the family that has the character, after `previous` if there is one.
+    pub fn find(
+        finder: *const FontFinder,
+        family: u32,
+        code: u21,
+        previous: ?Candidate,
+    ) ?Candidate {
+        assert(family < finder.lists.len);
+        if (previous) |candidate| assert(candidate.family == family);
+        const first = if (previous) |candidate| candidate.position + 1 else 0;
+        const list = &finder.lists[family];
+        const fonts = list.fonts[0..list.count];
+        for (fonts[@min(first, fonts.len)..], first..) |*font, position| {
+            const characters = characters_of(font) orelse continue;
+            if (cf.CFCharacterSetIsLongCharacterMember(characters, code) == 0) continue;
+            return .{ .family = family, .position = @intCast(position) };
+        }
+        return null;
+    }
+
+    /// Null when the file is gone or cannot be read. Then the next candidate may do. Asking twice
+    /// for the same one opens it twice, so whoever asks keeps what it got.
+    pub fn open(finder: *FontFinder, candidate: Candidate) ?FoundFile {
+        if (finder.maps_count == finder.maps.len) return null;
+        const list = &finder.lists[candidate.family];
+        assert(candidate.position < list.count);
+        const descriptor = list.fonts[candidate.position].descriptor;
+        const place = CTFontDescriptorCopyAttribute(descriptor, kCTFontURLAttribute) orelse
+            return null;
+        defer cf.CFRelease(place);
+        var path: [path_size_max]u8 = undefined;
+        if (cf.CFURLGetFileSystemRepresentation(place, 1, &path, path.len) == 0) return null;
+        var room: [name_size_max]u8 = undefined;
+        const name = name_of(descriptor, &room) orelse return null;
+        const map = files.map_file(@ptrCast(&path)) orelse return null;
+        const index = index_in(map, name) orelse return give_up(map);
+        if (!can_be_drawn(map, index)) return give_up(map);
+        finder.maps[finder.maps_count] = map;
+        finder.maps_count += 1;
+        return .{ .bytes = map, .index = index };
+    }
+};
+
+fn characters_of(font: *Font) ?cf.Ref {
+    if (font.characters == .unknown) {
+        const found = CTFontDescriptorCopyAttribute(font.descriptor, kCTFontCharacterSetAttribute);
+        font.characters = if (found) |some| .{ .known = some } else .none;
+    }
+    return switch (font.characters) {
+        .unknown => unreachable,
+        .none => null,
+        .known => |characters| characters,
+    };
+}
+
+/// The names that every desktop with Fontconfig knows, and a Mac does not.
+fn name_on_mac(name: [:0]const u8) [:0]const u8 {
+    const pairs = [_][2][:0]const u8{
+        .{ "sans", "Helvetica Neue" },      .{ "sans-serif", "Helvetica Neue" },
+        .{ "system-ui", "Helvetica Neue" }, .{ "serif", "Times New Roman" },
+        .{ "monospace", "Menlo" },          .{ "mono", "Menlo" },
+        .{ "emoji", "Apple Color Emoji" },
+    };
+    for (pairs) |pair| if (std.ascii.eqlIgnoreCase(name, pair[0])) return pair[1];
+    return name;
+}
+
+/// From the numbers of the web to the ones of CoreText, which go from -1 to 1.
+fn weight_on_mac(weight: u16) f64 {
+    const steps = [_]f64{ -0.8, -0.6, -0.4, 0, 0.23, 0.3, 0.4, 0.56, 0.62 };
+    const hundreds = std.math.clamp((weight + 50) / 100, 1, steps.len);
+    return steps[hundreds - 1];
+}
+
+fn fill(list: *List, family: Family) FontFinder.Error!void {
+    const wanted = try describe(family);
+    defer cf.CFRelease(wanted);
+    // Of any size: only its files are used.
+    const font = CTFontCreateWithFontDescriptor(wanted, 16, null) orelse return error.NoFonts;
+    defer cf.CFRelease(font);
+    append(list, CTFontCopyFontDescriptor(font) orelse return error.NoFonts);
+    const others = CTFontCopyDefaultCascadeListForLanguages(font, null) orelse return;
+    defer cf.CFRelease(others);
+    const count: usize = @intCast(cf.CFArrayGetCount(others));
+    for (0..@min(count, list_length_max - 1)) |index| {
+        append(list, cf.CFRetain(cf.CFArrayGetValueAtIndex(others, @intCast(index))));
+    }
+}
+
+/// The last one of the system has a box for every character, which gpuzi draws by itself.
+fn append(list: *List, descriptor: cf.Ref) void {
+    var room: [name_size_max]u8 = undefined;
+    const name = name_of(descriptor, &room) orelse "LastResort";
+    if (std.mem.eql(u8, name, "LastResort")) return cf.CFRelease(descriptor);
+    list.fonts[list.count] = .{ .descriptor = descriptor };
+    list.count += 1;
+}
+
+fn describe(family: Family) error{OutOfMemory}!cf.Ref {
+    const weight = weight_on_mac(family.weight);
+    const slant: f64 = if (family.is_italic) 1 else 0;
+    const name = cf.CFStringCreateWithCString(null, name_on_mac(family.name), cf.string_utf8) orelse
+        return error.OutOfMemory;
+    defer cf.CFRelease(name);
+    const heavy = cf.CFNumberCreate(null, cf.number_f64, &weight) orelse return error.OutOfMemory;
+    defer cf.CFRelease(heavy);
+    const leaning = cf.CFNumberCreate(null, cf.number_f64, &slant) orelse return error.OutOfMemory;
+    defer cf.CFRelease(leaning);
+    const traits = try dictionary(.{ kCTFontWeightTrait, kCTFontSlantTrait }, .{ heavy, leaning });
+    defer cf.CFRelease(traits);
+    const keys = .{ kCTFontFamilyNameAttribute, kCTFontTraitsAttribute };
+    const attributes = try dictionary(keys, .{ name, traits });
+    defer cf.CFRelease(attributes);
+    return CTFontDescriptorCreateWithAttributes(attributes) orelse error.OutOfMemory;
+}
+
+fn dictionary(keys: [2]cf.Ref, values: [2]cf.Ref) error{OutOfMemory}!cf.Ref {
+    return cf.CFDictionaryCreate(
+        null,
+        &keys,
+        &values,
+        keys.len,
+        &cf.kCFTypeDictionaryKeyCallBacks,
+        &cf.kCFTypeDictionaryValueCallBacks,
+    ) orelse error.OutOfMemory;
+}
+
+fn name_of(descriptor: cf.Ref, room: *[name_size_max]u8) ?[]const u8 {
+    const name = CTFontDescriptorCopyAttribute(descriptor, kCTFontNameAttribute) orelse return null;
+    defer cf.CFRelease(name);
+    if (cf.CFStringGetCString(name, room, room.len, cf.string_utf8) == 0) return null;
+    return std.mem.sliceTo(room, 0);
+}
+
+/// Which font of the file has this name. CoreText does not say it, and FreeType asks for it. A file
+/// with one font has no list, and a broken one gives null.
+fn index_in(file: []const u8, name: []const u8) ?u32 {
+    if (file.len < 12) return null;
+    if (!std.mem.eql(u8, file[0..4], "ttcf")) return 0;
+    const count = read(u32, file, 8) orelse return null;
+    for (0..@min(count, list_length_max)) |index| {
+        const start = read(u32, file, 12 + 4 * index) orelse return null;
+        const names = table_of(file, start, "name") orelse continue;
+        if (has_name(file, names, name)) return @intCast(index);
+    }
+    return null;
+}
+
+fn give_up(map: files.Map) ?FoundFile {
+    std.posix.munmap(map);
+    return null;
+}
+
+/// FreeType knows these ways to say a letter. Some fonts of the system, as the Chinese ones since
+/// macOS 15, only have one that Apple reads, and then the next font has to do.
+fn can_be_drawn(file: []const u8, index: u32) bool {
+    const is_collection = std.mem.eql(u8, file[0..4], "ttcf");
+    const font = if (is_collection) read(u32, file, 12 + 4 * @as(usize, index)) orelse 0 else 0;
+    for ([_]*const [4]u8{ "glyf", "CFF ", "CFF2", "sbix", "CBDT" }) |way| {
+        if (table_of(file, font, way) != null) return true;
+    }
+    return false;
+}
+
+fn read(comptime T: type, file: []const u8, at: usize) ?T {
+    if (at > file.len or file.len - at < @sizeOf(T)) return null;
+    return std.mem.readInt(T, file[at..][0..@sizeOf(T)], .big);
+}
+
+fn table_of(file: []const u8, font: usize, wanted: *const [4]u8) ?usize {
+    const count = read(u16, file, font + 4) orelse return null;
+    for (0..count) |index| {
+        const record = font + 12 + 16 * index;
+        const tag = read(u32, file, record) orelse return null;
+        if (tag != std.mem.readInt(u32, wanted, .big)) continue;
+        return read(u32, file, record + 8) orelse return null;
+    }
+    return null;
+}
+
+/// The name for PostScript is the sixth one. It is written with one byte for each letter, or two.
+fn has_name(file: []const u8, table: usize, wanted: []const u8) bool {
+    const postscript = 6;
+    const count = read(u16, file, table + 2) orelse return false;
+    const texts = table + (read(u16, file, table + 4) orelse return false);
+    for (0..count) |index| {
+        const record = table + 6 + 12 * index;
+        if ((read(u16, file, record + 6) orelse return false) != postscript) continue;
+        const size = read(u16, file, record + 8) orelse return false;
+        const start = texts + (read(u16, file, record + 10) orelse return false);
+        if (start > file.len or file.len - start < size) return false;
+        const text = file[start..][0..size];
+        if (std.mem.eql(u8, text, wanted)) return true;
+        if (text.len != 2 * wanted.len) continue;
+        const is_same = for (wanted, 0..) |letter, at| {
+            if (text[2 * at] != 0 or text[2 * at + 1] != letter) break false;
+        } else true;
+        if (is_same) return true;
+    }
+    return false;
+}
+
+test "font finder: a Mac gives letters, other scripts and emoji, and opens their files" {
+    const families = [_]Family{
+        .{ .name = "sans" },
+        .{ .name = "monospace", .weight = 700 },
+        .{ .name = "serif", .is_italic = true },
+        .{ .name = "emoji" },
+    };
+    const options: FontFinder.Options = .{ .families = &families, .files_max = 6 };
+    var finder: FontFinder = try .init(std.testing.allocator, options);
+    defer finder.deinit(std.testing.allocator);
+    for ([_]struct { u32, u21 }{
+        .{ 0, 'a' },     .{ 1, 'a' }, .{ 2, 'a' },
+        .{ 0, 'م' },
+        .{ 0, '漢' },
+        .{ 3, 0x1f44d },
+    }) |case| {
+        var first = finder.find(case[0], case[1], null) orelse return error.NoFont;
+        // Some have no file that anybody else may read.
+        const file = for (0..list_length_max) |_| {
+            if (finder.open(first)) |file| break file;
+            first = finder.find(case[0], case[1], first) orelse return error.NoFile;
+        } else return error.NoFile;
+        try std.testing.expect(file.bytes.len > 1_000);
+        if (finder.find(case[0], case[1], first)) |second| {
+            try std.testing.expect(second.position > first.position);
+        }
+        // Nobody has a character that does not exist.
+        try std.testing.expectEqual(null, finder.find(case[0], 0x10ffff, null));
+    }
+    // There is no place for another file.
+    try std.testing.expectEqual(null, finder.open(finder.find(0, 'a', null).?));
+}
+
+test "font finder: a file that is broken has no font" {
+    try std.testing.expectEqual(null, index_in("ttcf", "Some"));
+    try std.testing.expectEqual(null, index_in("ttcf\x00\x01\x00\x00\x00\x00\x00\x02", "Some"));
+    try std.testing.expectEqual(null, index_in("ttcf\x00\x01\x00\x00\x00\x00\x00\x01" ++
+        "\xff\xff\xff\xf0", "Some"));
+    try std.testing.expectEqual(0, index_in(&@as([12]u8, @splat(0)), "Some"));
+}

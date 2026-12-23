@@ -3,6 +3,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 
+const system = @import("system.zig");
 const assert = stdx.assert;
 const page_size = std.heap.page_size_min;
 
@@ -28,7 +29,9 @@ pub const SmallPages = struct {
     fn alloc(context: *anyopaque, size: usize, alignment: std.mem.Alignment, from: usize) ?[*]u8 {
         const pages: *SmallPages = @ptrCast(@alignCast(context));
         const bytes = pages.inner.rawAlloc(size, alignment, from) orelse return null;
-        if (size >= piece_min) advise(bytes[0..size], std.c.MADV.NOHUGEPAGE);
+        if (system.advice_small_pages) |advice| {
+            if (size >= piece_min) advise(bytes[0..size], advice);
+        }
         return bytes;
     }
 
@@ -63,7 +66,7 @@ pub const SmallPages = struct {
 /// Nobody needs what is written there any more. It stays reserved, and takes no memory until
 /// somebody writes in it again.
 pub fn give_back(bytes: []u8) void {
-    advise(bytes, std.c.MADV.DONTNEED);
+    advise(bytes, system.advice_give_back);
 }
 
 /// Only for the pages that are whole inside, because the others belong to somebody else too.
@@ -96,7 +99,7 @@ test "memory: only whole pages are given back, and they can be written again" {
     try std.testing.expect(inside.len >= 4 * page_size);
     give_back(some);
     // The system gives zeros for what it took, and nobody else lost anything.
-    for (inside) |byte| try expect_equal(0, byte);
+    if (system.gives_zeros) for (inside) |byte| try expect_equal(0, byte);
     for (bytes[0..10]) |byte| try expect_equal(7, byte);
     for (bytes[bytes.len - 10 ..]) |byte| try expect_equal(7, byte);
     @memset(bytes, 8);

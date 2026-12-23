@@ -94,7 +94,7 @@ test "selecting: a drag and a double press in a message, and ctrl+c" {
         .{ .button_released = .left },
     });
     try expect_text(messages[1], selected(&ui, conversation));
-    try person.presses("ctrl+c");
+    try person.presses("primary+c");
     try expect_text(messages[1], person.app.copied());
 
     const first = person.find(messages[0]).?;

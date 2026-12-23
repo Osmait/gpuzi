@@ -73,6 +73,12 @@ pub const Wish = @import("loop.zig").Wish;
 pub const Writing = platform.Writing;
 
 extern fn vkGetInstanceProcAddr() callconv(.c) void;
+fn nobody() callconv(.c) void {}
+/// Where the driver of Vulkan is found. Without Vulkan nobody asks.
+const system_loader: gpu.Loader = if (gpu.has_vulkan)
+    @ptrCast(&vkGetInstanceProcAddr)
+else
+    &nobody;
 
 /// What is reserved at the start, besides what the `Ui` says (D5). Nothing grows later.
 const AppLimits = struct {
@@ -149,11 +155,11 @@ pub const App = struct {
     memory: stdx.PhasedAllocator,
     queue: platform.EventQueue,
     clipboard_memory: platform.ClipboardMemory,
-    window: platform.WaylandWindow,
+    window: platform.Window,
     device: gpu.Device,
     target: gpu.Window,
     content: scene.Scene,
-    loop: Loop(platform.WaylandWindow, gpu.Window),
+    loop: Loop(platform.Window, gpu.Window),
     complaints: ?*u32,
     /// The windows after the first one, reserved in `init`.
     others: [windows_max - 1]?Other = @splat(null),
@@ -216,7 +222,7 @@ pub const App = struct {
         const handles = app.window.handles();
         // The first frame opens it, or waits for it.
         app.device.prepare(.{
-            .loader = options.vulkan.loader orelse @ptrCast(&vkGetInstanceProcAddr),
+            .loader = options.vulkan.loader orelse system_loader,
             .in_threads = options.in_threads,
             .validation = options.vulkan.validation,
             .display = handles.display,
@@ -313,7 +319,16 @@ pub const App = struct {
             .title = std.mem.span(app.title),
             .is_on_desktop = true,
         });
+        if (comptime @hasDecl(platform.Window, "while_busy")) {
+            app.window.while_busy(app, &turn_while_busy);
+        }
         try app.loop.run(view.*);
+    }
+
+    /// Called by a window from inside of its `wait`.
+    fn turn_while_busy(context: *anyopaque) anyerror!void {
+        const app: *App = @ptrCast(@alignCast(context));
+        if (!app.loop.closing) try app.loop.after_wait(app.view);
     }
 
     /// Its surface, and a target with the room that was reserved for it.

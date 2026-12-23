@@ -1,10 +1,13 @@
 //! Runs a piece of work in a child process, so a panic is one more result instead of the end of the
-//! run. The child reports through shared memory. Linux only, like the project.
+//! run. The child reports through shared memory. A Mac has the same calls under other names.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const stdx = @import("stdx");
-const linux = std.os.linux;
+const linux = if (builtin.os.tag == .macos) @import("calls_macos.zig") else std.os.linux;
 const assert = stdx.assert;
+
+pub const pid_t = linux.pid_t;
 
 const signature_size_max = 200;
 

@@ -1,0 +1,257 @@
+//! Shows frames in the layer of a window of a Mac. `FrameSchedule` decides, as with Vulkan. What
+//! it calls a swapchain is here the size of the images that the layer lends.
+
+const std = @import("std");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Device = @import("device.zig").Device;
+const Frame = @import("../frame_schedule.zig").Frame;
+const FrameSchedule = @import("../frame_schedule.zig").FrameSchedule;
+const Glyphs = @import("../glyphs.zig").Glyphs;
+const Id = objc.Id;
+const Renderer = @import("renderer.zig").Renderer;
+const Size = @import("../frame_schedule.zig").Size;
+const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
+const objc = stdx.objc;
+const send = objc.send;
+const assert = stdx.assert;
+
+const ColorSpace = *const opaque {};
+extern const kCGColorSpaceSRGB: *const opaque {};
+extern fn CGColorSpaceCreateWithName(*const anyopaque) callconv(.c) ?ColorSpace;
+extern fn CGColorSpaceRelease(?ColorSpace) callconv(.c) void;
+
+/// Recover, choose the size of the images, and draw.
+const steps_max = 3;
+
+pub const Window = struct {
+    device: *Device,
+    options: Options,
+    schedule: FrameSchedule,
+    /// Null until the first frame, and after a recovery that failed.
+    renderer: ?Renderer = null,
+    glyphs: Glyphs,
+    durations: [frames_in_flight]?u64 = @splat(null),
+
+    pub const Options = struct {
+        /// The `CAMetalLayer`. It must outlive the window.
+        surface: *anyopaque,
+        size: Size,
+        /// Only for a compositor that shows a part of an image. A layer shows all of it.
+        crops: bool = false,
+        primitives_max: u32,
+        glyphs: Glyphs.Limits = .{},
+    };
+
+    /// A frame that only needs its content.
+    pub const Started = Frame;
+
+    /// The first window, with a device that was only prepared.
+    pub fn init(
+        allocator: std.mem.Allocator,
+        device: *Device,
+        options: Options,
+    ) std.mem.Allocator.Error!Window {
+        assert(device.windows_count == 0);
+        const glyphs: Glyphs = try .init(allocator, options.glyphs);
+        device.windows_count = 1;
+        return .{
+            .device = device,
+            .options = options,
+            .schedule = .init(options.size),
+            .glyphs = glyphs,
+        };
+    }
+
+    /// With Vulkan a thread does it, because it is slow. Here the first frame does.
+    pub fn start_opening(_: *Window) void {}
+
+    /// The device and what this window has in it. Asking again after a failure tries once more.
+    pub fn need_open(window: *Window) Renderer.Error!void {
+        if (!window.device.is_open) try window.device.open();
+        if (window.renderer == null) try window.create_objects();
+    }
+
+    /// With glyphs reserved before, for a window that opens while the app runs (ADR 0041).
+    pub fn attach(device: *Device, options: Options, glyphs: Glyphs) Renderer.Error!Window {
+        var window: Window = .{
+            .device = device,
+            .options = options,
+            .schedule = .init(options.size),
+            .glyphs = glyphs,
+        };
+        try window.create_objects();
+        device.windows_count += 1;
+        return window;
+    }
+
+    /// Its glyphs are given back for the next one.
+    pub fn detach(window: *Window) Glyphs {
+        window.destroy_objects();
+        window.device.windows_count -= 1;
+        var glyphs = window.glyphs;
+        glyphs.forget_all();
+        window.* = undefined;
+        return glyphs;
+    }
+
+    pub fn deinit(window: *Window, allocator: std.mem.Allocator) void {
+        var glyphs = window.detach();
+        glyphs.deinit(allocator);
+    }
+
+    fn create_objects(window: *Window) Renderer.Error!void {
+        assert(window.renderer == null);
+        window.renderer = try .init(window.device, .bgra8, .{
+            .primitives_max = window.options.primitives_max,
+            .glyphs = window.options.glyphs,
+        });
+        const layer = window.layer_of();
+        send(void, layer, "setDevice:", .{window.device.handle});
+        send(void, layer, "setPixelFormat:", .{@as(usize, 80)});
+        // Without one the numbers would be the ones of each screen, whose red is another red.
+        const space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        defer CGColorSpaceRelease(space);
+        send(void, layer, "setColorspace:", .{space});
+    }
+
+    fn destroy_objects(window: *Window) void {
+        if (window.renderer) |*renderer| renderer.deinit();
+        window.renderer = null;
+        window.durations = @splat(null);
+    }
+
+    fn layer_of(window: *const Window) Id {
+        return @ptrCast(window.options.surface);
+    }
+
+    fn recover(window: *Window) Renderer.Error!void {
+        // The other windows would keep objects of the device that is gone.
+        if (window.device.windows_count > 1) return error.DeviceLost;
+        window.schedule.recovery_started();
+        window.glyphs.forget_all();
+        window.destroy_objects();
+        try window.device.reopen();
+        try window.create_objects();
+        window.schedule.recovered();
+    }
+
+    pub fn frame_size(window: *const Window) Size {
+        return window.schedule.window;
+    }
+
+    pub fn resize(window: *Window, size: Size) void {
+        window.options.size = size;
+        window.schedule.resize(size);
+    }
+
+    /// The layer shows its frames in order, and never one instead of another.
+    pub fn can_replace(_: *const Window) bool {
+        return false;
+    }
+
+    /// The screen is ready for another frame.
+    pub fn taken(window: *Window) void {
+        window.schedule.taken();
+    }
+
+    /// Null when there is nothing to do yet. Otherwise `finish` must follow.
+    pub fn start(window: *Window) Renderer.Error!?Started {
+        if (window.schedule.window.is_empty()) return null;
+        try window.need_open();
+        if (!window.schedule.lost) _ = try window.check();
+        for (0..steps_max) |_| switch (window.schedule.next()) {
+            .wait => return null,
+            .recover => try window.recover(),
+            .give_up => return error.DeviceLost,
+            .create_swapchain => |request| {
+                window.set_image_size(request.size);
+                window.schedule.swapchain_created(request.index);
+                while (window.schedule.reclaim()) |_| {}
+            },
+            .draw => |frame| {
+                window.glyphs.start_frame(frame.slot, window.renderer.?.staging(frame.slot));
+                return frame;
+            },
+        };
+        return null;
+    }
+
+    fn set_image_size(window: *const Window, size: Size) void {
+        const wanted: objc.Size = .{
+            .width = @floatFromInt(size.width),
+            .height = @floatFromInt(size.height),
+        };
+        send(void, window.layer_of(), "setDrawableSize:", .{wanted});
+    }
+
+    /// Returns false if the frame will not be seen.
+    pub fn finish(
+        window: *Window,
+        frame: Started,
+        background: scene.Color,
+        content: []const scene.Primitive,
+    ) Renderer.Error!bool {
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        window.schedule.submitted(frame);
+        // As late as it can be, because the layer has only three to lend.
+        const drawable = send(Id, window.layer_of(), "nextDrawable", .{}) orelse {
+            // Its glyphs never left, so the next frame starts with the same ones to bring.
+            window.schedule.rendered(frame.slot);
+            window.schedule.released(frame.swapchain);
+            return false;
+        };
+        window.renderer.?.draw(frame.slot, .{
+            .texture = send(Id, drawable, "texture", .{}),
+            .size = window.frame_size(),
+            .after = .{ .present = drawable },
+        }, .{
+            .background = background,
+            .primitives = content,
+            .uploads = window.glyphs.uploads(),
+        }) catch |failure| {
+            if (failure != error.DeviceLost) return failure;
+            window.schedule.device_lost();
+            return false;
+        };
+        window.glyphs.submitted(frame.slot);
+        return true;
+    }
+
+    pub fn is_rendering(window: *const Window) bool {
+        return window.schedule.is_rendering();
+    }
+
+    /// Hears about the frames in progress. Returns false if the device was lost, and with it
+    /// perhaps what is on the screen.
+    pub fn check(window: *Window) Renderer.Error!bool {
+        if (window.schedule.lost) return false;
+        const renderer = &(window.renderer orelse return true);
+        for (window.schedule.slots, 0..) |swapchain, index| {
+            const slot: u32 = @intCast(index);
+            const is_finished = if (swapchain == null) false else renderer.is_finished(slot) catch {
+                window.schedule.device_lost();
+                return false;
+            };
+            if (!is_finished) continue;
+            window.durations[slot] = try renderer.duration_ns(slot);
+            window.schedule.rendered(slot);
+            window.glyphs.rendered(slot);
+            // The layer keeps the books of its images, so they are given back at once.
+            window.schedule.released(swapchain.?);
+        }
+        while (window.schedule.reclaim()) |_| {}
+        return true;
+    }
+
+    /// How long the graphics card took for a frame that finished since the last call.
+    pub fn take_duration_ns(window: *Window) ?u64 {
+        for (&window.durations) |*duration| {
+            const value = duration.* orelse continue;
+            duration.* = null;
+            return value;
+        }
+        return null;
+    }
+};

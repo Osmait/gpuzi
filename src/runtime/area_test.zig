@@ -249,7 +249,7 @@ test "area: a mark goes around what is selected, and away when it is there" {
         try expect_text("two", case.editor().selected());
     }
     // Each one is undone at once.
-    try case.run(&.{ key("ctrl+z"), key("ctrl+z") });
+    try case.run(&.{ key("primary+z"), key("primary+z") });
     try expect_text("one **_two_**", case.editor().bytes());
     // Without anything selected, the cursor stays between both.
     try case.run(&.{key("ctrl+end")});

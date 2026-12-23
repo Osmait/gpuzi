@@ -87,7 +87,7 @@ fn keyboard_only(gpa: std.mem.Allocator) !void {
     try expect_note(&stage, "# My day\nvery **good**");
     try stage.keys(&.{"ctrl+b"});
     try expect_note(&stage, "# My day\nvery good");
-    try stage.keys(&.{"ctrl+z"});
+    try stage.keys(&.{"primary+z"});
     try expect_note(&stage, "# My day\nvery **good**");
     // Every menu of the bar, from the first one.
     try stage.keys(&.{ "ctrl+l", "shift+tab" });

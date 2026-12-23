@@ -12,6 +12,7 @@ const Message = @import("message.zig").Message;
 const PollList = @import("poll_list.zig").PollList;
 const channels_max = @import("message.zig").channels_max;
 const now_ns = @import("wayland.zig").now_ns;
+const system = @import("system.zig");
 const assert = stdx.assert;
 
 pub const Channels = struct {
@@ -218,9 +219,7 @@ pub const Channels = struct {
         // One byte less, for the zero at the end.
         if (path.len >= address.path.len) return null;
         @memcpy(address.path[0..path.len], path);
-        const flags = std.c.SOCK.STREAM | std.c.SOCK.CLOEXEC | std.c.SOCK.NONBLOCK;
-        const socket = std.c.socket(std.c.AF.UNIX, flags, 0);
-        if (socket < 0) return null;
+        const socket = system.open_socket() orelse return null;
         // With this kind of socket it is done at once, or it fails.
         const size = @sizeOf(std.c.sockaddr.un);
         if (std.c.connect(socket, @ptrCast(&address), size) == 0) return socket;
@@ -240,7 +239,7 @@ const Program = struct {
             std.c.getpid(),
         }) catch unreachable;
         _ = std.c.unlink(@ptrCast(&program.address.path));
-        const flags = std.c.SOCK.STREAM | std.c.SOCK.CLOEXEC;
+        const flags = std.c.SOCK.STREAM | system.socket_private;
         program.listener = std.c.socket(std.c.AF.UNIX, flags, 0);
         if (program.listener < 0) return error.NoSocket;
         const address: *const std.c.sockaddr = @ptrCast(&program.address);

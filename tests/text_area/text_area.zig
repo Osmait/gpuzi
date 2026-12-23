@@ -77,7 +77,7 @@ const Action = enum {
             .select_down => "shift+down",
             .text_start => "ctrl+home",
             .text_end => "ctrl+end",
-            .select_all => "ctrl+a",
+            .select_all => "primary+a",
         };
     }
 
@@ -330,7 +330,7 @@ const Case = struct {
                 time_ns += std.time.ns_per_ms;
             } else if (count > 1) script[count - 1].and_next = true;
             const strokes: []const []const u8 = switch (action) {
-                .undo_redo => &.{ "ctrl+z", "ctrl+y" },
+                .undo_redo => &.{ "primary+z", "ctrl+y" },
                 else => &.{""},
             };
             for (strokes) |stroke| {

@@ -1,0 +1,345 @@
+//! Records and sends frames with Metal: one pipeline, one draw call, and a buffer of shapes for
+//! each frame in flight. Which frame may start is the business of `FrameSchedule`.
+
+const std = @import("std");
+const scene = @import("scene");
+const stdx = @import("stdx");
+const Buffer = @import("device.zig").Buffer;
+const Device = @import("device.zig").Device;
+const Glyphs = @import("../glyphs.zig").Glyphs;
+const Id = objc.Id;
+const Kind = @import("../glyphs.zig").Kind;
+const Size = @import("../frame_schedule.zig").Size;
+const Upload = @import("../glyphs.zig").Upload;
+const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
+const objc = stdx.objc;
+const send = objc.send;
+const assert = stdx.assert;
+
+comptime {
+    // The numbers of Metal are as large as a pointer, and every Mac that runs it has 64 bits.
+    assert(@sizeOf(usize) == @sizeOf(u64));
+}
+
+/// The values of `MTLPixelFormat`. None of them converts from sRGB, as with Vulkan.
+pub const Format = enum(usize) { r8 = 10, rgba8 = 70, bgra8 = 80 };
+
+const Extent = extern struct { width: u64, height: u64, depth: u64 };
+const Origin = extern struct { x: u64, y: u64, z: u64 };
+const ClearColor = extern struct { red: f64, green: f64, blue: f64, alpha: f64 };
+
+const load_clear: usize = 2;
+const store_keep: usize = 1;
+const blend_one: usize = 1;
+const blend_one_minus_source_alpha: usize = 5;
+const usage_read: usize = 1;
+const usage_target: usize = 4;
+const storage_private: usize = 2;
+const triangle_strip: usize = 4;
+const status_completed: usize = 4;
+const status_error: usize = 5;
+
+/// With Vulkan a thread makes the pipeline. Here the system has it from the last time.
+pub const PipelineMaker = struct {};
+
+pub const Target = struct {
+    texture: Id,
+    size: Size,
+    after: union(enum) {
+        /// Row after row, without gaps.
+        copy_to: Id,
+        /// The drawable that has the texture.
+        present: Id,
+    },
+};
+
+const FrameResources = struct {
+    instances: Buffer = .{},
+    /// The pixels of the glyphs that are new in this frame.
+    staging: Buffer = .{},
+    /// The last one that was sent, until somebody sees that it ended.
+    command: Id = null,
+    duration_ns: ?u64 = null,
+};
+
+pub const Renderer = struct {
+    device: *const Device,
+    pipeline: Id = null,
+    textures: std.EnumArray(Kind, Id) = .initFill(null),
+    frames: [frames_in_flight]FrameResources = @splat(.{}),
+
+    pub const Options = struct { primitives_max: u32, glyphs: Glyphs.Limits };
+
+    /// What a frame shows, from back to front, and the new glyphs that it needs for that.
+    pub const Content = struct {
+        background: scene.Color,
+        primitives: []const scene.Primitive,
+        uploads: []const Upload,
+    };
+
+    pub const Error = Device.Error || error{DeviceLost};
+
+    pub fn init(device: *const Device, format: Format, options: Options) Error!Renderer {
+        assert(device.is_open);
+        assert(options.primitives_max > 0);
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        var renderer: Renderer = .{ .device = device };
+        errdefer renderer.deinit();
+        renderer.pipeline = try create_pipeline(device, format);
+        for (std.enums.values(Kind)) |kind| {
+            const side = options.glyphs.side(kind);
+            const size: Size = .{ .width = side, .height = side };
+            const texels: Format = switch (kind) {
+                .letter => .r8,
+                .picture => .rgba8,
+            };
+            renderer.textures.set(kind, try create_texture(device, size, texels, usage_read));
+        }
+        for (&renderer.frames) |*frame| {
+            const size = options.primitives_max * @sizeOf(scene.Primitive);
+            frame.instances = try device.create_buffer(size);
+            frame.staging = try device.create_buffer(options.glyphs.upload_bytes);
+        }
+        return renderer;
+    }
+
+    /// Waits for what the graphics card still draws. Also after an `init` that stopped half way.
+    pub fn deinit(renderer: *Renderer) void {
+        for (&renderer.frames) |*frame| {
+            send(void, frame.command, "waitUntilCompleted", .{});
+            objc.release(frame.command);
+            frame.instances.deinit();
+            frame.staging.deinit();
+        }
+        for (renderer.textures.values) |texture| objc.release(texture);
+        objc.release(renderer.pipeline);
+        renderer.* = undefined;
+    }
+
+    /// Where the pixels of new glyphs go before drawing. The slot must be free.
+    pub fn staging(renderer: *const Renderer, slot: u32) []u8 {
+        assert(renderer.frames[slot].command == null);
+        return renderer.frames[slot].staging.bytes;
+    }
+
+    /// The slot must be free: its last frame was seen finished by `wait` or `is_finished`.
+    pub fn draw(renderer: *Renderer, slot: u32, target: Target, content: Content) Error!void {
+        const frame = &renderer.frames[slot];
+        assert(frame.command == null);
+        assert(!target.size.is_empty());
+        const bytes = std.mem.sliceAsBytes(content.primitives);
+        assert(bytes.len <= frame.instances.bytes.len);
+        @memcpy(frame.instances.bytes[0..bytes.len], bytes);
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        const command = send(Id, renderer.device.queue, "commandBuffer", .{}) orelse
+            return error.DeviceLost;
+        // Metal itself makes what is drawn later wait for these copies.
+        if (content.uploads.len > 0) renderer.record_uploads(command, frame, content.uploads);
+        renderer.record_shapes(command, frame, target, content);
+        switch (target.after) {
+            .copy_to => |buffer| copy_target(command, target, buffer),
+            .present => |drawable| send(void, command, "presentDrawable:", .{drawable}),
+        }
+        send(void, command, "commit", .{});
+        frame.command = objc.retain(command);
+    }
+
+    fn record_uploads(
+        renderer: *const Renderer,
+        command: Id,
+        frame: *const FrameResources,
+        uploads: []const Upload,
+    ) void {
+        const encoder = send(Id, command, "blitCommandEncoder", .{});
+        for (uploads) |upload| {
+            const entry = upload.entry;
+            assert(!entry.is_empty());
+            const row_bytes = @as(usize, entry.width) * upload.kind.bytes_per_texel();
+            send(void, encoder, "copyFromBuffer:sourceOffset:sourceBytesPerRow:" ++
+                "sourceBytesPerImage:sourceSize:toTexture:destinationSlice:" ++
+                "destinationLevel:destinationOrigin:", .{
+                frame.staging.handle,
+                @as(usize, upload.start),
+                row_bytes,
+                row_bytes * entry.height,
+                @as(Extent, .{ .width = entry.width, .height = entry.height, .depth = 1 }),
+                renderer.textures.get(upload.kind),
+                @as(usize, 0),
+                @as(usize, 0),
+                @as(Origin, .{ .x = entry.x, .y = entry.y, .z = 0 }),
+            });
+        }
+        send(void, encoder, "endEncoding", .{});
+    }
+
+    fn record_shapes(
+        renderer: *const Renderer,
+        command: Id,
+        frame: *const FrameResources,
+        target: Target,
+        content: Content,
+    ) void {
+        const pass = send(Id, objc.class("MTLRenderPassDescriptor"), "renderPassDescriptor", .{});
+        const attachment = first_attachment(pass);
+        send(void, attachment, "setTexture:", .{target.texture});
+        send(void, attachment, "setLoadAction:", .{load_clear});
+        send(void, attachment, "setStoreAction:", .{store_keep});
+        send(void, attachment, "setClearColor:", .{multiplied(content.background)});
+        const encoder = send(Id, command, "renderCommandEncoderWithDescriptor:", .{pass});
+        defer send(void, encoder, "endEncoding", .{});
+        if (content.primitives.len == 0) return;
+        send(void, encoder, "setRenderPipelineState:", .{renderer.pipeline});
+        const viewport: [2]f32 = .{
+            @floatFromInt(target.size.width),
+            @floatFromInt(target.size.height),
+        };
+        send(void, encoder, "setVertexBytes:length:atIndex:", .{
+            @as(*const anyopaque, &viewport), @as(usize, @sizeOf([2]f32)), @as(usize, 0),
+        });
+        send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
+            frame.instances.handle, @as(usize, 0), @as(usize, 1),
+        });
+        for (renderer.textures.values, 0..) |texture, index| {
+            send(void, encoder, "setFragmentTexture:atIndex:", .{ texture, index });
+        }
+        send(void, encoder, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{
+            triangle_strip, @as(usize, 0), @as(usize, 4), content.primitives.len,
+        });
+    }
+
+    /// Whether the last frame of a slot left the graphics card. Asked once for each frame.
+    pub fn is_finished(renderer: *Renderer, slot: u32) error{DeviceLost}!bool {
+        const frame = &renderer.frames[slot];
+        assert(frame.command != null);
+        const status = send(usize, frame.command, "status", .{});
+        if (status == status_error) return error.DeviceLost;
+        if (status != status_completed) return false;
+        renderer.end(frame);
+        return true;
+    }
+
+    /// Blocks. Only for drawing offscreen; a window asks `is_finished`.
+    pub fn wait(renderer: *Renderer, slot: u32) error{DeviceLost}!void {
+        const frame = &renderer.frames[slot];
+        assert(frame.command != null);
+        send(void, frame.command, "waitUntilCompleted", .{});
+        if (send(usize, frame.command, "status", .{}) == status_error) return error.DeviceLost;
+        renderer.end(frame);
+    }
+
+    fn end(_: *Renderer, frame: *FrameResources) void {
+        const start = send(f64, frame.command, "GPUStartTime", .{});
+        const stop = send(f64, frame.command, "GPUEndTime", .{});
+        frame.duration_ns = @intFromFloat(@max(0, stop - start) * std.time.ns_per_s);
+        objc.release(frame.command);
+        frame.command = null;
+    }
+
+    /// How long the graphics card took for the last frame of a slot that finished.
+    pub fn duration_ns(renderer: *const Renderer, slot: u32) !?u64 {
+        return renderer.frames[slot].duration_ns;
+    }
+};
+
+fn first_attachment(descriptor: Id) Id {
+    const all = send(Id, descriptor, "colorAttachments", .{});
+    return send(Id, all, "objectAtIndexedSubscript:", .{@as(usize, 0)});
+}
+
+fn multiplied(color: scene.Color) ClearColor {
+    const alpha = @as(f64, @floatFromInt(color.alpha)) / 255;
+    return .{
+        .red = @as(f64, @floatFromInt(color.red)) / 255 * alpha,
+        .green = @as(f64, @floatFromInt(color.green)) / 255 * alpha,
+        .blue = @as(f64, @floatFromInt(color.blue)) / 255 * alpha,
+        .alpha = alpha,
+    };
+}
+
+fn copy_target(command: Id, target: Target, buffer: Id) void {
+    const encoder = send(Id, command, "blitCommandEncoder", .{});
+    const row_bytes = @as(usize, target.size.width) * 4;
+    send(void, encoder, "copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:" ++
+        "toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:", .{
+        target.texture,
+        @as(usize, 0),
+        @as(usize, 0),
+        @as(Origin, .{ .x = 0, .y = 0, .z = 0 }),
+        @as(Extent, .{ .width = target.size.width, .height = target.size.height, .depth = 1 }),
+        buffer,
+        @as(usize, 0),
+        row_bytes,
+        row_bytes * target.size.height,
+    });
+    send(void, encoder, "endEncoding", .{});
+}
+
+/// What the graphics card draws to and somebody copies later.
+pub fn create_picture(device: *const Device, size: Size, format: Format) Device.Error!Id {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    return create_texture(device, size, format, usage_target);
+}
+
+fn create_texture(
+    device: *const Device,
+    size: Size,
+    format: Format,
+    usage: usize,
+) Device.Error!Id {
+    assert(!size.is_empty());
+    const descriptor = send(
+        Id,
+        objc.class("MTLTextureDescriptor"),
+        "texture2DDescriptorWithPixelFormat:width:height:mipmapped:",
+        .{
+            @as(usize, @backingInt(format)),
+            @as(usize, size.width),
+            @as(usize, size.height),
+            objc.bool_of(false),
+        },
+    );
+    send(void, descriptor, "setUsage:", .{usage});
+    send(void, descriptor, "setStorageMode:", .{storage_private});
+    return send(Id, device.handle, "newTextureWithDescriptor:", .{descriptor}) orelse
+        error.OutOfDeviceMemory;
+}
+
+fn create_pipeline(device: *const Device, format: Format) Device.Error!Id {
+    const vertex = function_of(device, "primitive_vertex");
+    defer objc.release(vertex);
+    const fragment = function_of(device, "primitive_fragment");
+    defer objc.release(fragment);
+    const descriptor = objc.new("MTLRenderPipelineDescriptor");
+    defer objc.release(descriptor);
+    send(void, descriptor, "setVertexFunction:", .{vertex});
+    send(void, descriptor, "setFragmentFunction:", .{fragment});
+    const attachment = first_attachment(descriptor);
+    send(void, attachment, "setPixelFormat:", .{@as(usize, @backingInt(format))});
+    // The colors arrive multiplied by their alpha.
+    send(void, attachment, "setBlendingEnabled:", .{objc.bool_of(true)});
+    send(void, attachment, "setSourceRGBBlendFactor:", .{blend_one});
+    send(void, attachment, "setSourceAlphaBlendFactor:", .{blend_one});
+    send(void, attachment, "setDestinationRGBBlendFactor:", .{blend_one_minus_source_alpha});
+    send(void, attachment, "setDestinationAlphaBlendFactor:", .{blend_one_minus_source_alpha});
+    var failure: Id = null;
+    const pipeline = send(
+        Id,
+        device.handle,
+        "newRenderPipelineStateWithDescriptor:error:",
+        .{ descriptor, @as(*Id, &failure) },
+    );
+    if (pipeline != null) return pipeline;
+    const reason = send(Id, failure, "localizedDescription", .{});
+    std.log.err("Metal refuses the pipeline: {s}", .{objc.bytes_of(reason)});
+    return error.ShaderRefused;
+}
+
+fn function_of(device: *const Device, name: [:0]const u8) Id {
+    const function = send(Id, device.library, "newFunctionWithName:", .{objc.string(name)});
+    // The source is ours, and it has both.
+    assert(function != null);
+    return function;
+}

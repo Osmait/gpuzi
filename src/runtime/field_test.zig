@@ -186,14 +186,14 @@ test "field: copy, cut and paste" {
     var case: Case = try .init(16);
     defer case.deinit();
     try case.type_text("one two");
-    try case.run(&.{ key("ctrl+shift+left"), key("ctrl+c"), key("home"), key("ctrl+v") });
+    try case.run(&.{ key("ctrl+shift+left"), key("primary+c"), key("home"), key("primary+v") });
     try expect_text("twoone two", case.text());
-    try case.run(&.{ key("ctrl+a"), key("ctrl+x") });
+    try case.run(&.{ key("primary+a"), key("primary+x") });
     try expect_text("", case.text());
-    try case.run(&.{key("ctrl+v")});
+    try case.run(&.{key("primary+v")});
     try expect_text("twoone two", case.text());
     // It does not fit, so none of it is pasted.
-    try case.run(&.{key("ctrl+v")});
+    try case.run(&.{key("primary+v")});
     try expect_text("twoone two", case.text());
 }
 
@@ -201,16 +201,17 @@ test "field: undo and redo, and the app hears of both" {
     var case: Case = try .init(64);
     defer case.deinit();
     try case.type_text("one two");
-    try case.run(&.{ key("ctrl+a"), key("ctrl+c"), key("end"), key("ctrl+v"), key("ctrl+v") });
+    try case.run(&.{ key("primary+a"), key("primary+c"), key("end") });
+    try case.run(&.{ key("primary+v"), key("primary+v") });
     try expect_text("one twoone twoone two", case.text());
     const before = case.ui.store.read(case.page).?.state.changed;
-    try case.run(&.{ key("ctrl+z"), key("ctrl+z"), key("ctrl+z") });
+    try case.run(&.{ key("primary+z"), key("primary+z"), key("primary+z") });
     try expect_text("one ", case.text());
     try expect_equal(before + 3, case.ui.store.read(case.page).?.state.changed);
-    try case.run(&.{ key("ctrl+shift+z"), key("ctrl+y") });
+    try case.run(&.{ key("primary+shift+z"), key("ctrl+y") });
     try expect_text("one twoone two", case.text());
     // With nothing to undo nobody hears anything.
-    try case.run(&.{ key("ctrl+z"), key("ctrl+z"), key("ctrl+z"), key("ctrl+z") });
+    try case.run(&.{ key("primary+z"), key("primary+z"), key("primary+z"), key("primary+z") });
     try expect_text("", case.text());
     try expect_equal(before + 8, case.ui.store.read(case.page).?.state.changed);
 }

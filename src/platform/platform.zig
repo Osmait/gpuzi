@@ -3,6 +3,8 @@
 //! Every kind of window has `init`, `deinit`, `geometry`, `wait`, `prepare_commit`, `commit` and
 //! `tell_writing`, and speaks through an `EventQueue`. `runtime` is written once for all of them.
 
+const system = @import("system.zig");
+
 pub const ChannelEnd = @import("channel_end.zig").ChannelEnd;
 pub const ChannelNews = @import("message.zig").ChannelNews;
 pub const Button = @import("input.zig").Button;
@@ -24,13 +26,13 @@ pub const DesktopNews = @import("desktop.zig").DesktopNews;
 pub const Entry = @import("event.zig").Entry;
 pub const windows_max = @import("event.zig").windows_max;
 pub const Event = @import("event.zig").Event;
-pub const FileWatch = @import("file_watch.zig").FileWatch;
+pub const FileWatch = system.FileWatch;
 pub const EventQueue = @import("event.zig").EventQueue;
-pub const FontFinder = @import("font_finder.zig").FontFinder;
+pub const FontFinder = system.FontFinder;
 pub const IconFinder = @import("icons.zig").IconFinder;
 pub const IconPath = @import("icons.zig").Path;
-pub const FontCandidate = @import("font_finder.zig").Candidate;
-pub const FontFamily = @import("font_finder.zig").Family;
+pub const FontCandidate = @import("font_files.zig").Candidate;
+pub const FontFamily = @import("font_files.zig").Family;
 pub const Framing = @import("message.zig").Framing;
 pub const give_back = @import("memory.zig").give_back;
 pub const Geometry = @import("event.zig").Geometry;
@@ -57,8 +59,10 @@ pub const SmallPages = @import("memory.zig").SmallPages;
 pub const Sources = @import("sources.zig").Sources;
 pub const Wanted = @import("event.zig").Wanted;
 pub const Voice = @import("voice.zig").Voice;
-pub const WaylandWindow = @import("wayland.zig").WaylandWindow;
+/// The one of the system that this is compiled for.
+pub const Window = system.Window;
 pub const Writing = @import("writing.zig").Writing;
+pub const can_load_code = system.can_load_code;
 pub const channels_max = @import("message.zig").channels_max;
 pub const coordinate_max = @import("input.zig").coordinate_max;
 pub const notices_max = @import("desktop.zig").notices_max;
@@ -72,26 +76,18 @@ test {
     _ = @import("drop.zig");
     _ = @import("desktop.zig");
     _ = @import("popups.zig");
-    _ = @import("font_finder.zig");
     _ = @import("icons.zig");
     _ = @import("event.zig");
-    _ = @import("file_watch.zig");
     _ = @import("headless.zig");
     _ = @import("input.zig");
     _ = @import("key_repeat.zig");
-    _ = @import("keyboard.zig");
-    _ = @import("keymap_test.zig");
     _ = @import("bus/signature.zig");
     _ = @import("bus/address.zig");
     _ = @import("bus/bus_test.zig");
     _ = @import("poll_list.zig");
-    _ = @import("text_transfer.zig");
-    _ = @import("layer.zig");
     _ = @import("memory.zig");
     _ = @import("message.zig");
     _ = @import("sources.zig");
     _ = @import("voice.zig");
-    _ = @import("wall_clock.zig");
-    _ = @import("wayland.zig");
-    _ = @import("wayland_clipboard.zig");
+    _ = system;
 }

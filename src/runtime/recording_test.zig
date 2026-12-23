@@ -137,7 +137,7 @@ test "recording: the clipboard is left out" {
     defer case.deinit();
     case.app.recording = &recording;
     try case.app.clipboard().write(.clipboard, "from outside");
-    try case.run(&.{ key("ctrl+v"), key("ctrl+v") });
+    try case.run(&.{ key("primary+v"), key("primary+v") });
     try expect_text("from outsidefrom outside", case.text());
     try expect_equal(null, std.mem.indexOf(u8, recording.contents(), "outside"));
 
@@ -226,8 +226,8 @@ test "recording: an input method is heard again, and in a private field only how
 /// Anything that a person could do in a field, and nothing that comes from outside.
 fn random_input(prng: *stdx.Prng) platform.Input {
     const keys = [_]platform.Input{
-        key("left"),      key("shift+left"), key("ctrl+a"), key("ctrl+c"), key("ctrl+x"),
-        key("backspace"), key("ctrl+v"),     key("home"),   key("enter"),  key("tab"),
+        key("left"),      key("shift+left"), key("primary+a"), key("primary+c"), key("primary+x"),
+        key("backspace"), key("primary+v"),  key("home"),      key("enter"),     key("tab"),
     };
     const letters = [_][]const u8{ "a", "ñ", " ", "e\u{301}", "漢" };
     const point: platform.Point = .{

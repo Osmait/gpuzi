@@ -136,7 +136,7 @@ fn with_keyboard(gpa: std.mem.Allocator) !void {
     const after = std.mem.sliceAsBytes(stage.ui.inner.frame.scene.items());
     try expect(std.mem.eql(u8, before, after), "what the app paints did not change");
     try expect(stage.ui.inner.frame.tree.node_slots.used() == nodes, "nor what it has");
-    try stage.keys(&.{ "ctrl+m", "ctrl+v" });
+    try stage.keys(&.{ "ctrl+m", "primary+v" });
     try expect(std.mem.eql(u8, written(&stage), place), "and enter had copied the place");
 }
 
