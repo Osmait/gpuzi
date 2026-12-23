@@ -13,11 +13,13 @@ const Input = @import("../input.zig").Input;
 const InputMethod = @import("input_method.zig").InputMethod;
 const KeyPress = @import("../input.zig").KeyPress;
 const KeyText = @import("../input.zig").KeyText;
+const MacDrag = @import("drag.zig").MacDrag;
 const MacPopups = @import("popups.zig").MacPopups;
 const MacWindow = @import("window.zig").MacWindow;
 const Parent = @import("popups.zig").Parent;
 const Point = @import("../input.zig").Point;
 const Selector = objc.Selector;
+const Start = @import("drag.zig").Start;
 const cf = @import("core_foundation.zig");
 const input_method = @import("input_method.zig");
 const keys = @import("keys.zig");
@@ -69,6 +71,9 @@ pub const Surface = struct {
     /// Where the first of the buttons that are down was pressed, until all of them are up: the
     /// popup, or null for the window itself.
     pressed_in: ?u8 = null,
+    /// Of the left button while it is down, which a drag out of the window starts with.
+    press_event: Id = null,
+    press_view: Id = null,
 
     /// In place, because the view keeps a pointer to it.
     pub fn init(
@@ -114,6 +119,7 @@ pub const Surface = struct {
         send(void, surface.view, "setLayer:", .{surface.layer});
         send(void, surface.view, "setWantsLayer:", .{objc.bool_of(true)});
         track_pointer(surface.view, area);
+        if (surface.owner.drag != null) MacDrag.register(surface.view);
         send(void, surface.object, "setContentView:", .{surface.view});
         _ = send(objc.Bool, surface.object, "makeFirstResponder:", .{surface.view});
         surface.link = objc.retain(send(Id, surface.view, "displayLinkWithTarget:selector:", .{
@@ -133,6 +139,7 @@ pub const Surface = struct {
         send(void, surface.link, "invalidate", .{});
         objc.release(surface.link);
         surface.owner.input_method.leave(surface.view);
+        surface.forget_press();
         surface.popups.deinit(surface.object);
         if (send(Id, surface.object, "attachedSheet", .{})) |sheet| {
             send(void, surface.object, "endSheet:", .{sheet});
@@ -204,8 +211,7 @@ pub const Surface = struct {
             },
             // They are for a title bar of the app, and here the system draws it.
             .move, .pull, .show_menu => {},
-            // Nothing is dragged yet.
-            .take_drop => {},
+            .take_drop => |kind| if (surface.owner.drag) |*drag| drag.accept(surface.index, kind),
         }
     }
 
@@ -239,9 +245,7 @@ pub const Surface = struct {
     pub fn show_popups(surface: *Surface, boxes: []const Box) void {
         // What was pressed in one that goes away will not go up in it.
         if (surface.pressed_in) |index| if (index >= boxes.len and surface.buttons_count > 0) {
-            surface.buttons_count = 0;
-            surface.pressed_in = null;
-            surface.push_input(.pointer_left);
+            surface.pointer_taken();
         };
         surface.popups.show(surface.popup_parent(), boxes);
     }
@@ -289,6 +293,11 @@ pub const Surface = struct {
         if (surface.buttons_count == 0) surface.pressed_in = surface.popups.at(place);
         surface.pointer_at(surface.point_from(place));
         surface.buttons_count +|= 1;
+        if (button == .left) {
+            surface.forget_press();
+            surface.press_event = objc.retain(event);
+            surface.press_view = objc.retain(view);
+        }
         surface.push_input(.{ .button_pressed = button });
     }
 
@@ -297,10 +306,46 @@ pub const Surface = struct {
         const place = screen_point(view, event);
         surface.pointer_at(surface.point_from(place));
         surface.push_input(.{ .button_released = button });
+        if (button == .left) surface.forget_press();
         surface.buttons_count -|= 1;
         if (surface.buttons_count > 0) return;
         surface.pressed_in = null;
         if (!surface.holds(place)) surface.push_input(.pointer_left);
+    }
+
+    fn forget_press(surface: *Surface) void {
+        objc.release(surface.press_event);
+        objc.release(surface.press_view);
+        surface.press_event = null;
+        surface.press_view = null;
+    }
+
+    /// The buttons that are down will not go up here: the pointer is of a drag, or what was pressed
+    /// is gone.
+    pub fn pointer_taken(surface: *Surface) void {
+        surface.buttons_count = 0;
+        surface.pressed_in = null;
+        surface.forget_press();
+        surface.push_input(.pointer_left);
+    }
+
+    /// Null when the left button is not down.
+    pub fn drag_start(surface: *const Surface) ?Start {
+        const event = surface.press_event orelse return null;
+        const view = surface.press_view;
+        const place = send(objc.Point, event, "locationInWindow", .{});
+        return .{
+            .view = view,
+            .event = event,
+            .at = send(objc.Point, view, "convertPoint:fromView:", .{ place, @as(Id, null) }),
+        };
+    }
+
+    /// Where something from another program is, in the window.
+    fn point_of_drag(surface: *const Surface, view: Id, info: Id) Point {
+        const place = send(objc.Point, info, "draggingLocation", .{});
+        const window = send(Id, view, "window", .{});
+        return surface.point_from(send(objc.Point, window, "convertPointToScreen:", .{place}));
     }
 
     /// The pointer went out of the window or of a popup, and is over the window of the system with
@@ -409,6 +454,8 @@ fn make_popup_view(context: *anyopaque, area: objc.Rect) Id {
     const view = send(Id, made, "initWithFrame:", .{area});
     objc.set_owner(view, context);
     track_pointer(view, area);
+    const surface: *Surface = @ptrCast(@alignCast(context));
+    if (surface.owner.drag != null) MacDrag.register(view);
     return view;
 }
 
@@ -502,6 +549,12 @@ const of_pointer = [_]objc.Added{
     .{ .name = "mouseExited:", .types = on_event, .function = @ptrCast(&on_exited) },
     .{ .name = "cursorUpdate:", .types = on_event, .function = @ptrCast(&on_cursor) },
     .{ .name = "scrollWheel:", .types = on_event, .function = @ptrCast(&on_scroll) },
+    .{ .name = "draggingEntered:", .types = "Q@:@", .function = @ptrCast(&on_drag_enter) },
+    .{ .name = "draggingUpdated:", .types = "Q@:@", .function = @ptrCast(&on_drag_move) },
+    .{ .name = "draggingExited:", .types = on_event, .function = @ptrCast(&on_drag_end) },
+    .{ .name = "draggingEnded:", .types = on_event, .function = @ptrCast(&on_drag_end) },
+    .{ .name = "prepareForDragOperation:", .types = "B@:@", .function = @ptrCast(&says_yes_to) },
+    .{ .name = "performDragOperation:", .types = "B@:@", .function = @ptrCast(&on_drop) },
 };
 
 fn popup_view_class() objc.Class {
@@ -616,6 +669,48 @@ fn on_cursor(view: Id, _: Selector, _: Id) callconv(.c) void {
 
 fn on_scroll(view: Id, _: Selector, event: Id) callconv(.c) void {
     if (surface_of(view)) |surface| surface.scrolled(view, event);
+}
+
+fn on_drag_enter(view: Id, _: Selector, info: Id) callconv(.c) usize {
+    const surface = surface_of(view) orelse return 0;
+    const owner = surface.owner;
+    const drag = if (owner.drag) |*some| some else return 0;
+    const at = surface.point_of_drag(view, info);
+    drag.enter(surface.index, view, at, info);
+    return answer_drag(owner);
+}
+
+fn on_drag_move(view: Id, _: Selector, info: Id) callconv(.c) usize {
+    const surface = surface_of(view) orelse return 0;
+    const owner = surface.owner;
+    const drag = if (owner.drag) |*some| some else return 0;
+    drag.move(surface.point_of_drag(view, info));
+    return answer_drag(owner);
+}
+
+/// The system asks what would become of it, and the app knows once it heard where it is. The window
+/// may be closed when it returns.
+fn answer_drag(owner: *MacWindow) usize {
+    if (owner.queue.count > 0) {
+        owner.wake();
+        owner.turn_now();
+    }
+    return if (owner.drag) |*drag| drag.operation() else 0;
+}
+
+fn on_drag_end(view: Id, _: Selector, _: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    const drag = if (surface.owner.drag) |*some| some else return;
+    drag.leave(view);
+    surface.owner.wake();
+}
+
+fn on_drop(view: Id, _: Selector, info: Id) callconv(.c) objc.Bool {
+    const surface = surface_of(view) orelse return objc.bool_of(false);
+    const drag = if (surface.owner.drag) |*some| some else return objc.bool_of(false);
+    const is_taken = drag.take(info);
+    surface.owner.wake();
+    return objc.bool_of(is_taken);
 }
 
 fn on_key_down(view: Id, _: Selector, event: Id) callconv(.c) void {

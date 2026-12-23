@@ -13,6 +13,7 @@ const Id = objc.Id;
 const InputMethod = @import("input_method.zig").InputMethod;
 const Layer = @import("../layer.zig").Layer;
 const MacClipboard = @import("clipboard.zig").MacClipboard;
+const MacDrag = @import("drag.zig").MacDrag;
 const Patience = @import("../sources.zig").Patience;
 const PopupBox = @import("../popups.zig").Box;
 const PopupState = @import("../popups.zig").State(*anyopaque);
@@ -60,6 +61,8 @@ pub const MacWindow = struct {
     surfaces: [windows_max]?Surface = @splat(null),
     queue: *EventQueue,
     clipboard: ?MacClipboard = null,
+    /// Null for an app that neither drags nor takes what is dragged.
+    drag: ?MacDrag = null,
     input_method: InputMethod,
     /// The shape over what is under the pointer now.
     shape: stdx.PointerShape = .default,
@@ -114,7 +117,14 @@ pub const MacWindow = struct {
         };
         repeat_held_keys();
         if (options.clipboard) |memory| {
-            window.clipboard = .{ .queue = queue, .memory = memory };
+            window.clipboard = .{
+                .queue = queue,
+                .memory = memory,
+                .dragger = .{ .context = window, .start = &start_drag },
+            };
+            if (memory.limits.drop_bytes_max > 0) {
+                window.drag = .{ .queue = queue, .memory = memory };
+            }
         }
         errdefer window.deinit();
         _ = send(objc.Bool, application, "setActivationPolicy:", .{policy_regular});
@@ -154,6 +164,7 @@ pub const MacWindow = struct {
         defer pool.end();
         for (&window.surfaces) |*slot| if (slot.*) |*surface| surface.deinit();
         if (window.has_watcher) window.watcher.deinit();
+        if (window.drag) |*drag| drag.deinit();
         window.answer_quit();
         send(void, window.application, "setDelegate:", .{@as(Id, null)});
         if (window.delegate) |delegate| {
@@ -168,6 +179,18 @@ pub const MacWindow = struct {
     pub fn clipboard_access(window: *MacWindow) Clipboard {
         if (window.clipboard) |*clipboard| return clipboard.access();
         return .none(window.queue);
+    }
+
+    pub fn start_drag(
+        context: *anyopaque,
+        which: u8,
+        what: stdx.Dragging,
+    ) Clipboard.WriteError!void {
+        const window: *MacWindow = @ptrCast(@alignCast(context));
+        const drag = if (window.drag) |*some| some else return error.NotAvailable;
+        const surface = if (window.surfaces[which]) |*some| some else return error.NotAvailable;
+        try drag.start(surface.drag_start() orelse return error.NotAvailable, what);
+        surface.pointer_taken();
     }
 
     pub fn handles(window: *const MacWindow) Handles {
@@ -304,7 +327,12 @@ pub const MacWindow = struct {
     /// app happens here instead of after the wait.
     pub fn arrived(window: *MacWindow) void {
         window.wake();
-        if (!window.is_waiting or !window.is_sending) return;
+        if (window.is_sending) window.turn_now();
+    }
+
+    /// For when the system wants an answer of the app, and not only to tell it something.
+    pub fn turn_now(window: *MacWindow) void {
+        if (!window.is_waiting) return;
         if (window.is_turning or window.failure != null) return;
         const busy = window.busy orelse return;
         window.is_turning = true;

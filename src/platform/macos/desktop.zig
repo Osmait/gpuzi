@@ -384,9 +384,8 @@ pub fn read_paths(urls: Id, room: []u8, size: *u32) stdx.FilesAnswer {
     for (0..count) |index| {
         const url = send(Id, urls, "objectAtIndex:", .{index});
         if (!objc.is_yes(send(objc.Bool, url, "isFileURL", .{}))) return .failed;
-        const found = send(?[*:0]const u8, url, "fileSystemRepresentation", .{}) orelse
-            return .failed;
-        const path = std.mem.span(found);
+        const path = objc.bytes_of(send(Id, url, "path", .{}));
+        if (path.len == 0) return .failed;
         const rest = room[size.*..];
         if (path.len + 1 > rest.len) return .failed;
         @memcpy(rest[0 .. path.len + 1], path[0 .. path.len + 1]);

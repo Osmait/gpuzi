@@ -30,19 +30,31 @@ pub const MacClipboard = struct {
     /// Null for the one of the person, which is looked for only when it is used. Tests always give
     /// one of their own.
     pasteboard: Id = null,
+    /// The window starts a drag, because only it knows what was pressed. Null where there is none.
+    dragger: ?Dragger = null,
+
+    pub const Dragger = struct {
+        context: *anyopaque,
+        start: *const fn (*anyopaque, u8, stdx.Dragging) Clipboard.WriteError!void,
+    };
 
     pub fn access(clipboard: *MacClipboard) Clipboard {
         const functions: *const Clipboard.Functions = &.{
             .write = &write,
             .read = &read,
-            .drag = &refuse_drag,
+            .drag = &start_drag,
         };
         return .{ .context = clipboard, .functions = functions };
     }
 
-    /// Dragging to other programs is not done yet.
-    fn refuse_drag(_: *anyopaque, _: u8, _: stdx.Dragging) Clipboard.WriteError!void {
-        return error.NotAvailable;
+    fn start_drag(
+        context: *anyopaque,
+        window: u8,
+        what: stdx.Dragging,
+    ) Clipboard.WriteError!void {
+        const clipboard: *MacClipboard = @ptrCast(@alignCast(context));
+        const dragger = clipboard.dragger orelse return error.NotAvailable;
+        return dragger.start(dragger.context, window, what);
     }
 
     fn board(clipboard: *const MacClipboard) Id {
@@ -135,8 +147,23 @@ fn has_bytes(pasteboard: Id) bool {
     return send(usize, data, "length", .{}) > 0;
 }
 
+/// One that no other program has. The unique names of the system are made of the time, and two
+/// programs that start together get the same ones.
+pub fn pasteboard_of_test() Id {
+    comptime assert(builtin.is_test);
+    const count = struct {
+        var made: u32 = 0;
+    };
+    count.made += 1;
+    var room: [64]u8 = undefined;
+    const name = std.fmt.bufPrintSentinel(&room, "dev.gpuzi.test.{d}.{d}", .{
+        std.c.getpid(), count.made,
+    }, 0) catch unreachable;
+    return send(Id, objc.class("NSPasteboard"), "pasteboardWithName:", .{objc.string(name)});
+}
+
 /// Until the pool of the moment ends. Null for halves of letters, which are no UTF-8.
-fn bytes_of_text(text: Id) ?[]const u8 {
+pub fn bytes_of_text(text: Id) ?[]const u8 {
     const bytes = send(?[*]const u8, text, "UTF8String", .{}) orelse return null;
     const size = send(usize, text, "lengthOfBytesUsingEncoding:", .{encoding_utf8});
     return if (size == 0) null else bytes[0..size];
@@ -163,7 +190,7 @@ const Case = struct {
         case.queue = try .init(allocator, EventQueue.events_min);
         errdefer case.queue.deinit(allocator);
         case.memory = try .init(allocator, limits);
-        const own = send(Id, objc.class("NSPasteboard"), "pasteboardWithUniqueName", .{});
+        const own = pasteboard_of_test();
         case.clipboard = .{
             .queue = &case.queue,
             .memory = &case.memory,

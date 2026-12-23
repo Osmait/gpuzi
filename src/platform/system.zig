@@ -97,6 +97,7 @@ test {
     if (is_macos) {
         _ = @import("macos/clipboard.zig");
         _ = @import("macos/desktop.zig");
+        _ = @import("macos/drag.zig");
         _ = @import("macos/file_watch.zig");
         _ = @import("macos/font_finder.zig");
         _ = @import("macos/keys.zig");
