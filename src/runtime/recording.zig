@@ -11,6 +11,8 @@ const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
 pub const version = 8;
+/// Of the byte that says who has the edges of a window.
+const buttons_shift = 1;
 const magic = "gpuzi recording\n";
 
 /// What became of the frame at the end of a turn of the loop.
@@ -343,7 +345,15 @@ pub const Recording = struct {
         recording.put(u8, @intFromBool(state.is_maximized));
         recording.put(u8, @intFromBool(state.is_full_screen));
         recording.put(u8, @intFromBool(state.has_title_bar));
-        recording.put(u8, @intFromBool(state.has_own_edges));
+        // The buttons of the system go after a bit of this one, and without them it is written as
+        // it always was.
+        const buttons = state.system_buttons;
+        const has_buttons = buttons.width > 0 or buttons.height > 0;
+        const edges: u8 = @intFromBool(state.has_own_edges);
+        recording.put(u8, edges | @as(u8, @intFromBool(has_buttons)) << buttons_shift);
+        if (!has_buttons) return;
+        recording.put(u32, buttons.width);
+        recording.put(u32, buttons.height);
     }
 
     fn put_point(recording: *Recording, point: platform.Point) void {
@@ -570,16 +580,26 @@ pub const Reader = struct {
 
     /// As a window would give it.
     fn geometry(reader: *Reader) LoadError!platform.Geometry {
-        const found: platform.Geometry = .{
+        var found: platform.Geometry = .{
             .size = .{ .width = try reader.int(u32), .height = try reader.int(u32) },
             .scale_120 = try reader.int(u32),
             .state = .{
                 .is_maximized = try reader.flag(),
                 .is_full_screen = try reader.flag(),
                 .has_title_bar = try reader.flag(),
-                .has_own_edges = try reader.flag(),
             },
         };
+        const last = try reader.int(u8);
+        if (last >> buttons_shift + 1 != 0) return error.Broken;
+        found.state.has_own_edges = last & 1 != 0;
+        if (last >> buttons_shift != 0) {
+            const width = try reader.int(u32);
+            const height = try reader.int(u32);
+            // Not larger than a window, and never written when there are none.
+            const larger = @max(width, height);
+            if (larger == 0 or larger > platform.Geometry.side_max) return error.Broken;
+            found.state.system_buttons = .{ .width = width, .height = height };
+        }
         const bounded = found.bounded() orelse return error.Broken;
         return if (std.meta.eql(found, bounded)) found else error.Broken;
     }

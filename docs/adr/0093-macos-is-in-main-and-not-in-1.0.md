@@ -11,7 +11,7 @@ Closes: nothing.
    it, and no phase waits for it.
 3. **Each layer chooses its system in one file:** `src/platform/system.zig`, `src/gpu/system.zig` and
    `src/simulator/isolation.zig`. The rest names what those give, and does not know which system it is.
-4. **`zig build ci` on Linux is what decides.** On a Mac four steps cannot pass yet, and `docs/macos/REPORT.md` says
+4. **`zig build ci` on Linux is what decides.** On a Mac three steps cannot pass yet, and `docs/macos/REPORT.md` says
    why. A change in a shared file is not refused because of a Mac, but what it breaks there is written down.
 5. **`TextAction` has two values more,** `delete_start` and `delete_end`. On a Mac they are command and backspace, and
    control and k.

@@ -439,5 +439,6 @@ test {
     _ = @import("written.zig");
     _ = @import("text_test.zig");
     _ = @import("touch_test.zig");
+    _ = @import("title_bar_test.zig");
     _ = @import("ui_test.zig");
 }

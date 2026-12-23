@@ -65,3 +65,16 @@ One commit for each point, each with tests that were seen to fail without it.
 
 Left out: notices, VoiceOver, title bars of the app, the fonts of the system with CoreText, loading code again, and a
 signed bundle.
+
+# Stage 4: an app as the others of a Mac
+
+One commit for each point, each with tests that were seen to fail without it.
+
+1. A bundle: `zig build mac-app -Dapp=NAME`, with `tools/mac_app.zig` and an icon that `tools/mac_icon.zig` draws.
+2. Notices, for an app with a bundle: `src/platform/macos/notices.zig`.
+3. Code that loads again: `src/platform/macos/code_copies.zig`, and `src/platform/macos/file_watch.zig`, which hears
+   that the library changed.
+4. The title bar of the app: `src/platform/macos/title_bar.zig`, `surface.zig`, and `WindowState.system_buttons`.
+   `tests/macos/title_bar_check.zig` uses one in a real window.
+
+Left out: VoiceOver, the fonts of the system with CoreText, and the menu of the app.

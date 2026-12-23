@@ -138,14 +138,14 @@ comptime {
 }
 ```
 
-And the app says where that library will be:
+And the app says where that library will be. `ending` is `.so`, and `.dylib` on a Mac:
 
 <!-- from examples/guide/reload/src/main.zig -->
 ```zig
 pub fn main(init: std.process.Init) !void {
     var ui: gpuzi.Ui = try .init(init.gpa, .{
         .entities = views.entities,
-        .reload = .{ .path = "zig-out/lib/libviews.so" },
+        .reload = .{ .path = "zig-out/lib/libviews" ++ ending },
     });
     defer ui.deinit(init.gpa);
     ui.show(try ui.create(views.Page, .{}));

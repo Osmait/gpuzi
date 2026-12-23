@@ -1,6 +1,6 @@
 # Where the port to macOS is
 
-**Stages 1, 2 and 3 are finished, 2026-12-23.** It stops here, until the owner says how to go on.
+**Stages 1 to 4 are finished, 2026-12-23.** It stops here, until the owner says how to go on.
 
 | Step of `PLAN.md` | State |
 | --- | --- |
@@ -23,12 +23,20 @@
 | --- | --- |
 | 1. What floats leaves the window | Done, and used by a program in a real window |
 | 2. Dialogs, links, light or dark | Done. Two real dialogs were opened. No link was opened for real |
-| 2. Notices | Not done. The app is told that there are none. See decision 20 |
+| 2. Notices | Done in stage 4 |
 | 3. Dragging, in and out | Done with calls of a program. **Nobody dragged anything with a hand yet** |
+
+| Point of stage 4 | State |
+| --- | --- |
+| 1. A bundle, signed only for this Mac | Done. It was opened, and the system knows it by its identifier |
+| 2. Notices | Done with a center that the tests play. **No real one was seen**, because that asks for a permission |
+| 3. Code that loads again | Done. `reload-check` passes whole, and a real window took other code |
+| 4. The title bar of the app | Done, and used by a program in a real window. Nobody moved it with a hand yet |
 
 ## For who comes next
 
-1. On Linux: `zig build ci` with this branch. With stage 2 it passed whole.
+1. On Linux: `zig build ci` with stage 4, which touched `src/runtime/recording.zig`, `src/runtime/reload.zig`,
+   `src/elements/title_bar.zig` and `src/stdx/window.zig`.
 2. On the Mac: the list "To try by hand" in `REPORT.md`.
 3. Decide about the table of the public API in `REPORT.md`.
 

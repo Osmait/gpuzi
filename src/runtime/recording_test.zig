@@ -103,6 +103,25 @@ test "recording: everything that is written is read again" {
     try expect_equal(null, try turns.next());
 }
 
+test "recording: the room of the buttons of the system is kept, and without them nothing is added" {
+    var with: platform.Geometry = geometry;
+    var sizes: [2]usize = undefined;
+    for (&sizes, [_]stdx.Size{
+        .{ .width = 0, .height = 0 },
+        .{ .width = 76, .height = 32 },
+    }) |*size, buttons| for ([_]bool{ false, true }) |has_own_edges| {
+        var recording: Recording = try .init(allocator, 4_096);
+        defer recording.deinit(allocator);
+        with.state = .{ .has_own_edges = has_own_edges, .system_buttons = buttons };
+        recording.start(with);
+        recording.end_turn(.shown);
+        const loaded: Loaded = try .load(recording.contents());
+        try expect_equal(with, loaded.geometry);
+        size.* = recording.contents().len;
+    };
+    try expect_equal(sizes[0] + 8, sizes[1]);
+}
+
 test "recording: another version is refused" {
     var recording: Recording = try .init(allocator, 4_096);
     defer recording.deinit(allocator);
