@@ -21,6 +21,9 @@ in the list as well:
 
 **If you forget one, the program stops when the user opens it**, and not when it starts.
 
+A `Select` with more than twelve options shows twelve of them and scrolls. Then each one takes one line, and
+what does not fit ends in "…".
+
 <!-- from examples/guide/form.zig -->
 ```zig
 const options: gpuzi.Ui.Options = .{

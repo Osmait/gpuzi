@@ -83,14 +83,14 @@ const Case = struct {
                 .of(elements.Select, 1),
                 .of(elements.SelectList, 1),
             },
-            .limits = .{ .nodes = 64, .text_size = 256, .glyphs = 256, .keys = 8 },
+            .limits = .{ .nodes = 64, .text_size = 256, .glyphs = 1_024, .keys = 8 },
             .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
         });
         errdefer ui.deinit(allocator);
         const letters = try allocator.create(core.PlainText);
         errdefer allocator.destroy(letters);
         letters.* = .{};
-        ui.frame.text_maker = letters.maker();
+        ui.frame_of(0).text_maker = letters.maker();
         const store = &ui.store;
         const button = try store.create(elements.Button, .{ .data = .{
             .label = "Save",
@@ -404,6 +404,35 @@ test "controls: a select opens its list with the mouse, over the rest, and a cli
     try expect_equal(0, case.page_state().pressed);
     try case.click(10, 11);
     try expect_equal(1, case.page_state().pressed);
+}
+
+test "controls: a select with a thousand options scrolls, and stays as tall as twelve" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const select = case.page_state().select;
+    const options: [1_000][]const u8 = @splat("Option");
+    {
+        var lease = case.ui.store.lease(select).?;
+        defer lease.release();
+        lease.value.data.options = &options;
+        lease.value.state.chosen = 500;
+        lease.context.notify();
+    }
+    case.app.has_popups = true;
+    try case.click(20, select_y);
+    try expect_equal([2]f32{ 80, 12 * 22 + 8 }, [2]f32{
+        @floatFromInt(case.app.target.popups[0].size.width),
+        @floatFromInt(case.app.target.popups[0].size.height),
+    });
+    const list = select_state(&case).list.?;
+    const id: core.ElementId = .{ .view = list.handle, .key = 1 };
+    // The chosen one is seen when it opens, and the arrows take the list with them.
+    const offset = case.ui.frame_of(0).tree.scrolls.find(id).?.down.offset;
+    try std.testing.expect(offset <= 500 * 22 and offset + 12 * 22 >= 501 * 22);
+    try case.run(&.{key("end")});
+    try expect_equal(988 * 22, case.ui.frame_of(0).tree.scrolls.find(id).?.down.offset);
+    try case.run(&.{key("enter")});
+    try expect_equal(999, select_state(&case).chosen);
 }
 
 test "controls: with popups, the list of a select is drawn in one and not in the window" {

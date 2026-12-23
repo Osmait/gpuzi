@@ -65,7 +65,7 @@ pub fn random(prng: *stdx.Prng) core.Text {
     const sample = prng.below(samples.len);
     const list = &parts_of_samples[sample][prng.below(8)];
     const parts_count = if (samples[sample].len < parts_max) 0 else prng.below(parts_max + 1);
-    return .{
+    var random_text: core.Text = .{
         .bytes = samples[sample],
         .parts = if (prng.chance(50)) list[0..parts_count] else &.{},
         .style = .{
@@ -78,6 +78,9 @@ pub fn random(prng: *stdx.Prng) core.Text {
             .has_ellipsis = prng.chance(50),
         },
     };
+    // From what is drawn already, so that the texts of an old seed are the same.
+    if (random_text.style.color.red % 4 == 0) random_text.marks = &.{ .breaks_words = true };
+    return random_text;
 }
 
 /// From the first letter to the end of the last one that can be seen.
@@ -153,12 +156,22 @@ pub fn lines_of(text: core.Text, width: f32) Lines {
             if (best == null or fits or is_same) best = @intCast(end);
             if (is_last) break;
         }
+        const breaks_words = if (text.marks) |marks| marks.breaks_words else false;
+        if (breaks_words) best = broken(text, first, best.?, limit + tolerance);
         lines.list[lines.count] = trimmed(bytes, first, best.?);
         lines.list[lines.count].next = best.?;
         lines.count += 1;
         first = best.?;
     }
     return lines;
+}
+
+/// Where a line ends that may be a word that is too wide: after as many of its letters as fit.
+fn broken(text: core.Text, first: u32, whole: u32, room: f32) u32 {
+    var end = trimmed(text.bytes, first, whole).end;
+    if (width_between(text, first, end) <= room) return whole;
+    while (end > first + 1 and width_between(text, first, end) > room) end -= 1;
+    return if (end == trimmed(text.bytes, first, whole).end) whole else end;
 }
 
 fn trimmed(bytes: []const u8, first: u32, end: u32) Line {

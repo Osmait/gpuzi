@@ -670,6 +670,9 @@ pub const Needs = struct {
     glyphs: u32 = 0,
     text_parts: u32 = 0,
     keys: u32 = 0,
+    /// Texts that somebody writes. While they are described they take as much room as the keys, and
+    /// afterwards none.
+    marks: u32 = 0,
     paints: u32 = 0,
     grids: u32 = 0,
     drawings: u32 = 0,
@@ -813,6 +816,7 @@ pub const Picture = struct {
                 if (part.element.text) |text| {
                     picture.needs.texts += 1;
                     picture.needs.text_parts += @intCast(text.parts.len);
+                    picture.needs.marks += @intFromBool(text.marks != null);
                     // Sixteen glyphs in a block, which no two texts share.
                     picture.needs.glyphs += (@as(u32, @intCast(text.bytes.len)) + 15) / 16 * 16;
                 }

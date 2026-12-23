@@ -70,17 +70,17 @@ fn key_of(number: i64) u64 {
 }
 
 /// Where a message is seen, or null.
-fn place_of(stage: *const Stage, number: i64) ?f32 {
+fn place_of(stage: *Stage, number: i64) ?f32 {
     const id: gpuzi.ElementId = .{ .view = stage.root.view(), .key = key_of(number) };
-    return (stage.ui.inner.frame.bounds(id) orelse return null).y;
+    return (stage.ui.inner.frame_of(0).bounds(id) orelse return null).y;
 }
 
-fn is_seen(stage: *const Stage, number: i64) bool {
+fn is_seen(stage: *Stage, number: i64) bool {
     const y = place_of(stage, number) orelse return false;
     return y >= 0 and y < view.size.height;
 }
 
-fn expect_sent(stage: *const Stage, words: []const u8) !void {
+fn expect_sent(stage: *Stage, words: []const u8) !void {
     const all = talk_of(stage).messages();
     try expect(all[all.len - 1].is_mine, "the last message is mine");
     try expect(std.mem.eql(u8, all[all.len - 1].what.words, words), "with the words written");

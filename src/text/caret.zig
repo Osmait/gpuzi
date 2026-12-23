@@ -38,12 +38,15 @@ pub const Letters = struct {
 
 pub const Storage = [lines_zig.line_glyphs_max]Letters;
 
-/// The letters of a line from left to right, with the spaces at its end.
+/// The letters of a line from left to right, with the spaces at its end. Those go with the
+/// paragraph (rule L1), and where it goes from right to left they are left of the line.
 pub fn letters_of(line: Line, storage: *Storage) []const Letters {
     var count: u32 = 0;
     var cursor = line.start;
     var offset = line.offset;
-    for (0..line.count_whole) |_| {
+    const level_of_paragraph: u8 = @intFromBool(line.is_right_to_left);
+    var hanging: f32 = 0;
+    for (0..line.count_whole) |index| {
         const glyph = cursor.next().?;
         // Those that draw the same letters go together: a mark has no place of its own.
         if (glyph.size == 0 and count > 0) {
@@ -57,12 +60,16 @@ pub fn letters_of(line: Line, storage: *Storage) []const Letters {
             .width = glyph.advance,
             .level = glyph.level,
         };
+        if (index >= line.count) {
+            storage[count].level = level_of_paragraph;
+            hanging += glyph.advance;
+        }
         offset += glyph.size;
         count += 1;
     }
     const letters = storage[0..count];
     lines_zig.reorder(Letters, letters);
-    var left: f32 = 0;
+    var left: f32 = if (line.is_right_to_left) -hanging else 0;
     for (letters) |*each| {
         each.left = left;
         left += each.width;
@@ -167,6 +174,48 @@ test "caret: from right to left, the cursor is on the other side" {
     try testing.expectEqual(4, offset_at(letters, 3.9));
     try testing.expectEqual(2, offset_at(letters, 5.9));
 }
+
+test "caret: from right to left, the spaces at the end hang to the left and move no letter" {
+    var store: GlyphStore = try .init(testing.allocator, 64);
+    defer store.deinit(testing.allocator);
+    var storage: Storage = undefined;
+    var line = try line_of("AB  ", &store);
+    line.is_right_to_left = true;
+    // B is seen at 0 and A at 2, as they are drawn. The spaces of widths 3 and 4 come after.
+    const letters = letters_of(line, &storage);
+    for ([_]f32{ 3, 2, 0, -3, -7 }, 0..) |x, index| {
+        try testing.expectEqual(x, x_of(letters, @intCast(2 * index)));
+    }
+    try testing.expectEqual(0, offset_at(letters, 2.9));
+    try testing.expectEqual(8, offset_at(letters, -9));
+    // At the end of a line of a paragraph that goes from left to right they are on the right.
+    var other = try line_of("aB ", &store);
+    other.start = store.cursor(store.add(&seen_after_right));
+    const mixed = letters_of(other, &storage);
+    for ([_]f32{ 0, 3, 3, 6 }, 0..) |x, index| {
+        try testing.expectEqual(x, x_of(mixed, @intCast(2 * index)));
+    }
+}
+
+fn seen_letter(advance: f32, flags: glyph_store.Flags, level: u8) Glyph {
+    const name: glyph_store.Name = .{ .index = 1, .font = 0 };
+    return .{
+        .name = name,
+        .advance = advance,
+        .x = 0,
+        .y = 0,
+        .flags = flags,
+        .level = level,
+        .size = 2,
+    };
+}
+
+/// "aB " in the middle of a paragraph, where the rules give the space the level of what is around.
+const seen_after_right = [_]Glyph{
+    seen_letter(1, .{}, 0),
+    seen_letter(2, .{}, 1),
+    seen_letter(3, .{ .is_space = true }, 1),
+};
 
 test "caret: going to a letter and looking what is there gives the same letter" {
     var store: GlyphStore = try .init(testing.allocator, 256);

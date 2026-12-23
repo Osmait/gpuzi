@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const platform = @import("platform");
+const Gesture = @import("gesture.zig").Gesture;
 const InputEvent = @import("loop.zig").InputEvent;
 const Ui = @import("ui.zig").Ui;
 
@@ -33,15 +34,15 @@ pub const Finger = struct {
                     .nothing, .scrolls => {},
                     .taps => {
                         const state = as_pointer(event.state, finger.start);
-                        ui.press_left(with_state(event, &state));
-                        ui.let_go(&state);
+                        ui.gesture.press(ui, with_state(event, &state));
+                        ui.gesture.let_go(ui, &state);
                     },
-                    .drags => ui.let_go(&as_pointer(event.state, finger.last)),
+                    .drags => ui.gesture.let_go(ui, &as_pointer(event.state, finger.last)),
                 }
                 finger.does = .nothing;
             },
             .finger_cancelled => {
-                if (finger.does == .drags) ui.hold_nothing();
+                if (finger.does == .drags) ui.gesture.hold_nothing();
                 finger.does = .nothing;
             },
             else => unreachable,
@@ -54,12 +55,12 @@ pub const Finger = struct {
         if (event.state.holds_button(.left)) return;
         const state = as_pointer(event.state, point);
         if (ui.close_floats(&state)) return;
-        finger.does = if (ui.takes_hold(point)) .drags else .taps;
-        if (finger.does == .drags) ui.press_left(with_state(event, &state));
+        finger.does = if (Gesture.can_hold(ui, point)) .drags else .taps;
+        if (finger.does == .drags) ui.gesture.press(ui, with_state(event, &state));
     }
 
     fn move(finger: *Finger, ui: *Ui, point: platform.Point) void {
-        if (finger.does == .drags) ui.move_held(point);
+        if (finger.does == .drags) ui.gesture.move(ui, point);
         const is_away = @abs(point.x - finger.start.x) > slop or
             @abs(point.y - finger.start.y) > slop;
         if (finger.does == .taps and is_away) finger.does = .scrolls;

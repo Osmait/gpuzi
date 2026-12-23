@@ -293,6 +293,38 @@ test "faults: every call of an image without a window may fail" {
     try fail_each_call(&draw_offscreen, 30);
 }
 
+/// A window with a popup that is taller than the largest image.
+fn draw_tall_popup(allocator: std.mem.Allocator) anyerror!void {
+    var display: u32 = 0;
+    var surfaces: [2]u32 = @splat(0);
+    var device: gpu.Device = undefined;
+    device.prepare(.{ .loader = &fake_driver.loader, .display = &display });
+    defer device.deinit();
+    const size: gpu.Size = .{ .width = 8, .height = 8 };
+    var window: gpu.Window = try .init(allocator, &device, .{
+        .surface = &surfaces[0],
+        .size = size,
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    defer window.deinit(allocator);
+    var started = (try window.start()).?;
+    if (!try window.end_opening(&started)) return error.DeviceLost;
+    _ = try window.finish(started, white, &.{});
+    _ = try window.draw_popup(0, .{
+        .surface = &surfaces[1],
+        .size = .{ .width = 8, .height = 3 * fake_driver.image_side_max },
+        .offset = .{ 0, 0 },
+        .primitives = &.{},
+    });
+}
+
+test "faults: a popup asks for no image that is larger than the device can draw" {
+    start_again();
+    try draw_tall_popup(std.testing.allocator);
+    try expect_clean();
+}
+
 test "faults: every allocation of the start may fail" {
     start_again();
     try std.testing.checkAllAllocationFailures(std.testing.allocator, start_and_run, .{});

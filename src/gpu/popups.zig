@@ -65,13 +65,15 @@ pub const Popup = struct {
         format: vk.SurfaceFormatKHR,
         content: PopupDraw,
     ) !bool {
-        assert(!content.size.is_empty());
+        // One that is too tall loses its end, as it would below the end of the screen.
+        const size = device.limited(content.size);
+        assert(!size.is_empty());
         if (popup.owner != content.surface) try popup.take(device, content.surface);
-        if (!std.meta.eql(popup.size, content.size)) {
+        if (!std.meta.eql(popup.size, size)) {
             try popup.wait_busy(renderer, index);
             try popup.wait_released(device);
             popup.destroy_swapchain(device);
-            try popup.create_swapchain(device, format, content.size);
+            try popup.create_swapchain(device, format, size);
         }
         const turn = popup.turn;
         const slot = index * frames_in_flight + turn;
@@ -101,7 +103,7 @@ pub const Popup = struct {
         try renderer.draw_popup(slot, .{
             .image = image.handle,
             .view = image.view,
-            .size = content.size,
+            .size = size,
             .offset = content.offset,
             .after = .{ .present = .{ .wait = popup.acquired[turn], .signal = image.rendered } },
         }, .transparent, content.primitives);

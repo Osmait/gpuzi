@@ -96,7 +96,7 @@ const Case = struct {
         const letters = try allocator.create(core.PlainText);
         errdefer allocator.destroy(letters);
         letters.* = .{};
-        ui.frame.text_maker = letters.maker();
+        ui.frame_of(0).text_maker = letters.maker();
         const page = try ui.store.create(Page, .{});
         ui.show(page);
         const size: platform.Size = .{ .width = 200, .height = 60 };
@@ -128,7 +128,7 @@ const Case = struct {
         }
         script[inputs.len] = .{ .time_ns = time_ns };
         try case.app.run(case.ui.view(), &script);
-        return case.ui.frame.pointer_shape();
+        return case.ui.frame_of(0).pointer_shape();
     }
 
     fn state_of(case: *Case) @FieldType(Page, "state") {
@@ -150,7 +150,7 @@ const Case = struct {
         kind: @FieldType(scene.Primitive, "kind"),
     ) ![4]f32 {
         var found: ?[4]f32 = null;
-        for (case.ui.frame.scene.items()) |primitive| {
+        for (case.ui.frame_of(0).scene.items()) |primitive| {
             if (primitive.kind != kind or !std.meta.eql(primitive.color, color)) continue;
             const bounds = primitive.bounds;
             if (found == null) found = bounds;
@@ -172,7 +172,7 @@ test "styles: a part of a text is styled, clicked and selected" {
     // They are twice as large, and start after the four small ones. The line is under them.
     const letters = try case.bounds_of(red, .named_glyph);
     try expect_equal(20, letters[0]);
-    try expect_equal(20, case.ui.frame.scene.items()[letter_first(&case, red)].bounds[2]);
+    try expect_equal(20, case.ui.frame_of(0).scene.items()[letter_first(&case, red)].bounds[2]);
     const under = try case.bounds_of(red, .rectangle);
     try expect_equal(20, under[0]);
     try expect_equal(30, under[2]);
@@ -183,7 +183,7 @@ test "styles: a part of a text is styled, clicked and selected" {
 }
 
 fn letter_first(case: *Case, color: scene.Color) usize {
-    return for (case.ui.frame.scene.items(), 0..) |primitive, index| {
+    return for (case.ui.frame_of(0).scene.items(), 0..) |primitive, index| {
         if (primitive.kind == .named_glyph and std.meta.eql(primitive.color, color)) break index;
     } else unreachable;
 }
@@ -196,7 +196,7 @@ test "styles: what does not fit ends in an ellipsis, and is not clicked" {
     try expect_equal(.pointer, try case.drag(.{ 25, 12 }, .{ 25, 12 }));
     try expect_equal(1, case.state_of().links);
     try expect_equal(10, (try case.bounds_of(red, .rectangle))[2]);
-    const items = case.ui.frame.scene.items();
+    const items = case.ui.frame_of(0).scene.items();
     const last = for (0..items.len) |index| {
         const item = items[items.len - 1 - index];
         if (item.kind == .named_glyph) break item;

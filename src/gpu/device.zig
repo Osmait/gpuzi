@@ -4,6 +4,7 @@ const std = @import("std");
 const vk = @import("vulkan");
 const stdx = @import("stdx");
 const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
+const Size = @import("frame_schedule.zig").Size;
 const assert = stdx.assert;
 
 const devices_max = 16;
@@ -110,6 +111,16 @@ pub const Device = struct {
         device.is_open = false;
         device.windows_count = 0;
         device.maker = .{};
+    }
+
+    /// What it can draw. Something larger is shown stretched or without its end, which is better
+    /// than nothing.
+    pub fn limited(device: *const Device, size: Size) Size {
+        assert(device.is_open);
+        return .{
+            .width = @min(size.width, device.side_max),
+            .height = @min(size.height, device.side_max),
+        };
     }
 
     pub fn deinit(device: *Device) void {

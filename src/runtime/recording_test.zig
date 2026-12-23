@@ -214,7 +214,7 @@ test "recording: an input method is heard again, and in a private field only how
         other.set_private(is_private);
         try other.app.replay(other.ui.view(), try .load(recording.contents()));
         try expect_text(if (is_private) "xx" else "日本", other.text());
-        const composed = other.ui.frame.composition.composed().text;
+        const composed = other.ui.frame_of(0).composition.composed().text;
         try expect_text(if (is_private) "x" else "ご", composed);
         for ([_][]const u8{ "に", "ほ", "日", "本", "ご" }) |secret| {
             const found = std.mem.indexOf(u8, recording.contents(), secret);

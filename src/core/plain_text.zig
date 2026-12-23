@@ -10,6 +10,8 @@ pub const PlainText = struct {
     count: u32 = 0,
     /// And how many bytes, all together.
     bytes_count: u64 = 0,
+    /// Every letter, and the paragraphs.
+    is_right_to_left: bool = false,
 
     pub const advance = 0.5;
     pub const measures: text.Measures = .{ .ascent = 0.75, .descent = 0.25, .line_gap = 0 };
@@ -43,8 +45,9 @@ pub const PlainText = struct {
                 .may_end = byte == ' ' or byte == '-',
                 .must_end = ends_paragraph(bytes, @intCast(offset + 1)),
                 .is_break = ends_paragraph(bytes, @intCast(offset + 1)),
+                .is_right_to_left = plain.is_right_to_left,
             },
-            .level = 0,
+            .level = @intFromBool(plain.is_right_to_left),
             .size = 1,
         };
         return @intCast(bytes.len);

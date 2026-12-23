@@ -128,8 +128,8 @@ pub const Ui = struct {
 
 test "ui: what the inner one offers is offered to apps, or is said here to be of the runtime" {
     const kept_inside = [_][]const u8{
-        "close_floats", "frame_of",   "here",       "hold_nothing", "lay_out", "let_go",
-        "move_held",    "press_left", "takes_hold",
+        "close_floats", "control", "frame_of", "handler_at", "here", "lay_out",
+        "window_here",
     };
     inline for (comptime std.meta.declarations(InnerUi)) |name| {
         const is_function = @typeInfo(@TypeOf(@field(InnerUi, name))) == .@"fn";

@@ -1305,10 +1305,12 @@ const Harness = struct {
         const b = harness.b;
         const data = b.path("tests/unicode/data");
         const root = b.path("tests/unicode/conformance.zig");
+        const imports = harness.create_layers(.safe, null);
         const conformance = b.addExecutable(.{
             .name = "conformance",
-            .root_module = harness.create_module(root, .safe, harness.create_layers(.safe, null)),
+            .root_module = harness.create_module(root, .safe, imports),
         });
+        share_test_fonts(conformance.root_module, imports);
         for ([_][]const u8{ "gzip", "ledger" }) |name| {
             const path = b.path(b.fmt("tools/{s}.zig", .{name}));
             conformance.root_module.addImport(name, harness.create_module(path, .safe, &.{}));

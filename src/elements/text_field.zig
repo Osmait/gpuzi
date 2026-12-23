@@ -196,6 +196,7 @@ fn Writable(comptime has_lines: bool) type {
                         .end = joined.end,
                         .color = options.text.color,
                     },
+                    .breaks_words = true,
                 };
             }
         };
@@ -450,7 +451,8 @@ fn Writable(comptime has_lines: bool) type {
         fn marks_of_written(field: *const Self, is_focused: bool) core.Text.Marks {
             const editor = &field.data.editor;
             const options = &field.data.options;
-            var result: core.Text.Marks = .{};
+            // Whoever writes a long word has to see it, and the caret.
+            var result: core.Text.Marks = .{ .breaks_words = true };
             if (is_focused) result.caret = .{
                 // Before the placeholder, which is not there for whoever writes.
                 .offset = if (editor.size == 0) 0 else editor.cursor,

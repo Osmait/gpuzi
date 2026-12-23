@@ -47,7 +47,7 @@ pub fn check_full(full: Full, needs: model_zig.Needs, limits: core.FrameLimits) 
         .texts => needs.texts,
         .glyphs => needs.glyphs,
         .text_parts => needs.text_parts,
-        .keys => needs.keys,
+        .keys => @max(needs.keys, needs.marks),
         // Nothing scrolls in that app. The system `scroll` does it.
         .scrolls => return error.RefusedWithRoom,
         .paints => needs.paints,

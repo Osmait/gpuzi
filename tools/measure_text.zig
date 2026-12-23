@@ -194,7 +194,7 @@ pub fn main(init: std.process.Init) !void {
         }
         report("a window of other text", samples[0..samples_count_all], bench.glyphs_count);
         for (&samples) |*sample| {
-            bench.ui.inner.frame.is_owed = true;
+            bench.ui.inner.frame_of(0).is_owed = true;
             _ = try bench.show();
             sample.* = bench.time_ns;
         }

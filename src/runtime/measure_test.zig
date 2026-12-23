@@ -160,15 +160,15 @@ test "measure: a list opens where it was left" {
     });
     // The last rows are 10, 20 and 30 tall, so 72 points up from the end it is in the third row
     // from the last three.
-    const left = ui.frame.row_place(lists[0]).?;
+    const left = ui.frame_of(0).row_place(lists[0]).?;
     try expect_equal(24, left.number);
     try expect_equal(3, left.hidden);
     try expect_equal(false, left.is_at_end);
     try change(&ui, &app, chats, 1);
-    try expect_equal(true, ui.frame.row_place(lists[1]).?.is_at_end);
-    try expect_equal(null, ui.frame.row_place(lists[0]));
+    try expect_equal(true, ui.frame_of(0).row_place(lists[1]).?.is_at_end);
+    try expect_equal(null, ui.frame_of(0).row_place(lists[0]));
     try change(&ui, &app, chats, 2);
-    try expect_equal(left, ui.frame.row_place(lists[0]).?);
+    try expect_equal(left, ui.frame_of(0).row_place(lists[0]).?);
 }
 
 fn change(ui: *Ui, app: *HeadlessApp, chats: core.Entity(Chats), second: u64) !void {

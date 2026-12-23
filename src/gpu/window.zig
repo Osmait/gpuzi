@@ -157,7 +157,7 @@ pub const Window = struct {
         } else try window.open();
         window.opening = null;
         window.allow_room();
-        window.schedule.resize(limited(window.device, window.options.size));
+        window.schedule.resize(window.device.limited(window.options.size));
     }
 
     /// For the frame that was drawn meanwhile, before anything is said to the compositor about it.
@@ -181,7 +181,7 @@ pub const Window = struct {
         var window: Window = .{
             .device = device,
             .options = options,
-            .schedule = .init(limited(device, options.size)),
+            .schedule = .init(device.limited(options.size)),
             .glyphs = glyphs,
         };
         window.allow_room();
@@ -276,7 +276,7 @@ pub const Window = struct {
         try window.create_objects();
         window.schedule.recovered();
         window.allow_room();
-        window.schedule.resize(limited(window.device, window.options.size));
+        window.schedule.resize(window.device.limited(window.options.size));
     }
 
     /// Another device may have another limit.
@@ -292,7 +292,7 @@ pub const Window = struct {
     pub fn resize(window: *Window, size: Size) void {
         window.options.size = size;
         // Without a device its limit is unknown. The recovery looks at the size again.
-        if (window.device.is_open) window.schedule.resize(limited(window.device, size));
+        if (window.device.is_open) window.schedule.resize(window.device.limited(size));
     }
 
     /// Whether a new frame takes the place of the one that waits to be shown (ADR 0032). If not,
@@ -603,15 +603,6 @@ pub const Window = struct {
         swapchain.* = .{};
     }
 };
-
-/// What the device can draw. A larger window shows it stretched, which is better than nothing.
-fn limited(device: *const Device, size: Size) Size {
-    assert(device.is_open);
-    return .{
-        .width = @min(size.width, device.side_max),
-        .height = @min(size.height, device.side_max),
-    };
-}
 
 /// Colors are blended as they are written, like browsers do, so the format must not convert them.
 fn choose_format(device: *const Device, surface: vk.SurfaceKHR) !vk.SurfaceFormatKHR {

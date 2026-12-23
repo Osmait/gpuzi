@@ -62,9 +62,9 @@ const Case = struct {
         return case.ui.read(case.root).?.state.count;
     }
 
-    fn width(case: *const Case) !f32 {
+    fn width(case: *Case) !f32 {
         const id: gpuzi.ElementId = .{ .view = case.root.view(), .key = counted.key };
-        return (case.ui.inner.frame.bounds(id) orelse return error.NotShown).width;
+        return (case.ui.inner.frame_of(0).bounds(id) orelse return error.NotShown).width;
     }
 };
 

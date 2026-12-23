@@ -498,8 +498,54 @@ test "ui: with one view in two windows, each wish and each state is of the right
     for (others) |frame| frame.focus.current = null;
     ui.store.ask_focus(lamp, 1);
     _ = view.closed.?(view.context, 1);
-    try expect(ui.frame.focus.current != null);
+    try expect(ui.frame_of(0).focus.current != null);
     try expect(ui.frame_of(1).focus.current == null);
+}
+
+test "ui: a window that closes leaves nothing for the next one, apart from who hears of it" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{ .of(Lamp, 1), .of(Switch, 1) },
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = null,
+        .windows = 2,
+    });
+    defer ui.deinit(allocator);
+    const lamp = try ui.store.create(Lamp, .{});
+    const heard = try ui.store.create(Switch, .{});
+    ui.show(heard);
+    ui.show_in(1, lamp);
+    ui.hear_closed(1, heard.on(.flip));
+    const view = ui.view();
+    try draw_as(&ui, &app, 1, .{ .is_maximized = true, .has_own_edges = true });
+    const window = &ui.windows[1].?;
+    window.now.title = .of("Colors");
+    window.now.images_due_ns = 5;
+    window.now.leaves_out = true;
+    window.now.float_count = 1;
+    const state: platform.InputState = .{};
+    _ = view.input.?(view.context, .{
+        .time_ns = 0,
+        .input = .focus_gained,
+        .state = &state,
+        .window = 1,
+    });
+    ui.gesture.grip = .{ .x = 1, .y = 1 };
+    for (1..3) |times| {
+        _ = view.closed.?(view.context, 1);
+        const fresh: @TypeOf(window.now) = .{};
+        inline for (comptime std.meta.fieldNames(@TypeOf(fresh))) |name| {
+            // Nobody reads those that `float_count` does not count.
+            if (comptime std.mem.eql(u8, name, "floats")) continue;
+            try std.testing.expectEqualDeep(@field(fresh, name), @field(window.now, name));
+        }
+        try expect_equal(null, ui.gesture.grip);
+        try expect_equal(null, view.timers.?.deadline(view.context));
+        // Each time that one closes there.
+        try expect_equal(times % 2 == 1, ui.store.read(heard).?.state.is_on);
+    }
 }
 
 fn draw_in(ui: *Ui, app: *HeadlessApp, window: u8) !void {

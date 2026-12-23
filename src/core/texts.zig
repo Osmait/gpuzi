@@ -64,6 +64,10 @@ pub const Text = struct {
         selection: ?Selection = null,
         /// What an input method is still composing.
         underline: ?Selection = null,
+        /// In a text that wraps, a word that is wider than the line goes on in the next one, so
+        /// that whoever writes it sees it. Without this it sticks out, as in a text that is only
+        /// read.
+        breaks_words: bool = false,
     };
 
     /// Places are in bytes from the start of the text.
@@ -431,6 +435,7 @@ pub const Texts = struct {
     /// Puts the new sections where `cut` took out the old ones.
     pub fn fill(texts: *Texts, slot: u32, new: New) void {
         const written = new.written;
+        const breaks_words = marks_of(written).breaks_words;
         var sections = texts.entries[slot].sections;
         var before = texts.entries[slot].gap;
         for (new.sections) |*section| {
@@ -440,7 +445,7 @@ pub const Texts = struct {
                 .key = section.key,
                 .size = section.size,
                 .chain = chain,
-                .widths = text.widths(texts.glyphs.cursor(chain)),
+                .widths = text.widths(texts.glyphs.cursor(chain), breaks_words),
                 .is_right_to_left = glyphs[glyphs.len - 1].flags.is_right_to_left,
             });
         }
@@ -452,15 +457,34 @@ pub const Texts = struct {
             .measures = new.measures,
             .ellipsis = new.ellipsis,
         };
+        texts.add_up_widths(slot);
+        texts.write_parts(slot, written.parts);
+    }
+
+    /// From the ones of its sections.
+    fn add_up_widths(texts: *Texts, slot: u32) void {
         const all = &texts.entries[slot].widths;
-        var index = sections.first;
+        all.* = .{ .min = 0, .max = 0, .lines = 0 };
+        var index = texts.entries[slot].sections.first;
         while (index != none) : (index = texts.sections.items[index].after) {
             const each = &texts.sections.items[index].widths;
             all.min = @max(all.min, each.min);
             all.max = @max(all.max, each.max);
             all.lines += each.lines;
         }
-        texts.write_parts(slot, written.parts);
+    }
+
+    /// When words may be broken and could not before, or the other way around.
+    fn measure_again(texts: *Texts, slot: u32) void {
+        const entry = &texts.entries[slot];
+        var index = entry.sections.first;
+        while (index != none) : (index = texts.sections.items[index].after) {
+            const section = &texts.sections.items[index];
+            const cursor = texts.glyphs.cursor(section.chain);
+            section.widths = text.widths(cursor, entry.marks.breaks_words);
+            section.measured = .{};
+        }
+        texts.add_up_widths(slot);
     }
 
     fn write_parts(texts: *Texts, slot: u32, parts: []const Text.Part) void {
@@ -501,6 +525,7 @@ pub const Texts = struct {
     pub fn restyle(texts: *Texts, slot: u32, written: Text, ellipsis: ?text.Glyph) bool {
         const entry = &texts.entries[slot];
         const before = entry.style;
+        const broke_words = entry.marks.breaks_words;
         const was_cut = entry.is_cut();
         const style = written.style;
         entry.style = style;
@@ -508,6 +533,10 @@ pub const Texts = struct {
         assert(before.family == style.family);
         entry.ellipsis = ellipsis;
         texts.write_parts(slot, written.parts);
+        if (broke_words != entry.marks.breaks_words) {
+            texts.measure_again(slot);
+            return true;
+        }
         if (was_cut != entry.is_cut()) return true;
         if (before.size != style.size or before.line_height != style.line_height) return true;
         return before.wraps != style.wraps;
@@ -568,11 +597,13 @@ pub const Texts = struct {
     fn rows_of(texts: *const Texts, slot: u32, box: scene.Rect) Rows {
         const entry = &texts.entries[slot];
         const limit = entry.limit(box.width);
+        var lines: text.Lines = .init(texts.glyphs.cursor(.{}), limit);
+        lines.breaks_words = entry.marks.breaks_words;
         return .{
             .texts = texts,
             .entry = entry,
             .box = box,
-            .lines = .init(texts.glyphs.cursor(.{}), limit),
+            .lines = lines,
             .after = entry.sections.first,
             .parts = texts.parts.walk(entry.parts),
             .top = box.y,
@@ -680,7 +711,8 @@ pub const Texts = struct {
         }
         const caret = texts.caret_in(slot, box).?;
         const from = caret.x - box.x;
-        var left: f32 = 0;
+        // After the spaces at the end of a line that goes from right to left it is left of it.
+        var left: f32 = @min(0, from);
         var right: f32 = from + caret.width;
         var rows = texts.rows_of(slot, box);
         while (rows.next_extent()) |extent| {
@@ -870,14 +902,13 @@ const Rows = struct {
         const limit = rows.lines.width;
         if (section.measured.limit == limit) return section.measured;
         var measured: Measured = .{ .limit = limit };
-        const cursor = rows.texts.glyphs.cursor(section.chain);
+        var lines = rows.lines;
+        lines.cursor = rows.texts.glyphs.cursor(section.chain);
         if (!rows.entry.has_scales) {
             const has_room = section.widths.have_room(limit);
-            measured.lines = if (has_room) section.widths.lines else text.count(cursor, limit);
+            measured.lines = if (has_room) section.widths.lines else text.count(lines);
             measured.height = @floatFromInt(measured.lines);
         } else {
-            var lines: text.Lines = .init(cursor, limit);
-            lines.offset = rows.lines.offset;
             var parts = rows.parts;
             while (lines.next()) |line| {
                 measured.lines += 1;

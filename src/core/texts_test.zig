@@ -303,6 +303,44 @@ test "texts: a long text moves to show the caret, and no more than needed" {
     try expect_equal(15, box_of(&window, blue).?[0]);
 }
 
+test "texts: from right to left the caret is where the letters are, also after spaces" {
+    var window: Window = .{ .plain = .{ .is_right_to_left = true } };
+    try window.init(40);
+    defer window.deinit();
+    // Seen as "ba", with its right edge at 40. The caret goes left from there.
+    for ([_]f32{ 35, 30, 25, 20 }, 1..) |x, offset| {
+        try expect_equal(null, window.build(&.{field("ab  ", &caret_at(@intCast(offset)))}));
+        try expect_equal(x, box_of(&window, blue).?[0]);
+        const letters = window.frame.scene.items();
+        try expect_equal([2]f32{ 30, 35 }, .{ letters[0].bounds[0], letters[1].bounds[0] });
+    }
+    // Eight letters fill the box, so the text moves for whoever writes spaces after them.
+    try expect_equal(null, window.build(&.{field("01234567  ", &caret_at(10))}));
+    try expect_equal(0, box_of(&window, blue).?[0]);
+}
+
+test "texts: a word that is too wide goes on in the next line, only if it is asked to" {
+    var window: Window = .{};
+    try window.init(20);
+    defer window.deinit();
+    var element = written("abcdefgh");
+    try expect_equal(null, window.build(&.{element}));
+    // What sticks out is not drawn.
+    try expect(window.frame.scene.items().len < 8);
+    // The glyphs are the same, and where they go is not.
+    const count = window.plain.count;
+    element.text.?.marks = &.{ .breaks_words = true };
+    try expect_equal(null, window.build(&.{ element, written("z") }));
+    const letters = window.frame.scene.items();
+    try expect_equal([2]f32{ 0, 7.5 }, letters[0].bounds[0..2].*);
+    try expect_equal([2]f32{ 15, 17.5 }, letters[7].bounds[0..2].*);
+    try expect_equal([2]f32{ 0, 27.5 }, letters[8].bounds[0..2].*);
+    try expect_equal(count + 1, window.plain.count);
+    element.text.?.marks = null;
+    try expect_equal(null, window.build(&.{element}));
+    try expect(window.frame.scene.items().len < 8);
+}
+
 test "texts: what is selected has a box behind its letters" {
     var window: Window = .{};
     try window.init(40);

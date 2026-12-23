@@ -81,11 +81,11 @@ const Case = struct {
         try case.app.run(case.ui.view(), script[0 .. inputs.len + 1]);
     }
 
-    fn expect(case: *const Case, clicks: u32, down: f64, value: f64) !void {
+    fn expect(case: *Case, clicks: u32, down: f64, value: f64) !void {
         const page = case.ui.store.read(case.page).?.state;
         const id: core.ElementId = .{ .view = case.page.handle, .key = list_key };
         try expect_equal(clicks, page.clicks);
-        try expect_equal(down, @round(case.ui.frame.tree.scrolls.find(id).?.down.offset));
+        try expect_equal(down, @round(case.ui.frame_of(0).tree.scrolls.find(id).?.down.offset));
         try expect_equal(value, @round(case.ui.store.read(page.slider).?.state.value));
     }
 };
@@ -104,7 +104,7 @@ test "touch: a finger clicks, scrolls and drags" {
     // It trembles, and it is still a click. Nothing stays as if the mouse were over it.
     try case.run(&.{ pressed(50, 60), moved(53, 56), .finger_released });
     try case.expect(1, 0, 0);
-    try expect_equal(null, case.ui.frame.pointer);
+    try expect_equal(null, case.ui.frame_of(0).pointer);
     // What is under it goes with it, also from outside of the list, and it is no click.
     try case.run(&.{ pressed(50, 90), moved(50, 70), moved(50, 5), .finger_released });
     try case.expect(1, 85, 0);
@@ -123,7 +123,7 @@ test "touch: a finger that is taken away, and one with a mouse that holds someth
     try case.run(&.{ pressed(50, 60), .finger_cancelled, .finger_released });
     try case.expect(0, 0, 0);
     try case.run(&.{ pressed(50, 9), .finger_cancelled, moved(100, 9) });
-    try std.testing.expect(case.ui.dragging == null);
+    try std.testing.expect(case.ui.gesture.dragging == null);
     // The mouse has the slider. The finger changes nothing, and the mouse goes on.
     try case.run(&.{
         .{ .pointer_entered = .{ .x = 50, .y = 9 } },

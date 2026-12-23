@@ -34,13 +34,19 @@ pub const Lines = struct {
     cursor: Cursor,
     width: f32,
     offset: u32 = 0,
+    /// Whether a word that does not fit alone goes on in the next line.
+    breaks_words: bool = false,
+
+    /// A line that could end somewhere, and what follows it.
+    const End = struct { line: Line, rest: Cursor, offset: u32 };
 
     pub fn init(cursor: Cursor, width: f32) Lines {
         assert(width >= 0);
         return .{ .cursor = cursor, .width = width };
     }
 
-    /// Takes as many words as fit. A word that does not fit alone sticks out, as in CSS.
+    /// Takes as many words as fit. A word that does not fit alone sticks out, as in CSS, or is
+    /// broken. Every line has at least one letter, even if not even that one fits.
     pub fn next(lines: *Lines) ?Line {
         var line: Line = .{
             .start = lines.cursor,
@@ -50,24 +56,30 @@ pub const Lines = struct {
             .offset = lines.offset,
         };
         // The line as it would be if it ended at the last place where it can, and what follows.
-        var ended: ?struct { line: Line, rest: Cursor, offset: u32 } = null;
+        var ended: ?End = null;
+        // The same before the last letter, if words may be broken.
+        var letter: ?End = null;
         var cursor = lines.cursor;
         var offset = lines.offset;
         var width: f32 = 0;
         for (0..line_glyphs_max) |index| {
+            const before = cursor;
             const glyph = cursor.next() orelse {
                 lines.cursor = cursor;
                 lines.offset = offset;
                 return if (index == 0) null else line;
             };
+            if (lines.breaks_words and glyph.size > 0 and index > 0) {
+                letter = .{ .line = line, .rest = before, .offset = offset };
+            }
             offset += glyph.size;
             line.is_right_to_left = glyph.flags.is_right_to_left;
             width += glyph.advance;
             if (!glyph.flags.is_space) {
-                if (width > lines.width + tolerance) if (ended) |before| {
-                    lines.cursor = before.rest;
-                    lines.offset = before.offset;
-                    return before.line;
+                if (width > lines.width + tolerance) if (ended orelse letter) |end| {
+                    lines.cursor = end.rest;
+                    lines.offset = end.offset;
+                    return end.line;
                 };
                 line.count = @intCast(index + 1);
                 // A glyph may go back, and then the line is as wide as before it.
@@ -125,10 +137,12 @@ pub const Widths = struct {
     }
 };
 
-/// The widest piece that cannot be cut, and the widest line when nothing has to be cut.
-pub fn widths(start: Cursor) Widths {
+/// The widest piece that cannot be cut, which is a word or a letter, and the widest line when
+/// nothing has to be cut.
+pub fn widths(start: Cursor, breaks_words: bool) Widths {
     var result: Widths = .{ .min = 0, .max = 0, .lines = 0 };
     var narrow: Lines = .init(start, 0);
+    narrow.breaks_words = breaks_words;
     while (narrow.next()) |line| result.min = @max(result.min, line.width);
     var wide: Lines = .init(start, std.math.floatMax(f32));
     while (wide.next()) |line| {
@@ -138,8 +152,8 @@ pub fn widths(start: Cursor) Widths {
     return result;
 }
 
-pub fn count(start: Cursor, width: f32) u32 {
-    var lines: Lines = .init(start, width);
+pub fn count(all: Lines) u32 {
+    var lines = all;
     var result: u32 = 0;
     while (lines.next()) |_| result += 1;
     return result;
@@ -229,7 +243,8 @@ const Sample = struct {
             try testing.expectEqual(@as(f32, @floatFromInt(text.len)), line.width);
         }
         try testing.expectEqual(null, lines.next());
-        try testing.expectEqual(expected.len, count(sample.store.cursor(sample.chain), width));
+        const all: Lines = .init(sample.store.cursor(sample.chain), width);
+        try testing.expectEqual(expected.len, count(all));
     }
 };
 
@@ -244,15 +259,42 @@ test "lines: words go to the next line, and spaces at the end take no room" {
     try sample.expect_lines(0, &.{ "one", "two", "three-", "four" });
 }
 
+test "lines: a word that does not fit alone is broken between two letters, if that is wanted" {
+    var sample: Sample = try .init("a lonely  word|no");
+    defer sample.deinit();
+    const start = sample.store.cursor(sample.chain);
+    for ([_]f32{ 4, 0 }, [_][]const []const u8{
+        &.{ "a", "lone", "ly", "word", "no" },
+        &.{ "a", "l", "o", "n", "e", "l", "y", "w", "o", "r", "d", "n", "o" },
+    }) |width, expected| {
+        var lines: Lines = .init(start, width);
+        lines.breaks_words = true;
+        try testing.expectEqual(expected.len, count(lines));
+        var storage: [line_glyphs_max]Glyph = undefined;
+        var offset: u32 = 0;
+        for (expected) |text| {
+            const line = lines.next().?;
+            try testing.expectEqual(offset, line.offset);
+            offset += line.count_whole;
+            const glyphs = visual(line, &storage);
+            try testing.expectEqual(text.len, glyphs.len);
+            for (text, glyphs) |letter, glyph| try testing.expectEqual(letter, glyph.name.index);
+        }
+        try testing.expectEqual(null, lines.next());
+    }
+    try testing.expectEqual(1, widths(start, true).min);
+    try testing.expectEqual(6, widths(start, false).min);
+}
+
 test "lines: the widths are those of the widest word and of the widest line" {
     var sample: Sample = try .init("one two|a  lonely  |b");
     defer sample.deinit();
-    const result = widths(sample.store.cursor(sample.chain));
+    const result = widths(sample.store.cursor(sample.chain), false);
     try testing.expectEqual(Widths{ .min = 6, .max = 9, .lines = 3 }, result);
     try sample.expect_lines(result.max, &.{ "one two", "a  lonely", "b" });
     var nothing: Sample = try .init("");
     defer nothing.deinit();
-    const empty = widths(nothing.store.cursor(nothing.chain));
+    const empty = widths(nothing.store.cursor(nothing.chain), false);
     try testing.expectEqual(Widths{ .min = 0, .max = 0, .lines = 0 }, empty);
     try nothing.expect_lines(5, &.{});
 }
@@ -271,7 +313,7 @@ test "lines: a text that has room has the lines that were counted before" {
         .level = 0,
     };
     const start = store.cursor(store.add(&glyphs));
-    const result = widths(start);
+    const result = widths(start, false);
     // The fourth glyph goes back over the others, and they still need their room.
     try testing.expectEqual(5, result.max);
     var seen: [2]u32 = @splat(0);
@@ -279,7 +321,7 @@ test "lines: a text that has room has the lines that were counted before" {
         const width = @as(f32, @floatFromInt(step)) / 10;
         const has_room = result.have_room(width);
         seen[@intFromBool(has_room)] += 1;
-        if (has_room) try testing.expectEqual(result.lines, count(start, width));
+        if (has_room) try testing.expectEqual(result.lines, count(.init(start, width)));
     }
     for (seen) |times| try testing.expect(times > 0);
 }
@@ -336,10 +378,10 @@ test "lines: a line without end is cut" {
     };
     const glyphs: [line_glyphs_max + 1]Glyph = @splat(letter);
     const exact = store.add(glyphs[0..line_glyphs_max]);
-    try testing.expectEqual(1, count(store.cursor(exact), 10));
+    try testing.expectEqual(1, count(.init(store.cursor(exact), 10)));
     store.release(exact);
     const longer = store.add(&glyphs);
-    try testing.expectEqual(2, count(store.cursor(longer), 10));
+    try testing.expectEqual(2, count(.init(store.cursor(longer), 10)));
 }
 
 test "lines: the width of a text is enough for it at every size of letter" {
@@ -360,7 +402,7 @@ test "lines: the width of a text is enough for it at every size of letter" {
         const size = @as(f32, @floatFromInt(number)) / 7;
         // To the units of the app, inside a box with padding, and back, as the layout does.
         const padding = 3.3;
-        const box = widths(start).max * size + padding;
-        try testing.expectEqual(1, count(start, (box - padding) / size));
+        const box = widths(start, false).max * size + padding;
+        try testing.expectEqual(1, count(.init(start, (box - padding) / size)));
     }
 }

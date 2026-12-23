@@ -66,8 +66,9 @@ pub fn Stage(comptime Root: type) type {
         }
 
         /// The middle of an element as it is seen, or of a part of it from its left.
-        pub fn place(stage: *const Self, handle: Handle, key_of: u64, part: f32) ![2]f32 {
-            const bounds = stage.ui.inner.frame.bounds(.{ .view = handle, .key = key_of }) orelse
+        pub fn place(stage: *Self, handle: Handle, key_of: u64, part: f32) ![2]f32 {
+            const frame = stage.ui.inner.frame_of(0);
+            const bounds = frame.bounds(.{ .view = handle, .key = key_of }) orelse
                 return error.NotShown;
             return .{ bounds.x + bounds.width * part, bounds.y + bounds.height / 2 };
         }
@@ -94,8 +95,8 @@ pub fn Stage(comptime Root: type) type {
             return stage.ui.read(entity).?;
         }
 
-        pub fn has_focus(stage: *const Self, handle: Handle, key_of: u64) bool {
-            const focus = stage.ui.inner.frame.focus.current orelse return false;
+        pub fn has_focus(stage: *Self, handle: Handle, key_of: u64) bool {
+            const focus = stage.ui.inner.frame_of(0).focus.current orelse return false;
             return std.meta.eql(focus, .{ .view = handle, .key = key_of });
         }
 

@@ -71,7 +71,7 @@ const Case = struct {
         const letters = try allocator.create(core.PlainText);
         errdefer allocator.destroy(letters);
         letters.* = .{};
-        ui.frame.text_maker = letters.maker();
+        ui.frame_of(0).text_maker = letters.maker();
         var made: TextArea = try .init(allocator, .{
             .bytes_max = 256,
             .text = .{ .size = 10, .line_height = 1 },
@@ -139,9 +139,21 @@ const Case = struct {
         return &case.ui.store.read(case.area).?.data.editor;
     }
 
-    fn scrolled(case: *const Case) f64 {
+    /// Where it is in the window, only if it is inside of the area.
+    fn caret(case: *Case) ![2]f32 {
+        for (case.ui.frame_of(0).scene.items()) |primitive| {
+            if (primitive.kind != .rectangle or primitive.bounds[2] != 2) continue;
+            const x = primitive.bounds[0];
+            const y = primitive.bounds[1];
+            if (x < 0 or x > 50 or y < 0 or y > 20) return error.CaretOutside;
+            return .{ x, y };
+        }
+        return error.NoCaret;
+    }
+
+    fn scrolled(case: *Case) f64 {
         const id: core.ElementId = .{ .view = case.area.handle, .key = TextArea.box_key };
-        return case.ui.frame.tree.scrolls.find(id).?.down.offset;
+        return case.ui.frame_of(0).tree.scrolls.find(id).?.down.offset;
     }
 };
 
@@ -190,6 +202,26 @@ test "area: rows that wrap scroll to show the caret, and the wheel may take it a
         .{ .scrolled = .{ .x = 0, .y = -40 } },
     });
     try expect_equal(0, case.scrolled());
+}
+
+test "area: a word longer than a row is broken, and the caret is always seen" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // Ten letters fit, so these are three rows, and the last one has six.
+    try case.type_text("abcdefghijklmnopqrstuvwxyz");
+    try expect_equal([2]f32{ 30, 20 }, try case.caret());
+    try case.run(&.{key("up")});
+    try expect_equal(16, case.editor().cursor);
+    try expect_equal([2]f32{ 30, 10 }, try case.caret());
+    try case.run(&.{key("down")});
+    try expect_equal(26, case.editor().cursor);
+    try case.run(&.{
+        .{ .pointer_entered = .{ .x = 21, .y = 15 } },
+        .{ .button_pressed = .left },
+        .{ .button_released = .left },
+    });
+    try expect_equal(14, case.editor().cursor);
+    try expect_equal([2]f32{ 20, 10 }, try case.caret());
 }
 
 test "area: it rests after the caret made it scroll" {

@@ -326,6 +326,7 @@ pub const SectionsSystem = struct {
                 .end = @min(@max(ends[0], ends[1]), content.size),
                 .color = .{ .red = 4, .green = 0, .blue = 0 },
             },
+            .breaks_words = system.style.alignment == .center,
         };
         try builder.open(.{
             .key = 1,

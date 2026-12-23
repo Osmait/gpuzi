@@ -97,7 +97,7 @@ const Case = struct {
         const letters = try allocator.create(core.PlainText);
         errdefer allocator.destroy(letters);
         letters.* = .{};
-        ui.frame.text_maker = letters.maker();
+        ui.frame_of(0).text_maker = letters.maker();
         const store = &ui.store;
         const page = try store.create(Page, .{ .state = .{
             .button = try store.create(elements.Button, .{
@@ -320,14 +320,14 @@ test "reading: what is written, with its caret, and nothing of a secret" {
     defer case.deinit();
     const field = case.ui.store.read(case.page).?.state.field;
     const secret = case.ui.store.read(case.page).?.state.secret;
-    case.ui.frame.ask_focus(.{ .view = field.view(), .key = 1 });
+    case.ui.frame_of(0).ask_focus(.{ .view = field.view(), .key = 1 });
     try case.run(&.{ letter("a"), letter("b"), key("left") });
     var reading = case.ui.read(0).?;
     const written = reading.written(find(&reading, .text_field, "Search").?).?;
     try std.testing.expectEqualStrings("ab", written.bytes);
     try expect_equal(1, written.caret);
     try expect(reading.access(find(&reading, .text_field, "Search").?).states.has_focus);
-    case.ui.frame.ask_focus(.{ .view = secret.view(), .key = 1 });
+    case.ui.frame_of(0).ask_focus(.{ .view = secret.view(), .key = 1 });
     try case.run(&.{letter("c")});
     reading = case.ui.read(0).?;
     const hidden = find(&reading, .text_field, "Password").?;
@@ -342,14 +342,14 @@ test "reading: the rows are the ones that are seen, also after a small step of t
     try case.run(&.{});
     const id: core.ElementId = .{ .view = case.page.view(), .key = 9 };
     for ([_]f32{ 5, 90, 3_000, 40_000 }) |step| {
-        const list = case.ui.frame.bounds(id).?;
+        const list = case.ui.frame_of(0).bounds(id).?;
         try case.run(&.{
             .{ .pointer_entered = .{ .x = list.x + 5, .y = list.y + 5 } },
             .{ .scrolled = .{ .x = 0, .y = step } },
         });
         const reading = case.ui.read(0).?;
         try expect(reading.is_whole);
-        const offset = case.ui.frame.tree.scrolls.find(id).?.down.offset;
+        const offset = case.ui.frame_of(0).tree.scrolls.find(id).?.down.offset;
         const first: u32 = @intFromFloat(offset / 10);
         var rows = reading.children(find(&reading, .list, "Files").?);
         const seen = while (rows.next()) |row| {
@@ -363,7 +363,7 @@ test "reading: without room for all that is said, it reads what fits, and the wi
     var case: Case = try .init();
     defer case.deinit();
     try case.run(&.{});
-    const builder = &case.ui.frame.update.builder;
+    const builder = &case.ui.frame_of(0).update.builder;
     const said = builder.said;
     defer builder.said = said;
     builder.said = said[0..3];

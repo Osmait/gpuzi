@@ -193,7 +193,7 @@ const App = struct {
         });
     }
 
-    fn middle(app: *const App, place: Place) !platform.Point {
+    fn middle(app: *App, place: Place) !platform.Point {
         const at = try app.stage.place(app.stage.root.view(), @backingInt(place) + 1, 0.5);
         return .{ .x = at[0], .y = at[1] };
     }

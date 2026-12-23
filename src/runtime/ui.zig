@@ -16,7 +16,9 @@ const AppFonts = @import("app_fonts.zig").AppFonts;
 const FontOptions = @import("app_fonts.zig").Options;
 const ink = @import("ink.zig");
 const KeptInk = @import("kept_ink.zig").KeptInk;
+const AppWindow = @import("app_window.zig").AppWindow;
 const Finger = @import("finger.zig").Finger;
+const Gesture = @import("gesture.zig").Gesture;
 const loop_zig = @import("loop.zig");
 const ScreenReader = @import("screen_reader.zig").ScreenReader;
 const Seen = @import("atspi/answers.zig").Seen;
@@ -35,12 +37,8 @@ const windows_max = platform.windows_max;
 
 pub const Ui = struct {
     store: core.Store,
-    /// Of the first window, which is the app.
-    frame: core.Frame,
-    /// Of the other windows that the app may open, reserved in `init` (ADR 0041).
-    others: [windows_max - 1]?core.Frame = @splat(null),
-    /// What each window painted last, for those that `Options.windows` reserved.
-    kept_inks: [windows_max]?KeptInk,
+    /// Those that `Options.windows` reserved. The first one is the app.
+    windows: [windows_max]?AppWindow,
     /// Null in an app that writes nothing.
     fonts: ?*AppFonts,
     images: Images,
@@ -48,23 +46,15 @@ pub const Ui = struct {
     inspector: ?*Inspector = null,
     /// The library whose code takes the place of the one that runs. Null without it.
     reload: ?Reload = null,
-    /// When an image that is seen in each window changes.
-    images_due_ns: [windows_max]?u64 = @splat(null),
     drawings: Drawings,
     shortcuts: []const core.Shortcut,
     on_refusal: *const fn (core.FrameRefusal) void,
-    /// Given to the compositor, which has not taken it yet, for each window.
-    on_its_way: [windows_max]?core.FrameNumber = @splat(null),
     /// The window of what is being handled now.
     at: u8 = 0,
     /// The window with the focus, as the last input said.
     focus_window: u8 = 0,
     /// Which windows the last reaction changed, one bit each.
     changed_windows: u8 = 0,
-    /// Who hears that a window other than the first one was closed by the user.
-    close_listeners: [windows_max]?core.Handler = @splat(null),
-    /// A bit for each window that was closed, until its listener hears of it.
-    closed_unheard: u8 = 0,
     /// What opens and closes the other windows, from whoever runs the app.
     opener: ?loop_zig.Opener = null,
     /// What the app hears besides its window. Its functions open and close the channels here.
@@ -73,29 +63,9 @@ pub const Ui = struct {
     listeners: [platform.channels_max]?core.HandlerOf(platform.ChannelNews) = @splat(null),
     time_listener: ?core.HandlerOf(u64) = null,
     colors_listener: ?core.HandlerOf(stdx.ColorScheme) = null,
-    /// Who hears what was chosen, for each window.
-    file_listeners: [windows_max]?core.HandlerOf(stdx.FilesAnswer) = @splat(null),
     notice_listeners: [platform.notices_max]NoticeListener = @splat(.{}),
-    /// What the button went down on. Letting it go somewhere else is not a click.
-    pressed: ?core.Handler = null,
-    /// The text where the button went down, while it is held.
-    pointing: ?core.ElementId = null,
-    /// What hears the pointer while the button is held, such as a slider.
-    dragging: ?core.ElementId = null,
-    /// The bar of something that scrolls, while the button holds it.
-    thumb: ?core.GrabbedThumb = null,
-    /// Where the button went down on a title bar, until the pointer moves enough to pull it.
-    grip: ?platform.Point = null,
-    /// How the desktop shows each window, as it was drawn last.
-    window_states: [windows_max]stdx.WindowState = @splat(.{}),
-    /// Where the floats of the last scene of each window are in what it drew, for the popups
-    /// (ADR 0038).
-    float_ranges: [windows_max][platform.popups_max]loop_zig.Float = undefined,
-    float_counts: [windows_max]u32 = @splat(0),
-    last_press: LastPress = .{},
+    gesture: Gesture = .{},
     clipboard: ?platform.Clipboard = null,
-    /// Where the left button went down over something that can be dragged out, and who hears it.
-    pulling: ?struct { from: platform.Point, handler: core.Handler } = null,
     /// Who would take what is dragged from another program now.
     aimed: ?core.DropTarget = null,
     /// The one on the screen, and what it is doing.
@@ -104,12 +74,6 @@ pub const Ui = struct {
     written: Written = .{},
     /// Null when no screen reader may read the app.
     reader: ?ScreenReader,
-    /// Of the windows, for who does not see them.
-    titles: [windows_max]stdx.WindowTitle = @splat(.{}),
-    /// Drawn since it opened.
-    is_shown: [windows_max]bool = @splat(false),
-    /// Whether the last frame of each one was without some image or drawing, for lack of room.
-    leaves_out: [windows_max]bool = @splat(false),
     /// The window that has the focus now, if one of them has it.
     active: ?u8 = null,
 
@@ -152,14 +116,6 @@ pub const Ui = struct {
         handler: core.HandlerOf(stdx.NoticeNews) = undefined,
     };
 
-    /// To tell two presses that are one gesture.
-    const LastPress = struct {
-        time_ns: u64 = 0,
-        x: f32 = 0,
-        y: f32 = 0,
-        count: u32 = 0,
-    };
-
     /// Reserves everything. Nothing is reserved later.
     pub fn init(allocator: std.mem.Allocator, options: Options) Error!Ui {
         const has_inspector = options.inspector != null and options.fonts != null;
@@ -176,21 +132,11 @@ pub const Ui = struct {
         for (kinds) |kind| limits.entities += kind.entities_max;
         assert(options.windows >= 1);
         assert(options.windows <= windows_max);
-        // The window says its size before the first frame.
         var pages: platform.SmallPages = .{ .inner = allocator };
         const small = pages.allocator();
-        var frame: core.Frame = try .init(small, limits, .{ .width = 0, .height = 0 });
-        errdefer frame.deinit(allocator);
-        var others: [windows_max - 1]?core.Frame = @splat(null);
-        errdefer for (&others) |*other| if (other.*) |*some| some.deinit(allocator);
-        for (others[0 .. options.windows - 1]) |*other| {
-            other.* = try .init(small, limits, .{ .width = 0, .height = 0 });
-        }
-        var kept_inks: [windows_max]?KeptInk = @splat(null);
-        errdefer for (&kept_inks) |*kept| if (kept.*) |*some| some.deinit(allocator);
-        for (kept_inks[0..options.windows]) |*kept| {
-            kept.* = try .init(small, limits.primitives);
-        }
+        var windows: [windows_max]?AppWindow = @splat(null);
+        errdefer for (&windows) |*window| if (window.*) |*some| some.deinit(allocator);
+        for (windows[0..options.windows]) |*window| window.* = try .init(small, limits);
         const reload = wanted_reload(&options);
         var sources = try create_sources(allocator, &options, reload != null);
         errdefer sources.deinit(allocator);
@@ -201,12 +147,9 @@ pub const Ui = struct {
         var reader: ?ScreenReader = if (sources.voice != null) try .init(allocator) else null;
         errdefer if (reader) |*some| some.deinit(allocator);
         const fonts = if (options.fonts) |wanted| try create_fonts(allocator, wanted) else null;
-        if (fonts) |some| {
-            frame.text_maker = some.text_maker();
-            for (&others) |*other| if (other.*) |*made| {
-                made.text_maker = some.text_maker();
-            };
-        }
+        if (fonts) |some| for (&windows) |*window| if (window.*) |*made| {
+            made.frame.text_maker = some.text_maker();
+        };
         const inspector: ?*Inspector = if (has_inspector)
             try .make(allocator, options.inspector.?, &store, limits)
         else
@@ -215,9 +158,7 @@ pub const Ui = struct {
             .inspector = inspector,
             .reload = reload,
             .store = store,
-            .frame = frame,
-            .others = others,
-            .kept_inks = kept_inks,
+            .windows = windows,
             .fonts = fonts,
             .images = images,
             .drawings = drawings,
@@ -263,9 +204,7 @@ pub const Ui = struct {
     pub fn deinit(ui: *Ui, allocator: std.mem.Allocator) void {
         if (ui.inspector) |inspector| inspector.destroy(allocator, &ui.store);
         if (ui.reload) |*reload| reload.deinit(&ui.sources.channels);
-        ui.frame.deinit(allocator);
-        for (&ui.others) |*other| if (other.*) |*some| some.deinit(allocator);
-        for (&ui.kept_inks) |*kept| if (kept.*) |*some| some.deinit(allocator);
+        for (&ui.windows) |*window| if (window.*) |*some| some.deinit(allocator);
         ui.images.deinit(allocator);
         ui.drawings.deinit(allocator);
         if (ui.reader) |*reader| reader.deinit(allocator);
@@ -281,7 +220,7 @@ pub const Ui = struct {
 
     /// Fills the first window with this entity.
     pub fn show(ui: *Ui, root: anytype) void {
-        ui.frame.set_root(root.view());
+        ui.frame_of(0).set_root(root.view());
     }
 
     /// Fills another window with this entity, before the platform opens it.
@@ -289,18 +228,26 @@ pub const Ui = struct {
         ui.frame_of(window).set_root(root.view());
     }
 
-    /// The frame of a window, which `Options.windows` reserved.
-    pub fn frame_of(ui: *Ui, window: u8) *core.Frame {
+    /// One that `Options.windows` reserved.
+    fn window_at(ui: *Ui, window: u8) *AppWindow {
         assert(window < windows_max);
-        if (window == 0) return &ui.frame;
-        return if (ui.others[window - 1]) |*other| other else unreachable;
+        return if (ui.windows[window]) |*some| some else unreachable;
+    }
+
+    pub fn frame_of(ui: *Ui, window: u8) *core.Frame {
+        return &ui.window_at(window).frame;
+    }
+
+    /// The window that is being handled now.
+    pub fn window_here(ui: *Ui) *AppWindow {
+        return ui.window_at(ui.at);
     }
 
     /// `handler` hears that the user closed this window. It is not the first one, whose closing
     /// ends the app.
     pub fn hear_closed(ui: *Ui, window: u8, handler: core.Handler) void {
         assert(window > 0);
-        ui.close_listeners[window] = handler;
+        ui.window_at(window).on_closed = handler;
     }
 
     /// The frame of the window that is being handled now.
@@ -311,50 +258,38 @@ pub const Ui = struct {
     /// Input, and what is described, is of this window from here on.
     fn turn_to(ui: *Ui, window: u8) void {
         ui.at = window;
-        ui.store.window_state = ui.window_states[window];
+        ui.store.window_state = ui.window_here().now.state;
     }
 
-    /// The window that shows a view: the one that is being handled, when several do. Or the first
-    /// one, which keeps the wish until it shows it.
+    /// The window that shows a view: the one that is being handled, when several do. That one too
+    /// when none does yet, as for a list that just opened there: it keeps the wish until it does.
     fn window_showing(ui: *Ui, view_handle: stdx.Handle) u8 {
         if (ui.shows(ui.at, view_handle)) return ui.at;
-        for (1..windows_max) |window| {
+        for (0..windows_max) |window| {
             if (ui.shows(@intCast(window), view_handle)) return @intCast(window);
         }
-        return 0;
+        return ui.at;
     }
 
     fn shows(ui: *Ui, window: u8, view_handle: stdx.Handle) bool {
-        if (!ui.is_shown[window]) return false;
-        return ui.frame_of(window).tree.find_shown(view_handle) != null;
+        const some = if (ui.windows[window]) |*reserved| reserved else return false;
+        return some.now.is_shown and some.frame.tree.find_shown(view_handle) != null;
     }
 
     fn frame_showing(ui: *Ui, view_handle: stdx.Handle) *core.Frame {
         return ui.frame_of(ui.window_showing(view_handle));
     }
 
-    /// Whoever closed it. Its frame is reserved for another one that opens in its place.
+    /// Whoever closed it, another one may open in its place.
     fn forget_window(ui: *Ui, window: u8) void {
         assert(window > 0);
-        ui.forget_frame(window);
-        ui.frame_of(window).leave();
-        ui.float_counts[window] = 0;
-        ui.is_shown[window] = false;
-        ui.window_states[window] = .{};
-        ui.images_due_ns[window] = null;
+        ui.window_at(window).close();
         if (ui.sources.desktop) |*desktop| desktop.forget(window);
         if (ui.at == window) {
-            ui.hold_nothing();
+            ui.gesture.hold_nothing();
             ui.turn_to(0);
         }
         ui.is_news();
-    }
-
-    fn build(ui: *Ui, window: u8) core.FrameResult {
-        const before = ui.store.window_state;
-        defer ui.store.window_state = before;
-        ui.store.window_state = ui.window_states[window];
-        return ui.frame_of(window).build(ui.store.source());
     }
 
     /// `handler` hears what arrives from this channel. The line is in `context.told()`.
@@ -411,21 +346,21 @@ pub const Ui = struct {
 
     /// The inspector paints over what the first window has.
     fn primitives_max(ui: *const Ui) u32 {
-        var count = ui.frame.scene.primitives.len;
+        var count = ui.windows[0].?.frame.scene.primitives.len;
         if (ui.inspector) |inspector| count += inspector.frame.scene.primitives.len;
         return @intCast(count);
     }
 
     fn window_count(ui: *const Ui) u8 {
-        var count: u8 = 1;
-        for (&ui.others) |*other| count += @intFromBool(other.* != null);
+        var count: u8 = 0;
+        for (&ui.windows) |*window| count += @intFromBool(window.* != null);
         return count;
     }
 
     fn take_opener(context: *anyopaque, opener: loop_zig.Opener) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.opener = opener;
-        ui.titles[0] = .of(opener.title);
+        ui.window_at(0).now.title = .of(opener.title);
         // A test that wants to be heard says where.
         if (ui.sources.voice) |*voice| {
             if (opener.is_on_desktop or voice.address != null) voice.start();
@@ -437,7 +372,7 @@ pub const Ui = struct {
         const reader = if (ui.reader) |*some| some else return;
         const voice = &ui.sources.voice.?;
         reader.speak(voice, .{
-            .name = if (voice.name.len > 0) voice.name else ui.titles[0].slice(),
+            .name = if (voice.name.len > 0) voice.name else ui.window_at(0).now.title.slice(),
             .active = ui.active,
             .context = ui,
             .see = &see,
@@ -448,15 +383,16 @@ pub const Ui = struct {
     /// frame that nobody sees, and the next one shows it.
     fn see(context: *anyopaque, window: u8) ?Seen {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        if (!ui.is_shown[window]) return null;
-        const frame = ui.frame_of(window);
+        const seen = if (ui.windows[window]) |*some| some else return null;
+        if (!seen.now.is_shown) return null;
+        const frame = &seen.frame;
         if (frame.root == null or frame.tree.root == layout.none) return null;
         const reading = ui.read(window) orelse laid_out: {
             if (!ui.lay_out(window)) return null;
             break :laid_out ui.read(window) orelse return null;
         };
         // One without a title is the app.
-        const title = ui.titles[window].slice();
+        const title = seen.now.title.slice();
         // A recording may have what a screen reader asked for, also in an app without a voice.
         const name = if (ui.sources.voice) |voice| voice.name else "";
         return .{ .reading = reading, .title = if (title.len > 0) title else name };
@@ -515,9 +451,9 @@ pub const Ui = struct {
             .open => |open| {
                 const window = open.window;
                 assert(window < windows_max);
-                assert(ui.others[window - 1] != null);
+                assert(window > 0);
                 ui.frame_of(window).set_root(open.root);
-                ui.titles[window] = .of(open.asked.title);
+                ui.window_at(window).now.title = .of(open.asked.title);
                 const opener = ui.opener orelse continue;
                 const asked = open.asked;
                 const size = asked.size;
@@ -541,10 +477,10 @@ pub const Ui = struct {
         };
     }
 
-    fn control(ui: *Ui, window: u8, command: stdx.WindowCommand) void {
+    pub fn control(ui: *Ui, window: u8, command: stdx.WindowCommand) void {
         assert(window < windows_max);
         if (command == .title) {
-            ui.titles[window] = .of(command.title);
+            ui.window_at(window).now.title = .of(command.title);
             ui.is_news();
         }
         const opener = ui.opener orelse return;
@@ -559,24 +495,24 @@ pub const Ui = struct {
     fn closed(context: *anyopaque, window: u8) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.forget_window(window);
-        ui.closed_unheard |= @as(u8, 1) << @intCast(window);
+        ui.window_at(window).is_unheard = true;
         return ui.look();
     }
 
     fn floats(context: *anyopaque, window: u8, written: *[platform.popups_max]loop_zig.Float) u32 {
-        const ui: *const Ui = @ptrCast(@alignCast(context));
+        const ui: *Ui = @ptrCast(@alignCast(context));
         // In the window, where what is painted over them can be seen.
-        const count = if (ui.is_inspected(window)) 0 else ui.float_counts[window];
-        for (ui.float_ranges[window][0..count], written[0..count]) |range, *float| {
-            float.* = range;
-        }
-        return count;
+        if (ui.is_inspected(window)) return 0;
+        const now = &ui.window_at(window).now;
+        @memcpy(written[0..now.float_count], now.floats[0..now.float_count]);
+        return now.float_count;
     }
 
     fn pointer_shape(context: *anyopaque, window: u8) stdx.PointerShape {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        const frame = ui.frame_of(window);
-        if (frame.pointer) |at| if (ui.edge_at(window, at.x, at.y)) |edge| return switch (edge) {
+        const pointed = ui.window_at(window);
+        const frame = &pointed.frame;
+        if (frame.pointer) |at| if (pointed.edge_at(at.x, at.y)) |edge| return switch (edge) {
             .top, .bottom => .ns_resize,
             .left, .right => .ew_resize,
             .top_left, .bottom_right => .nwse_resize,
@@ -618,10 +554,10 @@ pub const Ui = struct {
         target: *scene.Scene,
     ) error{SceneFull}!Wish {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        const window = drawn.window;
-        ui.is_shown[window] = true;
+        const window = ui.window_at(drawn.window);
+        window.now.is_shown = true;
         ui.is_news();
-        const frame = ui.frame_of(window);
+        const frame = &window.frame;
         const scale = scale_of(drawn.geometry);
         frame.pixels_per_unit = scale;
         frame.resize(.{
@@ -630,27 +566,42 @@ pub const Ui = struct {
         });
         ui.store.wake_moving();
         const state = drawn.geometry.state;
-        if (!std.meta.eql(ui.window_states[window], state)) {
-            ui.window_states[window] = state;
+        if (!std.meta.eql(window.now.state, state)) {
+            window.now.state = state;
             ui.store.wake_window_readers();
         }
         ui.take_marks();
-        var result = ui.build(window);
+        var result = window.build(&ui.store);
         if (result == .refused) {
             ui.on_refusal(result.refused);
             // A frame that was lost before may still be owed.
-            result = ui.build(window);
+            result = window.build(&ui.store);
         }
         switch (result) {
             .prepared => |number| {
-                assert(ui.on_its_way[window] == null);
+                assert(window.now.on_its_way == null);
                 frame.submit(number);
-                ui.on_its_way[window] = number;
+                window.now.on_its_way = number;
             },
             // The window needs its content again, for example after losing the graphics device.
             .nothing => {},
             .refused => unreachable,
         }
+        ui.tell_wrong_lists(frame);
+        if (core.take_left_over(&frame.update.builder)) |bytes| platform.give_back(bytes);
+        defer window.now.images_due_ns = ui.images.take_due();
+        var is_late = try ui.paint_pieces(drawn, window, scale, target);
+        if (ui.is_inspected(drawn.window)) {
+            is_late = try ui.inspect(drawn, scale, target) or is_late;
+        }
+        ui.tell_left_out(window, target.primitives.len);
+        // Soon, the letters that did not arrive will be there. What moves wants the next frame.
+        const wants_more = is_late or frame.has_changed or ui.store.moving.count > 0;
+        return if (wants_more) .animate else .rest;
+    }
+
+    /// Mistakes of the app that its own limits cannot say.
+    fn tell_wrong_lists(ui: *Ui, frame: *core.Frame) void {
         if (frame.take_endless_list()) |endless| {
             const format = "a list of {s} is as tall as its rows, so it needs a height of its own";
             const name = ui.store.name_of(endless);
@@ -664,22 +615,14 @@ pub const Ui = struct {
             if (builtin.mode == .debug) std.debug.panic(format, .{name});
             std.log.warn(format ++ ". Some are missing", .{name});
         }
-        if (core.take_left_over(&frame.update.builder)) |bytes| platform.give_back(bytes);
-        defer ui.images_due_ns[window] = ui.images.take_due();
-        var is_late = try ui.paint_pieces(drawn, frame, scale, target);
-        if (ui.is_inspected(window)) is_late = try ui.inspect(drawn, scale, target) or is_late;
-        ui.tell_left_out(window, target.primitives.len);
-        // Soon, the letters that did not arrive will be there. What moves wants the next frame.
-        const wants_more = is_late or frame.has_changed or ui.store.moving.count > 0;
-        return if (wants_more) .animate else .rest;
     }
 
     /// Images and drawings that did not fit at the scale of this screen, once until they fit.
-    fn tell_left_out(ui: *Ui, window: u8, capacity: usize) void {
-        const is_short = ui.kept_inks[window].?.left_out_count > 0;
-        defer ui.leaves_out[window] = is_short;
-        if (!is_short or ui.leaves_out[window]) return;
-        ui.on_refusal(.{ .view = ui.frame_of(window).root.?, .cause = .{ .full = .{
+    fn tell_left_out(ui: *Ui, window: *AppWindow, capacity: usize) void {
+        const is_short = window.kept_ink.left_out_count > 0;
+        defer window.now.leaves_out = is_short;
+        if (!is_short or window.now.leaves_out) return;
+        ui.on_refusal(.{ .view = window.frame.root.?, .cause = .{ .full = .{
             .pool = .primitives,
             .capacity = @intCast(capacity),
             .requested = @intCast(capacity + 1),
@@ -691,17 +634,17 @@ pub const Ui = struct {
     fn paint_pieces(
         ui: *Ui,
         drawn: loop_zig.Frame,
-        frame: *const core.Frame,
+        window: *AppWindow,
         scale: f32,
         target: *scene.Scene,
     ) error{SceneFull}!bool {
-        const window = drawn.window;
+        const frame = &window.frame;
         const items = frame.scene.items();
         // In pieces, because letters that are not there yet are left out: each float starts where
         // the target is when its piece starts.
         const floats_in_scene = frame.floats_in_scene();
-        ui.float_counts[window] = @intCast(floats_in_scene.len);
-        const kept = &ui.kept_inks[window].?;
+        window.now.float_count = @intCast(floats_in_scene.len);
+        const kept = &window.kept_ink;
         kept.start(drawn.glyphs, items, scale);
         var is_late = false;
         // The first piece is the window, and each one after it a float.
@@ -718,7 +661,7 @@ pub const Ui = struct {
             piece_start = end;
             if (index == 0) continue;
             const box = floats_in_scene[index - 1].box;
-            ui.float_ranges[window][index - 1] = .{
+            window.now.floats[index - 1] = .{
                 .box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
                 .first = first,
                 .count = target.count - first,
@@ -796,17 +739,13 @@ pub const Ui = struct {
     /// is about to change. It lasts until that frame.
     pub fn read(ui: *Ui, window: u8) ?core.Reading {
         ui.take_marks();
-        const before = ui.store.window_state;
-        defer ui.store.window_state = before;
-        ui.store.window_state = ui.window_states[window];
-        return ui.frame_of(window).read(ui.store.source());
+        return ui.window_at(window).read(&ui.store);
     }
 
     fn take_marks(ui: *Ui) void {
         var views = ui.store.dirty_views();
         while (views.next()) |marked| {
-            ui.frame.mark(marked);
-            for (&ui.others) |*other| if (other.*) |*frame| frame.mark(marked);
+            for (&ui.windows) |*window| if (window.*) |*some| some.frame.mark(marked);
             // Also when it is not open: whoever opens it will ask for its content anyway.
             const was_marked = ui.store.take_dirty(marked);
             assert(was_marked);
@@ -817,7 +756,7 @@ pub const Ui = struct {
     fn start(context: *anyopaque, clipboard: platform.Clipboard) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         // Those of another app that showed the same and ended.
-        for (0..windows_max) |window| ui.forget_frame(window);
+        for (&ui.windows) |*window| if (window.*) |*some| some.forget_frame();
         if (ui.reload) |*reload| reload.start(&ui.sources.channels);
         ui.clipboard = clipboard;
         ui.store.clipboard = .{ .context = ui, .copy = &copy, .ask = &ask, .drag = &start_drag };
@@ -937,7 +876,7 @@ pub const Ui = struct {
             std.log.warn("window {d} waits for the files of another dialog", .{ui.at});
             return;
         }
-        ui.file_listeners[ui.at] = listener;
+        ui.window_here().on_files = listener;
     }
 
     fn open_link(context: *anyopaque, link: []const u8) void {
@@ -978,10 +917,11 @@ pub const Ui = struct {
             },
             .files => |files| {
                 if (ui.is_stopped()) return .same;
-                const listener = ui.file_listeners[files.window] orelse return .same;
-                ui.file_listeners[files.window] = null;
+                const window = ui.window_at(files.window);
+                const listener = window.on_files orelse return .same;
+                window.on_files = null;
                 // It may have closed meanwhile.
-                ui.turn_to(if (ui.is_shown[files.window]) files.window else 0);
+                ui.turn_to(if (window.now.is_shown) files.window else 0);
                 _ = ui.store.dispatch_told(listener.with(files.answer), files.paths);
             },
             .notice => |notice| if (!ui.is_stopped()) ui.hear_notice(notice),
@@ -1024,7 +964,7 @@ pub const Ui = struct {
     /// Something from another program is over a window, or was let go in it.
     fn hear_drop(context: *anyopaque, window: u8, news: platform.DropNews) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        if (!ui.is_shown[window] or ui.is_stopped()) return .same;
+        if (!ui.window_at(window).now.is_shown or ui.is_stopped()) return .same;
         ui.turn_to(window);
         switch (news) {
             .over => |over| {
@@ -1066,9 +1006,10 @@ pub const Ui = struct {
     fn hear(context: *anyopaque, window: u8, outcome: loop_zig.Outcome) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         // Drawn with nothing new, so what it shows has a number already.
-        const number = ui.on_its_way[window] orelse return .same;
-        ui.on_its_way[window] = null;
-        const frame = ui.frame_of(window);
+        const drawn = ui.window_at(window);
+        const number = drawn.now.on_its_way orelse return .same;
+        drawn.now.on_its_way = null;
+        const frame = &drawn.frame;
         const is_known = switch (outcome) {
             .taken => frame.present(number),
             .lost, .replaced => frame.discard(number),
@@ -1076,15 +1017,6 @@ pub const Ui = struct {
         assert(is_known);
         // The focus may be somewhere else now.
         return ui.look();
-    }
-
-    /// The frame on its way of a surface that is gone: nobody will say what became of it. The next
-    /// one shows its content again.
-    fn forget_frame(ui: *Ui, window: usize) void {
-        const number = ui.on_its_way[window] orelse return;
-        ui.on_its_way[window] = null;
-        const was_known = ui.frame_of(@intCast(window)).discard(number);
-        assert(was_known);
     }
 
     /// Somebody looks at another moment of the app, which does not hear anything meanwhile.
@@ -1100,30 +1032,28 @@ pub const Ui = struct {
             std.log.warn(format, .{name});
         }
         if (ui.inspector) |inspector| inspector.remember(&ui.store);
-        ui.tell_hover(&ui.frame);
-        for (&ui.others) |*other| if (other.*) |*frame| ui.tell_hover(frame);
+        for (&ui.windows) |*window| if (window.*) |*some| ui.tell_hover(&some.frame);
         if (ui.store.take_focus_wish()) |id| ui.frame_showing(id.view).ask_focus(id);
         if (ui.store.take_reveal_wish()) |wish| ui.frame_showing(wish.list.view).reveal_row(wish);
         if (ui.store.take_row_move()) |wish| ui.move_rows(wish);
         ui.open_and_close();
         ui.take_marks();
-        ui.changed_windows = @intFromBool(ui.frame.has_changed);
-        for (ui.others, 1..) |other, window| {
-            const frame = other orelse continue;
-            if (frame.has_changed) ui.changed_windows |= @as(u8, 1) << @intCast(window);
+        ui.changed_windows = 0;
+        for (&ui.windows, 0..) |*reserved, window| {
+            const some = if (reserved.*) |*some| some else continue;
+            if (some.frame.has_changed) ui.changed_windows |= @as(u8, 1) << @intCast(window);
         }
         return if (ui.changed_windows != 0) .changed else .same;
     }
 
     /// An app that is stopped hears of its windows when it goes on.
     fn tell_closed(ui: *Ui) void {
-        if (ui.closed_unheard == 0 or ui.is_stopped()) return;
-        const unheard = ui.closed_unheard;
-        ui.closed_unheard = 0;
-        for (ui.close_listeners, 0..) |listener, window| {
-            if (unheard >> @intCast(window) & 1 == 0) continue;
-            _ = ui.store.dispatch(listener orelse continue);
-        }
+        if (ui.is_stopped()) return;
+        for (&ui.windows) |*window| if (window.*) |*some| {
+            if (!some.is_unheard) continue;
+            some.is_unheard = false;
+            _ = ui.store.dispatch(some.on_closed orelse continue);
+        };
     }
 
     fn tell_hover(ui: *Ui, frame: *core.Frame) void {
@@ -1148,7 +1078,7 @@ pub const Ui = struct {
     /// Lays out what the app has now, in a frame that nobody sees. False when it is refused.
     pub fn lay_out(ui: *Ui, window: u8) bool {
         ui.take_marks();
-        switch (ui.build(window)) {
+        switch (ui.window_at(window).build(&ui.store)) {
             .prepared => |number| assert(ui.frame_of(window).discard(number)),
             .nothing => {},
             .refused => |refusal| {
@@ -1162,7 +1092,8 @@ pub const Ui = struct {
     fn deadline(context: *anyopaque) ?u64 {
         const ui: *const Ui = @ptrCast(@alignCast(context));
         var first = if (ui.is_stopped()) null else ui.store.timers.deadline();
-        for (ui.images_due_ns) |due| if (due) |due_ns| {
+        for (&ui.windows) |*window| if (window.*) |*some| {
+            const due_ns = some.now.images_due_ns orelse continue;
             first = @min(first orelse due_ns, due_ns);
         };
         return first;
@@ -1176,7 +1107,8 @@ pub const Ui = struct {
         const has_run = if (is_stopped_now) false else ui.store.pass_time(time_ns);
         var reaction: Reaction = if (has_run) ui.look() else .same;
         if (reaction == .same) ui.changed_windows = 0;
-        for (&ui.images_due_ns, 0..) |*due, window| {
+        for (&ui.windows, 0..) |*reserved, window| {
+            const due = if (reserved.*) |*some| &some.now.images_due_ns else continue;
             if (due.* == null or due.*.? > time_ns) continue;
             // Painting it says when the next one is. If nobody does, it is not seen.
             due.* = null;
@@ -1217,7 +1149,6 @@ pub const Ui = struct {
         if (ui.active != active) ui.is_news();
         ui.active = active;
         ui.store.modifiers = event.state.modifiers;
-        ui.store.window_state = ui.window_states[event.window];
         defer ui.store.modifiers = .{};
         if (ui.inspector_hears(event)) |reaction| return reaction;
         ui.here().hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
@@ -1226,13 +1157,14 @@ pub const Ui = struct {
                 if (ui.here().hush_hover()) |handler| _ = ui.store.dispatch(handler);
                 // A press outside of what floats only closes it, with any button.
                 if (ui.close_floats(event.state)) return ui.look();
-                if (button == .left) ui.press_left(event) else ui.press_other(button, event.state);
+                if (button != .left) {
+                    ui.press_other(button, event.state);
+                } else ui.gesture.press(ui, event);
             },
-            .button_released => |button| if (button == .left) ui.let_go(event.state),
-            .pointer_moved => |point| ui.move_held(point),
-            // What was held is cancelled, not finished.
+            .button_released => |button| if (button == .left) ui.gesture.let_go(ui, event.state),
+            .pointer_moved => |point| ui.gesture.move(ui, point),
             .pointer_left, .reset => {
-                ui.hold_nothing();
+                ui.gesture.hold_nothing();
                 if (event.input == .reset) {
                     ui.here().end_composition();
                     ui.written.forget();
@@ -1262,63 +1194,6 @@ pub const Ui = struct {
             else => {},
         }
         return ui.look();
-    }
-
-    pub fn press_left(ui: *Ui, event: InputEvent) void {
-        ui.pressed = null;
-        const point = event.state.pointer orelse return;
-        // Over whatever is painted there, or the window could not be pulled from that side.
-        if (ui.edge_at(ui.at, point.x, point.y)) |edge| {
-            return ui.control(ui.at, .{ .pull = edge });
-        }
-        ui.pressed = ui.handler_at(event.state);
-        // It is of the window, so the focus stays where it was.
-        ui.thumb = ui.here().thumb_at(point.x, point.y);
-        if (ui.thumb != null) return;
-        ui.here().press_focus(point.x, point.y);
-        ui.press_text(point, event);
-        // Text that is pointed at is not dragged as well.
-        ui.dragging = null;
-        if (ui.pointing == null) ui.dragging = ui.here().dragged_at(point.x, point.y);
-        ui.drag(point, .press);
-        ui.pulling = null;
-        if (ui.pointing == null and ui.dragging == null) {
-            const handler = ui.here().drag_out_at(point.x, point.y);
-            if (handler) |some| ui.pulling = .{ .from = point, .handler = some };
-        }
-        const is_taken = ui.pressed != null or ui.pointing != null or ui.dragging != null or
-            ui.pulling != null;
-        ui.grip = null;
-        if (is_taken or !ui.here().moves_window(point.x, point.y)) return;
-        if (ui.last_press.count == 2) {
-            ui.control(ui.at, .{ .maximize = !ui.window_states[ui.at].is_maximized });
-        } else {
-            // Not yet: a window that starts to move takes the second press of a double one.
-            ui.grip = point;
-        }
-    }
-
-    /// The edge or the corner of the window that is at a point, when pulling it is up to the app.
-    fn edge_at(ui: *Ui, window: u8, x: f32, y: f32) ?stdx.WindowEdge {
-        if (!ui.window_states[window].has_own_edges) return null;
-        const size = ui.frame_of(window).window;
-        const thickness = 5;
-        // Corners reach further along the edges, or nobody would hit one.
-        const corner = 14;
-        const is_near = x < thickness or y < thickness or
-            x >= size.width - thickness or y >= size.height - thickness;
-        if (!is_near) return null;
-        const is_left = x < corner;
-        const is_right = x >= size.width - corner;
-        if (y < corner) return if (is_left) .top_left else if (is_right) .top_right else top: {
-            break :top if (y < thickness) .top else null;
-        };
-        if (y >= size.height - corner) {
-            if (is_left) return .bottom_left;
-            if (is_right) return .bottom_right;
-            return if (y >= size.height - thickness) .bottom else null;
-        }
-        return if (x < thickness) .left else .right;
     }
 
     fn press_other(ui: *Ui, button: platform.Button, state: *const platform.InputState) void {
@@ -1401,108 +1276,6 @@ pub const Ui = struct {
         return text.len > 0;
     }
 
-    /// Two presses in the same place are a double one, and a third one a triple one.
-    fn press_text(ui: *Ui, point: platform.Point, event: InputEvent) void {
-        const between_ns = 400 * std.time.ns_per_ms;
-        const last = &ui.last_press;
-        const is_same = event.time_ns - last.time_ns <= between_ns and
-            @abs(point.x - last.x) <= 4 and @abs(point.y - last.y) <= 4;
-        const count = if (is_same) last.count % 3 + 1 else 1;
-        last.* = .{ .time_ns = event.time_ns, .x = point.x, .y = point.y, .count = count };
-        ui.pointing = ui.here().pointed_at(point.x, point.y);
-        const id = ui.pointing orelse return;
-        const near: core.Near = if (count == 1) .caret else .letter;
-        const found = ui.here().point(id, point.x, point.y, near) orelse {
-            return ui.here().end_composition();
-        };
-        // The caret goes somewhere else.
-        const pointed: core.Pointed = .{
-            .offset = ui.without_composition(id, found.offset),
-            .what = switch (count) {
-                1 => .press,
-                2 => .double_press,
-                else => .triple_press,
-            },
-            .extends = event.state.holds_shift(),
-        };
-        _ = ui.store.dispatch(pointed.told_to(found.handler));
-    }
-
-    /// Ends what an input method composes. A place in the text with it becomes the same place in
-    /// the text without it, where what was selected is back.
-    fn without_composition(ui: *Ui, id: core.ElementId, offset: u32) u32 {
-        const frame = ui.here();
-        const before = frame.laid_text(id);
-        frame.end_composition();
-        const with = before orelse return offset;
-        if (with.start == with.end) return offset;
-        if (!ui.lay_out(ui.at)) return @min(offset, with.start);
-        const after = frame.laid_text(id) orelse return offset;
-        const composed = with.end - with.start;
-        const returned = (after.size + composed) -| with.size;
-        if (offset >= with.end) return offset - composed + returned;
-        return @min(offset, with.start);
-    }
-
-    /// The left button, or a finger, moved while it is down.
-    pub fn move_held(ui: *Ui, point: platform.Point) void {
-        if (ui.thumb) |thumb| ui.here().drag_thumb(thumb, point.x, point.y);
-        if (ui.grip) |grip| {
-            const is_pull = @abs(point.x - grip.x) > pull_min or
-                @abs(point.y - grip.y) > pull_min;
-            if (is_pull) {
-                ui.grip = null;
-                ui.control(ui.at, .move);
-            }
-        }
-        if (ui.pointing) |id| ui.drag_text(id, point);
-        if (ui.pulling) |pulling| {
-            const is_out = @abs(point.x - pulling.from.x) > pull_min or
-                @abs(point.y - pulling.from.y) > pull_min;
-            if (is_out) {
-                ui.pulling = null;
-                ui.pressed = null;
-                _ = ui.store.dispatch(pulling.handler);
-            }
-        }
-        ui.drag(point, .drag);
-    }
-
-    pub fn let_go(ui: *Ui, state: *const platform.InputState) void {
-        ui.pointing = null;
-        ui.thumb = null;
-        ui.grip = null;
-        ui.pulling = null;
-        if (state.pointer) |point| ui.drag(point, .release);
-        ui.dragging = null;
-        ui.release(state);
-    }
-
-    pub fn hold_nothing(ui: *Ui) void {
-        ui.pressed = null;
-        ui.pointing = null;
-        ui.dragging = null;
-        ui.thumb = null;
-        ui.grip = null;
-        ui.pulling = null;
-    }
-
-    /// Whether a finger there takes hold of something at once, and does not scroll.
-    pub fn takes_hold(ui: *Ui, point: platform.Point) bool {
-        if (ui.edge_at(ui.at, point.x, point.y) != null) return true;
-        const frame = ui.here();
-        return frame.thumb_at(point.x, point.y) != null or
-            frame.dragged_at(point.x, point.y) != null or frame.moves_window(point.x, point.y);
-    }
-
-    fn drag_text(ui: *Ui, id: core.ElementId, point: platform.Point) void {
-        // After a double press it goes by words, and then what counts is the letter.
-        const near: core.Near = if (ui.last_press.count > 1) .letter else .caret;
-        const found = ui.here().point(id, point.x, point.y, near) orelse return;
-        const dragged: core.Pointed = .{ .offset = found.offset, .what = .drag, .extends = true };
-        _ = ui.store.dispatch(dragged.told_to(found.handler));
-    }
-
     /// Whether the press was outside of the views that float, which were told.
     pub fn close_floats(ui: *Ui, state: *const platform.InputState) bool {
         const point = state.pointer orelse return false;
@@ -1511,29 +1284,11 @@ pub const Ui = struct {
         return outside.count > 0;
     }
 
-    fn drag(ui: *Ui, point: platform.Point, what: core.Dragged.What) void {
-        const id = ui.dragging orelse return;
-        const handler = ui.here().drag(id, point.x, point.y, what) orelse return;
-        _ = ui.store.dispatch(handler);
-    }
-
-    fn release(ui: *Ui, state: *const platform.InputState) void {
-        const pressed = ui.pressed orelse return;
-        ui.pressed = null;
-        const under = ui.handler_at(state) orelse return;
-        if (!std.meta.eql(pressed, under)) return;
-        // What cannot run is counted there, and the window will show why soon.
-        _ = ui.store.dispatch(pressed);
-    }
-
-    fn handler_at(ui: *Ui, state: *const platform.InputState) ?core.Handler {
+    pub fn handler_at(ui: *Ui, state: *const platform.InputState) ?core.Handler {
         const point = state.pointer orelse return null;
         return ui.here().resolve(point.x, point.y);
     }
 };
-
-/// How far a title bar is pulled before the window moves with it.
-const pull_min = 4;
 
 /// Far away is as good as outside of the window.
 fn whole(length: f32) i32 {

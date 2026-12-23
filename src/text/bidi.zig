@@ -83,6 +83,8 @@ pub const Bidi = struct {
 
     count: u32 = 0,
     paragraph: Paragraph = .{ .size = 0, .level = 0 },
+    /// Every level is zero, as in most text.
+    is_level: bool = true,
 
     pub fn init(allocator: std.mem.Allocator, characters_max: u32) std.mem.Allocator.Error!Bidi {
         assert(characters_max > 0);
@@ -140,8 +142,10 @@ pub const Bidi = struct {
         if (level == 0 and seen.intersectWith(directed).eql(.empty)) {
             // Most text ends here.
             @memset(bidi.levels[0..bidi.count], 0);
+            bidi.is_level = true;
             return bidi.paragraph;
         }
+        bidi.is_level = false;
         bidi.resolve_explicit();
         bidi.resolve_sequences();
         bidi.resolve_implicit();
@@ -381,6 +385,31 @@ pub const Bidi = struct {
         }
     }
 
+    /// The part of rule L1 that does not depend on where a line ends: a tab, the end of the
+    /// paragraph and the spaces before them go with the paragraph. The spaces at the end of a
+    /// line do too, and whoever breaks the lines takes care of those.
+    pub fn level_separators(bidi: *Bidi) void {
+        if (bidi.is_level) return;
+        const levels = bidi.levels[0..bidi.count];
+        var is_trailing = true;
+        var index = bidi.count;
+        while (index > 0) {
+            index -= 1;
+            is_trailing = goes_with_paragraph(bidi.classes[index], is_trailing);
+            if (is_trailing) levels[index] = bidi.paragraph.level;
+        }
+    }
+
+    /// Rule L1, going backwards. `is_trailing` is about the character after this one.
+    fn goes_with_paragraph(class: BidiClass, is_trailing: bool) bool {
+        return switch (class) {
+            .s, .b => true,
+            .ws, .lri, .rli, .fsi, .pdi => is_trailing,
+            .rle, .lre, .rlo, .lro, .pdf, .bn => is_trailing,
+            else => false,
+        };
+    }
+
     /// The pieces with one level, in the order of the text. What to shape.
     pub fn level_runs(bidi: *const Bidi) LevelRuns {
         return .{ .bidi = bidi };
@@ -439,12 +468,7 @@ pub const Bidi = struct {
         var is_trailing = true;
         while (index > first) {
             index -= 1;
-            switch (bidi.classes[index]) {
-                .s, .b => is_trailing = true,
-                .ws, .lri, .rli, .fsi, .pdi => {},
-                .rle, .lre, .rlo, .lro, .pdf, .bn => {},
-                else => is_trailing = false,
-            }
+            is_trailing = goes_with_paragraph(bidi.classes[index], is_trailing);
             const level = if (is_trailing) bidi.paragraph.level else bidi.levels[index];
             const offset = bidi.offsets[index];
             if (count == 0 or runs[count - 1].level != level) {

@@ -379,6 +379,7 @@ pub const Select = struct {
         }) catch return;
         select.state.list = list;
         select.state.highlighted = select.state.chosen;
+        select.show_highlighted(context);
         context.notify();
     }
 
@@ -424,6 +425,15 @@ pub const Select = struct {
             lease.value.state.highlighted = select.state.highlighted;
             lease.context.notify();
         }
+        select.show_highlighted(context);
+    }
+
+    /// A long list scrolls to it.
+    fn show_highlighted(select: *const Select, context: *Context) void {
+        if (select.data.options.len <= SelectList.rows_shown_max) return;
+        var lease = context.lease(select.state.list orelse return) orelse return;
+        defer lease.release();
+        lease.context.reveal_row(SelectList.list_key, select.state.highlighted);
     }
 
     /// A press outside of the open list.
@@ -510,9 +520,15 @@ pub const Select = struct {
     }
 };
 
-/// The list of a `Select` while it is open. Only the select makes one.
+/// The list of a `Select` while it is open. Only the select makes one. With more than
+/// twelve options it is as tall as twelve and scrolls, and each one has one line.
 pub const SelectList = struct {
     pub const Context = core.Context(SelectList);
+
+    /// How many options are seen at once.
+    const rows_shown_max = 12;
+    const list_key = 1;
+    const padding = 4;
 
     state: struct {
         highlighted: u32,
@@ -533,8 +549,12 @@ pub const SelectList = struct {
 
     pub fn describe(list: *const SelectList, _: *const Context, builder: *core.Builder) !void {
         const theme = &list.data.theme;
-        try builder.open(.{
-            .style = .{ .width = .{ .points = list.data.width }, .padding = .all(4) },
+        const count: u32 = @intCast(list.data.options.len);
+        const around = theme.padding;
+        const row_height = around.top + around.bottom + theme.text.size * theme.text.line_height;
+        var box: core.Element = .{
+            .key = list_key,
+            .style = .{ .width = .{ .points = list.data.width }, .padding = .all(padding) },
             .fill = theme.surface,
             .radius = theme.radius,
             .border_width = 1,
@@ -544,14 +564,27 @@ pub const SelectList = struct {
                 .blur = 8,
                 .color = .{ .red = 0, .green = 0, .blue = 0, .alpha = 96 },
             },
-        });
+        };
+        var rows: core.Builder.Range = .{ .first = 0, .end = count };
+        const is_long = count > rows_shown_max;
+        if (is_long) {
+            box.style.height = .{ .points = rows_shown_max * row_height + 2 * padding };
+            box.scroll = &.{ .thumb = theme.border };
+            rows = try builder.open_rows(box, .{ .count = count, .row_height = row_height });
+        } else try builder.open(box);
         try builder.say(.{ .role = .list });
-        for (list.data.options, 0..) |option, index| {
+        for (rows.first..rows.end) |index| {
+            const option = list.data.options[index];
             var style = theme.text_of(true);
             if (index == list.state.chosen) style.color = theme.accent;
+            style.wraps = !is_long;
+            style.has_ellipsis = is_long;
             try builder.leaf(.{
                 .key = 2 + index,
-                .style = .{ .padding = theme.padding },
+                .style = .{
+                    .padding = around,
+                    .height = if (is_long) .{ .points = row_height } else .auto,
+                },
                 .fill = if (index == list.state.highlighted) theme.hovered else .transparent,
                 .hovered_fill = theme.hovered,
                 .radius = theme.radius / 2,
@@ -562,7 +595,7 @@ pub const SelectList = struct {
             try builder.say(.{
                 .role = .list_item,
                 .states = .{ .is_chosen = index == list.state.highlighted },
-                .row = .{ .index = @intCast(index), .count = @intCast(list.data.options.len) },
+                .row = .{ .index = @intCast(index), .count = count },
             });
         }
         builder.close();

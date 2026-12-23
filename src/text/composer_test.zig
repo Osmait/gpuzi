@@ -276,3 +276,26 @@ test "composer: a line ends after what separates two paragraphs of a text in sec
         try expect(!glyphs[0].flags.must_end);
     }
 }
+
+test "composer: a space with a mark on it is seen, also at the end of a line" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    for (case.compose("a \u{301}")) |glyph| try expect(!glyph.flags.is_space);
+    const alone = case.compose("a ");
+    try expect(alone[1].flags.is_space);
+}
+
+test "composer: tabs between hebrew columns keep the order of the paragraph" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    // It starts with a letter from left to right, so the first column is the one on the left. The
+    // spaces before the tab go with it.
+    const glyphs = case.compose("a א \tב");
+    try expect_equal(0, glyphs[0].level);
+    try expect_equal(1, glyphs[2].level);
+    try expect_equal(0, glyphs[3].level);
+    try expect_equal(0, glyphs[4].level);
+    try expect_equal(1, glyphs[5].level);
+}

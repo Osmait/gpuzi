@@ -228,6 +228,7 @@ pub const Composer = struct {
         looks: *Looks,
         writer: *Writer,
     ) error{GlyphsFull}!void {
+        composer.bidi.level_separators();
         var walk: Walk = .init(&composer.bidi, paragraph);
         writer.start(paragraph, composer.bidi.paragraph.level);
         var piece: ?Piece = null;
@@ -409,6 +410,15 @@ fn control_at(paragraph: []const u8, offset: u32) ?Control {
     };
 }
 
+/// Whether it starts with a space that has nothing on it. With a mark it is how that mark is
+/// written alone, and that is seen.
+fn is_empty(bytes: []const u8) bool {
+    var reader: Utf8 = .init(bytes);
+    if (!is_space(reader.next().?.code)) return false;
+    var graphemes: Graphemes = .init(bytes);
+    return graphemes.next().?.size == reader.offset;
+}
+
 /// At the end of a line they take no room.
 fn is_space(code: u21) bool {
     return switch (code) {
@@ -480,13 +490,12 @@ const Writer = struct {
 
     fn add(writer: *Writer, shaped: fonts_zig.Glyph, piece: Piece) error{GlyphsFull}!void {
         assert(shaped.cluster < writer.paragraph.len);
-        var reader: Utf8 = .init(writer.paragraph[shaped.cluster..]);
         try writer.put(shaped.cluster, .{
             .name = .{ .index = @intCast(shaped.index), .font = @backingInt(piece.font) },
             .advance = shaped.advance * piece.look.scale,
             .x = to_parts(shaped.x * piece.look.scale),
             .y = to_parts(shaped.y * piece.look.scale),
-            .flags = .{ .is_space = is_space(reader.next().?.code) },
+            .flags = .{ .is_space = is_empty(writer.paragraph[shaped.cluster..]) },
             .level = piece.level,
         });
     }

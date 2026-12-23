@@ -8,6 +8,7 @@
 const std = @import("std");
 const gzip = @import("gzip");
 const ledger = @import("ledger");
+const test_fonts = @import("test_fonts");
 const text = @import("text");
 
 /// The longest case of any file is shorter.
@@ -105,6 +106,16 @@ fn is_directed_right(
     if (levels.count != subject.count) return error.CaseHasOtherLength;
     var storage: [characters_max]text.Run = undefined;
     const runs = try bidi.visual_runs(0, paragraph.size, &storage);
+    return are_seen_right(subject, runs, levels, order);
+}
+
+/// The pieces from left to right, against the levels and the order that a case gives.
+fn are_seen_right(
+    subject: *const Subject,
+    runs: []const text.Run,
+    levels: *const Numbers,
+    order: *const Numbers,
+) !bool {
     var place: u32 = 0;
     var seen: u32 = 0;
     for (runs) |run| {
@@ -121,6 +132,54 @@ fn is_directed_right(
     }
     return place == order.count and seen == subject.count;
 }
+
+/// The way of an app: glyphs with a font, in lines, and then the letters of a line as the caret
+/// and the mouse find them. The paragraph says its own direction there, so this takes only the
+/// cases that say the same.
+const Page = struct {
+    composer: text.Composer = undefined,
+    store: text.GlyphStore = undefined,
+    glyphs: [bytes_max]text.Glyph = undefined,
+    letters: text.LettersStorage = undefined,
+
+    fn init(page: *Page, allocator: std.mem.Allocator) !void {
+        const source: text.FontSource = .{ .context = page, .find = &find, .load = &load };
+        try page.composer.init(allocator, source, .{ .families = 1 });
+        page.store = try .init(allocator, bytes_max);
+    }
+
+    fn find(_: *anyopaque, wanted: text.FontSource.Wanted, previous: ?u32) ?u32 {
+        return test_fonts.find(wanted.code, wanted.is_emoji, previous);
+    }
+
+    fn load(_: *anyopaque, candidate: u32) ?text.FontFile {
+        return .{ .bytes = test_fonts.all[candidate] };
+    }
+
+    fn is_directed_right(
+        page: *Page,
+        subject: *const Subject,
+        levels: *const Numbers,
+        order: *const Numbers,
+    ) !bool {
+        const written: text.Written = .{ .bytes = subject.slice() };
+        const count = try page.composer.compose(written, &page.glyphs);
+        const chain = page.store.add(page.glyphs[0..count]);
+        defer page.store.release(chain);
+        var lines: text.Lines = .init(page.store.cursor(chain), std.math.floatMax(f32));
+        const line = lines.next().?;
+        // A few cases have a line break inside, and then each line has its own order.
+        if (lines.next() != null) return error.SeveralLines;
+        var storage: [characters_max]text.Run = undefined;
+        const letters = text.letters_of(line, &page.letters);
+        for (letters, storage[0..letters.len]) |each, *run| run.* = .{
+            .offset = each.offset,
+            .size = each.size,
+            .level = each.level,
+        };
+        return are_seen_right(subject, storage[0..letters.len], levels, order);
+    }
+};
 
 /// One character for each Bidi_Class. None of them is a bracket.
 fn character_of(class: []const u8) !u21 {
@@ -155,9 +214,10 @@ fn character_of(class: []const u8) !u21 {
     return error.UnknownClass;
 }
 
-fn run_bidi_test(bidi: *text.Bidi, file: []const u8) !void {
+fn run_bidi_test(bidi: *text.Bidi, page: *Page, file: []const u8) !void {
     const cases_expected = 770_241;
     var tally: Tally = .{ .name = "BidiTest" };
+    var tally_page: Tally = .{ .name = "BidiTest in lines" };
     var levels: Numbers = .{};
     var order: Numbers = .{};
     var lines = std.mem.splitScalar(u8, file, '\n');
@@ -184,13 +244,17 @@ fn run_bidi_test(bidi: *text.Bidi, file: []const u8) !void {
             const passed = try is_directed_right(bidi, &subject, each, null, &levels, &order);
             tally.count(passed, line);
         }
+        if (directions & 1 == 0) continue;
+        tally_page.count(try page.is_directed_right(&subject, &levels, &order), line);
     }
     try tally.finish(cases_expected);
+    try tally_page.finish(256_747);
 }
 
-fn run_bidi_character_test(bidi: *text.Bidi, file: []const u8) !void {
+fn run_bidi_character_test(bidi: *text.Bidi, page: *Page, file: []const u8) !void {
     const cases_expected = 91_707;
     var tally: Tally = .{ .name = "BidiCharacterTest" };
+    var tally_page: Tally = .{ .name = "BidiCharacterTest in lines" };
     var lines = std.mem.splitScalar(u8, file, '\n');
     while (lines.next()) |line| {
         if (line.len == 0 or line[0] == '#') continue;
@@ -213,8 +277,11 @@ fn run_bidi_character_test(bidi: *text.Bidi, file: []const u8) !void {
             try is_directed_right(bidi, &subject, direction, level, &levels, &order),
             line,
         );
+        if ((try bidi.analyze(subject.slice(), .automatic)).level != level) continue;
+        tally_page.count(try page.is_directed_right(&subject, &levels, &order), line);
     }
     try tally.finish(cases_expected);
+    try tally_page.finish(45_832);
 }
 
 /// Where a piece ends, for each of the three that split a text.
@@ -306,8 +373,11 @@ pub fn main(init: std.process.Init) !void {
     var files: [names.len][]const u8 = undefined;
     for (&files, names) |*file, name| file.* = try gzip.read(arena, init.io, arguments[1], name);
     var bidi: text.Bidi = try .init(arena, characters_max);
-    try run_bidi_test(&bidi, files[0]);
-    try run_bidi_character_test(&bidi, files[1]);
+    const page = try arena.create(Page);
+    page.* = .{};
+    try page.init(arena);
+    try run_bidi_test(&bidi, page, files[0]);
+    try run_bidi_character_test(&bidi, page, files[1]);
     const Graphemes = struct {
         fn find(subject: *const Subject) anyerror!Breaks {
             return piece_breaks(text.Graphemes, subject);

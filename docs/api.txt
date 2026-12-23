@@ -1534,6 +1534,7 @@ gpuzi.Text.Marks: struct
   caret: ?Text.Caret
   selection: ?Text.Selection
   underline: ?Text.Selection
+  breaks_words: bool
 
 gpuzi.Text.Caret: struct
   offset: u32

@@ -1,0 +1,113 @@
+//! What the interface keeps of each window of the app: what it shows, and what is known of it while
+//! it is open.
+
+const std = @import("std");
+const core = @import("core");
+const platform = @import("platform");
+const stdx = @import("stdx");
+const Float = @import("loop.zig").Float;
+const KeptInk = @import("kept_ink.zig").KeptInk;
+const assert = stdx.assert;
+
+pub const AppWindow = struct {
+    /// Reserved with the app, for whichever opens here (ADR 0041).
+    frame: core.Frame,
+    /// What it painted last.
+    kept_ink: KeptInk,
+    now: Now = .{},
+    /// Who hears that the user closed it, each time that one opens here.
+    on_closed: ?core.Handler = null,
+    /// It closed, and who listens has not heard of it yet.
+    is_unheard: bool = false,
+    /// Who hears what was chosen, also when the window closed meanwhile.
+    on_files: ?core.HandlerOf(stdx.FilesAnswer) = null,
+
+    /// What is known of it while it is open, and nothing of it is of the next one.
+    pub const Now = struct {
+        /// Drawn since it opened.
+        is_shown: bool = false,
+        /// How the desktop shows it, as it was drawn last.
+        state: stdx.WindowState = .{},
+        /// For who does not see it.
+        title: stdx.WindowTitle = .{},
+        /// Given to the compositor, which has not taken it yet.
+        on_its_way: ?core.FrameNumber = null,
+        /// When an image that is seen in it changes.
+        images_due_ns: ?u64 = null,
+        /// Whether its last frame was without some image or drawing, for lack of room.
+        leaves_out: bool = false,
+        /// Where the floats of its last scene are in what it drew, for the popups (ADR 0038).
+        floats: [platform.popups_max]Float = undefined,
+        float_count: u32 = 0,
+    };
+
+    /// The window says its size before its first frame.
+    pub fn init(
+        allocator: std.mem.Allocator,
+        limits: core.FrameLimits,
+    ) std.mem.Allocator.Error!AppWindow {
+        var frame: core.Frame = try .init(allocator, limits, .{ .width = 0, .height = 0 });
+        errdefer frame.deinit(allocator);
+        return .{ .frame = frame, .kept_ink = try .init(allocator, limits.primitives) };
+    }
+
+    pub fn deinit(window: *AppWindow, allocator: std.mem.Allocator) void {
+        window.frame.deinit(allocator);
+        window.kept_ink.deinit(allocator);
+        window.* = undefined;
+    }
+
+    /// Whoever closed it. Only who has to hear of it is still known.
+    pub fn close(window: *AppWindow) void {
+        window.forget_frame();
+        window.frame.leave();
+        window.now = .{};
+    }
+
+    /// The frame on its way of a surface that is gone: nobody will say what became of it. The next
+    /// one shows its content again.
+    pub fn forget_frame(window: *AppWindow) void {
+        const number = window.now.on_its_way orelse return;
+        window.now.on_its_way = null;
+        const was_known = window.frame.discard(number);
+        assert(was_known);
+    }
+
+    /// Its views read how the desktop shows this window, and not the one that is being handled.
+    pub fn build(window: *AppWindow, store: *core.Store) core.FrameResult {
+        const before = store.window_state;
+        defer store.window_state = before;
+        store.window_state = window.now.state;
+        return window.frame.build(store.source());
+    }
+
+    pub fn read(window: *AppWindow, store: *core.Store) ?core.Reading {
+        const before = store.window_state;
+        defer store.window_state = before;
+        store.window_state = window.now.state;
+        return window.frame.read(store.source());
+    }
+
+    /// The edge or the corner of the window that is at a point, when pulling it is up to the app.
+    pub fn edge_at(window: *const AppWindow, x: f32, y: f32) ?stdx.WindowEdge {
+        if (!window.now.state.has_own_edges) return null;
+        const size = window.frame.window;
+        const thickness = 5;
+        // Corners reach further along the edges, or nobody would hit one.
+        const corner = 14;
+        const is_near = x < thickness or y < thickness or
+            x >= size.width - thickness or y >= size.height - thickness;
+        if (!is_near) return null;
+        const is_left = x < corner;
+        const is_right = x >= size.width - corner;
+        if (y < corner) return if (is_left) .top_left else if (is_right) .top_right else top: {
+            break :top if (y < thickness) .top else null;
+        };
+        if (y >= size.height - corner) {
+            if (is_left) return .bottom_left;
+            if (is_right) return .bottom_right;
+            return if (y >= size.height - thickness) .bottom else null;
+        }
+        return if (x < thickness) .left else .right;
+    }
+};

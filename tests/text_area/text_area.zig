@@ -120,7 +120,7 @@ const Model = struct {
         return std.hash.Wyhash.hash(0, model.text());
     }
 
-    /// Words go to the next row when they do not fit, and a word longer than a row sticks out.
+    /// Words go to the next row when they do not fit, and a word longer than a row is broken.
     /// After a line break at the end there is an empty row, and an empty text has one too.
     fn rows(model: *const Model) Rows {
         var result: Rows = .{};
@@ -136,7 +136,8 @@ const Model = struct {
                 width += 1;
                 index += 1;
                 if (byte != ' ' and byte != '\n' and width > columns) {
-                    if (ended) |end| break .{ .start = start, .end = end, .has_break = false };
+                    const end = ended orelse index - 1;
+                    break .{ .start = start, .end = end, .has_break = false };
                 }
                 if (byte == '\n') break .{ .start = start, .end = index, .has_break = true };
                 if (byte == ' ') ended = index;
@@ -301,7 +302,7 @@ const Case = struct {
             .entities = &.{ .of(Page, 1), .of(elements.TextArea, 1) },
             .limits = .{ .nodes = 8, .text_size = 1024, .glyphs = 1024, .keys = 4, .scrolls = 2 },
         });
-        case.ui.inner.frame.text_maker = case.letters.maker();
+        case.ui.inner.frame_of(0).text_maker = case.letters.maker();
         const made: elements.TextArea = try .init(allocator, .{
             .bytes_max = bytes_max,
             .text = .{ .size = 10, .line_height = 1 },
@@ -376,15 +377,15 @@ const Case = struct {
         return &case.ui.read(case.area).?.data.editor;
     }
 
-    fn scrolled(case: *const Case) f64 {
+    fn scrolled(case: *Case) f64 {
         const id: core.ElementId = .{ .view = case.area.handle, .key = elements.TextArea.box_key };
-        return case.ui.inner.frame.tree.scrolls.find(id).?.down.offset;
+        return case.ui.inner.frame_of(0).tree.scrolls.find(id).?.down.offset;
     }
 };
 
 const Failure = error{ TextDiffers, CaretDiffers, CaretNotSeen, UndoChangedText };
 
-fn check(case: *const Case, model: *const Model) Failure!void {
+fn check(case: *Case, model: *const Model) Failure!void {
     const editor = case.editor();
     if (!std.mem.eql(u8, editor.bytes(), model.text())) return error.TextDiffers;
     if (editor.cursor != model.cursor or editor.anchor != model.anchor) return error.CaretDiffers;
