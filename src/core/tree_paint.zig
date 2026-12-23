@@ -410,6 +410,8 @@ pub const Painter = struct {
             return false;
         }
         place.is_counted = false;
+        place.shift = 0;
+        place.shift_last = 0;
         place.whole = painter.whole;
         place.since = painter.whole;
         place.primitive_first = painter.primitive_first + painter.primitive_count;
@@ -418,18 +420,24 @@ pub const Painter = struct {
         const last = painter.last orelse return false;
         const was_there = was.whole != 0 and was.whole == outer.since_last;
         place.since_last = if (was_there) was.since else 0;
+        if (was_there) place.shift_last = outer.shift_last + was.shift;
         if (!was_there or was.is_counted) return false;
         if (inner.touched == painter.whole or !place.is_like(&was)) return false;
+        // With more shapes before it, it may not fit any more. Then painting it says so.
+        const target = painter.target;
+        if (place.primitive_count > target.primitives.len - target.count) return false;
         place.since = was.since;
-        painter.take(last, place);
+        place.shift = was.shift + distance(was.primitive_first, place.primitive_first);
+        painter.take(last, place, moved(was.primitive_first, outer.shift_last));
         return true;
     }
 
-    /// It starts where it was, so there is as much room as there was.
-    fn take(painter: *Painter, last: Last, place: *const Place) void {
+    /// `first` is where its shapes started in the frame before. There is room for them. Its areas
+    /// and stops start where they did, so there is as much room for them as there was.
+    fn take(painter: *Painter, last: Last, place: *const Place, first: u32) void {
         const target = painter.target;
         assert(target.count == place.primitive_first);
-        const shapes = last.primitives[place.primitive_first..][0..place.primitive_count];
+        const shapes = last.primitives[first..][0..place.primitive_count];
         @memcpy(target.primitives[target.count..][0..shapes.len], shapes);
         target.count += place.primitive_count;
         const areas = last.areas[place.area_first..][0..place.area_count];
@@ -880,6 +888,15 @@ pub fn clip_of(target: *const scene.Scene) scene.Clip {
     // The window is always a clip.
     assert(target.clip_count > 0);
     return target.clips[target.clip_count - 1];
+}
+
+fn distance(from: u32, to: u32) i32 {
+    return @as(i32, @intCast(to)) - @as(i32, @intCast(from));
+}
+
+/// The place in the list of shapes of what was at `first` and moved as `Place.shift` says.
+pub fn moved(first: u32, shift: i32) u32 {
+    return @intCast(@as(i32, @intCast(first)) + shift);
 }
 
 test "tree paint: the clip around it cuts a hit area on its four sides" {

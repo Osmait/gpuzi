@@ -303,6 +303,65 @@ test "frame: what did not change nor move is taken from the frame before" {
     try testing.expectEqual(red, frame.scene.items()[2].color);
 }
 
+test "frame: what is taken may start in another place of the list of shapes" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    // One shape more that takes no room, as when a letter is written.
+    var shaded = box(10, 10, red);
+    shaded.shadow = .{ .color = blue, .blur = 2 };
+    content.views[0] = &.{ .{}, .{ .view = view_of(1) }, .{ .view = view_of(2) } };
+    content.views[1] = &.{ .{}, box(10, 10, red) };
+    content.views[2] = &.{ .{}, box(10, 10, red), .{ .view = view_of(3) } };
+    content.views[3] = &.{ .{}, box(10, 10, red) };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    try expect_colors(&frame, &.{ red, red, red });
+
+    content.views[1] = &.{ .{}, shaded };
+    frame.mark(view_of(1));
+    try show(&frame, &content);
+    try testing.expectEqual(.everything, frame.painted);
+    try testing.expectEqual(1, frame.taken_count);
+    try expect_colors(&frame, &.{ blue, red, red, red });
+
+    // The one inside of the view that was taken is painted alone where it is now.
+    content.views[3] = &.{ .{}, box(10, 10, blue) };
+    frame.mark(view_of(3));
+    try show(&frame, &content);
+    try testing.expectEqual(.some_views, frame.painted);
+    try expect_colors(&frame, &.{ blue, red, red, blue });
+
+    // Also the one around it, and then the one inside of that one.
+    content.views[2] = &.{ .{}, box(10, 10, blue), .{ .view = view_of(3) } };
+    frame.mark(view_of(2));
+    try show(&frame, &content);
+    try testing.expectEqual(.some_views, frame.painted);
+    content.views[3] = &.{ .{}, box(10, 10, red) };
+    frame.mark(view_of(3));
+    try show(&frame, &content);
+    try testing.expectEqual(.some_views, frame.painted);
+    try expect_colors(&frame, &.{ blue, red, blue, red });
+
+    // And it moves back, after it was painted alone in its other place.
+    content.views[1] = &.{ .{}, box(10, 10, red) };
+    frame.mark(view_of(1));
+    try show(&frame, &content);
+    try testing.expectEqual(.everything, frame.painted);
+    try testing.expectEqual(1, frame.taken_count);
+    try expect_colors(&frame, &.{ red, blue, red });
+    content.views[3] = &.{ .{}, box(10, 10, blue) };
+    frame.mark(view_of(3));
+    try show(&frame, &content);
+    try testing.expectEqual(.some_views, frame.painted);
+    try expect_colors(&frame, &.{ red, blue, blue });
+}
+
+fn expect_colors(frame: *const Frame, colors: []const scene.Color) !void {
+    try testing.expectEqual(colors.len, frame.scene.items().len);
+    for (colors, frame.scene.items()) |color, shape| try testing.expectEqual(color, shape.color);
+}
+
 test "frame: a view that is not taken when who answers for it says something else" {
     var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
     defer frame.deinit(testing.allocator);

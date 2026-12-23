@@ -242,16 +242,22 @@ pub const Place = struct {
     /// While the window is put together: what `since` was in the frame before. Zero when this view
     /// was not in it.
     since_last: u64 = 0,
+    /// How many places everything inside moved in the list of shapes since it was painted, with the
+    /// view and not inside of it. What is inside says in `primitive_first` where it was then.
+    shift: i32 = 0,
+    /// While the window is put together: how many places what is inside had moved in the frame
+    /// before, with this view and with the ones around it.
+    shift_last: i32 = 0,
     /// Somebody only counted since then, and the place is another one. What was painted is still in
     /// the one before.
     is_counted: bool = false,
 
     /// Whether what is painted from here is the same as from there, shape by shape, as long as
-    /// nothing inside changed. The places inside, and what the areas say of the list of stops,
-    /// count from the first ones of each list.
+    /// nothing inside changed. Where its shapes start in the list does not matter (`shift`). What
+    /// the areas say of the list of stops counts from its first one, so that one does.
     pub fn is_like(place: *const Place, other: *const Place) bool {
         const around = .{ "handler", "answer", "keyed", "keyed_index", "hovered", "scroll" };
-        const firsts = .{ "primitive_first", "area_first", "stop_first" };
+        const firsts = .{ "area_first", "stop_first" };
         inline for (.{ "origin", "clip", "clip_depth" } ++ around ++ firsts) |name| {
             if (!std.meta.eql(@field(place, name), @field(other, name))) return false;
         }

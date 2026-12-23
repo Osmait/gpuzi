@@ -109,6 +109,8 @@ pub const FrameSystem = struct {
         skipped_unseen_blocks,
         /// Painted everything, and some of it was taken from the frame before.
         took_views_as_they_were,
+        /// And they start in another place of the list of shapes.
+        took_views_that_moved,
         kept_views,
         forgot_kept_views,
         brought_views_back,
@@ -560,6 +562,9 @@ pub const FrameSystem = struct {
         if (system.frame.unseen_blocks_count > 0) system.note(.skipped_unseen_blocks);
         if (system.frame.painted == .everything and system.frame.taken_count > 0) {
             system.note(.took_views_as_they_were);
+            for (system.frame.tree.views) |*view| {
+                if (view.place.shift != 0) system.note(.took_views_that_moved);
+            }
         }
         system.note_kept();
         system.hold(now);

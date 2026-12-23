@@ -722,6 +722,19 @@ pub const Frame = struct {
         }
     }
 
+    /// How many places this view moved in the list of shapes since it was painted, with the ones
+    /// around it.
+    fn shift_around(frame: *const Frame, slot: u32) i32 {
+        const tree = &frame.tree;
+        var shift: i32 = 0;
+        var at = slot;
+        while (tree.views[at].mount != none) {
+            at = tree.nodes.items(.owner)[tree.views[at].mount];
+            shift += tree.views[at].place.shift;
+        }
+        return shift;
+    }
+
     /// Whether the place of a view is where it is in `scene`. It is not when it was skipped
     /// together with others.
     fn has_place(frame: *const Frame, slot: u32) bool {
@@ -779,15 +792,23 @@ pub const Frame = struct {
         }
         for (slots) |slot| {
             const place = frame.tree.views[slot].place;
-            const room = frame.scene.primitives[place.primitive_first..][0..place.primitive_count];
+            const shift = frame.shift_around(slot);
+            const first = paint.moved(place.primitive_first, shift);
+            const room = frame.scene.primitives[first..][0..place.primitive_count];
             var writer = frame.painter(undefined, .write);
             // What is inside of it now has to be found from it.
             writer.whole = place.since;
-            writer.primitive_first = place.primitive_first;
+            writer.primitive_first = first;
             writer.area_first = place.area_first;
             writer.stop_first = place.stop_first;
+            // While it is painted, its place is where it is now, and not where it was then.
+            const painted = &frame.tree.views[slot].place;
+            painted.primitive_first = first;
             const refusal = frame.compose_view(&writer, slot, room);
             assert(refusal == null);
+            painted.primitive_first = place.primitive_first;
+            // What is inside says now where it is.
+            painted.shift = -shift;
             assert(writer.primitive_count == place.primitive_count);
             assert(writer.area_count == place.area_count);
             assert(writer.stop_count == place.stop_count);
@@ -968,7 +989,7 @@ pub const Frame = struct {
             }
             frame.float_places[index] = .{
                 .box = box,
-                .first = view.place.primitive_first,
+                .first = paint.moved(view.place.primitive_first, frame.shift_around(slot)),
                 .on_outside = tree.nodes.items(.on_click)[view.mount],
             };
         }
