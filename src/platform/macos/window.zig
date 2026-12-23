@@ -36,6 +36,11 @@ const type_of_wake: usize = 15;
 const type_key_up: usize = 11;
 const command_held: usize = 1 << 20;
 const terminate_cancel: usize = 0;
+/// `kCoreEventClass` and `kAEQuitApplication`, which are four letters each.
+const event_class_core = std.mem.readInt(u32, "aevt", .big);
+const event_quit = std.mem.readInt(u32, "quit", .big);
+/// What names an event that waits for its answer.
+const Suspension = ?*opaque {};
 
 /// What runs a turn of the app when AppKit does not return, because somebody pulls from an edge of
 /// a window or holds a menu open.
@@ -63,6 +68,8 @@ pub const MacWindow = struct {
     /// AppKit handles an event, which may take as long as the person holds the button.
     is_sending: bool = false,
     is_turning: bool = false,
+    /// The system asked the app to end, and hears about it once it closed.
+    quit_asked: Suspension = null,
     /// Of a turn inside of a callback, which cannot return an error.
     failure: ?anyerror = null,
 
@@ -115,6 +122,7 @@ pub const MacWindow = struct {
         try window.watcher.init(window, wake_from_watcher);
         window.has_watcher = true;
         send(void, application, "finishLaunching", .{});
+        hear_quit(window.delegate);
         try window.open(0, .{
             .title = options.title,
             .app_id = options.app_id,
@@ -144,6 +152,7 @@ pub const MacWindow = struct {
         defer pool.end();
         for (&window.surfaces) |*slot| if (slot.*) |*surface| surface.deinit();
         if (window.has_watcher) window.watcher.deinit();
+        window.answer_quit();
         send(void, window.application, "setDelegate:", .{@as(Id, null)});
         if (window.delegate) |delegate| {
             objc.set_owner(delegate, null);
@@ -247,6 +256,22 @@ pub const MacWindow = struct {
         send(void, window.application, "sendEvent:", .{event});
     }
 
+    fn ask_to_close(window: *MacWindow) void {
+        window.queue.push(now_ns(), .close_requested);
+        window.wake();
+    }
+
+    /// The app closed, so whoever asked for it may go on.
+    fn answer_quit(window: *MacWindow) void {
+        const manager = send(Id, objc.class("NSAppleEventManager"), "sharedAppleEventManager", .{});
+        send(void, manager, "removeEventHandlerForEventClass:andEventID:", .{
+            event_class_core, event_quit,
+        });
+        const asked = window.quit_asked orelse return;
+        window.quit_asked = null;
+        send(void, manager, "resumeWithSuspensionID:", .{asked});
+    }
+
     fn wake_from_watcher(context: *anyopaque) void {
         const window: *MacWindow = @ptrCast(@alignCast(context));
         window.wake();
@@ -334,11 +359,18 @@ pub const MacWindow = struct {
 };
 
 fn create_delegate(window: *MacWindow) Id {
-    const class = objc.define("GpuziDelegate", "NSObject", &.{.{
-        .name = "applicationShouldTerminate:",
-        .types = "Q@:@",
-        .function = @ptrCast(&should_terminate),
-    }});
+    const class = objc.define("GpuziDelegate", "NSObject", &.{
+        .{
+            .name = "applicationShouldTerminate:",
+            .types = "Q@:@",
+            .function = @ptrCast(&should_terminate),
+        },
+        .{
+            .name = "gpuziQuit:withReplyEvent:",
+            .types = "v@:@@",
+            .function = @ptrCast(&on_quit),
+        },
+    });
     const delegate = send(Id, send(Id, class, "alloc", .{}), "init", .{});
     objc.set_owner(delegate, window);
     return delegate;
@@ -356,13 +388,31 @@ fn repeat_held_keys() void {
     send(void, defaults, "registerDefaults:", .{usual});
 }
 
-/// AppKit would end the program right here. The app closes as when its first window is closed.
+/// From the menu of the app. AppKit would end the program right here, and it could not finish what
+/// it does after `run`. The app closes as when its first window is closed.
 fn should_terminate(delegate: Id, _: objc.Selector, _: Id) callconv(.c) usize {
-    if (objc.owner_of(MacWindow, delegate)) |window| {
-        window.queue.push(now_ns(), .close_requested);
-        window.wake();
-    }
+    if (objc.owner_of(MacWindow, delegate)) |window| window.ask_to_close();
     return terminate_cancel;
+}
+
+/// The Dock, and the end of the session, ask with an event. AppKit would answer it with what
+/// `should_terminate` says, and a no stops the end of the session. "Later" is no way out: then
+/// AppKit does not return, and ends the program as soon as it hears yes. So the event waits here.
+fn hear_quit(delegate: Id) void {
+    const manager = send(Id, objc.class("NSAppleEventManager"), "sharedAppleEventManager", .{});
+    const name = "setEventHandler:andSelector:forEventClass:andEventID:";
+    send(void, manager, name, .{
+        delegate, objc.selector("gpuziQuit:withReplyEvent:"), event_class_core, event_quit,
+    });
+}
+
+fn on_quit(delegate: Id, _: objc.Selector, _: Id, _: Id) callconv(.c) void {
+    const window = objc.owner_of(MacWindow, delegate) orelse return;
+    window.ask_to_close();
+    // The app is closing already, so whoever asks twice needs no other answer.
+    if (window.quit_asked != null) return;
+    const manager = send(Id, objc.class("NSAppleEventManager"), "sharedAppleEventManager", .{});
+    window.quit_asked = send(Suspension, manager, "suspendCurrentAppleEvent", .{});
 }
 
 /// Only what every app of a Mac has: a way to quit, with command and Q.
@@ -386,4 +436,51 @@ test {
     _ = @import("input_method.zig");
     _ = @import("input_method_test.zig");
     _ = @import("surface.zig");
+}
+
+/// As the system does at the end of a session, but from this program to itself. Gives the error
+/// of the answer, or null while there is none.
+fn ask_to_quit(limit_s: f64) isize {
+    const kind = objc.class("NSAppleEventDescriptor");
+    const target = send(Id, kind, "currentProcessDescriptor", .{});
+    const event = send(
+        Id,
+        kind,
+        "appleEventWithEventClass:eventID:targetDescriptor:returnID:transactionID:",
+        .{ event_class_core, event_quit, target, @as(c_short, -1), @as(c_int, 0) },
+    );
+    const wait_for_answer: usize = 3;
+    var failure: Id = null;
+    const answer = send(Id, event, "sendEventWithOptions:timeout:error:", .{
+        wait_for_answer, limit_s, &failure,
+    });
+    if (failure != null) return send(isize, failure, "code", .{});
+    const error_key = std.mem.readInt(u32, "errn", .big);
+    const said = send(Id, answer, "paramDescriptorForKeyword:", .{error_key});
+    return send(i32, said, "int32Value", .{});
+}
+
+test "mac window: the end of the session waits for the app to close, and nobody says no" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const allocator = std.testing.allocator;
+    var queue: EventQueue = try .init(allocator, EventQueue.events_min);
+    defer queue.deinit(allocator);
+    const application = send(Id, objc.class("NSApplication"), "sharedApplication", .{});
+    var window: MacWindow = .{
+        .application = application,
+        .queue = &queue,
+        .input_method = .{ .queue = &queue },
+    };
+    window.delegate = create_delegate(&window);
+    defer window.deinit();
+    hear_quit(window.delegate);
+    const still_waiting = -1712;
+    try std.testing.expectEqual(still_waiting, ask_to_quit(0.2));
+    try std.testing.expect(queue.pop().?.event == .close_requested);
+    try std.testing.expect(window.quit_asked != null);
+    // Another one meanwhile changes nothing, and both are over when the app is.
+    _ = ask_to_quit(0.01);
+    window.answer_quit();
+    try std.testing.expectEqual(null, window.quit_asked);
 }

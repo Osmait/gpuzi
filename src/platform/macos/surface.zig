@@ -24,6 +24,10 @@ const send = objc.send;
 const assert = stdx.assert;
 
 const scale_unit = 120;
+/// Of the edges of a frame. A corner is two of them.
+const position_top: usize = 1 << 0;
+const position_left: usize = 1 << 1;
+const position_right: usize = 1 << 3;
 /// A step of a wheel that says lines and not lengths, in units of the app.
 const wheel_line = 16;
 
@@ -369,8 +373,19 @@ pub fn cursor_of(shape: stdx.PointerShape) Id {
         .grabbing => send(Id, cursors, "closedHandCursor", .{}),
         .ew_resize, .col_resize => send(Id, cursors, "resizeLeftRightCursor", .{}),
         .ns_resize, .row_resize => send(Id, cursors, "resizeUpDownCursor", .{}),
-        .nesw_resize, .nwse_resize => send(Id, cursors, "arrowCursor", .{}),
+        .nesw_resize => corner_cursor(position_top | position_right),
+        .nwse_resize => corner_cursor(position_top | position_left),
     };
+}
+
+/// Public since macOS 15. An older one shows the arrow.
+fn corner_cursor(position: usize) Id {
+    const cursors = objc.class("NSCursor");
+    const name = "frameResizeCursorFromPosition:inDirections:";
+    const is_there = send(objc.Bool, cursors, "respondsToSelector:", .{objc.selector(name)});
+    if (!objc.is_yes(is_there)) return send(Id, cursors, "arrowCursor", .{});
+    const inward_and_outward: usize = 1 | 2;
+    return send(Id, cursors, name, .{ position, inward_and_outward });
 }
 
 /// The view, which is also who hears about the window.
@@ -536,4 +551,24 @@ test "surface: pixels are the units by the scale of the screen, and never none" 
     const none = geometry_from(.{ .width = 0, .height = 1e9 }, 1, .{});
     try std.testing.expectEqual(1, none.size.width);
     try std.testing.expectEqual(Geometry.side_max, none.size.height);
+}
+
+test "surface: each corner has its own pointer, where the system has them" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const name = objc.selector("frameResizeCursorFromPosition:inDirections:");
+    const cursors = objc.class("NSCursor");
+    if (!objc.is_yes(send(objc.Bool, cursors, "respondsToSelector:", .{name}))) return;
+    const arrow = cursor_of(.default);
+    const rising = cursor_of(.nesw_resize);
+    const falling = cursor_of(.nwse_resize);
+    try std.testing.expect(rising != null and falling != null);
+    for ([_][2]Id{ .{ arrow, rising }, .{ arrow, falling }, .{ rising, falling } }) |pair| {
+        const is_same = send(objc.Bool, picture_of(pair[0]), "isEqual:", .{picture_of(pair[1])});
+        try std.testing.expect(!objc.is_yes(is_same));
+    }
+}
+
+fn picture_of(cursor: Id) Id {
+    return send(Id, send(Id, cursor, "image", .{}), "TIFFRepresentation", .{});
 }

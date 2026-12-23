@@ -55,6 +55,7 @@ const Check = struct {
     ui: *gpuzi.Ui,
     field: gpuzi.Entity(gpuzi.TextField),
     io: std.Io,
+    gpa: std.mem.Allocator,
     mutex: std.Io.Mutex = .init,
     seen: Seen = .{},
     failure: ?anyerror = null,
@@ -199,12 +200,22 @@ fn run_script(check: *Check) void {
     script(check) catch |failure| {
         check.failure = failure;
     };
-    // The red button, whatever happened.
-    const pool: objc.Pool = .start();
-    defer pool.end();
-    send(void, check.look().window, "performSelectorOnMainThread:withObject:waitUntilDone:", .{
-        objc.selector("performClose:"), @as(Id, null), objc.bool_of(false),
+    ask_to_quit(check) catch |failure| {
+        check.failure = failure;
+    };
+}
+
+/// From another program, as the Dock does and the end of the session, whatever happened before.
+fn ask_to_quit(check: *Check) !void {
+    var room: [256]u8 = undefined;
+    const said = try std.fmt.bufPrint(&room, "ObjC.import('AppKit'); $.NSRunningApplication." ++
+        "runningApplicationWithProcessIdentifier({d}).terminate", .{std.c.getpid()});
+    const made = try std.process.run(check.gpa, check.io, .{
+        .argv = &.{ "/usr/bin/osascript", "-l", "JavaScript", "-e", said },
     });
+    defer check.gpa.free(made.stdout);
+    defer check.gpa.free(made.stderr);
+    if (!std.mem.startsWith(u8, made.stdout, "true")) return error.NobodyAsked;
 }
 
 /// The window never stays, not even when the app hangs.
@@ -233,7 +244,7 @@ pub fn main(init: std.process.Init) !void {
     };
     ui.show(try ui.create(Page, .{ .state = .{ .field = field } }));
     ui.ask_focus(field, gpuzi.TextField.key);
-    var check: Check = .{ .ui = &ui, .field = field, .io = init.io };
+    var check: Check = .{ .ui = &ui, .field = field, .io = init.io, .gpa = init.gpa };
     the_check = &check;
     var app: gpuzi.App = undefined;
     try app.init(init.gpa, .{
@@ -252,5 +263,6 @@ pub fn main(init: std.process.Init) !void {
     watching.join();
     try result;
     if (check.failure) |failure| return failure;
-    std.debug.print("ok: it closed, after {d} frames\n", .{check.seen.frames});
+    const over = "ok: another program ended it, and it got here. {d} frames\n";
+    std.debug.print(over, .{check.seen.frames});
 }
