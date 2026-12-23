@@ -2,7 +2,7 @@
 //! the person prefers light or dark. The books are the ones of `Desktop`, which has no bus here, so
 //! the app hears the same answers in the same order as on Linux.
 //!
-//! Notices need an app with a bundle. Without one there are none, and the app is told so.
+//! The notices are in `notices.zig`.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -11,6 +11,7 @@ const Books = @import("../desktop.zig").Desktop;
 const DesktopNews = @import("../desktop.zig").DesktopNews;
 const EventQueue = @import("../event.zig").EventQueue;
 const Id = objc.Id;
+const MacNotices = @import("notices.zig").MacNotices;
 const PollList = @import("../poll_list.zig").PollList;
 const clean = @import("../desktop.zig").clean;
 const objc = stdx.objc;
@@ -45,6 +46,7 @@ pub const MacDesktop = struct {
     is_own: bool,
     is_scripted: bool,
     calls: Calls = .{},
+    notices: MacNotices = .{},
     asked: [windows_max]Asked = @splat(.{}),
     /// Hears that the person changed what they prefer. Null until the first wait.
     listener: Id = null,
@@ -74,6 +76,7 @@ pub const MacDesktop = struct {
             objc.set_owner(listener, null);
             objc.release(listener);
         }
+        desktop.notices.deinit();
         desktop.books.deinit(allocator);
         desktop.* = undefined;
     }
@@ -132,17 +135,33 @@ pub const MacDesktop = struct {
         desktop.calls.open_link(url);
     }
 
-    /// There are none yet, and the app is told that it closed, as on a Linux without notices.
+    /// Without a bundle it closes at once, as on a Linux without notices.
     pub fn show_notice(desktop: *MacDesktop, notice: stdx.Notice) u32 {
-        return desktop.books.show_notice(notice);
+        const ticket = desktop.books.show_notice(notice);
+        if (!desktop.is_own) return ticket;
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        if (desktop.notices.show(&desktop.books, ticket, notice)) desktop.own_notices();
+        return ticket;
+    }
+
+    /// It was moved to its place after `init`.
+    fn own_notices(desktop: *MacDesktop) void {
+        if (desktop.notices.hearer) |hearer| objc.set_owner(hearer, desktop);
     }
 
     pub fn close_notice(desktop: *MacDesktop, ticket: u32) void {
-        desktop.books.close_notice(ticket);
+        if (!desktop.is_own) return desktop.books.close_notice(ticket);
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        desktop.notices.close(&desktop.books, ticket);
     }
 
     pub fn take_token(desktop: *MacDesktop) ?[:0]const u8 {
-        return desktop.books.take_token();
+        if (!desktop.is_own) return desktop.books.take_token();
+        defer desktop.notices.raises = false;
+        // The system already brought the app to the front. No word is needed to raise the window.
+        return if (desktop.notices.raises) "" else null;
     }
 
     // The loop of the app.
@@ -158,6 +177,7 @@ pub const MacDesktop = struct {
         if (desktop.listener == null) desktop.listen();
         // It was moved to its place after `init`.
         objc.set_owner(desktop.listener, desktop);
+        desktop.own_notices();
     }
 
     pub fn after_wait(desktop: *MacDesktop, list: *const PollList) void {
@@ -425,7 +445,7 @@ fn is_link(link: []const u8) bool {
 }
 
 /// Until the pool of the moment ends. What is no text becomes the sign for that, as on Linux.
-fn text_of(bytes: []const u8) Id {
+pub fn text_of(bytes: []const u8) Id {
     var room: [1 << 10]u8 = undefined;
     // A link or a path that is cut would be another one, and those that get here are good.
     const is_good = std.unicode.utf8ValidateSlice(bytes);

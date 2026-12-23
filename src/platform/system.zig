@@ -116,6 +116,7 @@ test {
         _ = @import("macos/file_watch.zig");
         _ = @import("macos/font_finder.zig");
         _ = @import("macos/keys.zig");
+        _ = @import("macos/notices.zig");
         _ = @import("macos/run_loop.zig");
         _ = @import("macos/wall_clock.zig");
         _ = @import("macos/window.zig");

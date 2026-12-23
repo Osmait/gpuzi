@@ -489,7 +489,8 @@ fn add_platform_imports(
     target: std.Build.ResolvedTarget,
 ) void {
     if (is_macos(target)) {
-        return add_frameworks(module, &.{ "AppKit", "CoreText", "QuartzCore" });
+        const names = [_][]const u8{ "AppKit", "CoreText", "QuartzCore", "UserNotifications" };
+        return add_frameworks(module, &names);
     }
     const scanner = Scanner.create(b, .{});
     scanner.addSystemProtocol("stable/xdg-shell/xdg-shell.xml");
