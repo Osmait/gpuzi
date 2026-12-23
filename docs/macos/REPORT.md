@@ -1,9 +1,56 @@
-# gpuzi on macOS: the report of stage 1
+# gpuzi on macOS: the report
 
 2026-12-23, on a MacBook Pro with an M3 Pro, macOS 27.2 and Zig 0.17.1. Branch `macos`.
 
 **gpuzi draws, hears and closes on a Mac, and no public name had to change.** The same `examples/basket.zig` is
 for both systems, and `examples/counter.zig`, which was written for Linux, runs without touching a line.
+
+## Stage 2: to write as on a Mac
+
+| What | How it was seen |
+| --- | --- |
+| Option goes by words and command to the edges, also to select and to delete, and the keys of Emacs that Apple has | Tests of a field and of an area, and `text-check` with real keys |
+| Copy and paste, text and PNG, with the limits and the answers of Linux | Tests on a pasteboard of their own. That of the person was never read nor changed |
+| "´" and then "a" write "á", and the accent is underlined meanwhile | `text-check`, in a real field, with the layout that this Mac has. The drawing is the same as on Linux, and has its tests |
+| Words that are composed, chosen and written; the place for the list of words | Tests that call the methods of the protocol, as the system does |
+| In a private text nothing composed reaches the app | The same |
+| The end of the session waits for the app | A test sends the event of the system. Before, the answer was -128, "the person said no" |
+| Another program ends it, and it finishes what it does after closing | `text-check` |
+| Two diagonal pointers | A test compares them with the arrow. macOS 15 or newer |
+
+Each test was seen to fail without its part.
+
+**No public name changed.** `TextAction` has two values more, `delete_start` and `delete_end`. An app with a `switch`
+over all of them has to add two lines. They are in `docs/api.txt`, and not in `docs/migrating.md`: that is for
+whoever chooses the version.
+
+### To try by hand
+
+What needs a person, a real keyboard or another program. `zig build gallery` has a field and an area.
+
+1. **Accents.** ´ and then a, ¨ and then u, ´ and an arrow. Hold a letter: it repeats.
+2. **Japanese or Chinese**, if it is among the sources of the keyboard: write a word. It is underlined, the list is
+   next to it, space and enter choose, escape goes back.
+3. **Emoji.** Control, command and space, and choose one.
+4. **Copy and paste** with Notes or Safari, in both directions. See if macOS asks for a permission.
+   Pictures need an app that takes them.
+5. **Keys.** Option and command with the arrows and with backspace, also with shift.
+6. **The end of the session.** With `zig build basket` open, close the session. It should not stop. Save what is open
+   in other programs before.
+7. **Pointers.** The diagonal ones show only where an app asks for them. The edges of the window are of the system.
+8. Still from stage 1: a trackpad, and pulling from the edges of the window.
+
+### What is missing
+
+- Of the keys of Apple: option with up and down (paragraphs), `ctrl+t`, `ctrl+o`, `ctrl+l`, `ctrl+y`, and the pages.
+- A picture that a program copies only as TIFF is not pasted. Those that give PNG too are.
+- What a private field copies follows the rule that there was: it is copied as any other text. The fields of the
+  system refuse. If it should change, it is for both systems.
+- The accents that a Mac offers when a letter is held. See decision 14.
+- What was decided for the shortcuts with option while a field has the focus: decision 13.
+
+One slip: the instructions said not to start other agents, and one was started to read a page of the support of
+Apple. It only read that page.
 
 ## What it looks like
 
@@ -68,21 +115,21 @@ text area against its model; the guide, the gallery, the chat, the notes and the
 **No limit and no criterion changed.** Some tests did:
 
 - Those that said `ctrl+c`, `ctrl+z` and the like say `primary+c`, which on Linux is the same key.
+- In stage 2, those that use the keys of Linux to go by words, or to the edges of a text, use on a Mac the ones of its
+  table. On Linux they press the same keys as before.
 - On a Mac, one line about the alarm of the clock and one about memory that comes back as zeros are not asked, because
   a Mac does not promise either (`clock_has_alarm` and `gives_zeros` in `src/platform/system.zig`).
 
 ## What was not tried
 
-- `zig build ci` on Linux with this branch. **It is the first thing to do there.** From the Mac, only `stdx` and
-  `src/simulator/isolation.zig` could be compiled for Linux, and both are right. The files that need the headers of
-  Linux were not looked at by any compiler.
+- `zig build ci` on Linux with stage 2. **It is the first thing to do there.** With stage 1, the session on Linux said
+  that the API, the style, the images, the guide, the windows, the dialogs and the accessibility pass.
 - Pulling from an edge of the window with the mouse. The code for it is there (`while_busy`), and it only ran for
   the sizes that AeroSpace and the check asked for, which arrive in another way.
 - A trackpad, a screen that is not Retina, two screens, going from one to another, full screen, and minimizing.
 - A second window of an app. Its code is there.
 - A Mac with an Intel processor, and any macOS before 27.2. It needs macOS 14 for the display link.
 - How long a frame takes, and how long the app takes to start.
-- The dead keys of a keyboard in Spanish. They are known not to work: see below.
 
 ## What does not work, and what it would take
 
@@ -90,8 +137,6 @@ Sizes: *small* is one file and its test, *medium* is a few files, *large* is a s
 
 | What | Today | What it would take | Size |
 | --- | --- | --- | --- |
-| Clipboard | Copying is refused, pasting gets nothing | `NSPasteboard`. It answers at once, so it fits behind `Clipboard` easily. Pictures as PNG too | Small |
-| Input methods and dead keys | "´" and then "a" do not make "á" | The view adopts `NSTextInputClient`: nine functions, and the place of the caret, which `tell_writing` already brings. `.composed` exists in the queue | Medium |
 | VoiceOver | Hears only the window | Objects of `NSAccessibility` made from `Reading`, which already has all that they need. The AT-SPI side shows how to say what changed | Large |
 | Popups | What floats is cut by the edge of the window | A window without a border for each one, child of the first, with its own layer. `Loop` already knows windows with popups | Medium |
 | Title bars of the app | The system always draws its own, also when the app asks for `.app` | `fullSizeContentView`, a transparent bar, and room for the three buttons at the left. `move` is `performWindowDragWithEvent:` | Medium |
@@ -103,10 +148,7 @@ Sizes: *small* is one file and its test, *medium* is a few files, *large* is a s
 
 Known faults of what is there:
 
-- Closing the session of the Mac is stopped by an open app, as if a person had said no. `should_terminate` has to
-  answer later, when the app closed.
 - The first frame waits for Metal to compile the shader, in the thread of the window.
-- The diagonal cursors for resizing look like the arrow.
 
 ## Where the public API only fits Linux
 
@@ -125,8 +167,8 @@ None of these changes is made. `docs/api.txt` is the same on both systems except
 | `testing.Symbol` | Its numbers are those of X11 | The same |
 | `testing.Geometry.scale_120`, and the one of `HeadlessApp` | Parts of 120 are of `wp_fractional_scale`. The 1 and 2 of a Mac fit exactly | None |
 | `HeadlessApp.Raised.word` | The token of `xdg-activation`. A Mac has none | Let it be empty, and say so |
-| The usual keys of `TextField` and `TextArea` | `ctrl+left` moves by words, `home` goes to the start of the line. On a Mac they are `option+left` and `command+left`, and `ctrl+left` belongs to the system | A second table, chosen where `primary` is. **The one that a person notices first** |
-| `ctrl+y` and `ctrl+insert` in the same table | Nobody expects them on a Mac | They go with that table |
+| The usual keys of `TextField` and `TextArea` | `ctrl+left` moves by words, `home` goes to the start of the line. On a Mac they are `option+left` and `command+left`, and `ctrl+left` belongs to the system | Done in stage 2, with a second table |
+| `ctrl+y` and `ctrl+insert` in the same table | Nobody expects them on a Mac | Done: they are not in the one of the Mac |
 | `ctrl+shift+i` of the inspector | It says `ctrl`, and not `primary` | Decide if it should be `primary+shift+i` |
 | `TitleBar`, `WindowState.has_title_bar` | The buttons are at the right, and the app draws them. On a Mac they are at the left, and the system draws them on top | A field in `WindowState` with the room that the system takes |
 | `WindowCommand.show_menu` | The menu of the window, of Wayland. A Mac has none | Say that it may do nothing |
@@ -154,6 +196,7 @@ Things that no test without a window had shown. The first four are fixed:
 zig build basket                   # The example. It closes with its button, or with command and Q.
 zig build counter                  # The one that already existed.
 zig build window-check -- /tmp     # Uses the example by itself, some seconds. It takes the focus.
+zig build text-check               # Writes in a field by itself, some seconds. It takes the focus too.
 zig build golden -- check tests/golden
 ```
 

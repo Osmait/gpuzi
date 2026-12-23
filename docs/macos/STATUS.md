@@ -1,6 +1,6 @@
 # Where the port to macOS is
 
-**Stage 1 is finished, 2026-12-23.** It stops here, until the owner says how to go on.
+**Stages 1 and 2 are finished, 2026-12-23.** It stops here, until the owner says how to go on.
 
 | Step of `PLAN.md` | State |
 | --- | --- |
@@ -11,13 +11,19 @@
 | 5. The mouse, the wheel and the keys | Done with events made by a program. No person used it yet |
 | 6. The example, the pictures and the report | Done |
 
+| Point of stage 2 | State |
+| --- | --- |
+| 1. The name in the fault tests of Linux | Done. It cannot be compiled on a Mac |
+| 2. The keys that write | Done |
+| 3. The clipboard | Done, on a pasteboard of the tests. Nobody pasted from another program yet |
+| 4. Dead keys and input methods | Done. "´" and "a" were seen in a real window. No Japanese nor Chinese was tried |
+| 5. The end of the session, and the diagonal pointers | Done. The session of the Mac was not closed to try it |
+
 ## For who comes next
 
-1. On Linux: `zig build ci` with this branch. It could not run whole here.
-2. On the Mac: a person uses `zig build basket` with a trackpad, and pulls from its edges.
+1. On Linux: `zig build ci` with this branch.
+2. On the Mac: the list "To try by hand" in `REPORT.md`.
 3. Decide about the table of the public API in `REPORT.md`.
-4. If there is a stage 2, the order that would be noticed most: the keys to move by words, the clipboard, dead
-   keys and input methods.
 
 ## Where to look
 

@@ -1,4 +1,4 @@
-# gpuzi on macOS: the plan of stage 1
+# gpuzi on macOS: the plan
 
 The aim is a window on a Mac, and a list of the places where the public API only fits Linux.
 
@@ -35,7 +35,20 @@ The aim is a window on a Mac, and a list of the places where the public API only
 5. The mouse, the wheel and the keys.
 6. The example, the pictures and the report.
 
-## What is left out of this stage
+## What was left out of stage 1
 
 The clipboard, input methods and dead keys, VoiceOver, popups, title bars of the app, dialogs, notices, and loading
 code again. The report says what each one would take.
+
+# Stage 2: to write as on a Mac
+
+One commit for each point, each with a test that was seen to fail without it.
+
+1. `tests/faults/faults.zig` uses the name `platform.Window`.
+2. The keys that write: `src/elements/mac_keys.zig`, chosen in `src/elements/elements.zig`.
+3. The clipboard, with texts and PNG pictures: `src/platform/macos/clipboard.zig`.
+4. Dead keys and input methods: `src/platform/macos/input_method.zig`, and `tests/macos/text_check.zig`, which
+   writes in a real window.
+5. The end of the session with an app open, and the diagonal pointers.
+
+Left out: VoiceOver, menus that go out of the window, title bars of the app, dialogs, and dragging files.
