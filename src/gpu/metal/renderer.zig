@@ -13,6 +13,7 @@ const Size = @import("../frame_schedule.zig").Size;
 const Upload = @import("../glyphs.zig").Upload;
 const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
 const objc = stdx.objc;
+const popups_max = @import("../popups.zig").popups_max;
 const send = objc.send;
 const assert = stdx.assert;
 
@@ -42,9 +43,14 @@ const status_error: usize = 5;
 /// With Vulkan a thread makes the pipeline. Here the system has it from the last time.
 pub const PipelineMaker = struct {};
 
+/// Each popup draws in turns, as the window does, with its own resources.
+const popup_slots = popups_max * frames_in_flight;
+
 pub const Target = struct {
     texture: Id,
     size: Size,
+    /// Where the picture starts in the scene, in whole pixels. A popup shows a part of it.
+    offset: [2]f32 = .{ 0, 0 },
     after: union(enum) {
         /// Row after row, without gaps.
         copy_to: Id,
@@ -67,6 +73,8 @@ pub const Renderer = struct {
     pipeline: Id = null,
     textures: std.EnumArray(Kind, Id) = .initFill(null),
     frames: [frames_in_flight]FrameResources = @splat(.{}),
+    /// The same for popups, which upload no glyphs and are not timed.
+    popup_frames: [popup_slots]FrameResources = @splat(.{}),
 
     pub const Options = struct { primitives_max: u32, glyphs: Glyphs.Limits };
 
@@ -101,17 +109,21 @@ pub const Renderer = struct {
             frame.instances = try device.create_buffer(size);
             frame.staging = try device.create_buffer(options.glyphs.upload_bytes);
         }
+        for (&renderer.popup_frames) |*frame| {
+            const size = options.primitives_max * @sizeOf(scene.Primitive);
+            frame.instances = try device.create_buffer(size);
+        }
         return renderer;
     }
 
     /// Waits for what the graphics card still draws. Also after an `init` that stopped half way.
     pub fn deinit(renderer: *Renderer) void {
-        for (&renderer.frames) |*frame| {
+        inline for (.{ &renderer.frames, &renderer.popup_frames }) |frames| for (frames) |*frame| {
             send(void, frame.command, "waitUntilCompleted", .{});
             objc.release(frame.command);
             frame.instances.deinit();
             frame.staging.deinit();
-        }
+        };
         for (renderer.textures.values) |texture| objc.release(texture);
         objc.release(renderer.pipeline);
         renderer.* = undefined;
@@ -125,7 +137,36 @@ pub const Renderer = struct {
 
     /// The slot must be free: its last frame was seen finished by `wait` or `is_finished`.
     pub fn draw(renderer: *Renderer, slot: u32, target: Target, content: Content) Error!void {
-        const frame = &renderer.frames[slot];
+        try renderer.draw_with(&renderer.frames[slot], target, content);
+    }
+
+    /// After the frame of the window, whose glyphs it uses. The slot must be free.
+    pub fn draw_popup(
+        renderer: *Renderer,
+        slot: u32,
+        target: Target,
+        primitives: []const scene.Primitive,
+    ) Error!void {
+        // Its corners are round, so what is around them has to be seen through.
+        try renderer.draw_with(&renderer.popup_frames[slot], target, .{
+            .background = .transparent,
+            .primitives = primitives,
+            .uploads = &.{},
+        });
+    }
+
+    /// Blocks until the last frame of a slot of a popup left the graphics card, if there was one.
+    pub fn wait_popup(renderer: *Renderer, slot: u32) error{DeviceLost}!void {
+        const frame = &renderer.popup_frames[slot];
+        if (frame.command != null) try renderer.wait_frame(frame);
+    }
+
+    fn draw_with(
+        renderer: *Renderer,
+        frame: *FrameResources,
+        target: Target,
+        content: Content,
+    ) Error!void {
         assert(frame.command == null);
         assert(!target.size.is_empty());
         const bytes = std.mem.sliceAsBytes(content.primitives);
@@ -191,12 +232,15 @@ pub const Renderer = struct {
         defer send(void, encoder, "endEncoding", .{});
         if (content.primitives.len == 0) return;
         send(void, encoder, "setRenderPipelineState:", .{renderer.pipeline});
-        const viewport: [2]f32 = .{
+        // What the shader calls `Viewport`.
+        const viewport: [4]f32 = .{
             @floatFromInt(target.size.width),
             @floatFromInt(target.size.height),
+            target.offset[0],
+            target.offset[1],
         };
         send(void, encoder, "setVertexBytes:length:atIndex:", .{
-            @as(*const anyopaque, &viewport), @as(usize, @sizeOf([2]f32)), @as(usize, 0),
+            @as(*const anyopaque, &viewport), @as(usize, @sizeOf([4]f32)), @as(usize, 0),
         });
         send(void, encoder, "setVertexBuffer:offset:atIndex:", .{
             frame.instances.handle, @as(usize, 0), @as(usize, 1),
@@ -222,7 +266,10 @@ pub const Renderer = struct {
 
     /// Blocks. Only for drawing offscreen; a window asks `is_finished`.
     pub fn wait(renderer: *Renderer, slot: u32) error{DeviceLost}!void {
-        const frame = &renderer.frames[slot];
+        try renderer.wait_frame(&renderer.frames[slot]);
+    }
+
+    fn wait_frame(renderer: *Renderer, frame: *FrameResources) error{DeviceLost}!void {
         assert(frame.command != null);
         send(void, frame.command, "waitUntilCompleted", .{});
         if (send(usize, frame.command, "status", .{}) == status_error) return error.DeviceLost;

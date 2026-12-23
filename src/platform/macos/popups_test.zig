@@ -1,0 +1,270 @@
+//! Opens the popups of a window and speaks to their views as AppKit does. The window is never on
+//! the screen, so neither are they.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const Box = @import("../popups.zig").Box;
+const EventQueue = @import("../event.zig").EventQueue;
+const Id = objc.Id;
+const Input = @import("../input.zig").Input;
+const MacWindow = @import("window.zig").MacWindow;
+const Surface = @import("surface.zig").Surface;
+const objc = stdx.objc;
+const send = objc.send;
+const expect = std.testing.expect;
+const expect_equal = std.testing.expectEqual;
+
+const left_down: usize = 1;
+const left_up: usize = 2;
+const moved: usize = 5;
+
+const Case = struct {
+    pool: objc.Pool,
+    queue: EventQueue,
+    window: MacWindow,
+
+    /// With its first corner at the one of the screen, below the menu bar.
+    fn init(case: *Case) !void {
+        const allocator = std.testing.allocator;
+        case.pool = .start();
+        errdefer case.pool.end();
+        case.queue = try .init(allocator, 64);
+        errdefer case.queue.deinit(allocator);
+        const application = send(Id, objc.class("NSApplication"), "sharedApplication", .{});
+        case.window = .{
+            .application = application,
+            .queue = &case.queue,
+            .input_method = .{ .queue = &case.queue },
+        };
+        try case.window.open(0, .{
+            .title = "test",
+            .app_id = "test",
+            .size = .{ .width = 300, .height = 200 },
+        });
+        const screens = send(Id, objc.class("NSScreen"), "screens", .{});
+        // A Mac without a screen has nowhere to put a popup.
+        if (send(usize, screens, "count", .{}) == 0) return error.SkipZigTest;
+        const area = case.visible();
+        case.move(.{ .x = area.origin.x + 100, .y = area.origin.y + area.size.height });
+        while (case.queue.pop()) |_| {}
+    }
+
+    fn deinit(case: *Case) void {
+        case.surface().deinit();
+        case.queue.deinit(std.testing.allocator);
+        case.pool.end();
+    }
+
+    fn surface(case: *Case) *Surface {
+        return &case.window.surfaces[0].?;
+    }
+
+    fn visible(_: *Case) objc.Rect {
+        const screens = send(Id, objc.class("NSScreen"), "screens", .{});
+        const screen = send(Id, screens, "firstObject", .{});
+        return send(objc.Rect, screen, "visibleFrame", .{});
+    }
+
+    /// Its corner at the top left goes there.
+    fn move(case: *Case, corner: objc.Point) void {
+        send(void, case.surface().object, "setFrameTopLeftPoint:", .{corner});
+        // The system says so when the event loop runs, and here it does not.
+        send(void, case.surface().view, "windowDidMove:", .{@as(Id, null)});
+    }
+
+    fn popup(case: *Case, index: u32) Id {
+        return case.surface().popups.slots[index].window;
+    }
+
+    fn frame(case: *Case, index: u32) objc.Rect {
+        return send(objc.Rect, case.popup(index), "frame", .{});
+    }
+
+    /// What the view of a popup hears, at a point that counts from its own top left corner.
+    fn say(case: *Case, index: u32, comptime name: [:0]const u8, kind: usize, at: [2]f64) void {
+        const place: objc.Point = .{ .x = at[0], .y = case.frame(index).size.height - at[1] };
+        const event = send(
+            Id,
+            objc.class("NSEvent"),
+            "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:" ++
+                "eventNumber:clickCount:pressure:",
+            .{
+                kind,               place,
+                @as(usize, 0),      @as(f64, 0),
+                case.number(index), @as(Id, null),
+                @as(isize, 0),      @as(isize, 1),
+                @as(f32, 1),
+            },
+        );
+        send(void, case.surface().popups.slots[index].view, name, .{event});
+    }
+
+    fn number(case: *Case, index: u32) isize {
+        return send(isize, case.popup(index), "windowNumber", .{});
+    }
+
+    fn next(case: *Case) !Input {
+        const entry = case.queue.pop() orelse return error.NothingHeard;
+        return entry.event.input;
+    }
+
+    fn expect_point(case: *Case, x: f32, y: f32) !void {
+        switch (try case.next()) {
+            .pointer_entered, .pointer_moved => |point| {
+                try std.testing.expectApproxEqAbs(x, point.x, 0.01);
+                try std.testing.expectApproxEqAbs(y, point.y, 0.01);
+            },
+            else => return error.NotAMove,
+        }
+    }
+};
+
+const menu: Box = .{ .x = 250, .y = 180, .width = 120, .height = 90 };
+const second: Box = .{ .x = 340, .y = 200, .width = 60, .height = 40 };
+
+fn is(object: Id, comptime name: [:0]const u8) bool {
+    return objc.is_yes(send(objc.Bool, object, name, .{}));
+}
+
+test "mac popups: a window of its own that leaves the first one and never takes the keys" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    try case.window.show_popups(0, &.{ menu, second });
+    const parent = case.surface().object;
+    for (0..2) |index| {
+        const popup = case.popup(@intCast(index));
+        try expect_equal(parent, send(Id, popup, "parentWindow", .{}));
+        try expect(!is(popup, "canBecomeKeyWindow") and !is(popup, "canBecomeMainWindow"));
+        try expect(is(popup, "isExcludedFromWindowsMenu") and !is(popup, "isOpaque"));
+        const layer = send(Id, send(Id, popup, "contentView", .{}), "layer", .{});
+        const ready = case.window.popup_state(0, @intCast(index)).ready;
+        try expect_equal(@as(*anyopaque, @ptrCast(layer.?)), ready);
+    }
+    const area = send(objc.Rect, parent, "contentRectForFrameRect:", .{
+        send(objc.Rect, parent, "frame", .{}),
+    });
+    const first = case.frame(0);
+    try expect_equal(area.origin.x + 250, first.origin.x);
+    try expect_equal(area.origin.y + 200 - 180, first.origin.y + first.size.height);
+    try expect(first.origin.y < area.origin.y);
+    // The other one stays the same when the first one closes, and nothing is left at the end.
+    try case.window.show_popups(0, &.{menu});
+    try expect_equal(1, send(usize, send(Id, parent, "childWindows", .{}), "count", .{}));
+    try case.window.show_popups(0, &.{});
+    try expect_equal(0, send(usize, send(Id, parent, "childWindows", .{}), "count", .{}));
+    try expect(case.window.popup_state(0, 0) == .none);
+}
+
+test "mac popups: one that opens again is still behind the ones after it" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    try case.window.show_popups(0, &.{ menu, second });
+    case.surface().popups.slots[0].close(case.surface().object);
+    try case.window.show_popups(0, &.{ menu, second });
+    const children = send(Id, case.surface().object, "childWindows", .{});
+    try expect_equal(case.popup(1), send(Id, children, "lastObject", .{}));
+}
+
+test "mac popups: it follows its window, stays on the screen, and is clicked at its place" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    try case.window.show_popups(0, &.{menu});
+    const area = case.visible();
+    // The menu would end below the Dock, and out of the screen at the right.
+    case.move(.{ .x = area.origin.x + area.size.width - 310, .y = area.origin.y + 240 });
+    const frame = case.frame(0);
+    try expect_equal(area.origin.x + area.size.width, frame.origin.x + frame.size.width);
+    try expect_equal(area.origin.y, frame.origin.y);
+    case.say(0, "mouseMoved:", moved, .{ 10, 20 });
+    try case.expect_point(260, 200);
+    // Back to the middle, it is at its place again.
+    case.move(.{ .x = area.origin.x + 100, .y = area.origin.y + area.size.height });
+    const parent = send(objc.Rect, case.surface().object, "frame", .{});
+    try expect_equal(parent.origin.x + 250, case.frame(0).origin.x);
+}
+
+test "mac popups: a press, a drag out of it and the wheel are in the window" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    try case.window.show_popups(0, &.{menu});
+    case.say(0, "mouseDown:", left_down, .{ 5, 5 });
+    try case.expect_point(255, 185);
+    try expect_equal(Input{ .button_pressed = .left }, try case.next());
+    // It is still of the popup, wherever it goes.
+    case.say(0, "mouseDragged:", 6, .{ 500, 5 });
+    try case.expect_point(750, 185);
+    case.say(0, "mouseUp:", left_up, .{ 6, 5 });
+    try case.expect_point(256, 185);
+    try expect_equal(Input{ .button_released = .left }, try case.next());
+    // Over the popup the pointer has not left, though it is out of the window.
+    try expect_equal(null, case.queue.pop());
+    try expect(case.surface().popups.at(.{
+        .x = case.frame(0).origin.x + 6,
+        .y = case.frame(0).origin.y + 6,
+    }) == 0);
+}
+
+test "mac popups: from the window to a popup the pointer does not leave, and then it does" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    try case.window.show_popups(0, &.{menu});
+    const exited = Surface.exited;
+    const frame = case.frame(0);
+    const inside: objc.Point = .{ .x = frame.origin.x + 1, .y = frame.origin.y + 1 };
+    case.say(0, "mouseMoved:", moved, .{ 10, 20 });
+    try case.expect_point(260, 200);
+    exited(case.surface(), inside, case.number(0));
+    try case.expect_point(251, 269);
+    // At the same place there is now a window of another program.
+    exited(case.surface(), inside, 0);
+    try expect_equal(Input.pointer_left, try case.next());
+}
+
+test "mac popups: closed with a button held, what was pressed is over" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    try case.window.show_popups(0, &.{menu});
+    case.say(0, "mouseDown:", left_down, .{ 5, 5 });
+    try case.window.show_popups(0, &.{});
+    while (case.queue.pop()) |_| {}
+    try expect(!case.queue.state.holds_button(.left));
+    try expect_equal(0, case.surface().buttons_count);
+}
+
+test "mac popups: a press in the title bar is one outside of them" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    case.surface().pressed_frame();
+    try expect_equal(null, case.queue.pop());
+    try case.window.show_popups(0, &.{menu});
+    case.surface().pressed_frame();
+    try case.expect_point(-1, -1);
+    try expect_equal(Input{ .button_pressed = .left }, try case.next());
+}
+
+fn no_window(_: objc.Rect) Id {
+    return null;
+}
+
+test "mac popups: when the system gives no window the loop is told, until it is another place" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const popups = &case.surface().popups;
+    const usual = popups.make_window;
+    popups.make_window = &no_window;
+    try case.window.show_popups(0, &.{menu});
+    try expect(case.window.popup_state(0, 0) == .none);
+    popups.make_window = usual;
+    try case.window.show_popups(0, &.{menu});
+    try expect(case.window.popup_state(0, 0) == .none);
+    try case.window.show_popups(0, &.{second});
+    try expect(case.window.popup_state(0, 0) == .ready);
+}

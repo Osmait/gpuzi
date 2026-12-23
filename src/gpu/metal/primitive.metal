@@ -37,9 +37,15 @@ constant uint kind_gradient = 2;
 constant uint kind_letter = 4;
 constant uint kind_strip = 6;
 
+// Of what is drawn to, and where it starts in the scene. A popup shows a part of it.
+struct Viewport {
+    float2 size;
+    float2 offset;
+};
+
 vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
                               uint instance_index [[instance_id]],
-                              constant float2 &viewport [[buffer(0)]],
+                              constant Viewport &viewport [[buffer(0)]],
                               const device Primitive *primitives [[buffer(1)]]) {
     const device Primitive &shape = primitives[instance_index];
     float4 parameters = shape.parameters;
@@ -74,7 +80,7 @@ vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
                            cosine * out.local.y - sine * out.local.x);
     }
     out.half_size = half_size;
-    out.clip = shape.clip;
+    out.clip = shape.clip - viewport.offset.xyxy;
     out.parameters = parameters;
     out.color = float4(shape.color) / 255.0;
     out.border_color = float4(shape.border_color) / 255.0;
@@ -83,7 +89,7 @@ vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
     float4 reductions = float4(shape.name) / 255.0;
     out.radii = min(parameters.x * (1.0 - reductions), float4(min(half_size.x, half_size.y)));
     // Up is positive here, and down in Vulkan.
-    float2 place = position / viewport * 2.0 - 1.0;
+    float2 place = (position - viewport.offset) / viewport.size * 2.0 - 1.0;
     out.position = float4(place.x, -place.y, 0.0, 1.0);
     return out;
 }

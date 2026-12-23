@@ -171,3 +171,51 @@ test "metal: a rectangle has its color inside, its border at its edge and nothin
         }
     }
 }
+
+test "metal: a popup shows its part of the scene from its corner, and what is around is clear" {
+    const allocator = std.testing.allocator;
+    var device: Device = undefined;
+    device.init(.{ .loader = &nobody }) catch |failure| switch (failure) {
+        error.MetalMissing => return error.SkipZigTest,
+        else => return failure,
+    };
+    defer device.deinit();
+    var offscreen: Offscreen = try .init(allocator, &device, .{
+        .size = .{ .width = 16, .height = 8 },
+        .primitives_max = 4,
+        .glyphs = .smallest,
+    });
+    defer offscreen.deinit(allocator);
+    var content: scene.Scene = try .init(allocator, 4);
+    defer content.deinit(allocator);
+    // Its corner is out of the window, at the left, and it is cut at x = 108.
+    content.push_clip(.{ .x = 0, .y = 0, .width = 108, .height = 100 });
+    try content.add_rectangle(.{
+        .bounds = .{ .x = 102, .y = 51, .width = 10, .height = 5 },
+        .color = .{ .red = 200, .green = 100, .blue = 50 },
+    });
+    const renderer = &offscreen.renderer;
+    const picture = offscreen.pictures[0];
+    for (0..2) |_| {
+        // Nothing was drawn yet the first time, and then there is nothing to wait for.
+        try renderer.wait_popup(3);
+        try renderer.draw_popup(3, .{
+            .texture = picture.texture,
+            .size = offscreen.size,
+            .offset = .{ 100, 50 },
+            .after = .{ .copy_to = picture.pixels.handle },
+        }, content.items());
+    }
+    try renderer.wait_popup(3);
+    const pixels = picture.pixels.bytes;
+    for ([_]struct { u32, u32, [4]u8 }{
+        .{ 2, 1, .{ 200, 100, 50, 255 } },
+        .{ 7, 5, .{ 200, 100, 50, 255 } },
+        .{ 8, 3, .{ 0, 0, 0, 0 } },
+        .{ 1, 1, .{ 0, 0, 0, 0 } },
+        .{ 2, 6, .{ 0, 0, 0, 0 } },
+    }) |each| {
+        const start = (each[1] * 16 + each[0]) * bytes_per_pixel;
+        try std.testing.expectEqualSlices(u8, &each[2], pixels[start..][0..bytes_per_pixel]);
+    }
+}

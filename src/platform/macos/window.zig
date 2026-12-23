@@ -14,6 +14,8 @@ const InputMethod = @import("input_method.zig").InputMethod;
 const Layer = @import("../layer.zig").Layer;
 const MacClipboard = @import("clipboard.zig").MacClipboard;
 const Patience = @import("../sources.zig").Patience;
+const PopupBox = @import("../popups.zig").Box;
+const PopupState = @import("../popups.zig").State(*anyopaque);
 const PollList = @import("../poll_list.zig").PollList;
 const Size = @import("../event.zig").Size;
 const Surface = @import("surface.zig").Surface;
@@ -246,6 +248,7 @@ pub const MacWindow = struct {
         }
         window.is_sending = true;
         defer window.is_sending = false;
+        if (is_press(kind)) window.hear_press(event);
         const flags = send(usize, event, "modifierFlags", .{});
         if (kind == type_key_up and flags & command_held != 0) {
             // AppKit tells nobody that a key went up while command is held, and it would be held
@@ -254,6 +257,19 @@ pub const MacWindow = struct {
             return send(void, focused, "sendEvent:", .{event});
         }
         send(void, window.application, "sendEvent:", .{event});
+    }
+
+    /// A press in the title bar is told to nobody else.
+    fn hear_press(window: *MacWindow, event: Id) void {
+        const pressed = send(Id, event, "window", .{}) orelse return;
+        for (&window.surfaces) |*slot| if (slot.*) |*surface| {
+            if (surface.object != pressed) continue;
+            const place = send(objc.Point, event, "locationInWindow", .{});
+            const inside = send(objc.Point, surface.view, "convertPoint:fromView:", .{
+                place, @as(Id, null),
+            });
+            if (inside.y < 0) surface.pressed_frame();
+        };
     }
 
     fn ask_to_close(window: *MacWindow) void {
@@ -315,6 +331,20 @@ pub const MacWindow = struct {
         window.surfaces[which].?.expect_frame();
     }
 
+    /// What floats in a window, after its frame is on its way. See `popups.zig`.
+    pub fn show_popups(window: *MacWindow, which: u8, boxes: []const PopupBox) !void {
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        window.surfaces[which].?.show_popups(boxes);
+    }
+
+    pub fn popup_state(window: *const MacWindow, which: u8, index: u32) PopupState {
+        return window.surfaces[which].?.popups.state(index);
+    }
+
+    /// Nothing waits for its image, as the surface of Wayland does.
+    pub fn prepare_popup(_: *MacWindow, _: u8, _: u32, _: Size) void {}
+
     /// The frame was lost. The screen says when it wants another one all the same.
     pub fn commit(_: *MacWindow, _: u8) void {}
 
@@ -357,6 +387,13 @@ pub const MacWindow = struct {
         return "";
     }
 };
+
+fn is_press(kind: usize) bool {
+    const left = 1;
+    const right = 3;
+    const other = 25;
+    return kind == left or kind == right or kind == other;
+}
 
 fn create_delegate(window: *MacWindow) Id {
     const class = objc.define("GpuziDelegate", "NSObject", &.{
@@ -435,6 +472,8 @@ fn add_menu(application: Id, title: [*:0]const u8) void {
 test {
     _ = @import("input_method.zig");
     _ = @import("input_method_test.zig");
+    _ = @import("popups.zig");
+    _ = @import("popups_test.zig");
     _ = @import("surface.zig");
 }
 

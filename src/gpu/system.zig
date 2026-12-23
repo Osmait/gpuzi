@@ -43,6 +43,7 @@ test {
     } else {
         _ = @import("metal/device.zig");
         _ = @import("metal/offscreen.zig");
+        _ = @import("metal/popups.zig");
         _ = @import("metal/renderer.zig");
         _ = @import("metal/window.zig");
     }

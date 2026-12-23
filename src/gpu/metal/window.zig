@@ -5,14 +5,18 @@ const std = @import("std");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Device = @import("device.zig").Device;
+const Format = @import("renderer.zig").Format;
 const Frame = @import("../frame_schedule.zig").Frame;
 const FrameSchedule = @import("../frame_schedule.zig").FrameSchedule;
 const Glyphs = @import("../glyphs.zig").Glyphs;
 const Id = objc.Id;
+const Popup = @import("popups.zig").Popup;
+const PopupDraw = @import("../popups.zig").PopupDraw;
 const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("../frame_schedule.zig").Size;
 const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
 const objc = stdx.objc;
+const popups_max = @import("../popups.zig").popups_max;
 const send = objc.send;
 const assert = stdx.assert;
 
@@ -32,6 +36,7 @@ pub const Window = struct {
     renderer: ?Renderer = null,
     glyphs: Glyphs,
     durations: [frames_in_flight]?u64 = @splat(null),
+    popups: [popups_max]Popup = @splat(.{}),
 
     pub const Options = struct {
         /// The `CAMetalLayer`. It must outlive the window.
@@ -106,13 +111,7 @@ pub const Window = struct {
             .primitives_max = window.options.primitives_max,
             .glyphs = window.options.glyphs,
         });
-        const layer = window.layer_of();
-        send(void, layer, "setDevice:", .{window.device.handle});
-        send(void, layer, "setPixelFormat:", .{@as(usize, 80)});
-        // Without one the numbers would be the ones of each screen, whose red is another red.
-        const space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        defer CGColorSpaceRelease(space);
-        send(void, layer, "setColorspace:", .{space});
+        prepare_layer(window.layer_of(), window.device);
     }
 
     fn destroy_objects(window: *Window) void {
@@ -165,7 +164,7 @@ pub const Window = struct {
             .recover => try window.recover(),
             .give_up => return error.DeviceLost,
             .create_swapchain => |request| {
-                window.set_image_size(request.size);
+                set_image_size(window.layer_of(), request.size);
                 window.schedule.swapchain_created(request.index);
                 while (window.schedule.reclaim()) |_| {}
             },
@@ -175,14 +174,6 @@ pub const Window = struct {
             },
         };
         return null;
-    }
-
-    fn set_image_size(window: *const Window, size: Size) void {
-        const wanted: objc.Size = .{
-            .width = @floatFromInt(size.width),
-            .height = @floatFromInt(size.height),
-        };
-        send(void, window.layer_of(), "setDrawableSize:", .{wanted});
     }
 
     /// Returns false if the frame will not be seen.
@@ -217,6 +208,19 @@ pub const Window = struct {
         };
         window.glyphs.submitted(frame.slot);
         return true;
+    }
+
+    /// Draws a popup after a frame that `finish` accepted. Returns false when it keeps the last
+    /// image that it had.
+    pub fn draw_popup(window: *Window, index: u32, content: PopupDraw) Renderer.Error!bool {
+        assert(index < popups_max);
+        const renderer = &(window.renderer orelse return false);
+        const popup = &window.popups[index];
+        return popup.draw(window.device, renderer, index, content) catch |failure| {
+            if (failure != error.DeviceLost) return failure;
+            window.schedule.device_lost();
+            return false;
+        };
     }
 
     pub fn is_rendering(window: *const Window) bool {
@@ -255,3 +259,21 @@ pub const Window = struct {
         return null;
     }
 };
+
+/// Before anything is drawn in a layer, which has no device until then.
+pub fn prepare_layer(layer: Id, device: *const Device) void {
+    send(void, layer, "setDevice:", .{device.handle});
+    send(void, layer, "setPixelFormat:", .{@as(usize, @backingInt(Format.bgra8))});
+    // Without one the numbers would be the ones of each screen, whose red is another red.
+    const space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    defer CGColorSpaceRelease(space);
+    send(void, layer, "setColorspace:", .{space});
+}
+
+pub fn set_image_size(layer: Id, size: Size) void {
+    const wanted: objc.Size = .{
+        .width = @floatFromInt(size.width),
+        .height = @floatFromInt(size.height),
+    };
+    send(void, layer, "setDrawableSize:", .{wanted});
+}

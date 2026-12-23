@@ -50,6 +50,7 @@ pub fn build(b: *std.Build) void {
     harness.add_golden();
     if (is_macos(target)) harness.add_window_check();
     if (is_macos(target)) harness.add_text_check();
+    if (is_macos(target)) harness.add_popup_check();
     harness.add_images();
     harness.add_animation();
     harness.add_text_area();
@@ -981,6 +982,27 @@ const Harness = struct {
         run.has_side_effects = true;
         const help = "Write in a field in a window of this Mac";
         b.step("text-check", help).dependOn(&run.step);
+    }
+
+    /// A menu of a Mac that is larger than its window.
+    fn add_popup_check(harness: *Harness) void {
+        const b = harness.b;
+        const imports = harness.create_layers(.safe, null);
+        const stdx = for (imports) |import| {
+            if (std.mem.eql(u8, import.name, "stdx")) break import;
+        } else unreachable;
+        const program = b.addExecutable(.{
+            .name = "popup-check",
+            .root_module = harness.create_module(b.path("tests/macos/popup_check.zig"), .safe, &.{
+                .{ .name = "gpuzi", .module = harness.create_public(.safe, imports) },
+                stdx,
+            }),
+        });
+        const run = run_here(b, program);
+        run.has_side_effects = true;
+        run.addPassthruArgs();
+        const help = "Use a menu that leaves its window on this Mac: -- DIRECTORY for its pictures";
+        b.step("popup-check", help).dependOn(&run.step);
     }
 
     /// A driver in software, so that every machine gives the same picture.

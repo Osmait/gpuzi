@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const Box = @import("../popups.zig").Box;
 const Button = @import("../input.zig").Button;
 const Event = @import("../event.zig").Event;
 const Flags = keys.Flags;
@@ -12,7 +13,9 @@ const Input = @import("../input.zig").Input;
 const InputMethod = @import("input_method.zig").InputMethod;
 const KeyPress = @import("../input.zig").KeyPress;
 const KeyText = @import("../input.zig").KeyText;
+const MacPopups = @import("popups.zig").MacPopups;
 const MacWindow = @import("window.zig").MacWindow;
+const Parent = @import("popups.zig").Parent;
 const Point = @import("../input.zig").Point;
 const Selector = objc.Selector;
 const cf = @import("core_foundation.zig");
@@ -61,6 +64,10 @@ pub const Surface = struct {
     buttons_count: u8 = 0,
     /// A click with control is one of the right button, until it goes up.
     left_is_right: bool = false,
+    popups: MacPopups = .{},
+    /// Where the first of the buttons that are down was pressed, until all of them are up: the
+    /// popup, or null for the window itself.
+    pressed_in: ?u8 = null,
 
     /// In place, because the view keeps a pointer to it.
     pub fn init(
@@ -105,12 +112,7 @@ pub const Surface = struct {
         send(void, surface.layer, "setOpaque:", .{objc.bool_of(true)});
         send(void, surface.view, "setLayer:", .{surface.layer});
         send(void, surface.view, "setWantsLayer:", .{objc.bool_of(true)});
-        const area_of_mouse = send(Id, objc.class("NSTrackingArea"), "alloc", .{});
-        const tracked = send(Id, area_of_mouse, "initWithRect:options:owner:userInfo:", .{
-            area, tracking, surface.view, @as(Id, null),
-        });
-        defer objc.release(tracked);
-        send(void, surface.view, "addTrackingArea:", .{tracked});
+        track_pointer(surface.view, area);
         send(void, surface.object, "setContentView:", .{surface.view});
         _ = send(objc.Bool, surface.object, "makeFirstResponder:", .{surface.view});
         surface.link = objc.retain(send(Id, surface.view, "displayLinkWithTarget:selector:", .{
@@ -130,6 +132,7 @@ pub const Surface = struct {
         send(void, surface.link, "invalidate", .{});
         objc.release(surface.link);
         surface.owner.input_method.leave(surface.view);
+        surface.popups.deinit(surface.object);
         if (surface.view != null) objc.set_owner(surface.view, null);
         send(void, surface.object, "setDelegate:", .{@as(Id, null)});
         send(void, surface.object, "close", .{});
@@ -212,15 +215,56 @@ pub const Surface = struct {
         surface.push(.{ .input = input });
     }
 
-    fn point_of(surface: *const Surface, event: Id) Point {
+    /// What the popups are placed against.
+    pub fn popup_parent(surface: *Surface) Parent {
+        return .{
+            .window = surface.object,
+            .view = surface.view,
+            .scale = @as(f64, @floatFromInt(surface.geometry().scale_120)) / scale_unit,
+            .make_view = &make_popup_view,
+            .context = surface,
+        };
+    }
+
+    pub fn show_popups(surface: *Surface, boxes: []const Box) void {
+        // What was pressed in one that goes away will not go up in it.
+        if (surface.pressed_in) |index| if (index >= boxes.len and surface.buttons_count > 0) {
+            surface.buttons_count = 0;
+            surface.pressed_in = null;
+            surface.push_input(.pointer_left);
+        };
+        surface.popups.show(surface.popup_parent(), boxes);
+    }
+
+    /// On the screens. An event made by a program may not say its window, and then it is of the one
+    /// that hears it.
+    fn screen_point(view: Id, event: Id) objc.Point {
         const place = send(objc.Point, event, "locationInWindow", .{});
+        const window = send(Id, event, "window", .{}) orelse send(Id, view, "window", .{});
+        return send(objc.Point, window, "convertPointToScreen:", .{place});
+    }
+
+    /// In the window, also over a popup. While a button is down, all of it is of where it was
+    /// pressed.
+    fn point_of(surface: *const Surface, view: Id, event: Id) Point {
+        return surface.point_from(screen_point(view, event));
+    }
+
+    fn point_from(surface: *const Surface, place: objc.Point) Point {
+        const is_held = surface.buttons_count > 0;
+        const popup = if (is_held) surface.pressed_in else surface.popups.at(place);
+        if (popup) |index| if (surface.popups.point_in(index, place)) |point| return point;
+        const in_window = send(objc.Point, surface.object, "convertPointFromScreen:", .{place});
         const inside = send(objc.Point, surface.view, "convertPoint:fromView:", .{
-            place, @as(Id, null),
+            in_window, @as(Id, null),
         });
         return .{ .x = @floatCast(inside.x), .y = @floatCast(inside.y) };
     }
 
-    fn holds(surface: *const Surface, point: Point) bool {
+    /// Whether a point of the screens is in the window or in a popup of it.
+    fn holds(surface: *const Surface, place: objc.Point) bool {
+        if (surface.popups.at(place) != null) return true;
+        const point = surface.point_from(place);
         const size = send(objc.Rect, surface.view, "bounds", .{}).size;
         return point.x >= 0 and point.y >= 0 and point.x < size.width and point.y < size.height;
     }
@@ -230,21 +274,44 @@ pub const Surface = struct {
         surface.push_input(.{ .pointer_entered = point });
     }
 
-    fn press(surface: *Surface, event: Id, button: Button) void {
-        surface.pointer_at(surface.point_of(event));
+    fn press(surface: *Surface, view: Id, event: Id, button: Button) void {
+        const place = screen_point(view, event);
+        if (surface.buttons_count == 0) surface.pressed_in = surface.popups.at(place);
+        surface.pointer_at(surface.point_from(place));
         surface.buttons_count +|= 1;
         surface.push_input(.{ .button_pressed = button });
     }
 
     /// A button that goes up outside of the window ends what the pointer did in it.
-    fn release(surface: *Surface, event: Id, button: Button) void {
-        const point = surface.point_of(event);
-        surface.pointer_at(point);
+    fn release(surface: *Surface, view: Id, event: Id, button: Button) void {
+        const place = screen_point(view, event);
+        surface.pointer_at(surface.point_from(place));
         surface.push_input(.{ .button_released = button });
         surface.buttons_count -|= 1;
-        if (surface.buttons_count == 0 and !surface.holds(point)) {
-            surface.push_input(.pointer_left);
-        }
+        if (surface.buttons_count > 0) return;
+        surface.pressed_in = null;
+        if (!surface.holds(place)) surface.push_input(.pointer_left);
+    }
+
+    /// The pointer went out of the window or of a popup, and is over the window of the system with
+    /// this number. Between both of them it has not left.
+    pub fn exited(surface: *Surface, place: objc.Point, number: isize) void {
+        // With a button held it is still of this window, wherever it goes.
+        if (surface.buttons_count > 0) return;
+        const own = send(isize, surface.object, "windowNumber", .{});
+        const is_ours = number == own or surface.popups.has_number(number);
+        if (is_ours and surface.holds(place)) return surface.pointer_at(surface.point_from(place));
+        surface.push_input(.pointer_left);
+    }
+
+    /// Somebody pressed the title bar, which only the system hears. What floats closes as with a
+    /// press anywhere else outside of it.
+    pub fn pressed_frame(surface: *Surface) void {
+        if (surface.popups.count() == 0) return;
+        surface.pointer_at(.{ .x = -1, .y = -1 });
+        surface.push_input(.{ .button_pressed = .left });
+        surface.push_input(.{ .button_released = .left });
+        surface.push_input(.pointer_left);
     }
 
     fn focus_gained(surface: *Surface) void {
@@ -294,14 +361,14 @@ pub const Surface = struct {
             .{ .key_released = key });
     }
 
-    fn scrolled(surface: *Surface, event: Id) void {
+    fn scrolled(surface: *Surface, view: Id, event: Id) void {
         const is_exact = objc.is_yes(send(objc.Bool, event, "hasPreciseScrollingDeltas", .{}));
         const unit: f64 = if (is_exact) 1 else wheel_line;
         // AppKit says how the content moves, and gpuzi how far the view goes.
         const x = -send(f64, event, "scrollingDeltaX", .{}) * unit;
         const y = -send(f64, event, "scrollingDeltaY", .{}) * unit;
         if (x == 0 and y == 0) return;
-        surface.pointer_at(surface.point_of(event));
+        surface.pointer_at(surface.point_of(view, event));
         surface.push_input(.{ .scrolled = .{ .x = @floatCast(x), .y = @floatCast(y) } });
     }
 
@@ -316,6 +383,24 @@ pub const Surface = struct {
         surface.owner.arrived();
     }
 };
+
+fn track_pointer(view: Id, area: objc.Rect) void {
+    const made = send(Id, objc.class("NSTrackingArea"), "alloc", .{});
+    const tracked = send(Id, made, "initWithRect:options:owner:userInfo:", .{
+        area, tracking, view, @as(Id, null),
+    });
+    defer objc.release(tracked);
+    send(void, view, "addTrackingArea:", .{tracked});
+}
+
+/// It hears the mouse for the window that it belongs to.
+fn make_popup_view(context: *anyopaque, area: objc.Rect) Id {
+    const made = send(Id, popup_view_class(), "alloc", .{});
+    const view = send(Id, made, "initWithFrame:", .{area});
+    objc.set_owner(view, context);
+    track_pointer(view, area);
+    return view;
+}
 
 fn size_of(size: stdx.Size) objc.Size {
     return .{ .width = @floatFromInt(size.width), .height = @floatFromInt(size.height) };
@@ -388,32 +473,46 @@ fn corner_cursor(position: usize) Id {
     return send(Id, cursors, name, .{ position, inward_and_outward });
 }
 
+const on_event = "v@:@";
+
+/// What the view of a window and the one of a popup hear.
+const of_pointer = [_]objc.Added{
+    .{ .name = "isFlipped", .types = "B@:", .function = @ptrCast(&says_yes) },
+    .{ .name = "mouseDown:", .types = on_event, .function = @ptrCast(&on_left_down) },
+    .{ .name = "mouseUp:", .types = on_event, .function = @ptrCast(&on_left_up) },
+    .{ .name = "rightMouseDown:", .types = on_event, .function = @ptrCast(&on_right_down) },
+    .{ .name = "rightMouseUp:", .types = on_event, .function = @ptrCast(&on_right_up) },
+    .{ .name = "otherMouseDown:", .types = on_event, .function = @ptrCast(&on_other_down) },
+    .{ .name = "otherMouseUp:", .types = on_event, .function = @ptrCast(&on_other_up) },
+    .{ .name = "mouseEntered:", .types = on_event, .function = @ptrCast(&on_moved) },
+    .{ .name = "mouseMoved:", .types = on_event, .function = @ptrCast(&on_moved) },
+    .{ .name = "mouseDragged:", .types = on_event, .function = @ptrCast(&on_moved) },
+    .{ .name = "rightMouseDragged:", .types = on_event, .function = @ptrCast(&on_moved) },
+    .{ .name = "otherMouseDragged:", .types = on_event, .function = @ptrCast(&on_moved) },
+    .{ .name = "mouseExited:", .types = on_event, .function = @ptrCast(&on_exited) },
+    .{ .name = "cursorUpdate:", .types = on_event, .function = @ptrCast(&on_cursor) },
+    .{ .name = "scrollWheel:", .types = on_event, .function = @ptrCast(&on_scroll) },
+};
+
+fn popup_view_class() objc.Class {
+    return objc.define("GpuziPopupView", "NSView", &(of_pointer ++ [_]objc.Added{
+        // Its window never has the focus, and a press in it counts all the same.
+        .{ .name = "acceptsFirstMouse:", .types = "B@:@", .function = @ptrCast(&says_yes_to) },
+    }));
+}
+
 /// The view, which is also who hears about the window.
 fn view_class() objc.Class {
-    const on_event = "v@:@";
     const own = [_]objc.Added{
-        .{ .name = "isFlipped", .types = "B@:", .function = @ptrCast(&says_yes) },
         .{ .name = "acceptsFirstResponder", .types = "B@:", .function = @ptrCast(&says_yes) },
-        .{ .name = "mouseDown:", .types = on_event, .function = @ptrCast(&on_left_down) },
-        .{ .name = "mouseUp:", .types = on_event, .function = @ptrCast(&on_left_up) },
-        .{ .name = "rightMouseDown:", .types = on_event, .function = @ptrCast(&on_right_down) },
-        .{ .name = "rightMouseUp:", .types = on_event, .function = @ptrCast(&on_right_up) },
-        .{ .name = "otherMouseDown:", .types = on_event, .function = @ptrCast(&on_other_down) },
-        .{ .name = "otherMouseUp:", .types = on_event, .function = @ptrCast(&on_other_up) },
-        .{ .name = "mouseEntered:", .types = on_event, .function = @ptrCast(&on_moved) },
-        .{ .name = "mouseMoved:", .types = on_event, .function = @ptrCast(&on_moved) },
-        .{ .name = "mouseDragged:", .types = on_event, .function = @ptrCast(&on_moved) },
-        .{ .name = "rightMouseDragged:", .types = on_event, .function = @ptrCast(&on_moved) },
-        .{ .name = "otherMouseDragged:", .types = on_event, .function = @ptrCast(&on_moved) },
-        .{ .name = "mouseExited:", .types = on_event, .function = @ptrCast(&on_exited) },
-        .{ .name = "cursorUpdate:", .types = on_event, .function = @ptrCast(&on_cursor) },
-        .{ .name = "scrollWheel:", .types = on_event, .function = @ptrCast(&on_scroll) },
         .{ .name = "keyDown:", .types = on_event, .function = @ptrCast(&on_key_down) },
         .{ .name = "keyUp:", .types = on_event, .function = @ptrCast(&on_key_up) },
         .{ .name = "flagsChanged:", .types = on_event, .function = @ptrCast(&on_flags) },
         .{ .name = "gpuziTick:", .types = on_event, .function = @ptrCast(&on_tick) },
         .{ .name = "windowShouldClose:", .types = "B@:@", .function = @ptrCast(&on_close) },
         .{ .name = "windowDidResize:", .types = on_event, .function = @ptrCast(&on_size) },
+        .{ .name = "windowDidMove:", .types = on_event, .function = @ptrCast(&on_place) },
+        .{ .name = "windowDidChangeScreen:", .types = on_event, .function = @ptrCast(&on_place) },
         .{
             .name = "windowDidChangeBackingProperties:",
             .types = on_event,
@@ -422,7 +521,7 @@ fn view_class() objc.Class {
         .{ .name = "windowDidBecomeKey:", .types = on_event, .function = @ptrCast(&on_focus) },
         .{ .name = "windowDidResignKey:", .types = on_event, .function = @ptrCast(&on_blur) },
     };
-    const all = own ++ input_method.MethodsOf(method_of).list;
+    const all = of_pointer ++ own ++ input_method.MethodsOf(method_of).list;
     const made = objc.define("GpuziView", "NSView", &all);
     // Without it there is no input method for the view.
     objc.conform(made, "NSTextInputClient");
@@ -442,36 +541,40 @@ fn says_yes(_: Id, _: Selector) callconv(.c) objc.Bool {
     return objc.bool_of(true);
 }
 
+fn says_yes_to(_: Id, _: Selector, _: Id) callconv(.c) objc.Bool {
+    return objc.bool_of(true);
+}
+
 fn on_left_down(view: Id, _: Selector, event: Id) callconv(.c) void {
     const surface = surface_of(view) orelse return;
     surface.left_is_right = flags_of(event).ctrl;
-    surface.press(event, if (surface.left_is_right) .right else .left);
+    surface.press(view, event, if (surface.left_is_right) .right else .left);
 }
 
 fn on_left_up(view: Id, _: Selector, event: Id) callconv(.c) void {
     const surface = surface_of(view) orelse return;
-    surface.release(event, if (surface.left_is_right) .right else .left);
+    surface.release(view, event, if (surface.left_is_right) .right else .left);
 }
 
 fn on_right_down(view: Id, _: Selector, event: Id) callconv(.c) void {
-    if (surface_of(view)) |surface| surface.press(event, .right);
+    if (surface_of(view)) |surface| surface.press(view, event, .right);
 }
 
 fn on_right_up(view: Id, _: Selector, event: Id) callconv(.c) void {
-    if (surface_of(view)) |surface| surface.release(event, .right);
+    if (surface_of(view)) |surface| surface.release(view, event, .right);
 }
 
 fn on_other_down(view: Id, _: Selector, event: Id) callconv(.c) void {
     const surface = surface_of(view) orelse return;
     if (other_button(send(isize, event, "buttonNumber", .{}))) |button| {
-        surface.press(event, button);
+        surface.press(view, event, button);
     }
 }
 
 fn on_other_up(view: Id, _: Selector, event: Id) callconv(.c) void {
     const surface = surface_of(view) orelse return;
     if (other_button(send(isize, event, "buttonNumber", .{}))) |button| {
-        surface.release(event, button);
+        surface.release(view, event, button);
     }
 }
 
@@ -486,13 +589,15 @@ fn other_button(number: isize) ?Button {
 }
 
 fn on_moved(view: Id, _: Selector, event: Id) callconv(.c) void {
-    if (surface_of(view)) |surface| surface.pointer_at(surface.point_of(event));
+    if (surface_of(view)) |surface| surface.pointer_at(surface.point_of(view, event));
 }
 
-/// With a button held it is still of this window, wherever it goes.
-fn on_exited(view: Id, _: Selector, _: Id) callconv(.c) void {
+fn on_exited(view: Id, _: Selector, event: Id) callconv(.c) void {
     const surface = surface_of(view) orelse return;
-    if (surface.buttons_count == 0) surface.push_input(.pointer_left);
+    const place = Surface.screen_point(view, event);
+    const name = "windowNumberAtPoint:belowWindowWithWindowNumber:";
+    const below: isize = 0;
+    surface.exited(place, send(isize, objc.class("NSWindow"), name, .{ place, below }));
 }
 
 fn on_cursor(view: Id, _: Selector, _: Id) callconv(.c) void {
@@ -500,7 +605,7 @@ fn on_cursor(view: Id, _: Selector, _: Id) callconv(.c) void {
 }
 
 fn on_scroll(view: Id, _: Selector, event: Id) callconv(.c) void {
-    if (surface_of(view)) |surface| surface.scrolled(event);
+    if (surface_of(view)) |surface| surface.scrolled(view, event);
 }
 
 fn on_key_down(view: Id, _: Selector, event: Id) callconv(.c) void {
@@ -529,7 +634,14 @@ fn on_close(view: Id, _: Selector, _: Id) callconv(.c) objc.Bool {
 
 fn on_size(view: Id, _: Selector, _: Id) callconv(.c) void {
     const surface = surface_of(view) orelse return;
+    surface.popups.place_again(surface.popup_parent());
     if (surface.tell_geometry()) surface.owner.arrived();
+}
+
+/// The system moves the popups with it, and here they are kept on the screen.
+fn on_place(view: Id, _: Selector, _: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    surface.popups.place_again(surface.popup_parent());
 }
 
 fn on_focus(view: Id, _: Selector, _: Id) callconv(.c) void {
