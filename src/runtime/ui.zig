@@ -308,12 +308,53 @@ pub const Ui = struct {
         return ui.frame_of(ui.at);
     }
 
-    /// The frame that shows a view, or the first one, which keeps the wish until it shows it.
+    /// Input, and what is described, is of this window from here on.
+    fn turn_to(ui: *Ui, window: u8) void {
+        ui.at = window;
+        ui.store.window_state = ui.window_states[window];
+    }
+
+    /// The window that shows a view: the one that is being handled, when several do. Or the first
+    /// one, which keeps the wish until it shows it.
+    fn window_showing(ui: *Ui, view_handle: stdx.Handle) u8 {
+        if (ui.shows(ui.at, view_handle)) return ui.at;
+        for (1..windows_max) |window| {
+            if (ui.shows(@intCast(window), view_handle)) return @intCast(window);
+        }
+        return 0;
+    }
+
+    fn shows(ui: *Ui, window: u8, view_handle: stdx.Handle) bool {
+        if (!ui.is_shown[window]) return false;
+        return ui.frame_of(window).tree.find_shown(view_handle) != null;
+    }
+
     fn frame_showing(ui: *Ui, view_handle: stdx.Handle) *core.Frame {
-        for (&ui.others) |*other| if (other.*) |*frame| {
-            if (frame.tree.find_shown(view_handle) != null) return frame;
-        };
-        return &ui.frame;
+        return ui.frame_of(ui.window_showing(view_handle));
+    }
+
+    /// Whoever closed it. Its frame is reserved for another one that opens in its place.
+    fn forget_window(ui: *Ui, window: u8) void {
+        assert(window > 0);
+        ui.forget_frame(window);
+        ui.frame_of(window).leave();
+        ui.float_counts[window] = 0;
+        ui.is_shown[window] = false;
+        ui.window_states[window] = .{};
+        ui.images_due_ns[window] = null;
+        if (ui.sources.desktop) |*desktop| desktop.forget(window);
+        if (ui.at == window) {
+            ui.hold_nothing();
+            ui.turn_to(0);
+        }
+        ui.is_news();
+    }
+
+    fn build(ui: *Ui, window: u8) core.FrameResult {
+        const before = ui.store.window_state;
+        defer ui.store.window_state = before;
+        ui.store.window_state = ui.window_states[window];
+        return ui.frame_of(window).build(ui.store.source());
     }
 
     /// `handler` hears what arrives from this channel. The line is in `context.told()`.
@@ -411,14 +452,7 @@ pub const Ui = struct {
         const frame = ui.frame_of(window);
         if (frame.root == null or frame.tree.root == layout.none) return null;
         const reading = ui.read(window) orelse laid_out: {
-            switch (frame.build(ui.store.source())) {
-                .prepared => |number| assert(frame.discard(number)),
-                .nothing => {},
-                .refused => |refusal| {
-                    ui.on_refusal(refusal);
-                    return null;
-                },
-            }
+            if (!ui.lay_out(window)) return null;
             break :laid_out ui.read(window) orelse return null;
         };
         // One without a title is the app.
@@ -435,7 +469,7 @@ pub const Ui = struct {
         const reading = &seen.reading;
         const thing: core.Thing = .{ .node = asked.node, .made = asked.made };
         if (!reading.has(thing)) return .same;
-        ui.at = asked.window;
+        ui.turn_to(asked.window);
         const id = reading.id(thing);
         const takes_focus = reading.access(thing).states.takes_focus;
         const click = reading.click(thing);
@@ -499,10 +533,7 @@ pub const Ui = struct {
                 };
             },
             .close => |window| {
-                ui.forget_frame(window);
-                ui.float_counts[window] = 0;
-                ui.is_shown[window] = false;
-                ui.is_news();
+                ui.forget_window(window);
                 const opener = ui.opener orelse continue;
                 opener.close(opener.context, window);
             },
@@ -527,10 +558,7 @@ pub const Ui = struct {
 
     fn closed(context: *anyopaque, window: u8) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.forget_frame(window);
-        ui.float_counts[window] = 0;
-        ui.is_shown[window] = false;
-        ui.is_news();
+        ui.forget_window(window);
         ui.closed_unheard |= @as(u8, 1) << @intCast(window);
         return ui.look();
     }
@@ -606,13 +634,12 @@ pub const Ui = struct {
             ui.window_states[window] = state;
             ui.store.wake_window_readers();
         }
-        ui.store.window_state = state;
         ui.take_marks();
-        var result = frame.build(ui.store.source());
+        var result = ui.build(window);
         if (result == .refused) {
             ui.on_refusal(result.refused);
             // A frame that was lost before may still be owed.
-            result = frame.build(ui.store.source());
+            result = ui.build(window);
         }
         switch (result) {
             .prepared => |number| {
@@ -769,6 +796,9 @@ pub const Ui = struct {
     /// is about to change. It lasts until that frame.
     pub fn read(ui: *Ui, window: u8) ?core.Reading {
         ui.take_marks();
+        const before = ui.store.window_state;
+        defer ui.store.window_state = before;
+        ui.store.window_state = ui.window_states[window];
         return ui.frame_of(window).read(ui.store.source());
     }
 
@@ -903,7 +933,10 @@ pub const Ui = struct {
     ) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const desktop = &ui.sources.desktop.?;
-        if (!desktop.choose_files(ui.at, ui.name_here(), asked)) return;
+        if (!desktop.choose_files(ui.at, ui.name_here(), asked)) {
+            std.log.warn("window {d} waits for the files of another dialog", .{ui.at});
+            return;
+        }
         ui.file_listeners[ui.at] = listener;
     }
 
@@ -947,7 +980,8 @@ pub const Ui = struct {
                 if (ui.is_stopped()) return .same;
                 const listener = ui.file_listeners[files.window] orelse return .same;
                 ui.file_listeners[files.window] = null;
-                ui.at = files.window;
+                // It may have closed meanwhile.
+                ui.turn_to(if (ui.is_shown[files.window]) files.window else 0);
                 _ = ui.store.dispatch_told(listener.with(files.answer), files.paths);
             },
             .notice => |notice| if (!ui.is_stopped()) ui.hear_notice(notice),
@@ -959,7 +993,7 @@ pub const Ui = struct {
         const listener = for (&ui.notice_listeners) |*one| {
             if (one.ticket == news.ticket) break one;
         } else return;
-        ui.at = listener.window;
+        ui.turn_to(listener.window);
         if (news.what == .opened) if (ui.sources.desktop.?.take_token()) |token| {
             if (ui.opener) |opener| opener.raise(opener.context, ui.at, token);
         };
@@ -991,7 +1025,7 @@ pub const Ui = struct {
     fn hear_drop(context: *anyopaque, window: u8, news: platform.DropNews) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         if (!ui.is_shown[window] or ui.is_stopped()) return .same;
-        ui.at = window;
+        ui.turn_to(window);
         switch (news) {
             .over => |over| {
                 ui.aim(ui.here().drop_target(over.at.x, over.at.y, over.kinds));
@@ -1061,6 +1095,10 @@ pub const Ui = struct {
     /// After something ran. Whether a window has to change, and in `changed_windows` which ones.
     fn look(ui: *Ui) Reaction {
         ui.tell_closed();
+        if (ui.store.take_full_kind()) |name| {
+            const format = "there is no room for one more {s}: `Ui.Options.entities` says how many";
+            std.log.warn(format, .{name});
+        }
         if (ui.inspector) |inspector| inspector.remember(&ui.store);
         ui.tell_hover(&ui.frame);
         for (&ui.others) |*other| if (other.*) |*frame| ui.tell_hover(frame);
@@ -1097,9 +1135,10 @@ pub const Ui = struct {
     /// Keys may come faster than frames. Then what the app has now is laid out first, in a frame
     /// that nobody sees, and the next one shows it.
     fn move_rows(ui: *Ui, wish: core.RowMove) void {
-        const frame = ui.frame_showing(wish.id.view);
+        const window = ui.window_showing(wish.id.view);
+        const frame = ui.frame_of(window);
         const handler = frame.move_rows(wish) catch laid_out: {
-            if (!ui.lay_out(frame)) return;
+            if (!ui.lay_out(window)) return;
             // Not even now: it shows something else, such as what an input method composes.
             break :laid_out frame.move_rows(wish) catch null;
         };
@@ -1107,10 +1146,10 @@ pub const Ui = struct {
     }
 
     /// Lays out what the app has now, in a frame that nobody sees. False when it is refused.
-    fn lay_out(ui: *Ui, frame: *core.Frame) bool {
+    pub fn lay_out(ui: *Ui, window: u8) bool {
         ui.take_marks();
-        switch (frame.build(ui.store.source())) {
-            .prepared => |number| assert(frame.discard(number)),
+        switch (ui.build(window)) {
+            .prepared => |number| assert(ui.frame_of(window).discard(number)),
             .nothing => {},
             .refused => |refusal| {
                 ui.on_refusal(refusal);
@@ -1172,7 +1211,7 @@ pub const Ui = struct {
 
     fn receive(context: *anyopaque, event: InputEvent) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.at = event.window;
+        ui.turn_to(event.window);
         ui.focus_window = event.state.focus_window;
         const active: ?u8 = if (event.state.focused) event.state.focus_window else null;
         if (ui.active != active) ui.is_news();
@@ -1397,7 +1436,7 @@ pub const Ui = struct {
         frame.end_composition();
         const with = before orelse return offset;
         if (with.start == with.end) return offset;
-        if (!ui.lay_out(frame)) return @min(offset, with.start);
+        if (!ui.lay_out(ui.at)) return @min(offset, with.start);
         const after = frame.laid_text(id) orelse return offset;
         const composed = with.end - with.start;
         const returned = (after.size + composed) -| with.size;

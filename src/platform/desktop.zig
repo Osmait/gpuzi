@@ -25,6 +25,10 @@ const settings = "org.freedesktop.portal.Settings";
 const request = "org.freedesktop.portal.Request";
 const appearance = "org.freedesktop.appearance";
 const notifier = "org.freedesktop.Notifications";
+const bus_name = "org.freedesktop.DBus";
+/// A program that ends without a word, or that another one takes the place of.
+const owner_changed = "type='signal',sender='" ++ bus_name ++ "',interface='" ++ bus_name ++
+    "',member='NameOwnerChanged',arg0='";
 
 /// One thing that the app hears. Its bytes stay until the same window asks for files again.
 pub const DesktopNews = union(enum(u8)) {
@@ -70,6 +74,8 @@ pub const Desktop = struct {
         serial: u32 = 0,
         handle: [256]u8 = undefined,
         handle_size: u16 = 0,
+        /// The call of one that nobody wants any more, whose handle did not come yet.
+        serial_unwanted: u32 = 0,
     };
 
     const Shown = struct {
@@ -128,6 +134,8 @@ pub const Desktop = struct {
             "type='signal',sender='" ++ portal ++ "',interface='" ++ request ++
                 "',member='Response'",
             "type='signal',sender='" ++ notifier ++ "',interface='" ++ notifier ++ "'",
+            owner_changed ++ portal ++ "'",
+            owner_changed ++ notifier ++ "'",
             // All of it has room: nothing was sent before.
         }) |rule| bus.listen(rule) catch unreachable;
         var draft = desktop.call_portal(settings, "ReadOne", "ss");
@@ -177,6 +185,34 @@ pub const Desktop = struct {
             return true;
         };
         return true;
+    }
+
+    /// The window is gone, and another one may take its place. Its dialog closes too, and whoever
+    /// asked hears that nothing was chosen.
+    pub fn forget(desktop: *Desktop, window: u8) void {
+        const dialog = &desktop.dialogs[window];
+        switch (dialog.state) {
+            .idle, .answered => {},
+            .asked => dialog.serial_unwanted = dialog.serial,
+            .open => desktop.close_dialog(dialog.handle[0..dialog.handle_size]),
+        }
+        if (dialog.state == .idle or dialog.state == .answered) return;
+        dialog.state = .answered;
+        dialog.answer = .cancelled;
+    }
+
+    fn close_dialog(desktop: *Desktop, handle: []const u8) void {
+        if (desktop.is_scripted) return;
+        var draft = desktop.bus.start(.{
+            .kind = .call,
+            .wants_no_reply = true,
+            .destination = portal,
+            .path = handle,
+            .interface = request,
+            .member = "Close",
+        });
+        // It stays on the screen, and what it answers is of nobody.
+        _ = draft.send() catch return;
     }
 
     fn write_question(values: *Writer, parent: []const u8, asked: stdx.FilesAsked) void {
@@ -339,6 +375,12 @@ pub const Desktop = struct {
                 dialog.answer = if (message.is_cut) .failed else read_paths(dialog, &body) catch
                     .failed;
             }
+        } else if (message.is_signal(bus_name, "NameOwnerChanged")) {
+            const name = try body.string();
+            _ = try body.string();
+            // Somebody else may have it now, who knows nothing of what the last one was asked.
+            if (std.mem.eql(u8, name, portal)) desktop.give_up_dialogs();
+            if (std.mem.eql(u8, name, notifier)) desktop.give_up_notices();
         } else if (message.is_signal(notifier, "ActionInvoked")) {
             const shown = desktop.find_shown(try body.number(u32)) orelse return;
             const key = try body.string();
@@ -385,6 +427,11 @@ pub const Desktop = struct {
             return;
         }
         for (&desktop.dialogs) |*dialog| {
+            if (serial != 0 and dialog.serial_unwanted == serial) {
+                dialog.serial_unwanted = 0;
+                if (is_good) desktop.close_dialog(try body.string());
+                return;
+            }
             if (dialog.state != .asked or dialog.serial != serial) continue;
             dialog.state = .answered;
             dialog.answer = .failed;
@@ -398,6 +445,8 @@ pub const Desktop = struct {
         }
         for (&desktop.notices) |*shown| {
             if (shown.ticket == 0 or shown.id != null or shown.serial != serial) continue;
+            // Given up already, and whoever showed it is about to hear so.
+            if (shown.is_closed) return;
             // Unless it is a good answer, it was never there.
             shown.is_closed = true;
             if (!is_good) return;
@@ -447,11 +496,20 @@ pub const Desktop = struct {
     /// The bus is gone, and whoever waits has to know.
     fn give_up(desktop: *Desktop) void {
         if (desktop.is_scripted) return;
+        desktop.give_up_dialogs();
+        desktop.give_up_notices();
+    }
+
+    fn give_up_dialogs(desktop: *Desktop) void {
         for (&desktop.dialogs) |*dialog| {
+            dialog.serial_unwanted = 0;
             if (dialog.state != .asked and dialog.state != .open) continue;
             dialog.state = .answered;
             dialog.answer = .failed;
         }
+    }
+
+    fn give_up_notices(desktop: *Desktop) void {
         for (&desktop.notices) |*shown| {
             if (shown.ticket != 0) shown.is_closed = true;
         }

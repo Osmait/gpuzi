@@ -426,12 +426,96 @@ test "ui: a window that closes before its last frame is seen works when it opens
     }
 }
 
+/// Lit while its window is maximized.
+const Lamp = struct {
+    const Context = core.Context(Lamp);
+
+    state: struct {} = .{},
+
+    pub fn describe(_: *const Lamp, context: *const Context, builder: *core.Builder) !void {
+        try builder.leaf(.{
+            .key = 1,
+            .keys = &.{ .takes_focus = true },
+            .style = .{ .width = .{ .points = 10 }, .height = .{ .points = 10 } },
+            .fill = if (context.window_state().is_maximized) on else off,
+        });
+    }
+};
+
+test "ui: with one view in two windows, each wish and each state is of the right one" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Lamp, 1)},
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = null,
+        .windows = 2,
+    });
+    defer ui.deinit(allocator);
+    const lamp = try ui.store.create(Lamp, .{});
+    ui.show(lamp);
+    ui.show_in(1, lamp);
+    const view = ui.view();
+    const state: platform.InputState = .{};
+    // The second one is drawn first, so the last state that was drawn is the one of the first.
+    for ([_]u8{ 1, 0 }) |window| {
+        try draw_as(&ui, &app, window, .{ .is_maximized = window == 0 });
+        _ = view.outcome.?(view.context, window, .taken);
+    }
+    const others = [_]*core.Frame{ ui.frame_of(0), ui.frame_of(1) };
+    for ([_]u8{ 0, 1, 0 }) |window| {
+        for (others) |frame| frame.focus.current = null;
+        ui.store.ask_focus(lamp, 1);
+        _ = view.input.?(view.context, .{
+            .time_ns = 0,
+            .input = .{ .pointer_entered = .{ .x = 30, .y = 20 } },
+            .state = &state,
+            .window = window,
+        });
+        for (others, 0..) |frame, index| {
+            try expect_equal(index == window, frame.focus.current != null);
+        }
+    }
+
+    // Laid out before it is drawn, as for a screen reader, and nothing changes after that.
+    ui.store.notify(lamp);
+    try expect(ui.lay_out(1));
+    try expect_equal(true, ui.store.window_state.is_maximized);
+    try draw_as(&ui, &app, 1, .{});
+    try expect_equal(off, app.content.items()[0].color);
+    _ = view.outcome.?(view.context, 1, .taken);
+
+    // Used last, and closed: what was in it is looked for where it is now.
+    _ = view.input.?(view.context, .{
+        .time_ns = 0,
+        .input = .{ .button_pressed = .left },
+        .state = &state,
+        .window = 1,
+    });
+    _ = view.closed.?(view.context, 1);
+    try expect_equal(0, ui.at);
+    for (others) |frame| frame.focus.current = null;
+    ui.store.ask_focus(lamp, 1);
+    _ = view.closed.?(view.context, 1);
+    try expect(ui.frame.focus.current != null);
+    try expect(ui.frame_of(1).focus.current == null);
+}
+
 fn draw_in(ui: *Ui, app: *HeadlessApp, window: u8) !void {
+    return draw_as(ui, app, window, .{});
+}
+
+fn draw_as(ui: *Ui, app: *HeadlessApp, window: u8, state: stdx.WindowState) !void {
     const view = ui.view();
     app.content.clear();
     _ = try view.draw(view.context, .{
         .time_ns = 0,
-        .geometry = .{ .size = .{ .width = 60, .height = 30 }, .scale_120 = 120 },
+        .geometry = .{
+            .size = .{ .width = 60, .height = 30 },
+            .scale_120 = 120,
+            .state = state,
+        },
         .glyphs = &app.target.glyphs,
         .window = window,
     }, &app.content);

@@ -495,6 +495,8 @@ const Slot = struct {
     leased: bool = false,
     /// Destroyed while leased. Nobody finds it, and whoever leased it still uses its memory.
     doomed: bool = false,
+    /// Its `before_destroy` runs.
+    is_leaving: bool = false,
 };
 
 /// The entities of one type. Their handles start at `first`, so a handle tells its type.
@@ -706,6 +708,12 @@ pub const Store = struct {
     history: ?*History = null,
     /// For the handler that runs now, beyond its argument.
     told: []const u8 = "",
+    /// A view is describing itself. A pointer to the store is all that it needs to change anything,
+    /// whatever its context says, so what changes something asks here.
+    is_describing: bool = false,
+    /// The type of the last entity that there was no room for, until somebody takes it. Who asked
+    /// for it may do without, and then nobody else would know.
+    full_kind: ?[]const u8 = null,
 
     /// Reserves everything. Each type appears once in `kinds`.
     pub fn init(allocator: std.mem.Allocator, kinds: []const Kind) std.mem.Allocator.Error!Store {
@@ -757,13 +765,22 @@ pub const Store = struct {
         store.* = undefined;
     }
 
+    /// What describes itself would be reading what somebody frees or changes.
+    fn expect_changes(store: *const Store) void {
+        if (store.is_describing) @panic("nothing can change while a view describes itself");
+    }
+
     /// When it fails, the data of `value` still belongs to the caller. A new view is dirty.
     pub fn create(store: *Store, comptime T: type, value: T) error{EntitiesFull}!Entity(T) {
+        store.expect_changes();
         const storage = for (store.storages) |*storage| {
             if (storage.kind.id == TypeId.of(T)) break storage;
         } else @panic(@typeName(T) ++ " is not in the list of entities given to the store");
         assert(storage.kind.size == @sizeOf(T));
-        const local = storage.slots.create(.{}) catch return error.EntitiesFull;
+        const local = storage.slots.create(.{}) catch {
+            store.full_kind = storage.kind.name;
+            return error.EntitiesFull;
+        };
         const typed: *T = @ptrCast(@alignCast(storage.value_at(local.index)));
         typed.* = value;
         const entity: Entity(T) = .{ .handle = .{
@@ -787,6 +804,7 @@ pub const Store = struct {
     /// Null when the entity is gone. Leasing one that is already leased ends the program: two
     /// functions would be changing it at the same time, and no answer would help (T18).
     pub fn lease(store: *Store, entity: anytype) ?Lease(@TypeOf(entity).Target) {
+        store.expect_changes();
         const T = @TypeOf(entity).Target;
         const storage = store.storage_for(entity.handle);
         assert(storage.kind.id == TypeId.of(T));
@@ -821,10 +839,17 @@ pub const Store = struct {
 
     /// False when the entity was already gone.
     pub fn destroy(store: *Store, entity: anytype) bool {
+        store.expect_changes();
         const handle: stdx.Handle = entity.handle;
         const storage = store.storage_for(handle);
         assert(storage.kind.id == TypeId.of(@TypeOf(entity).Target));
         const slot = storage.live_slot(handle) orelse return false;
+        // While it is still there, for what only it knows of.
+        if (storage.kind.before_destroy) |before_destroy| {
+            if (slot.is_leaving) return false;
+            slot.is_leaving = true;
+            before_destroy(storage.value_at(handle.index - storage.first), store, handle);
+        }
         store.moving.remove(handle);
         store.window_readers.remove(handle);
         _ = store.take_dirty(handle);
@@ -929,6 +954,11 @@ pub const Store = struct {
     }
 
     /// The last wish, once.
+    pub fn take_full_kind(store: *Store) ?[]const u8 {
+        defer store.full_kind = null;
+        return store.full_kind;
+    }
+
     pub fn take_focus_wish(store: *Store) ?ElementId {
         defer store.focus_wish = null;
         return store.focus_wish;
@@ -937,6 +967,7 @@ pub const Store = struct {
     /// Marks the view until `take_dirty`. Does nothing when it is gone.
     pub fn notify(store: *Store, entity: anytype) void {
         comptime require_view(@TypeOf(entity).Target);
+        store.expect_changes();
         store.mark(entity.handle);
     }
 
@@ -1008,6 +1039,7 @@ pub const Store = struct {
 
     /// Runs what the handler names, with its entity leased. What cannot run is dropped and counted.
     pub fn dispatch(store: *Store, handler: Handler) Dispatched {
+        store.expect_changes();
         // What was told during the last one is over.
         assert(store.telling_count == 0);
         defer store.telling_count = 0;
@@ -1102,6 +1134,9 @@ pub const Store = struct {
             std.debug.panic("{s} is inside an element as a view, and has no `describe`", .{name});
         const count = builder.count;
         const value = storage.value_at(view.index - storage.first);
+        assert(!store.is_describing);
+        store.is_describing = true;
+        defer store.is_describing = false;
         if (!describe_value(value, store, view, builder)) return error.DescriptionFull;
         if (builder.count == count) std.debug.panic("{s} described nothing", .{name});
         if (builder.depth != 0) std.debug.panic("{s} did not close all its elements", .{name});

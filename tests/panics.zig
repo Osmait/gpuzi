@@ -18,6 +18,7 @@ pub fn main(init: std.process.Init) !void {
         unlisted_kind,
         unfinished_view,
         drag_without_key,
+        change_while_describing,
     };
     switch (std.meta.stringToEnum(Case, arguments[1]).?) {
         .assert => stdx.assert(arguments.len == 0),
@@ -48,6 +49,13 @@ pub fn main(init: std.process.Init) !void {
             var store: core.Store = try .init(arena, &.{.of(Unfinished, 1)});
             var builder: core.Builder = try .init(arena, .{ .elements = 4 });
             const view = (try store.create(Unfinished, .{})).view();
+            const source = store.source();
+            try source.describe(source.context, view, &builder);
+        },
+        .change_while_describing => {
+            var store: core.Store = try .init(arena, &.{.of(Meddler, 1)});
+            var builder: core.Builder = try .init(arena, .{ .elements = 4 });
+            const view = (try store.create(Meddler, .{})).view();
             const source = store.source();
             try source.describe(source.context, view, &builder);
         },
@@ -97,5 +105,19 @@ const Unfinished = struct {
         builder: *core.Builder,
     ) !void {
         try builder.open(.{});
+    }
+};
+
+/// Destroys itself while it is read. Its context is constant, and what it points at is not.
+const Meddler = struct {
+    state: struct {} = .{},
+
+    pub fn describe(
+        _: *const Meddler,
+        context: *const core.Context(Meddler),
+        builder: *core.Builder,
+    ) !void {
+        _ = context.inner.destroy(context.entity);
+        try builder.leaf(.{});
     }
 };

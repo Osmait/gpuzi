@@ -734,6 +734,7 @@ gpuzi.TextArea: struct
 gpuzi.MenuButton: struct
   state: MenuButton.state
   data: MenuButton.data
+  fn before_destroy(*MenuButton, *Context(MenuButton)) void
   fn open(*MenuButton, *Context(MenuButton)) void
   fn act(*MenuButton, *Context(MenuButton), MenuAction) void
   fn close(*MenuButton, *Context(MenuButton)) void
@@ -741,6 +742,7 @@ gpuzi.MenuButton: struct
 gpuzi.ContextMenu: struct
   state: ContextMenu.state
   data: ContextMenu.data
+  fn before_destroy(*ContextMenu, *Context(ContextMenu)) void
   fn press(*ContextMenu, *Context(ContextMenu), Pressed) void
   fn act(*ContextMenu, *Context(ContextMenu), MenuAction) void
   fn close(*ContextMenu, *Context(ContextMenu)) void
@@ -768,6 +770,7 @@ gpuzi.MenuEntry: union
 gpuzi.Tooltip: struct
   state: Tooltip.state
   data: Tooltip.data
+  fn before_destroy(*Tooltip, *Context(Tooltip)) void
   fn point(*Tooltip, *Context(Tooltip), Hovered) void
   fn show(*Tooltip, *Context(Tooltip)) void
 

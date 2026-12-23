@@ -13,6 +13,9 @@ pub const Desk = struct {
     dialog_serial: u32 = 0,
     dialog_count: u32 = 0,
     notice_serial: u32 = 0,
+    /// The dialog that the app closed last.
+    closed_dialog: [64]u8 = undefined,
+    closed_dialog_size: u32 = 0,
     /// The last one that the app took away.
     closed_id: u32 = 0,
     line: [512]u8 = undefined,
@@ -59,6 +62,11 @@ pub const Desk = struct {
         return desk.line[0..desk.line_size];
     }
 
+    /// The dialog that the app closed last.
+    pub fn closed(desk: *const Desk) []const u8 {
+        return desk.closed_dialog[0..desk.closed_dialog_size];
+    }
+
     pub fn listen(desk: *Desk) !void {
         if (desk.bus.state == .closed) return;
         desk.bus.receive();
@@ -86,6 +94,9 @@ pub const Desk = struct {
             desk.line_size = 0;
             const parent = try body.string();
             try desk.note("OpenURI |{s}| {s} |", .{ parent, try body.string() });
+        } else if (message.is_call(portal ++ "Request", "Close")) {
+            desk.closed_dialog_size = @intCast(head.path.len);
+            @memcpy(desk.closed_dialog[0..head.path.len], head.path);
         } else if (message.is_call(notifier, "Notify")) {
             desk.notice_serial = head.serial;
             try desk.note_notice(&body);
@@ -250,6 +261,16 @@ pub const Desk = struct {
             values.close_array(list);
         }
         values.close_array(results);
+        _ = draft.send() catch unreachable;
+    }
+
+    /// Who has a name of the bus changes. Empty when nobody has it from now on.
+    pub fn change_owner(desk: *Desk, name: []const u8, owner: []const u8) void {
+        const bus = "org.freedesktop.DBus";
+        var draft = desk.signal("/org/freedesktop/DBus", bus, "NameOwnerChanged", "sss");
+        draft.values.string(name);
+        draft.values.string(":1.2");
+        draft.values.string(owner);
         _ = draft.send() catch unreachable;
     }
 

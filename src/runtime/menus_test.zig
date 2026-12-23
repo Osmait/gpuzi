@@ -303,6 +303,55 @@ fn tooltip_after(wait_ms: u64, sink: f32, presses: bool) !?f32 {
     return found;
 }
 
+fn count_of(store: *core.Store, comptime T: type) u32 {
+    for (store.storages) |*storage| if (std.mem.eql(u8, storage.kind.name, @typeName(T))) {
+        return storage.kind.entities_max - storage.slots.free_count;
+    };
+    unreachable;
+}
+
+test "menus: what a control opened goes with it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const store = &case.ui.store;
+    const page = store.read(case.page).?.state;
+    // With the menu inside of it open too.
+    try case.run(&.{ key("tab"), key("enter"), key("up"), key("up"), key("right") }, 0);
+    try case.expect(2, .none, 0);
+    try expect_equal(2, count_of(store, elements.Menu));
+    try std.testing.expect(store.destroy(page.file));
+    try expect_equal(0, count_of(store, elements.Menu));
+    try case.press(.right, 30, 20);
+    try expect_equal(1, count_of(store, elements.Menu));
+    try std.testing.expect(store.destroy(page.around));
+    try expect_equal(0, count_of(store, elements.Menu));
+    try expect_equal(0, store.timers.count);
+}
+
+test "menus: a text that is destroyed while it is seen leaves room for the next one" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const store = &case.ui.store;
+    const content = store.read(store.read(case.page).?.state.tooltip).?.data.content;
+    for (0..100) |_| {
+        try case.move(10, 70, 600);
+        try expect_equal(1, case.ui.frame.floats_in_scene().len);
+        try expect_equal(1, count_of(store, elements.TooltipText));
+        var page = store.lease(case.page).?;
+        defer page.release();
+        try std.testing.expect(store.destroy(page.value.state.tooltip));
+        try expect_equal(0, count_of(store, elements.TooltipText));
+        try expect_equal(0, store.timers.count);
+        page.value.state.tooltip = try store.create(elements.Tooltip, .{ .data = .{
+            .content = content,
+            .text = "Goes there",
+            .theme = theme,
+        } });
+        page.context.notify();
+        try expect_equal(null, store.take_full_kind());
+    }
+}
+
 test "menus: a tooltip waits, follows the element and goes away" {
     try expect_equal(null, try tooltip_after(400, 0, false));
     // Under the button, which ends at 84.

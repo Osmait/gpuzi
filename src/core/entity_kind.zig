@@ -55,6 +55,8 @@ pub const Kind = struct {
     ) bool,
     /// Null when the entity has no data.
     deinit: ?*const fn (value: *anyopaque) void,
+    /// Null for one that leaves nothing behind (ADR 0089).
+    before_destroy: ?*const fn (value: *anyopaque, store: *Store, entity: stdx.Handle) void,
     /// Where its state is, to copy it (ADR 0066).
     state_offset: u32,
     state_size: u32,
@@ -80,6 +82,7 @@ pub const Kind = struct {
             .methods = Erased.methods,
             .describe = if (comptime is_view(T)) Erased.describe else null,
             .deinit = if (@hasField(T, "data")) Erased.deinit else null,
+            .before_destroy = if (@hasDecl(T, "before_destroy")) Erased.before_destroy else null,
             .state_offset = @offsetOf(T, "state"),
             .state_size = @sizeOf(@FieldType(T, "state")),
             .snapshot = if (comptime goes_back(T)) Erased.snapshot else null,
@@ -157,6 +160,12 @@ fn Erase(comptime T: type) type {
             typed.restore(bytes);
         }
 
+        fn before_destroy(value: *anyopaque, store: *Store, entity: stdx.Handle) void {
+            var context: Context(T) = .{ .inner = store, .entity = .{ .handle = entity } };
+            const typed: *T = @ptrCast(@alignCast(value));
+            typed.before_destroy(&context);
+        }
+
         fn deinit(value: *anyopaque) void {
             const typed: *T = @ptrCast(@alignCast(value));
             typed.deinit();
@@ -183,6 +192,10 @@ fn check(comptime T: type) void {
     }
     if (@hasDecl(T, "snapshot") and !@hasField(T, "data")) {
         @compileError(name ++ " has a `snapshot` and no data. Its state is copied without it");
+    }
+    if (@hasDecl(T, "before_destroy") and @TypeOf(T.before_destroy) != fn (*T, *Context(T)) void) {
+        @compileError(name ++ ".before_destroy has to be `fn (*" ++ name ++ ", *Context(" ++ name ++
+            ")) void`: it runs right before the entity is destroyed");
     }
     check_state(@FieldType(T, "state"), name ++ ".state");
     if (is_view(T)) check_describe(T);

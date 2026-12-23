@@ -11,6 +11,8 @@ const Stage = @import("stage").Stage(Asker);
 
 const Wish = enum(u8) { open, save, folder, link, notice, take_away };
 const row_height = 10;
+const portal_name = "org.freedesktop.portal.Desktop";
+const notifier_name = "org.freedesktop.Notifications";
 
 /// Each row asks for one thing.
 const Asker = struct {
@@ -140,6 +142,47 @@ const Case = struct {
         try case.desk.listen();
     }
 
+    /// The program that shows dialogs ends with one open, and before it said how it is called. Then
+    /// the window does. Each one answers, and the next one is not in its way. `count` is how many
+    /// answers there will be after the first of them.
+    fn gone(case: *Case, count: u32) !void {
+        const desk = &case.desk;
+        try case.click(.open);
+        desk.show_dialog("/request/5");
+        desk.change_owner("org.example.Other", "");
+        try case.hear();
+        try expect(case.stage.state().answer_count == count - 1, "another program is not ours");
+        desk.change_owner(portal_name, "");
+        try case.hear();
+        try case.expect_files(count, .failed, "");
+        try case.click(.open);
+        desk.change_owner(portal_name, ":1.3");
+        try case.hear();
+        try case.expect_files(count + 1, .failed, "");
+
+        const desktop = &case.stage.ui.inner.sources.desktop.?;
+        try case.click(.open);
+        desk.show_dialog("/request/6");
+        try case.hear();
+        desktop.forget(0);
+        try case.hear();
+        try case.expect_files(count + 2, .cancelled, "");
+        try std.testing.expectEqualStrings("/request/6", desk.closed());
+        // Before it has a name it goes as soon as it has one.
+        try case.click(.open);
+        desktop.forget(0);
+        try case.hear();
+        try case.expect_files(count + 3, .cancelled, "");
+        desk.show_dialog("/request/7");
+        try case.hear();
+        try std.testing.expectEqualStrings("/request/7", desk.closed());
+        try case.click(.open);
+        desk.show_dialog("/request/8");
+        desk.choose("/request/8", 0, &.{"file:///c"});
+        try case.hear();
+        try case.expect_files(count + 4, .chosen, "/c|");
+    }
+
     fn expect_scheme(case: *const Case, wanted: gpuzi.ColorScheme) !void {
         const fill = case.stage.app.shown()[0].color;
         try std.testing.expectEqual(10 + @as(u8, @backingInt(wanted)), fill.red);
@@ -226,6 +269,8 @@ fn dialogs(gpa: std.mem.Allocator) !void {
         try case.expect_files(@intCast(count), .failed, "");
     }
 
+    try case.gone(7);
+
     try case.click(.link);
     try std.testing.expectEqualStrings("OpenURI || https://example.org/?a=1&b=ñ |", desk.asked());
 
@@ -234,9 +279,9 @@ fn dialogs(gpa: std.mem.Allocator) !void {
     try case.hear();
     desk.leave();
     try case.hear();
-    try case.expect_files(7, .failed, "");
+    try case.expect_files(12, .failed, "");
     try case.click(.open);
-    try case.expect_files(8, .failed, "");
+    try case.expect_files(13, .failed, "");
 }
 
 fn notices(gpa: std.mem.Allocator) !void {
@@ -284,6 +329,8 @@ fn notices(gpa: std.mem.Allocator) !void {
     try case.hear();
     try expect(case.stage.state().news_count == 5, "it closes");
 
+    try nobody_shows(&case, 5);
+
     // Of too many the first one is forgotten, and nothing else is.
     for (0..17) |index| {
         try case.click(.notice);
@@ -294,11 +341,24 @@ fn notices(gpa: std.mem.Allocator) !void {
     desk.close_notice(101);
     desk.close_notice(116);
     try case.hear();
-    try expect(case.stage.state().news_count == 7, "the first one is not heard any more");
+    try expect(case.stage.state().news_count == 9, "the first one is not heard any more");
     desk.leave();
     try case.hear();
     try case.stage.run(&.{ .pointer_left, .pointer_left, .pointer_left, .pointer_left });
-    try expect(case.stage.state().news_count == 7 + 14, "all of them close with the desktop");
+    try expect(case.stage.state().news_count == 9 + 14, "all of them close with the desktop");
+}
+
+/// Whoever shows them ends, with one that it never answered about. `count` was heard before.
+fn nobody_shows(case: *Case, count: u32) !void {
+    const desk = &case.desk;
+    try case.click(.notice);
+    desk.show_notice(60);
+    try case.click(.notice);
+    desk.change_owner(notifier_name, ":1.3");
+    desk.show_notice(61);
+    try case.hear();
+    try case.stage.run(&.{.pointer_left});
+    try expect(case.stage.state().news_count == count + 2, "both close");
 }
 
 const seeds = 200;
@@ -342,7 +402,7 @@ fn say_anything(desk: *Desk, random: std.Random) void {
     const handle = handles[random.uintLessThan(usize, handles.len)];
     const uris: []const []const u8 = &.{ "file:///a%20b", "file:///c", "http://no" };
     const id = random.uintLessThan(u32, 6);
-    switch (random.uintLessThan(u32, 9)) {
+    switch (random.uintLessThan(u32, 11)) {
         0, 1 => desk.show_dialog(handle),
         2 => desk.choose(handle, random.uintLessThan(u32, 4), uris[0..random.uintAtMost(usize, 3)]),
         3 => desk.refuse_dialog(),
@@ -350,6 +410,8 @@ fn say_anything(desk: *Desk, random: std.Random) void {
         6 => desk.refuse_notice(),
         7 => desk.press_notice(id, if (random.boolean()) "default" else "1", "word"),
         8 => desk.close_notice(id),
+        9 => desk.change_owner(portal_name, if (random.boolean()) "" else ":1.3"),
+        10 => desk.change_owner(notifier_name, ""),
         else => unreachable,
     }
 }

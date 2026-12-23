@@ -453,6 +453,11 @@ pub const MenuButton = struct {
         menu: MenuContent,
     },
 
+    /// Nobody else knows of the menu.
+    pub fn before_destroy(button: *MenuButton, context: *Context) void {
+        button.close(context);
+    }
+
     /// The label and the entries belong to the app, so there is nothing to free.
     pub fn deinit(button: *MenuButton) void {
         button.* = undefined;
@@ -552,6 +557,11 @@ pub const ContextMenu = struct {
         style: layout.Style = .{},
     },
 
+    /// Nobody else knows of the menu.
+    pub fn before_destroy(around: *ContextMenu, context: *Context) void {
+        around.close(context);
+    }
+
     /// The entries belong to the app, so there is nothing to free.
     pub fn deinit(around: *ContextMenu) void {
         around.* = undefined;
@@ -636,6 +646,11 @@ pub const Tooltip = struct {
         style: layout.Style = .{},
         theme: Theme = .{},
     },
+
+    /// Nobody else knows of what it shows, nor of its timer.
+    pub fn before_destroy(tooltip: *Tooltip, context: *Context) void {
+        tooltip.hide(context);
+    }
 
     /// The text belongs to the app, so there is nothing to free.
     pub fn deinit(tooltip: *Tooltip) void {

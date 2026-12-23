@@ -1060,6 +1060,12 @@ pub const Frame = struct {
         frame.settle_hover();
     }
 
+    /// Its window closed. What it has stays, for when it opens again.
+    pub fn leave(frame: *Frame) void {
+        frame.end_composition();
+        frame.hover(null);
+    }
+
     /// What is under the mouse in what the user is looking at. The tree may be ahead of it: then
     /// what is already gone does not count, nor what took its place.
     fn settle_hover(frame: *Frame) void {

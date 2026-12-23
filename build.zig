@@ -801,6 +801,10 @@ const Harness = struct {
             .{ .name = "unlisted_kind", .message = "panics.Unfinished is not in the list" },
             .{ .name = "unfinished_view", .message = "panics.Unfinished did not close" },
             .{ .name = "drag_without_key", .message = "what hears the pointer has no key" },
+            .{
+                .name = "change_while_describing",
+                .message = "nothing can change while a view describes itself",
+            },
         };
         for (std.enums.values(Optimize)) |optimize| {
             const imports = harness.create_layers(optimize, null);

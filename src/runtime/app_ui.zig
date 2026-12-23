@@ -128,7 +128,7 @@ pub const Ui = struct {
 
 test "ui: what the inner one offers is offered to apps, or is said here to be of the runtime" {
     const kept_inside = [_][]const u8{
-        "close_floats", "frame_of",   "here",       "hold_nothing", "let_go",
+        "close_floats", "frame_of",   "here",       "hold_nothing", "lay_out", "let_go",
         "move_held",    "press_left", "takes_hold",
     };
     inline for (comptime std.meta.declarations(InnerUi)) |name| {
