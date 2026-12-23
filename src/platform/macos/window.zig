@@ -11,6 +11,7 @@ const EventQueue = @import("../event.zig").EventQueue;
 const Geometry = @import("../event.zig").Geometry;
 const Id = objc.Id;
 const Layer = @import("../layer.zig").Layer;
+const MacClipboard = @import("clipboard.zig").MacClipboard;
 const Patience = @import("../sources.zig").Patience;
 const PollList = @import("../poll_list.zig").PollList;
 const Size = @import("../event.zig").Size;
@@ -50,6 +51,7 @@ pub const MacWindow = struct {
     /// One for each window that is open. The first one is the app.
     surfaces: [windows_max]?Surface = @splat(null),
     queue: *EventQueue,
+    clipboard: ?MacClipboard = null,
     /// The shape over what is under the pointer now.
     shape: stdx.PointerShape = .default,
     busy: ?Busy = null,
@@ -95,6 +97,9 @@ pub const MacWindow = struct {
         const application = send(Id, objc.class("NSApplication"), "sharedApplication", .{}) orelse
             return error.DesktopMissing;
         window.* = .{ .application = application, .queue = queue };
+        if (options.clipboard) |memory| {
+            window.clipboard = .{ .queue = queue, .memory = memory };
+        }
         errdefer window.deinit();
         _ = send(objc.Bool, application, "setActivationPolicy:", .{policy_regular});
         window.delegate = create_delegate(window);
@@ -140,9 +145,10 @@ pub const MacWindow = struct {
         window.* = undefined;
     }
 
-    /// Copying and pasting are not done yet: what is copied is refused, and what is asked for gets
-    /// an answer without it.
+    /// It belongs to the window. Without memory for it nothing is copied, and what is asked for
+    /// gets an answer without it.
     pub fn clipboard_access(window: *MacWindow) Clipboard {
+        if (window.clipboard) |*clipboard| return clipboard.access();
         return .none(window.queue);
     }
 

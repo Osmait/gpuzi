@@ -89,6 +89,7 @@ fn prepare(socket: std.c.fd_t) void {
 
 test {
     if (is_macos) {
+        _ = @import("macos/clipboard.zig");
         _ = @import("macos/file_watch.zig");
         _ = @import("macos/font_finder.zig");
         _ = @import("macos/keys.zig");
