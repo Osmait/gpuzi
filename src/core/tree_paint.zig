@@ -314,14 +314,10 @@ pub const Painter = struct {
     /// A view that floats waits until the rest is composed. False when the shape does not mount
     /// one, or there is no room to put it aside.
     fn put_aside(painter: *Painter, tree: *const Tree, outer: Place, shape: Shape) bool {
-        const nodes = tree.nodes;
-        const mounted = nodes.items(.mounted)[shape.node];
-        if (mounted == none or !nodes.items(.look)[shape.node].floats) return false;
-        // Keys are not part of how it looks, so they are asked here.
-        if (nodes.items(.keys)[shape.node] != none) return false;
+        if (!tree.floats(shape.node)) return false;
         if (painter.float_count == floats_max) return false;
         painter.floats[painter.float_count] = .{
-            .slot = mounted,
+            .slot = tree.nodes.items(.mounted)[shape.node],
             .origin = .{
                 .x = outer.origin.x + shape.bounds.x,
                 .y = outer.origin.y + shape.bounds.y,

@@ -547,6 +547,15 @@ pub const Tree = struct {
         return &tree.few.keys.items[tree.nodes.items(.keys)[node]];
     }
 
+    /// Whether the view that this node shows goes over all the rest, and not in its place. Then
+    /// nothing around it cuts it nor scrolls it.
+    pub fn floats(tree: *const Tree, node: u32) bool {
+        const nodes = tree.nodes;
+        if (nodes.items(.mounted)[node] == none or !nodes.items(.look)[node].floats) return false;
+        // Keys are not part of how it looks, so they are asked here.
+        return nodes.items(.keys)[node] == none;
+    }
+
     /// Whether the mouse is over this node or over what is inside it.
     pub fn is_hovered(tree: *const Tree, node: u32) bool {
         var at = tree.hovered;

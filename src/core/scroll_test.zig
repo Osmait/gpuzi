@@ -11,6 +11,7 @@ const Focus = @import("keys.zig").Focus;
 const Frame = @import("frame.zig").Frame;
 const Function = @import("handler.zig").Function;
 const HandlerOf = @import("handler.zig").HandlerOf;
+const PlainText = @import("plain_text.zig").PlainText;
 const Reveals = @import("frame.zig").Reveals;
 const reveals_max = @import("frame.zig").reveals_max;
 const Source = @import("element.zig").Source;
@@ -691,4 +692,149 @@ test "scroll: of too many lists asked at once the first one is forgotten, and ea
         try expect_equal(key, wish.list.key);
         try expect_equal(@as(u32, if (key == 3) 2 else 1), wish.row);
     }
+}
+
+/// A page that scrolls, and over it a view that floats with more items than the page can show.
+const Menu = struct {
+    /// How many float. The last ones only show that there may be many.
+    floats_count: u32 = 1,
+    /// The menu is lower than its items and scrolls. It goes past the bottom of the page.
+    has_list: bool = false,
+    /// It has one item, a text of 30 lines with its caret at the end.
+    has_text: bool = false,
+    plain: PlainText = .{},
+
+    const lines: [30][2]u8 = @splat("a\n".*);
+    const page: ElementId = .{ .view = view, .key = 1 };
+    const list: ElementId = .{ .view = view_of(1), .key = 2 };
+
+    fn view_of(index: u32) stdx.Handle {
+        return .{ .index = index, .generation = 1 };
+    }
+
+    fn describe(
+        context: *anyopaque,
+        described: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const menu: *const Menu = @ptrCast(@alignCast(context));
+        if (described.index == 0) return menu.describe_page(builder);
+        if (menu.has_text) return builder.leaf(.{
+            .key = 10,
+            .text = .{
+                .bytes = @ptrCast(&lines),
+                .style = .{ .size = 10, .line_height = 1 },
+                .marks = &.{ .caret = .{ .offset = 59, .color = color_of(1) } },
+            },
+            .keys = &.{ .takes_focus = true, .on_text = nobody },
+        });
+        const height: layout.Length = .{ .points = 50 };
+        try builder.open(.{
+            .key = list.key,
+            .style = if (menu.has_list) .{ .height = height } else .{},
+            .scroll = if (menu.has_list) &.{} else null,
+        });
+        const items: u32 = if (described.index == 1) 30 else 1;
+        for (0..items) |index| try builder.leaf(.{
+            .key = 10 + index,
+            .style = .{ .height = .{ .points = 10 }, .width = .{ .points = 40 }, .shrink = 0 },
+            .keys = &.{ .takes_focus = true },
+        });
+        builder.close();
+    }
+
+    fn describe_page(menu: *const Menu, builder: *Builder) error{DescriptionFull}!void {
+        const whole: layout.Length = .{ .percent = 100 };
+        try builder.open(.{
+            .key = page.key,
+            .style = .{ .width = whole, .height = whole },
+            .scroll = &.{},
+        });
+        const height: layout.Length = .{ .points = 500 };
+        try builder.leaf(.{ .style = .{ .height = height, .shrink = 0 } });
+        const zero: layout.Length = .{ .points = 0 };
+        const top: layout.Length = .{ .points = if (menu.has_list) 80 else 0 };
+        // The one with many items comes last.
+        for (0..menu.floats_count) |index| try builder.leaf(.{
+            .view = view_of(@intCast(menu.floats_count - index)),
+            .floats = true,
+            .style = .{ .position = .absolute, .inset = .{ .left = zero, .top = top } },
+        });
+        builder.close();
+    }
+
+    /// Goes to the item with this number, and gives the frame as it is seen then.
+    fn go_to(menu: *Menu, item: u32) !Frame {
+        var frame: Frame = try .init(std.testing.allocator, .{
+            .nodes = 64,
+            .views = 8,
+            .entities = 8,
+            .descriptions = 64,
+            .text_size = 64,
+            .texts = 1,
+            .glyphs = 64,
+            .keys = 64,
+            .scrolls = 2,
+            .blocks = 32,
+            .primitives = 64,
+            .hit_areas = 64,
+        }, .{ .width = 100, .height = 100 });
+        errdefer frame.deinit(std.testing.allocator);
+        frame.text_maker = menu.plain.maker();
+        frame.set_root(view);
+        const source: Source = .{ .context = menu, .describe = &Menu.describe };
+        var turns: u32 = 0;
+        while (turns < 100) : (turns += 1) {
+            switch (frame.build(source)) {
+                .prepared => |number| {
+                    frame.submit(number);
+                    _ = frame.present(number);
+                    continue;
+                },
+                .nothing => {},
+                .refused => return error.Refused,
+            }
+            if (frame.focus.current) |id| {
+                if (id.view.index == 1 and id.key == 10 + item) return frame;
+            }
+            frame.move_focus(.forward);
+        }
+        return error.NeverThere;
+    }
+
+    fn offset_of(frame: *const Frame, id: ElementId) f64 {
+        return frame.tree.scrolls.find(id).?.down.offset;
+    }
+};
+
+test "scroll: the focus in what floats does not move the page behind it" {
+    var menu: Menu = .{};
+    var frame = try menu.go_to(20);
+    defer frame.deinit(std.testing.allocator);
+    try expect_equal(0, Menu.offset_of(&frame, Menu.page));
+}
+
+test "scroll: a list inside of what floats follows the focus, and the page does not" {
+    var menu: Menu = .{ .has_list = true };
+    var frame = try menu.go_to(20);
+    defer frame.deinit(std.testing.allocator);
+    // From 210 to 50 above, which is as little as shows it.
+    try expect_equal(160, Menu.offset_of(&frame, Menu.list));
+    try expect_equal(0, Menu.offset_of(&frame, Menu.page));
+}
+
+test "scroll: a caret in what floats does not move the page behind it" {
+    var menu: Menu = .{ .has_text = true };
+    var frame = try menu.go_to(0);
+    defer frame.deinit(std.testing.allocator);
+    try expect(frame.followed != null);
+    try expect_equal(0, Menu.offset_of(&frame, Menu.page));
+}
+
+test "scroll: what has no room to float is in the page, so the page shows its focus" {
+    var menu: Menu = .{ .floats_count = 5 };
+    var frame = try menu.go_to(20);
+    defer frame.deinit(std.testing.allocator);
+    try expect_equal(4, frame.floats_in_scene().len);
+    try expect_equal(110, Menu.offset_of(&frame, Menu.page));
 }

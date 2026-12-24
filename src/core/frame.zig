@@ -1317,7 +1317,8 @@ pub const Frame = struct {
         frame.reveal_part(node, whole);
     }
 
-    /// The same for a part of it, from its corner.
+    /// The same for a part of it, from its corner. What is around a view that floats does not
+    /// scroll it.
     fn reveal_part(frame: *Frame, node: u32, part: scene.Rect) void {
         const nodes = frame.tree.nodes;
         var top: f64 = part.y;
@@ -1344,8 +1345,17 @@ pub const Frame = struct {
                 top -= entry.down.offset;
                 left -= entry.across.offset;
             }
+            if (frame.floats_now(parent)) return;
             at = parent;
         }
+    }
+
+    /// Whether what this node shows is over the rest. One more than fit there is in its place.
+    fn floats_now(frame: *const Frame, node: u32) bool {
+        if (!frame.tree.floats(node)) return false;
+        if (frame.float_count < frame.floats.len) return true;
+        const slot = frame.tree.nodes.items(.mounted)[node];
+        return std.mem.indexOfScalar(u32, &frame.floats, slot) != null;
     }
 
     pub fn node_of(frame: *const Frame, id: ElementId) ?u32 {
