@@ -23,8 +23,7 @@ layout(location = 8) flat out vec2 slope;
 const uint kind_shadow = 1;
 const uint kind_inner_shadow = 4;
 const uint kind_letter = 5;
-const uint kind_strip = 7;
-const uint kind_striped_letter = 8;
+const uint kind_picture = 6;
 
 void main() {
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
@@ -32,9 +31,10 @@ void main() {
     vec2 origin;
     vec2 position;
     if (kind >= kind_letter) {
-        // From whole pixels and as large as in the atlas, so every pixel gets exactly one texel.
+        // From whole pixels and as large as in the atlas, so every pixel gets exactly one texel. A
+        // picture that is stretched says its own size, and all the others have the same there.
         origin = floor(bounds.xy + 0.5);
-        bool is_own_size = kind == kind_strip || kind == kind_striped_letter;
+        bool is_own_size = kind >= kind_picture;
         position = origin + corner * (is_own_size ? bounds.zw : parameters.zw);
     } else {
         // One more pixel than the shape, for its soft edge.

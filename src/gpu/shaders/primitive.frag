@@ -165,6 +165,19 @@ vec4 picture(ivec2 texel) {
     return texelFetch(pictures, texel, 0) * vec4(border_color.rgb, 1.0) * color.a;
 }
 
+/// One of another size, from each texel to the next in a straight line. It never reads what is
+/// beside it in the atlas.
+vec4 stretched_picture() {
+    vec2 place = local * parameters.zw / (2.0 * half_size) - 0.5;
+    vec2 part = place - floor(place);
+    ivec2 last = ivec2(parameters.zw) - 1;
+    ivec2 low = ivec2(parameters.xy) + clamp(ivec2(floor(place)), ivec2(0), last);
+    ivec2 high = ivec2(parameters.xy) + clamp(ivec2(floor(place)) + 1, ivec2(0), last);
+    vec4 above = mix(picture(low), picture(ivec2(high.x, low.y)), part.x);
+    vec4 below = mix(picture(ivec2(low.x, high.y)), picture(high), part.x);
+    return mix(above, below, part.y);
+}
+
 /// A piece of a drawing. When it is even, all of its columns are the first one.
 vec4 strip() {
     ivec2 texel = ivec2(parameters.xy + floor(local) * vec2(parameters.w, 1.0));
@@ -192,7 +205,8 @@ vec4 painted() {
     if (kind == kind_striped_letter) return multiplied(color) * dot(stripes(), vec3(1.0 / 3.0));
     // The middle of a pixel is half a texel away from every edge.
     ivec2 texel = ivec2(parameters.xy + floor(local));
-    return kind == kind_letter ? letter(texel) : picture(texel);
+    if (kind == kind_letter) return letter(texel);
+    return 2.0 * half_size == parameters.zw ? picture(texel) : stretched_picture();
 }
 
 void main() {

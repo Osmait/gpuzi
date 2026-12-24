@@ -36,6 +36,7 @@ constant uint kind_shadow = 1;
 constant uint kind_gradient = 2;
 constant uint kind_inner_shadow = 4;
 constant uint kind_letter = 5;
+constant uint kind_picture = 6;
 constant uint kind_strip = 7;
 
 // Of what is drawn to, and where it starts in the scene. A popup shows a part of it.
@@ -55,9 +56,10 @@ vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
     float2 origin;
     float2 position;
     if (shape.kind >= kind_letter) {
-        // From whole pixels and as large as in the atlas, so every pixel gets exactly one texel.
+        // From whole pixels and as large as in the atlas, so every pixel gets exactly one texel. A
+        // picture that is stretched says its own size, and all the others have the same there.
         origin = floor(shape.bounds.xy + 0.5);
-        position = origin + corner * (shape.kind == kind_strip ? shape.bounds.zw : parameters.zw);
+        position = origin + corner * (shape.kind >= kind_picture ? shape.bounds.zw : parameters.zw);
     } else {
         // One more pixel than the shape, for its soft edge.
         float margin = 1.0 + (shape.kind == kind_shadow ? parameters.y : 0.0);
@@ -237,6 +239,27 @@ static float4 strip(Shape in, texture2d<float> letters) {
     return body * texel_of(letters, texel).r;
 }
 
+// Its colors are already multiplied by its own alpha. Its tint, in the border color that a picture
+// does not have, multiplies them: white leaves them as they are.
+static float4 picture(Shape in, texture2d<float> pictures, float2 texel) {
+    return texel_of(pictures, texel) * float4(in.border_color.rgb, 1.0) * in.color.a;
+}
+
+// One of another size, from each texel to the next in a straight line. It never reads what is
+// beside it in the atlas.
+static float4 stretched_picture(Shape in, texture2d<float> pictures) {
+    float2 place = in.local * in.parameters.zw / (2.0 * in.half_size) - 0.5;
+    float2 part = place - floor(place);
+    float2 last = in.parameters.zw - 1.0;
+    float2 low = in.parameters.xy + clamp(floor(place), float2(0.0), last);
+    float2 high = in.parameters.xy + clamp(floor(place) + 1.0, float2(0.0), last);
+    float4 above = mix(picture(in, pictures, low),
+                       picture(in, pictures, float2(high.x, low.y)), part.x);
+    float4 below = mix(picture(in, pictures, float2(low.x, high.y)),
+                       picture(in, pictures, high), part.x);
+    return mix(above, below, part.y);
+}
+
 static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictures) {
     if (in.kind == kind_rectangle) return rectangle(in);
     if (in.kind == kind_shadow) return shadow(in);
@@ -248,9 +271,8 @@ static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictu
     float2 texel = in.parameters.xy + floor(in.local);
     // Nobody makes a letter with stripes here, where the whole system has grays.
     if (in.kind == kind_letter) return multiplied(in.color) * texel_of(letters, texel).r;
-    // Its colors are already multiplied by its own alpha. Its tint, in the border color that a
-    // picture does not have, multiplies them: white leaves them as they are.
-    return texel_of(pictures, texel) * float4(in.border_color.rgb, 1.0) * in.color.a;
+    if (all(2.0 * in.half_size == in.parameters.zw)) return picture(in, pictures, texel);
+    return stretched_picture(in, pictures);
 }
 
 // Colors arrive with straight alpha and leave multiplied by it.

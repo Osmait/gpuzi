@@ -14,6 +14,9 @@ const Corner = @import("images.zig").Corner;
 const Part = @import("images.zig").Part;
 const Found = @import("kept_ink.zig").Found;
 const KeptInk = @import("kept_ink.zig").KeptInk;
+const Shown = @import("whole_images.zig").Shown;
+const Stretch = @import("whole_images.zig").Stretch;
+const WholeImages = @import("whole_images.zig").WholeImages;
 const assert = stdx.assert;
 
 /// What tells one drawing of a glyph from another. An image is a picture too, so it says so.
@@ -68,6 +71,7 @@ pub fn paint(
     assert(std.math.isFinite(kept.scale));
     assert(kept.scale > 0);
     var painter: Painter = .{ .sources = sources, .glyphs = glyphs, .scale = kept.scale };
+    painter.whole_images = &kept.whole_images;
     try kept.paint(&painter, source, first, target);
     return glyphs.wants_another_frame();
 }
@@ -76,6 +80,7 @@ const Painter = struct {
     sources: Sources,
     glyphs: *gpu.Glyphs,
     scale: f32,
+    whole_images: *WholeImages = undefined,
     /// This frame can bring no more pixels, so there is no need to draw letters for it.
     is_full: bool = false,
     /// The images took their part of it.
@@ -126,53 +131,131 @@ const Painter = struct {
         const id: core.Image = @fromBackingInt(@intCast(primitive.name));
         const own_size = images.size_of(id) orelse return;
         const fitted: Fitted = .init(&primitive, own_size, painter.scale);
-        const size = fitted.size;
         const piece_side = images.side_of_pieces(id, fitted.whole) orelse return;
-        const clip = scene.clip_in_pixels(primitive.clip, painter.scale);
         const frames = images.show(id, painter.sources.now_ns);
         var radii = primitive.parameters;
         for (&radii) |*radius| radius.* *= painter.scale;
-        const pieces: Pieces = .init(size, piece_side, radii);
+        const placed: Placed = .init(.{
+            .name = primitive.name,
+            .size = fitted.size,
+            .whole = fitted.whole,
+            .covers = fitted.covers,
+            .radii = radii,
+            .piece_side = piece_side,
+            .frame = frames[0],
+        }, fitted.corner, scene.clip_in_pixels(primitive.clip, painter.scale));
+        const uploads_before = painter.glyphs.uploads().len;
         painter.waits = false;
         // One that moves stays in this frame until all that is seen of it has arrived. Otherwise
         // the next one would come before, and its last pieces would never be seen.
         defer if (painter.waits) images.wait(id);
-        for (0..pieces.rows.count * pieces.columns.count) |index| {
-            const part = pieces.at(@intCast(index));
-            const corner = pieces.corner_of(part);
-            const bounds: scene.Rect = .{
-                .x = fitted.corner[0] + @as(f32, @floatFromInt(part.x)),
-                .y = fitted.corner[1] + @as(f32, @floatFromInt(part.y)),
-                .width = @floatFromInt(part.width),
-                .height = @floatFromInt(part.height),
-            };
-            if (scene.Clip.from(bounds).intersect(clip).is_empty()) continue;
-            var key: Key = .{
-                .name = primitive.name,
-                .size = size[0] | size[1] << 16,
-                .step = @intFromBool(fitted.covers),
-                .is_image = true,
-                .is_round = pieces.is_round,
-                .piece = @intCast(index),
-                .frame = frames[0],
-                .radius = if (corner) |round| @intFromFloat(round.radius * 256) else 0,
-            };
-            const entry = painter.piece_of(id, key, fitted, part, corner) orelse before: {
+        var seen_count: u32 = 0;
+        var late_count: u32 = 0;
+        for (0..placed.pieces.count()) |index| {
+            const part = placed.pieces.at(@intCast(index));
+            const box = placed.box_of(part) orelse continue;
+            seen_count += 1;
+            var key = placed.key_of(@intCast(index), part);
+            const entry = painter.glyphs.find(.picture, @bitCast(key)) orelse late: {
+                const corner = placed.pieces.corner_of(part);
+                if (painter.piece_of(id, key, fitted, part, corner)) |entry| break :late entry;
+                late_count += 1;
                 // It did not arrive in time. The same piece of the last frame is better than none.
                 key.frame = frames[1];
-                break :before painter.glyphs.find(.picture, @bitCast(key)) orelse continue;
+                break :late painter.glyphs.find(.picture, @bitCast(key)) orelse continue;
             };
             try target.add_glyph_in(.{
-                .bounds = bounds,
+                .bounds = box,
                 .source = entry.source(),
                 // Of an image, the color is its tint, and how clear it is.
                 .color = untinted(primitive.color),
                 .is_picture = true,
                 .tint = primitive.color,
-            }, clip);
+            }, placed.clip);
+        }
+        const frame = painter.glyphs.frame;
+        if (seen_count == 0) return;
+        if (late_count == 0) return painter.whole_images.remember(&placed.shown, frame);
+        const old = painter.whole_images.find(primitive.name, frame) orelse return;
+        painter.stand_in(&old.shown, &placed, frames[1], primitive.color, target);
+        const has_progress = painter.glyphs.uploads().len > uploads_before or
+            painter.glyphs.lacks_staging;
+        old.note_progress(has_progress);
+    }
+
+    /// Where a piece is missing, what the image was the last time that it was whole. Only there, so
+    /// that a clear one is not painted twice.
+    fn stand_in(
+        painter: *Painter,
+        old: *const Shown,
+        placed: *const Placed,
+        frame_before: u16,
+        tint: scene.Color,
+        target: *scene.Scene,
+    ) void {
+        const before = target.count;
+        const pieces: Pieces = .init(old.size, old.piece_side, old.radii);
+        for (0..placed.pieces.count()) |index| {
+            const part = placed.pieces.at(@intCast(index));
+            const box = placed.box_of(part) orelse continue;
+            var key = placed.key_of(@intCast(index), part);
+            if (painter.glyphs.find(.picture, @bitCast(key)) != null) continue;
+            key.frame = frame_before;
+            if (painter.glyphs.find(.picture, @bitCast(key)) != null) continue;
+            const hole = placed.clip.intersect(.from(box));
+            painter.fill_hole(old, &pieces, placed, hole, tint, target) catch {
+                // The room is for what has to be there. The image is as it was without this.
+                target.count = before;
+                return;
+            };
+        }
+        if (target.count > before) painter.glyphs.has_stand_in = true;
+    }
+
+    fn fill_hole(
+        painter: *Painter,
+        old: *const Shown,
+        pieces: *const Pieces,
+        placed: *const Placed,
+        hole: scene.Clip,
+        tint: scene.Color,
+        target: *scene.Scene,
+    ) error{SceneFull}!void {
+        const across: Stretch = .init(old, &placed.shown, 0);
+        const down: Stretch = .init(old, &placed.shown, 1);
+        for (0..pieces.rows.count) |row| {
+            const rows = pieces.rows.at(@intCast(row));
+            const top = placed.corner[1] + down.at(rows[0]);
+            const bottom = placed.corner[1] + down.at(rows[0] + rows[1]);
+            if (bottom <= hole.top or top >= hole.bottom) continue;
+            for (0..pieces.columns.count) |column| {
+                const index: u32 = @intCast(row * pieces.columns.count + column);
+                const part = pieces.at(index);
+                const left = placed.corner[0] + across.at(part.x);
+                const right = placed.corner[0] + across.at(part.x + part.width);
+                if (right <= hole.left or left >= hole.right) continue;
+                const key = piece_key(old, pieces, index, part);
+                const entry = painter.glyphs.find(.picture, @bitCast(key)) orelse continue;
+                const is_as_large = right - left == @as(f32, @floatFromInt(entry.width)) and
+                    bottom - top == @as(f32, @floatFromInt(entry.height));
+                try target.add_glyph_in(.{
+                    .bounds = .{
+                        .x = left,
+                        .y = top,
+                        .width = right - left,
+                        .height = bottom - top,
+                    },
+                    .source = entry.source(),
+                    .color = untinted(tint),
+                    .is_picture = true,
+                    .is_stretched = !is_as_large,
+                    .tint = tint,
+                }, hole);
+            }
         }
     }
 
+    /// One that is not in the atlas yet. Null when it has to wait.
     fn piece_of(
         painter: *Painter,
         id: core.Image,
@@ -181,7 +264,6 @@ const Painter = struct {
         part: Part,
         corner: ?Corner,
     ) ?gpu.Glyph {
-        if (painter.glyphs.find(.picture, @bitCast(key))) |entry| return entry;
         if (painter.glyphs.refuses_picture(part.width, part.height)) return null;
         if (!painter.is_full and !painter.has_no_share) {
             painter.has_no_share = !painter.glyphs.take_image_share(part.width * part.height * 4);
@@ -477,6 +559,48 @@ const Fitted = struct {
     }
 };
 
+/// An image in its place on the screen, in pieces.
+const Placed = struct {
+    shown: Shown,
+    corner: [2]f32,
+    clip: scene.Clip,
+    pieces: Pieces,
+
+    fn init(shown: Shown, corner: [2]f32, clip: scene.Clip) Placed {
+        const pieces: Pieces = .init(shown.size, shown.piece_side, shown.radii);
+        return .{ .shown = shown, .corner = corner, .clip = clip, .pieces = pieces };
+    }
+
+    /// Null when nothing of the piece is seen.
+    fn box_of(placed: *const Placed, part: Part) ?scene.Rect {
+        const box: scene.Rect = .{
+            .x = placed.corner[0] + @as(f32, @floatFromInt(part.x)),
+            .y = placed.corner[1] + @as(f32, @floatFromInt(part.y)),
+            .width = @floatFromInt(part.width),
+            .height = @floatFromInt(part.height),
+        };
+        return if (scene.Clip.from(box).intersect(placed.clip).is_empty()) null else box;
+    }
+
+    fn key_of(placed: *const Placed, index: u32, part: Part) Key {
+        return piece_key(&placed.shown, &placed.pieces, index, part);
+    }
+};
+
+fn piece_key(shown: *const Shown, pieces: *const Pieces, index: u32, part: Part) Key {
+    const corner = pieces.corner_of(part);
+    return .{
+        .name = shown.name,
+        .size = shown.size[0] | shown.size[1] << 16,
+        .step = @intFromBool(shown.covers),
+        .is_image = true,
+        .is_round = pieces.is_round,
+        .piece = @intCast(index),
+        .frame = shown.frame,
+        .radius = if (corner) |round| @intFromFloat(round.radius * 256) else 0,
+    };
+}
+
 /// How an image is cut to be painted. One with round corners is also cut through its middle, so
 /// that no piece has more than one of them.
 const Pieces = struct {
@@ -499,6 +623,10 @@ const Pieces = struct {
             .size = size,
             .radii = radii,
         };
+    }
+
+    fn count(pieces: *const Pieces) u32 {
+        return pieces.rows.count * pieces.columns.count;
     }
 
     fn at(pieces: *const Pieces, index: u32) Part {

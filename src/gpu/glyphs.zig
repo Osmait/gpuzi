@@ -82,6 +82,8 @@ pub const Glyphs = struct {
     slots: [frames_in_flight]?u64 = @splat(null),
     /// Something was left out of this frame, and the reason may be gone in the next one.
     lacks_staging: bool = false,
+    /// Something in this frame takes the place of what is on its way.
+    has_stand_in: bool = false,
     lacks_room: std.EnumArray(Kind, bool) = .initFill(false),
     /// The size of the last picture that had no room in this frame.
     refused: ?[2]u32 = null,
@@ -261,6 +263,7 @@ pub const Glyphs = struct {
     pub fn wants_another_frame(glyphs: *const Glyphs) bool {
         assert(glyphs.is_building);
         if (glyphs.lacks_staging) return true;
+        if (glyphs.has_stand_in) return true;
         // The atlas that refused keeps only what some frame needs. What an earlier frame holds is
         // free once the GPU has finished it.
         for (std.enums.values(Kind)) |kind| {
@@ -295,6 +298,7 @@ pub const Glyphs = struct {
         glyphs.share_last = 0;
         glyphs.refused = null;
         glyphs.lacks_staging = false;
+        glyphs.has_stand_in = false;
         glyphs.lacks_room = .initFill(false);
         glyphs.release();
     }
@@ -393,6 +397,8 @@ pub const Glyphs = struct {
             const entry = atlas.used_at(x, y, glyphs.frame) orelse return error.GlyphNotInAtlas;
             if (source[2] != @as(f32, @floatFromInt(entry.width))) return error.GlyphCut;
             if (source[3] != @as(f32, @floatFromInt(entry.height))) return error.GlyphCut;
+            // Only one that says so, or a mistake would not show.
+            if (primitive.kind == .picture and primitive.name == 1) continue;
             const columns: f32 = if (primitive.kind == .striped_letter) 3 else 1;
             if (primitive.bounds[2] * columns != source[2]) return error.GlyphStretched;
             if (primitive.bounds[3] != source[3]) return error.GlyphStretched;

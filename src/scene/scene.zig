@@ -197,12 +197,16 @@ pub const Glyph = struct {
     is_picture: bool = false,
     /// A letter with three texels for each pixel, so `source` is three times as wide.
     is_striped: bool = false,
+    /// A picture that is as large as `bounds` say, and not as in the atlas. For a moment, while the
+    /// one of the right size is on its way.
+    is_stretched: bool = false,
     /// Multiplies the colors of a picture: white leaves them as they are, and makes a white mask
     /// take this color. It travels as the border color, which a picture does not have.
     tint: Color = .{ .red = 255, .green = 255, .blue = 255 },
 
     fn kind(glyph: *const Glyph) Kind {
         assert(!(glyph.is_picture and glyph.is_striped));
+        assert(glyph.is_picture or !glyph.is_stretched);
         if (glyph.is_picture) return .picture;
         return if (glyph.is_striped) .striped_letter else .letter;
     }
@@ -287,9 +291,10 @@ pub const Primitive = extern struct {
     /// Named image: its `ImageFit`, as red.
     border_color: Color,
     kind: Kind,
-    /// Of a `NamedGlyph`, a `NamedImage` or a `NamedDrawing`. A strip has how much its color
-    /// changes for each pixel across and down, in 16 bits each. The other shapes have how much
-    /// smaller than the radius each corner is, one byte for each, from the top left one and
+    /// Of a `NamedGlyph`, a `NamedImage` or a `NamedDrawing`. A picture has one if it is stretched,
+    /// and zero if each texel is a pixel, which is for who checks it. A strip has how much its
+    /// color changes for each pixel across and down, in 16 bits each. The other shapes have how
+    /// much smaller than the radius each corner is, one byte for each, from the top left one and
     /// clockwise.
     name: u32 = 0,
 
@@ -571,6 +576,7 @@ pub const Scene = struct {
             .color = glyph.color,
             .border_color = if (glyph.is_picture) glyph.tint else .transparent,
             .kind = glyph.kind(),
+            .name = @intFromBool(glyph.is_stretched),
         });
     }
 

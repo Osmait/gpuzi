@@ -8,6 +8,7 @@ const std = @import("std");
 const gpu = @import("gpu");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const WholeImages = @import("whole_images.zig").WholeImages;
 const assert = stdx.assert;
 
 pub const Letter = struct { glyph: scene.Glyph, use: gpu.GlyphUse };
@@ -43,6 +44,8 @@ pub const KeptInk = struct {
     /// Only of a letter.
     uses: []gpu.GlyphUse,
     states: []State,
+    /// It outlives `forget`: what it says is good at any scale.
+    whole_images: WholeImages,
     /// Zero when nothing is known.
     count: u32 = 0,
     /// The first shape that is after the free places.
@@ -65,15 +68,19 @@ pub const KeptInk = struct {
         errdefer allocator.free(painted);
         const uses = try allocator.alloc(gpu.GlyphUse, capacity);
         errdefer allocator.free(uses);
+        var whole_images: WholeImages = try .init(allocator, capacity);
+        errdefer whole_images.deinit(allocator);
         return .{
             .sources = sources,
             .painted = painted,
             .uses = uses,
             .states = try allocator.alloc(State, capacity),
+            .whole_images = whole_images,
         };
     }
 
     pub fn deinit(kept: *KeptInk, allocator: std.mem.Allocator) void {
+        kept.whole_images.deinit(allocator);
         allocator.free(kept.states);
         allocator.free(kept.uses);
         allocator.free(kept.painted);

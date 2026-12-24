@@ -123,6 +123,10 @@ changes.
 A frame brings three pieces, so a large photo takes many of them to be whole. `upload_bytes` says how much each
 one brings: with `4 << 20` it is 48 pieces, and a photo of 1,920 by 1,080 pixels is there after three frames.
 
+When the box of a photo changes size, all its pieces are other ones. Until they come, the ones that were there are
+stretched, so the photo is less sharp for some frames and does not go away. Both have to fit in the atlas for a
+moment. One that takes nearly all of it may lose some parts until the new pieces are there.
+
 ## An app as an image
 
 `ImageApp` paints the view of an app without a window, at the scale that is asked for: for a preview, or for a

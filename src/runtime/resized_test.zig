@@ -1,0 +1,270 @@
+//! Photos whose size on the screen changes: what was whole covers its box until the pieces of the
+//! new size are there.
+
+const std = @import("std");
+const core = @import("core");
+const gpu = @import("gpu");
+const scene = @import("scene");
+const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+const Images = @import("images.zig").Images;
+const KeptInk = @import("kept_ink.zig").KeptInk;
+const Ui = @import("ui.zig").Ui;
+const ink = @import("ink.zig");
+const expect_equal = std.testing.expectEqual;
+
+/// As wide as its window, and 360 units tall.
+const Page = struct {
+    state: struct { image: core.Image },
+
+    pub fn describe(page: *const Page, _: *const core.Context(Page), builder: *core.Builder) !void {
+        try builder.open(.{});
+        try builder.leaf(.{
+            .style = .{ .width = .{ .percent = 100 }, .height = .{ .points = 360 }, .shrink = 0 },
+            .image = page.state.image,
+        });
+        builder.close();
+    }
+};
+
+/// How many pixels of a box, from the corner of the window, the pictures paint. An error when one
+/// is painted twice, which shows in a clear photo.
+fn covered(shown: []const scene.Primitive, width: u32, height: u32) !u32 {
+    const gpa = std.testing.allocator;
+    const seen = try gpa.alloc(bool, width * height);
+    defer gpa.free(seen);
+    @memset(seen, false);
+    var count: u32 = 0;
+    for (shown) |item| {
+        if (item.kind != .picture) continue;
+        const box: scene.Clip = .from(.{
+            .x = item.bounds[0],
+            .y = item.bounds[1],
+            .width = item.bounds[2],
+            .height = item.bounds[3],
+        });
+        const part = box.intersect(item.clip).intersect(.{
+            .left = 0,
+            .top = 0,
+            .right = @floatFromInt(width),
+            .bottom = @floatFromInt(height),
+        });
+        if (part.is_empty()) continue;
+        const left: u32 = @intFromFloat(part.left);
+        const right: u32 = @intFromFloat(part.right);
+        for (@intFromFloat(part.top)..@intFromFloat(part.bottom)) |y| {
+            for (seen[y * width ..][left..right]) |*pixel| {
+                if (pixel.*) return error.PaintedTwice;
+                pixel.* = true;
+                count += 1;
+            }
+        }
+    }
+    return count;
+}
+
+/// Whether every texel is a pixel.
+fn is_sharp(shown: []const scene.Primitive) bool {
+    for (shown) |item| {
+        if (item.kind == .picture and item.name != 0) return false;
+    }
+    return true;
+}
+
+test "resized: a photo that was whole covers its box while the window changes size" {
+    const gpa = std.testing.allocator;
+    for ([_]u32{ 1, 2 }) |scale| for ([_]i32{ 4, -4 }) |step| {
+        var ui: Ui = try .init(gpa, .{
+            .entities = &.{.of(Page, 1)},
+            .fonts = null,
+            .images = .{ .count_max = 1, .pixels_bytes_max = 64 },
+        });
+        defer ui.deinit(gpa);
+        const image = try ui.images.load_rgba(&@as([16]u8, @splat(255)), 2, 2);
+        ui.show(try ui.store.create(Page, .{ .state = .{ .image = image } }));
+        var app: HeadlessApp = try .init(gpa, .{
+            .size = .{ .width = 480 * scale, .height = 360 * scale },
+            .scale_120 = scale * 120,
+            .primitives_max = 512,
+        });
+        defer app.deinit(gpa);
+        var time_ns: u64 = 0;
+        for (0..30) |_| {
+            time_ns += 1;
+            try app.run(ui.view(), &.{.{ .time_ns = time_ns }});
+        }
+        const height = 360 * scale;
+        try expect_equal(480 * scale * height, try covered(app.shown(), 480 * scale, height));
+        var width: u32 = 480;
+        for (0..40) |turn| {
+            if (turn < 12) {
+                width = @intCast(@as(i32, @intCast(width)) + step);
+                app.geometry.size.width = width * scale;
+                app.target.resize(.{ .width = width * scale, .height = height });
+            }
+            time_ns += 1;
+            try app.run(ui.view(), &.{.{ .time_ns = time_ns }});
+            const whole = width * scale * height;
+            try expect_equal(whole, try covered(app.shown(), width * scale, height));
+        }
+        try std.testing.expect(is_sharp(app.shown()));
+        try std.testing.expect(!ui.windows[0].?.now.was_atlas_full);
+    };
+}
+
+/// Paints named images with a graphics card that is one frame behind.
+const Stage = struct {
+    images: Images,
+    glyphs: gpu.Glyphs,
+    kept: KeptInk,
+    staging: [gpu.frames_in_flight][]u8,
+    source: scene.Scene,
+    target: scene.Scene,
+    turn: u32 = 0,
+    image: core.Image,
+
+    fn init(arena: std.mem.Allocator, primitives_max: u32) !Stage {
+        var images: Images = try .init(arena, .{ .count_max = 1, .pixels_bytes_max = 64 });
+        var staging: [gpu.frames_in_flight][]u8 = undefined;
+        const limits: gpu.Glyphs.Limits = .{};
+        for (&staging) |*bytes| bytes.* = try arena.alloc(u8, limits.upload_bytes);
+        const image = try images.load_rgba(&@as([16]u8, @splat(255)), 2, 2);
+        return .{
+            .images = images,
+            .glyphs = try .init(arena, limits),
+            .kept = try .init(arena, 8),
+            .staging = staging,
+            .source = try .init(arena, 8),
+            .target = try .init(arena, primitives_max),
+            .image = image,
+        };
+    }
+
+    fn add(stage: *Stage, x: f32, width: f32, height: f32, look: scene.NamedImage) !void {
+        var named = look;
+        named.name = @backingInt(stage.image);
+        named.bounds = .{ .x = x, .y = 0, .width = width, .height = height };
+        // Only its box is seen of it.
+        stage.source.push_clip(named.bounds);
+        defer stage.source.pop_clip();
+        try stage.source.add_named_image(named);
+    }
+
+    /// Whether it wants another frame.
+    fn draw(stage: *Stage) !bool {
+        const slot = stage.turn % gpu.frames_in_flight;
+        stage.turn += 1;
+        if (stage.glyphs.slots[slot] != null) stage.glyphs.rendered(slot);
+        stage.glyphs.start_frame(slot, stage.staging[slot]);
+        stage.target.clear();
+        const items = stage.source.items();
+        stage.kept.start(&stage.glyphs, items, 1);
+        const wants = try ink.paint(
+            .{ .images = &stage.images },
+            &stage.glyphs,
+            &stage.kept,
+            items,
+            0,
+            &stage.target,
+        );
+        try stage.glyphs.check_drawn(stage.target.items());
+        stage.glyphs.submitted(slot);
+        stage.source.clear();
+        return wants;
+    }
+
+    /// The same again until it is enough.
+    fn settle(stage: *Stage, width: f32, height: f32, look: scene.NamedImage) !void {
+        for (0..200) |_| {
+            try stage.add(0, width, height, look);
+            if (!try stage.draw()) return;
+        }
+        return error.NeverRests;
+    }
+};
+
+/// `Stage` says which image it is, and where.
+const plain: scene.NamedImage = .{
+    .bounds = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
+    .name = 0,
+};
+
+test "resized: it covers its box with a graphics card that is late, also one that is cut or round" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var cut = plain;
+    cut.fit = .cover;
+    var round = cut;
+    round.corners = .all(40);
+    for ([_]scene.NamedImage{ plain, cut, round }) |look| for ([_]i32{ 9, -9 }) |step| {
+        var stage: Stage = try .init(arena, 512);
+        try stage.settle(900, 700, look);
+        for (1..15) |turn| {
+            const change = step * @as(i32, @intCast(turn));
+            const width: u32 = @intCast(900 + change);
+            const height: u32 = @intCast(700 - change);
+            try stage.add(0, @floatFromInt(width), @floatFromInt(height), look);
+            try std.testing.expect(try stage.draw());
+            const count = try covered(stage.target.items(), width, height);
+            try expect_equal(width * height, count);
+            try std.testing.expect(!is_sharp(stage.target.items()));
+        }
+        // It ends well too.
+        try stage.settle(800, 700, look);
+        try expect_equal(800 * 700, try covered(stage.target.items(), 800, 700));
+        try std.testing.expect(is_sharp(stage.target.items()));
+    };
+}
+
+test "resized: one that takes all of the atlas is whole again, and one that is too large rests" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    var stage: Stage = try .init(arena_state.allocator(), 1_024);
+    // All 64 pieces, before and after.
+    for ([_]f32{ 1_024, 1_000, 1_020 }) |side| {
+        try stage.settle(side, side, plain);
+        const pixels: u32 = @intFromFloat(side);
+        try expect_equal(pixels * pixels, try covered(stage.target.items(), pixels, pixels));
+        try std.testing.expect(is_sharp(stage.target.items()));
+    }
+    try stage.settle(1_400, 1_400, plain);
+    try std.testing.expect(is_sharp(stage.target.items()));
+    try expect_equal(64, stage.target.items().len);
+}
+
+test "resized: without room for the old pieces, the new ones are there as before" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    // Of 512 by 512, exactly as many as it takes.
+    var stage: Stage = try .init(arena_state.allocator(), 16);
+    try stage.settle(512, 512, plain);
+    try expect_equal(16, stage.target.items().len);
+    try stage.add(0, 510, 512, plain);
+    try std.testing.expect(try stage.draw());
+    try expect_equal(3, stage.target.items().len);
+    try expect_equal(0, stage.kept.left_out_count);
+    try stage.settle(510, 512, plain);
+    try expect_equal(510 * 512, try covered(stage.target.items(), 510, 512));
+}
+
+test "resized: a small one beside it does not take the place of what the large one was" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    var stage: Stage = try .init(arena_state.allocator(), 512);
+    for (0..20) |_| {
+        try stage.add(600, 60, 60, plain);
+        try stage.add(0, 600, 500, plain);
+        _ = try stage.draw();
+    }
+    for (0..5) |turn| {
+        const width = 596 - 4 * @as(u32, @intCast(turn));
+        try stage.add(600, 60, 60, plain);
+        try stage.add(0, @floatFromInt(width), 500, plain);
+        _ = try stage.draw();
+        try expect_equal(width * 500, try covered(stage.target.items(), width, 500));
+        for (stage.target.items()) |item| {
+            // A piece of the small one would have less than this.
+            if (item.name != 0) try std.testing.expect(item.parameters[3] > 60);
+        }
+    }
+}
