@@ -138,7 +138,7 @@ pub const MacWindow = struct {
         window.has_watcher = true;
         send(void, application, "finishLaunching", .{});
         hear_quit(window.delegate);
-        try window.open(0, .{
+        try window.open(.main, .{
             .title = options.title,
             .app_id = options.app_id,
             .size = options.size,
@@ -157,9 +157,9 @@ pub const MacWindow = struct {
     }
 
     pub fn close_window(window: *MacWindow, which: WindowIndex) void {
-        assert(which > 0);
-        if (window.surfaces[which]) |*surface| surface.deinit();
-        window.surfaces[which] = null;
+        assert(which != .main);
+        if (window.surfaces[which.index()]) |*surface| surface.deinit();
+        window.surfaces[which.index()] = null;
     }
 
     /// Also cleans up an `init` that stopped half way.
@@ -199,11 +199,11 @@ pub const MacWindow = struct {
     }
 
     pub fn handles(window: *const MacWindow) Handles {
-        return window.handles_of(0);
+        return window.handles_of(.main);
     }
 
     pub fn handles_of(window: *const MacWindow, which: WindowIndex) Handles {
-        const layer = window.surfaces[which].?.layer;
+        const layer = window.surfaces[which.index()].?.layer;
         return .{ .display = @ptrCast(window.application.?), .surface = @ptrCast(layer.?) };
     }
 
@@ -348,7 +348,7 @@ pub const MacWindow = struct {
     }
 
     pub fn prepare_commit(window: *MacWindow, which: WindowIndex, _: Size) !void {
-        window.surfaces[which].?.expect_frame();
+        window.surfaces[which.index()].?.expect_frame();
     }
 
     /// What floats in a window, after its frame is on its way. See `popups.zig`.
@@ -390,7 +390,7 @@ pub const MacWindow = struct {
 
     /// The word is of Wayland. A Mac asks for none.
     pub fn raise(window: *MacWindow, which: WindowIndex, _: [:0]const u8) void {
-        const surface = if (window.surfaces[which]) |*some| some else return;
+        const surface = if (window.surfaces[which.index()]) |*some| some else return;
         surface.show();
         send(void, window.application, "activate", .{});
     }
@@ -404,7 +404,7 @@ pub const MacWindow = struct {
 
     /// For the dialogs of `MacDesktop`, which open over it.
     pub fn name_of(window: *MacWindow, which: WindowIndex) []const u8 {
-        const surface = if (window.surfaces[which]) |*some| some else return "";
+        const surface = if (window.surfaces[which.index()]) |*some| some else return "";
         return surface.name();
     }
 };

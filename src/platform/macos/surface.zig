@@ -228,7 +228,7 @@ pub const Surface = struct {
         send(void, surface.link, "setPaused:", .{objc.bool_of(false)});
         if (surface.is_shown) return;
         surface.show();
-        if (surface.index > 0) return;
+        if (surface.index != .main) return;
         // Whoever started the app wants to use it. `activate` waits for the program in front to
         // give way, and a terminal never does, so the window would open behind it.
         const application = surface.owner.application;
