@@ -95,8 +95,10 @@ pub const Asked = struct {
     /// Of a text, in bytes. A caret has only the first.
     start: u32 = 0,
     end: u32 = 0,
+    /// The one that is put, in a control that has one.
+    value: f32 = 0,
 
-    pub const What = enum(u8) { click, focus, caret, select };
+    pub const What = enum(u8) { click, focus, caret, select, value };
 };
 
 /// How many windows an app may have (ADR 0041).

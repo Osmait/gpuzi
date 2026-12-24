@@ -22,4 +22,6 @@ pub const PointerShape = enum(u8) {
     row_resize,
     zoom_in,
     zoom_out,
+    /// It is not seen while it is there.
+    none,
 };

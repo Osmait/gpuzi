@@ -15,6 +15,15 @@ pub const Surroundings = struct {
     displays_are_news: [displays_max]bool = @splat(false),
     /// What the last one that was delivered says.
     told: [stdx.Display.bytes_max]u8 = undefined,
+    /// What was chosen in a menu that the system shows.
+    menu: ?stdx.Action = null,
+    /// What the system gave to open since the last ones that were delivered, which stay in
+    /// `links_told`.
+    links: [links_bytes_max]u8 = undefined,
+    links_size: u32 = 0,
+    links_told: [links_bytes_max]u8 = undefined,
+
+    const links_bytes_max = 8 << 10;
 
     pub fn set_layout(around: *Surroundings, name: []const u8) void {
         const layout: stdx.ShortName = .of(name);
@@ -38,7 +47,32 @@ pub const Surroundings = struct {
         queue.push(time_ns, .{ .desktop = around.take() orelse return });
     }
 
+    /// What was chosen last, if the app has not heard of another yet.
+    pub fn set_menu(around: *Surroundings, action: stdx.Action) void {
+        around.menu = action;
+    }
+
+    /// Those that do not fit are not opened. Only a person who chooses hundreds gets there.
+    pub fn add_link(around: *Surroundings, link: []const u8) void {
+        if (link.len == 0 or std.mem.findScalar(u8, link, 0) != null) return;
+        const room = around.links[around.links_size..];
+        if (link.len + 1 > room.len) return;
+        @memcpy(room[0..link.len], link);
+        room[link.len] = 0;
+        around.links_size += @intCast(link.len + 1);
+    }
+
     fn take(around: *Surroundings) ?DesktopNews {
+        if (around.menu) |action| {
+            around.menu = null;
+            return .{ .menu = action };
+        }
+        if (around.links_size > 0) {
+            const size = around.links_size;
+            around.links_size = 0;
+            @memcpy(around.links_told[0..size], around.links[0..size]);
+            return .{ .links = around.links_told[0..size] };
+        }
         if (around.layout_is_news) {
             around.layout_is_news = false;
             const name = around.layout.slice();
@@ -68,4 +102,21 @@ test "surroundings: only what changed is told, one at a time" {
     try std.testing.expectEqual(null, around.take());
     around.set_display(2, null);
     try std.testing.expectEqualStrings("", around.take().?.display.told);
+}
+
+test "surroundings: links that arrive together are told together, and a menu first" {
+    const Sample = enum { open };
+    var around: Surroundings = .{};
+    around.add_link("notes://one");
+    around.add_link("");
+    around.add_link("file:///tmp/two");
+    around.set_menu(.of(Sample.open));
+    try std.testing.expectEqual(.open, around.take().?.menu.as(Sample).?);
+    const links = around.take().?.links;
+    around.add_link("notes://three");
+    try std.testing.expectEqualStrings("notes://one\x00file:///tmp/two\x00", links);
+    try std.testing.expectEqualStrings("notes://three\x00", around.take().?.links);
+    // One that does not fit is not told by half.
+    around.add_link(&@as([Surroundings.links_bytes_max]u8, @splat('a')));
+    try std.testing.expectEqual(null, around.take());
 }

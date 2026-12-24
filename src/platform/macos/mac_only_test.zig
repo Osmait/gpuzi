@@ -1,0 +1,151 @@
+//! What only a Mac has: links that the system gives, what a window says of its document, the place
+//! of its three buttons and tabs. No window is shown.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const EventQueue = @import("../event.zig").EventQueue;
+const Id = objc.Id;
+const MacWindow = @import("window.zig").MacWindow;
+const Surface = @import("surface.zig").Surface;
+const objc = stdx.objc;
+const send = objc.send;
+const expect = std.testing.expect;
+const expect_equal = std.testing.expectEqual;
+
+const Case = struct {
+    pool: objc.Pool,
+    queue: EventQueue,
+    window: MacWindow,
+
+    fn init(case: *Case, options: stdx.MacOptions) !void {
+        const allocator = std.testing.allocator;
+        case.pool = .start();
+        errdefer case.pool.end();
+        case.queue = try .init(allocator, 64);
+        errdefer case.queue.deinit(allocator);
+        case.queue.want(.{ .desktop = true });
+        case.window = .{
+            .application = send(Id, objc.class("NSApplication"), "sharedApplication", .{}),
+            .queue = &case.queue,
+            .input_method = .{ .queue = &case.queue },
+            .options = options,
+        };
+        try case.window.open(.main, .{
+            .title = "test",
+            .app_id = "org.example.test",
+            .size = .{ .width = 300, .height = 200 },
+            .title_bar = .app,
+        });
+        while (case.queue.pop()) |_| {}
+    }
+
+    fn deinit(case: *Case) void {
+        case.surface().deinit();
+        case.queue.deinit(std.testing.allocator);
+        case.pool.end();
+    }
+
+    fn surface(case: *Case) *Surface {
+        return &case.window.surfaces[0].?;
+    }
+};
+
+test "mac only: links that arrive before the first wait are told in it" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    const delegate = @import("window.zig").create_delegate(&case.window);
+    defer objc.release(delegate);
+    defer objc.set_owner(delegate, null);
+    const urls = objc.new("NSMutableArray");
+    defer objc.release(urls);
+    for ([_][:0]const u8{ "notes://one", "file:///tmp/a%20b" }) |link| {
+        const url = send(Id, objc.class("NSURL"), "URLWithString:", .{objc.string(link)});
+        send(void, urls, "addObject:", .{url});
+    }
+    send(void, delegate, "application:openURLs:", .{ case.window.application, urls });
+    case.window.around.around.deliver(1, &case.queue);
+    const links = case.queue.pop().?.event.desktop.links;
+    try std.testing.expectEqualStrings("notes://one\x00file:///tmp/a%20b\x00", links);
+}
+
+test "mac only: a window says whether it is saved, and how it looks" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    const object = case.surface().object;
+    case.window.control(.main, .{ .edited = true });
+    try expect(objc.is_yes(send(objc.Bool, object, "isDocumentEdited", .{})));
+    case.window.control(.main, .{ .edited = false });
+    try expect(!objc.is_yes(send(objc.Bool, object, "isDocumentEdited", .{})));
+    case.window.control(.main, .{ .system_scheme = .dark });
+    const looks = send(Id, object, "appearance", .{});
+    const name = objc.bytes_of(send(Id, looks, "name", .{}));
+    try std.testing.expectEqualStrings("NSAppearanceNameDarkAqua", name);
+    case.window.control(.main, .{ .system_scheme = .unknown });
+    try expect_equal(null, send(Id, object, "appearance", .{}));
+}
+
+test "mac only: the three buttons go where the app says, and stay there with another size" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    case.window.control(.main, .{ .system_buttons = .{ 20, 16 } });
+    for ([_]objc.Size{
+        .{ .width = 300, .height = 200 },
+        .{ .width = 640, .height = 480 },
+    }) |size| {
+        send(void, case.surface().object, "setContentSize:", .{size});
+        const first = case.surface().frame_of_button(0).?;
+        const last = case.surface().frame_of_button(2).?;
+        try expect_equal(20, first.origin.x);
+        try expect_equal(16, first.origin.y);
+        try expect_equal(16, last.origin.y);
+        try expect(last.origin.x > first.origin.x + first.size.width);
+        const room = case.surface().geometry().state.system_buttons;
+        try expect_equal(32 + first.size.height, @as(f64, @floatFromInt(room.height)));
+    }
+}
+
+test "mac only: windows are tabs of one only in an app that says so" {
+    const never: isize = 2;
+    for ([_]bool{ true, false }) |tabs| {
+        var case: Case = undefined;
+        try case.init(.{ .tabs = tabs });
+        defer case.deinit();
+        const mode = send(isize, case.surface().object, "tabbingMode", .{});
+        try expect_equal(!tabs, mode == never);
+    }
+}
+
+test "mac only: what was looked for is in a board of its own" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    const allocator = std.testing.allocator;
+    var memory: @import("../clipboard.zig").ClipboardMemory = try .init(allocator, .{
+        .text_bytes_max = 64,
+    });
+    defer memory.deinit(allocator);
+    // What the person copied and looked for is left as it is.
+    const boards = objc.class("NSPasteboard");
+    const copied = send(Id, boards, "pasteboardWithUniqueName", .{});
+    defer send(void, copied, "releaseGlobally", .{});
+    const searched = send(Id, boards, "pasteboardWithUniqueName", .{});
+    defer send(void, searched, "releaseGlobally", .{});
+    var clipboard: @import("clipboard.zig").MacClipboard = .{
+        .queue = &case.queue,
+        .memory = &memory,
+        .pasteboard = copied,
+        .search_board = searched,
+    };
+    const access = clipboard.access();
+    try access.write(.clipboard, "copied");
+    try access.write(.search, "needle");
+    try expect(access.read(.search));
+    const answer = case.queue.pop().?.event.clipboard;
+    try expect_equal(.search, answer.from);
+    try std.testing.expectEqualStrings("needle", answer.result.text);
+    try expect(access.read(.clipboard));
+    try std.testing.expectEqualStrings("copied", case.queue.pop().?.event.clipboard.result.text);
+}

@@ -1,5 +1,17 @@
 //! The bottom layer: what every other layer may use. It imports nothing of ours.
 
+pub const Action = @import("action.zig").Action;
+pub const Shortcut = @import("action.zig").Shortcut;
+pub const actions_max = @import("action.zig").actions_max;
+pub const group_of = @import("action.zig").group_of;
+pub const hash_of_name = @import("action.zig").hash_of_name;
+pub const AppMenu = @import("app_menu.zig").AppMenu;
+pub const AppMenuItem = @import("app_menu.zig").AppMenuItem;
+pub const AppMenus = @import("app_menu.zig").AppMenus;
+pub const AppMenusAsked = @import("app_menu.zig").AppMenusAsked;
+pub const SystemItem = @import("app_menu.zig").SystemItem;
+pub const menu_depth_max = @import("app_menu.zig").menu_depth_max;
+pub const stroke_of_action = @import("app_menu.zig").stroke_of_action;
 pub const BoundedHeap = @import("bounded_heap.zig").BoundedHeap;
 pub const ColorScheme = @import("desktop.zig").ColorScheme;
 pub const Heat = @import("desktop.zig").Heat;
@@ -23,6 +35,7 @@ pub const Letters = @import("letters.zig").Letters;
 pub const Notice = @import("desktop.zig").Notice;
 pub const Origin = @import("origin.zig").Origin;
 pub const NoticeNews = @import("desktop.zig").NoticeNews;
+pub const FileWish = @import("desktop.zig").FileWish;
 pub const Paths = @import("desktop.zig").Paths;
 pub const PhasedAllocator = @import("phased_allocator.zig").PhasedAllocator;
 pub const PointerShape = @import("pointer_shape.zig").PointerShape;
@@ -34,7 +47,12 @@ pub const Symbol = @import("stroke.zig").Symbol;
 pub const Size = @import("window.zig").Size;
 pub const TitleBarBy = @import("window.zig").TitleBarBy;
 pub const Backdrop = @import("window.zig").Backdrop;
+pub const MacOptions = @import("window.zig").MacOptions;
+pub const TabCommand = @import("window.zig").TabCommand;
 pub const WindowCommand = @import("window.zig").WindowCommand;
+pub const Hearing = @import("hearing.zig").Hearing;
+pub const byte_at_unit = @import("units.zig").byte_at_unit;
+pub const units_of = @import("units.zig").units_of;
 pub const Display = @import("window.zig").Display;
 pub const ShortName = @import("window.zig").ShortName;
 pub const displays_max = @import("window.zig").displays_max;
@@ -50,6 +68,9 @@ pub const fitting = @import("composed.zig").fitting;
 pub const zlib = @import("zlib.zig");
 
 test {
+    _ = @import("units.zig");
+    _ = @import("action.zig");
+    _ = @import("app_menu.zig");
     _ = @import("assert.zig");
     _ = @import("bounded_heap.zig");
     _ = @import("composed.zig");

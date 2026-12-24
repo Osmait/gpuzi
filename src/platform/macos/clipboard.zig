@@ -22,6 +22,7 @@ const assert = stdx.assert;
 
 extern const NSPasteboardTypeString: Id;
 extern const NSPasteboardTypePNG: Id;
+extern const NSPasteboardNameFind: Id;
 
 const encoding_utf8: usize = 4;
 
@@ -31,6 +32,8 @@ pub const MacClipboard = struct {
     /// Null for the one of the person, which is looked for only when it is used. Tests always give
     /// one of their own.
     pasteboard: Id = null,
+    /// The same for what was looked for.
+    search_board: Id = null,
     /// The window starts a drag, because only it knows what was pressed. Null where there is none.
     dragger: ?Dragger = null,
 
@@ -58,11 +61,15 @@ pub const MacClipboard = struct {
         return dragger.start(dragger.context, window, what);
     }
 
-    fn board(clipboard: *const MacClipboard) Id {
-        if (clipboard.pasteboard) |given| return given;
+    fn board(clipboard: *const MacClipboard, which: Selection) Id {
+        if (which == .search) {
+            if (clipboard.search_board) |given| return given;
+        } else if (clipboard.pasteboard) |given| return given;
         // What the person copied is not for a test to read, nor to replace.
         assert(!builtin.is_test);
-        return send(Id, objc.class("NSPasteboard"), "generalPasteboard", .{});
+        const boards = objc.class("NSPasteboard");
+        if (which != .search) return send(Id, boards, "generalPasteboard", .{});
+        return send(Id, boards, "pasteboardWithName:", .{NSPasteboardNameFind});
     }
 
     fn write(
@@ -83,7 +90,7 @@ pub const MacClipboard = struct {
                 bytes.ptr, bytes.len,
             }),
         } orelse return error.OutOfMemory;
-        const pasteboard = clipboard.board();
+        const pasteboard = clipboard.board(to);
         _ = send(isize, pasteboard, "clearContents", .{});
         const is_there = switch (kind) {
             .text => send(objc.Bool, pasteboard, "setString:forType:", .{
@@ -112,16 +119,16 @@ pub const MacClipboard = struct {
         const answer: ClipboardAnswer = .{
             .from = from,
             .kind = kind,
-            .result = if (from == .primary) .nothing else clipboard.take(kind),
+            .result = if (from == .primary) .nothing else clipboard.take(from, kind),
         };
         clipboard.queue.push(now_ns(), .{ .clipboard = answer });
         return true;
     }
 
-    fn take(clipboard: *MacClipboard, kind: Kind) ClipboardAnswer.Result {
+    fn take(clipboard: *MacClipboard, from: Selection, kind: Kind) ClipboardAnswer.Result {
         const pool: objc.Pool = .start();
         defer pool.end();
-        const pasteboard = clipboard.board();
+        const pasteboard = clipboard.board(from);
         const found = switch (kind) {
             .text => send(Id, pasteboard, "stringForType:", .{NSPasteboardTypeString}),
             .picture => send(Id, pasteboard, "dataForType:", .{NSPasteboardTypePNG}),

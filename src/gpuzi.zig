@@ -35,9 +35,20 @@ pub const WindowIndex = core.WindowIndex;
 pub const WindowEdge = core.WindowEdge;
 /// How the desktop shows a window: `Context.window_state`.
 pub const WindowState = core.WindowState;
-/// Who draws the title bar.
+/// What is seen through a window: `App.Options.backdrop`.
 pub const Backdrop = core.Backdrop;
+/// Who draws the title bar.
 pub const TitleBarBy = core.TitleBarBy;
+/// What only a Mac has: `App.Options.mac`.
+pub const MacOptions = core.MacOptions;
+/// With the windows of a Mac that are tabs of one: `WindowCommand.tab`.
+pub const TabCommand = core.TabCommand;
+/// The menus at the top of the screen of a Mac: `Ui.set_menus`.
+pub const AppMenus = core.AppMenus;
+pub const AppMenu = core.AppMenu;
+pub const AppMenuItem = core.AppMenuItem;
+/// What the system does when it is chosen in one of them.
+pub const SystemItem = core.SystemItem;
 
 // Entities: what an app is made of.
 

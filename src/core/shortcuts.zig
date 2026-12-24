@@ -3,55 +3,12 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
-const hash = @import("handler.zig").hash;
 const Stroke = stdx.Stroke;
 
-/// One value of one enum. An app has its own actions, and a text field has others.
-pub const Action = struct {
-    /// From the name of the enum.
-    group: u64,
-    value: u16,
-
-    pub fn of(action: anytype) Action {
-        return .{ .group = group_of(@TypeOf(action)), .value = @intCast(@backingInt(action)) };
-    }
-
-    /// Null when it belongs to another enum.
-    pub fn as(action: Action, comptime Actions: type) ?Actions {
-        if (action.group != comptime group_of(Actions)) return null;
-        return std.enums.fromInt(Actions, action.value);
-    }
-};
-
-/// How many values an enum of actions may have. Whoever answers to some of them has one bit for
-/// each.
-pub const actions_max = 64;
-
-pub fn group_of(comptime Actions: type) u64 {
-    comptime check(Actions);
-    return comptime hash(@typeName(Actions));
-}
-
-fn check(comptime Actions: type) void {
-    // Whoever answers to all of them asks this once for each one.
-    @setEvalBranchQuota(1_000 + 8 * actions_max * actions_max);
-    const name = @typeName(Actions);
-    const info = switch (@typeInfo(Actions)) {
-        .@"enum" => |info| info,
-        else => @compileError(name ++ " is not an enum, so it cannot be a list of actions"),
-    };
-    for (info.field_names) |field| {
-        if (@backingInt(@field(Actions, field)) < actions_max) continue;
-        @compileError(name ++ "." ++ field ++ " is number 64 or more, and actions go up to 63");
-    }
-}
-
-pub const Shortcut = struct {
-    stroke: Stroke,
-    /// The key that goes after it, in a shortcut of two.
-    then: ?Stroke = null,
-    action: Action,
-};
+pub const Action = stdx.Action;
+pub const Shortcut = stdx.Shortcut;
+pub const actions_max = stdx.actions_max;
+pub const group_of = stdx.group_of;
 
 /// For example `shortcuts(Action, .{ .{ "ctrl+q", .quit }, .{ "escape", .close } })`. One of two
 /// keys has a space between them: "ctrl+k ctrl+s". All the work is done while compiling.

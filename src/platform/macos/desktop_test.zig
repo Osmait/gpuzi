@@ -364,7 +364,8 @@ const Kept = struct {
 fn wait_for_secret(case: *Case) !stdx.SecretAnswer {
     for (0..2000) |_| {
         const news = case.news() orelse {
-            _ = std.c.usleep(1000);
+            const pause: std.c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
+            _ = std.c.nanosleep(&pause, null);
             continue;
         };
         // What the person prefers may still come.

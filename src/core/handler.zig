@@ -90,12 +90,7 @@ pub fn HandlerOf(comptime T: type) type {
     };
 }
 
-/// FNV-1a, whose results no update of the standard library can change.
-pub fn hash(comptime text: []const u8) u64 {
-    comptime assert(text.len > 0);
-    @setEvalBranchQuota(1_000 + 20 * text.len);
-    return comptime std.hash.Fnv1a_64.hash(text);
-}
+pub const hash = stdx.hash_of_name;
 
 /// What the function called `name` of `T` takes besides the entity and its context. `void` means
 /// nothing. Anything that cannot be a handler does not compile.

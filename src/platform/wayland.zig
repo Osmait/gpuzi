@@ -95,6 +95,8 @@ pub const WaylandWindow = struct {
         /// Zero for no limit.
         size_min: Size = .{ .width = 0, .height = 0 },
         backdrop: stdx.Backdrop = .solid,
+        /// Nothing of it is here.
+        mac: stdx.MacOptions = .{},
     };
 
     /// Another window of the same app, which is always a normal one.
@@ -410,6 +412,10 @@ pub const WaylandWindow = struct {
         const toplevel = surface.toplevel orelse return;
         switch (command) {
             .close, .take_drop, .stay_awake, .ring_bell => unreachable,
+            // Only a Mac has them.
+            .edited, .system_scheme, .system_buttons, .show_symbols, .tab => {},
+            // An app does not know how to come back from there, but the person does.
+            .hide => toplevel.setMinimized(),
             .title => |title| toplevel.setTitle(title),
             .size_min => |size| {
                 // A dialog has the size that it opened with.

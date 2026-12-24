@@ -321,6 +321,24 @@ pub fn Context(comptime T: type) type {
             return .{ .rest = context.inner.told };
         }
 
+        /// The links and the files that the system gave to open, in the function of
+        /// `Ui.hear_links`. A file is a link that starts with `file://`.
+        pub fn told_links(context: *const Self) stdx.Paths {
+            return .{ .rest = context.inner.told };
+        }
+
+        /// What was looked for last. On a Mac every app has the same one, and elsewhere it is only
+        /// of this app. Up to 4,096 bytes. False when it was not kept.
+        pub fn keep_search(context: *Self, bytes: []const u8) bool {
+            const clipboard = context.inner.clipboard orelse return false;
+            return bytes.len > 0 and clipboard.keep_search(clipboard.context, bytes);
+        }
+
+        /// Asks for it, as `ask_paste`, whose answer it also takes the place of.
+        pub fn ask_search(context: *Self, handler: HandlerOf(PasteAnswer)) void {
+            context.inner.ask_paste(.{ .handler = handler, .kind = .search });
+        }
+
         /// Asks for the text that was copied last. `handler` runs later with what became of it,
         /// and the text is in `told()`. Only the last one that asked is answered.
         pub fn ask_paste(context: *Self, handler: HandlerOf(PasteAnswer)) void {
@@ -500,6 +518,26 @@ pub fn Context(comptime T: type) type {
         pub fn show_in_folder(context: *Self, path: []const u8) void {
             const desktop = context.desktop_for("folder to show");
             desktop.show_in_folder(desktop.context, path);
+        }
+
+        /// Among the files that the person opened last, which a Mac shows in the Dock.
+        pub fn add_recent_file(context: *Self, path: []const u8) void {
+            const desktop = context.desktop_for("recent file");
+            desktop.tell_file(desktop.context, .recent, path);
+        }
+
+        /// Shows a file over the window without opening it, as a Mac does with the space bar. An
+        /// empty path closes that. Other desktops do nothing.
+        pub fn preview_file(context: *Self, path: []const u8) void {
+            const desktop = context.desktop_for("preview");
+            desktop.tell_file(desktop.context, .preview, path);
+        }
+
+        /// The file that the window shows, which a Mac lets the person drag from the title bar.
+        /// Empty for none. `ask_window(.{ .edited = true })` says that it is not saved.
+        pub fn tell_document(context: *Self, path: []const u8) void {
+            const desktop = context.desktop_for("document");
+            desktop.tell_file(desktop.context, .document, path);
         }
 
         /// Shows a notice of the desktop. `handler` hears what the person does with it. Pressing
@@ -720,9 +758,11 @@ pub const ClipboardAccess = struct {
     copy: *const fn (*anyopaque, []const u8) bool,
     ask: *const fn (*anyopaque, PasteKind) void,
     drag: *const fn (*anyopaque, stdx.Dragging) bool,
+    /// False when it was not kept.
+    keep_search: *const fn (*anyopaque, []const u8) bool,
 };
 
-pub const PasteKind = enum { text, picture };
+pub const PasteKind = enum { text, picture, search };
 
 const PasteListener = struct { handler: HandlerOf(PasteAnswer), kind: PasteKind };
 
@@ -782,6 +822,7 @@ pub const DesktopAccess = struct {
     open_link: *const fn (*anyopaque, []const u8) void,
     open_file: *const fn (*anyopaque, []const u8) void,
     show_in_folder: *const fn (*anyopaque, []const u8) void,
+    tell_file: *const fn (*anyopaque, stdx.FileWish, []const u8) void,
     show_notice: *const fn (*anyopaque, stdx.Notice, HandlerOf(stdx.NoticeNews)) u32,
     close_notice: *const fn (*anyopaque, u32) void,
 };

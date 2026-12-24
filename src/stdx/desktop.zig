@@ -84,6 +84,16 @@ pub const FilesAnswer = enum(u8) {
 };
 
 /// The paths of an answer, one after another.
+/// What a Mac does with a file that the app names. Other desktops do nothing.
+pub const FileWish = enum {
+    /// Among the last ones that were opened: in the Dock, and in the menu of Apple.
+    recent,
+    /// Seen over the window without opening it. An empty path closes that.
+    preview,
+    /// The one that the window shows. It can be dragged from its title bar. Empty for none.
+    document,
+};
+
 pub const Paths = struct {
     /// Each one ends with a zero, which no path can have inside.
     rest: []const u8,

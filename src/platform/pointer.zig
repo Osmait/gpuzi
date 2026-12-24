@@ -88,7 +88,9 @@ pub const Pointer = struct {
                 // Otherwise the shape over the window would be whatever was there.
                 pointer.entered = enter.serial;
                 const chosen = wayland_shape(pointer.chosen);
-                if (pointer.shape) |shape| shape.setShape(enter.serial, chosen);
+                if (chosen) |some| {
+                    if (pointer.shape) |shape| shape.setShape(enter.serial, some);
+                } else pointer.hide(enter.serial);
                 pointer.offset = Popups.offset_of(pointer.popups, enter.surface);
                 const point = pointer.point_of(enter.surface_x, enter.surface_y);
                 const window = window_of(pointer.windows, enter.surface);
@@ -185,7 +187,13 @@ pub const Pointer = struct {
         if (pointer.chosen == wanted) return;
         pointer.chosen = wanted;
         const serial = pointer.entered orelse return;
-        if (pointer.shape) |shape| shape.setShape(serial, wayland_shape(wanted));
+        const known = wayland_shape(wanted) orelse return pointer.hide(serial);
+        if (pointer.shape) |shape| shape.setShape(serial, known);
+    }
+
+    fn hide(pointer: *Pointer, serial: u32) void {
+        const object = pointer.pointer orelse return;
+        object.setCursor(serial, null, 0, 0);
     }
 
     /// Of the window that the pointer is in.
@@ -218,8 +226,10 @@ fn length_of(value: wl.Fixed) f32 {
     return @floatCast(value.toDouble());
 }
 
-fn wayland_shape(shape: stdx.PointerShape) wp.CursorShapeDeviceV1.Shape {
+/// Null for none, which is said in another way.
+fn wayland_shape(shape: stdx.PointerShape) ?wp.CursorShapeDeviceV1.Shape {
     return switch (shape) {
+        .none => null,
         inline else => |each| @field(wp.CursorShapeDeviceV1.Shape, @tagName(each)),
     };
 }

@@ -14,6 +14,8 @@ const InputMethod = @import("input_method.zig").InputMethod;
 const Layer = @import("../layer.zig").Layer;
 const MacClipboard = @import("clipboard.zig").MacClipboard;
 const MacDrag = @import("drag.zig").MacDrag;
+const MacMenus = @import("app_menu.zig").MacMenus;
+const MacPreview = @import("preview.zig").MacPreview;
 const MacSurroundings = @import("surroundings.zig").MacSurroundings;
 const Patience = @import("../sources.zig").Patience;
 const PopupBox = @import("../popups.zig").Box;
@@ -24,6 +26,7 @@ const Surface = @import("surface.zig").Surface;
 const TitleBar = @import("title_bar.zig").TitleBar;
 const Watcher = @import("run_loop.zig").Watcher;
 const Writing = @import("../writing.zig").Writing;
+const menu_action_of = @import("app_menu.zig").action_of;
 const cursor_of = @import("surface.zig").cursor_of;
 const now_ns = @import("../clock.zig").now_ns;
 const windows_max = @import("../event.zig").windows_max;
@@ -36,6 +39,8 @@ const assert = stdx.assert;
 const events_per_wait_max = 256;
 /// A real app, with its icon in the Dock and its menu.
 const policy_regular: isize = 0;
+/// Without an icon in the Dock and without menus.
+const policy_accessory: isize = 1;
 const any_event = std.math.maxInt(usize);
 /// The type of an event that only ends the wait.
 const type_of_wake: usize = 15;
@@ -70,6 +75,11 @@ pub const MacWindow = struct {
     /// What a title bar of the app asks of the system.
     title_bar: TitleBar = .{},
     around: MacSurroundings = .{},
+    menus: MacMenus = .{},
+    preview: MacPreview = .{},
+    /// Null while no app says what is in its windows.
+    hearing: ?stdx.Hearing = null,
+    options: stdx.MacOptions = .{},
     /// The shape over what is under the pointer now.
     shape: stdx.PointerShape = .default,
     busy: ?Busy = null,
@@ -95,6 +105,7 @@ pub const MacWindow = struct {
         title_bar: stdx.TitleBarBy = .desktop,
         size_min: Size = .{ .width = 0, .height = 0 },
         backdrop: stdx.Backdrop = .solid,
+        mac: stdx.MacOptions = .{},
     };
 
     pub const WindowOptions = struct {
@@ -121,6 +132,7 @@ pub const MacWindow = struct {
             .application = application,
             .queue = queue,
             .input_method = .{ .queue = queue },
+            .options = options.mac,
         };
         repeat_held_keys();
         if (options.clipboard) |memory| {
@@ -134,7 +146,8 @@ pub const MacWindow = struct {
             }
         }
         errdefer window.deinit();
-        _ = send(objc.Bool, application, "setActivationPolicy:", .{policy_regular});
+        const policy = if (options.mac.in_dock) policy_regular else policy_accessory;
+        _ = send(objc.Bool, application, "setActivationPolicy:", .{policy});
         window.delegate = create_delegate(window);
         send(void, application, "setDelegate:", .{window.delegate});
         add_menu(application, options.title);
@@ -176,6 +189,8 @@ pub const MacWindow = struct {
         if (window.has_watcher) window.watcher.deinit();
         if (window.drag) |*drag| drag.deinit();
         window.around.deinit();
+        window.menus.deinit();
+        window.preview.deinit();
         window.answer_quit();
         send(void, window.application, "setDelegate:", .{@as(Id, null)});
         if (window.delegate) |delegate| {
@@ -397,6 +412,13 @@ pub const MacWindow = struct {
         send(void, cursor_of(window.shape), "set", .{});
     }
 
+    /// Instead of the ones that were there.
+    pub fn set_menus(window: *MacWindow, asked: stdx.AppMenusAsked) void {
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        window.menus.set(window.delegate, asked);
+    }
+
     /// The word is of Wayland. A Mac asks for none.
     pub fn raise(window: *MacWindow, which: WindowIndex, _: [:0]const u8) void {
         const surface = if (window.surfaces[which.index()]) |*some| some else return;
@@ -444,7 +466,7 @@ fn is_press(kind: usize) bool {
     return kind == left or kind == right or kind == other;
 }
 
-fn create_delegate(window: *MacWindow) Id {
+pub fn create_delegate(window: *MacWindow) Id {
     const class = objc.define("GpuziDelegate", "NSObject", &.{
         .{
             .name = "applicationShouldTerminate:",
@@ -456,10 +478,50 @@ fn create_delegate(window: *MacWindow) Id {
             .types = "v@:@@",
             .function = @ptrCast(&on_quit),
         },
+        .{ .name = "gpuziMenu:", .types = "v@:@", .function = @ptrCast(&on_menu) },
+        .{ .name = "gpuziSystem:", .types = "v@:@", .function = @ptrCast(&on_system_item) },
+        .{ .name = "validateMenuItem:", .types = "B@:@", .function = @ptrCast(&can_choose) },
+        .{ .name = "applicationDockMenu:", .types = "@@:@", .function = @ptrCast(&dock_menu) },
+        .{ .name = "application:openURLs:", .types = "v@:@@", .function = @ptrCast(&on_links) },
     });
     const delegate = send(Id, send(Id, class, "alloc", .{}), "init", .{});
     objc.set_owner(delegate, window);
     return delegate;
+}
+
+fn on_menu(delegate: Id, _: objc.Selector, item: Id) callconv(.c) void {
+    const window = objc.owner_of(MacWindow, delegate) orelse return;
+    window.around.around.set_menu(menu_action_of(item) orelse return);
+    post_wake(window.application);
+}
+
+fn on_system_item(_: Id, _: objc.Selector, item: Id) callconv(.c) void {
+    @import("app_menu.zig").do_system(item);
+}
+
+fn can_choose(delegate: Id, _: objc.Selector, item: Id) callconv(.c) objc.Bool {
+    const window = objc.owner_of(MacWindow, delegate) orelse return objc.bool_of(false);
+    return objc.bool_of(window.menus.can_do(item));
+}
+
+fn dock_menu(delegate: Id, _: objc.Selector, _: Id) callconv(.c) Id {
+    const window = objc.owner_of(MacWindow, delegate) orelse return null;
+    return window.menus.dock;
+}
+
+/// Also the files that are opened with the app, or let go over its icon.
+fn on_links(delegate: Id, _: objc.Selector, _: Id, urls: Id) callconv(.c) void {
+    const window = objc.owner_of(MacWindow, delegate) orelse return;
+    for (0..send(usize, urls, "count", .{})) |index| {
+        const url = send(Id, urls, "objectAtIndex:", .{index});
+        const link = objc.bytes_of(send(Id, url, "absoluteString", .{}));
+        window.around.around.add_link(link);
+    }
+    post_wake(window.application);
+}
+
+pub fn shared_application() Id {
+    return send(Id, objc.class("NSApplication"), "sharedApplication", .{});
 }
 
 /// The system would show accents to choose from over a key that is held, and then put one in the
@@ -519,6 +581,9 @@ fn add_menu(application: Id, title: [*:0]const u8) void {
 }
 
 test {
+    _ = @import("app_menu.zig");
+    _ = @import("preview.zig");
+    _ = @import("mac_only_test.zig");
     _ = @import("input_method.zig");
     _ = @import("input_method_test.zig");
     _ = @import("popups.zig");

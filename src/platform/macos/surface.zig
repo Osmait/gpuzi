@@ -43,6 +43,9 @@ const position_right: usize = 1 << 3;
 /// A step of a wheel that says lines and not lengths, in units of the app.
 const wheel_line = 16;
 
+extern const NSAppearanceNameAqua: Id;
+extern const NSAppearanceNameDarkAqua: Id;
+
 const style_titled = 1 << 0;
 const style_closable = 1 << 1;
 const style_minimizable = 1 << 2;
@@ -57,6 +60,7 @@ const effect_active: c_long = 1;
 const follows_both_sizes: c_ulong = 2 | 16;
 /// Of the three buttons, from the left.
 const button_close: usize = 0;
+const button_minimize: usize = 1;
 const button_zoom: usize = 2;
 const backing_buffered: usize = 2;
 const no_animation: isize = 2;
@@ -95,6 +99,8 @@ pub const Surface = struct {
     /// While the screen may not go dark: what the system gave for it.
     awake: Id = null,
     press_view: Id = null,
+    /// Where the app wants the first of the three buttons, from the corner of the window.
+    buttons_at: ?[2]f64 = null,
     /// The last press was the second one of a double press, and nobody used it yet.
     is_double: bool = false,
 
@@ -120,7 +126,11 @@ pub const Surface = struct {
         }) orelse return error.WindowRefused;
         send(void, surface.object, "setReleasedWhenClosed:", .{objc.bool_of(false)});
         send(void, surface.object, "setAnimationBehavior:", .{no_animation});
-        send(void, surface.object, "setTabbingMode:", .{no_tabs});
+        if (owner.options.tabs) {
+            // Windows with the same name may be together.
+            const group = objc.string(options.app_id);
+            send(void, surface.object, "setTabbingIdentifier:", .{group});
+        } else send(void, surface.object, "setTabbingMode:", .{no_tabs});
         send(void, surface.object, "setTitle:", .{objc.string(options.title)});
         if (options.title_bar == .app) {
             send(void, surface.object, "setTitlebarAppearsTransparent:", .{objc.bool_of(true)});
@@ -234,14 +244,18 @@ pub const Surface = struct {
         // Below the bar of the system, though all of the window is of the app.
         const free = send(objc.Rect, surface.object, "contentLayoutRect", .{}).size;
         const width = last.origin.x + last.size.width + first.origin.x;
+        const height = if (surface.buttons_at != null)
+            2 * first.origin.y + first.size.height
+        else
+            whole.height - free.height;
         return .{
             .width = @intFromFloat(@ceil(std.math.clamp(width, 0, whole.width))),
-            .height = @intFromFloat(@ceil(std.math.clamp(whole.height - free.height, 0, 1_000))),
+            .height = @intFromFloat(@ceil(std.math.clamp(height, 0, 1_000))),
         };
     }
 
     /// In the view.
-    fn frame_of_button(surface: *const Surface, which: usize) ?objc.Rect {
+    pub fn frame_of_button(surface: *const Surface, which: usize) ?objc.Rect {
         const button = send(Id, surface.object, "standardWindowButton:", .{which}) orelse
             return null;
         const inside = send(objc.Rect, button, "bounds", .{});
@@ -250,6 +264,7 @@ pub const Surface = struct {
 
     /// False when the app already knows it.
     fn tell_geometry(surface: *Surface) bool {
+        surface.place_buttons();
         const now = surface.geometry();
         if (surface.told) |told| if (std.meta.eql(told, now)) return false;
         surface.told = now;
@@ -308,6 +323,78 @@ pub const Surface = struct {
             .stay_awake => |is_on| surface.stay_awake(is_on),
             .ring_bell => NSBeep(),
             .take_drop => |kind| if (surface.owner.drag) |*drag| drag.accept(surface.index, kind),
+            .edited, .system_scheme, .system_buttons, .show_symbols, .tab, .hide => {
+                surface.control_mac(command);
+            },
+        }
+    }
+
+    /// What no other desktop has.
+    fn control_mac(surface: *Surface, command: stdx.WindowCommand) void {
+        const object = surface.object;
+        const application = surface.owner.application;
+        const nobody: Id = null;
+        switch (command) {
+            .edited => |is_so| send(void, object, "setDocumentEdited:", .{objc.bool_of(is_so)}),
+            .system_scheme => |scheme| {
+                const wanted: Id = switch (scheme) {
+                    .unknown => null,
+                    .light => NSAppearanceNameAqua,
+                    .dark => NSAppearanceNameDarkAqua,
+                };
+                const kind = objc.class("NSAppearance");
+                const appearance: Id = if (wanted) |some|
+                    send(Id, kind, "appearanceNamed:", .{some})
+                else
+                    null;
+                send(void, object, "setAppearance:", .{appearance});
+            },
+            .system_buttons => |place| {
+                if (surface.title_bar != .app) return;
+                surface.buttons_at = .{ @floatFromInt(place[0]), @floatFromInt(place[1]) };
+                if (surface.tell_geometry()) surface.owner.arrived();
+            },
+            .show_symbols => send(void, application, "orderFrontCharacterPalette:", .{nobody}),
+            .hide => send(void, application, "hide:", .{nobody}),
+            .tab => |tab| switch (tab) {
+                inline else => |each| send(void, object, switch (each) {
+                    .next => "selectNextTab:",
+                    .previous => "selectPreviousTab:",
+                    .merge => "mergeAllWindows:",
+                    .separate => "moveTabToNewWindow:",
+                    .show_all => "toggleTabOverview:",
+                    .toggle_bar => "toggleTabBar:",
+                }, .{nobody}),
+            },
+            else => unreachable,
+        }
+    }
+
+    /// The system puts them back each time that the size changes, in a bar as tall as its own.
+    fn place_buttons(surface: *const Surface) void {
+        const place = surface.buttons_at orelse return;
+        const object = surface.object;
+        if (send(usize, object, "styleMask", .{}) & style_full_screen != 0) return;
+        const first = send(Id, object, "standardWindowButton:", .{button_close}) orelse return;
+        const next = send(Id, object, "standardWindowButton:", .{button_minimize}) orelse return;
+        const bar = send(Id, first, "superview", .{});
+        const around = send(Id, bar, "superview", .{}) orelse return;
+        const size = send(objc.Rect, first, "frame", .{});
+        const step = send(objc.Rect, next, "frame", .{}).origin.x - size.origin.x;
+        // Otherwise the ones that are under it would be seen and not pressed.
+        const whole = send(objc.Rect, object, "frame", .{}).size;
+        const height = 2 * place[1] + size.size.height;
+        send(void, around, "setFrame:", .{@as(objc.Rect, .{
+            .origin = .{ .x = 0, .y = whole.height - height },
+            .size = .{ .width = whole.width, .height = height },
+        })});
+        const inside = send(objc.Rect, bar, "bounds", .{}).size;
+        for ([_]usize{ button_close, button_minimize, button_zoom }, 0..) |which, index| {
+            const button = send(Id, object, "standardWindowButton:", .{which}) orelse continue;
+            send(void, button, "setFrameOrigin:", .{@as(objc.Point, .{
+                .x = place[0] + step * @as(f64, @floatFromInt(index)),
+                .y = inside.height - place[1] - size.size.height,
+            })});
         }
     }
 
@@ -653,7 +740,21 @@ pub fn cursor_of(shape: stdx.PointerShape) Id {
         .ns_resize, .row_resize => send(Id, cursors, "resizeUpDownCursor", .{}),
         .nesw_resize => corner_cursor(position_top | position_right),
         .nwse_resize => corner_cursor(position_top | position_left),
+        .none => empty_cursor(),
     };
+}
+
+/// The system can also hide it, but then it stays so over other programs.
+fn empty_cursor() Id {
+    const area: objc.Size = .{ .width = 1, .height = 1 };
+    const nothing = send(Id, objc.class("NSImage"), "alloc", .{});
+    const image = send(Id, nothing, "initWithSize:", .{area});
+    defer objc.release(image);
+    const cursor = send(Id, objc.class("NSCursor"), "alloc", .{});
+    const made = send(Id, cursor, "initWithImage:hotSpot:", .{
+        image, @as(objc.Point, .{ .x = 0, .y = 0 }),
+    });
+    return send(Id, made, "autorelease", .{});
 }
 
 /// Public since macOS 15. An older one shows the arrow.
@@ -710,6 +811,43 @@ fn view_class() objc.Class {
         .{ .name = "keyDown:", .types = on_event, .function = @ptrCast(&on_key_down) },
         .{ .name = "keyUp:", .types = on_event, .function = @ptrCast(&on_key_up) },
         .{ .name = "flagsChanged:", .types = on_event, .function = @ptrCast(&on_flags) },
+        .{ .name = "accessibilityChildren", .types = "@@:", .function = @ptrCast(&heard_inside) },
+        .{
+            .name = "accessibilityFocusedUIElement",
+            .types = "@@:",
+            .function = @ptrCast(&heard_focus),
+        },
+        .{
+            .name = "accessibilityHitTest:",
+            .types = "@@:{CGPoint=dd}",
+            .function = @ptrCast(&heard_at),
+        },
+        .{ .name = "gpuziPreview:", .types = on_event, .function = @ptrCast(&on_preview) },
+        .{
+            .name = "acceptsPreviewPanelControl:",
+            .types = "B@:@",
+            .function = @ptrCast(&wants_preview),
+        },
+        .{
+            .name = "beginPreviewPanelControl:",
+            .types = on_event,
+            .function = @ptrCast(&on_preview_start),
+        },
+        .{
+            .name = "endPreviewPanelControl:",
+            .types = on_event,
+            .function = @ptrCast(&on_preview_end),
+        },
+        .{
+            .name = "numberOfPreviewItemsInPreviewPanel:",
+            .types = "q@:@",
+            .function = @ptrCast(&count_previews),
+        },
+        .{
+            .name = "previewPanel:previewItemAtIndex:",
+            .types = "@@:@q",
+            .function = @ptrCast(&preview_at),
+        },
         .{ .name = "gpuziTick:", .types = on_event, .function = @ptrCast(&on_tick) },
         .{ .name = "windowShouldClose:", .types = "B@:@", .function = @ptrCast(&on_close) },
         .{ .name = "windowDidResize:", .types = on_event, .function = @ptrCast(&on_size) },
@@ -754,6 +892,57 @@ fn says_no(_: Id, _: Selector) callconv(.c) objc.Bool {
 
 fn says_yes_to(_: Id, _: Selector, _: Id) callconv(.c) objc.Bool {
     return objc.bool_of(true);
+}
+
+fn heard_inside(view: Id, _: Selector) callconv(.c) Id {
+    const surface = surface_of(view) orelse return null;
+    const hearing = surface.owner.hearing orelse return null;
+    return hearing.children(hearing.context, surface.index, view);
+}
+
+fn heard_focus(view: Id, _: Selector) callconv(.c) Id {
+    const surface = surface_of(view) orelse return null;
+    const hearing = surface.owner.hearing orelse return null;
+    return hearing.focused(hearing.context, surface.index, view);
+}
+
+fn heard_at(view: Id, _: Selector, place: objc.Point) callconv(.c) Id {
+    const surface = surface_of(view) orelse return null;
+    const hearing = surface.owner.hearing orelse return null;
+    const in_window = send(objc.Point, surface.object, "convertPointFromScreen:", .{place});
+    const nobody: Id = null;
+    const inside = send(objc.Point, view, "convertPoint:fromView:", .{ in_window, nobody });
+    return hearing.at(hearing.context, surface.index, view, inside);
+}
+
+/// From `MacDesktop`, which knows the window and not who has it.
+fn on_preview(view: Id, _: Selector, url: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.owner.preview.show(url);
+}
+
+fn wants_preview(view: Id, _: Selector, _: Id) callconv(.c) objc.Bool {
+    const surface = surface_of(view) orelse return objc.bool_of(false);
+    return objc.bool_of(surface.owner.preview.url != null);
+}
+
+fn on_preview_start(view: Id, _: Selector, panel: Id) callconv(.c) void {
+    send(void, panel, "setDataSource:", .{view});
+}
+
+/// Also when the person closes it.
+fn on_preview_end(view: Id, _: Selector, panel: Id) callconv(.c) void {
+    send(void, panel, "setDataSource:", .{@as(Id, null)});
+    if (surface_of(view)) |surface| surface.owner.preview.set(null);
+}
+
+fn count_previews(view: Id, _: Selector, _: Id) callconv(.c) isize {
+    const surface = surface_of(view) orelse return 0;
+    return @intFromBool(surface.owner.preview.url != null);
+}
+
+fn preview_at(view: Id, _: Selector, _: Id, _: isize) callconv(.c) Id {
+    const surface = surface_of(view) orelse return null;
+    return surface.owner.preview.url;
 }
 
 fn on_left_down(view: Id, _: Selector, event: Id) callconv(.c) void {

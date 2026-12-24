@@ -53,6 +53,8 @@ pub const HeadlessApp = struct {
     command_titles: [commands_max]stdx.WindowTitle = undefined,
     command_count: u32 = 0,
 
+    /// What a Mac would show, for a test that looks at it or asks what can be chosen now.
+    menus: ?stdx.AppMenusAsked = null,
     /// The last window that was brought to the front, with the word of the desktop.
     raised: ?Raised = null,
 
@@ -168,6 +170,11 @@ pub const HeadlessApp = struct {
             fn raise(context: *anyopaque, which: WindowIndex, word: [:0]const u8) void {
                 const driver: *Self = @ptrCast(@alignCast(context));
                 driver.app.raised = .{ .window = which, .word = word };
+            }
+
+            fn set_menus(context: *anyopaque, asked: stdx.AppMenusAsked) void {
+                const driver: *Self = @ptrCast(@alignCast(context));
+                driver.app.menus = asked;
             }
 
             /// As a desktop that does everything that it is asked for.
@@ -349,6 +356,7 @@ pub const HeadlessApp = struct {
             .control = &Driver(Window).control,
             .raise = &Driver(Window).raise,
             .name = &Driver(Window).name,
+            .set_menus = &Driver(Window).set_menus,
         });
         try loop.run(view);
         for (&app.others, loop.parts[1..]) |*other, part| if (other.*) |*some| {

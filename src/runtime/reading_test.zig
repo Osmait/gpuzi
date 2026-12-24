@@ -13,7 +13,7 @@ const expect_equal = std.testing.expectEqual;
 
 const theme: elements.Theme = .{ .text = .{ .size = 10, .line_height = 1 } };
 
-const Page = struct {
+pub const Page = struct {
     const Context = core.Context(Page);
 
     state: struct {
@@ -71,13 +71,13 @@ const Page = struct {
     }
 };
 
-const Case = struct {
+pub const Case = struct {
     ui: Ui,
     app: HeadlessApp,
     page: core.Entity(Page),
     letters: *core.PlainText,
 
-    fn init() !Case {
+    pub fn init() !Case {
         const allocator = std.testing.allocator;
         var ui: Ui = try .init(allocator, .{
             .entities = &.{
@@ -145,14 +145,14 @@ const Case = struct {
         return store.create(elements.TextField, try .init(std.testing.allocator, options));
     }
 
-    fn deinit(case: *Case) void {
+    pub fn deinit(case: *Case) void {
         const allocator = std.testing.allocator;
         case.app.deinit(allocator);
         case.ui.deinit(allocator);
         allocator.destroy(case.letters);
     }
 
-    fn run(case: *Case, events: []const platform.Input) !void {
+    pub fn run(case: *Case, events: []const platform.Input) !void {
         var script: [64]platform.Moment = undefined;
         const start_ns = case.app.queue.time_last_ns + std.time.ns_per_s;
         for (&script, 1..) |*moment, number| {

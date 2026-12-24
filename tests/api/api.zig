@@ -56,6 +56,7 @@ const hidden = [_]struct { type, []const []const u8 }{
     .{ gpuzi.GlyphLimits, &.{"side"} },
     // With the queue of the platform, which has no promise.
     .{ gpuzi.low.View, &.{"speak"} },
+    .{ gpuzi.low.Opener, &.{ "set_menus", "hear", "ask" } },
     .{ gpuzi.low.Glyphs, std.meta.declarations(gpuzi.low.Glyphs) },
     .{ gpuzi.low.Sources, &.{"wanted"} },
     .{ gpuzi.low.Clipboard, &.{"none"} },

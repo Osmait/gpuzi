@@ -331,23 +331,43 @@ pub const Answers = struct {
         };
         const reading = &of.seen.reading;
         const access = reading.access(of.thing);
-        if (access.row) |row| {
-            var digits: [16]u8 = undefined;
-            for ([_][]const u8{ "posinset", "setsize" }, [_]u64{
-                @as(u64, row.index) + 1,
-                row.count,
-            }) |name, number| put_attribute(
-                values,
-                name,
-                std.fmt.bufPrint(&digits, "{d}", .{number}) catch unreachable,
-            );
-        }
+        put_places(values, &access);
+        const said = if (access.value) |value| value.text else "";
         if (access.role == .combo_box) {
             var room: [text_max]u8 = undefined;
             put_attribute(values, "valuetext", reading.texts(of.thing, &room));
-        }
+        } else if (said.len > 0) put_attribute(values, "valuetext", said);
+        if (access.shortcut.len > 0) put_attribute(values, "keyshortcuts", access.shortcut);
         const hint = reading.hint(of.thing);
         if (hint.len > 0) put_attribute(values, "placeholder-text", hint);
+        // `News` tells each change, and this says how it is meant.
+        switch (access.role) {
+            .alert => put_attribute(values, "live", "assertive"),
+            .status => put_attribute(values, "live", "polite"),
+            else => {},
+        }
+    }
+
+    /// People count from 1.
+    fn put_places(values: *Writer, access: *const core.Access) void {
+        if (access.row) |row| {
+            put_count(values, "posinset", @as(u64, row.index) + 1);
+            put_count(values, "setsize", row.count);
+        }
+        if (access.cell) |cell| {
+            put_count(values, "rowindex", @as(u64, cell.row) + 1);
+            put_count(values, "colindex", @as(u64, cell.column) + 1);
+        }
+        if (access.cells) |cells| {
+            put_count(values, "rowcount", cells.rows);
+            put_count(values, "colcount", cells.columns);
+        }
+        if (access.level > 0) put_count(values, "level", access.level);
+    }
+
+    fn put_count(values: *Writer, name: []const u8, number: u64) void {
+        var digits: [20]u8 = undefined;
+        put_attribute(values, name, std.fmt.bufPrint(&digits, "{d}", .{number}) catch unreachable);
     }
 
     fn put_attribute(values: *Writer, name: []const u8, value: []const u8) void {
@@ -417,6 +437,9 @@ pub const Answers = struct {
         const name = arguments.string() catch return error.InvalidArgs;
         const property = property_of(interface, name) orelse return error.UnknownProperty;
         if (method == .Set) {
+            if (property == .Value and property.Value == .CurrentValue) {
+                return answers.answer_set(&message.head, &arguments, found.thing);
+            }
             // Nothing else is written from outside.
             const is_id = property == .Application and property.Application == .Id;
             if (!is_id) return error.NotSupported;
@@ -428,6 +451,22 @@ pub const Answers = struct {
         }
         var draft = answers.bus.reply(&message.head, "v");
         answers.put_property(&draft.values, found, property);
+        _ = try draft.send();
+    }
+
+    fn answer_set(
+        answers: *Answers,
+        head: *const platform.BusHead,
+        arguments: *platform.BusReader,
+        of: Of,
+    ) Error!void {
+        const value = of.seen.reading.access(of.thing).value.?;
+        if (value.on_set == null) return error.NotSupported;
+        var held = arguments.open(.variant) catch return error.InvalidArgs;
+        const wanted: f32 = @floatCast(held.number(f64) catch return error.InvalidArgs);
+        answers.ask(of, .value, .{ .start = 0, .end = 0 });
+        answers.asked.?.value = wanted;
+        var draft = answers.bus.reply(head, "");
         _ = try draft.send();
     }
 
@@ -491,9 +530,9 @@ pub const Answers = struct {
                     .version => put_number(values, u32, 1),
                     .MinimumValue => put_number(values, f64, value.min),
                     .MaximumValue => put_number(values, f64, value.max),
-                    .MinimumIncrement => put_number(values, f64, 0),
+                    .MinimumIncrement => put_number(values, f64, value.step),
                     .CurrentValue => put_number(values, f64, value.now),
-                    .Text => put_text(values, ""),
+                    .Text => put_text(values, value.text),
                 }
             },
         }
@@ -519,7 +558,15 @@ pub const Answers = struct {
                 answers.put_parent(values, found);
             },
             .ChildCount => put_number(values, i32, answers.count_inside(found)),
-            .Description, .Locale, .AccessibleId, .HelpText => put_text(values, ""),
+            .Description, .AccessibleId => {
+                const access: ?core.Access = switch (found) {
+                    .app => null,
+                    .thing => |of| of.seen.reading.access(of.thing),
+                };
+                const some = access orelse return put_text(values, "");
+                put_text(values, if (name == .Description) some.description else some.id);
+            },
+            .Locale, .HelpText => put_text(values, ""),
         }
     }
 

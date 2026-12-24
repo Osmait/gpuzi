@@ -66,6 +66,7 @@ pub fn role_number(role: core.Role, is_private: bool) u32 {
         .switch_ => 130,
         .radio_button => 44,
         .slider => 51,
+        .number_field => 52,
         .progress_bar => 42,
         .combo_box => 11,
         .text_field, .text_area => if (is_private) 40 else 79,
@@ -73,12 +74,21 @@ pub fn role_number(role: core.Role, is_private: bool) u32 {
         .menu_item_check => 8,
         .tab => 37,
         .list_item => 32,
+        .tree_item => 91,
+        .cell => 56,
+        .column_header => 57,
+        .row_header => 58,
         .separator => 50,
         .tooltip => 64,
+        .alert => 2,
+        .status => 54,
         .window => 23,
         .group => 39,
         .radio_group => 99,
         .list => 98,
+        .tree => 65,
+        .table => 55,
+        .table_row => 90,
         .menu => 33,
         .tab_list => 38,
         .tool_bar => 63,
@@ -101,6 +111,7 @@ pub fn role_name(role: core.Role) []const u8 {
 /// The number of each one is its bit.
 pub const State = enum(u6) {
     active = 1,
+    busy = 3,
     checked = 4,
     collapsed = 5,
     editable = 7,
@@ -109,8 +120,10 @@ pub const State = enum(u6) {
     expanded = 10,
     focusable = 11,
     focused = 12,
+    horizontal = 14,
     modal = 16,
     multi_line = 17,
+    multiselectable = 18,
     selectable = 22,
     selected = 23,
     sensitive = 24,
@@ -118,8 +131,13 @@ pub const State = enum(u6) {
     single_line = 26,
     /// Nobody is told of what changes away from the focus, so nobody has to remember any of it.
     transient = 28,
+    vertical = 29,
     visible = 30,
+    indeterminate = 32,
+    required = 33,
+    invalid_entry = 36,
     checkable = 41,
+    read_only = 43,
 };
 
 pub const States = struct {
@@ -151,11 +169,21 @@ pub fn states_of(access: *const core.Access, is_attended: bool) States {
     states.set(.expanded, is.can_open and is.is_open);
     states.set(.collapsed, is.can_open and !is.is_open);
     states.set(.selected, is.is_chosen);
+    states.set(.indeterminate, is.is_mixed);
+    states.set(.busy, is.is_busy);
+    states.set(.required, is.is_required);
+    states.set(.invalid_entry, is.is_wrong);
+    states.set(.read_only, is.is_read_only);
+    states.set(.multiselectable, is.is_multiple);
+    states.set(.horizontal, access.orientation == .horizontal);
+    states.set(.vertical, access.orientation == .vertical);
     switch (access.role) {
         .check_box, .switch_, .radio_button, .menu_item_check => states.set(.checkable, true),
-        .list_item, .tab, .menu_item => states.set(.selectable, true),
+        .list_item, .tree_item, .table_row, .tab, .menu_item => states.set(.selectable, true),
+        .cell => states.set(.selectable, is.is_chosen),
+        .number_field => states.set(.editable, !is.is_disabled and !is.is_read_only),
         .text_field, .text_area => {
-            states.set(.editable, !is.is_disabled);
+            states.set(.editable, !is.is_disabled and !is.is_read_only);
             states.set(.multi_line, access.role == .text_area);
             states.set(.single_line, access.role == .text_field);
         },

@@ -74,6 +74,8 @@ pub const WaylandClipboard = struct {
     reading: ?struct { from: Selection, text: Reading, place: PollList.Place = undefined } = null,
     sendings: [sendings_max]?ActiveSending = @splat(null),
     drag: WaylandDrag,
+    /// What the app looked for last, which no other program hears.
+    searched: Kept = .{},
 
     /// Why something leaves. When it changes, the last one stops.
     const Reason = enum { clipboard, primary, drag };
@@ -157,8 +159,13 @@ pub const WaylandClipboard = struct {
         bytes: []const u8,
     ) Clipboard.WriteError!void {
         const clipboard: *WaylandClipboard = @ptrCast(@alignCast(context));
+        if (to == .search) {
+            clipboard.searched = try clipboard.memory.keep(to, kind, bytes);
+            return;
+        }
         const serial = clipboard.seat.serial orelse return error.NotAvailable;
         switch (to) {
+            .search => unreachable,
             inline else => |which| {
                 const exchange = clipboard.exchange_of(which) orelse return error.NotAvailable;
                 if (bytes.len > clipboard.memory.limits.of(kind)) return error.TooLong;
@@ -177,6 +184,7 @@ pub const WaylandClipboard = struct {
         // Its text is in the memory that another one would need.
         if (clipboard.reading != null or clipboard.queue.has_answer()) return false;
         const result = switch (from) {
+            .search => clipboard.memory.arrive(clipboard.searched, kind),
             inline else => |which| clipboard.ask(which, kind),
         };
         if (result) |known| clipboard.answer(from, kind, known);
@@ -222,6 +230,7 @@ pub const WaylandClipboard = struct {
         return switch (which) {
             .clipboard => if (clipboard.copied) |*exchange| exchange else null,
             .primary => if (clipboard.selected) |*exchange| exchange else null,
+            .search => comptime unreachable,
         };
     }
 
@@ -229,6 +238,7 @@ pub const WaylandClipboard = struct {
         return switch (selection) {
             .clipboard => .clipboard,
             .primary => .primary,
+            .search => unreachable,
         };
     }
 

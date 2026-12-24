@@ -1869,7 +1869,7 @@ pub const Frame = struct {
     }
 
     /// Whether the element with the focus takes what is written.
-    fn is_writing(frame: *const Frame) bool {
+    pub fn is_writing(frame: *const Frame) bool {
         const stops = frame.stops_shown();
         const index = frame.focus.index_in(stops) orelse return false;
         return stops[index].on_text != null;

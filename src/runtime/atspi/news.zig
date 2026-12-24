@@ -6,6 +6,7 @@ const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
 const stdx = @import("stdx");
+const Alerts = @import("../alerts.zig").Alerts;
 const answers_zig = @import("answers.zig");
 const names = @import("names.zig");
 const WindowIndex = stdx.WindowIndex;
@@ -24,6 +25,7 @@ pub const News = struct {
     open: [windows_max]bool = @splat(false),
     active: ?WindowIndex = null,
     at: ?At = null,
+    alerts: Alerts = .{},
 
     /// Longer texts are not compared. Each letter would cost as much as all of them.
     pub const kept_max = 16 << 10;
@@ -79,11 +81,31 @@ pub const News = struct {
         const window = answers.active orelse return;
         const seen = &(answers.windows[window.index()] orelse return);
         const reading = &seen.reading;
+        news.tell_alerts(answers, window, reading);
         const thing = reading.attention() orelse {
             news.at = null;
             return;
         };
         news.tell_thing(answers, window, seen, thing);
+    }
+
+    fn tell_alerts(
+        news: *News,
+        answers: *const Answers,
+        window: WindowIndex,
+        reading: *const core.Reading,
+    ) void {
+        const polite = 1;
+        const assertive = 2;
+        var rooms: [2][Alerts.text_max]u8 = undefined;
+        var found: [2]Alerts.Alert = undefined;
+        for (news.alerts.news(reading, window, &rooms, &found)) |*alert| {
+            const object: names.Object = .{ .thing = .{ .window = window, .thing = alert.thing } };
+            send(answers, object, .Object, "Announcement", .{
+                .first = if (alert.is_urgent) assertive else polite,
+                .about = .{ .text = alert.text },
+            });
+        }
     }
 
     fn tell_active(answers: *const Answers, window: WindowIndex, is_active: bool) void {
@@ -162,7 +184,10 @@ pub const News = struct {
         now: *const At,
         name: []const u8,
     ) void {
-        for ([_]names.State{ .checked, .expanded, .selected, .sensitive }) |state| {
+        for ([_]names.State{
+            .checked,       .expanded, .selected, .sensitive,
+            .indeterminate, .busy,     .required, .invalid_entry,
+        }) |state| {
             const is_set = now.states.has(state);
             if (is_set == before.states.has(state)) continue;
             tell_state(answers, object, @tagName(state), is_set);

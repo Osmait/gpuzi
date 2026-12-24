@@ -334,3 +334,79 @@ desktop says: a color in its bar, or an icon that jumps.
 
 `context.ask_window(.{ .stay_awake = true })` keeps the screen from going dark while nobody touches anything,
 for a video or a page that is read from far away. Say `false` when it is over. It ends with the window too.
+
+## For who does not see it
+
+Every app can be read by a screen reader: Orca on Linux and VoiceOver on a Mac. The controls of gpuzi say by
+themselves what they are. A text is read as it is, and what has an `on_click` is a button with the texts inside
+as its name. For the rest there is `builder.say`, right after `open` or `leaf`:
+
+<!-- from examples/guide/heard.zig -->
+```zig
+    /// Only drawn, so without `say` nobody would know that it is there.
+    fn add_stars(page: *const Page, context: *const Context, builder: *gpuzi.Builder) !void {
+        const stars = page.state.stars;
+        var room: [32]u8 = undefined;
+        const words = "{d} of {d} stars";
+        const said = std.fmt.bufPrint(&room, words, .{ stars, stars_max }) catch unreachable;
+        try builder.open(.{ .style = .{ .direction = .row, .gap = 4 } });
+        try builder.say(.{
+            .role = .slider,
+            .name = "How good it was",
+            .value = .{
+                .now = @floatFromInt(stars),
+                .max = stars_max,
+                .step = 1,
+                .text = said,
+                .on_set = context.on(.put_stars),
+            },
+        });
+        for (0..stars_max) |star| try builder.leaf(.{
+            .style = .{ .width = .{ .points = 16 }, .height = .{ .points = 16 } },
+            .radius = 8,
+            .fill = if (star < stars) theme.accent else theme.surface,
+        });
+        builder.close();
+    }
+```
+
+`on_set` is for who changes it by voice, or with the gestures of a reader. It gets any number, so it has to be
+put between the ends. `text` is what is said in place of the number.
+
+Of what is in a table or a tree, say which place it has, because only what is seen is described:
+
+<!-- from examples/guide/heard.zig -->
+```zig
+    fn add_table(builder: *gpuzi.Builder) !void {
+        try builder.open(.{});
+        try builder.say(.{
+            .role = .table,
+            .name = "Fruit",
+            .cells = .{ .rows = rows.len, .columns = 2 },
+        });
+        for (rows, 0..) |row, index| {
+            const number: u32 = @intCast(index);
+            var room: [16]u8 = undefined;
+            const count = std.fmt.bufPrint(&room, "{d}", .{row.count}) catch unreachable;
+            try builder.open(.{ .style = .{ .direction = .row, .gap = 12 } });
+            try builder.say(.{ .role = .table_row });
+            try builder.leaf(.{ .text = .{ .bytes = row.name, .style = theme.text } });
+            try builder.say(.{ .role = .row_header, .cell = .{ .row = number, .column = 0 } });
+            try builder.leaf(.{ .text = .{ .bytes = count, .style = theme.text } });
+            try builder.say(.{ .role = .cell, .cell = .{ .row = number, .column = 1 } });
+            builder.close();
+        }
+        builder.close();
+    }
+```
+
+| Field | What it is for |
+| --- | --- |
+| `description` | What else there is to know. It is said last |
+| `shortcut` | The keys that do the same. It only tells them: `Keys` is what hears them |
+| `states` | Chosen, open, half checked, busy, required, wrong, only to be read |
+| `row`, `cell`, `cells`, `level` | Which one of how many, and how deep. People hear them from 1 |
+| `id` | A name that never changes, for programs that test an app from outside |
+
+An `.alert` is said at once when its text changes, and a `.status` when the reader has nothing else to say. So a
+status is for "Saved", and not for a clock.

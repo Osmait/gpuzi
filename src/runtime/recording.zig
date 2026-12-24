@@ -257,6 +257,7 @@ pub const Recording = struct {
                 recording.put(u64, asked.made);
                 recording.put(u32, asked.start);
                 recording.put(u32, asked.end);
+                recording.put(u32, @bitCast(asked.value));
             },
             .composed => |composed| {
                 recording.put(u32, @intCast(composed.text.len));
@@ -334,6 +335,14 @@ pub const Recording = struct {
             },
             .heat => |heat| recording.put(u8, @backingInt(heat)),
             .keyboard_layout => |name| recording.put_short(name),
+            .menu => |action| {
+                recording.put(u64, action.group);
+                recording.put(u16, action.value);
+            },
+            .links => |links| {
+                recording.put(u32, @intCast(links.len));
+                recording.put_bytes(links);
+            },
             .display => |display| {
                 recording.put(u8, display.number);
                 recording.put_short(display.told);
@@ -507,6 +516,7 @@ pub const Reader = struct {
                 .made = try reader.int(u64),
                 .start = try reader.int(u32),
                 .end = try reader.int(u32),
+                .value = @bitCast(try reader.int(u32)),
             } },
             .message => {
                 const channel = try reader.int(u8);
@@ -539,6 +549,11 @@ pub const Reader = struct {
             },
             .heat => .{ .heat = try reader.option(stdx.Heat) },
             .keyboard_layout => .{ .keyboard_layout = try reader.short() },
+            .menu => .{ .menu = .{
+                .group = try reader.int(u64),
+                .value = try reader.int(u16),
+            } },
+            .links => .{ .links = try reader.take(try reader.int(u32)) },
             .display => {
                 const number = try reader.int(u8);
                 const told = try reader.short();

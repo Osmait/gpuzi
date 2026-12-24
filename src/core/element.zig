@@ -576,16 +576,22 @@ pub const Builder = struct {
         const element = builder.count - 1;
         if (builder.said_of(element) != null) @panic("an element says twice what it is");
         if (builder.said_count == builder.said.len) return error.DescriptionFull;
-        if (access.name.len > builder.bytes.len - builder.bytes_count) {
-            return error.DescriptionFull;
-        }
-        const name = builder.bytes[builder.bytes_count..][0..access.name.len];
-        @memcpy(name, access.name);
-        builder.bytes_count += @intCast(name.len);
         const said = &builder.said[builder.said_count];
         said.* = .{ .element = element, .access = access };
-        said.access.name = name;
+        const kept = &said.access;
+        for ([_]*[]const u8{ &kept.name, &kept.description, &kept.shortcut, &kept.id }) |text| {
+            text.* = try builder.keep_letters(text.*);
+        }
+        if (kept.value) |*value| value.text = try builder.keep_letters(value.text);
         builder.said_count += 1;
+    }
+
+    fn keep_letters(builder: *Builder, text: []const u8) error{DescriptionFull}![]const u8 {
+        if (text.len > builder.bytes.len - builder.bytes_count) return error.DescriptionFull;
+        const kept = builder.bytes[builder.bytes_count..][0..text.len];
+        @memcpy(kept, text);
+        builder.bytes_count += @intCast(text.len);
+        return kept;
     }
 
     pub fn said_of(builder: *const Builder, element: u32) ?*const Access {

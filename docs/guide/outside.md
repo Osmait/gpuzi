@@ -248,8 +248,8 @@ always `.unknown`, and `hear_color_scheme` stops the program.
 
 ## A window that lets the desktop through
 
-With `backdrop`, what is behind the window is seen where the background has some transparency: `.clear` as it is,
-and `.blurred` out of focus. A desktop that does not blur shows it clear.
+With `backdrop`, what is behind the window is seen where the background has some transparency: `.clear` as it
+is, and `.blurred` out of focus. A desktop that does not blur shows it clear.
 
 <!-- from examples/guide/glass.zig -->
 ```zig
@@ -269,6 +269,82 @@ fn open(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !void {
 ```
 
 It is said when the window opens and stays so. `WindowOptions` has the same two fields for the other windows.
+
+## What only a Mac has
+
+The menus at the top of the screen are data. An item of the app is an action, as in the shortcuts: whoever
+answers the action does it, its keys are written beside it, and it is gray while nobody answers. The `system`
+ones are done by the system, and have the keys that people expect:
+
+<!-- from examples/guide/mac.zig -->
+```zig
+const menus: gpuzi.AppMenus = .{
+    .bar = &.{
+        .{ .title = "Notes", .items = &.{
+            .{ .system = .{ .title = "About Notes", .does = .about } },
+            .line,
+            .{ .system = .{ .title = "Hide Notes", .does = .hide } },
+            .{ .system = .{ .title = "Quit Notes", .does = .quit } },
+        } },
+        .{ .title = "File", .items = &.{
+            .of("Open…", Action.open),
+            .of("Save", Action.save),
+        } },
+        .{ .title = "Window", .items = &.{
+            .{ .system = .{ .title = "Minimize", .does = .minimize } },
+        } },
+    },
+    .dock = &.{.of("Open…", Action.open)},
+};
+```
+
+`Ui.set_menus` shows them. An app that says nothing has one menu, with only Quit. They are data that has to stay
+while the app runs, so to put a mark (`is_checked`) call it again with others.
+
+<!-- from examples/guide/mac.zig -->
+```zig
+fn start(ui: *gpuzi.Ui) !void {
+    const page = try ui.create(Page, .{});
+    ui.show(page);
+    ui.set_menus(menus);
+    ui.hear_links(page.on(.take_links));
+}
+```
+
+`Ui.hear_links` is for what the system gives the app to open: its own links, and files that are opened with it.
+Which links are its own is said in the `Info.plist` of the bundle. On Linux they come with the arguments.
+
+<!-- from examples/guide/mac.zig -->
+```zig
+    /// A link of the app, or a file that was let go over its icon, as `file://`.
+    pub fn take_links(page: *Page, context: *Context) void {
+        var links = context.told_links();
+        while (links.next()) |link| {
+            const path = std.mem.cutPrefix(u8, link, "file://") orelse continue;
+            page.show(context, path);
+        }
+    }
+```
+
+All of these do nothing on Linux, so an app calls them without asking where it is:
+
+| What | How |
+| --- | --- |
+| The file in the title bar, and the dot of changes | `context.tell_document(path)`, `.edited` |
+| The recent files of the Dock | `context.add_recent_file(path)` |
+| A file seen without opening it | `context.preview_file(path)` |
+| Windows that are tabs of one | `App.Options.mac.tabs`, and `.tab` |
+| The three buttons at another place | `.system_buttons`, in a title bar of the app |
+| A window that is always light or dark | `.system_scheme` |
+| Emoji and symbols | `.show_symbols` |
+| An app without an icon in the Dock | `App.Options.mac.in_dock = false` |
+
+Those that begin with a point are for `context.ask_window`.
+
+What a person looks for goes from app to app there: `context.keep_search(bytes)` when they look for it, and
+`context.ask_search(handler)` when the app comes to the front. On Linux only the app itself hears it.
+
+An app that wants to start again, after an update, starts its own program in `main` when `App.run` returns.
 
 ## The clipboard
 

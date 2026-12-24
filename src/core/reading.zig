@@ -17,6 +17,7 @@ const Frame = @import("frame.zig").Frame;
 const Handler = @import("handler.zig").Handler;
 const HandlerOf = @import("handler.zig").HandlerOf;
 const Pointed = @import("keys.zig").Pointed;
+const Role = @import("access.zig").Role;
 const Origin = stdx.Origin;
 const Source = @import("element.zig").Source;
 const Text = @import("texts.zig").Text;
@@ -306,7 +307,7 @@ pub const Reading = struct {
         if (!reading.is_thing(node)) focused = reading.parent(focused) orelse return null;
         const role = (reading.told(focused.node) orelse return focused).role;
         const chooses = switch (role) {
-            .radio_group, .list, .menu, .tab_list, .combo_box => true,
+            .radio_group, .list, .tree, .table, .menu, .tab_list, .combo_box => true,
             else => false,
         };
         return if (chooses) reading.chosen_in(focused) orelse focused else focused;
@@ -319,7 +320,8 @@ pub const Reading = struct {
             const told_of = reading.told(node) orelse continue;
             const is_chosen = switch (told_of.role) {
                 .radio_button => told_of.states.is_checked,
-                .list_item, .tab, .menu_item, .menu_item_check => told_of.states.is_chosen,
+                .list_item, .tree_item, .table_row, .cell => told_of.states.is_chosen,
+                .tab, .menu_item, .menu_item_check => told_of.states.is_chosen,
                 else => false,
             };
             if (is_chosen) return reading.thing(node);
@@ -352,6 +354,17 @@ pub const Reading = struct {
             if (what.floats) return true;
         }
         return false;
+    }
+
+    /// The last one that says to be this, among what is seen.
+    pub fn last_of(reading: *const Reading, role: Role) ?Thing {
+        var found: ?u32 = null;
+        var walk: Walk = .{ .tree = &reading.frame.tree, .root = reading.window().node };
+        while (walk.next()) |node| {
+            const told_of = reading.told(node) orelse continue;
+            if (told_of.role == role and reading.is_seen(node)) found = node;
+        }
+        return if (found) |node| reading.thing(node) else null;
     }
 
     /// Whether what is written in it is a secret.

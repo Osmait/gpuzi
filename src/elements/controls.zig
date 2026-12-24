@@ -655,6 +655,11 @@ pub const Slider = struct {
         if (state.on_change) |handler| context.tell(handler.with(value));
     }
 
+    /// For who does it by voice.
+    pub fn set(slider: *Slider, context: *Context, value: f32) void {
+        slider.put(context, value);
+    }
+
     pub fn act(slider: *Slider, context: *Context, action: ControlAction) void {
         const state = slider.state;
         const step = if (state.step > 0) state.step else (state.max - state.min) / 100;
@@ -697,7 +702,14 @@ pub const Slider = struct {
             .role = .slider,
             .name = slider.data.name,
             .states = .{ .is_disabled = !state.is_enabled },
-            .value = .{ .now = value, .min = state.min, .max = state.max },
+            .value = .{
+                .now = value,
+                .min = state.min,
+                .max = state.max,
+                .step = state.step,
+                .on_set = if (state.is_enabled) context.on(.set) else null,
+            },
+            .orientation = .horizontal,
         });
         const track = knob / 4;
         const middle = (knob - track) / 2;

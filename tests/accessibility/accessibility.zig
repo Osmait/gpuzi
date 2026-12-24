@@ -11,8 +11,6 @@ const files = @import("test_fonts");
 const view = @import("gallery_view");
 const Reader = @import("reader.zig").Reader;
 
-const Stage = @import("stage").Stage(view.Gallery);
-
 const root_path = "/org/a11y/atspi/accessible/root";
 const nothing_path = "/org/a11y/atspi/null";
 const atspi = "org.a11y.atspi.";
@@ -40,252 +38,280 @@ const outline =
     \\
 ;
 
-const Case = struct {
-    stage: Stage,
-    reader: Reader,
+const Gallery = struct {
+    const View = view.Gallery;
+    const name = "Gallery";
+    const options = view.options;
+    const size = view.size;
+    const create = view.create_gallery;
+};
 
-    fn init(case: *Case, gpa: std.mem.Allocator, is_enabled: ?bool) !void {
-        try case.reader.init(gpa);
-        errdefer case.reader.deinit(gpa);
-        case.reader.is_enabled = is_enabled;
-        var options = view.options;
-        options.fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} };
-        options.sources.voice = .{ .name = "Gallery" };
-        const readers = if (is_enabled == null) case.reader.readers_listener.address() else null;
-        options.sources.linux = .{
-            .session_bus = case.reader.session_listener.address(),
-            .readers_bus = readers,
-        };
-        var ui: gpuzi.Ui = try .init(gpa, options);
-        errdefer ui.deinit(gpa);
-        const gallery = try view.create_gallery(&ui, gpa);
-        ui.show(gallery);
-        const app: gpuzi.testing.HeadlessApp = try .init(gpa, .{ .size = view.size });
-        case.stage = .{ .ui = ui, .app = app, .root = gallery };
-        try case.settle();
-    }
+const Case = CaseOf(Gallery);
 
-    fn deinit(case: *Case, gpa: std.mem.Allocator) void {
-        case.stage.deinit(gpa);
-        case.reader.deinit(gpa);
-    }
+/// `made` has the options of an app, what it is called, its size and its first view.
+fn CaseOf(comptime made: type) type {
+    return struct {
+        const Self = @This();
 
-    /// Until both have said all they had to say.
-    fn settle(case: *Case) !void {
-        for (0..6) |_| {
-            try case.stage.run(&.{});
-            try case.reader.serve();
-        }
-    }
+        stage: @import("stage").Stage(made.View),
+        reader: Reader,
 
-    // Questions, in the words of the bus.
-
-    fn ask(
-        case: *Case,
-        path: []const u8,
-        interface: []const u8,
-        member: []const u8,
-        arguments: anytype,
-    ) !platform.BusMessage {
-        const signature = comptime signature_of(@TypeOf(arguments));
-        var draft = case.reader.ask(path, interface, member, signature);
-        inline for (arguments) |argument| switch (@TypeOf(argument)) {
-            i32, u32 => draft.values.number(@TypeOf(argument), argument),
-            []const u8 => draft.values.string(argument),
-            else => comptime unreachable,
-        };
-        try case.reader.send(&draft);
-        try case.stage.run(&.{});
-        return case.reader.answer();
-    }
-
-    fn signature_of(comptime Arguments: type) []const u8 {
-        var signature: []const u8 = "";
-        for (@typeInfo(Arguments).@"struct".field_types) |Argument| {
-            signature = signature ++ switch (Argument) {
-                i32 => "i",
-                u32 => "u",
-                else => "s",
+        fn init(case: *Self, gpa: std.mem.Allocator, is_enabled: ?bool) !void {
+            try case.reader.init(gpa);
+            errdefer case.reader.deinit(gpa);
+            case.reader.is_enabled = is_enabled;
+            var options: gpuzi.Ui.Options = made.options;
+            options.fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} };
+            options.sources.voice = .{ .name = made.name };
+            const readers = if (is_enabled == null)
+                case.reader.readers_listener.address()
+            else
+                null;
+            options.sources.linux = .{
+                .session_bus = case.reader.session_listener.address(),
+                .readers_bus = readers,
             };
+            var ui: gpuzi.Ui = try .init(gpa, options);
+            errdefer ui.deinit(gpa);
+            const root = try made.create(&ui, gpa);
+            ui.show(root);
+            const app: gpuzi.testing.HeadlessApp = try .init(gpa, .{ .size = made.size });
+            case.stage = .{ .ui = ui, .app = app, .root = root };
+            try case.settle();
         }
-        return signature;
-    }
 
-    /// One that has to be answered, and with values of this kind.
-    fn get(
-        case: *Case,
-        path: []const u8,
-        interface: []const u8,
-        member: []const u8,
-        arguments: anytype,
-        signature: []const u8,
-    ) !platform.BusReader {
-        const message = try case.ask(path, interface, member, arguments);
-        if (message.head.kind != .reply) {
-            const failure = message.head.failure;
-            std.debug.print("accessibility: {s} {s}: {s}\n", .{ path, member, failure });
-            return error.Refused;
+        fn deinit(case: *Self, gpa: std.mem.Allocator) void {
+            case.stage.deinit(gpa);
+            case.reader.deinit(gpa);
         }
-        try std.testing.expectEqualStrings(signature, message.head.signature);
-        try std.testing.expectEqualStrings(":1.9", message.head.destination);
-        return message.body;
-    }
 
-    fn property(
-        case: *Case,
-        path: []const u8,
-        interface: []const u8,
-        name: []const u8,
-    ) !platform.BusReader {
-        var body = try case.get(path, properties, "Get", .{
-            @as([]const u8, interface),
-            @as([]const u8, name),
-        }, "v");
-        return body.open(.variant);
-    }
-
-    fn expect_failure(
-        case: *Case,
-        path: []const u8,
-        interface: []const u8,
-        member: []const u8,
-        arguments: anytype,
-        failure: []const u8,
-    ) !void {
-        const message = try case.ask(path, interface, member, arguments);
-        try std.testing.expectEqual(.failure, message.head.kind);
-        const prefix = "org.freedesktop.DBus.Error.";
-        try std.testing.expectEqualStrings(prefix, message.head.failure[0..prefix.len]);
-        try std.testing.expectEqualStrings(failure, message.head.failure[prefix.len..]);
-    }
-
-    // What a reader wants to know of a thing. All that is given is kept in `arena`.
-
-    fn arena(case: *Case) std.mem.Allocator {
-        return case.reader.arena.allocator();
-    }
-
-    fn name_of(case: *Case, path: []const u8) ![]const u8 {
-        var held = try case.property(path, atspi ++ "Accessible", "Name");
-        return case.arena().dupe(u8, try held.string());
-    }
-
-    fn role_of(case: *Case, path: []const u8) ![]const u8 {
-        var body = try case.get(path, atspi ++ "Accessible", "GetRoleName", .{}, "s");
-        return case.arena().dupe(u8, try body.string());
-    }
-
-    fn states_of(case: *Case, path: []const u8) !u64 {
-        var body = try case.get(path, atspi ++ "Accessible", "GetState", .{}, "au");
-        var list = try body.open(.array);
-        const low = try list.number(u32);
-        const high = try list.number(u32);
-        try expect(!list.has_more(), "states are two numbers");
-        return @as(u64, high) << 32 | low;
-    }
-
-    fn has_state(case: *Case, path: []const u8, state: State) !bool {
-        return try case.states_of(path) >> @backingInt(state) & 1 != 0;
-    }
-
-    fn reference(case: *Case, body: *platform.BusReader) ![]const u8 {
-        var pair = try body.open(.structure);
-        const name = try pair.string();
-        const path = try case.arena().dupe(u8, try pair.string());
-        if (std.mem.eql(u8, path, nothing_path)) {
-            try std.testing.expectEqualStrings("", name);
-        } else try std.testing.expectEqualStrings(Reader.app_name, name);
-        return path;
-    }
-
-    fn children_of(case: *Case, path: []const u8) ![]const []const u8 {
-        var body = try case.get(path, atspi ++ "Accessible", "GetChildren", .{}, "a(so)");
-        var list = try body.open(.array);
-        var children: std.ArrayList([]const u8) = .empty;
-        while (list.has_more()) {
-            try children.append(case.arena(), try case.reference(&list));
-        }
-        return children.items;
-    }
-
-    /// The first one with this role and name, from the root down.
-    fn find(case: *Case, role: []const u8, name: []const u8) ![]const u8 {
-        var waiting: std.ArrayList([]const u8) = .empty;
-        try waiting.append(case.arena(), root_path);
-        while (waiting.pop()) |path| {
-            if (std.mem.eql(u8, role, try case.role_of(path)) and
-                std.mem.eql(u8, name, try case.name_of(path))) return path;
-            const children = try case.children_of(path);
-            for (0..children.len) |index| {
-                try waiting.append(case.arena(), children[children.len - 1 - index]);
+        /// Until both have said all they had to say.
+        fn settle(case: *Self) !void {
+            for (0..6) |_| {
+                try case.stage.run(&.{});
+                try case.reader.serve();
             }
         }
-        std.debug.print("accessibility: there is no {s} \"{s}\"\n", .{ role, name });
-        return error.NotFound;
-    }
 
-    fn press(case: *Case, path: []const u8) !void {
-        var body = try case.get(path, atspi ++ "Action", "DoAction", .{@as(i32, 0)}, "b");
-        try expect(try body.boolean(), "what can be pressed is pressed");
-        try case.settle();
-    }
+        // Questions, in the words of the bus.
 
-    fn focus(case: *Case, path: []const u8) !void {
-        var body = try case.get(path, atspi ++ "Component", "GrabFocus", .{}, "b");
-        try expect(try body.boolean(), "what takes the focus gets it");
-        try case.settle();
-        try expect(try case.has_state(path, .focused), "and says that it has it");
-    }
-
-    fn number_of(case: *Case, path: []const u8, interface: []const u8, name: []const u8) !f64 {
-        var held = try case.property(path, interface, name);
-        const kind = held.next_type() orelse return error.Empty;
-        return switch (kind[0]) {
-            'd' => held.number(f64),
-            'i' => @floatFromInt(try held.number(i32)),
-            'u' => @floatFromInt(try held.number(u32)),
-            else => error.NotANumber,
-        };
-    }
-
-    /// What was told since the last time, one in each line, and forgets it.
-    fn told(case: *Case) ![]const u8 {
-        var lines: std.Io.Writer.Allocating = .init(case.arena());
-        for (case.reader.news.items) |news| {
-            try lines.writer.print("{s} {s} {d} {d} {s}\n", .{
-                news.member,
-                news.detail,
-                news.first,
-                news.second,
-                news.text,
-            });
+        fn ask(
+            case: *Self,
+            path: []const u8,
+            interface: []const u8,
+            member: []const u8,
+            arguments: anytype,
+        ) !platform.BusMessage {
+            const signature = comptime signature_of(@TypeOf(arguments));
+            var draft = case.reader.ask(path, interface, member, signature);
+            inline for (arguments) |argument| switch (@TypeOf(argument)) {
+                i32, u32 => draft.values.number(@TypeOf(argument), argument),
+                f64 => {
+                    draft.values.variant("d");
+                    draft.values.number(f64, argument);
+                },
+                []const u8 => draft.values.string(argument),
+                else => comptime unreachable,
+            };
+            try case.reader.send(&draft);
+            try case.stage.run(&.{});
+            return case.reader.answer();
         }
-        case.reader.forget_news();
-        return lines.written();
-    }
 
-    fn expect_told(case: *Case, wanted: []const u8) !void {
-        try case.settle();
-        try std.testing.expectEqualStrings(wanted, try case.told());
-    }
-};
+        fn signature_of(comptime Arguments: type) []const u8 {
+            var signature: []const u8 = "";
+            for (@typeInfo(Arguments).@"struct".field_types) |Argument| {
+                signature = signature ++ switch (Argument) {
+                    i32 => "i",
+                    u32 => "u",
+                    f64 => "v",
+                    else => "s",
+                };
+            }
+            return signature;
+        }
+
+        /// One that has to be answered, and with values of this kind.
+        fn get(
+            case: *Self,
+            path: []const u8,
+            interface: []const u8,
+            member: []const u8,
+            arguments: anytype,
+            signature: []const u8,
+        ) !platform.BusReader {
+            const message = try case.ask(path, interface, member, arguments);
+            if (message.head.kind != .reply) {
+                const failure = message.head.failure;
+                std.debug.print("accessibility: {s} {s}: {s}\n", .{ path, member, failure });
+                return error.Refused;
+            }
+            try std.testing.expectEqualStrings(signature, message.head.signature);
+            try std.testing.expectEqualStrings(":1.9", message.head.destination);
+            return message.body;
+        }
+
+        fn property(
+            case: *Self,
+            path: []const u8,
+            interface: []const u8,
+            name: []const u8,
+        ) !platform.BusReader {
+            var body = try case.get(path, properties, "Get", .{
+                @as([]const u8, interface),
+                @as([]const u8, name),
+            }, "v");
+            return body.open(.variant);
+        }
+
+        fn expect_failure(
+            case: *Self,
+            path: []const u8,
+            interface: []const u8,
+            member: []const u8,
+            arguments: anytype,
+            failure: []const u8,
+        ) !void {
+            const message = try case.ask(path, interface, member, arguments);
+            try std.testing.expectEqual(.failure, message.head.kind);
+            const prefix = "org.freedesktop.DBus.Error.";
+            try std.testing.expectEqualStrings(prefix, message.head.failure[0..prefix.len]);
+            try std.testing.expectEqualStrings(failure, message.head.failure[prefix.len..]);
+        }
+
+        // What a reader wants to know of a thing. All that is given is kept in `arena`.
+
+        fn arena(case: *Self) std.mem.Allocator {
+            return case.reader.arena.allocator();
+        }
+
+        fn name_of(case: *Self, path: []const u8) ![]const u8 {
+            var held = try case.property(path, atspi ++ "Accessible", "Name");
+            return case.arena().dupe(u8, try held.string());
+        }
+
+        fn role_of(case: *Self, path: []const u8) ![]const u8 {
+            var body = try case.get(path, atspi ++ "Accessible", "GetRoleName", .{}, "s");
+            return case.arena().dupe(u8, try body.string());
+        }
+
+        fn states_of(case: *Self, path: []const u8) !u64 {
+            var body = try case.get(path, atspi ++ "Accessible", "GetState", .{}, "au");
+            var list = try body.open(.array);
+            const low = try list.number(u32);
+            const high = try list.number(u32);
+            try expect(!list.has_more(), "states are two numbers");
+            return @as(u64, high) << 32 | low;
+        }
+
+        fn has_state(case: *Self, path: []const u8, state: State) !bool {
+            return try case.states_of(path) >> @backingInt(state) & 1 != 0;
+        }
+
+        fn reference(case: *Self, body: *platform.BusReader) ![]const u8 {
+            var pair = try body.open(.structure);
+            const name = try pair.string();
+            const path = try case.arena().dupe(u8, try pair.string());
+            if (std.mem.eql(u8, path, nothing_path)) {
+                try std.testing.expectEqualStrings("", name);
+            } else try std.testing.expectEqualStrings(Reader.app_name, name);
+            return path;
+        }
+
+        fn children_of(case: *Self, path: []const u8) ![]const []const u8 {
+            var body = try case.get(path, atspi ++ "Accessible", "GetChildren", .{}, "a(so)");
+            var list = try body.open(.array);
+            var children: std.ArrayList([]const u8) = .empty;
+            while (list.has_more()) {
+                try children.append(case.arena(), try case.reference(&list));
+            }
+            return children.items;
+        }
+
+        /// The first one with this role and name, from the root down.
+        fn find(case: *Self, role: []const u8, name: []const u8) ![]const u8 {
+            var waiting: std.ArrayList([]const u8) = .empty;
+            try waiting.append(case.arena(), root_path);
+            while (waiting.pop()) |path| {
+                if (std.mem.eql(u8, role, try case.role_of(path)) and
+                    std.mem.eql(u8, name, try case.name_of(path))) return path;
+                const children = try case.children_of(path);
+                for (0..children.len) |index| {
+                    try waiting.append(case.arena(), children[children.len - 1 - index]);
+                }
+            }
+            std.debug.print("accessibility: there is no {s} \"{s}\"\n", .{ role, name });
+            return error.NotFound;
+        }
+
+        fn press(case: *Self, path: []const u8) !void {
+            var body = try case.get(path, atspi ++ "Action", "DoAction", .{@as(i32, 0)}, "b");
+            try expect(try body.boolean(), "what can be pressed is pressed");
+            try case.settle();
+        }
+
+        fn focus(case: *Self, path: []const u8) !void {
+            var body = try case.get(path, atspi ++ "Component", "GrabFocus", .{}, "b");
+            try expect(try body.boolean(), "what takes the focus gets it");
+            try case.settle();
+            try expect(try case.has_state(path, .focused), "and says that it has it");
+        }
+
+        fn number_of(case: *Self, path: []const u8, interface: []const u8, name: []const u8) !f64 {
+            var held = try case.property(path, interface, name);
+            const kind = held.next_type() orelse return error.Empty;
+            return switch (kind[0]) {
+                'd' => held.number(f64),
+                'i' => @floatFromInt(try held.number(i32)),
+                'u' => @floatFromInt(try held.number(u32)),
+                else => error.NotANumber,
+            };
+        }
+
+        /// What was told since the last time, one in each line, and forgets it.
+        fn told(case: *Self) ![]const u8 {
+            var lines: std.Io.Writer.Allocating = .init(case.arena());
+            for (case.reader.news.items) |news| {
+                try lines.writer.print("{s} {s} {d} {d} {s}\n", .{
+                    news.member,
+                    news.detail,
+                    news.first,
+                    news.second,
+                    news.text,
+                });
+            }
+            case.reader.forget_news();
+            return lines.written();
+        }
+
+        fn expect_told(case: *Self, wanted: []const u8) !void {
+            try case.settle();
+            try std.testing.expectEqualStrings(wanted, try case.told());
+        }
+    };
+}
 
 /// The bits that `atspi-constants.h` gives them.
 const State = enum(u6) {
     active = 1,
     checked = 4,
+    collapsed = 5,
     editable = 7,
     expandable = 9,
     expanded = 10,
     focusable = 11,
     focused = 12,
     multi_line = 17,
+    multiselectable = 18,
     selectable = 22,
     selected = 23,
     sensitive = 24,
     showing = 25,
     single_line = 26,
     checkable = 41,
+    indeterminate = 32,
+    required = 33,
+    invalid_entry = 36,
 };
 
 fn expect(is_true: bool, comptime what: []const u8) !void {
@@ -434,16 +460,137 @@ fn use(gpa: std.mem.Allocator) !void {
     try stage.keys(&.{"right"});
     try case.expect_told("PropertyChange accessible-value 0 0 \n");
     try std.testing.expectEqual(41, try case.number_of(slider, value, "CurrentValue"));
+
+    // By voice: a number, and not so many steps.
+    const slider_interface: []const u8 = value;
+    const current: []const u8 = "CurrentValue";
+    _ = try case.get(slider, properties, "Set", .{ slider_interface, current, @as(f64, 75) }, "");
+    try std.testing.expectEqual(75, stage.read(s.slider).state.value);
+    try std.testing.expectEqual(75, try case.number_of(slider, value, current));
+    const lowest: []const u8 = "MinimumValue";
+    const wrong = .{ slider_interface, lowest, @as(f64, 1) };
+    try case.expect_failure(slider, properties, "Set", wrong, "NotSupported");
 }
 
-fn place_of(case: *Case, path: []const u8) ![]const u8 {
+/// What the controls of gpuzi do not say by themselves, and an app does.
+const Sheet = struct {
+    const View = Page;
+    const name = "Sheet";
+    const options: gpuzi.Ui.Options = .{ .entities = &.{.of(Page, 1)} };
+    const size: gpuzi.Size = .{ .width = 300, .height = 200 };
+
+    fn create(ui: *gpuzi.Ui, _: std.mem.Allocator) !gpuzi.Entity(Page) {
+        return ui.inner.store.create(Page, .{});
+    }
+
+    const Page = struct {
+        state: struct {} = .{},
+
+        pub fn describe(
+            _: *const Page,
+            _: *const gpuzi.Context(Page),
+            builder: *gpuzi.Builder,
+        ) !void {
+            try builder.open(.{ .style = .{ .grow = 1 } });
+            try add_table(builder);
+            try builder.open(.{});
+            try builder.say(.{ .role = .tree, .name = "Folders" });
+            try builder.leaf(.{ .text = .{ .bytes = "src" } });
+            try builder.say(.{
+                .role = .tree_item,
+                .level = 2,
+                .states = .{ .can_open = true, .is_chosen = true },
+            });
+            builder.close();
+            try builder.leaf(.{ .text = .{ .bytes = "Send" } });
+            try builder.say(.{
+                .role = .button,
+                .description = "To everybody in the list",
+                .shortcut = "Ctrl+Enter",
+                .id = "send",
+            });
+            try builder.leaf(.{ .text = .{ .bytes = "No network" } });
+            try builder.say(.{ .role = .alert });
+            try builder.leaf(.{});
+            try builder.say(.{
+                .role = .number_field,
+                .name = "Heat",
+                .value = .{ .now = 2, .max = 3, .step = 1, .text = "medium" },
+                .states = .{ .is_required = true, .is_wrong = true, .is_read_only = true },
+            });
+            try builder.leaf(.{ .text = .{ .bytes = "All" } });
+            try builder.say(.{ .role = .check_box, .states = .{ .is_mixed = true } });
+            builder.close();
+        }
+
+        fn add_table(builder: *gpuzi.Builder) !void {
+            try builder.open(.{});
+            try builder.say(.{
+                .role = .table,
+                .name = "Sums",
+                .cells = .{ .rows = 900, .columns = 2 },
+                .states = .{ .is_multiple = true },
+            });
+            try builder.open(.{ .style = .{ .direction = .row } });
+            try builder.say(.{ .role = .table_row });
+            try builder.leaf(.{ .text = .{ .bytes = "Total" } });
+            try builder.say(.{ .role = .row_header, .cell = .{ .row = 41, .column = 0 } });
+            try builder.leaf(.{ .text = .{ .bytes = "12" } });
+            try builder.say(.{ .role = .cell, .cell = .{ .row = 41, .column = 1 } });
+            builder.close();
+            builder.close();
+        }
+    };
+};
+
+/// Tables, trees and what is said besides the name.
+fn read_sheet(gpa: std.mem.Allocator) !void {
+    var case: CaseOf(Sheet) = undefined;
+    try case.init(gpa, true);
+    defer case.deinit(gpa);
+    const table = try case.find("table", "Sums");
+    const cell = try case.find("cell", "12");
+    const item = try case.find("tree item", "src");
+    const button = try case.find("button", "Send");
+    const heat = try case.find("number field", "Heat");
+    for ([_]struct { []const u8, []const u8, []const u8 }{
+        .{ table, "rowcount", "900" },
+        .{ table, "colcount", "2" },
+        .{ cell, "rowindex", "42" },
+        .{ cell, "colindex", "2" },
+        .{ item, "level", "2" },
+        .{ button, "keyshortcuts", "Ctrl+Enter" },
+        .{ heat, "valuetext", "medium" },
+        .{ try case.find("alert", "No network"), "live", "assertive" },
+    }) |wanted| {
+        try std.testing.expectEqualStrings(wanted[2], try attribute(&case, wanted[0], wanted[1]));
+    }
+    for ([_]struct { []const u8, []const u8 }{
+        .{ "Description", "To everybody in the list" },
+        .{ "AccessibleId", "send" },
+    }) |wanted| {
+        var body = try case.property(button, atspi ++ "Accessible", wanted[0]);
+        try std.testing.expectEqualStrings(wanted[1], try body.string());
+    }
+    try std.testing.expectEqual(1, try case.number_of(heat, atspi ++ "Value", "MinimumIncrement"));
+    try expect(try case.has_state(table, .multiselectable), "several rows may be chosen");
+    try expect(try case.has_state(item, .selected), "the folder is chosen");
+    try expect(try case.has_state(item, .collapsed), "and closed");
+    try expect(try case.has_state(heat, .required), "it has to be filled");
+    try expect(try case.has_state(heat, .invalid_entry), "it is wrong");
+    try expect(!try case.has_state(heat, .editable), "it is only read");
+    const box = try case.find("check box", "All");
+    try expect(try case.has_state(box, .indeterminate), "some of them are checked");
+}
+
+fn place_of(case: anytype, path: []const u8) ![]const u8 {
     return std.fmt.allocPrint(case.arena(), "{s} of {s}", .{
         try attribute(case, path, "posinset"),
         try attribute(case, path, "setsize"),
     });
 }
 
-fn attribute(case: *Case, path: []const u8, wanted: []const u8) ![]const u8 {
+fn attribute(case: anytype, path: []const u8, wanted: []const u8) ![]const u8 {
     var body = try case.get(path, atspi ++ "Accessible", "GetAttributes", .{}, "a{ss}");
     var list = try body.open(.array);
     while (list.has_more()) {
@@ -856,6 +1003,7 @@ pub fn main(init: std.process.Init) !void {
     try explore(gpa);
     std.debug.print("accessibility: the gallery is explored without seeing it\n", .{});
     try use(gpa);
+    try read_sheet(gpa);
     try write(gpa);
     try keep_secret(gpa);
     std.debug.print("accessibility: its controls are used, and its fields written\n", .{});

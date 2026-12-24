@@ -1,6 +1,7 @@
 //! Joins a window, a scene and the GPU into a running app. The only layer that knows all of them.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const gpu = @import("gpu");
 const platform = @import("platform");
 const scene = @import("scene");
@@ -117,6 +118,8 @@ const AppOptions = struct {
     background: scene.Color = .{ .red = 24, .green = 24, .blue = 37 },
     /// Whether the desktop is seen through the windows.
     backdrop: stdx.Backdrop = .solid,
+    /// What only a Mac has. Elsewhere it changes nothing.
+    mac: stdx.MacOptions = .{},
     limits: AppLimits = .{},
     /// Part of the start is done in a thread. Without it the driver is always called in the same
     /// order, for tests.
@@ -229,6 +232,7 @@ pub const App = struct {
             .title_bar = options.title_bar,
             .size_min = options.size_min,
             .backdrop = options.backdrop,
+            .mac = options.mac,
             .clipboard = &app.clipboard_memory,
         });
         errdefer app.window.deinit();
@@ -335,6 +339,9 @@ pub const App = struct {
             .control = &control_window,
             .raise = &raise_window,
             .name = &name_window,
+            .set_menus = if (comptime @hasDecl(platform.Window, "set_menus")) &set_menus else null,
+            .hear = if (comptime @hasField(platform.Window, "hearing")) &hear else null,
+            .ask = if (comptime @hasField(platform.Window, "hearing")) &ask else null,
             .title = std.mem.span(app.title),
             .is_on_desktop = true,
         });
@@ -409,6 +416,24 @@ pub const App = struct {
         app.window.control(which, command);
     }
 
+    fn set_menus(context: *anyopaque, asked: stdx.AppMenusAsked) void {
+        const app: *App = @ptrCast(@alignCast(context));
+        if (comptime @hasDecl(platform.Window, "set_menus")) app.window.set_menus(asked);
+    }
+
+    fn hear(context: *anyopaque, hearing: stdx.Hearing) void {
+        const app: *App = @ptrCast(@alignCast(context));
+        if (comptime @hasField(platform.Window, "hearing")) app.window.hearing = hearing;
+    }
+
+    /// One at a time: whoever asks again before it is done is not heard.
+    fn ask(context: *anyopaque, asked: platform.Asked) void {
+        const app: *App = @ptrCast(@alignCast(context));
+        if (app.queue.has_asked()) return;
+        app.queue.push(0, .{ .asked = asked });
+        app.window.wake();
+    }
+
     fn raise_window(context: *anyopaque, which: WindowIndex, word: [:0]const u8) void {
         const app: *App = @ptrCast(@alignCast(context));
         app.window.raise(which, word);
@@ -467,5 +492,8 @@ test {
     _ = @import("text_test.zig");
     _ = @import("touch_test.zig");
     _ = @import("title_bar_test.zig");
+    _ = @import("alerts_test.zig");
     _ = @import("ui_test.zig");
+    // It asks objects that only a Mac has.
+    if (comptime builtin.os.tag.isDarwin()) _ = @import("voice_over_test.zig");
 }

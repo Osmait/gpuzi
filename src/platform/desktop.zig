@@ -66,6 +66,10 @@ pub const DesktopNews = union(enum(u8)) {
     /// A screen that is there, as `stdx.Display.parse` reads it. Empty when it is not there any
     /// more.
     display: struct { number: u8, told: []const u8 = "" },
+    /// The person chose an item in a menu of the app that the system shows.
+    menu: stdx.Action,
+    /// Links and files that the system gives the app to open. Each one ends with a zero.
+    links: []const u8,
 };
 
 /// Nobody reads letters of other sizes than these, and a desktop that says one is wrong.
@@ -371,6 +375,9 @@ pub const Desktop = struct {
     pub fn open_file(desktop: *Desktop, parent: []const u8, path: []const u8) void {
         desktop.send_file("OpenFile", parent, path);
     }
+
+    /// The desktops of Linux have nothing for any of them.
+    pub fn tell_file(_: *Desktop, _: []const u8, _: stdx.FileWish, _: []const u8) void {}
 
     /// In whatever shows the folders of the person, with the file chosen there.
     pub fn show_in_folder(desktop: *Desktop, parent: []const u8, path: []const u8) void {
@@ -870,7 +877,7 @@ pub const Desktop = struct {
                 if (desktop.heat == heat) desktop.heat_is_news = false;
             },
             // Nothing of them is kept here.
-            .keyboard_layout => {},
+            .keyboard_layout, .menu, .links => {},
             .display => |display| return display.number < stdx.displays_max,
             // It is over with `close_secret`.
             .secret => return desktop.secrets.state != .idle,

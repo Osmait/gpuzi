@@ -75,6 +75,12 @@ pub const Ui = struct {
     time_listener: ?core.HandlerOf(u64) = null,
     colors_listener: ?core.HandlerOf(stdx.ColorScheme) = null,
     sleep_listener: ?core.HandlerOf(bool) = null,
+    links_listener: ?core.Handler = null,
+    /// What the system shows of the app outside of its windows.
+    menus: ?stdx.AppMenus = null,
+    /// Somebody wrote since the pointer moved, and the app wants it out of the way.
+    hides_pointer: bool,
+    is_pointer_hidden: bool = false,
     /// Who asked about a secret, and from which window.
     on_secret: ?struct { handler: core.HandlerOf(stdx.SecretAnswer), window: WindowIndex } = null,
     modifiers_listener: ?core.HandlerOf(stdx.Modifiers) = null,
@@ -112,6 +118,8 @@ pub const Ui = struct {
         /// From `core.shortcuts`. When several have the same keys, the first one that somebody
         /// answers.
         shortcuts: []const core.Shortcut = &.{},
+        /// The pointer goes away while somebody writes, until it moves.
+        hides_pointer: bool = false,
         /// Called when a change does not fit. The window stays as it was, or without the images and
         /// drawings that did not fit at the scale of its screen.
         on_refusal: *const fn (core.FrameRefusal) void = &complain,
@@ -188,6 +196,7 @@ pub const Ui = struct {
             .sources = sources,
             .reader = reader,
             .shortcuts = options.shortcuts,
+            .hides_pointer = options.hides_pointer,
             .on_refusal = options.on_refusal,
         };
     }
@@ -355,6 +364,39 @@ pub const Ui = struct {
         ui.sleep_listener = handler;
     }
 
+    /// `handler` is told when the system gives the app something to open, and then
+    /// `Context.told_links` has it. Only a Mac does: elsewhere they come with the arguments.
+    pub fn hear_links(ui: *Ui, handler: core.Handler) void {
+        if (ui.sources.desktop == null) @panic("`Ui.Options.sources.desktop` is null");
+        ui.links_listener = handler;
+    }
+
+    /// The menus at the top of the screen of a Mac, and the one of its Dock, in place of the ones
+    /// before. They have to stay while the app runs. Again when a mark changes: whether something
+    /// can be chosen is asked each time that a menu opens. Elsewhere nothing shows them.
+    pub fn set_menus(ui: *Ui, menus: stdx.AppMenus) void {
+        if (ui.sources.desktop == null) @panic("`Ui.Options.sources.desktop` is null");
+        ui.menus = menus;
+        ui.show_menus();
+    }
+
+    fn show_menus(ui: *Ui) void {
+        const menus = ui.menus orelse return;
+        const opener = ui.opener orelse return;
+        const set = opener.set_menus orelse return;
+        set(opener.context, .{
+            .menus = menus,
+            .shortcuts = ui.shortcuts,
+            .context = ui,
+            .can_do = &can_do,
+        });
+    }
+
+    fn can_do(context: *anyopaque, action: core.Action) bool {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        return !ui.is_stopped() and ui.here().answer(action) != null;
+    }
+
     /// `handler` is told which of ctrl, shift, alt and super are held, each time that one goes down
     /// or up while a window of the app has the focus, and that none is when it loses it. For what
     /// shows something else while a key is held. A click reads `Context.modifiers` instead.
@@ -410,10 +452,17 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.opener = opener;
         ui.window_at(.main).now.title = .of(opener.title);
+        ui.show_menus();
         // A test that wants to be heard says where.
         if (ui.sources.voice) |*voice| {
             if (opener.is_on_desktop or voice.address != null) voice.start();
         }
+        if (ui.reader) |*reader| reader.start(.{
+            .name = opener.title,
+            .active = null,
+            .context = ui,
+            .see = &see,
+        }, &opener);
     }
 
     fn speak(context: *anyopaque, queue: *platform.EventQueue) void {
@@ -459,6 +508,7 @@ pub const Ui = struct {
         const takes_focus = reading.access(thing).states.takes_focus;
         const click = reading.click(thing);
         const pointed = reading.pointed(thing);
+        const value = reading.access(thing).value;
         // From here on the window may change, and what was read of it is over.
         if (asked.what != .click and takes_focus) ui.here().ask_focus(id.?);
         switch (asked.what) {
@@ -466,6 +516,10 @@ pub const Ui = struct {
                 _ = ui.store.dispatch(handler);
             },
             .focus => {},
+            .value => if (value) |some| if (some.on_set) |handler| {
+                const is_number = std.math.isFinite(asked.value);
+                if (is_number) _ = ui.store.dispatch(handler.with(asked.value));
+            },
             .caret, .select => if (pointed) |handler| {
                 ui.put_caret(handler, asked.start, .press);
                 if (asked.what == .select) ui.put_caret(handler, asked.end, .drag);
@@ -584,6 +638,7 @@ pub const Ui = struct {
 
     fn pointer_shape(context: *anyopaque, window: WindowIndex) stdx.PointerShape {
         const ui: *Ui = @ptrCast(@alignCast(context));
+        if (ui.is_pointer_hidden) return .none;
         const pointed = ui.window_at(window);
         const frame = &pointed.frame;
         if (frame.pointer) |at| if (pointed.edge_at(at.x, at.y)) |edge| return switch (edge) {
@@ -893,7 +948,13 @@ pub const Ui = struct {
         ui.forget_run();
         if (ui.reload) |*reload| reload.start(&ui.sources.channels);
         ui.clipboard = clipboard;
-        ui.store.clipboard = .{ .context = ui, .copy = &copy, .ask = &ask, .drag = &start_drag };
+        ui.store.clipboard = .{
+            .context = ui,
+            .copy = &copy,
+            .ask = &ask,
+            .drag = &start_drag,
+            .keep_search = &keep_search,
+        };
         ui.store.images = .{
             .context = ui,
             .load = &load_for_view,
@@ -908,6 +969,7 @@ pub const Ui = struct {
             .open_link = &open_link,
             .open_file = &open_file,
             .show_in_folder = &show_in_folder,
+            .tell_file = &tell_file,
             .show_notice = &show_notice,
             .close_notice = &close_notice,
         };
@@ -977,7 +1039,14 @@ pub const Ui = struct {
         _ = switch (kind) {
             .text => ui.clipboard.?.read(.clipboard),
             .picture => ui.clipboard.?.read_picture(),
+            .search => ui.clipboard.?.read(.search),
         };
+    }
+
+    fn keep_search(context: *anyopaque, bytes: []const u8) bool {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.clipboard.?.write(.search, bytes) catch return false;
+        return true;
     }
 
     fn start_drag(context: *anyopaque, what: stdx.Dragging) bool {
@@ -1062,6 +1131,11 @@ pub const Ui = struct {
         ui.sources.desktop.?.show_in_folder(ui.name_here(), path);
     }
 
+    fn tell_file(context: *anyopaque, wish: stdx.FileWish, path: []const u8) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.sources.desktop.?.tell_file(ui.name_here(), wish, path);
+    }
+
     fn show_notice(
         context: *anyopaque,
         notice: stdx.Notice,
@@ -1118,6 +1192,15 @@ pub const Ui = struct {
                 const listener = ui.sleep_listener orelse return .same;
                 _ = ui.store.dispatch(listener.with(sleeps));
             },
+            .menu => |action| {
+                if (ui.is_stopped()) return .same;
+                // Whoever answered when the menu opened may be gone.
+                _ = ui.store.dispatch(ui.here().answer(action) orelse return .same);
+            },
+            .links => |links| {
+                if (ui.is_stopped()) return .same;
+                _ = ui.store.dispatch_told(ui.links_listener orelse return .same, links);
+            },
             .keyboard_layout => |name| {
                 ui.store.keyboard_layout = .of(name);
                 ui.store.wake_window_readers();
@@ -1171,7 +1254,7 @@ pub const Ui = struct {
     fn hear_clipboard(context: *anyopaque, answer: platform.ClipboardAnswer) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const kind: core.PasteKind = switch (answer.kind) {
-            .text => .text,
+            .text => if (answer.from == .search) .search else .text,
             .picture => .picture,
         };
         const said: core.PasteAnswer = switch (answer.result) {
@@ -1482,8 +1565,21 @@ pub const Ui = struct {
             .pinched => |change| if (event.state.pointer) |point| ui.pinch(point, change),
             else => {},
         }
+        if (ui.hides_pointer) ui.hide_pointer(event.input);
         ui.tell_modifiers(event.state.modifiers);
         return ui.look();
+    }
+
+    fn hide_pointer(ui: *Ui, input: platform.Input) void {
+        switch (input) {
+            .text_written => ui.is_pointer_hidden = ui.here().is_writing(),
+            .key_pressed => |press| if (press.text.size > 0 and ui.here().is_writing()) {
+                ui.is_pointer_hidden = true;
+            },
+            .pointer_moved, .pointer_entered, .pointer_left => ui.is_pointer_hidden = false,
+            .button_pressed, .scrolled, .focus_lost, .reset => ui.is_pointer_hidden = false,
+            else => {},
+        }
     }
 
     /// Only when they are others. A reset and the end of the focus change them too.

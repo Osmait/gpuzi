@@ -2,6 +2,7 @@
 //! talks to the desktop and the one of the views do not know each other.
 
 const std = @import("std");
+const ColorScheme = @import("desktop.zig").ColorScheme;
 const DropKind = @import("desktop.zig").DropKind;
 
 /// Which window of the app, of those that `Options.windows` reserved. It is a type of its own so
@@ -223,6 +224,41 @@ pub const WindowCommand = union(enum) {
     stay_awake: bool,
     /// Whether what is dragged over the window may be let go where it is now, and as what.
     take_drop: ?DropKind,
+    /// The rest are of a Mac, and other desktops do nothing. Whether something here is not saved,
+    /// which the button that closes shows.
+    edited: bool,
+    /// Dark or light for what the system draws, such as the title bar. `unknown` is as the person
+    /// has all of them.
+    system_scheme: ColorScheme,
+    /// The first pixel of the three buttons, in a window whose title bar is of the app.
+    system_buttons: [2]i32,
+    /// Emoji and symbols to choose from, which are written where the caret is.
+    show_symbols,
+    /// Of an app whose windows may be tabs, as `App.Options.mac` says.
+    tab: TabCommand,
+    /// All the windows of the app, until the person comes back to it.
+    hide,
+};
+
+pub const TabCommand = enum {
+    next,
+    previous,
+    /// All the windows as tabs of this one.
+    merge,
+    /// This one as a window of its own.
+    separate,
+    /// All of them, small.
+    show_all,
+    /// The bar with the tabs, also when there is only one.
+    toggle_bar,
+};
+
+/// What only a Mac has.
+pub const MacOptions = struct {
+    /// Without it the app has no icon in the Dock and no menus, as one that lives in the corner.
+    in_dock: bool = true,
+    /// The windows may be tabs of one, as the person says in the settings of the system.
+    tabs: bool = false,
 };
 
 test "window: a title is copied, and cut between two letters" {

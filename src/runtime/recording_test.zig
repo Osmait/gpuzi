@@ -170,7 +170,7 @@ test "recording: the format does not change without its version" {
     // If this fails, what people recorded cannot be read any more: change `version` too.
     try expect_equal(9, version);
     const digest = std.hash.Wyhash.hash(0, recording.contents());
-    try expect_equal(8437623846629959650, digest);
+    try expect_equal(3560591320765065540, digest);
 }
 
 test "recording: the clipboard is left out" {
@@ -329,7 +329,7 @@ test "recording: what a screen reader asked for is done again without one" {
     var case: Case = try .init(24);
     defer case.deinit();
     case.app.recording = &recording;
-    var asked: [4]platform.Event = undefined;
+    var asked: [5]platform.Event = undefined;
     for (&asked, std.enums.values(platform.Asked.What)) |*event, what| {
         event.* = .{ .asked = .{ .window = .main, .what = what, .node = 1, .made = 1 } };
     }

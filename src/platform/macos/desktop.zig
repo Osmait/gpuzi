@@ -18,6 +18,7 @@ const ask_keychain = @import("secrets.zig").ask_keychain;
 const clean = @import("../desktop.zig").clean;
 const objc = stdx.objc;
 const post_wake = @import("window.zig").post_wake;
+const shared_application = @import("window.zig").shared_application;
 const send = objc.send;
 const windows_max = @import("../event.zig").windows_max;
 const WindowIndex = stdx.WindowIndex;
@@ -41,6 +42,8 @@ pub const Calls = struct {
     /// Also a file, which is a link to it.
     open_link: *const fn (Id) void = &open_in_workspace,
     show_in_folder: *const fn (Id) void = &show_in_finder,
+    /// The window and the file may be null: nowhere, and none.
+    tell_file: *const fn (window: Id, stdx.FileWish, url: Id) void = &tell_system_of_file,
     /// Runs in a thread of its own, so it touches nothing but its job.
     ask_secret: SecretJob.Ask = &ask_keychain,
     /// The window may be null. `handler` is copied, and called once with the answer.
@@ -197,6 +200,21 @@ pub const MacDesktop = struct {
         const pool: objc.Pool = .start();
         defer pool.end();
         desktop.calls.show_in_folder(place_of(path) orelse return);
+    }
+
+    /// An empty path is for no file. One that is not there changes nothing.
+    pub fn tell_file(
+        desktop: *MacDesktop,
+        parent: []const u8,
+        wish: stdx.FileWish,
+        path: []const u8,
+    ) void {
+        if (!desktop.is_own) return desktop.books.tell_file(parent, wish, path);
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        const url = place_of(path);
+        if (url == null and (path.len > 0 or wish == .recent)) return;
+        desktop.calls.tell_file(window_of(parent), wish, url);
     }
 
     /// Without a bundle it closes at once, as on a Linux without notices.
@@ -621,14 +639,28 @@ fn place_of(path: []const u8) Id {
     return if (objc.is_yes(is_there)) url else null;
 }
 
+fn tell_system_of_file(window: Id, wish: stdx.FileWish, url: Id) void {
+    assert(!builtin.is_test);
+    switch (wish) {
+        .recent => {
+            const controllers = objc.class("NSDocumentController");
+            const files = send(Id, controllers, "sharedDocumentController", .{});
+            send(void, files, "noteNewRecentDocumentURL:", .{url});
+        },
+        .document => send(void, window, "setRepresentedURL:", .{url}),
+        .preview => {
+            const view = send(Id, window, "firstResponder", .{});
+            const name = objc.selector("gpuziPreview:");
+            const knows = send(objc.Bool, view, "respondsToSelector:", .{name});
+            if (objc.is_yes(knows)) send(void, view, "gpuziPreview:", .{url});
+        },
+    }
+}
+
 /// From the number that `MacWindow.name_of` writes. Null when it is not there any more.
 fn window_of(name: []const u8) Id {
     const number = std.fmt.parseInt(isize, name, 10) catch return null;
     return send(Id, shared_application(), "windowWithWindowNumber:", .{number});
-}
-
-fn shared_application() Id {
-    return send(Id, objc.class("NSApplication"), "sharedApplication", .{});
 }
 
 /// A block of Objective-C, which is what the panel calls when it ends. Whoever keeps it copies it.

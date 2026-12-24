@@ -139,6 +139,19 @@ pub const Ui = struct {
         ui.inner.hear_sleep(handler);
     }
 
+    /// `handler` is told when the system gives the app links or files to open, and then
+    /// `Context.told_links` has them. Only a Mac does: elsewhere they come with the arguments.
+    pub fn hear_links(ui: *Ui, handler: core.Handler) void {
+        ui.inner.hear_links(handler);
+    }
+
+    /// The menus at the top of the screen of a Mac, and the one of its Dock, in place of the ones
+    /// before. They have to stay while the app runs. Again when a mark changes: whether something
+    /// can be chosen is asked each time that a menu opens. Elsewhere nothing shows them.
+    pub fn set_menus(ui: *Ui, menus: stdx.AppMenus) void {
+        ui.inner.set_menus(menus);
+    }
+
     /// `handler` is told which modifiers are held each time they change, with no key pressed.
     pub fn hear_modifiers(ui: *Ui, handler: core.HandlerOf(stdx.Modifiers)) void {
         ui.inner.hear_modifiers(handler);

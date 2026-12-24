@@ -2,13 +2,20 @@
 //! each turn of the loop, and while nobody reads it does nothing at all.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const core = @import("core");
 const platform = @import("platform");
 const stdx = @import("stdx");
 const Answers = @import("atspi/answers.zig").Answers;
 const News = @import("atspi/news.zig").News;
+const Opener = @import("loop.zig").Opener;
 const Seen = @import("atspi/answers.zig").Seen;
 const assert = stdx.assert;
+/// A Mac has no bus for it: it asks objects of the windows.
+const VoiceOver = if (builtin.os.tag.isDarwin())
+    @import("voice_over.zig").VoiceOver
+else
+    struct {};
 const windows_max = platform.windows_max;
 
 /// A turn of the loop answers no more than these, so that who asks without end does not stop the
@@ -21,12 +28,14 @@ pub const ScreenReader = struct {
     id: i32 = 0,
     /// Something can be seen, or has the focus, that was not told.
     is_late: bool = true,
+    over: VoiceOver = .{},
 
     pub fn init(allocator: std.mem.Allocator) error{OutOfMemory}!ScreenReader {
         return .{ .news = try .init(allocator) };
     }
 
     pub fn deinit(reader: *ScreenReader, allocator: std.mem.Allocator) void {
+        if (comptime builtin.os.tag.isDarwin()) reader.over.deinit();
         reader.news.deinit(allocator);
         reader.* = undefined;
     }
@@ -41,6 +50,19 @@ pub const ScreenReader = struct {
         see: *const fn (*anyopaque, stdx.WindowIndex) ?Seen,
     };
 
+    /// For an app on a desktop, before its first frame. `reader` stays where it is from here on.
+    pub fn start(reader: *ScreenReader, app: App, opener: *const Opener) void {
+        if (comptime !builtin.os.tag.isDarwin()) return;
+        const set = opener.hear orelse return;
+        reader.over.start(.{
+            .context = app.context,
+            .see = app.see,
+            .desktop = opener.context,
+            .ask = opener.ask.?,
+        });
+        set(opener.context, reader.over.hearing());
+    }
+
     /// Tells what changed, and answers what was asked. The windows are only read when there is
     /// something to say.
     pub fn speak(
@@ -49,6 +71,11 @@ pub const ScreenReader = struct {
         app: App,
         queue: *platform.EventQueue,
     ) void {
+        if (comptime builtin.os.tag.isDarwin()) {
+            if (reader.is_late) reader.over.tell(app.active);
+            reader.is_late = false;
+            return;
+        }
         if (!voice.is_heard()) {
             reader.news.forget();
             reader.is_late = true;

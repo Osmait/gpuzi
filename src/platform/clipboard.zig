@@ -16,7 +16,12 @@ pub const Selection = enum {
     clipboard,
     /// What was selected last, which the middle button pastes. Some desktops do not have it.
     primary,
+    /// What was looked for last. Only a Mac shares it between programs.
+    search,
 };
+
+/// Longer than anything that a person looks for.
+const search_bytes_max = 4 << 10;
 
 /// What is copied, or asked for.
 pub const Kind = enum {
@@ -173,10 +178,12 @@ pub const ClipboardMemory = struct {
         const dropped = try allocator.alloc(u8, @as(usize, limits.drop_bytes_max) + 1);
         errdefer allocator.free(dropped);
         const dragged = try allocator.alloc(u8, limits.drop_bytes_max);
+        errdefer allocator.free(dragged);
+        const searched = try allocator.alloc(u8, search_bytes_max);
         return .{
             .limits = limits,
             .arriving = arriving,
-            .leaving = .init(.{ .clipboard = copied, .primary = selected }),
+            .leaving = .init(.{ .clipboard = copied, .primary = selected, .search = searched }),
             .dropped = dropped,
             .dragged = dragged,
         };
@@ -199,7 +206,9 @@ pub const ClipboardMemory = struct {
     ) error{TooLong}!Kept {
         assert(kind == .text or to == .clipboard);
         if (bytes.len > memory.limits.of(kind)) return error.TooLong;
-        const room = memory.leaving.get(to)[0..bytes.len];
+        const whole = memory.leaving.get(to);
+        if (bytes.len > whole.len) return error.TooLong;
+        const room = whole[0..bytes.len];
         // The app may be copying again what it has just pasted, but never what is kept here.
         @memcpy(room, bytes);
         return .{ .kind = kind, .bytes = room };

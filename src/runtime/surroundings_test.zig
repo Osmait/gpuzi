@@ -102,3 +102,72 @@ test "surroundings: a view reads them, and is described again when they change" 
     try expect_equal(2, state.count);
     try expect_equal([4]bool{ true, false, false, false }, state.slept);
 }
+
+const Verb = enum { open, close, erase };
+
+const Notes = struct {
+    state: struct { opened: u32 = 0, links: u32 = 0, last: [16]u8 = @splat(0) } = .{},
+
+    pub fn answer(notes: *Notes, _: *core.Context(Notes), verb: Verb) void {
+        if (verb == .open) notes.state.opened += 1;
+    }
+
+    pub fn take_links(notes: *Notes, context: *core.Context(Notes)) void {
+        var links = context.told_links();
+        while (links.next()) |link| {
+            notes.state.links += 1;
+            @memcpy(notes.state.last[0..link.len], link);
+        }
+    }
+
+    pub fn describe(
+        _: *const Notes,
+        context: *const core.Context(Notes),
+        builder: *core.Builder,
+    ) !void {
+        try builder.leaf(.{
+            .style = .{ .grow = 1 },
+            .keys = &.{ .answers = context.answers(Verb, &.{.open}, .answer) },
+        });
+    }
+};
+
+const menus: stdx.AppMenus = .{ .bar = &.{
+    .{ .title = "Notes", .items = &.{.{ .system = .{ .title = "Quit Notes", .does = .quit } }} },
+    .{ .title = "File", .items = &.{ .of("Open…", Verb.open), .line, .of("Close", Verb.close) } },
+} };
+
+test "surroundings: a menu of the system is answered by whoever answers the keys" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Notes, 1)},
+        .limits = .{ .nodes = 16, .glyphs = 16 },
+        .fonts = null,
+        .sources = .{ .desktop = .{ .name = "Notes" }, .is_scripted = true },
+    });
+    defer ui.deinit(allocator);
+    const notes = try ui.store.create(Notes, .{});
+    ui.show(notes);
+    ui.set_menus(menus);
+    ui.hear_links(notes.on(.take_links));
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    const links = "a:1\x00notes://two\x00";
+    try app.run(ui.view(), &.{
+        // The first frame, because what is not on the screen answers nothing.
+        .{ .time_ns = 20_000_000 },
+        .{ .time_ns = 40_000_000, .event = .{ .desktop = .{ .menu = .of(Verb.open) } } },
+        // Nobody answers this one, so it was gray and cannot be chosen.
+        .{ .time_ns = 60_000_000, .event = .{ .desktop = .{ .menu = .of(Verb.close) } } },
+        .{ .time_ns = 80_000_000, .event = .{ .desktop = .{ .links = links } } },
+        .{ .time_ns = 100_000_000 },
+    });
+    const state = ui.store.read(notes).?.state;
+    try expect_equal(1, state.opened);
+    try expect_equal(2, state.links);
+    try std.testing.expectStringStartsWith(&state.last, "notes://two");
+    const asked = app.menus.?;
+    try expect_equal(2, asked.menus.bar.len);
+    try expect_equal(true, asked.can_do(asked.context, .of(Verb.open)));
+    try expect_equal(false, asked.can_do(asked.context, .of(Verb.erase)));
+}

@@ -159,6 +159,16 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open a window that lets the desktop through, of the guide",
     },
     .{
+        .name = "mac",
+        .file = "mac.zig",
+        .help = "Open the notes with the menus of a Mac, of the guide",
+    },
+    .{
+        .name = "heard",
+        .file = "heard.zig",
+        .help = "Open the stars that a screen reader can change, of the guide",
+    },
+    .{
         .name = "boxes",
         .file = "boxes.zig",
         .help = "Open the boxes of the guide",

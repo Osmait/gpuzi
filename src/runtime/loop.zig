@@ -143,6 +143,12 @@ pub const Opener = struct {
     raise: *const fn (*anyopaque, WindowIndex, [:0]const u8) void,
     /// How other programs name a window, to put a dialog over it. Empty when they cannot.
     name: *const fn (*anyopaque, WindowIndex) []const u8,
+    /// The menus of the system, instead of the ones that were there. Null where it shows none.
+    set_menus: ?*const fn (*anyopaque, stdx.AppMenusAsked) void = null,
+    /// Where a screen reader asks the windows and not a bus. Null elsewhere.
+    hear: ?*const fn (*anyopaque, stdx.Hearing) void = null,
+    /// What one asked for goes in the queue, as if it came from the desktop.
+    ask: ?*const fn (*anyopaque, platform.Asked) void = null,
     /// Of the first window. The others said theirs.
     title: []const u8 = "",
     /// Somebody may be looking at the windows, so a screen reader may be listening too.
