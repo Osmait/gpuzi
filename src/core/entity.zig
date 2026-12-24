@@ -264,6 +264,14 @@ pub fn Context(comptime T: type) type {
             context.inner.reveal_row(context.entity, key, row);
         }
 
+        /// What scrolls in the element of this view with that key goes to that place, across and
+        /// down from its start, as `scroll_of` says it, or as close as there is content. Now, or in
+        /// the first frame that has it. A list with rows of any height has `reveal_row` for this,
+        /// and stays where it is.
+        pub fn scroll_to(context: *Self, key: u64, offset: [2]f64) void {
+            context.inner.scroll_to(context.entity, key, offset);
+        }
+
         /// Runs a handler of another entity, or of this one, when this function has returned.
         pub fn tell(context: *Self, handler: Handler) void {
             context.inner.tell(handler);
@@ -915,6 +923,13 @@ pub const Store = struct {
     pub fn reveal_row(store: *Store, entity: anytype, key: u64, row: u32) void {
         comptime require_view(@TypeOf(entity).Target);
         store.reveals.add(.{ .list = .{ .view = entity.handle, .key = key }, .row = row });
+    }
+
+    /// An element of `entity` is scrolled that far, across and down.
+    pub fn scroll_to(store: *Store, entity: anytype, key: u64, offset: [2]f64) void {
+        comptime require_view(@TypeOf(entity).Target);
+        for (offset) |each| assert(std.math.isFinite(each));
+        store.reveals.add(.{ .list = .{ .view = entity.handle, .key = key }, .offset = offset });
     }
 
     /// The caret of the text of an element of `entity` goes up or down by rows, as they are seen,

@@ -1748,6 +1748,15 @@
         .failure = "error: AskedRowUnseen",
     },
     .{
+        .name = "goes_to_a_place_only_down",
+        .layer = "core",
+        .file = "frame.zig",
+        .find = "entry.across.offset = across;",
+        .replace = "",
+        .system = "scroll",
+        .failure = "error: RowBesideItsPlace",
+    },
+    .{
         .name = "list_with_a_limit_called_endless",
         .layer = "core",
         .file = "frame.zig",

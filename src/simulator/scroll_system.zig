@@ -124,6 +124,8 @@ pub const ScrollSystem = struct {
         drag: struct { is_across: bool, distance: i32 },
         breadth: u32,
         reveal: u32,
+        /// To a place that somebody says, which may be past the end.
+        go: struct { across: u32, down: u32 },
         count: u32,
         /// The list goes from the page, or comes back.
         open_or_close,
@@ -147,6 +149,7 @@ pub const ScrollSystem = struct {
         nothing_moved,
         cut_at_the_end,
         revealed,
+        went_to_a_place,
         empty_list,
         far_away,
         described_nothing,
@@ -282,6 +285,10 @@ pub const ScrollSystem = struct {
             57...59 => .{ .header = prng.below(120) },
             60...63 => .{ .resize = prng.between(1, 400) },
             64...66 => .open_or_close,
+            67...72 => .{ .go = .{
+                .across = prng.below(400),
+                .down = prng.below(if (prng.chance(50)) 600 else 4_000_000),
+            } },
             else => .show,
         };
     }
@@ -317,6 +324,10 @@ pub const ScrollSystem = struct {
             } } else null,
             .breadth => |breadth| if (breadth > 1) .{ .breadth = breadth / 2 } else null,
             .reveal => |row| if (row > 0) .{ .reveal = row / 2 } else null,
+            .go => |to| if (to.across + to.down > 0) .{ .go = .{
+                .across = to.across / 2,
+                .down = to.down / 2,
+            } } else null,
             .count => |count| if (count > 0) .{ .count = count / 2 } else null,
             .header => |height| if (height > 0) .{ .header = height / 2 } else null,
             .resize => |height| if (height > 1) .{ .resize = height / 2 } else null,
@@ -338,6 +349,7 @@ pub const ScrollSystem = struct {
                 system.edit(1);
             },
             .reveal => |row| system.reveal(row),
+            .go => |to| system.scroll_to(@floatFromInt(to.across), @floatFromInt(to.down)),
             .count => |count| {
                 system.page.count = count;
                 system.edit(1);
@@ -448,6 +460,17 @@ pub const ScrollSystem = struct {
         system.go_to(row);
         system.look_for_rows();
         system.note(.revealed);
+    }
+
+    /// It may be further than there is until the next frame, because there may be more by then.
+    fn scroll_to(system: *ScrollSystem, across: f64, down: f64) void {
+        if (system.window_shown == 0 or !system.has_list) return;
+        const list: core.ElementId = .{ .view = handle_of(1), .key = list_key };
+        system.frame.reveal_row(.{ .list = list, .offset = .{ across, down } });
+        system.list.offset = down;
+        system.list_across.offset = across;
+        system.look_for_rows();
+        system.note(.went_to_a_place);
     }
 
     fn go_to(system: *ScrollSystem, row: u32) void {

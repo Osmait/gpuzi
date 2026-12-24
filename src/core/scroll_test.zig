@@ -233,6 +233,30 @@ test "scroll: a row is shown when it is asked for, also before the list exists" 
     try window.expect_rows(490, 498, 20);
 }
 
+test "scroll: it goes to a place, also before the list exists, and never past the end" {
+    var window: Window = try .init(1_000);
+    defer window.deinit();
+    const list: ElementId = .{ .view = view, .key = list_key };
+    window.frame.reveal_row(.{ .list = list, .offset = .{ 0, 500 * 10 } });
+    try window.show();
+    const entry = window.frame.tree.scrolls.find(list).?;
+    try expect_equal([2]f64{ 0, 500 * 10 }, entry.distance().?);
+    window.frame.reveal_row(.{ .list = list, .offset = .{ 0, 500 * 10 } });
+    try expect(!window.frame.has_changed);
+    // There are more rows in the same turn, and it goes to one of them.
+    window.count = 2_000;
+    window.frame.mark(view);
+    window.frame.reveal_row(.{ .list = list, .offset = .{ -5, 1_500 * 10 } });
+    try window.show();
+    try expect_equal([2]f64{ 0, 1_500 * 10 }, entry.distance().?);
+    window.frame.reveal_row(.{ .list = list, .offset = .{ 1e300, 1e300 } });
+    try window.show();
+    try expect_equal([2]f64{ 0, entry.down.last() }, entry.distance().?);
+    window.frame.reveal_row(.{ .list = list, .offset = .{ 0, -1 } });
+    try window.show();
+    try expect_equal([2]f64{ 0, 0 }, entry.distance().?);
+}
+
 test "scroll: the focus brings its element to where it can be seen" {
     var window: Window = try .init(30);
     defer window.deinit();

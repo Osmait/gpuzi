@@ -35,6 +35,7 @@ gpuzi.Context(T): struct, used through its functions
   fn ask_window_in(*Context(T), WindowIndex, WindowCommand) void
   fn move_rows(*Context(T), u64, RowsAsked) void
   fn reveal_row(*Context(T), u64, u32) void
+  fn scroll_to(*Context(T), u64, [2]f64) void
   fn tell(*Context(T), Handler) void
   fn copy(*Context(T), []const u8) void
   fn try_copy(*Context(T), []const u8) bool

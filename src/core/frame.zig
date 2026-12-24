@@ -187,9 +187,11 @@ const Composition = struct {
 
 pub const Pointer = struct { x: f32, y: f32 };
 
-pub const Reveal = struct { list: ElementId, row: u32 };
+/// What is to be seen of something that scrolls: one of its rows, or what is that far from its
+/// start.
+pub const Reveal = struct { list: ElementId, row: u32 = 0, offset: ?[2]f64 = null };
 
-/// The rows that somebody asked to see, one for each list.
+/// What somebody asked to see, once for each list.
 pub const Reveals = struct {
     all: [reveals_max]Reveal = undefined,
     count: u32 = 0,
@@ -198,7 +200,7 @@ pub const Reveals = struct {
     /// the first one is forgotten.
     pub fn add(reveals: *Reveals, wish: Reveal) void {
         for (reveals.all[0..reveals.count]) |*each| if (std.meta.eql(each.list, wish.list)) {
-            each.row = wish.row;
+            each.* = wish;
             return;
         };
         if (reveals.count == reveals_max) {
@@ -1300,6 +1302,7 @@ pub const Frame = struct {
     /// has the list.
     pub fn reveal_row(frame: *Frame, wish: Reveal) void {
         const entry = frame.tree.scrolls.find(wish.list) orelse return frame.reveals.add(wish);
+        if (wish.offset) |offset| return frame.scroll_to(entry, offset);
         const rows = entry.scroll.rows orelse return;
         if (rows.own) |own| {
             // They may come in the same turn, after this.
@@ -1318,6 +1321,19 @@ pub const Frame = struct {
         }
         const top = rows.top_of(wish.row);
         if (entry.down.reveal(top, top + rows.height)) frame.scrolled(entry);
+    }
+
+    /// What is there may get larger in this same turn, so the next frame brings it inside of the
+    /// limits, and not this.
+    fn scroll_to(frame: *Frame, entry: *ScrollEntry, offset: [2]f64) void {
+        // Nobody knows how far a row of any height is from the first one.
+        if (entry.distance() == null) return;
+        const across = @max(0, offset[0]);
+        const down = @max(0, offset[1]);
+        if (entry.across.offset == across and entry.down.offset == down) return;
+        entry.across.offset = across;
+        entry.down.offset = down;
+        frame.scrolled(entry);
     }
 
     /// The same for an element, in everything that scrolls around it.

@@ -150,3 +150,7 @@ at its end, with what came since.
 
 Any element with a `key` and a `scroll` scrolls when its content is larger. What is inside does not shrink. Use
 it for a page of text or a long form. For many rows use a list: here everything is described.
+
+`context.scroll_of(key)` says how far it is, across and down, and `context.scroll_to(key, offset)` moves it
+there. With them a canvas follows the pointer that drags it, or keeps its center when it gets larger. They also
+work in a list with rows of one height.
