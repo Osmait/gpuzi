@@ -229,6 +229,29 @@ fn color_scheme(gpa: std.mem.Allocator) !void {
     try case.expect_scheme(.light);
 }
 
+/// A portal from before `ReadOne`, and one that knows no colors at all.
+fn old_portals(gpa: std.mem.Allocator) !void {
+    for ([_]bool{ true, false }) |has_scheme| {
+        var case: Case = undefined;
+        try case.init(gpa);
+        defer case.deinit(gpa);
+        const desk = &case.desk;
+        try expect(desk.scheme_asked_before == 0, "a new portal is asked once");
+        desk.refuse_scheme();
+        try case.hear();
+        try expect(desk.scheme_asked_before != 0, "an old one is asked in its own words");
+        if (has_scheme) desk.answer_scheme_before(1) else desk.refuse_scheme_before();
+        const asked = desk.scheme_asked_before;
+        try case.hear();
+        try case.expect_scheme(if (has_scheme) .dark else .unknown);
+        try expect(desk.scheme_asked_before == asked, "and nobody insists");
+        // What changes later is said in the same way by all of them.
+        desk.change_setting("org.freedesktop.appearance", "color-scheme", 2);
+        try case.hear();
+        try case.expect_scheme(.light);
+    }
+}
+
 fn dialogs(gpa: std.mem.Allocator) !void {
     var case: Case = undefined;
     try case.init(gpa);
@@ -459,6 +482,7 @@ pub fn main(init: std.process.Init) !void {
     var debug: std.heap.DebugAllocator(.{}) = .init;
     const gpa = debug.allocator();
     try color_scheme(gpa);
+    try old_portals(gpa);
     try dialogs(gpa);
     std.debug.print("portals: light and dark, dialogs of files, and a link\n", .{});
     try notices(gpa);

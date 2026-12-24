@@ -44,6 +44,8 @@ pub const Desktop = struct {
     id: []const u8,
     is_scripted: bool,
     scheme_asked: u32 = 0,
+    /// How it was asked for the last time.
+    scheme_asked_with: SchemeCall = .ReadOne,
     scheme: stdx.ColorScheme = .unknown,
     scheme_is_news: bool = false,
     dialogs: [windows_max]Dialog,
@@ -64,6 +66,10 @@ pub const Desktop = struct {
         /// Null for the bus of the session.
         address: ?[]const u8 = null,
     };
+
+    /// The two ways to ask the portal for a setting. Those before 1.17.1 only have `Read`, which
+    /// puts the value inside of one more variant.
+    const SchemeCall = enum { ReadOne, Read };
 
     const Dialog = struct {
         paths: []u8 = &.{},
@@ -141,10 +147,15 @@ pub const Desktop = struct {
             owner_changed ++ notifier ++ "'",
             // All of it has room: nothing was sent before.
         }) |rule| bus.listen(rule) catch unreachable;
-        var draft = desktop.call_portal(settings, "ReadOne", "ss");
+        desktop.ask_scheme(.ReadOne) catch unreachable;
+    }
+
+    fn ask_scheme(desktop: *Desktop, with: SchemeCall) error{NotSent}!void {
+        var draft = desktop.call_portal(settings, @tagName(with), "ss");
         draft.values.string(appearance);
         draft.values.string("color-scheme");
-        desktop.scheme_asked = draft.send() catch unreachable;
+        desktop.scheme_asked = try draft.send();
+        desktop.scheme_asked_with = with;
     }
 
     fn call_portal(
@@ -427,7 +438,17 @@ pub const Desktop = struct {
         const is_good = message.head.kind == .reply;
         var body = message.body;
         if (serial == desktop.scheme_asked) {
-            if (is_good) try desktop.hear_scheme(&body);
+            desktop.scheme_asked = 0;
+            switch (desktop.scheme_asked_with) {
+                .ReadOne => if (is_good) try desktop.hear_scheme(&body) else {
+                    // Without room it stays unknown until the person changes it.
+                    desktop.ask_scheme(.Read) catch return;
+                },
+                .Read => if (is_good) {
+                    var held = try body.open(.variant);
+                    try desktop.hear_scheme(&held);
+                },
+            }
             return;
         }
         for (&desktop.dialogs) |*dialog| {
