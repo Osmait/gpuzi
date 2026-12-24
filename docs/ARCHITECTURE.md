@@ -118,8 +118,8 @@ A text of more than 512 bytes is kept in sections, so a letter in a long one sha
 
 ## From a file to an image on the screen
 
-1. `load_image` looks at the first bytes and reads PNG, JPEG, WebP, GIF or SVG with code of `scene`. No library
-   does it, and a damaged file is an error (ADR 0049 and 0061).
+1. `load_image` looks at the first bytes and reads PNG, JPEG, WebP, GIF, BMP, TIFF, ICO, PNM or SVG with code
+   of `scene`. No library does it, and a damaged file is an error (ADR 0049, 0061 and 0125).
 2. A photo goes to the atlas of pictures in pieces, only those that are seen, a few in each frame.
 3. One that moves reads its next frame when it is due. When nobody sees it, nobody wakes up.
 

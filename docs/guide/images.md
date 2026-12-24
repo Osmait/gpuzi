@@ -2,7 +2,9 @@
 
 The program of this page is [pictures.zig](../../examples/guide/pictures.zig).
 
-gpuzi reads PNG, JPEG, WebP, GIF and SVG. A GIF or a WebP that moves does so while it is seen.
+gpuzi reads PNG, JPEG, WebP, GIF, BMP, TIFF, ICO, PNM and SVG. A GIF or a WebP that moves does so while it is
+seen. Of an icon with several sizes it reads the largest one, and of a TIFF the first picture. A TIFF of a fax,
+with a JPEG inside or with numbers that are not whole is `error.Unsupported`.
 
 ## Room for them
 
@@ -99,8 +101,8 @@ longer. There are two ways to have less of it:
 
 - `kept_side_max` keeps a large photo at a half, a quarter or an eighth of its size. It is still read whole,
   so `photo_pixels_max` has to hold the largest one.
-- `gpuzi.photo` reads a PNG, a JPEG, a WebP or a GIF without a window, in a thread of yours. `photo.read_header` says its size,
-  `photo.decode` writes the pixels in your memory, and `ui.load_pixels` takes them. No sample does it yet.
+- `gpuzi.photo` reads any of them but an SVG without a window, in a thread of yours. `photo.read_header` says
+  its size, `photo.decode` writes the pixels in your memory, and `ui.load_pixels` takes them. No sample does it yet.
   [outside.md](outside.md) shows how a thread tells the window that it is ready.
 
 ### A photo as large as the window

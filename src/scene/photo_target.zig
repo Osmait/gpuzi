@@ -76,6 +76,43 @@ pub fn shrink_plane(
     return wide;
 }
 
+/// The mean of each square of `whole`, which is upright. What is clear has no color to give.
+pub fn shrink(whole: *const Target, target: *const Target, reduction: Reduction) void {
+    assert(whole.orientation == .upright);
+    assert(target.width == reduction.of(whole.width));
+    assert(target.height == reduction.of(whole.height));
+    const side = reduction.side();
+    const pixels = std.mem.bytesAsSlice([4]u8, whole.pixels);
+    for (0..target.height) |y| for (0..target.width) |x| {
+        const right = @min((x + 1) * side, whole.width);
+        const bottom = @min((y + 1) * side, whole.height);
+        var sums: [3]u32 = @splat(0);
+        var alphas: u32 = 0;
+        for (y * side..bottom) |row| {
+            const line = pixels[row * whole.width ..];
+            for (line[x * side .. right]) |pixel| {
+                for (&sums, pixel[0..3]) |*sum, channel| sum.* += @as(u32, channel) * pixel[3];
+                alphas += pixel[3];
+            }
+        }
+        const count: u32 = @intCast((right - x * side) * (bottom - y * side));
+        var mean: [4]u8 = @splat(0);
+        if (alphas > 0) for (mean[0..3], sums) |*channel, sum| {
+            channel.* = @intCast((sum + alphas / 2) / alphas);
+        };
+        mean[3] = @intCast((alphas + count / 2) / count);
+        target.put(@intCast(x), @intCast(y), &mean);
+    };
+}
+
+test "photo target: what is clear does not stain the pixel that it is a part of" {
+    var whole = [_]u8{ 200, 100, 0, 255, 9, 9, 9, 0, 100, 0, 50, 255 };
+    var less: [8]u8 = undefined;
+    const from: Target = .{ .pixels = &whole, .width = 3, .height = 1 };
+    shrink(&from, &.{ .pixels = &less, .width = 2, .height = 1 }, .half);
+    try std.testing.expectEqualSlices(u8, &.{ 200, 100, 0, 128, 100, 0, 50, 255 }, &less);
+}
+
 test "photo target: a plane shrinks to the mean of its squares, with a piece at the end" {
     var plane = [_]u8{ 10, 20, 30, 0, 30, 40, 50, 0, 7, 9, 200, 0 };
     try std.testing.expectEqual(2, shrink_plane(&plane, 4, 3, 3, .half));

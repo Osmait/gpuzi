@@ -67,8 +67,9 @@ pub fn main(init: std.process.Init) !void {
         profiles.read,
     });
     const checks = [_][]const u8{
-        "faults.images", "faults.svg",      "faults.photos",
-        "images.photos", "images.profiles", "images.png_suite",
+        "faults.images",      "faults.svg",      "faults.photos",
+        "images.photos",      "images.profiles", "images.png_suite",
+        "images.other_kinds",
     };
     if (ledger_path) |path| try ledger.write(init.io, path, &checks);
 }

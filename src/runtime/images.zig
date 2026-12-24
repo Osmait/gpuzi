@@ -338,7 +338,7 @@ pub const Images = struct {
         return png.encode(pixels, entry.width, entry.height, images.room) catch null;
     }
 
-    /// Keeps the image of a PNG, a JPEG, a WebP, a GIF or an SVG file until it is forgotten.
+    /// Keeps the image of a file of any kind that the guide names until it is forgotten.
     pub fn load(images: *Images, bytes: []const u8) Error!core.Image {
         if (photo.is_likely(bytes)) {
             const moving = scene.Movie.init(bytes) catch |failure| return known(failure);

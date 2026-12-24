@@ -1,13 +1,17 @@
-//! A picture of a PNG, a JPEG, a WebP or a GIF file, whichever it is. The first frame of one that
+//! A picture of a file of any kind that has pixels, whichever it is. The first frame of one that
 //! moves: `movie.zig` has the others.
 
 const std = @import("std");
+const bmp = @import("bmp.zig");
 const color_profile = @import("color_profile.zig");
 const exif = @import("exif.zig");
 const gif = @import("gif.zig");
+const ico = @import("ico.zig");
 const jpeg = @import("jpeg.zig");
 const photo_target = @import("photo_target.zig");
 const png = @import("png.zig");
+const pnm = @import("pnm.zig");
+const tiff = @import("tiff.zig");
 const webp = @import("webp.zig");
 pub const Reduction = photo_target.Reduction;
 
@@ -22,19 +26,24 @@ pub const Header = struct {
         jpeg: jpeg.Header,
         webp: webp.Header,
         gif: gif.Header,
+        bmp: bmp.Header,
+        ico: ico.Header,
+        pnm: pnm.Header,
+        tiff: tiff.Header,
     },
 
     fn orientation(header: *const Header) exif.Orientation {
         return switch (header.kind) {
             .jpeg => |of| of.orientation,
             .webp => |of| of.orientation,
-            .png, .gif => .upright,
+            .tiff => |of| of.orientation,
+            .png, .gif, .bmp, .ico, .pnm => .upright,
         };
     }
 
     /// `decode` gives no less than all of it.
     fn is_whole(header: *const Header) bool {
-        return header.kind == .gif or header.kind == .png;
+        return header.kind == .png or header.kind == .gif;
     }
 
     fn profile(header: *const Header) ?color_profile.Profile {
@@ -46,9 +55,14 @@ pub const Header = struct {
                 else => null,
             },
             .webp => |*of| .read(of.profile orelse return null, .rgb),
-            .gif => null,
-            // Its reader does it, because it is also used alone.
-            .png => null,
+            .tiff => |*of| switch (of.color) {
+                .inks => null,
+                .gray, .gray_inverted => .read(of.profile orelse return null, .gray),
+                .rgb, .palette => .read(of.profile orelse return null, .rgb),
+            },
+            .gif, .bmp, .pnm => null,
+            // The reader of a PNG does it, because it is also used alone.
+            .png, .ico => null,
         };
     }
 
@@ -69,10 +83,15 @@ pub const Header = struct {
 
     /// What `decode` needs besides the place of the pixels.
     pub fn room_size(header: *const Header, reduction: Reduction) usize {
+        // Their readers know nothing of being smaller, so all of it goes into the room first.
+        const first = if (reduction == .none) 0 else header.pixels_size(.none);
         return switch (header.kind) {
             .jpeg => |*of| jpeg.room_size(of, reduction),
             .webp => |*of| webp.room_size(&of.first),
             .png => |*of| png.room_size(of.header, @intCast(of.file_size)),
+            .ico => |*of| first + ico.room_size(of),
+            .tiff => |*of| first + tiff.room_size(of),
+            .bmp, .pnm => first,
             .gif => 0,
         };
     }
@@ -80,7 +99,8 @@ pub const Header = struct {
 
 pub fn is_likely(bytes: []const u8) bool {
     return png.is_likely(bytes) or jpeg.is_likely(bytes) or webp.is_likely(bytes) or
-        gif.is_likely(bytes);
+        gif.is_likely(bytes) or bmp.is_likely(bytes) or ico.is_likely(bytes) or
+        pnm.is_likely(bytes) or tiff.is_likely(bytes);
 }
 
 pub fn read_header(bytes: []const u8) Error!Header {
@@ -100,9 +120,18 @@ pub fn read_header(bytes: []const u8) Error!Header {
         const header = webp.read_header(bytes) catch |failure| return common(failure);
         return upright(header.width, header.height, .{ .webp = header });
     }
-    if (!gif.is_likely(bytes)) return error.NotPhoto;
-    const header = gif.read_header(bytes) catch |failure| return common(failure);
-    return .{ .width = header.width, .height = header.height, .kind = .{ .gif = header } };
+    if (tiff.is_likely(bytes)) {
+        const header = tiff.read_header(bytes) catch |failure| return common(failure);
+        return upright(header.width, header.height, .{ .tiff = header });
+    }
+    inline for (.{ gif, bmp, ico, pnm }, .{ "gif", "bmp", "ico", "pnm" }) |reader, name| {
+        if (reader.is_likely(bytes)) {
+            const header = reader.read_header(bytes) catch |failure| return common(failure);
+            const kind = @unionInit(@FieldType(Header, "kind"), name, header);
+            return .{ .width = header.width, .height = header.height, .kind = kind };
+        }
+    }
+    return error.NotPhoto;
 }
 
 fn upright(width: u32, height: u32, kind: @FieldType(Header, "kind")) Header {
@@ -111,9 +140,11 @@ fn upright(width: u32, height: u32, kind: @FieldType(Header, "kind")) Header {
     return .{ .width = height, .height = width, .kind = kind };
 }
 
-fn common(failure: (png.Error || jpeg.Error || webp.Error || gif.Error)) Error {
+fn common(failure: (png.Error || jpeg.Error || webp.Error || gif.Error || bmp.Error ||
+    ico.Error || pnm.Error || tiff.Error)) Error {
     return switch (failure) {
         error.NotPng, error.NotJpeg, error.NotWebp, error.NotGif => error.NotPhoto,
+        error.NotBmp, error.NotIcon, error.NotPnm, error.NotTiff => error.NotPhoto,
         else => |other| other,
     };
 }
@@ -136,9 +167,9 @@ pub fn decode(
         .height = reduction.of(if (is_turned) header.width else header.height),
         .orientation = header.orientation(),
     };
+    if (header.is_whole() and reduction != .none) return error.TooLarge;
     switch (header.kind) {
         .png => {
-            if (reduction != .none) return error.TooLarge;
             _ = png.decode(bytes, room, pixels) catch |failure| return common(failure);
         },
         .jpeg => jpeg.decode(bytes, room, &target, reduction) catch |failure|
@@ -149,8 +180,19 @@ pub fn decode(
             if (first.width != of.width or first.height != of.height) return error.Unsupported;
             webp.decode(first, room, &target, reduction) catch |failure| return common(failure);
         },
+        .bmp, .ico, .pnm, .tiff => if (reduction == .none) {
+            try decode_whole(bytes, header, room, &target);
+        } else {
+            const size = header.pixels_size(.none);
+            const whole: photo_target.Target = .{
+                .pixels = room[0..size],
+                .width = if (is_turned) header.height else header.width,
+                .height = if (is_turned) header.width else header.height,
+            };
+            try decode_whole(bytes, header, room[size..], &whole);
+            photo_target.shrink(&whole, &target, reduction);
+        },
         .gif => |*of| {
-            if (reduction != .none) return error.TooLarge;
             @memset(pixels, 0);
             var at = of.start;
             const frame = gif.next_frame(bytes, &at, of) catch |failure| return common(failure);
@@ -161,9 +203,37 @@ pub fn decode(
     if (header.profile()) |*profile| profile.convert(pixels);
 }
 
+/// Of the kinds whose readers only give all of it.
+fn decode_whole(
+    bytes: []const u8,
+    header: *const Header,
+    room: []u8,
+    target: *const photo_target.Target,
+) Error!void {
+    switch (header.kind) {
+        .bmp => |*of| bmp.decode(of, target) catch |failure| return common(failure),
+        .ico => |*of| ico.decode(of, room, target) catch |failure| return common(failure),
+        .pnm => |*of| pnm.decode(of, target) catch |failure| return common(failure),
+        .tiff => |*of| tiff.decode(bytes, of, room, target) catch |failure|
+            return common(failure),
+        .png, .jpeg, .webp, .gif => unreachable,
+    }
+}
+
 test "photo: a file that was cut anywhere after its first bytes is damaged, and still of its kind" {
     const kinds = [_][]const u8{
-        "\x89PNG\r\n\x1a\n", "\xff\xd8\xff", "RIFF\x00\x00\x00\x00WEBP", "GIF87a", "GIF89a",
+        "\x89PNG\r\n\x1a\n",
+        "\xff\xd8\xff",
+        "RIFF\x00\x00\x00\x00WEBP",
+        "GIF87a",
+        "GIF89a",
+        "BM",
+        "P1\n",
+        "P6\n",
+        "P7\n",
+        "II*\x00",
+        "MM\x00*",
+        "\x00\x00\x01\x00\x01\x00",
     };
     for (kinds) |first| for (0..40) |more| {
         var bytes: [64]u8 = @splat(0);

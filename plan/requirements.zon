@@ -494,9 +494,10 @@
             "test.faults.faults: an app gives its window another size, and lets the clicks through",
             "test.runtime.windows: an app opens sixteen, and any of them may be a panel",
         } } },
-        .{ .id = "W3", .verification = .{ .pending = .{ .phase = 12, .checks = .{
+        .{ .id = "W3", .verification = .{ .automatic = .{
             "images.other_kinds",
-        } } } },
+            "test.runtime.images: a photo of another kind is kept smaller too, and a file of text is one",
+        } } },
         .{ .id = "W4", .verification = .{ .pending = .{ .phase = 12, .checks = .{
             "golden.patterns",
             "simulation.springs.ends_in_its_place",

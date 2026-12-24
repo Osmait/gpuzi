@@ -368,7 +368,7 @@ pub fn Context(comptime T: type) type {
             return images.copy(images.context, image);
         }
 
-        /// Keeps the image of a PNG, a JPEG, a WebP, a GIF or an SVG file, for `Element.image`.
+        /// Keeps the image of a file of any kind that the guide names, for `Element.image`.
         /// The file may come from anywhere: a wrong one is an error.
         pub fn load_image(context: *Self, bytes: []const u8) ImageError!LoadedImage {
             const images = context.inner.images orelse return error.ImagesFull;

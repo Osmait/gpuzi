@@ -10,6 +10,8 @@ Everything that 0.7.0 had is there with the same name. What an app may notice:
   `context.set_shortcuts` ([ADR 0123](adr/0123-shortcuts-that-a-person-writes.md)).
 - `WindowCommand` has `.size`, `.takes_input` and `.layer` too, which a `switch` without `else` has to name
   ([ADR 0124](adr/0124-windows-of-any-kind.md)).
+- An app reads BMP, TIFF, ICO, CUR, PBM, PGM, PPM and PAM files too, which were `error.NotAnImage`, and
+  `photo.Header.kind` names them ([ADR 0125](adr/0125-more-kinds-of-images.md)).
 - `low.View.changed` returns 16 bits and not 8, because an app may have 16 windows.
 
 ## From 0.6.0 to 0.7.0

@@ -591,6 +591,37 @@ test "images: a progressive photo in four inks loads where one that is not does"
     }
 }
 
+test "images: a photo of another kind is kept smaller too, and a file of text is one" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Picture, 1)},
+        .fonts = null,
+        .images = .{
+            .count_max = 2,
+            .pixels_bytes_max = 64 * 64 * 4,
+            .file_bytes_max = 1_024,
+            .kept_side_max = 60,
+            .photo_pixels_max = 100 * 40,
+        },
+    });
+    defer ui.deinit(allocator);
+    // A BMP of 24 bits, all of one color.
+    var file: [54 + 100 * 3 * 40]u8 = @splat(90);
+    @memset(file[0..54], 0);
+    file[0..2].* = "BM".*;
+    file[10] = 54;
+    file[14] = 40;
+    file[18] = 100;
+    file[22] = 40;
+    file[26] = 1;
+    file[28] = 24;
+    const image = try ui.images.load(&file);
+    try expect_equal([2]u32{ 50, 20 }, ui.images.size_of(image).?);
+    const small = try ui.images.load("P2 2 1 9\n0 9\n");
+    try expect_equal([2]u32{ 2, 1 }, ui.images.size_of(small).?);
+    try std.testing.expectError(error.Unsupported, ui.images.load("II+\x00\x08\x00\x00\x00"));
+}
+
 test "images: a damaged photo is refused, and leaves the room as it was" {
     const allocator = std.testing.allocator;
     var ui: Ui = try .init(allocator, .{

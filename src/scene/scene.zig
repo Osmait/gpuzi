@@ -8,7 +8,7 @@ const assert = stdx.assert;
 pub const color_profile = @import("color_profile.zig");
 pub const png = @import("png.zig");
 
-/// Pictures of JPEG, WebP and GIF files, and those that move.
+/// Pictures of files of every kind with pixels, and those that move.
 pub const photo = @import("photo.zig");
 pub const Movie = @import("movie.zig").Movie;
 
@@ -1020,6 +1020,11 @@ test {
     _ = Movie;
     _ = @import("exif.zig");
     _ = @import("gif.zig");
+    _ = @import("bmp.zig");
+    _ = @import("ico.zig");
+    _ = @import("pnm.zig");
+    _ = @import("tiff.zig");
+    _ = @import("samples.zig");
     _ = @import("photo_target.zig");
     _ = @import("webp.zig");
     _ = @import("jpeg_transform.zig");

@@ -1,4 +1,4 @@
-//! Checks the readers of JPEG, WebP and GIF. Each file of `tests/photos` has next to it a PNG with
+//! Checks the readers of every kind but PNG. Each file of `tests/photos` has next to it a PNG with
 //! what another program read in it, with the frames of one that moves one below the other. Then
 //! thousands of damaged copies are read: each one is refused or gives some pixels, and none may
 //! crash, go on for ever or write out of its place.
@@ -46,11 +46,17 @@ const Room = struct {
     }
 };
 
+/// Those that have to be there, so that a kind without files does not pass.
+const endings = [_][]const u8{
+    ".jpg", ".webp", ".gif", ".bmp", ".ico", ".cur", ".tif", ".pbm", ".pgm", ".ppm", ".pam",
+};
+
 pub fn every_file(arena: std.mem.Allocator, io: std.Io, path: []const u8) !Counts {
     var directory = try std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
     defer directory.close(io);
     const room: Room = try .init(arena);
     var counts: Counts = .{};
+    var seen: [endings.len]bool = @splat(false);
     var iterator = directory.iterate();
     while (try iterator.next(io)) |entry| {
         if (std.mem.endsWith(u8, entry.name, ".png")) continue;
@@ -65,7 +71,14 @@ pub fn every_file(arena: std.mem.Allocator, io: std.Io, path: []const u8) !Count
         try check_file(&room, bytes, &expected);
         try damage(arena, &room, bytes, std.hash.Wyhash.hash(0, entry.name), &counts);
         counts.files += 1;
+        for (endings, &seen) |ending, *is_seen| {
+            if (std.mem.endsWith(u8, entry.name, ending)) is_seen.* = true;
+        }
     }
+    for (endings, seen) |ending, is_seen| if (!is_seen) {
+        std.debug.print("images: no file of {s}\n", .{ending});
+        return error.KindMissing;
+    };
     return counts;
 }
 
@@ -90,7 +103,8 @@ fn check_png(room: *const Room, bytes: []const u8, expected: *const png.Image) !
 fn difference_max(bytes: []const u8) u32 {
     if (std.mem.startsWith(u8, bytes, "GIF")) return 0;
     if (std.mem.startsWith(u8, bytes, "RIFF")) return 2;
-    return 3;
+    if (std.mem.startsWith(u8, bytes, "\xff\xd8")) return 3;
+    return 0;
 }
 
 fn check_file(room: *const Room, bytes: []const u8, expected: *const png.Image) !void {
@@ -152,9 +166,8 @@ fn difference_of(
     reduction: photo.Reduction,
 ) f64 {
     const orientation = switch (header.kind) {
-        .jpeg => |of| of.orientation,
-        .webp => |of| of.orientation,
-        .png, .gif => unreachable,
+        inline .jpeg, .webp, .tiff => |of| of.orientation,
+        else => .upright,
     };
     const is_turned = orientation.swaps_sides();
     const width = if (is_turned) whole.height else whole.width;

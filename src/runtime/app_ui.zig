@@ -66,7 +66,7 @@ pub const Ui = struct {
         ui.inner.show_in(window, root);
     }
 
-    /// Keeps the image of a PNG, a JPEG, a WebP, a GIF or an SVG file, for `Element.image`, until
+    /// Keeps the image of a file of any kind that the guide names, for `Element.image`, until
     /// a view forgets it. The file may come from anywhere: a wrong one is an error. One that moves
     /// does so while it is seen. An SVG is drawn again for every size, and one that asks for more
     /// than shapes and gradients is `error.Unsupported`.

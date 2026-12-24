@@ -53,7 +53,7 @@ fn decode_photo(arena: std.mem.Allocator, bytes: []const u8, counts: *Counts) ![
     const profile = switch (header.kind) {
         .jpeg => |of| of.profile,
         .webp => |of| of.profile,
-        .png, .gif => null,
+        else => null,
     };
     try damage(arena, profile orelse return error.ProfileMissing, counts);
     return pixels;
