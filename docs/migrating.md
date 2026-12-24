@@ -11,6 +11,11 @@ Everything that 0.6.0 had is there with the same name. What an app may notice:
 - On Wayland, what floats without anything to press, such as a tooltip, lets the pointer through to what is
   behind it ([ADR 0119](adr/0119-a-popup-lets-the-pointer-through.md)). Who draws floats without a `Ui` says it
   with `low.FloatBox.takes_input`, which is true unless the app says so.
+- `ask_focus` scrolls to what gets the focus ([ADR 0120](adr/0120-what-is-asked-to-have-the-focus-is-seen.md)).
+- `reveal_row`, in a list with rows of any height, counts among the rows that the function leaves, and not among
+  the ones that there were. An app that corrected the number by itself has to stop.
+- In an element that scrolls, what is centered or at the end and does not fit starts at its start, on every
+  axis that scrolls.
 - `Ui.Options.fonts.limits.fonts.kept_size` is how much is remembered of the glyphs of texts that left the
   screen, 1 MiB by default ([ADR 0117](adr/0117-what-harfbuzz-answered-is-kept.md)).
 - An SVG with a tag of thousands of attributes that is used again and again is refused with `TooLarge`.

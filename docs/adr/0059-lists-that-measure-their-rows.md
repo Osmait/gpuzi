@@ -21,6 +21,8 @@ Closes: nothing.
    away from it, and what is seen does not move. An app that forgets its oldest rows adds to it.
 8. **`stays = .at_its_end` is for a chat or a log:** it opens at its end and goes on there while it grows,
    until somebody scrolls away.
+9. **A row that is asked for in the turn that changes the rows is one of the new ones** (added 2026-12-24). It
+   is worked out while the list is described, which is when its number is known.
 
 ## Why not something else
 
