@@ -170,11 +170,23 @@ const codes_max = 4_096;
 /// those that nobody sees.
 const pixels_out_max = 1 << 16;
 
-/// Over the canvas, which has the size of the header: red, green, blue and alpha.
+/// Over the canvas, which has the size of the header: red, green, blue and alpha. A damaged frame
+/// may leave a part of it there. Whoever wants all of it or nothing asks `check` before.
 pub fn paint(frame: *const Frame, header: *const Header, canvas: []u8) Error!void {
     assert(canvas.len == @as(usize, header.width) * header.height * 4);
-    const count = @as(usize, frame.width) * frame.height;
     var painter: Painter = .{ .frame = frame, .header = header, .canvas = canvas };
+    try read_codes(frame, &painter);
+}
+
+/// Whether `paint` will come to its end. It takes less time, because it goes code by code and not
+/// pixel by pixel.
+pub fn check(frame: *const Frame) Error!void {
+    try read_codes(frame, null);
+}
+
+fn read_codes(frame: *const Frame, painter: ?*Painter) Error!void {
+    const count = @as(usize, frame.width) * frame.height;
+    var done: u64 = 0;
     // Each code is another one and a byte after it, and it remembers its first byte.
     var before: [codes_max]u16 = undefined;
     var bytes: [codes_max]u8 = undefined;
@@ -191,7 +203,7 @@ pub fn paint(frame: *const Frame, header: *const Header, canvas: []u8) Error!voi
     var size = frame.code_size + 1;
     var last: ?u16 = null;
     var row: [codes_max]u8 = undefined;
-    while (painter.done < count) {
+    while (done < count) {
         const code = try bits.take(size) orelse return error.Damaged;
         if (code == clear) {
             next = clear + 2;
@@ -202,7 +214,8 @@ pub fn paint(frame: *const Frame, header: *const Header, canvas: []u8) Error!voi
         if (code == clear + 1) return error.Damaged;
         const old = last orelse {
             if (code >= clear) return error.Damaged;
-            painter.put(&.{@intCast(code)});
+            if (painter) |one| one.put(&.{@intCast(code)});
+            done += 1;
             last = code;
             continue;
         };
@@ -217,6 +230,9 @@ pub fn paint(frame: *const Frame, header: *const Header, canvas: []u8) Error!voi
             if (next == @as(u16, 1) << @intCast(size) and size < 12) size += 1;
         }
         const length = lengths[code];
+        done += length;
+        last = code;
+        const one = painter orelse continue;
         var from = code;
         var place = length;
         while (place > 0) {
@@ -224,8 +240,7 @@ pub fn paint(frame: *const Frame, header: *const Header, canvas: []u8) Error!voi
             row[place] = bytes[from];
             if (place > 0) from = before[from];
         }
-        painter.put(row[0..length]);
-        last = code;
+        one.put(row[0..length]);
     }
 }
 

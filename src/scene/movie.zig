@@ -92,7 +92,8 @@ pub const Movie = struct {
     }
 
     /// Paints the next frame, whose colors are multiplied by their alpha, and returns for how many
-    /// milliseconds it is seen. Null after the last one, and then nothing changes.
+    /// milliseconds it is seen. Null after the last one, and then nothing changes. A damaged frame
+    /// changes nothing of the canvas either: the one before it is still whole.
     ///
     /// `behind` keeps what is under a frame that will be taken away. Both must be as they were
     /// left.
@@ -159,6 +160,8 @@ pub const Movie = struct {
             error.NotGif, error.Damaged => error.Damaged,
         };
         const frame = try next_gif(bytes, &movie.at, &header) orelse return null;
+        // Before anything changes. Who shows this frame may have drawn only a part of it.
+        gif.check(&frame) catch return error.Damaged;
         const box: Box = .{
             .x = frame.x,
             .y = frame.y,
@@ -167,7 +170,7 @@ pub const Movie = struct {
         };
         movie.prepare(canvas, behind, box, frame.after);
         // It has no colors that are half clear, so they are already multiplied.
-        gif.paint(&frame, &header, canvas) catch return error.Damaged;
+        gif.paint(&frame, &header, canvas) catch unreachable;
         return frame.milliseconds;
     }
 
@@ -221,4 +224,21 @@ fn put_over(row: []u8, above: []const u8) void {
             under.* = @intCast(@min(255, over + (under.* * rest + 127) / 255));
         }
     }
+}
+
+test "movie: a damaged frame of a GIF leaves the one before it as it was" {
+    // Two by two: a red frame that is cleared after it, and then one that has a right pixel, a blue
+    // one, before a code that nobody has said.
+    const file = "GIF89a\x02\x00\x02\x00\x80\x00\x00\xff\x00\x00\x00\x00\xff" ++
+        "!\xf9\x04\x08\x05\x00\x00\x00,\x00\x00\x00\x00\x02\x00\x02\x00\x00\x02\x02\x04\x00\x00" ++
+        "!\xf9\x04\x00\x05\x00\x00\x00,\x00\x00\x00\x00\x02\x00\x02\x00\x00\x02\x02\xcc\x01\x00;";
+    var movie = (try Movie.init(file)).?;
+    var canvas: [16]u8 = undefined;
+    var behind: [16]u8 = undefined;
+    try std.testing.expectEqual(50, try movie.step(file, &canvas, &behind, &.{}));
+    const red: [4][4]u8 = @splat(.{ 255, 0, 0, 255 });
+    try std.testing.expectEqualSlices(u8, std.mem.asBytes(&red), &canvas);
+    try std.testing.expectError(error.Damaged, movie.step(file, &canvas, &behind, &.{}));
+    try std.testing.expectEqual(1, movie.frame_count);
+    try std.testing.expectEqualSlices(u8, std.mem.asBytes(&red), &canvas);
 }

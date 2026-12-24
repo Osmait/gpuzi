@@ -401,6 +401,31 @@ test "images: one that moves goes on at its time, and only while it is seen" {
     try expect_equal(0, ui.images.pixels_used);
 }
 
+test "images: one that moves stops at the frame before a damaged one, with its pixels" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Photo, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 1, .pixels_bytes_max = 256, .file_bytes_max = 1_024 },
+    });
+    defer ui.deinit(allocator);
+    // The second frame says a blue pixel and then a code that is of nothing.
+    const file = "GIF89a\x02\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\x00\xff" ++
+        "!\xf9\x04\x00\x05\x00\x00\x00,\x00\x00\x00\x00\x02\x00\x01\x00\x00\x02\x02\x04\x00\x00" ++
+        "!\xf9\x04\x00\x05\x00\x00\x00,\x00\x00\x00\x00\x02\x00\x01\x00\x00\x02\x02\xcc\x01\x00;";
+    const image = try ui.images.load(file);
+    const first = ui.images.show(image, 0);
+    const size = [2]u32{ 2, 1 };
+    const before = ui.images.draw(image, size, null, null).?.pixels[0..8].*;
+    try expect_equal([8]u8{ 255, 0, 0, 255, 255, 0, 0, 255 }, before);
+    try std.testing.expect(ui.images.take_due() != null);
+    // The atlas keeps the pieces of a number, so the same number has to have the same pixels.
+    try expect_equal(first, ui.images.show(image, 60 * std.time.ns_per_ms));
+    try expect_equal(before, ui.images.draw(image, size, null, null).?.pixels[0..8].*);
+    // Nothing more comes, so nobody wakes up for it.
+    try expect_equal(null, ui.images.take_due());
+}
+
 const Film = struct {
     const Context = core.Context(Film);
 
