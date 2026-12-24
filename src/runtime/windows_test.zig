@@ -249,7 +249,9 @@ test "windows: a notice brings its window to the front, or the first one when it
         if (what != .stays) case.close();
         // Another one that opens in its place showed no notice.
         if (what == .is_another) try case.open();
-        const desktop = &case.ui.sources.desktop.?;
+        const own = &case.ui.sources.desktop.?;
+        // With a script, the one of a Mac does what the one of Linux does.
+        const desktop = if (@hasField(@TypeOf(own.*), "books")) &own.books else own;
         @memcpy(desktop.token_bytes[0..4], "word");
         desktop.token_size = 4;
         const view = case.ui.view();
