@@ -77,7 +77,7 @@ pub const Popup = struct {
         const slot = index * frames_in_flight + turn;
         if (popup.busy[turn]) try renderer.wait_popup(slot);
         popup.busy[turn] = false;
-        const acquired = try swapchain.acquire(device, popup.acquired[turn], 0);
+        const acquired = try swapchain.acquire(device, popup.acquired[turn], Swapchain.ask_ns);
         const image_index = switch (acquired) {
             .image => |image| image.index,
             .outdated => {

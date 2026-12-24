@@ -89,7 +89,7 @@ pub const Driver = struct {
     /// How many times in a row there is no free image, from this call of `window_calls` on.
     late_at: u32 = never,
     late_count: u32 = 0,
-    /// Of those, how many had time to wait for it.
+    /// Of those, how many would stop the app for longer than a moment.
     late_waits_count: u32 = 0,
     /// Counting the waits for the GPU or the compositor: the one that takes too long.
     stuck_at: u32 = never,
@@ -846,6 +846,9 @@ fn get_images(
     return Driver.may_fail("vkGetSwapchainImagesKHR");
 }
 
+/// 1 ns was not enough for a real one, and 10 us were.
+const hearing_ns = 10 * std.time.ns_per_us;
+
 fn acquire(
     _: vk.Device,
     swapchain: vk.SwapchainKHR,
@@ -857,8 +860,9 @@ fn acquire(
     Driver.check_alive(swapchain, "vkAcquireNextImageKHR");
     Driver.check_alive(semaphore, "vkAcquireNextImageKHR");
     if (driver.window_calls >= driver.late_at and driver.late_count > 0) {
-        driver.late_count -= 1;
-        driver.late_waits_count += @intFromBool(wait_ns > 0);
+        // As the one of NVIDIA: it only hears that an image is free while it waits for one.
+        if (wait_ns >= hearing_ns) driver.late_count -= 1;
+        driver.late_waits_count += @intFromBool(wait_ns > std.time.ns_per_ms);
         return if (wait_ns > 0) .timeout else .not_ready;
     }
     // The same one each time, so that it comes back while its presentation has not ended.

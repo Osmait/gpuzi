@@ -390,6 +390,48 @@ fn draw_unseen_popup(allocator: std.mem.Allocator) !void {
     try std.testing.expect(fake_driver.driver.present_count > before + 1);
 }
 
+/// A popup whose images are all taken for a while.
+fn draw_late_popup(allocator: std.mem.Allocator) !void {
+    var display: u32 = 0;
+    var surfaces: [2]u32 = @splat(0);
+    var device: gpu.Device = undefined;
+    device.prepare(.{
+        .loader = &fake_driver.loader,
+        .display = &display,
+        .in_threads = false,
+    });
+    defer device.deinit();
+    var window: gpu.Window = try .init(allocator, &device, .{
+        .surface = &surfaces[0],
+        .size = .{ .width = 8, .height = 8 },
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    defer window.deinit(allocator);
+    var started = (try window.start()).?;
+    if (!try window.end_opening(&started)) return error.DeviceLost;
+    try std.testing.expect(try window.finish(started, white, &.{}));
+    const driver = &fake_driver.driver;
+    driver.late_at = driver.window_calls;
+    driver.late_count = 3;
+    for (0..4) |step| {
+        const is_drawn = try window.draw_popup(0, .{
+            .surface = &surfaces[1],
+            .size = .{ .width = 8, .height = 8 },
+            .offset = .{ 0, 0 },
+            .primitives = &.{},
+        });
+        try std.testing.expectEqual(step == 3, is_drawn);
+    }
+    try std.testing.expectEqual(0, driver.late_waits_count);
+}
+
+test "faults: a popup without a free image is drawn as soon as there is one" {
+    start_again();
+    try draw_late_popup(std.testing.allocator);
+    try expect_clean();
+}
+
 test "faults: a popup that nobody sees never stops the app" {
     for ([_]bool{ false, true }) |has_only_fifo| {
         start_again();

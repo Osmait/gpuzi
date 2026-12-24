@@ -466,7 +466,7 @@ pub const Window = struct {
     fn acquire(window: *Window, frame: Frame) !Swapchain.Acquired {
         const swapchain = &window.swapchains[frame.swapchain];
         // Who was late once is only asked, so that the app hears its events meanwhile.
-        const wait_ns: u64 = if (window.is_image_late) 0 else acquire_wait_max_ns;
+        const wait_ns = if (window.is_image_late) Swapchain.ask_ns else acquire_wait_max_ns;
         const semaphore = window.acquired[frame.slot];
         const acquired = try swapchain.acquire(window.device, semaphore, wait_ns);
         if (acquired != .outdated) window.is_image_late = acquired == .late;

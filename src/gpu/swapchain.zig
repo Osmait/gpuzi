@@ -115,6 +115,10 @@ pub const Swapchain = struct {
         swapchain.* = .{};
     }
 
+    /// To ask for an image without waiting for it. Not zero: the driver of NVIDIA only reads what
+    /// the compositor gave back while it waits, so with zero there would never be one (ADR 0101).
+    pub const ask_ns: u64 = 100 * std.time.ns_per_us;
+
     pub const Acquired = union(enum) {
         image: struct {
             index: u32,
