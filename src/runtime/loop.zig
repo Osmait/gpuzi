@@ -567,7 +567,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 error.SceneFull => {
                     const capacity = part.content.primitives.len;
                     const format = "window {d} shows only {d} shapes: there is no more room";
-                    if (!part.is_overfull) std.log.warn(format, .{ window, capacity });
+                    if (!part.is_overfull) stdx.log.warn(format, .{ window, capacity });
                     part.is_overfull = true;
                     // The view could not say it. What was moving goes on, and nothing else starts.
                     return part.last_wish;

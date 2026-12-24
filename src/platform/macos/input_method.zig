@@ -187,7 +187,7 @@ pub const InputMethod = struct {
         // Half of a text looks right and is not. It may be a secret, so the message says nothing
         // of it.
         if (is_too_long) {
-            std.log.warn("an input method wrote too much at once, and it is left out", .{});
+            stdx.log.warn("an input method wrote too much, and it is left out", .{});
         }
         var pieces: KeyText.Pieces = .{ .rest = if (is_too_long) "" else text };
         while (pieces.next()) |piece| method.push(.{ .input = .{ .text_written = piece } });

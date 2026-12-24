@@ -46,7 +46,7 @@ pub const CodeCopies = struct {
         if (library == null) {
             const why = if (std.c.dlerror()) |text| std.mem.span(text) else "nobody says why";
             // A test that is right says nothing.
-            if (!builtin.is_test) std.log.warn("the code was not loaded: {s}", .{why});
+            if (!builtin.is_test) stdx.log.warn("the code was not loaded: {s}", .{why});
             // It goes with its folder otherwise.
             cwd.deleteFile(io, path) catch {};
         }

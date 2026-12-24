@@ -586,7 +586,7 @@ pub const Ui = struct {
                     .size_min = asked.size_min,
                 };
                 opener.open(opener.context, window, options) catch |failure| {
-                    std.log.warn("window {d} did not open: {t}", .{ window, failure });
+                    stdx.log.warn("window {d} did not open: {t}", .{ window, failure });
                     // One that is open already goes on as it was, and nobody closed it.
                     if (failure != error.WindowOpen) ui.window_at(window).is_unheard = true;
                     continue;
@@ -767,14 +767,14 @@ pub const Ui = struct {
             const format = "a list of {s} is as tall as its rows, so it needs a height of its own";
             const name = ui.store.name_of(endless);
             if (builtin.mode == .debug) std.debug.panic(format, .{name});
-            std.log.warn(format ++ ". It shows only the first ones", .{name});
+            stdx.log.warn(format ++ ". It shows only the first ones", .{name});
         }
         if (frame.take_restless_list()) |restless| {
             const format = "the rows of a list of {s} are lower than it says, " ++
                 "or one is over another, so there are never enough of them";
             const name = ui.store.name_of(restless);
             if (builtin.mode == .debug) std.debug.panic(format, .{name});
-            std.log.warn(format ++ ". Some are missing", .{name});
+            stdx.log.warn(format ++ ". Some are missing", .{name});
         }
     }
 
@@ -792,7 +792,7 @@ pub const Ui = struct {
         const format = "the images that are seen at once do not fit in an atlas of {d} by {d} " ++
             "pixels, and parts of them are missing. Its size is `pictures_side`";
         const side = glyphs.limits.pictures_side;
-        std.log.warn(format, .{ side, side });
+        stdx.log.warn(format, .{ side, side });
     }
 
     fn tell_full(ui: *Ui, window: *AppWindow, pool: core.FramePool, capacity: usize) void {
@@ -1045,7 +1045,7 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         // It may be a password, so the message says nothing of it.
         ui.clipboard.?.write(.clipboard, bytes) catch |failure| {
-            std.log.warn("nothing was copied: {t}", .{failure});
+            stdx.log.warn("nothing was copied: {t}", .{failure});
             return false;
         };
         return true;
@@ -1070,7 +1070,7 @@ pub const Ui = struct {
     fn start_drag(context: *anyopaque, what: stdx.Dragging) bool {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.clipboard.?.drag(ui.at, what) catch |failure| {
-            std.log.warn("nothing is dragged: {t}", .{failure});
+            stdx.log.warn("nothing is dragged: {t}", .{failure});
             return false;
         };
         return true;
@@ -1095,7 +1095,7 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const file = ui.images.encode(image) orelse return false;
         ui.clipboard.?.write_picture(file) catch |failure| {
-            std.log.warn("no picture was copied: {t}", .{failure});
+            stdx.log.warn("no picture was copied: {t}", .{failure});
             return false;
         };
         return true;
@@ -1115,7 +1115,7 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const desktop = &ui.sources.desktop.?;
         if (!desktop.choose_files(ui.at, ui.name_here(), asked)) {
-            std.log.warn("window {d} waits for the files of another dialog", .{ui.at});
+            stdx.log.warn("window {d} waits for the files of another dialog", .{ui.at});
             return;
         }
         ui.window_here().on_files = listener;
@@ -1128,7 +1128,7 @@ pub const Ui = struct {
     ) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         if (!ui.sources.desktop.?.ask_secret(asked)) {
-            std.log.warn("the app waits for the answer about another secret", .{});
+            stdx.log.warn("the app waits for the answer about another secret", .{});
             return;
         }
         ui.on_secret = .{ .handler = listener, .window = ui.at };
@@ -1382,7 +1382,7 @@ pub const Ui = struct {
         ui.tell_closed();
         if (ui.store.take_full_kind()) |name| {
             const format = "there is no room for one more {s}: `Ui.Options.entities` says how many";
-            std.log.warn(format, .{name});
+            stdx.log.warn(format, .{name});
         }
         if (ui.inspector) |inspector| inspector.remember(&ui.store);
         for (&ui.windows) |*window| if (window.*) |*some| ui.tell_hover(&some.frame);
@@ -1838,5 +1838,5 @@ fn complain(refusal: core.FrameRefusal) void {
 
 fn report(comptime format: []const u8, values: anytype) void {
     if (builtin.mode == .debug) std.debug.panic(format, values);
-    std.log.warn(format ++ ". The window does not show it", values);
+    stdx.log.warn(format ++ ". The window does not show it", values);
 }

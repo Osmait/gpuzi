@@ -386,7 +386,7 @@ fn create_pipeline(device: *const Device, format: Format) Device.Error!Id {
     );
     if (pipeline != null) return pipeline;
     const reason = send(Id, failure, "localizedDescription", .{});
-    std.log.err("Metal refuses the pipeline: {s}", .{objc.bytes_of(reason)});
+    stdx.log.err("Metal refuses the pipeline: {s}", .{objc.bytes_of(reason)});
     return error.ShaderRefused;
 }
 

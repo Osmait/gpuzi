@@ -190,3 +190,10 @@ zig build code --watch   # compiles the views each time that you save
 The state goes on only while it has the same fields. If you change them, or add a type of entity, the old
 code goes on and a warning says to start the app again. The folder of the library must be there before the
 app starts.
+
+## What gpuzi says
+
+When something does not fit or the desktop refuses it, the window goes on and gpuzi writes a warning. All of
+them have the scope `gpuzi`, as in `warning(gpuzi): nothing was copied: TooLong`, so you can choose them apart
+from yours. In the file with your `main`, `std_options` with
+`.log_scope_levels = &.{.{ .scope = .gpuzi, .level = .err }}` leaves only its errors.

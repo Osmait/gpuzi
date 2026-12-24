@@ -49,7 +49,7 @@ pub const Keymap = struct {
         // What another program sends is not worth a page of errors in the terminal of the user.
         c.xkb_context_set_log_level(context, c.XKB_LOG_LEVEL_CRITICAL);
         const table = find_table(context, locale) orelse {
-            std.log.warn("there are no dead keys: no table was found for {s}", .{locale});
+            stdx.log.warn("there are no dead keys: no table was found for {s}", .{locale});
             return .{ .context = context };
         };
         defer c.xkb_compose_table_unref(table);

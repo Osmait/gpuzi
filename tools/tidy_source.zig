@@ -60,11 +60,16 @@ fn has_issue(text: []const u8) bool {
 }
 
 fn check_tokens(file: File, tree: *const Ast, report: *Report) void {
+    const is_library = std.mem.startsWith(u8, file.path, "src/");
     for (0..tree.tokens.len) |position| {
         const token: Ast.TokenIndex = @intCast(position);
         if (follows(tree, token, &.{ "debug", ".", "assert" })) {
             const note = "undefined behavior in ReleaseFast; use `stdx.assert`";
             report.add(.debug_assert, file.path, line_of(tree, token), note);
+        }
+        if (is_library and follows(tree, token, &.{ "std", ".", "log" })) {
+            const note = "an app cannot tell it from its own; use `stdx.log`";
+            report.add(.log_scope, file.path, line_of(tree, token), note);
         }
         if (follows(tree, token, &.{ "@setFloatMode", "(", ".", "optimized" })) {
             const note = "changes results between builds";

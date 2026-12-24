@@ -2,6 +2,7 @@
 //! `KeyRepeat`. Here both meet what the compositor says. The queue decides what makes sense.
 
 const std = @import("std");
+const stdx = @import("stdx");
 const wayland = @import("wayland");
 const EventQueue = @import("event.zig").EventQueue;
 const Input = @import("input.zig").Input;
@@ -119,7 +120,7 @@ pub const Keyboard = struct {
         keymap.load_file(file, size) catch |failure| switch (failure) {
             error.OutOfMemory => keyboard.out_of_memory = true,
             // The last good one stays, and the keys go on working.
-            error.BrokenKeymap => std.log.warn("the desktop sent a keyboard that is broken", .{}),
+            error.BrokenKeymap => stdx.log.warn("the desktop sent a keyboard that is broken", .{}),
         };
         keyboard.tell_layout();
     }

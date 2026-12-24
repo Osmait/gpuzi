@@ -65,6 +65,10 @@ const samples = std.EnumArray(Rule, Sample).init(.{
         .bad = source("const assert = std.debug.assert;\n"),
         .good = source("const assert = stdx.assert; // Not std.debug.assert.\n"),
     },
+    .log_scope = .{
+        .bad = source("fn run() void {\n    std.log.warn(\"late\", .{});\n}\n"),
+        .good = source("fn run() void {\n    stdx.log.warn(\"late\", .{});\n}\n"),
+    },
     .float_mode = .{
         .bad = source("fn run() void {\n    @setFloatMode(.optimized);\n}\n"),
         .good = source("fn run() void {\n    @setFloatMode(.strict);\n}\n"),

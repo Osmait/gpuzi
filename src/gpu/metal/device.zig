@@ -95,7 +95,7 @@ pub const Device = struct {
         );
         if (library != null) return library;
         const reason = send(Id, failure, "localizedDescription", .{});
-        std.log.err("Metal refuses the shader: {s}", .{objc.bytes_of(reason)});
+        stdx.log.err("Metal refuses the shader: {s}", .{objc.bytes_of(reason)});
         return error.ShaderRefused;
     }
 

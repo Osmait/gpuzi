@@ -116,7 +116,7 @@ pub const InputMethod = struct {
                 if (text.len > written_max) {
                     // Half of a text looks right and is not. It may be a secret, so the message
                     // says nothing of it.
-                    std.log.warn("an input method wrote too much at once, and it is left out", .{});
+                    stdx.log.warn("an input method wrote too much, and it is left out", .{});
                     return;
                 }
                 @memcpy(method.next_written[0..text.len], text);

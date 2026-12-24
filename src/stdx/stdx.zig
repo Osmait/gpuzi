@@ -32,6 +32,8 @@ pub const Dragging = @import("desktop.zig").Dragging;
 pub const DropKind = @import("desktop.zig").DropKind;
 pub const DropKinds = @import("desktop.zig").DropKinds;
 pub const Letters = @import("letters.zig").Letters;
+/// So that an app can tell what gpuzi says from what it says itself, and choose how much of it.
+pub const log = @import("std").log.scoped(.gpuzi);
 pub const Notice = @import("desktop.zig").Notice;
 pub const Origin = @import("origin.zig").Origin;
 pub const NoticeNews = @import("desktop.zig").NoticeNews;

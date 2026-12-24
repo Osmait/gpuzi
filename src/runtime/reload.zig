@@ -87,7 +87,7 @@ pub const Reload = struct {
         const end = channels.open_pair(reload.channel, .lines) orelse return;
         reload.watch = platform.FileWatch.start(reload.path, end) catch null;
         if (reload.watch == null) {
-            std.log.warn("nobody watches {s}: is its folder there?", .{reload.path});
+            stdx.log.warn("nobody watches {s}: is its folder there?", .{reload.path});
         }
     }
 
@@ -107,19 +107,19 @@ pub const Reload = struct {
             .nothing_yet => unreachable,
             .loaded => {
                 reload.count += 1;
-                std.log.info("{s}: the new code runs", .{file});
+                stdx.log.info("{s}: the new code runs", .{file});
             },
-            .not_loaded => std.log.warn("{s}: it is not a library with code of gpuzi", .{file}),
-            .other_gpuzi => std.log.warn(
+            .not_loaded => stdx.log.warn("{s}: it is not a library with code of gpuzi", .{file}),
+            .other_gpuzi => stdx.log.warn(
                 "{s}: it was compiled with another gpuzi or in another way. Start the app again",
                 .{file},
             ),
-            .new_type => std.log.warn(
+            .new_type => stdx.log.warn(
                 "{s}: {s} is new, and the app has no room for it. The old code goes on. " ++
                     "Start the app again",
                 .{ file, reload.culprit },
             ),
-            .other_shape => std.log.warn(
+            .other_shape => stdx.log.warn(
                 "{s}: what {s} keeps is not as it was. The old code goes on. Start the app again",
                 .{ file, reload.culprit },
             ),
@@ -178,7 +178,7 @@ pub const Reload = struct {
         // Its file stays open, for who looks for the lines of the code.
         if (library == null) {
             const why = if (std.c.dlerror()) |text| std.mem.span(text) else "nobody says why";
-            std.log.warn("the code was not loaded: {s}", .{why});
+            stdx.log.warn("the code was not loaded: {s}", .{why});
             _ = std.c.close(created);
         }
         return library;

@@ -376,7 +376,7 @@ pub const App = struct {
         if (other.target != null) return error.WindowOpen;
         // They share the device, which the first window opens.
         app.target.need_open() catch |failure| {
-            std.log.warn("the GPU did not open: {t}", .{failure});
+            stdx.log.warn("the GPU did not open: {t}", .{failure});
             return error.OpenFailed;
         };
         app.window.open(which, .{
@@ -388,7 +388,7 @@ pub const App = struct {
             .size_min = options.size_min,
             .backdrop = backdrop,
         }) catch |failure| {
-            std.log.warn("the desktop did not open window {d}: {t}", .{ which, failure });
+            stdx.log.warn("the desktop did not open window {d}: {t}", .{ which, failure });
             return error.OpenFailed;
         };
         const geometry = app.window.geometry_of(which);
@@ -402,7 +402,7 @@ pub const App = struct {
             .smoothing = app.smoothing_over(backdrop),
             .times_frames = app.loop.on_frame != null,
         }, other.glyphs.?) catch |failure| {
-            std.log.warn("the GPU did not take window {d}: {t}", .{ which, failure });
+            stdx.log.warn("the GPU did not take window {d}: {t}", .{ which, failure });
             app.window.close_window(which);
             return error.OpenFailed;
         };
