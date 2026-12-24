@@ -2,6 +2,20 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
+## After 0.6.0
+
+Everything that 0.6.0 had is there with the same name. What an app may notice:
+
+- The warnings of gpuzi have the scope `gpuzi`: `warning(gpuzi): …` and not `warning: …`. A test that compares
+  the whole line has to change, and `log_scope_levels` can choose them now ([guide](guide/tools.md)).
+- On Wayland, what floats without anything to press, such as a tooltip, lets the pointer through to what is
+  behind it ([ADR 0119](adr/0119-a-popup-lets-the-pointer-through.md)). Who draws floats without a `Ui` says it
+  with `low.FloatBox.takes_input`, which is true unless the app says so.
+- `Ui.Options.fonts.limits.fonts.kept_size` is how much is remembered of the glyphs of texts that left the
+  screen, 1 MiB by default ([ADR 0117](adr/0117-what-harfbuzz-answered-is-kept.md)).
+- An SVG with a tag of thousands of attributes that is used again and again is refused with `TooLarge`.
+- The package no longer makes the examples and checks of gpuzi inside the build of an app.
+
 ## From 0.5.0 to 0.6.0
 
 Everything that 0.5.0 had is there with the same name. Only this may not compile:
