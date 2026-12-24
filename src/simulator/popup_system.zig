@@ -48,7 +48,7 @@ const Float = struct {
 const Slot = struct {
     /// Defined also when closed, because the digest of a run reads it.
     box: platform.PopupBox = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
-    state: enum { closed, waiting, placed, dismissed } = .closed,
+    state: enum(u8) { closed, waiting, placed, dismissed } = .closed,
 };
 
 const Compositor = struct {
@@ -339,7 +339,19 @@ pub const PopupSystem = struct {
             .turn => try system.turn(),
             .settle => try system.settle(),
         }
-        return std.hash.Wyhash.hash(app.target.frame_count, std.mem.asBytes(&app.window.slots));
+        return digest_of(app.target.frame_count, &app.window.slots);
+    }
+
+    /// Field by field: nobody says what is in the bytes between them, and it depends on the build.
+    fn digest_of(seed: u64, slots: []const Slot) u64 {
+        var hash: std.hash.Wyhash = .init(seed);
+        for (slots) |*slot| {
+            const box = slot.box;
+            const lengths = [_]f32{ box.x, box.y, box.width, box.height };
+            hash.update(std.mem.asBytes(&lengths));
+            hash.update(&.{ @intFromBool(box.takes_input), @backingInt(slot.state) });
+        }
+        return hash.final();
     }
 
     /// As a reaction of the app would say.

@@ -393,7 +393,7 @@
         .layer = "layout",
         .file = "engine.zig",
         .find = ".at = if (style.reverse) whole - at - size else at,",
-        .replace = ".at = at,",
+        .replace = ".at = at + 0 * whole,",
         .system = "layout",
         .failure = "error: WrongOrder",
     },
