@@ -8,8 +8,13 @@ Each version that breaks something has its part here [R7]. Compile, and look for
 | --- | --- |
 | A `switch` over every value of `gpuzi.TextAction` | It also needs `.delete_start` and `.delete_end` |
 | A `switch` over the errors of `App.run` that names `error.AcquireTimeout`, `error.GpuTimeout` or `error.PresentTimeout` | They are gone. The app goes on, and what does not come back is `error.DeviceLost` |
+| `context.open_window(1, …)`, and every other function that takes a window | `context.open_window(.of(1), …)`, and `.main` for the first one |
+| `ui.listen(0, …)`, and every other function that takes a channel | `ui.listen(.of(0), …)` |
+| `const events = 0;` for a channel, or `u8` for a window or a channel that is kept | `const events: gpuzi.ChannelIndex = .of(0);`, and `gpuzi.WindowIndex` for a window |
 
 - They delete up to the start or the end of the line. Only the usual keys of macOS ask for them.
+- `.index()` of a window or a channel gives its number, for an array of the app. The reasons are in
+  [ADR 0096](adr/0096-a-window-is-no-channel.md).
 - `testing.HeadlessApp` gives the app no more room than its own `limits.primitives`, as a window does. A test of
   an app with a small limit may see now what its users saw: something is left out.
 - The element that has `TextArea.key` covers the space around the text too, so its bounds are larger.

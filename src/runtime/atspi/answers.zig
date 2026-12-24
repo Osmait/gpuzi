@@ -7,6 +7,7 @@ const platform = @import("platform");
 const stdx = @import("stdx");
 const field_text = @import("field_text.zig");
 const names = @import("names.zig");
+const WindowIndex = stdx.WindowIndex;
 const Letters = stdx.Letters;
 const Range = field_text.Range;
 const Writer = platform.BusWriter;
@@ -24,7 +25,7 @@ pub const Answers = struct {
     name: []const u8,
     windows: *const [windows_max]?Seen,
     /// The window with the focus.
-    active: ?u8,
+    active: ?WindowIndex,
     /// How the desktop counts the app. It says it once, and may ask.
     id: *i32,
     /// What the last question wants to be done, if it is more than a question.
@@ -42,7 +43,7 @@ pub const Answers = struct {
 
     const Found = union(enum) {
         app,
-        thing: struct { window: u8, seen: *const Seen, thing: core.Thing },
+        thing: struct { window: WindowIndex, seen: *const Seen, thing: core.Thing },
     };
     pub const Of = @FieldType(Found, "thing");
 
@@ -97,12 +98,12 @@ pub const Answers = struct {
         switch (names.object_of(path) orelse return null) {
             .app => return .app,
             .window => |window| {
-                const seen = &(answers.windows[window] orelse return null);
+                const seen = &(answers.windows[window.index()] orelse return null);
                 const thing = seen.reading.window();
                 return .{ .thing = .{ .window = window, .seen = seen, .thing = thing } };
             },
             .thing => |of| {
-                const seen = &(answers.windows[of.window] orelse return null);
+                const seen = &(answers.windows[of.window.index()] orelse return null);
                 if (!seen.reading.has(of.thing)) return null;
                 return .{ .thing = .{ .window = of.window, .seen = seen, .thing = of.thing } };
             },
@@ -167,7 +168,7 @@ pub const Answers = struct {
     const Inside = struct {
         answers: *const Answers,
         found: Found,
-        window: u8 = 0,
+        window: WindowIndex = .main,
         things: ?core.ReadingChildren = null,
 
         fn of(answers: *const Answers, found: Found) Inside {
@@ -182,10 +183,10 @@ pub const Answers = struct {
                 const thing = things.next() orelse return null;
                 return object_of(inside.found.thing, thing);
             }
-            while (inside.window < windows_max) {
+            while (inside.window.index() < windows_max) {
                 const window = inside.window;
-                inside.window += 1;
-                if (inside.answers.windows[window] != null) return .{ .window = window };
+                inside.window = .of(window.index() + 1);
+                if (inside.answers.windows[window.index()] != null) return .{ .window = window };
             }
             return null;
         }

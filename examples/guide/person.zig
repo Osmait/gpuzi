@@ -108,7 +108,7 @@ pub const Person = struct {
 
     /// Goes through the window as a screen reader does, from the outside in.
     pub fn find(person: *Person, name: []const u8) ?gpuzi.Rect {
-        const reading = person.ui.reading(0) orelse return null;
+        const reading = person.ui.reading(.main) orelse return null;
         var waiting: [1_024]@TypeOf(reading.window()) = undefined;
         waiting[0] = reading.window();
         var count: u32 = 1;

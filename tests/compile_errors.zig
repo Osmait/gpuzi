@@ -4,6 +4,7 @@
 const std = @import("std");
 const core = @import("core");
 const options = @import("options");
+const platform = @import("platform");
 
 const Mistake = enum {
     none,
@@ -20,6 +21,7 @@ const Mistake = enum {
     unknown_action,
     unknown_key,
     repeated_shortcut,
+    channel_for_window,
 };
 
 const mistake = std.meta.stringToEnum(Mistake, options.mistake).?;
@@ -90,5 +92,9 @@ export fn make_mistake() void {
             .{ "ctrl+shift+q", .quit },
             .{ "shift+ctrl+Q", .open },
         }),
+        .channel_for_window => {
+            const store: *core.Store = undefined;
+            store.close_window(platform.ChannelIndex.of(1));
+        },
     }
 }

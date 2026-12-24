@@ -7,11 +7,11 @@ const hyprland = @import("hyprland.zig");
 
 pub const height = 32;
 /// The channels, and the longest thing that each one may say.
-pub const events = 0;
-pub const answers = 1;
+pub const events: gpuzi.ChannelIndex = .of(0);
+pub const answers: gpuzi.ChannelIndex = .of(1);
 pub const channel_sizes = [_]u32{ 16 << 10, 64 << 10 };
 /// Reading an answer needs a copy of it and the list that comes out.
-pub const scratch_size = 4 * channel_sizes[answers];
+pub const scratch_size = 4 * channel_sizes[answers.index()];
 
 /// After this, whoever has not answered will not do it, and whoever was not there may be back.
 const patience_ns = 2 * std.time.ns_per_s;

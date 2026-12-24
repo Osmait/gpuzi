@@ -7,8 +7,10 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const assert = stdx.assert;
 const to_pixels = @import("loop.zig").to_pixels;
+const WindowIndex = stdx.WindowIndex;
 
 pub const ChannelEnd = platform.ChannelEnd;
+pub const ChannelIndex = platform.ChannelIndex;
 pub const ChannelNews = platform.ChannelNews;
 pub const Button = platform.Button;
 pub const Channels = platform.Channels;
@@ -232,7 +234,7 @@ pub const App = struct {
         app.target = try .init(app.memory.allocator(), &app.device, .{
             .surface = handles.surface,
             .size = to_pixels(app.window.geometry()),
-            .crops = app.window.crops(0),
+            .crops = app.window.crops(.main),
             .primitives_max = view.primitives_max,
             .glyphs = limits.glyphs,
             .times_frames = options.on_frame != null,
@@ -266,7 +268,7 @@ pub const App = struct {
         app.memory.start_deinit();
         // Their surfaces outlive their targets.
         for (&app.others, 1..) |*other, which| if (other.*) |*some| {
-            if (some.target != null) release_window(app, @intCast(which));
+            if (some.target != null) release_window(app, .of(which));
         };
         app.deinit_others();
         app.target.deinit(app.memory.allocator());
@@ -335,10 +337,10 @@ pub const App = struct {
     }
 
     /// Its surface, and a target with the room that was reserved for it.
-    fn open_window(context: *anyopaque, which: u8, options: WindowOptions) OpenError!void {
+    fn open_window(context: *anyopaque, which: WindowIndex, options: WindowOptions) OpenError!void {
         const app: *App = @ptrCast(@alignCast(context));
-        if (which == 0 or which >= windows_max) return error.OpenFailed;
-        const other = &(app.others[which - 1] orelse return error.OpenFailed);
+        if (which == .main or which.index() >= windows_max) return error.OpenFailed;
+        const other = &(app.others[which.index() - 1] orelse return error.OpenFailed);
         if (other.target != null) return error.WindowOpen;
         // They share the device, which the first window opens.
         app.target.need_open() catch |failure| {
@@ -378,30 +380,30 @@ pub const App = struct {
         });
     }
 
-    fn close_window(context: *anyopaque, which: u8) void {
+    fn close_window(context: *anyopaque, which: WindowIndex) void {
         const app: *App = @ptrCast(@alignCast(context));
         if (app.loop.is_open(which)) app.loop.close(which);
     }
 
-    fn control_window(context: *anyopaque, which: u8, command: stdx.WindowCommand) void {
+    fn control_window(context: *anyopaque, which: WindowIndex, command: stdx.WindowCommand) void {
         const app: *App = @ptrCast(@alignCast(context));
         app.window.control(which, command);
     }
 
-    fn raise_window(context: *anyopaque, which: u8, word: [:0]const u8) void {
+    fn raise_window(context: *anyopaque, which: WindowIndex, word: [:0]const u8) void {
         const app: *App = @ptrCast(@alignCast(context));
         app.window.raise(which, word);
     }
 
-    fn name_window(context: *anyopaque, which: u8) []const u8 {
+    fn name_window(context: *anyopaque, which: WindowIndex) []const u8 {
         const app: *App = @ptrCast(@alignCast(context));
         return app.window.name_of(which);
     }
 
     /// The target goes before its surface, and its glyphs stay for the next time.
-    fn release_window(context: *anyopaque, which: u8) void {
+    fn release_window(context: *anyopaque, which: WindowIndex) void {
         const app: *App = @ptrCast(@alignCast(context));
-        const other = &app.others[which - 1].?;
+        const other = &app.others[which.index() - 1].?;
         const target = &(other.target orelse return);
         other.glyphs = target.detach();
         other.target = null;

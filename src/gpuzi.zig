@@ -28,6 +28,8 @@ pub const Times = runtime.Times;
 pub const WindowAsked = core.WindowAsked;
 /// What the desktop is asked for a window: `Context.ask_window`.
 pub const WindowCommand = core.WindowCommand;
+/// `.main` is the one that the app opens with, and `.of(1)` the next one of `Ui.Options.windows`.
+pub const WindowIndex = core.WindowIndex;
 pub const WindowEdge = core.WindowEdge;
 /// How the desktop shows a window: `Context.window_state`.
 pub const WindowState = core.WindowState;
@@ -229,6 +231,8 @@ pub const DropKind = core.DropKind;
 
 /// Lines from sockets and threads: `Ui.channels`.
 pub const Channels = runtime.Channels;
+/// Which channel: `.of(0)` is the first one of `Ui.Options.sources.channels`.
+pub const ChannelIndex = runtime.ChannelIndex;
 /// What arrived from a channel: `Ui.listen`.
 pub const ChannelNews = runtime.ChannelNews;
 /// Where a thread of the app writes: `Ui.open_channel_pair`.

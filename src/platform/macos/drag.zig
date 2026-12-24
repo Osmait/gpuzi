@@ -17,6 +17,7 @@ const now_ns = @import("../clock.zig").now_ns;
 const objc = stdx.objc;
 const pack = @import("../drop.zig").pack;
 const paths_of_list = @import("../drop.zig").paths_of_list;
+const WindowIndex = stdx.WindowIndex;
 const send = objc.send;
 const assert = stdx.assert;
 
@@ -43,14 +44,14 @@ pub const MacDrag = struct {
     /// Over a window of the app.
     coming: ?Coming = null,
     /// What the app said last, and of which window. It says it again only when it changes.
-    said: struct { window: u8, kind: ?stdx.DropKind } = .{ .window = 0, .kind = null },
+    said: struct { window: WindowIndex, kind: ?stdx.DropKind } = .{ .window = .main, .kind = null },
     /// Who tells the system that others get a copy. Made with the first drag.
     source: Id = null,
     /// A test looks at what the system would get instead.
     begin: *const fn (Start, Id, Id) void = &begin_session,
 
     const Coming = struct {
-        window: u8,
+        window: WindowIndex,
         /// The one of the window or of a popup. Only to know who speaks.
         view: Id,
         at: Point,
@@ -75,7 +76,7 @@ pub const MacDrag = struct {
     // From another program.
 
     /// `info` is the `NSDraggingInfo` of the system.
-    pub fn enter(drag: *MacDrag, window: u8, view: Id, at: Point, info: Id) void {
+    pub fn enter(drag: *MacDrag, window: WindowIndex, view: Id, at: Point, info: Id) void {
         const pasteboard = send(Id, info, "draggingPasteboard", .{});
         const operations = send(usize, info, "draggingSourceOperationMask", .{});
         drag.coming = .{
@@ -115,7 +116,7 @@ pub const MacDrag = struct {
     }
 
     /// What the app takes where it is now.
-    pub fn accept(drag: *MacDrag, window: u8, kind: ?stdx.DropKind) void {
+    pub fn accept(drag: *MacDrag, window: WindowIndex, kind: ?stdx.DropKind) void {
         drag.said = .{ .window = window, .kind = kind };
         const coming = &(drag.coming orelse return);
         if (coming.window == window) coming.accepted = kind;
@@ -177,7 +178,7 @@ pub const MacDrag = struct {
         }
     }
 
-    fn push(drag: *MacDrag, window: u8, news: DropNews) void {
+    fn push(drag: *MacDrag, window: WindowIndex, news: DropNews) void {
         drag.queue.push_in(now_ns(), window, .{ .drop = news });
     }
 

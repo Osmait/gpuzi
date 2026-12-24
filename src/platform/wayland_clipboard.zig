@@ -18,6 +18,7 @@ const WaylandDrag = @import("wayland_drag.zig").WaylandDrag;
 const Sending = @import("text_transfer.zig").Sending;
 const files_name = @import("drop.zig").files_name;
 const now_ns = @import("clock.zig").now_ns;
+const WindowIndex = stdx.WindowIndex;
 const wl = wayland.client.wl;
 const zwp = wayland.client.zwp;
 const assert = stdx.assert;
@@ -141,7 +142,7 @@ pub const WaylandClipboard = struct {
 
     fn start_drag(
         context: *anyopaque,
-        window: u8,
+        window: WindowIndex,
         what: stdx.Dragging,
     ) Clipboard.WriteError!void {
         const clipboard: *WaylandClipboard = @ptrCast(@alignCast(context));

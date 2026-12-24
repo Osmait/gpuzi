@@ -6,6 +6,7 @@
 const system = @import("system.zig");
 
 pub const ChannelEnd = @import("channel_end.zig").ChannelEnd;
+pub const ChannelIndex = @import("message.zig").ChannelIndex;
 pub const ChannelNews = @import("message.zig").ChannelNews;
 pub const Button = @import("input.zig").Button;
 pub const Asked = @import("event.zig").Asked;

@@ -72,7 +72,7 @@ pub const Case = struct {
         errdefer allocator.destroy(letters);
         letters.* = .{};
         // The font only draws. Where things are comes from letters that are easy to count.
-        ui.frame_of(0).text_maker = letters.maker();
+        ui.frame_of(.main).text_maker = letters.maker();
         var made: TextField = try .init(allocator, .{
             .bytes_max = bytes_max,
             .text = .{ .size = 10, .line_height = 1 },
@@ -410,10 +410,10 @@ test "field: what was being composed goes away with the focus, with a press and 
         const session = case.app.writing.?.session;
         const over: platform.Event = .{ .input = enter(10) };
         try case.hear(&.{ over, compose("xyz", 3, 3) });
-        try expect_equal(3, case.ui.frame_of(0).composition.size);
+        try expect_equal(3, case.ui.frame_of(.main).composition.size);
         try case.hear(&.{ over, compose("xyz", 3, 3), .{ .input = input } });
         if (input == .key_pressed) continue;
-        try expect_equal(0, case.ui.frame_of(0).composition.size);
+        try expect_equal(0, case.ui.frame_of(.main).composition.size);
         // So that the input method forgets it too.
         try std.testing.expect(session != case.app.writing.?.session);
     }
@@ -426,10 +426,10 @@ test "field: nothing is composed where nobody writes, nor when it does not fit" 
     try case.type_text("abcdef");
     try case.hear(&.{compose("xyz", 3, 3)});
     try expect_boxes(&case, &.{.{ 30, 0, 2, 10 }});
-    case.ui.frame_of(0).focus.current = null;
-    case.ui.frame_of(0).composition = .{};
+    case.ui.frame_of(.main).focus.current = null;
+    case.ui.frame_of(.main).composition = .{};
     try case.hear(&.{ compose("xyz", 3, 3), commit("x") });
-    try expect_equal(0, case.ui.frame_of(0).composition.size);
+    try expect_equal(0, case.ui.frame_of(.main).composition.size);
     try expect_equal(null, case.app.writing);
     try expect_text("abcdef", case.text());
 }
@@ -507,7 +507,7 @@ test "field: a press while something is composed is where the person sees it" {
             .{ .input = press },
             .{ .input = release },
         });
-        try expect_equal(0, case.ui.frame_of(0).composition.size);
+        try expect_equal(0, case.ui.frame_of(.main).composition.size);
         try expect_equal(expected, case.ui.store.read(case.field).?.data.editor.cursor);
     }
     // What was selected is back.

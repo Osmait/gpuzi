@@ -2,14 +2,16 @@
 //! roles and states.
 
 const std = @import("std");
+const stdx = @import("stdx");
 const core = @import("core");
 const platform = @import("platform");
+const WindowIndex = stdx.WindowIndex;
 const windows_max = platform.windows_max;
 
 pub const Object = union(enum) {
     app,
-    window: u8,
-    thing: struct { window: u8, thing: core.Thing },
+    window: WindowIndex,
+    thing: struct { window: WindowIndex, thing: core.Thing },
 };
 
 const prefix = "/org/a11y/atspi/accessible/";
@@ -40,10 +42,10 @@ pub fn object_of(path: []const u8) ?Object {
     var parts = std.mem.splitScalar(u8, path[prefix.len..], '/');
     const window = std.fmt.parseInt(u8, parts.first(), 10) catch return null;
     if (window >= windows_max) return null;
-    const node = parts.next() orelse return .{ .window = window };
+    const node = parts.next() orelse return .{ .window = .of(window) };
     const made = parts.next() orelse return null;
     if (parts.next() != null) return null;
-    return .{ .thing = .{ .window = window, .thing = .{
+    return .{ .thing = .{ .window = .of(window), .thing = .{
         .node = std.fmt.parseInt(u32, node, 10) catch return null,
         .made = std.fmt.parseInt(u64, made, 10) catch return null,
     } } };
@@ -166,8 +168,8 @@ test "atspi: a path says which thing it is, and others are none of ours" {
     var room: Room = undefined;
     for ([_]Object{
         .app,
-        .{ .window = 2 },
-        .{ .thing = .{ .window = 3, .thing = .{
+        .{ .window = .of(2) },
+        .{ .thing = .{ .window = .of(3), .thing = .{
             .node = std.math.maxInt(u32),
             .made = std.math.maxInt(u64),
         } } },
@@ -199,7 +201,7 @@ test "atspi: the names of nine hundred things fit in one answer" {
         values.structure();
         values.string(":1.123456");
         // As after some hours in an app that changes all the time.
-        values.path(path_of(&room, .{ .thing = .{ .window = 0, .thing = .{
+        values.path(path_of(&room, .{ .thing = .{ .window = .main, .thing = .{
             .node = @intCast(100_000 + index),
             .made = 1 << 40,
         } } }));

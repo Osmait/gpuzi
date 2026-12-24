@@ -8,6 +8,7 @@ const platform = @import("platform");
 const stdx = @import("stdx");
 const answers_zig = @import("answers.zig");
 const names = @import("names.zig");
+const WindowIndex = stdx.WindowIndex;
 const Answers = answers_zig.Answers;
 const Seen = answers_zig.Seen;
 const text_max = answers_zig.text_max;
@@ -21,7 +22,7 @@ pub const News = struct {
     /// Null when it was too long to be kept. Then only the caret is told.
     text_size: ?u32 = 0,
     open: [windows_max]bool = @splat(false),
-    active: ?u8 = null,
+    active: ?WindowIndex = null,
     at: ?At = null,
 
     /// Longer texts are not compared. Each letter would cost as much as all of them.
@@ -30,7 +31,7 @@ pub const News = struct {
     const piece_max = 4 << 10;
 
     const At = struct {
-        window: u8,
+        window: WindowIndex,
         thing: core.Thing,
         states: names.States,
         value: ?f32,
@@ -61,7 +62,7 @@ pub const News = struct {
             const is_open = slot.* != null;
             defer was_open.* = is_open;
             if (is_open == was_open.*) continue;
-            const window: names.Object = .{ .window = @intCast(index) };
+            const window: names.Object = .{ .window = .of(index) };
             send(answers, .app, .Object, "ChildrenChanged", .{
                 .detail = if (is_open) "add" else "remove",
                 .first = @intCast(index),
@@ -69,14 +70,14 @@ pub const News = struct {
             });
         }
         if (news.active != answers.active) {
-            if (news.active) |window| if (answers.windows[window] != null) {
+            if (news.active) |window| if (answers.windows[window.index()] != null) {
                 tell_active(answers, window, false);
             };
             if (answers.active) |window| tell_active(answers, window, true);
             news.active = answers.active;
         }
         const window = answers.active orelse return;
-        const seen = &(answers.windows[window] orelse return);
+        const seen = &(answers.windows[window.index()] orelse return);
         const reading = &seen.reading;
         const thing = reading.attention() orelse {
             news.at = null;
@@ -85,7 +86,7 @@ pub const News = struct {
         news.tell_thing(answers, window, seen, thing);
     }
 
-    fn tell_active(answers: *const Answers, window: u8, is_active: bool) void {
+    fn tell_active(answers: *const Answers, window: WindowIndex, is_active: bool) void {
         const object: names.Object = .{ .window = window };
         send(answers, object, .Window, if (is_active) "Activate" else "Deactivate", .{});
         tell_state(answers, object, "active", is_active);
@@ -106,7 +107,7 @@ pub const News = struct {
     fn tell_thing(
         news: *News,
         answers: *const Answers,
-        window: u8,
+        window: WindowIndex,
         seen: *const Seen,
         thing: core.Thing,
     ) void {

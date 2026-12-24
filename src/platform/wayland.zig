@@ -24,6 +24,7 @@ const InputMethod = @import("input_method.zig").InputMethod;
 const WaylandClipboard = @import("wayland_clipboard.zig").WaylandClipboard;
 const Writing = @import("writing.zig").Writing;
 const now_ns = @import("clock.zig").now_ns;
+const WindowIndex = stdx.WindowIndex;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const xdg = wayland.client.xdg;
@@ -114,15 +115,15 @@ pub const WaylandWindow = struct {
         // One for the app, also when its first window is a layer: the others and the popups come
         // from it. An app that does not answer its pings looks as if it hung.
         if (window.wm_base) |wm_base| wm_base.setListener(*WaylandWindow, on_wm_base, window);
-        try window.open_surface(0, options);
+        try window.open_surface(.main, options);
         try window.init_person(options.clipboard);
-        try window.wait_configured(0);
+        try window.wait_configured(.main);
     }
 
     /// Another window, which the app shows once its first configuration arrives.
-    pub fn open(window: *WaylandWindow, which: u8, options: WindowOptions) !void {
-        assert(which > 0);
-        assert(window.surfaces[which] == null);
+    pub fn open(window: *WaylandWindow, which: WindowIndex, options: WindowOptions) !void {
+        assert(which != .main);
+        assert(window.surfaces[which.index()] == null);
         errdefer window.close_window(which);
         try window.open_surface(which, .{
             .title = options.title,
@@ -136,17 +137,17 @@ pub const WaylandWindow = struct {
     }
 
     /// The surface of a window that the app closed. Its frames on the GPU ended before.
-    pub fn close_window(window: *WaylandWindow, which: u8) void {
-        assert(which > 0);
-        if (window.surfaces[which]) |*surface| surface.deinit();
-        window.surfaces[which] = null;
-        window.wl_surfaces[which] = null;
+    pub fn close_window(window: *WaylandWindow, which: WindowIndex) void {
+        assert(which != .main);
+        if (window.surfaces[which.index()]) |*surface| surface.deinit();
+        window.surfaces[which.index()] = null;
+        window.wl_surfaces[which.index()] = null;
     }
 
     /// Before its first commit, so that the compositor places it as one.
-    fn make_dialog(window: *WaylandWindow, which: u8, size: Size) void {
-        const toplevel = window.surfaces[which].?.toplevel orelse return;
-        window.surfaces[which].?.is_fixed = true;
+    fn make_dialog(window: *WaylandWindow, which: WindowIndex, size: Size) void {
+        const toplevel = window.surfaces[which.index()].?.toplevel orelse return;
+        window.surfaces[which.index()].?.is_fixed = true;
         const parent = if (window.surfaces[0]) |*first| first.toplevel else null;
         toplevel.setParent(parent);
         const width: i32 = @intCast(size.width);
@@ -155,7 +156,7 @@ pub const WaylandWindow = struct {
         toplevel.setMaxSize(width, height);
     }
 
-    fn open_surface(window: *WaylandWindow, which: u8, options: Options) !void {
+    fn open_surface(window: *WaylandWindow, which: WindowIndex, options: Options) !void {
         assert(options.size.width > 0);
         assert(options.size.width <= Geometry.side_max);
         assert(options.size.height > 0);
@@ -163,20 +164,20 @@ pub const WaylandWindow = struct {
         const compositor = window.compositor orelse return error.CompositorMissing;
         // Made before, because a failure in the middle would leave half a surface in its place.
         const created = try compositor.createSurface();
-        window.surfaces[which] = .{
+        window.surfaces[which.index()] = .{
             .owner = window,
             .index = which,
             .surface = created,
             .size = options.size,
         };
-        const surface = &window.surfaces[which].?;
-        window.wl_surfaces[which] = surface.surface;
+        const surface = &window.surfaces[which.index()].?;
+        window.wl_surfaces[which.index()] = surface.surface;
         try surface.init(options);
     }
 
     /// The compositor answers a new surface with its first configuration.
-    fn wait_configured(window: *WaylandWindow, which: u8) !void {
-        const surface = &window.surfaces[which].?;
+    fn wait_configured(window: *WaylandWindow, which: WindowIndex) !void {
+        const surface = &window.surfaces[which.index()].?;
         surface.surface.commit();
         for (0..start_rounds_max) |_| {
             if (surface.serial != null) return;
@@ -250,24 +251,24 @@ pub const WaylandWindow = struct {
     }
 
     pub fn handles(window: *const WaylandWindow) Surface {
-        return window.handles_of(0);
+        return window.handles_of(.main);
     }
 
-    pub fn handles_of(window: *const WaylandWindow, which: u8) Surface {
-        return .{ .display = window.display, .surface = window.surfaces[which].?.surface };
+    pub fn handles_of(window: *const WaylandWindow, which: WindowIndex) Surface {
+        return .{ .display = window.display, .surface = window.surfaces[which.index()].?.surface };
     }
 
     pub fn geometry(window: *const WaylandWindow) Geometry {
-        return window.geometry_of(0);
+        return window.geometry_of(.main);
     }
 
-    pub fn geometry_of(window: *const WaylandWindow, which: u8) Geometry {
-        return window.surfaces[which].?.geometry();
+    pub fn geometry_of(window: *const WaylandWindow, which: WindowIndex) Geometry {
+        return window.surfaces[which.index()].?.geometry();
     }
 
     /// Whether the compositor can show only a part of an image of this window.
-    pub fn crops(window: *const WaylandWindow, which: u8) bool {
-        return window.surfaces[which].?.viewport != null;
+    pub fn crops(window: *const WaylandWindow, which: WindowIndex) bool {
+        return window.surfaces[which.index()].?.viewport != null;
     }
 
     /// Callbacks cannot return an error, so whoever called them asks afterwards.
@@ -313,20 +314,20 @@ pub const WaylandWindow = struct {
 
     /// What has to reach the screen together with the next frame of a window. Presenting it
     /// commits.
-    pub fn prepare_commit(window: *WaylandWindow, which: u8, drawn: Size) !void {
-        try window.surfaces[which].?.prepare_commit(drawn);
+    pub fn prepare_commit(window: *WaylandWindow, which: WindowIndex, drawn: Size) !void {
+        try window.surfaces[which.index()].?.prepare_commit(drawn);
     }
 
     /// For when the frame was lost after `prepare_commit`. Otherwise its answer would never come.
-    pub fn commit(window: *WaylandWindow, which: u8) void {
-        window.surfaces[which].?.commit();
+    pub fn commit(window: *WaylandWindow, which: WindowIndex) void {
+        window.surfaces[which.index()].?.commit();
     }
 
     /// One popup in each box, in order, and none after them. A popup the compositor refused or
     /// closed is not ready, and what it would show is drawn in the window. Only the first window
     /// has popups: the others show their floats inside.
-    pub fn show_popups(window: *WaylandWindow, which: u8, boxes: []const PopupBox) !void {
-        if (which != 0) return;
+    pub fn show_popups(window: *WaylandWindow, which: WindowIndex, boxes: []const PopupBox) !void {
+        if (which != .main) return;
         const surface = &window.surfaces[0].?;
         if (boxes.len == 0 and surface.popups.slots[0].popup == null) return;
         try surface.popups.show(.{
@@ -341,8 +342,8 @@ pub const WaylandWindow = struct {
         }, boxes);
     }
 
-    pub fn popup_state(window: *const WaylandWindow, which: u8, index: u32) PopupState {
-        if (which != 0) return .none;
+    pub fn popup_state(window: *const WaylandWindow, which: WindowIndex, index: u32) PopupState {
+        if (which != .main) return .none;
         return switch (window.surfaces[0].?.popups.state(index)) {
             .ready => |surface| .{ .ready = surface },
             .waiting => .waiting,
@@ -351,8 +352,8 @@ pub const WaylandWindow = struct {
     }
 
     /// What has to reach the screen with the next image of a popup, which is `drawn` pixels.
-    pub fn prepare_popup(window: *WaylandWindow, which: u8, index: u32, drawn: Size) void {
-        assert(which == 0);
+    pub fn prepare_popup(window: *WaylandWindow, which: WindowIndex, index: u32, drawn: Size) void {
+        assert(which == .main);
         window.surfaces[0].?.popups.prepare(index, drawn);
     }
 
@@ -363,16 +364,16 @@ pub const WaylandWindow = struct {
 
     /// To the front and with the focus. Compositors believe it only with a word that they gave to
     /// who the person pressed, such as a notice.
-    pub fn raise(window: *WaylandWindow, which: u8, word: [:0]const u8) void {
-        const surface = if (window.surfaces[which]) |*open_one| open_one else return;
+    pub fn raise(window: *WaylandWindow, which: WindowIndex, word: [:0]const u8) void {
+        const surface = if (window.surfaces[which.index()]) |*open_one| open_one else return;
         if (surface.toplevel == null) return;
         const activation = window.activation orelse return;
         activation.activate(word, surface.surface);
     }
 
     /// What the app asks for one of its windows. A bar of the desktop is not one that moves.
-    pub fn control(window: *WaylandWindow, which: u8, command: stdx.WindowCommand) void {
-        const surface = if (window.surfaces[which]) |*open_one| open_one else return;
+    pub fn control(window: *WaylandWindow, which: WindowIndex, command: stdx.WindowCommand) void {
+        const surface = if (window.surfaces[which.index()]) |*open_one| open_one else return;
         if (command == .close) return surface.push(.close_requested);
         if (command == .take_drop) {
             if (window.clipboard) |*clipboard| clipboard.drag.accept(which, command.take_drop);
@@ -417,8 +418,8 @@ pub const WaylandWindow = struct {
     }
 
     /// How another program names this window, to put a dialog over it. Empty when it cannot.
-    pub fn name_of(window: *const WaylandWindow, which: u8) []const u8 {
-        const surface = if (window.surfaces[which]) |*some| some else return "";
+    pub fn name_of(window: *const WaylandWindow, which: WindowIndex) []const u8 {
+        const surface = if (window.surfaces[which.index()]) |*some| some else return "";
         return surface.name[0..surface.name_size];
     }
 
@@ -488,7 +489,7 @@ const WindowSurface = struct {
     const name_max = 128;
 
     owner: *WaylandWindow,
-    index: u8,
+    index: WindowIndex,
     surface: *wl.Surface,
     viewport: ?*wp.Viewport = null,
     scale: ?*wp.FractionalScaleV1 = null,

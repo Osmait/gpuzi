@@ -27,15 +27,15 @@ const geometry: platform.Geometry = .{
 const everything = [_]platform.Event{
     .{ .geometry = geometry },
     .frame_taken,
-    .{ .message = .{ .channel = 2, .what = .line, .bytes = "a line" } },
-    .{ .message = .{ .channel = 1, .what = .closed } },
+    .{ .message = .{ .channel = .of(2), .what = .line, .bytes = "a line" } },
+    .{ .message = .{ .channel = .of(1), .what = .closed } },
     .{ .time_of_day = 1_765_000_000 },
     .{ .desktop = .{ .color_scheme = .dark } },
-    .{ .desktop = .{ .files = .{ .window = 1, .answer = .chosen, .paths = "/a\x00/b\x00" } } },
-    .{ .desktop = .{ .files = .{ .window = 0, .answer = .cancelled } } },
+    .{ .desktop = .{ .files = .{ .window = .of(1), .answer = .chosen, .paths = "/a\x00/b\x00" } } },
+    .{ .desktop = .{ .files = .{ .window = .main, .answer = .cancelled } } },
     .{ .desktop = .{ .notice = .{ .ticket = 7, .what = .pressed, .button = 2 } } },
     .{ .asked = .{
-        .window = 1,
+        .window = .of(1),
         .what = .select,
         .node = 9,
         .made = 1 << 40,
@@ -233,7 +233,7 @@ test "recording: an input method is heard again, and in a private field only how
         other.set_private(is_private);
         try other.app.replay(other.ui.view(), try .load(recording.contents()));
         try expect_text(if (is_private) "xx" else "日本", other.text());
-        const composed = other.ui.frame_of(0).composition.composed().text;
+        const composed = other.ui.frame_of(.main).composition.composed().text;
         try expect_text(if (is_private) "x" else "ご", composed);
         for ([_][]const u8{ "に", "ほ", "日", "本", "ご" }) |secret| {
             const found = std.mem.indexOf(u8, recording.contents(), secret);
@@ -307,7 +307,7 @@ test "recording: what a screen reader asked for is done again without one" {
     case.app.recording = &recording;
     var asked: [4]platform.Event = undefined;
     for (&asked, std.enums.values(platform.Asked.What)) |*event, what| {
-        event.* = .{ .asked = .{ .window = 0, .what = what, .node = 1, .made = 1 } };
+        event.* = .{ .asked = .{ .window = .main, .what = what, .node = 1, .made = 1 } };
     }
     try case.hear(&asked);
     var other: Case = try .init(24);
@@ -349,15 +349,15 @@ test "recording: the parts of a long text are kept, also in a private field" {
 test "recording: timers, lines and the time come again from the recording alone" {
     var recording: Recording = try .init(allocator, 1 << 16);
     defer recording.deinit(allocator);
-    const line: platform.Message = .{ .channel = 0, .what = .line, .bytes = "ab" };
-    const closed: platform.Message = .{ .channel = 0, .what = .closed };
+    const line: platform.Message = .{ .channel = .of(0), .what = .line, .bytes = "ab" };
+    const closed: platform.Message = .{ .channel = .of(0), .what = .closed };
     var states: [2]Desk.State = undefined;
     for (&states, 0..) |*state, round| {
         var desk: Desk = undefined;
         try desk.init();
         defer desk.deinit();
         _ = try desk.ui.store.timers.every(desk.diary.on(.tick), 7);
-        desk.ui.sources.channels.open(0, "first", .lines);
+        desk.ui.sources.channels.open(.of(0), "first", .lines);
         if (round == 0) {
             desk.app.recording = &recording;
             try desk.app.run(desk.ui.view(), &.{

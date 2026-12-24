@@ -71,7 +71,7 @@ fn every_element(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: std.Io) !
     var sources: Sources = .{ .arena = arena, .io = io };
     const inspector = stage.ui.inner.inspector.?;
     const source = stage.ui.inner.store.source();
-    const inspection = stage.ui.inner.frame_of(0).inspect(source, inspector.origins) orelse
+    const inspection = stage.ui.inner.frame_of(.main).inspect(source, inspector.origins) orelse
         return error.NothingToInspect;
     var count: u32 = 0;
     var files_seen: u32 = 0;
@@ -112,9 +112,10 @@ fn with_keyboard(gpa: std.mem.Allocator) !void {
     var stage = try open(gpa);
     defer stage.deinit(gpa);
     try stage.run(&.{});
-    const before = try gpa.dupe(u8, std.mem.sliceAsBytes(stage.ui.inner.frame_of(0).scene.items()));
+    const shapes = stage.ui.inner.frame_of(.main).scene.items();
+    const before = try gpa.dupe(u8, std.mem.sliceAsBytes(shapes));
     defer gpa.free(before);
-    const nodes = stage.ui.inner.frame_of(0).tree.node_slots.used();
+    const nodes = stage.ui.inner.frame_of(.main).tree.node_slots.used();
     try stage.keys(&.{ "ctrl+shift+i", "down" });
     try expect(title_is(&stage, "chat_view.Chat · box"), "down goes to the outermost one");
     try expect(report_of(&stage).around_count == 0, "nothing is around it");
@@ -133,9 +134,9 @@ fn with_keyboard(gpa: std.mem.Allocator) !void {
     try expect(stage.read(stage.state().area).text().len == 0, "the app gets no letters");
     try stage.keys(&.{"escape"});
     try expect(stage.ui.inner.inspector.?.window == null, "escape turns it off");
-    const after = std.mem.sliceAsBytes(stage.ui.inner.frame_of(0).scene.items());
+    const after = std.mem.sliceAsBytes(stage.ui.inner.frame_of(.main).scene.items());
     try expect(std.mem.eql(u8, before, after), "what the app paints did not change");
-    try expect(stage.ui.inner.frame_of(0).tree.node_slots.used() == nodes, "nor what it has");
+    try expect(stage.ui.inner.frame_of(.main).tree.node_slots.used() == nodes, "nor what it has");
     try stage.keys(&.{ "ctrl+m", "primary+v" });
     try expect(std.mem.eql(u8, written(&stage), place), "and enter had copied the place");
 }

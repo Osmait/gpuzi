@@ -48,7 +48,8 @@ const options: gpuzi.Ui.Options = .{
 };
 ```
 
-There may be four, and hot reload takes one of them. `open_pair` in the code above opens the channel and
+There may be four, and hot reload takes one of them. A `gpuzi.ChannelIndex` says which one: `.of(0)` is the first
+of `sources.channels`. `open_pair` in the code above opens the channel and
 returns its other end, a `gpuzi.ChannelEnd`, for the thread. The thread writes lines there with `send`, and
 closes it at the end:
 

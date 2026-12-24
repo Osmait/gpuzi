@@ -87,7 +87,7 @@ const Case = struct {
         const page = case.ui.store.read(case.page).?.state;
         const id: core.ElementId = .{ .view = case.page.handle, .key = list_key };
         try expect_equal(clicks, page.clicks);
-        try expect_equal(down, @round(case.ui.frame_of(0).tree.scrolls.find(id).?.down.offset));
+        try expect_equal(down, @round(case.ui.frame_of(.main).tree.scrolls.find(id).?.down.offset));
         try expect_equal(value, @round(case.ui.store.read(page.slider).?.state.value));
     }
 };
@@ -106,7 +106,7 @@ test "touch: a finger clicks, scrolls and drags" {
     // It trembles, and it is still a click. Nothing stays as if the mouse were over it.
     try case.run(&.{ pressed(50, 60), moved(53, 56), .finger_released });
     try case.expect(1, 0, 0);
-    try expect_equal(null, case.ui.frame_of(0).pointer);
+    try expect_equal(null, case.ui.frame_of(.main).pointer);
     // What is under it goes with it, also from outside of the list, and it is no click.
     try case.run(&.{ pressed(50, 90), moved(50, 70), moved(50, 5), .finger_released });
     try case.expect(1, 85, 0);

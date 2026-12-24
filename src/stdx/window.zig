@@ -4,6 +4,22 @@
 const std = @import("std");
 const DropKind = @import("desktop.zig").DropKind;
 
+/// Which window of the app, of those that `Options.windows` reserved. It is a type of its own so
+/// that nothing else that is counted can take its place (ADR 0096).
+pub const WindowIndex = enum(u8) {
+    /// The one that the app opens with. Closing it ends the app.
+    main = 0,
+    _,
+
+    pub fn of(number: usize) WindowIndex {
+        return @fromBackingInt(@intCast(number));
+    }
+
+    pub fn index(window: WindowIndex) u8 {
+        return @backingInt(window);
+    }
+};
+
 /// How the desktop shows a window now. It arrives with its size, so a frame is never drawn with one
 /// of them old.
 pub const WindowState = struct {

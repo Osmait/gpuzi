@@ -306,7 +306,7 @@ const Case = struct {
             .entities = &.{ .of(Page, 1), .of(elements.TextArea, 1) },
             .limits = .{ .nodes = 8, .text_size = 1024, .glyphs = 1024, .keys = 4, .scrolls = 2 },
         });
-        case.ui.inner.frame_of(0).text_maker = case.letters.maker();
+        case.ui.inner.frame_of(.main).text_maker = case.letters.maker();
         const made: elements.TextArea = try .init(allocator, .{
             .bytes_max = bytes_max,
             .text = .{ .size = 10, .line_height = 1 },
@@ -383,7 +383,7 @@ const Case = struct {
 
     fn scrolled(case: *Case) f64 {
         const id: core.ElementId = .{ .view = case.area.handle, .key = elements.TextArea.box_key };
-        return case.ui.inner.frame_of(0).tree.scrolls.find(id).?.down.offset;
+        return case.ui.inner.frame_of(.main).tree.scrolls.find(id).?.down.offset;
     }
 };
 

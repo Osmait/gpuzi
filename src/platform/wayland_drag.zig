@@ -21,6 +21,7 @@ const window_of = @import("pointer.zig").window_of;
 const wl = wayland.client.wl;
 
 const Exchange = @import("wayland_clipboard.zig").Exchange;
+const WindowIndex = stdx.WindowIndex;
 const Offered = Exchange(@import("wayland_clipboard.zig").CopiedProtocol).Offered;
 
 /// Since this version who gives and who takes agree on whether it is copied or moved.
@@ -31,7 +32,7 @@ pub const WaylandDrag = struct {
     /// Over a window of the app.
     coming: ?Coming = null,
     /// What the app said last, and of which window. It says it again only when it changes.
-    said: struct { window: u8, kind: ?stdx.DropKind } = .{ .window = 0, .kind = null },
+    said: struct { window: WindowIndex, kind: ?stdx.DropKind } = .{ .window = .main, .kind = null },
     /// It was let go, and the other program is giving it.
     reading: ?Arriving = null,
     /// What others may take of the last thing that was dragged out of here.
@@ -41,7 +42,7 @@ pub const WaylandDrag = struct {
     const Coming = struct {
         offer: Offered,
         serial: u32,
-        window: u8,
+        window: WindowIndex,
         offset: Point,
         at: Point,
         /// What the app takes where it is now.
@@ -50,7 +51,7 @@ pub const WaylandDrag = struct {
 
     const Arriving = struct {
         offer: *wl.DataOffer,
-        window: u8,
+        window: WindowIndex,
         at: Point,
         kind: stdx.DropKind,
         text: Reading,
@@ -117,7 +118,7 @@ pub const WaylandDrag = struct {
     }
 
     /// What the app takes where it is now. The other program shows it.
-    pub fn accept(drag: *WaylandDrag, window: u8, kind: ?stdx.DropKind) void {
+    pub fn accept(drag: *WaylandDrag, window: WindowIndex, kind: ?stdx.DropKind) void {
         drag.said = .{ .window = window, .kind = kind };
         const coming = &(drag.coming orelse return);
         if (coming.window != window) return;
@@ -197,7 +198,7 @@ pub const WaylandDrag = struct {
         return .{ .dropped = .{ .at = reading.at, .kind = reading.kind, .bytes = bytes } };
     }
 
-    fn push(drag: *WaylandDrag, window: u8, news: DropNews) void {
+    fn push(drag: *WaylandDrag, window: WindowIndex, news: DropNews) void {
         drag.clipboard.queue.push_in(now_ns(), window, .{ .drop = news });
     }
 
@@ -205,13 +206,13 @@ pub const WaylandDrag = struct {
         drag: *WaylandDrag,
         manager: *wl.DataDeviceManager,
         device: *wl.DataDevice,
-        window: u8,
+        window: WindowIndex,
         what: stdx.Dragging,
     ) Clipboard.WriteError!void {
         const seat = drag.clipboard.seat;
         const serial = seat.held orelse return error.NotAvailable;
         const windows = seat.pointer.windows orelse return error.NotAvailable;
-        const surface = windows[window] orelse return error.NotAvailable;
+        const surface = windows[window.index()] orelse return error.NotAvailable;
         const source = try manager.createDataSource();
         errdefer source.destroy();
         // Its bytes are about to change.

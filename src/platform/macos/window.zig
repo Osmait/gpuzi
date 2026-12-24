@@ -26,6 +26,7 @@ const Writing = @import("../writing.zig").Writing;
 const cursor_of = @import("surface.zig").cursor_of;
 const now_ns = @import("../clock.zig").now_ns;
 const windows_max = @import("../event.zig").windows_max;
+const WindowIndex = stdx.WindowIndex;
 const objc = stdx.objc;
 const send = objc.send;
 const assert = stdx.assert;
@@ -146,16 +147,16 @@ pub const MacWindow = struct {
         });
     }
 
-    pub fn open(window: *MacWindow, which: u8, options: WindowOptions) !void {
-        assert(window.surfaces[which] == null);
+    pub fn open(window: *MacWindow, which: WindowIndex, options: WindowOptions) !void {
+        assert(window.surfaces[which.index()] == null);
         const pool: objc.Pool = .start();
         defer pool.end();
-        window.surfaces[which] = @as(Surface, undefined);
-        errdefer window.surfaces[which] = null;
-        try window.surfaces[which].?.init(window, which, options);
+        window.surfaces[which.index()] = @as(Surface, undefined);
+        errdefer window.surfaces[which.index()] = null;
+        try window.surfaces[which.index()].?.init(window, which, options);
     }
 
-    pub fn close_window(window: *MacWindow, which: u8) void {
+    pub fn close_window(window: *MacWindow, which: WindowIndex) void {
         assert(which > 0);
         if (window.surfaces[which]) |*surface| surface.deinit();
         window.surfaces[which] = null;
@@ -186,12 +187,13 @@ pub const MacWindow = struct {
 
     pub fn start_drag(
         context: *anyopaque,
-        which: u8,
+        which: WindowIndex,
         what: stdx.Dragging,
     ) Clipboard.WriteError!void {
         const window: *MacWindow = @ptrCast(@alignCast(context));
         const drag = if (window.drag) |*some| some else return error.NotAvailable;
-        const surface = if (window.surfaces[which]) |*some| some else return error.NotAvailable;
+        const opened = &window.surfaces[which.index()];
+        const surface = if (opened.*) |*some| some else return error.NotAvailable;
         try drag.start(surface.drag_start() orelse return error.NotAvailable, what);
         surface.pointer_taken();
     }
@@ -200,20 +202,20 @@ pub const MacWindow = struct {
         return window.handles_of(0);
     }
 
-    pub fn handles_of(window: *const MacWindow, which: u8) Handles {
+    pub fn handles_of(window: *const MacWindow, which: WindowIndex) Handles {
         const layer = window.surfaces[which].?.layer;
         return .{ .display = @ptrCast(window.application.?), .surface = @ptrCast(layer.?) };
     }
 
     pub fn geometry(window: *const MacWindow) Geometry {
-        return window.geometry_of(0);
+        return window.geometry_of(.main);
     }
 
-    pub fn geometry_of(window: *const MacWindow, which: u8) Geometry {
-        return window.surfaces[which].?.geometry();
+    pub fn geometry_of(window: *const MacWindow, which: WindowIndex) Geometry {
+        return window.surfaces[which.index()].?.geometry();
     }
 
-    pub fn crops(_: *const MacWindow, _: u8) bool {
+    pub fn crops(_: *const MacWindow, _: WindowIndex) bool {
         return false;
     }
 
@@ -345,26 +347,26 @@ pub const MacWindow = struct {
         };
     }
 
-    pub fn prepare_commit(window: *MacWindow, which: u8, _: Size) !void {
+    pub fn prepare_commit(window: *MacWindow, which: WindowIndex, _: Size) !void {
         window.surfaces[which].?.expect_frame();
     }
 
     /// What floats in a window, after its frame is on its way. See `popups.zig`.
-    pub fn show_popups(window: *MacWindow, which: u8, boxes: []const PopupBox) !void {
+    pub fn show_popups(window: *MacWindow, which: WindowIndex, boxes: []const PopupBox) !void {
         const pool: objc.Pool = .start();
         defer pool.end();
-        window.surfaces[which].?.show_popups(boxes);
+        window.surfaces[which.index()].?.show_popups(boxes);
     }
 
-    pub fn popup_state(window: *const MacWindow, which: u8, index: u32) PopupState {
-        return window.surfaces[which].?.popups.state(index);
+    pub fn popup_state(window: *const MacWindow, which: WindowIndex, index: u32) PopupState {
+        return window.surfaces[which.index()].?.popups.state(index);
     }
 
     /// Nothing waits for its image, as the surface of Wayland does.
-    pub fn prepare_popup(_: *MacWindow, _: u8, _: u32, _: Size) void {}
+    pub fn prepare_popup(_: *MacWindow, _: WindowIndex, _: u32, _: Size) void {}
 
     /// The frame was lost. The screen says when it wants another one all the same.
-    pub fn commit(_: *MacWindow, _: u8) void {}
+    pub fn commit(_: *MacWindow, _: WindowIndex) void {}
 
     /// Whoever writes in the window with the focus. The system asks for it when a key arrives.
     pub fn tell_writing(window: *MacWindow, writing: ?Writing) void {
@@ -387,21 +389,21 @@ pub const MacWindow = struct {
     }
 
     /// The word is of Wayland. A Mac asks for none.
-    pub fn raise(window: *MacWindow, which: u8, _: [:0]const u8) void {
+    pub fn raise(window: *MacWindow, which: WindowIndex, _: [:0]const u8) void {
         const surface = if (window.surfaces[which]) |*some| some else return;
         surface.show();
         send(void, window.application, "activate", .{});
     }
 
-    pub fn control(window: *MacWindow, which: u8, command: stdx.WindowCommand) void {
-        const surface = if (window.surfaces[which]) |*some| some else return;
+    pub fn control(window: *MacWindow, which: WindowIndex, command: stdx.WindowCommand) void {
+        const surface = if (window.surfaces[which.index()]) |*some| some else return;
         const pool: objc.Pool = .start();
         defer pool.end();
         surface.control(command);
     }
 
     /// For the dialogs of `MacDesktop`, which open over it.
-    pub fn name_of(window: *MacWindow, which: u8) []const u8 {
+    pub fn name_of(window: *MacWindow, which: WindowIndex) []const u8 {
         const surface = if (window.surfaces[which]) |*some| some else return "";
         return surface.name();
     }

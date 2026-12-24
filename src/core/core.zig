@@ -58,6 +58,7 @@ pub const NoticeNews = @import("stdx").NoticeNews;
 pub const Paths = @import("stdx").Paths;
 pub const TitleBarBy = @import("stdx").TitleBarBy;
 pub const WindowCommand = @import("stdx").WindowCommand;
+pub const WindowIndex = @import("stdx").WindowIndex;
 pub const WindowEdge = @import("stdx").WindowEdge;
 pub const WindowState = @import("stdx").WindowState;
 pub const Rows = @import("element.zig").Rows;

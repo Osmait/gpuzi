@@ -108,14 +108,14 @@ fn mouse_only(gpa: std.mem.Allocator) !void {
     try stage.run(&.{.pointer_left});
     const area = s.area.view();
     const id: gpuzi.ElementId = .{ .view = area, .key = gpuzi.TextArea.key };
-    const bounds = stage.ui.inner.frame_of(0).bounds(id).?;
+    const bounds = stage.ui.inner.frame_of(.main).bounds(id).?;
     // The second word of the first row, which starts after "one ".
     const word: [2]f32 = .{ bounds.x + 8 + 40, bounds.y + 6 + 9 };
     try stage.click_at(word, 2);
     const selected = stage.read(s.area).data.editor.selected();
     try expect(std.mem.eql(u8, selected, "two"), "two clicks select a word in the area");
     const box_id: gpuzi.ElementId = .{ .view = area, .key = gpuzi.TextArea.box_key };
-    const box = stage.ui.inner.frame_of(0).tree.scrolls.find(box_id);
+    const box = stage.ui.inner.frame_of(.main).tree.scrolls.find(box_id);
     try expect(box.?.down.offset == 0, "the area starts at its top");
     try stage.run(&.{
         .{ .pointer_entered = .{ .x = word[0], .y = word[1] } },

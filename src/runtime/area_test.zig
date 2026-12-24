@@ -77,7 +77,7 @@ pub const Case = struct {
         const letters = try allocator.create(core.PlainText);
         errdefer allocator.destroy(letters);
         letters.* = .{};
-        ui.frame_of(0).text_maker = letters.maker();
+        ui.frame_of(.main).text_maker = letters.maker();
         var made: TextArea = try .init(allocator, .{
             .bytes_max = 256,
             .text = .{ .size = 10, .line_height = 1 },
@@ -147,7 +147,7 @@ pub const Case = struct {
 
     /// Where it is in the window, only if it is inside of the area.
     fn caret(case: *Case) ![2]f32 {
-        for (case.ui.frame_of(0).scene.items()) |primitive| {
+        for (case.ui.frame_of(.main).scene.items()) |primitive| {
             if (primitive.kind != .rectangle or primitive.bounds[2] != 2) continue;
             const x = primitive.bounds[0];
             const y = primitive.bounds[1];
@@ -159,7 +159,7 @@ pub const Case = struct {
 
     fn scrolled(case: *Case) f64 {
         const id: core.ElementId = .{ .view = case.area.handle, .key = TextArea.box_key };
-        return case.ui.frame_of(0).tree.scrolls.find(id).?.down.offset;
+        return case.ui.frame_of(.main).tree.scrolls.find(id).?.down.offset;
     }
 };
 
@@ -375,10 +375,10 @@ test "area: a press in the space around the text puts the caret, and a selection
         .{ 4, 12, 0 }, .{ 4, 22, 5 }, .{ 19, 3, 2 }, .{ 62, 12, 4 }, .{ 62, 43, 7 },
     }) |place| {
         const x, const y, const offset = place;
-        case.ui.frame_of(0).focus.current = null;
+        case.ui.frame_of(.main).focus.current = null;
         try case.run(&.{ .{ .pointer_entered = .{ .x = x, .y = y } }, press, release });
         const id: core.ElementId = .{ .view = case.area.handle, .key = TextArea.key };
-        try expect_equal(id, case.ui.frame_of(0).focus.current);
+        try expect_equal(id, case.ui.frame_of(.main).focus.current);
         try expect_equal(offset, case.editor().cursor);
     }
     try case.run(&.{

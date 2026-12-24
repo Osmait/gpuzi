@@ -5,6 +5,7 @@ const std = @import("std");
 const gpuzi = @import("gpuzi");
 const hyprland = @import("hyprland.zig");
 const view = @import("bar_view.zig");
+const ChannelIndex = gpuzi.ChannelIndex;
 const Bar = view.Bar;
 
 const size: gpuzi.Size = .{ .width = 1_000, .height = view.height };
@@ -98,11 +99,11 @@ const Stage = struct {
     }
 };
 
-fn line(channel: u8, bytes: []const u8) gpuzi.testing.Moment {
+fn line(channel: ChannelIndex, bytes: []const u8) gpuzi.testing.Moment {
     return happens(.{ .message = .{ .channel = channel, .what = .line, .bytes = bytes } });
 }
 
-fn ends(channel: u8) gpuzi.testing.Moment {
+fn ends(channel: ChannelIndex) gpuzi.testing.Moment {
     return happens(.{ .message = .{ .channel = channel, .what = .closed } });
 }
 

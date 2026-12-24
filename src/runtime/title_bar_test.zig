@@ -56,7 +56,7 @@ test "title bar: below the buttons of the system there is nothing of the app, no
             .{ .time_ns = 2 },
             .{ .time_ns = 3 },
         });
-        const frame = ui.frame_of(0);
+        const frame = ui.frame_of(.main);
         const whole = frame.bounds(.{ .view = bar.view(), .key = bar_key }).?;
         try expect_equal(400, whole.width);
         try expect_equal(case.height, whole.height);

@@ -36,7 +36,7 @@ const Case = struct {
             .queue = &case.queue,
             .input_method = .{ .queue = &case.queue },
         };
-        try case.window.open(0, .{
+        try case.window.open(.main, .{
             .title = "test",
             .app_id = "test",
             .size = .{ .width = 300, .height = 200 },
@@ -130,7 +130,7 @@ test "mac popups: a window of its own that leaves the first one and never takes 
     var case: Case = undefined;
     try case.init();
     defer case.deinit();
-    try case.window.show_popups(0, &.{ menu, second });
+    try case.window.show_popups(.main, &.{ menu, second });
     const parent = case.surface().object;
     for (0..2) |index| {
         const popup = case.popup(@intCast(index));
@@ -138,7 +138,7 @@ test "mac popups: a window of its own that leaves the first one and never takes 
         try expect(!is(popup, "canBecomeKeyWindow") and !is(popup, "canBecomeMainWindow"));
         try expect(is(popup, "isExcludedFromWindowsMenu") and !is(popup, "isOpaque"));
         const layer = send(Id, send(Id, popup, "contentView", .{}), "layer", .{});
-        const ready = case.window.popup_state(0, @intCast(index)).ready;
+        const ready = case.window.popup_state(.main, @intCast(index)).ready;
         try expect_equal(@as(*anyopaque, @ptrCast(layer.?)), ready);
     }
     const area = send(objc.Rect, parent, "contentRectForFrameRect:", .{
@@ -149,20 +149,20 @@ test "mac popups: a window of its own that leaves the first one and never takes 
     try expect_equal(area.origin.y + 200 - 180, first.origin.y + first.size.height);
     try expect(first.origin.y < area.origin.y);
     // The other one stays the same when the first one closes, and nothing is left at the end.
-    try case.window.show_popups(0, &.{menu});
+    try case.window.show_popups(.main, &.{menu});
     try expect_equal(1, send(usize, send(Id, parent, "childWindows", .{}), "count", .{}));
-    try case.window.show_popups(0, &.{});
+    try case.window.show_popups(.main, &.{});
     try expect_equal(0, send(usize, send(Id, parent, "childWindows", .{}), "count", .{}));
-    try expect(case.window.popup_state(0, 0) == .none);
+    try expect(case.window.popup_state(.main, 0) == .none);
 }
 
 test "mac popups: one that opens again is still behind the ones after it" {
     var case: Case = undefined;
     try case.init();
     defer case.deinit();
-    try case.window.show_popups(0, &.{ menu, second });
+    try case.window.show_popups(.main, &.{ menu, second });
     case.surface().popups.slots[0].close(case.surface().object);
-    try case.window.show_popups(0, &.{ menu, second });
+    try case.window.show_popups(.main, &.{ menu, second });
     const children = send(Id, case.surface().object, "childWindows", .{});
     try expect_equal(case.popup(1), send(Id, children, "lastObject", .{}));
 }
@@ -171,7 +171,7 @@ test "mac popups: it follows its window, stays on the screen, and is clicked at 
     var case: Case = undefined;
     try case.init();
     defer case.deinit();
-    try case.window.show_popups(0, &.{menu});
+    try case.window.show_popups(.main, &.{menu});
     const area = case.visible();
     // The menu would end below the Dock, and out of the screen at the right.
     case.move(.{ .x = area.origin.x + area.size.width - 310, .y = area.origin.y + 240 });
@@ -190,7 +190,7 @@ test "mac popups: a press, a drag out of it and the wheel are in the window" {
     var case: Case = undefined;
     try case.init();
     defer case.deinit();
-    try case.window.show_popups(0, &.{menu});
+    try case.window.show_popups(.main, &.{menu});
     case.say(0, "mouseDown:", left_down, .{ 5, 5 });
     try case.expect_point(255, 185);
     try expect_equal(Input{ .button_pressed = .left }, try case.next());
@@ -212,7 +212,7 @@ test "mac popups: from the window to a popup the pointer does not leave, and the
     var case: Case = undefined;
     try case.init();
     defer case.deinit();
-    try case.window.show_popups(0, &.{menu});
+    try case.window.show_popups(.main, &.{menu});
     const exited = Surface.exited;
     const frame = case.frame(0);
     const inside: objc.Point = .{ .x = frame.origin.x + 1, .y = frame.origin.y + 1 };
@@ -229,9 +229,9 @@ test "mac popups: closed with a button held, what was pressed is over" {
     var case: Case = undefined;
     try case.init();
     defer case.deinit();
-    try case.window.show_popups(0, &.{menu});
+    try case.window.show_popups(.main, &.{menu});
     case.say(0, "mouseDown:", left_down, .{ 5, 5 });
-    try case.window.show_popups(0, &.{});
+    try case.window.show_popups(.main, &.{});
     while (case.queue.pop()) |_| {}
     try expect(!case.queue.state.holds_button(.left));
     try expect_equal(0, case.surface().buttons_count);
@@ -243,7 +243,7 @@ test "mac popups: a press in the title bar is one outside of them" {
     defer case.deinit();
     case.surface().pressed_frame();
     try expect_equal(null, case.queue.pop());
-    try case.window.show_popups(0, &.{menu});
+    try case.window.show_popups(.main, &.{menu});
     case.surface().pressed_frame();
     try case.expect_point(-1, -1);
     try expect_equal(Input{ .button_pressed = .left }, try case.next());
@@ -260,11 +260,11 @@ test "mac popups: when the system gives no window the loop is told, until it is 
     const popups = &case.surface().popups;
     const usual = popups.make_window;
     popups.make_window = &no_window;
-    try case.window.show_popups(0, &.{menu});
-    try expect(case.window.popup_state(0, 0) == .none);
+    try case.window.show_popups(.main, &.{menu});
+    try expect(case.window.popup_state(.main, 0) == .none);
     popups.make_window = usual;
-    try case.window.show_popups(0, &.{menu});
-    try expect(case.window.popup_state(0, 0) == .none);
-    try case.window.show_popups(0, &.{second});
-    try expect(case.window.popup_state(0, 0) == .ready);
+    try case.window.show_popups(.main, &.{menu});
+    try expect(case.window.popup_state(.main, 0) == .none);
+    try case.window.show_popups(.main, &.{second});
+    try expect(case.window.popup_state(.main, 0) == .ready);
 }

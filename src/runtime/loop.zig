@@ -8,6 +8,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const Recording = @import("recording.zig").Recording;
 const Shown = @import("recording.zig").Shown;
+const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// While the GPU works, its fences are asked again this often. They cannot wake up `wait`.
@@ -23,7 +24,7 @@ pub const Frame = struct {
     /// Where the letters of this frame come from. `Ui` takes care of them.
     glyphs: *gpu.Glyphs,
     /// Which window of the app it is for (ADR 0041).
-    window: u8 = 0,
+    window: WindowIndex = .main,
 };
 
 pub const Wish = enum {
@@ -47,7 +48,7 @@ pub const InputEvent = struct {
     /// What is held after it.
     state: *const platform.InputState,
     /// The window that the pointer or the focus is in.
-    window: u8 = 0,
+    window: WindowIndex = .main,
 };
 
 /// What became of a frame that was drawn.
@@ -83,24 +84,24 @@ pub const View = struct {
     clipboard: ?*const fn (*anyopaque, platform.ClipboardAnswer) Reaction = null,
     /// Called for what is dragged over a window from another program, and let go in it. What of it
     /// the app takes there it says with `Opener.control`.
-    drop: ?*const fn (*anyopaque, u8, platform.DropNews) Reaction = null,
+    drop: ?*const fn (*anyopaque, WindowIndex, platform.DropNews) Reaction = null,
     /// Called with what an input method is composing, each time that it changes.
     composed: ?*const fn (*anyopaque, stdx.Composed) Reaction = null,
     /// Where somebody writes now in the window with the focus, for the input method. Null when
     /// nobody does.
-    writing: ?*const fn (*anyopaque, u8) ?platform.Writing = null,
+    writing: ?*const fn (*anyopaque, WindowIndex) ?platform.Writing = null,
     /// The floats of the last `draw` of a window, which a window with popups shows in them.
     /// Returns how many it wrote. Null when nothing floats.
-    floats: ?*const fn (*anyopaque, u8, *[platform.popups_max]Float) u32 = null,
+    floats: ?*const fn (*anyopaque, WindowIndex, *[platform.popups_max]Float) u32 = null,
     /// The shape of the pointer over what is under it now, in the window that it is in. Null for
     /// the arrow everywhere.
-    pointer_shape: ?*const fn (*anyopaque, u8) stdx.PointerShape = null,
+    pointer_shape: ?*const fn (*anyopaque, WindowIndex) stdx.PointerShape = null,
     /// Called before anything else when the app starts to run, with what copies and pastes.
     start: ?*const fn (*anyopaque, platform.Clipboard) void = null,
     /// Called once for each `draw` of a window, before its next one. Only the last frame before
     /// closing may go without it. For an app that has to know what is on the screen. That may
     /// change what it shows.
-    outcome: ?*const fn (*anyopaque, u8, Outcome) Reaction = null,
+    outcome: ?*const fn (*anyopaque, WindowIndex, Outcome) Reaction = null,
     /// Whether what is written now goes to a field that nobody may record. Null when there is none.
     is_private: ?*const fn (*anyopaque) bool = null,
     /// Which windows the last reaction changed, one bit each. Null for all of them, which is what
@@ -108,7 +109,7 @@ pub const View = struct {
     changed: ?*const fn (*anyopaque) u8 = null,
     /// A window that is not the first one was closed, because the user asked. Closing the first
     /// one ends `run`. Null when the app has one window.
-    closed: ?*const fn (*anyopaque, u8) Reaction = null,
+    closed: ?*const fn (*anyopaque, WindowIndex) Reaction = null,
     /// Called when the app starts to run, with what opens, closes and controls its windows. Null
     /// for an app that does none of it.
     windows: ?*const fn (*anyopaque, Opener) void = null,
@@ -130,14 +131,14 @@ pub const Opener = struct {
     context: *anyopaque,
     /// The surface, its target and its part in the loop. The window says its size through the
     /// queue, and its first frame follows.
-    open: *const fn (*anyopaque, u8, WindowOptions) OpenError!void,
-    close: *const fn (*anyopaque, u8) void,
+    open: *const fn (*anyopaque, WindowIndex, WindowOptions) OpenError!void,
+    close: *const fn (*anyopaque, WindowIndex) void,
     /// For any window, also the first one. What cannot be done is not.
-    control: *const fn (*anyopaque, u8, stdx.WindowCommand) void,
+    control: *const fn (*anyopaque, WindowIndex, stdx.WindowCommand) void,
     /// To the front and with the focus, with the word that the desktop gave for it.
-    raise: *const fn (*anyopaque, u8, [:0]const u8) void,
+    raise: *const fn (*anyopaque, WindowIndex, [:0]const u8) void,
     /// How other programs name a window, to put a dialog over it. Empty when they cannot.
-    name: *const fn (*anyopaque, u8) []const u8,
+    name: *const fn (*anyopaque, WindowIndex) []const u8,
     /// Of the first window. The others said theirs.
     title: []const u8 = "",
     /// Somebody may be looking at the windows, so a screen reader may be listening too.
@@ -161,7 +162,7 @@ pub const OpenError = error{ OpenFailed, WindowOpen };
 /// Told when a window closes, so that its surface and its target go too.
 pub const Closer = struct {
     context: *anyopaque,
-    close: *const fn (*anyopaque, u8) void,
+    close: *const fn (*anyopaque, WindowIndex) void,
 };
 
 pub const Timers = struct {
@@ -270,24 +271,24 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         }
 
         /// Another window, which the platform has already opened with this number.
-        pub fn open(loop: *Self, window: u8, part: Part) void {
-            assert(window > 0);
-            assert(window < windows_max);
-            assert(loop.parts[window] == null);
-            loop.parts[window] = part;
+        pub fn open(loop: *Self, window: WindowIndex, part: Part) void {
+            assert(window != .main);
+            assert(window.index() < windows_max);
+            assert(loop.parts[window.index()] == null);
+            loop.parts[window.index()] = part;
         }
 
         /// Its frames end here, and whoever opened it closes its surface and its target.
-        pub fn close(loop: *Self, window: u8) void {
-            assert(window > 0);
-            assert(loop.parts[window] != null);
-            loop.parts[window] = null;
-            loop.closed_counts[window] +%= 1;
+        pub fn close(loop: *Self, window: WindowIndex) void {
+            assert(window != .main);
+            assert(loop.parts[window.index()] != null);
+            loop.parts[window.index()] = null;
+            loop.closed_counts[window.index()] +%= 1;
             if (loop.closer) |closer| closer.close(closer.context, window);
         }
 
-        pub fn is_open(loop: *const Self, window: u8) bool {
-            return loop.parts[window] != null;
+        pub fn is_open(loop: *const Self, window: WindowIndex) bool {
+            return loop.parts[window.index()] != null;
         }
 
         pub fn run(loop: *Self, view: View) !void {
@@ -345,13 +346,13 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             var shown: Shown = .nothing;
             for (&loop.parts, 0..) |*slot, index| {
                 const part = &(slot.* orelse continue);
-                const result = try loop.turn_window(view, @intCast(index), part);
+                const result = try loop.turn_window(view, .of(index), part);
                 if (index == 0) shown = result;
             }
             return shown;
         }
 
-        fn turn_window(loop: *Self, view: View, window: u8, part: *Part) !Shown {
+        fn turn_window(loop: *Self, view: View, window: WindowIndex, part: *Part) !Shown {
             if (part.frame_pending and !loop.may_replace(part)) return .nothing;
             if (part.needs_frame) return loop.draw(view, window, part);
             // Nobody else would notice that the last frame of a still window never got there.
@@ -409,7 +410,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     if (!part.pending_is_lost) _ = loop.tell(view, window, .taken);
                 },
                 .close_requested => {
-                    if (window == 0) {
+                    if (window == .main) {
                         loop.closing = true;
                         return;
                     }
@@ -455,9 +456,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             _ = loop.react(view, timers.pass(view.context, time_ns));
         }
 
-        fn part_of(loop: *Self, window: u8) ?*Part {
-            assert(window < windows_max);
-            return if (loop.parts[window]) |*part| part else null;
+        fn part_of(loop: *Self, window: WindowIndex) ?*Part {
+            assert(window.index() < windows_max);
+            return if (loop.parts[window.index()]) |*part| part else null;
         }
 
         /// Each window that the app says changed needs a frame. Returns which ones.
@@ -466,12 +467,12 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             const windows = if (view.changed) |which| which(view.context) else all_windows;
             for (&loop.parts, 0..) |*slot, index| {
                 const part = &(slot.* orelse continue);
-                if (windows & bit(@intCast(index)) != 0) part.needs_frame = true;
+                if (windows & bit(.of(index)) != 0) part.needs_frame = true;
             }
             return windows;
         }
 
-        fn handle_input(loop: *Self, view: View, window: u8, input: platform.Input) void {
+        fn handle_input(loop: *Self, view: View, window: WindowIndex, input: platform.Input) void {
             loop.input.apply(input);
             // The queue said which window each one is in.
             switch (input) {
@@ -491,11 +492,11 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             if (!input.wants_answer()) return;
             for (&loop.parts, 0..) |*slot, index| {
                 const part = &(slot.* orelse continue);
-                if (windows & bit(@intCast(index)) != 0) part.owes_answer = true;
+                if (windows & bit(.of(index)) != 0) part.owes_answer = true;
             }
         }
 
-        fn draw(loop: *Self, view: View, window: u8, part: *Part) !Shown {
+        fn draw(loop: *Self, view: View, window: WindowIndex, part: *Part) !Shown {
             var started = try part.target.start() orelse return .nothing;
             const begin_ns = loop.clock();
             part.pending_replaced = part.frame_pending;
@@ -539,7 +540,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         }
 
         /// A scene without room for everything shows what fitted, and the app goes on.
-        fn ask_draw(loop: *const Self, view: View, window: u8, part: *Part) Wish {
+        fn ask_draw(loop: *const Self, view: View, window: WindowIndex, part: *Part) Wish {
             const wish = view.draw(view.context, .{
                 .time_ns = loop.now_ns,
                 .geometry = part.geometry,
@@ -565,7 +566,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         fn place_floats(
             loop: *Self,
             view: View,
-            window: u8,
+            window: WindowIndex,
             part: *Part,
             floats: *[platform.popups_max]Float,
         ) !u32 {
@@ -596,7 +597,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         /// False when one of the others could not be drawn.
         fn draw_popups(
             loop: *Self,
-            window: u8,
+            window: WindowIndex,
             part: *Part,
             floats: []const Float,
             items: []const scene.Primitive,
@@ -636,20 +637,20 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
 
         /// A new frame takes the place of the one that waits, which no longer counts. False when
         /// the window closed meanwhile.
-        fn give_up_pending(loop: *Self, view: View, window: u8, part: *Part) bool {
+        fn give_up_pending(loop: *Self, view: View, window: WindowIndex, part: *Part) bool {
             part.target.taken();
             return loop.tell(view, window, .replaced);
         }
 
         /// Returns whether the window is still the same one. The app may close it when it hears
         /// this, and then nothing of it may be used.
-        fn tell(loop: *Self, view: View, window: u8, outcome: Outcome) bool {
+        fn tell(loop: *Self, view: View, window: WindowIndex, outcome: Outcome) bool {
             const hear = view.outcome orelse return true;
-            const closed_count = loop.closed_counts[window];
+            const closed_count = loop.closed_counts[window.index()];
             if (hear(view.context, window, outcome) == .changed) {
                 _ = loop.react(view, .changed);
             }
-            return loop.closed_counts[window] == closed_count;
+            return loop.closed_counts[window.index()] == closed_count;
         }
 
         fn clock(loop: *const Self) u64 {
@@ -661,9 +662,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
 
 const all_windows: u8 = (1 << windows_max) - 1;
 
-fn bit(window: u8) u8 {
-    assert(window < windows_max);
-    return @as(u8, 1) << @intCast(window);
+fn bit(window: WindowIndex) u8 {
+    assert(window.index() < windows_max);
+    return @as(u8, 1) << @intCast(window.index());
 }
 
 pub fn to_pixels(geometry: platform.Geometry) gpu.Size {
@@ -748,7 +749,7 @@ const Harness = struct {
         return harness.wish;
     }
 
-    fn hear(context: *anyopaque, _: u8, outcome: Outcome) Reaction {
+    fn hear(context: *anyopaque, _: WindowIndex, outcome: Outcome) Reaction {
         const harness: *Harness = @ptrCast(@alignCast(context));
         switch (outcome) {
             .taken => harness.taken_count += 1,
@@ -876,7 +877,7 @@ const Hasty = struct {
         return .rest;
     }
 
-    fn hear(context: *anyopaque, window: u8, outcome: Outcome) Reaction {
+    fn hear(context: *anyopaque, window: WindowIndex, outcome: Outcome) Reaction {
         const hasty: *Hasty = @ptrCast(@alignCast(context));
         assert(outcome == .replaced);
         hasty.loop.close(window);
@@ -904,7 +905,7 @@ test "loop: a window that closes when it hears of its last frame is not drawn" {
         .background = .transparent,
         .geometry = wide(10),
     });
-    loop.open(1, .{
+    loop.open(.of(1), .{
         .target = &targets[1],
         .content = &contents[1],
         .background = .transparent,
@@ -913,11 +914,11 @@ test "loop: a window that closes when it hears of its last frame is not drawn" {
     var hasty: Hasty = .{ .loop = &loop };
     const view: View = .{ .context = &hasty, .draw = &Hasty.draw, .outcome = &Hasty.hear };
     const part = &loop.parts[1].?;
-    try std.testing.expectEqual(.shown, try loop.draw(view, 1, part));
+    try std.testing.expectEqual(.shown, try loop.draw(view, .of(1), part));
     try std.testing.expect(part.frame_pending);
     // Its last frame still waits, and a newer one would take its place.
-    try std.testing.expectEqual(.nothing, try loop.draw(view, 1, part));
-    try std.testing.expect(!loop.is_open(1));
+    try std.testing.expectEqual(.nothing, try loop.draw(view, .of(1), part));
+    try std.testing.expect(!loop.is_open(.of(1)));
     try std.testing.expectEqual(1, hasty.draw_count);
 }
 

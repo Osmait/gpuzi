@@ -25,6 +25,7 @@ pub const Symbol = @import("stroke.zig").Symbol;
 pub const Size = @import("window.zig").Size;
 pub const TitleBarBy = @import("window.zig").TitleBarBy;
 pub const WindowCommand = @import("window.zig").WindowCommand;
+pub const WindowIndex = @import("window.zig").WindowIndex;
 pub const WindowEdge = @import("window.zig").WindowEdge;
 pub const WindowState = @import("window.zig").WindowState;
 pub const WindowTitle = @import("window.zig").WindowTitle;

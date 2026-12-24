@@ -126,7 +126,11 @@ const Bench = struct {
         bench.state.apply(.focus_gained);
     }
 
-    fn hear(context: *anyopaque, window: u8, outcome: runtime.Outcome) runtime.Reaction {
+    fn hear(
+        context: *anyopaque,
+        window: @import("stdx").WindowIndex,
+        outcome: runtime.Outcome,
+    ) runtime.Reaction {
         const bench: *Bench = @ptrCast(@alignCast(context));
         const inner = bench.ui.view();
         return inner.outcome.?(inner.context, window, outcome);

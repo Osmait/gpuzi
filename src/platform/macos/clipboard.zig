@@ -15,6 +15,7 @@ const Id = objc.Id;
 const Kind = @import("../clipboard.zig").Kind;
 const Selection = @import("../clipboard.zig").Selection;
 const now_ns = @import("../clock.zig").now_ns;
+const WindowIndex = stdx.WindowIndex;
 const objc = stdx.objc;
 const send = objc.send;
 const assert = stdx.assert;
@@ -35,7 +36,7 @@ pub const MacClipboard = struct {
 
     pub const Dragger = struct {
         context: *anyopaque,
-        start: *const fn (*anyopaque, u8, stdx.Dragging) Clipboard.WriteError!void,
+        start: *const fn (*anyopaque, WindowIndex, stdx.Dragging) Clipboard.WriteError!void,
     };
 
     pub fn access(clipboard: *MacClipboard) Clipboard {
@@ -49,7 +50,7 @@ pub const MacClipboard = struct {
 
     fn start_drag(
         context: *anyopaque,
-        window: u8,
+        window: WindowIndex,
         what: stdx.Dragging,
     ) Clipboard.WriteError!void {
         const clipboard: *MacClipboard = @ptrCast(@alignCast(context));

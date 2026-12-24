@@ -16,6 +16,7 @@ const Report = @import("inspector_report.zig").Report;
 const Page = @import("inspector_panel.zig").Page;
 const SourceLines = @import("source_lines.zig").SourceLines;
 const panel_zig = @import("inspector_panel.zig");
+const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 const toggle = core.stroke("ctrl+shift+i");
@@ -33,7 +34,7 @@ pub const Inspector = struct {
     folder_bytes: [std.fs.max_path_bytes]u8 = undefined,
     folder_size: u32 = 0,
     /// The window that is looked at. Null while it is off.
-    window: ?u8 = null,
+    window: ?WindowIndex = null,
     chosen: ?core.Thing = null,
     pointer: ?platform.Point = null,
     /// The moments that the app went through. Null when they are not wanted.
@@ -184,7 +185,7 @@ pub const Inspector = struct {
     /// `app` is the frame of the window that the input is for.
     pub fn hear(
         inspector: *Inspector,
-        window: u8,
+        window: WindowIndex,
         input: platform.Input,
         state: *const platform.InputState,
         app: *core.Frame,
@@ -252,7 +253,7 @@ pub const Inspector = struct {
 
     fn turn(
         inspector: *Inspector,
-        window: ?u8,
+        window: ?WindowIndex,
         state: *const platform.InputState,
         store: *core.Store,
     ) void {
@@ -340,7 +341,7 @@ pub const Inspector = struct {
     }
 
     /// It closed. If it was the one that is looked at, the app goes on from now.
-    pub fn forget_window(inspector: *Inspector, window: u8, store: *core.Store) void {
+    pub fn forget_window(inspector: *Inspector, window: WindowIndex, store: *core.Store) void {
         if (inspector.window != window) return;
         inspector.leave_the_past(store);
         inspector.window = null;

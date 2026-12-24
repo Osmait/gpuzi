@@ -50,7 +50,7 @@ const Case = struct {
         };
         Asked.moved = null;
         Asked.chosen_count = 0;
-        try case.window.open(0, .{
+        try case.window.open(.main, .{
             .title = "test",
             .app_id = "test",
             .size = .{ .width = 300, .height = 200 },
@@ -141,16 +141,16 @@ test "mac title bar: the system moves the window with the press, and then nothin
     var case: Case = undefined;
     try case.init(.app, false);
     defer case.deinit();
-    case.window.control(0, .move);
+    case.window.control(.main, .move);
     try expect_equal(null, Asked.moved);
     case.mouse("mouseDown:", 1, 1);
     try expect(case.queue.state.holds_button(.left));
-    case.window.control(0, .move);
+    case.window.control(.main, .move);
     try expect_equal(case.surface().object, Asked.moved);
     try expect_equal(1, send(usize, Asked.event, "type", .{}));
     try expect(!case.queue.state.holds_button(.left));
     Asked.moved = null;
-    case.window.control(0, .move);
+    case.window.control(.main, .move);
     try expect_equal(null, Asked.moved);
 }
 
@@ -165,24 +165,24 @@ test "mac title bar: a double press does what the person chose, once, and other 
         case.mouse("mouseDown:", 1, count);
         case.mouse("mouseUp:", 2, count);
     }
-    case.window.control(0, .{ .maximize = true });
+    case.window.control(.main, .{ .maximize = true });
     try expect_equal(1, Asked.chosen_count);
     try expect_equal(before, send(objc.Rect, object, "frame", .{}));
     // Asked again for another reason, with nothing pressed since.
-    case.window.control(0, .{ .maximize = false });
+    case.window.control(.main, .{ .maximize = false });
     try expect_equal(1, Asked.chosen_count);
     // Longer, and with another choice.
     Asked.chosen = .zoom;
     defer Asked.chosen = .nothing;
     case.mouse("mouseDown:", 1, 2);
-    case.window.control(0, .{ .maximize = true });
+    case.window.control(.main, .{ .maximize = true });
     try expect_equal(2, Asked.chosen_count);
     const large = send(objc.Rect, object, "frame", .{});
     try expect(!std.meta.eql(before, large));
     // From a button of the app.
     case.mouse("mouseDown:", 1, 1);
     case.mouse("mouseUp:", 2, 1);
-    case.window.control(0, .{ .maximize = !case.window.geometry().state.is_maximized });
+    case.window.control(.main, .{ .maximize = !case.window.geometry().state.is_maximized });
     try expect_equal(2, Asked.chosen_count);
     try expect(!std.meta.eql(large, send(objc.Rect, object, "frame", .{})));
 }

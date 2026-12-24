@@ -167,13 +167,13 @@ const Case = struct {
         try case.click(.open);
         desk.show_dialog("/request/6");
         try case.hear();
-        desktop.forget(0);
+        desktop.forget(.main);
         try case.hear();
         try case.expect_files(count + 2, .cancelled, "");
         try std.testing.expectEqualStrings("/request/6", desk.closed());
         // Before it has a name it goes as soon as it has one.
         try case.click(.open);
-        desktop.forget(0);
+        desktop.forget(.main);
         try case.hear();
         try case.expect_files(count + 3, .cancelled, "");
         desk.show_dialog("/request/7");
@@ -466,7 +466,7 @@ fn anything(gpa: std.mem.Allocator, seed: u64) !void {
     for (0..steps) |_| {
         if (random.uintLessThan(u32, 100) < 45) {
             const wish = random.enumValue(Wish);
-            const is_free = !case.stage.ui.inner.sources.desktop.?.is_choosing(0);
+            const is_free = !case.stage.ui.inner.sources.desktop.?.is_choosing(.main);
             try case.click(wish);
             switch (wish) {
                 .open, .save, .folder => dialogs_shown += @intFromBool(is_free),

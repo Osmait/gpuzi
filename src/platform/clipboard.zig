@@ -7,6 +7,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const EventQueue = @import("event.zig").EventQueue;
 const pack = @import("drop.zig").pack;
+const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// The two texts that a desktop keeps.
@@ -58,7 +59,7 @@ pub const Clipboard = struct {
     pub const Functions = struct {
         write: *const fn (*anyopaque, Selection, Kind, []const u8) WriteError!void,
         read: *const fn (*anyopaque, Selection, Kind) bool,
-        drag: *const fn (*anyopaque, u8, stdx.Dragging) WriteError!void,
+        drag: *const fn (*anyopaque, WindowIndex, stdx.Dragging) WriteError!void,
     };
 
     pub const WriteError = error{
@@ -100,7 +101,7 @@ pub const Clipboard = struct {
     /// From here on what is under the pointer is taken to wherever the person lets it go, also to
     /// another program. Only while the button, or the finger, that was pressed in that window is
     /// held. The pointer leaves the window, as if it had gone away.
-    pub fn drag(clipboard: Clipboard, window: u8, what: stdx.Dragging) WriteError!void {
+    pub fn drag(clipboard: Clipboard, window: WindowIndex, what: stdx.Dragging) WriteError!void {
         return clipboard.functions.drag(clipboard.context, window, what);
     }
 
@@ -114,7 +115,7 @@ pub const Clipboard = struct {
         return .{ .context = queue, .functions = functions };
     }
 
-    fn refuse_drag(_: *anyopaque, _: u8, _: stdx.Dragging) WriteError!void {
+    fn refuse_drag(_: *anyopaque, _: WindowIndex, _: stdx.Dragging) WriteError!void {
         return error.NotAvailable;
     }
 
@@ -241,7 +242,7 @@ pub const MemoryClipboard = struct {
         return .{ .context = clipboard, .functions = functions };
     }
 
-    fn drag(context: *anyopaque, _: u8, what: stdx.Dragging) Clipboard.WriteError!void {
+    fn drag(context: *anyopaque, _: WindowIndex, what: stdx.Dragging) Clipboard.WriteError!void {
         const clipboard: *MemoryClipboard = @ptrCast(@alignCast(context));
         const bytes = try pack(what, clipboard.memory.dragged);
         clipboard.dragged = .{ .kind = what, .bytes = bytes };

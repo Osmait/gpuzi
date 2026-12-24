@@ -142,7 +142,7 @@ const Bench = struct {
         bench.glyphs_count = bench.app.content.count;
         const is_shown = try target.finish(started, .transparent, bench.app.content.items());
         if (!is_shown) return error.FrameLost;
-        _ = view.outcome.?(view.context, 0, .taken);
+        _ = view.outcome.?(view.context, .main, .taken);
         target.taken();
         return wish == .animate;
     }
@@ -194,7 +194,7 @@ pub fn main(init: std.process.Init) !void {
         }
         report("a window of other text", samples[0..samples_count_all], bench.glyphs_count);
         for (&samples) |*sample| {
-            bench.ui.inner.frame_of(0).is_owed = true;
+            bench.ui.inner.frame_of(.main).is_owed = true;
             _ = try bench.show();
             sample.* = bench.time_ns;
         }

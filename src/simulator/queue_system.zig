@@ -209,9 +209,9 @@ const SimulatedWindow = struct {
         if (window.queue.count > 0 and patience.timeout_ms != 0) window.slept_with_work = true;
     }
 
-    pub fn prepare_commit(_: *SimulatedWindow, _: u8, _: platform.Size) !void {}
+    pub fn prepare_commit(_: *SimulatedWindow, _: stdx.WindowIndex, _: platform.Size) !void {}
 
-    pub fn commit(_: *SimulatedWindow, _: u8) void {}
+    pub fn commit(_: *SimulatedWindow, _: stdx.WindowIndex) void {}
 
     pub fn tell_writing(window: *SimulatedWindow, _: ?platform.Writing) void {
         if (window.queue.count > 0) window.told_too_soon = true;
@@ -247,7 +247,7 @@ const App = struct {
         const app: *App = @ptrCast(@alignCast(context));
         app.heard.appendAssumeCapacity(.{
             .time_ns = event.time_ns,
-            .window = event.window,
+            .window = event.window.index(),
             .what = .{ .input = event.input },
         });
         if (event.input == .reset and holds_something(event.state)) app.holds_after_reset = true;
@@ -277,9 +277,9 @@ const App = struct {
         app.heard.appendAssumeCapacity(.{
             .time_ns = app.loop.now_ns,
             .what = switch (message.what) {
-                .line => .{ .line = message.channel },
+                .line => .{ .line = message.channel.index() },
                 .lost, .closed => .{ .end = .{
-                    .channel = message.channel,
+                    .channel = message.channel.index(),
                     .is_closed = message.what == .closed,
                 } },
             },
@@ -316,19 +316,23 @@ const App = struct {
 
     fn hear_drop(
         context: *anyopaque,
-        window: u8,
+        window: stdx.WindowIndex,
         news: platform.DropNews,
     ) runtime.Reaction {
         const app: *App = @ptrCast(@alignCast(context));
         app.heard.appendAssumeCapacity(.{
             .time_ns = app.loop.now_ns,
-            .window = window,
+            .window = window.index(),
             .what = .{ .drop = news },
         });
         return if (app.reacts) .changed else .same;
     }
 
-    fn hear_outcome(context: *anyopaque, _: u8, outcome: runtime.Outcome) runtime.Reaction {
+    fn hear_outcome(
+        context: *anyopaque,
+        _: stdx.WindowIndex,
+        outcome: runtime.Outcome,
+    ) runtime.Reaction {
         const app: *App = @ptrCast(@alignCast(context));
         switch (outcome) {
             .taken => app.taken_count += 1,
@@ -729,13 +733,13 @@ pub const QueueSystem = struct {
         system.time_last_ns = @max(system.time_last_ns, time_ns);
         if (window >= system.options.windows) {
             // A window that the platform closed already: nothing of it arrives.
-            system.app.queue.push_in(time_ns, window, to_event(offer, window));
+            system.app.queue.push_in(time_ns, .of(window), to_event(offer, window));
             system.note(.window_not_open);
             if (system.waiting.items.len != system.app.queue.count) return error.QueueCountDiffers;
             return;
         }
         if (offer == .key_down) system.start_repeating(offer.key_down);
-        system.app.queue.push_in(time_ns, window, to_event(offer, window));
+        system.app.queue.push_in(time_ns, .of(window), to_event(offer, window));
         if (time_ns < system.time_last_ns) system.note(.time_went_back);
         switch (offer) {
             .geometry => |geometry| {
@@ -876,6 +880,10 @@ pub const QueueSystem = struct {
         system.situations.getPtr(situation).* += 1;
     }
 
+    fn message_of(channel: u8, what: platform.ChannelNews) platform.Event {
+        return .{ .message = .{ .channel = .of(channel), .what = what } };
+    }
+
     fn to_event(offer: Offer, window: u8) platform.Event {
         return .{ .input = switch (offer) {
             .geometry => |geometry| return .{ .geometry = geometry },
@@ -891,13 +899,13 @@ pub const QueueSystem = struct {
                 .caret = if (size % 2 == 0) null else .{ .start = 0, .end = size },
             } },
             .write => |size| .{ .text_written = platform.KeyText.of(letters[0..size]).? },
-            .line => |channel| return .{ .message = .{ .channel = channel, .what = .line } },
-            .lost => |channel| return .{ .message = .{ .channel = channel, .what = .lost } },
-            .closed => |channel| return .{ .message = .{ .channel = channel, .what = .closed } },
+            .line => |channel| return message_of(channel, .line),
+            .lost => |channel| return message_of(channel, .lost),
+            .closed => |channel| return message_of(channel, .closed),
             .time_of_day => |seconds| return .{ .time_of_day = seconds },
             .desktop => |scheme| return .{ .desktop = .{ .color_scheme = scheme } },
             .asked => |number| return .{ .asked = .{
-                .window = 0,
+                .window = .main,
                 .what = @fromBackingInt(@intCast(number % 4)),
                 .node = number,
                 .made = number,
@@ -933,8 +941,8 @@ pub const QueueSystem = struct {
                 .lost_count = 1,
                 .pointer = place.point(),
                 .focused = true,
-                .pointer_window = window,
-                .focus_window = window,
+                .pointer_window = .of(window),
+                .focus_window = .of(window),
             } },
         } };
     }
@@ -1009,8 +1017,8 @@ pub const QueueSystem = struct {
             .lost_count = 1,
             .pointer = pointer,
             .focused = is_open,
-            .pointer_window = if (pointer != null) window else 0,
-            .focus_window = if (is_open) window else 0,
+            .pointer_window = .of(if (pointer != null) window else 0),
+            .focus_window = .of(if (is_open) window else 0),
         } };
     }
 
@@ -1161,10 +1169,10 @@ pub const QueueSystem = struct {
             reset.lost_count += 1;
             reset.pointer = system.held.pointer;
             reset.focused = system.held.focused;
-            reset.pointer_window = system.held.pointer_window;
-            reset.focus_window = system.held.focus_window;
+            reset.pointer_window = .of(system.held.pointer_window);
+            reset.focus_window = .of(system.held.focus_window);
             reset.modifiers = system.held.modifiers;
-            other.window = reset.focus_window;
+            other.window = reset.focus_window.index();
             return;
         }
         if (system.merges(input)) return change(&system.held, arena, input);
@@ -1196,8 +1204,8 @@ pub const QueueSystem = struct {
                 .lost_count = 1,
                 .pointer = held.pointer,
                 .focused = held.focused,
-                .pointer_window = held.pointer_window,
-                .focus_window = held.focus_window,
+                .pointer_window = .of(held.pointer_window),
+                .focus_window = .of(held.focus_window),
                 .modifiers = held.modifiers,
             } } },
         };
@@ -1228,7 +1236,7 @@ pub const QueueSystem = struct {
             .button_pressed, .button_released, .scrolled => held.pointer_window,
             .finger_pressed, .finger_moved => held.finger_window,
             .finger_released, .finger_cancelled => held.finger_window,
-            .reset => |reset| reset.focus_window,
+            .reset => |reset| reset.focus_window.index(),
             else => held.focus_window,
         };
     }
@@ -1305,8 +1313,8 @@ pub const QueueSystem = struct {
                 held.release_all();
                 held.pointer = reset.pointer;
                 held.focused = reset.focused;
-                held.pointer_window = reset.pointer_window;
-                held.focus_window = reset.focus_window;
+                held.pointer_window = reset.pointer_window.index();
+                held.focus_window = reset.focus_window.index();
                 held.modifiers = reset.modifiers;
             },
         }
@@ -1434,12 +1442,12 @@ pub const QueueSystem = struct {
         const known = &system.known;
         if (!std.meta.eql(state.pointer, known.pointer)) return error.PointerDiffers;
         if (!std.meta.eql(state.finger, known.finger)) return error.FingerDiffers;
-        if (state.finger != null and state.finger_window != known.finger_window) {
+        if (state.finger != null and state.finger_window.index() != known.finger_window) {
             return error.FingerDiffers;
         }
         if (state.focused != known.focused) return error.FocusDiffers;
-        if (state.pointer_window != known.pointer_window) return error.PointerDiffers;
-        if (state.focus_window != known.focus_window) return error.FocusDiffers;
+        if (state.pointer_window.index() != known.pointer_window) return error.PointerDiffers;
+        if (state.focus_window.index() != known.focus_window) return error.FocusDiffers;
         if (!std.meta.eql(state.modifiers, known.modifiers)) return error.ModifiersDiffer;
         if (state.held_count != known.count()) return error.HeldDiffers;
         for (known.keys.items) |code| {

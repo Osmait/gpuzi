@@ -97,7 +97,7 @@ const Case = struct {
         const letters = try allocator.create(core.PlainText);
         errdefer allocator.destroy(letters);
         letters.* = .{};
-        ui.frame_of(0).text_maker = letters.maker();
+        ui.frame_of(.main).text_maker = letters.maker();
         const store = &ui.store;
         const page = try store.create(Page, .{ .state = .{
             .button = try store.create(elements.Button, .{
@@ -169,7 +169,7 @@ const Case = struct {
     }
 
     fn expect_heard(case: *Case, wanted: []const u8) !void {
-        const reading = case.ui.read(0).?;
+        const reading = case.ui.read(.main).?;
         try expect(reading.is_whole);
         var buffer: [4096]u8 = undefined;
         var writer: std.Io.Writer = .fixed(&buffer);
@@ -289,7 +289,7 @@ test "reading: a thing is clicked, and keeps its identity in the next frames" {
     var case: Case = try .init();
     defer case.deinit();
     try case.run(&.{});
-    var reading = case.ui.read(0).?;
+    var reading = case.ui.read(.main).?;
     const words = find(&reading, .button, "Two words").?;
     const large = find(&reading, .radio_button, "Large").?;
     const small = find(&reading, .radio_button, "Small").?;
@@ -298,9 +298,9 @@ test "reading: a thing is clicked, and keeps its identity in the next frames" {
     try expect_equal(1, case.ui.store.read(case.page).?.state.clicked);
     _ = case.ui.store.dispatch(reading.click(small).?);
     // What is about to change is not read by halves.
-    try expect_equal(null, case.ui.read(0));
+    try expect_equal(null, case.ui.read(.main));
     try case.run(&.{});
-    reading = case.ui.read(0).?;
+    reading = case.ui.read(.main).?;
     try expect(reading.has(words));
     try expect(reading.access(small).states.is_checked);
     try expect(!reading.access(large).states.is_checked);
@@ -320,16 +320,16 @@ test "reading: what is written, with its caret, and nothing of a secret" {
     defer case.deinit();
     const field = case.ui.store.read(case.page).?.state.field;
     const secret = case.ui.store.read(case.page).?.state.secret;
-    case.ui.frame_of(0).ask_focus(.{ .view = field.view(), .key = 1 });
+    case.ui.frame_of(.main).ask_focus(.{ .view = field.view(), .key = 1 });
     try case.run(&.{ letter("a"), letter("b"), key("left") });
-    var reading = case.ui.read(0).?;
+    var reading = case.ui.read(.main).?;
     const written = reading.written(find(&reading, .text_field, "Search").?).?;
     try std.testing.expectEqualStrings("ab", written.bytes);
     try expect_equal(1, written.caret);
     try expect(reading.access(find(&reading, .text_field, "Search").?).states.has_focus);
-    case.ui.frame_of(0).ask_focus(.{ .view = secret.view(), .key = 1 });
+    case.ui.frame_of(.main).ask_focus(.{ .view = secret.view(), .key = 1 });
     try case.run(&.{letter("c")});
-    reading = case.ui.read(0).?;
+    reading = case.ui.read(.main).?;
     const hidden = find(&reading, .text_field, "Password").?;
     try expect_equal(null, reading.written(hidden));
     var room: [32]u8 = undefined;
@@ -342,14 +342,14 @@ test "reading: the rows are the ones that are seen, also after a small step of t
     try case.run(&.{});
     const id: core.ElementId = .{ .view = case.page.view(), .key = 9 };
     for ([_]f32{ 5, 90, 3_000, 40_000 }) |step| {
-        const list = case.ui.frame_of(0).bounds(id).?;
+        const list = case.ui.frame_of(.main).bounds(id).?;
         try case.run(&.{
             .{ .pointer_entered = .{ .x = list.x + 5, .y = list.y + 5 } },
             .{ .scrolled = .{ .x = 0, .y = step } },
         });
-        const reading = case.ui.read(0).?;
+        const reading = case.ui.read(.main).?;
         try expect(reading.is_whole);
-        const offset = case.ui.frame_of(0).tree.scrolls.find(id).?.down.offset;
+        const offset = case.ui.frame_of(.main).tree.scrolls.find(id).?.down.offset;
         const first: u32 = @intFromFloat(offset / 10);
         var rows = reading.children(find(&reading, .list, "Files").?);
         const seen = while (rows.next()) |row| {
@@ -363,11 +363,11 @@ test "reading: without room for all that is said, it reads what fits, and the wi
     var case: Case = try .init();
     defer case.deinit();
     try case.run(&.{});
-    const builder = &case.ui.frame_of(0).update.builder;
+    const builder = &case.ui.frame_of(.main).update.builder;
     const said = builder.said;
     defer builder.said = said;
     builder.said = said[0..3];
-    const reading = case.ui.read(0).?;
+    const reading = case.ui.read(.main).?;
     try expect(!reading.is_whole);
     try expect(find(&reading, .heading, "Settings") != null);
     try expect(find(&reading, .list, "Files") != null);
@@ -407,20 +407,20 @@ test "reading: a window is described once for all that is asked until something 
     try app.run(ui.view(), &.{.{ .time_ns = 1 }});
     count = 0;
     for (0..3) |_| {
-        const reading = ui.read(0).?;
+        const reading = ui.read(.main).?;
         try expect(reading.element(reading.window().node) != null);
     }
     try expect_equal(1, count);
     // What it said may be gone, also when nobody was told that it changed.
     ui.store.lease(view).?.release();
-    _ = ui.read(0).?;
+    _ = ui.read(.main).?;
     try expect_equal(2, count);
     // After the next frame it is another one.
     ui.store.notify(view);
-    try expect_equal(null, ui.read(0));
-    try expect(ui.lay_out(0));
+    try expect_equal(null, ui.read(.main));
+    try expect(ui.lay_out(.main));
     count = 0;
-    _ = ui.read(0).?;
-    _ = ui.read(0).?;
+    _ = ui.read(.main).?;
+    _ = ui.read(.main).?;
     try expect_equal(1, count);
 }

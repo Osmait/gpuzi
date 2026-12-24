@@ -18,6 +18,7 @@ const objc = stdx.objc;
 const post_wake = @import("window.zig").post_wake;
 const send = objc.send;
 const windows_max = @import("../event.zig").windows_max;
+const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 extern const NSAppearanceNameAqua: Id;
@@ -86,18 +87,18 @@ pub const MacDesktop = struct {
     /// As the one of `Desktop`. `parent` is the number of the window, from `MacWindow.name_of`.
     pub fn choose_files(
         desktop: *MacDesktop,
-        window: u8,
+        window: WindowIndex,
         parent: []const u8,
         asked: stdx.FilesAsked,
     ) bool {
         if (!desktop.is_own) return desktop.books.choose_files(window, parent, asked);
-        const dialog = &desktop.books.dialogs[window];
+        const dialog = &desktop.books.dialogs[window.index()];
         assert(dialog.paths.len > 0);
         if (dialog.state != .idle) return false;
         const pool: objc.Pool = .start();
         defer pool.end();
         dialog.size = 0;
-        const place = &desktop.asked[window];
+        const place = &desktop.asked[window.index()];
         place.start(desktop, window, asked) catch {
             dialog.state = .answered;
             dialog.answer = .failed;
@@ -111,13 +112,13 @@ pub const MacDesktop = struct {
     }
 
     /// As the one of `Desktop`. The window is gone, and its dialog closes with it.
-    pub fn forget(desktop: *MacDesktop, window: u8) void {
+    pub fn forget(desktop: *MacDesktop, window: WindowIndex) void {
         if (!desktop.is_own) return desktop.books.forget(window);
-        const dialog = &desktop.books.dialogs[window];
+        const dialog = &desktop.books.dialogs[window.index()];
         if (dialog.state != .open) return;
         const pool: objc.Pool = .start();
         defer pool.end();
-        desktop.asked[window].close();
+        desktop.asked[window.index()].close();
         dialog.state = .answered;
         dialog.answer = .cancelled;
     }
@@ -199,7 +200,7 @@ pub const MacDesktop = struct {
         return desktop.books.hears(news);
     }
 
-    pub fn is_choosing(desktop: *const MacDesktop, window: u8) bool {
+    pub fn is_choosing(desktop: *const MacDesktop, window: WindowIndex) bool {
         return desktop.books.is_choosing(window);
     }
 
@@ -252,7 +253,7 @@ fn on_appearance(
 /// The dialog of one window.
 const Asked = struct {
     desktop: ?*MacDesktop = null,
-    window: u8 = 0,
+    window: WindowIndex = .main,
     kind: stdx.FilesAsked.Kind = .open,
     panel: Id = null,
     /// The one below the panel, if there is any.
@@ -265,7 +266,7 @@ const Asked = struct {
     fn start(
         asked: *Asked,
         desktop: *MacDesktop,
-        window: u8,
+        window: WindowIndex,
         wanted: stdx.FilesAsked,
     ) error{NoPanel}!void {
         asked.forget();
@@ -344,7 +345,7 @@ const Asked = struct {
     fn finish(asked: *Asked, response: isize) void {
         const pool: objc.Pool = .start();
         defer pool.end();
-        const dialog = &asked.desktop.?.books.dialogs[asked.window];
+        const dialog = &asked.desktop.?.books.dialogs[asked.window.index()];
         assert(dialog.state == .open);
         dialog.answer = if (response == response_ok)
             read_paths(asked.chosen(), dialog.paths, &dialog.size)

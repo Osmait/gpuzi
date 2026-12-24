@@ -4,11 +4,14 @@
 //! of the framework grows without breaking who uses it (ADR 0075).
 
 const std = @import("std");
+const stdx = @import("stdx");
 const core = @import("core");
 const platform = @import("platform");
 const Images = @import("images.zig").Images;
 const InnerUi = @import("ui.zig").Ui;
 const View = @import("loop.zig").View;
+const WindowIndex = stdx.WindowIndex;
+const ChannelIndex = platform.ChannelIndex;
 
 pub const Ui = struct {
     inner: InnerUi,
@@ -59,7 +62,7 @@ pub const Ui = struct {
 
     /// Fills another window with this entity, before it opens. `Context.open_window` opens one and
     /// fills it.
-    pub fn show_in(ui: *Ui, window: u8, root: anytype) void {
+    pub fn show_in(ui: *Ui, window: WindowIndex, root: anytype) void {
         ui.inner.show_in(window, root);
     }
 
@@ -79,13 +82,17 @@ pub const Ui = struct {
 
     /// `handler` hears that the user closed this window, or that it could not open. It is not the
     /// first one, whose closing ends the app.
-    pub fn hear_closed(ui: *Ui, window: u8, handler: core.Handler) void {
+    pub fn hear_closed(ui: *Ui, window: WindowIndex, handler: core.Handler) void {
         ui.inner.hear_closed(window, handler);
     }
 
     /// `handler` hears what arrives from this channel, one of `Options.sources.channels`. The line
     /// is in `Context.told`.
-    pub fn listen(ui: *Ui, channel: u8, handler: core.HandlerOf(platform.ChannelNews)) void {
+    pub fn listen(
+        ui: *Ui,
+        channel: ChannelIndex,
+        handler: core.HandlerOf(platform.ChannelNews),
+    ) void {
         ui.inner.listen(channel, handler);
     }
 
@@ -111,12 +118,16 @@ pub const Ui = struct {
     /// Opens a channel whose other end is returned, for a thread of the app that tells how its
     /// work goes. Whoever gets the end closes it. Null when the system gives none, and always in
     /// an app with a script.
-    pub fn open_channel_pair(ui: *Ui, channel: u8, framing: platform.Framing) ?platform.ChannelEnd {
+    pub fn open_channel_pair(
+        ui: *Ui,
+        channel: ChannelIndex,
+        framing: platform.Framing,
+    ) ?platform.ChannelEnd {
         return ui.inner.sources.channels.open_pair(channel, framing);
     }
 
     /// A window as a screen reader finds it. Null when it is not on the screen, or changed since.
-    pub fn reading(ui: *Ui, window: u8) ?core.Reading {
+    pub fn reading(ui: *Ui, window: WindowIndex) ?core.Reading {
         return ui.inner.read(window);
     }
 

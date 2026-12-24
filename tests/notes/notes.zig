@@ -136,7 +136,7 @@ fn mouse_only(gpa: std.mem.Allocator) !void {
     // Two clicks select a word, and a button changes it.
     const area = s.area.view();
     const id: gpuzi.ElementId = .{ .view = area, .key = gpuzi.TextArea.key };
-    const bounds = stage.ui.inner.frame_of(0).bounds(id).?;
+    const bounds = stage.ui.inner.frame_of(.main).bounds(id).?;
     // In the second line, under a heading that is 36 points tall. Around the text there are 28
     // points at each side and 20 above it.
     const word: [2]f32 = .{ bounds.x + 28 + 12, bounds.y + 20 + 36 + 11 };

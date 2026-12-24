@@ -12,6 +12,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// In units of the app, from the corner of the window. It may be outside while a button is held.
@@ -115,8 +116,8 @@ pub const Reset = struct {
     pointer: ?Point = null,
     focused: bool = false,
     /// The windows that the pointer and the focus are in.
-    pointer_window: u8 = 0,
-    focus_window: u8 = 0,
+    pointer_window: WindowIndex = .main,
+    focus_window: WindowIndex = .main,
     /// Those held when it was lost, which are still held after it.
     modifiers: stdx.Modifiers = .{},
 };
@@ -167,12 +168,12 @@ pub const InputState = struct {
     /// Null while there is none on the screen.
     finger: ?Point = null,
     /// Where it came down. It is of that window until it goes up.
-    finger_window: u8 = 0,
+    finger_window: WindowIndex = .main,
     focused: bool = false,
     /// Which window of the app the pointer is in, and which one has the focus. Each one is in
     /// one window at most, as the compositor says.
-    pointer_window: u8 = 0,
-    focus_window: u8 = 0,
+    pointer_window: WindowIndex = .main,
+    focus_window: WindowIndex = .main,
     buttons: std.StaticBitSet(button_count) = .empty,
     keys: std.StaticBitSet(key_count) = .empty,
     /// How many buttons and keys are held, and the finger. Each one will need a release.

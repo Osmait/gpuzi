@@ -54,10 +54,10 @@ const window_wishes_max = 8;
 
 /// What the app asked of its windows since the last time somebody looked.
 pub const WindowWish = union(enum) {
-    open: struct { window: u8, root: stdx.Handle, asked: WindowAsked },
-    close: u8,
+    open: struct { window: WindowIndex, root: stdx.Handle, asked: WindowAsked },
+    close: WindowIndex,
     /// Null for the window whose input is being answered.
-    command: struct { window: ?u8, what: stdx.WindowCommand },
+    command: struct { window: ?WindowIndex, what: stdx.WindowCommand },
 };
 const Source = @import("element.zig").Source;
 const Timers = @import("timers.zig").Timers;
@@ -67,6 +67,7 @@ const alignment_max = @import("entity_kind.zig").alignment_max;
 const encode = @import("handler.zig").encode;
 const group_of = @import("shortcuts.zig").group_of;
 const is_view = @import("entity_kind.zig").is_view;
+const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 pub const Kind = @import("entity_kind.zig").Kind;
@@ -211,11 +212,16 @@ pub fn Context(comptime T: type) type {
         }
 
         /// Window `window`, which is not the first one, opens showing `root`.
-        pub fn open_window(context: *Self, window: u8, root: anytype, asked: WindowAsked) void {
+        pub fn open_window(
+            context: *Self,
+            window: WindowIndex,
+            root: anytype,
+            asked: WindowAsked,
+        ) void {
             context.inner.open_window(window, root, asked);
         }
 
-        pub fn close_window(context: *Self, window: u8) void {
+        pub fn close_window(context: *Self, window: WindowIndex) void {
             context.inner.close_window(window);
         }
 
@@ -234,7 +240,11 @@ pub fn Context(comptime T: type) type {
         }
 
         /// The same for any window, for what does not answer input.
-        pub fn ask_window_in(context: *Self, window: u8, command: stdx.WindowCommand) void {
+        pub fn ask_window_in(
+            context: *Self,
+            window: WindowIndex,
+            command: stdx.WindowCommand,
+        ) void {
             const wish: WindowWish = .{ .command = .{ .window = window, .what = command } };
             context.inner.wish_window(wish);
         }
@@ -915,14 +925,14 @@ pub const Store = struct {
 
     /// Window `window` shows `root`, an entity with a view, and opens. The first window is the app,
     /// so it is not one of them.
-    pub fn open_window(store: *Store, window: u8, root: anytype, asked: WindowAsked) void {
+    pub fn open_window(store: *Store, window: WindowIndex, root: anytype, asked: WindowAsked) void {
         comptime require_view(@TypeOf(root).Target);
-        assert(window > 0);
+        assert(window != .main);
         store.wish_window(.{ .open = .{ .window = window, .root = root.handle, .asked = asked } });
     }
 
-    pub fn close_window(store: *Store, window: u8) void {
-        assert(window > 0);
+    pub fn close_window(store: *Store, window: WindowIndex) void {
+        assert(window != .main);
         store.wish_window(.{ .close = window });
     }
 

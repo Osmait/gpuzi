@@ -7,6 +7,7 @@
 const std = @import("std");
 const platform = @import("platform");
 const stdx = @import("stdx");
+const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
@@ -227,20 +228,20 @@ pub const Recording = struct {
         return false;
     }
 
-    fn write(recording: *Recording, time_ns: u64, window: u8, event: platform.Event) void {
+    fn write(recording: *Recording, time_ns: u64, window: WindowIndex, event: platform.Event) void {
         assert(time_ns >= recording.time_last_ns);
-        assert(window < platform.windows_max);
+        assert(window.index() < platform.windows_max);
         const before = recording.start_one() orelse return;
         recording.put(u8, @backingInt(kind_of(event)));
         recording.put(u64, time_ns - recording.time_last_ns);
-        recording.put(u8, window);
+        recording.put(u8, window.index());
         switch (event) {
             .geometry => |geometry| recording.put_geometry(geometry),
             .frame_taken, .close_requested, .time_passed, .popups_changed => {},
             .clipboard, .drop => unreachable,
             .input => |input| recording.put_input(input),
             .message => |message| {
-                recording.put(u8, message.channel);
+                recording.put(u8, message.channel.index());
                 recording.put(u8, @backingInt(message.what));
                 recording.put(u32, @intCast(message.bytes.len));
                 recording.put_bytes(message.bytes);
@@ -248,7 +249,7 @@ pub const Recording = struct {
             .time_of_day => |seconds| recording.put(u64, seconds),
             .desktop => |news| recording.put_news(news),
             .asked => |asked| {
-                recording.put(u8, asked.window);
+                recording.put(u8, asked.window.index());
                 recording.put(u8, @backingInt(asked.what));
                 recording.put(u32, asked.node);
                 recording.put(u64, asked.made);
@@ -305,8 +306,8 @@ pub const Recording = struct {
                 recording.put(u8, @intFromBool(reset.focused));
                 recording.put(u8, @intFromBool(reset.pointer != null));
                 if (reset.pointer) |point| recording.put_point(point);
-                recording.put(u8, reset.pointer_window);
-                recording.put(u8, reset.focus_window);
+                recording.put(u8, reset.pointer_window.index());
+                recording.put(u8, reset.focus_window.index());
                 recording.put(u8, @bitCast(reset.modifiers));
             },
         }
@@ -317,7 +318,7 @@ pub const Recording = struct {
         switch (news) {
             .color_scheme => |scheme| recording.put(u8, @backingInt(scheme)),
             .files => |files| {
-                recording.put(u8, files.window);
+                recording.put(u8, files.window.index());
                 recording.put(u8, @backingInt(files.answer));
                 recording.put(u32, @intCast(files.paths.len));
                 recording.put_bytes(files.paths);
@@ -479,7 +480,7 @@ pub const Reader = struct {
                 const what = std.enums.fromInt(platform.ChannelNews, try reader.int(u8)) orelse
                     return error.Broken;
                 const bytes = try reader.take(try reader.int(u32));
-                return .{ .message = .{ .channel = channel, .what = what, .bytes = bytes } };
+                return .{ .message = .{ .channel = .of(channel), .what = what, .bytes = bytes } };
             },
             .composed => .{ .composed = try reader.composed() },
             else => .{ .input = try reader.input(kind) },
@@ -556,9 +557,9 @@ pub const Reader = struct {
         return @bitCast(bits);
     }
 
-    fn window(reader: *Reader) LoadError!u8 {
+    fn window(reader: *Reader) LoadError!WindowIndex {
         const number = try reader.int(u8);
-        return if (number < platform.windows_max) number else error.Broken;
+        return if (number < platform.windows_max) .of(number) else error.Broken;
     }
 
     fn press(reader: *Reader) LoadError!platform.KeyPress {

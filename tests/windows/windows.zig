@@ -14,6 +14,7 @@ const platform = @import("platform");
 const runtime = @import("runtime");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const WindowIndex = stdx.WindowIndex;
 
 /// What the boxes are painted with, so that the counter is found in what each window shows.
 const mark = 77;
@@ -55,14 +56,14 @@ const Page = struct {
     },
 
     pub fn open_third(page: *Page, context: *Context) void {
-        context.open_window(2, page.state.third, .{
+        context.open_window(.of(2), page.state.third, .{
             .title = "third",
             .size = .{ .width = 40, .height = 40 },
         });
     }
 
     pub fn close_third(_: *Page, context: *Context) void {
-        context.close_window(2);
+        context.close_window(.of(2));
     }
 
     pub fn add(page: *Page, context: *Context) void {
@@ -159,8 +160,8 @@ const Case = struct {
             .third = third,
         } });
         case.ui.show(case.page);
-        case.ui.show_in(1, case.dialog);
-        case.ui.hear_closed(1, case.page.on(.dialog_closed));
+        case.ui.show_in(.of(1), case.dialog);
+        case.ui.hear_closed(.of(1), case.page.on(.dialog_closed));
         case.app = try .init(allocator, .{
             .size = .{ .width = 100, .height = 100 },
             .windows = 3,
@@ -209,7 +210,7 @@ const Case = struct {
     }
 
     /// Whether a window paints the counter with this number.
-    fn shows_count(case: *const Case, window: u8, expected: u8) bool {
+    fn shows_count(case: *const Case, window: WindowIndex, expected: u8) bool {
         for (case.app.shown_in(window)) |primitive| {
             const color = primitive.color;
             if (color.blue == mark and color.green == 0 and color.red == expected) return true;
@@ -218,9 +219,9 @@ const Case = struct {
     }
 };
 
-const Step = struct { window: u8 = 0, event: platform.Event };
+const Step = struct { window: WindowIndex = .main, event: platform.Event };
 
-fn input(window: u8, value: platform.Input) Step {
+fn input(window: WindowIndex, value: platform.Input) Step {
     return .{ .window = window, .event = .{ .input = value } };
 }
 
@@ -279,26 +280,27 @@ fn check(allocator: std.mem.Allocator) !void {
     // A click on the box of the second window adds, as that window, and both show it.
     const below = side + side / 2;
     try case.run(&.{
-        input(1, enter(side / 2, below)),
-        input(1, press),
-        input(1, release),
+        input(.of(1), enter(side / 2, below)),
+        input(.of(1), press),
+        input(.of(1), release),
     });
     try expect(case.page_state().added == 0, error.ClickInTheOtherWindow);
     try expect(case.ui.read(case.dialog).?.state.added == 1, error.ClickInTheOtherWindow);
-    try expect(case.shows_count(0, 1) and case.shows_count(1, 1), error.ChangeNotInBothWindows);
+    const is_in_both = case.shows_count(.main, 1) and case.shows_count(.of(1), 1);
+    try expect(is_in_both, error.ChangeNotInBothWindows);
     // Keys go to the window with the focus. What only the first window shows changes, and the
     // second one, at rest, draws nothing more than in a run where nothing happens: each run
     // opens the windows again, and each one draws its first frame then.
     const empty = try case.frames_of(&.{});
     const before = case.app.frames_in;
     try case.run(&.{
-        input(0, .focus_gained),
-        input(0, key("tab")),
-        input(0, release_key),
-        input(0, key("tab")),
-        input(0, release_key),
-        input(0, key("space")),
-        input(0, release_key),
+        input(.main, .focus_gained),
+        input(.main, key("tab")),
+        input(.main, release_key),
+        input(.main, key("tab")),
+        input(.main, release_key),
+        input(.main, key("space")),
+        input(.main, release_key),
     });
     try expect(case.page_state().is_lit, error.KeyInTheOtherWindow);
     try expect(case.ui.read(case.dialog).?.state.added == 1, error.KeyInTheOtherWindow);
@@ -306,27 +308,27 @@ fn check(allocator: std.mem.Allocator) !void {
     try expect(case.app.frames_in[1] == before[1] + empty[1], error.RestingWindowDrew);
     // Pressed in one window and let go in the other is no click.
     try case.run(&.{
-        input(0, enter(side / 2, below)),
-        input(0, press),
-        input(1, enter(side / 2, below)),
-        input(1, release),
+        input(.main, enter(side / 2, below)),
+        input(.main, press),
+        input(.of(1), enter(side / 2, below)),
+        input(.of(1), release),
     });
     try expect(case.count() == 1, error.HeldAcrossWindows);
     // The second one closes, the app hears it, and the first one goes on alone. A closed window
     // draws nothing, not even what each run opens with.
     const open_frames = case.app.frames_in;
     try case.run(&.{
-        .{ .window = 1, .event = .close_requested },
-        input(0, enter(side / 2, below)),
-        input(0, press),
-        input(0, release),
+        .{ .window = .of(1), .event = .close_requested },
+        input(.main, enter(side / 2, below)),
+        input(.main, press),
+        input(.main, release),
     });
     try expect(case.page_state().dialog_closed, error.CloseNotHeard);
     try expect(case.page_state().added == 1 and case.count() == 2, error.FirstWindowStopped);
-    try expect(case.shows_count(0, 2), error.FirstWindowStopped);
+    try expect(case.shows_count(.main, 2), error.FirstWindowStopped);
     try expect(case.app.frames_in[1] <= open_frames[1] + empty[1], error.ClosedWindowDrew);
     const closed_frames = case.app.frames_in;
-    try case.run(&.{input(0, enter(side / 2, below))});
+    try case.run(&.{input(.main, enter(side / 2, below))});
     try expect(case.app.frames_in[1] == closed_frames[1], error.ClosedWindowDrew);
     try open_and_close(&case);
 }
@@ -337,12 +339,20 @@ fn open_and_close(case: *Case) !void {
     try expect(case.app.frames_in[2] == 0, error.NotOpened);
     const open_box = 3 * side + side / 2;
     const shut_box = 4 * side + side / 2;
-    try case.run(&.{ input(0, enter(side / 2, open_box)), input(0, press), input(0, release) });
+    try case.run(&.{
+        input(.main, enter(side / 2, open_box)),
+        input(.main, press),
+        input(.main, release),
+    });
     try expect(case.app.frames_in[2] > 0, error.NotOpened);
-    try expect(case.shows_count(2, case.count()), error.NotOpened);
-    try case.run(&.{ input(0, enter(side / 2, shut_box)), input(0, press), input(0, release) });
+    try expect(case.shows_count(.of(2), case.count()), error.NotOpened);
+    try case.run(&.{
+        input(.main, enter(side / 2, shut_box)),
+        input(.main, press),
+        input(.main, release),
+    });
     const shut_frames = case.app.frames_in[2];
-    try case.run(&.{input(0, enter(side / 2, side + side / 2))});
+    try case.run(&.{input(.main, enter(side / 2, side + side / 2))});
     try expect(case.app.frames_in[2] == shut_frames, error.NotClosedByTheApp);
 }
 
@@ -353,7 +363,11 @@ fn look_at_the_past(allocator: std.mem.Allocator) !void {
     try case.init_with(allocator, .{});
     defer case.deinit(allocator);
     const below = side + side / 2;
-    const click = [_]Step{ input(1, enter(side / 2, below)), input(1, press), input(1, release) };
+    const click = [_]Step{
+        input(.of(1), enter(side / 2, below)),
+        input(.of(1), press),
+        input(.of(1), release),
+    };
     try case.run(&click);
     try case.run(&click);
     try expect(case.count() == 2, error.ClickLost);
@@ -361,7 +375,7 @@ fn look_at_the_past(allocator: std.mem.Allocator) !void {
     try expect(case.count() == 1, error.NotInThePast);
     try case.run(&click);
     try expect(case.count() == 1, error.HeardInThePast);
-    try case.run(&.{.{ .window = 1, .event = .close_requested }});
+    try case.run(&.{.{ .window = .of(1), .event = .close_requested }});
     try expect(!case.page_state().dialog_closed, error.HeardInThePast);
     // Back to now, where everything is as it was, and the app hears of its window.
     try type_in_first(&case, &.{"escape"});
@@ -372,9 +386,9 @@ fn look_at_the_past(allocator: std.mem.Allocator) !void {
 fn type_in_first(case: *Case, comptime strokes: []const []const u8) !void {
     inline for (strokes) |stroke| {
         try case.run(&.{
-            input(0, .focus_gained),
-            input(0, key(stroke)),
-            input(0, release_key),
+            input(.main, .focus_gained),
+            input(.main, key(stroke)),
+            input(.main, release_key),
         });
     }
 }
@@ -392,7 +406,7 @@ const Framed = struct {
         const clicks = framed.state.clicks;
         const title = std.fmt.bufPrintSentinel(&room, "renamed {d}", .{clicks}, 0) catch
             unreachable;
-        context.ask_window_in(0, .{ .title = title });
+        context.ask_window_in(.main, .{ .title = title });
         context.notify();
     }
 

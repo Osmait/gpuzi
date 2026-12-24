@@ -120,7 +120,7 @@ test "files: the page shows what was chosen, which here a script says" {
     try person.hears(.{
         .desktop = .{
             .files = .{
-                .window = 0,
+                .window = .main,
                 .answer = .chosen,
                 // Each path ends with a zero.
                 .paths = "/tmp/a picture.png\x00",
@@ -131,7 +131,7 @@ test "files: the page shows what was chosen, which here a script says" {
     try person.clicks("Copy");
 
     try person.clicks("Open a file");
-    try person.hears(.{ .desktop = .{ .files = .{ .window = 0, .answer = .cancelled } } });
+    try person.hears(.{ .desktop = .{ .files = .{ .window = .main, .answer = .cancelled } } });
     try expect(person.sees("nothing was chosen"));
     try expect(!person.sees("/tmp/a picture.png"));
     try person.clicks("Paste");

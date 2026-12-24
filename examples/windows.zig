@@ -51,9 +51,9 @@ const Main = struct {
 
     pub fn toggle(first: *Main, context: *Context) void {
         if (first.state.is_open) {
-            context.close_window(1);
+            context.close_window(.of(1));
         } else {
-            context.open_window(1, first.state.details, .{
+            context.open_window(.of(1), first.state.details, .{
                 .title = "gpuzi details",
                 .size = .{ .width = 260, .height = 234 },
             });
@@ -107,7 +107,7 @@ const Details = struct {
     }
 
     pub fn shut(details: *Details, context: *Context) void {
-        context.close_window(1);
+        context.close_window(.of(1));
         var first = context.lease(details.state.main.?).?;
         defer first.release();
         first.value.state.is_open = false;
@@ -169,7 +169,7 @@ pub fn main(init: std.process.Init) !void {
     } });
     tie(store, main_view, details);
     ui.show(main_view);
-    ui.hear_closed(1, main_view.on(.closed));
+    ui.hear_closed(.of(1), main_view.on(.closed));
     var complaints: u32 = 0;
     var app: gpuzi.App = undefined;
     try app.init(init.gpa, .{

@@ -13,6 +13,7 @@ const PopupBox = @import("popups.zig").Box;
 const PopupState = @import("popups.zig").State(*anyopaque);
 const popups_max = @import("popups.zig").popups_max;
 const Writing = @import("writing.zig").Writing;
+const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// One return of `wait`. Often it brings nothing, as in a real window. Timers that end before its
@@ -25,7 +26,7 @@ pub const Moment = struct {
     and_next: bool = false,
     /// For entering, getting the focus and what a window hears, such as its size. The rest of the
     /// input is of the window that the pointer or the focus is in.
-    window: u8 = 0,
+    window: WindowIndex = .main,
 };
 
 pub const HeadlessWindow = struct {
@@ -94,7 +95,7 @@ pub const HeadlessWindow = struct {
         for (&window.frames_pending, 0..) |*pending, index| {
             if (!pending.*) continue;
             pending.* = false;
-            window.queue.push_in(window.now_ns, @intCast(index), .frame_taken);
+            window.queue.push_in(window.now_ns, .of(index), .frame_taken);
         }
         if (!std.mem.allEqual(bool, window.popups_placed[0..window.popup_count], true)) {
             @memset(window.popups_placed[0..window.popup_count], true);
@@ -124,13 +125,13 @@ pub const HeadlessWindow = struct {
         return deadline_ns;
     }
 
-    pub fn prepare_commit(window: *HeadlessWindow, which: u8, _: Size) !void {
-        window.frames_pending[which] = true;
-        window.commit_counts[which] += 1;
+    pub fn prepare_commit(window: *HeadlessWindow, which: WindowIndex, _: Size) !void {
+        window.frames_pending[which.index()] = true;
+        window.commit_counts[which.index()] += 1;
         window.commit_count += 1;
     }
 
-    pub fn commit(_: *HeadlessWindow, _: u8) void {}
+    pub fn commit(_: *HeadlessWindow, _: WindowIndex) void {}
 
     pub fn tell_writing(window: *HeadlessWindow, writing: ?Writing) void {
         window.writing = writing;
@@ -138,9 +139,9 @@ pub const HeadlessWindow = struct {
 
     /// Opens one popup for each box, and closes the rest, as `WaylandWindow.show_popups` does.
     /// Only the first window has them here: the others show their floats inside.
-    pub fn show_popups(window: *HeadlessWindow, which: u8, boxes: []const PopupBox) !void {
+    pub fn show_popups(window: *HeadlessWindow, which: WindowIndex, boxes: []const PopupBox) !void {
         assert(boxes.len <= popups_max);
-        if (!window.has_popups or which != 0) return;
+        if (!window.has_popups or which != .main) return;
         for (boxes, 0..) |box, index| {
             const is_open = index < window.popup_count and
                 std.meta.eql(window.popups[index], box);
@@ -152,14 +153,14 @@ pub const HeadlessWindow = struct {
         window.popup_count = @intCast(boxes.len);
     }
 
-    pub fn popup_state(window: *HeadlessWindow, which: u8, index: u32) PopupState {
-        if (which != 0 or index >= window.popup_count) return .none;
+    pub fn popup_state(window: *HeadlessWindow, which: WindowIndex, index: u32) PopupState {
+        if (which != .main or index >= window.popup_count) return .none;
         if (!window.popups_placed[index]) return .waiting;
         return .{ .ready = &window.popups[index] };
     }
 
-    pub fn prepare_popup(window: *HeadlessWindow, which: u8, index: u32, _: Size) void {
-        assert(which == 0);
+    pub fn prepare_popup(window: *HeadlessWindow, which: WindowIndex, index: u32, _: Size) void {
+        assert(which == .main);
         assert(window.popups_placed[index]);
     }
 
@@ -179,7 +180,7 @@ test "headless: the script arrives in order and the run ends" {
     try window.init(&queue, .{ .geometry = size, .script = &script });
     defer window.deinit();
     try std.testing.expectEqual(0, queue.pop().?.time_ns);
-    try window.prepare_commit(0, size.size);
+    try window.prepare_commit(.main, size.size);
     try window.wait(.{});
     try std.testing.expectEqual(.frame_taken, std.meta.activeTag(queue.pop().?.event));
     try std.testing.expectEqual(7, queue.pop().?.time_ns);

@@ -64,23 +64,27 @@ const Compositor = struct {
         window.frame_pending = false;
     }
 
-    pub fn prepare_commit(window: *Compositor, _: u8, _: platform.Size) !void {
+    pub fn prepare_commit(window: *Compositor, _: stdx.WindowIndex, _: platform.Size) !void {
         window.frame_pending = true;
     }
 
-    pub fn commit(_: *Compositor, _: u8) void {}
+    pub fn commit(_: *Compositor, _: stdx.WindowIndex) void {}
 
     pub fn tell_writing(_: *Compositor, _: ?platform.Writing) void {}
 
     pub fn tell_pointer(_: *Compositor, _: stdx.PointerShape) void {}
 
     /// As `Popups.show`: the same box keeps its popup, and also what became of it.
-    pub fn show_popups(window: *Compositor, _: u8, boxes: []const platform.PopupBox) !void {
+    pub fn show_popups(
+        window: *Compositor,
+        _: stdx.WindowIndex,
+        boxes: []const platform.PopupBox,
+    ) !void {
         assert(boxes.len <= popups_max);
         show(&window.slots, boxes, &window.opened_count);
     }
 
-    pub fn popup_state(window: *Compositor, _: u8, index: u32) platform.PopupState {
+    pub fn popup_state(window: *Compositor, _: stdx.WindowIndex, index: u32) platform.PopupState {
         const slot = &window.slots[index];
         return switch (slot.state) {
             .closed, .dismissed => .none,
@@ -89,7 +93,12 @@ const Compositor = struct {
         };
     }
 
-    pub fn prepare_popup(window: *Compositor, _: u8, index: u32, _: platform.Size) void {
+    pub fn prepare_popup(
+        window: *Compositor,
+        _: stdx.WindowIndex,
+        index: u32,
+        _: platform.Size,
+    ) void {
         assert(window.slots[index].state == .placed);
     }
 };
@@ -145,7 +154,11 @@ const App = struct {
         });
     }
 
-    fn floats_of(context: *anyopaque, _: u8, written: *[popups_max]runtime.Float) u32 {
+    fn floats_of(
+        context: *anyopaque,
+        _: stdx.WindowIndex,
+        written: *[popups_max]runtime.Float,
+    ) u32 {
         const app: *const App = @ptrCast(@alignCast(context));
         @memcpy(written[0..app.drawn_count], app.drawn[0..app.drawn_count]);
         return app.drawn_count;

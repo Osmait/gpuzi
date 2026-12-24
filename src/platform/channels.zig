@@ -13,6 +13,7 @@ const PollList = @import("poll_list.zig").PollList;
 const channels_max = @import("message.zig").channels_max;
 const now_ns = @import("clock.zig").now_ns;
 const system = @import("system.zig");
+const ChannelIndex = @import("message.zig").ChannelIndex;
 const assert = stdx.assert;
 
 pub const Channels = struct {
@@ -59,15 +60,20 @@ pub const Channels = struct {
         channels.* = undefined;
     }
 
-    pub fn is_open(channels: *const Channels, channel: u8) bool {
-        assert(channel < channels.count);
-        return channels.links[channel].is_open;
+    pub fn is_open(channels: *const Channels, channel: ChannelIndex) bool {
+        assert(channel.index() < channels.count);
+        return channels.links[channel.index()].is_open;
     }
 
     /// A channel that the app still has open, or whose end it has not heard, cannot be opened.
-    pub fn open(channels: *Channels, channel: u8, path: []const u8, framing: Framing) void {
-        assert(channel < channels.count);
-        const link = &channels.links[channel];
+    pub fn open(
+        channels: *Channels,
+        channel: ChannelIndex,
+        path: []const u8,
+        framing: Framing,
+    ) void {
+        assert(channel.index() < channels.count);
+        const link = &channels.links[channel.index()];
         assert(!link.is_open);
         // A script may have closed it before the buffer knew.
         link.buffer.stage = .over;
@@ -82,9 +88,9 @@ pub const Channels = struct {
     /// goes: what it writes there arrives as lines, through the queue, and closing it ends the
     /// channel. Whoever gets the end closes it. Null when there is none, and then the app hears
     /// that the channel closed. With a script there is never one: the script speaks for it.
-    pub fn open_pair(channels: *Channels, channel: u8, framing: Framing) ?ChannelEnd {
-        assert(channel < channels.count);
-        const link = &channels.links[channel];
+    pub fn open_pair(channels: *Channels, channel: ChannelIndex, framing: Framing) ?ChannelEnd {
+        assert(channel.index() < channels.count);
+        const link = &channels.links[channel.index()];
         assert(!link.is_open);
         link.buffer.stage = .over;
         link.buffer.restart(framing);
@@ -105,9 +111,9 @@ pub const Channels = struct {
 
     /// All or nothing. If it does not fit in the socket, nobody is reading there, and the channel
     /// closes. Nothing happens when it has ended already, because the app is about to hear it.
-    pub fn send(channels: *Channels, channel: u8, bytes: []const u8) void {
-        assert(channel < channels.count);
-        const link = &channels.links[channel];
+    pub fn send(channels: *Channels, channel: ChannelIndex, bytes: []const u8) void {
+        assert(channel.index() < channels.count);
+        const link = &channels.links[channel.index()];
         assert(link.is_open);
         if (channels.is_scripted) return note_sent(link, bytes);
         const socket = link.socket orelse return;
@@ -120,19 +126,19 @@ pub const Channels = struct {
 
     /// The app hears the end as if the other side had closed, after the lines that are on their
     /// way.
-    pub fn close(channels: *Channels, channel: u8) void {
-        assert(channel < channels.count);
-        const link = &channels.links[channel];
+    pub fn close(channels: *Channels, channel: ChannelIndex) void {
+        assert(channel.index() < channels.count);
+        const link = &channels.links[channel.index()];
         if (!link.is_open) return;
         disconnect(link);
         if (link.buffer.stage == .open) link.buffer.end(.broken);
     }
 
     /// What the app said since it opened the channel. Only with a script.
-    pub fn sent(channels: *const Channels, channel: u8) []const u8 {
+    pub fn sent(channels: *const Channels, channel: ChannelIndex) []const u8 {
         assert(channels.is_scripted);
-        assert(channel < channels.count);
-        const link = &channels.links[channel];
+        assert(channel.index() < channels.count);
+        const link = &channels.links[channel.index()];
         return link.buffer.bytes[0..link.sent_size];
     }
 
@@ -153,8 +159,8 @@ pub const Channels = struct {
 
     /// False for a message that comes after the end, which is for nobody.
     pub fn hear(channels: *Channels, message: Message) bool {
-        if (message.channel >= channels.count) return false;
-        const link = &channels.links[message.channel];
+        if (message.channel.index() >= channels.count) return false;
+        const link = &channels.links[message.channel.index()];
         if (!link.is_open) return false;
         if (message.what == .closed) link.is_open = false;
         return true;
@@ -189,7 +195,7 @@ pub const Channels = struct {
     /// What was read already. A script has its own clock.
     pub fn tell(channels: *Channels, time_ns: u64, queue: *EventQueue) void {
         for (channels.links[0..channels.count], 0..) |*link, channel| {
-            link.buffer.deliver(@intCast(channel), time_ns, queue);
+            link.buffer.deliver(.of(channel), time_ns, queue);
         }
     }
 
@@ -300,10 +306,10 @@ test "channels: a conversation, and the end that always comes" {
     var desk: Desk = try .init();
     defer desk.deinit();
     for (0..2) |_| {
-        desk.channels.open(0, program.path(), .lines);
+        desk.channels.open(.of(0), program.path(), .lines);
         try std.testing.expectEqual(null, desk.next());
         const other = try program.accept();
-        desk.channels.send(0, "hello");
+        desk.channels.send(.of(0), "hello");
         var heard: [8]u8 = undefined;
         try std.testing.expectEqual(5, std.c.recv(other, &heard, heard.len, 0));
         try std.testing.expectEqualStrings("hello", heard[0..5]);
@@ -312,7 +318,7 @@ test "channels: a conversation, and the end that always comes" {
         try std.testing.expectEqual(null, desk.next());
         _ = std.c.close(other);
         try std.testing.expectEqual(.closed, desk.next().?.what);
-        try std.testing.expect(!desk.channels.is_open(0));
+        try std.testing.expect(!desk.channels.is_open(.of(0)));
         try std.testing.expectEqual(null, desk.next());
     }
 }
@@ -322,8 +328,8 @@ test "channels: nobody there, a path too long and a closed door all end the same
     defer desk.deinit();
     const long: [200]u8 = @splat('x');
     for ([_][]const u8{ "", "/nowhere/at/all", &long }) |path| {
-        desk.channels.open(0, path, .whole);
-        desk.channels.send(0, "lost");
+        desk.channels.open(.of(0), path, .whole);
+        desk.channels.send(.of(0), "lost");
         try std.testing.expect(desk.channels.is_behind());
         try std.testing.expectEqual(.closed, desk.next().?.what);
         try std.testing.expect(!desk.channels.is_behind());
@@ -334,10 +340,10 @@ test "channels: nobody there, a path too long and a closed door all end the same
 test "channels: an end that is lost with its window is told to the next one" {
     var desk: Desk = try .init();
     defer desk.deinit();
-    desk.channels.open(0, "/nowhere/at/all", .lines);
+    desk.channels.open(.of(0), "/nowhere/at/all", .lines);
     desk.channels.tell(0, &desk.queue);
     while (desk.queue.pop() != null) {}
-    try std.testing.expect(desk.channels.is_open(0));
+    try std.testing.expect(desk.channels.is_open(.of(0)));
     desk.channels.start_again();
     try std.testing.expect(desk.channels.is_behind());
     try std.testing.expectEqual(.closed, desk.next().?.what);
@@ -351,17 +357,17 @@ test "channels: closing lets the lines that are on their way arrive first" {
     defer program.close();
     var desk: Desk = try .init();
     defer desk.deinit();
-    desk.channels.open(0, program.path(), .lines);
+    desk.channels.open(.of(0), program.path(), .lines);
     const other = try program.accept();
     defer _ = std.c.close(other);
     try std.testing.expectEqual(4, std.c.send(other, "a\nb\n", 4, 0));
     try std.testing.expectEqualStrings("a", desk.next().?.bytes);
-    desk.channels.close(0);
-    desk.channels.close(0);
-    try std.testing.expect(desk.channels.is_open(0));
+    desk.channels.close(.of(0));
+    desk.channels.close(.of(0));
+    try std.testing.expect(desk.channels.is_open(.of(0)));
     try std.testing.expectEqualStrings("b", desk.next().?.bytes);
     try std.testing.expectEqual(.closed, desk.next().?.what);
-    desk.channels.close(0);
+    desk.channels.close(.of(0));
     try std.testing.expectEqual(null, desk.next());
 }
 
@@ -369,19 +375,19 @@ test "channels: with a script nothing is opened, and what was said is kept" {
     const allocator = std.testing.allocator;
     var channels: Channels = try .init(allocator, .{ .sizes = &.{16}, .is_scripted = true });
     defer channels.deinit(allocator);
-    channels.open(0, "/nowhere/at/all", .lines);
-    channels.send(0, "twelve bytes");
-    channels.send(0, " and more");
-    try std.testing.expectEqualStrings("twelve bytes and", channels.sent(0));
-    try std.testing.expect(channels.hear(.{ .channel = 0, .what = .closed }));
-    try std.testing.expect(!channels.hear(.{ .channel = 0, .what = .line }));
-    try std.testing.expect(!channels.hear(.{ .channel = 1, .what = .line }));
+    channels.open(.of(0), "/nowhere/at/all", .lines);
+    channels.send(.of(0), "twelve bytes");
+    channels.send(.of(0), " and more");
+    try std.testing.expectEqualStrings("twelve bytes and", channels.sent(.of(0)));
+    try std.testing.expect(channels.hear(.{ .channel = .of(0), .what = .closed }));
+    try std.testing.expect(!channels.hear(.{ .channel = .of(0), .what = .line }));
+    try std.testing.expect(!channels.hear(.{ .channel = .of(1), .what = .line }));
 }
 
 test "channels: a pair gives the app the other end, for a thread of its own to tell how it goes" {
     var desk: Desk = try .init();
     defer desk.deinit();
-    const other = desk.channels.open_pair(0, .lines) orelse return error.NoPair;
+    const other = desk.channels.open_pair(.of(0), .lines) orelse return error.NoPair;
     const Worker = struct {
         fn work(end: ChannelEnd) void {
             for ([_][]const u8{ "10%\n", "50%\n", "done\n" }) |line| assert(end.send(line));
@@ -394,5 +400,5 @@ test "channels: a pair gives the app the other end, for a thread of its own to t
         try std.testing.expectEqualStrings(expected, desk.next().?.bytes);
     }
     try std.testing.expectEqual(.closed, desk.next().?.what);
-    try std.testing.expect(!desk.channels.is_open(0));
+    try std.testing.expect(!desk.channels.is_open(.of(0)));
 }

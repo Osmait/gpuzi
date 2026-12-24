@@ -149,13 +149,16 @@ pub const Pointer = struct {
 };
 
 /// The window of a surface. A popup, or one that is gone, counts as the first window.
-pub fn window_of(windows: ?*const [windows_max]?*wl.Surface, surface: ?*wl.Surface) u8 {
-    const all = windows orelse return 0;
-    const wanted = surface orelse return 0;
+pub fn window_of(
+    windows: ?*const [windows_max]?*wl.Surface,
+    surface: ?*wl.Surface,
+) stdx.WindowIndex {
+    const all = windows orelse return .main;
+    const wanted = surface orelse return .main;
     for (all, 0..) |each, index| {
-        if (each == wanted) return @intCast(index);
+        if (each == wanted) return .of(index);
     }
-    return 0;
+    return .main;
 }
 
 fn length_of(value: wl.Fixed) f32 {

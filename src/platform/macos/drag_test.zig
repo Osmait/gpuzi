@@ -106,7 +106,7 @@ const Case = struct {
             .input_method = .{ .queue = &case.queue },
             .drag = .{ .queue = &case.queue, .memory = &case.memory, .begin = &Given.begin },
         };
-        try case.window.open(0, .{
+        try case.window.open(.main, .{
             .title = "test",
             .app_id = "test",
             .size = .{ .width = 300, .height = 200 },
@@ -141,7 +141,7 @@ const Case = struct {
         while (case.queue.pop()) |entry| {
             if (entry.event == .drop) case.heard = entry.event.drop;
         }
-        case.window.control(0, .{ .take_drop = case.takes });
+        case.window.control(.main, .{ .take_drop = case.takes });
     }
 
     fn view(case: *Case) Id {
@@ -265,7 +265,7 @@ test "mac drag: what waits for the app does not change, and what may not be copi
     case.put(&.{objc.string("other")});
     case.window.is_waiting = false;
     _ = case.say("draggingEntered:", 1, 1);
-    case.window.drag.?.accept(0, .text);
+    case.window.drag.?.accept(.main, .text);
     try expect(!objc.is_yes(send(objc.Bool, case.view(), perform, .{case.info.object})));
     try expect_text("first", case.queue.pop().?.event.drop.dropped.bytes);
     case.window.is_waiting = true;
@@ -281,7 +281,7 @@ test "mac drag: over a popup it is in the window, and the view that it left says
     case.put(&.{objc.string("a")});
     case.takes = .text;
     const box: Box = .{ .x = 250, .y = 180, .width = 120, .height = 90 };
-    try case.window.show_popups(0, &.{box});
+    try case.window.show_popups(.main, &.{box});
     _ = case.say("draggingEntered:", 1, 1);
     const popup = case.window.surfaces[0].?.popups.slots[0].view;
     for ([_]Id{ case.view(), popup }) |each| {
@@ -325,13 +325,13 @@ test "mac drag: out of the app only with the button down, and then the pointer i
     defer case.deinit();
     const paths = [_][]const u8{ "/no/a b", "/no/c" };
     const start = MacWindow.start_drag;
-    try expect_error(error.NotAvailable, start(&case.window, 0, .{ .files = &paths }));
+    try expect_error(error.NotAvailable, start(&case.window, .main, .{ .files = &paths }));
     press(&case, "mouseDown:", 1);
-    try expect_error(error.NotText, start(&case.window, 0, .{ .files = &.{"relative"} }));
-    try expect_error(error.NotText, start(&case.window, 0, .{ .text = "\xff" }));
+    try expect_error(error.NotText, start(&case.window, .main, .{ .files = &.{"relative"} }));
+    try expect_error(error.NotText, start(&case.window, .main, .{ .text = "\xff" }));
     const long: [101]u8 = @splat('a');
-    try expect_error(error.TooLong, start(&case.window, 0, .{ .text = &long }));
-    try start(&case.window, 0, .{ .files = &paths });
+    try expect_error(error.TooLong, start(&case.window, .main, .{ .text = &long }));
+    try start(&case.window, .main, .{ .files = &paths });
     try expect_equal(case.view(), Given.view);
     try expect_equal(2, send(usize, Given.items, "count", .{}));
     try expect_text("file:///no/a%20b", written(&case, 0, NSPasteboardTypeFileURL));
@@ -339,9 +339,9 @@ test "mac drag: out of the app only with the button down, and then the pointer i
     try expect(case.queue.state.pointer == null);
     try expect(!case.queue.state.holds_button(.left));
     // The button is of the drag now.
-    try expect_error(error.NotAvailable, start(&case.window, 0, .{ .text = "a" }));
+    try expect_error(error.NotAvailable, start(&case.window, .main, .{ .text = "a" }));
     press(&case, "mouseDown:", 1);
-    try start(&case.window, 0, .{ .text = "año" });
+    try start(&case.window, .main, .{ .text = "año" });
     try expect_text("año", written(&case, 0, NSPasteboardTypeString));
     const name = "draggingSession:sourceOperationMaskForDraggingContext:";
     for (0..2) |context| {
@@ -353,5 +353,5 @@ test "mac drag: out of the app only with the button down, and then the pointer i
     // Once it goes up there is nothing to start with.
     press(&case, "mouseDown:", 1);
     press(&case, "mouseUp:", 2);
-    try expect_error(error.NotAvailable, start(&case.window, 0, .{ .text = "a" }));
+    try expect_error(error.NotAvailable, start(&case.window, .main, .{ .text = "a" }));
 }

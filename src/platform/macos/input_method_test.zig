@@ -30,7 +30,7 @@ const Case = struct {
             .queue = &case.queue,
             .input_method = .{ .queue = &case.queue },
         };
-        try case.window.open(0, .{
+        try case.window.open(.main, .{
             .title = "test",
             .app_id = "test",
             .size = .{ .width = 300, .height = 200 },

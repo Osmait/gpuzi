@@ -108,7 +108,7 @@ const Case = struct {
         const letters = try allocator.create(core.PlainText);
         errdefer allocator.destroy(letters);
         letters.* = .{};
-        ui.frame_of(0).text_maker = letters.maker();
+        ui.frame_of(.main).text_maker = letters.maker();
         const store = &ui.store;
         const file = try store.create(elements.MenuButton, .{ .data = .{
             .label = "File",
@@ -190,13 +190,13 @@ const Case = struct {
     /// How many menus are open, and what was chosen last and how many times something was.
     fn expect(case: *Case, menus: usize, chosen: Choice, count: u32) !void {
         const state = case.ui.store.read(case.page).?.state;
-        try expect_equal(menus, case.ui.frame_of(0).floats_in_scene().len);
+        try expect_equal(menus, case.ui.frame_of(.main).floats_in_scene().len);
         try expect_equal(chosen, state.chosen);
         try expect_equal(count, state.count);
     }
 
     fn expect_focus(case: *Case, entity: anytype) !void {
-        const id = case.ui.frame_of(0).focus.current orelse return error.NobodyHasTheFocus;
+        const id = case.ui.frame_of(.main).focus.current orelse return error.NobodyHasTheFocus;
         try expect_equal(entity.handle, id.view);
     }
 };
@@ -266,7 +266,7 @@ test "menus: a menu is used with the keyboard alone, and with the mouse alone" {
     try case.expect(0, .copy, 5);
     try case.press(.right, 30, 40);
     try case.expect(1, .copy, 5);
-    const box = case.ui.frame_of(0).floats_in_scene()[0].box;
+    const box = case.ui.frame_of(.main).floats_in_scene()[0].box;
     try expect_equal(30, box.x);
     try expect_equal(40, box.y);
     // From the corner of the pad, which is below the button.
@@ -293,12 +293,12 @@ fn tooltip_after(wait_ms: u64, sink: f32, presses: bool) !?f32 {
         .{ .button_released = .left },
         .{ .pointer_moved = .{ .x = 11, .y = 70 } },
     }, wait_ms) else try case.move(10, 70, wait_ms);
-    const floats = case.ui.frame_of(0).floats_in_scene();
+    const floats = case.ui.frame_of(.main).floats_in_scene();
     const found: ?f32 = if (floats.len > 0) floats[0].box.y else null;
     _ = store.timers.cancel(sinking);
     // Whatever it was, the pointer goes somewhere else.
     try case.move(300, 200, 0);
-    try expect_equal(0, case.ui.frame_of(0).floats_in_scene().len);
+    try expect_equal(0, case.ui.frame_of(.main).floats_in_scene().len);
     try expect_equal(0, store.timers.count);
     return found;
 }
@@ -335,7 +335,7 @@ test "menus: a text that is destroyed while it is seen leaves room for the next 
     const content = store.read(store.read(case.page).?.state.tooltip).?.data.content;
     for (0..100) |_| {
         try case.move(10, 70, 600);
-        try expect_equal(1, case.ui.frame_of(0).floats_in_scene().len);
+        try expect_equal(1, case.ui.frame_of(.main).floats_in_scene().len);
         try expect_equal(1, count_of(store, elements.TooltipText));
         var page = store.lease(case.page).?;
         defer page.release();

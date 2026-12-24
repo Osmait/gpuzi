@@ -35,10 +35,10 @@ pub const ScreenReader = struct {
         /// For people.
         name: []const u8,
         /// The window with the focus.
-        active: ?u8,
+        active: ?stdx.WindowIndex,
         context: *anyopaque,
         /// Null for a window that is not open.
-        see: *const fn (*anyopaque, u8) ?Seen,
+        see: *const fn (*anyopaque, stdx.WindowIndex) ?Seen,
     };
 
     /// Tells what changed, and answers what was asked. The windows are only read when there is
@@ -58,9 +58,9 @@ pub const ScreenReader = struct {
         // Until it is done, the window is not what the next question is about.
         if (queue.has_asked()) return;
         var windows: [windows_max]?Seen = undefined;
-        for (&windows, 0..) |*seen, window| seen.* = app.see(app.context, @intCast(window));
+        for (&windows, 0..) |*seen, window| seen.* = app.see(app.context, .of(window));
         const active = if (app.active) |window|
-            if (windows[window] != null) window else null
+            if (windows[window.index()] != null) window else null
         else
             null;
         var answers: Answers = .{

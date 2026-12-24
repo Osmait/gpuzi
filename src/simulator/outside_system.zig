@@ -100,14 +100,20 @@ const Ear = struct {
     pub fn deinit(_: *Ear) void {}
 
     pub fn hear_first(ear: *Ear, context: *Context, what: platform.ChannelNews) void {
-        ear.hear(context, 0, what);
+        ear.hear(context, .of(0), what);
     }
 
     pub fn hear_second(ear: *Ear, context: *Context, what: platform.ChannelNews) void {
-        ear.hear(context, 1, what);
+        ear.hear(context, .of(1), what);
     }
 
-    fn hear(ear: *Ear, context: *Context, channel: u8, what: platform.ChannelNews) void {
+    fn hear(
+        ear: *Ear,
+        context: *Context,
+        which: platform.ChannelIndex,
+        what: platform.ChannelNews,
+    ) void {
+        const channel = which.index();
         const bytes = context.told();
         const journal = ear.data.journal;
         journal.add(.{ .time_ns = journal.now_ns.*, .what = switch (what) {
@@ -184,11 +190,11 @@ const SimulatedWindow = struct {
         window.frame_pending = false;
     }
 
-    pub fn prepare_commit(window: *SimulatedWindow, _: u8, _: platform.Size) !void {
+    pub fn prepare_commit(window: *SimulatedWindow, _: stdx.WindowIndex, _: platform.Size) !void {
         window.frame_pending = true;
     }
 
-    pub fn commit(_: *SimulatedWindow, _: u8) void {}
+    pub fn commit(_: *SimulatedWindow, _: stdx.WindowIndex) void {}
 
     pub fn tell_writing(_: *SimulatedWindow, _: ?platform.Writing) void {}
 
@@ -358,8 +364,8 @@ pub const OutsideSystem = struct {
         for (&app.people, 0..) |*person, number| person.* = try create_person(app, number);
         const ear = try app.ui.store.create(Ear, .{ .data = .{ .journal = &app.journal } });
         app.ui.show(ear);
-        app.ui.listen(0, ear.on(.hear_first));
-        app.ui.listen(1, ear.on(.hear_second));
+        app.ui.listen(.of(0), ear.on(.hear_first));
+        app.ui.listen(.of(1), ear.on(.hear_second));
         app.ui.hear_time(ear.on(.tell_time));
         app.queue.want(app.ui.sources.wanted());
         app.queue.push(0, .{ .geometry = geometry });
@@ -637,8 +643,8 @@ pub const OutsideSystem = struct {
 
     fn open_channel(system: *OutsideSystem, number: u8, framing: platform.Framing) void {
         const channel = &system.channels[number];
-        if (system.app.ui.sources.channels.is_open(number)) return;
-        system.app.ui.sources.channels.open(number, "", framing);
+        if (system.app.ui.sources.channels.is_open(.of(number))) return;
+        system.app.ui.sources.channels.open(.of(number), "", framing);
         system.app.window.pipes[number] = .{};
         if (channel.written_size > 0) system.note(.opened_again);
         stdx.assert(channel.expected.items.len == 0);
@@ -656,7 +662,7 @@ pub const OutsideSystem = struct {
         const pipe = &system.app.window.pipes[number];
         const real = &system.app.ui.sources.channels;
         const has_ended = real.links[number].buffer.stage != .open;
-        real.close(number);
+        real.close(.of(number));
         if (!channel.is_open or has_ended) return;
         system.note(.closed_by_the_app);
         while (channel.expected.getLastOrNull()) |last| {

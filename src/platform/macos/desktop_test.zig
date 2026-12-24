@@ -99,7 +99,7 @@ test "mac desktop: the dialog is asked as the app wants, and its end is told onc
     try case.init();
     defer case.deinit();
     const desktop = &case.desktop;
-    try expect(desktop.choose_files(0, "", .{
+    try expect(desktop.choose_files(.main, "", .{
         .kind = .open_many,
         .title = "Which \xff ones",
         .folder = "/",
@@ -116,12 +116,12 @@ test "mac desktop: the dialog is asked as the app wants, and its end is told onc
     try expect(case.enables("/nowhere/note-1.txt") and case.enables("/usr"));
     try expect(!case.enables("/nowhere/note-12.txt") and !case.enables("/nowhere/png"));
     // One at a time.
-    try expect(!desktop.choose_files(0, "", .{ .title = "Another" }));
+    try expect(!desktop.choose_files(.main, "", .{ .title = "Another" }));
     try expect_equal(null, case.news());
     Asked.answer(0);
-    try expect(desktop.is_choosing(0));
+    try expect(desktop.is_choosing(.main));
     try expect_equal(stdx.FilesAnswer.cancelled, case.news().?.files.answer);
-    try expect(!desktop.is_choosing(0));
+    try expect(!desktop.is_choosing(.main));
     try expect_equal(null, case.news());
 }
 
@@ -130,15 +130,15 @@ test "mac desktop: the dialog of a window that is gone closes, and a late answer
     try case.init();
     defer case.deinit();
     const desktop = &case.desktop;
-    desktop.forget(0);
+    desktop.forget(.main);
     try expect_equal(null, case.news());
-    try expect(desktop.choose_files(0, "", .{ .title = "Which" }));
-    desktop.forget(0);
+    try expect(desktop.choose_files(.main, "", .{ .title = "Which" }));
+    desktop.forget(.main);
     try expect_equal(stdx.FilesAnswer.cancelled, case.news().?.files.answer);
     Asked.answer(1);
     try expect_equal(null, case.news());
     // And the next window with its number may ask.
-    try expect(desktop.choose_files(0, "", .{ .title = "Another" }));
+    try expect(desktop.choose_files(.main, "", .{ .title = "Another" }));
     Asked.answer(0);
     try expect_equal(stdx.FilesAnswer.cancelled, case.news().?.files.answer);
 }
@@ -147,11 +147,11 @@ test "mac desktop: a folder, and a name to save with" {
     var case: Case = undefined;
     try case.init();
     defer case.deinit();
-    try expect(case.desktop.choose_files(0, "", .{ .kind = .folder, .title = "Where" }));
+    try expect(case.desktop.choose_files(.main, "", .{ .kind = .folder, .title = "Where" }));
     try expect(case.property("canChooseDirectories") and !case.property("canChooseFiles"));
     Asked.answer(0);
     _ = case.news();
-    try expect(case.desktop.choose_files(0, "", .{
+    try expect(case.desktop.choose_files(.main, "", .{
         .kind = .save,
         .title = "Save",
         .name = "año.txt",
@@ -183,7 +183,7 @@ test "mac desktop: the dialog is over the window that asked" {
     var room: [20]u8 = undefined;
     const number = send(isize, window, "windowNumber", .{});
     const name = try std.fmt.bufPrint(&room, "{d}", .{number});
-    try expect(case.desktop.choose_files(0, name, .{ .title = "Which" }));
+    try expect(case.desktop.choose_files(.main, name, .{ .title = "Which" }));
     try expect_equal(window, Asked.window);
     Asked.answer(0);
 }
@@ -287,7 +287,7 @@ test "mac desktop: with a script nothing of the system is touched" {
     desktop.calls = Asked.calls;
     const before = Asked.link_count;
     Asked.panel = null;
-    try expect(desktop.choose_files(0, "", .{ .title = "Which" }));
+    try expect(desktop.choose_files(.main, "", .{ .title = "Which" }));
     desktop.open_link("", "https://example.org/");
     try expect_equal(null, Asked.panel);
     try expect_equal(before, Asked.link_count);

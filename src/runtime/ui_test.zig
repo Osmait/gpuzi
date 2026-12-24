@@ -15,6 +15,7 @@ const Loop = loop_zig.Loop;
 const Ui = @import("ui.zig").Ui;
 const key = @import("field_test.zig").key;
 const to_pixels = @import("loop.zig").to_pixels;
+const WindowIndex = stdx.WindowIndex;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
 
@@ -361,7 +362,7 @@ test "ui: a click is for what the user sees, not for what comes next" {
     const hear = view.outcome.?;
     var state: platform.InputState = .{};
     _ = try draw_once(&desk);
-    _ = hear(view.context, 0, .taken);
+    _ = hear(view.context, .main, .taken);
     var panel = desk.ui.store.lease(desk.panel).?;
     panel.value.state.switches = .{ desk.switches[1], desk.switches[0] };
     panel.context.notify();
@@ -378,7 +379,7 @@ test "ui: a click is for what the user sees, not for what comes next" {
     }
     try expect(desk.ui.store.read(desk.switches[0]).?.state.is_on);
     try expect(!desk.ui.store.read(desk.switches[1]).?.state.is_on);
-    _ = hear(view.context, 0, .taken);
+    _ = hear(view.context, .main, .taken);
 }
 
 test "ui: a window that closes before its last frame is seen works when it opens again" {
@@ -395,7 +396,7 @@ test "ui: a window that closes before its last frame is seen works when it opens
     const first = try ui.store.create(Switch, .{});
     const second = try ui.store.create(Switch, .{});
     ui.show(first);
-    ui.show_in(1, second);
+    ui.show_in(.of(1), second);
     const view = ui.view();
     // The first one ends with its app, and the same interface goes to another.
     for ([_]core.Entity(Switch){ first, second }, 0..) |shown, window| {
@@ -404,13 +405,13 @@ test "ui: a window that closes before its last frame is seen works when it opens
             lease.value.state.is_on = !lease.value.state.is_on;
             lease.context.notify();
             lease.release();
-            try draw_in(&ui, &app, @intCast(window));
+            try draw_in(&ui, &app, .of(window));
             if (window == 0) {
                 view.start.?(view.context, app.clipboard());
-            } else _ = view.closed.?(view.context, 1);
+            } else _ = view.closed.?(view.context, .of(1));
         }
-        try draw_in(&ui, &app, @intCast(window));
-        _ = view.outcome.?(view.context, @intCast(window), .taken);
+        try draw_in(&ui, &app, .of(window));
+        _ = view.outcome.?(view.context, .of(window), .taken);
         const was_on = ui.store.read(shown).?.state.is_on;
         var state: platform.InputState = .{};
         for ([_]platform.Input{
@@ -423,7 +424,7 @@ test "ui: a window that closes before its last frame is seen works when it opens
                 .time_ns = 0,
                 .input = value,
                 .state = &state,
-                .window = @intCast(window),
+                .window = .of(window),
             });
         }
         try expect_equal(!was_on, ui.store.read(shown).?.state.is_on);
@@ -459,15 +460,15 @@ test "ui: with one view in two windows, each wish and each state is of the right
     defer ui.deinit(allocator);
     const lamp = try ui.store.create(Lamp, .{});
     ui.show(lamp);
-    ui.show_in(1, lamp);
+    ui.show_in(.of(1), lamp);
     const view = ui.view();
     const state: platform.InputState = .{};
     // The second one is drawn first, so the last state that was drawn is the one of the first.
     for ([_]u8{ 1, 0 }) |window| {
-        try draw_as(&ui, &app, window, .{ .is_maximized = window == 0 });
-        _ = view.outcome.?(view.context, window, .taken);
+        try draw_as(&ui, &app, .of(window), .{ .is_maximized = window == 0 });
+        _ = view.outcome.?(view.context, .of(window), .taken);
     }
-    const others = [_]*core.Frame{ ui.frame_of(0), ui.frame_of(1) };
+    const others = [_]*core.Frame{ ui.frame_of(.main), ui.frame_of(.of(1)) };
     for ([_]u8{ 0, 1, 0 }) |window| {
         for (others) |frame| frame.focus.current = null;
         ui.store.ask_focus(lamp, 1);
@@ -475,7 +476,7 @@ test "ui: with one view in two windows, each wish and each state is of the right
             .time_ns = 0,
             .input = .{ .pointer_entered = .{ .x = 30, .y = 20 } },
             .state = &state,
-            .window = window,
+            .window = .of(window),
         });
         for (others, 0..) |frame, index| {
             try expect_equal(index == window, frame.focus.current != null);
@@ -484,26 +485,26 @@ test "ui: with one view in two windows, each wish and each state is of the right
 
     // Laid out before it is drawn, as for a screen reader, and nothing changes after that.
     ui.store.notify(lamp);
-    try expect(ui.lay_out(1));
+    try expect(ui.lay_out(.of(1)));
     try expect_equal(true, ui.store.window_state.is_maximized);
-    try draw_as(&ui, &app, 1, .{});
+    try draw_as(&ui, &app, .of(1), .{});
     try expect_equal(off, app.content.items()[0].color);
-    _ = view.outcome.?(view.context, 1, .taken);
+    _ = view.outcome.?(view.context, .of(1), .taken);
 
     // Used last, and closed: what was in it is looked for where it is now.
     _ = view.input.?(view.context, .{
         .time_ns = 0,
         .input = .{ .button_pressed = .left },
         .state = &state,
-        .window = 1,
+        .window = .of(1),
     });
-    _ = view.closed.?(view.context, 1);
-    try expect_equal(0, ui.at);
+    _ = view.closed.?(view.context, .of(1));
+    try expect_equal(WindowIndex.main, ui.at);
     for (others) |frame| frame.focus.current = null;
     ui.store.ask_focus(lamp, 1);
-    _ = view.closed.?(view.context, 1);
-    try expect(ui.frame_of(0).focus.current != null);
-    try expect(ui.frame_of(1).focus.current == null);
+    _ = view.closed.?(view.context, .of(1));
+    try expect(ui.frame_of(.main).focus.current != null);
+    try expect(ui.frame_of(.of(1)).focus.current == null);
 }
 
 test "ui: a window that closes leaves nothing for the next one, apart from who hears of it" {
@@ -520,10 +521,10 @@ test "ui: a window that closes leaves nothing for the next one, apart from who h
     const lamp = try ui.store.create(Lamp, .{});
     const heard = try ui.store.create(Switch, .{});
     ui.show(heard);
-    ui.show_in(1, lamp);
-    ui.hear_closed(1, heard.on(.flip));
+    ui.show_in(.of(1), lamp);
+    ui.hear_closed(.of(1), heard.on(.flip));
     const view = ui.view();
-    try draw_as(&ui, &app, 1, .{ .is_maximized = true, .has_own_edges = true });
+    try draw_as(&ui, &app, .of(1), .{ .is_maximized = true, .has_own_edges = true });
     const window = &ui.windows[1].?;
     window.now.title = .of("Colors");
     window.now.images_due_ns = 5;
@@ -535,11 +536,11 @@ test "ui: a window that closes leaves nothing for the next one, apart from who h
         .time_ns = 0,
         .input = .focus_gained,
         .state = &state,
-        .window = 1,
+        .window = .of(1),
     });
     ui.gesture.grip = .{ .x = 1, .y = 1 };
     for (1..3) |times| {
-        _ = view.closed.?(view.context, 1);
+        _ = view.closed.?(view.context, .of(1));
         const fresh: @TypeOf(window.now) = .{};
         inline for (comptime std.meta.fieldNames(@TypeOf(fresh))) |name| {
             // Nobody reads those that `float_count` does not count.
@@ -553,11 +554,11 @@ test "ui: a window that closes leaves nothing for the next one, apart from who h
     }
 }
 
-fn draw_in(ui: *Ui, app: *HeadlessApp, window: u8) !void {
+fn draw_in(ui: *Ui, app: *HeadlessApp, window: WindowIndex) !void {
     return draw_as(ui, app, window, .{});
 }
 
-fn draw_as(ui: *Ui, app: *HeadlessApp, window: u8, state: stdx.WindowState) !void {
+fn draw_as(ui: *Ui, app: *HeadlessApp, window: WindowIndex, state: stdx.WindowState) !void {
     const view = ui.view();
     app.content.clear();
     _ = try view.draw(view.context, .{
@@ -689,11 +690,11 @@ test "ui: closing the window that the inspector stopped in the past lets the app
     defer ui.deinit(allocator);
     const counter = try ui.store.create(Counter, .{});
     ui.show(counter);
-    ui.show_in(1, try ui.store.create(Lamp, .{}));
+    ui.show_in(.of(1), try ui.store.create(Lamp, .{}));
     _ = try ui.store.timers.every(counter.on(.tick), 10);
     // Each half ends at a time that the timers reach only if the app is not stopped.
     try app.run(ui.view(), &.{
-        .{ .time_ns = 1, .window = 1, .event = .{ .input = .focus_gained } },
+        .{ .time_ns = 1, .window = .of(1), .event = .{ .input = .focus_gained } },
         .{ .time_ns = 2, .event = .{ .input = key("ctrl+shift+i") } },
         .{ .time_ns = 3, .event = .{ .input = .{ .key_released = @fromBackingInt(31) } } },
         .{ .time_ns = 4, .event = .{ .input = key("t") } },
@@ -701,10 +702,10 @@ test "ui: closing the window that the inspector stopped in the past lets the app
         .{ .time_ns = 60 },
     });
     try expect(ui.inspector.?.is_in_the_past());
-    try expect_equal(1, ui.inspector.?.window);
+    try expect_equal(WindowIndex.of(1), ui.inspector.?.window);
     try expect_equal(0, ui.store.read(counter).?.state.count);
     try app.run(ui.view(), &.{
-        .{ .time_ns = 61, .window = 1, .event = .close_requested },
+        .{ .time_ns = 61, .window = .of(1), .event = .close_requested },
         .{ .time_ns = 62 },
         .{ .time_ns = 150 },
         .{ .time_ns = 151 },
@@ -785,7 +786,7 @@ test "ui: two lists show their rows when both are asked at once, also before the
 fn expect_offsets(ui: *Ui, two: core.Entity(Two), wanted: [2]f64) !void {
     for (wanted, [_]u64{ 1, 2 }) |offset, list| {
         const id: core.ElementId = .{ .view = two.handle, .key = list };
-        try expect_equal(offset, ui.frame_of(0).tree.scrolls.find(id).?.down.offset);
+        try expect_equal(offset, ui.frame_of(.main).tree.scrolls.find(id).?.down.offset);
     }
 }
 
@@ -806,11 +807,11 @@ const Door = struct {
 
     pub fn open(door: *Door, context: *Context) void {
         door.state.is_open = true;
-        context.open_window(1, door.state.lamp, asked("Lamp"));
+        context.open_window(.of(1), door.state.lamp, asked("Lamp"));
     }
 
     pub fn open_itself(_: *Door, context: *Context) void {
-        context.open_window(1, context.entity, asked("Door"));
+        context.open_window(.of(1), context.entity, asked("Door"));
     }
 
     pub fn closed(door: *Door, context: *Context) void {
@@ -840,16 +841,20 @@ const Opening = struct {
         };
     }
 
-    fn open(context: *anyopaque, _: u8, _: loop_zig.WindowOptions) loop_zig.OpenError!void {
+    fn open(
+        context: *anyopaque,
+        _: WindowIndex,
+        _: loop_zig.WindowOptions,
+    ) loop_zig.OpenError!void {
         const opening: *Opening = @ptrCast(@alignCast(context));
         opening.count += 1;
         if (opening.failure) |failure| return failure;
     }
 
-    fn close(_: *anyopaque, _: u8) void {}
-    fn control(_: *anyopaque, _: u8, _: stdx.WindowCommand) void {}
-    fn raise(_: *anyopaque, _: u8, _: [:0]const u8) void {}
-    fn name(_: *anyopaque, _: u8) []const u8 {
+    fn close(_: *anyopaque, _: WindowIndex) void {}
+    fn control(_: *anyopaque, _: WindowIndex, _: stdx.WindowCommand) void {}
+    fn raise(_: *anyopaque, _: WindowIndex, _: [:0]const u8) void {}
+    fn name(_: *anyopaque, _: WindowIndex) []const u8 {
         return "";
     }
 };
@@ -866,7 +871,7 @@ test "ui: the app hears that a window did not open, and one that is open keeps i
     const lamp = try ui.store.create(Lamp, .{});
     const door = try ui.store.create(Door, .{ .state = .{ .lamp = lamp } });
     ui.show(door);
-    ui.hear_closed(1, door.on(.closed));
+    ui.hear_closed(.of(1), door.on(.closed));
     const view = ui.view();
     var opening: Opening = .{ .failure = error.OpenFailed };
     view.windows.?(view.context, opening.opener());
@@ -921,7 +926,7 @@ test "ui: a window of the app before is not on the screen of the next one" {
     defer ui.deinit(allocator);
     const lamp = try ui.store.create(Lamp, .{});
     ui.show(lamp);
-    ui.show_in(1, lamp);
+    ui.show_in(.of(1), lamp);
     for ([_]u8{ 1, 0 }) |open_count| {
         var app: HeadlessApp = try .init(allocator, .{ .windows = 2, .open_at_start = open_count });
         defer app.deinit(allocator);
@@ -933,6 +938,6 @@ test "ui: a window of the app before is not on the screen of the next one" {
         try expect_equal(true, ui.windows[0].?.now.is_shown);
         try expect_equal(open_count == 1, ui.windows[1].?.now.is_shown);
         // It is described from the start for the next app, and the first one has the focus.
-        try expect_equal(0, ui.active.?);
+        try expect_equal(WindowIndex.main, ui.active.?);
     }
 }

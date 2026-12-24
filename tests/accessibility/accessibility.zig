@@ -543,7 +543,7 @@ fn expect_text(case: *Case, path: []const u8, start: i32, end: i32, wanted: []co
 fn expect_places(case: *Case, area: []const u8) !void {
     const in_window: u32 = 1;
     const component = atspi ++ "Component";
-    const wanted = case.stage.ui.inner.frame_of(0).bounds(.{
+    const wanted = case.stage.ui.inner.frame_of(.main).bounds(.{
         .view = case.stage.state().area.view(),
         .key = gpuzi.TextArea.key,
     }).?;

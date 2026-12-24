@@ -6,6 +6,7 @@ const stdx = @import("stdx");
 const fake_driver = @import("fake_driver.zig");
 const fake_system = @import("fake_system.zig");
 const fake_typist = @import("fake_typist.zig");
+const WindowIndex = gpuzi.WindowIndex;
 const calls = &@import("calls.zig").calls;
 const assert = stdx.assert;
 
@@ -116,7 +117,7 @@ pub const Typing = struct {
         return .same;
     }
 
-    fn writing(context: *anyopaque, _: u8) ?gpuzi.low.Writing {
+    fn writing(context: *anyopaque, _: gpuzi.WindowIndex) ?gpuzi.low.Writing {
         const typing: *const Typing = @ptrCast(@alignCast(context));
         if (typing.focus_gained == 0) return null;
         return .{
@@ -137,7 +138,7 @@ pub const Typing = struct {
     }
 
     fn drag_out(typing: *Typing) void {
-        typing.clipboard.drag(0, .{ .files = &.{"/c d"} }) catch |failure| {
+        typing.clipboard.drag(.main, .{ .files = &.{"/c d"} }) catch |failure| {
             typing.failure = failure;
         };
     }
@@ -147,7 +148,7 @@ pub const Typing = struct {
         typing.opener = opener;
     }
 
-    fn drop(context: *anyopaque, window: u8, news: gpuzi.low.DropNews) gpuzi.low.Reaction {
+    fn drop(context: *anyopaque, window: WindowIndex, news: gpuzi.low.DropNews) gpuzi.low.Reaction {
         const typing: *Typing = @ptrCast(@alignCast(context));
         switch (news) {
             // Only files, and only where the second move is.

@@ -187,7 +187,7 @@ test "sources: nobody sleeps past a timer, nor with something to tell" {
     list = .{};
     try std.testing.expectEqual(2, hasty.prepare_wait(&list, &queue));
     try std.testing.expectEqual(8, list.due_ns);
-    sources.channels.open(0, "/nowhere/at/all", .lines);
+    sources.channels.open(.of(0), "/nowhere/at/all", .lines);
     list = .{};
     try std.testing.expectEqual(0, hasty.prepare_wait(&list, &queue));
 }

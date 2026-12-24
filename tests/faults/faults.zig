@@ -756,7 +756,7 @@ const Ears = struct {
                 @memcpy(ears.heard[ears.size..][0..message.bytes.len], message.bytes);
                 ears.size += @intCast(message.bytes.len);
                 // It may have hung up already, and then this goes nowhere.
-                ears.channels.send(0, "thanks");
+                ears.channels.send(.of(0), "thanks");
             },
             .lost => {},
             .closed => ears.closed_count += 1,
@@ -779,7 +779,7 @@ fn run_bar(allocator: std.mem.Allocator) anyerror!void {
     });
     defer sources.deinit(allocator);
     var ears: Ears = .{ .channels = &sources.channels };
-    sources.channels.open(0, "program", .lines);
+    sources.channels.open(.of(0), "program", .lines);
     var app: gpuzi.App = undefined;
     try app.init(allocator, .{
         .title = "bar",
@@ -967,7 +967,7 @@ test "faults: a popup never goes while one that opened later is there" {
             &.{},
             &.{ wide, tall, wide },
         }) |boxes| {
-            try window.show_popups(0, boxes);
+            try window.show_popups(.main, boxes);
             var count: u32 = 0;
             for (fake_wayland.compositor.proxies) |proxy| {
                 count += @intFromBool(proxy.alive and std.mem.eql(u8, proxy.name, "xdg_popup"));
@@ -1036,7 +1036,7 @@ const Hands = struct {
     fn expect_grab(window: *platform.Window, serial: u32) !void {
         for ([_]stdx.WindowCommand{ .move, .{ .pull = .left } }) |command| {
             fake_wayland.compositor.grab_serial = null;
-            window.control(0, command);
+            window.control(.main, command);
             try std.testing.expectEqual(serial, fake_wayland.compositor.grab_serial);
         }
     }
@@ -1118,20 +1118,20 @@ test "faults: a configuration with the same size is answered at once, and nothin
     compositor.configures = true;
     try std.testing.expect(!try is_told_size(&window));
     try std.testing.expectEqual(0, compositor.layer.acknowledged);
-    try window.prepare_commit(0, .{ .width = 8, .height = 8 });
+    try window.prepare_commit(.main, .{ .width = 8, .height = 8 });
     try std.testing.expect(compositor.layer.acknowledged > 0);
 
     // The compositor changes the size after that frame, and then says the same again. Only the
     // next frame has the new one, so the answer waits for it.
     compositor.layer.acknowledged = 0;
-    window.commit(0);
+    window.commit(.main);
     try std.testing.expect(try is_told_size(&window));
     compositor.configures = true;
     try std.testing.expect(!try is_told_size(&window));
     try std.testing.expectEqual(0, compositor.layer.acknowledged);
-    try window.prepare_commit(0, .{ .width = 8, .height = 8 });
+    try window.prepare_commit(.main, .{ .width = 8, .height = 8 });
     try std.testing.expect(compositor.layer.acknowledged > 0);
-    window.commit(0);
+    window.commit(.main);
 
     compositor.layer.acknowledged = 0;
     compositor.configures = true;

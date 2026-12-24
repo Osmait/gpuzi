@@ -6,7 +6,7 @@ const gpuzi = @import("gpuzi");
 const theme: gpuzi.Theme = .{};
 
 /// The first channel of `options`.
-const channel = 0;
+const channel: gpuzi.ChannelIndex = .of(0);
 
 /// What the other thread does. It touches nothing of the interface.
 const Job = struct {

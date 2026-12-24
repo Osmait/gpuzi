@@ -659,6 +659,10 @@ const mistakes = [_]Mistake{
         .name = "repeated_shortcut",
         .message = "the shortcut \"shift+ctrl+Q\" is there twice",
     },
+    .{
+        .name = "channel_for_window",
+        .message = "error: expected type 'window.WindowIndex', found 'message.ChannelIndex'",
+    },
 };
 
 const Harness = struct {

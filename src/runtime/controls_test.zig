@@ -92,7 +92,7 @@ const Case = struct {
         const letters = try allocator.create(core.PlainText);
         errdefer allocator.destroy(letters);
         letters.* = .{};
-        ui.frame_of(0).text_maker = letters.maker();
+        ui.frame_of(.main).text_maker = letters.maker();
         const store = &ui.store;
         const button = try store.create(elements.Button, .{ .data = .{
             .label = "Save",
@@ -408,7 +408,7 @@ test "controls: tab closes the list of a select, as it was, and moves the focus"
         try case.run(&.{leave});
         try expect_equal(null, select_state(&case).list);
         try expect_equal(0, select_state(&case).chosen);
-        try expect_equal(next, case.ui.frame_of(0).focus.current.?.view);
+        try expect_equal(next, case.ui.frame_of(.main).focus.current.?.view);
         // Both before a frame shows the list.
         try case.run(&.{back});
         const view = case.ui.view();
@@ -418,7 +418,7 @@ test "controls: tab closes the list of a select, as it was, and moves the focus"
             _ = view.input.?(view.context, event);
             try expect_equal(index == 0, select_state(&case).list != null);
         }
-        try expect_equal(next, case.ui.frame_of(0).focus.current.?.view);
+        try expect_equal(next, case.ui.frame_of(.main).focus.current.?.view);
         try case.run(&.{back});
     }
 }
@@ -493,10 +493,10 @@ test "controls: a select with a thousand options scrolls, and stays as tall as t
     const list = select_state(&case).list.?;
     const id: core.ElementId = .{ .view = list.handle, .key = 1 };
     // The chosen one is seen when it opens, and the arrows take the list with them.
-    const offset = case.ui.frame_of(0).tree.scrolls.find(id).?.down.offset;
+    const offset = case.ui.frame_of(.main).tree.scrolls.find(id).?.down.offset;
     try std.testing.expect(offset <= 500 * 22 and offset + 12 * 22 >= 501 * 22);
     try case.run(&.{key("end")});
-    try expect_equal(988 * 22, case.ui.frame_of(0).tree.scrolls.find(id).?.down.offset);
+    try expect_equal(988 * 22, case.ui.frame_of(.main).tree.scrolls.find(id).?.down.offset);
     try case.run(&.{key("enter")});
     try expect_equal(999, select_state(&case).chosen);
 }
@@ -545,9 +545,9 @@ test "controls: a slider without a length is drawn, and nothing moves it" {
     // Down to the slider, which is after four others.
     for (0..5) |_| try case.run(&.{key("tab")});
     try case.run(&.{ key("right"), key("page_up"), key("end"), key("home") });
-    try expect_equal(slider.handle, case.ui.frame_of(0).focus.current.?.view);
+    try expect_equal(slider.handle, case.ui.frame_of(.main).focus.current.?.view);
     try expect_equal(0, case.ui.store.read(slider).?.state.value);
-    try std.testing.expect(case.ui.frame_of(0).scene.items().len > 0);
+    try std.testing.expect(case.ui.frame_of(.main).scene.items().len > 0);
 }
 
 test "controls: a slider whose first value is out of its ends starts at the closest one" {
@@ -569,7 +569,7 @@ test "controls: a slider whose first value is out of its ends starts at the clos
         // The track, what is done of it, which is not there when it is nothing, and the knob.
         var shapes: [3]scene.Primitive = undefined;
         var count: u32 = 0;
-        for (case.ui.frame_of(0).scene.items()) |shape| {
+        for (case.ui.frame_of(.main).scene.items()) |shape| {
             if (shape.bounds[1] < 134 or shape.bounds[1] + shape.bounds[3] > 134 + 22) continue;
             shapes[count] = shape;
             count += 1;
@@ -586,7 +586,7 @@ test "controls: space and enter keep what a group has chosen" {
     const group = case.page_state().radio;
     const tab = key("tab");
     try case.run(&.{ tab, tab, tab, tab, key("end") });
-    try expect_equal(group.handle, case.ui.frame_of(0).focus.current.?.view);
+    try expect_equal(group.handle, case.ui.frame_of(.main).focus.current.?.view);
     const chosen = case.ui.store.read(group).?.state.chosen;
     try std.testing.expect(chosen > 0);
     try case.run(&.{ key("space"), key("enter") });
@@ -669,6 +669,6 @@ test "controls: enter runs what the focused element says, seen or not, and nothi
         try expect_equal(step[1], state.button);
         try expect_equal(0, state.inner);
     }
-    try std.testing.expect(ui.frame_of(0).focus.current != null);
+    try std.testing.expect(ui.frame_of(.main).focus.current != null);
     for (app.shown()) |_| return error.SomethingIsPainted;
 }

@@ -28,6 +28,8 @@ const Images = @import("images.zig").Images;
 const Inspector = @import("inspector.zig").Inspector;
 const Reload = @import("reload.zig").Reload;
 const Written = @import("written.zig").Written;
+const WindowIndex = stdx.WindowIndex;
+const ChannelIndex = platform.ChannelIndex;
 const InputEvent = loop_zig.InputEvent;
 const Reaction = loop_zig.Reaction;
 const View = loop_zig.View;
@@ -51,9 +53,9 @@ pub const Ui = struct {
     shortcuts: []const core.Shortcut,
     on_refusal: *const fn (core.FrameRefusal) void,
     /// The window of what is being handled now.
-    at: u8 = 0,
+    at: WindowIndex = .main,
     /// The window with the focus, as the last input said.
-    focus_window: u8 = 0,
+    focus_window: WindowIndex = .main,
     /// Which windows the last reaction changed, one bit each.
     changed_windows: u8 = 0,
     /// What opens and closes the other windows, from whoever runs the app.
@@ -76,7 +78,7 @@ pub const Ui = struct {
     /// Null when no screen reader may read the app.
     reader: ?ScreenReader,
     /// The window that has the focus now, if one of them has it.
-    active: ?u8 = null,
+    active: ?WindowIndex = null,
 
     pub const Options = struct {
         /// Every type of entity with how many may live at the same time.
@@ -113,7 +115,7 @@ pub const Ui = struct {
         /// Zero when nobody uses this one.
         ticket: u32 = 0,
         /// The one that shows it, which a press on the notice brings to the front.
-        window: u8 = 0,
+        window: WindowIndex = .main,
         handler: core.HandlerOf(stdx.NoticeNews) = undefined,
     };
 
@@ -183,7 +185,7 @@ pub const Ui = struct {
 
     fn wanted_reload(options: *const Options) ?Reload {
         if (!core.can_reload) return null;
-        const channel: u8 = @intCast(options.sources.channels.len);
+        const channel: ChannelIndex = .of(options.sources.channels.len);
         return .init(options.reload orelse return null, channel);
     }
 
@@ -225,21 +227,21 @@ pub const Ui = struct {
 
     /// Fills the first window with this entity.
     pub fn show(ui: *Ui, root: anytype) void {
-        ui.frame_of(0).set_root(root.view());
+        ui.frame_of(.main).set_root(root.view());
     }
 
     /// Fills another window with this entity, before the platform opens it.
-    pub fn show_in(ui: *Ui, window: u8, root: anytype) void {
+    pub fn show_in(ui: *Ui, window: WindowIndex, root: anytype) void {
         ui.frame_of(window).set_root(root.view());
     }
 
     /// One that `Options.windows` reserved.
-    fn window_at(ui: *Ui, window: u8) *AppWindow {
-        assert(window < windows_max);
-        return if (ui.windows[window]) |*some| some else unreachable;
+    fn window_at(ui: *Ui, window: WindowIndex) *AppWindow {
+        assert(window.index() < windows_max);
+        return if (ui.windows[window.index()]) |*some| some else unreachable;
     }
 
-    pub fn frame_of(ui: *Ui, window: u8) *core.Frame {
+    pub fn frame_of(ui: *Ui, window: WindowIndex) *core.Frame {
         return &ui.window_at(window).frame;
     }
 
@@ -250,8 +252,8 @@ pub const Ui = struct {
 
     /// `handler` hears that the user closed this window, or that it could not open. It is not the
     /// first one, whose closing ends the app.
-    pub fn hear_closed(ui: *Ui, window: u8, handler: core.Handler) void {
-        assert(window > 0);
+    pub fn hear_closed(ui: *Ui, window: WindowIndex, handler: core.Handler) void {
+        assert(window != .main);
         ui.window_at(window).on_closed = handler;
     }
 
@@ -261,23 +263,23 @@ pub const Ui = struct {
     }
 
     /// Input, and what is described, is of this window from here on.
-    fn turn_to(ui: *Ui, window: u8) void {
+    fn turn_to(ui: *Ui, window: WindowIndex) void {
         ui.at = window;
         ui.store.window_state = ui.window_here().now.state;
     }
 
     /// The window that shows a view: the one that is being handled, when several do. That one too
     /// when none does yet, as for a list that just opened there: it keeps the wish until it does.
-    fn window_showing(ui: *Ui, view_handle: stdx.Handle) u8 {
+    fn window_showing(ui: *Ui, view_handle: stdx.Handle) WindowIndex {
         if (ui.shows(ui.at, view_handle)) return ui.at;
         for (0..windows_max) |window| {
-            if (ui.shows(@intCast(window), view_handle)) return @intCast(window);
+            if (ui.shows(.of(window), view_handle)) return .of(window);
         }
         return ui.at;
     }
 
-    fn shows(ui: *Ui, window: u8, view_handle: stdx.Handle) bool {
-        const some = if (ui.windows[window]) |*reserved| reserved else return false;
+    fn shows(ui: *Ui, window: WindowIndex, view_handle: stdx.Handle) bool {
+        const some = if (ui.windows[window.index()]) |*reserved| reserved else return false;
         return some.now.is_shown and some.frame.tree.find_shown(view_handle) != null;
     }
 
@@ -286,23 +288,27 @@ pub const Ui = struct {
     }
 
     /// Whoever closed it, another one may open in its place.
-    fn forget_window(ui: *Ui, window: u8) void {
-        assert(window > 0);
+    fn forget_window(ui: *Ui, window: WindowIndex) void {
+        assert(window != .main);
         ui.window_at(window).close();
         if (ui.inspector) |inspector| inspector.forget_window(window, &ui.store);
         if (ui.sources.desktop) |*desktop| desktop.forget(window);
         if (ui.at == window) {
             ui.gesture.hold_nothing();
-            ui.turn_to(0);
+            ui.turn_to(.main);
         }
         ui.is_news();
     }
 
     /// `handler` hears what arrives from this channel. The line is in `context.told()`.
-    pub fn listen(ui: *Ui, channel: u8, handler: core.HandlerOf(platform.ChannelNews)) void {
-        if (channel >= ui.sources.channels.count) @panic("this channel is not in " ++
+    pub fn listen(
+        ui: *Ui,
+        channel: ChannelIndex,
+        handler: core.HandlerOf(platform.ChannelNews),
+    ) void {
+        if (channel.index() >= ui.sources.channels.count) @panic("this channel is not in " ++
             "`Ui.Options.sources.channels`");
-        ui.listeners[channel] = handler;
+        ui.listeners[channel.index()] = handler;
     }
 
     /// `handler` is told when the minute changes, and once at the start, with the seconds since
@@ -366,7 +372,7 @@ pub const Ui = struct {
     fn take_opener(context: *anyopaque, opener: loop_zig.Opener) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.opener = opener;
-        ui.window_at(0).now.title = .of(opener.title);
+        ui.window_at(.main).now.title = .of(opener.title);
         // A test that wants to be heard says where.
         if (ui.sources.voice) |*voice| {
             if (opener.is_on_desktop or voice.address != null) voice.start();
@@ -378,7 +384,7 @@ pub const Ui = struct {
         const reader = if (ui.reader) |*some| some else return;
         const voice = &ui.sources.voice.?;
         reader.speak(voice, .{
-            .name = if (voice.name.len > 0) voice.name else ui.window_at(0).now.title.slice(),
+            .name = if (voice.name.len > 0) voice.name else ui.window_at(.main).now.title.slice(),
             .active = ui.active,
             .context = ui,
             .see = &see,
@@ -387,9 +393,9 @@ pub const Ui = struct {
 
     /// A window as it is now, also when what changed was not drawn yet: then it is laid out in a
     /// frame that nobody sees, and the next one shows it.
-    fn see(context: *anyopaque, window: u8) ?Seen {
+    fn see(context: *anyopaque, window: WindowIndex) ?Seen {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        const seen = if (ui.windows[window]) |*some| some else return null;
+        const seen = if (ui.windows[window.index()]) |*some| some else return null;
         if (!seen.now.is_shown) return null;
         const frame = &seen.frame;
         if (frame.root == null or frame.tree.root == layout.none) return null;
@@ -456,8 +462,8 @@ pub const Ui = struct {
         for (ui.store.take_window_wishes()) |wish| switch (wish) {
             .open => |open| {
                 const window = open.window;
-                assert(window < windows_max);
-                assert(window > 0);
+                assert(window.index() < windows_max);
+                assert(window != .main);
                 const asked = open.asked;
                 const opener = ui.opener orelse {
                     ui.fill(window, open.root, asked.title);
@@ -488,13 +494,13 @@ pub const Ui = struct {
         };
     }
 
-    fn fill(ui: *Ui, window: u8, root: stdx.Handle, title: []const u8) void {
+    fn fill(ui: *Ui, window: WindowIndex, root: stdx.Handle, title: []const u8) void {
         ui.frame_of(window).set_root(root);
         ui.window_at(window).now.title = .of(title);
     }
 
-    pub fn control(ui: *Ui, window: u8, command: stdx.WindowCommand) void {
-        assert(window < windows_max);
+    pub fn control(ui: *Ui, window: WindowIndex, command: stdx.WindowCommand) void {
+        assert(window.index() < windows_max);
         if (command == .title) {
             ui.window_at(window).now.title = .of(command.title);
             ui.is_news();
@@ -508,14 +514,18 @@ pub const Ui = struct {
         return ui.changed_windows;
     }
 
-    fn closed(context: *anyopaque, window: u8) Reaction {
+    fn closed(context: *anyopaque, window: WindowIndex) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.forget_window(window);
         ui.window_at(window).is_unheard = true;
         return ui.look();
     }
 
-    fn floats(context: *anyopaque, window: u8, written: *[platform.popups_max]loop_zig.Float) u32 {
+    fn floats(
+        context: *anyopaque,
+        window: WindowIndex,
+        written: *[platform.popups_max]loop_zig.Float,
+    ) u32 {
         const ui: *Ui = @ptrCast(@alignCast(context));
         // In the window, where what is painted over them can be seen.
         if (ui.is_inspected(window)) return 0;
@@ -524,7 +534,7 @@ pub const Ui = struct {
         return now.float_count;
     }
 
-    fn pointer_shape(context: *anyopaque, window: u8) stdx.PointerShape {
+    fn pointer_shape(context: *anyopaque, window: WindowIndex) stdx.PointerShape {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const pointed = ui.window_at(window);
         const frame = &pointed.frame;
@@ -548,7 +558,7 @@ pub const Ui = struct {
         return ui.look();
     }
 
-    fn writing(context: *anyopaque, window: u8) ?platform.Writing {
+    fn writing(context: *anyopaque, window: WindowIndex) ?platform.Writing {
         const ui: *Ui = @ptrCast(@alignCast(context));
         const frame = ui.frame_of(window);
         const place = frame.writing_place() orelse return null;
@@ -731,7 +741,7 @@ pub const Ui = struct {
         return true;
     }
 
-    fn is_inspected(ui: *const Ui, window: u8) bool {
+    fn is_inspected(ui: *const Ui, window: WindowIndex) bool {
         return if (ui.inspector) |inspector| inspector.window == window else false;
     }
 
@@ -773,7 +783,7 @@ pub const Ui = struct {
                 }
             },
         }
-        ui.changed_windows = @as(u8, 1) << @intCast(event.window);
+        ui.changed_windows = @as(u8, 1) << @intCast(event.window.index());
         return .changed;
     }
 
@@ -806,7 +816,7 @@ pub const Ui = struct {
 
     /// What is in a window, for who does not see it. Null until its next frame if something in it
     /// is about to change. It lasts until that frame.
-    pub fn read(ui: *Ui, window: u8) ?core.Reading {
+    pub fn read(ui: *Ui, window: WindowIndex) ?core.Reading {
         ui.take_marks();
         return ui.window_at(window).read(&ui.store);
     }
@@ -860,12 +870,12 @@ pub const Ui = struct {
         ui.finger = .{};
         ui.written.forget();
         ui.active = null;
-        ui.focus_window = 0;
-        ui.turn_to(0);
+        ui.focus_window = .main;
+        ui.turn_to(.main);
         ui.aim(null);
-        ui.window_at(0).leave_screen();
+        ui.window_at(.main).leave_screen();
         for (1..windows_max) |window| {
-            if (ui.windows[window] != null) ui.forget_window(@intCast(window));
+            if (ui.windows[window] != null) ui.forget_window(.of(window));
         }
     }
 
@@ -1007,7 +1017,7 @@ pub const Ui = struct {
                 const listener = window.on_files orelse return .same;
                 window.on_files = null;
                 // It may have closed meanwhile.
-                ui.turn_to(if (window.now.is_shown) files.window else 0);
+                ui.turn_to(if (window.now.is_shown) files.window else .main);
                 _ = ui.store.dispatch_told(listener.with(files.answer), files.paths);
             },
             .notice => |notice| if (!ui.is_stopped()) ui.hear_notice(notice),
@@ -1048,7 +1058,7 @@ pub const Ui = struct {
     }
 
     /// Something from another program is over a window, or was let go in it.
-    fn hear_drop(context: *anyopaque, window: u8, news: platform.DropNews) Reaction {
+    fn hear_drop(context: *anyopaque, window: WindowIndex, news: platform.DropNews) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         if (!ui.window_at(window).now.is_shown or ui.is_stopped()) return .same;
         ui.turn_to(window);
@@ -1089,7 +1099,7 @@ pub const Ui = struct {
         ui.control(ui.at, .{ .take_drop = if (target) |new| new.kind else null });
     }
 
-    fn hear(context: *anyopaque, window: u8, outcome: loop_zig.Outcome) Reaction {
+    fn hear(context: *anyopaque, window: WindowIndex, outcome: loop_zig.Outcome) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         // Drawn with nothing new, so what it shows has a number already.
         const drawn = ui.window_at(window);
@@ -1179,7 +1189,7 @@ pub const Ui = struct {
     }
 
     /// Lays out what the app has now, in a frame that nobody sees. False when it is refused.
-    pub fn lay_out(ui: *Ui, window: u8) bool {
+    pub fn lay_out(ui: *Ui, window: WindowIndex) bool {
         ui.take_marks();
         switch (ui.window_at(window).build(&ui.store)) {
             .prepared => |number| assert(ui.frame_of(window).discard(number)),
@@ -1230,7 +1240,7 @@ pub const Ui = struct {
             return ui.look();
         };
         if (ui.is_stopped()) return .same;
-        const listener = ui.listeners[message.channel] orelse return .same;
+        const listener = ui.listeners[message.channel.index()] orelse return .same;
         // What cannot run is counted there.
         _ = ui.store.dispatch_told(listener.with(message.what), message.bytes);
         return ui.look();
@@ -1248,7 +1258,7 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.turn_to(event.window);
         ui.focus_window = event.state.focus_window;
-        const active: ?u8 = if (event.state.focused) event.state.focus_window else null;
+        const active: ?WindowIndex = if (event.state.focused) event.state.focus_window else null;
         if (ui.active != active) ui.is_news();
         ui.active = active;
         ui.store.modifiers = event.state.modifiers;

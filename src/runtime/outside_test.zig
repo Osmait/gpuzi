@@ -49,7 +49,7 @@ const Diary = struct {
             .lost => diary.note(context, "?"),
             .closed => {
                 diary.note(context, ".");
-                diary.data.channels.open(0, "again", .lines);
+                diary.data.channels.open(.of(0), "again", .lines);
             },
         }
     }
@@ -102,7 +102,7 @@ pub const Desk = struct {
         const data: @FieldType(Diary, "data") = .{ .channels = &desk.ui.sources.channels };
         desk.diary = try desk.ui.store.create(Diary, .{ .data = data });
         desk.ui.show(desk.diary);
-        desk.ui.listen(0, desk.diary.on(.hear));
+        desk.ui.listen(.of(0), desk.diary.on(.hear));
         desk.ui.hear_time(desk.diary.on(.tell_time));
     }
 
@@ -126,7 +126,7 @@ fn at(time_ns: u64, event: ?platform.Event) platform.Moment {
 }
 
 fn message(what: platform.ChannelNews, bytes: []const u8) platform.Event {
-    return .{ .message = .{ .channel = 0, .what = what, .bytes = bytes } };
+    return .{ .message = .{ .channel = .of(0), .what = what, .bytes = bytes } };
 }
 
 test "outside: timers run at their own time, in order with the clicks" {
@@ -188,9 +188,9 @@ test "outside: lines arrive in order with the rest, and nothing after the end" {
     try desk.init();
     defer desk.deinit();
     const channels = &desk.ui.sources.channels;
-    channels.open(0, "first", .lines);
-    channels.send(0, "hello");
-    try expect_strings("hello", channels.sent(0));
+    channels.open(.of(0), "first", .lines);
+    channels.send(.of(0), "hello");
+    try expect_strings("hello", channels.sent(.of(0)));
     try desk.app.run(desk.ui.view(), &.{
         at(1, message(.line, "ab")), at(1, .{ .time_of_day = 60 }),
         at(2, message(.line, "")),   at(2, message(.lost, "")),
@@ -198,12 +198,12 @@ test "outside: lines arrive in order with the rest, and nothing after the end" {
         at(4, message(.line, "ef")), at(4, .{ .time_of_day = 120 }),
     });
     try desk.expect_notes("abm?cd.efM");
-    try expect(channels.is_open(0));
-    try expect_strings("", channels.sent(0));
+    try expect(channels.is_open(.of(0)));
+    try expect_strings("", channels.sent(.of(0)));
     // Nobody opened the second one.
     try desk.app.run(desk.ui.view(), &.{
-        at(5, .{ .message = .{ .channel = 1, .what = .line, .bytes = "no" } }),
-        at(5, .{ .message = .{ .channel = 2, .what = .line, .bytes = "no" } }),
+        at(5, .{ .message = .{ .channel = .of(1), .what = .line, .bytes = "no" } }),
+        at(5, .{ .message = .{ .channel = .of(2), .what = .line, .bytes = "no" } }),
     });
     try desk.expect_notes("abm?cd.efM");
 }
@@ -213,8 +213,8 @@ test "outside: closing a channel tells its end, also in a script" {
     try desk.init();
     defer desk.deinit();
     const channels = &desk.ui.sources.channels;
-    channels.open(0, "first", .lines);
-    channels.close(0);
+    channels.open(.of(0), "first", .lines);
+    channels.close(.of(0));
     const quiet: [3]platform.Moment = @splat(at(1, null));
     try desk.app.run(desk.ui.view(), &quiet);
     try desk.expect_notes(".");
@@ -227,7 +227,7 @@ test "outside: the same script gives the same, also when the app starts again" {
         try desk.init();
         defer desk.deinit();
         _ = try desk.ui.store.timers.every(desk.diary.on(.tick), 7);
-        desk.ui.sources.channels.open(0, "first", .lines);
+        desk.ui.sources.channels.open(.of(0), "first", .lines);
         for (0..2) |run| {
             const base: u64 = 30 * run;
             try desk.app.run(desk.ui.view(), &.{

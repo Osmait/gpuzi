@@ -75,7 +75,7 @@ const Case = struct {
     /// How far it went to the right and down, in whole numbers.
     fn expect(case: *Case, across: f64, down: f64) !void {
         const id: core.ElementId = .{ .view = case.page.handle, .key = list_key };
-        const entry = case.ui.frame_of(0).tree.scrolls.find(id).?;
+        const entry = case.ui.frame_of(.main).tree.scrolls.find(id).?;
         try expect_equal(across, @round(entry.across.offset));
         try expect_equal(down, @round(entry.down.offset));
     }
@@ -122,7 +122,7 @@ test "bars: a wheel with shift goes sideways, and a bar is dragged without a cli
     });
     try case.expect(300, 150);
     try expect_equal(0, case.ui.store.read(case.page).?.state.clicks);
-    try expect_equal(null, case.ui.frame_of(0).focus.current);
+    try expect_equal(null, case.ui.frame_of(.main).focus.current);
     // Beside the bars it is what is inside.
     const inside: platform.Input = .{ .pointer_entered = at(50, 50) };
     try case.run(&.{ inside, .{ .button_pressed = .left }, .{ .button_released = .left } });

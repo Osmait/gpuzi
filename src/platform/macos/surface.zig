@@ -24,6 +24,7 @@ const cf = @import("core_foundation.zig");
 const input_method = @import("input_method.zig");
 const keys = @import("keys.zig");
 const now_ns = @import("../clock.zig").now_ns;
+const WindowIndex = stdx.WindowIndex;
 const objc = stdx.objc;
 const send = objc.send;
 const assert = stdx.assert;
@@ -56,7 +57,7 @@ const tracking: usize = 0x01 | 0x02 | 0x04 | 0x40 | 0x200 | 0x400;
 
 pub const Surface = struct {
     owner: *MacWindow,
-    index: u8,
+    index: WindowIndex,
     object: Id = null,
     view: Id = null,
     layer: Id = null,
@@ -88,7 +89,7 @@ pub const Surface = struct {
     pub fn init(
         surface: *Surface,
         owner: *MacWindow,
-        index: u8,
+        index: WindowIndex,
         options: MacWindow.WindowOptions,
     ) error{WindowRefused}!void {
         assert(options.size.width > 0 and options.size.width <= Geometry.side_max);

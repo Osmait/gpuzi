@@ -35,11 +35,11 @@ pub const ReplayWindow = struct {
         window.queue.push(window.turns.time_last_ns, .close_requested);
     }
 
-    pub fn prepare_commit(window: *ReplayWindow, _: u8, _: platform.Size) !void {
+    pub fn prepare_commit(window: *ReplayWindow, _: stdx.WindowIndex, _: platform.Size) !void {
         window.commit_count += 1;
     }
 
-    pub fn commit(_: *ReplayWindow, _: u8) void {}
+    pub fn commit(_: *ReplayWindow, _: stdx.WindowIndex) void {}
 
     /// What the input method answered is in the recording too.
     pub fn tell_writing(_: *ReplayWindow, _: ?platform.Writing) void {}

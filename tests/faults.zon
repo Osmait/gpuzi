@@ -2310,7 +2310,7 @@
         .layer = "platform",
         .file = "event.zig",
         .find = ".button_pressed, .button_released, .scrolled => state.pointer_window,",
-        .replace = ".button_pressed, .button_released, .scrolled => 0,",
+        .replace = ".button_pressed, .button_released, .scrolled => .main,",
         .system = "queue",
         .failure = "error: ToldWrong",
     },

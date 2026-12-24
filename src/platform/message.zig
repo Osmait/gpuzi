@@ -9,6 +9,20 @@ const assert = stdx.assert;
 /// More conversations at the same time than this is not what an app of 0.1 needs.
 pub const channels_max = 4;
 
+/// Which channel of the app, in the order of `sources.channels`. It is a type of its own so that
+/// a window, or anything else that is counted, cannot take its place (ADR 0096).
+pub const ChannelIndex = enum(u8) {
+    _,
+
+    pub fn of(number: usize) ChannelIndex {
+        return @fromBackingInt(@intCast(number));
+    }
+
+    pub fn index(channel: ChannelIndex) u8 {
+        return @backingInt(channel);
+    }
+};
+
 pub const ChannelNews = enum(u8) {
     /// Without the end of the line. Any byte may be in it.
     line,
@@ -19,7 +33,7 @@ pub const ChannelNews = enum(u8) {
 };
 
 pub const Message = struct {
-    channel: u8,
+    channel: ChannelIndex,
     what: ChannelNews,
     /// Good until the event is handled.
     bytes: []const u8 = "",
@@ -99,7 +113,12 @@ pub const LineBuffer = struct {
     }
 
     /// Tells as much as the queue takes.
-    pub fn deliver(buffer: *LineBuffer, channel: u8, time_ns: u64, queue: *EventQueue) void {
+    pub fn deliver(
+        buffer: *LineBuffer,
+        channel: ChannelIndex,
+        time_ns: u64,
+        queue: *EventQueue,
+    ) void {
         buffer.is_behind = false;
         if (buffer.stage == .over) return;
         // Ends because each turn gives out a line or stops.
@@ -176,7 +195,7 @@ fn expect_heard(framing: Framing, text: []const u8, piece: u32, expected: []cons
         if (size > 0) buffer.fill(size) else if (buffer.stage == .open and rest.len == 0) {
             buffer.end(.finished);
         }
-        buffer.deliver(0, 0, &queue);
+        buffer.deliver(.of(0), 0, &queue);
         while (queue.pop()) |entry| {
             const message = entry.event.message;
             const bytes = switch (message.what) {
@@ -229,7 +248,7 @@ test "message: an answer that breaks is not told, and the lines before the break
         @memcpy(buffer.room(0)[0..3], "a\nb");
         buffer.fill(3);
         buffer.end(.broken);
-        buffer.deliver(0, 0, &queue);
+        buffer.deliver(.of(0), 0, &queue);
         if (framing == .lines) {
             try std.testing.expectEqualStrings("a", queue.pop().?.event.message.bytes);
         }
@@ -250,12 +269,12 @@ test "message: what does not fit in the queue waits, and nothing is lost" {
     buffer.fill(text.len);
     buffer.end(.finished);
     for (0..10) |number| {
-        buffer.deliver(0, 0, &queue);
+        buffer.deliver(.of(0), 0, &queue);
         const message = queue.pop().?.event.message;
         try std.testing.expectEqual(.line, message.what);
         try std.testing.expectEqual('0' + number, message.bytes[0]);
     }
-    buffer.deliver(0, 0, &queue);
+    buffer.deliver(.of(0), 0, &queue);
     try std.testing.expectEqual(.closed, queue.pop().?.event.message.what);
     try std.testing.expectEqual(null, queue.pop());
 }

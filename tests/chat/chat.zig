@@ -72,7 +72,7 @@ fn key_of(number: i64) u64 {
 /// Where a message is seen, or null.
 fn place_of(stage: *Stage, number: i64) ?f32 {
     const id: gpuzi.ElementId = .{ .view = stage.root.view(), .key = key_of(number) };
-    return (stage.ui.inner.frame_of(0).bounds(id) orelse return null).y;
+    return (stage.ui.inner.frame_of(.main).bounds(id) orelse return null).y;
 }
 
 fn is_seen(stage: *Stage, number: i64) bool {

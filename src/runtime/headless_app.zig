@@ -18,6 +18,7 @@ const ReplayWindow = @import("replay_window.zig").ReplayWindow;
 const View = @import("loop.zig").View;
 const Wish = @import("loop.zig").Wish;
 const to_pixels = @import("loop.zig").to_pixels;
+const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 const windows_max = platform.windows_max;
@@ -55,8 +56,8 @@ pub const HeadlessApp = struct {
     /// The last window that was brought to the front, with the word of the desktop.
     raised: ?Raised = null,
 
-    pub const Asked = struct { window: u8, what: stdx.WindowCommand };
-    pub const Raised = struct { window: u8, word: [:0]const u8 };
+    pub const Asked = struct { window: WindowIndex, what: stdx.WindowCommand };
+    pub const Raised = struct { window: WindowIndex, word: [:0]const u8 };
     const commands_max = 16;
 
     pub const Options = struct {
@@ -129,11 +130,15 @@ pub const HeadlessApp = struct {
             /// The size of each window before it was as large as the screen.
             free: [windows_max]?platform.Size = @splat(null),
 
-            fn open(context: *anyopaque, which: u8, options: WindowOptions) OpenError!void {
+            fn open(
+                context: *anyopaque,
+                which: WindowIndex,
+                options: WindowOptions,
+            ) OpenError!void {
                 const driver: *Self = @ptrCast(@alignCast(context));
                 const app = driver.app;
-                if (which == 0 or which >= windows_max) return error.OpenFailed;
-                const other = &(app.others[which - 1] orelse return error.OpenFailed);
+                if (which == .main or which.index() >= windows_max) return error.OpenFailed;
+                const other = &(app.others[which.index() - 1] orelse return error.OpenFailed);
                 if (other.is_open) return error.WindowOpen;
                 other.is_open = true;
                 other.geometry = app.geometry;
@@ -148,23 +153,23 @@ pub const HeadlessApp = struct {
                 });
             }
 
-            fn close(context: *anyopaque, which: u8) void {
+            fn close(context: *anyopaque, which: WindowIndex) void {
                 const driver: *Self = @ptrCast(@alignCast(context));
                 if (driver.loop.is_open(which)) driver.loop.close(which);
             }
 
             /// There is nobody else to say it to.
-            fn name(_: *anyopaque, _: u8) []const u8 {
+            fn name(_: *anyopaque, _: WindowIndex) []const u8 {
                 return "";
             }
 
-            fn raise(context: *anyopaque, which: u8, word: [:0]const u8) void {
+            fn raise(context: *anyopaque, which: WindowIndex, word: [:0]const u8) void {
                 const driver: *Self = @ptrCast(@alignCast(context));
                 driver.app.raised = .{ .window = which, .word = word };
             }
 
             /// As a desktop that does everything that it is asked for.
-            fn control(context: *anyopaque, which: u8, command: stdx.WindowCommand) void {
+            fn control(context: *anyopaque, which: WindowIndex, command: stdx.WindowCommand) void {
                 const driver: *Self = @ptrCast(@alignCast(context));
                 const app = driver.app;
                 if (app.command_count < commands_max) {
@@ -179,7 +184,7 @@ pub const HeadlessApp = struct {
                 }
                 // What the desktop did is in the recording.
                 if (Window == ReplayWindow) return;
-                const part = &(driver.loop.parts[which] orelse return);
+                const part = &(driver.loop.parts[which.index()] orelse return);
                 const now_ns = driver.loop.now_ns;
                 var geometry = part.geometry;
                 switch (command) {
@@ -190,17 +195,17 @@ pub const HeadlessApp = struct {
                 }
                 const state = &geometry.state;
                 const is_large = state.is_maximized or state.is_full_screen;
-                const free = driver.free[which] orelse geometry.size;
-                driver.free[which] = if (is_large) free else null;
+                const free = driver.free[which.index()] orelse geometry.size;
+                driver.free[which.index()] = if (is_large) free else null;
                 geometry.size = if (is_large) app.screen else free;
                 state.has_own_edges = !state.has_title_bar and !is_large;
                 app.queue.push_in(now_ns, which, .{ .geometry = geometry });
             }
 
             /// Its target stays, for when it opens again.
-            fn closed(context: *anyopaque, which: u8) void {
+            fn closed(context: *anyopaque, which: WindowIndex) void {
                 const driver: *Self = @ptrCast(@alignCast(context));
-                driver.app.others[which - 1].?.is_open = false;
+                driver.app.others[which.index() - 1].?.is_open = false;
             }
         };
     }
@@ -291,7 +296,7 @@ pub const HeadlessApp = struct {
         for (app.others, 1..) |other, index| {
             const some = other orelse continue;
             if (!some.is_open) continue;
-            app.queue.push_in(0, @intCast(index), .{ .geometry = some.geometry });
+            app.queue.push_in(0, .of(index), .{ .geometry = some.geometry });
         }
         try app.drive(view, &window);
         app.writing = window.writing;
@@ -331,7 +336,7 @@ pub const HeadlessApp = struct {
         });
         for (&app.others, 1..) |*other, index| if (other.*) |*some| {
             if (!some.is_open) continue;
-            loop.open(@intCast(index), some.part());
+            loop.open(.of(index), some.part());
         };
         var driver: Driver(Window) = .{ .app = app, .loop = &loop };
         loop.closer = .{ .context = &driver, .close = &Driver(Window).closed };
@@ -359,9 +364,9 @@ pub const HeadlessApp = struct {
     }
 
     /// The same for another window.
-    pub fn shown_in(app: *const HeadlessApp, window: u8) []const scene.Primitive {
-        if (window == 0) return app.shown();
-        return app.others[window - 1].?.target.items();
+    pub fn shown_in(app: *const HeadlessApp, window: WindowIndex) []const scene.Primitive {
+        if (window == .main) return app.shown();
+        return app.others[window.index() - 1].?.target.items();
     }
 };
 

@@ -7,6 +7,7 @@ const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
 const stdx = @import("stdx");
+const ChannelIndex = platform.ChannelIndex;
 const assert = stdx.assert;
 
 /// What a library says of itself. Its layout is the one of C, so that two programs that agree on
@@ -44,7 +45,7 @@ pub fn export_code(comptime entities: []const core.Kind) void {
 pub const Reload = struct {
     path: []const u8,
     /// In the channels of the app, after its own.
-    channel: u8,
+    channel: ChannelIndex,
     watch: ?platform.FileWatch = null,
     /// How many times other code took the place of the one that ran.
     count: u32 = 0,
@@ -76,7 +77,7 @@ pub const Reload = struct {
 
     pub const line_max = 64;
 
-    pub fn init(options: Options, channel: u8) Reload {
+    pub fn init(options: Options, channel: ChannelIndex) Reload {
         return .{ .path = options.path, .channel = channel };
     }
 

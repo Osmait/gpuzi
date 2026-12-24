@@ -13,6 +13,7 @@ const Reader = @import("bus/reader.zig").Reader;
 const Writer = @import("bus/writer.zig").Writer;
 const session_address = @import("bus/address.zig").session_address;
 const windows_max = @import("event.zig").windows_max;
+const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 pub const notices_max = 16;
@@ -34,7 +35,7 @@ const owner_changed = "type='signal',sender='" ++ bus_name ++ "',interface='" ++
 /// One thing that the app hears. Its bytes stay until the same window asks for files again.
 pub const DesktopNews = union(enum(u8)) {
     color_scheme: stdx.ColorScheme,
-    files: struct { window: u8, answer: stdx.FilesAnswer, paths: []const u8 = "" },
+    files: struct { window: WindowIndex, answer: stdx.FilesAnswer, paths: []const u8 = "" },
     notice: stdx.NoticeNews,
 };
 
@@ -200,11 +201,11 @@ pub const Desktop = struct {
     /// there is nobody to show it. `parent` is how the desktop calls the window, or empty.
     pub fn choose_files(
         desktop: *Desktop,
-        window: u8,
+        window: WindowIndex,
         parent: []const u8,
         asked: stdx.FilesAsked,
     ) bool {
-        const dialog = &desktop.dialogs[window];
+        const dialog = &desktop.dialogs[window.index()];
         assert(dialog.paths.len > 0);
         if (dialog.state != .idle) return false;
         dialog.size = 0;
@@ -223,8 +224,8 @@ pub const Desktop = struct {
 
     /// The window is gone, and another one may take its place. Its dialog closes too, and whoever
     /// asked hears that nothing was chosen.
-    pub fn forget(desktop: *Desktop, window: u8) void {
-        const dialog = &desktop.dialogs[window];
+    pub fn forget(desktop: *Desktop, window: WindowIndex) void {
+        const dialog = &desktop.dialogs[window.index()];
         switch (dialog.state) {
             .idle, .answered => {},
             .asked => dialog.serial_unwanted = dialog.serial,
@@ -618,7 +619,7 @@ pub const Desktop = struct {
         for (&desktop.dialogs, 0..) |*dialog, window| {
             if (dialog.state != .answered) continue;
             return .{ .files = .{
-                .window = @intCast(window),
+                .window = .of(window),
                 .answer = dialog.answer,
                 .paths = if (dialog.answer == .chosen) dialog.paths[0..dialog.size] else "",
             } };
@@ -647,8 +648,8 @@ pub const Desktop = struct {
                 if (desktop.scheme == scheme) desktop.scheme_is_news = false;
             },
             .files => |files| {
-                if (files.window >= windows_max) return false;
-                const dialog = &desktop.dialogs[files.window];
+                if (files.window.index() >= windows_max) return false;
+                const dialog = &desktop.dialogs[files.window.index()];
                 if (dialog.state == .idle) return false;
                 dialog.state = .idle;
             },
@@ -662,8 +663,8 @@ pub const Desktop = struct {
     }
 
     /// Whether this window waits for files.
-    pub fn is_choosing(desktop: *const Desktop, window: u8) bool {
-        return desktop.dialogs[window].state != .idle;
+    pub fn is_choosing(desktop: *const Desktop, window: WindowIndex) bool {
+        return desktop.dialogs[window.index()].state != .idle;
     }
 };
 

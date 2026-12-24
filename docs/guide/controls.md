@@ -305,4 +305,5 @@ pub fn dismiss(page: *Page, context: *Context) void {
 ```
 
 There is no dialog that stops the rest of the window. A second window is another way:
-[windows.zig](../../examples/windows.zig) opens one with `context.open_window`.
+[windows.zig](../../examples/windows.zig) opens one with `context.open_window(.of(1), …)`. A `gpuzi.WindowIndex`
+says which one it is, and `.main` is the first.
