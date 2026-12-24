@@ -1230,7 +1230,8 @@ pub const Ui = struct {
             .text_written => |piece| if (ui.written.add(&piece)) |text| {
                 _ = ui.write(text, .input_method);
             },
-            .key_pressed, .key_repeated => |press| ui.press_key(press),
+            .key_pressed => |press| ui.press_key(press, .first),
+            .key_repeated => |press| ui.press_key(press, .held),
             .scrolled => |distance| if (event.state.pointer) |point| {
                 // As everywhere: a wheel that only goes up and down goes sideways with shift.
                 const is_turned = event.state.modifiers.shift and distance.x == 0;
@@ -1262,7 +1263,7 @@ pub const Ui = struct {
     }
 
     /// Shortcuts go first, then what every window does, and what is left is writing (ADR 0020).
-    fn press_key(ui: *Ui, press: platform.KeyPress) void {
+    fn press_key(ui: *Ui, press: platform.KeyPress, time: enum { first, held }) void {
         if (press.stroke) |stroke| {
             // The app may give other keys to the fields, or use theirs for something else.
             const lists = [_][]const core.Shortcut{
@@ -1284,6 +1285,8 @@ pub const Ui = struct {
             }
         }
         if (ui.write(press.text.slice(), .key)) return;
+        // Holding it is one click, or what it runs would run again and again.
+        if (time == .held) return;
         const stroke = press.stroke orelse return;
         // As a click on what has the focus. If it writes, these are letters like any other.
         const space: stdx.Symbol = .of(' ');

@@ -173,6 +173,19 @@ const Case = struct {
         try case.app.run(case.ui.view(), script[0 .. 6 + 3 * events.len]);
     }
 
+    /// A key that is not let go between its press and what comes after it.
+    fn hold(case: *Case, press: platform.Input, after: []const platform.Input) !void {
+        var script: [8]platform.Moment = undefined;
+        const start_ns = case.app.queue.time_last_ns + std.time.ns_per_s;
+        for (&script, 1..) |*moment, number| {
+            moment.* = .{ .time_ns = start_ns + number * std.time.ns_per_ms };
+        }
+        script[1].event = .{ .input = .focus_gained };
+        script[2].event = .{ .input = press };
+        for (after, script[3..][0..after.len]) |input, *moment| moment.event = .{ .input = input };
+        try case.app.run(case.ui.view(), &script);
+    }
+
     /// Moves there, presses and lets go.
     fn click(case: *Case, x: f32, y: f32) !void {
         try case.run(&.{
@@ -325,6 +338,24 @@ test "controls: a slider moves by steps with keys, and follows the mouse while i
         .{ .pointer_moved = .{ .x = 10, .y = y } },
     });
     try expect_equal(100, case.ui.store.read(slider).?.state.value);
+}
+
+test "controls: a key that is held presses once, and goes on moving" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const release: platform.Input = .{ .key_released = key("space").key_pressed.key };
+    try case.run(&.{ key("tab"), key("tab") });
+    for ([_]platform.Input{ key("space"), key("enter") }, 1..) |press, times| {
+        const again: platform.Input = .{ .key_repeated = press.key_pressed };
+        try case.hold(press, &.{ again, again, release });
+        try case.expect(.{ .pressed = 0, .check_box = times == 1, .changed = @intCast(times) });
+    }
+    // What moves goes on: from 50, by 5 each time.
+    try case.run(&.{ key("tab"), key("tab"), key("tab") });
+    const right: platform.Input = .{ .key_repeated = key("right").key_pressed };
+    try case.hold(key("right"), &.{ right, right, release });
+    const slider = case.page_state().slider;
+    try expect_equal(65, case.ui.store.read(slider).?.state.value);
 }
 
 /// Where the select and its list are: the select is under the slider, 22 tall, and the list opens
