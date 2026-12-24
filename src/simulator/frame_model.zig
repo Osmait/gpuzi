@@ -532,7 +532,7 @@ const paints = [_]core.Paint{
 
 const paints_spread = [_]core.Paint{
     .{ .shadow_spread = 1.5 },
-    .{ .shadow_spread = -2.25, .corners = .{ .top_left = 4 } },
+    .{ .shadow_spread = -2.25, .corners = .{ .top_left = 4 }, .fit = .cover },
 };
 
 fn told_text(handler: core.Handler) core.HandlerOf(core.Typed) {
@@ -1126,6 +1126,7 @@ pub const Picture = struct {
         if (width == 0 or height == 0) return;
         // The top left corner is the only one that some element has by itself.
         const said = if (element.paint) |its| its.corners else null;
+        const fit = if (element.paint) |its| its.fit else .fill;
         const others = if (said == null) element.radius else 0;
         const first = if (said) |each| each.top_left else element.radius;
         const most = @min(bounds[2], bounds[3]) / 2;
@@ -1141,7 +1142,7 @@ pub const Picture = struct {
                 @max(0, @min(others, most) - @max(left, padding.bottom)),
             },
             .color = faded(.{ .red = 255, .green = 255, .blue = 255, .alpha = 255 }, opacity),
-            .border_color = .transparent,
+            .border_color = .{ .red = @backingInt(fit), .green = 0, .blue = 0, .alpha = 0 },
             .kind = .named_image,
             .name = @backingInt(image),
         });

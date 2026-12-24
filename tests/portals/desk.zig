@@ -111,6 +111,12 @@ pub const Desk = struct {
             desk.line_size = 0;
             const parent = try body.string();
             try desk.note("OpenURI |{s}| {s} |", .{ parent, try body.string() });
+        } else if (std.mem.eql(u8, head.interface, portal ++ "OpenURI")) {
+            desk.line_size = 0;
+            const parent = try body.string();
+            // Which one it is only its number, and the files come apart from the bytes.
+            try std.testing.expectEqualStrings("h", body.next_type().?);
+            try desk.note("{s} |{s}| {d} |", .{ head.member, parent, head.files });
         } else if (message.is_call(portal ++ "Request", "Close")) {
             desk.closed_dialog_size = @intCast(head.path.len);
             @memcpy(desk.closed_dialog[0..head.path.len], head.path);

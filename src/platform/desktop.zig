@@ -14,6 +14,7 @@ const Writer = @import("bus/writer.zig").Writer;
 const session_address = @import("bus/address.zig").session_address;
 const windows_max = @import("event.zig").windows_max;
 const WindowIndex = stdx.WindowIndex;
+const system = @import("system.zig");
 const assert = stdx.assert;
 
 pub const notices_max = 16;
@@ -304,6 +305,43 @@ pub const Desktop = struct {
         var draft = desktop.call_portal("org.freedesktop.portal.OpenURI", "OpenURI", "ssa{sv}");
         draft.values.string(parent);
         draft.values.string(link);
+        draft.values.close_array(draft.values.open_array("{sv}"));
+        _ = draft.send() catch return;
+    }
+
+    /// In the program that the person opens such files with. Nobody says whether it worked.
+    pub fn open_file(desktop: *Desktop, parent: []const u8, path: []const u8) void {
+        desktop.send_file("OpenFile", parent, path);
+    }
+
+    /// In whatever shows the folders of the person, with the file chosen there.
+    pub fn show_in_folder(desktop: *Desktop, parent: []const u8, path: []const u8) void {
+        desktop.send_file("OpenDirectory", parent, path);
+    }
+
+    fn send_file(
+        desktop: *Desktop,
+        member: []const u8,
+        parent: []const u8,
+        path: []const u8,
+    ) void {
+        if (desktop.is_scripted) return;
+        // The desktop takes the file itself and not its name, so that it is the one that the app
+        // sees. One that is not there is opened by nobody.
+        const file = system.open_to_read(path) orelse return;
+        const interface = "org.freedesktop.portal.OpenURI";
+        var draft = desktop.bus.start(.{
+            .kind = .call,
+            .destination = portal,
+            .path = portal_path,
+            .interface = interface,
+            .member = member,
+            .signature = "sha{sv}",
+            .files = 1,
+        });
+        draft.file = file;
+        draft.values.string(parent);
+        draft.values.file();
         draft.values.close_array(draft.values.open_array("{sv}"));
         _ = draft.send() catch return;
     }

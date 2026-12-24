@@ -5,7 +5,7 @@ const gpuzi = @import("gpuzi");
 
 const theme: gpuzi.Theme = .{};
 
-const Wish = enum { open, link, notice, copy, paste };
+const Wish = enum { open, show, link, notice, copy, paste };
 
 const Page = struct {
     const Context = gpuzi.Context(Page);
@@ -24,6 +24,7 @@ const Page = struct {
                 .title = "Open a picture",
                 .filters = &.{.{ .name = "Pictures", .patterns = &.{ "*.png", "*.jpg" } }},
             }, context.on(.answered)),
+            .show => context.open_file(page.text()),
             .link => context.open_link("https://example.org/"),
             .notice => _ = context.show_notice(.{ .title = "It is done" }, context.on(.noticed)),
             .copy => context.copy(page.text()),
@@ -62,7 +63,7 @@ const Page = struct {
     pub fn describe(page: *const Page, context: *const Context, builder: *gpuzi.Builder) !void {
         try builder.open(.{ .style = .{ .padding = .all(24), .gap = 12, .align_items = .start } });
         const labels = [_][]const u8{
-            "Open a file", "Open a link", "Show a notice", "Copy", "Paste",
+            "Open a file", "Show it", "Open a link", "Show a notice", "Copy", "Paste",
         };
         for (std.enums.values(Wish), labels) |wish, label| {
             try builder.leaf(.{

@@ -40,7 +40,7 @@ pub fn are_right(element: *const Element) bool {
 }
 
 fn is_right_paint(paint: *const Paint) bool {
-    comptime expect_fields(Paint, 6);
+    comptime expect_fields(Paint, 8);
     if (!is_distance(paint.shadow_spread)) return false;
     if (paint.gradient) |gradient| if (!std.math.isFinite(gradient.angle)) return false;
     if (paint.corners) |corners| {

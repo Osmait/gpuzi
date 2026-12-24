@@ -57,7 +57,7 @@ pub const Listener = struct {
             if (size == greeting.len) return error.NoGreeting;
             if (std.c.recv(socket, greeting[size..].ptr, 1, 0) != 1) return error.NoGreeting;
         }
-        const ok = "OK 0123456789abcdef0123456789abcdef\r\n";
+        const ok = "OK 0123456789abcdef0123456789abcdef\r\nAGREE_UNIX_FD\r\n";
         if (std.c.send(socket, ok, ok.len, 0) != ok.len) return error.NoGreeting;
         bus.descriptor = socket;
         bus.state = .open;

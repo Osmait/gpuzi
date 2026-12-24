@@ -92,6 +92,58 @@ test "images: one is drawn as a picture at the size of the screen, on whole pixe
     try expect_equal(15, picture.parameters[3]);
 }
 
+const Fitted = struct {
+    const Context = core.Context(Fitted);
+
+    state: struct { image: core.Image, paint: core.Paint },
+
+    pub fn describe(it: *const Fitted, _: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .align_items = .start } });
+        try builder.leaf(.{
+            .style = .{ .width = .{ .points = 20 }, .height = .{ .points = 20 } },
+            .image = it.state.image,
+            .paint = &it.state.paint,
+        });
+        builder.close();
+    }
+};
+
+test "images: one in a box of another shape is stretched, whole, or cut on two of its sides" {
+    const allocator = std.testing.allocator;
+    // Four columns, each one of another red.
+    var pixels: [4 * 4]u8 = undefined;
+    for (0..4) |index| pixels[index * 4 ..][0..4].* = .{ @intCast(60 * index), 0, 0, 255 };
+    for ([_]struct { fit: scene.ImageFit, bounds: [4]f32, reds: [2]u8 }{
+        .{ .fit = .fill, .bounds = .{ 0, 0, 20, 20 }, .reds = .{ 0, 180 } },
+        .{ .fit = .contain, .bounds = .{ 0, 8, 20, 5 }, .reds = .{ 0, 180 } },
+        // Of the 80 pixels that all of it would take, the 20 in the middle.
+        .{ .fit = .cover, .bounds = .{ 0, 0, 20, 20 }, .reds = .{ 62, 118 } },
+    }) |case| {
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Fitted, 1)},
+            .fonts = null,
+            .images = .{ .count_max = 1, .pixels_bytes_max = 64, .file_bytes_max = 64 },
+        });
+        defer ui.deinit(allocator);
+        const image = try ui.images.load_rgba(&pixels, 4, 1);
+        ui.show(try ui.store.create(Fitted, .{ .state = .{
+            .image = image,
+            .paint = .{ .fit = case.fit },
+        } }));
+        var app: HeadlessApp = try .init(allocator, .{
+            .size = .{ .width = 40, .height = 40 },
+            .primitives_max = 16,
+        });
+        defer app.deinit(allocator);
+        try app.run(ui.view(), &.{.{ .time_ns = 1 }});
+        try expect_equal(1, app.target.count);
+        try expect_equal(case.bounds, app.target.primitives[0].bounds);
+        const drawn = ui.images.drawn[0 .. 20 * 4 * 4];
+        try std.testing.expectApproxEqAbs(@as(f32, case.reds[0]), @as(f32, drawn[0]), 1);
+        try std.testing.expectApproxEqAbs(@as(f32, case.reds[1]), @as(f32, drawn[19 * 4]), 1);
+    }
+}
+
 test "images: a wrong file or one too many is an error, and what was kept stays" {
     const allocator = std.testing.allocator;
     var ui: Ui = try .init(allocator, .{

@@ -64,6 +64,11 @@ pub const Writer = struct {
         writer.number(u8, 0);
     }
 
+    /// The first of the files that go with the message, which are not in its bytes.
+    pub fn file(writer: *Writer) void {
+        writer.number(u32, 0);
+    }
+
     pub fn path(writer: *Writer, bytes: []const u8) void {
         assert(is_path(bytes));
         writer.string(bytes);

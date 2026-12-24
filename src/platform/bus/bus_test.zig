@@ -30,7 +30,7 @@ const Case = struct {
         errdefer case.deinit();
         var room: [1024]u8 = undefined;
         _ = try case.heard(&room);
-        try case.say("OK 0123456789abcdef0123456789abcdef\r\n");
+        try case.say("OK 0123456789abcdef0123456789abcdef\r\nAGREE_UNIX_FD\r\n");
         var values: [256]u8 = undefined;
         try case.say(write(&values, .{
             .kind = .reply,
@@ -87,7 +87,7 @@ test "bus: the greeting, and a call byte for byte" {
     const greeting = try case.heard(&room);
     try expect_equal(0, greeting[0]);
     try expect(std.mem.startsWith(u8, greeting[1..], "AUTH EXTERNAL 3"));
-    const end = std.mem.find(u8, greeting, "\r\nBEGIN\r\n").?;
+    const end = std.mem.find(u8, greeting, "\r\nNEGOTIATE_UNIX_FD\r\nBEGIN\r\n").?;
     // As the specification writes it, not as our own reader would like it.
     const hello = "l\x01\x00\x01" ++ "\x00\x00\x00\x00" ++ "\x01\x00\x00\x00" ++
         "\x6d\x00\x00\x00" ++
@@ -95,7 +95,7 @@ test "bus: the greeting, and a call byte for byte" {
         "\x02\x01s\x00\x14\x00\x00\x00org.freedesktop.DBus\x00\x00\x00\x00" ++
         "\x03\x01s\x00\x05\x00\x00\x00Hello\x00\x00\x00" ++
         "\x06\x01s\x00\x14\x00\x00\x00org.freedesktop.DBus\x00\x00\x00\x00";
-    try std.testing.expectEqualSlices(u8, hello, greeting[end + 9 ..]);
+    try std.testing.expectEqualSlices(u8, hello, greeting[end + 28 ..]);
 }
 
 test "bus: one that does not want us is left" {
@@ -107,6 +107,103 @@ test "bus: one that does not want us is left" {
     try expect_equal(.closed, case.bus.state);
     // The app does not have to know.
     try std.testing.expectError(error.NotSent, case.bus.listen("type='signal'"));
+}
+
+const call_with_file: envelope.Head = .{
+    .kind = .call,
+    .path = "/a",
+    .member = "Open",
+    .signature = "h",
+    .files = 1,
+};
+
+/// A file with one byte in it, and sends it.
+fn send_file(bus: *Bus, byte: u8) error{ NotSent, NoFile }!void {
+    var ends: [2]std.c.fd_t = undefined;
+    if (!system.open_socket_pair(&ends, .fail)) return error.NoFile;
+    defer _ = std.c.close(ends[1]);
+    if (std.c.send(ends[1], &.{byte}, 1, 0) != 1) return error.NoFile;
+    var draft = bus.start(call_with_file);
+    draft.file = ends[0];
+    draft.values.file();
+    _ = try draft.send();
+}
+
+/// What came with some bytes. Null when no file did.
+fn heard_file(case: *Case, room: []u8) !struct { []const u8, ?u8 } {
+    var control: [64]u8 align(@alignOf(usize)) = undefined;
+    var part: [1]std.posix.iovec = .{.{ .base = room.ptr, .len = room.len }};
+    var message = std.mem.zeroes(std.c.msghdr);
+    message.iov = &part;
+    message.iovlen = 1;
+    message.control = &control;
+    message.controllen = control.len;
+    const size = std.c.recvmsg(case.other, &message, 0);
+    try expect(size > 0);
+    const heard = room[0..@intCast(size)];
+    if (message.controllen == 0) return .{ heard, null };
+    const at = if (@import("builtin").os.tag == .linux) 16 else 12;
+    const file = std.mem.readInt(c_int, control[at..][0..4], .native);
+    defer _ = std.c.close(file);
+    var byte: [1]u8 = undefined;
+    try expect_equal(1, std.c.recv(file, &byte, 1, 0));
+    return .{ heard, byte[0] };
+}
+
+test "bus: a file goes with the first byte of its own message" {
+    var case: Case = try .init_open(.{});
+    defer case.deinit();
+    try case.bus.listen("type='signal'");
+    try send_file(&case.bus, 'a');
+    // As if the socket had only taken the first one. The rest moves to the start of the buffer.
+    const taken = envelope.Sizes.of(case.bus.out[0..16]).?.whole;
+    try expect_equal(taken, case.bus.files[0].at);
+    case.bus.out_start = taken;
+    try case.bus.listen("type='signal'");
+    try send_file(&case.bus, 'b');
+    case.bus.flush();
+    try expect_equal(0, case.bus.files_count);
+    var room: [2_048]u8 = undefined;
+    var files: [2]u8 = undefined;
+    var count: u32 = 0;
+    while (count < files.len) {
+        const heard, const file = try heard_file(&case, &room);
+        // One receive never gives two files. Messages without one may come with it.
+        files[count] = file orelse continue;
+        count += 1;
+        var rest = heard;
+        var said_count: u32 = 0;
+        while (rest.len > 0) {
+            const sizes = envelope.Sizes.of(rest[0..16]).?;
+            const head = envelope.parse(rest[0..sizes.whole], sizes).message.head;
+            rest = rest[sizes.whole..];
+            try expect_equal(@intFromBool(std.mem.eql(u8, head.member, "Open")), head.files);
+            said_count += head.files;
+        }
+        try expect_equal(1, said_count);
+    }
+    try expect_text("ab", &files);
+}
+
+test "bus: exactly as many files as may wait, and one too many" {
+    var case: Case = try .init_open(.{});
+    defer case.deinit();
+    for (0..case.bus.files.len) |_| try send_file(&case.bus, 'a');
+    try std.testing.expectError(error.NotSent, send_file(&case.bus, 'b'));
+    try expect_equal(case.bus.files.len, case.bus.files_count);
+    case.bus.flush();
+    try send_file(&case.bus, 'c');
+}
+
+test "bus: one that takes no files gets everything else" {
+    var case: Case = try .init(.{});
+    defer case.deinit();
+    try case.say("OK 0123456789abcdef0123456789abcdef\r\nERROR \"no\"\r\n");
+    case.bus.receive();
+    try expect_equal(null, case.bus.next());
+    try expect_equal(.open, case.bus.state);
+    try std.testing.expectError(error.NotSent, send_file(&case.bus, 'a'));
+    try case.bus.listen("type='signal'");
 }
 
 test "bus: who answers the greeting twice changes nothing" {

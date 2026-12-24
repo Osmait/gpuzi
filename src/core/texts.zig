@@ -68,6 +68,9 @@ pub const Text = struct {
         /// that whoever writes it sees it. Without this it sticks out, as in a text that is only
         /// read.
         breaks_words: bool = false,
+        /// Only the first lines are seen, and there is only room for them. Zero for all of them, as
+        /// it is always in a text with a caret.
+        lines_max: u32 = 0,
     };
 
     /// Places are in bytes from the start of the text.
@@ -85,8 +88,9 @@ pub const Text = struct {
         alignment: Alignment = .start,
         /// Goes on in the next line when it does not fit. If not, only a line break starts one.
         wraps: bool = true,
-        /// A line that does not fit ends in "…". Only for a text that does not wrap and has no
-        /// caret. It may then be as narrow as the "…".
+        /// What does not fit ends in "…": each line of a text that does not wrap, which may then
+        /// be as narrow as the "…", and the last one of `Marks.lines_max`. Not in one with a
+        /// caret.
         has_ellipsis: bool = false,
     };
 };
@@ -152,6 +156,11 @@ const Entry = struct {
     /// Of its largest letters.
     scale_max: f32 = 1,
     ellipsis: ?text.Glyph = null,
+
+    fn lines_max(entry: *const Entry) u32 {
+        const is_whole = entry.marks.lines_max == 0 or entry.marks.caret != null;
+        return if (is_whole) std.math.maxInt(u32) else entry.marks.lines_max;
+    }
 
     fn is_cut(entry: *const Entry) bool {
         return entry.style.has_ellipsis and !entry.style.wraps and entry.marks.caret == null;
@@ -508,6 +517,7 @@ pub const Texts = struct {
         const before = entry.style;
         const broke_words = entry.marks.breaks_words;
         const was_cut = entry.is_cut();
+        const lines_before = entry.lines_max();
         const style = written.style;
         entry.style = style;
         entry.marks = marks_of(written);
@@ -518,7 +528,7 @@ pub const Texts = struct {
             texts.measure_again(slot);
             return true;
         }
-        if (was_cut != entry.is_cut()) return true;
+        if (was_cut != entry.is_cut() or lines_before != entry.lines_max()) return true;
         if (before.size != style.size or before.line_height != style.line_height) return true;
         return before.wraps != style.wraps;
     }
@@ -538,7 +548,8 @@ pub const Texts = struct {
         const entry = &texts.entries[slot];
         // Almost every text of an app has all the room that it wants.
         if (!entry.has_scales and entry.widths.have_room(entry.limit(width))) {
-            return @as(f32, @floatFromInt(entry.widths.lines)) * entry.line_height();
+            const lines = @min(entry.widths.lines, entry.lines_max());
+            return @as(f32, @floatFromInt(lines)) * entry.line_height();
         }
         return texts.height_of(slot, .{ .x = 0, .y = 0, .width = width, .height = 0 });
     }
@@ -585,6 +596,7 @@ pub const Texts = struct {
             .entry = entry,
             .box = box,
             .lines = lines,
+            .lines_left = entry.lines_max(),
             .after = entry.sections.first,
             .parts = texts.parts.walk(entry.parts),
             .top = box.y,
@@ -595,6 +607,8 @@ pub const Texts = struct {
     pub fn height_of(texts: *const Texts, slot: u32, box: scene.Rect) f32 {
         var rows = texts.rows_of(slot, box);
         while (rows.ahead()) |section| rows.pass(section);
+        // Of a section that is not seen whole.
+        while (rows.next()) |_| {}
         return rows.top - box.y;
     }
 
@@ -727,6 +741,8 @@ pub const Texts = struct {
             if (rows.top - reach >= clip.bottom) break;
             rows.pass(section);
         }
+        // Of a section that is not seen whole.
+        if (rows.top - reach < clip.bottom) while (rows.next()) |_| {};
         return .{ .walk = walk, .end = rows.lines.offset };
     }
 
@@ -823,6 +839,8 @@ const Rows = struct {
     box: scene.Rect,
     /// Of the section that is open. Between two of them it has no more.
     lines: text.Lines,
+    /// How many more may be seen.
+    lines_left: u32,
     /// The section that comes after it.
     after: u32,
     parts: PartWalk,
@@ -841,20 +859,22 @@ const Rows = struct {
         /// In bytes of the text.
         end: u32,
         bottom: f32,
+        /// Nothing more is seen after it.
         is_last: bool,
     };
 
-    /// The next section, if none is open.
+    /// The next section, if none is open and it is seen whole.
     fn ahead(rows: *const Rows) ?Ahead {
         if (rows.lines.cursor.left > 0 or rows.after == none) return null;
         const section = &rows.texts.sections.items[rows.after];
         const measured = rows.measure(section);
+        if (measured.lines > rows.lines_left) return null;
         return .{
             .section = section,
             .measured = measured,
             .end = rows.lines.offset + section.size,
             .bottom = rows.top_at(rows.above + measured.height),
-            .is_last = section.after == none,
+            .is_last = section.after == none or measured.lines == rows.lines_left,
         };
     }
 
@@ -862,6 +882,7 @@ const Rows = struct {
         rows.lines.offset = passed.end;
         rows.after = passed.section.after;
         rows.above += passed.measured.height;
+        rows.lines_left -= passed.measured.lines;
         rows.top = passed.bottom;
         if (rows.after != none) rows.parts.index = rows.texts.sections.items[rows.after].part;
     }
@@ -926,7 +947,9 @@ const Rows = struct {
 
     fn next(rows: *Rows) ?Row {
         const entry = rows.entry;
+        if (rows.lines_left == 0) return null;
         if (rows.lines.cursor.left == 0 and !rows.open()) return null;
+        rows.lines_left -= 1;
         const line = rows.lines.next().?;
         const scale = if (entry.has_scales)
             rows.parts.scale_in(line.offset, rows.lines.offset)
@@ -950,8 +973,11 @@ const Rows = struct {
         const size = entry.style.size;
         const width = rows.box.width;
         const is_right_to_left = line.is_right_to_left;
+        const has_more = rows.lines.cursor.left > 0 or rows.after != none;
+        const is_last_seen = rows.lines_left == 0 and has_more and entry.style.has_ellipsis;
         // What comes back from the layout may have another rounding.
-        if (!entry.is_cut() or line.width * size <= width + 0.01) {
+        const has_room = !entry.is_cut() or line.width * size <= width + 0.01;
+        if (has_room and !is_last_seen) {
             row.left = rows.box.x + entry.left_of(width, line.width, is_right_to_left);
             return row;
         }

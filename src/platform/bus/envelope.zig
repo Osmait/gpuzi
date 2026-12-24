@@ -30,6 +30,8 @@ pub const Head = struct {
     destination: []const u8 = "",
     sender: []const u8 = "",
     signature: []const u8 = "",
+    /// How many open files go with it.
+    files: u32 = 0,
 
     fn is_whole(head: *const Head) bool {
         if (head.serial == 0) return false;
@@ -77,12 +79,13 @@ const Field = enum(u8) {
     destination = 6,
     sender = 7,
     signature = 8,
+    files = 9,
     _,
 
     fn code(comptime field: Field) []const u8 {
         return switch (field) {
             .path => "o",
-            .reply_to => "u",
+            .reply_to, .files => "u",
             .signature => "g",
             else => "s",
         };
@@ -159,6 +162,7 @@ fn parse_head(reader: *Reader) Reader.Error!?Head {
         var value = try pair.open(.variant);
         switch (field) {
             .reply_to => head.reply_to = try value.number(u32),
+            .files => head.files = try value.number(u32),
             inline .path,
             .interface,
             .member,
@@ -171,7 +175,7 @@ fn parse_head(reader: *Reader) Reader.Error!?Head {
                 if (!std.mem.eql(u8, code, comptime known.code())) return error.UnexpectedType;
                 @field(head, @tagName(known)) = try value.string();
             },
-            // Descriptors, which we never ask for, or something from after we were written.
+            // Something from after we were written.
             _ => {},
         }
     }
@@ -191,13 +195,14 @@ pub fn write_head(writer: *Writer, head: *const Head) void {
     const fields = writer.open_array("(yv)");
     inline for (comptime std.enums.values(Field)) |field| {
         const value = @field(head, @tagName(field));
-        const is_said = if (field == .reply_to) value != 0 else value.len > 0;
+        const is_number = field == .reply_to or field == .files;
+        const is_said = if (is_number) value != 0 else value.len > 0;
         if (is_said) {
             writer.structure();
             writer.number(u8, @backingInt(field));
             writer.variant(comptime field.code());
             switch (field) {
-                .reply_to => writer.number(u32, value),
+                .reply_to, .files => writer.number(u32, value),
                 .path => writer.path(value),
                 .signature => writer.signature(value),
                 else => writer.string(value),

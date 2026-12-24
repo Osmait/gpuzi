@@ -53,7 +53,9 @@ fn add_sidebar(page: *const Page, context: *const Context, builder: *gpuzi.Build
 - `fill` is the color. `hovered_fill` is the color while the pointer is over the box.
 - `paint` holds what few elements need. Its `hovered_color` is the color of the text and the icon while the
   pointer is over the box, also of those inside it. A photo without a `tint` keeps its colors, and so does what
-  says `keeps_color` in its own `paint`, such as an arrow that stays quiet at the end of a row.
+  says `keeps_color` in its own `paint`, such as an arrow that stays quiet at the end of a row. `pressed_fill`
+  is the color while the button of the mouse is held on it, and `fit` says what an image does in a box of another
+  shape.
 - `key` is the name of the element in its view. An element needs one when something is asked of it later: the
   focus, scrolling, its size, or the keyboard. Zero means that it has none. Give each row or button its own.
 

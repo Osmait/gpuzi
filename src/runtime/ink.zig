@@ -21,7 +21,7 @@ const Key = packed struct(u128) {
     name: u32,
     /// In 64ths of a pixel. Of an image, its width and its height in pixels.
     size: u32,
-    /// Where it starts inside a pixel.
+    /// Where it starts inside a pixel. Of an image, whether it covers the box that `size` is of.
     step: u2 = 0,
     is_image: bool = false,
     /// Of an image with round corners, which is cut in other pieces.
@@ -122,14 +122,10 @@ const Painter = struct {
     ) error{SceneFull}!void {
         const images = painter.sources.images orelse return;
         const id: core.Image = @fromBackingInt(@intCast(primitive.name));
-        const edges = scene.edges_in_pixels(primitive.bounds, painter.scale);
-        const x = edges[0];
-        const y = edges[1];
-        const size: [2]u32 = .{
-            @intFromFloat(@min(edges[2], Images.side_max)),
-            @intFromFloat(@min(edges[3], Images.side_max)),
-        };
-        const piece_side = images.side_of_pieces(id, size) orelse return;
+        const own_size = images.size_of(id) orelse return;
+        const fitted: Fitted = .init(&primitive, own_size, painter.scale);
+        const size = fitted.size;
+        const piece_side = images.side_of_pieces(id, fitted.whole) orelse return;
         const clip = scene.clip_in_pixels(primitive.clip, painter.scale);
         const frames = images.show(id, painter.sources.now_ns);
         var radii = primitive.parameters;
@@ -143,8 +139,8 @@ const Painter = struct {
             const part = pieces.at(@intCast(index));
             const corner = pieces.corner_of(part);
             const bounds: scene.Rect = .{
-                .x = x + @as(f32, @floatFromInt(part.x)),
-                .y = y + @as(f32, @floatFromInt(part.y)),
+                .x = fitted.corner[0] + @as(f32, @floatFromInt(part.x)),
+                .y = fitted.corner[1] + @as(f32, @floatFromInt(part.y)),
                 .width = @floatFromInt(part.width),
                 .height = @floatFromInt(part.height),
             };
@@ -152,13 +148,14 @@ const Painter = struct {
             var key: Key = .{
                 .name = primitive.name,
                 .size = size[0] | size[1] << 16,
+                .step = @intFromBool(fitted.covers),
                 .is_image = true,
                 .is_round = pieces.is_round,
                 .piece = @intCast(index),
                 .frame = frames[0],
                 .radius = if (corner) |round| @intFromFloat(round.radius * 256) else 0,
             };
-            const entry = painter.piece_of(id, key, size, part, corner) orelse before: {
+            const entry = painter.piece_of(id, key, fitted, part, corner) orelse before: {
                 // It did not arrive in time. The same piece of the last frame is better than none.
                 key.frame = frames[1];
                 break :before painter.glyphs.find(.picture, @bitCast(key)) orelse continue;
@@ -178,7 +175,7 @@ const Painter = struct {
         painter: *Painter,
         id: core.Image,
         key: Key,
-        size: [2]u32,
+        fitted: Fitted,
         part: Part,
         corner: ?Corner,
     ) ?gpu.Glyph {
@@ -191,7 +188,9 @@ const Painter = struct {
             painter.waits = true;
             return null;
         }
-        const bitmap = painter.sources.images.?.draw(id, size, part, corner) orelse return null;
+        const images = painter.sources.images.?;
+        const inside = fitted.inside(part);
+        const bitmap = images.draw(id, fitted.whole, inside, corner) orelse return null;
         // In an atlas with no room for all of it, waiting would not help.
         defer painter.waits = painter.waits or painter.is_full;
         return painter.add(.picture, key, bitmap);
@@ -431,6 +430,44 @@ const Painter = struct {
             // The others may still fit.
             error.AtlasFull => return null,
         };
+    }
+};
+
+/// Where an image goes, in whole pixels.
+const Fitted = struct {
+    corner: [2]f32,
+    /// What is seen of it.
+    size: [2]u32,
+    /// All of it. Only one that covers its box is larger than what is seen.
+    whole: [2]u32,
+    covers: bool,
+
+    fn init(primitive: *const scene.Primitive, own_size: [2]u32, scale: f32) Fitted {
+        const fit: scene.ImageFit = @fromBackingInt(primitive.border_color.red);
+        const bounds = if (fit == .contain)
+            scene.contained(primitive.bounds, own_size, scale)
+        else
+            primitive.bounds;
+        const edges = scene.edges_in_pixels(bounds, scale);
+        const size: [2]u32 = .{
+            @intFromFloat(@min(edges[2], Images.side_max)),
+            @intFromFloat(@min(edges[3], Images.side_max)),
+        };
+        const covers = fit == .cover;
+        return .{
+            .corner = edges[0..2].*,
+            .size = size,
+            .whole = if (covers) scene.covering(size, own_size, Images.side_max) else size,
+            .covers = covers,
+        };
+    }
+
+    /// The same piece, from the corner of all of it.
+    fn inside(fitted: Fitted, part: Part) Part {
+        var result = part;
+        result.x += (fitted.whole[0] - fitted.size[0]) / 2;
+        result.y += (fitted.whole[1] - fitted.size[1]) / 2;
+        return result;
     }
 };
 

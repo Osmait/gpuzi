@@ -79,7 +79,11 @@ pub fn random(prng: *stdx.Prng) core.Text {
         },
     };
     // From what is drawn already, so that the texts of an old seed are the same.
-    if (random_text.style.color.red % 4 == 0) random_text.marks = &.{ .breaks_words = true };
+    const red = random_text.style.color.red;
+    if (red % 4 == 0) random_text.marks = &.{ .breaks_words = true };
+    if (red % 8 == 6) random_text.marks = &.{ .lines_max = 1 };
+    if (red % 8 == 7) random_text.marks = &.{ .lines_max = 2 };
+    if (red % 16 == 8) random_text.marks = &.{ .breaks_words = true, .lines_max = 1 };
     return random_text;
 }
 
@@ -105,6 +109,8 @@ pub const Line = struct {
 pub const Lines = struct {
     list: [letters_max]Line = undefined,
     count: u32 = 0,
+    /// There are more of them, which are not seen.
+    has_more: bool = false,
 
     pub fn slice(lines: *const Lines) []const Line {
         return lines.list[0..lines.count];
@@ -127,18 +133,30 @@ pub fn width_between(text: core.Text, first: usize, end: usize) f32 {
     return width;
 }
 
-/// Where a line that does not fit is cut, and null when nothing is.
-pub fn cut_of(text: core.Text, line: Line, width: f32) ?u32 {
+/// Where a line that does not fit, or the last one that is seen, is cut. Null when nothing is.
+fn cut_of(text: core.Text, line: Line, width: f32, is_last_seen: bool) ?u32 {
     const size = text.style.size;
-    if (text.style.wraps or !text.style.has_ellipsis) return null;
-    if (line.width(text) * size <= width + 0.01) return null;
+    if (!text.style.has_ellipsis) return null;
+    const has_room = text.style.wraps or line.width(text) * size <= width + 0.01;
+    if (has_room and !is_last_seen) return null;
     const room = @max(0, width / size - advance) + tolerance;
     var end = line.end;
     while (width_between(text, line.first, end) > room) end -= 1;
     return trimmed(text.bytes, line.first, end).end;
 }
 
+/// The ones that are seen.
 pub fn lines_of(text: core.Text, width: f32) Lines {
+    var lines = all_lines_of(text, width);
+    const lines_max = if (text.marks) |marks| marks.lines_max else 0;
+    if (lines_max > 0 and lines.count > lines_max) {
+        lines.count = lines_max;
+        lines.has_more = true;
+    }
+    return lines;
+}
+
+fn all_lines_of(text: core.Text, width: f32) Lines {
     const bytes = text.bytes;
     const limit = if (text.style.wraps) width / text.style.size else std.math.floatMax(f32);
     var lines: Lines = .{};
@@ -184,12 +202,12 @@ pub fn widths(text: core.Text) layout.Range {
     var unlimited = text;
     unlimited.style.wraps = false;
     const size = text.style.size;
-    const widest = widest_of(text, lines_of(unlimited, 0)) * size;
+    const widest = widest_of(text, all_lines_of(unlimited, 0)) * size;
     if (!text.style.wraps) return .{
         .min = if (text.style.has_ellipsis) @min(widest, advance * size) else widest,
         .max = widest,
     };
-    return .{ .min = widest_of(text, lines_of(text, 0)) * size, .max = widest };
+    return .{ .min = widest_of(text, all_lines_of(text, 0)) * size, .max = widest };
 }
 
 fn widest_of(text: core.Text, lines: Lines) f32 {
@@ -232,7 +250,7 @@ pub fn place(text: core.Text, lines: *const Lines, index: usize, box: [3]f32) Pl
     // way whether somebody goes line by line or passes over many of them.
     const top = box[1] + scales_of(text, lines.slice()[0..index]) *
         (text.style.line_height * text.style.size);
-    const cut = cut_of(text, line, box[2]);
+    const cut = cut_of(text, line, box[2], lines.has_more and index + 1 == lines.count);
     const seen: Line = .{ .first = line.first, .end = cut orelse line.end };
     const more: f32 = if (cut != null) advance else 0;
     const whole = seen.width(text) + more;

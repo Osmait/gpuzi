@@ -857,6 +857,8 @@ pub const Ui = struct {
             .context = ui,
             .choose_files = &choose_files,
             .open_link = &open_link,
+            .open_file = &open_file,
+            .show_in_folder = &show_in_folder,
             .show_notice = &show_notice,
             .close_notice = &close_notice,
         };
@@ -986,6 +988,16 @@ pub const Ui = struct {
     fn open_link(context: *anyopaque, link: []const u8) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.sources.desktop.?.open_link(ui.name_here(), link);
+    }
+
+    fn open_file(context: *anyopaque, path: []const u8) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.sources.desktop.?.open_file(ui.name_here(), path);
+    }
+
+    fn show_in_folder(context: *anyopaque, path: []const u8) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.sources.desktop.?.show_in_folder(ui.name_here(), path);
     }
 
     fn show_notice(
@@ -1288,6 +1300,7 @@ pub const Ui = struct {
         const is_of_finger = ui.finger.is_holding(&ui.gesture);
         switch (event.input) {
             .button_pressed => |button| {
+                if (button == .left) ui.here().hold(true);
                 if (ui.here().hush_hover()) |handler| _ = ui.store.dispatch(handler);
                 // A press outside of what floats only closes it, with any button.
                 if (ui.close_floats(event.state)) return ui.look();
@@ -1300,11 +1313,16 @@ pub const Ui = struct {
                 }
             },
             .button_released => |button| {
+                if (button == .left) ui.here().hold(false);
                 if (button == .left and !is_of_finger) ui.gesture.let_go(ui, event.state);
             },
             .pointer_moved => |point| if (!is_of_finger) ui.gesture.move(ui, point),
-            .pointer_left => if (!is_of_finger) ui.gesture.hold_nothing(),
+            .pointer_left => {
+                ui.here().hold(false);
+                if (!is_of_finger) ui.gesture.hold_nothing();
+            },
             .reset => {
+                ui.here().hold(false);
                 ui.gesture.hold_nothing();
                 ui.here().end_composition();
                 ui.written.forget();

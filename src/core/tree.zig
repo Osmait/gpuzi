@@ -46,6 +46,8 @@ pub const Look = struct {
     is_box: bool,
     /// Its paint gives another color to what is inside while the mouse is over it.
     has_hovered_color: bool,
+    /// Its paint gives it another fill while it is pressed.
+    has_pressed_fill: bool,
     /// Its paint says that what is around it does not color it.
     keeps_color: bool,
 
@@ -67,6 +69,7 @@ pub const Look = struct {
             .floats = element.floats and element.view != null,
             .is_box = has_box(element),
             .has_hovered_color = gives_color(element),
+            .has_pressed_fill = if (element.paint) |paint| paint.pressed_fill.alpha > 0 else false,
             .keeps_color = if (element.paint) |paint| paint.keeps_color else false,
         };
     }
@@ -102,9 +105,10 @@ pub const Look = struct {
         return look.is_lit() or look.pointer != .default;
     }
 
-    /// It has another fill under the mouse, or gives another color to what is inside.
+    /// It has another fill under the mouse, pressed or not, or gives another color to what is
+    /// inside.
     pub fn is_lit(look: Look) bool {
-        return look.hovered_fill.alpha > 0 or look.has_hovered_color;
+        return look.hovered_fill.alpha > 0 or look.has_hovered_color or look.has_pressed_fill;
     }
 
     pub const Use = struct {
@@ -471,6 +475,9 @@ pub const Tree = struct {
     scrolls: Scrolls,
     /// The node under the mouse, or the closest one around it that changes. Or `none`.
     hovered: u32 = none,
+    /// The one that was there when the left button went down, or the closest one around it that
+    /// is left. `none` while nobody holds it.
+    pressed: u32 = none,
     /// The view of the window, or `none` before the first frame.
     root: u32 = none,
     /// The views that nobody shows, in the order in which they were left out (ADR 0031).
@@ -561,11 +568,12 @@ pub const Tree = struct {
 
     /// Whether the mouse is over this node or over what is inside it.
     pub fn is_hovered(tree: *const Tree, node: u32) bool {
-        var at = tree.hovered;
-        while (at != none) : (at = tree.nodes.items(.parent)[at]) {
-            if (at == node) return true;
-        }
-        return false;
+        return tree.is_inside(tree.hovered, node);
+    }
+
+    /// Whether the button went down on this node, or on what is inside it, and is still over it.
+    pub fn is_pressed(tree: *const Tree, node: u32) bool {
+        return tree.is_inside(tree.pressed, node) and tree.is_hovered(node);
     }
 
     /// The color that the mouse gives to the text and the image of this node: from the closest one
@@ -688,6 +696,7 @@ pub const Tree = struct {
             tree.nodes.items(.made)[node] = std.math.maxInt(u64);
             // What is around it is still under the mouse.
             if (tree.hovered == node) tree.hovered = tree.nodes.items(.parent)[root];
+            if (tree.pressed == node) tree.pressed = tree.nodes.items(.parent)[root];
             tree.node_slots.release(node);
         }
     }
@@ -710,15 +719,17 @@ pub const Tree = struct {
         // The one around it, which is kept, may be the one that leaves it out.
         if (view.is_kept) tree.set_kept(slot, false);
         // What is around it is still under the mouse.
-        if (tree.is_hovered_inside(view.root)) tree.hovered = mount;
+        if (tree.is_inside(tree.hovered, view.root)) tree.hovered = mount;
+        if (tree.is_inside(tree.pressed, view.root)) tree.pressed = mount;
         tree.nodes.items(.mounted)[mount] = none;
         tree.nodes.items(.first_child)[mount] = none;
         tree.nodes.items(.parent)[view.root] = none;
         view.mount = none;
     }
 
-    fn is_hovered_inside(tree: *const Tree, root: u32) bool {
-        var at = tree.hovered;
+    /// Whether the first one, which may be `none`, is this node or is inside it.
+    fn is_inside(tree: *const Tree, inner: u32, root: u32) bool {
+        var at = inner;
         while (at != none) : (at = tree.nodes.items(.parent)[at]) {
             if (at == root) return true;
         }

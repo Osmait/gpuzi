@@ -235,7 +235,7 @@ const Walker = struct {
         switch (code) {
             'y' => return walker.take(u8) != null,
             'n', 'q' => return walker.take(u16) != null,
-            'i', 'u' => return walker.take(u32) != null,
+            'i', 'u', 'h' => return walker.take(u32) != null,
             'x', 't', 'd' => return walker.take(u64) != null,
             'b' => return (walker.take(u32) orelse return false) <= 1,
             'g' => return walker.signature() != null,

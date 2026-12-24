@@ -22,6 +22,7 @@ const expect_equal = std.testing.expectEqual;
 const off: scene.Color = .{ .red = 10, .green = 10, .blue = 10 };
 const on: scene.Color = .{ .red = 200, .green = 200, .blue = 10 };
 const hovered: scene.Color = .{ .red = 60, .green = 60, .blue = 60 };
+const held: scene.Color = .{ .red = 90, .green = 90, .blue = 90 };
 
 /// A square of 10 units that changes color when clicked.
 const Switch = struct {
@@ -30,6 +31,7 @@ const Switch = struct {
     state: struct {
         is_on: bool = false,
         hears: bool = false,
+        shows_press: bool = false,
         shape: stdx.PointerShape = .default,
         /// Whether ctrl was held at the last click.
         with_ctrl: bool = false,
@@ -61,6 +63,7 @@ const Switch = struct {
             .style = .{ .width = .{ .points = 10 }, .height = .{ .points = 10 } },
             .fill = if (it.state.is_on) on else off,
             .hovered_fill = if (it.state.hears) hovered else .transparent,
+            .paint = &.{ .pressed_fill = if (it.state.shows_press) held else .transparent },
             .pointer = it.state.shape,
             .on_click = context.on(.flip),
         });
@@ -714,6 +717,47 @@ test "ui: what is under the mouse has another fill, until the mouse goes away" {
             try expect_equal(color, primitive.color);
         }
         try expect_equal(case.frames, desk.window.commit_count);
+    }
+}
+
+test "ui: what is held has another fill, only while the mouse is over it" {
+    const Case = struct { last: []const platform.Moment, colors: [2]scene.Color };
+    const cases = [_]Case{
+        .{ .last = &.{ at(5, 5), press }, .colors = .{ held, off } },
+        .{ .last = &.{ at(5, 5), press, at(6, 6) }, .colors = .{ held, off } },
+        // Away from it, over another one, and back.
+        .{ .last = &.{ at(5, 5), press, at(50, 25) }, .colors = .{ off, off } },
+        .{ .last = &.{ at(5, 5), press, at(15, 5) }, .colors = .{ off, hovered } },
+        .{ .last = &.{ at(5, 5), press, at(15, 5), at(5, 5) }, .colors = .{ held, off } },
+        // Let go somewhere else, which is no click, and then over it again.
+        .{
+            .last = &.{ at(5, 5), press, at(50, 25), release, at(5, 5) },
+            .colors = .{ hovered, off },
+        },
+        .{ .last = &.{ at(5, 5), press, release }, .colors = .{ hovered, off } },
+        .{ .last = &.{ at(5, 5), press, input(.pointer_left) }, .colors = .{ off, off } },
+        // It went down where there is nothing.
+        .{ .last = &.{ at(50, 25), press, at(5, 5) }, .colors = .{ hovered, off } },
+    };
+    for (cases) |case| {
+        var desk: Desk = try .init();
+        defer desk.deinit();
+        for (desk.switches) |each| {
+            var lease = desk.ui.store.lease(each).?;
+            defer lease.release();
+            lease.value.state.hears = true;
+            lease.value.state.shows_press = true;
+        }
+        const far = input(.{ .pointer_entered = .{ .x = 50, .y = 25 } });
+        var script: std.ArrayList(platform.Moment) = .empty;
+        defer script.deinit(std.testing.allocator);
+        const allocator = std.testing.allocator;
+        try script.appendSlice(allocator, &(quiet ++ .{far} ++ quiet));
+        for (case.last) |moment| try script.appendSlice(allocator, &(.{moment} ++ quiet));
+        try desk.run(script.items);
+        for (desk.target.items(), case.colors) |primitive, color| {
+            try expect_equal(color, primitive.color);
+        }
     }
 }
 

@@ -135,6 +135,7 @@ pub const FontFile = runtime.FontFile;
 
 /// An image that was kept, for `Element.image`.
 pub const Image = core.Image;
+pub const ImageFit = scene.ImageFit;
 /// The same with its size: `Ui.load_image`.
 pub const LoadedImage = core.LoadedImage;
 pub const ImageError = core.ImageError;

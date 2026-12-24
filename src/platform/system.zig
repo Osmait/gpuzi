@@ -84,6 +84,49 @@ pub fn open_socket_pair(ends: *[2]std.c.fd_t, when_behind: enum { wait, fail }) 
     return true;
 }
 
+/// A file or a folder, only to give it to somebody else. Null when it cannot be read.
+pub fn open_to_read(path: []const u8) ?std.c.fd_t {
+    var room: [std.c.PATH_MAX]u8 = undefined;
+    if (path.len >= room.len or std.mem.findScalar(u8, path, 0) != null) return null;
+    @memcpy(room[0..path.len], path);
+    room[path.len] = 0;
+    // Without waiting, or a pipe with nobody at its other end would stop the app.
+    const flags: std.c.O = .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true };
+    const file = std.c.open(room[0..path.len :0], flags);
+    return if (file < 0) null else file;
+}
+
+/// As `send`, and a file that is open may go with the first byte. The other side gets one of its
+/// own. Never waits, and says what `send` does.
+pub fn send_with(socket: std.c.fd_t, bytes: []const u8, file: ?std.c.fd_t) isize {
+    const flags = std.c.MSG.NOSIGNAL;
+    const descriptor = file orelse return std.c.send(socket, bytes.ptr, bytes.len, flags);
+    const Control = extern struct {
+        size: if (builtin.os.tag == .linux) usize else u32,
+        level: c_int,
+        kind: c_int,
+        descriptor: std.c.fd_t,
+    };
+    const rights = 1;
+    const control: Control = .{
+        // Without what is left empty at its end.
+        .size = @offsetOf(Control, "descriptor") + @sizeOf(std.c.fd_t),
+        .level = std.c.SOL.SOCKET,
+        .kind = rights,
+        .descriptor = descriptor,
+    };
+    const parts = [1]std.posix.iovec_const{.{ .base = bytes.ptr, .len = bytes.len }};
+    return std.c.sendmsg(socket, &.{
+        .name = null,
+        .namelen = 0,
+        .iov = &parts,
+        .iovlen = parts.len,
+        .control = &control,
+        .controllen = @sizeOf(Control),
+        .flags = 0,
+    }, flags);
+}
+
 /// After reading or writing failed in one of those two: whether to do it again. Waits before when
 /// the other side is behind.
 ///

@@ -1175,7 +1175,25 @@ pub const Frame = struct {
     /// Its window closed. What it has stays, for when it opens again.
     pub fn leave(frame: *Frame) void {
         frame.end_composition();
+        frame.hold(false);
         frame.hover(null);
+    }
+
+    /// The left button went down where the mouse is, or up anywhere.
+    pub fn hold(frame: *Frame, is_down: bool) void {
+        const tree = &frame.tree;
+        const before = tree.pressed;
+        tree.pressed = if (is_down) tree.hovered else none;
+        if (tree.pressed == before) return;
+        // Only what is under the mouse looks pressed, and that is painted again when the mouse
+        // goes.
+        var at = tree.hovered;
+        while (at != none) : (at = tree.nodes.items(.parent)[at]) {
+            if (!tree.nodes.items(.look)[at].has_pressed_fill) continue;
+            frame.has_hovered = true;
+            frame.has_changed = true;
+            return;
+        }
     }
 
     /// What is under the mouse in what the user is looking at. The tree may be ahead of it: then

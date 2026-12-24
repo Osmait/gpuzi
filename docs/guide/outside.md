@@ -154,6 +154,7 @@ pub fn ask(page: *Page, context: *Context, wish: Wish) void {
             .title = "Open a picture",
             .filters = &.{.{ .name = "Pictures", .patterns = &.{ "*.png", "*.jpg" } }},
         }, context.on(.answered)),
+        .show => context.open_file(page.text()),
         .link => context.open_link("https://example.org/"),
         .notice => _ = context.show_notice(.{ .title = "It is done" }, context.on(.noticed)),
         .copy => context.copy(page.text()),
@@ -178,7 +179,9 @@ pub fn answered(page: *Page, context: *Context, answer: gpuzi.FilesAnswer) void 
 such dialog. `told_paths` has the paths, and they are gone when the function returns. gpuzi does not read
 or write the file: that is for your program.
 
-`open_link` does not say whether it worked.
+`open_file` opens a file in the program that the person has for it, and `show_in_folder` shows where it is.
+A file that is a program may be run, so give `open_file` only what the person can trust: not a path that came
+from outside. Neither says whether it worked, and `open_link` does not either.
 
 ## Dark or light
 

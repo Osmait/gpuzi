@@ -540,7 +540,10 @@ pub const Painter = struct {
         var look = tree.nodes.items(.look)[shape.node];
         const paint_slot = tree.nodes.items(.paint)[shape.node];
         var paint: Paint = if (paint_slot == none) .{} else tree.few.paints.items[paint_slot];
-        if (look.hovered_fill.alpha > 0 and tree.is_hovered(shape.node)) {
+        if (look.has_pressed_fill and tree.is_pressed(shape.node)) {
+            look.fill = paint.pressed_fill;
+            paint.gradient = null;
+        } else if (look.hovered_fill.alpha > 0 and tree.is_hovered(shape.node)) {
             look.fill = look.hovered_fill;
             paint.gradient = null;
         }
@@ -552,7 +555,7 @@ pub const Painter = struct {
         };
         painter.opacity = look.opacity;
         painter.add_look(look, paint, bounds) catch return painter.no_room();
-        painter.add_image(tree, shape.node, look, paint.corners, bounds) catch
+        painter.add_image(tree, shape.node, look, paint, bounds) catch
             return painter.no_room();
         painter.add_drawing(tree, shape.node, bounds) catch return painter.no_room();
         if (look.clips and painter.target.clip_count == scene.clip_depth_max) return .{
@@ -672,7 +675,7 @@ pub const Painter = struct {
         tree: *Tree,
         node: u32,
         look: Look,
-        corners: ?scene.Corners,
+        paint: Paint,
         bounds: scene.Rect,
     ) error{SceneFull}!void {
         if (look.image == .none) return;
@@ -688,7 +691,8 @@ pub const Painter = struct {
             .bounds = box,
             .name = @backingInt(look.image),
             .color = painter.faded(tint),
-            .corners = corners_inside(corners orelse .all(look.radius), bounds, padding),
+            .corners = corners_inside(paint.corners orelse .all(look.radius), bounds, padding),
+            .fit = paint.fit,
         });
         painter.primitive_count += painter.target.count - before;
         if (painter.areas == null) painter.target.count = 0;

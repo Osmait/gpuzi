@@ -10,7 +10,7 @@ pub const size_max = 255;
 pub const depth_max = 32;
 
 pub fn is_basic(code: u8) bool {
-    return std.mem.findScalar(u8, "ybnqiuxtdsog", code) != null;
+    return std.mem.findScalar(u8, "ybnqiuxtdsogh", code) != null;
 }
 
 /// Where a value of the type that starts with this letter may begin.
@@ -18,7 +18,7 @@ pub fn alignment(code: u8) u32 {
     return switch (code) {
         'y', 'g', 'v' => 1,
         'n', 'q' => 2,
-        'b', 'i', 'u', 's', 'o', 'a' => 4,
+        'b', 'i', 'u', 's', 'o', 'a', 'h' => 4,
         'x', 't', 'd', '(', '{' => 8,
         else => unreachable,
     };
@@ -92,12 +92,12 @@ pub fn is_valid(signature: []const u8) bool {
 test "bus signature: whole types, and what looks like one" {
     const good = [_][]const u8{
         "",            "y",             "ybnqiuxtdsogv", "as", "a{sv}", "(so)", "a(so)", "aaay",
-        "(a{s(uv)}i)", "a{oa{sa{sv}}}", "((y)(y))",
+        "(a{s(uv)}i)", "a{oa{sa{sv}}}", "((y)(y))", "sha{sv}",
     };
     for (good) |signature| try std.testing.expect(is_valid(signature));
     const bad = [_][]const u8{
         "a",      "()", "(",  ")", "{sv}", "a{s}",  "a{svv}", "a{vs}", "a{(s)s}",
-        "a{ass}", "(s", "s)", "z", "(a)",  "a{sa}", "(s}",    "a{s)",  "ah",
+        "a{ass}", "(s", "s)", "z", "(a)",  "a{sa}", "(s}",    "a{s)",  "ar",
     };
     for (bad) |signature| try std.testing.expect(!is_valid(signature));
     try std.testing.expectEqualStrings("a{sv}", first("a{sv}as").?);

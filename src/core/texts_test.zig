@@ -182,6 +182,47 @@ test "texts: without wrapping only a line break starts a line" {
     try expect_equal([2]f32{ 0, 17.5 }, primitives[3].bounds[0..2].*);
 }
 
+test "texts: only the first lines are seen, and there is only room for them" {
+    var window: Window = .{};
+    try window.init(12);
+    defer window.deinit();
+    var element = written("ab cd ef");
+    // Exactly the lines that there are is all of them.
+    for ([_]u32{ 0, 3, 4 }) |lines_max| {
+        element.text.?.marks = &.{ .lines_max = lines_max };
+        try expect_equal(null, window.build(&.{ element, written("z") }));
+        const primitives = window.frame.scene.items();
+        try expect_equal(7, primitives.len);
+        try expect_equal([2]f32{ 0, 37.5 }, primitives[6].bounds[0..2].*);
+    }
+    element.text.?.marks = &.{ .lines_max = 2 };
+    try expect_equal(null, window.build(&.{ element, written("z") }));
+    try window.expect_letters(&.{
+        .{ 'a', 0, 7.5 },  .{ 'b', 5, 7.5 },
+        .{ 'c', 0, 17.5 }, .{ 'd', 5, 17.5 },
+        .{ 'z', 0, 27.5 },
+    });
+    // The last one ends in the "…", also when it had room for all of its letters.
+    element.text.?.style.has_ellipsis = true;
+    try expect_equal(null, window.build(&.{ element, written("z") }));
+    const primitives = window.frame.scene.items();
+    try expect_equal(5, primitives.len);
+    try expect_equal('c', primitives[2].name);
+    try expect_equal([2]f32{ 5, 17.5 }, primitives[3].bounds[0..2].*);
+    try expect_equal([2]f32{ 0, 27.5 }, primitives[4].bounds[0..2].*);
+}
+
+test "texts: a text with a caret has all its lines" {
+    var window: Window = .{};
+    try window.init(12);
+    defer window.deinit();
+    var element = written("ab cd");
+    element.text.?.marks = &.{ .caret = .{ .offset = 5, .color = red }, .lines_max = 1 };
+    try expect_equal(null, window.build(&.{ element, written("z") }));
+    const primitives = window.frame.scene.items();
+    try expect_equal([2]f32{ 0, 27.5 }, primitives[primitives.len - 1].bounds[0..2].*);
+}
+
 test "texts: exactly full and one too many, of texts, of glyphs and of bytes" {
     var window: Window = .{};
     try window.init(100);

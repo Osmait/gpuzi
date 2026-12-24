@@ -18,6 +18,8 @@ const assert = stdx.assert;
 /// Longer than any answer to who we are.
 const greeting_max = 512;
 const name_max = 255;
+/// That wait at once for the socket to take them. Each one is something that a person pressed.
+const files_max = 4;
 
 pub const Bus = struct {
     descriptor: std.c.fd_t = -1,
@@ -34,14 +36,24 @@ pub const Bus = struct {
     out_end: u32 = 0,
     serial_last: u32 = 0,
     is_writing: bool = false,
+    /// The bus said that it takes open files too.
+    takes_files: bool = false,
+    /// The ones that wait, in the order of the messages that they go with.
+    files: [files_max]File = undefined,
+    files_count: u32 = 0,
     name_bytes: [name_max]u8 = undefined,
     name_size: u8 = 0,
     read_place: ?PollList.Place = null,
     write_place: ?PollList.Place = null,
 
+    /// `at` is where its message starts in `out`.
+    const File = struct { at: u32, descriptor: std.c.fd_t };
+
     pub const State = enum {
         /// What is sent leaves already, behind the greeting.
         greeting,
+        /// It knows who we are. What it says of open files is still to come.
+        greeted,
         open,
         closed,
     };
@@ -86,9 +98,7 @@ pub const Bus = struct {
         // The bus knows who we are from the socket itself. It only wants to hear it.
         var digits: [16]u8 = undefined;
         const user = std.fmt.bufPrint(&digits, "{d}", .{std.c.getuid()}) catch unreachable;
-        const greeting = std.fmt.bufPrint(bus.out, "\x00AUTH EXTERNAL {x}\r\nBEGIN\r\n", .{
-            user,
-        }) catch unreachable;
+        const greeting = std.fmt.bufPrint(bus.out, greeting_text, .{user}) catch unreachable;
         bus.out_end = @intCast(greeting.len);
         var hello = bus.start(.{
             .kind = .call,
@@ -101,9 +111,11 @@ pub const Bus = struct {
         assert(serial == hello_serial);
     }
 
+    const greeting_text = "\x00AUTH EXTERNAL {x}\r\nNEGOTIATE_UNIX_FD\r\nBEGIN\r\n";
     const hello_serial = 1;
 
     pub fn close(bus: *Bus) void {
+        for (bus.files[0..bus.files_count]) |file| _ = std.c.close(file.descriptor);
         if (bus.descriptor >= 0) _ = std.c.close(bus.descriptor);
         bus.* = .{ .in = bus.in, .out = bus.out };
     }
@@ -123,6 +135,8 @@ pub const Bus = struct {
         body_at: u32,
         serial: u32,
         signature: []const u8,
+        /// Goes with it, and is closed here once it left, or if it never does.
+        file: ?std.c.fd_t = null,
 
         /// Its serial, which the answer will name. An error when there was no room or nobody to
         /// send it to, and then nothing of it leaves.
@@ -130,8 +144,17 @@ pub const Bus = struct {
             const bus = draft.bus;
             assert(bus.is_writing);
             bus.is_writing = false;
+            errdefer if (draft.file) |file| {
+                _ = std.c.close(file);
+            };
+            const has_room = bus.takes_files and bus.files_count < files_max;
+            if (draft.file != null and !has_room) return error.NotSent;
             const written = envelope.finish(&draft.values, draft.body_at, draft.signature) orelse
                 return error.NotSent;
+            if (draft.file) |file| {
+                bus.files[bus.files_count] = .{ .at = bus.out_end, .descriptor = file };
+                bus.files_count += 1;
+            }
             bus.out_end += @intCast(written.len);
             bus.serial_last = draft.serial;
             return draft.serial;
@@ -139,6 +162,7 @@ pub const Bus = struct {
 
         pub fn leave(draft: *Draft) void {
             assert(draft.bus.is_writing);
+            assert(draft.file == null);
             draft.bus.is_writing = false;
         }
     };
@@ -150,6 +174,7 @@ pub const Bus = struct {
         const rest = bus.out[bus.out_start..bus.out_end];
         if (bus.out_start > 0) {
             @memmove(bus.out[0..rest.len], rest);
+            for (bus.files[0..bus.files_count]) |*file| file.at -= bus.out_start;
             bus.out_start = 0;
             bus.out_end = @intCast(rest.len);
         }
@@ -233,10 +258,17 @@ pub const Bus = struct {
     pub fn flush(bus: *Bus) void {
         assert(!bus.is_writing);
         while (bus.state != .closed and bus.out_start < bus.out_end) {
-            const rest = bus.out[bus.out_start..bus.out_end];
-            const sent = std.c.send(bus.descriptor, rest.ptr, rest.len, std.c.MSG.NOSIGNAL);
+            const files = bus.files[0..bus.files_count];
+            const has_file = files.len > 0 and files[0].at == bus.out_start;
+            // A file goes with the first byte of its message, so what is before it leaves alone.
+            const later = files[@intFromBool(has_file)..];
+            const end = if (later.len > 0) later[0].at else bus.out_end;
+            const rest = bus.out[bus.out_start..end];
+            const file = if (has_file) files[0].descriptor else null;
+            const sent = system.send_with(bus.descriptor, rest, file);
             if (sent >= 0) {
                 bus.out_start += @intCast(sent);
+                if (has_file and sent > 0) bus.forget_file();
                 continue;
             }
             switch (std.c.errno(sent)) {
@@ -247,6 +279,14 @@ pub const Bus = struct {
         }
         bus.out_start = 0;
         bus.out_end = 0;
+    }
+
+    /// The other side has its own now.
+    fn forget_file(bus: *Bus) void {
+        _ = std.c.close(bus.files[0].descriptor);
+        bus.files_count -= 1;
+        const left = bus.files_count;
+        @memmove(bus.files[0..left], bus.files[1..][0..left]);
     }
 
     // What arrives.
@@ -292,7 +332,10 @@ pub const Bus = struct {
     /// The next message that is for the app, or null until more arrives. Its bytes are valid
     /// until `receive`.
     pub fn next(bus: *Bus) ?Message {
-        if (bus.state == .greeting) bus.hear_greeting();
+        while (bus.state == .greeting or bus.state == .greeted) {
+            const line = bus.take_line() orelse return null;
+            bus.hear_greeting(line);
+        }
         while (bus.state == .open) {
             const message = switch (bus.take() orelse return null) {
                 .message => |message| message,
@@ -309,14 +352,25 @@ pub const Bus = struct {
         return null;
     }
 
-    fn hear_greeting(bus: *Bus) void {
+    fn take_line(bus: *Bus) ?[]const u8 {
         const heard = bus.in[bus.in_start..bus.in_end];
         const end = std.mem.find(u8, heard, "\r\n") orelse {
             if (heard.len > greeting_max) bus.close();
-            return;
+            return null;
         };
-        if (!std.mem.startsWith(u8, heard[0..end], "OK ")) return bus.close();
         bus.in_start += @intCast(end + 2);
+        return heard[0..end];
+    }
+
+    fn hear_greeting(bus: *Bus, line: []const u8) void {
+        if (bus.state == .greeting) {
+            if (!std.mem.startsWith(u8, line, "OK ")) return bus.close();
+            bus.state = .greeted;
+            return;
+        }
+        bus.takes_files = std.mem.eql(u8, line, "AGREE_UNIX_FD");
+        // Without them everything else goes on.
+        if (!bus.takes_files and !std.mem.startsWith(u8, line, "ERROR")) return bus.close();
         bus.state = .open;
     }
 

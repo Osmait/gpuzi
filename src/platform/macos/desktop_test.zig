@@ -25,7 +25,18 @@ const Asked = struct {
     var window: Id = null;
     var handler: ?Handler = null;
 
-    const calls: Calls = .{ .open_link = &note_link, .show_panel = &note_panel };
+    const calls: Calls = .{
+        .open_link = &note_link,
+        .show_in_folder = &note_folder,
+        .show_panel = &note_panel,
+    };
+    /// What is asked for is to be shown in its folder.
+    var is_folder = false;
+
+    fn note_folder(url: Id) void {
+        note_link(url);
+        is_folder = true;
+    }
 
     fn note_link(url: Id) void {
         const said = objc.bytes_of(send(Id, url, "absoluteString", .{}));
@@ -243,6 +254,30 @@ test "mac desktop: the links that Linux opens, and no other" {
     }
 }
 
+test "mac desktop: a file is opened or shown where it is, and one that is not there is not" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    for ([_]struct { []const u8, bool }{
+        .{ "/etc/hosts", true },
+        .{ "/etc/no such file", false },
+        .{ "", false },
+        .{ "/etc/ho\x00sts", false },
+        .{ "/etc/\xff", false },
+    }) |each| {
+        for ([_]bool{ false, true }) |in_folder| {
+            Asked.link_size = null;
+            Asked.is_folder = false;
+            const desktop = &case.desktop;
+            if (in_folder) desktop.show_in_folder("", each[0]) else desktop.open_file("", each[0]);
+            try expect_equal(each[1], Asked.link_size != null);
+            if (!each[1]) continue;
+            try expect_equal(in_folder, Asked.is_folder);
+            try expect(std.mem.endsWith(u8, Asked.link[0..Asked.link_size.?], "/etc/hosts"));
+        }
+    }
+}
+
 test "mac desktop: light or dark at the start, and each time that it changes" {
     const allocator = std.testing.allocator;
     var case: Case = undefined;
@@ -289,6 +324,8 @@ test "mac desktop: with a script nothing of the system is touched" {
     Asked.panel = null;
     try expect(desktop.choose_files(.main, "", .{ .title = "Which" }));
     desktop.open_link("", "https://example.org/");
+    desktop.open_file("", "/etc/hosts");
+    desktop.show_in_folder("", "/etc/hosts");
     try expect_equal(null, Asked.panel);
     try expect_equal(before, Asked.link_count);
     try expect_equal(null, desktop.listener);

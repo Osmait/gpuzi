@@ -9,7 +9,7 @@ const ledger = @import("ledger");
 const Desk = @import("desk.zig").Desk;
 const Stage = @import("stage").Stage(Asker);
 
-const Wish = enum(u8) { open, save, folder, link, notice, take_away };
+const Wish = enum(u8) { open, save, folder, link, notice, take_away, file, place, none };
 const row_height = 10;
 const portal_name = "org.freedesktop.portal.Desktop";
 const notifier_name = "org.freedesktop.Notifications";
@@ -68,6 +68,10 @@ const Asker = struct {
                 .urgency = .critical,
             }, context.on(.noticed)),
             .take_away => context.close_notice(asker.state.ticket),
+            // One that every computer has.
+            .file => context.open_file("/etc/passwd"),
+            .place => context.show_in_folder("/etc/passwd"),
+            .none => context.open_file("/etc/no such file"),
         }
     }
 
@@ -342,8 +346,7 @@ fn dialogs(gpa: std.mem.Allocator) !void {
 
     try case.gone(7);
 
-    try case.click(.link);
-    try std.testing.expectEqualStrings("OpenURI || https://example.org/?a=1&b=ñ |", desk.asked());
+    try openings(&case);
 
     try case.click(.open);
     desk.show_dialog("/request/4");
@@ -353,6 +356,20 @@ fn dialogs(gpa: std.mem.Allocator) !void {
     try case.expect_files(12, .failed, "");
     try case.click(.open);
     try case.expect_files(13, .failed, "");
+}
+
+/// A link, and files that are given open.
+fn openings(case: *Case) !void {
+    const desk = &case.desk;
+    try case.click(.link);
+    try std.testing.expectEqualStrings("OpenURI || https://example.org/?a=1&b=ñ |", desk.asked());
+    try case.click(.file);
+    try std.testing.expectEqualStrings("OpenFile || 1 |", desk.asked());
+    try case.click(.place);
+    try std.testing.expectEqualStrings("OpenDirectory || 1 |", desk.asked());
+    // Of a file that is not there nobody is asked.
+    try case.click(.none);
+    try std.testing.expectEqualStrings("OpenDirectory || 1 |", desk.asked());
 }
 
 fn notices(gpa: std.mem.Allocator) !void {
@@ -471,7 +488,7 @@ fn anything(gpa: std.mem.Allocator, seed: u64) !void {
             switch (wish) {
                 .open, .save, .folder => dialogs_shown += @intFromBool(is_free),
                 .notice => notices_shown += 1,
-                .link, .take_away => {},
+                .link, .take_away, .file, .place, .none => {},
             }
             continue;
         }

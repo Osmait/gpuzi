@@ -43,7 +43,7 @@ pub const Element = struct {
     /// another color for its text under the mouse. It is copied, so it may be a temporary.
     paint: ?*const Paint = null,
     /// Fills its box inside the padding, over its fill and under its text. It is stretched to
-    /// that box, so an element keeps the proportions of its image by its own size.
+    /// that box, unless `Paint.fit` says something else.
     image: Image = .none,
     /// Multiplies the colors of its image: white leaves them as they are, and makes a white mask,
     /// such as an icon, take this color.
@@ -115,9 +115,15 @@ pub const Paint = struct {
     /// Its text and its image, and what is inside it, do not take the `hovered_color` of what is
     /// around it.
     keeps_color: bool = false,
+    /// The fill while the left button that went down on it is held, and the mouse is over it. It
+    /// takes the place of `hovered_fill`. Transparent is no change.
+    pressed_fill: scene.Color = .transparent,
     /// How much larger than the element its shadow is, on each side. Less than zero is smaller. A
     /// shadow without blur is then a ring around the element.
     shadow_spread: f32 = 0,
+    /// What its image does when its box has another shape. The round corners are the ones of what
+    /// is seen of it.
+    fit: scene.ImageFit = .fill,
 };
 
 pub const Described = struct {

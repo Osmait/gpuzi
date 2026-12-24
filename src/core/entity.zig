@@ -369,6 +369,19 @@ pub fn Context(comptime T: type) type {
             desktop.open_link(desktop.context, link);
         }
 
+        /// In the program that the person opens such files with, or nowhere if it is not there. A
+        /// file that is a program may be run: only give it paths that the person can trust.
+        pub fn open_file(context: *Self, path: []const u8) void {
+            const desktop = context.desktop_for("file to open");
+            desktop.open_file(desktop.context, path);
+        }
+
+        /// In whatever shows the folders of the person, with the file chosen there.
+        pub fn show_in_folder(context: *Self, path: []const u8) void {
+            const desktop = context.desktop_for("folder to show");
+            desktop.show_in_folder(desktop.context, path);
+        }
+
         /// Shows a notice of the desktop. `handler` hears what the person does with it. Pressing
         /// the notice itself also brings the window to the front, where the desktop allows it.
         /// Returns the number of the notice.
@@ -646,6 +659,8 @@ pub const DesktopAccess = struct {
     context: *anyopaque,
     choose_files: *const fn (*anyopaque, stdx.FilesAsked, HandlerOf(stdx.FilesAnswer)) void,
     open_link: *const fn (*anyopaque, []const u8) void,
+    open_file: *const fn (*anyopaque, []const u8) void,
+    show_in_folder: *const fn (*anyopaque, []const u8) void,
     show_notice: *const fn (*anyopaque, stdx.Notice, HandlerOf(stdx.NoticeNews)) u32,
     close_notice: *const fn (*anyopaque, u32) void,
 };

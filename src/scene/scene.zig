@@ -181,6 +181,17 @@ pub const NamedImage = struct {
     /// Of it only the alpha counts.
     color: Color = .{ .red = 255, .green = 255, .blue = 255, .alpha = 255 },
     corners: Corners = .{},
+    fit: ImageFit = .fill,
+};
+
+/// What an image does in a box that has not its shape.
+pub const ImageFit = enum(u8) {
+    /// It is stretched to the shape of the box.
+    fill,
+    /// It is whole, in the middle, and leaves some of the box empty.
+    contain,
+    /// It fills the box, and what is left over on two of its sides is not seen.
+    cover,
 };
 
 pub const Kind = enum(u32) {
@@ -218,6 +229,7 @@ pub const Primitive = extern struct {
     parameters: [4]f32,
     color: Color,
     /// Gradient: the other color. Frame: left, top, right and bottom, as a part of the widest one.
+    /// Named image: its `ImageFit`, as red.
     border_color: Color,
     kind: Kind,
     /// Of a `NamedGlyph`, a `NamedImage` or a `NamedDrawing`. A strip has how much its color
@@ -498,7 +510,7 @@ pub const Scene = struct {
             .clip = scene.current_clip(),
             .parameters = image.corners.array(),
             .color = image.color,
-            .border_color = .transparent,
+            .border_color = .{ .red = @backingInt(image.fit), .green = 0, .blue = 0, .alpha = 0 },
             .kind = .named_image,
             .name = image.name,
         });
@@ -651,6 +663,50 @@ pub fn edges_in_pixels(bounds: [4]f32, scale: f32) [4]f32 {
         result[axis + 2] = @max(to - from, 1);
     }
     return result;
+}
+
+/// The box of an image inside its own, as large as it can be with this shape. Never less than a
+/// pixel of the screen, which has `scale` of them for each unit.
+pub fn contained(bounds: [4]f32, size: [2]u32, scale: f32) [4]f32 {
+    const width: f32 = @floatFromInt(size[0]);
+    const height: f32 = @floatFromInt(size[1]);
+    const share = @min(bounds[2] / width, bounds[3] / height);
+    const sides = [2]f32{ @max(width * share, 1 / scale), @max(height * share, 1 / scale) };
+    return .{
+        bounds[0] + (bounds[2] - sides[0]) / 2,
+        bounds[1] + (bounds[3] - sides[1]) / 2,
+        sides[0],
+        sides[1],
+    };
+}
+
+/// How large an image of this size is when it covers a box, in pixels. No side is longer than
+/// `side_max`, and one that would be is not as long as its shape asks for.
+pub fn covering(box: [2]u32, size: [2]u32, side_max: u32) [2]u32 {
+    assert(box[0] <= side_max and box[1] <= side_max);
+    // As tall as the box, or as wide.
+    const wide = std.math.divCeil(u64, @as(u64, box[1]) * size[0], size[1]) catch unreachable;
+    if (wide >= box[0]) return .{ @intCast(@min(wide, side_max)), box[1] };
+    const tall = std.math.divCeil(u64, @as(u64, box[0]) * size[1], size[0]) catch unreachable;
+    return .{ box[0], @intCast(std.math.clamp(tall, box[1], side_max)) };
+}
+
+test "scene: an image in a box of another shape is whole, or leaves nothing of it empty" {
+    const expect_equal = std.testing.expectEqual;
+    try expect_equal([4]f32{ 10, 25, 40, 10 }, contained(.{ 10, 10, 40, 40 }, .{ 80, 20 }, 1));
+    try expect_equal([4]f32{ 25, 10, 10, 40 }, contained(.{ 10, 10, 40, 40 }, .{ 5, 20 }, 1));
+    try expect_equal([4]f32{ 0, 4.75, 10, 0.5 }, contained(.{ 0, 0, 10, 10 }, .{ 9_000, 1 }, 2));
+    try expect_equal([2]u32{ 160, 40 }, covering(.{ 40, 40 }, .{ 80, 20 }, 1_000));
+    try expect_equal([2]u32{ 40, 160 }, covering(.{ 40, 40 }, .{ 5, 20 }, 1_000));
+    try expect_equal([2]u32{ 40, 40 }, covering(.{ 40, 40 }, .{ 7, 7 }, 1_000));
+    try expect_equal([2]u32{ 1_000, 40 }, covering(.{ 40, 40 }, .{ 9_000, 1 }, 1_000));
+    try expect_equal([2]u32{ 40, 1_000 }, covering(.{ 40, 40 }, .{ 1, 9_000 }, 1_000));
+    // Never smaller than the box, however it is rounded.
+    for (1..60) |width| for (1..60) |height| {
+        const size = covering(.{ 17, 23 }, .{ @intCast(width), @intCast(height) }, 1_000);
+        try std.testing.expect(size[0] >= 17 and size[1] >= 23);
+        try std.testing.expect(size[0] == 17 or size[1] == 23);
+    };
 }
 
 /// A clip ends where the box that it is of does.

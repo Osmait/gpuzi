@@ -36,7 +36,9 @@ const observed = "effectiveAppearance";
 
 /// What the system is asked for. A test puts its own, so that nothing is opened.
 pub const Calls = struct {
+    /// Also a file, which is a link to it.
     open_link: *const fn (Id) void = &open_in_workspace,
+    show_in_folder: *const fn (Id) void = &show_in_finder,
     /// The window may be null. `handler` is copied, and called once with the answer.
     show_panel: *const fn (panel: Id, window: Id, handler: *const Handler) void = &show_as_sheet,
 };
@@ -134,6 +136,22 @@ pub const MacDesktop = struct {
             text_of(link), objc.bool_of(true),
         }) orelse return;
         desktop.calls.open_link(url);
+    }
+
+    /// In the program that the person opens such files with. Nobody says whether it worked.
+    pub fn open_file(desktop: *MacDesktop, parent: []const u8, path: []const u8) void {
+        if (!desktop.is_own) return desktop.books.open_file(parent, path);
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        desktop.calls.open_link(place_of(path) orelse return);
+    }
+
+    /// In the Finder, with the file chosen there.
+    pub fn show_in_folder(desktop: *MacDesktop, parent: []const u8, path: []const u8) void {
+        if (!desktop.is_own) return desktop.books.show_in_folder(parent, path);
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        desktop.calls.show_in_folder(place_of(path) orelse return);
     }
 
     /// Without a bundle it closes at once, as on a Linux without notices.
@@ -458,6 +476,16 @@ pub fn text_of(bytes: []const u8) Id {
     return send(Id, made, "autorelease", .{});
 }
 
+/// Null when there is no such file, or its name is none that a Mac may have.
+fn place_of(path: []const u8) Id {
+    if (path.len == 0 or !std.unicode.utf8ValidateSlice(path)) return null;
+    if (std.mem.findScalar(u8, path, 0) != null) return null;
+    const url = send(Id, objc.class("NSURL"), "fileURLWithPath:", .{text_of(path)});
+    const none: Id = null;
+    const is_there = send(objc.Bool, url, "checkResourceIsReachableAndReturnError:", .{none});
+    return if (objc.is_yes(is_there)) url else null;
+}
+
 /// From the number that `MacWindow.name_of` writes. Null when it is not there any more.
 fn window_of(name: []const u8) Id {
     const number = std.fmt.parseInt(isize, name, 10) catch return null;
@@ -491,6 +519,13 @@ fn open_in_workspace(url: Id) void {
     assert(!builtin.is_test);
     const workspace = send(Id, objc.class("NSWorkspace"), "sharedWorkspace", .{});
     _ = send(objc.Bool, workspace, "openURL:", .{url});
+}
+
+fn show_in_finder(url: Id) void {
+    assert(!builtin.is_test);
+    const workspace = send(Id, objc.class("NSWorkspace"), "sharedWorkspace", .{});
+    const urls = send(Id, objc.class("NSArray"), "arrayWithObject:", .{url});
+    send(void, workspace, "activateFileViewerSelectingURLs:", .{urls});
 }
 
 fn show_as_sheet(panel: Id, window: Id, handler: *const Handler) void {
