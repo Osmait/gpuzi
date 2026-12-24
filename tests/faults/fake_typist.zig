@@ -27,6 +27,11 @@ pub const Typist = struct {
     copied_without_proof: bool = false,
     /// The app asked for a name of the text that is not the best one.
     asked_for_less: bool = false,
+    /// What was offered, with the names as they were said.
+    offers: [offers_max]Offer = undefined,
+    offers_used: u32 = 0,
+    /// The app asked for a name that is not, byte by byte, one of those that were offered.
+    asked_for_another: bool = false,
     /// What came out when the picture of the app was asked for, by its name and by one of a text.
     pictures_passed: u32 = 0,
     pictures_whole: u32 = 0,
@@ -42,7 +47,10 @@ pub const Typist = struct {
 
     /// One more than the app serves at once.
     const full_count = 9;
+    const offers_max = 16;
 };
+
+const Offer = struct { object: *Proxy, kinds: []const [*:0]const u8 };
 
 /// Files that go to the app, and others that come from it.
 const Drag = struct {
@@ -375,9 +383,9 @@ fn offer(turn: Turn) void {
             const nothing: Argument = .{ .pointer = null };
             for (0..2) |_| send(device, 5, &.{nothing});
         },
-        .offer_a_picture => _ = introduce(device, &.{"image/png"}),
+        .offer_a_picture => _ = introduce(device, &.{"image/PNG"}),
         else => {
-            const offered = introduce(device, &.{ "text/plain", "UTF8_STRING", "TEXT" });
+            const offered = introduce(device, &.{ "text/plain", "utf8_string", "TEXT" });
             // The same one again.
             send(device, 5, &.{.{ .pointer = offered }});
         },
@@ -425,9 +433,20 @@ fn introduce(device: *Proxy, kinds: []const [*:0]const u8) *Proxy {
 
 fn say_hello(device: *Proxy, kinds: []const [*:0]const u8) *Proxy {
     const offered = fake_wayland.create("wl_data_offer");
+    typist.offers[typist.offers_used] = .{ .object = offered, .kinds = kinds };
+    typist.offers_used += 1;
     send(device, 0, &.{.{ .pointer = offered }});
     for (kinds) |kind| send(offered, 0, &.{.{ .pointer = kind }});
     return offered;
+}
+
+/// Many programs compare the names exactly, and send nothing for one that they did not offer.
+fn check_offered(object: *const Proxy, name: []const u8) void {
+    for (typist.offers[0..typist.offers_used]) |offered| {
+        if (offered.object != object) continue;
+        for (offered.kinds) |kind| if (std.mem.eql(u8, std.mem.span(kind), name)) return;
+    }
+    typist.asked_for_another = true;
 }
 
 /// The app pastes what it copied, so it is asked for it.
@@ -443,7 +462,7 @@ fn pass_own() void {
 fn drag_files_over(x: u32) void {
     const device = find("wl_data_device") orelse return;
     const surface: Argument = .{ .pointer = device };
-    const offered = say_hello(device, &.{ "UTF8_STRING", "text/uri-list" });
+    const offered = say_hello(device, &.{ "UTF8_STRING", "Text/URI-List" });
     typist.drag.offered = offered;
     const start: Argument = .{ .number = x << 8 };
     const enter_serial: Argument = .{ .number = typist.drag.serial };
@@ -490,7 +509,8 @@ fn hear_drag(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
         0 => {
             const kind: ?[*:0]const u8 = @ptrCast(arguments.?[1].pointer);
             const name = if (kind) |some| std.mem.span(some) else "";
-            drag.is_accepted = std.mem.eql(u8, name, "text/uri-list") and
+            if (kind != null) check_offered(proxy, name);
+            drag.is_accepted = std.ascii.eqlIgnoreCase(name, "text/uri-list") and
                 arguments.?[0].number == drag.serial;
         },
         2 => drag.offered = null,
@@ -675,7 +695,8 @@ pub fn hear(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
             .let_them_go => "text/uri-list",
             else => "UTF8_STRING",
         };
-        if (!std.mem.eql(u8, std.mem.span(kind), best)) typist.asked_for_less = true;
+        if (!std.ascii.eqlIgnoreCase(std.mem.span(kind), best)) typist.asked_for_less = true;
+        check_offered(proxy, std.mem.span(kind));
         const descriptor: std.c.fd_t = @intCast(arguments.?[1].number);
         typist.asked = std.c.dup(descriptor);
         const flags: std.os.linux.O = @bitCast(std.c.fcntl(descriptor, std.c.F.GETFL));

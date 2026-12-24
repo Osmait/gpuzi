@@ -215,6 +215,7 @@ pub const Typing = struct {
         try std.testing.expectEqual(5, typing.long_refused);
         try std.testing.expectEqual(.nothing, fake_typist.typist.read_late);
         try std.testing.expect(!fake_typist.typist.asked_for_less);
+        try std.testing.expect(!fake_typist.typist.asked_for_another);
         const drag = fake_typist.typist.drag;
         try std.testing.expect(drag.is_accepted);
         const counts = [3]u32{ drag.finished, drag.started, drag.taken };

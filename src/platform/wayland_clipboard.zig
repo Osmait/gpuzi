@@ -35,6 +35,31 @@ pub const kinds = [_][:0]const u8{
 /// The only name of a picture. Every program that copies one knows it.
 const picture_kind = "image/png";
 
+/// A name as the other program wrote it. We know it in any letters, but what is asked for has to be
+/// what was offered: a program may send nothing for a name that is not one of its own.
+const Name = struct {
+    bytes: [size_max:0]u8 = @splat(0),
+    size: u8,
+
+    /// Of the longest one that we know.
+    const size_max = longest: {
+        var size: usize = @max(picture_kind.len, files_name.len);
+        for (kinds) |kind| size = @max(size, kind.len);
+        break :longest size;
+    };
+
+    /// Of one that is known, so it has room.
+    fn of(written: []const u8) Name {
+        var name: Name = .{ .size = @intCast(written.len) };
+        @memcpy(name.bytes[0..written.len], written);
+        return name;
+    }
+
+    pub fn slice(name: *const Name) [:0]const u8 {
+        return name.bytes[0..name.size :0];
+    }
+};
+
 /// Programs that ask for a text at the same time, such as the managers of the clipboard. What is
 /// above this gets nothing.
 const sendings_max = 8;
@@ -165,7 +190,7 @@ pub const WaylandClipboard = struct {
     ) ?ClipboardAnswer.Result {
         const exchange = clipboard.exchange_of(from) orelse return .nothing;
         if (exchange.own_now()) |kept| return clipboard.memory.arrive(kept, kind);
-        const offer = exchange.offered orelse return .nothing;
+        const offer = if (exchange.offered) |*some| some else return .nothing;
         const name = offer.name_of(kind) orelse return .nothing;
         var ends: [2]std.c.fd_t = undefined;
         if (std.c.pipe2(&ends, .{ .CLOEXEC = true }) != 0) return .failed;
@@ -325,18 +350,30 @@ pub fn Exchange(comptime Protocol: type) type {
         /// How many times the keyboard had left when the own text was copied.
         own_visit: u32 = 0,
 
-        /// `text` is the best name of a text that it has, null when it is something else.
+        /// What it has, each with its name. Null for what it has not.
         pub const Offered = struct {
             object: *Protocol.Offer,
-            text: ?u32 = null,
-            has_picture: bool = false,
-            has_files: bool = false,
+            text: ?Name = null,
+            /// The place of that name in `kinds`. Another one only counts when it is better.
+            text_place: u32 = kinds.len,
+            picture: ?Name = null,
+            files: ?Name = null,
 
-            fn name_of(offered: Offered, kind: Kind) ?[:0]const u8 {
-                return switch (kind) {
-                    .text => kinds[offered.text orelse return null],
-                    .picture => if (offered.has_picture) picture_kind else null,
+            fn name_of(offered: *const Offered, kind: Kind) ?[:0]const u8 {
+                const name = switch (kind) {
+                    .text => &offered.text,
+                    .picture => &offered.picture,
                 };
+                return if (name.*) |*some| some.slice() else null;
+            }
+
+            fn add(offered: *Offered, name: []const u8) void {
+                if (std.ascii.eqlIgnoreCase(name, picture_kind)) offered.picture = .of(name);
+                if (std.ascii.eqlIgnoreCase(name, files_name)) offered.files = .of(name);
+                const place = kind_of(name) orelse return;
+                if (place >= offered.text_place) return;
+                offered.text_place = place;
+                offered.text = .of(name);
             }
         };
 
@@ -413,14 +450,9 @@ pub fn Exchange(comptime Protocol: type) type {
         fn on_offer(object: *Protocol.Offer, event: Protocol.Offer.Event, exchange: *Self) void {
             if (event != .offer) return;
             const name = std.mem.span(event.offer.mime_type);
-            const is_picture = std.ascii.eqlIgnoreCase(name, picture_kind);
-            const text = kind_of(name);
             for ([_]*?Offered{ &exchange.arriving, &exchange.offered }) |slot| {
                 const offered = &(slot.* orelse continue);
-                if (offered.object != object) continue;
-                if (is_picture) offered.has_picture = true;
-                if (std.ascii.eqlIgnoreCase(name, files_name)) offered.has_files = true;
-                if (text) |kind| offered.text = @min(kind, offered.text orelse kind);
+                if (offered.object == object) offered.add(name);
             }
         }
 

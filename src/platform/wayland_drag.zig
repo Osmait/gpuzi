@@ -110,7 +110,7 @@ pub const WaylandDrag = struct {
             .y = coming.offset.y + @as(f32, @floatCast(y.toDouble())),
         };
         const kinds: stdx.DropKinds = .{
-            .files = coming.offer.has_files,
+            .files = coming.offer.files != null,
             .text = coming.offer.text != null,
         };
         drag.push(coming.window, .{ .over = .{ .at = coming.at, .kinds = kinds } });
@@ -123,7 +123,7 @@ pub const WaylandDrag = struct {
         if (coming.window != window) return;
         coming.accepted = kind;
         const object = coming.offer.object;
-        const name = if (kind) |some| name_of(coming.offer, some) else null;
+        const name = if (kind) |some| name_of(&coming.offer, some) else null;
         object.accept(coming.serial, if (name) |some| some.ptr else null);
         if (object.getVersion() < actions_since) return;
         const actions: wl.DataDeviceManager.DndAction = .{ .copy = name != null };
@@ -134,14 +134,14 @@ pub const WaylandDrag = struct {
     fn take(drag: *WaylandDrag) void {
         const coming = drag.coming orelse return;
         drag.coming = null;
-        if (drag.start_reading(coming)) return;
+        if (drag.start_reading(&coming)) return;
         coming.offer.object.destroy();
         drag.push(coming.window, .left);
     }
 
-    fn start_reading(drag: *WaylandDrag, coming: Coming) bool {
+    fn start_reading(drag: *WaylandDrag, coming: *const Coming) bool {
         const kind = coming.accepted orelse return false;
-        const name = name_of(coming.offer, kind) orelse return false;
+        const name = name_of(&coming.offer, kind) orelse return false;
         // The last one still has the memory.
         if (drag.reading != null or drag.clipboard.queue.has_dropped()) return false;
         var ends: [2]std.c.fd_t = undefined;
@@ -254,9 +254,10 @@ pub const WaylandDrag = struct {
     }
 };
 
-fn name_of(offer: Offered, kind: stdx.DropKind) ?[:0]const u8 {
-    return switch (kind) {
-        .files => if (offer.has_files) files_name else null,
-        .text => text_names[offer.text orelse return null],
+fn name_of(offer: *const Offered, kind: stdx.DropKind) ?[:0]const u8 {
+    const name = switch (kind) {
+        .files => &offer.files,
+        .text => &offer.text,
     };
+    return if (name.*) |*some| some.slice() else null;
 }
