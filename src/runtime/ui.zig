@@ -1226,6 +1226,8 @@ pub const Ui = struct {
         defer ui.store.modifiers = .{};
         if (ui.inspector_hears(event)) |reaction| return reaction;
         ui.here().hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
+        // There is only one thing to hold, and it is of who came first.
+        const is_of_finger = ui.finger.is_holding(&ui.gesture);
         switch (event.input) {
             .button_pressed => |button| {
                 if (ui.here().hush_hover()) |handler| _ = ui.store.dispatch(handler);
@@ -1233,16 +1235,21 @@ pub const Ui = struct {
                 if (ui.close_floats(event.state)) return ui.look();
                 if (button != .left) {
                     ui.press_other(button, event.state);
-                } else ui.gesture.press(ui, event);
-            },
-            .button_released => |button| if (button == .left) ui.gesture.let_go(ui, event.state),
-            .pointer_moved => |point| ui.gesture.move(ui, point),
-            .pointer_left, .reset => {
-                ui.gesture.hold_nothing();
-                if (event.input == .reset) {
-                    ui.here().end_composition();
-                    ui.written.forget();
+                } else if (!is_of_finger) {
+                    // From here on it is of the mouse, whatever the finger was about to do.
+                    ui.finger = .{};
+                    ui.gesture.press(ui, event);
                 }
+            },
+            .button_released => |button| {
+                if (button == .left and !is_of_finger) ui.gesture.let_go(ui, event.state);
+            },
+            .pointer_moved => |point| if (!is_of_finger) ui.gesture.move(ui, point),
+            .pointer_left => if (!is_of_finger) ui.gesture.hold_nothing(),
+            .reset => {
+                ui.gesture.hold_nothing();
+                ui.here().end_composition();
+                ui.written.forget();
             },
             .finger_pressed, .finger_moved => ui.finger.hear(ui, event),
             .finger_released, .finger_cancelled => ui.finger.hear(ui, event),

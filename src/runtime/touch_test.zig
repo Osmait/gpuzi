@@ -139,6 +139,71 @@ test "touch: a finger that is taken away, and one with a mouse that holds someth
     try case.expect(0, 0, 100);
 }
 
+test "touch: the mouse changes nothing of what a finger holds" {
+    const press: platform.Input = .{ .button_pressed = .left };
+    const release: platform.Input = .{ .button_released = .left };
+    for ([_][]const platform.Input{
+        &.{},
+        &.{.pointer_left},
+        &.{.{ .pointer_moved = .{ .x = 10, .y = 9 } }},
+        // On the list, which would count a click.
+        &.{ .{ .pointer_moved = .{ .x = 50, .y = 60 } }, press, release },
+        // On the slider itself.
+        &.{ .{ .pointer_moved = .{ .x = 10, .y = 9 } }, press, release },
+    }) |inputs| {
+        for ([_]bool{ false, true }) |goes_on| {
+            var case: Case = try .init();
+            defer case.deinit();
+            var all: [8]platform.Input = undefined;
+            all[0] = .{ .pointer_entered = .{ .x = 50, .y = 90 } };
+            all[1] = pressed(50, 9);
+            @memcpy(all[2..][0..inputs.len], inputs);
+            all[2 + inputs.len] = moved(100, 9);
+            try case.run(all[0 .. 2 + inputs.len + @intFromBool(goes_on)]);
+            try case.expect(0, 0, if (goes_on) 100 else 50);
+        }
+    }
+    // Once it is up, the mouse has everything again.
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&.{
+        pressed(50, 9), .finger_released, .{ .pointer_entered = .{ .x = 99, .y = 9 } }, press,
+        release,
+    });
+    try case.expect(0, 0, 99);
+}
+
+test "touch: the mouse does not wait for a finger that pulls an edge of the window" {
+    var case: Case = try .init();
+    defer case.deinit();
+    case.app.geometry.state.has_own_edges = true;
+    try case.run(&.{.{ .pointer_entered = .{ .x = 50, .y = 90 } }});
+    // The desktop goes on with the finger, and the app may never hear that it went up.
+    try case.run(&.{
+        pressed(2, 60),
+        .{ .pointer_entered = .{ .x = 50, .y = 60 } },
+        .{ .button_pressed = .left },
+        .{ .button_released = .left },
+    });
+    try expect_equal(1, case.app.command_count);
+    try expect_equal(.left, case.app.commands[0].what.pull);
+    try case.expect(1, 0, 0);
+}
+
+test "touch: a finger that was about to tap takes nothing from the mouse" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&.{
+        pressed(50, 60),
+        .{ .pointer_entered = .{ .x = 50, .y = 9 } },
+        .{ .button_pressed = .left },
+        .finger_released,
+        .{ .pointer_moved = .{ .x = 100, .y = 9 } },
+        .{ .button_released = .left },
+    });
+    try case.expect(0, 0, 100);
+}
+
 fn key(comptime stroke: []const u8) platform.Input {
     return .{ .key_pressed = .{ .key = @fromBackingInt(31), .stroke = core.stroke(stroke) } };
 }

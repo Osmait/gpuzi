@@ -150,6 +150,12 @@ pub const Gesture = struct {
         gesture.* = .{ .last_press = gesture.last_press };
     }
 
+    /// Whether something waits for the button, or the finger, to move or to go up.
+    pub fn is_holding(gesture: *const Gesture) bool {
+        return gesture.pressed != null or gesture.pointing != null or gesture.dragging != null or
+            gesture.thumb != null or gesture.grip != null or gesture.pulling != null;
+    }
+
     /// Whether a finger there takes hold of something at once, and does not scroll.
     pub fn can_hold(ui: *Ui, point: platform.Point) bool {
         if (ui.window_here().edge_at(point.x, point.y) != null) return true;

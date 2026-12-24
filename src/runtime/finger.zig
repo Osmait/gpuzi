@@ -49,6 +49,12 @@ pub const Finger = struct {
         }
     }
 
+    /// Whether it has what there is to hold, and the mouse has to wait. Not once the desktop moves
+    /// the window with it, because then nobody may say that it went up.
+    pub fn is_holding(finger: *const Finger, gesture: *const Gesture) bool {
+        return finger.does == .drags and gesture.is_holding();
+    }
+
     fn press(finger: *Finger, ui: *Ui, event: InputEvent, point: platform.Point) void {
         finger.* = .{ .start = point, .last = point };
         // The mouse holds something, and there is only one thing to hold.
