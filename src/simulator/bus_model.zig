@@ -177,6 +177,8 @@ fn read_basic(reader: *platform.BusReader, code: u8, hash: *std.hash.Wyhash) !vo
             const Bits = @Int(.unsigned, @bitSizeOf(T));
             add_number(hash, @as(Bits, @bitCast(try reader.number(T))));
         },
+        // Which file of those that came with the message. We only send them, so nobody reads it.
+        'h' => try reader.skip(),
         else => unreachable,
     }
 }
