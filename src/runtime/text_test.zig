@@ -389,3 +389,58 @@ test "text: a hyphen is painted where a word is cut, and nowhere else" {
         }
     }
 }
+
+/// A hundred rows, each one with its own text, in a window that shows two or three.
+const Chat = struct {
+    state: struct {} = .{},
+
+    pub fn describe(_: *const Chat, _: *const core.Context(Chat), builder: *core.Builder) !void {
+        const rows = try builder.open_rows(.{
+            .key = 1,
+            .style = .{ .grow = 1 },
+            .scroll = &.{},
+        }, .{ .count = 100, .row_height = 20 });
+        for (rows.first..rows.end) |row| {
+            var buffer: [32]u8 = undefined;
+            const bytes = std.fmt.bufPrint(&buffer, "message {d}", .{row}) catch unreachable;
+            try builder.leaf(.{ .key = 2 + row, .text = .{ .bytes = bytes } });
+        }
+        builder.close();
+    }
+};
+
+test "text: the end of a list and its start are not worked out again when they come back" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Chat, 1)},
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+    });
+    defer ui.deinit(allocator);
+    ui.show(try ui.store.create(Chat, .{}));
+    var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 200, .height = 60 } });
+    defer app.deinit(allocator);
+    const fonts = &ui.fonts.?.composer.fonts;
+    var asked: [3]u64 = undefined;
+    var wanted: [3]u64 = undefined;
+    var shown: [3]u64 = undefined;
+    for (&asked, &wanted, &shown, 1..) |*pieces, *all, *shapes, turn| {
+        const time_ns = turn * std.time.ns_per_s;
+        const enters: platform.Input = .{ .pointer_entered = .{ .x = 5, .y = 5 } };
+        const down: platform.Input = .{ .scrolled = .{ .x = 0, .y = 10_000 } };
+        const up: platform.Input = .{ .scrolled = .{ .x = 0, .y = -10_000 } };
+        var script: [9]platform.Moment = undefined;
+        for (&script, 0..) |*moment, number| moment.* = .{ .time_ns = time_ns + number };
+        script[0].event = .{ .input = enters };
+        script[2].event = .{ .input = down };
+        script[5].event = .{ .input = up };
+        try app.run(ui.view(), &script);
+        pieces.* = fonts.pieces_count;
+        all.* = fonts.wanted_count;
+        shapes.* = std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(app.shown()));
+    }
+    // Both ends were on the screen again, and HarfBuzz was asked for neither.
+    try expect(wanted[1] >= wanted[0] + 6);
+    try expect_equal(asked[0], asked[1]);
+    try expect_equal(asked[0], asked[2]);
+    try expect_equal(shown[0], shown[2]);
+}

@@ -58,6 +58,7 @@ pub const ComposerSystem = struct {
         "room_is_counted_right",
         "styles",
         "short_path",
+        "kept_glyphs",
     };
     /// Each one shapes hundreds of letters, twice.
     pub const events_divisor = 20;
@@ -70,6 +71,8 @@ pub const ComposerSystem = struct {
         /// How many of the three files can be read.
         files_count: u32,
         characters: u32,
+        /// For the glyphs that are remembered. Older recordings do not say it.
+        kept_size: u32 = 1 << 20,
     };
     pub const Situation = enum {
         right_to_left,
@@ -81,6 +84,7 @@ pub const ComposerSystem = struct {
         composed_again,
         letters_of_another_size,
         letters_of_another_family,
+        glyphs_kept,
     };
 
     composer: *text.Composer,
@@ -100,6 +104,8 @@ pub const ComposerSystem = struct {
             .files_count = prng.between(1, 3),
             // The least that it accepts is shorter than many of these texts.
             .characters = if (prng.chance(50)) 4_096 else 1_024,
+            // The small one has room for a few words, and forgets all the time.
+            .kept_size = if (prng.chance(50)) 1 << 20 else 4 << 10,
         };
     }
 
@@ -113,7 +119,10 @@ pub const ComposerSystem = struct {
         const composer = try arena.create(text.Composer);
         try composer.init(arena, .{ .context = kept, .find = &find, .load = &load }, .{
             .families = 2,
-            .limits = .{ .characters = options.characters },
+            .limits = .{
+                .characters = options.characters,
+                .fonts = .{ .kept_size = options.kept_size },
+            },
         });
         return .{
             .composer = composer,
@@ -208,6 +217,7 @@ pub const ComposerSystem = struct {
             .bytes = system.bytes[0..size],
             .spans = system.spans[0..system.spans_count],
         };
+        try system.check_kept(whole);
         try system.check_paths(whole.bytes);
         const glyphs = system.glyphs[0..count];
         // Exactly as many as there is room for, and one less.
@@ -241,7 +251,21 @@ pub const ComposerSystem = struct {
         };
     }
 
-    /// Up to three in each paragraph. They may start anywhere, also inside a letter.
+    /// What is remembered has to be what HarfBuzz says now.
+    fn check_kept(system: *ComposerSystem, whole: text.Written) !void {
+        const fonts = &system.composer.fonts;
+        const missed = fonts.pieces_count;
+        const wanted = fonts.wanted_count;
+        const kept = try system.composer.compose(whole, system.glyphs);
+        if (fonts.pieces_count - missed < fonts.wanted_count - wanted) system.note(.glyphs_kept);
+        const digest = std.hash.Wyhash.hash(kept, bytes_of(system.glyphs[0..kept]));
+        fonts.avoids_kept = true;
+        defer fonts.avoids_kept = false;
+        const new = try system.composer.compose(whole, system.glyphs);
+        const other = std.hash.Wyhash.hash(new, bytes_of(system.glyphs[0..new]));
+        if (kept != new or digest != other) return error.KeptGlyphsDiffer;
+    }
+
     /// A plain text skips most of the way. It may not be noticed.
     fn check_paths(system: *ComposerSystem, bytes: []const u8) !void {
         const composer = system.composer;
@@ -254,6 +278,7 @@ pub const ComposerSystem = struct {
         if (short != long or kept != other) return error.PathsDiffer;
     }
 
+    /// Up to three in each paragraph. They may start anywhere, also inside a letter.
     fn write_spans(system: *ComposerSystem, size: usize, prng: *stdx.Prng) []text.Span {
         const first = system.spans_count;
         const scales = [_]f32{ 1, 0.5, 1.5, 3 };

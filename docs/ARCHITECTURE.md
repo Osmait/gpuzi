@@ -102,6 +102,8 @@ part that is drawn (ADR 0034).
 2. If they changed, `Composer` splits them by direction, script and font, and HarfBuzz turns each piece
    into glyphs. Each glyph remembers whether a line may end after it. This is the last step that may
    refuse the frame.
+   What HarfBuzz answered is kept in a ring (`src/text/kept_glyphs.zig`), so a text that comes back to the
+   screen, or that is in many rows, does not reach it again.
 3. The layout asks how wide the text is, and how tall it is at some width. That is when lines are made.
 4. The scene of `core` gets the name of each glyph and its place, in the units of the app.
 5. `src/runtime/ink.zig` knows the scale of the screen. It looks for the picture of each glyph in the atlas,

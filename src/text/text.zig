@@ -73,6 +73,7 @@ test {
     _ = @import("fonts_test.zig");
     _ = @import("glyph_store.zig");
     _ = @import("grapheme.zig");
+    _ = @import("kept_glyphs.zig");
     _ = @import("line_break.zig");
     _ = @import("lines.zig");
     _ = @import("pictures.zig");

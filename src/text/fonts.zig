@@ -5,8 +5,10 @@
 
 const std = @import("std");
 const c = @import("libraries");
+const kept_glyphs = @import("kept_glyphs.zig");
 const pictures = @import("pictures.zig");
 const stdx = @import("stdx");
+const KeptGlyphs = kept_glyphs.KeptGlyphs;
 const assert = stdx.assert;
 
 /// Bytes of one piece. Longer ones are cut by whoever calls, where a word ends if possible.
@@ -22,6 +24,9 @@ pub const Limits = struct {
     fonts: u32 = 32,
     /// What FreeType may use for all of them, in bytes.
     heap_size: u32 = 4 << 20,
+    /// What is remembered of the glyphs of texts that left the screen, in bytes. The oldest are
+    /// forgotten first. A letter takes some 18, and nothing is remembered with zero.
+    kept_size: u32 = 1 << 20,
 };
 
 /// The bytes of a font file. They have to stay while the font is open.
@@ -194,6 +199,88 @@ fn OutlineFollower(comptime Pen: type) type {
     };
 }
 
+/// How many letters HarfBuzz looks at on each side of a piece.
+const neighbours_max = 5;
+
+/// All that decides the glyphs of a piece, as bytes that can be compared: this, its features, and
+/// its text with its neighbours. Where it is in the paragraph changes nothing.
+const KeyHead = extern struct {
+    font: u8,
+    direction: u8,
+    script: [4]u8,
+    /// Bytes of the neighbours before it. Those after it are the rest.
+    before: u8,
+    features_count: u8,
+    size: u16,
+
+    const neighbours_size_max = 4 * neighbours_max;
+    const size_max_all = @sizeOf(KeyHead) + features_max * feature_size +
+        neighbours_size_max + piece_size_max + neighbours_size_max;
+    const feature_size = 8;
+
+    comptime {
+        // Nothing between them that nobody wrote.
+        assert(@sizeOf(KeyHead) == 10);
+    }
+
+    fn write(storage: *[size_max_all]u8, id: FontId, piece: Piece) []const u8 {
+        assert(piece.features.len <= features_max);
+        const start = neighbours_before(piece.text, piece.offset);
+        const end = neighbours_after(piece.text, piece.offset + piece.size);
+        const head: KeyHead = .{
+            .font = @backingInt(id),
+            .direction = @backingInt(piece.direction),
+            .script = piece.script,
+            .before = @intCast(piece.offset - start),
+            .features_count = @intCast(piece.features.len),
+            .size = @intCast(piece.size),
+        };
+        storage[0..@sizeOf(KeyHead)].* = std.mem.toBytes(head);
+        var size: u32 = @sizeOf(KeyHead);
+        for (piece.features) |feature| {
+            storage[size..][0..4].* = feature.tag;
+            std.mem.writeInt(u32, storage[size + 4 ..][0..4], feature.value, .little);
+            size += feature_size;
+        }
+        const around = piece.text[start..end];
+        @memcpy(storage[size..][0..around.len], around);
+        return storage[0 .. size + around.len];
+    }
+
+    /// Where the letters that are looked at before a piece start. In bytes that are not text it is
+    /// more than what HarfBuzz reads, and never less.
+    fn neighbours_before(text: []const u8, offset: u32) u32 {
+        var start = offset;
+        for (0..neighbours_max) |_| {
+            const end = start;
+            while (start > 0) {
+                start -= 1;
+                if (!continues(text[start]) or end - start == 4) break;
+            }
+        }
+        assert(offset - start <= neighbours_size_max);
+        return start;
+    }
+
+    fn neighbours_after(text: []const u8, offset: u32) u32 {
+        var end = offset;
+        for (0..neighbours_max) |_| {
+            const start = end;
+            while (end < text.len) {
+                end += 1;
+                if (end - start == 4 or end == text.len or !continues(text[end])) break;
+            }
+        }
+        assert(end - offset <= neighbours_size_max);
+        return end;
+    }
+
+    /// Whether it is not the first byte of a letter.
+    fn continues(byte: u8) bool {
+        return byte & 0xc0 == 0x80;
+    }
+};
+
 /// The largest picture of a glyph, with room for what leaves its size.
 const picture_side_max = 2 * size_max;
 
@@ -207,8 +294,15 @@ pub const Fonts = struct {
     buffer: *c.hb_buffer_t,
     fonts: []Font,
     count: u32 = 0,
+    /// What HarfBuzz answered before. No font is closed while others are open, so what is here is
+    /// always of the font that it says.
+    kept: KeptGlyphs,
+    /// For tests, which compare what is kept with a new answer.
+    avoids_kept: bool = false,
     /// How many times HarfBuzz was asked, for tests.
     pieces_count: u64 = 0,
+    /// The same with those that did not need HarfBuzz.
+    wanted_count: u64 = 0,
     /// Where pictures are made smaller.
     pixels: []u8,
 
@@ -225,6 +319,7 @@ pub const Fonts = struct {
             .memory = .{ .user = fonts, .alloc = &alloc, .free = &free, .realloc = &realloc },
             .library = null,
             .buffer = undefined,
+            .kept = undefined,
             .fonts = undefined,
             .pixels = undefined,
         };
@@ -233,6 +328,8 @@ pub const Fonts = struct {
         errdefer allocator.free(fonts.fonts);
         fonts.pixels = try allocator.alloc(u8, picture_side_max * picture_side_max * 4);
         errdefer allocator.free(fonts.pixels);
+        fonts.kept = try .init(allocator, limits.kept_size);
+        errdefer fonts.kept.deinit(allocator);
         fonts.buffer = c.hb_buffer_create().?;
         errdefer c.hb_buffer_destroy(fonts.buffer);
         // A script may turn one letter into several glyphs.
@@ -256,6 +353,7 @@ pub const Fonts = struct {
         // Whatever is left was forgotten by us, not by FreeType.
         assert(fonts.heap.taken_count == 0);
         c.hb_buffer_destroy(fonts.buffer);
+        fonts.kept.deinit(allocator);
         allocator.free(fonts.pixels);
         allocator.free(fonts.fonts);
         fonts.heap.deinit(allocator);
@@ -372,6 +470,51 @@ pub const Fonts = struct {
         assert(piece.size > 0);
         assert(piece.size <= piece_size_max);
         assert(piece.offset + piece.size <= piece.text.len);
+        fonts.wanted_count += 1;
+        const units_per_em = fonts.get(id).units_per_em;
+        if (fonts.avoids_kept) {
+            return .{ .glyphs = .{ .new = fonts.ask(id, piece) }, .units_per_em = units_per_em };
+        }
+        var storage: [KeyHead.size_max_all]u8 = undefined;
+        const key = KeyHead.write(&storage, id, piece);
+        const kept = fonts.kept.find(key) orelse kept: {
+            const answer = fonts.ask(id, piece);
+            break :kept fonts.keep(key, piece.offset, answer) orelse
+                return .{ .glyphs = .{ .new = answer }, .units_per_em = units_per_em };
+        };
+        return .{
+            .glyphs = .{ .kept = .{ .items = kept, .offset = piece.offset } },
+            .units_per_em = units_per_em,
+        };
+    }
+
+    /// Null when there is no room for so many.
+    fn keep(
+        fonts: *Fonts,
+        key: []const u8,
+        offset: u32,
+        answer: Answer,
+    ) ?[]const kept_glyphs.Glyph {
+        const index_max = std.math.maxInt(@FieldType(kept_glyphs.Glyph.Name, "index"));
+        for (answer.infos) |info| {
+            // No good font has so many.
+            if (info.codepoint > index_max) return null;
+        }
+        const kept = fonts.kept.add(key, @intCast(answer.infos.len)) orelse return null;
+        for (kept, answer.infos, answer.positions) |*glyph, info, position| glyph.* = .{
+            .name = .{
+                .index = @intCast(info.codepoint),
+                .cluster = @intCast(info.cluster - offset),
+            },
+            .advance = position.x_advance,
+            .x = position.x_offset,
+            .y = position.y_offset,
+        };
+        return kept;
+    }
+
+    /// Good until HarfBuzz is asked again.
+    fn ask(fonts: *Fonts, id: FontId, piece: Piece) Answer {
         fonts.pieces_count += 1;
         const buffer = fonts.buffer;
         c.hb_buffer_clear_contents(buffer);
@@ -403,11 +546,7 @@ pub const Fonts = struct {
         var count: c_uint = 0;
         const infos = c.hb_buffer_get_glyph_infos(buffer, &count);
         const positions = c.hb_buffer_get_glyph_positions(buffer, null);
-        return .{
-            .infos = infos[0..count],
-            .positions = positions[0..count],
-            .units_per_em = font.units_per_em,
-        };
+        return .{ .infos = infos[0..count], .positions = positions[0..count] };
     }
 
     /// Null when there is nothing to see, as in a space, and when the font is broken or asks for
@@ -553,24 +692,51 @@ fn scaled(length: u32, scale: f32) u32 {
     return @intFromFloat(std.math.clamp(result, 1, picture_side_max + 1));
 }
 
-pub const Shaped = struct {
+/// As HarfBuzz gives it.
+const Answer = struct {
     infos: []const c.hb_glyph_info_t,
     positions: []const c.hb_glyph_position_t,
+};
+
+pub const Shaped = struct {
+    glyphs: union(enum) {
+        new: Answer,
+        /// The offset is where the piece is now.
+        kept: struct { items: []const kept_glyphs.Glyph, offset: u32 },
+    },
     units_per_em: f32,
 
     pub fn count(shaped: Shaped) u32 {
-        return @intCast(shaped.infos.len);
+        return switch (shaped.glyphs) {
+            .new => |answer| @intCast(answer.infos.len),
+            .kept => |kept| @intCast(kept.items.len),
+        };
     }
 
     pub fn glyph(shaped: Shaped, index: u32) Glyph {
-        const position = shaped.positions[index];
-        return .{
-            .index = shaped.infos[index].codepoint,
-            .cluster = shaped.infos[index].cluster,
-            .advance = in_em(position.x_advance, shaped.units_per_em),
-            .x = in_em(position.x_offset, shaped.units_per_em),
-            .y = in_em(position.y_offset, shaped.units_per_em),
-        };
+        const units = shaped.units_per_em;
+        switch (shaped.glyphs) {
+            .new => |answer| {
+                const position = answer.positions[index];
+                return .{
+                    .index = answer.infos[index].codepoint,
+                    .cluster = answer.infos[index].cluster,
+                    .advance = in_em(position.x_advance, units),
+                    .x = in_em(position.x_offset, units),
+                    .y = in_em(position.y_offset, units),
+                };
+            },
+            .kept => |kept| {
+                const item = kept.items[index];
+                return .{
+                    .index = item.name.index,
+                    .cluster = kept.offset + item.name.cluster,
+                    .advance = in_em(item.advance, units),
+                    .x = in_em(item.x, units),
+                    .y = in_em(item.y, units),
+                };
+            },
+        }
     }
 };
 

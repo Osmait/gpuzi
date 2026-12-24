@@ -1199,6 +1199,15 @@
         .failure = "error: WrongStyle",
     },
     .{
+        .name = "kept_glyphs_of_another_text",
+        .layer = "text",
+        .file = "kept_glyphs.zig",
+        .find = "if (std.mem.eql(u8, kept.memory[key_start..][0..head.key_size], key)) {",
+        .replace = "if (key_start > 0 and head.key_size == key.len) {",
+        .system = "composer",
+        .failure = "error: KeptGlyphsDiffer",
+    },
+    .{
         .name = "hidden_link_is_clicked",
         .layer = "core",
         .file = "tree_paint.zig",

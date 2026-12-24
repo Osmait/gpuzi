@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const files = @import("test_fonts");
+const stdx = @import("stdx");
 const fonts_zig = @import("fonts.zig");
 const FontId = fonts_zig.FontId;
 const Fonts = fonts_zig.Fonts;
@@ -35,6 +36,18 @@ const Case = struct {
             .direction = if (is_arabic) .right_to_left else .left_to_right,
             .script = script.*,
         });
+    }
+
+    /// The glyph of the first or of the last letter of an arabic text, which has two bytes.
+    fn joined(case: *Case, text: []const u8, is_last: bool) u32 {
+        const shaped = case.fonts.shape(case.arabic, .{
+            .text = text,
+            .offset = if (is_last) @intCast(text.len - 2) else 0,
+            .size = 2,
+            .direction = .right_to_left,
+            .script = "Arab".*,
+        });
+        return shaped.glyph(0).index;
     }
 };
 
@@ -73,6 +86,176 @@ test "fonts: a text turns off what its font does by itself" {
         .features = &off,
     });
     try expect_equal(one, apart.glyph(0).advance);
+}
+
+test "fonts: the same letters are asked once, wherever they are" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const asked = case.fonts.pieces_count;
+    const text = "To do, To do, To do, To do";
+    for ([_]u32{ 0, 7, 14, 0, 7, 14 }, 0..) |offset, turn| {
+        const shaped = case.fonts.shape(case.latin, .{
+            .text = text,
+            .offset = offset,
+            .size = 5,
+            .direction = .left_to_right,
+            .script = "Latn".*,
+        });
+        try expect_equal(5, shaped.count());
+        for (0..5) |index| {
+            try expect_equal(offset + index, shaped.glyph(@intCast(index)).cluster);
+        }
+        // The first one has nothing before it. The others have the same five letters around.
+        try expect_equal(asked + @min(turn + 1, 2), case.fonts.pieces_count);
+    }
+    try expect_equal(6, case.fonts.wanted_count);
+}
+
+test "fonts: a letter joins with the fifth one from it, and what is farther changes nothing" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const letter = "س";
+    const four = "\u{64e}\u{64e}\u{64e}\u{64e}";
+    const five = four ++ "\u{64e}";
+    // Without and with another letter behind the marks: before the one that is asked, and after it.
+    for ([_][2][]const u8{
+        .{ four ++ letter, letter ++ four ++ letter },
+        .{ letter ++ four, letter ++ four ++ letter },
+    }, [_]bool{ true, false }) |texts, is_last| {
+        var shapes: [2]u32 = undefined;
+        for (texts, &shapes) |text, *shape| shape.* = case.joined(text, is_last);
+        try expect(shapes[0] != shapes[1]);
+        const asked = case.fonts.pieces_count;
+        const far = letter ++ five ++ letter;
+        const farther = if (is_last) five ++ letter else letter ++ five;
+        try expect_equal(shapes[0], case.joined(far, is_last));
+        try expect_equal(shapes[0], case.joined(farther, is_last));
+        try expect_equal(asked + 1, case.fonts.pieces_count);
+    }
+}
+
+/// What a font is asked for, made of a number.
+const Asked = struct {
+    font: u32,
+    piece: fonts_zig.Piece,
+
+    const scripts = [_]*const [4]u8{ "Arab", "Latn", "Zyyy" };
+    const features = [_]fonts_zig.Feature{
+        .{ .tag = "kern".*, .value = 0 },
+        .{ .tag = "kern".*, .value = 1 },
+        .{ .tag = "init".*, .value = 0 },
+    };
+
+    /// More of the ones where a letter depends on those around it.
+    fn random_font(prng: *stdx.Prng) u32 {
+        return if (prng.chance(50)) 1 else prng.below(3);
+    }
+
+    fn random_script(prng: *stdx.Prng) [4]u8 {
+        return scripts[if (prng.chance(50)) 0 else prng.below(scripts.len)].*;
+    }
+
+    fn of(number: u32, bytes: *[128]u8) Asked {
+        const words = [_][]const u8{
+            // A mark goes between two letters that join.
+            "س",
+            "\u{64e}",
+            "سس",
+            "ل",
+            "ا",
+            // Bytes that are not text.
+            "\xd8",
+            "\xb3",
+            "To",
+            "AV",
+            "fi",
+            "ế",
+            "e\u{302}",
+            " ",
+            "👩\u{200d}👧",
+        };
+        var prng: stdx.Prng = .init(number);
+        // Those that are near in the list are often together.
+        const first = prng.below(words.len);
+        var size: u32 = 0;
+        for (0..prng.between(2, 9)) |_| {
+            const word = words[(first + prng.below(3)) % words.len];
+            @memcpy(bytes[size..][0..word.len], word);
+            size += @intCast(word.len);
+        }
+        // Anywhere, also inside of a letter.
+        const offset = prng.below(size);
+        return .{ .font = random_font(&prng), .piece = .{
+            .text = bytes[0..size],
+            .offset = offset,
+            .size = prng.between(1, @min(8, size - offset)),
+            .direction = if (prng.chance(50)) .left_to_right else .right_to_left,
+            .script = random_script(&prng),
+            .features = features[0..prng.below(2)],
+        } };
+    }
+
+    /// Another one that is alike in all but one thing.
+    fn change(asked: *Asked, prng: *stdx.Prng) void {
+        const piece = &asked.piece;
+        const end = piece.offset + piece.size;
+        switch (prng.below(9)) {
+            0 => asked.font = random_font(prng),
+            1 => piece.direction = if (prng.chance(50)) .left_to_right else .right_to_left,
+            2 => piece.script = random_script(prng),
+            3 => piece.features = features[prng.below(features.len)..][0..1],
+            4 => piece.size = prng.between(1, piece.size),
+            5 => piece.text = piece.text[0..prng.between(end, @intCast(piece.text.len))],
+            6 => {
+                const start = prng.below(piece.offset + 1);
+                piece.text = piece.text[start..];
+                piece.offset -= start;
+            },
+            // The same bytes around another piece.
+            7 => piece.offset = prng.below(@intCast(piece.text.len - piece.size + 1)),
+            else => {
+                const start = prng.below(piece.offset + 1);
+                piece.size = end - start;
+                piece.offset = start;
+            },
+        }
+    }
+};
+
+test "fonts: what is kept is what HarfBuzz says, with random texts in several scripts" {
+    // One forgets nothing, and the other most of it.
+    for ([_]u32{ 1 << 20, 1 << 15 }) |kept_size| {
+        var fonts: Fonts = undefined;
+        try fonts.init(std.testing.allocator, .{ .fonts = 3, .kept_size = kept_size });
+        defer fonts.deinit(std.testing.allocator);
+        var ids: [3]FontId = undefined;
+        for (&ids, [_][]const u8{ files.latin, files.arabic, files.emoji }) |*id, bytes| {
+            id.* = try fonts.open(.{ .bytes = bytes });
+        }
+        var prng: stdx.Prng = .init(kept_size);
+        const pieces_max = 10_000;
+        for (0..pieces_max) |_| {
+            var bytes: [128]u8 = undefined;
+            var asked: Asked = .of(prng.below(200), &bytes);
+            if (prng.chance(70)) asked.change(&prng);
+            const kept = fonts.shape(ids[asked.font], asked.piece);
+            fonts.avoids_kept = true;
+            defer fonts.avoids_kept = false;
+            // HarfBuzz writes this one, and not where the other is.
+            const new = fonts.shape(ids[asked.font], asked.piece);
+            try expect_equal(new.count(), kept.count());
+            for (0..new.count()) |index| {
+                const position: u32 = @intCast(index);
+                try expect_equal(new.glyph(position), kept.glyph(position));
+            }
+        }
+        // Each one was compared with a new one, and the others are those that were not there.
+        const found = 2 * pieces_max - fonts.pieces_count;
+        try expect(found > 1_000);
+        try expect(found < pieces_max - 1_000);
+    }
 }
 
 test "fonts: arabic letters join, and come from left to right" {

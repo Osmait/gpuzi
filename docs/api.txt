@@ -1311,6 +1311,7 @@ gpuzi.TextLimits: struct
 gpuzi.FontLimits: struct
   fonts: u32
   heap_size: u32
+  kept_size: u32
 
 gpuzi.GlyphLimits: struct
   letters_side: u32

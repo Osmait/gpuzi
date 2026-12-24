@@ -406,11 +406,11 @@ test "composer: a text with many lines does not ask for the space of each one" {
     var case: Case = .{};
     try case.init();
     defer case.deinit();
-    const asked = case.composer.fonts.pieces_count;
+    const asked = case.composer.fonts.wanted_count;
     var bytes: [300]u8 = @splat('\n');
     for (0..100) |index| bytes[3 * index] = '\t';
     try expect_equal(300, case.compose(&bytes).len);
-    try expect_equal(asked, case.composer.fonts.pieces_count);
+    try expect_equal(asked, case.composer.fonts.wanted_count);
 }
 
 test "composer: a word that is cut at a soft hyphen shows a hyphen, and only there" {
