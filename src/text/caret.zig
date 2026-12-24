@@ -49,21 +49,23 @@ pub fn letters_of(line: Line, storage: []Letters) []const Letters {
     var hanging: f32 = 0;
     for (0..line.count_whole) |index| {
         const glyph = cursor.next().?;
+        const is_hyphen = line.has_hyphen and index + 1 == line.count;
+        const advance = if (is_hyphen) glyph.shown_hyphen().advance else glyph.advance;
         // Those that draw the same letters go together: a mark has no place of its own.
         if (glyph.size == 0 and count > 0) {
-            storage[count - 1].width += glyph.advance;
+            storage[count - 1].width += advance;
             continue;
         }
         storage[count] = .{
             .offset = offset,
             .size = glyph.size,
             .left = 0,
-            .width = glyph.advance,
+            .width = advance,
             .level = glyph.level,
         };
         if (index >= line.count) {
             storage[count].level = level_of_paragraph;
-            hanging += glyph.advance;
+            hanging += advance;
         }
         offset += glyph.size;
         count += 1;
@@ -209,6 +211,48 @@ fn seen_letter(advance: f32, flags: glyph_store.Flags, level: u8) Glyph {
         .level = level,
         .size = 2,
     };
+}
+
+test "caret: the hyphen of a word that is cut takes its room, on the side where it is seen" {
+    var store: GlyphStore = try .init(testing.allocator, 64);
+    defer store.deinit(testing.allocator);
+    var storage: Storage = undefined;
+    for ([_]bool{ false, true }) |is_right_to_left| {
+        const level: u8 = @intFromBool(is_right_to_left);
+        const flags: glyph_store.Flags = .{ .is_right_to_left = is_right_to_left };
+        var hyphen_flags = flags;
+        hyphen_flags.is_soft_hyphen = true;
+        hyphen_flags.may_end = true;
+        // Not seen it takes no room, and seen it takes half an em.
+        var hyphen = seen_letter(0, hyphen_flags, level);
+        hyphen.x = glyph_store.parts_per_em / 2;
+        const glyphs = [_]Glyph{
+            seen_letter(1, flags, level),
+            seen_letter(2, flags, level),
+            hyphen,
+            seen_letter(3, flags, level),
+        };
+        const chain = store.add(&glyphs);
+        defer store.release(chain);
+        var lines: Lines = .init(store.cursor(chain), 4);
+        const cut = lines.next().?;
+        try testing.expect(cut.has_hyphen);
+        const letters = letters_of(cut, &storage);
+        // The first letter, the second one, the hyphen and what comes after it.
+        const places: [4]f32 = if (is_right_to_left) .{ 3.5, 2.5, 0.5, 0 } else .{ 0, 1, 3, 3.5 };
+        for (places, 0..) |x, index| {
+            try testing.expectEqual(x, x_of(letters, @intCast(2 * index)));
+        }
+        const middle: f32 = if (is_right_to_left) 1.4 else 2.1;
+        try testing.expectEqual(2, letter_at(letters, middle, null));
+
+        // In the middle of a line nobody sees it.
+        lines = .init(store.cursor(chain), 10);
+        const whole = letters_of(lines.next().?, &storage);
+        const end: f32 = if (is_right_to_left) 0 else 6;
+        try testing.expectEqual(end, x_of(whole, 8));
+        try testing.expectEqual(x_of(whole, 4), x_of(whole, 6));
+    }
 }
 
 /// "aB " in the middle of a paragraph, where the rules give the space the level of what is around.

@@ -59,6 +59,7 @@ pub const ComposerSystem = struct {
         "styles",
         "short_path",
         "kept_glyphs",
+        "letters_are_where_they_are_drawn",
     };
     /// Each one shapes hundreds of letters, twice.
     pub const events_divisor = 20;
@@ -85,6 +86,8 @@ pub const ComposerSystem = struct {
         letters_of_another_size,
         letters_of_another_family,
         glyphs_kept,
+        cut_at_a_soft_hyphen,
+        cut_from_right_to_left,
     };
 
     composer: *text.Composer,
@@ -96,6 +99,10 @@ pub const ComposerSystem = struct {
     bytes: [bytes_max]u8 = undefined,
     glyphs: []text.Glyph,
     others: []text.Glyph,
+    /// For the lines of one text.
+    store: text.GlyphStore,
+    line: *[text.line_glyphs_max]text.Glyph,
+    letters: *text.LettersStorage,
     spans: [spans_max]text.Span = undefined,
     spans_count: u32 = 0,
 
@@ -131,6 +138,9 @@ pub const ComposerSystem = struct {
             .situations = situations,
             .glyphs = try arena.alloc(text.Glyph, glyphs_max),
             .others = try arena.alloc(text.Glyph, glyphs_max),
+            .store = try .init(arena, glyphs_max),
+            .line = try arena.create([text.line_glyphs_max]text.Glyph),
+            .letters = try arena.create(text.LettersStorage),
         };
     }
 
@@ -233,6 +243,7 @@ pub const ComposerSystem = struct {
         }
         try system.check_glyphs(glyphs);
         try system.check_styles(whole, glyphs);
+        for ([_]f32{ 1, 3, 8 }) |width| try system.check_letters(glyphs, width);
         // Each byte belongs to one glyph, and no letter is cut between two.
         var bytes_count: u32 = 0;
         for (glyphs) |glyph| {
@@ -392,6 +403,31 @@ pub const ComposerSystem = struct {
         var ends: u32 = 0;
         for (glyphs) |glyph| ends += @intFromBool(glyph.flags.must_end);
         if (ends != expected) return error.LineEndsElsewhere;
+    }
+
+    /// What says where the caret goes takes the same place as what is drawn, up to the spaces at
+    /// the end of each line.
+    fn check_letters(system: *ComposerSystem, glyphs: []const text.Glyph, width: f32) !void {
+        const chain = system.store.add(glyphs);
+        defer system.store.release(chain);
+        var lines: text.Lines = .init(system.store.cursor(chain), width);
+        while (lines.next()) |line| {
+            var end = line.offset;
+            var cursor = line.start;
+            for (0..line.count) |_| end += cursor.next().?.size;
+            var drawn: f32 = 0;
+            for (text.visual(line, system.line)) |glyph| drawn += glyph.advance;
+            var reached: f32 = 0;
+            for (text.letters_of(line, system.letters)) |each| {
+                if (each.offset >= end) continue;
+                if (@abs(each.left - reached) > 1e-3) return error.LettersElsewhere;
+                reached = each.left + each.width;
+            }
+            if (@abs(reached - drawn) > 1e-3) return error.LettersElsewhere;
+            if (!line.has_hyphen) continue;
+            system.note(.cut_at_a_soft_hyphen);
+            if (line.is_right_to_left) system.note(.cut_from_right_to_left);
+        }
     }
 
     fn check_glyphs(system: *ComposerSystem, glyphs: []const text.Glyph) !void {

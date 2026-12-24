@@ -1127,6 +1127,15 @@
         .failure = "error: WrongWord",
     },
     .{
+        .name = "hyphen_that_the_caret_does_not_count",
+        .layer = "text",
+        .file = "caret.zig",
+        .find = "const advance = if (is_hyphen) glyph.shown_hyphen().advance else glyph.advance;",
+        .replace = "const advance = if (is_hyphen) glyph.advance else glyph.advance;",
+        .system = "composer",
+        .failure = "error: LettersElsewhere",
+    },
+    .{
         .name = "box_from_the_last_font",
         .layer = "text",
         .file = "composer.zig",
