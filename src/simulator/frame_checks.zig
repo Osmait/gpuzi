@@ -124,8 +124,6 @@ pub fn check_seen(frame: *const core.Frame, picture: *const Picture) !void {
     }
 }
 
-/// Every element has its node with the right links, and the pools hold those nodes, views and
-/// blocks and no others.
 /// What each view says that it takes, with nothing counted twice and nothing left out.
 fn check_usages(frame: *const core.Frame, picture: *const Picture) !void {
     const tree = &frame.tree;
@@ -160,6 +158,8 @@ fn check_usages(frame: *const core.Frame, picture: *const Picture) !void {
     if (!std.meta.eql(total, used)) return error.UsageDiffers;
 }
 
+/// Every element has its node with the right links, and the pools hold those nodes, views and
+/// blocks and no others.
 pub fn check_tree(frame: *const core.Frame, picture: *const Picture) !void {
     const tree = &frame.tree;
     const kept = try count_kept(frame);

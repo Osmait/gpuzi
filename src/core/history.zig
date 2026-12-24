@@ -42,7 +42,6 @@ pub const History = struct {
         /// Of the entities. The timers come after them.
         size: u32,
         timer_count: u32,
-        timer_number_last: u64,
         /// What the timers count from.
         now_ns: u64,
 
@@ -158,7 +157,6 @@ pub const History = struct {
                 .offset = offset,
                 .size = size,
                 .timer_count = store.timers.count,
-                .timer_number_last = store.timers.number_last,
                 .now_ns = store.timers.now_ns,
             };
             return;

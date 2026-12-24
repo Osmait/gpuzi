@@ -163,10 +163,10 @@ pub const Outside = struct {
 /// Where a whole frame is written. It takes the place of what is seen only if all of it fits.
 const Next = struct { scene: scene.Scene, areas: []HitArea, stops: []Stop };
 
-/// Who wants to know where its text is pressed, and where that is, in bytes.
 /// What a point of a text means: the closest place for the caret, or the letter under it.
 pub const Near = enum { caret, letter };
 pub const LaidText = struct { size: u32, start: u32 = 0, end: u32 = 0 };
+/// Who wants to know where its text is pressed, and where that is, in bytes.
 pub const PointedAt = struct { handler: HandlerOf(Pointed), offset: u32 };
 
 /// What an input method is composing in the element with the focus. Nobody has written it yet.

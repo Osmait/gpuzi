@@ -958,12 +958,13 @@ pub const Store = struct {
         return store.reveals.take();
     }
 
-    /// The last wish, once.
+    /// The type that had no room for one more entity, once.
     pub fn take_full_kind(store: *Store) ?[]const u8 {
         defer store.full_kind = null;
         return store.full_kind;
     }
 
+    /// The last wish, once.
     pub fn take_focus_wish(store: *Store) ?ElementId {
         defer store.focus_wish = null;
         return store.focus_wish;
@@ -1094,7 +1095,7 @@ pub const Store = struct {
         return .function_unknown;
     }
 
-    /// The same, for a handler that also gets some bytes.
+    /// As `dispatch`, for a handler that also gets some bytes.
     pub fn dispatch_told(store: *Store, handler: Handler, bytes: []const u8) Dispatched {
         // One handler never runs inside another.
         assert(store.told.len == 0);
