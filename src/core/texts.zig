@@ -204,12 +204,8 @@ const PartChain = struct { first: u32 = none, count: u32 = 0 };
 const PartStore = struct {
     parts: []Text.Part,
     next: []u32,
-    /// The last one that was given back, and through `next` the ones before it.
-    free_first: u32 = none,
-    /// The first one that nobody had yet. It is taken when none was given back.
-    fresh: u32 = 0,
-    /// Of both kinds.
-    free_count: u32,
+    /// Linked by `next` too.
+    free: stdx.FreeList(u32, null) = .{},
 
     fn init(allocator: std.mem.Allocator, count: u32) std.mem.Allocator.Error!PartStore {
         assert(count < unstyled);
@@ -218,7 +214,6 @@ const PartStore = struct {
         return .{
             .parts = parts,
             .next = try allocator.alloc(u32, count),
-            .free_count = count,
         };
     }
 
@@ -229,41 +224,27 @@ const PartStore = struct {
     }
 
     fn add(store: *PartStore, parts: []const Text.Part) PartChain {
-        assert(parts.len <= store.free_count);
+        assert(parts.len <= store.parts.len - store.free.used);
         var chain: PartChain = .{ .count = @intCast(parts.len) };
         var link: *u32 = &chain.first;
         for (parts) |part| {
-            const index = store.take();
+            const index = store.free.take(store.next);
             store.parts[index] = part;
             link.* = index;
             link = &store.next[index];
             link.* = none;
         }
-        store.free_count -= chain.count;
         return chain;
-    }
-
-    fn take(store: *PartStore) u32 {
-        const index = store.free_first;
-        if (index != none) {
-            store.free_first = store.next[index];
-            return index;
-        }
-        assert(store.fresh < store.parts.len);
-        defer store.fresh += 1;
-        return store.fresh;
     }
 
     fn release(store: *PartStore, chain: PartChain) void {
         var index = chain.first;
         for (0..chain.count) |_| {
             const next = store.next[index];
-            store.next[index] = store.free_first;
-            store.free_first = index;
+            store.free.give_back(store.next, index);
             index = next;
         }
         assert(index == none);
-        store.free_count += chain.count;
     }
 
     fn walk(store: *const PartStore, chain: PartChain) PartWalk {
@@ -331,8 +312,8 @@ pub const Texts = struct {
         assert(limits.glyphs % text.glyphs_per_block == 0);
         const entries = try allocator.alloc(Entry, limits.texts);
         errdefer allocator.free(entries);
-        const slots: Slots = try .init(allocator, limits.texts);
-        errdefer allocator.free(slots.free);
+        var slots: Slots = try .init(allocator, limits.texts);
+        errdefer slots.deinit(allocator);
         var glyphs: text.GlyphStore = try .init(allocator, limits.glyphs);
         errdefer glyphs.deinit(allocator);
         var sections: SectionStore = try .init(allocator, @intCast(glyphs.blocks.len));
@@ -354,7 +335,7 @@ pub const Texts = struct {
 
     pub fn deinit(texts: *Texts, allocator: std.mem.Allocator) void {
         allocator.free(texts.entries);
-        allocator.free(texts.slots.free);
+        texts.slots.deinit(allocator);
         texts.parts.deinit(allocator);
         texts.glyphs.deinit(allocator);
         texts.sections.deinit(allocator);
@@ -376,7 +357,7 @@ pub const Texts = struct {
     }
 
     pub fn parts_used(texts: *const Texts) u32 {
-        return @as(u32, @intCast(texts.parts.parts.len)) - texts.parts.free_count;
+        return texts.parts.free.used;
     }
 
     pub fn walk_parts(texts: *const Texts, slot: u32) PartWalk {
@@ -384,7 +365,7 @@ pub const Texts = struct {
     }
 
     pub fn blocks_used(texts: *const Texts) u32 {
-        return @as(u32, @intCast(texts.glyphs.blocks.len)) - texts.glyphs.free_count;
+        return texts.glyphs.free.used;
     }
 
     pub const New = struct {

@@ -150,10 +150,10 @@ fn check_usages(frame: *const core.Frame, picture: *const Picture) !void {
         .texts = tree.texts.slots.used(),
         .glyphs = tree.texts.blocks_used() * 16,
         .text_parts = tree.texts.parts_used(),
-        .keys = tree.keyed_slots.used(),
+        .keys = tree.few.used(.keys),
         .scrolls = tree.scrolls.used_count,
-        .paints = tree.paint_slots.used(),
-        .grids = tree.grid_slots.used(),
+        .paints = tree.few.used(.paints),
+        .grids = tree.few.used(.grids),
         .drawings = tree.drawings.used_count,
         .drawing_words = tree.drawings.words_used,
     };
@@ -168,9 +168,9 @@ pub fn check_tree(frame: *const core.Frame, picture: *const Picture) !void {
     if (tree.view_slots.used() != needs.views + kept.views) return error.ViewsForgotten;
     if (tree.block_slots.used() != needs.blocks + kept.blocks) return error.BlocksForgotten;
     // What hears the keyboard is never kept.
-    if (tree.keyed_slots.used() != needs.keys) return error.KeysForgotten;
-    if (tree.paint_slots.used() != needs.paints + kept.paints) return error.PaintsForgotten;
-    if (tree.grid_slots.used() != needs.grids + kept.grids) return error.GridsForgotten;
+    if (tree.few.used(.keys) != needs.keys) return error.KeysForgotten;
+    if (tree.few.used(.paints) != needs.paints + kept.paints) return error.PaintsForgotten;
+    if (tree.few.used(.grids) != needs.grids + kept.grids) return error.GridsForgotten;
     const drawings = &tree.drawings;
     if (drawings.used_count != needs.drawings + kept.drawings) return error.DrawingsForgotten;
     if (drawings.words_used != needs.drawing_words + kept.drawing_words) {

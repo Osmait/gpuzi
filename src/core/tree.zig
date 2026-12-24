@@ -6,6 +6,7 @@ const std = @import("std");
 const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const DescribedElement = @import("element.zig").Described;
 const Drawings = @import("drawings.zig").Drawings;
 const Element = @import("element.zig").Element;
 const Image = @import("element.zig").Image;
@@ -145,9 +146,9 @@ pub const Node = struct {
     keys: u32 = none,
     /// Its place among those that scroll, or `none`.
     scroll: u32 = none,
-    /// In `Tree.paints`, or `none`.
+    /// In `Few.paints`, or `none`.
     paint: u32 = none,
-    /// In `Tree.grids`, or `none`.
+    /// In `Few.grids`, or `none`.
     grid: u32 = none,
     /// In `Tree.drawings`, or `none`.
     drawing: u32 = none,
@@ -336,41 +337,111 @@ pub const Reach = struct {
     }
 };
 
-/// Indices that are free. The last one given back is the first one to be used again, and one that
-/// nobody had comes only when there is no other: a large limit then takes no memory by itself.
+/// Which places of a pool are taken.
 pub const Slots = struct {
-    /// The ones given back.
-    free: []u32,
-    free_count: u32 = 0,
-    /// The first one that nobody had yet.
-    fresh: u32 = 0,
+    links: []u32,
+    free: stdx.FreeList(u32, null) = .{},
 
     pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!Slots {
         assert(capacity > 0);
         assert(capacity < none);
-        return .{ .free = try allocator.alloc(u32, capacity) };
+        return .{ .links = try allocator.alloc(u32, capacity) };
     }
 
+    pub fn deinit(slots: *Slots, allocator: std.mem.Allocator) void {
+        allocator.free(slots.links);
+        slots.* = undefined;
+    }
+
+    /// Whoever calls has counted before that there is room.
     pub fn acquire(slots: *Slots) u32 {
-        if (slots.free_count == 0) {
-            // Whoever calls has counted before that there is room.
-            assert(slots.fresh < slots.free.len);
-            defer slots.fresh += 1;
-            return slots.fresh;
-        }
-        slots.free_count -= 1;
-        return slots.free[slots.free_count];
+        return slots.free.take(slots.links);
     }
 
     pub fn release(slots: *Slots, slot: u32) void {
-        assert(slot < slots.fresh);
-        assert(slots.free_count < slots.fresh);
-        slots.free[slots.free_count] = slot;
-        slots.free_count += 1;
+        slots.free.give_back(slots.links, slot);
     }
 
     pub fn used(slots: *const Slots) u32 {
-        return slots.fresh - slots.free_count;
+        return slots.free.used;
+    }
+};
+
+pub fn Pooled(comptime T: type) type {
+    return struct {
+        const Self = @This();
+
+        items: []T,
+        slots: Slots,
+
+        pub fn init(allocator: std.mem.Allocator, capacity: u32) std.mem.Allocator.Error!Self {
+            const items = try allocator.alloc(T, capacity);
+            errdefer allocator.free(items);
+            return .{ .items = items, .slots = try .init(allocator, capacity) };
+        }
+
+        pub fn deinit(pooled: *Self, allocator: std.mem.Allocator) void {
+            allocator.free(pooled.items);
+            pooled.slots.deinit(allocator);
+            pooled.* = undefined;
+        }
+    };
+}
+
+/// What only a few elements have. Each field has the name of its limit, and of what it takes in
+/// `Usage`. One more is a field here, and its answer in the functions below: the rest of the tree
+/// goes over all of them.
+pub const Few = struct {
+    keys: Pooled(Keyed),
+    paints: Pooled(Paint),
+    grids: Pooled(layout.Grid),
+
+    pub const Kind = std.meta.FieldEnum(Few);
+    pub const kinds = std.enums.values(Kind);
+
+    /// The field of a node with its place, or `none`.
+    pub fn field_of(kind: Kind) std.meta.FieldEnum(Node) {
+        return switch (kind) {
+            .keys => .keys,
+            .paints => .paint,
+            .grids => .grid,
+        };
+    }
+
+    /// Whether an element has one, as it is described.
+    pub fn is_in(kind: Kind, item: *const DescribedElement) bool {
+        return switch (kind) {
+            .keys => item.element.keys != null,
+            .paints => item.element.paint != null,
+            .grids => item.kind.name == .grid,
+        };
+    }
+
+    pub fn used(few: *const Few, comptime kind: Kind) u32 {
+        return @field(few, @tagName(kind)).slots.used();
+    }
+
+    pub fn release(few: *Few, comptime kind: Kind, slot: u32) void {
+        @field(few, @tagName(kind)).slots.release(slot);
+    }
+
+    pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Few {
+        var few: Few = undefined;
+        var done: u32 = 0;
+        errdefer inline for (kinds, 0..) |kind, index| {
+            if (index < done) @field(few, @tagName(kind)).deinit(allocator);
+        };
+        inline for (kinds) |kind| {
+            const name = @tagName(kind);
+            @field(few, name) = try .init(allocator, @field(limits, name));
+            done += 1;
+        }
+        return few;
+    }
+
+    pub fn deinit(few: *Few, allocator: std.mem.Allocator) void {
+        inline for (kinds) |kind| @field(few, @tagName(kind)).deinit(allocator);
+        few.* = undefined;
     }
 };
 
@@ -392,12 +463,7 @@ pub const Tree = struct {
     block_reach: []Reach,
     block_slots: Slots,
     texts: Texts,
-    keyed: []Keyed,
-    keyed_slots: Slots,
-    paints: []Paint,
-    paint_slots: Slots,
-    grids: []layout.Grid,
-    grid_slots: Slots,
+    few: Few,
     drawings: Drawings,
     scrolls: Scrolls,
     /// The node under the mouse, or the closest one around it that changes. Or `none`.
@@ -414,12 +480,12 @@ pub const Tree = struct {
         // `resize` would reserve half as much again.
         try nodes.setCapacity(allocator, limits.nodes);
         nodes.len = limits.nodes;
-        const node_slots: Slots = try .init(allocator, limits.nodes);
-        errdefer allocator.free(node_slots.free);
+        var node_slots: Slots = try .init(allocator, limits.nodes);
+        errdefer node_slots.deinit(allocator);
         const views = try allocator.alloc(View, limits.views);
         errdefer allocator.free(views);
-        const view_slots: Slots = try .init(allocator, limits.views);
-        errdefer allocator.free(view_slots.free);
+        var view_slots: Slots = try .init(allocator, limits.views);
+        errdefer view_slots.deinit(allocator);
         const view_of_entity = try allocator.alloc(u32, limits.entities);
         errdefer allocator.free(view_of_entity);
         const marked = try allocator.alloc(u32, limits.views);
@@ -430,22 +496,12 @@ pub const Tree = struct {
         errdefer allocator.free(block_next);
         const block_reach = try allocator.alloc(Reach, limits.blocks);
         errdefer allocator.free(block_reach);
-        const block_slots: Slots = try .init(allocator, limits.blocks);
-        errdefer allocator.free(block_slots.free);
+        var block_slots: Slots = try .init(allocator, limits.blocks);
+        errdefer block_slots.deinit(allocator);
         var texts: Texts = try .init(allocator, limits);
         errdefer texts.deinit(allocator);
-        const keyed = try allocator.alloc(Keyed, limits.keys);
-        errdefer allocator.free(keyed);
-        const keyed_slots: Slots = try .init(allocator, limits.keys);
-        errdefer allocator.free(keyed_slots.free);
-        const paints = try allocator.alloc(Paint, limits.paints);
-        errdefer allocator.free(paints);
-        const paint_slots: Slots = try .init(allocator, limits.paints);
-        errdefer allocator.free(paint_slots.free);
-        const grids = try allocator.alloc(layout.Grid, limits.grids);
-        errdefer allocator.free(grids);
-        const grid_slots: Slots = try .init(allocator, limits.grids);
-        errdefer allocator.free(grid_slots.free);
+        var few: Few = try .init(allocator, limits);
+        errdefer few.deinit(allocator);
         var drawings: Drawings = try .init(allocator, limits.drawings, limits.drawing_words);
         errdefer drawings.deinit(allocator);
         const scrolls: Scrolls = try .init(allocator, limits.scrolls);
@@ -462,12 +518,7 @@ pub const Tree = struct {
             .block_reach = block_reach,
             .block_slots = block_slots,
             .texts = texts,
-            .keyed = keyed,
-            .keyed_slots = keyed_slots,
-            .paints = paints,
-            .paint_slots = paint_slots,
-            .grids = grids,
-            .grid_slots = grid_slots,
+            .few = few,
             .drawings = drawings,
             .scrolls = scrolls,
         };
@@ -475,25 +526,25 @@ pub const Tree = struct {
 
     pub fn deinit(tree: *Tree, allocator: std.mem.Allocator) void {
         tree.nodes.deinit(allocator);
-        allocator.free(tree.node_slots.free);
+        tree.node_slots.deinit(allocator);
         allocator.free(tree.views);
-        allocator.free(tree.view_slots.free);
+        tree.view_slots.deinit(allocator);
         allocator.free(tree.view_of_entity);
         allocator.free(tree.marked);
         allocator.free(tree.shapes);
         allocator.free(tree.block_next);
         allocator.free(tree.block_reach);
-        allocator.free(tree.block_slots.free);
+        tree.block_slots.deinit(allocator);
         tree.texts.deinit(allocator);
-        allocator.free(tree.keyed);
-        allocator.free(tree.keyed_slots.free);
-        allocator.free(tree.paints);
-        allocator.free(tree.paint_slots.free);
-        allocator.free(tree.grids);
-        allocator.free(tree.grid_slots.free);
+        tree.few.deinit(allocator);
         tree.drawings.deinit(allocator);
         tree.scrolls.deinit(allocator);
         tree.* = undefined;
+    }
+
+    /// Of a node that says something about keys.
+    pub fn keyed_of(tree: *const Tree, node: u32) *Keyed {
+        return &tree.few.keys.items[tree.nodes.items(.keys)[node]];
     }
 
     /// Whether the mouse is over this node or over what is inside it.
@@ -515,7 +566,7 @@ pub const Tree = struct {
         while (at != none and nodes.items(.owner)[at] == owner) : (at = nodes.items(.parent)[at]) {
             const look = nodes.items(.look)[at];
             if (look.has_hovered_color and tree.is_hovered(at)) {
-                return tree.paints[nodes.items(.paint)[at]].hovered_color;
+                return tree.few.paints.items[nodes.items(.paint)[at]].hovered_color;
             }
             if (look.keeps_color) return null;
         }
@@ -539,7 +590,7 @@ pub const Tree = struct {
             .first_child = tree.nodes.items(.first_child),
             .next_sibling = tree.nodes.items(.next_sibling),
             .style = tree.nodes.items(.style),
-            .grids = .{ .slots = tree.nodes.items(.grid), .all = tree.grids },
+            .grids = .{ .slots = tree.nodes.items(.grid), .all = tree.few.grids.items },
             .leaves = .{ .context = tree, .widths = &text_widths, .height = &text_height },
         };
     }
@@ -613,14 +664,12 @@ pub const Tree = struct {
             if (mounted != none) tree.close_view(mounted);
             const text = tree.nodes.items(.text)[node];
             if (text != none) tree.texts.release(text);
-            const keys = tree.nodes.items(.keys)[node];
-            if (keys != none) tree.keyed_slots.release(keys);
+            inline for (Few.kinds) |kind| {
+                const place = tree.nodes.items(comptime Few.field_of(kind))[node];
+                if (place != none) tree.few.release(kind, place);
+            }
             const scroll = tree.nodes.items(.scroll)[node];
             if (scroll != none) tree.scrolls.release(scroll);
-            const paint = tree.nodes.items(.paint)[node];
-            if (paint != none) tree.paint_slots.release(paint);
-            const grid = tree.nodes.items(.grid)[node];
-            if (grid != none) tree.grid_slots.release(grid);
             const drawing = tree.nodes.items(.drawing)[node];
             if (drawing != none) tree.drawings.release(drawing);
             // The walk still reads the links. They stay until somebody takes the slot.
@@ -735,7 +784,7 @@ pub const Tree = struct {
             tree.block_slots.release(block);
         }
         while (view.block_count < target) : (view.block_count += 1) {
-            const fresh = tree.block_slots.fresh;
+            const fresh = tree.block_slots.free.fresh;
             const block = tree.block_slots.acquire();
             // Painting compares with what was there, so it has to be something.
             const shapes = tree.shapes[block * shapes_per_block ..][0..shapes_per_block];

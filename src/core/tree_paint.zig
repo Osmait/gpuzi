@@ -89,7 +89,7 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
             .keyed = if (use.has_keys) node else outer.keyed,
             .hovered = if (look.hears_mouse()) node else outer.hovered,
         };
-        if (use.has_keys) tree.keyed[nodes.items(.keys)[node]].outer = outer.keyed;
+        if (use.has_keys) tree.keyed_of(node).outer = outer.keyed;
         if (look.needs_shape(use)) {
             const shape = cursor.shape(tree);
             const reach = reach_of(tree, node, corner.y, rect);
@@ -178,7 +178,7 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
     if (shadow.is_seen()) {
         // What it grows on each side also turns.
         const slot = nodes.items(.paint)[node];
-        const spread = if (slot == none) 0 else tree.paints[slot].shadow_spread;
+        const spread = if (slot == none) 0 else tree.few.paints.items[slot].shadow_spread;
         const grows = @max(spread, 0) * (@abs(@sin(look.turn)) + @abs(@cos(look.turn)));
         const above = highest + shadow.y - shadow.blur - grows;
         reach.add(above, above + tall + 2 * (shadow.blur + grows));
@@ -536,7 +536,7 @@ pub const Painter = struct {
     fn add(painter: *Painter, tree: *Tree, place: Place, shape: Shape) ?Full {
         var look = tree.nodes.items(.look)[shape.node];
         const paint_slot = tree.nodes.items(.paint)[shape.node];
-        var paint: Paint = if (paint_slot == none) .{} else tree.paints[paint_slot];
+        var paint: Paint = if (paint_slot == none) .{} else tree.few.paints.items[paint_slot];
         if (look.hovered_fill.alpha > 0 and tree.is_hovered(shape.node)) {
             look.fill = look.hovered_fill;
             paint.gradient = null;
@@ -568,7 +568,7 @@ pub const Painter = struct {
         const scroll = if (slot == none) painter.innermost() else tree.scrolls.ref_of(slot);
         if (slot != none) tree.scrolls.entries[slot].outer = painter.innermost();
         const keyed_slot = tree.nodes.items(.keys)[shape.node];
-        const hears = keyed_slot != none and tree.keyed[keyed_slot].keys.hears_pointer();
+        const hears = keyed_slot != none and tree.few.keys.items[keyed_slot].keys.hears_pointer();
         if (answers or hears or look.needs_area() or text != none or slot != none) {
             const node = if (shape.handler == none) place.handler else shape.handler;
             const keyed = if (shape.keyed == none) place.keyed else shape.keyed;
@@ -823,7 +823,7 @@ pub const Painter = struct {
     /// What is around it is already in the list, because it is painted before.
     fn add_stop(painter: *Painter, tree: *Tree, place: Place, shape: Shape) void {
         const node = shape.node;
-        const keyed = &tree.keyed[tree.nodes.items(.keys)[node]];
+        const keyed = tree.keyed_of(node);
         const index = painter.stop_first + painter.stop_count;
         painter.stop_count += 1;
         const stops = painter.stops orelse return;
@@ -884,7 +884,7 @@ fn answer_of(tree: *const Tree, node: u32) ?Handler {
 
 /// Its place in the list that is being painted.
 fn index_of(tree: *const Tree, node: u32) u32 {
-    return if (node == none) none else tree.keyed[tree.nodes.items(.keys)[node]].index;
+    return if (node == none) none else tree.keyed_of(node).index;
 }
 
 pub fn clip_of(target: *const scene.Scene) scene.Clip {

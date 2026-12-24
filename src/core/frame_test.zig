@@ -1023,5 +1023,5 @@ test "frame: a grid changes its columns, refuses a wrong number, and goes" {
     frame.mark(view_of(0));
     try testing.expect(frame.build(source) == .prepared);
     try testing.expectEqual(10, frame.scene.items()[1].bounds[0]);
-    try testing.expectEqual(0, frame.tree.grid_slots.used());
+    try testing.expectEqual(0, frame.tree.few.used(.grids));
 }

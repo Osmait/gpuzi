@@ -4,10 +4,12 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const text_zig = @import("text");
-const Tree = @import("tree.zig").Tree;
-const Node = @import("tree.zig").Node;
-const Walk = @import("tree.zig").Walk;
-const none = @import("tree.zig").none;
+const tree_zig = @import("tree.zig");
+const Few = tree_zig.Few;
+const Tree = tree_zig.Tree;
+const Node = tree_zig.Node;
+const Walk = tree_zig.Walk;
+const none = tree_zig.none;
 
 /// Each field has the name of its limit in `Limits`.
 pub const Usage = struct {
@@ -37,10 +39,11 @@ pub const Usage = struct {
             // What is inside belongs to another view.
             walk.skips = nodes.items(.mounted)[node] != none;
             usage.nodes += 1;
-            usage.keys += @intFromBool(nodes.items(.keys)[node] != none);
             usage.scrolls += @intFromBool(nodes.items(.scroll)[node] != none);
-            usage.paints += @intFromBool(nodes.items(.paint)[node] != none);
-            usage.grids += @intFromBool(nodes.items(.grid)[node] != none);
+            inline for (Few.kinds) |kind| {
+                const place = nodes.items(comptime Few.field_of(kind))[node];
+                @field(usage, @tagName(kind)) += @intFromBool(place != none);
+            }
             const drawing = nodes.items(.drawing)[node];
             if (drawing != none) {
                 usage.drawings += 1;
@@ -63,27 +66,34 @@ pub const Usage = struct {
     /// Of the tree, which is where the limits reserve it. The letters and the pictures in the
     /// graphics card are shared by every view.
     pub fn bytes(usage: Usage) u64 {
-        const sizes: [names.len]u64 = comptime .{
-            size_of("views"),
-            node_size(),
-            @import("tree.zig").shapes_per_block * size_of("shapes"),
-            @sizeOf(std.meta.Elem(@FieldType(@FieldType(Tree, "texts"), "entries"))),
-            @sizeOf(text_zig.Glyph),
-            @sizeOf(@import("texts.zig").Text.Part),
-            size_of("keyed"),
-            @sizeOf(@import("scroll.zig").Entry),
-            size_of("paints"),
-            size_of("grids"),
-            @sizeOf(std.meta.Elem(@FieldType(@FieldType(Tree, "drawings"), "entries"))),
-            @sizeOf(u32),
-        };
         var total: u64 = 0;
-        inline for (names, sizes) |name, size| total += @field(usage, name) * size;
+        inline for (names) |name| {
+            const size = comptime size_of(@field(std.meta.FieldEnum(Usage), name));
+            total += @field(usage, name) * size;
+        }
         return total;
     }
 
-    fn size_of(comptime field: []const u8) u64 {
-        return @sizeOf(std.meta.Elem(@FieldType(Tree, field)));
+    fn size_of(name: std.meta.FieldEnum(Usage)) u64 {
+        return switch (name) {
+            .views => @sizeOf(tree_zig.View),
+            .nodes => node_size(),
+            .blocks => tree_zig.shapes_per_block * @sizeOf(tree_zig.Shape),
+            .texts => entry_size("texts"),
+            .glyphs => @sizeOf(text_zig.Glyph),
+            .text_parts => @sizeOf(@import("texts.zig").Text.Part),
+            .scrolls => @sizeOf(@import("scroll.zig").Entry),
+            .drawings => entry_size("drawings"),
+            .drawing_words => @sizeOf(u32),
+            inline .keys, .paints, .grids => |few| size: {
+                const pooled = @FieldType(@FieldType(Tree, "few"), @tagName(few));
+                break :size @sizeOf(std.meta.Elem(@FieldType(pooled, "items")));
+            },
+        };
+    }
+
+    fn entry_size(comptime store: []const u8) u64 {
+        return @sizeOf(std.meta.Elem(@FieldType(@FieldType(Tree, store), "entries")));
     }
 
     /// Its fields are kept apart, so there is nothing between them.

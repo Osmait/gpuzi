@@ -21,6 +21,7 @@ const FramePool = @import("limits.zig").Pool;
 const Full = @import("limits.zig").Full;
 const Keys = @import("keys.zig").Keys;
 const Limits = @import("limits.zig").Limits;
+const Few = tree_zig.Few;
 const Look = tree_zig.Look;
 const Refusal = @import("limits.zig").Refusal;
 const Paint = @import("element.zig").Paint;
@@ -737,10 +738,11 @@ pub const Update = struct {
             update.closing.text_blocks += tree.texts.blocks_of(text);
             update.closing.text_parts += tree.texts.parts_of(text);
         }
-        update.closing.keys += @intFromBool(tree.nodes.items(.keys)[node] != none);
         update.closing.scrolls += @intFromBool(tree.nodes.items(.scroll)[node] != none);
-        update.closing.paints += @intFromBool(tree.nodes.items(.paint)[node] != none);
-        update.closing.grids += @intFromBool(tree.nodes.items(.grid)[node] != none);
+        inline for (Few.kinds) |kind| {
+            const place = tree.nodes.items(comptime Few.field_of(kind))[node];
+            @field(update.closing, @tagName(kind)) += @intFromBool(place != none);
+        }
         const drawing = tree.nodes.items(.drawing)[node];
         if (drawing != none) {
             update.closing.drawings += 1;
@@ -766,13 +768,13 @@ pub const Update = struct {
             .texts = tree.texts.slots.used(),
             .text_blocks = tree.texts.blocks_used(),
             .text_parts = tree.texts.parts_used(),
-            .keys = tree.keyed_slots.used(),
             .scrolls = tree.scrolls.used_count,
-            .paints = tree.paint_slots.used(),
-            .grids = tree.grid_slots.used(),
             .drawings = tree.drawings.used_count,
             .drawing_words = tree.drawings.words_used,
         };
+        inline for (Few.kinds) |kind| {
+            @field(update.expected, @tagName(kind)) = tree.few.used(kind);
+        }
         update.expected.subtract(update.closing);
         update.expected.views += update.opening_count;
         assert(update.expected.views <= tree.views.len);
@@ -788,10 +790,10 @@ pub const Update = struct {
             try update.fit(tree, view.handle, .blocks);
         }
         try update.validate_texts(tree);
-        try update.validate_few(tree, .keys);
-        try update.validate_few(tree, .scroll);
-        try update.validate_few(tree, .paint);
-        try update.validate_few(tree, .grid);
+        try update.validate_few(tree, .scrolls);
+        inline for (Few.kinds) |kind| {
+            try update.validate_few(tree, @field(std.meta.FieldEnum(Amounts), @tagName(kind)));
+        }
         try update.validate_drawings(tree);
     }
 
@@ -832,10 +834,8 @@ pub const Update = struct {
             .texts => tree.texts.entries.len,
             .text_blocks => tree.texts.glyphs.blocks.len,
             .text_parts => tree.texts.parts.parts.len,
-            .keys => tree.keyed.len,
             .scrolls => tree.scrolls.entries.len,
-            .paints => tree.paints.len,
-            .grids => tree.grids.len,
+            inline .keys, .paints, .grids => |few| @field(tree.few, @tagName(few)).items.len,
             .drawings => tree.drawings.entries_max(),
             .drawing_words => tree.drawings.words_max(),
         });
@@ -850,20 +850,16 @@ pub const Update = struct {
         }
     }
 
-    /// Of something that few elements have. `field` is its name, both in a node and in an element.
+    /// Of something that few elements have.
     fn validate_few(
         update: *Update,
         tree: *Tree,
-        comptime field: enum { keys, scroll, paint, grid },
+        comptime pool: std.meta.FieldEnum(Amounts),
     ) Error!void {
-        const name = @tagName(field);
-        const nodes = tree.nodes.items(@field(std.meta.FieldEnum(tree_zig.Node), name));
-        const pool: std.meta.FieldEnum(Amounts) = switch (field) {
-            .keys => .keys,
-            .scroll => .scrolls,
-            .paint => .paints,
-            .grid => .grids,
-        };
+        // What scrolls has a name, and is not in a pool as the others.
+        const kind: ?Few.Kind = comptime std.meta.stringToEnum(Few.Kind, @tagName(pool));
+        const field = comptime if (kind) |few| Few.field_of(few) else .scroll;
+        const nodes = tree.nodes.items(field);
         const count = &@field(update.expected, @tagName(pool));
         for (update.described()) |view| {
             for (update.items[view.first..][0..view.count]) |item| {
@@ -871,11 +867,9 @@ pub const Update = struct {
             }
         }
         for (update.described()) |view| {
-            for (update.builder.described[view.first..][0..view.count]) |item| {
-                const has_it = if (field == .grid)
-                    item.kind.name == .grid
-                else
-                    @field(item.element, name) != null;
+            for (update.builder.described[view.first..][0..view.count]) |*item| {
+                const scrolls = item.element.scroll != null;
+                const has_it = if (kind) |few| Few.is_in(few, item) else scrolls;
                 count.* += @intFromBool(has_it);
             }
             try update.fit(tree, view.handle, pool);
@@ -950,10 +944,10 @@ pub const Update = struct {
         assert(tree.view_slots.used() == update.expected.views);
         assert(tree.block_slots.used() == update.expected.blocks);
         assert(tree.texts.slots.used() == update.expected.texts);
-        assert(tree.keyed_slots.used() == update.expected.keys);
+        inline for (Few.kinds) |kind| {
+            assert(tree.few.used(kind) == @field(update.expected, @tagName(kind)));
+        }
         assert(tree.scrolls.used_count == update.expected.scrolls);
-        assert(tree.paint_slots.used() == update.expected.paints);
-        assert(tree.grid_slots.used() == update.expected.grids);
         assert(tree.drawings.used_count == update.expected.drawings);
         assert(tree.drawings.words_used == update.expected.drawing_words);
         assert(tree.texts.blocks_used() == update.expected.text_blocks);
@@ -965,28 +959,21 @@ pub const Update = struct {
     /// drawings, in the nodes that stay. The others went with their nodes.
     fn release_parts(update: *Update, tree: *Tree, view: Described) void {
         const elements = update.builder.described[view.first..][0..view.count];
-        for (elements, update.items[view.first..][0..view.count]) |element, *item| {
+        for (elements, update.items[view.first..][0..view.count]) |*element, *item| {
             if (item.node == none) continue;
-            const keys = &tree.nodes.items(.keys)[item.node];
-            if (element.element.keys == null and keys.* != none) {
-                tree.keyed_slots.release(keys.*);
-                keys.* = none;
+            inline for (Few.kinds) |kind| {
+                const place = &tree.nodes.items(comptime Few.field_of(kind))[item.node];
+                if (!Few.is_in(kind, element) and place.* != none) {
+                    tree.few.release(kind, place.*);
+                    place.* = none;
+                    // The cells of a grid are of the layout, and the others only of what is seen.
+                    if (kind == .grids) item.rest.needs_layout = true;
+                }
             }
             const scroll = &tree.nodes.items(.scroll)[item.node];
             if (element.element.scroll == null and scroll.* != none) {
                 tree.scrolls.release(scroll.*);
                 scroll.* = none;
-            }
-            const paint = &tree.nodes.items(.paint)[item.node];
-            if (element.element.paint == null and paint.* != none) {
-                tree.paint_slots.release(paint.*);
-                paint.* = none;
-            }
-            const grid = &tree.nodes.items(.grid)[item.node];
-            if (element.kind.name != .grid and grid.* != none) {
-                tree.grid_slots.release(grid.*);
-                grid.* = none;
-                item.rest.needs_layout = true;
             }
             const drawing = &tree.nodes.items(.drawing)[item.node];
             if (drawing.* != none) {
@@ -1101,22 +1088,22 @@ pub const Update = struct {
 
     fn write_keys(tree: *Tree, node: u32, keys: Keys) void {
         const slot = &tree.nodes.items(.keys)[node];
-        if (slot.* == none) slot.* = tree.keyed_slots.acquire();
-        tree.keyed[slot.*].keys = keys;
+        if (slot.* == none) slot.* = tree.few.keys.slots.acquire();
+        tree.few.keys.items[slot.*].keys = keys;
     }
 
     fn write_paint(tree: *Tree, node: u32, paint: Paint) void {
         const slot = &tree.nodes.items(.paint)[node];
-        if (slot.* == none) slot.* = tree.paint_slots.acquire();
-        tree.paints[slot.*] = paint;
+        if (slot.* == none) slot.* = tree.few.paints.slots.acquire();
+        tree.few.paints.items[slot.*] = paint;
     }
 
     /// Returns whether it is another one.
     fn write_grid(tree: *Tree, node: u32, grid: *const layout.Grid) bool {
         const slot = &tree.nodes.items(.grid)[node];
         const is_new = slot.* == none;
-        if (is_new) slot.* = tree.grid_slots.acquire();
-        const kept = &tree.grids[slot.*];
+        if (is_new) slot.* = tree.few.grids.slots.acquire();
+        const kept = &tree.few.grids.items[slot.*];
         if (!is_new and std.meta.eql(kept.*, grid.*)) return false;
         kept.* = grid.*;
         return true;

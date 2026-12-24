@@ -1381,7 +1381,7 @@ pub const Frame = struct {
     pub fn move_rows(frame: *Frame, wish: RowMove) error{NotLaidOut}!?Handler {
         const node = frame.node_of(wish.id) orelse return null;
         const nodes = frame.tree.nodes;
-        const handler = frame.tree.keyed[nodes.items(.keys)[node]].keys.on_point orelse return null;
+        const handler = frame.tree.keyed_of(node).keys.on_point orelse return null;
         const slot = nodes.items(.text)[node];
         if (slot == none) return error.NotLaidOut;
         const texts = &frame.tree.texts;
@@ -1443,7 +1443,7 @@ pub const Frame = struct {
         const stop = &frame.stops_shown()[area.stop];
         const id = stop.id;
         const node = frame.node_of_stop(stop) orelse return null;
-        const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
+        const keys = frame.tree.keyed_of(node).keys;
         return if (keys.on_point == null) null else id;
     }
 
@@ -1476,8 +1476,7 @@ pub const Frame = struct {
                 assert(stop.outer == none or stop.outer < around.index);
                 around.index = stop.outer;
                 const node = frame.node_of_stop(stop) orelse continue;
-                const keyed = frame.tree.nodes.items(.keys)[node];
-                return .{ .id = stop.id, .node = node, .keys = &frame.tree.keyed[keyed].keys };
+                return .{ .id = stop.id, .node = node, .keys = &frame.tree.keyed_of(node).keys };
             }
             return null;
         }
@@ -1492,7 +1491,7 @@ pub const Frame = struct {
     /// may be one frame ahead of what is seen, or gone.
     pub fn drag(frame: *const Frame, id: ElementId, x: f32, y: f32, what: Dragged.What) ?Handler {
         const node = frame.node_of(id) orelse return null;
-        const keys = frame.tree.keyed[frame.tree.nodes.items(.keys)[node]].keys;
+        const keys = frame.tree.keyed_of(node).keys;
         const handler = keys.on_drag orelse return null;
         return handler.with(.of(frame.bounds_of(node), x, y, what));
     }
@@ -1545,7 +1544,7 @@ pub const Frame = struct {
     pub fn point(frame: *Frame, id: ElementId, x: f32, y: f32, near: Near) ?PointedAt {
         const node = frame.node_of(id) orelse return null;
         const nodes = frame.tree.nodes;
-        const handler = frame.tree.keyed[nodes.items(.keys)[node]].keys.on_point orelse return null;
+        const handler = frame.tree.keyed_of(node).keys.on_point orelse return null;
         const slot = nodes.items(.text)[node];
         if (slot == none) return null;
         const box = frame.text_box_of(node, slot);
@@ -1589,7 +1588,7 @@ pub const Frame = struct {
         const tree = &frame.tree;
         const keyed = tree.nodes.items(.keys)[node];
         if (keyed == none) return;
-        if (!tree.keyed[keyed].keys.measures_size) return;
+        if (!tree.few.keys.items[keyed].keys.measures_size) return;
         const owner = tree.nodes.items(.owner)[node];
         frame.mark(tree.views[owner].handle);
     }

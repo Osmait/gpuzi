@@ -66,10 +66,7 @@ pub const Kept = struct {
 
 pub const SectionStore = struct {
     items: []Section,
-    /// The last one that was given back, and through `after` the ones before it.
-    free_first: u32 = none,
-    /// The first one that nobody had yet. It is taken when none was given back.
-    fresh: u32 = 0,
+    free: stdx.FreeList(Section, "after") = .{},
 
     /// Each section has some glyph, so as many as there are blocks are always enough.
     pub fn init(allocator: std.mem.Allocator, count: u32) std.mem.Allocator.Error!SectionStore {
@@ -84,7 +81,7 @@ pub const SectionStore = struct {
 
     /// After the section `before`, or in front of all of them if it is `none`.
     pub fn insert(store: *SectionStore, of: *Sections, before: u32, section: Section) u32 {
-        const index = store.take();
+        const index = store.free.take(store.items);
         const after = if (before == none) of.first else store.items[before].after;
         store.items[index] = section;
         store.items[index].before = before;
@@ -93,17 +90,6 @@ pub const SectionStore = struct {
         if (after == none) of.last = index else store.items[after].before = index;
         of.blocks += text.blocks_for(section.chain.count);
         return index;
-    }
-
-    fn take(store: *SectionStore) u32 {
-        const index = store.free_first;
-        if (index != none) {
-            store.free_first = store.items[index].after;
-            return index;
-        }
-        assert(store.fresh < store.items.len);
-        defer store.fresh += 1;
-        return store.fresh;
     }
 
     pub fn remove(store: *SectionStore, of: *Sections, index: u32) void {
@@ -115,8 +101,7 @@ pub const SectionStore = struct {
             of.last = section.before;
         } else store.items[section.after].before = section.before;
         of.blocks -= text.blocks_for(section.chain.count);
-        store.items[index].after = store.free_first;
-        store.free_first = index;
+        store.free.give_back(store.items, index);
     }
 
     /// Compares from both ends. What somebody writes is in one place, so what is left between them

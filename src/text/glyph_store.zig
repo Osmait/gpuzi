@@ -55,12 +55,8 @@ pub const Chain = struct { block_first: u32 = none, count: u32 = 0 };
 pub const GlyphStore = struct {
     blocks: []Block,
     next: []u32,
-    /// The last one that was given back, and through `next` the ones before it.
-    free_first: u32 = none,
-    /// The first one that nobody had yet. It is taken when none was given back.
-    fresh: u32 = 0,
-    /// Of both kinds.
-    free_count: u32,
+    /// Linked by `next` too.
+    free: stdx.FreeList(u32, null) = .{},
 
     pub fn init(allocator: std.mem.Allocator, glyphs_max: u32) std.mem.Allocator.Error!GlyphStore {
         const count = blocks_for(glyphs_max);
@@ -69,7 +65,7 @@ pub const GlyphStore = struct {
         const blocks = try allocator.alloc(Block, count);
         errdefer allocator.free(blocks);
         const next = try allocator.alloc(u32, count);
-        return .{ .blocks = blocks, .next = next, .free_count = count };
+        return .{ .blocks = blocks, .next = next };
     }
 
     pub fn deinit(store: *GlyphStore, allocator: std.mem.Allocator) void {
@@ -81,12 +77,12 @@ pub const GlyphStore = struct {
     /// Whoever calls has counted before that there is room.
     pub fn add(store: *GlyphStore, glyphs: []const Glyph) Chain {
         const count: u32 = @intCast(glyphs.len);
-        assert(blocks_for(count) <= store.free_count);
+        assert(blocks_for(count) <= store.blocks.len - store.free.used);
         var chain: Chain = .{ .count = count };
         var link: *u32 = &chain.block_first;
         var done: u32 = 0;
         while (done < count) : (done += glyphs_per_block) {
-            const block = store.take();
+            const block = store.free.take(store.next);
             link.* = block;
             link = &store.next[block];
             link.* = none;
@@ -96,25 +92,11 @@ pub const GlyphStore = struct {
         return chain;
     }
 
-    fn take(store: *GlyphStore) u32 {
-        store.free_count -= 1;
-        const block = store.free_first;
-        if (block != none) {
-            store.free_first = store.next[block];
-            return block;
-        }
-        assert(store.fresh < store.blocks.len);
-        defer store.fresh += 1;
-        return store.fresh;
-    }
-
     pub fn release(store: *GlyphStore, chain: Chain) void {
         var block = chain.block_first;
         for (0..blocks_for(chain.count)) |_| {
             const next = store.next[block];
-            store.next[block] = store.free_first;
-            store.free_first = block;
-            store.free_count += 1;
+            store.free.give_back(store.next, block);
             block = next;
         }
         assert(block == none);
@@ -173,9 +155,9 @@ test "glyph store: empty, exactly full and one block too many" {
     try std.testing.expectEqual(null, cursor.next());
     store.release(nothing);
     const all = store.add(&glyphs);
-    try std.testing.expectEqual(0, store.free_count);
+    try std.testing.expectEqual(3, store.free.used);
     store.release(all);
-    try std.testing.expectEqual(3, store.free_count);
+    try std.testing.expectEqual(0, store.free.used);
     try std.testing.expectEqual(4, blocks_for(glyphs.len + 1));
 }
 
@@ -184,7 +166,6 @@ test "glyph store: texts of any length come back whole while others come and go"
     for (&glyphs, 0..) |*glyph, index| glyph.* = numbered(@intCast(index));
     var store: GlyphStore = try .init(std.testing.allocator, 1_000);
     defer store.deinit(std.testing.allocator);
-    const blocks_count = store.free_count;
     var chains: [12]Chain = @splat(.{});
     var prng: stdx.Prng = .init(7);
     for (0..5_000) |_| {
@@ -192,7 +173,7 @@ test "glyph store: texts of any length come back whole while others come and go"
         store.release(chain.*);
         chain.* = .{};
         const count = prng.below(glyphs.len + 1);
-        if (blocks_for(count) > store.free_count) continue;
+        if (blocks_for(count) > store.blocks.len - store.free.used) continue;
         chain.* = store.add(glyphs[0..count]);
         for (chains) |each| {
             var cursor = store.cursor(each);
@@ -203,5 +184,5 @@ test "glyph store: texts of any length come back whole while others come and go"
         }
     }
     for (chains) |chain| store.release(chain);
-    try std.testing.expectEqual(blocks_count, store.free_count);
+    try std.testing.expectEqual(0, store.free.used);
 }

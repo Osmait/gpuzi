@@ -5,6 +5,7 @@ pub const ColorScheme = @import("desktop.zig").ColorScheme;
 pub const Composed = @import("composed.zig").Composed;
 pub const FilesAnswer = @import("desktop.zig").FilesAnswer;
 pub const FilesAsked = @import("desktop.zig").FilesAsked;
+pub const FreeList = @import("free_list.zig").FreeList;
 pub const Handle = @import("pool.zig").Handle;
 pub const Dragging = @import("desktop.zig").Dragging;
 pub const DropKind = @import("desktop.zig").DropKind;
@@ -38,6 +39,7 @@ test {
     _ = @import("assert.zig");
     _ = @import("bounded_heap.zig");
     _ = @import("composed.zig");
+    _ = @import("free_list.zig");
     _ = @import("letters.zig");
     _ = @import("desktop.zig");
     _ = @import("objc.zig");

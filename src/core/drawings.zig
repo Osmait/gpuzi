@@ -30,14 +30,14 @@ pub const Drawings = struct {
     used_count: u32 = 0,
     words_used: u32 = 0,
     /// The same with them.
-    kept_count: u32 = 0,
     words_kept: u32 = 0,
     /// What is before this one is taken, or was given back.
     end: u32 = 0,
     /// The oldest entry in the memory, and from there on.
     head: u32 = none,
     tail: u32 = none,
-    free: u32 = none,
+    /// The ones in use are those of the elements and those that wait.
+    free: stdx.FreeList(Entry, "after") = .{},
 
     const Entry = struct {
         drawing: Drawing = .{},
@@ -45,7 +45,7 @@ pub const Drawings = struct {
         is_seen: bool = false,
         /// Its element is gone, or draws something else.
         is_leaving: bool = false,
-        /// The neighbours, in the order of the memory. A free one only has the next free one.
+        /// The neighbours, in the order of the memory.
         before: u32 = none,
         after: u32 = none,
     };
@@ -59,10 +59,7 @@ pub const Drawings = struct {
         const words = try allocator.alloc(u32, 2 * words_count);
         errdefer allocator.free(words);
         const entries = try allocator.alloc(Entry, 2 * entries_count);
-        for (entries, 1..) |*entry, next| {
-            entry.* = .{ .after = if (next == entries.len) none else @intCast(next) };
-        }
-        return .{ .words = words, .entries = entries, .free = 0 };
+        return .{ .words = words, .entries = entries };
     }
 
     pub fn deinit(drawings: *Drawings, allocator: std.mem.Allocator) void {
@@ -77,10 +74,8 @@ pub const Drawings = struct {
         assert(wanted.len <= drawings.words_max() - drawings.words_used);
         assert(wanted.len <= drawings.words.len - drawings.words_kept);
         if (wanted.len > drawings.words.len - drawings.end) drawings.gather();
-        const slot = drawings.free;
-        assert(slot != none);
+        const slot = drawings.free.take(drawings.entries);
         const entry = &drawings.entries[slot];
-        drawings.free = entry.after;
         entry.* = .{
             .drawing = drawing,
             .before = drawings.tail,
@@ -91,7 +86,6 @@ pub const Drawings = struct {
         drawings.words_used += drawing.count;
         drawings.words_kept += drawing.count;
         drawings.used_count += 1;
-        drawings.kept_count += 1;
         if (drawings.tail == none) {
             drawings.head = slot;
         } else {
@@ -113,7 +107,7 @@ pub const Drawings = struct {
     /// There is another scene, with the ones that are held now and no others.
     pub fn publish(drawings: *Drawings) void {
         var slot = drawings.head;
-        for (0..drawings.kept_count) |_| {
+        for (0..drawings.free.used) |_| {
             const entry = &drawings.entries[slot];
             const after = entry.after;
             entry.is_seen = true;
@@ -121,7 +115,7 @@ pub const Drawings = struct {
             slot = after;
         }
         assert(slot == none);
-        assert(drawings.kept_count == drawings.used_count);
+        assert(drawings.free.used == drawings.used_count);
     }
 
     pub fn entries_max(drawings: *const Drawings) u32 {
@@ -147,16 +141,14 @@ pub const Drawings = struct {
             drawings.entries[entry.after].before = entry.before;
         }
         drawings.words_kept -= entry.drawing.count;
-        drawings.kept_count -= 1;
-        entry.* = .{ .after = drawings.free };
-        drawings.free = slot;
+        drawings.free.give_back(drawings.entries, slot);
     }
 
     /// Puts all that is kept at the start, one after the other.
     fn gather(drawings: *Drawings) void {
         var end: u32 = 0;
         var slot = drawings.head;
-        for (0..drawings.kept_count) |_| {
+        for (0..drawings.free.used) |_| {
             const drawing = &drawings.entries[slot].drawing;
             assert(drawing.first >= end);
             const old = drawings.words[drawing.first..][0..drawing.count];
@@ -211,4 +203,13 @@ test "drawings: what is left moves together when there is no other room" {
     for (0..4) |_| _ = drawings.add(.{ .first = 0, .count = 1 }, &words);
     try std.testing.expectEqual(4, drawings.used_count);
     try std.testing.expectEqual(9, drawings.words_kept);
+}
+
+test "drawings: what nobody uses yet is reserved and not written" {
+    const allocator = std.testing.allocator;
+    var drawings: Drawings = try .init(allocator, 64, 64);
+    defer drawings.deinit(allocator);
+    _ = drawings.add(.{ .count = 1 }, &.{1});
+    // With the checks of Zig, what is reserved and not written holds this byte.
+    try std.testing.expect(std.mem.allEqual(u8, std.mem.sliceAsBytes(drawings.entries[1..]), 0xaa));
 }
