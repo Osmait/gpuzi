@@ -422,6 +422,33 @@ test "faults: a popup shows no more than its image, which the device can draw" {
     };
 }
 
+test "faults: what floats over a bar is drawn inside where there are no windows" {
+    start_again();
+    fake_wayland.compositor.lacks = "xdg_wm_base";
+    var tall: Tall = .{ .size = .{ 8, 8 } };
+    var app: gpuzi.App = undefined;
+    try app.init(std.testing.allocator, .{
+        .title = "bar",
+        .app_id = "dev.gpuzi.bar",
+        .linux = .{ .layer = .{ .edge = .top, .size = .{ .width = 0, .height = 32 } } },
+        .limits = .{ .glyphs = glyph_limits, .clipboard_bytes_max = 16 },
+        .vulkan = .{ .loader = &fake_driver.loader },
+        .in_threads = false,
+    }, .{
+        .context = &tall,
+        .draw = &Tall.draw,
+        .floats = &Tall.floats,
+        .primitives_max = 4,
+    });
+    {
+        defer app.deinit();
+        try app.run();
+        try std.testing.expectEqual(0, fake_popups.desk.popup_count);
+        try std.testing.expect(fake_wayland.compositor.commit_count >= 6);
+    }
+    try expect_clean();
+}
+
 /// Draws a popup again and again while the compositor answers nothing, as when it is not seen.
 fn draw_unseen_popup(allocator: std.mem.Allocator) !void {
     var display: u32 = 0;
