@@ -7,14 +7,19 @@ const Event = @import("../event.zig").Event;
 const EventQueue = @import("../event.zig").EventQueue;
 const Id = objc.Id;
 const InputMethod = @import("input_method.zig").InputMethod;
+const KeyText = @import("../input.zig").KeyText;
 const MacWindow = @import("window.zig").MacWindow;
 const Range = @import("input_method.zig").Range;
 const Writing = @import("../writing.zig").Writing;
 const objc = stdx.objc;
 const send = objc.send;
+const written_max = @import("../input.zig").written_max;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
 const expect_text = std.testing.expectEqualStrings;
+
+/// Also for the longest text, whose pieces wait together.
+const events_max = EventQueue.events_min + written_max / KeyText.size_max;
 
 const Case = struct {
     queue: EventQueue,
@@ -22,7 +27,7 @@ const Case = struct {
 
     fn init(case: *Case, writing: Writing) !void {
         const allocator = std.testing.allocator;
-        case.queue = try .init(allocator, EventQueue.events_min);
+        case.queue = try .init(allocator, events_max);
         errdefer case.queue.deinit(allocator);
         const application = send(Id, objc.class("NSApplication"), "sharedApplication", .{});
         case.window = .{
@@ -78,6 +83,24 @@ const Case = struct {
     fn expect_written(case: *Case, text: []const u8) !void {
         const event = try case.next();
         try expect_text(text, event.input.text_written.slice());
+    }
+
+    /// One event has little room, so a long one comes in pieces. Each says which one it is, because
+    /// whoever reads them needs to know when all of it is there.
+    fn expect_whole(case: *Case, text: []const u8) !void {
+        var rest = text;
+        while (rest.len > 0) {
+            const piece = (try case.next()).input.text_written;
+            try expect(piece.size > 0);
+            try expect(std.mem.startsWith(u8, rest, piece.slice()));
+            const is_first = rest.len == text.len;
+            rest = rest[piece.size..];
+            const part: KeyText.Part = if (is_first)
+                (if (rest.len == 0) .whole else .first)
+            else
+                (if (rest.len == 0) .last else .middle);
+            try expect_equal(part, piece.part);
+        }
     }
 
     fn expect_composed(case: *Case, text: []const u8, start: u32, end: u32) !void {
@@ -183,19 +206,8 @@ test "input method: words are composed in parts, chosen and written, with attrib
     const words = send(Id, dressed, "initWithString:", .{objc.string("日本 and some more words")});
     defer objc.release(words);
     case.insert(words);
-    var said: [64]u8 = undefined;
-    var size: usize = 0;
-    // One event has little room, so it comes in pieces.
-    while (true) switch (try case.next()) {
-        .input => |input| {
-            const piece = input.text_written;
-            @memcpy(said[size..][0..piece.size], piece.slice());
-            size += piece.size;
-        },
-        .composed => |composed| break try expect_text("", composed.text),
-        else => return error.Unexpected,
-    };
-    try expect_text("日本 and some more words", said[0..size]);
+    try case.expect_whole("日本 and some more words");
+    try case.expect_composed("", 0, 0);
     // Whoever ends it without choosing keeps what is there.
     case.compose("ㅎ", 1, 0);
     try case.expect_composed("ㅎ", 3, 3);
@@ -207,6 +219,29 @@ test "input method: words are composed in parts, chosen and written, with attrib
     case.compose("", 0, 0);
     try case.expect_composed("", 0, 0);
     try expect(!case.has_marked());
+}
+
+test "input method: a long text is one text, and one that is too long is left out whole" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var case: Case = undefined;
+    try case.init(usual);
+    defer case.deinit();
+    const family = "👨\u{200d}👩\u{200d}👧";
+    const longest: [written_max:0]u8 = @splat('a');
+    const too_long: [written_max + 1:0]u8 = @splat('a');
+    for ([_][:0]const u8{ family, "漢字漢字漢字漢字", "日本語を書いています", "é", &longest }) |text| {
+        case.insert(objc.string(text));
+        try case.expect_whole(text);
+        try case.expect_nothing();
+    }
+    // Half of it would look right and take the place of what was selected. What was being composed
+    // ends all the same.
+    case.compose("か", 1, 0);
+    try case.expect_composed("か", 3, 3);
+    case.insert(objc.string(&too_long));
+    try case.expect_composed("", 0, 0);
+    try case.expect_nothing();
 }
 
 test "input method: the words to choose from go under the caret, on the screen" {

@@ -18,12 +18,11 @@ const now_ns = @import("../clock.zig").now_ns;
 const objc = stdx.objc;
 const send = objc.send;
 const units_of = stdx.units_of;
+const written_max = @import("../input.zig").written_max;
 const assert = stdx.assert;
 
 extern const NSAllRomanInputSourcesLocaleIdentifier: Id;
 
-/// As on Linux. More could come at once, but nobody writes so fast.
-const written_max = 3 << 10;
 const not_found: u64 = std.math.maxInt(i64);
 
 /// Counts in units of UTF-16, as every text of the system.
@@ -182,11 +181,14 @@ pub const InputMethod = struct {
             }
         }
         method.note(.other);
-        var rest = text[0..stdx.fitting(text, written_max)];
-        // It may be a secret, so the message says nothing of it.
-        if (rest.len < text.len) std.log.warn("an input method wrote too much at once", .{});
-        // Ends because each piece has at least one byte.
-        while (rest.len > 0) method.push(.{ .input = .{ .text_written = KeyText.take(&rest) } });
+        const is_too_long = text.len > written_max;
+        // Half of a text looks right and is not. It may be a secret, so the message says nothing
+        // of it.
+        if (is_too_long) {
+            std.log.warn("an input method wrote too much at once, and it is left out", .{});
+        }
+        var pieces: KeyText.Pieces = .{ .rest = if (is_too_long) "" else text };
+        while (pieces.next()) |piece| method.push(.{ .input = .{ .text_written = piece } });
         if (!method.is_composing()) return;
         method.marked = .{};
         method.push_composed();
