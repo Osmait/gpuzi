@@ -50,7 +50,21 @@ pub fn boundary_from(bytes: []const u8, offset: u32) u32 {
     return @intCast(bytes.len);
 }
 
-/// What is around `offset` between two places where a word may start or end.
+/// The last place between two characters that is not after `offset`.
+pub fn boundary_to(bytes: []const u8, offset: u32) u32 {
+    if (offset >= bytes.len) return @intCast(bytes.len);
+    const line = line_before(bytes, offset);
+    var before = line;
+    var graphemes: text.Graphemes = .init(bytes[line..]);
+    while (graphemes.next()) |grapheme| {
+        if (line + grapheme.offset > offset) break;
+        before = line + grapheme.offset;
+    }
+    return before;
+}
+
+/// What is around `offset` between two places where a word may start or end. In Thai such a place
+/// may be inside of a character, which is then whole in the word.
 pub fn word_at(bytes: []const u8, offset: u32) Range {
     // On an empty line there is no word, and to select what ends it would join two lines.
     if (offset < bytes.len and (bytes[offset] == '\n' or bytes[offset] == '\r')) {
@@ -61,7 +75,10 @@ pub fn word_at(bytes: []const u8, offset: u32) Range {
     while (words.next()) |word| {
         const start = line + word.offset;
         const end = start + word.size;
-        if (end > offset or end >= bytes.len) return .{ .start = start, .end = end };
+        if (end > offset or end >= bytes.len) return .{
+            .start = boundary_to(bytes, start),
+            .end = boundary_from(bytes, end),
+        };
     }
     return .{ .start = offset, .end = offset };
 }

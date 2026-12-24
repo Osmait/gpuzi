@@ -290,7 +290,10 @@ pub const Editor = struct {
         while (words.next()) |word| {
             const start = line + word.offset;
             const end = start + word.size;
-            if (end > offset and is_word(editor.room[start..end])) return end;
+            // Inside of a character, it is the end of that one.
+            if (end > offset and is_word(editor.room[start..end])) {
+                return editor.boundary_from(end);
+            }
         }
         return editor.size;
     }
@@ -306,7 +309,7 @@ pub const Editor = struct {
                 if (start >= offset) break;
                 if (is_word(editor.room[start .. start + word.size])) before = start;
             }
-            if (before) |found| return found;
+            if (before) |found| return places.boundary_to(editor.bytes(), found);
             if (line == 0) return 0;
             // Only spaces and signs up to here.
             line = editor.line_before(line);
@@ -456,6 +459,32 @@ test "editor: words go past spaces and signs" {
     try testing.expectEqualStrings("  ", editor.selected());
 }
 
+test "editor: a word starts and ends between two characters, also in Thai" {
+    var room: [32]u8 = undefined;
+    // Two characters, of 6 and 9 bytes. The rules of words cut both.
+    var editor = editor_of(&room, "ทำน้ำ");
+    for ([_]Motion{ .word_left, .word_right }) |motion| {
+        for (0..6) |_| {
+            const before = editor.cursor;
+            editor.move(motion, false);
+            const cursor = editor.cursor;
+            try testing.expect(cursor == 0 or cursor == 6 or cursor == 15);
+            const is_end = cursor == @as(u32, if (motion == .word_left) 0 else 15);
+            try testing.expect(cursor != before or is_end);
+        }
+    }
+    try testing.expectEqual(15, editor.cursor);
+    try testing.expect(editor.delete(.word_left));
+    try testing.expect(std.mem.startsWith(u8, "ทำ", editor.bytes()));
+    editor = editor_of(&room, "ทำน้ำ");
+    for (0..16) |place| {
+        editor.select_word(@intCast(place));
+        const range = editor.selection().?;
+        try testing.expect(range.start == 0 or range.start == 6);
+        try testing.expect(range.end == 6 or range.end == 15);
+    }
+}
+
 test "editor: moving without selecting goes to the edge of what was selected" {
     var room: [16]u8 = undefined;
     var editor = editor_of(&room, "abcdef");
@@ -494,6 +523,11 @@ test "editor: whatever is done, the text is good and the cursor is between two c
         "word",
         ", ",
         "\u{202e}",
+        // The last vowel is of the letter before it for characters, and not for words.
+        "น้ำ",
+        "ทำ",
+        // This one is of the letter after it.
+        "\u{600}",
     };
     for (0..300) |seed| {
         var prng: stdx.Prng = .init(seed);
