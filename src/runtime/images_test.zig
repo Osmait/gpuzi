@@ -6,6 +6,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const images_file = @import("images.zig");
+const smaller = @import("smaller.zig");
 const Images = images_file.Images;
 const Ui = @import("ui.zig").Ui;
 const expect_equal = std.testing.expectEqual;
@@ -217,7 +218,7 @@ test "images: an svg is drawn at the size asked for, and takes no pixels" {
     defer ui.deinit(allocator);
     const image = try ui.images.load("\xef\xbb\xbf \n" ++ drawing);
     try expect_equal([2]u32{ 20, 10 }, ui.images.size_of(image).?);
-    try expect_equal(0, ui.images.pixels_used);
+    try expect_equal(0, ui.images.pixels_room.used);
     for ([_]u32{ 2, 40, 256 }) |side| {
         const drawn = ui.images.draw(image, .{ side, side }, null, null).?;
         const row = drawn.pixels[(side - 1) * side * 4 ..];
@@ -226,12 +227,12 @@ test "images: an svg is drawn at the size asked for, and takes no pixels" {
         try std.testing.expectEqualSlices(u8, &.{ 0, 0, 0, 0 }, row[side * 2 ..][0..4]);
     }
     // One that is refused leaves the room as it was.
-    const used = ui.images.drawings_used;
+    const used = ui.images.drawings_room.used;
     try std.testing.expectError(error.NotAnImage, ui.images.load("<html></html>"));
     try std.testing.expectError(error.Damaged, ui.images.load(drawing[0 .. drawing.len - 1]));
     const words = "<svg width='1' height='1'><text>a</text></svg>";
     try std.testing.expectError(error.Unsupported, ui.images.load(words));
-    try expect_equal(used, ui.images.drawings_used);
+    try expect_equal(used, ui.images.drawings_room.used);
     _ = try ui.images.load(drawing);
     try std.testing.expectError(error.ImagesFull, ui.images.load(drawing));
     try expect_equal(2, ui.images.count);
@@ -450,7 +451,7 @@ test "images: one that moves goes on at its time, and only while it is seen" {
     try expect_equal(null, view.timers.?.deadline(view.context));
     // It ends well too when it is forgotten.
     try std.testing.expect(ui.images.forget(image));
-    try expect_equal(0, ui.images.pixels_used);
+    try expect_equal(0, ui.images.pixels_room.used);
 }
 
 test "images: one that moves stops at the frame before a damaged one, with its pixels" {
@@ -602,7 +603,7 @@ test "images: a damaged photo is refused, and leaves the room as it was" {
     try std.testing.expectError(error.Damaged, ui.images.load(blinking[0..60]));
     try std.testing.expectError(error.Damaged, ui.images.load("RIFF\x00\x00\x00\x00WEBPVP8 "));
     try expect_equal(0, ui.images.count);
-    try expect_equal(0, ui.images.pixels_used);
+    try expect_equal(0, ui.images.pixels_room.used);
 }
 
 test "images: a round corner is the same in one piece as in many" {
@@ -668,8 +669,8 @@ test "images: a thumbnail comes from a smaller copy, and looks the same" {
     };
     const first = try images.load_rgba(pixels, side, side);
     const second = try images.load_rgba(pixels, side, side);
-    // What the second one has moves into the place of the first one, with its copies, and another
-    // one takes the place where they were.
+    // Another one takes the place of the first one, with its copies, and the second one stays as it
+    // was.
     try std.testing.expect(images.forget(first));
     const black = try allocator.alloc(u8, pixels.len);
     defer allocator.free(black);
@@ -696,6 +697,180 @@ test "images: a thumbnail comes from a smaller copy, and looks the same" {
     try expect_equal(32, images.source_for(&entry, .{ 32, 32 }).width);
     try expect_equal(128, images.source_for(&entry, .{ 33, 33 }).width);
     try expect_equal(side, images.source_for(&entry, .{ 129, 129 }).width);
+}
+
+test "images: forgetting one moves no other, and the next one of its size takes its place" {
+    const allocator = std.testing.allocator;
+    const side = 300;
+    const count = 6;
+    var images: Images = try .init(allocator, .{
+        .count_max = count,
+        .pixels_bytes_max = count * side * side * 4,
+        .drawings_bytes_max = 1_024,
+    });
+    defer images.deinit(allocator);
+    const pixels = try allocator.alloc(u8, side * side * 4);
+    defer allocator.free(pixels);
+    @memset(pixels, 200);
+    var shown: [count]core.Image = undefined;
+    var places: [count][2]u32 = undefined;
+    for (&shown, &places, images.entries) |*image, *place, *entry| {
+        image.* = try images.load_rgba(pixels, side, side);
+        place.* = .{ entry.offset, entry.copies_offset };
+    }
+    // As an album does it: the oldest one goes, and another one comes.
+    for (0..3 * count) |turn| {
+        const slot = turn % count;
+        try std.testing.expect(images.forget(shown[slot]));
+        for (images.entries, places, 0..) |entry, place, index| {
+            if (index == slot) continue;
+            try expect_equal(place, [2]u32{ entry.offset, entry.copies_offset });
+        }
+        shown[slot] = try images.load_rgba(pixels, side, side);
+        const entry = images.entries[slot];
+        try expect_equal(places[slot], [2]u32{ entry.offset, entry.copies_offset });
+    }
+    // The shapes of an SVG stay too.
+    for (shown[0..2]) |image| try std.testing.expect(images.forget(image));
+    const first = try images.load(drawing);
+    _ = try images.load(drawing);
+    const second = images.entries[1].offset;
+    try std.testing.expect(second > 0);
+    try std.testing.expect(images.forget(first));
+    try expect_equal(second, images.entries[1].offset);
+}
+
+/// Opaque, and of another color in each pixel and for each image, so that one out of its place
+/// shows.
+fn paint_pattern(pixels: []u8, seed: u32) void {
+    const first = seed *% 0x9e37_79b9;
+    for (0..pixels.len / 4) |index| {
+        const color = first +% @as(u32, @intCast(index)) *% 0x0101_6b43 | 0xff00_0000;
+        std.mem.writeInt(u32, pixels[index * 4 ..][0..4], color, .little);
+    }
+}
+
+/// Looks at the pixels of an image and at its copies. The last two are room for what they should
+/// be.
+fn expect_pattern(
+    images: *const Images,
+    image: core.Image,
+    seed: u32,
+    expected: []u8,
+    copies: []u8,
+) !void {
+    const entry = images.find(image).?.*;
+    const pixels = images.pixels[entry.offset..][0..entry.size];
+    paint_pattern(expected[0..pixels.len], seed);
+    try std.testing.expect(std.mem.eql(u8, expected[0..pixels.len], pixels));
+    const own = copies[0..smaller.size_of(entry.width, entry.height)];
+    smaller.make(pixels, entry.width, entry.height, own);
+    const kept = images.copies[entry.copies_offset..][0..entry.copies_size];
+    try std.testing.expect(std.mem.eql(u8, own, kept));
+}
+
+test "images: a large one gets the room of two small ones that did not touch, copies and all" {
+    const allocator = std.testing.allocator;
+    const side = 256;
+    const size = side * side * 4;
+    var images: Images = try .init(allocator, .{ .count_max = 4, .pixels_bytes_max = 4 * size });
+    defer images.deinit(allocator);
+    const pixels = try allocator.alloc(u8, 2 * size);
+    defer allocator.free(pixels);
+    const copies = try allocator.alloc(u8, pixels.len / smaller.share);
+    defer allocator.free(copies);
+    var shown: [4]core.Image = undefined;
+    for (&shown, 0..) |*image, seed| {
+        paint_pattern(pixels[0..size], @intCast(seed));
+        image.* = try images.load_rgba(pixels[0..size], side, side);
+    }
+    for ([_]u32{ 0, 2 }) |index| try std.testing.expect(images.forget(shown[index]));
+    paint_pattern(pixels, 9);
+    const large = try images.load_rgba(pixels, 2 * side, side);
+    try expect_pattern(&images, large, 9, pixels, copies);
+    for ([_]u32{ 1, 3 }) |index| try expect_pattern(&images, shown[index], index, pixels, copies);
+}
+
+test "images: each one keeps its pixels while others come and go in any order" {
+    const allocator = std.testing.allocator;
+    const count_max = 12;
+    const pixels_max = 1 << 20;
+    var images: Images = try .init(allocator, .{
+        .count_max = count_max,
+        .pixels_bytes_max = pixels_max,
+    });
+    defer images.deinit(allocator);
+    const Kept = struct { image: core.Image, seed: u32, width: u32, height: u32 };
+    var kept: [count_max]Kept = undefined;
+    var count: u32 = 0;
+    const expected = try allocator.alloc(u8, pixels_max);
+    defer allocator.free(expected);
+    const copies = try allocator.alloc(u8, pixels_max / smaller.share);
+    defer allocator.free(copies);
+    var prng: stdx.Prng = .init(148);
+    var used: u32 = 0;
+    var full_count: u32 = 0;
+    for (0..200) |turn| {
+        if (count > 0 and prng.chance(45)) {
+            const index = prng.below(count);
+            const gone = kept[index];
+            count -= 1;
+            kept[index] = kept[count];
+            try std.testing.expect(images.forget(gone.image));
+            used -= gone.width * gone.height * 4;
+        } else {
+            // Some are large enough to have copies.
+            const least: u32 = if (prng.chance(40)) 256 else 1;
+            const width = prng.between(least, 300);
+            const height = prng.between(least, 300);
+            const size = width * height * 4;
+            const seed: u32 = @intCast(turn);
+            if (size <= pixels_max) paint_pattern(expected[0..size], seed);
+            const loaded = images.load_rgba(expected[0..size], width, height);
+            // One fits when all the free room together is enough for it, wherever it is.
+            if (used + size > pixels_max or count == count_max) {
+                full_count += 1;
+                try std.testing.expectError(error.ImagesFull, loaded);
+                continue;
+            }
+            used += size;
+            kept[count] = .{ .image = try loaded, .seed = seed, .width = width, .height = height };
+            count += 1;
+        }
+        for (kept[0..count]) |one| {
+            try expect_pattern(&images, one.image, one.seed, expected, copies);
+        }
+    }
+    try std.testing.expect(full_count > 10);
+}
+
+test "images: an SVG gets the room of several that are gone, and the others stay sharp" {
+    const allocator = std.testing.allocator;
+    var images: Images = try .init(allocator, .{ .count_max = 6, .drawings_bytes_max = 4_096 });
+    defer images.deinit(allocator);
+    const probe = try images.load(drawing);
+    const size = images.entries[0].size;
+    try std.testing.expect(images.forget(probe));
+    // Exactly five fit, and one with a second shape needs more than one.
+    images.drawings_room.capacity = 5 * size;
+    var shown: [5]core.Image = undefined;
+    for (&shown) |*image| image.* = try images.load(drawing);
+    try std.testing.expectError(error.ImagesFull, images.load(drawing));
+    const shape = "<rect y='5' width='20' height='5' fill='lime'/>";
+    const larger = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'>" ++
+        shape ++ shape ++ "</svg>";
+    try std.testing.expect(images.forget(shown[0]));
+    try std.testing.expectError(error.ImagesFull, images.load(larger));
+    try std.testing.expect(images.forget(shown[2]));
+    const image = try images.load(larger);
+    try std.testing.expect(images.entries[0].size > size);
+    const low = images.draw(image, .{ 20, 10 }, null, null).?.pixels[9 * 20 * 4 ..];
+    try expect_equal([4]u8{ 0, 255, 0, 255 }, low[0..4].*);
+    for ([_]u32{ 1, 3, 4 }) |index| {
+        const row = images.draw(shown[index], .{ 40, 40 }, null, null).?.pixels[39 * 40 * 4 ..];
+        try expect_equal([4]u8{ 128, 0, 0, 128 }, row[0..4].*);
+        try expect_equal([4]u8{ 0, 0, 0, 0 }, row[39 * 4 ..][0..4].*);
+    }
 }
 
 test "images: an app without letters goes on when the only one that it shows is forgotten" {

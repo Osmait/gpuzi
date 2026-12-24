@@ -3,7 +3,8 @@
 //! shapes, so that it is sharp at every size. One that moves is kept as its file and the frame that
 //! is seen, and its next frame is only read when somebody paints it.
 //!
-//! One that is forgotten leaves its room to the next one, and its name is never of another.
+//! One that is forgotten leaves its room to the next one, and its name is never of another. The
+//! others stay where they are until one comes that needs the room of several.
 
 const std = @import("std");
 const core = @import("core");
@@ -12,6 +13,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const text = @import("text");
 const smaller = @import("smaller.zig");
+const Room = @import("room.zig").Room;
 const assert = stdx.assert;
 const photo = scene.photo;
 const png = scene.png;
@@ -64,17 +66,17 @@ pub const Corner = struct {
 pub const Images = struct {
     entries: []Entry,
     count: u32 = 0,
-    /// Of every image, one after the other, with their colors multiplied by their alpha.
+    /// Of every image, with their colors multiplied by their alpha.
     pixels: []u8,
-    pixels_used: u32 = 0,
+    pixels_room: Room,
     /// Of the large ones, at a part of their size, for their thumbnails.
     copies: []u8,
-    copies_used: u32 = 0,
+    copies_room: Room,
     /// Where a file is decoded.
     room: []u8,
-    /// The shapes of every SVG, one after the other.
+    /// The shapes of every SVG.
     drawings: []u32,
-    drawings_used: u32 = 0,
+    drawings_room: Room,
     /// Where an SVG is drawn.
     drawing_room: []u32,
     file_size_max: u32,
@@ -189,12 +191,21 @@ pub const Images = struct {
         errdefer allocator.free(stretched);
         const drawing_side = if (drawings.len == 0) 0 else side;
         const drawing_room = try allocator.alloc(u32, svg.room_size(drawing_side));
+        errdefer allocator.free(drawing_room);
+        const count_max = limits.count_max;
+        var pixels_room: Room = try .init(allocator, @intCast(pixels.len), count_max);
+        errdefer pixels_room.deinit(allocator);
+        var copies_room: Room = try .init(allocator, @intCast(copies.len), count_max);
+        errdefer copies_room.deinit(allocator);
         return .{
             .entries = entries,
             .pixels = pixels,
+            .pixels_room = pixels_room,
             .copies = copies,
+            .copies_room = copies_room,
             .room = room,
             .drawings = drawings,
+            .drawings_room = try .init(allocator, @intCast(drawings.len), count_max),
             .drawing_room = drawing_room,
             .file_size_max = limits.file_bytes_max,
             .drawn = drawn,
@@ -206,6 +217,9 @@ pub const Images = struct {
     }
 
     pub fn deinit(images: *Images, allocator: std.mem.Allocator) void {
+        images.drawings_room.deinit(allocator);
+        images.copies_room.deinit(allocator);
+        images.pixels_room.deinit(allocator);
         allocator.free(images.moving);
         allocator.free(images.drawing_room);
         allocator.free(images.drawings);
@@ -250,7 +264,7 @@ pub const Images = struct {
     }
 
     /// Null for one that does not exist, or that was forgotten.
-    fn find(images: *const Images, image: core.Image) ?*Entry {
+    pub fn find(images: *const Images, image: core.Image) ?*Entry {
         const name: Name = @bitCast(@backingInt(image));
         if (name.index >= images.entries.len) return null;
         const entry = &images.entries[name.index];
@@ -264,33 +278,45 @@ pub const Images = struct {
         const gone = entry.*;
         entry.* = .{ .generation = gone.generation +% 1 };
         images.count -= 1;
-        const end = gone.offset + gone.size;
-        // Those after it move, so that what is free is always together.
         switch (gone.kind) {
             .none => unreachable,
             .pixels, .moving => {
-                const rest = images.pixels[end..images.pixels_used];
-                @memmove(images.pixels[gone.offset..][0..rest.len], rest);
-                images.pixels_used -= gone.size;
-                const copies_end = gone.copies_offset + gone.copies_size;
-                const others = images.copies[copies_end..images.copies_used];
-                const free = images.copies[gone.copies_offset..][0..others.len];
-                @memmove(free, others);
-                images.copies_used -= gone.copies_size;
+                images.pixels_room.give_back(gone.offset, gone.size);
+                images.copies_room.give_back(gone.copies_offset, gone.copies_size);
             },
-            .drawing => {
-                const rest = images.drawings[end..images.drawings_used];
-                @memmove(images.drawings[gone.offset..][0..rest.len], rest);
-                images.drawings_used -= gone.size;
-            },
-        }
-        for (images.entries) |*other| {
-            const is_drawing = other.kind == .drawing;
-            if (other.kind == .none or is_drawing != (gone.kind == .drawing)) continue;
-            if (other.offset > gone.offset) other.offset -= gone.size;
-            if (other.copies_offset > gone.copies_offset) other.copies_offset -= gone.copies_size;
+            .drawing => images.drawings_room.give_back(gone.offset, gone.size),
         }
         return true;
+    }
+
+    /// Where there is room for so many bytes of pixels. When they are free but not together, the
+    /// others move. Nothing is taken yet.
+    fn find_pixels(images: *Images, size: usize) error{ImagesFull}!u32 {
+        if (size > images.pixels_room.free()) return error.ImagesFull;
+        if (images.pixels_room.find(@intCast(size))) |offset| return offset;
+        images.pixels_room.join(u8, images.pixels);
+        for (images.entries) |*entry| switch (entry.kind) {
+            .none, .drawing => {},
+            .pixels, .moving => entry.offset = images.pixels_room.joined(entry.offset),
+        };
+        return images.pixels_room.end;
+    }
+
+    /// The same for the copies, which always have enough for those of all the images.
+    fn find_copies(images: *Images, size: u32) u32 {
+        if (images.copies_room.find(size)) |offset| return offset;
+        images.copies_room.join(u8, images.copies);
+        for (images.entries) |*entry| if (entry.copies_size > 0) {
+            entry.copies_offset = images.copies_room.joined(entry.copies_offset);
+        };
+        return images.copies_room.find(size).?;
+    }
+
+    fn join_drawings(images: *Images) void {
+        images.drawings_room.join(u32, images.drawings);
+        for (images.entries) |*entry| if (entry.kind == .drawing) {
+            entry.offset = images.drawings_room.joined(entry.offset);
+        };
     }
 
     /// The file of a PNG with this image, for other programs. It is there until the next image is
@@ -333,16 +359,17 @@ pub const Images = struct {
         else
             header.reduction_for(images.kept_side_max) orelse return error.TooLarge;
         const size = header.pixels_size(reduction);
-        if (size > images.pixels.len - images.pixels_used) return error.ImagesFull;
         const room_size = header.room_size(reduction);
         if (room_size > images.room.len) return error.ImagesFull;
-        const pixels = images.pixels[images.pixels_used..][0..size];
+        const offset = try images.find_pixels(size);
+        const pixels = images.pixels[offset..][0..size];
         const room = images.room[0..room_size];
         photo.decode(bytes, &header, room, pixels, reduction) catch |failure|
             return known(failure);
         // A JPEG says nothing of being clear.
         if (header.kind != .jpeg) png.premultiply(pixels);
-        return images.keep_pixels(slot, reduction.of(header.width), reduction.of(header.height));
+        const width = reduction.of(header.width);
+        return images.keep_pixels(slot, offset, width, reduction.of(header.height));
     }
 
     fn known(failure: photo.Error) Error {
@@ -359,16 +386,15 @@ pub const Images = struct {
         const slot = images.free_slot() orelse return error.ImagesFull;
         if (bytes.len > images.file_size_max) return error.ImagesFull;
         const size = 2 * movie.canvas_size() + bytes.len;
-        if (size > images.pixels.len - images.pixels_used) return error.ImagesFull;
         if (movie.room_size() > images.room.len) return error.ImagesFull;
-        const place = images.pixels[images.pixels_used..][0..size];
+        const offset = try images.find_pixels(size);
+        const place = images.pixels[offset..][0..size];
         @memcpy(place[2 * movie.canvas_size() ..], bytes);
         const moving = &images.moving[slot];
         moving.* = .{ .movie = movie, .file_size = @intCast(bytes.len), .milliseconds = 0 };
         // Its first frame has to be right, and then the others may not be.
         moving.milliseconds = try images.step(moving, place) orelse return error.Damaged;
-        const offset = images.pixels_used;
-        images.pixels_used += @intCast(size);
+        images.pixels_room.take(offset, @intCast(size));
         return images.keep(slot, .{
             .width = movie.width,
             .height = movie.height,
@@ -447,31 +473,42 @@ pub const Images = struct {
         const slot = images.free_slot() orelse return error.ImagesFull;
         const size_max = @max(images.file_size_max, svg_size_factor * 4 * images.drawings.len);
         if (bytes.len > size_max) return error.ImagesFull;
-        var words: svg.Words = .{ .all = images.drawings[images.drawings_used..] };
-        const size = svg.read(bytes, &words) catch |failure| switch (failure) {
-            error.NoRoom => return error.ImagesFull,
-            error.NotSvg => return error.NotAnImage,
-            else => |other| return other,
+        // Nobody knows how much it takes until it is read.
+        var place = images.drawings_room.largest();
+        var words: svg.Words = .{ .all = images.drawings[place.start..][0..place.size] };
+        const size = svg.read(bytes, &words) catch |first| again: {
+            if (first != error.NoRoom) return known_of_svg(first);
+            if (place.size == images.drawings_room.free()) return error.ImagesFull;
+            images.join_drawings();
+            place = images.drawings_room.largest();
+            words = .{ .all = images.drawings[place.start..][0..place.size] };
+            break :again svg.read(bytes, &words) catch |failure| return known_of_svg(failure);
         };
-        const offset = images.drawings_used;
-        images.drawings_used += words.used;
+        images.drawings_room.take(place.start, words.used);
         return images.keep(slot, .{
             .width = @intFromFloat(@ceil(size.width)),
             .height = @intFromFloat(@ceil(size.height)),
-            .offset = offset,
+            .offset = place.start,
             .size = words.used,
             .kind = .drawing,
         });
     }
 
-    /// They are already in their place, after those of all the others.
-    fn keep_pixels(images: *Images, slot: u16, width: u32, height: u32) core.Image {
-        const offset = images.pixels_used;
+    fn known_of_svg(failure: svg.Error) Error {
+        return switch (failure) {
+            error.NoRoom => error.ImagesFull,
+            error.NotSvg => error.NotAnImage,
+            else => |other| other,
+        };
+    }
+
+    /// They are already in their place, which `find_pixels` said.
+    fn keep_pixels(images: *Images, slot: u16, offset: u32, width: u32, height: u32) core.Image {
         const size = width * height * 4;
-        images.pixels_used += size;
-        const copies_offset = images.copies_used;
+        images.pixels_room.take(offset, size);
         const copies_size = smaller.size_of(width, height);
-        images.copies_used += copies_size;
+        const copies_offset = images.find_copies(copies_size);
+        images.copies_room.take(copies_offset, copies_size);
         const copies = images.copies[copies_offset..][0..copies_size];
         smaller.make(images.pixels[offset..][0..size], width, height, copies);
         return images.keep(slot, .{
@@ -498,11 +535,11 @@ pub const Images = struct {
         const size = @as(usize, width) * height * 4;
         if (pixels.len != size) return error.WrongSize;
         const slot = images.free_slot() orelse return error.ImagesFull;
-        if (size > images.pixels.len - images.pixels_used) return error.ImagesFull;
-        const kept = images.pixels[images.pixels_used..][0..size];
+        const offset = try images.find_pixels(size);
+        const kept = images.pixels[offset..][0..size];
         @memcpy(kept, pixels);
         png.premultiply(kept);
-        return images.keep_pixels(slot, width, height);
+        return images.keep_pixels(slot, offset, width, height);
     }
 
     /// Of its pixels, or the one that an SVG says for itself.
