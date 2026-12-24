@@ -1065,6 +1065,33 @@ pub const Frame = struct {
         return frame.every_float();
     }
 
+    /// Who is told that the focus left this element: those that float something from inside of it,
+    /// unless the focus went into that.
+    pub fn left_floats(frame: *const Frame, before: ElementId) Outside {
+        var outside: Outside = .{};
+        const now = frame.focus.current orelse return outside;
+        const from = frame.node_of(before) orelse return outside;
+        const to = frame.node_of(now);
+        for (frame.floats[0..frame.float_count]) |slot| {
+            const mount = frame.tree.views[slot].mount;
+            if (mount == none or !frame.is_around(from, mount)) continue;
+            if (to) |some| if (frame.is_around(mount, some)) continue;
+            outside.handlers[outside.count] = frame.tree.nodes.items(.on_click)[mount] orelse
+                continue;
+            outside.count += 1;
+        }
+        return outside;
+    }
+
+    /// Whether a node is inside of another one, or is that one, through the views too.
+    fn is_around(frame: *const Frame, outer: u32, inner: u32) bool {
+        var at = inner;
+        while (at != none) : (at = frame.tree.nodes.items(.parent)[at]) {
+            if (at == outer) return true;
+        }
+        return false;
+    }
+
     fn place_floats(frame: *Frame) void {
         const tree = &frame.tree;
         for (frame.floats[0..frame.float_count], 0..) |slot, index| {

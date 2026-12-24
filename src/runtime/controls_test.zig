@@ -10,6 +10,7 @@ const platform = @import("platform");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+const InputEvent = @import("loop.zig").InputEvent;
 const Ui = @import("ui.zig").Ui;
 const key = @import("field_test.zig").key;
 const expect_equal = std.testing.expectEqual;
@@ -387,6 +388,39 @@ test "controls: a select opens its list with the keyboard, and the arrows move i
     try expect_equal(null, select_state(&case).list);
     try expect_equal(1, select_state(&case).chosen);
     try expect_equal(4, case.page_state().changed);
+}
+
+test "controls: tab closes the list of a select, as it was, and moves the focus" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const tab = key("tab");
+    const state = case.page_state();
+    try case.run(&.{ tab, tab, tab, tab, tab, tab });
+    const steps = [_]struct { platform.Input, stdx.Handle, platform.Input }{
+        // It is the last one, so the first one is next.
+        .{ tab, state.button.handle, key("shift+tab") },
+        .{ key("shift+tab"), state.slider.handle, tab },
+    };
+    for (steps) |step| {
+        const leave, const next, const back = step;
+        try case.run(&.{ key("enter"), key("down") });
+        try expect_equal(true, select_state(&case).list != null);
+        try case.run(&.{leave});
+        try expect_equal(null, select_state(&case).list);
+        try expect_equal(0, select_state(&case).chosen);
+        try expect_equal(next, case.ui.frame_of(0).focus.current.?.view);
+        // Both before a frame shows the list.
+        try case.run(&.{back});
+        const view = case.ui.view();
+        const held: platform.InputState = .{ .focused = true };
+        for ([_]platform.Input{ key("space"), leave }, 0..) |input, index| {
+            const event: InputEvent = .{ .time_ns = 0, .input = input, .state = &held };
+            _ = view.input.?(view.context, event);
+            try expect_equal(index == 0, select_state(&case).list != null);
+        }
+        try expect_equal(next, case.ui.frame_of(0).focus.current.?.view);
+        try case.run(&.{back});
+    }
 }
 
 test "controls: a select shows nothing when its choice left the list, and goes on" {

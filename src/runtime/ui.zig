@@ -1278,10 +1278,8 @@ pub const Ui = struct {
             }
             if (stroke.symbol == .tab) {
                 const modifiers = stroke.modifiers;
-                if (std.meta.eql(modifiers, .{})) return ui.here().move_focus(.forward);
-                if (std.meta.eql(modifiers, .{ .shift = true })) {
-                    return ui.here().move_focus(.backward);
-                }
+                const is_back = std.meta.eql(modifiers, .{ .shift = true });
+                if (is_back or std.meta.eql(modifiers, .{})) return ui.move_focus(is_back);
             }
         }
         if (ui.write(press.text.slice(), .key)) return;
@@ -1293,6 +1291,17 @@ pub const Ui = struct {
         const is_press = stroke.symbol == .enter or stroke.symbol == space;
         if (!is_press or !std.meta.eql(stroke.modifiers, .{})) return;
         if (ui.here().click_focus()) |handler| _ = ui.store.dispatch(handler);
+    }
+
+    /// What an element floats closes when the focus leaves it.
+    fn move_focus(ui: *Ui, is_back: bool) void {
+        const frame = ui.here();
+        // It may have opened after the last frame. A refused one is told, and the focus moves.
+        if (frame.has_changed) _ = ui.lay_out(ui.at);
+        const before = frame.focus.current;
+        frame.move_focus(if (is_back) .backward else .forward);
+        const left = frame.left_floats(before orelse return);
+        for (left.handlers[0..left.count]) |handler| _ = ui.store.dispatch(handler);
     }
 
     /// False when nobody answers.
