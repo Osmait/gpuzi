@@ -9,6 +9,7 @@ const Element = @import("element.zig").Element;
 const Frame = @import("frame.zig").Frame;
 const Function = @import("handler.zig").Function;
 const Handler = @import("handler.zig").Handler;
+const Keys = @import("keys.zig").Keys;
 const Limits = @import("limits.zig").Limits;
 const Source = @import("element.zig").Source;
 const testing = std.testing;
@@ -987,6 +988,55 @@ test "frame: what floats is painted over the rest, is clicked first, and nothing
     try testing.expectEqual(blue, frame.scene.items()[1].color);
     try testing.expectEqual(7, frame.resolve(40, 15).?.argument);
     try testing.expectEqual(1, frame.outside_floats(40, 45).count);
+}
+
+/// Whether a view of one element takes the pointer when it floats in `around`.
+fn takes_input(around: Element, floating: Element, element: Element) !bool {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    content.views[0] = &.{ .{}, .{ .view = view_of(1) } };
+    content.views[1] = &.{ around, floating };
+    content.views[2] = &.{element};
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(1, frame.floats_in_scene().len);
+    return frame.floats_in_scene()[0].takes_input;
+}
+
+test "frame: only what floats with something for the pointer takes it" {
+    const floating: Element = .{
+        .view = view_of(2),
+        .floats = true,
+        .style = .{ .position = .absolute },
+    };
+    const text = box(20, 10, red);
+    const function = answer(0).function;
+    const hovers: Keys = .{ .on_hover = .{ .function = function, .entity = view_of(1) } };
+    const waits: Keys = .{ .on_inside = .{ .function = function, .entity = view_of(1) } };
+    try testing.expect(!try takes_input(.{}, floating, text));
+    // Something to press, something that looks otherwise under the mouse, and something with keys.
+    var pressed = text;
+    pressed.on_click = answer(1);
+    try testing.expect(try takes_input(.{}, floating, pressed));
+    var lit = text;
+    lit.hovered_fill = blue;
+    try testing.expect(try takes_input(.{}, floating, lit));
+    var keyed = text;
+    keyed.key = 1;
+    keyed.keys = &hovers;
+    try testing.expect(try takes_input(.{}, floating, keyed));
+    var scrolls = text;
+    scrolls.key = 1;
+    scrolls.scroll = &.{};
+    try testing.expect(try takes_input(.{}, floating, scrolls));
+    // A press outside of it closes it, and one on it does not.
+    var closes = floating;
+    closes.on_click = answer(2);
+    try testing.expect(try takes_input(.{}, closes, text));
+    // It goes when the pointer leaves what is around it, or it waits for the pointer to come.
+    try testing.expect(!try takes_input(.{ .key = 1, .keys = &hovers }, floating, text));
+    try testing.expect(try takes_input(.{ .key = 1, .keys = &waits }, floating, text));
 }
 
 test "frame: an image fills the box inside the padding, over the fill" {

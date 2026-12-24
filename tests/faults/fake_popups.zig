@@ -1,19 +1,35 @@
-//! Where the fake compositor puts each popup, from what the app says with its `xdg_positioner`.
+//! Where the fake compositor puts each popup, from what the app says with its `xdg_positioner`, and
+//! a pointer that rests over the window.
+//!
+//! The screen may end close to the window. Then a popup is moved up, as a desktop does, perhaps to
+//! under the pointer. The pointer goes to it unless its surface lets the input through.
 
 const std = @import("std");
 const blame = @import("calls.zig").blame;
 const fake_wayland = @import("fake_wayland.zig");
 const Argument = fake_wayland.Argument;
 const Proxy = fake_wayland.Proxy;
+const send = fake_wayland.send;
 
 /// Of the whole test, because each one that opens is another.
 const popups_max = 32;
 
 pub const Popup = struct {
     object: *Proxy,
+    xdg_surface: *Proxy,
     /// Its first corner, from the one of the window.
     place: [2]i32,
     size: [2]i32,
+    is_configured: bool = false,
+    /// It has an image, so it is on the screen.
+    is_seen: bool = false,
+
+    fn holds(popup: *const Popup, point: [2]i32) bool {
+        for (point, popup.place, popup.size) |at, start, length| {
+            if (at < start or at >= start + length) return false;
+        }
+        return true;
+    }
 };
 
 /// What was said to the last positioner.
@@ -27,8 +43,15 @@ const Asked = struct {
 pub const Desk = struct {
     /// The size of the window, when the test says it.
     window: ?[2]i32 = null,
+    /// How far under the start of the window the screen ends.
+    bottom: ?i32 = null,
+    /// Where the pointer rests, from the corner of the window. Null for the mouse that moves.
+    pointer: ?[2]i32 = null,
+    /// The surface that the pointer is in.
+    over: ?*Proxy = null,
     asked: Asked = .{},
     popups: [popups_max]Popup = undefined,
+    /// How many were opened in all.
     popup_count: u32 = 0,
 
     /// The one with this number of those that are open now.
@@ -48,14 +71,25 @@ pub var desk: Desk = .{};
 /// Every request goes through here too, with the object that it created.
 pub fn hear(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument, created: ?*Proxy) void {
     const some = arguments orelse return;
-    if (std.mem.eql(u8, proxy.name, "xdg_wm_base")) {
-        const create_positioner = 1;
-        if (opcode == create_positioner) desk.asked = .{};
-    } else if (std.mem.eql(u8, proxy.name, "xdg_positioner")) {
-        hear_positioner(opcode, some);
-    } else if (std.mem.eql(u8, proxy.name, "xdg_surface")) {
-        const get_popup = 2;
-        if (opcode == get_popup) open(created orelse return);
+    const Object = enum { xdg_wm_base, xdg_positioner, xdg_surface, wl_region, wl_surface };
+    switch (std.meta.stringToEnum(Object, proxy.name) orelse return) {
+        .xdg_wm_base => switch (opcode) {
+            1 => desk.asked = .{},
+            2 => if (created) |xdg_surface| {
+                xdg_surface.surface = proxy_of(some[1]);
+            },
+            else => {},
+        },
+        .xdg_positioner => hear_positioner(opcode, some),
+        .xdg_surface => if (opcode == 2) open(proxy, created orelse return),
+        .wl_region => if (opcode == 1) {
+            proxy.is_empty = false;
+        },
+        // Without a region it takes all of it. It counts from the next commit on.
+        .wl_surface => if (opcode == 5) {
+            const region = proxy_of(some[0]);
+            proxy.next_takes_input = if (region) |given| !given.is_empty else true;
+        },
     }
 }
 
@@ -72,20 +106,96 @@ fn hear_positioner(opcode: u32, arguments: [*]const Argument) void {
 }
 
 /// The app always asks for the first corner of the anchor, and for a popup that goes down and to
-/// the right from there.
-fn open(object: *Proxy) void {
+/// the right from there. It may be moved up.
+fn open(xdg_surface: *Proxy, object: *Proxy) void {
     const asked = &desk.asked;
     if (desk.window) |window| for (0..2) |axis| {
         // A real compositor may end the connection.
         const start = asked.anchor[axis];
         if (start < 0 or start + asked.anchor[axis + 2] > window[axis]) blame("xdg_positioner");
     };
+    var place: [2]i32 = .{
+        asked.anchor[0] + asked.offset[0],
+        asked.anchor[1] + asked.offset[1],
+    };
+    if (desk.bottom) |bottom| place[1] = @min(place[1], bottom - asked.size[1]);
+    xdg_surface.surface.?.is_of_popup = true;
     desk.popups[desk.popup_count] = .{
         .object = object,
-        .place = .{ asked.anchor[0] + asked.offset[0], asked.anchor[1] + asked.offset[1] },
+        .xdg_surface = xdg_surface,
+        .place = place,
         .size = asked.size,
     };
     desk.popup_count += 1;
+}
+
+/// Of the surface of a popup, with the size of its new image, if there is one.
+pub fn commit(surface: *Proxy, image: ?[2]u32) void {
+    surface.takes_input = surface.next_takes_input;
+    if (image == null) return;
+    const popup = popup_of(surface) orelse return blame("wl_surface");
+    if (!popup.is_configured) blame("xdg_surface");
+    popup.is_seen = true;
+}
+
+fn popup_of(surface: *const Proxy) ?*Popup {
+    for (desk.popups[0..desk.popup_count]) |*popup| {
+        if (popup.object.alive and popup.xdg_surface.surface == surface) return popup;
+    }
+    return null;
+}
+
+/// Answers the popups that wait, and tells who has the pointer now.
+pub fn act() void {
+    for (desk.popups[0..desk.popup_count]) |*popup| {
+        if (popup.is_configured or !popup.object.alive) continue;
+        popup.is_configured = true;
+        send(popup.object, 0, &.{
+            of(popup.place[0]), of(popup.place[1]), of(popup.size[0]), of(popup.size[1]),
+        });
+        send(popup.xdg_surface, 0, &.{.{ .number = 8 }});
+    }
+    const point = desk.pointer orelse return;
+    if (fake_wayland.find("wl_pointer") == null) {
+        const pointer = 1;
+        send(fake_wayland.find("wl_seat") orelse return, 0, &.{.{ .number = pointer }});
+    }
+    rest(point);
+}
+
+fn rest(point: [2]i32) void {
+    const pointer = fake_wayland.find("wl_pointer") orelse return;
+    // The one of the window comes before those of its popups.
+    const window = fake_wayland.find("xdg_surface") orelse return;
+    var surface = window.surface.?;
+    var corner: [2]i32 = .{ 0, 0 };
+    // The last one is over the others.
+    for (desk.popups[0..desk.popup_count]) |*popup| {
+        if (!popup.object.alive or !popup.is_seen or !popup.holds(point)) continue;
+        const own = popup.xdg_surface.surface.?;
+        if (!own.takes_input) continue;
+        surface = own;
+        corner = popup.place;
+    }
+    if (desk.over == surface) return;
+    const serial: Argument = .{ .number = 1 };
+    if (desk.over) |before| send(pointer, 1, &.{ serial, .{ .pointer = before } });
+    desk.over = surface;
+    // Numbers with 8 bits after the point.
+    send(pointer, 0, &.{
+        serial,
+        .{ .pointer = surface },
+        of((point[0] - corner[0]) * 256),
+        of((point[1] - corner[1]) * 256),
+    });
+}
+
+fn proxy_of(argument: Argument) ?*Proxy {
+    return @ptrCast(@alignCast(@constCast(argument.pointer)));
+}
+
+fn of(number: i32) Argument {
+    return .{ .number = @bitCast(number) };
 }
 
 fn signed(argument: Argument) i32 {

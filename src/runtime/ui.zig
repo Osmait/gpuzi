@@ -837,9 +837,15 @@ pub const Ui = struct {
             is_late = try ui.paint(drawn, frame, kept, piece, piece_start, target) or is_late;
             piece_start = end;
             if (index == 0) continue;
-            const box = floats_in_scene[index - 1].box;
+            const float = &floats_in_scene[index - 1];
             window.now.floats[index - 1] = .{
-                .box = .{ .x = box.x, .y = box.y, .width = box.width, .height = box.height },
+                .box = .{
+                    .x = float.box.x,
+                    .y = float.box.y,
+                    .width = float.box.width,
+                    .height = float.box.height,
+                    .takes_input = float.takes_input,
+                },
                 .first = first,
                 .count = target.count - first,
             };

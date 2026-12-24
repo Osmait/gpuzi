@@ -11,6 +11,7 @@ const windows_max = @import("event.zig").windows_max;
 const Patience = @import("sources.zig").Patience;
 const PopupBox = @import("popups.zig").Box;
 const PopupState = @import("popups.zig").State(*anyopaque);
+const is_same_place = @import("popups.zig").is_same_place;
 const popups_max = @import("popups.zig").popups_max;
 const Writing = @import("writing.zig").Writing;
 const WindowIndex = stdx.WindowIndex;
@@ -144,9 +145,9 @@ pub const HeadlessWindow = struct {
         if (!window.has_popups or which != .main) return;
         for (boxes, 0..) |box, index| {
             const is_open = index < window.popup_count and
-                std.meta.eql(window.popups[index], box);
-            if (is_open) continue;
+                is_same_place(window.popups[index], box);
             window.popups[index] = box;
+            if (is_open) continue;
             window.popups_placed[index] = false;
             window.popups_opened += 1;
         }

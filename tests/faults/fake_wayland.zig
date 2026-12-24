@@ -49,6 +49,15 @@ pub const Proxy = struct {
     dispatcher: ?*const Dispatcher = null,
     implementation: ?*const anyopaque = null,
     data: ?*anyopaque = null,
+    /// The `wl_surface` of one that gives it a role.
+    surface: ?*Proxy = null,
+    /// Of a surface: whether it ever was the one of a popup, and whether the pointer can be in it.
+    is_of_popup: bool = false,
+    takes_input: bool = true,
+    /// The same after its next commit.
+    next_takes_input: bool = true,
+    /// Of a region: nothing was added to it.
+    is_empty: bool = true,
 };
 
 pub const Compositor = struct {
@@ -108,8 +117,20 @@ pub var compositor: Compositor = .{};
 /// An empty `wl_array`: two sizes and a pointer, all zero.
 const no_states: [3]u64 = @splat(0);
 
-/// Also called when the fake driver presents, because that is what a real one does.
-pub fn commit() void {
+/// The fake driver shows an image of this size in a surface, which commits it, as a real one does.
+/// Some tests have a surface that is not of this compositor.
+pub fn show(surface: ?*anyopaque, size: [2]u32) void {
+    for (&compositor.proxies) |*proxy| {
+        if (proxy.is_of_popup and @as(*anyopaque, proxy) == surface) {
+            return fake_popups.commit(proxy, size);
+        }
+    }
+    compositor.image = size;
+    commit();
+}
+
+/// Of the window.
+fn commit() void {
     check_part();
     if (compositor.commit_count == 0) compositor.configures = true;
     compositor.commit_count += 1;
@@ -173,7 +194,8 @@ fn ask_whether_alive() void {
 fn deliver() void {
     compositor.rounds += 1;
     ask_whether_alive();
-    if (typist.typist.writes) typist.act() else {
+    fake_popups.act();
+    if (typist.typist.writes) typist.act() else if (fake_popups.desk.pointer == null) {
         for (0..mouse_turns_per_round) |_| move_mouse();
     }
     if (compositor.hostile) torment();
@@ -417,7 +439,9 @@ export fn wl_proxy_marshal_array_flags(
     }
     typist.hear(proxy, opcode, arguments);
     const surface_commit = 6;
-    if (std.mem.eql(u8, proxy.name, "wl_surface") and opcode == surface_commit) commit();
+    if (std.mem.eql(u8, proxy.name, "wl_surface") and opcode == surface_commit) {
+        if (proxy.is_of_popup) fake_popups.commit(proxy, null) else commit();
+    }
     const destroys = 1;
     if (flags & destroys != 0) {
         check_topmost(proxy);

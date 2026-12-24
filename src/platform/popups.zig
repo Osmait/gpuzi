@@ -37,6 +37,9 @@ pub const Box = struct {
     y: f32,
     width: f32,
     height: f32,
+    /// Whether the pointer and the fingers can be in it. If not, they are in what is behind it, as
+    /// for a tooltip, which the desktop may move to under the pointer.
+    takes_input: bool = true,
 
     /// Its first corner on whole units, where its surface starts. It is drawn from there.
     pub fn corner(box: Box) [2]i32 {
@@ -59,6 +62,12 @@ pub const Box = struct {
         return @intFromFloat(std.math.clamp(length, -far, far));
     }
 };
+
+/// Whether a popup that is open for one box is where the other one wants it.
+pub fn is_same_place(box: Box, other: Box) bool {
+    if (box.x != other.x or box.y != other.y) return false;
+    return box.width == other.width and box.height == other.height;
+}
 
 /// What a popup is placed against, which is the window.
 pub const Parent = struct {
@@ -91,6 +100,8 @@ pub const Popups = struct {
         is_dismissed: bool = false,
         /// Something was presented in it since it was opened.
         has_buffer: bool = false,
+        /// What was said of the surface, which stays from one popup to the next.
+        takes_input: bool = true,
         queue: ?*EventQueue = null,
 
         fn open(slot: *Slot, parent: Parent, box: Box) !void {
@@ -129,7 +140,24 @@ pub const Popups = struct {
             slot.box = box;
             slot.is_configured = false;
             slot.is_dismissed = false;
+            try slot.tell_input(parent, box.takes_input);
             slot.surface.?.commit();
+        }
+
+        /// It counts from the next commit on.
+        fn tell_input(slot: *Slot, parent: Parent, takes_input: bool) !void {
+            slot.box.takes_input = takes_input;
+            if (slot.takes_input == takes_input) return;
+            const surface = slot.surface.?;
+            if (takes_input) {
+                surface.setInputRegion(null);
+            } else {
+                // Nothing is added to it, so nothing is inside.
+                const region = try parent.compositor.createRegion();
+                defer region.destroy();
+                surface.setInputRegion(region);
+            }
+            slot.takes_input = takes_input;
         }
 
         /// Takes its role away and leaves the surface empty, ready for the next one.
@@ -193,7 +221,9 @@ pub const Popups = struct {
         const same_count = for (boxes, 0..) |box, index| {
             const slot = &popups.slots[index];
             const is_there = slot.popup != null or slot.is_dismissed;
-            if (!is_there or !std.meta.eql(slot.box, box)) break index;
+            if (!is_there or !is_same_place(slot.box, box)) break index;
+            // A view that floats may change what it answers, and it is drawn again when it does.
+            try slot.tell_input(parent, box.takes_input);
         } else boxes.len;
         popups.close_from(same_count);
         for (boxes[same_count..], same_count..) |box, index| {

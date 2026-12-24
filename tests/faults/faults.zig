@@ -1056,6 +1056,124 @@ test "faults: a popup is asked for where its float is, also when that is outside
     try std.testing.expectEqual(null, calls.misuse);
 }
 
+/// What a tooltip shows, without letters.
+const Note = struct {
+    state: struct {} = .{},
+
+    pub fn describe(_: *const Note, _: *const gpuzi.Context(Note), builder: *gpuzi.Builder) !void {
+        try builder.leaf(.{
+            .style = .{ .width = .{ .points = 40 }, .height = .{ .points = 20 } },
+            .fill = white,
+        });
+    }
+};
+
+/// The view of a window is as large as the window, so what is smaller goes in here.
+const Corner = struct {
+    state: struct { view: stdx.Handle },
+
+    pub fn describe(
+        corner: *const Corner,
+        _: *const gpuzi.Context(Corner),
+        builder: *gpuzi.Builder,
+    ) !void {
+        try builder.open(.{ .style = .{ .align_items = .start } });
+        try builder.leaf(.{ .view = corner.state.view });
+        builder.close();
+    }
+};
+
+/// A tooltip around something of 50 by 50, over which the pointer rests from the start. How many
+/// popups were opened until nothing happened for a while.
+fn run_tooltip(allocator: std.mem.Allocator, bottom: ?i32) !u32 {
+    fake_popups.desk.bottom = bottom;
+    fake_popups.desk.pointer = .{ 10, 45 };
+    // One that blinks has to end too.
+    fake_wayland.compositor.commits_before_close = 30;
+    var ui: gpuzi.Ui = try .init(allocator, .{
+        .entities = &.{ .of(Corner, 1), .of(gpuzi.Tooltip, 1), .of(Note, 2) },
+        .limits = .{ .primitives = 16 },
+        .fonts = null,
+    });
+    defer ui.deinit(allocator);
+    const tooltip = try ui.create(gpuzi.Tooltip, .{ .data = .{
+        .content = (try ui.create(Note, .{})).view(),
+        .view = (try ui.create(Note, .{})).view(),
+        .wait_ns = 20 * std.time.ns_per_ms,
+        .style = .{ .width = .{ .points = 50 }, .height = .{ .points = 50 } },
+    } });
+    ui.show(try ui.create(Corner, .{ .state = .{ .view = tooltip.view() } }));
+    var app: gpuzi.App = undefined;
+    try app.init(allocator, .{
+        .title = "tooltip",
+        .app_id = "dev.gpuzi.tooltip",
+        .limits = .{ .glyphs = glyph_limits, .clipboard_bytes_max = 16 },
+        .vulkan = .{ .loader = &fake_driver.loader },
+        .in_threads = false,
+    }, ui.view());
+    defer app.deinit();
+    try app.run();
+    if (fake_popups.desk.popup_count > 1) return fake_popups.desk.popup_count;
+    const popup = fake_popups.desk.open_one(0) orelse return error.TooltipClosed;
+    try std.testing.expect(popup.is_seen);
+    // Under what it is about, or as far down as there is room.
+    try std.testing.expectEqual(if (bottom) |end| end - 20 else 54, popup.place[1]);
+    return 1;
+}
+
+test "faults: a tooltip that the desktop moves under the pointer stays open" {
+    for ([_]?i32{ null, 56 }) |bottom| {
+        start_again();
+        try std.testing.expectEqual(1, try run_tooltip(std.testing.allocator, bottom));
+        try expect_clean();
+    }
+}
+
+/// Shows an image in the first popup, as the loop does, and says whether the pointer is in it.
+fn is_pointer_in_popup(window: *platform.Window, boxes: []const platform.PopupBox) !bool {
+    try window.show_popups(.main, boxes);
+    try window.wait(.{});
+    const surface = window.popup_state(.main, 0).ready;
+    window.prepare_popup(.main, 0, .{ .width = 30, .height = 9 });
+    fake_wayland.show(surface, .{ 30, 9 });
+    try window.wait(.{});
+    return @as(?*anyopaque, fake_popups.desk.over.?) == surface;
+}
+
+test "faults: a popup lets the pointer through only while its box says so" {
+    start_again();
+    const allocator = std.testing.allocator;
+    const desk = &fake_popups.desk;
+    desk.pointer = .{ 10, 10 };
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "menus",
+        .app_id = "dev.gpuzi.menus",
+        .size = .{ .width = 90, .height = 90 },
+    });
+    {
+        defer window.deinit();
+        try std.testing.expect(try is_told_size(&window));
+        const menu: platform.PopupBox = .{ .x = 5, .y = 5, .width = 30, .height = 9 };
+        var text = menu;
+        text.takes_input = false;
+        try std.testing.expect(!try is_pointer_in_popup(&window, &.{text}));
+        const surface = desk.open_one(0).?.xdg_surface.surface;
+        // A menu in the same surface.
+        try window.show_popups(.main, &.{});
+        try std.testing.expect(try is_pointer_in_popup(&window, &.{menu}));
+        try std.testing.expectEqual(surface, desk.open_one(0).?.xdg_surface.surface);
+        try std.testing.expectEqual(2, desk.popup_count);
+        // What is shown may change what it answers, and the popup stays where it is.
+        try std.testing.expect(!try is_pointer_in_popup(&window, &.{text}));
+        try std.testing.expect(try is_pointer_in_popup(&window, &.{menu}));
+        try std.testing.expectEqual(2, desk.popup_count);
+    }
+    try std.testing.expectEqual(null, calls.misuse);
+}
+
 test "faults: what does not fit in the socket leaves as soon as there is room" {
     start_again();
     const compositor = &fake_wayland.compositor;

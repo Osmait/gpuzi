@@ -107,7 +107,14 @@ const lists_count = shots_count + 2;
 
 /// A view that floats in the scene: where it is, in units of the app, where its primitives start,
 /// and who is told of a press outside of it.
-pub const Float = struct { box: scene.Rect, first: u32, on_outside: ?Handler };
+pub const Float = struct {
+    box: scene.Rect,
+    first: u32,
+    on_outside: ?Handler,
+    /// Whether the pointer has something to do in it. If not, a popup that shows it lets the
+    /// pointer through.
+    takes_input: bool,
+};
 
 /// Who heard last that the pointer is over it.
 const HoverTold = struct {
@@ -1165,8 +1172,34 @@ pub const Frame = struct {
                 .box = box,
                 .first = paint.moved(view.place.primitive_first, frame.shift_around(slot)),
                 .on_outside = tree.nodes.items(.on_click)[view.mount],
+                .takes_input = frame.takes_input(slot),
             };
         }
+    }
+
+    /// Whether something in a view that floats answers the pointer, or somebody waits for the
+    /// pointer to come to it.
+    fn takes_input(frame: *const Frame, slot: u32) bool {
+        const tree = &frame.tree;
+        const view = &tree.views[slot];
+        // A press inside does not close it, so it must not go to what is behind either.
+        if (tree.nodes.items(.on_click)[view.mount] != null) return true;
+        if (view.place.stop_count > 0) return true;
+        const areas = frame.areas[view.place.area_first..][0..view.place.area_count];
+        for (areas) |*area| {
+            if (area.handler != null or area.hovered != none) return true;
+            if (area.scroll != ScrollRef.nobody) return true;
+        }
+        // With `on_hover` it goes as soon as the pointer leaves what is around it, and `on_inside`
+        // is for what stays while the pointer is in it. The closest one says which.
+        var at = view.mount;
+        while (at != none) : (at = tree.nodes.items(.parent)[at]) {
+            if (tree.nodes.items(.keys)[at] == none) continue;
+            const keys = tree.keyed_of(at).keys;
+            if (keys.on_inside != null) return true;
+            if (keys.on_hover != null) return false;
+        }
+        return false;
     }
 
     /// Who answers a click at this point of the window, in what the user is looking at.

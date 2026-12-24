@@ -73,6 +73,8 @@ pub const Driver = struct {
     sizes: [objects_max]u32 = @splat(0),
     /// Of the images of each swapchain.
     extents: [objects_max]vk.Extent2D = @splat(.{ .width = 0, .height = 0 }),
+    /// The `wl_surface` of each surface, and of each swapchain.
+    surfaces: [objects_max]?*anyopaque = @splat(null),
     /// Which images got something from a buffer.
     copied: [objects_max]bool = @splat(false),
     /// Number 0 is the null handle.
@@ -394,10 +396,12 @@ fn creates(comptime name: []const u8, comptime Function: type) Entry {
                 if (is_first and driver.first_memory_is_full) return .error_out_of_device_memory;
             }
             out.* = Driver.create(Handle, owner_number(owner));
+            if (Handle == vk.SurfaceKHR) driver.surfaces[to_number(out.*)] = info.surface;
             const size = &driver.sizes[to_number(out.*)];
             if (Handle == vk.Image) size.* = info.extent.width;
             if (Handle == vk.SwapchainKHR) {
                 driver.extents[to_number(out.*)] = info.image_extent;
+                driver.surfaces[to_number(out.*)] = driver.surfaces[to_number(info.surface)];
                 driver.waits[to_number(out.*)] = info.present_mode == .fifo_khr;
                 driver.is_unanswered[to_number(out.*)] = false;
             }
@@ -891,8 +895,7 @@ fn present(
     if (driver.waits[swapchain] and driver.is_unanswered[swapchain]) driver.waits_count += 1;
     driver.is_unanswered[swapchain] = true;
     const extent = driver.extents[swapchain];
-    fake_wayland.compositor.image = .{ extent.width, extent.height };
-    fake_wayland.commit();
+    fake_wayland.show(driver.surfaces[swapchain], .{ extent.width, extent.height });
     return result;
 }
 
