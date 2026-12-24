@@ -956,6 +956,32 @@ test "faults: a popup never goes while one that opened later is there" {
     try std.testing.expectEqual(null, calls.misuse);
 }
 
+test "faults: what does not fit in the socket leaves as soon as there is room" {
+    start_again();
+    const compositor = &fake_wayland.compositor;
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "crowded",
+        .app_id = "dev.gpuzi.crowded",
+        .size = .{ .width = 90, .height = 90 },
+    });
+    defer window.deinit();
+    // The app sleeps until somebody speaks, and not whenever it could write.
+    try window.wait(.{});
+    try std.testing.expectEqual(null, fake_system.system.written_to);
+    compositor.is_full = true;
+    for (0..2) |_| {
+        try window.wait(.{});
+        try std.testing.expectEqual(compositor.descriptor, fake_system.system.written_to);
+    }
+    compositor.is_full = false;
+    try window.wait(.{});
+    try std.testing.expectEqual(null, fake_system.system.written_to);
+}
+
 /// A mouse and a keyboard whose events say which one they are.
 const Hands = struct {
     const left = 0x110;

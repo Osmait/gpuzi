@@ -21,6 +21,8 @@ pub const System = struct {
     endless_held: u32 = 0,
     endless_idle: u32 = 0,
     is_key_held: bool = false,
+    /// In the last sleep, somebody waited until this one could be written.
+    written_to: ?std.c.fd_t = null,
     /// How long the next sleep lasts, as if the app had not been given the processor.
     stall_ns: u64 = 0,
     /// The sockets and the timers that the app has to close.
@@ -81,6 +83,9 @@ export fn poll(descriptors: [*]linux.pollfd, count: u64, timeout_ms: c_int) c_in
         const counter = if (system.is_key_held) &system.endless_held else &system.endless_idle;
         counter.* += 1;
     }
+    system.written_to = for (descriptors[0..@intCast(count)]) |descriptor| {
+        if (descriptor.events & linux.POLL.OUT != 0) break descriptor.fd;
+    } else null;
     system.now_ns += system.stall_ns;
     system.stall_ns = 0;
     // The compositor always has something to say, so nobody really sleeps.

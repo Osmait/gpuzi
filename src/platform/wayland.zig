@@ -286,10 +286,10 @@ pub const WaylandWindow = struct {
             try window.check_memory();
             if (window.queue.count > 0) return;
         }
-        // What does not fit now leaves with the next call.
-        _ = display.flush();
         var list: PollList = .{};
         const place = list.add(display.getFd(), .read);
+        // What does not fit now leaves with the next call, which comes as soon as there is room.
+        if (display.flush() == .AGAIN) _ = list.add(display.getFd(), .write);
         window.prepare_wait(&list);
         list.wait(patience.prepare_wait(&list, window.queue));
         if (list.is_ready(place)) {

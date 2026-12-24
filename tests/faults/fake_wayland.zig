@@ -80,6 +80,8 @@ pub const Compositor = struct {
     pong: u32 = 0,
     /// What the app showed as proof the last time that it asked to move or to resize its window.
     grab_serial: ?u32 = null,
+    /// The socket takes nothing more for now.
+    is_full: bool = false,
 
     pub fn alive_count() u32 {
         var count: u32 = 0;
@@ -316,9 +318,11 @@ export fn wl_display_get_fd(_: *Proxy) c_int {
     return compositor.descriptor;
 }
 
-/// The real one fails when the socket is full, and trying later is the right answer.
+/// The real one keeps what does not fit, and wants to be called again once there is room.
 export fn wl_display_flush(_: *Proxy) c_int {
-    return 0;
+    if (!compositor.is_full) return 0;
+    std.c._errno().* = @backingInt(std.c.E.AGAIN);
+    return -1;
 }
 
 export fn wl_display_prepare_read(_: *Proxy) c_int {
