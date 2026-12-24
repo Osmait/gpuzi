@@ -116,6 +116,7 @@ test {
     _ = @import("frame_test.zig");
     _ = @import("handler.zig");
     _ = @import("history.zig");
+    _ = @import("history_test.zig");
     _ = @import("inspecting.zig");
     _ = @import("usage.zig");
     _ = @import("keys.zig");

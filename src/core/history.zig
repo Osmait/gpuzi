@@ -32,6 +32,8 @@ pub const History = struct {
     left_out: ?TypeId,
     /// How many times everything was forgotten because something did not fit.
     lost_count: u32 = 0,
+    /// How many entities of the moments were looked at, for tests and measurements.
+    looked_count: u64 = 0,
 
     const Moment = struct {
         number: u64,
@@ -56,8 +58,10 @@ pub const History = struct {
         handle: stdx.Handle,
         offset: u32,
         size: u32,
-        /// The last moment that has it.
+        /// The last moment that has it. Zero while nobody has looked for it.
         last: u64,
+        /// What was in it is gone. It leaves with `close_graves`.
+        is_empty: bool = false,
     };
 
     pub const Options = struct {
@@ -239,11 +243,13 @@ pub const History = struct {
 
     const Reader = struct {
         bytes: []const u8,
+        looked_count: *u64,
 
         const Kept = struct { head: Head, state: []const u8, data: []const u8 };
 
         fn next(reader: *Reader) ?Kept {
             if (reader.bytes.len == 0) return null;
+            reader.looked_count.* += 1;
             const head = std.mem.bytesToValue(Head, reader.bytes[0..@sizeOf(Head)]);
             const state = reader.bytes[@sizeOf(Head)..][0..head.state_size];
             const data = reader.bytes[@sizeOf(Head) + state.len ..][0..head.data_size];
@@ -252,13 +258,41 @@ pub const History = struct {
         }
     };
 
-    fn has(history: *const History, moment: *const Moment, handle: stdx.Handle) bool {
-        var reader: Reader = .{ .bytes = history.contents(moment) };
-        while (reader.next()) |kept| {
-            if (kept.head.index != handle.index) continue;
-            return kept.head.generation == handle.generation;
+    fn read(history: *History, moment: *const Moment) Reader {
+        return .{ .bytes = history.contents(moment), .looked_count = &history.looked_count };
+    }
+
+    /// Looks for entities in a moment. They are asked for in the order of their places, which is
+    /// also the one of the moment, so asking for all of them goes over it once.
+    const Search = struct {
+        reader: Reader,
+        /// The first one that is not before the last one that was asked for.
+        head: ?Head,
+
+        fn has(search: *Search, handle: stdx.Handle) bool {
+            while (search.head) |head| {
+                if (head.index > handle.index) return false;
+                if (head.index == handle.index) return head.generation == handle.generation;
+                search.advance();
+            }
+            return false;
         }
-        return false;
+
+        fn advance(search: *Search) void {
+            search.head = if (search.reader.next()) |kept| kept.head else null;
+        }
+    };
+
+    fn search_in(history: *History, moment: *const Moment) Search {
+        var search: Search = .{ .reader = history.read(moment), .head = null };
+        search.advance();
+        return search;
+    }
+
+    /// For one entity alone.
+    fn has(history: *History, moment: *const Moment, handle: stdx.Handle) bool {
+        var search = history.search_in(moment);
+        return search.has(handle);
     }
 
     /// An entity with data is about to leave the store. True when some moment has it, and then its
@@ -296,26 +330,28 @@ pub const History = struct {
         return true;
     }
 
-    /// Gives the room of one back. The others move, and none of them is used meanwhile.
-    fn close_grave(history: *History, index: u32) void {
-        var offset = history.graves[index].offset;
-        for (index + 1..history.grave_count) |at| {
-            const grave = history.graves[at];
+    /// Gives the room of the empty ones back. The others move, and none of them is used meanwhile.
+    fn close_graves(history: *History) void {
+        var count: u32 = 0;
+        var offset: u32 = 0;
+        for (history.graves[0..history.grave_count]) |grave| {
+            if (grave.is_empty) continue;
             const source = history.grave_bytes[grave.offset..][0..grave.size];
             @memmove(history.grave_bytes[offset..][0..grave.size], source);
-            history.graves[at - 1] = grave;
-            history.graves[at - 1].offset = offset;
+            history.graves[count] = grave;
+            history.graves[count].offset = offset;
             offset += padded(grave.size);
+            count += 1;
         }
-        history.grave_count -= 1;
+        history.grave_count = count;
     }
 
     /// Frees the data of one for good.
-    fn bury(history: *History, store: *Store, index: u32) void {
-        const grave = history.graves[index];
+    fn bury(history: *History, store: *Store, grave: *Grave) void {
+        assert(!grave.is_empty);
         const value: *anyopaque = history.grave_bytes[grave.offset..].ptr;
         store.storage_for(grave.handle).kind.deinit.?(value);
-        history.close_grave(index);
+        grave.is_empty = true;
     }
 
     fn forget_oldest(history: *History, store: *Store) void {
@@ -323,10 +359,10 @@ pub const History = struct {
         history.first = @intCast((history.first + 1) % history.moments.len);
         history.count -= 1;
         if (history.count == 0) history.first = 0;
-        var index: u32 = 0;
-        while (index < history.grave_count) {
-            if (history.graves[index].last <= number) history.bury(store, index) else index += 1;
+        for (history.graves[0..history.grave_count]) |*grave| {
+            if (grave.last <= number) history.bury(store, grave);
         }
+        history.close_graves();
     }
 
     /// For when nothing of it can be right any more.
@@ -334,7 +370,8 @@ pub const History = struct {
         assert(history.seen == null);
         history.count = 0;
         history.first = 0;
-        while (history.grave_count > 0) history.bury(store, history.grave_count - 1);
+        for (history.graves[0..history.grave_count]) |*grave| history.bury(store, grave);
+        history.close_graves();
     }
 
     /// Shows a moment, counted from the oldest one. The app stops until `go_on`. No handler may be
@@ -347,8 +384,10 @@ pub const History = struct {
         history.seen = index;
         const now_ns = store.timers.now_ns;
         history.empty(store, moment);
-        var reader: Reader = .{ .bytes = history.contents(moment) };
-        while (reader.next()) |kept| history.revive(store, &kept);
+        var reader = history.read(moment);
+        var grave_next: u32 = 0;
+        while (reader.next()) |kept| history.revive(store, &kept, &grave_next);
+        history.close_graves();
         for (store.storages) |*storage| storage.slots.collect_free();
         store.timers.count = moment.timer_count;
         store.timers.now_ns = moment.now_ns;
@@ -360,7 +399,8 @@ pub const History = struct {
         return true;
     }
 
-    fn has_room_without(history: *const History, store: *const Store, moment: *const Moment) bool {
+    fn has_room_without(history: *History, store: *const Store, moment: *const Moment) bool {
+        var search = history.search_in(moment);
         var count: u64 = history.grave_count;
         var size: u64 = 0;
         for (history.graves[0..history.grave_count]) |grave| size += padded(grave.size);
@@ -369,7 +409,7 @@ pub const History = struct {
             for (storage.slots.generations, storage.first..) |generation, index| {
                 if (generation % 2 == 0) continue;
                 const handle: stdx.Handle = .{ .index = @intCast(index), .generation = generation };
-                if (history.has(moment, handle)) continue;
+                if (search.has(handle)) continue;
                 count += 1;
                 size += padded(storage.kind.size);
             }
@@ -383,6 +423,8 @@ pub const History = struct {
 
     /// The ones that are not in this moment leave their places.
     fn empty(history: *History, store: *Store, moment: *const Moment) void {
+        const dug_first = history.grave_count;
+        var search = history.search_in(moment);
         for (store.storages) |*storage| {
             if (storage.kind.id == history.left_out) continue;
             for (storage.slots.generations, 0..) |*generation, local| {
@@ -392,16 +434,37 @@ pub const History = struct {
                 if (generation.* % 2 == 0) continue;
                 assert(!storage.slots.values[local].leased);
                 const handle: stdx.Handle = .{ .index = index, .generation = generation.* };
-                if (history.has(moment, handle)) continue;
+                if (search.has(handle)) continue;
                 if (storage.kind.deinit != null) {
                     const value: [*]const u8 = @ptrCast(storage.value_at(@intCast(local)));
-                    const last = history.last_with(handle);
-                    const has_room = history.dig(handle, value[0..storage.kind.size], last);
+                    const has_room = history.dig(handle, value[0..storage.kind.size], 0);
                     assert(has_room);
                 }
                 history.retire(store, index);
             }
         }
+        history.find_last(history.graves[dug_first..history.grave_count]);
+    }
+
+    /// Says which is the last moment that has each of them. They are in the order of their places.
+    fn find_last(history: *History, graves: []Grave) void {
+        var left = graves.len;
+        var index = history.count;
+        while (left > 0 and index > 0) {
+            index -= 1;
+            const moment = history.moment_at(index);
+            var search = history.search_in(moment);
+            for (graves) |*grave| {
+                if (grave.last != 0 or !search.has(grave.handle)) continue;
+                grave.last = moment.number;
+                left -= 1;
+            }
+        }
+        // One that no moment has is of the newest one, which is where the app was.
+        const newest = history.moment_at(history.count - 1).number;
+        for (graves) |*grave| if (grave.last == 0) {
+            grave.last = newest;
+        };
     }
 
     /// A place that is free gets a generation that nobody had, or a handle of a moment that was
@@ -420,18 +483,24 @@ pub const History = struct {
         return history.seen != null and history.left_out != id;
     }
 
-    /// One that no moment has is of the newest one, which is where the app was.
-    fn last_with(history: *const History, handle: stdx.Handle) u64 {
-        var index = history.count;
-        while (index > 0) {
-            index -= 1;
-            const moment = history.moment_at(index);
-            if (history.has(moment, handle)) return moment.number;
+    /// Those that went away together are in the order of their places, and are asked for in that
+    /// order too, so it is nearly always at `next`: the place after the last one that was found.
+    fn grave_of(history: *const History, handle: stdx.Handle, next: *u32) *Grave {
+        for (0..history.grave_count) |_| {
+            if (next.* >= history.grave_count) next.* = 0;
+            const grave = &history.graves[next.*];
+            next.* += 1;
+            if (std.meta.eql(grave.handle, handle)) return grave;
         }
-        return history.moment_at(history.count - 1).number;
+        unreachable;
     }
 
-    fn revive(history: *History, store: *Store, kept: *const Reader.Kept) void {
+    fn revive(
+        history: *History,
+        store: *Store,
+        kept: *const Reader.Kept,
+        grave_next: *u32,
+    ) void {
         const handle: stdx.Handle = .{
             .index = kept.head.index,
             .generation = kept.head.generation,
@@ -445,12 +514,9 @@ pub const History = struct {
             storage.slots.generations[local] = handle.generation;
             storage.slots.values[local] = .{};
             if (kind.deinit != null) {
-                const index = for (history.graves[0..history.grave_count], 0..) |grave, at| {
-                    if (std.meta.eql(grave.handle, handle)) break at;
-                } else unreachable;
-                const grave = history.graves[index];
+                const grave = history.grave_of(handle, grave_next);
                 @memcpy(value[0..kind.size], history.grave_bytes[grave.offset..][0..grave.size]);
-                history.close_grave(@intCast(index));
+                grave.is_empty = true;
             }
         }
         assert(kept.state.len == kind.state_size);
@@ -464,14 +530,11 @@ pub const History = struct {
         history.seen = null;
         const number = history.moment_at(seen).number;
         history.count = seen + 1;
-        var index: u32 = 0;
-        while (index < history.grave_count) {
-            const grave = &history.graves[index];
-            grave.last = @min(grave.last, number);
-            const is_known = for (0..history.count) |at| {
-                if (history.has(history.moment_at(@intCast(at)), grave.handle)) break true;
-            } else false;
-            if (is_known) index += 1 else history.bury(store, index);
+        // Each one was in some moments that follow each other. If the last of them is after this
+        // one, the others are too: an entity that this one has lives now.
+        for (history.graves[0..history.grave_count]) |*grave| {
+            if (grave.last > number) history.bury(store, grave);
         }
+        history.close_graves();
     }
 };
