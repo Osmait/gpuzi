@@ -376,6 +376,7 @@ pub const Desktop = struct {
     fn hear(desktop: *Desktop, message: *const Message) Reader.Error!void {
         const head = &message.head;
         var body = message.body;
+        if (head.kind == .call) return desktop.bus.decline(message);
         if (head.reply_to != 0) return desktop.hear_answer(message);
         if (message.is_signal(settings, "SettingChanged")) {
             if (!std.mem.eql(u8, try body.string(), appearance)) return;

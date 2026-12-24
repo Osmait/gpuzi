@@ -616,6 +616,9 @@ fn silence(gpa: std.mem.Allocator) !void {
     // The greeting of the bus, what to be told of, and whether somebody reads.
     try expect(case.reader.session_count == 3, "one question to the desktop");
     try expect(case.reader.readers.state == .closed, "and no other connection");
+    const ping = try case.reader.ping_session();
+    try case.settle();
+    try expect(case.reader.session_answered == ping, "whoever asks is answered");
     const hello = "ChildrenChanged add 0 0 \nActivate  0 0 \nStateChanged active 1 0 \n" ++
         "StateChanged focused 1 0 \n";
     for (1..4) |times| {

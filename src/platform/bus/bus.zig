@@ -194,6 +194,20 @@ pub const Bus = struct {
         _ = draft.send() catch return;
     }
 
+    /// For a connection where the app offers nothing. Whoever calls hears so at once, instead of
+    /// waiting for an answer until its own limit, and hears that the app is there if it asks.
+    pub fn decline(bus: *Bus, message: *const Message) void {
+        // What the app itself has to say keeps its room, whoever calls and how often.
+        if (bus.is_crowded()) return;
+        const is_ping = message.is_call(service ++ ".Peer", "Ping");
+        if (!is_ping) return bus.refuse(&message.head, unknown_method);
+        if (message.head.wants_no_reply) return;
+        var draft = bus.reply(&message.head, "");
+        _ = draft.send() catch return;
+    }
+
+    const unknown_method = service ++ ".Error.UnknownMethod";
+
     /// Asks the bus for the signals that match a rule. Of a rule that is wrong nothing is heard.
     pub fn listen(bus: *Bus, rule: []const u8) error{NotSent}!void {
         var draft = bus.start(.{

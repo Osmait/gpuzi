@@ -190,6 +190,49 @@ test "bus: what does not fit is not sent, and the next one is" {
     try expect_equal(2, message.head.serial);
 }
 
+test "bus: who calls an app that offers nothing hears so, once and only if it waits" {
+    var case: Case = try .init_open(.{ .out_size = 1_024 });
+    defer case.deinit();
+    const Question = struct { member: []const u8, waits: bool, kind: ?envelope.Kind };
+    var room: [1_024]u8 = undefined;
+    for ([_]Question{
+        .{ .member = "Ping", .waits = true, .kind = .reply },
+        .{ .member = "Ping", .waits = false, .kind = null },
+        .{ .member = "Other", .waits = true, .kind = .failure },
+        .{ .member = "Other", .waits = false, .kind = null },
+    }, 20..) |question, serial| {
+        const call: envelope.Head = .{
+            .kind = .call,
+            .wants_no_reply = !question.waits,
+            .serial = @intCast(serial),
+            .path = "/",
+            .interface = "org.freedesktop.DBus.Peer",
+            .member = question.member,
+            .sender = ":1.5",
+        };
+        var values: [256]u8 = undefined;
+        try case.say(write(&values, call, ""));
+        case.bus.receive();
+        case.bus.decline(&case.bus.next().?);
+        const kind = question.kind orelse {
+            try expect_equal(0, case.bus.out_end);
+            continue;
+        };
+        const heard = try case.heard(&room);
+        const answer = envelope.parse(heard, envelope.Sizes.of(heard[0..16]).?).message;
+        try expect_equal(kind, answer.head.kind);
+        try expect_equal(call.serial, answer.head.reply_to);
+        try expect_text(":1.5", answer.head.destination);
+        const unknown = "org.freedesktop.DBus.Error.UnknownMethod";
+        try expect_text(if (kind == .reply) "" else unknown, answer.head.failure);
+        // Nobody takes what is said. However many call, half of the room is left for the app.
+        for (0..50) |_| case.bus.decline(&.{ .head = call, .body = answer.body });
+        try expect(case.bus.is_crowded());
+        try case.bus.listen("type='signal'");
+        _ = try case.heard(&room);
+    }
+}
+
 test "bus: every kind of value goes and comes back" {
     var room: [512]u8 = undefined;
     var writer: Writer = .{ .room = &room };

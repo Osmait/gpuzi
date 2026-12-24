@@ -172,6 +172,7 @@ pub const Voice = struct {
     fn hear_session(voice: *Voice, message: *const Message) !void {
         const head = &message.head;
         var body = message.body;
+        if (head.kind == .call) return voice.session.decline(message);
         if (message.is_signal(properties, "PropertiesChanged")) {
             if (!std.mem.eql(u8, try body.string(), status)) return;
             var changed = try body.open(.array);

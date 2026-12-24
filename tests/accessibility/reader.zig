@@ -30,6 +30,8 @@ pub const Reader = struct {
     embed_count: u32 = 0,
     /// How many messages came over the session, the greeting included.
     session_count: u32 = 0,
+    /// Of the last call to the app over the session that it answered.
+    session_answered: u32 = 0,
     news: std.ArrayList(News) = .empty,
     reply_serial: u32 = 0,
     /// Answers to anything, also those that nobody waits for.
@@ -83,6 +85,10 @@ pub const Reader = struct {
         bus.receive();
         while (bus.next()) |message| {
             const head = &message.head;
+            if (head.kind == .reply or head.kind == .failure) {
+                reader.session_answered = head.reply_to;
+                continue;
+            }
             reader.session_count += 1;
             if (message.is_call("org.freedesktop.DBus", "Hello")) {
                 var draft = bus.reply(head, "s");
@@ -106,6 +112,20 @@ pub const Reader = struct {
             } else return error.UnknownCall;
         }
         bus.flush();
+    }
+
+    /// Another program asks the app over the session whether it is there. Returns the serial.
+    pub fn ping_session(reader: *Reader) !u32 {
+        var draft = reader.session.start(.{
+            .kind = .call,
+            .path = "/",
+            .interface = "org.freedesktop.DBus.Peer",
+            .member = "Ping",
+            .sender = ":1.5",
+        });
+        const serial = try draft.send();
+        reader.session.flush();
+        return serial;
     }
 
     /// Somebody starts a reader, or ends the last one.

@@ -22,6 +22,8 @@ pub const Desk = struct {
     closed_id: u32 = 0,
     /// Who the next signals come from. Any program may send one straight to the app.
     sender: []const u8 = portal_sender,
+    /// What the app answered to the last call that it got.
+    answered: struct { serial: u32 = 0, failure: [64]u8 = undefined, failure_size: u8 = 0 } = .{},
     line: [512]u8 = undefined,
     line_size: u32 = 0,
 
@@ -81,6 +83,12 @@ pub const Desk = struct {
 
     fn hear(desk: *Desk, message: *const platform.BusMessage) !void {
         const head = &message.head;
+        if (head.kind == .reply or head.kind == .failure) {
+            const answered = &desk.answered;
+            answered.serial = head.reply_to;
+            answered.failure_size = @intCast(head.failure.len);
+            return @memcpy(answered.failure[0..head.failure.len], head.failure);
+        }
         if (head.kind != .call or message.is_cut) return error.NotACall;
         var body = message.body;
         if (message.is_call("org.freedesktop.DBus", "Hello")) {
@@ -192,6 +200,24 @@ pub const Desk = struct {
     }
 
     // What it says to the app.
+
+    /// Another program calls the app, which offers nothing here. Returns the serial of the call.
+    pub fn call(desk: *Desk, interface: []const u8, member: []const u8) u32 {
+        var draft = desk.bus.start(.{
+            .kind = .call,
+            .path = "/",
+            .interface = interface,
+            .member = member,
+            .sender = ":1.5",
+        });
+        return draft.send() catch unreachable;
+    }
+
+    /// Null when nothing came, and empty for an answer without a failure.
+    pub fn failure_of(desk: *const Desk, serial: u32) ?[]const u8 {
+        const answered = &desk.answered;
+        return if (answered.serial == serial) answered.failure[0..answered.failure_size] else null;
+    }
 
     /// Nobody asked with a serial of zero, so it answers one that is over already.
     fn answer(desk: *Desk, serial: u32, signature: []const u8) platform.Bus.Draft {

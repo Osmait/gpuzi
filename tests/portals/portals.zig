@@ -252,6 +252,27 @@ fn old_portals(gpa: std.mem.Allocator) !void {
     }
 }
 
+/// Whoever looks at every name of the bus waits for each one of them.
+fn calls(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa);
+    defer case.deinit(gpa);
+    for ([_][3][]const u8{
+        .{ "org.freedesktop.DBus.Peer", "Ping", "" },
+        .{ "org.freedesktop.DBus.Peer", "Pong", unknown_method },
+        .{ "org.example.Other", "Ping", unknown_method },
+    }) |question| {
+        const serial = case.desk.call(question[0], question[1]);
+        try case.hear();
+        // The answer leaves with the next turn.
+        try case.hear();
+        const failure = case.desk.failure_of(serial) orelse return error.NotAnswered;
+        try std.testing.expectEqualStrings(question[2], failure);
+    }
+}
+
+const unknown_method = "org.freedesktop.DBus.Error.UnknownMethod";
+
 fn dialogs(gpa: std.mem.Allocator) !void {
     var case: Case = undefined;
     try case.init(gpa);
@@ -483,6 +504,7 @@ pub fn main(init: std.process.Init) !void {
     const gpa = debug.allocator();
     try color_scheme(gpa);
     try old_portals(gpa);
+    try calls(gpa);
     try dialogs(gpa);
     std.debug.print("portals: light and dark, dialogs of files, and a link\n", .{});
     try notices(gpa);
