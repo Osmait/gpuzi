@@ -10,6 +10,7 @@ const Size = @import("event.zig").Size;
 const windows_max = @import("event.zig").windows_max;
 const Patience = @import("sources.zig").Patience;
 const PopupBox = @import("popups.zig").Box;
+const PopupShown = @import("popups.zig").Shown;
 const PopupState = @import("popups.zig").State(*anyopaque);
 const is_same_place = @import("popups.zig").is_same_place;
 const popups_max = @import("popups.zig").popups_max;
@@ -160,7 +161,12 @@ pub const HeadlessWindow = struct {
         return .{ .ready = &window.popups[index] };
     }
 
-    pub fn prepare_popup(window: *HeadlessWindow, which: WindowIndex, index: u32, _: Size) void {
+    pub fn prepare_popup(
+        window: *HeadlessWindow,
+        which: WindowIndex,
+        index: u32,
+        _: PopupShown,
+    ) void {
         assert(which == .main);
         assert(window.popups_placed[index]);
     }

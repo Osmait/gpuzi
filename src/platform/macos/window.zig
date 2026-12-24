@@ -19,6 +19,7 @@ const MacPreview = @import("preview.zig").MacPreview;
 const MacSurroundings = @import("surroundings.zig").MacSurroundings;
 const Patience = @import("../sources.zig").Patience;
 const PopupBox = @import("../popups.zig").Box;
+const PopupShown = @import("../popups.zig").Shown;
 const PopupState = @import("../popups.zig").State(*anyopaque);
 const PollList = @import("../poll_list.zig").PollList;
 const Size = @import("../event.zig").Size;
@@ -387,7 +388,7 @@ pub const MacWindow = struct {
     }
 
     /// Nothing waits for its image, as the surface of Wayland does.
-    pub fn prepare_popup(_: *MacWindow, _: WindowIndex, _: u32, _: Size) void {}
+    pub fn prepare_popup(_: *MacWindow, _: WindowIndex, _: u32, _: PopupShown) void {}
 
     /// The frame was lost. The screen says when it wants another one all the same.
     pub fn commit(_: *MacWindow, _: WindowIndex) void {}

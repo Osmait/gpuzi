@@ -145,6 +145,11 @@ pub const Window = struct {
         return window.schedule.window;
     }
 
+    /// A layer that is too large gives no image, and nothing is told of its size.
+    pub fn limited(_: *const Window, size: Size) Size {
+        return size;
+    }
+
     pub fn resize(window: *Window, size: Size) void {
         window.options.size = size;
         window.schedule.resize(size);

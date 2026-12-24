@@ -272,6 +272,11 @@ pub const Window = struct {
         return window.schedule.window;
     }
 
+    /// As much of this size as an image of its device can have.
+    pub fn limited(window: *const Window, size: Size) Size {
+        return window.device.limited(size);
+    }
+
     pub fn resize(window: *Window, size: Size) void {
         window.options.size = size;
         // Without a device its limit is unknown. The recovery looks at the size again.

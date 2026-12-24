@@ -49,13 +49,17 @@ pub const Proxy = struct {
     dispatcher: ?*const Dispatcher = null,
     implementation: ?*const anyopaque = null,
     data: ?*anyopaque = null,
-    /// The `wl_surface` of one that gives it a role.
+    /// The `wl_surface` of one that gives it a role, and of a viewport.
     surface: ?*Proxy = null,
     /// Of a surface: whether it ever was the one of a popup, and whether the pointer can be in it.
     is_of_popup: bool = false,
     takes_input: bool = true,
     /// The same after its next commit.
     next_takes_input: bool = true,
+    /// Of the surface of a popup: its last image, the part of it to show, and as how much.
+    image: ?[2]u32 = null,
+    part: ?[2]u32 = null,
+    destination: ?[2]u32 = null,
     /// Of a region: nothing was added to it.
     is_empty: bool = true,
 };
@@ -430,7 +434,9 @@ export fn wl_proxy_marshal_array_flags(
     const set_source = 1;
     if (std.mem.eql(u8, proxy.name, "wp_viewport") and opcode == set_source) {
         // With eight bits after the point.
-        compositor.part = .{ arguments.?[2].number >> 8, arguments.?[3].number >> 8 };
+        const part = .{ arguments.?[2].number >> 8, arguments.?[3].number >> 8 };
+        const surface = proxy.surface.?;
+        if (surface.is_of_popup) surface.part = part else compositor.part = part;
     }
     const move = 5;
     const resize = 6;

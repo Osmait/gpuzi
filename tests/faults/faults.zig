@@ -318,7 +318,7 @@ test "faults: every call of an image without a window may fail" {
     try fail_each_call(&draw_offscreen, 30);
 }
 
-/// A window with a popup that is taller than the largest image.
+/// A window with a popup as tall as the largest image.
 fn draw_tall_popup(allocator: std.mem.Allocator) anyerror!void {
     var display: u32 = 0;
     var surfaces: [2]u32 = @splat(0);
@@ -345,7 +345,7 @@ fn draw_tall_popup(allocator: std.mem.Allocator) anyerror!void {
     for (popup_frames) |*frame| try std.testing.expectEqual(0, frame.instances.bytes.len);
     _ = try window.draw_popup(0, .{
         .surface = &surfaces[1],
-        .size = .{ .width = 8, .height = 3 * fake_driver.image_side_max },
+        .size = .{ .width = 8, .height = fake_driver.image_side_max },
         .offset = .{ 0, 0 },
         .primitives = &.{},
     });
@@ -353,10 +353,73 @@ fn draw_tall_popup(allocator: std.mem.Allocator) anyerror!void {
     try std.testing.expectEqual(0, popup_frames[1].instances.bytes.len);
 }
 
-test "faults: a popup asks for no image that is larger than the device can draw" {
+test "faults: a popup may be as large as the device can draw" {
     start_again();
     try draw_tall_popup(std.testing.allocator);
     try expect_clean();
+}
+
+/// Something that floats and is longer than any image, in both directions one after the other.
+const Tall = struct {
+    size: [2]f32,
+
+    fn draw(
+        _: *anyopaque,
+        _: gpuzi.low.Frame,
+        target: *gpuzi.low.Scene,
+    ) error{SceneFull}!gpuzi.low.Wish {
+        for (0..2) |_| try target.add_rectangle(.{ .bounds = bounds, .color = white });
+        return .animate;
+    }
+
+    fn floats(context: *anyopaque, _: gpuzi.WindowIndex, written: *[4]gpuzi.low.Float) u32 {
+        const tall: *const Tall = @ptrCast(@alignCast(context));
+        const box: gpuzi.low.FloatBox = .{
+            .x = 0,
+            .y = 0,
+            .width = tall.size[0],
+            .height = tall.size[1],
+        };
+        written[0] = .{ .box = box, .first = 1, .count = 1 };
+        return 1;
+    }
+};
+
+test "faults: a popup shows no more than its image, which the device can draw" {
+    const side = fake_driver.image_side_max;
+    // More than the device can draw, and more than any window has.
+    for ([_]f32{ side + 1, 3 * side }) |length| for (0..2) |axis| {
+        start_again();
+        var tall: Tall = .{ .size = .{ 8, 8 } };
+        tall.size[axis] = length;
+        var app: gpuzi.App = undefined;
+        try app.init(std.testing.allocator, .{
+            .title = "tall",
+            .app_id = "dev.gpuzi.tall",
+            .limits = .{ .glyphs = glyph_limits, .clipboard_bytes_max = 16 },
+            .vulkan = .{ .loader = &fake_driver.loader },
+            .in_threads = false,
+        }, .{
+            .context = &tall,
+            .draw = &Tall.draw,
+            .floats = &Tall.floats,
+            .primitives_max = 4,
+        });
+        {
+            defer app.deinit();
+            try app.run();
+            try std.testing.expectEqual(null, calls.misuse);
+            const popup = fake_popups.desk.open_one(0).?;
+            const surface = popup.xdg_surface.surface.?;
+            const image = surface.image.?;
+            // The last scale is one and a half. What is left is as large as it would be.
+            const units = side * 2 / 3;
+            try std.testing.expectEqual(units, surface.destination.?[axis]);
+            try std.testing.expectEqual((units * 3 + 1) / 2, image[axis]);
+            try std.testing.expectEqual(image, surface.part.?);
+        }
+        try expect_clean();
+    };
 }
 
 /// Draws a popup again and again while the compositor answers nothing, as when it is not seen.
@@ -1134,8 +1197,9 @@ fn is_pointer_in_popup(window: *platform.Window, boxes: []const platform.PopupBo
     try window.show_popups(.main, boxes);
     try window.wait(.{});
     const surface = window.popup_state(.main, 0).ready;
-    window.prepare_popup(.main, 0, .{ .width = 30, .height = 9 });
-    fake_wayland.show(surface, .{ 30, 9 });
+    const size: platform.Size = .{ .width = 30, .height = 9 };
+    window.prepare_popup(.main, 0, .{ .drawn = size, .size = size });
+    fake_wayland.show(surface, .{ size.width, size.height });
     try window.wait(.{});
     return @as(?*anyopaque, fake_popups.desk.over.?) == surface;
 }

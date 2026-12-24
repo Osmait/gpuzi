@@ -56,6 +56,7 @@ pub const Patience = @import("sources.zig").Patience;
 pub const Pinch = @import("input.zig").Pinch;
 pub const Point = @import("input.zig").Point;
 pub const PopupBox = @import("popups.zig").Box;
+pub const PopupShown = @import("popups.zig").Shown;
 pub const PopupState = @import("popups.zig").State(*anyopaque);
 pub const Reset = @import("input.zig").Reset;
 pub const Selection = @import("clipboard.zig").Selection;

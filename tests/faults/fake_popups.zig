@@ -71,8 +71,22 @@ pub var desk: Desk = .{};
 /// Every request goes through here too, with the object that it created.
 pub fn hear(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument, created: ?*Proxy) void {
     const some = arguments orelse return;
-    const Object = enum { xdg_wm_base, xdg_positioner, xdg_surface, wl_region, wl_surface };
+    const Object = enum {
+        xdg_wm_base,
+        xdg_positioner,
+        xdg_surface,
+        wl_region,
+        wl_surface,
+        wp_viewporter,
+        wp_viewport,
+    };
     switch (std.meta.stringToEnum(Object, proxy.name) orelse return) {
+        .wp_viewporter => if (opcode == 1) {
+            if (created) |viewport| viewport.surface = proxy_of(some[1]);
+        },
+        .wp_viewport => if (opcode == 2) {
+            proxy.surface.?.destination = .{ some[0].number, some[1].number };
+        },
         .xdg_wm_base => switch (opcode) {
             1 => desk.asked = .{},
             2 => if (created) |xdg_surface| {
@@ -132,7 +146,12 @@ fn open(xdg_surface: *Proxy, object: *Proxy) void {
 /// Of the surface of a popup, with the size of its new image, if there is one.
 pub fn commit(surface: *Proxy, image: ?[2]u32) void {
     surface.takes_input = surface.next_takes_input;
-    if (image == null) return;
+    const size = image orelse return;
+    surface.image = size;
+    // A real compositor ends the connection when the part leaves the image.
+    if (surface.part) |part| {
+        if (part[0] > size[0] or part[1] > size[1]) blame("wp_viewport");
+    }
     const popup = popup_of(surface) orelse return blame("wl_surface");
     if (!popup.is_configured) blame("xdg_surface");
     popup.is_seen = true;

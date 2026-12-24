@@ -28,7 +28,7 @@ const images_wanted = 4;
 pub const PopupDraw = struct {
     /// Its `wl_surface`, which must outlive the window.
     surface: *anyopaque,
-    /// In pixels.
+    /// In pixels, and no larger than `Window.limited` allows.
     size: Size,
     /// Where it starts in the scene, in whole pixels.
     offset: [2]f32,
@@ -54,9 +54,9 @@ pub const Popup = struct {
         format: vk.SurfaceFormatKHR,
         content: PopupDraw,
     ) !bool {
-        // One that is too tall loses its end, as it would below the end of the screen.
-        const size = device.limited(content.size);
+        const size = content.size;
         assert(!size.is_empty());
+        assert(std.meta.eql(size, device.limited(size)));
         if (popup.owner != content.surface) try popup.take(device, content.surface);
         const swapchain = &popup.swapchain;
         if (!std.meta.eql(swapchain.size, size)) {

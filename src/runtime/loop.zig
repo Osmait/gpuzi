@@ -628,19 +628,12 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     .ready => |surface| surface,
                     .waiting, .none => continue,
                 };
-                const size = float.box.size();
                 const corner = float.box.corner();
-                const pixels: gpu.Size = .{
-                    .width = platform.Geometry.pixels_of(size.width, scale_120),
-                    .height = platform.Geometry.pixels_of(size.height, scale_120),
-                };
-                loop.window.prepare_popup(window, @intCast(index), .{
-                    .width = pixels.width,
-                    .height = pixels.height,
-                });
+                const shown = shown_of(part.target, float.box.size(), scale_120);
+                loop.window.prepare_popup(window, @intCast(index), shown);
                 const is_drawn = try part.target.draw_popup(@intCast(index), .{
                     .surface = surface,
-                    .size = pixels,
+                    .size = .{ .width = shown.drawn.width, .height = shown.drawn.height },
                     .offset = .{
                         @round(@as(f32, @floatFromInt(corner[0])) * scale),
                         @round(@as(f32, @floatFromInt(corner[1])) * scale),
@@ -650,6 +643,26 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 is_whole = is_whole and is_drawn;
             }
             return is_whole;
+        }
+
+        /// How much of a float its popup shows, in units of the app and in pixels. One that is too
+        /// tall for an image of the device loses its end, as it would below the end of the screen.
+        fn shown_of(
+            target: *const Target,
+            size: platform.Size,
+            scale_120: u32,
+        ) platform.PopupShown {
+            const whole: gpu.Size = .{
+                .width = platform.Geometry.pixels_of(size.width, scale_120),
+                .height = platform.Geometry.pixels_of(size.height, scale_120),
+            };
+            const most = target.limited(whole);
+            const width = units_within(size.width, most.width, scale_120);
+            const height = units_within(size.height, most.height, scale_120);
+            return .{ .size = .{ .width = width, .height = height }, .drawn = .{
+                .width = @min(most.width, platform.Geometry.pixels_of(width, scale_120)),
+                .height = @min(most.height, platform.Geometry.pixels_of(height, scale_120)),
+            } };
         }
 
         /// A new frame takes the place of the one that waits, which no longer counts. False when
@@ -675,6 +688,15 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             return platform.now_ns();
         }
     };
+}
+
+/// As many units of `length` as there are in some pixels. Whole ones, so that what is left is not
+/// stretched.
+fn units_within(length: u32, pixels: u32, scale_120: u32) u32 {
+    // The largest number of pixels may also stand for more than that.
+    const is_all = pixels == platform.Geometry.pixels_of(length, scale_120);
+    if (is_all and pixels < platform.Geometry.side_max) return length;
+    return @intCast(std.math.clamp(@as(u64, pixels) * 120 / scale_120, 1, length));
 }
 
 const all_windows: u8 = (1 << windows_max) - 1;

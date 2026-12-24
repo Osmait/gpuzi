@@ -51,6 +51,8 @@ pub const Recorder = struct {
     start_count: u32 = 0,
     replaces: bool = true,
     shows_popups: bool = true,
+    /// The largest image, as if a device had said it.
+    side_max: u32 = std.math.maxInt(u32),
 
     pub const Started = Frame;
     pub const Trouble = enum {
@@ -93,6 +95,13 @@ pub const Recorder = struct {
 
     pub fn frame_size(recorder: *const Recorder) Size {
         return recorder.schedule.window;
+    }
+
+    pub fn limited(recorder: *const Recorder, size: Size) Size {
+        return .{
+            .width = @min(size.width, recorder.side_max),
+            .height = @min(size.height, recorder.side_max),
+        };
     }
 
     pub fn taken(recorder: *Recorder) void {

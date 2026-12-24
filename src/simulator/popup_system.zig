@@ -16,6 +16,8 @@ const popups_max = platform.popups_max;
 const window_primitives_max = 4;
 const float_primitives_max = 3;
 const primitives_max = window_primitives_max + popups_max * float_primitives_max;
+/// The largest image of some devices, in pixels. Many floats are larger.
+const small_side_max = 90;
 /// Of a float, in halves of a unit, so that corners and sizes are not always whole.
 const halves_max = 200;
 
@@ -57,6 +59,8 @@ const Compositor = struct {
     /// A real window would have stayed asleep here.
     slept: bool = false,
     opened_count: u32 = 0,
+    /// What was said of the next image of each popup.
+    shown: [popups_max]platform.PopupShown = undefined,
 
     pub fn wait(window: *Compositor, patience: platform.Patience) !void {
         window.slept = !window.frame_pending and patience.timeout_ms == null;
@@ -97,9 +101,10 @@ const Compositor = struct {
         window: *Compositor,
         _: stdx.WindowIndex,
         index: u32,
-        _: platform.Size,
+        shown: platform.PopupShown,
     ) void {
         assert(window.slots[index].state == .placed);
+        window.shown[index] = shown;
     }
 };
 
@@ -171,6 +176,7 @@ pub const PopupSystem = struct {
     pub const checks = [_][]const u8{
         "each_primitive_once",
         "popups_in_their_place",
+        "popups_within_their_image",
         "refused_stays_in_window",
     };
     pub const Event = union(enum) {
@@ -198,6 +204,7 @@ pub const PopupSystem = struct {
         popup_without_image,
         fractional_scale,
         no_popups_at_all,
+        popup_cut,
     };
 
     app: *App,
@@ -241,6 +248,7 @@ pub const PopupSystem = struct {
         app.target.popup_busy_every = 5;
         // Taken from another option, so that the seeds that were kept still say the same.
         app.target.shows_popups = options.events_per_turn != 3;
+        if (options.events_per_turn == 5) app.target.side_max = small_side_max;
         app.queue.push(0, .{ .geometry = geometry });
         if (options.scale_120 % 120 != 0) situations.getPtr(.fractional_scale).* += 1;
         return .{ .app = app, .situations = situations };
@@ -441,6 +449,10 @@ pub const PopupSystem = struct {
             system.note(.popup_drawn);
             if (float.count == 0) system.note(.float_without_primitives);
             const popup = app.target.popups[index];
+            const size = system.size_shown(float.box.size());
+            const shown_now = app.window.shown[index];
+            if (!std.meta.eql(shown_now.size, size.units)) return error.PopupStretched;
+            if (!std.meta.eql(shown_now.drawn, size.pixels)) return error.PopupPastItsImage;
             if (popup.is_old) {
                 shown -= 1;
                 system.note(.popup_without_image);
@@ -451,13 +463,8 @@ pub const PopupSystem = struct {
             if (popup.count != float.count or popup.digest != digest) {
                 return error.PopupDiffers;
             }
-            const size = float.box.size();
             const corner = float.box.corner();
-            // Half a pixel or more is one more, as in a window.
-            const scale_120 = app.loop.first().geometry.scale_120;
-            const width = (size.width * scale_120 + 60) / 120;
-            const height = (size.height * scale_120 + 60) / 120;
-            if (popup.size.width != width or popup.size.height != height) {
+            if (popup.size.width != size.pixels.width or popup.size.height != size.pixels.height) {
                 return error.PopupMisplaced;
             }
             const x = @round(@as(f32, @floatFromInt(corner[0])) * scale);
@@ -466,6 +473,25 @@ pub const PopupSystem = struct {
         }
         if (app.target.popup_draw_count - popup_draws != shown) return error.PopupDiffers;
         if (shown > 1) system.note(.several_popups);
+    }
+
+    const SizeShown = struct { units: platform.Size, pixels: platform.Size };
+
+    /// The most units of a float whose pixels are in an image of the device.
+    fn size_shown(system: *PopupSystem, size: platform.Size) SizeShown {
+        var units = size;
+        while (system.pixels_of(units.width) > system.app.target.side_max) units.width -= 1;
+        while (system.pixels_of(units.height) > system.app.target.side_max) units.height -= 1;
+        if (!std.meta.eql(units, size)) system.note(.popup_cut);
+        return .{ .units = units, .pixels = .{
+            .width = system.pixels_of(units.width),
+            .height = system.pixels_of(units.height),
+        } };
+    }
+
+    /// Half a pixel or more is one more, as in a window.
+    fn pixels_of(system: *const PopupSystem, length: u32) u32 {
+        return (length * system.app.loop.first().geometry.scale_120 + 60) / 120;
     }
 
     fn note(system: *PopupSystem, situation: Situation) void {

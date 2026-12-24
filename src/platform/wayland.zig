@@ -16,6 +16,7 @@ const Patience = @import("sources.zig").Patience;
 const PollList = @import("poll_list.zig").PollList;
 const Popups = @import("popups.zig").Popups;
 const PopupBox = @import("popups.zig").Box;
+const PopupShown = @import("popups.zig").Shown;
 const PopupState = @import("popups.zig").State(*anyopaque);
 const Seat = @import("seat.zig").Seat;
 const Size = @import("event.zig").Size;
@@ -376,10 +377,15 @@ pub const WaylandWindow = struct {
         };
     }
 
-    /// What has to reach the screen with the next image of a popup, which is `drawn` pixels.
-    pub fn prepare_popup(window: *WaylandWindow, which: WindowIndex, index: u32, drawn: Size) void {
+    /// What has to reach the screen with the next image of a popup.
+    pub fn prepare_popup(
+        window: *WaylandWindow,
+        which: WindowIndex,
+        index: u32,
+        shown: PopupShown,
+    ) void {
         assert(which == .main);
-        window.surfaces[0].?.popups.prepare(index, drawn);
+        window.surfaces[0].?.popups.prepare(index, shown);
     }
 
     /// Where somebody writes, for the input method. Null when nobody does.

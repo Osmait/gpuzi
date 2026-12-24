@@ -69,6 +69,14 @@ pub fn is_same_place(box: Box, other: Box) bool {
     return box.width == other.width and box.height == other.height;
 }
 
+/// How much of its box a popup shows with its next image.
+pub const Shown = struct {
+    /// In pixels, as large as the image.
+    drawn: Size,
+    /// The same in units of the app. Less than the box when no image can be so large.
+    size: Size,
+};
+
 /// What a popup is placed against, which is the window.
 pub const Parent = struct {
     compositor: *wl.Compositor,
@@ -249,17 +257,16 @@ pub const Popups = struct {
         return .{ .ready = slot.surface.? };
     }
 
-    /// What has to reach the screen with its next image. `drawn` is in pixels.
-    pub fn prepare(popups: *Popups, index: u32, drawn: Size) void {
+    /// What has to reach the screen with its next image.
+    pub fn prepare(popups: *Popups, index: u32, shown: Shown) void {
         const slot = &popups.slots[index];
         assert(slot.is_configured);
         if (slot.serial) |serial| slot.xdg_surface.?.ackConfigure(serial);
         slot.serial = null;
         if (slot.viewport) |viewport| {
-            const size = slot.box.size();
-            viewport.setDestination(@intCast(size.width), @intCast(size.height));
-            const width: wl.Fixed = .fromInt(@intCast(drawn.width));
-            const height: wl.Fixed = .fromInt(@intCast(drawn.height));
+            viewport.setDestination(@intCast(shown.size.width), @intCast(shown.size.height));
+            const width: wl.Fixed = .fromInt(@intCast(shown.drawn.width));
+            const height: wl.Fixed = .fromInt(@intCast(shown.drawn.height));
             viewport.setSource(.fromInt(0), .fromInt(0), width, height);
         }
         slot.has_buffer = true;
