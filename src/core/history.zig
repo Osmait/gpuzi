@@ -26,6 +26,9 @@ pub const History = struct {
     grave_bytes: []align(alignment_max) u8,
     /// The largest generation that each place had, so that no handle is ever of two entities.
     highest: []u32,
+    /// The last moment that there was when whoever is in each place was created, so it is in the
+    /// ones after that one. Zero for one that came back from a moment.
+    created_after: []u64,
     /// The moment that is seen, counted from the oldest one. Null while the app runs.
     seen: ?u32 = null,
     /// A type whose entities are of who looks, and not of the app.
@@ -89,13 +92,18 @@ pub const History = struct {
         const grave_bytes = try allocator.alignedAlloc(u8, alignment, options.grave_bytes_max);
         errdefer allocator.free(grave_bytes);
         const highest = try allocator.alloc(u32, store.storage_of.len);
+        errdefer allocator.free(highest);
         @memset(highest, 0);
+        const created_after = try allocator.alloc(u64, store.storage_of.len);
+        // Whoever lives already will be in the first moment.
+        @memset(created_after, 0);
         return .{
             .bytes = bytes,
             .moments = moments,
             .graves = graves,
             .grave_bytes = grave_bytes,
             .highest = highest,
+            .created_after = created_after,
             .left_out = options.left_out,
         };
     }
@@ -104,6 +112,7 @@ pub const History = struct {
     pub fn deinit(history: *History, allocator: std.mem.Allocator, store: *Store) void {
         history.seen = null;
         history.forget_all(store);
+        allocator.free(history.created_after);
         allocator.free(history.highest);
         allocator.free(history.grave_bytes);
         allocator.free(history.graves);
@@ -287,19 +296,26 @@ pub const History = struct {
         return search;
     }
 
-    /// For one entity alone.
-    fn has(history: *History, moment: *const Moment, handle: stdx.Handle) bool {
-        var search = history.search_in(moment);
-        return search.has(handle);
+    /// Somebody new is in a place, and no moment has it yet.
+    pub fn note_created(history: *History, index: u32) void {
+        history.created_after[index] = history.number_last;
+    }
+
+    /// Whether the newest moment has one that lives now. It has all that were created before it, so
+    /// nobody has to look for it there.
+    fn newest_has(history: *const History, store: *const Store, handle: stdx.Handle) bool {
+        if (store.storage_for(handle).kind.id == history.left_out) return false;
+        const newest = history.moment_at(history.count - 1);
+        return history.created_after[handle.index] < newest.number;
     }
 
     /// An entity with data is about to leave the store. True when some moment has it, and then its
     /// value was copied here and nobody may free it.
     pub fn take_dead(history: *History, store: *Store, handle: stdx.Handle) bool {
         if (history.count == 0) return false;
+        // One that was made after the newest moment is in none.
+        if (!history.newest_has(store, handle)) return false;
         const newest = history.moment_at(history.count - 1);
-        // One that was made after it is in no moment.
-        if (!history.has(newest, handle)) return false;
         const storage = store.storage_for(handle);
         const value: [*]const u8 = @ptrCast(storage.value_at(handle.index - storage.first));
         if (history.dig(handle, value[0..storage.kind.size], newest.number)) return true;
@@ -521,6 +537,7 @@ pub const History = struct {
             assert(storage.slots.generations[local] % 2 == 0);
             storage.slots.generations[local] = handle.generation;
             storage.slots.values[local] = .{};
+            history.created_after[handle.index] = 0;
             if (kind.deinit != null) {
                 const grave = history.grave_of(handle, grave_next);
                 @memcpy(value[0..kind.size], history.grave_bytes[grave.offset..][0..grave.size]);

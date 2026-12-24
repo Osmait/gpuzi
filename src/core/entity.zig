@@ -1010,6 +1010,7 @@ pub const Store = struct {
             .index = storage.first + local.index,
             .generation = local.generation,
         } };
+        if (store.history) |history| history.note_created(entity.handle.index);
         if (comptime is_view(T)) store.notify(entity);
         return entity;
     }

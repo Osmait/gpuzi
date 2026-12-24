@@ -141,3 +141,75 @@ test "history: the data of the dead is freed where it was, also when another one
     try expect_equal(3, counts.freed);
     try expect_equal(0, counts.freed_elsewhere);
 }
+
+test "history: destroying many looks at none of the others" {
+    var store: core.Store = try .init(allocator, &.{.of(Note, 2 * notes_max)});
+    defer store.deinit(allocator);
+    var history: core.History = try .init(allocator, .{ .graves_max = notes_max }, &store);
+    defer history.deinit(allocator, &store);
+    store.history = &history;
+    var freed_count: u32 = 0;
+    var notes: [2 * notes_max]core.Entity(Note) = undefined;
+    for (&notes) |*note| note.* = try create_note(&store, &freed_count);
+    history.remember(&store, 0);
+    const before = history.looked_count;
+    // They live after others, which is where they would be found last.
+    for (notes[notes_max..]) |note| try expect(store.destroy(note));
+    try expect_equal(before, history.looked_count);
+    try expect_equal(0, freed_count);
+    try expect_equal(notes_max, history.grave_count);
+}
+
+fn create_note(store: *core.Store, freed_count: *u32) !core.Entity(Note) {
+    return store.create(Note, .{
+        .state = .{ .value = 1 },
+        .data = .{ .freed_count = freed_count },
+    });
+}
+
+test "history: the data of the dead is kept only when some moment has them" {
+    var store: core.Store = try .init(allocator, &.{.of(Note, 1)});
+    defer store.deinit(allocator);
+    var history: core.History = try .init(allocator, .{}, &store);
+    defer history.deinit(allocator, &store);
+    store.history = &history;
+    var freed_count: u32 = 0;
+    // Before the first moment, and between two of them.
+    try expect(store.destroy(try create_note(&store, &freed_count)));
+    try expect_equal(1, freed_count);
+    const first = try create_note(&store, &freed_count);
+    history.remember(&store, 0);
+    try expect(store.destroy(first));
+    try expect_equal(1, freed_count);
+    try expect(store.destroy(try create_note(&store, &freed_count)));
+    try expect_equal(2, freed_count);
+    // Another one takes its place, and then it comes back to it and goes away again.
+    history.remember(&store, 0);
+    _ = try create_note(&store, &freed_count);
+    history.remember(&store, 0);
+    try expect_equal(3, history.count);
+    try expect(history.show(&store, 0));
+    history.go_on(&store);
+    try expect_equal(3, freed_count);
+    try expect(store.destroy(first));
+    try expect_equal(3, freed_count);
+    // The numbers go on, and one that is made now is still in no moment.
+    try expect(store.destroy(try create_note(&store, &freed_count)));
+    try expect_equal(4, freed_count);
+    history.forget_all(&store);
+    try expect_equal(5, freed_count);
+}
+
+test "history: what is left out of the moments is freed at once" {
+    var store: core.Store = try .init(allocator, &.{.of(Note, 1)});
+    defer store.deinit(allocator);
+    var history: core.History = try .init(allocator, .{ .left_out = .of(Note) }, &store);
+    defer history.deinit(allocator, &store);
+    store.history = &history;
+    var freed_count: u32 = 0;
+    const note = try create_note(&store, &freed_count);
+    history.remember(&store, 0);
+    try expect(store.destroy(note));
+    try expect_equal(1, freed_count);
+    try expect_equal(0, history.grave_count);
+}
