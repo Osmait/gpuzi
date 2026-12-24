@@ -217,7 +217,7 @@ const Canvas = struct {
         for (turns) |is_line| {
             const brush = if (is_line) line else fill;
             if (brush == .none) continue;
-            @memset(pen.sums[0 .. @as(usize, pen.width) * pen.row_count], 0);
+            pen.clear(area.left * parts_per_side, area.right * parts_per_side);
             if (is_line) {
                 edges.follow(outline, shape_of(cursor));
             } else {
@@ -234,17 +234,12 @@ const Canvas = struct {
         const stride = @as(usize, canvas.width) * parts_per_side;
         for (0..canvas.row_count) |row| {
             const start = row * parts_per_side * stride;
-            const sums = canvas.sums[start..][0 .. parts_per_side * stride];
-            var totals: [parts_per_side]f32 = @splat(0);
+            var covering: Covering = .{
+                .sums = canvas.sums[start..][0 .. parts_per_side * stride],
+                .is_evenodd = is_evenodd,
+            };
             for (area.left..area.right) |x| {
-                var covered: f32 = 0;
-                for (&totals, 0..) |*total, part| {
-                    for (sums[part * stride + x * parts_per_side ..][0..parts_per_side]) |sum| {
-                        total.* += sum;
-                        covered += coverage(total.*, is_evenodd);
-                    }
-                }
-                covered /= parts_per_side * parts_per_side;
+                const covered = covering.next(x);
                 // Less than half of the smallest step of a color.
                 if (covered < 1.0 / 512.0) continue;
                 canvas.paint_pixel(brush, x, row, covered);
@@ -265,12 +260,49 @@ const Canvas = struct {
             .y = (@as(f32, @floatFromInt(canvas.top + row)) + 0.5) /
                 @as(f32, @floatFromInt(canvas.height)),
         });
+        const Channels = @Vector(4, f32);
         const alpha = color[3] / 255 * covered;
         const pixel = canvas.layer(canvas.depth)[index * 4 ..][0..4];
-        for (pixel[0..3], color[0..3]) |*channel, value| {
-            channel.* = to_byte(value * alpha + to_float(channel.*) * (1 - alpha));
+        const over: Channels = .{ color[0], color[1], color[2], 255 };
+        const under: Channels = @floatFromInt(@as(@Vector(4, u8), pixel.*));
+        const part: Channels = @splat(alpha);
+        const left: Channels = @splat(1 - alpha);
+        const half: Channels = @splat(0.5);
+        const most: Channels = @splat(255);
+        const mixed = @min(most, over * part + under * left + half);
+        pixel.* = @as(@Vector(4, u8), @intFromFloat(mixed));
+    }
+};
+
+/// How much of each pixel of a row is covered, one after another from the left.
+const Covering = struct {
+    /// Of the parts of the row, line after line.
+    sums: []const f32,
+    is_evenodd: bool,
+    totals: [parts_per_side]f32 = @splat(0),
+    /// Of a pixel where no edge passes, which is as every other one until the next edge. Null when
+    /// it is not known yet.
+    even: ?f32 = 0,
+
+    fn next(covering: *Covering, x: usize) f32 {
+        const Line = @Vector(parts_per_side, u32);
+        const stride = covering.sums.len / parts_per_side;
+        var lines: [parts_per_side][parts_per_side]f32 = undefined;
+        var changes: Line = @splat(0);
+        for (&lines, 0..) |*line, part| {
+            line.* = covering.sums[part * stride + x * parts_per_side ..][0..parts_per_side].*;
+            changes |= @bitCast(line.*);
         }
-        pixel[3] = to_byte(255 * alpha + to_float(pixel[3]) * (1 - alpha));
+        const has_edge = @reduce(.Or, changes) != 0;
+        if (!has_edge) if (covering.even) |covered| return covered;
+        var covered: f32 = 0;
+        for (&covering.totals, lines) |*total, line| for (line) |sum| {
+            total.* += sum;
+            covered += coverage(total.*, covering.is_evenodd);
+        };
+        covered /= parts_per_side * parts_per_side;
+        covering.even = if (has_edge) null else covered;
+        return covered;
     }
 };
 
@@ -420,6 +452,11 @@ const Pen = struct {
     width: u32,
     row_count: u32,
 
+    /// Only what is added up later. An edge may write beside it, and nobody reads that.
+    fn clear(pen: *const Pen, left: u32, right: u32) void {
+        for (0..pen.row_count) |row| @memset(pen.sums[row * pen.width ..][left..right], 0);
+    }
+
     pub fn line(pen: *const Pen, from: Point, to: Point) void {
         if (from.y == to.y) return;
         const is_down = from.y < to.y;
@@ -565,4 +602,50 @@ fn color_one_by_one(stops: Stops, t: f32) [4]f32 {
         return color;
     }
     return stops.color(stops.count() - 1);
+}
+
+test "svg_draw: what is beside a shape is not cleared for it" {
+    const side = 64;
+    var words_room: [256]u32 = undefined;
+    var words: path.Words = .{ .all = &words_room };
+    // The line is drawn after what is inside of it, over the same place.
+    const file = "<svg width='64' height='64'><path d='M20 0h8v64h-8z' stroke='red' " ++
+        "stroke-linejoin='bevel'/></svg>";
+    _ = try read_zig.read(file, &words);
+    const mark: f32 = 1_000;
+    var room: [room_size(side)]u32 = @splat(@bitCast(mark));
+    var pixels: [side * side * 4]u8 = undefined;
+    draw(words.all[0..words.used], &room, &pixels, side, side);
+    const sums = room[0 .. side * rows * parts_per_side * parts_per_side];
+    for (sums, 0..) |sum, index| {
+        const x = index % (side * parts_per_side) / parts_per_side;
+        // Of the line there is half of a pixel at each side.
+        if (x >= 19 and x < 29) continue;
+        try std.testing.expectEqual(mark, @as(f32, @bitCast(sum)));
+    }
+    for (0..side * side) |index| {
+        const x = index % side;
+        const alpha: u8 = if (x < 19 or x > 28) 0 else if (x == 19 or x == 28) 128 else 255;
+        try std.testing.expectEqual(alpha, pixels[index * 4 + 3]);
+    }
+}
+
+test "svg_draw: only the pixels with an edge, and one after them, are added up" {
+    const width = 8;
+    var sums: [parts_per_side * parts_per_side * width]f32 = @splat(0);
+    for (0..parts_per_side) |part| {
+        const line = sums[part * parts_per_side * width ..][0 .. parts_per_side * width];
+        line[1 * parts_per_side + 2] = 1;
+        line[6 * parts_per_side + 1] = -1;
+    }
+    var covering: Covering = .{ .sums = &sums, .is_evenodd = false };
+    try std.testing.expectEqual(0, covering.next(0));
+    try std.testing.expectEqual(0.5, covering.next(1));
+    try std.testing.expectEqual(1, covering.next(2));
+    try std.testing.expectEqual(1, covering.even);
+    // Whatever was found there is what the next ones are, until the edge.
+    covering.even = 0.75;
+    for (3..6) |x| try std.testing.expectEqual(0.75, covering.next(x));
+    try std.testing.expectEqual(0.25, covering.next(6));
+    try std.testing.expectEqual(0, covering.next(7));
 }
