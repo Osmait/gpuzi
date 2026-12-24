@@ -257,6 +257,33 @@ test "scroll: it goes to a place, also before the list exists, and never past th
     try expect_equal([2]f64{ 0, 0 }, entry.distance().?);
 }
 
+test "scroll: an element is brought whole, also if it comes in the same turn" {
+    var window: Window = try .init(4);
+    defer window.deinit();
+    window.height_most = .{ .points = 80 };
+    window.row_height = 20;
+    try window.show();
+    window.count = 40;
+    window.frame.mark(view);
+    // The keys of the rows start at 1, and none of them hears anything.
+    const fifth: ElementId = .{ .view = view, .key = 5 };
+    window.frame.reveal_row(.{ .list = fifth, .is_whole = true });
+    try window.show();
+    const entry = window.frame.tree.scrolls.find(.{ .view = view, .key = list_key }).?;
+    try expect_equal(20, entry.down.offset);
+    // It is seen already.
+    window.frame.reveal_row(.{ .list = fifth, .is_whole = true });
+    try window.show();
+    try expect_equal(20, entry.down.offset);
+    // Nobody has this one.
+    window.frame.reveal_row(.{ .list = .{ .view = view, .key = 9_999 }, .is_whole = true });
+    try window.show();
+    try expect_equal(20, entry.down.offset);
+    window.frame.reveal_row(.{ .list = .{ .view = view, .key = 1 }, .is_whole = true });
+    try window.show();
+    try expect_equal(0, entry.down.offset);
+}
+
 test "scroll: the focus brings its element to where it can be seen" {
     var window: Window = try .init(30);
     defer window.deinit();

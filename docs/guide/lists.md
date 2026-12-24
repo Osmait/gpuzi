@@ -154,3 +154,7 @@ it for a page of text or a long form. For many rows use a list: here everything 
 `context.scroll_of(key)` says how far it is, across and down, and `context.scroll_to(key, offset)` moves it
 there. With them a canvas follows the pointer that drags it, or keeps its center when it gets larger. They also
 work in a list with rows of one height.
+
+`context.reveal(key)` brings an element to where it can be seen, whatever scrolls around it. Use it for what opens
+below the edge, such as a form at the end of a side bar. The element may be shown for the first time in the same
+turn. What the user reaches with Tab is brought by itself.

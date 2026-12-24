@@ -209,8 +209,13 @@ const Composition = struct {
 pub const Pointer = struct { x: f32, y: f32 };
 
 /// What is to be seen of something that scrolls: one of its rows, or what is that far from its
-/// start.
-pub const Reveal = struct { list: ElementId, row: u32 = 0, offset: ?[2]f64 = null };
+/// start. Or the whole of an element, in everything that scrolls around it.
+pub const Reveal = struct {
+    list: ElementId,
+    row: u32 = 0,
+    offset: ?[2]f64 = null,
+    is_whole: bool = false,
+};
 
 /// What somebody asked to see, once for each list.
 pub const Reveals = struct {
@@ -690,6 +695,10 @@ pub const Frame = struct {
             if (frame.row_place(wish.list) != null) frame.mark(wish.list.view);
         }
         for (frame.reveals.take().items()) |wish| {
+            if (wish.is_whole) {
+                if (frame.node_with_key(wish.list)) |node| frame.reveal_node(node);
+                continue;
+            }
             // If it is not here by now, it does not exist.
             if (tree.scrolls.find(wish.list) != null) frame.reveal_row(wish);
         }
@@ -1408,6 +1417,13 @@ pub const Frame = struct {
     /// Scrolls a list as little as possible to show one of its rows, now or in the first frame that
     /// has the list.
     pub fn reveal_row(frame: *Frame, wish: Reveal) void {
+        if (wish.is_whole) {
+            // It may come or change its size in this same turn, so it waits for the next layout.
+            frame.reveals.add(wish);
+            frame.has_scrolled = true;
+            frame.has_changed = true;
+            return;
+        }
         const entry = frame.tree.scrolls.find(wish.list) orelse return frame.reveals.add(wish);
         if (wish.offset) |offset| return frame.scroll_to(entry, offset);
         const rows = entry.scroll.rows orelse return;
@@ -1492,13 +1508,20 @@ pub const Frame = struct {
     }
 
     pub fn node_of(frame: *const Frame, id: ElementId) ?u32 {
+        const node = frame.node_with_key(id) orelse return null;
+        return if (frame.tree.nodes.items(.keys)[node] != none) node else null;
+    }
+
+    /// The same for one that may hear nothing.
+    fn node_with_key(frame: *const Frame, id: ElementId) ?u32 {
+        // The key of an element without one.
+        if (id.key == 0) return null;
         const slot = frame.tree.find_shown(id.view) orelse return null;
         const nodes = frame.tree.nodes;
         var walk: Walk = .{ .tree = &frame.tree, .root = frame.tree.views[slot].root };
         while (walk.next()) |node| {
             // What another view shows is never of this one.
             walk.skips = nodes.items(.mounted)[node] != none;
-            if (nodes.items(.keys)[node] == none) continue;
             assert(nodes.items(.owner)[node] == slot);
             if (nodes.items(.key)[node] == id.key) return node;
         }

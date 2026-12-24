@@ -265,6 +265,14 @@ pub fn Context(comptime T: type) type {
             context.inner.reveal_row(context.entity, key, row);
         }
 
+        /// Whatever scrolls around the element of this view with that key moves as little as
+        /// possible to show all of it, or its start if it does not fit. It waits for the next
+        /// layout, so the element may be shown for the first time in this same turn. It shares the
+        /// eight wishes of `reveal_row`.
+        pub fn reveal(context: *Self, key: u64) void {
+            context.inner.reveal(context.entity, key);
+        }
+
         /// What scrolls in the element of this view with that key goes to that place, across and
         /// down from its start, as `scroll_of` says it, or as close as there is content. Now, or in
         /// the first frame that has it. A list with rows of any height has `reveal_row` for this,
@@ -951,6 +959,13 @@ pub const Store = struct {
     pub fn reveal_row(store: *Store, entity: anytype, key: u64, row: u32) void {
         comptime require_view(@TypeOf(entity).Target);
         store.reveals.add(.{ .list = .{ .view = entity.handle, .key = key }, .row = row });
+    }
+
+    /// An element of `entity` is brought to where it can be seen.
+    pub fn reveal(store: *Store, entity: anytype, key: u64) void {
+        comptime require_view(@TypeOf(entity).Target);
+        assert(key != 0);
+        store.reveals.add(.{ .list = .{ .view = entity.handle, .key = key }, .is_whole = true });
     }
 
     /// An element of `entity` is scrolled that far, across and down.

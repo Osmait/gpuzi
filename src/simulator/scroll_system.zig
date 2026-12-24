@@ -12,6 +12,8 @@ const stdx = @import("stdx");
 
 const width = 100;
 const page_key = 1;
+const header_key = 2;
+const footer_key = 3;
 const list_key = 2;
 const rows_seen_max = 256;
 
@@ -104,6 +106,13 @@ const Position = struct {
         return target != position.offset;
     }
 
+    /// What is between two places of the content, or its start when it does not fit.
+    fn reveal(position: *Position, top: f64, bottom: f64) void {
+        if (bottom > position.offset + position.viewport) position.offset = bottom -
+            position.viewport;
+        if (top < position.offset) position.offset = top;
+    }
+
     fn painted(position: Position) f64 {
         return @round(position.offset);
     }
@@ -129,6 +138,8 @@ pub const ScrollSystem = struct {
         reveal: u32,
         /// To a place that somebody says, which may be past the end.
         go: struct { across: u32, down: u32 },
+        /// All of what is above the list, or of what is below it.
+        whole: enum { header, footer },
         count: u32,
         /// The list goes from the page, or comes back.
         open_or_close,
@@ -153,6 +164,7 @@ pub const ScrollSystem = struct {
         cut_at_the_end,
         revealed,
         went_to_a_place,
+        brought_whole,
         empty_list,
         far_away,
         described_nothing,
@@ -188,6 +200,9 @@ pub const ScrollSystem = struct {
     described_lists: u32 = 0,
     /// The row that was asked for while the list was not there.
     asked: ?u32 = null,
+    /// What is brought to where it can be seen in the next frame, in the order it was asked for.
+    asked_whole: [2]u64 = undefined,
+    asked_whole_count: u32 = 0,
     /// The app or the window changed since the last frame, or the list went where it had no rows,
     /// even if it came back.
     needs_rows: bool = true,
@@ -292,6 +307,7 @@ pub const ScrollSystem = struct {
                 .across = prng.below(400),
                 .down = prng.below(if (prng.chance(50)) 600 else 4_000_000),
             } },
+            73...75 => .{ .whole = if (prng.chance(50)) .header else .footer },
             else => .show,
         };
     }
@@ -334,7 +350,7 @@ pub const ScrollSystem = struct {
             .count => |count| if (count > 0) .{ .count = count / 2 } else null,
             .header => |height| if (height > 0) .{ .header = height / 2 } else null,
             .resize => |height| if (height > 1) .{ .resize = height / 2 } else null,
-            .show, .open_or_close => null,
+            .show, .open_or_close, .whole => null,
         };
     }
 
@@ -353,6 +369,7 @@ pub const ScrollSystem = struct {
             },
             .reveal => |row| system.reveal(row),
             .go => |to| system.scroll_to(@floatFromInt(to.across), @floatFromInt(to.down)),
+            .whole => |which| system.bring(if (which == .header) header_key else footer_key),
             .count => |count| {
                 system.page.count = count;
                 system.edit(1);
@@ -476,13 +493,35 @@ pub const ScrollSystem = struct {
         system.note(.went_to_a_place);
     }
 
+    /// Around a list that grows it is looked for in the first of some frames, and how tall the list
+    /// is by then is nothing that the user can count on.
+    fn bring(system: *ScrollSystem, key: u64) void {
+        if (system.page.grows) return;
+        const id: core.ElementId = .{ .view = handle_of(0), .key = key };
+        system.frame.reveal_row(.{ .list = id, .is_whole = true });
+        const asked = system.asked_whole[0..system.asked_whole_count];
+        if (std.mem.findScalar(u64, asked, key) != null) return;
+        system.asked_whole[system.asked_whole_count] = key;
+        system.asked_whole_count += 1;
+    }
+
+    fn settle_whole(system: *ScrollSystem) void {
+        if (system.asked_whole_count == 0) return;
+        const page = &system.page;
+        const below = page.header + page.list_box();
+        for (system.asked_whole[0..system.asked_whole_count]) |key| {
+            if (key == header_key) {
+                system.outer.reveal(0, page.header);
+            } else system.outer.reveal(below, below + page.footer);
+        }
+        system.asked_whole_count = 0;
+        system.outer.settle(page.window, page.content());
+        system.note(.brought_whole);
+    }
+
     fn go_to(system: *ScrollSystem, row: u32) void {
         const top = @as(f64, system.page.row_height) * @as(f64, @floatFromInt(row));
-        const bottom = top + system.page.row_height;
-        const position = &system.list;
-        if (bottom > position.offset + position.viewport) position.offset = bottom -
-            position.viewport;
-        if (top < position.offset) position.offset = top;
+        system.list.reveal(top, top + system.page.row_height);
     }
 
     fn look_for_rows(system: *ScrollSystem) void {
@@ -502,14 +541,16 @@ pub const ScrollSystem = struct {
                 .style = .{ .width = .{ .percent = 100 }, .height = .{ .percent = 100 } },
                 .scroll = &.{},
             });
-            try builder.leaf(.{ .style = .{ .height = .{ .points = page.header } } });
+            const header: layout.Style = .{ .height = .{ .points = page.header } };
+            try builder.leaf(.{ .key = header_key, .style = header });
             if (page.is_open) try builder.leaf(.{
                 .style = .{
                     .height = if (page.grows) .auto else .{ .points = page.list_height },
                 },
                 .view = handle_of(1),
             });
-            try builder.leaf(.{ .style = .{ .height = .{ .points = page.footer } } });
+            const footer: layout.Style = .{ .height = .{ .points = page.footer } };
+            try builder.leaf(.{ .key = footer_key, .style = footer });
             return builder.close();
         }
         const rows = try builder.open_rows(.{
@@ -549,7 +590,9 @@ pub const ScrollSystem = struct {
         const lists_before = system.described_lists;
         const source: core.Source = .{ .context = system, .describe = &describe };
         // A row that was asked for before is looked for once the list is there.
-        const frames_max = system.page.frames_max() + @intFromBool(system.asked != null);
+        const wishes = @as(u32, @intFromBool(system.asked != null)) +
+            @intFromBool(system.asked_whole_count > 0);
+        const frames_max = system.page.frames_max() + wishes;
         var is_settled = false;
         for (0..frames_max + 1) |_| switch (system.frame.build(source)) {
             .prepared => |number| {
@@ -563,6 +606,7 @@ pub const ScrollSystem = struct {
         const page = &system.page;
         const before = system.list.offset;
         system.outer.settle(page.window, page.content());
+        system.settle_whole();
         try system.settle_list(is_settled);
         system.round_as_the_frame();
         if (system.list.offset < before) system.note(.cut_at_the_end);
