@@ -74,6 +74,9 @@ pub const Desktop = struct {
         serial: u32 = 0,
         handle: [256]u8 = undefined,
         handle_size: u16 = 0,
+        /// Who gave the handle. Any other program that knows it could answer too.
+        portal: [255]u8 = undefined,
+        portal_size: u8 = 0,
         /// The call of one that nobody wants any more, whose handle did not come yet.
         serial_unwanted: u32 = 0,
     };
@@ -371,6 +374,7 @@ pub const Desktop = struct {
             for (&desktop.dialogs) |*dialog| {
                 if (dialog.state != .open) continue;
                 if (!std.mem.eql(u8, dialog.handle[0..dialog.handle_size], head.path)) continue;
+                if (!std.mem.eql(u8, dialog.portal[0..dialog.portal_size], head.sender)) continue;
                 dialog.state = .answered;
                 dialog.answer = if (message.is_cut) .failed else read_paths(dialog, &body) catch
                     .failed;
@@ -437,9 +441,12 @@ pub const Desktop = struct {
             dialog.answer = .failed;
             if (!is_good) return;
             const handle = try body.string();
-            if (handle.len > dialog.handle.len) return;
+            const sender = message.head.sender;
+            if (handle.len > dialog.handle.len or sender.len > dialog.portal.len) return;
             @memcpy(dialog.handle[0..handle.len], handle);
             dialog.handle_size = @intCast(handle.len);
+            @memcpy(dialog.portal[0..sender.len], sender);
+            dialog.portal_size = @intCast(sender.len);
             dialog.state = .open;
             return;
         }

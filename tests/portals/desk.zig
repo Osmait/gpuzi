@@ -18,10 +18,13 @@ pub const Desk = struct {
     closed_dialog_size: u32 = 0,
     /// The last one that the app took away.
     closed_id: u32 = 0,
+    /// Who the next signals come from. Any program may send one straight to the app.
+    sender: []const u8 = portal_sender,
     line: [512]u8 = undefined,
     line_size: u32 = 0,
 
     const app_name = ":1.7";
+    pub const portal_sender = ":1.2";
     const portal = "org.freedesktop.portal.";
     const notifier = "org.freedesktop.Notifications";
 
@@ -183,7 +186,7 @@ pub const Desk = struct {
         return desk.bus.start(.{
             .kind = .reply,
             .reply_to = @max(1, serial),
-            .sender = ":1.2",
+            .sender = portal_sender,
             .signature = signature,
         });
     }
@@ -200,7 +203,7 @@ pub const Desk = struct {
             .path = path,
             .interface = interface,
             .member = member,
-            .sender = ":1.2",
+            .sender = desk.sender,
             .signature = signature,
         });
     }
@@ -209,7 +212,7 @@ pub const Desk = struct {
         var draft = desk.bus.start(.{
             .kind = .failure,
             .reply_to = @max(1, serial),
-            .sender = ":1.2",
+            .sender = portal_sender,
             .failure = "org.freedesktop.DBus.Error.ServiceUnknown",
         });
         _ = draft.send() catch unreachable;

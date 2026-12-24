@@ -243,6 +243,13 @@ fn dialogs(gpa: std.mem.Allocator) !void {
     desk.choose("/request/other", 0, &.{"file:///no"});
     try case.hear();
     try expect(case.stage.state().answer_count == 0, "another dialog is not ours");
+    for ([_][]const u8{ ":1.666", ":1.22", "" }) |stranger| {
+        desk.sender = stranger;
+        desk.choose("/request/1", 0, &.{"file:///home/evil"});
+        try case.hear();
+        try expect(case.stage.state().answer_count == 0, "only the portal answers its dialog");
+    }
+    desk.sender = Desk.portal_sender;
     desk.choose("/request/1", 0, &.{ "file:///a%20b/%C3%B1.png", "file:///c" });
     try case.hear();
     try case.expect_files(1, .chosen, "/a b/ñ.png|/c|");
