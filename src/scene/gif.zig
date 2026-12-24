@@ -188,7 +188,7 @@ const pixels_out_max = 1 << 16;
 /// may leave a part of it there. Whoever wants all of it or nothing asks `check` before.
 pub fn paint(frame: *const Frame, header: *const Header, canvas: []u8) Error!void {
     assert(canvas.len == @as(usize, header.width) * header.height * 4);
-    var painter: Painter = .{ .frame = frame, .header = header, .canvas = canvas };
+    var painter: Painter = .init(frame, header, canvas);
     try read_codes(frame, &painter);
 }
 
@@ -282,36 +282,55 @@ const Painter = struct {
     frame: *const Frame,
     header: *const Header,
     canvas: []u8,
+    /// Its colors as they are painted. One that nobody said is black.
+    palette: [256][4]u8 = @splat(.{ 0, 0, 0, 255 }),
     done: u64 = 0,
     x: u32 = 0,
     y: u32 = 0,
     /// Of one whose rows come in four passes.
     pass: u2 = 0,
 
+    fn init(frame: *const Frame, header: *const Header, canvas: []u8) Painter {
+        var painter: Painter = .{ .frame = frame, .header = header, .canvas = canvas };
+        for (painter.palette[0 .. frame.colors.len / 3], 0..) |*color, index| {
+            color[0..3].* = frame.colors[index * 3 ..][0..3].*;
+        }
+        return painter;
+    }
+
+    /// The next ones, as much of a row at once as there is of it.
     fn put(painter: *Painter, colors: []const u8) void {
         const frame = painter.frame;
         const left = @as(usize, frame.width) * frame.height - painter.done;
-        for (colors[0..@min(colors.len, left)]) |color| {
-            painter.put_one(color);
-            painter.done += 1;
-            painter.x += 1;
-            if (painter.x < frame.width) continue;
+        var rest = colors[0..@min(colors.len, left)];
+        painter.done += rest.len;
+        while (rest.len > 0) {
+            const run = rest[0..@min(rest.len, frame.width - painter.x)];
+            rest = rest[run.len..];
+            painter.put_run(run);
+            painter.x += @intCast(run.len);
+            if (painter.x < frame.width) return;
             painter.x = 0;
             painter.next_row();
         }
     }
 
-    /// What is out of the canvas is not seen, and a color that nobody said is black.
-    fn put_one(painter: *Painter, color: u8) void {
-        if (painter.frame.clear == color) return;
+    /// Of one row. What is out of the canvas is not seen.
+    fn put_run(painter: *Painter, run: []const u8) void {
+        const width = painter.header.width;
         const x = painter.frame.x + painter.x;
         const y = painter.frame.y + painter.y;
-        if (x >= painter.header.width or y >= painter.header.height) return;
-        const at = (@as(usize, y) * painter.header.width + x) * 4;
-        const place = @as(usize, color) * 3;
-        const colors = painter.frame.colors;
-        const rgb: [3]u8 = if (place < colors.len) colors[place..][0..3].* else @splat(0);
-        painter.canvas[at..][0..4].* = .{ rgb[0], rgb[1], rgb[2], 255 };
+        if (x >= width or y >= painter.header.height) return;
+        const seen = run[0..@min(run.len, width - x)];
+        const place = painter.canvas[(@as(usize, y) * width + x) * 4 ..][0 .. seen.len * 4];
+        const pixels = std.mem.bytesAsSlice([4]u8, place);
+        if (painter.frame.clear) |clear| {
+            for (pixels, seen) |*pixel, color| {
+                if (color != clear) pixel.* = painter.palette[color];
+            }
+        } else {
+            for (pixels, seen) |*pixel, color| pixel.* = painter.palette[color];
+        }
     }
 
     fn next_row(painter: *Painter) void {
@@ -336,6 +355,66 @@ fn test_file(width: u16, height: u16) [35]u8 {
     std.mem.writeInt(u16, file[24..26], width, .little);
     std.mem.writeInt(u16, file[26..28], height, .little);
     return file;
+}
+
+test "gif: whole rows are painted as each of their pixels would be" {
+    var prng: stdx.Prng = .init(163);
+    const side = 12;
+    var colors: [3 * 8]u8 = undefined;
+    for (&colors) |*byte| byte.* = @truncate(prng.next());
+    const header: Header = .{ .width = side, .height = side, .start = 0, .colors = &.{} };
+    for (0..2_000) |_| {
+        const frame: Frame = .{
+            .x = prng.below(side + 3),
+            .y = prng.below(side + 3),
+            .width = prng.between(1, side + 6),
+            .height = prng.between(1, side + 6),
+            .milliseconds = 0,
+            .after = .stays,
+            .is_interlaced = prng.chance(50),
+            .colors = &colors,
+            .clear = if (prng.chance(50)) @intCast(prng.below(10)) else null,
+            .code_size = 8,
+            .data = .{ .bytes = &.{}, .at = 0 },
+        };
+        // Some of them have no color of their own.
+        var values: [(side + 6) * (side + 6) + 9]u8 = undefined;
+        for (&values) |*value| value.* = @intCast(prng.below(10));
+        var canvas: [side * side * 4]u8 = @splat(7);
+        var expected = canvas;
+        // In pieces of any size, as the codes give them, and a few pixels too many at the end.
+        var painter: Painter = .init(&frame, &header, &canvas);
+        const count = frame.width * frame.height;
+        var at: u32 = 0;
+        while (at < count) {
+            const size = prng.between(1, @min(values.len - at, 40));
+            painter.put(values[at..][0..size]);
+            at += size;
+        }
+        for (0..count) |index| {
+            const color = values[index];
+            const x = frame.x + index % frame.width;
+            const y = frame.y + row_of(&frame, index / frame.width);
+            if (x >= side or y >= side or color == frame.clear) continue;
+            const rgb: [3]u8 = if (color < 8) colors[color * 3 ..][0..3].* else @splat(0);
+            expected[(y * side + x) * 4 ..][0..4].* = rgb ++ [1]u8{255};
+        }
+        try std.testing.expectEqualSlices(u8, &expected, &canvas);
+    }
+}
+
+/// Where the row that comes in this place goes: every eighth one first, then those in between.
+fn row_of(frame: *const Frame, place: usize) usize {
+    if (!frame.is_interlaced) return place;
+    var before: usize = 0;
+    for ([_][2]usize{ .{ 0, 8 }, .{ 4, 8 }, .{ 2, 4 }, .{ 1, 2 } }) |pass| {
+        var row = pass[0];
+        while (row < frame.height) : (row += pass[1]) {
+            if (before == place) return row;
+            before += 1;
+        }
+    }
+    unreachable;
 }
 
 test "gif: a frame may leave its canvas, and not by so much that it only takes time" {
