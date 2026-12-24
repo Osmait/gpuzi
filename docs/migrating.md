@@ -2,7 +2,7 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
-## After 0.6.0
+## From 0.6.0 to 0.7.0
 
 This may not compile, in an app that names the errors of `App.init` or `App.run`
 ([ADR 0121](adr/0121-the-errors-of-an-app-have-names-of-gpuzi.md)):
@@ -31,6 +31,8 @@ Everything else that 0.6.0 had is there with the same name. What an app may noti
   screen, 1 MiB by default ([ADR 0117](adr/0117-what-harfbuzz-answered-is-kept.md)).
 - An SVG with a tag of thousands of attributes that is used again and again is refused with `TooLarge`.
 - The package no longer makes the examples and checks of gpuzi inside the build of an app.
+
+The reasons are in the ADRs from 0117 to 0121.
 
 ## From 0.5.0 to 0.6.0
 
