@@ -284,6 +284,21 @@ test "field: shift and a press select up to there" {
     try expect_text("abcd", case.selected());
 }
 
+test "field: shift that was down before the window had the focus counts for a press too" {
+    var case: Case = try .init(64);
+    defer case.deinit();
+    try case.type_text("abcdef");
+    try case.run(&.{key("home")});
+    // The compositor says that it is held, and nobody saw it go down.
+    try case.run(&.{
+        .{ .modifiers_changed = .{ .shift = true } },
+        enter(20),
+        .{ .button_pressed = .left },
+        .{ .button_released = .left },
+    });
+    try expect_text("abcd", case.selected());
+}
+
 test "field: a letter shapes one text, and only the field is described" {
     var case: Case = try .init(64);
     defer case.deinit();
