@@ -106,7 +106,7 @@ pub const View = struct {
     is_private: ?*const fn (*anyopaque) bool = null,
     /// Which windows the last reaction changed, one bit each. Null for all of them, which is what
     /// an app with one window needs.
-    changed: ?*const fn (*anyopaque) u8 = null,
+    changed: ?*const fn (*anyopaque) WindowSet = null,
     /// A window that is not the first one was closed, because the user asked. Closing the first
     /// one ends `run`. Null when the app has one window.
     closed: ?*const fn (*anyopaque, WindowIndex) Reaction = null,
@@ -164,6 +164,9 @@ pub const WindowOptions = struct {
     dialog: bool = false,
     title_bar: stdx.TitleBarBy = .desktop,
     size_min: platform.Size = .{ .width = 0, .height = 0 },
+    takes_input: bool = true,
+    /// A part of the desktop, on Linux.
+    layer: ?stdx.Layer = null,
     /// Null for the ones of the app.
     background: ?scene.Color = null,
     backdrop: ?stdx.Backdrop = null,
@@ -198,6 +201,11 @@ pub const Float = struct {
 };
 
 pub const windows_max = platform.windows_max;
+/// Some of the windows, one bit for each.
+pub const WindowSet = u16;
+comptime {
+    assert(@bitSizeOf(WindowSet) == windows_max);
+}
 
 pub fn Loop(comptime Window: type, comptime Target: type) type {
     return struct {
@@ -479,7 +487,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         }
 
         /// Each window that the app says changed needs a frame. Returns which ones.
-        fn react(loop: *Self, view: View, reaction: Reaction) u8 {
+        fn react(loop: *Self, view: View, reaction: Reaction) WindowSet {
             if (reaction != .changed) return 0;
             const windows = if (view.changed) |which| which(view.context) else all_windows;
             for (&loop.parts, 0..) |*slot, index| {
@@ -699,11 +707,11 @@ fn units_within(length: u32, pixels: u32, scale_120: u32) u32 {
     return @intCast(std.math.clamp(@as(u64, pixels) * 120 / scale_120, 1, length));
 }
 
-const all_windows: u8 = (1 << windows_max) - 1;
+const all_windows: WindowSet = (1 << windows_max) - 1;
 
-fn bit(window: WindowIndex) u8 {
+pub fn bit(window: WindowIndex) WindowSet {
     assert(window.index() < windows_max);
-    return @as(u8, 1) << @intCast(window.index());
+    return @as(WindowSet, 1) << @intCast(window.index());
 }
 
 pub fn to_pixels(geometry: platform.Geometry) gpu.Size {

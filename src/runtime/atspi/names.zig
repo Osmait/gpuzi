@@ -208,7 +208,7 @@ test "atspi: a path says which thing it is, and others are none of ours" {
         "",
         "/",
         prefix,
-        prefix ++ "9",
+        prefix ++ "16",
         prefix ++ "0/",
         prefix ++ "0/1",
         prefix ++ "0/1/",

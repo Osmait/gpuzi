@@ -121,6 +121,22 @@ pub const HeadlessApp = struct {
         }
     };
 
+    /// For the next run too.
+    fn keep_size(app: *HeadlessApp, which: WindowIndex, size: platform.Size) void {
+        const geometry = if (which == .main)
+            &app.geometry
+        else
+            &app.others[which.index() - 1].?.geometry;
+        geometry.size = size;
+    }
+
+    fn size_of_layer(layer: stdx.Layer, screen: platform.Size) platform.Size {
+        return .{
+            .width = if (layer.size.width > 0) layer.size.width else screen.width,
+            .height = if (layer.size.height > 0) layer.size.height else screen.height,
+        };
+    }
+
     /// Opens and closes the other windows while a run lasts.
     fn Driver(comptime Window: type) type {
         return struct {
@@ -145,6 +161,7 @@ pub const HeadlessApp = struct {
                 other.is_open = true;
                 other.geometry = app.geometry;
                 other.geometry.size = options.size;
+                if (options.layer) |layer| other.geometry.size = size_of_layer(layer, app.screen);
                 other.target.resize(to_pixels(other.geometry));
                 app.queue.push_in(driver.loop.now_ns, which, .{ .geometry = other.geometry });
                 driver.loop.open(which, .{
@@ -198,6 +215,18 @@ pub const HeadlessApp = struct {
                 var geometry = part.geometry;
                 switch (command) {
                     .close => return app.queue.push_in(now_ns, which, .close_requested),
+                    .size => |size| if (driver.free[which.index()]) |*free| {
+                        free.* = size;
+                        return;
+                    } else {
+                        geometry.size = size;
+                        app.keep_size(which, size);
+                    },
+                    // A side of zero reaches from edge to edge.
+                    .layer => |layer| {
+                        geometry.size = size_of_layer(layer, app.screen);
+                        app.keep_size(which, geometry.size);
+                    },
                     .maximize => |is_on| geometry.state.is_maximized = is_on,
                     .full_screen => |is_on| geometry.state.is_full_screen = is_on,
                     else => return,

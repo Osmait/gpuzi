@@ -279,3 +279,104 @@ test "windows: one that closes under what is dragged tells its view that it is g
     case.drag(over);
     try std.testing.expect(case.state_of(1).is_dropping);
 }
+
+/// Opens every window that an app may have, half of them as panels.
+const Many = struct {
+    const Context = core.Context(Many);
+    const count = platform.windows_max;
+
+    state: struct { others: [count - 1]core.Entity(Spot) },
+
+    pub fn open(many: *Many, context: *Context) void {
+        for (many.state.others, 1..) |spot, index| {
+            // Nobody keeps these names once it returns.
+            var title: [16:0]u8 = @splat(0);
+            var screen: [8]u8 = undefined;
+            _ = std.fmt.bufPrint(&title, "window {d}", .{index}) catch unreachable;
+            const output = std.fmt.bufPrint(&screen, "DP-{d}", .{index}) catch unreachable;
+            context.open_window(.of(index), spot, .{
+                .title = &title,
+                .size = .{ .width = 100, .height = 100 },
+                .linux = .{ .layer = if (index % 2 == 0) null else .{
+                    .size = .{ .width = 0, .height = @intCast(20 + index) },
+                    .output = output,
+                } },
+            });
+        }
+    }
+
+    pub fn change(_: *Many, context: *Context) void {
+        context.ask_window_in(.of(2), .{ .size = .{ .width = 60, .height = 70 } });
+        context.ask_window_in(.of(3), .{ .layer = .{ .size = .{ .width = 9, .height = 8 } } });
+    }
+
+    pub fn describe(_: *const Many, context: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .direction = .column, .grow = 1 } });
+        for ([_]core.Handler{ context.on(.open), context.on(.change) }) |handler| {
+            try builder.leaf(.{
+                .style = .{ .width = .{ .points = 50 }, .height = .{ .points = 50 } },
+                .on_click = handler,
+            });
+        }
+        builder.close();
+    }
+};
+
+test "windows: an app opens sixteen, and any of them may be a panel" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{ .of(Many, 1), .of(Spot, Many.count - 1) },
+        .limits = .{ .nodes = 8, .keys = 4 },
+        .fonts = null,
+        .windows = Many.count,
+    });
+    defer ui.deinit(allocator);
+    var others: [Many.count - 1]core.Entity(Spot) = undefined;
+    for (&others) |*other| other.* = try ui.store.create(Spot, .{});
+    ui.show(try ui.store.create(Many, .{ .state = .{ .others = others } }));
+    var app: HeadlessApp = try .init(allocator, .{
+        .windows = Many.count,
+        .open_at_start = 0,
+        .primitives_max = 64,
+    });
+    defer app.deinit(allocator);
+    try app.run(ui.view(), &.{
+        .{ .time_ns = 1_000_000 },
+        .{ .time_ns = 2_000_000, .event = .{ .input = .{
+            .pointer_entered = .{ .x = 5, .y = 5 },
+        } } },
+        .{ .time_ns = 3_000_000, .event = .{ .input = .{ .button_pressed = .left } } },
+        .{ .time_ns = 4_000_000, .event = .{ .input = .{ .button_released = .left } } },
+        .{ .time_ns = 5_000_000 },
+        .{ .time_ns = 6_000_000 },
+    });
+    for (app.others, 1..) |other, index| {
+        const size = other.?.geometry.size;
+        try std.testing.expect(other.?.is_open);
+        const height: u32 = if (index % 2 == 0) 100 else @intCast(20 + index);
+        try expect_equal(height, size.height);
+        try expect_equal(if (index % 2 == 0) 100 else app.screen.width, size.width);
+        try std.testing.expect(ui.frame_of(.of(index)).scene.primitives.len > 0);
+        try expect_equal(true, ui.windows[index].now.is_shown);
+    }
+
+    // The second box, under the first one.
+    try app.run(ui.view(), &.{
+        .{ .time_ns = 11_000_000 },
+        .{ .time_ns = 12_000_000, .event = .{ .input = .{
+            .pointer_entered = .{ .x = 5, .y = 55 },
+        } } },
+        .{ .time_ns = 13_000_000, .event = .{ .input = .{ .button_pressed = .left } } },
+        .{ .time_ns = 14_000_000, .event = .{ .input = .{ .button_released = .left } } },
+        .{ .time_ns = 15_000_000 },
+        .{ .time_ns = 16_000_000 },
+    });
+    const wanted: [2]platform.Size = .{
+        .{ .width = 60, .height = 70 }, .{ .width = 9, .height = 8 },
+    };
+    for (wanted, [_]WindowIndex{ .of(2), .of(3) }) |size, window| {
+        try expect_equal(size, app.others[window.index() - 1].?.geometry.size);
+        const seen = ui.windows[window.index()].now.state.size;
+        try expect_equal([2]f32{ @floatFromInt(size.width), @floatFromInt(size.height) }, seen);
+    }
+}

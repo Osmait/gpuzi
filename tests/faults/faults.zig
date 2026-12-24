@@ -1559,3 +1559,145 @@ test "faults: the system hears of small pages, and of the memory that a long des
 test {
     _ = @import("calls.zig");
 }
+
+const last_window: gpuzi.WindowIndex = .of(platform.windows_max - 1);
+const panel: stdx.Layer = .{
+    .edge = .bottom,
+    .size = .{ .width = 40, .height = 8 },
+    .reserved = 8,
+    .depth = .bottom,
+    .output = fake_wayland.output_name,
+};
+
+/// A window of the usual ones, and a panel that lets the clicks through as the last one.
+fn open_panel(window: *platform.Window, queue: *platform.EventQueue) !void {
+    try window.init(queue, .{
+        .title = "editor",
+        .app_id = "dev.gpuzi.editor",
+        .size = .{ .width = 90, .height = 90 },
+    });
+    errdefer window.deinit();
+    fake_wayland.compositor.configures = true;
+    try window.open(last_window, .{
+        .title = "panel",
+        .app_id = "dev.gpuzi.editor",
+        .size = .{ .width = 40, .height = 8 },
+        .layer = panel,
+        .takes_input = false,
+    });
+}
+
+fn run_panel(allocator: std.mem.Allocator) anyerror!void {
+    var queue: platform.EventQueue = try .init(allocator, 512);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try open_panel(&window, &queue);
+    window.close_window(last_window);
+    window.deinit();
+}
+
+test "faults: every call of a panel beside a window may fail" {
+    try fail_each_call(&run_panel, 20);
+}
+
+/// Whether the pointer can be in this window after its next commit.
+fn hears_pointer(window: *platform.Window, which: gpuzi.WindowIndex) bool {
+    const surface = window.handles_of(which).surface;
+    const proxy: *fake_wayland.Proxy = @ptrCast(@alignCast(surface));
+    return proxy.next_takes_input;
+}
+
+test "faults: any window may be a panel, which changes its place while it is open" {
+    start_again();
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try open_panel(&window, &queue);
+    {
+        defer window.deinit();
+        const asked = &fake_wayland.compositor.layer;
+        // The numbers are those of the protocol: the bottom one, and the edge at the bottom.
+        try std.testing.expectEqual(1, asked.depth);
+        try std.testing.expectEqual(2, asked.anchor);
+        try std.testing.expectEqual(8, asked.reserved);
+        try std.testing.expect(asked.has_output);
+        try std.testing.expect(!hears_pointer(&window, last_window));
+        try std.testing.expect(hears_pointer(&window, .main));
+
+        window.control(last_window, .{ .layer = .{
+            .edge = .left,
+            .size = .{ .width = 30, .height = 0 },
+            .margin = .{ .top = 5 },
+            .reserved = null,
+            .depth = .overlay,
+            .keyboard = .exclusive,
+        } });
+        const changed: fake_wayland.LayerAsked = .{
+            .depth = 3,
+            .has_output = true,
+            .width = 30,
+            .anchor = 1 | 2 | 4,
+            .reserved = -1,
+            .margin_top = 5,
+            .keyboard = 1,
+            .acknowledged = asked.acknowledged,
+        };
+        try std.testing.expectEqual(changed, asked.*);
+        window.control(last_window, .{ .size = .{ .width = 50, .height = 60 } });
+        try std.testing.expectEqual(.{ 50, 60 }, .{ asked.width, asked.height });
+        // It is no window, and a window is no part of the desktop.
+        window.control(last_window, .{ .maximize = true });
+        window.control(.main, .{ .layer = panel });
+        try std.testing.expectEqual(.{ 50, 60 }, .{ asked.width, asked.height });
+    }
+    try expect_clean();
+}
+
+test "faults: an app gives its window another size, and lets the clicks through" {
+    start_again();
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "note",
+        .app_id = "dev.gpuzi.note",
+        .size = .{ .width = 90, .height = 90 },
+    });
+    {
+        defer window.deinit();
+        try std.testing.expect(try is_told_size(&window));
+        window.control(.main, .{ .size = .{ .width = 70, .height = 50 } });
+        const size: platform.Size = .{ .width = 70, .height = 50 };
+        try std.testing.expectEqual(size, window.geometry().size);
+        const told = queue.pop().?.event.geometry;
+        try std.testing.expectEqual(size, told.size);
+        // The same again is no news, and what no window can measure is brought to what one can.
+        window.control(.main, .{ .size = size });
+        try std.testing.expectEqual(null, queue.pop());
+        window.control(.main, .{ .size = .{ .width = 0, .height = 1 << 30 } });
+        const least: platform.Size = .{ .width = 1, .height = side_max };
+        try std.testing.expectEqual(least, window.geometry().size);
+
+        // The desktop that says of every window that it is tiled is asked, and it answers.
+        try window.prepare_commit(.main, least);
+        window.commit(.main);
+        fake_wayland.say_tiled(80, 80);
+        while (queue.pop()) |_| {}
+        const compositor = &fake_wayland.compositor;
+        compositor.seen_limits = null;
+        window.control(.main, .{ .size = size });
+        const both = [2]u32{ size.width, size.height };
+        try std.testing.expectEqual([2][2]u32{ both, both }, compositor.seen_limits);
+        try std.testing.expectEqual([2]u32{ 0, 0 }, compositor.least);
+        try std.testing.expectEqual([2]u32{ 0, 0 }, compositor.most);
+        try std.testing.expectEqual(80, window.geometry().size.width);
+
+        for ([_]bool{ false, true }) |takes_input| {
+            window.control(.main, .{ .takes_input = takes_input });
+            try std.testing.expectEqual(takes_input, hears_pointer(&window, .main));
+        }
+    }
+    try expect_clean();
+}

@@ -47,10 +47,20 @@ pub const WindowAsked = struct {
     title_bar: stdx.TitleBarBy = .desktop,
     /// In units of the app. Zero for no limit. A dialog has one size only.
     size_min: stdx.Size = .{ .width = 0, .height = 0 },
+    /// Whether it hears the pointer, as `WindowCommand.takes_input`.
+    takes_input: bool = true,
+    linux: Linux = .{},
+
+    /// Only there.
+    pub const Linux = struct {
+        /// It is a part of the desktop, such as a panel, and has the size that this says. Where a
+        /// desktop has none it does not open, and `hear_closed` is told.
+        layer: ?stdx.Layer = null,
+    };
 };
 
-/// Each window may open and close in the same turn, and four is the most an app has.
-const window_wishes_max = 8;
+/// Each window may open and close in the same turn, and sixteen is the most an app has.
+const window_wishes_max = 32;
 
 /// What the app asked of its windows since the last time somebody looked.
 pub const WindowWish = union(enum) {
@@ -922,6 +932,8 @@ pub const Store = struct {
     window_wishes: [window_wishes_max]WindowWish = undefined,
     /// What the wishes say of a title, which may be gone when they are looked at.
     wish_titles: [window_wishes_max]stdx.WindowTitle = undefined,
+    /// The same for the name of a screen.
+    wish_outputs: [window_wishes_max]stdx.ShortName = undefined,
     window_wish_count: u8 = 0,
     /// Null where there is nothing to copy to, and then nothing is copied.
     clipboard: ?ClipboardAccess = null,
@@ -1181,6 +1193,7 @@ pub const Store = struct {
     fn wish_window(store: *Store, wish: WindowWish) void {
         assert(store.window_wish_count < window_wishes_max);
         const title = &store.wish_titles[store.window_wish_count];
+        const output = &store.wish_outputs[store.window_wish_count];
         const kept = &store.window_wishes[store.window_wish_count];
         store.window_wish_count += 1;
         kept.* = wish;
@@ -1188,6 +1201,9 @@ pub const Store = struct {
             .open => |*open| {
                 title.* = .of(open.asked.title);
                 open.asked.title = title.slice();
+                const layer = if (open.asked.linux.layer) |*some| some else return;
+                output.* = .of(layer.output orelse return);
+                layer.output = output.slice();
             },
             .command => |*command| if (command.what == .title) {
                 title.* = .of(command.what.title);

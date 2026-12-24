@@ -939,6 +939,6 @@ test "images: one that has more pieces than the atlas is told once, and one that
         const pieces: usize = if (is_full) 13 * 10 else 8 * 6;
         try expect_equal(is_full, app.shown().len < pieces);
         try std.testing.expect(app.shown().len >= 48);
-        try expect_equal(is_full, ui.windows[0].?.now.was_atlas_full);
+        try expect_equal(is_full, ui.windows[0].now.was_atlas_full);
     }
 }

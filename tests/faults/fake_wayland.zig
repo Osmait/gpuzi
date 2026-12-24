@@ -85,6 +85,11 @@ pub const Compositor = struct {
     closes_at_once: bool = false,
     /// What the app asked for its layer: the four numbers of the requests that matter.
     layer: LayerAsked = .{},
+    /// The smallest and the largest size that the window asked for, and what they were at the first
+    /// commit since a test took that away.
+    least: [2]u32 = .{ 0, 0 },
+    most: [2]u32 = .{ 0, 0 },
+    seen_limits: ?[2][2]u32 = null,
     /// Width and height of the last image that was shown, and of the part of it to show.
     image: ?[2]u32 = null,
     part: ?[2]u32 = null,
@@ -112,6 +117,7 @@ pub const LayerAsked = struct {
     height: u32 = 0,
     anchor: u32 = 0,
     reserved: i32 = 0,
+    margin_top: u32 = 0,
     keyboard: u32 = 0,
     acknowledged: u32 = 0,
 };
@@ -136,6 +142,9 @@ pub fn show(surface: ?*anyopaque, size: [2]u32) void {
 /// Of the window.
 fn commit() void {
     check_part();
+    if (compositor.seen_limits == null) {
+        compositor.seen_limits = .{ compositor.least, compositor.most };
+    }
     if (compositor.commit_count == 0) compositor.configures = true;
     compositor.commit_count += 1;
     compositor.rounds = 0;
@@ -208,7 +217,7 @@ fn deliver() void {
     }
     if (compositor.configures) {
         if (find("xdg_surface")) |surface| configure(surface);
-        if (find("zwlr_layer_surface_v1")) |surface| configure_layer(surface);
+        configure_layers();
     }
     if (find("wl_output")) |output| send(output, 4, &.{.{ .pointer = output_name }});
     if (compositor.commit_count == commits_before_scale) {
@@ -297,6 +306,13 @@ fn announce(registry: *Proxy) void {
     }
 }
 
+fn configure_layers() void {
+    for (compositor.proxies[0..compositor.used]) |*proxy| {
+        if (!proxy.alive or proxy.dispatcher == null) continue;
+        if (std.mem.eql(u8, proxy.name, "zwlr_layer_surface_v1")) configure_layer(proxy);
+    }
+}
+
 /// Numbers without a sign, so the hostile ones are larger than for a window.
 fn configure_layer(surface: *Proxy) void {
     compositor.configures = false;
@@ -314,10 +330,22 @@ fn note_layer(opcode: u32, arguments: [*]const Argument) void {
         },
         1 => asked.anchor = arguments[0].number,
         2 => asked.reserved = @bitCast(arguments[0].number),
+        3 => asked.margin_top = arguments[0].number,
         4 => asked.keyboard = arguments[0].number,
         6 => asked.acknowledged = arguments[0].number,
+        8 => asked.depth = arguments[0].number,
         else => {},
     }
+}
+
+/// As Hyprland does with every window, also with the ones that float.
+pub fn say_tiled(width: u32, height: u32) void {
+    const states = [_]u32{ 1, 5, 6, 7, 8 };
+    const list: [3]u64 = .{ @sizeOf(@TypeOf(states)), 0, @intFromPtr(&states) };
+    const toplevel = find("xdg_toplevel").?;
+    const told: Argument = .{ .pointer = &list };
+    send(toplevel, 0, &.{ .{ .number = width }, .{ .number = height }, told });
+    send(find("xdg_surface").?, 0, &.{.{ .number = 9 }});
 }
 
 fn configure(surface: *Proxy) void {
@@ -437,6 +465,10 @@ export fn wl_proxy_marshal_array_flags(
         const part = .{ arguments.?[2].number >> 8, arguments.?[3].number >> 8 };
         const surface = proxy.surface.?;
         if (surface.is_of_popup) surface.part = part else compositor.part = part;
+    }
+    if (std.mem.eql(u8, proxy.name, "xdg_toplevel") and (opcode == 7 or opcode == 8)) {
+        const size = .{ arguments.?[0].number, arguments.?[1].number };
+        if (opcode == 7) compositor.most = size else compositor.least = size;
     }
     const move = 5;
     const resize = 6;

@@ -133,7 +133,7 @@ the queue (ADR 0039). When no view asks, the window sleeps.
 
 ## Several windows, and what floats
 
-An app has up to four windows with one connection, one GPU and one `Store`. Each has its `Frame`, its images and
+An app has up to 16 windows with one connection, one GPU and one `Store`. Each has its `Frame`, its images and
 its atlases (ADR 0041). A menu or a list that opens is an element that floats. The compositor shows it in a popup,
 which may leave the window (ADR 0038).
 

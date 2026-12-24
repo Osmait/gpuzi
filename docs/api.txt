@@ -171,10 +171,15 @@ gpuzi.WindowAsked: struct
   is_dialog: bool
   title_bar: TitleBarBy
   size_min: Size
+  takes_input: bool
+  linux: WindowAsked.Linux
 
 gpuzi.WindowCommand: union
   title: [:0]const u8
+  size: Size
   size_min: Size
+  takes_input: bool
+  layer: linux.Layer
   minimize: void
   maximize: bool
   full_screen: bool
@@ -1626,7 +1631,7 @@ gpuzi.low.View: struct
   start: ?*const fn (*anyopaque, low.Clipboard) void
   outcome: ?*const fn (*anyopaque, WindowIndex, low.Outcome) low.Reaction
   is_private: ?*const fn (*anyopaque) bool
-  changed: ?*const fn (*anyopaque) u8
+  changed: ?*const fn (*anyopaque) u16
   closed: ?*const fn (*anyopaque, WindowIndex) low.Reaction
   asks_to_close: ?*const fn (*anyopaque, WindowIndex) ?low.Reaction
   windows: ?*const fn (*anyopaque, low.Opener) void
@@ -1669,6 +1674,8 @@ gpuzi.low.WindowOptions: struct
   dialog: bool
   title_bar: TitleBarBy
   size_min: Size
+  takes_input: bool
+  layer: ?linux.Layer
   background: ?Color
   backdrop: ?Backdrop
 
@@ -1829,6 +1836,7 @@ gpuzi.App.Options: struct
   size: Size
   title_bar: TitleBarBy
   size_min: Size
+  takes_input: bool
   background: Color
   backdrop: Backdrop
   smoothing: Smoothing
@@ -1884,6 +1892,9 @@ gpuzi.Ui.Options: struct
   windows: u8
   inspector: ?InspectorOptions
   reload: ?ReloadOptions
+
+gpuzi.WindowAsked.Linux: struct
+  layer: ?linux.Layer
 
 gpuzi.AppMenuItem.action: struct
   title: [:0]const u8

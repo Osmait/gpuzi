@@ -418,6 +418,60 @@ desktop says: a color in its bar, or an icon that jumps.
 `context.ask_window(.{ .stay_awake = true })` keeps the screen from going dark while nobody touches anything,
 for a video or a page that is read from far away. Say `false` when it is over. It ends with the window too.
 
+## Several windows
+
+An app has up to 16 windows, and says how many in `Ui.Options.windows`. It opens each one with a view, from a
+handler. On Linux any of them may be a part of the desktop, as a bar is:
+
+<!-- from examples/guide/windows.zig -->
+```zig
+/// A part of the desktop, where Linux has them.
+pub fn open_panel(page: *Page, context: *Context) void {
+    if (page.state.is_open) return;
+    page.state.is_open = true;
+    context.open_window(panel_window, page.state.sign, .{
+        .title = "Panel",
+        .size = .{ .width = 400, .height = 40 },
+        .linux = .{ .layer = panel(40) },
+    });
+}
+```
+
+`context.ask_window_in` asks something of another window, and `context.ask_window` of the one of the view. A
+panel may change its place, its size and what it reserves while it is open:
+
+<!-- from examples/guide/windows.zig -->
+```zig
+/// Its place, how much it takes from the windows, and all that a layer says.
+pub fn change_panel(page: *Page, context: *Context) void {
+    if (!page.state.is_open) return;
+    page.state.is_tall = !page.state.is_tall;
+    const height: u32 = if (page.state.is_tall) 80 else 40;
+    context.ask_window_in(panel_window, .{ .layer = panel(height) });
+}
+```
+
+`.size` gives a window another size. The desktop decides instead while it is maximized or in full screen.
+
+What has `takes_input = false` is only to look at, and the clicks go to what is behind. Hyprland does so with
+panels only: a window of the usual ones takes them there anyway.
+
+<!-- from examples/guide/windows.zig -->
+```zig
+/// The clicks on it go to what is behind.
+pub fn open_sign(page: *Page, context: *Context) void {
+    const size: gpuzi.Size = .{ .width = 240, .height = 80 };
+    const over_all: gpuzi.linux.Layer = .{ .depth = .overlay, .size = size };
+    context.open_window(sign_window, page.state.sign, .{
+        .title = "Sign",
+        .size = size,
+        .title_bar = .app,
+        .takes_input = false,
+        .linux = .{ .layer = if (builtin.os.tag == .linux) over_all else null },
+    });
+}
+```
+
 ## For who does not see it
 
 Every app can be read by a screen reader: Orca on Linux and VoiceOver on a Mac. The controls of gpuzi say by

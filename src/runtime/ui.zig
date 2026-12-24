@@ -51,7 +51,7 @@ const Chord = struct {
 pub const Ui = struct {
     store: core.Store,
     /// Those that `Options.windows` reserved. The first one is the app.
-    windows: [windows_max]?AppWindow,
+    windows: []AppWindow,
     /// Null in an app that writes nothing.
     fonts: ?*AppFonts,
     images: Images,
@@ -68,7 +68,7 @@ pub const Ui = struct {
     /// The window with the focus, as the last input said.
     focus_window: WindowIndex = .main,
     /// Which windows the last reaction changed, one bit each.
-    changed_windows: u8 = 0,
+    changed_windows: loop_zig.WindowSet = 0,
     /// What opens and closes the other windows, from whoever runs the app.
     opener: ?loop_zig.Opener = null,
     /// What the app hears besides its window. Its functions open and close the channels here.
@@ -175,9 +175,14 @@ pub const Ui = struct {
         assert(options.windows <= windows_max);
         var pages: platform.SmallPages = .{ .inner = allocator };
         const small = pages.allocator();
-        var windows: [windows_max]?AppWindow = @splat(null);
-        errdefer for (&windows) |*window| if (window.*) |*some| some.deinit(allocator);
-        for (windows[0..options.windows]) |*window| window.* = try .init(small, limits);
+        const windows = try allocator.alloc(AppWindow, options.windows);
+        errdefer allocator.free(windows);
+        var windows_ready: usize = 0;
+        errdefer for (windows[0..windows_ready]) |*window| window.deinit(allocator);
+        for (windows) |*window| {
+            window.* = try .init(small, limits);
+            windows_ready += 1;
+        }
         const reload = wanted_reload(&options);
         var sources = try create_sources(allocator, &options, reload != null);
         errdefer sources.deinit(allocator);
@@ -188,8 +193,8 @@ pub const Ui = struct {
         var reader: ?ScreenReader = if (sources.voice != null) try .init(allocator) else null;
         errdefer if (reader) |*some| some.deinit(allocator);
         const fonts = if (options.fonts) |wanted| try create_fonts(allocator, wanted) else null;
-        if (fonts) |some| for (&windows) |*window| if (window.*) |*made| {
-            made.frame.text_maker = some.text_maker();
+        if (fonts) |some| for (windows) |*window| {
+            window.frame.text_maker = some.text_maker();
         };
         errdefer if (fonts) |some| {
             some.deinit(allocator);
@@ -249,7 +254,8 @@ pub const Ui = struct {
     pub fn deinit(ui: *Ui, allocator: std.mem.Allocator) void {
         if (ui.inspector) |inspector| inspector.destroy(allocator, &ui.store);
         if (ui.reload) |*reload| reload.deinit(&ui.sources.channels);
-        for (&ui.windows) |*window| if (window.*) |*some| some.deinit(allocator);
+        for (ui.windows) |*some| some.deinit(allocator);
+        allocator.free(ui.windows);
         ui.images.deinit(allocator);
         ui.drawings.deinit(allocator);
         if (ui.reader) |*reader| reader.deinit(allocator);
@@ -275,8 +281,8 @@ pub const Ui = struct {
 
     /// One that `Options.windows` reserved.
     fn window_at(ui: *Ui, window: WindowIndex) *AppWindow {
-        assert(window.index() < windows_max);
-        return if (ui.windows[window.index()]) |*some| some else unreachable;
+        assert(window.index() < ui.windows.len);
+        return &ui.windows[window.index()];
     }
 
     pub fn frame_of(ui: *Ui, window: WindowIndex) *core.Frame {
@@ -316,14 +322,14 @@ pub const Ui = struct {
     /// when none does yet, as for a list that just opened there: it keeps the wish until it does.
     fn window_showing(ui: *Ui, view_handle: stdx.Handle) WindowIndex {
         if (ui.shows(ui.at, view_handle)) return ui.at;
-        for (0..windows_max) |window| {
+        for (0..ui.windows.len) |window| {
             if (ui.shows(.of(window), view_handle)) return .of(window);
         }
         return ui.at;
     }
 
     fn shows(ui: *Ui, window: WindowIndex, view_handle: stdx.Handle) bool {
-        const some = if (ui.windows[window.index()]) |*reserved| reserved else return false;
+        const some = ui.window_at(window);
         return some.now.is_shown and some.frame.tree.find_shown(view_handle) != null;
     }
 
@@ -465,15 +471,13 @@ pub const Ui = struct {
 
     /// The inspector paints over what the first window has.
     fn primitives_max(ui: *const Ui) u32 {
-        var count = ui.windows[0].?.frame.scene.primitives.len;
+        var count = ui.windows[0].frame.scene.primitives.len;
         if (ui.inspector) |inspector| count += inspector.frame.scene.primitives.len;
         return @intCast(count);
     }
 
     fn window_count(ui: *const Ui) u8 {
-        var count: u8 = 0;
-        for (&ui.windows) |*window| count += @intFromBool(window.* != null);
-        return count;
+        return @intCast(ui.windows.len);
     }
 
     fn take_opener(context: *anyopaque, opener: loop_zig.Opener) void {
@@ -509,7 +513,8 @@ pub const Ui = struct {
     /// frame that nobody sees, and the next one shows it.
     fn see(context: *anyopaque, window: WindowIndex) ?Seen {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        const seen = if (ui.windows[window.index()]) |*some| some else return null;
+        if (window.index() >= ui.windows.len) return null;
+        const seen = ui.window_at(window);
         if (!seen.now.is_shown) return null;
         const frame = &seen.frame;
         if (frame.root == null or frame.tree.root == layout.none) return null;
@@ -595,6 +600,8 @@ pub const Ui = struct {
                     .dialog = asked.is_dialog,
                     .title_bar = asked.title_bar,
                     .size_min = asked.size_min,
+                    .takes_input = asked.takes_input,
+                    .layer = asked.linux.layer,
                 };
                 opener.open(opener.context, window, options) catch |failure| {
                     stdx.log.warn("window {d} did not open: {t}", .{ window, failure });
@@ -628,7 +635,7 @@ pub const Ui = struct {
         opener.control(opener.context, window, command);
     }
 
-    fn changed(context: *anyopaque) u8 {
+    fn changed(context: *anyopaque) loop_zig.WindowSet {
         const ui: *const Ui = @ptrCast(@alignCast(context));
         return ui.changed_windows;
     }
@@ -923,7 +930,7 @@ pub const Ui = struct {
                 }
             },
         }
-        ui.changed_windows = @as(u8, 1) << @intCast(event.window.index());
+        ui.changed_windows = loop_zig.bit(event.window);
         return .changed;
     }
 
@@ -962,15 +969,15 @@ pub const Ui = struct {
     }
 
     fn take_marks(ui: *Ui) void {
-        for (&ui.windows) |*window| if (window.*) |*some| {
+        for (ui.windows) |*some| {
             const current = some.frame.focus.current;
             if (std.meta.eql(some.now.focus, current)) continue;
             some.now.focus = current;
             ui.store.wake_focus_readers();
-        };
+        }
         var views = ui.store.dirty_views();
         while (views.next()) |marked| {
-            for (&ui.windows) |*window| if (window.*) |*some| some.frame.mark(marked);
+            for (ui.windows) |*some| some.frame.mark(marked);
             // Also when it is not open: whoever opens it will ask for its content anyway.
             const was_marked = ui.store.take_dirty(marked);
             assert(was_marked);
@@ -1030,9 +1037,7 @@ pub const Ui = struct {
         ui.turn_to(.main);
         ui.aim(null);
         ui.window_at(.main).leave_screen();
-        for (1..windows_max) |window| {
-            if (ui.windows[window] != null) ui.forget_window(.of(window));
-        }
+        for (1..ui.windows.len) |window| ui.forget_window(.of(window));
     }
 
     fn size_of(context: *anyopaque, id: core.ElementId) ?[2]f32 {
@@ -1388,9 +1393,8 @@ pub const Ui = struct {
         }
         ui.take_marks();
         ui.changed_windows = 0;
-        for (&ui.windows, 0..) |*reserved, window| {
-            const some = if (reserved.*) |*some| some else continue;
-            if (some.frame.has_changed) ui.changed_windows |= @as(u8, 1) << @intCast(window);
+        for (ui.windows, 0..) |*some, window| {
+            if (some.frame.has_changed) ui.changed_windows |= loop_zig.bit(.of(window));
         }
         return if (ui.changed_windows != 0) .changed else .same;
     }
@@ -1402,7 +1406,7 @@ pub const Ui = struct {
             stdx.log.warn(format, .{name});
         }
         if (ui.inspector) |inspector| inspector.remember(&ui.store);
-        for (&ui.windows) |*window| if (window.*) |*some| ui.tell_hover(&some.frame);
+        for (ui.windows) |*some| ui.tell_hover(&some.frame);
         if (ui.shortcuts_shown != ui.store.shortcuts_change) ui.show_menus();
         if (ui.store.take_focus_wish()) |id| ui.frame_showing(id.view).ask_focus(id);
         for (ui.store.take_reveals().items()) |wish|
@@ -1414,9 +1418,9 @@ pub const Ui = struct {
     fn has_unheard(ui: *const Ui) bool {
         if (ui.is_stopped()) return false;
         if (ui.is_aim_lost) return true;
-        for (&ui.windows) |*window| if (window.*) |*some| {
+        for (ui.windows) |*some| {
             if (some.is_unheard) return true;
-        };
+        }
         return false;
     }
 
@@ -1424,11 +1428,11 @@ pub const Ui = struct {
     fn tell_closed(ui: *Ui) void {
         if (ui.is_stopped()) return;
         ui.lose_aim();
-        for (&ui.windows) |*window| if (window.*) |*some| {
+        for (ui.windows) |*some| {
             if (!some.is_unheard) continue;
             some.is_unheard = false;
             _ = ui.store.dispatch(some.on_closed orelse continue);
-        };
+        }
     }
 
     fn tell_hover(ui: *Ui, frame: *core.Frame) void {
@@ -1470,10 +1474,10 @@ pub const Ui = struct {
         const ui: *const Ui = @ptrCast(@alignCast(context));
         var first = if (ui.is_stopped()) null else ui.store.timers.deadline();
         if (ui.chord) |chord| first = @min(first orelse chord.due_ns, chord.due_ns);
-        for (&ui.windows) |*window| if (window.*) |*some| {
+        for (ui.windows) |*some| {
             const due_ns = some.now.images_due_ns orelse continue;
             first = @min(first orelse due_ns, due_ns);
-        };
+        }
         return first;
     }
 
@@ -1490,12 +1494,12 @@ pub const Ui = struct {
         };
         var reaction: Reaction = if (has_run) ui.look() else .same;
         if (reaction == .same) ui.changed_windows = 0;
-        for (&ui.windows, 0..) |*reserved, window| {
-            const due = if (reserved.*) |*some| &some.now.images_due_ns else continue;
+        for (ui.windows, 0..) |*some, window| {
+            const due = &some.now.images_due_ns;
             if (due.* == null or due.*.? > time_ns) continue;
             // Painting it says when the next one is. If nobody does, it is not seen.
             due.* = null;
-            ui.changed_windows |= @as(u8, 1) << @intCast(window);
+            ui.changed_windows |= loop_zig.bit(.of(window));
             reaction = .changed;
         }
         return reaction;
@@ -1529,9 +1533,9 @@ pub const Ui = struct {
         if (ui.active == active) return;
         ui.active = active;
         ui.is_news();
-        for (&ui.windows, 0..) |*reserved, index| if (reserved.*) |*window| {
+        for (ui.windows, 0..) |*window, index| {
             window.now.state.is_active = active == WindowIndex.of(index);
-        };
+        }
         ui.store.wake_window_readers();
     }
 
@@ -1558,8 +1562,7 @@ pub const Ui = struct {
             },
             .scrolled, .pinched => ui.lost_pointers.unset(event.window.index()),
             // What was lost may be that it left another window, or that a button went up there.
-            .reset => return for (&ui.windows, 0..) |*reserved, index| {
-                const window = if (reserved.*) |*window| window else continue;
+            .reset => return for (ui.windows, 0..) |*window, index| {
                 window.frame.hover(ui.pointer_in(.of(index), state));
                 window.frame.hold(false);
             },

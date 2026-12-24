@@ -101,8 +101,8 @@ pub const Asked = struct {
     pub const What = enum(u8) { click, focus, caret, select, value };
 };
 
-/// How many windows an app may have (ADR 0041).
-pub const windows_max = 4;
+/// How many windows an app may have (ADR 0124).
+pub const windows_max = 16;
 
 pub const Entry = struct {
     /// Never before the one of the previous entry.

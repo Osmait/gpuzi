@@ -217,6 +217,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open the menus of the guide",
     },
     .{
+        .name = "windows",
+        .file = "windows.zig",
+        .help = "Open a window of the guide that opens others",
+    },
+    .{
         .name = "pictures",
         .file = "pictures.zig",
         .help = "Open the pictures of the guide: -- PHOTO",

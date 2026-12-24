@@ -31,6 +31,7 @@ pub const Handle = @import("pool.zig").Handle;
 pub const Dragging = @import("desktop.zig").Dragging;
 pub const DropKind = @import("desktop.zig").DropKind;
 pub const DropKinds = @import("desktop.zig").DropKinds;
+pub const Layer = @import("layer.zig").Layer;
 pub const Letters = @import("letters.zig").Letters;
 /// So that an app can tell what gpuzi says from what it says itself, and choose how much of it.
 pub const log = @import("std").log.scoped(.gpuzi);
@@ -78,6 +79,7 @@ test {
     _ = @import("bounded_heap.zig");
     _ = @import("composed.zig");
     _ = @import("free_list.zig");
+    _ = @import("layer.zig");
     _ = @import("letters.zig");
     _ = @import("desktop.zig");
     _ = @import("objc.zig");

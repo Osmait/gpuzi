@@ -15,7 +15,16 @@ pub const Person = struct {
 
     /// The interface must not move from here on.
     pub fn init(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !Person {
-        var person: Person = .{ .gpa = gpa, .ui = ui, .app = try .init(gpa, .{}) };
+        return .init_with(gpa, ui, .{});
+    }
+
+    /// In another window than the usual one, or in several.
+    pub fn init_with(
+        gpa: std.mem.Allocator,
+        ui: *gpuzi.Ui,
+        options: gpuzi.testing.HeadlessApp.Options,
+    ) !Person {
+        var person: Person = .{ .gpa = gpa, .ui = ui, .app = try .init(gpa, options) };
         errdefer person.app.deinit(gpa);
         try person.does(&.{});
         return person;

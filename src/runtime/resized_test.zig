@@ -107,7 +107,7 @@ test "resized: a photo that was whole covers its box while the window changes si
             try expect_equal(whole, try covered(app.shown(), width * scale, height));
         }
         try std.testing.expect(is_sharp(app.shown()));
-        try std.testing.expect(!ui.windows[0].?.now.was_atlas_full);
+        try std.testing.expect(!ui.windows[0].now.was_atlas_full);
     };
 }
 

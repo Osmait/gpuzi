@@ -11,7 +11,7 @@ const EventQueue = @import("../event.zig").EventQueue;
 const Geometry = @import("../event.zig").Geometry;
 const Id = objc.Id;
 const InputMethod = @import("input_method.zig").InputMethod;
-const Layer = @import("../layer.zig").Layer;
+const Layer = stdx.Layer;
 const MacClipboard = @import("clipboard.zig").MacClipboard;
 const MacDrag = @import("drag.zig").MacDrag;
 const MacMenus = @import("app_menu.zig").MacMenus;
@@ -105,6 +105,7 @@ pub const MacWindow = struct {
         layer: ?Layer = null,
         title_bar: stdx.TitleBarBy = .desktop,
         size_min: Size = .{ .width = 0, .height = 0 },
+        takes_input: bool = true,
         backdrop: stdx.Backdrop = .solid,
         mac: stdx.MacOptions = .{},
     };
@@ -116,6 +117,9 @@ pub const MacWindow = struct {
         dialog: bool = false,
         title_bar: stdx.TitleBarBy = .desktop,
         size_min: Size = .{ .width = 0, .height = 0 },
+        takes_input: bool = true,
+        /// There is none on a Mac.
+        layer: ?Layer = null,
         backdrop: stdx.Backdrop = .solid,
     };
 
@@ -163,12 +167,14 @@ pub const MacWindow = struct {
             .size = options.size,
             .title_bar = options.title_bar,
             .size_min = options.size_min,
+            .takes_input = options.takes_input,
             .backdrop = options.backdrop,
         });
     }
 
     pub fn open(window: *MacWindow, which: WindowIndex, options: WindowOptions) !void {
         assert(window.surfaces[which.index()] == null);
+        if (options.layer != null) return error.LayerShellMissing;
         const pool: objc.Pool = .start();
         defer pool.end();
         window.surfaces[which.index()] = @as(Surface, undefined);

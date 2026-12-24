@@ -116,6 +116,8 @@ const AppOptions = struct {
     title_bar: stdx.TitleBarBy = .desktop,
     /// The user cannot make it smaller. Zero for no limit.
     size_min: platform.Size = .{ .width = 0, .height = 0 },
+    /// Whether the first window hears the pointer. Without it the clicks go to what is behind.
+    takes_input: bool = true,
     /// Under all that the app paints. Its alpha only counts with a `backdrop` that is not solid.
     background: scene.Color = .{ .red = 24, .green = 24, .blue = 37 },
     /// Whether the desktop is seen through the windows.
@@ -181,7 +183,7 @@ pub const App = struct {
     loop: Loop(platform.Window, gpu.Window),
     complaints: ?*u32,
     /// The windows after the first one, reserved in `init`.
-    others: [windows_max - 1]?Other = @splat(null),
+    others: []?Other = &.{},
     app_id: [*:0]const u8,
     title: [*:0]const u8,
     background: scene.Color,
@@ -215,7 +217,7 @@ pub const App = struct {
         assert(view.window_count <= windows_max);
         app.memory = .{ .parent = allocator };
         app.complaints = options.vulkan.complaints;
-        app.others = @splat(null);
+        app.others = &.{};
         app.app_id = options.app_id;
         app.title = options.title;
         app.background = options.background;
@@ -230,7 +232,9 @@ pub const App = struct {
         errdefer app.deinit_queue();
         app.queue.want(.{ .windows = view.window_count });
         errdefer app.deinit_others();
-        for (app.others[0 .. view.window_count - 1]) |*other| {
+        app.others = try app.memory.allocator().alloc(?Other, view.window_count - 1);
+        @memset(app.others, null);
+        for (app.others) |*other| {
             other.* = try reserve_other(app.memory.allocator(), &options, view.primitives_max);
         }
         app.content = try .init(app.memory.allocator(), view.primitives_max);
@@ -246,6 +250,7 @@ pub const App = struct {
             .app_id = options.app_id,
             .size = options.size,
             .layer = options.linux.layer,
+            .takes_input = options.takes_input,
             .title_bar = options.title_bar,
             .size_min = options.size_min,
             .backdrop = options.backdrop,
@@ -308,7 +313,7 @@ pub const App = struct {
     pub fn deinit(app: *App) void {
         app.memory.start_deinit();
         // Their surfaces outlive their targets.
-        for (&app.others, 1..) |*other, which| if (other.*) |*some| {
+        for (app.others, 1..) |*other, which| if (other.*) |*some| {
             if (some.target != null) release_window(app, .of(which));
         };
         app.deinit_others();
@@ -326,12 +331,14 @@ pub const App = struct {
 
     fn deinit_others(app: *App) void {
         const allocator = app.memory.allocator();
-        for (&app.others) |*other| if (other.*) |*some| {
+        for (app.others) |*other| if (other.*) |*some| {
             assert(some.target == null);
             if (some.glyphs) |*glyphs| glyphs.deinit(allocator);
             some.content.deinit(allocator);
             other.* = null;
         };
+        allocator.free(app.others);
+        app.others = &.{};
     }
 
     fn deinit_queue(app: *App) void {
@@ -383,7 +390,7 @@ pub const App = struct {
     /// Its surface, and a target with the room that was reserved for it.
     fn open_window(context: *anyopaque, which: WindowIndex, options: WindowOptions) OpenError!void {
         const app: *App = @ptrCast(@alignCast(context));
-        if (which == .main or which.index() >= windows_max) return error.OpenFailed;
+        if (which == .main or which.index() > app.others.len) return error.OpenFailed;
         const other = &(app.others[which.index() - 1] orelse return error.OpenFailed);
         const backdrop = options.backdrop orelse app.backdrop;
         if (other.target != null) return error.WindowOpen;
@@ -399,6 +406,8 @@ pub const App = struct {
             .dialog = options.dialog,
             .title_bar = options.title_bar,
             .size_min = options.size_min,
+            .takes_input = options.takes_input,
+            .layer = options.layer,
             .backdrop = backdrop,
         }) catch |failure| {
             stdx.log.warn("the desktop did not open window {d}: {t}", .{ which, failure });

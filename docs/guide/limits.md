@@ -25,7 +25,7 @@ const options: gpuzi.Ui.Options = .{
 ```
 
 Each one has a comment in [limits.zig](../../src/core/limits.zig) and in
-[runtime.zig](../../src/runtime/runtime.zig). Some cannot be changed: 64 timers, 4 windows, 4 channels, 64
+[runtime.zig](../../src/runtime/runtime.zig). Some cannot be changed: 64 timers, 16 windows, 4 channels, 64
 elements inside of each other in one view, 64 actions, 16 columns in a grid and 64 entries in a menu.
 
 To know how much your app uses, open the inspector with Ctrl+Shift+I and press M.

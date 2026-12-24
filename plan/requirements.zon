@@ -488,9 +488,12 @@
             "simulation.shortcuts.read_as_written",
             "test.runtime.shortcuts: an app changes them while it runs, also in the menus",
         } } },
-        .{ .id = "W2", .verification = .{ .pending = .{ .phase = 12, .checks = .{
-            "faults.windows_of_any_kind",
-        } } } },
+        .{ .id = "W2", .verification = .{ .automatic = .{
+            "test.faults.faults: every call of a panel beside a window may fail",
+            "test.faults.faults: any window may be a panel, which changes its place while it is open",
+            "test.faults.faults: an app gives its window another size, and lets the clicks through",
+            "test.runtime.windows: an app opens sixteen, and any of them may be a panel",
+        } } },
         .{ .id = "W3", .verification = .{ .pending = .{ .phase = 12, .checks = .{
             "images.other_kinds",
         } } } },

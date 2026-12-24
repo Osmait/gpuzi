@@ -642,7 +642,7 @@ test "ui: a window that closes leaves nothing for the next one, apart from who h
     ui.hear_closed(.of(1), heard.on(.flip));
     const view = ui.view();
     try draw_as(&ui, &app, .of(1), .{ .is_maximized = true, .has_own_edges = true });
-    const window = &ui.windows[1].?;
+    const window = &ui.windows[1];
     window.now.title = .of("Colors");
     window.now.images_due_ns = 5;
     window.now.leaves_out = true;
@@ -1161,7 +1161,7 @@ test "ui: the app hears that a window did not open, and one that is open keeps i
     view.windows.?(view.context, opening.opener());
     const state: platform.InputState = .{};
     const still: InputEvent = .{ .time_ns = 0, .input = .pointer_left, .state = &state };
-    const window = &ui.windows[1].?;
+    const window = &ui.windows[1];
 
     _ = ui.store.dispatch(door.on(.open));
     _ = view.input.?(view.context, still);
@@ -1219,8 +1219,8 @@ test "ui: a window of the app before is not on the screen of the next one" {
             .{ .time_ns = 2, .event = .{ .input = .focus_gained } },
             .{ .time_ns = 3 },
         });
-        try expect_equal(true, ui.windows[0].?.now.is_shown);
-        try expect_equal(open_count == 1, ui.windows[1].?.now.is_shown);
+        try expect_equal(true, ui.windows[0].now.is_shown);
+        try expect_equal(open_count == 1, ui.windows[1].now.is_shown);
         // It is described from the start for the next app, and the first one has the focus.
         try expect_equal(WindowIndex.main, ui.active.?);
     }

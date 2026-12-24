@@ -425,9 +425,9 @@ Drag and drop between apps waits for phase 9, with the portals.
 
 ### Phase 7: desktop
 
-- **Several windows [U9].** Up to four windows in one app, which share one connection and one store
-  (ADR 0041). Each one gets only its own input, a change reaches every window that shows it, and a
-  window at rest asks for no frame. Added on 2026-12-21, as the maintainer agreed.
+- **Several windows [U9].** Several windows in one app (up to four, and up to 16 since W2), which share one
+  connection and one store (ADR 0041). Each one gets only its own input, a change reaches every window that
+  shows it, and a window at rest asks for no frame. Added on 2026-12-21, as the maintainer agreed.
 
 ### Phase 8: features
 

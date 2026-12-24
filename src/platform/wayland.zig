@@ -10,7 +10,8 @@ const Event = @import("event.zig").Event;
 const EventQueue = @import("event.zig").EventQueue;
 const Surroundings = @import("surroundings.zig").Surroundings;
 const Geometry = @import("event.zig").Geometry;
-const Layer = @import("layer.zig").Layer;
+const Layer = stdx.Layer;
+const change_layer = @import("layer.zig").change;
 const Outputs = @import("outputs.zig").Outputs;
 const Patience = @import("sources.zig").Patience;
 const PollList = @import("poll_list.zig").PollList;
@@ -95,6 +96,8 @@ pub const WaylandWindow = struct {
         title_bar: stdx.TitleBarBy = .desktop,
         /// Zero for no limit.
         size_min: Size = .{ .width = 0, .height = 0 },
+        /// Whether it hears the pointer.
+        takes_input: bool = true,
         backdrop: stdx.Backdrop = .solid,
         /// Nothing of it is here.
         mac: stdx.MacOptions = .{},
@@ -109,6 +112,8 @@ pub const WaylandWindow = struct {
         dialog: bool = false,
         title_bar: stdx.TitleBarBy = .desktop,
         size_min: Size = .{ .width = 0, .height = 0 },
+        takes_input: bool = true,
+        layer: ?Layer = null,
         backdrop: stdx.Backdrop = .solid,
     };
 
@@ -146,6 +151,8 @@ pub const WaylandWindow = struct {
             .size = options.size,
             .title_bar = options.title_bar,
             .size_min = options.size_min,
+            .takes_input = options.takes_input,
+            .layer = options.layer,
             .backdrop = options.backdrop,
         });
         if (options.dialog) window.make_dialog(which, options.size);
@@ -413,13 +420,22 @@ pub const WaylandWindow = struct {
             return;
         }
         if (command == .stay_awake) return surface.stay_awake(command.stay_awake);
+        if (command == .takes_input) {
+            surface.take_input(command.takes_input) catch return;
+            return surface.commit_at_rest();
+        }
+        if (command == .size) return surface.resize(command.size);
+        if (command == .layer) {
+            change_layer(surface.layer_surface orelse return, command.layer);
+            return surface.commit_at_rest();
+        }
         if (command == .ring_bell) {
             if (window.bell) |bell| bell.ring(surface.surface);
             return;
         }
         const toplevel = surface.toplevel orelse return;
         switch (command) {
-            .close, .take_drop, .stay_awake, .ring_bell => unreachable,
+            .close, .take_drop, .stay_awake, .ring_bell, .takes_input, .size, .layer => unreachable,
             // Only a Mac has them.
             .edited, .system_scheme, .system_buttons, .show_symbols, .tab => {},
             // An app does not know how to come back from there, but the person does.
@@ -429,8 +445,7 @@ pub const WaylandWindow = struct {
                 // A dialog has the size that it opened with.
                 if (surface.is_fixed) return;
                 toplevel.setMinSize(whole(size.width), whole(size.height));
-                // It counts from the next commit, and a window at rest has none.
-                if (surface.has_committed) surface.surface.commit();
+                surface.commit_at_rest();
             },
             .minimize => toplevel.setMinimized(),
             .maximize => |is_on| {
@@ -577,6 +592,8 @@ const WindowSurface = struct {
     size: Size,
     /// The one that it had before it was maximized or took the whole screen.
     size_free: Size = .{ .width = 0, .height = 0 },
+    /// What the app said when it opened. Zero is no limit.
+    size_min: Size = .{ .width = 0, .height = 0 },
     state: stdx.WindowState = .{},
     /// A dialog, which has one size.
     is_fixed: bool = false,
@@ -620,6 +637,53 @@ const WindowSurface = struct {
             try surface.init_toplevel(options);
         }
         if (options.backdrop == .blurred) try surface.blur_behind();
+        if (!options.takes_input) try surface.take_input(false);
+    }
+
+    /// What was asked for counts from the next commit, and a window at rest has none.
+    fn commit_at_rest(surface: *WindowSurface) void {
+        if (surface.has_committed) surface.surface.commit();
+    }
+
+    fn take_input(surface: *WindowSurface, takes_input: bool) !void {
+        if (takes_input) return surface.surface.setInputRegion(null);
+        const compositor = surface.owner.compositor orelse return;
+        // Nothing is added to it, so nothing is inside.
+        const region = try compositor.createRegion();
+        defer region.destroy();
+        surface.surface.setInputRegion(region);
+    }
+
+    /// The compositor learns it from the next frame, which the app draws because its size changed.
+    fn resize(surface: *WindowSurface, wanted: Size) void {
+        const size: Size = .{
+            .width = std.math.clamp(wanted.width, 1, Geometry.side_max),
+            .height = std.math.clamp(wanted.height, 1, Geometry.side_max),
+        };
+        if (surface.layer_surface) |layer_surface| {
+            layer_surface.setSize(wanted.width, wanted.height);
+            return surface.commit_at_rest();
+        }
+        surface.size_free = size;
+        const state = surface.state_now();
+        if (state.is_maximized or state.is_full_screen) return;
+        if (surface.is_fixed or surface.is_tiled) surface.limit(size, size);
+        // Hyprland says of all its windows that they are tiled, so nobody here knows which one
+        // may change. With both limits alike it changes only that one, and answers with its size.
+        if (surface.is_tiled) {
+            surface.commit_at_rest();
+            if (surface.is_fixed) return;
+            surface.limit(surface.size_min, .{ .width = 0, .height = 0 });
+            return surface.commit_at_rest();
+        }
+        surface.size = size;
+        _ = surface.tell_geometry();
+    }
+
+    /// A length of zero is no limit.
+    fn limit(surface: *WindowSurface, least: Size, most: Size) void {
+        surface.toplevel.?.setMinSize(whole(least.width), whole(least.height));
+        surface.toplevel.?.setMaxSize(whole(most.width), whole(most.height));
     }
 
     /// Shown with the first frame. A desktop that cannot blur now does it when it can.
@@ -648,6 +712,7 @@ const WindowSurface = struct {
             surface.exported = try exporter.exportToplevel(surface.surface);
             surface.exported.?.setListener(*WindowSurface, on_exported, surface);
         }
+        surface.size_min = options.size_min;
         const least = options.size_min;
         if (least.width > 0 or least.height > 0) {
             surface.toplevel.?.setMinSize(whole(least.width), whole(least.height));

@@ -76,8 +76,8 @@ pub const HeldKeys = struct {
         what: core.Struck.What,
     ) void {
         // The key may have closed its window.
-        const window = if (ui.windows[held.window.index()]) |*window| window else return;
-        const handler = window.frame.strike(held.id, .{
+        const window = ui.frame_of(held.window);
+        const handler = window.strike(held.id, .{
             .symbol = held.symbol,
             .place = held.place,
             .modifiers = modifiers,

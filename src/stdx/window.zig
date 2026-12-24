@@ -4,6 +4,7 @@
 const std = @import("std");
 const ColorScheme = @import("desktop.zig").ColorScheme;
 const DropKind = @import("desktop.zig").DropKind;
+const Layer = @import("layer.zig").Layer;
 
 /// Which window of the app, of those that `Options.windows` reserved. It is a type of its own so
 /// that nothing else that is counted can take its place (ADR 0096).
@@ -211,8 +212,17 @@ pub const Size = struct { width: u32, height: u32 };
 pub const WindowCommand = union(enum) {
     /// It is copied, and cut after 255 bytes.
     title: [:0]const u8,
+    /// What it measures from now on, in units of the app. A desktop that puts windows side by side
+    /// may leave it as it is, and one as large as the screen has it when it goes back.
+    size: Size,
     /// In units of the app. Zero for no limit.
     size_min: Size,
+    /// Whether it hears the pointer. Without it the clicks go to what is behind, as in something
+    /// that only shows.
+    takes_input: bool,
+    /// Of a window that is part of the desktop on Linux: where it is and what it takes from now on.
+    /// Its screen stays the one that it has. Others do nothing.
+    layer: Layer,
     minimize,
     maximize: bool,
     full_screen: bool,

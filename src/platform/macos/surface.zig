@@ -140,6 +140,7 @@ pub const Surface = struct {
         if (options.size_min.width > 0 or options.size_min.height > 0) {
             send(void, surface.object, "setContentMinSize:", .{size_of(options.size_min)});
         }
+        if (!options.takes_input) surface.take_input(false);
         surface.init_view(area, options.backdrop);
         send(void, surface.object, "setDelegate:", .{surface.view});
         send(void, surface.object, "center", .{});
@@ -300,6 +301,10 @@ pub const Surface = struct {
             .close => surface.push(.close_requested),
             .title => |title| send(void, object, "setTitle:", .{objc.string(title)}),
             .size_min => |size| send(void, object, "setContentMinSize:", .{size_of(size)}),
+            .size => |size| if (!state.is_full_screen) surface.resize(size),
+            .takes_input => |is_on| surface.take_input(is_on),
+            // There is no such part of the desktop.
+            .layer => {},
             .minimize => send(void, object, "miniaturize:", .{nobody}),
             .maximize => |is_on| {
                 if (surface.is_double) return surface.do_double_press();
@@ -327,6 +332,27 @@ pub const Surface = struct {
                 surface.control_mac(command);
             },
         }
+    }
+
+    fn take_input(surface: *Surface, is_on: bool) void {
+        send(void, surface.object, "setIgnoresMouseEvents:", .{objc.bool_of(!is_on)});
+    }
+
+    /// Its corner at the top left stays where it is, as on other desktops. The system counts from
+    /// the one below.
+    fn resize(surface: *Surface, wanted: stdx.Size) void {
+        const content: objc.Rect = .{ .origin = .{ .x = 0, .y = 0 }, .size = size_of(.{
+            .width = std.math.clamp(wanted.width, 1, Geometry.side_max),
+            .height = std.math.clamp(wanted.height, 1, Geometry.side_max),
+        }) };
+        const object = surface.object;
+        const before = send(objc.Rect, object, "frame", .{});
+        var after = send(objc.Rect, object, "frameRectForContentRect:", .{content});
+        after.origin = .{
+            .x = before.origin.x,
+            .y = before.origin.y + before.size.height - after.size.height,
+        };
+        send(void, object, "setFrame:display:", .{ after, objc.bool_of(true) });
     }
 
     /// What no other desktop has.
