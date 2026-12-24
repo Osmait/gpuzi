@@ -32,6 +32,7 @@ const Written = @import("written.zig").Written;
 const WindowIndex = stdx.WindowIndex;
 const ChannelIndex = platform.ChannelIndex;
 const InputEvent = loop_zig.InputEvent;
+const MaybePointer = @FieldType(core.Frame, "pointer");
 const Reaction = loop_zig.Reaction;
 const View = loop_zig.View;
 const Wish = loop_zig.Wish;
@@ -93,8 +94,13 @@ pub const Ui = struct {
     chord: ?Chord = null,
     held_keys: HeldKeys = .{},
     clipboard: ?platform.Clipboard = null,
-    /// Who would take what is dragged from another program now.
+    /// Who would take what is dragged from another program now, and in which window.
     aimed: ?core.DropTarget = null,
+    aimed_window: WindowIndex = .main,
+    /// That window closed, and who is aimed at has to hear that nothing is over it.
+    is_aim_lost: bool = false,
+    /// The windows that closed since the pointer was in them. Nobody says that it left those.
+    lost_pointers: std.StaticBitSet(windows_max) = .empty,
     /// The one on the screen, and what it is doing.
     finger: Finger = .{},
     /// What an input method is writing, until all of it came.
@@ -324,6 +330,15 @@ pub const Ui = struct {
     fn forget_window(ui: *Ui, window: WindowIndex) void {
         assert(window != .main);
         ui.window_at(window).close();
+        ui.lost_pointers.set(window.index());
+        if (ui.aimed != null and ui.aimed_window == window) ui.is_aim_lost = true;
+        // A notice stays when its window is gone. The next one there did not show it.
+        for (&ui.notice_listeners) |*one| if (one.window == window) {
+            one.window = .main;
+        };
+        if (ui.on_secret) |*asked| if (asked.window == window) {
+            asked.window = .main;
+        };
         if (ui.inspector) |inspector| inspector.forget_window(window, &ui.store);
         if (ui.sources.desktop) |*desktop| desktop.forget(window);
         if (ui.at == window) {
@@ -1305,6 +1320,7 @@ pub const Ui = struct {
         else
             target == null;
         ui.aimed = target;
+        ui.aimed_window = ui.at;
         if (is_same) return;
         if (before) |old| if (old.told(false)) |handler| {
             _ = ui.store.dispatch(handler);
@@ -1313,6 +1329,16 @@ pub const Ui = struct {
             _ = ui.store.dispatch(handler);
         };
         ui.control(ui.at, .{ .take_drop = if (target) |new| new.kind else null });
+    }
+
+    /// The window under what is dragged closed. The other program has nobody to hear it from, and
+    /// would say it late or never.
+    fn lose_aim(ui: *Ui) void {
+        if (!ui.is_aim_lost) return;
+        ui.is_aim_lost = false;
+        const old = ui.aimed orelse return;
+        ui.aimed = null;
+        if (old.told(false)) |handler| _ = ui.store.dispatch(handler);
     }
 
     fn hear(context: *anyopaque, window: WindowIndex, outcome: loop_zig.Outcome) Reaction {
@@ -1369,6 +1395,7 @@ pub const Ui = struct {
 
     fn has_unheard(ui: *const Ui) bool {
         if (ui.is_stopped()) return false;
+        if (ui.is_aim_lost) return true;
         for (&ui.windows) |*window| if (window.*) |*some| {
             if (some.is_unheard) return true;
         };
@@ -1378,6 +1405,7 @@ pub const Ui = struct {
     /// An app that is stopped hears of its windows when it goes on.
     fn tell_closed(ui: *Ui) void {
         if (ui.is_stopped()) return;
+        ui.lose_aim();
         for (&ui.windows) |*window| if (window.*) |*some| {
             if (!some.is_unheard) continue;
             some.is_unheard = false;
@@ -1502,6 +1530,37 @@ pub const Ui = struct {
         ui.written.forget();
     }
 
+    /// The state says where the pointer is in the whole app, and each window only cares when it is
+    /// in that one: a key goes to where one writes, and the mouse may be over another window.
+    fn place_pointer(ui: *Ui, event: InputEvent) void {
+        const state = event.state;
+        switch (event.input) {
+            .pointer_entered, .pointer_moved, .button_pressed, .button_released => {
+                ui.lost_pointers.unset(event.window.index());
+            },
+            .scrolled, .pinched => ui.lost_pointers.unset(event.window.index()),
+            // What was lost may be that it left another window, or that a button went up there.
+            .reset => return for (&ui.windows, 0..) |*reserved, index| {
+                const window = if (reserved.*) |*window| window else continue;
+                window.frame.hover(ui.pointer_in(.of(index), state));
+                window.frame.hold(false);
+            },
+            else => {},
+        }
+        ui.here().hover(ui.pointer_in(event.window, state));
+    }
+
+    fn pointer_in(
+        ui: *const Ui,
+        window: WindowIndex,
+        state: *const platform.InputState,
+    ) MaybePointer {
+        const at = state.pointer orelse return null;
+        if (state.pointer_window != window) return null;
+        if (ui.lost_pointers.isSet(window.index())) return null;
+        return .{ .x = at.x, .y = at.y };
+    }
+
     fn receive(context: *anyopaque, event: InputEvent) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.focus_window = event.state.focus_window;
@@ -1511,7 +1570,7 @@ pub const Ui = struct {
         ui.store.modifiers = event.state.modifiers;
         defer ui.store.modifiers = .{};
         if (ui.inspector_hears(event)) |reaction| return reaction;
-        ui.here().hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
+        ui.place_pointer(event);
         ui.held_keys.hear(ui, event);
         // There is only one thing to hold, and it is of who came first.
         const is_of_finger = ui.finger.is_holding(&ui.gesture);
@@ -1544,7 +1603,6 @@ pub const Ui = struct {
                 if (!is_of_finger) ui.gesture.hold_nothing();
             },
             .reset => {
-                ui.here().hold(false);
                 ui.gesture.hold_nothing();
                 ui.forget_keys();
             },
