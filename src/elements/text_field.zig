@@ -448,7 +448,7 @@ fn Writable(comptime has_lines: bool) type {
                 .press => editor.press(pointed.offset, pointed.extends),
                 .drag => editor.drag(pointed.offset),
                 .double_press => editor.select_word(pointed.offset),
-                .triple_press => editor.select_all(),
+                .triple_press => editor.select_line(pointed.offset),
             }
             context.notify();
         }

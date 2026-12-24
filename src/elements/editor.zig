@@ -249,6 +249,19 @@ pub const Editor = struct {
         editor.hold = .{ .by = .word, .first = .{ .start = word.start, .end = word.end } };
     }
 
+    /// All of the line, without what ends it. In a text of one line, that is everything.
+    pub fn select_line(editor: *Editor, offset: u32) void {
+        editor.history.close();
+        const written = editor.bytes();
+        const at = @min(offset, editor.size);
+        const before = std.mem.findScalarLast(u8, written[0..at], '\n');
+        const after = std.mem.findScalarPos(u8, written, at, '\n');
+        editor.anchor = if (before) |place| @intCast(place + 1) else 0;
+        editor.cursor = if (after) |place| @intCast(place) else editor.size;
+        const line: places.Range = .{ .start = editor.anchor, .end = editor.cursor };
+        editor.hold = .{ .by = .all, .first = line };
+    }
+
     /// Where this place is once the text is clean.
     fn place_of(editor: *const Editor, given: []const u8, offset: u32) u32 {
         return @intCast(clean_size(given[0..@min(offset, given.len)], editor.has_lines));

@@ -396,3 +396,43 @@ test "area: a press in the space around the text puts the caret, and a selection
     try case.run(&.{text_start});
     try expect_equal(0, case.scrolled());
 }
+
+test "area: a triple press selects the line under the mouse, and nothing scrolls" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // The second line has two rows, and there is an empty one at the end.
+    try case.type_text("ab\ncccc dddd eeee\nf\ng\nh\ni\nj\nk\nl\n");
+    try case.run(&.{text_start});
+    const press: platform.Input = .{ .button_pressed = .left };
+    const release: platform.Input = .{ .button_released = .left };
+    for ([_]struct { f32, f32, []const u8 }{
+        .{ 6, 5, "ab" },
+        .{ 45, 5, "ab" },
+        .{ 6, 15, "cccc dddd eeee" },
+        .{ 6, 25, "cccc dddd eeee" },
+    }) |step| {
+        const x, const y, const line = step;
+        try case.run(&.{
+            .{ .pointer_entered = .{ .x = x, .y = y } },
+            press,
+            release,
+            press,
+            release,
+            press,
+            // What is selected stays while the mouse moves in it.
+            .{ .pointer_moved = .{ .x = x + 1, .y = y } },
+            release,
+        });
+        try expect_text(line, case.editor().selected());
+        try expect_equal(0, case.scrolled());
+    }
+    try case.run(&.{text_end});
+    const last = case.scrolled();
+    try case.run(&.{
+        .{ .pointer_entered = .{ .x = 6, .y = 25 } }, press, release, press, release, press,
+        release,
+    });
+    try expect_text("", case.editor().selected());
+    try expect_equal(case.editor().size, case.editor().cursor);
+    try expect_equal(last, case.scrolled());
+}
