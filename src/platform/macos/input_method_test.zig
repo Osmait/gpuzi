@@ -11,6 +11,7 @@ const KeyText = @import("../input.zig").KeyText;
 const MacWindow = @import("window.zig").MacWindow;
 const Range = @import("input_method.zig").Range;
 const Writing = @import("../writing.zig").Writing;
+const now_ns = @import("../clock.zig").now_ns;
 const objc = stdx.objc;
 const send = objc.send;
 const written_max = @import("../input.zig").written_max;
@@ -320,4 +321,66 @@ test "input method: it forgets with another text, without the keyboard and where
     try expect(!case.has_marked());
     try expect(!case.method().wants(.{}));
     try case.expect_nothing();
+}
+
+/// Writes from the run loop, as the panel of emoji and the dictation do: no event of AppKit.
+const Panel = struct {
+    case: *Case,
+    text: [:0]const u8,
+    /// Whether the wait was told to end, before the text and after it.
+    was_woken: bool = true,
+    is_woken: bool = false,
+
+    fn write(object: Id, _: objc.Selector, _: Id) callconv(.c) void {
+        const panel = objc.owner_of(Panel, object) orelse return;
+        panel.was_woken = panel.case.window.is_woken;
+        panel.case.insert(objc.string(panel.text));
+        panel.is_woken = panel.case.window.is_woken;
+    }
+
+    fn write_soon(panel: *Panel) Id {
+        const class = objc.define("GpuziTestPanel", "NSObject", &.{
+            .{ .name = "write:", .types = "v@:@", .function = @ptrCast(&write) },
+        });
+        const object = send(Id, send(Id, class, "alloc", .{}), "init", .{});
+        objc.set_owner(object, panel);
+        send(void, object, "performSelector:withObject:afterDelay:", .{
+            objc.selector("write:"), @as(Id, null), @as(f64, 0),
+        });
+        return object;
+    }
+};
+
+fn wake(context: *anyopaque) void {
+    const window: *MacWindow = @ptrCast(@alignCast(context));
+    window.wake();
+}
+
+test "input method: what is written without a key ends the wait" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var case: Case = undefined;
+    try case.init(usual);
+    defer case.deinit();
+    try case.window.watcher.init(&case.window, wake);
+    defer case.window.watcher.deinit();
+    var panel: Panel = .{ .case = &case, .text = "👍" };
+    const object = panel.write_soon();
+    defer objc.release(object);
+    defer objc.set_owner(object, null);
+    // AppKit has events of its own here, which end a wait too, so what counts is who asked for it.
+    const deadline_ns = now_ns() + 5 * std.time.ns_per_s;
+    while (case.queue.count == 0) try case.window.wait(.{ .deadline_ns = deadline_ns });
+    try expect(!panel.was_woken);
+    try expect(panel.is_woken);
+    try case.expect_written("👍");
+    try case.expect_nothing();
+    // While AppKit handles an event the wait ends by itself, and when nobody waits there is none.
+    case.window.is_woken = false;
+    case.insert(objc.string("a"));
+    try expect(!case.window.is_woken);
+    case.window.is_waiting = true;
+    case.window.is_sending = true;
+    case.insert(objc.string("b"));
+    try expect(!case.window.is_woken);
 }

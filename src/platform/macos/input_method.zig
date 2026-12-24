@@ -12,6 +12,7 @@ const Event = @import("../event.zig").Event;
 const EventQueue = @import("../event.zig").EventQueue;
 const Id = objc.Id;
 const KeyText = @import("../input.zig").KeyText;
+const MacWindow = @import("window.zig").MacWindow;
 const Selector = objc.Selector;
 const Writing = @import("../writing.zig").Writing;
 const now_ns = @import("../clock.zig").now_ns;
@@ -33,6 +34,7 @@ pub const Range = extern struct {
     pub const none: Range = .{ .location = not_found, .length = 0 };
 };
 
+/// Always the one of a `MacWindow`, whose wait it ends.
 pub const InputMethod = struct {
     queue: *EventQueue,
     /// The one with the focus of the keyboard. Its context is who speaks with the system.
@@ -216,6 +218,10 @@ pub const InputMethod = struct {
 
     fn push(method: *InputMethod, event: Event) void {
         method.queue.push(now_ns(), event);
+        // The panel of emoji, the dictation and the list of words write without an event of
+        // AppKit, and only an event ends the wait.
+        const window: *MacWindow = @alignCast(@fieldParentPtr("input_method", method));
+        if (!window.is_sending) window.wake();
     }
 
     fn marked_range(method: *const InputMethod) Range {

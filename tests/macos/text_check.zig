@@ -128,6 +128,30 @@ fn press(check: *Check, code: u16, flags: u64) !void {
     }
 }
 
+/// In units of UTF-16, as the system says it.
+const Range = extern struct { location: u64, length: u64 };
+const no_range: Range = .{ .location = std.math.maxInt(i64), .length = 0 };
+const family = "👨\u{200d}👩\u{200d}👧";
+
+fn write_in_view(_: Id, _: objc.Selector, view: Id) callconv(.c) void {
+    send(void, view, "insertText:replacementRange:", .{ objc.string(family), no_range });
+}
+
+/// As the panel of emoji does, which is another program: the text comes from the run loop, without
+/// a key and without any event that ends the wait.
+fn write_without_key(check: *Check) void {
+    const panel_class = objc.define("GpuziCheckPanel", "NSObject", &.{
+        .{ .name = "write:", .types = "v@:@", .function = @ptrCast(&write_in_view) },
+    });
+    const panel = send(Id, send(Id, panel_class, "alloc", .{}), "init", .{});
+    defer objc.release(panel);
+    const view = send(Id, check.look().window, "contentView", .{});
+    // It keeps both until it ran.
+    send(void, panel, "performSelectorOnMainThread:withObject:waitUntilDone:", .{
+        objc.selector("write:"), view, objc.bool_of(false),
+    });
+}
+
 const key_a = 0;
 const key_e = 14;
 const key_space = 49;
@@ -168,6 +192,16 @@ fn script(check: *Check) !void {
     try press(check, key_right, 0);
     try press(check, key_backspace, command_held);
     try check.need("command and backspace delete the line", is_empty);
+    // Until nothing else is going on.
+    check.sleep(500);
+    write_without_key(check);
+    try check.need("an emoji of a family that comes without a key is seen, and is whole", struct {
+        fn is_so(seen: Seen) bool {
+            return std.mem.eql(u8, seen.text[0..seen.text_size], family);
+        }
+    }.is_so);
+    try press(check, key_backspace, command_held);
+    try check.need("it goes away too", is_empty);
     try try_dead_key(check);
 }
 
