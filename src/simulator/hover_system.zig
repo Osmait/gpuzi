@@ -148,6 +148,7 @@ pub const HoverSystem = struct {
         told_page_came,
         told_under_a_still_mouse,
         told_nothing_after_a_press,
+        inside_another_row,
         heard_only_around,
         icon_by_its_button,
         icon_by_its_row,
@@ -167,6 +168,7 @@ pub const HoverSystem = struct {
     mouse: ?Point = null,
     over: Thing = .nothing,
     told: ?Told = null,
+    insides: Insides = .{},
     /// The app said that something changed, or the mouse is over something else.
     is_edited: bool = true,
     is_moved: bool = false,
@@ -277,8 +279,12 @@ pub const HoverSystem = struct {
             .present => system.present(),
         }
         try system.check_told(event);
+        try system.check_insides();
         return @backingInt(system.over);
     }
+
+    /// Who knows that the pointer is inside.
+    const Insides = struct { row: ?u32 = null, page: ?u32 = null };
 
     // What the app does.
 
@@ -358,7 +364,10 @@ pub const HoverSystem = struct {
             .fill = dark,
             .hovered_fill = color_if(system.page.changes),
             .paint = &.{ .hovered_color = if (system.page.changes) pale else .transparent },
-            .keys = &.{ .on_hover = handler_for(core.Hovered, page_key) },
+            .keys = &.{
+                .on_hover = handler_for(core.Hovered, page_key),
+                .on_inside = handler_for(core.Hovered, page_key),
+            },
         });
         for (system.page.slice()) |row| {
             if (row.is_view()) {
@@ -405,9 +414,15 @@ pub const HoverSystem = struct {
         };
         if (!row.has_keys()) return null;
         Kept.keys = if (row.hears)
-            .{ .on_hover = handler_for(core.Hovered, row.id) }
+            .{
+                .on_hover = handler_for(core.Hovered, row.id),
+                .on_inside = handler_for(core.Hovered, row.id),
+            }
         else
-            .{ .on_other_press = handler_for(core.Pressed, row.id) };
+            .{
+                .on_other_press = handler_for(core.Pressed, row.id),
+                .on_inside = handler_for(core.Hovered, row.id),
+            };
         // The builder copies them before the next row.
         return &Kept.keys;
     }
@@ -490,6 +505,44 @@ pub const HoverSystem = struct {
         if (row.has_keys() and held.hears) return row.id;
         system.note(.heard_only_around);
         return page_key;
+    }
+
+    /// The row under the pointer and the page around it, also when the row does not hear the rest.
+    fn check_insides(system: *HoverSystem) !void {
+        const now = system.find_insides();
+        const before = system.insides;
+        system.insides = now;
+        const news = system.frame.take_inside_news();
+        var left = news.items();
+        // First who it left, from the inside out, and then where it came, from the outside in.
+        const told = [_]struct { ?u32, bool }{
+            .{ if (now.row != before.row) before.row else null, false },
+            .{ if (now.page == null) before.page else null, false },
+            .{ if (before.page == null) now.page else null, true },
+            .{ if (now.row != before.row) now.row else null, true },
+        };
+        for (told) |expected| {
+            const key, const is_over = expected;
+            if (key == null) continue;
+            if (left.len == 0) return error.InsideNotTold;
+            try check_handler(left[0], key, is_over);
+            left = left[1..];
+        }
+        if (left.len > 0) return error.ToldWithoutNeed;
+        if (now.row != null and before.row != null and now.row != before.row) {
+            system.note(.inside_another_row);
+        }
+    }
+
+    fn find_insides(system: *HoverSystem) Insides {
+        const point = system.mouse orelse return .{};
+        const page = system.shown orelse return .{};
+        const at = point.y / row_height;
+        if (at >= page.count or point.x >= row_width) return .{ .page = page_key };
+        const row = page.rows[at];
+        const held = system.held.find(row.id) orelse return .{ .page = page_key };
+        const hears = row.has_keys() and held.has_keys();
+        return .{ .page = page_key, .row = if (hears) row.id else null };
     }
 
     fn check_told(system: *HoverSystem, event: Event) !void {

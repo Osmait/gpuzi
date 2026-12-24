@@ -25,6 +25,11 @@ pub const WindowIndex = enum(u8) {
 pub const WindowState = struct {
     is_maximized: bool = false,
     is_full_screen: bool = false,
+    /// The person writes in it. `Ui` knows it by the focus, and a platform leaves it out.
+    is_active: bool = false,
+    /// What it measures, in units of the app. `Ui` knows it by the frame, and a platform leaves it
+    /// out. Of one element alone it is `Context.size_of`.
+    size: [2]f32 = .{ 0, 0 },
     /// The desktop draws a title bar around the window, or the window is of a kind without one.
     /// Otherwise the app draws its own, as with `gpuzi.TitleBar`.
     has_title_bar: bool = true,

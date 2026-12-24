@@ -160,6 +160,8 @@ gpuzi.WindowEdge: enum
 gpuzi.WindowState: struct
   is_maximized: bool
   is_full_screen: bool
+  is_active: bool
+  size: [2]f32
   has_title_bar: bool
   has_own_edges: bool
   system_buttons: Size
@@ -551,6 +553,7 @@ gpuzi.Keys: struct
   on_other_press: ?HandlerOf(Pressed)
   presses: Presses
   on_hover: ?HandlerOf(Hovered)
+  on_inside: ?HandlerOf(Hovered)
   on_drop: ?Handler
   drops: DropKind
   on_drop_over: ?HandlerOf(Hovered)

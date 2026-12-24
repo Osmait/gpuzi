@@ -49,6 +49,11 @@ pub const Keys = struct {
     /// it, and that it went away or pressed a button: a function that takes a `Hovered`. The
     /// element needs a `key` of its own.
     on_hover: ?HandlerOf(Hovered) = null,
+    /// Hears that the pointer came inside the element, also when something in it hears that too,
+    /// and that it left: a function that takes a `Hovered`. A press changes nothing. For what is
+    /// only while the pointer is inside, such as the buttons of a row. At most `insides_max` around
+    /// one point hear it, the closest ones. The element needs a `key` of its own.
+    on_inside: ?HandlerOf(Hovered) = null,
     /// Gets what is let go over the element, or over something inside it that takes none, when it
     /// was dragged from another program: with `context.told_paths()` for files, and with
     /// `context.told()` for a text. The element needs a `key` of its own.
@@ -76,10 +81,13 @@ pub const Keys = struct {
 
     /// Whether it has to be found under the pointer, also when it paints nothing.
     pub fn hears_pointer(keys: *const Keys) bool {
-        return keys.on_other_press != null or keys.on_hover != null or keys.moves_window or
-            keys.on_drop != null or keys.on_drag_out != null;
+        return keys.on_other_press != null or keys.on_hover != null or keys.on_inside != null or
+            keys.moves_window or keys.on_drop != null or keys.on_drag_out != null;
     }
 };
+
+/// How many elements around one point hear `on_inside`.
+pub const insides_max = 8;
 
 pub const Presses = packed struct(u8) {
     right: bool = true,

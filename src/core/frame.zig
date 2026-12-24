@@ -16,6 +16,7 @@ const stdx = @import("stdx");
 const Action = @import("shortcuts.zig").Action;
 const Dragged = @import("keys.zig").Dragged;
 const Hovered = @import("keys.zig").Hovered;
+const insides_max = @import("keys.zig").insides_max;
 const Pressed = @import("keys.zig").Pressed;
 const ElementId = @import("keys.zig").ElementId;
 const Focus = @import("keys.zig").Focus;
@@ -123,6 +124,26 @@ fn with_over(handler: HandlerOf(Hovered), is_over: bool) Handler {
     hovered.is_over = is_over;
     return handler.with(hovered);
 }
+
+/// An element that knows that the pointer is inside it.
+const Inside = struct { id: ElementId, handler: HandlerOf(Hovered) };
+
+/// Who is told that the pointer left, from the inside out, and then who is told that it came, from
+/// the outside in.
+pub const InsideNews = struct {
+    handlers: [2 * insides_max]Handler = undefined,
+    count: u32 = 0,
+
+    pub fn items(news: *const InsideNews) []const Handler {
+        return news.handlers[0..news.count];
+    }
+
+    fn add(news: *InsideNews, handler: Handler) void {
+        assert(news.count < news.handlers.len);
+        news.handlers[news.count] = handler;
+        news.count += 1;
+    }
+};
 
 /// Who takes what is dragged from another program.
 pub const DropTarget = struct {
@@ -294,6 +315,9 @@ pub const Frame = struct {
     /// Something else is under the mouse since the last attempt.
     has_hovered: bool = false,
     hover_told: ?HoverTold = null,
+    /// Who knows that the pointer is inside, from the inside out.
+    insides: [insides_max]Inside = undefined,
+    insides_count: u32 = 0,
     /// The views that the last whole frame left out, because nobody sees them.
     unseen_count: u32 = 0,
     /// And the blocks of shapes that it left out in the others.
@@ -1176,6 +1200,43 @@ pub const Frame = struct {
             .gone = if (told) |before| before.gone() else null,
             .come = with_over(now.handler, true),
         };
+    }
+
+    /// It is asked at the same time as `take_hover_news`.
+    pub fn take_inside_news(frame: *Frame) InsideNews {
+        var news: InsideNews = .{};
+        var now: [insides_max]Inside = undefined;
+        const count = frame.find_insides(&now);
+        for (frame.insides[0..frame.insides_count]) |*before| {
+            if (!has_inside(now[0..count], before.id)) news.add(with_over(before.handler, false));
+        }
+        var at = count;
+        while (at > 0) {
+            at -= 1;
+            if (has_inside(frame.insides[0..frame.insides_count], now[at].id)) continue;
+            news.add(with_over(now[at].handler, true));
+        }
+        frame.insides = now;
+        frame.insides_count = count;
+        return news;
+    }
+
+    fn has_inside(insides: []const Inside, id: ElementId) bool {
+        for (insides) |*inside| if (std.meta.eql(inside.id, id)) return true;
+        return false;
+    }
+
+    fn find_insides(frame: *const Frame, room: *[insides_max]Inside) u32 {
+        const pointer = frame.pointer orelse return 0;
+        var count: u32 = 0;
+        var around = frame.outwards(pointer.x, pointer.y);
+        while (around.next()) |found| {
+            const handler = found.keys.on_inside orelse continue;
+            if (count == room.len) break;
+            room[count] = .{ .id = found.id, .handler = handler };
+            count += 1;
+        }
+        return count;
     }
 
     /// A press counts as going away, until the pointer comes over something else. Gives who has to

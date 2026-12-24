@@ -447,6 +447,65 @@ const Lamp = struct {
     }
 };
 
+/// Lit while its window is the active one, and as wide as half of it.
+const Mirror = struct {
+    const Context = core.Context(Mirror);
+
+    state: struct {} = .{},
+
+    pub fn describe(_: *const Mirror, context: *const Context, builder: *core.Builder) !void {
+        const window = context.window_state();
+        // The first element is always as wide as the window.
+        try builder.open(.{ .style = .{ .direction = .row } });
+        try builder.leaf(.{
+            .key = 1,
+            .style = .{
+                .width = .{ .points = window.size[0] / 2 },
+                .height = .{ .points = 10 },
+            },
+            .fill = if (window.is_active) on else off,
+        });
+        builder.close();
+    }
+};
+
+test "ui: a view knows the size of its window, and whether the person writes in it" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Mirror, 1)},
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = null,
+        .windows = 2,
+    });
+    defer ui.deinit(allocator);
+    ui.show(try ui.store.create(Mirror, .{}));
+    const view = ui.view();
+    const Seen = struct { input: platform.Input, window: u8, is_lit: bool };
+    for ([_]Seen{
+        .{ .input = .focus_gained, .window = 0, .is_lit = true },
+        .{ .input = .focus_lost, .window = 0, .is_lit = false },
+        // Of another window, so nothing changes in this one.
+        .{ .input = .focus_gained, .window = 1, .is_lit = false },
+        .{ .input = .focus_gained, .window = 0, .is_lit = true },
+    }) |seen| {
+        var state: platform.InputState = .{ .focus_window = .of(seen.window) };
+        state.apply(seen.input);
+        _ = view.input.?(view.context, .{
+            .time_ns = 0,
+            .input = seen.input,
+            .state = &state,
+            .window = .of(seen.window),
+        });
+        try draw_in(&ui, &app, .main);
+        _ = view.outcome.?(view.context, .main, .taken);
+        const quad = app.content.primitives[0];
+        try expect_equal(if (seen.is_lit) on else off, quad.color);
+        try expect_equal(30, quad.bounds[2]);
+    }
+}
+
 test "ui: with one view in two windows, each wish and each state is of the right one" {
     const allocator = std.testing.allocator;
     var app: HeadlessApp = try .init(allocator, .{});

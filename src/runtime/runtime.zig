@@ -429,6 +429,7 @@ test {
     _ = @import("drawings_test.zig");
     _ = @import("kept_shapes.zig");
     _ = @import("drop_test.zig");
+    _ = @import("inside_test.zig");
     _ = @import("bars_test.zig");
     _ = @import("menus_test.zig");
     _ = @import("styles_test.zig");

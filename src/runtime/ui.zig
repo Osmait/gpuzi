@@ -591,7 +591,9 @@ pub const Ui = struct {
             .height = @as(f32, @floatFromInt(drawn.geometry.size.height)) / scale,
         });
         ui.store.wake_moving();
-        const state = drawn.geometry.state;
+        var state = drawn.geometry.state;
+        state.is_active = ui.active == drawn.window;
+        state.size = .{ frame.window.width, frame.window.height };
         if (!std.meta.eql(window.now.state, state)) {
             window.now.state = state;
             ui.store.wake_window_readers();
@@ -875,7 +877,7 @@ pub const Ui = struct {
         ui.gesture = .{};
         ui.finger = .{};
         ui.written.forget();
-        ui.active = null;
+        ui.make_active(null);
         ui.focus_window = .main;
         ui.turn_to(.main);
         ui.aim(null);
@@ -1179,6 +1181,8 @@ pub const Ui = struct {
         const news = frame.take_hover_news();
         if (news.gone) |handler| _ = ui.store.dispatch(handler);
         if (news.come) |handler| _ = ui.store.dispatch(handler);
+        const insides = frame.take_inside_news();
+        for (insides.items()) |handler| _ = ui.store.dispatch(handler);
     }
 
     /// Keys may come faster than frames. Then what the app has now is laid out first, in a frame
@@ -1260,13 +1264,22 @@ pub const Ui = struct {
         return ui.look();
     }
 
+    /// The views that read whether their window is the active one are described again.
+    fn make_active(ui: *Ui, active: ?WindowIndex) void {
+        if (ui.active == active) return;
+        ui.active = active;
+        ui.is_news();
+        for (&ui.windows, 0..) |*reserved, index| if (reserved.*) |*window| {
+            window.now.state.is_active = active == WindowIndex.of(index);
+        };
+        ui.store.wake_window_readers();
+    }
+
     fn receive(context: *anyopaque, event: InputEvent) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.turn_to(event.window);
         ui.focus_window = event.state.focus_window;
-        const active: ?WindowIndex = if (event.state.focused) event.state.focus_window else null;
-        if (ui.active != active) ui.is_news();
-        ui.active = active;
+        ui.make_active(if (event.state.focused) event.state.focus_window else null);
+        ui.turn_to(event.window);
         ui.store.modifiers = event.state.modifiers;
         defer ui.store.modifiers = .{};
         if (ui.inspector_hears(event)) |reaction| return reaction;
