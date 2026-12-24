@@ -15,6 +15,7 @@ pub const Case = struct {
 pub const all = [_]Case{
     .{ .name = "letters", .build = letters },
     .{ .name = "pictures", .build = pictures },
+    .{ .name = "pictures_stretched", .build = stretched },
     .{ .name = "glyph_clipping", .build = clipping },
     .{ .name = "glyph_neighbours", .build = neighbours },
     .{ .name = "glyph_fractions", .build = fractions },
@@ -117,6 +118,28 @@ fn add_flag(glyphs: *Glyphs) !gpu.Glyph {
     });
 }
 
+/// A green one, with a red one before it in the atlas and a blue one after it.
+fn add_between_colors(glyphs: *Glyphs) !gpu.Glyph {
+    const colors = [_][4]u8{
+        .{ 255, 0, 0, 255 },
+        .{ 0, 255, 0, 255 },
+        .{ 0, 0, 255, 255 },
+    };
+    var middle: gpu.Glyph = undefined;
+    for (colors, 10..) |color, name| {
+        const pixels: [64][4]u8 = @splat(color);
+        const glyph = try glyphs.add(.picture, name, .{
+            .width = 8,
+            .height = 8,
+            .pixels = @ptrCast(&pixels),
+            .stride = 32,
+        });
+        if (name == 11) middle = glyph;
+    }
+    if (middle.x != 8) return error.NotNeighbours;
+    return middle;
+}
+
 /// Every coverage with several inks, over a dark and a light background, and over each other.
 fn letters(target: *Scene, glyphs: *Glyphs) !void {
     try target.add_rectangle(.{ .bounds = rect(80, 0, 80, 120), .color = white });
@@ -152,6 +175,34 @@ fn pictures(target: *Scene, glyphs: *Glyphs) !void {
     }
 }
 
+/// Larger and smaller than in the atlas, and cut. What is beside them there is red and blue, and
+/// must not be seen, also at the edges.
+fn stretched(target: *Scene, glyphs: *Glyphs) !void {
+    const middle = try add_between_colors(glyphs);
+    const flag_glyph = try add_flag(glyphs);
+    try target.add_rectangle(.{ .bounds = rect(80, 0, 80, 120), .color = white });
+    try place_stretched(target, middle, rect(4, 4, 30, 11), 255);
+    try place_stretched(target, middle, rect(40, 4, 3, 5), 255);
+    try place_stretched(target, middle, rect(50, 4, 8, 21), 128);
+    try place_stretched(target, flag_glyph, rect(4, 30, 50, 40), 255);
+    try place_stretched(target, flag_glyph, rect(60, 30, 40, 16), 255);
+    try place_stretched(target, flag_glyph, rect(110, 30, 9, 7), 255);
+    try place_stretched(target, flag_glyph, rect(60, 52, 40, 30), 128);
+    target.push_clip(rect(112, 60, 30, 20.5));
+    defer target.pop_clip();
+    try place_stretched(target, flag_glyph, rect(105, 50, 45, 45), 255);
+}
+
+fn place_stretched(target: *Scene, glyph: gpu.Glyph, bounds: scene.Rect, alpha: u8) !void {
+    try target.add_glyph(.{
+        .bounds = bounds,
+        .source = glyph.source(),
+        .color = with_alpha(red, alpha),
+        .is_picture = true,
+        .is_stretched = true,
+    });
+}
+
 /// Whole and fractional clips, and one that leaves a single column.
 fn clipping(target: *Scene, glyphs: *Glyphs) !void {
     const disc_glyph = try add_disc(glyphs);
@@ -175,22 +226,7 @@ fn clipping(target: *Scene, glyphs: *Glyphs) !void {
 /// Glyphs that touch each other in the atlas. Only the one in the middle is drawn, so any other
 /// color means that the shader read outside it.
 fn neighbours(target: *Scene, glyphs: *Glyphs) !void {
-    const colors = [_][4]u8{
-        .{ 255, 0, 0, 255 },
-        .{ 0, 255, 0, 255 },
-        .{ 0, 0, 255, 255 },
-    };
-    var middle: gpu.Glyph = undefined;
-    for (colors, 0..) |color, index| {
-        const pixels: [64][4]u8 = @splat(color);
-        const glyph = try glyphs.add(.picture, index, .{
-            .width = 8,
-            .height = 8,
-            .pixels = @ptrCast(&pixels),
-            .stride = 32,
-        });
-        if (index == 1) middle = glyph;
-    }
+    const middle = try add_between_colors(glyphs);
     const empty: [64]u8 = @splat(0);
     const around = try glyphs.add(.letter, 0, .{
         .width = 8,
@@ -204,7 +240,7 @@ fn neighbours(target: *Scene, glyphs: *Glyphs) !void {
         .pixels = &full,
         .stride = 8,
     });
-    if (middle.x != 8 or letter.x != 8 or around.x != 0) return error.NotNeighbours;
+    if (letter.x != 8 or around.x != 0) return error.NotNeighbours;
     for (0..8) |index| {
         const step: f32 = @floatFromInt(index);
         const x = 6 + step * 18 + step / 8;
