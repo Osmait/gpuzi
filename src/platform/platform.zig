@@ -31,6 +31,7 @@ pub const Event = @import("event.zig").Event;
 pub const FileWatch = system.FileWatch;
 pub const EventQueue = @import("event.zig").EventQueue;
 pub const FontFinder = system.FontFinder;
+pub const list_families = system.list_families;
 pub const IconFinder = @import("icons.zig").IconFinder;
 pub const IconPath = @import("icons.zig").Path;
 pub const FontCandidate = @import("font_files.zig").Candidate;

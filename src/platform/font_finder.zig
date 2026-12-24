@@ -13,10 +13,50 @@ const FoundFile = files.FoundFile;
 const Map = files.Map;
 const files = @import("font_files.zig");
 const map_file = files.map_file;
+const Names = files.Names;
 const assert = stdx.assert;
 
 /// This many fonts of each family are kept. After some hundreds, the rest are repetitions.
 const list_length_max = 512;
+
+/// The families that this computer has, in memory of `arena`.
+pub fn list_families(arena: std.mem.Allocator) Names.Error![]const [:0]const u8 {
+    const config = c.FcInitLoadConfigAndFonts() orelse return error.FontsUnavailable;
+    defer c.FcConfigDestroy(config);
+    const pattern = c.FcPatternCreate() orelse return error.OutOfMemory;
+    defer c.FcPatternDestroy(pattern);
+    const wanted = c.FcObjectSetCreate() orelse return error.OutOfMemory;
+    defer c.FcObjectSetDestroy(wanted);
+    if (c.FcObjectSetAdd(wanted, c.FC_FAMILY) == 0) return error.OutOfMemory;
+    const set = c.FcFontList(config, pattern, wanted);
+    if (set == null) return error.OutOfMemory;
+    defer c.FcFontSetDestroy(set);
+    var names: Names = .{};
+    for (0..@intCast(set.*.nfont)) |index| {
+        // The first one is the usual name, and the others are the same one in other languages.
+        var name: [*c]c.FcChar8 = null;
+        const found = c.FcPatternGetString(set.*.fonts[index], c.FC_FAMILY, 0, &name);
+        if (found == c.FcResultMatch) try names.add(arena, std.mem.span(name));
+    }
+    return names.sorted();
+}
+
+test "font finder: it lists the families, and each one gives fonts" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const names = try list_families(arena.allocator());
+    // A machine without fonts has none.
+    if (names.len == 0) return;
+    for (names[1..], names[0 .. names.len - 1]) |name, before| {
+        try std.testing.expect(!std.mem.eql(u8, name, before));
+    }
+    const families = [_]Family{.{ .name = names[0] }};
+    var finder: FontFinder = try .init(std.testing.allocator, .{
+        .families = &families,
+        .files_max = 1,
+    });
+    finder.deinit(std.testing.allocator);
+}
 
 const List = struct {
     set: *c.FcFontSet,

@@ -39,6 +39,11 @@ pub const Keys = struct {
     /// Gets the press and the drag of the left button over the text of the element: a function that
     /// takes a `Pointed`.
     on_point: ?HandlerOf(Pointed) = null,
+    /// Hears each key that goes down, that is held and that goes up while the focus is on the
+    /// element, or on something inside it that does not hear them: a function that takes a
+    /// `Struck`. For a game or a terminal. It only hears: the key does what it does anyway. The
+    /// element needs a `key` of its own.
+    on_key: ?HandlerOf(Struck) = null,
     /// Gets some actions while the focus is on the element or inside it.
     answers: ?Answers = null,
     /// What is written here is never recorded, only how long it is. For a password.
@@ -58,6 +63,19 @@ pub const Keys = struct {
     /// element, or over something inside it that does not hear them: a function that takes a
     /// `Pinched`. To make something larger. The element needs a `key` of its own.
     on_pinch: ?HandlerOf(Pinched) = null,
+    /// Gets the wheel, and two fingers that slide on a touchpad, over the element or over something
+    /// inside it that does not take them: a function that takes a `Wheeled`. What scrolls inside
+    /// the element goes first while it can move, and nothing around the element does. For a map.
+    /// The element needs a `key` of its own.
+    on_wheel: ?HandlerOf(Wheeled) = null,
+    /// What has to be held for `on_wheel`, and nothing else. With another key the wheel scrolls as
+    /// if nobody heard it, and with this one nothing scrolls, neither inside nor around: ctrl for a
+    /// page that is made larger. Null for whatever is held, which `Context.modifiers` says.
+    wheel_modifiers: ?stdx.Modifiers = .{},
+    /// Hears each move of the pointer over the element, or over something inside it that does not
+    /// hear them: a function that takes a `Moved`. For a line that follows the pointer over a
+    /// chart. `on_inside` says when it left. The element needs a `key` of its own.
+    on_move: ?HandlerOf(Moved) = null,
     /// Hears that the pointer came over the element, or over something inside it that does not hear
     /// it, and that it went away or pressed a button: a function that takes a `Hovered`. The
     /// element needs a `key` of its own.
@@ -89,14 +107,14 @@ pub const Keys = struct {
     /// What the pointer does over an element is looked for by its key when it happens.
     pub fn needs_key(keys: *const Keys) bool {
         return keys.takes_focus or keys.hears_pointer() or keys.on_drag != null or
-            keys.on_point != null;
+            keys.on_point != null or keys.on_key != null;
     }
 
     /// Whether it has to be found under the pointer, also when it paints nothing.
     pub fn hears_pointer(keys: *const Keys) bool {
         return keys.on_other_press != null or keys.on_hover != null or keys.on_inside != null or
             keys.moves_window or keys.on_drop != null or keys.on_drag_out != null or
-            keys.on_pinch != null;
+            keys.on_pinch != null or keys.on_wheel != null or keys.on_move != null;
     }
 };
 
@@ -196,6 +214,89 @@ pub const Pinched = packed struct(u64) {
     }
 };
 
+/// A key that went down, that is held or that went up. Who hears it go down hears the rest of it
+/// too, wherever the focus goes, and hears it go up when the window loses the focus.
+pub const Struck = packed struct(u64) {
+    /// The one that a shortcut compares. Zero for a key that has none, such as shift alone.
+    symbol: stdx.Symbol,
+    /// Its place on the keyboard, whatever letter it has there: a number of the kernel of Linux,
+    /// also on a Mac. The four keys at W, A, S and D are 17, 30, 31 and 32 with any layout.
+    place: u16,
+    /// Those held now.
+    modifiers: stdx.Modifiers,
+    what: What,
+    _: u6 = 0,
+
+    pub const What = enum(u2) { press, repeat, release };
+
+    /// Whether it is this key, with the name that it has in a shortcut: "w", "left", "space".
+    pub fn is(struck: Struck, comptime name: []const u8) bool {
+        const stroke = comptime stdx.Stroke.parse(name) catch
+            @compileError("no key is called \"" ++ name ++ "\"");
+        comptime assert(stroke.modifiers == stdx.Modifiers{});
+        return struck.symbol == stroke.symbol;
+    }
+};
+
+/// How far the wheel went, and where the pointer is, as a part of the width and of the height of
+/// the element.
+pub const Wheeled = packed struct(u64) {
+    /// In points. Positive is to the right and down, as what scrolls would go.
+    x: f16,
+    y: f16,
+    at_x: u16,
+    at_y: u16,
+
+    pub fn of(box: scene.Rect, x: f32, y: f32, distance: [2]f32) Wheeled {
+        return .{
+            .x = near(distance[0]),
+            .y = near(distance[1]),
+            .at_x = part_of(x - box.x, box.width),
+            .at_y = part_of(y - box.y, box.height),
+        };
+    }
+
+    pub fn fraction_x(wheeled: Wheeled) f32 {
+        return @as(f32, @floatFromInt(wheeled.at_x)) / std.math.maxInt(u16);
+    }
+
+    pub fn fraction_y(wheeled: Wheeled) f32 {
+        return @as(f32, @floatFromInt(wheeled.at_y)) / std.math.maxInt(u16);
+    }
+
+    /// Never infinite: nobody goes further at once.
+    fn near(distance: f32) f16 {
+        const far = std.math.floatMax(f16);
+        return @floatCast(std.math.clamp(distance, -far, far));
+    }
+};
+
+/// Where the pointer is, as a part of the width and of the height of the element.
+pub const Moved = packed struct(u64) {
+    x: u16,
+    y: u16,
+    _: u32 = 0,
+
+    pub fn of(box: scene.Rect, x: f32, y: f32) Moved {
+        return .{ .x = part_of(x - box.x, box.width), .y = part_of(y - box.y, box.height) };
+    }
+
+    pub fn fraction_x(moved: Moved) f32 {
+        return @as(f32, @floatFromInt(moved.x)) / std.math.maxInt(u16);
+    }
+
+    pub fn fraction_y(moved: Moved) f32 {
+        return @as(f32, @floatFromInt(moved.y)) / std.math.maxInt(u16);
+    }
+};
+
+/// From 0 to the largest one. Outside of the element it is the nearest edge.
+fn part_of(distance: f32, length: f32) u16 {
+    if (!(length > 0)) return 0;
+    const fraction = std.math.clamp(distance / length, 0, 1);
+    return @intFromFloat(@round(fraction * std.math.maxInt(u16)));
+}
+
 /// Where the pointer is, as a part of the width and of the height of the element, and what the
 /// button did. Outside of the element it is still a part from 0 to 1, of the nearest edge.
 pub const Dragged = packed struct(u64) {
@@ -211,7 +312,8 @@ pub const Dragged = packed struct(u64) {
     pub const What = enum(u8) { press, drag, release };
 
     pub fn of(box: scene.Rect, x: f32, y: f32, what: What) Dragged {
-        return .{ .x = part(x - box.x, box.width), .y = part(y - box.y, box.height), .what = what };
+        const at: Moved = .of(box, x, y);
+        return .{ .x = at.x, .y = at.y, .what = what };
     }
 
     pub fn fraction_x(dragged: Dragged) f32 {
@@ -220,12 +322,6 @@ pub const Dragged = packed struct(u64) {
 
     pub fn fraction_y(dragged: Dragged) f32 {
         return @as(f32, @floatFromInt(dragged.y)) / whole;
-    }
-
-    fn part(distance: f32, length: f32) u16 {
-        if (!(length > 0)) return 0;
-        const fraction = std.math.clamp(distance / length, 0, 1);
-        return @intFromFloat(@round(fraction * whole));
     }
 };
 
@@ -477,7 +573,8 @@ pub const Focus = struct {
         return stops[index].on_text != null and stops[index].takes_whole;
     }
 
-    fn start(focus: *const Focus, stops: []const Stop) u32 {
+    /// The one with the focus, or the window without one. `none` when there is nobody.
+    pub fn start(focus: *const Focus, stops: []const Stop) u32 {
         if (focus.current) |id| if (find(stops, id)) |index| return index;
         return if (stops.len > 0 and stops[0].outer == none) 0 else none;
     }

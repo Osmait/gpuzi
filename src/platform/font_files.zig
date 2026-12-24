@@ -12,6 +12,51 @@ pub const Family = struct {
     fallbacks: []const [:0]const u8 = &.{},
 };
 
+/// The names of the families of a system, each one once and in the order of the letters.
+pub const Names = struct {
+    all: std.ArrayList([:0]const u8) = .empty,
+
+    pub const Error = error{ OutOfMemory, FontsUnavailable };
+
+    /// A name with a dot in front is for the system itself, which gives no font for it.
+    pub fn add(names: *Names, arena: std.mem.Allocator, name: []const u8) Error!void {
+        if (name.len == 0 or name[0] == '.') return;
+        try names.all.append(arena, try arena.dupeSentinel(u8, name, 0));
+    }
+
+    pub fn sorted(names: *Names) []const [:0]const u8 {
+        std.mem.sort([:0]const u8, names.all.items, {}, is_before);
+        var count: usize = 0;
+        for (names.all.items) |name| {
+            if (count > 0 and std.mem.eql(u8, names.all.items[count - 1], name)) continue;
+            names.all.items[count] = name;
+            count += 1;
+        }
+        return names.all.items[0..count];
+    }
+
+    fn is_before(_: void, one: [:0]const u8, other: [:0]const u8) bool {
+        return switch (std.ascii.orderIgnoreCase(one, other)) {
+            .lt => true,
+            .gt => false,
+            // Two that only differ in that also have one order.
+            .eq => std.mem.lessThan(u8, one, other),
+        };
+    }
+};
+
+test "font files: the names of the families come once and in order" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var names: Names = .{};
+    const found = [_][]const u8{ "b", "Sans A", "", ".Hidden", "Zeta", "Sans A", "SANS A" };
+    for (found) |name| try names.add(arena.allocator(), name);
+    const sorted = names.sorted();
+    for ([_][]const u8{ "b", "SANS A", "Sans A", "Zeta" }, sorted) |expected, name| {
+        try std.testing.expectEqualStrings(expected, name);
+    }
+}
+
 /// One font of one list.
 pub const Candidate = struct { family: u32, position: u32 };
 

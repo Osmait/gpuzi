@@ -164,6 +164,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open the notes with the menus of a Mac, of the guide",
     },
     .{
+        .name = "stage",
+        .file = "stage.zig",
+        .help = "Open the stage that hears the keys, the wheel and the pointer, of the guide",
+    },
+    .{
         .name = "heard",
         .file = "heard.zig",
         .help = "Open the stars that a screen reader can change, of the guide",
@@ -938,7 +943,7 @@ const Harness = struct {
             .{ .name = "repeated_kind", .message = "panics.Counter is twice in the list" },
             .{ .name = "unlisted_kind", .message = "panics.Unfinished is not in the list" },
             .{ .name = "unfinished_view", .message = "panics.Unfinished did not close" },
-            .{ .name = "drag_without_key", .message = "what hears the pointer has no key" },
+            .{ .name = "drag_without_key", .message = "what hears something has no key" },
             .{
                 .name = "change_while_describing",
                 .message = "nothing can change while a view describes itself",

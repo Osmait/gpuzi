@@ -627,6 +627,13 @@ pub const Tree = struct {
         return null;
     }
 
+    /// Whether it is this one or something inside of it.
+    pub fn is_within(tree: *const Tree, node: u32, outer: u32) bool {
+        var at = node;
+        while (at != none) : (at = tree.nodes.items(.parent)[at]) if (at == outer) return true;
+        return false;
+    }
+
     /// The innermost one that looks different because the mouse is over this node, or `none`. The
     /// ones around it are then always the same.
     pub fn find_lit(tree: *const Tree, node: u32) u32 {

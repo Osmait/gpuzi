@@ -19,6 +19,7 @@ const ink = @import("ink.zig");
 const KeptInk = @import("kept_ink.zig").KeptInk;
 const AppWindow = @import("app_window.zig").AppWindow;
 const Finger = @import("finger.zig").Finger;
+const HeldKeys = @import("held_keys.zig").HeldKeys;
 const Gesture = @import("gesture.zig").Gesture;
 const loop_zig = @import("loop.zig");
 const ScreenReader = @import("screen_reader.zig").ScreenReader;
@@ -90,6 +91,7 @@ pub const Ui = struct {
     gesture: Gesture = .{},
     /// The first key of a shortcut of two, while the second one is waited for.
     chord: ?Chord = null,
+    held_keys: HeldKeys = .{},
     clipboard: ?platform.Clipboard = null,
     /// Who would take what is dragged from another program now.
     aimed: ?core.DropTarget = null,
@@ -1510,6 +1512,7 @@ pub const Ui = struct {
         defer ui.store.modifiers = .{};
         if (ui.inspector_hears(event)) |reaction| return reaction;
         ui.here().hover(if (event.state.pointer) |at| .{ .x = at.x, .y = at.y } else null);
+        ui.held_keys.hear(ui, event);
         // There is only one thing to hold, and it is of who came first.
         const is_of_finger = ui.finger.is_holding(&ui.gesture);
         switch (event.input) {
@@ -1531,7 +1534,11 @@ pub const Ui = struct {
                 if (button == .left) ui.here().hold(false);
                 if (button == .left and !is_of_finger) ui.gesture.let_go(ui, event.state);
             },
-            .pointer_moved => |point| if (!is_of_finger) ui.gesture.move(ui, point),
+            .pointer_entered => |point| ui.move_over(point),
+            .pointer_moved => |point| {
+                if (!is_of_finger) ui.gesture.move(ui, point);
+                ui.move_over(point);
+            },
             .pointer_left => {
                 ui.here().hold(false);
                 if (!is_of_finger) ui.gesture.hold_nothing();
@@ -1555,14 +1562,7 @@ pub const Ui = struct {
             .key_pressed => |press| ui.press_in_chord(press, event.time_ns),
             // The first key of a shortcut of two is held while the second one is looked for.
             .key_repeated => |press| if (ui.chord == null) ui.press_key(press, .held),
-            .scrolled => |distance| if (event.state.pointer) |point| {
-                // As everywhere: a wheel that only goes up and down goes sideways with shift.
-                const is_turned = event.state.modifiers.shift and distance.x == 0;
-                ui.here().scroll(point.x, point.y, if (is_turned)
-                    .{ .x = distance.y }
-                else
-                    .{ .x = distance.x, .y = distance.y });
-            },
+            .scrolled => |distance| ui.wheel(distance, event.state),
             .pinched => |change| if (event.state.pointer) |point| ui.pinch(point, change),
             else => {},
         }
@@ -1589,6 +1589,22 @@ pub const Ui = struct {
         if (ui.modifiers_told == held) return;
         ui.modifiers_told = held;
         _ = ui.store.dispatch(listener.with(held));
+    }
+
+    fn wheel(ui: *Ui, distance: platform.Point, state: *const platform.InputState) void {
+        const point = state.pointer orelse return;
+        const held = state.modifiers;
+        // As everywhere: a wheel that only goes up and down goes sideways with shift.
+        const is_turned = held.shift and distance.x == 0;
+        const handler = ui.here().wheel(point.x, point.y, if (is_turned)
+            .{ .x = distance.y }
+        else
+            .{ .x = distance.x, .y = distance.y }, held) orelse return;
+        _ = ui.store.dispatch(handler);
+    }
+
+    fn move_over(ui: *Ui, point: platform.Point) void {
+        if (ui.here().move_over(point.x, point.y)) |handler| _ = ui.store.dispatch(handler);
     }
 
     fn pinch(ui: *Ui, point: platform.Point, pinched: platform.Pinch) void {

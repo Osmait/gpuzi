@@ -7,6 +7,7 @@ gpuzi
   fn HandlerOf(type) type
   const box_shadows_max
   fn Transition(type) type
+  fn list_font_families(mem.Allocator) error{FontsUnavailable,OutOfMemory}![]const [:0]const u8
   ImageError = error{Damaged,ImagesFull,NotAnImage,TooLarge,Unsupported}
   PixelsError = error{ImagesFull,WrongSize}
   IconPath = [4096]u8
@@ -682,12 +683,16 @@ gpuzi.Keys: struct
   on_text: ?HandlerOf(Typed)
   takes_whole: bool
   on_point: ?HandlerOf(Pointed)
+  on_key: ?HandlerOf(Struck)
   answers: ?Answers
   is_private: bool
   on_drag: ?HandlerOf(Dragged)
   on_other_press: ?HandlerOf(Pressed)
   presses: Presses
   on_pinch: ?HandlerOf(Pinched)
+  on_wheel: ?HandlerOf(Wheeled)
+  wheel_modifiers: ?Modifiers
+  on_move: ?HandlerOf(Moved)
   on_hover: ?HandlerOf(Hovered)
   on_inside: ?HandlerOf(Hovered)
   on_drop: ?Handler
@@ -765,6 +770,31 @@ gpuzi.Pinched: struct
   fn of(Rect, f32, f32, Pinched.What, f32) Pinched
   fn fraction_x(Pinched) f32
   fn fraction_y(Pinched) f32
+
+gpuzi.Struck: struct
+  symbol: testing.Symbol
+  place: u16
+  modifiers: Modifiers
+  what: Struck.What
+  _: u6
+  fn is(Struck, []const u8) bool
+
+gpuzi.Wheeled: struct
+  x: f16
+  y: f16
+  at_x: u16
+  at_y: u16
+  fn of(Rect, f32, f32, [2]f32) Wheeled
+  fn fraction_x(Wheeled) f32
+  fn fraction_y(Wheeled) f32
+
+gpuzi.Moved: struct
+  x: u16
+  y: u16
+  _: u32
+  fn of(Rect, f32, f32) Moved
+  fn fraction_x(Moved) f32
+  fn fraction_y(Moved) f32
 
 gpuzi.Presses: struct
   right: bool
@@ -1941,6 +1971,11 @@ gpuzi.Pinched.What: enum
   .change
   .end
   .cancel
+
+gpuzi.Struck.What: enum
+  .press
+  .repeat
+  .release
 
 gpuzi.Button.state: struct
   on_press: ?Handler

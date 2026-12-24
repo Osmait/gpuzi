@@ -11,6 +11,7 @@ const files = @import("../font_files.zig");
 const Candidate = files.Candidate;
 const Family = files.Family;
 const FoundFile = files.FoundFile;
+const Names = files.Names;
 const assert = stdx.assert;
 
 /// The font itself and those that the system would use for what it lacks, which are some sixty.
@@ -25,11 +26,36 @@ extern const kCTFontSlantTrait: cf.Ref;
 extern const kCTFontURLAttribute: cf.Ref;
 extern const kCTFontNameAttribute: cf.Ref;
 extern const kCTFontCharacterSetAttribute: cf.Ref;
+extern fn CTFontManagerCopyAvailableFontFamilyNames() callconv(.c) ?cf.Ref;
 extern fn CTFontDescriptorCreateWithAttributes(cf.Ref) callconv(.c) ?cf.Ref;
 extern fn CTFontDescriptorCopyAttribute(cf.Ref, cf.Ref) callconv(.c) ?cf.Ref;
 extern fn CTFontCreateWithFontDescriptor(cf.Ref, f64, ?*const anyopaque) callconv(.c) ?cf.Ref;
 extern fn CTFontCopyFontDescriptor(cf.Ref) callconv(.c) ?cf.Ref;
 extern fn CTFontCopyDefaultCascadeListForLanguages(cf.Ref, ?cf.Ref) callconv(.c) ?cf.Ref;
+
+/// The families that this Mac has, in memory of `arena`.
+pub fn list_families(arena: std.mem.Allocator) Names.Error![]const [:0]const u8 {
+    const list = CTFontManagerCopyAvailableFontFamilyNames() orelse return error.FontsUnavailable;
+    defer cf.CFRelease(list);
+    var names: Names = .{};
+    for (0..@intCast(cf.CFArrayGetCount(list))) |index| {
+        var room: [name_size_max]u8 = undefined;
+        const name = cf.CFArrayGetValueAtIndex(list, @intCast(index));
+        if (cf.CFStringGetCString(name, &room, room.len, cf.string_utf8) == 0) continue;
+        try names.add(arena, std.mem.sliceTo(&room, 0));
+    }
+    return names.sorted();
+}
+
+test "font finder: a Mac lists its families" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const names = try list_families(arena.allocator());
+    const has_menlo = for (names) |name| {
+        if (std.mem.eql(u8, name, "Menlo")) break true;
+    } else false;
+    try std.testing.expect(has_menlo);
+}
 
 const Font = struct {
     descriptor: cf.Ref,

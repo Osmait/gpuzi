@@ -22,6 +22,11 @@ pub const FontFinder = if (is_macos)
 else
     @import("font_finder.zig").FontFinder;
 
+pub const list_families = if (is_macos)
+    @import("macos/font_finder.zig").list_families
+else
+    @import("font_finder.zig").list_families;
+
 pub const WallClock = if (is_macos)
     @import("macos/wall_clock.zig").WallClock
 else

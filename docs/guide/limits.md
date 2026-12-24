@@ -95,7 +95,7 @@ that message about a `switch`, in a file that is not yours. Use `catch` for it.
 | `T is not in the list of entities given to the store` | Add it to the list. See [controls.md](controls.md) |
 | `T 0 is already leased…` | Somebody else is changing it. See [model.md](model.md) |
 | `T did not close all its elements` | An `open` without its `close` |
-| `what takes the focus has no key`, `what hears the pointer has no key` | Give a `key` to that element |
+| `what takes the focus has no key`, `what hears something has no key` | Give a `key` to that element |
 | `a list of T is as tall as its rows…` | Give it a height. See [lists.md](lists.md) |
 | `… does not fit: it needs …` | A limit: see above |
 

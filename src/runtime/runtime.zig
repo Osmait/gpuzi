@@ -21,6 +21,7 @@ pub const DropNews = platform.DropNews;
 pub const Composed = @import("stdx").Composed;
 pub const Drawings = @import("drawings.zig").Drawings;
 pub const FontFamily = @import("app_fonts.zig").Family;
+pub const list_families = platform.list_families;
 pub const Asked = platform.Asked;
 pub const ClipboardKind = platform.ClipboardKind;
 pub const DesktopNews = platform.DesktopNews;
@@ -495,6 +496,7 @@ test {
     _ = @import("keys_test.zig");
     _ = @import("outside_test.zig");
     _ = @import("pinch_test.zig");
+    _ = @import("struck_test.zig");
     _ = @import("surroundings_test.zig");
     _ = @import("reading_test.zig");
     _ = @import("recording_test.zig");

@@ -41,6 +41,7 @@ const ScrollAxis = @import("scroll.zig").Axis;
 const Stop = @import("keys.zig").Stop;
 const TextMaker = @import("texts.zig").TextMaker;
 const Tree = @import("tree.zig").Tree;
+const Struck = @import("keys.zig").Struck;
 const Typed = @import("keys.zig").Typed;
 const Update = @import("tree_update.zig").Update;
 const Inspection = @import("inspecting.zig").Inspection;
@@ -1326,13 +1327,60 @@ pub const Frame = struct {
     /// the right. Each axis moves the closest thing that still can that way.
     pub fn scroll(frame: *Frame, x: f32, y: f32, distance: Distance) void {
         const area = frame.area_at(x, y) orelse return;
+        _ = frame.scroll_until(area.scroll, .nobody, distance);
+    }
+
+    /// Gives back what nobody took.
+    fn scroll_until(frame: *Frame, from: ScrollRef, end: ScrollRef, distance: Distance) Distance {
         const scrolls = &frame.tree.scrolls;
-        if (distance.y != 0) {
-            if (scrolls.move(area.scroll, .down, distance.y)) |entry| frame.scrolled(entry);
+        var rest = distance;
+        if (distance.y != 0) if (scrolls.move(from, end, .down, distance.y)) |entry| {
+            frame.scrolled(entry);
+            rest.y = 0;
+        };
+        if (distance.x != 0) if (scrolls.move(from, end, .across, distance.x)) |entry| {
+            frame.scrolled(entry);
+            rest.x = 0;
+        };
+        return rest;
+    }
+
+    /// The wheel over a point: what is closest to it of what can scroll and of what hears the wheel
+    /// takes it. Gives back who hears it, if it is of one of those.
+    pub fn wheel(
+        frame: *Frame,
+        x: f32,
+        y: f32,
+        distance: Distance,
+        held: stdx.Modifiers,
+    ) ?Handler {
+        const area = frame.area_at(x, y) orelse return null;
+        var around = frame.outwards(x, y);
+        const found = while (around.next()) |found| {
+            if (found.keys.on_wheel == null) continue;
+            if (held == found.keys.wheel_modifiers orelse held) break found;
+        } else {
+            _ = frame.scroll_until(area.scroll, .nobody, distance);
+            return null;
+        };
+        const wanted = found.keys.wheel_modifiers orelse stdx.Modifiers{};
+        const end = if (wanted != stdx.Modifiers{})
+            area.scroll
+        else
+            frame.scroll_outside(area.scroll, found.node);
+        const rest = frame.scroll_until(area.scroll, end, distance);
+        if (rest.x == 0 and rest.y == 0) return null;
+        const box = frame.bounds_of(found.node);
+        return found.keys.on_wheel.?.with(.of(box, x, y, .{ rest.x, rest.y }));
+    }
+
+    /// The innermost one that is around the element, and is not the element itself.
+    fn scroll_outside(frame: *Frame, innermost: ScrollRef, node: u32) ScrollRef {
+        var ref = innermost;
+        while (frame.tree.scrolls.get(ref)) |entry| : (ref = entry.outer) {
+            if (!frame.tree.is_within(entry.node, node)) return ref;
         }
-        if (distance.x != 0) {
-            if (scrolls.move(area.scroll, .across, distance.x)) |entry| frame.scrolled(entry);
-        }
+        return .nobody;
     }
 
     /// The bar that is at this point, if there is one, to move it with `drag_thumb`.
@@ -1714,6 +1762,32 @@ pub const Frame = struct {
             return handler.with(.of(frame.bounds_of(found.node), x, y, what, scale));
         }
         return null;
+    }
+
+    /// Who hears that the pointer moves here: the closest element that asks.
+    pub fn move_over(frame: *const Frame, x: f32, y: f32) ?Handler {
+        var around = frame.outwards(x, y);
+        while (around.next()) |found| {
+            const handler = found.keys.on_move orelse continue;
+            return handler.with(.of(frame.bounds_of(found.node), x, y));
+        }
+        return null;
+    }
+
+    /// Who hears a key that goes down: the closest element that asks, from the focus outwards. It
+    /// also hears the rest of that key, with `strike`.
+    pub fn struck_at(frame: *const Frame) ?ElementId {
+        const index = frame.focus.start(frame.stops_shown());
+        var around: Outwards = .{ .frame = frame, .index = index };
+        while (around.next()) |found| if (found.keys.on_key != null) return found.id;
+        return null;
+    }
+
+    /// Null when the element is gone, or does not hear the keys any more.
+    pub fn strike(frame: *const Frame, id: ElementId, struck: Struck) ?Handler {
+        const node = frame.node_of(id) orelse return null;
+        const handler = frame.tree.keyed_of(node).keys.on_key orelse return null;
+        return handler.with(struck);
     }
 
     /// Which place of its text is closest to a point, which may be outside of it, and who wants to

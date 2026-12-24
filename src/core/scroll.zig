@@ -496,10 +496,18 @@ pub const Scrolls = struct {
     }
 
     /// From the innermost one outwards, the first one that can still move that way.
-    pub fn move(scrolls: *Scrolls, innermost: Ref, axis: Axis, distance: f64) ?*Entry {
+    /// None from `end` outwards.
+    pub fn move(
+        scrolls: *Scrolls,
+        innermost: Ref,
+        end: Ref,
+        axis: Axis,
+        distance: f64,
+    ) ?*Entry {
         var ref = innermost;
         // They are inside each other, so there are no more turns than entries.
         for (0..scrolls.entries.len) |_| {
+            if (ref == end) return null;
             const entry = scrolls.get(ref) orelse return null;
             if (entry.move(axis, distance)) return entry;
             ref = entry.outer;
@@ -569,15 +577,18 @@ test "scroll: at its end, the one around it moves" {
     }
     scrolls.entries[inner].outer = scrolls.ref_of(outer);
     const ref = scrolls.ref_of(inner);
-    try expect_equal(&scrolls.entries[inner], scrolls.move(ref, .down, 15).?);
-    try expect_equal(&scrolls.entries[inner], scrolls.move(ref, .down, 15).?);
+    try expect_equal(&scrolls.entries[inner], scrolls.move(ref, .nobody, .down, 15).?);
+    try expect_equal(&scrolls.entries[inner], scrolls.move(ref, .nobody, .down, 15).?);
     try expect_equal(20, scrolls.entries[inner].down.offset);
-    try expect_equal(&scrolls.entries[outer], scrolls.move(ref, .down, 15).?);
-    try expect_equal(null, scrolls.move(.nobody, .down, 15));
+    // Up to the outer one there is only the inner one, which is at its end.
+    try expect_equal(null, scrolls.move(ref, scrolls.entries[inner].outer, .down, 15));
+    try expect_equal(null, scrolls.move(ref, ref, .down, -15));
+    try expect_equal(&scrolls.entries[outer], scrolls.move(ref, .nobody, .down, 15).?);
+    try expect_equal(null, scrolls.move(.nobody, .nobody, .down, 15));
     // Nothing goes sideways.
-    try expect_equal(null, scrolls.move(ref, .across, 15));
+    try expect_equal(null, scrolls.move(ref, .nobody, .across, 15));
     scrolls.release(inner);
     _ = scrolls.acquire(id, 1);
     // The same place, for somebody else.
-    try expect_equal(null, scrolls.move(ref, .down, 15));
+    try expect_equal(null, scrolls.move(ref, .nobody, .down, 15));
 }

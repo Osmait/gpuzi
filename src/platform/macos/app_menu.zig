@@ -335,8 +335,14 @@ test "mac menus: what the app says is what AppKit has, with the keys of the shor
 test "mac menus: the keys as AppKit writes them" {
     const Case = struct { []const u8, u21 };
     for ([_]Case{
-        .{ "a", 'a' },          .{ "ñ", 'ñ' },     .{ "€", '€' }, .{ "f1", 0xf704 },
-        .{ "f12", 0xf70f },     .{ "up", 0xf700 }, .{ "+", '+' }, .{ "delete", 0xf728 },
+        .{ "a", 'a' },
+        .{ "ñ", 'ñ' },
+        .{ "€", '€' },
+        .{ "f1", 0xf704 },
+        .{ "f12", 0xf70f },
+        .{ "up", 0xf700 },
+        .{ "+", '+' },
+        .{ "delete", 0xf728 },
         .{ "backspace", 0x08 },
     }) |case| {
         const stroke = try stdx.Stroke.parse(case[0]);

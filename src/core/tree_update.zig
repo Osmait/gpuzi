@@ -1207,7 +1207,7 @@ fn check_use(element: *const Kept) void {
     }
     const keys = element.keys orelse return;
     if (element.key == 0 and keys.takes_focus) @panic("what takes the focus has no key");
-    if (element.key == 0 and keys.needs_key()) @panic("what hears the pointer has no key");
+    if (element.key == 0 and keys.needs_key()) @panic("what hears something has no key");
 }
 
 /// What makes an element the same one as in the previous description.

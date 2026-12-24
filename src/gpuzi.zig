@@ -144,6 +144,9 @@ pub const DrawingJoin = scene.drawing.Join;
 pub const DrawingLimits = runtime.Drawings.Limits;
 pub const FontOptions = runtime.FontOptions;
 pub const FontFamily = runtime.FontFamily;
+/// The names of all the families that this computer has, for a page of settings. They live in the
+/// memory of the arena. It reads the fonts of the system, so ask once and keep them.
+pub const list_font_families = runtime.list_families;
 pub const FontFeature = runtime.FontFeature;
 pub const FontSource = runtime.FontSource;
 /// What `FontSource.load` returns.
@@ -186,6 +189,9 @@ pub const Pointed = core.Pointed;
 pub const Dragged = core.Dragged;
 pub const Pressed = core.Pressed;
 pub const Pinched = core.Pinched;
+pub const Struck = core.Struck;
+pub const Wheeled = core.Wheeled;
+pub const Moved = core.Moved;
 pub const Presses = core.Presses;
 pub const Hovered = core.Hovered;
 pub const PointerShape = core.PointerShape;

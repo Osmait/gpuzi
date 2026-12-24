@@ -1,7 +1,7 @@
 # Controls, keyboard and menus
 
-The programs of this page are [form.zig](../../examples/guide/form.zig) and
-[menus.zig](../../examples/guide/menus.zig).
+The programs of this page are [form.zig](../../examples/guide/form.zig),
+[menus.zig](../../examples/guide/menus.zig) and [stage.zig](../../examples/guide/stage.zig).
 
 ## The controls that there are
 
@@ -208,6 +208,46 @@ To move it from the code:
 - `context.ask_focus_of(entity, key)`, for an element of another one.
 
 The key is `gpuzi.TextField.key` for a field, and `gpuzi.controls_key` for the other controls.
+
+## Every key, the wheel and the pointer
+
+For a game, a map or a chart, an element can hear more than clicks and shortcuts. These are fields of its
+`keys`, and the element needs a `key`:
+
+<!-- from examples/guide/stage.zig -->
+```zig
+    /// Down and up, also when the window loses the focus while the key is held.
+    pub fn strike(stage: *Stage, context: *Context, struck: gpuzi.Struck) void {
+        if (!struck.is("right") or struck.what == .repeat) return;
+        stage.state.is_walking = struck.what == .press;
+        context.notify();
+    }
+
+    pub fn wheel(stage: *Stage, context: *Context, wheeled: gpuzi.Wheeled) void {
+        if (context.modifiers().ctrl) {
+            const zoom = stage.state.zoom * @exp(-wheeled.y / 200);
+            stage.state.zoom = std.math.clamp(zoom, 0.25, 4);
+        } else {
+            stage.state.x += wheeled.x;
+            stage.state.y += wheeled.y;
+        }
+        context.notify();
+    }
+
+    pub fn move(stage: *Stage, context: *Context, moved: gpuzi.Moved) void {
+        stage.state.line = moved.fraction_x();
+        context.notify();
+    }
+```
+
+- `on_key` hears each key that goes down, that is held and that goes up, while the focus is on the element or
+  inside it. It only hears: a shortcut runs anyway, and what is written goes to `on_text`. Who hears a key go
+  down always hears it go up. `struck.place` is the same number wherever a layout puts the letters.
+- `on_wheel` takes the wheel. What scrolls inside goes first while it can move, and nothing around does. With
+  `.wheel_modifiers = .{ .ctrl = true }` it takes only the wheel with ctrl, and the rest scrolls as always.
+  Without saying it, it takes the wheel with no key held, and with `null` it takes both.
+- `on_move` hears each move of the pointer. `on_inside` says when it left.
+- `on_pinch` hears two fingers that open or close on a touchpad.
 
 ## Menus
 
