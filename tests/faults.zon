@@ -1835,7 +1835,7 @@
         .find = "return @max(entry.down.viewport + padding.top + padding.bottom, window);",
         .replace = "_ = padding;\n        return window;",
         .system = "scroll",
-        .failure = "error: RowUnseen",
+        .failure = "error: RowMissing",
     },
     .{
         .name = "wheel_stops_at_the_inner_one",
