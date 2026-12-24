@@ -9,6 +9,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const gpuzi = @import("gpuzi");
 const fake_driver = @import("fake_driver.zig");
+const fake_popups = @import("fake_popups.zig");
 const fake_wayland = @import("fake_wayland.zig");
 const fake_system = @import("fake_system.zig");
 const fake_typist = @import("fake_typist.zig");
@@ -205,6 +206,7 @@ fn start_again() void {
     calls.* = .{};
     fake_driver.driver = .{};
     fake_wayland.compositor = .{};
+    fake_popups.desk = .{};
     fake_typist.start_again();
     fake_system.start_again();
     fake_xkbcommon.alive = .initFill(0);
@@ -1015,6 +1017,40 @@ test "faults: a popup never goes while one that opened later is there" {
                 count += @intFromBool(proxy.alive and std.mem.eql(u8, proxy.name, "xdg_popup"));
             }
             try std.testing.expectEqual(boxes.len, count);
+        }
+    }
+    try std.testing.expectEqual(null, calls.misuse);
+}
+
+test "faults: a popup is asked for where its float is, also when that is outside of the window" {
+    start_again();
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "bar",
+        .app_id = "dev.gpuzi.bar",
+        .size = .{ .width = 90, .height = 90 },
+    });
+    {
+        defer window.deinit();
+        try std.testing.expect(try is_told_size(&window));
+        fake_popups.desk.window = .{ 90, 90 };
+        // Inside, on the last row, under it, beyond both edges, and before the first corner.
+        for ([_][2]i32{
+            .{ 5, 7 }, .{ 5, 89 }, .{ 5, 94 }, .{ 120, 200 }, .{ -30, 7 }, .{ -12, -40 },
+        }) |corner| {
+            const box: platform.PopupBox = .{
+                .x = @floatFromInt(corner[0]),
+                .y = @floatFromInt(corner[1]),
+                .width = 30,
+                .height = 9,
+            };
+            try window.show_popups(.main, &.{box});
+            const popup = fake_popups.desk.open_one(0).?;
+            try std.testing.expectEqual(corner, popup.place);
+            try std.testing.expectEqual([2]i32{ 30, 9 }, popup.size);
         }
     }
     try std.testing.expectEqual(null, calls.misuse);

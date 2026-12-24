@@ -4,7 +4,8 @@
 //! It answers like a compositor: configures the window, takes each frame, changes the size and the
 //! scale, and finally asks to close. A still app is asked to close after a while.
 //!
-//! Somebody may also write, copy and paste in it. That part is in `fake_typist.zig`.
+//! Somebody may also write, copy and paste in it. That part is in `fake_typist.zig`. Where its
+//! popups go is in `fake_popups.zig`.
 //!
 //! Its mouse enters, presses and releases, turns the wheel, and is unplugged and plugged again.
 //!
@@ -17,6 +18,7 @@ const std = @import("std");
 const fake_driver = @import("fake_driver.zig");
 const blame = @import("calls.zig").blame;
 const fails = @import("calls.zig").fails;
+const fake_popups = @import("fake_popups.zig");
 const typist = @import("fake_typist.zig");
 
 const proxies_max = 256;
@@ -421,7 +423,10 @@ export fn wl_proxy_marshal_array_flags(
         check_topmost(proxy);
         proxy.alive = false;
     }
-    const wanted = interface orelse return null;
-    if (fails(std.mem.span(wanted.name))) return null;
-    return create(std.mem.span(wanted.name));
+    const created = if (interface) |wanted| created: {
+        const name = std.mem.span(wanted.name);
+        break :created if (fails(name)) null else create(name);
+    } else null;
+    fake_popups.hear(proxy, opcode, arguments, created);
+    return created;
 }

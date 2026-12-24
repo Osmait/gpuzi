@@ -116,6 +116,8 @@ pub const Popups = struct {
             const x = std.math.clamp(corner[0], 0, right);
             const y = std.math.clamp(corner[1], 0, bottom);
             positioner.setAnchorRect(x, y, 1, 1);
+            // Under a bar, its place is past the last row where the anchor may be.
+            positioner.setOffset(corner[0] - x, corner[1] - y);
             positioner.setAnchor(.top_left);
             positioner.setGravity(.bottom_right);
             // Moved, never cut, when the screen ends.
