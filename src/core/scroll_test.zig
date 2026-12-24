@@ -299,6 +299,123 @@ test "scroll: the focus brings its element to where it can be seen" {
     try window.expect_rows(4, 12, 20);
 }
 
+/// Buttons of 20, in something of 100 that scrolls.
+const Form = struct {
+    frame: Frame,
+    count: u32 = 30,
+    /// Above the buttons, such as what is wrong.
+    news: f32 = 0,
+
+    fn describe(
+        context: *anyopaque,
+        _: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const form: *Form = @ptrCast(@alignCast(context));
+        try builder.open(.{
+            .key = 1_000,
+            .style = .{ .height = .{ .points = 100 } },
+            .scroll = &.{},
+        });
+        try builder.leaf(.{ .style = .{ .height = .{ .points = form.news }, .shrink = 0 } });
+        for (0..form.count) |index| try builder.leaf(.{
+            .key = index + 1,
+            .style = .{ .height = .{ .points = 20 }, .shrink = 0 },
+            .keys = &.{ .takes_focus = true },
+        });
+        builder.close();
+    }
+
+    fn show(form: *Form) !void {
+        for (0..4) |_| switch (form.frame.build(.{ .context = form, .describe = &describe })) {
+            .prepared => |number| {
+                form.frame.submit(number);
+                _ = form.frame.present(number);
+            },
+            .nothing => return,
+            .refused => return error.Refused,
+        };
+        return error.NeverRests;
+    }
+
+    fn ask(form: *Form, button: u64) void {
+        form.frame.ask_focus(.{ .view = view, .key = button });
+    }
+
+    fn top_of(form: *const Form, button: u64) f32 {
+        return form.frame.bounds(.{ .view = view, .key = button }).?.y;
+    }
+};
+
+test "scroll: what is asked to have the focus is seen, as what tab comes to" {
+    var window: Window = try .init(0);
+    defer window.deinit();
+    var form: Form = .{ .frame = window.frame };
+    defer window.frame = form.frame;
+    try form.show();
+    for (0..20) |_| form.frame.move_focus(.forward);
+    try form.show();
+    try expect_equal(80, form.top_of(20));
+    form.frame.scroll(50, 50, .{ .y = -1_000 });
+    try form.show();
+
+    // It is not the one that has it, and then it is.
+    for ([_]u64{ 21, 21 }) |button| {
+        form.ask(button);
+        try form.show();
+        try expect_equal(button, form.frame.focus.current.?.key);
+        try expect_equal(80, form.top_of(button));
+        // Whoever scrolls away from it stays there.
+        form.frame.scroll(50, 50, .{ .y = -1_000 });
+        try form.show();
+        form.frame.mark(view);
+        try form.show();
+        try expect_equal(0, form.top_of(1));
+    }
+    // What is seen stays where it is.
+    form.frame.scroll(50, 50, .{ .y = 30 });
+    try form.show();
+    for ([_]u64{ 3, 6 }) |button| {
+        form.ask(button);
+        try form.show();
+        try expect_equal(-30, form.top_of(1));
+    }
+}
+
+test "scroll: what is asked to have the focus is seen where the same turn leaves it" {
+    var window: Window = try .init(0);
+    defer window.deinit();
+    var form: Form = .{ .frame = window.frame, .count = 10 };
+    defer window.frame = form.frame;
+    try form.show();
+    form.ask(4);
+    form.news = 60;
+    form.frame.mark(view);
+    try form.show();
+    try expect_equal(80, form.top_of(4));
+    // It is not there yet, and it comes later.
+    form.ask(20);
+    form.count = 30;
+    form.frame.mark(view);
+    try form.show();
+    try expect_equal(20, form.frame.focus.current.?.key);
+    try expect_equal(80, form.top_of(20));
+    // The frame that had it is shown when it is somewhere else already.
+    form.ask(1);
+    try form.show();
+    form.count = 40;
+    form.ask(40);
+    form.frame.mark(view);
+    const source: Source = .{ .context = &form, .describe = &Form.describe };
+    const number = form.frame.build(source).prepared;
+    form.frame.submit(number);
+    form.news = 200;
+    form.frame.mark(view);
+    _ = form.frame.present(number);
+    try form.show();
+    try expect_equal(80, form.top_of(40));
+}
+
 test "scroll: what is being composed is of one row, and the input method goes where it is seen" {
     var window: Window = try .init(30);
     defer window.deinit();

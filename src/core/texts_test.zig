@@ -598,6 +598,14 @@ test "texts: what scrolls around the focus shows its caret when it moves, and on
     window.frame.scroll(50, 50, .{ .y = -30 });
     try expect_equal(null, window.build(&.{lines}));
     try expect_equal(10, list.down.offset);
+    // Unless somebody asks for the focus again. It is taller than what is seen, and what matters of
+    // it is the caret and not the start.
+    window.frame.ask_focus(id);
+    for (0..2) |_| try expect_equal(null, window.build(&.{lines}));
+    try expect_equal(40, list.down.offset);
+    window.frame.ask_focus(id);
+    for (0..2) |_| try expect_equal(null, window.build(&.{lines}));
+    try expect_equal(40, list.down.offset);
     marks.caret.?.offset = 1;
     try expect_equal(null, window.build(&.{lines}));
     try expect_equal(0, list.down.offset);

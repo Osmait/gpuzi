@@ -207,6 +207,9 @@ To move it from the code:
 - `context.ask_focus(key)`, for an element of this view;
 - `context.ask_focus_of(entity, key)`, for an element of another one.
 
+What gets the focus so is also scrolled to where it can be seen, as with Tab, in everything that scrolls around
+it. In a text that is being written, it is the caret that is seen.
+
 The key is `gpuzi.TextField.key` for a field, and `gpuzi.controls_key` for the other controls.
 
 ## Every key, the wheel and the pointer

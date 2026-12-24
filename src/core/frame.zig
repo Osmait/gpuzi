@@ -357,6 +357,8 @@ pub const Frame = struct {
     epoch_seen: u64 = 0,
     /// Rows of lists that were not in any frame yet.
     reveals: Reveals = .{},
+    /// It has the focus because somebody asked, and the next layout brings it to where it is seen.
+    focus_to_show: ?ElementId = null,
     /// Lists that a view asked the place of when they had none.
     placeless: Reveals = .{},
     /// Where a caret that goes up and down wants to be, so that after a short line it comes back
@@ -664,6 +666,8 @@ pub const Frame = struct {
         const tree = &frame.tree;
         // Everything up to here is in this frame. What a wish moves below needs another one.
         frame.has_scrolled = false;
+        const focus_to_show = frame.focus_to_show;
+        frame.focus_to_show = null;
         if (tree.scrolls.used_count == 0) return;
         for (tree.scrolls.entries) |*entry| {
             if (!entry.is_live) continue;
@@ -706,6 +710,7 @@ pub const Frame = struct {
                 },
             }
         }
+        if (focus_to_show) |id| frame.show_focus(id);
         for (frame.placeless.take().items()) |wish| {
             if (frame.row_place(wish.list) != null) frame.mark(wish.list.view);
         }
@@ -1057,8 +1062,10 @@ pub const Frame = struct {
         }
         shown.state = .presented;
         const before = frame.focus.current;
+        const wanted = frame.focus.wanted;
         frame.focus.settle(shown.stops[0..shown.stop_count], number > frame.focus_asked);
         frame.mark_focus(before);
+        frame.show_wanted(wanted);
         // Something else may have come under a mouse that is still.
         frame.settle_hover();
         return true;
@@ -1989,9 +1996,34 @@ pub const Frame = struct {
         const before = frame.focus.current;
         frame.focus.ask(id);
         frame.focus_asked = frame.newest;
-        // It may be there already, and then no other frame is needed.
+        // It may be there already, and then it does not wait for a frame.
         frame.focus.settle(frame.stops_shown(), false);
         frame.mark_focus(before);
+        frame.show_wanted(id);
+    }
+
+    /// If what was asked for has the focus now, it has to be seen. The app may change what is
+    /// around it in this same turn, as when it says what is wrong in a form, so it waits for the
+    /// next layout.
+    fn show_wanted(frame: *Frame, wanted: ?ElementId) void {
+        const id = wanted orelse return;
+        if (frame.focus.wanted != null or !std.meta.eql(frame.focus.current, id)) return;
+        frame.focus_to_show = id;
+        if (frame.tree.scrolls.used_count == 0) return;
+        frame.has_scrolled = true;
+        frame.has_changed = true;
+    }
+
+    /// In a text that somebody writes, what has to be seen is the caret. It may be taller than
+    /// what is around it, and then its start says nothing.
+    fn show_focus(frame: *Frame, id: ElementId) void {
+        if (!std.meta.eql(frame.focus.current, id)) return;
+        const node = frame.node_of(id) orelse return;
+        const slot = frame.tree.nodes.items(.text)[node];
+        const has_caret = slot != none and frame.tree.texts.entries[slot].marks.caret != null;
+        if (!has_caret) return frame.reveal_node(node);
+        frame.followed = null;
+        frame.follow_caret();
     }
 
     pub fn answer(frame: *const Frame, action: Action) ?Handler {
