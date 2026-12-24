@@ -1,5 +1,6 @@
 //! The test is the bus, at the other end of a pair of sockets.
 
+const builtin = @import("builtin");
 const std = @import("std");
 const stdx = @import("stdx");
 const system = @import("../system.zig");
@@ -151,6 +152,8 @@ fn heard_file(case: *Case, room: []u8) !struct { []const u8, ?u8 } {
 }
 
 test "bus: a file goes with the first byte of its own message" {
+    // Which receive gets a file is up to each system. The desktop has this bus in Linux only.
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
     var case: Case = try .init_open(.{});
     defer case.deinit();
     try case.bus.listen("type='signal'");

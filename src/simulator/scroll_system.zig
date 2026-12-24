@@ -57,8 +57,11 @@ const Page = struct {
         };
     }
 
+    /// The layout adds it up in 32 bits, and here that decides whether the last half of a point is
+    /// there to scroll or not.
     fn content(page: Page) f64 {
-        return page.header + page.list_box() + page.footer;
+        const list: f32 = @floatCast(page.list_box());
+        return page.header + list + page.footer;
     }
 
     /// How many frames it may take until it has all of its rows. One that is taller than the
