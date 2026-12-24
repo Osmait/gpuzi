@@ -14,6 +14,11 @@ const windows_max = @import("event.zig").windows_max;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 
+/// A compositor says that a step of a wheel is as long as a line, of 10 or 15 units. Everybody
+/// expects three lines of it, as the other systems move them. What the user chose for the speed is
+/// already in the length, so it is kept.
+const wheel_times = 3;
+
 pub const Pointer = struct {
     queue: *EventQueue,
     /// The last thing that the user did. Copying needs to prove that it was asked for.
@@ -39,6 +44,8 @@ pub const Pointer = struct {
     offset: Point = .{ .x = 0, .y = 0 },
     /// What the wheel moved since the last `frame`. The two axes arrive one after the other.
     scrolled: Point = .{ .x = 0, .y = 0 },
+    /// Whether that was a wheel with steps, and not fingers over a surface.
+    is_wheel: bool = false,
     /// Set by a callback, which cannot return an error.
     out_of_memory: bool = false,
 
@@ -59,7 +66,7 @@ pub const Pointer = struct {
         pointer.pointer = null;
         pointer.entered = null;
         pointer.let_go();
-        pointer.scrolled = .{ .x = 0, .y = 0 };
+        _ = pointer.take_scrolled();
     }
 
     fn on_pointer(_: *wl.Pointer, event: wl.Pointer.Event, pointer: *Pointer) void {
@@ -99,13 +106,22 @@ pub const Pointer = struct {
                 _ => {},
             },
             .frame => {
-                const scrolled = pointer.scrolled;
-                pointer.scrolled = .{ .x = 0, .y = 0 };
+                const scrolled = pointer.take_scrolled();
                 if (scrolled.x != 0 or scrolled.y != 0) pointer.push(.{ .scrolled = scrolled });
             },
-            // Only useful to scroll by whole lines or with inertia, which arrive in phase 4.
-            .axis_source, .axis_stop, .axis_discrete => {},
+            .axis_source => |source| pointer.is_wheel = source.axis_source == .wheel,
+            // Only useful for inertia, and to move by whole steps.
+            .axis_stop, .axis_discrete => {},
         }
+    }
+
+    /// What the last `frame` moved, in units of the app. The source may come after the axes.
+    fn take_scrolled(pointer: *Pointer) Point {
+        const times: f32 = if (pointer.is_wheel) wheel_times else 1;
+        const scrolled = pointer.scrolled;
+        pointer.scrolled = .{ .x = 0, .y = 0 };
+        pointer.is_wheel = false;
+        return .{ .x = scrolled.x * times, .y = scrolled.y * times };
     }
 
     /// A second button changes nothing: the compositor knows all of it by the first press.
@@ -168,6 +184,44 @@ fn length_of(value: wl.Fixed) f32 {
 fn wayland_shape(shape: stdx.PointerShape) wp.CursorShapeDeviceV1.Shape {
     return switch (shape) {
         inline else => |each| @field(wp.CursorShapeDeviceV1.Shape, @tagName(each)),
+    };
+}
+
+test "pointer: a step of a wheel moves three lines, and fingers what they move" {
+    const Case = struct { source: ?wl.Pointer.AxisSource, expected: Point };
+    for ([_]Case{
+        .{ .source = .wheel, .expected = .{ .x = 0, .y = 45 } },
+        .{ .source = .finger, .expected = .{ .x = 0, .y = 15 } },
+        .{ .source = .continuous, .expected = .{ .x = 0, .y = 15 } },
+        // Nobody has to say it.
+        .{ .source = null, .expected = .{ .x = 0, .y = 15 } },
+    }) |case| for ([_]bool{ true, false }) |is_source_first| {
+        var held: ?u32 = null;
+        var serial: ?u32 = null;
+        var queue: EventQueue = undefined;
+        var pointer: Pointer = .{
+            .queue = &queue,
+            .serial = &serial,
+            .held = &held,
+            .shapes = null,
+        };
+        const nobody: *wl.Pointer = @ptrFromInt(0x1000);
+        for ([_]bool{ is_source_first, !is_source_first }) |is_source| {
+            if (is_source) {
+                const source = case.source orelse continue;
+                Pointer.on_pointer(nobody, .{
+                    .axis_source = .{ .axis_source = source },
+                }, &pointer);
+            } else Pointer.on_pointer(nobody, .{ .axis = .{
+                .time = 0,
+                .axis = .vertical_scroll,
+                .value = .fromInt(15),
+            } }, &pointer);
+        }
+        try std.testing.expectEqual(case.expected, pointer.take_scrolled());
+        // The next ones say their own source.
+        try std.testing.expect(!pointer.is_wheel);
+        try std.testing.expectEqual(Point{ .x = 0, .y = 0 }, pointer.take_scrolled());
     };
 }
 
