@@ -356,9 +356,11 @@ pub const WaylandWindow = struct {
         if (which != .main) return;
         const surface = &window.surfaces[0].?;
         if (boxes.len == 0 and surface.popups.slots[0].popup == null) return;
+        // A bar may be there without the protocol of the windows. Its floats are drawn inside.
+        const wm_base = window.wm_base orelse return;
         try surface.popups.show(.{
             .compositor = window.compositor.?,
-            .wm_base = window.wm_base orelse return error.XdgShellMissing,
+            .wm_base = wm_base,
             // A scale is useless without a way to say the real size, as for the window.
             .viewporter = if (surface.viewport != null) window.viewporter else null,
             .xdg_surface = surface.xdg_surface,

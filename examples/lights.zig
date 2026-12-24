@@ -153,7 +153,7 @@ pub fn main(init: std.process.Init) !void {
         .size = .{ .width = 480, .height = 480 },
         .vulkan = .{ .validation = validation, .complaints = &complaints },
     }, ui.view()) catch |failure| {
-        if (failure == error.ConnectFailed) std.debug.print("{s}\n", .{no_desktop});
+        if (failure == error.NoDesktop) std.debug.print("{s}\n", .{no_desktop});
         return failure;
     };
     const result = app.run();

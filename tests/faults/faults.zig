@@ -712,10 +712,7 @@ fn lose_at_each_call(loss: fake_driver.Loss, again_after: ?u32) !u32 {
         try expect_clean();
         // Before the app runs there is nothing to recover.
         if (calls.lost_while_starting) {
-            try std.testing.expectError(switch (loss) {
-                .device => error.DeviceLost,
-                .surface => error.SurfaceLostKHR,
-            }, result);
+            try std.testing.expectError(error.DeviceLost, result);
             continue;
         }
         result catch |failure| {
@@ -786,8 +783,7 @@ test "faults: a device that is always lost is an error, after a few attempts" {
             const result = run_app(std.testing.allocator);
             try expect_clean();
             if (result) |_| return error.LossIgnored else |failure| {
-                try std.testing.expect(failure == error.DeviceLost or
-                    failure == error.SurfaceLostKHR);
+                try std.testing.expectEqual(error.DeviceLost, failure);
             }
             try std.testing.expect(fake_driver.driver.devices_created <= 1 + gpu.recoveries_max);
         }
@@ -1007,7 +1003,8 @@ test "faults: a compositor without layers, without the screen or that closes at 
         .{ .output = "OTHER-1", .failure = error.OutputMissing },
         .{ .output = "", .failure = error.OutputMissing },
         .{ .lacks = "wl_output", .output = "FAKE-1", .failure = error.OutputMissing },
-        .{ .closes = true, .failure = error.SurfaceClosed },
+        .{ .lacks = "wl_compositor", .failure = error.NoDesktop },
+        .{ .closes = true, .failure = error.WindowRefused },
     }) |case| {
         start_again();
         fake_wayland.compositor.lacks = case.lacks;

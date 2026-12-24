@@ -31,7 +31,7 @@ pub fn main(init: std.process.Init) !void {
     while (true) {
         // The screen went away, or it is not there yet. The bar comes back with it.
         show(init, arguments) catch |failure| switch (failure) {
-            error.SurfaceClosed, error.OutputMissing, error.CompositorDoesNotAnswer => {},
+            error.WindowRefused, error.OutputMissing => {},
             error.LayerShellMissing => {
                 std.debug.print(no_layers, .{});
                 return failure;

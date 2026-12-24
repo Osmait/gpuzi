@@ -7,6 +7,7 @@ const platform = @import("platform");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const assert = stdx.assert;
+const app_errors = @import("app_errors.zig");
 const to_pixels = @import("loop.zig").to_pixels;
 const WindowIndex = stdx.WindowIndex;
 
@@ -152,7 +153,8 @@ const VulkanOptions = struct {
 const LinuxOptions = struct {
     /// Instead of a window, a part of the desktop such as a bar, which has its own size. Without
     /// the protocol for it `init` gives `LayerShellMissing`, and without the screen that it names,
-    /// `OutputMissing`. When its screen goes away `run` returns, as for a window that was closed.
+    /// `OutputMissing`. If its screen goes away meanwhile it gives `WindowRefused`, and later `run`
+    /// returns, as for a window that was closed.
     layer: ?platform.Layer = null,
 };
 
@@ -166,6 +168,8 @@ pub const App = struct {
     pub const Limits = AppLimits;
     pub const Vulkan = VulkanOptions;
     pub const Linux = LinuxOptions;
+    pub const InitError = app_errors.InitError;
+    pub const RunError = app_errors.RunError;
 
     memory: stdx.PhasedAllocator,
     queue: platform.EventQueue,
@@ -197,7 +201,16 @@ pub const App = struct {
 
     /// In place, because the parts point to each other. The view is `ui.view()` in an app with a
     /// `Ui`, which says how many windows there may be and how much they draw.
-    pub fn init(app: *App, allocator: std.mem.Allocator, options: Options, view: View) !void {
+    pub fn init(
+        app: *App,
+        allocator: std.mem.Allocator,
+        options: Options,
+        view: View,
+    ) InitError!void {
+        app.set_up(allocator, options, view) catch |failure| return app_errors.of_init(failure);
+    }
+
+    fn set_up(app: *App, allocator: std.mem.Allocator, options: Options, view: View) !void {
         assert(view.window_count >= 1);
         assert(view.window_count <= windows_max);
         app.memory = .{ .parent = allocator };
@@ -339,7 +352,7 @@ pub const App = struct {
     }
 
     /// Returns when the first window is closed.
-    pub fn run(app: *App) !void {
+    pub fn run(app: *App) RunError!void {
         const view = &app.view;
         if (view.start) |start| start(view.context, app.clipboard());
         if (view.windows) |tell| tell(view.context, .{
@@ -358,7 +371,7 @@ pub const App = struct {
         if (comptime @hasDecl(platform.Window, "while_busy")) {
             app.window.while_busy(app, &turn_while_busy);
         }
-        try app.loop.run(view.*);
+        app.loop.run(view.*) catch |failure| return app_errors.of_run(failure);
     }
 
     /// Called by a window from inside of its `wait`.
@@ -470,7 +483,31 @@ pub const App = struct {
     }
 };
 
+test "runtime: an app may name every error, on any system" {
+    const names = struct {
+        fn of_init(result: @typeInfo(@TypeOf(App.init)).@"fn".return_type.?) []const u8 {
+            return if (result) |_| "" else |failure| switch (failure) {
+                error.NoDesktop, error.WindowRefused, error.ConnectionLost => "desktop",
+                error.LayerShellMissing, error.OutputMissing => "layer",
+                error.OutOfMemory => "memory",
+            };
+        }
+
+        fn of_run(result: @typeInfo(@TypeOf(App.run)).@"fn".return_type.?) []const u8 {
+            return if (result) |_| "" else |failure| switch (failure) {
+                error.NoGraphics, error.DeviceLost => "graphics",
+                error.ConnectionLost => "desktop",
+                error.ClockUnavailable => "clock",
+                error.OutOfMemory => "memory",
+            };
+        }
+    };
+    try std.testing.expectEqualStrings("desktop", names.of_init(error.NoDesktop));
+    try std.testing.expectEqualStrings("graphics", names.of_run(error.NoGraphics));
+}
+
 test {
+    _ = @import("app_errors.zig");
     _ = @import("app_ui.zig");
     _ = @import("atspi/answers.zig");
     _ = @import("atspi/field_text.zig");

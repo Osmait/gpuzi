@@ -215,7 +215,7 @@ pub fn main(init: std.process.Init) !void {
         .vulkan = .{ .validation = arguments.validation, .complaints = &complaints },
         .on_frame = if (measures) &on_frame else null,
     }, .{ .context = &demo, .draw = &Demo.draw }) catch |failure| {
-        if (failure == error.ConnectFailed) std.debug.print("{s}\n", .{no_desktop});
+        if (failure == error.NoDesktop) std.debug.print("{s}\n", .{no_desktop});
         return failure;
     };
     const result = app.run();

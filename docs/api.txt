@@ -111,10 +111,12 @@ gpuzi.HandlerOf(T): struct, used through its functions
   with_number
 
 gpuzi.App: struct, used through its functions
-  fn init(*App, mem.Allocator, App.Options, low.View) error{CompositorDoesNotAnswer,CompositorMissing,ConnectFailed,ConnectionLost,LayerShellMissing,OutOfMemory,OutputMissing,SurfaceClosed,XdgShellMissing}!void
+  InitError = error{ConnectionLost,LayerShellMissing,NoDesktop,OutOfMemory,OutputMissing,WindowRefused}
+  RunError = error{ClockUnavailable,ConnectionLost,DeviceLost,NoGraphics,OutOfMemory}
+  fn init(*App, mem.Allocator, App.Options, low.View) error{ConnectionLost,LayerShellMissing,NoDesktop,OutOfMemory,OutputMissing,WindowRefused}!void
   fn deinit(*App) void
   fn clipboard(*App) low.Clipboard
-  fn run(*App) error{ClockUnavailable,CompressionExhaustedEXT,ConnectionLost,DeviceLost,ExtensionNotPresent,FeatureNotPresent,FragmentationEXT,FragmentedPool,FullScreenExclusiveModeLostEXT,IncompatibleDriver,InitializationFailed,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,InvalidVideoStdParametersKHR,LayerNotPresent,MemoryMapFailed,NativeWindowInUseKHR,NoSuitableDevice,NoSuitableFormat,NoSuitableMemory,OutOfDateKHR,OutOfDeviceMemory,OutOfHostMemory,OutOfMemory,OutOfPoolMemory,PresentTimingQueueFullEXT,SurfaceLostKHR,TooManyImages,TooManyObjects,Unknown,VulkanMissing,XdgShellMissing}!void
+  fn run(*App) error{ClockUnavailable,ConnectionLost,DeviceLost,NoGraphics,OutOfMemory}!void
   fn close(*App) void
 
 gpuzi.ImageApp: struct, used through its functions

@@ -4,7 +4,18 @@ Each version that breaks something has its part here [R7]. Compile, and look for
 
 ## After 0.6.0
 
-Everything that 0.6.0 had is there with the same name. What an app may notice:
+This may not compile, in an app that names the errors of `App.init` or `App.run`
+([ADR 0121](adr/0121-the-errors-of-an-app-have-names-of-gpuzi.md)):
+
+| Before | Now |
+| --- | --- |
+| `error.ConnectFailed`, `error.CompositorMissing`, `error.XdgShellMissing` | `error.NoDesktop` |
+| `error.SurfaceClosed`, `error.CompositorDoesNotAnswer` | `error.WindowRefused` |
+| `error.VulkanMissing`, `error.NoSuitableDevice` and the other names of Vulkan | `error.NoGraphics` |
+| `error.SurfaceLostKHR` | `error.DeviceLost` |
+| `error.OutOfHostMemory` | `error.OutOfMemory` |
+
+Everything else that 0.6.0 had is there with the same name. What an app may notice:
 
 - The warnings of gpuzi have the scope `gpuzi`: `warning(gpuzi): …` and not `warning: …`. A test that compares
   the whole line has to change, and `log_scope_levels` can choose them now ([guide](guide/tools.md)).

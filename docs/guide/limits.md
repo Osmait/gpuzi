@@ -99,8 +99,23 @@ that message about a `switch`, in a file that is not yours. Use `catch` for it.
 | `a list of T is as tall as its rows…` | Give it a height. See [lists.md](lists.md) |
 | `… does not fit: it needs …` | A limit: see above |
 
-`error.ConnectFailed` in `App.init` means that there is no desktop with Wayland, or that `WAYLAND_DISPLAY`
-is not set.
+## When the app does not start, or ends by itself
+
+`App.init` gives one of `App.InitError`, and `App.run` one of `App.RunError`. The names are the same on every
+system, so a `switch` over them needs no `else`. What the desktop or the driver called it is in the log.
+
+| Error | What it means, and what an app can do |
+| --- | --- |
+| `NoDesktop` | There is no desktop, or `WAYLAND_DISPLAY` is not set. Say it in the terminal |
+| `WindowRefused` | The desktop closed the window before it was shown, or did not answer. A bar can try again |
+| `LayerShellMissing` | The desktop has no bars of programs (`linux.layer`). Open a normal window |
+| `OutputMissing` | The screen that `linux.layer` names is not there. Try again later |
+| `NoGraphics` | There is no driver for Vulkan or Metal, or it refused something. Say it, and look at the log |
+| `DeviceLost` | The GPU was lost and did not come back. Save, and start again |
+| `ConnectionLost` | The desktop ended. Save |
+| `ClockUnavailable`, `OutOfMemory` | The system has no more to give. Save |
+
+After an error of `run` the entities are still there, so an app can save before `deinit`.
 
 ## When nothing happens
 
