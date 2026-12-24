@@ -21,6 +21,7 @@ const points = [_]f32{ 0, 5, 12, 20, 30.5, 48, 70, 110 };
 const percents = [_]f32{ 10, 25, 100.0 / 3.0, 50, 100, 130 };
 const factors = [_]f32{ 0, 0.25, 0.5, 1, 2, 3 };
 const small = [_]f32{ 0, 1.5, 3, 8 };
+const aspects = [_]f32{ 0, 1, 16.0 / 9.0, 0.5, 3 };
 
 pub const LayoutSystem = struct {
     pub const name = "layout";
@@ -30,6 +31,8 @@ pub const LayoutSystem = struct {
         "changed_is_exact",
         "work_follows_change",
         "grid",
+        "reversed_order",
+        "aspect_kept",
     };
     /// Nodes are slots. An event about a slot that does not fit the state does nothing.
     pub const Event = union(enum) {
@@ -73,6 +76,10 @@ pub const LayoutSystem = struct {
         justify_items,
         column,
         row,
+        reverse,
+        wrap_reverse,
+        row_gap,
+        aspect,
     };
     pub const Options = struct { capacity: u32 };
     pub const Situation = enum {
@@ -83,6 +90,12 @@ pub const LayoutSystem = struct {
         row_wrapped,
         column_wrapped,
         items_overflowed,
+        /// Two that follow each other in the tree and go the other way round.
+        order_reversed,
+        /// A height came from a width.
+        height_followed,
+        /// Something in a row stands on the line of the others.
+        letters_met,
         /// Something in a grid takes several columns or rows.
         cells_joined,
         /// Something in a grid went after what was in its way.
@@ -270,7 +283,28 @@ pub const LayoutSystem = struct {
             .next_sibling = system.next_sibling[0..count],
             .style = system.packed_style[0..count],
             .grids = .{ .slots = system.grid[0..count], .all = &templates },
+            .leaves = .{
+                .context = system,
+                .widths = &widths_of,
+                .height = &height_of,
+                .baseline = &baseline_of,
+            },
         };
+    }
+
+    fn widths_of(_: *const anyopaque, _: u32) ?layout.Range {
+        return null;
+    }
+
+    fn height_of(_: *const anyopaque, _: u32, _: f32) ?f32 {
+        return null;
+    }
+
+    /// Some have letters, which stand somewhere above the bottom.
+    fn baseline_of(context: *const anyopaque, node: u32, _: f32) ?f32 {
+        const system: *const LayoutSystem = @ptrCast(@alignCast(context));
+        const height = system.style[node].content.height;
+        return if (node % 3 == 0) null else 0.75 * height;
     }
 
     fn mark(system: *LayoutSystem, node: u32) void {
@@ -383,6 +417,7 @@ pub const LayoutSystem = struct {
             digest = std.hash.Wyhash.hash(digest, found);
         }
         try system.check_cells();
+        try system.check_lines();
         if (allowed) |limit| {
             if (engine.visited_count > limit) return error.WorkWithoutReason;
             if (engine.changed_count > 0) return error.ChangedForNothing;
@@ -457,6 +492,57 @@ pub const LayoutSystem = struct {
         }
     }
 
+    /// In a line, each item is after the one before it in the tree, or before it when the line goes
+    /// the other way. And a height that follows a width does.
+    fn check_lines(system: *LayoutSystem) !void {
+        const rects = system.engine.rects;
+        for (0..system.capacity) |index| {
+            const node: u32 = @intCast(index);
+            if (!system.is_kept(node) or !system.hangs_from(node, root)) continue;
+            if (system.grid[node] != none) continue;
+            const style = &system.style[node];
+            var before: u32 = none;
+            var child = system.first_child[node];
+            while (child != none) : (child = system.next_sibling[child]) {
+                const item = &system.style[child];
+                if (item.position == .absolute) continue;
+                const mode = item.align_self orelse style.align_items;
+                // One that stretches is as tall as its line, as in CSS.
+                const fills = mode == .stretch and !item.margin_auto.top and
+                    !item.margin_auto.bottom;
+                if (style.direction == .row and !fills) try system.check_aspect(child);
+                const meets = style.direction == .row and mode == .baseline;
+                system.situations.getPtr(.letters_met).* += @intFromBool(meets);
+                // One that goes out of its place may pass over the others.
+                const stays = item.margin.left >= 0 and !style.wrap;
+                if (stays and before != none) {
+                    const pair: [2]layout.Rect = if (style.reverse)
+                        .{ rects[child], rects[before] }
+                    else
+                        .{ rects[before], rects[child] };
+                    const end, const start = if (style.direction == .row)
+                        .{ pair[0].x + pair[0].width, pair[1].x }
+                    else
+                        .{ pair[0].y + pair[0].height, pair[1].y };
+                    if (end > start + 0.01) return error.WrongOrder;
+                    system.situations.getPtr(.order_reversed).* += @intFromBool(style.reverse);
+                }
+                before = if (stays) child else none;
+            }
+        }
+    }
+
+    fn check_aspect(system: *LayoutSystem, node: u32) !void {
+        const style = &system.style[node];
+        if (style.aspect == 0 or style.width == .auto or style.height != .auto) return;
+        if (style.min_height != .auto or style.max_height != .auto) return;
+        const rect = system.engine.rects[node];
+        const least = style.padding.top + style.padding.bottom;
+        const wanted = @max(rect.width / style.aspect, least);
+        if (@abs(rect.height - wanted) > 0.01) return error.WrongAspect;
+        system.situations.getPtr(.height_followed).* += 1;
+    }
+
     /// When nothing really changed, the work that the marks justify: each marked node, its
     /// children and its ancestors. Null when something changed. A column that wraps looks at all
     /// its children whenever something below it is marked, so it has no such limit.
@@ -475,9 +561,29 @@ pub const LayoutSystem = struct {
                 const is_grid = system.grid[node] != none;
                 if (!is_grid and style.wrap and style.direction == .column) return null;
                 reasons += 1;
+                // The letters of one item say where all the others stand.
+                if (system.meets_letters(node)) reasons += system.count_inside(node);
             }
         }
         return looks_max * reasons;
+    }
+
+    fn meets_letters(system: *const LayoutSystem, node: u32) bool {
+        if (system.style[node].align_items == .baseline) return true;
+        var child = system.first_child[node];
+        while (child != none) : (child = system.next_sibling[child]) {
+            if (system.style[child].align_self == .baseline) return true;
+        }
+        return false;
+    }
+
+    fn count_inside(system: *const LayoutSystem, start: u32) u32 {
+        var count: u32 = 0;
+        for (0..system.capacity) |index| {
+            const node: u32 = @intCast(index);
+            count += @intFromBool(system.is_kept(node) and system.hangs_from(node, start));
+        }
+        return count;
     }
 
     fn record_shapes(system: *LayoutSystem) void {
@@ -498,6 +604,7 @@ pub const LayoutSystem = struct {
                 const other = rects[next];
                 if (system.style[child].position == .absolute) continue;
                 if (system.style[next].position == .absolute) continue;
+                if (style.reverse) continue;
                 if (style.wrap and style.direction == .row and other.x + other.width <= rect.x) {
                     system.situations.getPtr(.row_wrapped).* += 1;
                 }
@@ -701,5 +808,9 @@ fn change(style: *layout.Style, field: LayoutSystem.Field, choice: u32) void {
         .justify_items => style.justify_items = enum_of(layout.Align, choice),
         .column => style.column = cells_of(choice),
         .row => style.row = cells_of(choice),
+        .reverse => style.reverse = choice % 2 != 0,
+        .wrap_reverse => style.wrap_reverse = choice % 2 != 0,
+        .row_gap => style.row_gap = if (choice == 0) null else small[choice % small.len],
+        .aspect => style.aspect = aspects[choice % aspects.len],
     }
 }

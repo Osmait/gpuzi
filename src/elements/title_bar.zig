@@ -19,7 +19,13 @@ pub const TitleBar = struct {
     data: Data,
 
     /// It is not saved with the state, so it has to stay.
-    pub const Data = struct { title: []const u8, theme: Theme = .{} };
+    pub const Data = struct {
+        title: []const u8,
+        theme: Theme = .{},
+        /// The three at the right, or the ones that the person chose for every window. The second
+        /// one needs `sources.desktop`.
+        buttons: enum { all, of_desktop } = .all,
+    };
 
     pub const height = 34;
     const mark = 10;
@@ -47,6 +53,9 @@ pub const TitleBar = struct {
         const theme = &bar.data.theme;
         const taken = window.system_buttons;
         const has_buttons = taken.width == 0;
+        const buttons: stdx.TitleButtons = if (!has_buttons)
+            .{ .right = @splat(.none) }
+        else if (bar.data.buttons == .of_desktop) context.title_buttons() else .{};
         try builder.open(.{
             .key = 1,
             .style = .{
@@ -55,7 +64,10 @@ pub const TitleBar = struct {
                 .height = .{ .points = @max(height, @as(f32, @floatFromInt(taken.height))) },
                 .shrink = 0,
                 .padding = if (has_buttons)
-                    .{ .left = 12 }
+                    .{
+                        .left = if (buttons.left[0] == .none) 12 else 0,
+                        .right = if (buttons.right[0] == .none) 12 else 0,
+                    }
                 else
                     .{ .left = @floatFromInt(taken.width), .right = 12 },
             },
@@ -63,38 +75,72 @@ pub const TitleBar = struct {
             .keys = &.{ .moves_window = true },
         });
         try builder.say(.{ .role = .group });
+        try bar.describe_buttons(context, builder, buttons.left);
         var title = theme.text_of(true);
         title.has_ellipsis = true;
         try builder.leaf(.{
             .style = .{ .grow = 1, .basis = .{ .points = 0 } },
             .text = .{ .bytes = bar.data.title, .style = title },
         });
-        if (has_buttons and !bar.state.only_closes) {
-            try bar.open_button(builder, 2, "Minimize", context.on(.minimize));
-            try builder.leaf(.{
-                .style = .{ .width = .{ .points = mark }, .height = .{ .points = line } },
-                .fill = theme.text.color,
-            });
-            builder.close();
-            const larger = if (window.is_maximized) "Restore" else "Maximize";
-            try bar.open_button(builder, 3, larger, context.on(.maximize));
-            // Smaller when it would become smaller.
-            const side: f32 = if (window.is_maximized) mark - 3 else mark;
-            try builder.leaf(.{
-                .style = .{ .width = .{ .points = side }, .height = .{ .points = side } },
-                .border_width = line,
-                .border_color = theme.text.color,
-            });
-            builder.close();
-        }
-        if (has_buttons) {
-            try bar.open_button(builder, 4, "Close", context.on(.close));
-            // The letter is much smaller than its line.
-            var cross = theme.text_of(true);
-            cross.size *= 1.6;
-            try builder.leaf(.{ .text = .{ .bytes = "\u{d7}", .style = cross } });
-            builder.close();
-        }
+        try bar.describe_buttons(context, builder, buttons.right);
+        builder.close();
+    }
+
+    fn describe_buttons(
+        bar: *const TitleBar,
+        context: *const Context,
+        builder: *core.Builder,
+        side: stdx.TitleButtons.Side,
+    ) !void {
+        for (side) |button| switch (button) {
+            .none => return,
+            .minimize => if (!bar.state.only_closes) try bar.describe_minimize(context, builder),
+            .maximize => if (!bar.state.only_closes) try bar.describe_maximize(context, builder),
+            .close => try bar.describe_close(context, builder),
+        };
+    }
+
+    fn describe_minimize(
+        bar: *const TitleBar,
+        context: *const Context,
+        builder: *core.Builder,
+    ) !void {
+        try bar.open_button(builder, 2, "Minimize", context.on(.minimize));
+        try builder.leaf(.{
+            .style = .{ .width = .{ .points = mark }, .height = .{ .points = line } },
+            .fill = bar.data.theme.text.color,
+        });
+        builder.close();
+    }
+
+    fn describe_maximize(
+        bar: *const TitleBar,
+        context: *const Context,
+        builder: *core.Builder,
+    ) !void {
+        const is_maximized = context.window_state().is_maximized;
+        const name = if (is_maximized) "Restore" else "Maximize";
+        try bar.open_button(builder, 3, name, context.on(.maximize));
+        // Smaller when it would become smaller.
+        const side: f32 = if (is_maximized) mark - 3 else mark;
+        try builder.leaf(.{
+            .style = .{ .width = .{ .points = side }, .height = .{ .points = side } },
+            .border_width = line,
+            .border_color = bar.data.theme.text.color,
+        });
+        builder.close();
+    }
+
+    fn describe_close(
+        bar: *const TitleBar,
+        context: *const Context,
+        builder: *core.Builder,
+    ) !void {
+        try bar.open_button(builder, 4, "Close", context.on(.close));
+        // The letter is much smaller than its line.
+        var cross = bar.data.theme.text_of(true);
+        cross.size *= 1.6;
+        try builder.leaf(.{ .text = .{ .bytes = "\u{d7}", .style = cross } });
         builder.close();
     }
 

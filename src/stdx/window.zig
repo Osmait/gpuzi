@@ -39,6 +39,103 @@ pub const WindowState = struct {
     /// A Mac has them there when the app draws its title bar. Nothing of the app goes below them,
     /// and it draws none of its own. Zero where there are none, as on Linux.
     system_buttons: Size = .{ .width = 0, .height = 0 },
+    /// Nobody sees any of it: it is minimized, in another workspace, or behind others. Not every
+    /// desktop says so. What costs much and is only looked at may stop.
+    is_hidden: bool = false,
+    /// The screen that most of it is in, for `Context.display`. Null when nobody knows.
+    display: ?u8 = null,
+};
+
+/// More screens than these are not told.
+pub const displays_max = 16;
+
+/// A screen of the computer.
+pub const Display = struct {
+    /// As the desktop calls it, such as "DP-1". It is what `Layer.output` asks for.
+    name: ShortName = .{},
+    /// Its first corner among the other screens, and what it measures, in units of the app.
+    place: [2]i32 = .{ 0, 0 },
+    size: Size,
+    /// How many pixels a unit has.
+    scale: f32 = 1,
+    /// How many times it is drawn in 1,000 seconds. Zero when nobody knows.
+    rate_millihertz: u32 = 0,
+
+    pub const bytes_max = numbers_size + ShortName.bytes_max;
+    const numbers_size = 24;
+
+    /// As it travels in an event, which has no room for a whole one. The name goes last.
+    pub fn write(display: *const Display, to: *[bytes_max]u8) []const u8 {
+        const numbers = [_]u32{
+            @bitCast(display.place[0]), @bitCast(display.place[1]),
+            display.size.width,         display.size.height,
+            @bitCast(display.scale),    display.rate_millihertz,
+        };
+        for (numbers, 0..) |number, index| {
+            std.mem.writeInt(u32, to[index * 4 ..][0..4], number, .little);
+        }
+        const name = display.name.slice();
+        @memcpy(to[numbers_size..][0..name.len], name);
+        return to[0 .. numbers_size + name.len];
+    }
+
+    /// Null when nobody could have written it.
+    pub fn parse(bytes: []const u8) ?Display {
+        if (bytes.len < numbers_size or bytes.len > bytes_max) return null;
+        var numbers: [numbers_size / 4]u32 = undefined;
+        for (&numbers, 0..) |*number, index| {
+            number.* = std.mem.readInt(u32, bytes[index * 4 ..][0..4], .little);
+        }
+        const scale: f32 = @bitCast(numbers[4]);
+        if (!std.math.isFinite(scale) or scale <= 0) return null;
+        return .{
+            .name = .of(bytes[numbers_size..]),
+            .place = .{ @bitCast(numbers[0]), @bitCast(numbers[1]) },
+            .size = .{ .width = numbers[2], .height = numbers[3] },
+            .scale = scale,
+            .rate_millihertz = numbers[5],
+        };
+    }
+};
+
+test "display: it is read as it was written, and what is not one is refused" {
+    const display: Display = .{
+        .name = .of("DP-1"),
+        .place = .{ -1920, 40 },
+        .size = .{ .width = 1920, .height = 1080 },
+        .scale = 1.5,
+        .rate_millihertz = 59_940,
+    };
+    var room: [Display.bytes_max]u8 = undefined;
+    const written = display.write(&room);
+    try std.testing.expectEqual(display, Display.parse(written).?);
+    try std.testing.expectEqual(null, Display.parse(""));
+    try std.testing.expectEqual(null, Display.parse(written[0..23]));
+    // A scale that is not a number.
+    @memset(room[16..20], 0xff);
+    try std.testing.expectEqual(null, Display.parse(written));
+}
+
+/// A copy of a name that fits in an event, cut if it is longer.
+pub const ShortName = struct {
+    bytes: [bytes_max]u8 = @splat(0),
+    size: u8 = 0,
+
+    pub const bytes_max = 39;
+
+    pub fn of(text: []const u8) ShortName {
+        var name: ShortName = .{};
+        var size = @min(text.len, bytes_max);
+        // Not in the middle of a letter.
+        while (size > 0 and size < text.len and text[size] & 0xc0 == 0x80) size -= 1;
+        @memcpy(name.bytes[0..size], text[0..size]);
+        name.size = @intCast(size);
+        return name;
+    }
+
+    pub fn slice(name: *const ShortName) []const u8 {
+        return name.bytes[0..name.size];
+    }
 };
 
 /// A copy of the title of a window, cut if it is longer.
@@ -107,6 +204,9 @@ pub const WindowCommand = union(enum) {
     /// Shows that something here waits for the person, who is in another window. How, the desktop
     /// says: a color in its bar, an icon that jumps, or nothing.
     ask_attention,
+    /// The sound of the desktop for something that cannot be done. It may also be a flash, or
+    /// nothing.
+    ring_bell,
     /// While it is so and the window is seen, the screen does not go dark because nobody touches
     /// anything: a video, or a page to read from far away. It ends with the window.
     stay_awake: bool,

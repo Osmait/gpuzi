@@ -1,0 +1,139 @@
+//! Shortcuts of two keys in a window (ADR 0109).
+
+const std = @import("std");
+const core = @import("core");
+const platform = @import("platform");
+const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+const Ui = @import("ui.zig").Ui;
+const expect_equal = std.testing.expectEqual;
+const key = @import("field_test.zig").key;
+
+/// A key that also writes.
+fn letter(comptime text: []const u8) platform.Input {
+    var input = key(text);
+    input.key_pressed.text = platform.KeyText.of(text).?;
+    return input;
+}
+
+const Action = enum { save, comment, close };
+
+/// Counts what each action ran, and keeps what was written.
+const Page = struct {
+    state: struct { ran: [3]u32 = @splat(0), written: u32 = 0 } = .{},
+
+    pub fn act(page: *Page, _: *core.Context(Page), action: Action) void {
+        page.state.ran[@backingInt(action)] += 1;
+    }
+
+    pub fn write(page: *Page, _: *core.Context(Page), _: core.Typed) void {
+        page.state.written += 1;
+    }
+
+    pub fn describe(
+        _: *const Page,
+        context: *const core.Context(Page),
+        builder: *core.Builder,
+    ) !void {
+        try builder.leaf(.{ .key = 1, .style = .{ .grow = 1 }, .keys = &.{
+            .takes_focus = true,
+            .on_text = context.on(.write),
+            .answers = context.answers(Action, &.{ .save, .comment, .close }, .act),
+        } });
+    }
+};
+
+const Case = struct {
+    ui: Ui,
+    app: HeadlessApp,
+    page: core.Entity(Page),
+
+    fn init() !Case {
+        const allocator = std.testing.allocator;
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Page, 1)},
+            .fonts = null,
+            .shortcuts = core.shortcuts(Action, .{
+                .{ "ctrl+k ctrl+s", .save },
+                .{ "g c", .comment },
+                .{ "ctrl+k", .close },
+            }),
+        });
+        errdefer ui.deinit(allocator);
+        const page = try ui.store.create(Page, .{});
+        ui.show(page);
+        return .{ .ui = ui, .app = try .init(allocator, .{}), .page = page };
+    }
+
+    fn deinit(case: *Case) void {
+        case.app.deinit(std.testing.allocator);
+        case.ui.deinit(std.testing.allocator);
+    }
+
+    /// The keys one after the other, and then `wait_ms` go by.
+    fn run(case: *Case, inputs: []const platform.Input, wait_ms: u64) !void {
+        var script: [20]platform.Moment = undefined;
+        var time_ns = case.app.queue.time_last_ns + std.time.ns_per_ms;
+        script[0] = .{ .time_ns = time_ns, .event = .{ .input = .focus_gained } };
+        var count: usize = 1;
+        for (inputs) |input| {
+            time_ns += 20 * std.time.ns_per_ms;
+            script[count] = .{ .time_ns = time_ns, .event = .{ .input = input } };
+            count += 1;
+            if (input != .key_pressed) continue;
+            const released: platform.Input = .{ .key_released = input.key_pressed.key };
+            script[count] = .{ .time_ns = time_ns, .event = .{ .input = released } };
+            count += 1;
+        }
+        script[count] = .{ .time_ns = time_ns + wait_ms * std.time.ns_per_ms };
+        try case.app.run(case.ui.view(), script[0 .. count + 1]);
+    }
+
+    fn expect(case: *Case, ran: [3]u32, written: u32) !void {
+        const state = case.ui.store.read(case.page).?.state;
+        try expect_equal(ran, state.ran);
+        try expect_equal(written, state.written);
+    }
+};
+
+test "chords: the second key runs it, and only then" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&.{ key("tab"), key("ctrl+k") }, 500);
+    try case.expect(.{ 0, 0, 0 }, 0);
+    try case.run(&.{key("ctrl+s")}, 0);
+    try case.expect(.{ 1, 0, 0 }, 0);
+    try case.run(&.{ letter("g"), letter("c") }, 0);
+    try case.expect(.{ 1, 1, 0 }, 0);
+}
+
+test "chords: a first key that waited in vain does what it does alone" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&.{ key("tab"), key("ctrl+k") }, 1_100);
+    try case.expect(.{ 0, 0, 1 }, 0);
+    // Another key says that nobody meant it.
+    try case.run(&.{ key("ctrl+k"), letter("x") }, 0);
+    try case.expect(.{ 0, 0, 2 }, 1);
+    // A letter that begins one is still a letter.
+    try case.run(&.{ letter("g"), letter("x") }, 0);
+    try case.expect(.{ 0, 0, 2 }, 3);
+    // It begins again with the one that ended the other.
+    try case.run(&.{ letter("g"), key("ctrl+k"), key("ctrl+s") }, 0);
+    try case.expect(.{ 1, 0, 2 }, 4);
+}
+
+test "chords: a press of the mouse and losing the window forget the first key" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&.{
+        key("tab"),
+        key("ctrl+k"),
+        .{ .pointer_entered = .{ .x = 5, .y = 5 } },
+        .{ .button_pressed = .left },
+        .{ .button_released = .left },
+        key("ctrl+s"),
+    }, 2_000);
+    try case.expect(.{ 0, 0, 0 }, 0);
+    try case.run(&.{ key("ctrl+k"), .focus_lost }, 2_000);
+    try case.expect(.{ 0, 0, 0 }, 0);
+}

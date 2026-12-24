@@ -83,6 +83,7 @@ pub fn main(init: std.process.Init) !void {
             "golden.inspector",
             "golden.lines",
             "golden.fills",
+            "golden.dashes",
             "golden.glyphs_in_flight",
             "golden.tolerance",
             "gpu.no_leaks",

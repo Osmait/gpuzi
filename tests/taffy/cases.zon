@@ -10,6 +10,69 @@
 // MIT license, in `tests/taffy/LICENSE`.
 .{
     .{
+        .name = "absolute_aspect_ratio_aspect_ratio_overrides_height_of_full_inset",
+        .nodes = .{
+            .{ .position = .absolute, .width = .{ .points = 400 }, .height = .{ .points = 300 }, .rect = .{ 0, 0, 400, 300 } },
+            .{ .parent = 0, .position = .absolute, .aspect = 3, .inset = .{ .{ .percent = 5 }, .{ .percent = 5 }, .{ .percent = 5 }, .{ .percent = 5 } }, .rect = .{ 20, 15, 360, 120 } },
+        },
+    },
+    .{
+        .name = "absolute_aspect_ratio_fill_height",
+        .nodes = .{
+            .{ .position = .absolute, .width = .{ .points = 400 }, .height = .{ .points = 300 }, .rect = .{ 0, 0, 400, 300 } },
+            .{ .parent = 0, .position = .absolute, .width = .{ .percent = 50 }, .aspect = 3, .inset = .{ .{ .percent = 5 }, .{ .percent = 5 }, .auto, .auto }, .rect = .{ 20, 15, 200, 67 } },
+        },
+    },
+    .{
+        .name = "absolute_aspect_ratio_fill_height_from_inset",
+        .nodes = .{
+            .{ .position = .absolute, .width = .{ .points = 400 }, .height = .{ .points = 300 }, .rect = .{ 0, 0, 400, 300 } },
+            .{ .parent = 0, .position = .absolute, .aspect = 3, .inset = .{ .{ .percent = 10 }, .{ .percent = 5 }, .{ .percent = 10 }, .auto }, .rect = .{ 40, 15, 320, 107 } },
+        },
+    },
+    .{
+        .name = "absolute_aspect_ratio_fill_min_height",
+        .nodes = .{
+            .{ .position = .absolute, .width = .{ .points = 400 }, .height = .{ .points = 300 }, .rect = .{ 0, 0, 400, 300 } },
+            .{ .parent = 0, .position = .absolute, .min_width = .{ .points = 50 }, .aspect = 3, .rect = .{ 0, 0, 50, 17 } },
+        },
+    },
+    .{
+        .name = "absolute_aspect_ratio_fill_min_width",
+        .nodes = .{
+            .{ .position = .absolute, .width = .{ .points = 400 }, .height = .{ .points = 300 }, .rect = .{ 0, 0, 400, 300 } },
+            .{ .parent = 0, .position = .absolute, .min_height = .{ .points = 50 }, .aspect = 0.5, .rect = .{ 0, 0, 25, 50 } },
+        },
+    },
+    .{
+        .name = "absolute_aspect_ratio_fill_width",
+        .nodes = .{
+            .{ .position = .absolute, .width = .{ .points = 400 }, .height = .{ .points = 300 }, .rect = .{ 0, 0, 400, 300 } },
+            .{ .parent = 0, .position = .absolute, .height = .{ .percent = 20 }, .aspect = 3, .inset = .{ .{ .percent = 5 }, .{ .percent = 5 }, .auto, .auto }, .rect = .{ 20, 15, 180, 60 } },
+        },
+    },
+    .{
+        .name = "absolute_aspect_ratio_fill_width_from_inset",
+        .nodes = .{
+            .{ .position = .absolute, .width = .{ .points = 400 }, .height = .{ .points = 300 }, .rect = .{ 0, 0, 400, 300 } },
+            .{ .parent = 0, .position = .absolute, .aspect = 3, .inset = .{ .auto, .{ .percent = 30 }, .auto, .{ .percent = 50 } }, .rect = .{ 0, 90, 180, 60 } },
+        },
+    },
+    .{
+        .name = "absolute_aspect_ratio_height_overrides_inset",
+        .nodes = .{
+            .{ .position = .absolute, .width = .{ .points = 400 }, .height = .{ .points = 300 }, .rect = .{ 0, 0, 400, 300 } },
+            .{ .parent = 0, .position = .absolute, .height = .{ .percent = 10 }, .aspect = 3, .inset = .{ .auto, .{ .percent = 30 }, .auto, .{ .percent = 50 } }, .rect = .{ 0, 90, 90, 30 } },
+        },
+    },
+    .{
+        .name = "absolute_aspect_ratio_width_overrides_inset",
+        .nodes = .{
+            .{ .position = .absolute, .width = .{ .points = 400 }, .height = .{ .points = 300 }, .rect = .{ 0, 0, 400, 300 } },
+            .{ .parent = 0, .position = .absolute, .width = .{ .percent = 40 }, .aspect = 3, .inset = .{ .{ .percent = 10 }, .{ .percent = 5 }, .{ .percent = 10 }, .auto }, .rect = .{ 40, 15, 160, 53 } },
+        },
+    },
+    .{
         .name = "absolute_child_with_cross_margin",
         .nodes = .{
             .{ .justify_content = .space_between, .position = .absolute, .min_width = .{ .points = 311 }, .min_height = .{ .points = 0 }, .max_width = .{ .points = 311 }, .max_height = .{ .points = 36893500000000000000 }, .rect = .{ 0, 0, 311, 27 } },
@@ -109,6 +172,13 @@
         },
     },
     .{
+        .name = "absolute_layout_align_self_baseline_wrap_reverse",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .align_self = .baseline, .position = .absolute, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 20, 20 } },
+        },
+    },
+    .{
         .name = "absolute_layout_child_order",
         .nodes = .{
             .{ .justify_content = .center, .align_items = .center, .position = .absolute, .width = .{ .points = 110 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 110, 100 } },
@@ -118,10 +188,52 @@
         },
     },
     .{
+        .name = "absolute_layout_in_row_reverse_container",
+        .nodes = .{
+            .{ .reverse = true, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .position = .absolute, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 80, 0, 20, 20 } },
+        },
+    },
+    .{
+        .name = "absolute_layout_in_wrap_reverse_column_container",
+        .nodes = .{
+            .{ .direction = .column, .wrap = true, .wrap_reverse = true, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .position = .absolute, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 80, 0, 20, 20 } },
+        },
+    },
+    .{
+        .name = "absolute_layout_in_wrap_reverse_column_container_flex_end",
+        .nodes = .{
+            .{ .direction = .column, .wrap = true, .wrap_reverse = true, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .align_self = .end, .position = .absolute, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 20, 20 } },
+        },
+    },
+    .{
+        .name = "absolute_layout_in_wrap_reverse_row_container",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .position = .absolute, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 80, 20, 20 } },
+        },
+    },
+    .{
+        .name = "absolute_layout_in_wrap_reverse_row_container_flex_end",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .align_self = .end, .position = .absolute, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 20, 20 } },
+        },
+    },
+    .{
         .name = "absolute_layout_justify_content_center",
         .nodes = .{
             .{ .justify_content = .center, .position = .absolute, .width = .{ .points = 110 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 110, 100 } },
             .{ .parent = 0, .position = .absolute, .width = .{ .points = 60 }, .height = .{ .points = 40 }, .rect = .{ 25, 0, 60, 40 } },
+        },
+    },
+    .{
+        .name = "absolute_layout_justify_content_space_between_row_reverse",
+        .nodes = .{
+            .{ .reverse = true, .justify_content = .space_between, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .position = .absolute, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 80, 0, 20, 20 } },
         },
     },
     .{
@@ -250,6 +362,242 @@
         .nodes = .{
             .{ .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
             .{ .parent = 0, .position = .absolute, .min_width = .{ .points = 50 }, .min_height = .{ .points = 60 }, .max_width = .{ .points = 40 }, .max_height = .{ .points = 30 }, .inset = .{ .{ .points = 10 }, .{ .points = 10 }, .{ .points = 10 }, .{ .points = 10 } }, .rect = .{ 10, 10, 50, 60 } },
+        },
+    },
+    .{
+        .name = "align_baseline",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 0, 0, 50, 50 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 50, 30, 50, 20 } },
+        },
+    },
+    .{
+        .name = "align_baseline_child",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 0, 0, 50, 50 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 50, 40, 50, 20 } },
+            .{ .parent = 2, .width = .{ .points = 50 }, .height = .{ .points = 10 }, .rect = .{ 0, 0, 50, 10 } },
+        },
+    },
+    .{
+        .name = "align_baseline_child_auto_margin_cross_end",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 200 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 200, 100 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 40 }, .rect = .{ 0, 10, 50, 40 } },
+            .{ .parent = 1, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 50, 20 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 60 }, .rect = .{ 50, 0, 50, 60 } },
+            .{ .parent = 3, .width = .{ .points = 50 }, .height = .{ .points = 30 }, .rect = .{ 0, 0, 50, 30 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .margin = .{ .{ .points = 0 }, .{ .points = 0 }, .{ .points = 0 }, .auto }, .rect = .{ 100, 0, 50, 50 } },
+            .{ .parent = 5, .width = .{ .points = 50 }, .height = .{ .points = 45 }, .rect = .{ 0, 0, 50, 45 } },
+        },
+    },
+    .{
+        .name = "align_baseline_child_auto_margin_cross_start",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 200 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 200, 100 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 40 }, .rect = .{ 0, 10, 50, 40 } },
+            .{ .parent = 1, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 50, 20 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 60 }, .rect = .{ 50, 0, 50, 60 } },
+            .{ .parent = 3, .width = .{ .points = 50 }, .height = .{ .points = 30 }, .rect = .{ 0, 0, 50, 30 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .margin = .{ .{ .points = 0 }, .auto, .{ .points = 0 }, .{ .points = 0 } }, .rect = .{ 100, 50, 50, 50 } },
+            .{ .parent = 5, .width = .{ .points = 50 }, .height = .{ .points = 45 }, .rect = .{ 0, 0, 50, 45 } },
+        },
+    },
+    .{
+        .name = "align_baseline_child_margin",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .margin = .{ .{ .points = 5 }, .{ .points = 5 }, .{ .points = 5 }, .{ .points = 5 } }, .rect = .{ 5, 5, 40, 50 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 50, 40, 50, 20 } },
+            .{ .parent = 2, .width = .{ .points = 50 }, .height = .{ .points = 10 }, .margin = .{ .{ .points = 5 }, .{ .points = 5 }, .{ .points = 5 }, .{ .points = 5 } }, .rect = .{ 5, 5, 50, 10 } },
+        },
+    },
+    .{
+        .name = "align_baseline_child_multiline",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .rect = .{ 0, 0, 100, 80 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 60 }, .rect = .{ 0, 0, 50, 60 } },
+            .{ .parent = 0, .wrap = true, .width = .{ .points = 50 }, .rect = .{ 50, 40, 50, 40 } },
+            .{ .parent = 2, .width = .{ .points = 25 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 25, 20 } },
+            .{ .parent = 2, .width = .{ .points = 25 }, .height = .{ .points = 10 }, .rect = .{ 25, 0, 25, 10 } },
+            .{ .parent = 2, .width = .{ .points = 25 }, .height = .{ .points = 20 }, .rect = .{ 0, 20, 25, 20 } },
+            .{ .parent = 2, .width = .{ .points = 25 }, .height = .{ .points = 10 }, .rect = .{ 25, 20, 25, 10 } },
+        },
+    },
+    .{
+        .name = "align_baseline_child_multiline_no_override_on_secondline",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 60 }, .rect = .{ 0, 0, 50, 60 } },
+            .{ .parent = 0, .wrap = true, .width = .{ .points = 50 }, .height = .{ .points = 25 }, .rect = .{ 50, 40, 50, 25 } },
+            .{ .parent = 2, .width = .{ .points = 25 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 25, 20 } },
+            .{ .parent = 2, .width = .{ .points = 25 }, .height = .{ .points = 10 }, .rect = .{ 25, 0, 25, 10 } },
+            .{ .parent = 2, .width = .{ .points = 25 }, .height = .{ .points = 20 }, .rect = .{ 0, 20, 25, 20 } },
+            .{ .parent = 2, .align_self = .baseline, .width = .{ .points = 25 }, .height = .{ .points = 10 }, .rect = .{ 25, 20, 25, 10 } },
+        },
+    },
+    .{
+        .name = "align_baseline_child_multiline_override",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 60 }, .rect = .{ 0, 0, 50, 60 } },
+            .{ .parent = 0, .wrap = true, .width = .{ .points = 50 }, .height = .{ .points = 25 }, .rect = .{ 50, 50, 50, 25 } },
+            .{ .parent = 2, .width = .{ .points = 25 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 25, 20 } },
+            .{ .parent = 2, .align_self = .baseline, .width = .{ .points = 25 }, .height = .{ .points = 10 }, .rect = .{ 25, 0, 25, 10 } },
+            .{ .parent = 2, .width = .{ .points = 25 }, .height = .{ .points = 20 }, .rect = .{ 0, 20, 25, 20 } },
+            .{ .parent = 2, .align_self = .baseline, .width = .{ .points = 25 }, .height = .{ .points = 10 }, .rect = .{ 25, 20, 25, 10 } },
+        },
+    },
+    .{
+        .name = "align_baseline_child_padding",
+        .boxes = .border_box,
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .padding = .{ 5, 5, 5, 5 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 5, 5, 40, 50 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .padding = .{ 5, 5, 5, 5 }, .rect = .{ 45, 40, 50, 20 } },
+            .{ .parent = 2, .width = .{ .points = 50 }, .height = .{ .points = 10 }, .rect = .{ 5, 5, 50, 10 } },
+        },
+    },
+    .{
+        .name = "align_baseline_child_padding",
+        .boxes = .content_box,
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 110 }, .height = .{ .points = 110 }, .padding = .{ 5, 5, 5, 5 }, .rect = .{ 0, 0, 110, 110 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 5, 5, 40, 50 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 60 }, .height = .{ .points = 30 }, .padding = .{ 5, 5, 5, 5 }, .rect = .{ 45, 40, 60, 30 } },
+            .{ .parent = 2, .width = .{ .points = 50 }, .height = .{ .points = 10 }, .rect = .{ 5, 5, 50, 10 } },
+        },
+    },
+    .{
+        .name = "align_baseline_column",
+        .nodes = .{
+            .{ .direction = .column, .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 0, 0, 50, 50 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 0, 50, 50, 20 } },
+        },
+    },
+    .{
+        .name = "align_baseline_double_nested_child",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 0, 0, 50, 50 } },
+            .{ .parent = 1, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 50, 20 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 50, 5, 50, 20 } },
+            .{ .parent = 3, .width = .{ .points = 50 }, .height = .{ .points = 15 }, .rect = .{ 0, 0, 50, 15 } },
+        },
+    },
+    .{
+        .name = "align_baseline_multiline",
+        .nodes = .{
+            .{ .wrap = true, .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 0, 0, 50, 50 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 50, 40, 50, 20 } },
+            .{ .parent = 2, .width = .{ .points = 50 }, .height = .{ .points = 10 }, .rect = .{ 0, 0, 50, 10 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 0, 100, 50, 20 } },
+            .{ .parent = 4, .width = .{ .points = 50 }, .height = .{ .points = 10 }, .rect = .{ 0, 0, 50, 10 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 50, 60, 50, 50 } },
+        },
+    },
+    .{
+        .name = "align_baseline_multiline_column2",
+        .nodes = .{
+            .{ .direction = .column, .wrap = true, .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 0, 0, 50, 50 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 30 }, .height = .{ .points = 50 }, .rect = .{ 0, 50, 30, 50 } },
+            .{ .parent = 2, .direction = .column, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 20, 20 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 40 }, .height = .{ .points = 70 }, .rect = .{ 50, 0, 40, 70 } },
+            .{ .parent = 4, .direction = .column, .width = .{ .points = 10 }, .height = .{ .points = 10 }, .rect = .{ 0, 0, 10, 10 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 50, 70, 50, 20 } },
+        },
+    },
+    .{
+        .name = "align_baseline_multiline_column",
+        .nodes = .{
+            .{ .direction = .column, .wrap = true, .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 0, 0, 50, 50 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 30 }, .height = .{ .points = 50 }, .rect = .{ 0, 50, 30, 50 } },
+            .{ .parent = 2, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 20, 20 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 40 }, .height = .{ .points = 70 }, .rect = .{ 50, 0, 40, 70 } },
+            .{ .parent = 4, .width = .{ .points = 10 }, .height = .{ .points = 10 }, .rect = .{ 0, 0, 10, 10 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 50, 70, 50, 20 } },
+        },
+    },
+    .{
+        .name = "align_baseline_multiline_row_and_column",
+        .nodes = .{
+            .{ .wrap = true, .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 0, 0, 50, 50 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 50, 40, 50, 50 } },
+            .{ .parent = 2, .width = .{ .points = 50 }, .height = .{ .points = 10 }, .rect = .{ 0, 0, 50, 10 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 0, 100, 50, 20 } },
+            .{ .parent = 4, .width = .{ .points = 50 }, .height = .{ .points = 10 }, .rect = .{ 0, 0, 50, 10 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 50, 90, 50, 20 } },
+        },
+    },
+    .{
+        .name = "align_baseline_nested_child",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 0, 0, 50, 50 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 50, 40, 50, 20 } },
+            .{ .parent = 2, .width = .{ .points = 50 }, .height = .{ .points = 10 }, .rect = .{ 0, 0, 50, 10 } },
+        },
+    },
+    .{
+        .name = "align_baseline_nested_column",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 60 }, .rect = .{ 0, 0, 50, 60 } },
+            .{ .parent = 0, .direction = .column, .rect = .{ 50, 30, 50, 80 } },
+            .{ .parent = 2, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 80 }, .rect = .{ 0, 0, 50, 80 } },
+            .{ .parent = 3, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 30 }, .rect = .{ 0, 0, 50, 30 } },
+            .{ .parent = 3, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 40 }, .rect = .{ 0, 30, 50, 40 } },
+        },
+    },
+    .{
+        .name = "align_baseline_nested_container",
+        .boxes = .border_box,
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 0, 0, 50, 50 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 40 }, .padding = .{ 0, 5, 0, 0 }, .rect = .{ 50, 35, 50, 40 } },
+            .{ .parent = 2, .width = .{ .points = 25 }, .height = .{ .points = 10 }, .rect = .{ 0, 5, 25, 10 } },
+        },
+    },
+    .{
+        .name = "align_baseline_nested_container",
+        .boxes = .content_box,
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 0, 0, 50, 50 } },
+            .{ .parent = 0, .direction = .column, .width = .{ .points = 50 }, .height = .{ .points = 45 }, .padding = .{ 0, 5, 0, 0 }, .rect = .{ 50, 35, 50, 45 } },
+            .{ .parent = 2, .width = .{ .points = 25 }, .height = .{ .points = 10 }, .rect = .{ 0, 5, 25, 10 } },
+        },
+    },
+    .{
+        .name = "align_baseline_wrap_reverse",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 60 }, .height = .{ .points = 20 }, .rect = .{ 0, 80, 60, 20 } },
+            .{ .parent = 0, .width = .{ .points = 40 }, .height = .{ .points = 40 }, .rect = .{ 60, 60, 40, 40 } },
+            .{ .parent = 0, .width = .{ .points = 60 }, .height = .{ .points = 30 }, .rect = .{ 0, 15, 60, 30 } },
+            .{ .parent = 0, .width = .{ .points = 40 }, .height = .{ .points = 10 }, .rect = .{ 60, 35, 40, 10 } },
+        },
+    },
+    .{
+        .name = "align_baseline_wrap_reverse_overflow_margin_bottom",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .align_items = .baseline, .position = .absolute, .width = .{ .points = 40 }, .height = .{ .points = 40 }, .rect = .{ 0, 0, 40, 40 } },
+            .{ .parent = 0, .height = .{ .points = 22 }, .grow = 1, .margin = .{ .{ .points = 0 }, .{ .points = 0 }, .{ .points = 0 }, .{ .points = 25 } }, .content = .{ 10, 10 }, .rect = .{ 0, -7, 40, 22 } },
+        },
+    },
+    .{
+        .name = "align_baseline_wrap_reverse_overflow_margin_top",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .align_items = .baseline, .position = .absolute, .width = .{ .points = 40 }, .height = .{ .points = 40 }, .rect = .{ 0, 0, 40, 40 } },
+            .{ .parent = 0, .height = .{ .points = 22 }, .grow = 1, .margin = .{ .{ .points = 0 }, .{ .points = 25 }, .{ .points = 0 }, .{ .points = 0 } }, .content = .{ 10, 10 }, .rect = .{ 0, 18, 40, 22 } },
         },
     },
     .{
@@ -834,6 +1182,15 @@
         },
     },
     .{
+        .name = "align_self_baseline",
+        .nodes = .{
+            .{ .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .align_self = .baseline, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .rect = .{ 0, 0, 50, 50 } },
+            .{ .parent = 0, .align_self = .baseline, .width = .{ .points = 50 }, .height = .{ .points = 20 }, .rect = .{ 50, 40, 50, 20 } },
+            .{ .parent = 2, .width = .{ .points = 50 }, .height = .{ .points = 10 }, .rect = .{ 0, 0, 50, 10 } },
+        },
+    },
+    .{
         .name = "align_self_center",
         .nodes = .{
             .{ .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
@@ -915,9 +1272,93 @@
         },
     },
     .{
+        .name = "aspect_ratio_flex_column_fill_height",
+        .nodes = .{
+            .{ .direction = .column, .align_items = .start, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 40 }, .aspect = 2, .rect = .{ 0, 0, 40, 20 } },
+        },
+    },
+    .{
+        .name = "aspect_ratio_flex_column_fill_min_height",
+        .nodes = .{
+            .{ .direction = .column, .align_items = .start, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .min_width = .{ .points = 40 }, .aspect = 2, .rect = .{ 0, 0, 40, 20 } },
+        },
+    },
+    .{
+        .name = "aspect_ratio_flex_column_fill_min_width",
+        .nodes = .{
+            .{ .direction = .column, .align_items = .start, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .min_height = .{ .points = 40 }, .aspect = 2, .rect = .{ 0, 0, 80, 40 } },
+        },
+    },
+    .{
+        .name = "aspect_ratio_flex_column_fill_width",
+        .nodes = .{
+            .{ .direction = .column, .align_items = .start, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .height = .{ .points = 40 }, .aspect = 2, .rect = .{ 0, 0, 80, 40 } },
+        },
+    },
+    .{
+        .name = "aspect_ratio_flex_column_stretch_fill_height",
+        .nodes = .{
+            .{ .direction = .column, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 40 }, .aspect = 2, .rect = .{ 0, 0, 40, 20 } },
+        },
+    },
+    .{
+        .name = "aspect_ratio_flex_column_stretch_fill_width",
+        .nodes = .{
+            .{ .direction = .column, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .height = .{ .points = 40 }, .aspect = 2, .rect = .{ 0, 0, 100, 40 } },
+        },
+    },
+    .{
+        .name = "aspect_ratio_flex_row_fill_height",
+        .nodes = .{
+            .{ .align_items = .start, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 40 }, .aspect = 2, .rect = .{ 0, 0, 40, 20 } },
+        },
+    },
+    .{
+        .name = "aspect_ratio_flex_row_fill_min_height",
+        .nodes = .{
+            .{ .align_items = .start, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .min_width = .{ .points = 40 }, .aspect = 2, .rect = .{ 0, 0, 40, 20 } },
+        },
+    },
+    .{
+        .name = "aspect_ratio_flex_row_fill_min_width",
+        .nodes = .{
+            .{ .align_items = .start, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .min_height = .{ .points = 40 }, .aspect = 2, .rect = .{ 0, 0, 80, 40 } },
+        },
+    },
+    .{
+        .name = "aspect_ratio_flex_row_fill_width",
+        .nodes = .{
+            .{ .align_items = .start, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .height = .{ .points = 40 }, .aspect = 2, .rect = .{ 0, 0, 80, 40 } },
+        },
+    },
+    .{
+        .name = "aspect_ratio_flex_row_stretch_fill_height",
+        .nodes = .{
+            .{ .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 40 }, .aspect = 2, .rect = .{ 0, 0, 40, 100 } },
+        },
+    },
+    .{
+        .name = "aspect_ratio_flex_row_stretch_fill_width",
+        .nodes = .{
+            .{ .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .height = .{ .points = 40 }, .aspect = 2, .rect = .{ 0, 0, 80, 40 } },
+        },
+    },
+    .{
         .name = "balance_nowrap_line_count_no_effect",
         .nodes = .{
-            .{ .position = .absolute, .width = .{ .points = 20 }, .gap = 20, .rect = .{ 0, 0, 20, 20 } },
+            .{ .position = .absolute, .width = .{ .points = 20 }, .gap = 20, .row_gap = 0, .rect = .{ 0, 0, 20, 20 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .shrink = 0, .rect = .{ 0, 0, 20, 20 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .shrink = 0, .rect = .{ 40, 0, 20, 20 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .shrink = 0, .rect = .{ 80, 0, 20, 20 } },
@@ -1076,6 +1517,14 @@
             .{ .position = .absolute, .width = .{ .points = 50 }, .height = .{ .points = 50 }, .min_width = .{ .points = 0 }, .min_height = .{ .points = 0 }, .rect = .{ 0, 0, 50, 50 } },
             .{ .parent = 0, .direction = .column, .position = .absolute, .inset = .{ .{ .points = 0 }, .{ .points = 0 }, .auto, .auto }, .rect = .{ 0, 0, 100, 100 } },
             .{ .parent = 1, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+        },
+    },
+    .{
+        .name = "flex_align_items_baseline_text",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 100 }, .rect = .{ 0, 0, 100, 60 } },
+            .{ .parent = 0, .padding = .{ 0, 25, 0, 0 }, .content = .{ 10, 10 }, .rect = .{ 0, 0, 10, 35 } },
+            .{ .parent = 0, .padding = .{ 0, 0, 0, 25 }, .content = .{ 10, 10 }, .rect = .{ 10, 25, 10, 35 } },
         },
     },
     .{
@@ -1259,6 +1708,63 @@
         },
     },
     .{
+        .name = "flex_container_baseline_column_reverse",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 200 }, .height = .{ .points = 200 }, .rect = .{ 0, 0, 200, 200 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 50, 100 } },
+            .{ .parent = 0, .direction = .column, .reverse = true, .width = .{ .points = 60 }, .height = .{ .points = 90 }, .rect = .{ 50, 30, 60, 90 } },
+            .{ .parent = 2, .width = .{ .points = 60 }, .height = .{ .points = 20 }, .rect = .{ 0, 70, 60, 20 } },
+            .{ .parent = 2, .width = .{ .points = 60 }, .height = .{ .points = 30 }, .rect = .{ 0, 40, 60, 30 } },
+        },
+    },
+    .{
+        .name = "flex_container_baseline_column_reverse_wrap_reverse",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 300 }, .height = .{ .points = 200 }, .rect = .{ 0, 0, 300, 200 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 150 }, .rect = .{ 0, 0, 50, 150 } },
+            .{ .parent = 0, .direction = .column, .reverse = true, .wrap = true, .wrap_reverse = true, .align_content = .start, .width = .{ .points = 120 }, .height = .{ .points = 130 }, .rect = .{ 50, 70, 120, 130 } },
+            .{ .parent = 2, .width = .{ .points = 40 }, .height = .{ .points = 60 }, .rect = .{ 80, 70, 40, 60 } },
+            .{ .parent = 2, .width = .{ .points = 40 }, .height = .{ .points = 60 }, .rect = .{ 80, 10, 40, 60 } },
+            .{ .parent = 2, .width = .{ .points = 40 }, .height = .{ .points = 50 }, .rect = .{ 40, 80, 40, 50 } },
+            .{ .parent = 2, .width = .{ .points = 40 }, .height = .{ .points = 40 }, .rect = .{ 40, 40, 40, 40 } },
+        },
+    },
+    .{
+        .name = "flex_container_baseline_wrap_reverse_multiline",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 200 }, .height = .{ .points = 200 }, .rect = .{ 0, 0, 200, 200 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 50, 100 } },
+            .{ .parent = 0, .wrap = true, .wrap_reverse = true, .align_items = .baseline, .align_content = .start, .width = .{ .points = 100 }, .height = .{ .points = 120 }, .rect = .{ 50, 20, 100, 120 } },
+            .{ .parent = 2, .width = .{ .points = 60 }, .height = .{ .points = 20 }, .rect = .{ 0, 100, 60, 20 } },
+            .{ .parent = 2, .width = .{ .points = 40 }, .height = .{ .points = 40 }, .rect = .{ 60, 80, 40, 40 } },
+            .{ .parent = 2, .width = .{ .points = 60 }, .height = .{ .points = 30 }, .rect = .{ 0, 50, 60, 30 } },
+            .{ .parent = 2, .width = .{ .points = 40 }, .height = .{ .points = 10 }, .rect = .{ 60, 70, 40, 10 } },
+        },
+    },
+    .{
+        .name = "flex_container_baseline_wrap_reverse_multiline_column",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 200 }, .height = .{ .points = 200 }, .rect = .{ 0, 0, 200, 200 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 50, 100 } },
+            .{ .parent = 0, .direction = .column, .wrap = true, .wrap_reverse = true, .align_content = .start, .width = .{ .points = 120 }, .height = .{ .points = 100 }, .rect = .{ 50, 40, 120, 100 } },
+            .{ .parent = 2, .width = .{ .points = 40 }, .height = .{ .points = 60 }, .rect = .{ 80, 0, 40, 60 } },
+            .{ .parent = 2, .width = .{ .points = 40 }, .height = .{ .points = 60 }, .rect = .{ 40, 0, 40, 60 } },
+            .{ .parent = 2, .width = .{ .points = 40 }, .height = .{ .points = 60 }, .rect = .{ 0, 0, 40, 60 } },
+        },
+    },
+    .{
+        .name = "flex_container_baseline_wrap_reverse_multiline_text",
+        .nodes = .{
+            .{ .align_items = .baseline, .position = .absolute, .width = .{ .points = 300 }, .height = .{ .points = 200 }, .rect = .{ 0, 0, 300, 200 } },
+            .{ .parent = 0, .width = .{ .points = 50 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 50, 100 } },
+            .{ .parent = 0, .wrap = true, .wrap_reverse = true, .align_content = .start, .width = .{ .points = 100 }, .height = .{ .points = 120 }, .rect = .{ 50, 20, 100, 120 } },
+            .{ .parent = 2, .align_self = .baseline, .width = .{ .points = 60 }, .content = .{ 20, 10 }, .rect = .{ 0, 110, 60, 10 } },
+            .{ .parent = 2, .width = .{ .points = 40 }, .height = .{ .points = 40 }, .rect = .{ 60, 80, 40, 40 } },
+            .{ .parent = 2, .width = .{ .points = 60 }, .height = .{ .points = 30 }, .rect = .{ 0, 50, 60, 30 } },
+            .{ .parent = 2, .width = .{ .points = 40 }, .height = .{ .points = 10 }, .rect = .{ 60, 70, 40, 10 } },
+        },
+    },
+    .{
         .name = "flex_direction_column",
         .nodes = .{
             .{ .direction = .column, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
@@ -1277,6 +1783,24 @@
         },
     },
     .{
+        .name = "flex_direction_column_reverse",
+        .nodes = .{
+            .{ .direction = .column, .reverse = true, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 90, 100, 10 } },
+            .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 80, 100, 10 } },
+            .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 70, 100, 10 } },
+        },
+    },
+    .{
+        .name = "flex_direction_column_reverse_no_height",
+        .nodes = .{
+            .{ .direction = .column, .reverse = true, .position = .absolute, .width = .{ .points = 100 }, .rect = .{ 0, 0, 100, 30 } },
+            .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 20, 100, 10 } },
+            .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 10, 100, 10 } },
+            .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 0, 100, 10 } },
+        },
+    },
+    .{
         .name = "flex_direction_row",
         .nodes = .{
             .{ .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
@@ -1292,6 +1816,15 @@
             .{ .parent = 0, .width = .{ .points = 10 }, .rect = .{ 0, 0, 10, 100 } },
             .{ .parent = 0, .width = .{ .points = 10 }, .rect = .{ 10, 0, 10, 100 } },
             .{ .parent = 0, .width = .{ .points = 10 }, .rect = .{ 20, 0, 10, 100 } },
+        },
+    },
+    .{
+        .name = "flex_direction_row_reverse",
+        .nodes = .{
+            .{ .reverse = true, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 10 }, .rect = .{ 90, 0, 10, 100 } },
+            .{ .parent = 0, .width = .{ .points = 10 }, .rect = .{ 80, 0, 10, 100 } },
+            .{ .parent = 0, .width = .{ .points = 10 }, .rect = .{ 70, 0, 10, 100 } },
         },
     },
     .{
@@ -1548,7 +2081,7 @@
     .{
         .name = "gap_column_gap_child_margins",
         .nodes = .{
-            .{ .position = .absolute, .width = .{ .points = 80 }, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 80, 100 } },
+            .{ .position = .absolute, .width = .{ .points = 80 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 0, .rect = .{ 0, 0, 80, 100 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .margin = .{ .{ .points = 2 }, .{ .points = 0 }, .{ .points = 2 }, .{ .points = 0 } }, .rect = .{ 2, 0, 2, 100 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .margin = .{ .{ .points = 10 }, .{ .points = 0 }, .{ .points = 10 }, .{ .points = 0 } }, .rect = .{ 26, 0, 2, 100 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .margin = .{ .{ .points = 15 }, .{ .points = 0 }, .{ .points = 15 }, .{ .points = 0 } }, .rect = .{ 63, 0, 2, 100 } },
@@ -1557,7 +2090,7 @@
     .{
         .name = "gap_column_gap_determines_parent_width",
         .nodes = .{
-            .{ .position = .absolute, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 80, 100 } },
+            .{ .position = .absolute, .height = .{ .points = 100 }, .gap = 10, .row_gap = 0, .rect = .{ 0, 0, 80, 100 } },
             .{ .parent = 0, .width = .{ .points = 10 }, .rect = .{ 0, 0, 10, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 20, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 30 }, .rect = .{ 50, 0, 30, 100 } },
@@ -1566,7 +2099,7 @@
     .{
         .name = "gap_column_gap_flexible",
         .nodes = .{
-            .{ .position = .absolute, .width = .{ .points = 80 }, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 80, 100 } },
+            .{ .position = .absolute, .width = .{ .points = 80 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 20, .rect = .{ 0, 0, 80, 100 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .rect = .{ 0, 0, 20, 100 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .rect = .{ 30, 0, 20, 100 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .rect = .{ 60, 0, 20, 100 } },
@@ -1575,7 +2108,7 @@
     .{
         .name = "gap_column_gap_flexible_undefined_parent",
         .nodes = .{
-            .{ .position = .absolute, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 20, 100 } },
+            .{ .position = .absolute, .height = .{ .points = 100 }, .gap = 10, .row_gap = 20, .rect = .{ 0, 0, 20, 100 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .rect = .{ 0, 0, 0, 100 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .rect = .{ 10, 0, 0, 100 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .rect = .{ 20, 0, 0, 100 } },
@@ -1584,7 +2117,7 @@
     .{
         .name = "gap_column_gap_fractional_flex_grow",
         .nodes = .{
-            .{ .position = .absolute, .width = .{ .points = 200 }, .height = .{ .points = 40 }, .gap = 20, .rect = .{ 0, 0, 200, 40 } },
+            .{ .position = .absolute, .width = .{ .points = 200 }, .height = .{ .points = 40 }, .gap = 20, .row_gap = 0, .rect = .{ 0, 0, 200, 40 } },
             .{ .parent = 0, .grow = 0.25, .basis = .{ .points = 40 }, .rect = .{ 0, 0, 65, 40 } },
             .{ .parent = 0, .grow = 0.25, .basis = .{ .points = 40 }, .rect = .{ 85, 0, 65, 40 } },
         },
@@ -1592,7 +2125,7 @@
     .{
         .name = "gap_column_gap_fractional_flex_shrink",
         .nodes = .{
-            .{ .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 40 }, .gap = 20, .rect = .{ 0, 0, 100, 40 } },
+            .{ .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 40 }, .gap = 20, .row_gap = 0, .rect = .{ 0, 0, 100, 40 } },
             .{ .parent = 0, .shrink = 0.25, .basis = .{ .points = 60 }, .rect = .{ 0, 0, 50, 40 } },
             .{ .parent = 0, .shrink = 0.25, .basis = .{ .points = 60 }, .rect = .{ 70, 0, 50, 40 } },
         },
@@ -1600,7 +2133,7 @@
     .{
         .name = "gap_column_gap_inflexible",
         .nodes = .{
-            .{ .position = .absolute, .width = .{ .points = 80 }, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 80, 100 } },
+            .{ .position = .absolute, .width = .{ .points = 80 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 0, .rect = .{ 0, 0, 80, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 0, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 30, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 60, 0, 20, 100 } },
@@ -1609,7 +2142,7 @@
     .{
         .name = "gap_column_gap_inflexible_undefined_parent",
         .nodes = .{
-            .{ .position = .absolute, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 80, 100 } },
+            .{ .position = .absolute, .height = .{ .points = 100 }, .gap = 10, .row_gap = 0, .rect = .{ 0, 0, 80, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 0, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 30, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 60, 0, 20, 100 } },
@@ -1618,7 +2151,7 @@
     .{
         .name = "gap_column_gap_justify_center",
         .nodes = .{
-            .{ .justify_content = .center, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 100, 100 } },
+            .{ .justify_content = .center, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 0, .rect = .{ 0, 0, 100, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 10, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 40, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 70, 0, 20, 100 } },
@@ -1627,7 +2160,7 @@
     .{
         .name = "gap_column_gap_justify_flex_end",
         .nodes = .{
-            .{ .justify_content = .end, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 100, 100 } },
+            .{ .justify_content = .end, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 0, .rect = .{ 0, 0, 100, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 20, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 50, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 80, 0, 20, 100 } },
@@ -1636,7 +2169,7 @@
     .{
         .name = "gap_column_gap_justify_flex_start",
         .nodes = .{
-            .{ .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 100, 100 } },
+            .{ .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 0, .rect = .{ 0, 0, 100, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 0, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 30, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 60, 0, 20, 100 } },
@@ -1645,7 +2178,7 @@
     .{
         .name = "gap_column_gap_justify_space_around",
         .nodes = .{
-            .{ .justify_content = .space_around, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 100, 100 } },
+            .{ .justify_content = .space_around, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 0, .rect = .{ 0, 0, 100, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 3, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 40, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 77, 0, 20, 100 } },
@@ -1654,7 +2187,7 @@
     .{
         .name = "gap_column_gap_justify_space_between",
         .nodes = .{
-            .{ .justify_content = .space_between, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 100, 100 } },
+            .{ .justify_content = .space_between, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 0, .rect = .{ 0, 0, 100, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 0, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 40, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 80, 0, 20, 100 } },
@@ -1663,7 +2196,7 @@
     .{
         .name = "gap_column_gap_justify_space_evenly",
         .nodes = .{
-            .{ .justify_content = .space_evenly, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 100, 100 } },
+            .{ .justify_content = .space_evenly, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 0, .rect = .{ 0, 0, 100, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 5, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 40, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 75, 0, 20, 100 } },
@@ -1672,16 +2205,151 @@
     .{
         .name = "gap_column_gap_mixed_flexible",
         .nodes = .{
-            .{ .position = .absolute, .width = .{ .points = 80 }, .height = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 80, 100 } },
+            .{ .position = .absolute, .width = .{ .points = 80 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 0, .rect = .{ 0, 0, 80, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 0, 0, 20, 100 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .rect = .{ 30, 0, 20, 100 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 60, 0, 20, 100 } },
         },
     },
     .{
+        .name = "gap_column_gap_row_gap_wrapping",
+        .nodes = .{
+            .{ .wrap = true, .position = .absolute, .width = .{ .points = 80 }, .gap = 10, .row_gap = 20, .rect = .{ 0, 0, 80, 100 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 40, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 40, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 40, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 80, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 80, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 80, 20, 20 } },
+        },
+    },
+    .{
+        .name = "gap_column_gap_start_index",
+        .nodes = .{
+            .{ .wrap = true, .position = .absolute, .width = .{ .points = 80 }, .gap = 10, .row_gap = 20, .rect = .{ 0, 0, 80, 20 } },
+            .{ .parent = 0, .position = .absolute, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 0, 20, 20 } },
+        },
+    },
+    .{
+        .name = "gap_column_gap_wrap_align_center",
+        .nodes = .{
+            .{ .wrap = true, .align_content = .center, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 20, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 20, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 20, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 20, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 60, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 60, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 60, 20, 20 } },
+        },
+    },
+    .{
+        .name = "gap_column_gap_wrap_align_flex_end",
+        .nodes = .{
+            .{ .wrap = true, .align_content = .end, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 20, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 40, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 40, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 40, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 80, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 80, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 80, 20, 20 } },
+        },
+    },
+    .{
+        .name = "gap_column_gap_wrap_align_flex_start",
+        .nodes = .{
+            .{ .wrap = true, .align_content = .start, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 20, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 40, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 40, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 40, 20, 20 } },
+        },
+    },
+    .{
+        .name = "gap_column_gap_wrap_align_space_around",
+        .nodes = .{
+            .{ .wrap = true, .align_content = .space_around, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 20, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 10, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 10, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 10, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 70, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 70, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 70, 20, 20 } },
+        },
+    },
+    .{
+        .name = "gap_column_gap_wrap_align_space_between",
+        .nodes = .{
+            .{ .wrap = true, .align_content = .space_between, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .gap = 10, .row_gap = 20, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 80, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 80, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 80, 20, 20 } },
+        },
+    },
+    .{
+        .name = "gap_column_gap_wrap_align_stretch",
+        .nodes = .{
+            .{ .wrap = true, .position = .absolute, .width = .{ .points = 300 }, .height = .{ .points = 300 }, .gap = 5, .row_gap = 0, .rect = .{ 0, 0, 300, 300 } },
+            .{ .parent = 0, .min_width = .{ .points = 60 }, .grow = 1, .rect = .{ 0, 0, 71, 150 } },
+            .{ .parent = 0, .min_width = .{ .points = 60 }, .grow = 1, .rect = .{ 76, 0, 72, 150 } },
+            .{ .parent = 0, .min_width = .{ .points = 60 }, .grow = 1, .rect = .{ 153, 0, 71, 150 } },
+            .{ .parent = 0, .min_width = .{ .points = 60 }, .grow = 1, .rect = .{ 229, 0, 71, 150 } },
+            .{ .parent = 0, .min_width = .{ .points = 60 }, .grow = 1, .rect = .{ 0, 150, 300, 150 } },
+        },
+    },
+    .{
+        .name = "gap_column_row_gap_wrapping",
+        .nodes = .{
+            .{ .wrap = true, .position = .absolute, .width = .{ .points = 80 }, .gap = 10, .row_gap = 20, .rect = .{ 0, 0, 80, 100 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 0, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 40, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 40, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 40, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 0, 80, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 30, 80, 20, 20 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .rect = .{ 60, 80, 20, 20 } },
+        },
+    },
+    .{
+        .name = "gap_row_gap_align_items_end",
+        .nodes = .{
+            .{ .wrap = true, .align_items = .end, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 200 }, .gap = 10, .row_gap = 20, .rect = .{ 0, 0, 100, 200 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 0, 90, 20, 0 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 30, 90, 20, 0 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 60, 90, 20, 0 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 0, 200, 20, 0 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 30, 200, 20, 0 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 60, 200, 20, 0 } },
+        },
+    },
+    .{
+        .name = "gap_row_gap_align_items_stretch",
+        .nodes = .{
+            .{ .wrap = true, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 200 }, .gap = 10, .row_gap = 20, .rect = .{ 0, 0, 100, 200 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 0, 0, 20, 90 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 30, 0, 20, 90 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 60, 0, 20, 90 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 0, 110, 20, 90 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 30, 110, 20, 90 } },
+            .{ .parent = 0, .width = .{ .points = 20 }, .rect = .{ 60, 110, 20, 90 } },
+        },
+    },
+    .{
         .name = "gap_row_gap_column_child_margins",
         .nodes = .{
-            .{ .direction = .column, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 200 }, .gap = 10, .rect = .{ 0, 0, 100, 200 } },
+            .{ .direction = .column, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 200 }, .row_gap = 10, .rect = .{ 0, 0, 100, 200 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .margin = .{ .{ .points = 0 }, .{ .points = 2 }, .{ .points = 0 }, .{ .points = 2 } }, .rect = .{ 0, 2, 100, 42 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .margin = .{ .{ .points = 0 }, .{ .points = 10 }, .{ .points = 0 }, .{ .points = 10 } }, .rect = .{ 0, 66, 100, 42 } },
             .{ .parent = 0, .grow = 1, .basis = .{ .percent = 0 }, .margin = .{ .{ .points = 0 }, .{ .points = 15 }, .{ .points = 0 }, .{ .points = 15 } }, .rect = .{ 0, 143, 100, 42 } },
@@ -1690,10 +2358,33 @@
     .{
         .name = "gap_row_gap_determines_parent_height",
         .nodes = .{
-            .{ .direction = .column, .position = .absolute, .width = .{ .points = 100 }, .gap = 10, .rect = .{ 0, 0, 100, 80 } },
+            .{ .direction = .column, .position = .absolute, .width = .{ .points = 100 }, .row_gap = 10, .rect = .{ 0, 0, 100, 80 } },
             .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 0, 100, 10 } },
             .{ .parent = 0, .height = .{ .points = 20 }, .rect = .{ 0, 20, 100, 20 } },
             .{ .parent = 0, .height = .{ .points = 30 }, .rect = .{ 0, 50, 100, 30 } },
+        },
+    },
+    .{
+        .name = "gap_row_gap_row_wrap_child_margins",
+        .nodes = .{
+            .{ .wrap = true, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 200 }, .row_gap = 10, .rect = .{ 0, 0, 100, 200 } },
+            .{ .parent = 0, .width = .{ .points = 60 }, .margin = .{ .{ .points = 0 }, .{ .points = 2 }, .{ .points = 0 }, .{ .points = 2 } }, .rect = .{ 0, 2, 60, 42 } },
+            .{ .parent = 0, .width = .{ .points = 60 }, .margin = .{ .{ .points = 0 }, .{ .points = 10 }, .{ .points = 0 }, .{ .points = 10 } }, .rect = .{ 0, 66, 60, 42 } },
+            .{ .parent = 0, .width = .{ .points = 60 }, .margin = .{ .{ .points = 0 }, .{ .points = 15 }, .{ .points = 0 }, .{ .points = 15 } }, .rect = .{ 0, 143, 60, 42 } },
+        },
+    },
+    .{
+        .name = "intrinsic_sizing_main_size_aspect_ratio_stretched_column",
+        .nodes = .{
+            .{ .direction = .column, .position = .absolute, .width = .{ .points = 100 }, .rect = .{ 0, 0, 100, 200 } },
+            .{ .parent = 0, .aspect = 0.5, .rect = .{ 0, 0, 100, 200 } },
+        },
+    },
+    .{
+        .name = "intrinsic_sizing_main_size_aspect_ratio_stretched_row",
+        .nodes = .{
+            .{ .position = .absolute, .height = .{ .points = 100 }, .rect = .{ 0, 0, 200, 100 } },
+            .{ .parent = 0, .aspect = 2, .rect = .{ 0, 0, 200, 100 } },
         },
     },
     .{
@@ -1768,12 +2459,30 @@
         },
     },
     .{
+        .name = "justify_content_column_flex_end_reverse",
+        .nodes = .{
+            .{ .direction = .column, .reverse = true, .justify_content = .end, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 20, 100, 10 } },
+            .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 10, 100, 10 } },
+            .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 0, 100, 10 } },
+        },
+    },
+    .{
         .name = "justify_content_column_flex_start",
         .nodes = .{
             .{ .direction = .column, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
             .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 0, 100, 10 } },
             .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 10, 100, 10 } },
             .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 20, 100, 10 } },
+        },
+    },
+    .{
+        .name = "justify_content_column_flex_start_reverse",
+        .nodes = .{
+            .{ .direction = .column, .reverse = true, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 90, 100, 10 } },
+            .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 80, 100, 10 } },
+            .{ .parent = 0, .height = .{ .points = 10 }, .rect = .{ 0, 70, 100, 10 } },
         },
     },
     .{
@@ -1937,6 +2646,13 @@
         .nodes = .{
             .{ .justify_content = .center, .position = .absolute, .min_width = .{ .points = 50 }, .rect = .{ 0, 0, 50, 20 } },
             .{ .parent = 0, .width = .{ .points = 20 }, .height = .{ .points = 20 }, .margin = .{ .{ .points = 10 }, .{ .points = 0 }, .{ .points = 0 }, .{ .points = 0 } }, .rect = .{ 20, 0, 20, 20 } },
+        },
+    },
+    .{
+        .name = "justify_content_row_reverse_stretch_overflow",
+        .nodes = .{
+            .{ .reverse = true, .position = .absolute, .width = .{ .points = 40 }, .height = .{ .points = 40 }, .rect = .{ 0, 0, 40, 40 } },
+            .{ .parent = 0, .width = .{ .points = 47 }, .height = .{ .points = 20 }, .shrink = 0, .rect = .{ -7, 0, 47, 20 } },
         },
     },
     .{
@@ -3303,6 +4019,100 @@
             .{ .parent = 2, .width = .{ .points = 40 }, .height = .{ .points = 40 }, .rect = .{ 0, 0, 40, 40 } },
             .{ .parent = 1, .direction = .column, .margin = .{ .{ .points = 0 }, .{ .points = 0 }, .{ .points = 10 }, .{ .points = 0 } }, .rect = .{ 0, 40, 40, 40 } },
             .{ .parent = 4, .width = .{ .points = 40 }, .height = .{ .points = 40 }, .rect = .{ 0, 0, 40, 40 } },
+        },
+    },
+    .{
+        .name = "wrap_reverse_column",
+        .nodes = .{
+            .{ .direction = .column, .wrap = true, .wrap_reverse = true, .position = .absolute, .width = .{ .points = 100 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 100, 100 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 31 }, .rect = .{ 70, 0, 30, 31 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 32 }, .rect = .{ 70, 31, 30, 32 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 33 }, .rect = .{ 70, 63, 30, 33 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 34 }, .rect = .{ 20, 0, 30, 34 } },
+        },
+    },
+    .{
+        .name = "wrap_reverse_column_fixed_size",
+        .nodes = .{
+            .{ .direction = .column, .wrap = true, .wrap_reverse = true, .align_items = .center, .position = .absolute, .width = .{ .points = 200 }, .height = .{ .points = 100 }, .rect = .{ 0, 0, 200, 100 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 10 }, .rect = .{ 135, 0, 30, 10 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 20 }, .rect = .{ 135, 10, 30, 20 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 30 }, .rect = .{ 135, 30, 30, 30 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 40 }, .rect = .{ 135, 60, 30, 40 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 50 }, .rect = .{ 35, 0, 30, 50 } },
+        },
+    },
+    .{
+        .name = "wrap_reverse_row",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .position = .absolute, .width = .{ .points = 100 }, .rect = .{ 0, 0, 100, 60 } },
+            .{ .parent = 0, .width = .{ .points = 31 }, .height = .{ .points = 30 }, .rect = .{ 0, 30, 31, 30 } },
+            .{ .parent = 0, .width = .{ .points = 32 }, .height = .{ .points = 30 }, .rect = .{ 31, 30, 32, 30 } },
+            .{ .parent = 0, .width = .{ .points = 33 }, .height = .{ .points = 30 }, .rect = .{ 63, 30, 33, 30 } },
+            .{ .parent = 0, .width = .{ .points = 34 }, .height = .{ .points = 30 }, .rect = .{ 0, 0, 34, 30 } },
+        },
+    },
+    .{
+        .name = "wrap_reverse_row_align_content_center",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .align_content = .center, .position = .absolute, .width = .{ .points = 100 }, .rect = .{ 0, 0, 100, 80 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 10 }, .rect = .{ 0, 70, 30, 10 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 20 }, .rect = .{ 30, 60, 30, 20 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 30 }, .rect = .{ 60, 50, 30, 30 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 40 }, .rect = .{ 0, 10, 30, 40 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 50 }, .rect = .{ 30, 0, 30, 50 } },
+        },
+    },
+    .{
+        .name = "wrap_reverse_row_align_content_flex_start",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .align_content = .start, .position = .absolute, .width = .{ .points = 100 }, .rect = .{ 0, 0, 100, 80 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 10 }, .rect = .{ 0, 70, 30, 10 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 20 }, .rect = .{ 30, 60, 30, 20 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 30 }, .rect = .{ 60, 50, 30, 30 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 40 }, .rect = .{ 0, 10, 30, 40 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 50 }, .rect = .{ 30, 0, 30, 50 } },
+        },
+    },
+    .{
+        .name = "wrap_reverse_row_align_content_space_around",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .align_content = .space_around, .position = .absolute, .width = .{ .points = 100 }, .rect = .{ 0, 0, 100, 80 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 10 }, .rect = .{ 0, 70, 30, 10 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 20 }, .rect = .{ 30, 60, 30, 20 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 30 }, .rect = .{ 60, 50, 30, 30 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 40 }, .rect = .{ 0, 10, 30, 40 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 50 }, .rect = .{ 30, 0, 30, 50 } },
+        },
+    },
+    .{
+        .name = "wrap_reverse_row_align_content_stretch",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .position = .absolute, .width = .{ .points = 100 }, .rect = .{ 0, 0, 100, 80 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 10 }, .rect = .{ 0, 70, 30, 10 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 20 }, .rect = .{ 30, 60, 30, 20 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 30 }, .rect = .{ 60, 50, 30, 30 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 40 }, .rect = .{ 0, 10, 30, 40 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 50 }, .rect = .{ 30, 0, 30, 50 } },
+        },
+    },
+    .{
+        .name = "wrap_reverse_row_align_content_stretch_overflow",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .position = .absolute, .width = .{ .points = 40 }, .height = .{ .points = 40 }, .rect = .{ 0, 0, 40, 40 } },
+            .{ .parent = 0, .width = .{ .points = 40 }, .height = .{ .points = 30 }, .shrink = 0, .rect = .{ 0, 10, 40, 30 } },
+            .{ .parent = 0, .width = .{ .points = 40 }, .height = .{ .points = 30 }, .shrink = 0, .rect = .{ 0, -20, 40, 30 } },
+        },
+    },
+    .{
+        .name = "wrap_reverse_row_single_line_different_size",
+        .nodes = .{
+            .{ .wrap = true, .wrap_reverse = true, .align_content = .start, .position = .absolute, .width = .{ .points = 300 }, .rect = .{ 0, 0, 300, 50 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 10 }, .rect = .{ 0, 40, 30, 10 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 20 }, .rect = .{ 30, 30, 30, 20 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 30 }, .rect = .{ 60, 20, 30, 30 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 40 }, .rect = .{ 90, 10, 30, 40 } },
+            .{ .parent = 0, .width = .{ .points = 30 }, .height = .{ .points = 50 }, .rect = .{ 120, 0, 30, 50 } },
         },
     },
     .{

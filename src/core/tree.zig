@@ -8,7 +8,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const DescribedElement = @import("element.zig").Described;
 const Drawings = @import("drawings.zig").Drawings;
-const Element = @import("element.zig").Element;
+const Kept = @import("element.zig").Kept;
 const Image = @import("element.zig").Image;
 const Handler = @import("handler.zig").Handler;
 const Keys = @import("keys.zig").Keys;
@@ -42,16 +42,37 @@ pub const Look = struct {
     pointer: stdx.PointerShape,
     turn: f32,
     floats: bool,
-    /// Without the mouse over it.
-    is_box: bool,
-    /// Its paint gives another color to what is inside while the mouse is over it.
-    has_hovered_color: bool,
-    /// Its paint gives it another fill while it is pressed, or another border under the mouse.
-    has_lit_paint: bool,
-    /// Its paint says that what is around it does not color it.
-    keeps_color: bool,
+    marks: Marks,
 
-    pub fn from(element: Element) Look {
+    /// Together, so that a node stays in its budget.
+    pub const Marks = packed struct(u8) {
+        /// Without the mouse over it.
+        is_box: bool,
+        /// Its paint gives another color to what is inside while the mouse is over it.
+        has_hovered_color: bool = false,
+        /// Its paint gives it another fill while it is pressed, or another border under the mouse.
+        has_lit_paint: bool = false,
+        /// Its paint says that what is around it does not color it.
+        keeps_color: bool = false,
+        is_group: bool = false,
+        follows_group: bool = false,
+        _: u2 = 0,
+
+        fn from(element: *const Kept) Marks {
+            const paint = element.paint orelse return .{ .is_box = has_box(element) };
+            return .{
+                .is_box = has_box(element),
+                .has_hovered_color = paint.hovered_color.alpha > 0,
+                .has_lit_paint = paint.pressed_fill.alpha > 0 or paint.hovered_border.alpha > 0 or
+                    paint.is_group,
+                .keeps_color = paint.keeps_color,
+                .is_group = paint.is_group,
+                .follows_group = paint.follows_group,
+            };
+        }
+    };
+
+    pub fn from(element: *const Kept) Look {
         return .{
             .fill = element.fill,
             .hovered_fill = element.hovered_fill,
@@ -67,26 +88,15 @@ pub const Look = struct {
             .pointer = element.pointer,
             .turn = element.turn,
             .floats = element.floats and element.view != null,
-            .is_box = has_box(element),
-            .has_hovered_color = gives_color(element),
-            .has_lit_paint = if (element.paint) |paint|
-                paint.pressed_fill.alpha > 0 or paint.hovered_border.alpha > 0
-            else
-                false,
-            .keeps_color = if (element.paint) |paint| paint.keeps_color else false,
+            .marks = .from(element),
         };
     }
 
-    fn gives_color(element: Element) bool {
-        const paint = element.paint orelse return false;
-        return paint.hovered_color.alpha > 0;
-    }
-
     pub fn paints_box(look: Look) bool {
-        return look.is_box or look.fill.alpha > 0;
+        return look.marks.is_box or look.fill.alpha > 0;
     }
 
-    fn has_box(element: Element) bool {
+    fn has_box(element: *const Kept) bool {
         if (element.fill.alpha > 0) return true;
         var width = element.border_width;
         if (element.paint) |paint| {
@@ -111,7 +121,8 @@ pub const Look = struct {
     /// It has another fill under the mouse, pressed or not, or gives another color to what is
     /// inside.
     pub fn is_lit(look: Look) bool {
-        return look.hovered_fill.alpha > 0 or look.has_hovered_color or look.has_lit_paint;
+        const marks = look.marks;
+        return look.hovered_fill.alpha > 0 or marks.has_hovered_color or marks.has_lit_paint;
     }
 
     pub const Use = struct {
@@ -569,14 +580,28 @@ pub const Tree = struct {
         return nodes.items(.keys)[node] == none;
     }
 
-    /// Whether the mouse is over this node or over what is inside it.
+    /// Whether the mouse is over this node or over what is inside it, or over its group when it
+    /// follows one.
     pub fn is_hovered(tree: *const Tree, node: u32) bool {
-        return tree.is_inside(tree.hovered, node);
+        return tree.is_inside(tree.hovered, tree.followed(node));
     }
 
-    /// Whether the button went down on this node, or on what is inside it, and is still over it.
+    /// Whether the button went down there, and is still over it.
     pub fn is_pressed(tree: *const Tree, node: u32) bool {
-        return tree.is_inside(tree.pressed, node) and tree.is_hovered(node);
+        return tree.is_inside(tree.pressed, tree.followed(node)) and tree.is_hovered(node);
+    }
+
+    /// The one whose mouse this node goes with: itself, or the closest group around it in its view.
+    fn followed(tree: *const Tree, node: u32) u32 {
+        const nodes = tree.nodes;
+        if (!nodes.items(.look)[node].marks.follows_group) return node;
+        const owner = nodes.items(.owner)[node];
+        var at = nodes.items(.parent)[node];
+        while (at != none) : (at = nodes.items(.parent)[at]) {
+            if (nodes.items(.owner)[at] != owner) break;
+            if (nodes.items(.look)[at].marks.is_group) return at;
+        }
+        return node;
     }
 
     /// The color that the mouse gives to the text and the image of this node: from the closest one
@@ -588,10 +613,10 @@ pub const Tree = struct {
         var at = node;
         while (at != none and nodes.items(.owner)[at] == owner) : (at = nodes.items(.parent)[at]) {
             const look = nodes.items(.look)[at];
-            if (look.has_hovered_color and tree.is_hovered(at)) {
+            if (look.marks.has_hovered_color and tree.is_hovered(at)) {
                 return tree.few.paints.items[nodes.items(.paint)[at]].hovered_color;
             }
-            if (look.keeps_color) return null;
+            if (look.marks.keeps_color) return null;
         }
         return null;
     }
@@ -614,7 +639,12 @@ pub const Tree = struct {
             .next_sibling = tree.nodes.items(.next_sibling),
             .style = tree.nodes.items(.style),
             .grids = .{ .slots = tree.nodes.items(.grid), .all = tree.few.grids.items },
-            .leaves = .{ .context = tree, .widths = &text_widths, .height = &text_height },
+            .leaves = .{
+                .context = tree,
+                .widths = &text_widths,
+                .height = &text_height,
+                .baseline = &text_baseline,
+            },
         };
     }
 
@@ -628,6 +658,12 @@ pub const Tree = struct {
         const tree: *const Tree = @ptrCast(@alignCast(context));
         const slot = tree.nodes.items(.text)[node];
         return if (slot == none) null else tree.texts.height(slot, width);
+    }
+
+    fn text_baseline(context: *const anyopaque, node: u32, width: f32) ?f32 {
+        const tree: *const Tree = @ptrCast(@alignCast(context));
+        const slot = tree.nodes.items(.text)[node];
+        return if (slot == none) null else tree.texts.first_baseline(slot, width);
     }
 
     /// Null when the view is not open, which is normal: not everything that changes is on screen.

@@ -8,6 +8,8 @@ pub const Family = struct {
     /// From 100, thin, to 900, black. 400 is the usual one.
     weight: u16 = 400,
     is_italic: bool = false,
+    /// The families that go after it, before the ones that the system would choose.
+    fallbacks: []const [:0]const u8 = &.{},
 };
 
 /// One font of one list.

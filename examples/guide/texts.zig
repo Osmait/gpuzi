@@ -30,6 +30,7 @@ const Page = struct {
         try builder.say(.{ .role = .heading });
         try add_paragraph(builder, context.on(.open));
         try add_file_name(builder);
+        try add_spelling(builder);
         if (page.state.is_open) {
             try builder.leaf(.{ .text = .{ .bytes = "It is open", .style = theme.text } });
         }
@@ -69,6 +70,26 @@ fn add_file_name(builder: *gpuzi.Builder) !void {
         .style = .{ .width = .{ .points = 160 } },
         .text = .{ .bytes = "a-file-with-a-long-name.tar.gz", .style = style },
     });
+}
+
+/// What somebody wrote, with a wave under the word that is wrong and the note after it paler.
+fn add_spelling(builder: *gpuzi.Builder) !void {
+    const words = [_][]const u8{ "It ", "recieves", " a file", "  suggested by you" };
+    const wrong_start = words[0].len;
+    const note_start = wrong_start + words[1].len + words[2].len;
+    try builder.leaf(.{ .text = .{
+        .bytes = words[0] ++ words[1] ++ words[2] ++ words[3],
+        .style = theme.text,
+        .parts = &.{
+            .{
+                .start = wrong_start,
+                .end = wrong_start + words[1].len,
+                .is_underlined = true,
+                .under = .{ .color = theme.accent, .is_wavy = true },
+            },
+            .{ .start = note_start, .end = note_start + words[3].len, .opacity = 0.5 },
+        },
+    } });
 }
 
 const options: gpuzi.Ui.Options = .{

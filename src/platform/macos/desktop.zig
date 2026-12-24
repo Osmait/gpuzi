@@ -13,6 +13,8 @@ const EventQueue = @import("../event.zig").EventQueue;
 const Id = objc.Id;
 const MacNotices = @import("notices.zig").MacNotices;
 const PollList = @import("../poll_list.zig").PollList;
+const SecretJob = @import("secrets.zig").Job;
+const ask_keychain = @import("secrets.zig").ask_keychain;
 const clean = @import("../desktop.zig").clean;
 const objc = stdx.objc;
 const post_wake = @import("window.zig").post_wake;
@@ -39,6 +41,8 @@ pub const Calls = struct {
     /// Also a file, which is a link to it.
     open_link: *const fn (Id) void = &open_in_workspace,
     show_in_folder: *const fn (Id) void = &show_in_finder,
+    /// Runs in a thread of its own, so it touches nothing but its job.
+    ask_secret: SecretJob.Ask = &ask_keychain,
     /// The window may be null. `handler` is copied, and called once with the answer.
     show_panel: *const fn (panel: Id, window: Id, handler: *const Handler) void = &show_as_sheet,
 };
@@ -53,6 +57,9 @@ pub const MacDesktop = struct {
     asked: [windows_max]Asked = @splat(.{}),
     /// Hears that the person changed what they prefer. Null until the first wait.
     listener: Id = null,
+    hears_power: bool,
+    /// The question that the keychain has.
+    secret_job: ?*SecretJob = null,
 
     pub const Options = Books.Options;
 
@@ -61,10 +68,13 @@ pub const MacDesktop = struct {
         var asked = options;
         // Of a bus that some other program may have on this Mac nothing is wanted.
         if (is_own) asked.address = "";
+        // Nor of a second one.
+        if (is_own) asked.hears_power = false;
         return .{
             .books = try .init(allocator, asked),
             .is_own = is_own,
             .is_scripted = options.is_scripted,
+            .hears_power = is_own and options.hears_power,
         };
     }
 
@@ -72,6 +82,8 @@ pub const MacDesktop = struct {
         const pool: objc.Pool = .start();
         defer pool.end();
         for (&desktop.asked) |*asked| asked.close();
+        // The keychain may still ask the person. Nobody waits for that any more.
+        if (desktop.secret_job) |job| job.leave();
         if (desktop.listener) |listener| {
             send(void, shared_application(), "removeObserver:forKeyPath:", .{
                 listener, objc.string(observed),
@@ -79,6 +91,8 @@ pub const MacDesktop = struct {
             const workspace = send(Id, objc.class("NSWorkspace"), "sharedWorkspace", .{});
             const center = send(Id, workspace, "notificationCenter", .{});
             send(void, center, "removeObserver:", .{listener});
+            const others = send(Id, objc.class("NSNotificationCenter"), "defaultCenter", .{});
+            send(void, others, "removeObserver:", .{listener});
             objc.set_owner(listener, null);
             objc.release(listener);
         }
@@ -126,6 +140,34 @@ pub const MacDesktop = struct {
         desktop.asked[window.index()].close();
         dialog.state = .answered;
         dialog.answer = .cancelled;
+    }
+
+    /// As the one of `Desktop`, with the keychain.
+    pub fn ask_secret(desktop: *MacDesktop, asked: stdx.SecretAsked) bool {
+        if (!desktop.is_own) return desktop.books.ask_secret(asked);
+        const secrets = &desktop.books.secrets;
+        if (secrets.state != .idle) return false;
+        secrets.kind = asked.kind;
+        secrets.state = .elsewhere;
+        if (asked.is_good()) {
+            desktop.secret_job = .start(asked, desktop.calls.ask_secret);
+        }
+        if (desktop.secret_job == null) secrets.end(.failed);
+        return true;
+    }
+
+    pub fn close_secret(desktop: *MacDesktop) void {
+        desktop.books.close_secret();
+    }
+
+    fn hear_keychain(desktop: *MacDesktop) void {
+        const job = desktop.secret_job orelse return;
+        if (!job.is_done.load(.acquire)) return;
+        const room = &job.room;
+        stdx.assert(desktop.books.secrets.room.put(room.account_of(), room.secret_of()));
+        desktop.books.secrets.end(job.answer);
+        desktop.secret_job = null;
+        job.leave();
     }
 
     /// In whatever the person opens links with. Nobody says whether it worked.
@@ -200,10 +242,12 @@ pub const MacDesktop = struct {
         // It was moved to its place after `init`.
         objc.set_owner(desktop.listener, desktop);
         desktop.own_notices();
+        desktop.hear_keychain();
     }
 
     pub fn after_wait(desktop: *MacDesktop, list: *const PollList) void {
-        if (!desktop.is_own) desktop.books.after_wait(list);
+        if (!desktop.is_own) return desktop.books.after_wait(list);
+        desktop.hear_keychain();
     }
 
     pub fn pump(desktop: *MacDesktop, time_ns: u64, queue: *EventQueue) void {
@@ -235,6 +279,10 @@ pub const MacDesktop = struct {
                 .function = @ptrCast(&on_appearance),
             },
             .{ .name = "motionChanged:", .types = "v@:@", .function = @ptrCast(&on_motion) },
+            .{ .name = "willSleep:", .types = "v@:@", .function = @ptrCast(&on_sleep) },
+            .{ .name = "didWake:", .types = "v@:@", .function = @ptrCast(&on_wake) },
+            .{ .name = "powerSaid:", .types = "v@:@", .function = @ptrCast(&on_power_said) },
+            .{ .name = "powerChanged:", .types = "v@:@", .function = @ptrCast(&on_power) },
         });
         const listener = send(Id, send(Id, class, "alloc", .{}), "init", .{});
         const nothing: ?*anyopaque = null;
@@ -252,6 +300,36 @@ pub const MacDesktop = struct {
         desktop.listener = listener;
         desktop.read_scheme();
         desktop.read_motion();
+        if (desktop.hears_power) desktop.listen_to_power(center);
+    }
+
+    fn listen_to_power(desktop: *MacDesktop, workspace_center: Id) void {
+        const others = send(Id, objc.class("NSNotificationCenter"), "defaultCenter", .{});
+        inline for (.{
+            .{ workspace_center, "willSleep:", "NSWorkspaceWillSleepNotification" },
+            .{ workspace_center, "didWake:", "NSWorkspaceDidWakeNotification" },
+            .{ others, "powerSaid:", "NSProcessInfoPowerStateDidChangeNotification" },
+            .{ others, "powerSaid:", "NSProcessInfoThermalStateDidChangeNotification" },
+        }) |each| send(void, each[0], "addObserver:selector:name:object:", .{
+            desktop.listener, objc.selector(each[1]), objc.string(each[2]), @as(Id, null),
+        });
+        desktop.read_power();
+    }
+
+    fn read_power(desktop: *MacDesktop) void {
+        const process = send(Id, objc.class("NSProcessInfo"), "processInfo", .{});
+        const saves = send(objc.Bool, process, "isLowPowerModeEnabled", .{});
+        desktop.books.power_news.save(objc.is_yes(saves));
+        const said = send(isize, process, "thermalState", .{});
+        const heat: stdx.Heat = switch (said) {
+            1 => .fair,
+            2 => .serious,
+            3 => .critical,
+            else => .usual,
+        };
+        if (heat == desktop.books.heat) return;
+        desktop.books.heat = heat;
+        desktop.books.heat_is_news = true;
     }
 
     fn read_motion(desktop: *MacDesktop) void {
@@ -289,6 +367,33 @@ fn on_appearance(
 ) callconv(.c) void {
     const desktop = objc.owner_of(MacDesktop, listener) orelse return;
     desktop.read_scheme();
+    post_wake(shared_application());
+}
+
+fn on_sleep(listener: Id, _: objc.Selector, _: Id) callconv(.c) void {
+    tell_sleep(listener, true);
+}
+
+fn on_wake(listener: Id, _: objc.Selector, _: Id) callconv(.c) void {
+    tell_sleep(listener, false);
+}
+
+fn tell_sleep(listener: Id, falls: bool) void {
+    const desktop = objc.owner_of(MacDesktop, listener) orelse return;
+    desktop.books.power_news.sleep(falls);
+    post_wake(shared_application());
+}
+
+/// In whatever thread the system likes, so the app hears it in its own.
+fn on_power_said(listener: Id, _: objc.Selector, _: Id) callconv(.c) void {
+    const name = "performSelectorOnMainThread:withObject:waitUntilDone:";
+    const waits = objc.bool_of(false);
+    send(void, listener, name, .{ objc.selector("powerChanged:"), @as(Id, null), waits });
+}
+
+fn on_power(listener: Id, _: objc.Selector, _: Id) callconv(.c) void {
+    const desktop = objc.owner_of(MacDesktop, listener) orelse return;
+    desktop.read_power();
     post_wake(shared_application());
 }
 

@@ -212,6 +212,57 @@ test "texts: only the first lines are seen, and there is only room for them" {
     try expect_equal([2]f32{ 0, 27.5 }, primitives[4].bounds[0..2].*);
 }
 
+test "texts: a line that is cut in the middle keeps both of its ends, and they are clicked" {
+    var window: Window = .{};
+    try window.init(25);
+    defer window.deinit();
+    var element = written("abcdefgh");
+    element.text.?.style.wraps = false;
+    element.text.?.style.has_ellipsis = true;
+    element.text.?.marks = &.{ .cuts_middle = true };
+    try expect_equal(null, window.build(&.{element}));
+    // Five letters fit, and one of them is the "…".
+    try window.expect_letters(&.{
+        .{ 'a', 0, 7.5 },  .{ 'b', 5, 7.5 },  .{ '~', 10, 7.5 },
+        .{ 'g', 15, 7.5 }, .{ 'h', 20, 7.5 },
+    });
+    const box: scene.Rect = .{ .x = 0, .y = 0, .width = 25, .height = 10 };
+    const texts = &window.frame.tree.texts;
+    try expect_equal(1, texts.offset_at(0, box, 6, 5));
+    try expect_equal(7, texts.offset_at(0, box, 20.5, 5));
+    try expect_equal(8, texts.offset_at(0, box, 24, 5));
+    // One that fits is whole.
+    element.text.?.bytes = "abcde";
+    try expect_equal(null, window.build(&.{element}));
+    try expect_equal(5, window.frame.scene.items().len);
+}
+
+test "texts: what follows a group lights up with it, and what does not stays" {
+    const size: layout.Style = .{ .width = .{ .points = 10 }, .height = .{ .points = 10 } };
+    const alone: Element = .{ .style = size, .fill = red, .hovered_fill = green };
+    var along = alone;
+    along.paint = &.{ .follows_group = true, .pressed_fill = blue };
+    var window: Window = .{ .outer = .{ .paint = &.{ .is_group = true } } };
+    try window.init(100);
+    defer window.deinit();
+    try expect_equal(null, window.build(&.{ alone, along }));
+    try window.expect_colors(&.{ red, red });
+    // Over the box of both, and over none of them.
+    window.frame.hover(.{ .x = 50, .y = 15 });
+    try expect_equal(null, window.build(&.{ alone, along }));
+    try window.expect_colors(&.{ red, green });
+    window.frame.hold(true);
+    try expect_equal(null, window.build(&.{ alone, along }));
+    try window.expect_colors(&.{ red, blue });
+    window.frame.hold(false);
+    window.frame.hover(.{ .x = 5, .y = 5 });
+    try expect_equal(null, window.build(&.{ alone, along }));
+    try window.expect_colors(&.{ green, green });
+    window.frame.hover(null);
+    try expect_equal(null, window.build(&.{ alone, along }));
+    try window.expect_colors(&.{ red, red });
+}
+
 test "texts: a text with a caret has all its lines" {
     var window: Window = .{};
     try window.init(12);

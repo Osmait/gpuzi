@@ -11,7 +11,7 @@ const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 8;
+pub const version = 9;
 /// Of the byte that says who has the edges of a window.
 const buttons_shift = 1;
 const magic = "gpuzi recording\n";
@@ -50,6 +50,8 @@ const Kind = enum(u8) {
     finger_moved = 31,
     finger_released = 32,
     finger_cancelled = 33,
+    pinched = 34,
+    caps_lock_changed = 35,
 };
 
 /// What is being recorded. All its room is reserved before the app starts.
@@ -301,6 +303,11 @@ pub const Recording = struct {
             },
             .text_written => |text| recording.put_text(&text),
             .modifiers_changed => |held| recording.put(u8, @bitCast(held)),
+            .caps_lock_changed => |is_on| recording.put(u8, @intFromBool(is_on)),
+            .pinched => |pinch| {
+                recording.put(u8, @backingInt(pinch.what));
+                recording.put(u32, @bitCast(pinch.scale));
+            },
             .reset => |reset| {
                 recording.put(u32, reset.lost_count);
                 recording.put(u8, @intFromBool(reset.focused));
@@ -309,6 +316,7 @@ pub const Recording = struct {
                 recording.put(u8, reset.pointer_window.index());
                 recording.put(u8, reset.focus_window.index());
                 recording.put(u8, @bitCast(reset.modifiers));
+                recording.put(u8, @intFromBool(reset.caps_lock));
             },
         }
     }
@@ -317,7 +325,25 @@ pub const Recording = struct {
         recording.put(u8, @backingInt(std.meta.activeTag(news)));
         switch (news) {
             .color_scheme => |scheme| recording.put(u8, @backingInt(scheme)),
-            .reduces_motion => |reduces| recording.put(u8, @intFromBool(reduces)),
+            .reduces_motion, .sleeps, .saves_power => |is_so| {
+                recording.put(u8, @intFromBool(is_so));
+            },
+            .text_scale => |scale| recording.put(u32, @bitCast(scale)),
+            .title_buttons => |buttons| for (buttons.left ++ buttons.right) |button| {
+                recording.put(u8, @backingInt(button));
+            },
+            .heat => |heat| recording.put(u8, @backingInt(heat)),
+            .keyboard_layout => |name| recording.put_short(name),
+            .display => |display| {
+                recording.put(u8, display.number);
+                recording.put_short(display.told);
+            },
+            .secret => |secret| {
+                recording.put(u8, @backingInt(secret.answer));
+                recording.put(u32, @intCast(secret.told.len));
+                // How long it was, and not what it said: a recording is sent to other people.
+                for (secret.told) |byte| recording.put(u8, if (byte == 0) 0 else '*');
+            },
             .files => |files| {
                 recording.put(u8, files.window.index());
                 recording.put(u8, @backingInt(files.answer));
@@ -330,6 +356,12 @@ pub const Recording = struct {
                 recording.put(u8, notice.button);
             },
         }
+    }
+
+    /// Up to 255 bytes.
+    fn put_short(recording: *Recording, bytes: []const u8) void {
+        recording.put(u8, @intCast(bytes.len));
+        recording.put_bytes(bytes);
     }
 
     fn put_text(recording: *Recording, text: *const platform.KeyText) void {
@@ -493,6 +525,32 @@ pub const Reader = struct {
         return switch (try reader.option(Tag)) {
             .color_scheme => .{ .color_scheme = try reader.option(stdx.ColorScheme) },
             .reduces_motion => .{ .reduces_motion = try reader.flag() },
+            .sleeps => .{ .sleeps = try reader.flag() },
+            .saves_power => .{ .saves_power = try reader.flag() },
+            .text_scale => {
+                const scale: f32 = @bitCast(try reader.int(u32));
+                if (!std.math.isFinite(scale) or scale <= 0) return error.Broken;
+                return .{ .text_scale = scale };
+            },
+            .title_buttons => {
+                var buttons: [6]stdx.TitleButtons.Button = undefined;
+                for (&buttons) |*button| button.* = try reader.option(stdx.TitleButtons.Button);
+                return .{ .title_buttons = .{ .left = buttons[0..3].*, .right = buttons[3..].* } };
+            },
+            .heat => .{ .heat = try reader.option(stdx.Heat) },
+            .keyboard_layout => .{ .keyboard_layout = try reader.short() },
+            .display => {
+                const number = try reader.int(u8);
+                const told = try reader.short();
+                if (told.len > 0 and stdx.Display.parse(told) == null) return error.Broken;
+                return .{ .display = .{ .number = number, .told = told } };
+            },
+            .secret => {
+                const answer = try reader.option(stdx.SecretAnswer);
+                const told = try reader.take(try reader.int(u32));
+                if (told.len > stdx.secret_told_max) return error.Broken;
+                return .{ .secret = .{ .answer = answer, .told = told } };
+            },
             .files => {
                 const which = try reader.window();
                 const answer = try reader.option(stdx.FilesAnswer);
@@ -505,6 +563,10 @@ pub const Reader = struct {
                 .button = try reader.int(u8),
             } },
         };
+    }
+
+    fn short(reader: *Reader) LoadError![]const u8 {
+        return reader.take(try reader.int(u8));
     }
 
     fn option(reader: *Reader, comptime Option: type) LoadError!Option {
@@ -540,6 +602,11 @@ pub const Reader = struct {
             .key_repeated => .{ .key_repeated = try reader.press() },
             .text_written => .{ .text_written = try reader.text() },
             .modifiers_changed => .{ .modifiers_changed = try reader.modifiers() },
+            .caps_lock_changed => .{ .caps_lock_changed = try reader.flag() },
+            .pinched => .{ .pinched = .{
+                .what = try reader.option(platform.Pinch.What),
+                .scale = @bitCast(try reader.int(u32)),
+            } },
             .reset => .{ .reset = .{
                 .lost_count = try reader.int(u32),
                 .focused = try reader.flag(),
@@ -547,6 +614,7 @@ pub const Reader = struct {
                 .pointer_window = try reader.window(),
                 .focus_window = try reader.window(),
                 .modifiers = try reader.modifiers(),
+                .caps_lock = try reader.flag(),
             } },
             else => unreachable,
         };

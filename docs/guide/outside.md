@@ -159,6 +159,7 @@ pub fn ask(page: *Page, context: *Context, wish: Wish) void {
         .notice => _ = context.show_notice(.{ .title = "It is done" }, context.on(.noticed)),
         .copy => context.copy(page.text()),
         .paste => context.ask_paste(context.on(.pasted)),
+        .sign_in => context.find_secret("https://example.org/", context.on(.signed_in)),
     }
 }
 ```
@@ -182,6 +183,46 @@ or write the file: that is for your program.
 `open_file` opens a file in the program that the person has for it, and `show_in_folder` shows where it is.
 A file that is a program may be run, so give `open_file` only what the person can trust: not a path that came
 from outside. Neither says whether it worked, and `open_link` does not either.
+
+## Passwords
+
+`context.keep_secret(place, .{ .account = …, .secret = … }, handler)` gives a password to whoever keeps those
+of the person, such as GNOME Keyring, KWallet or the keychain of a Mac. `find_secret` asks for it, and
+`forget_secret` takes it away. The person may have to unlock them first:
+
+<!-- from examples/guide/files.zig -->
+```zig
+pub fn signed_in(page: *Page, context: *Context, answer: gpuzi.SecretAnswer) void {
+    // `told_secret().secret` is the password, which is wiped when this returns.
+    page.keep(if (answer == .done) context.told_secret().account else "Nobody signed in");
+    context.notify();
+}
+```
+
+The answer is `.done`, `.nothing`, `.refused` or `.failed`. A place has one account, so an app with two in the
+same place gives each one a place of its own. Ask one thing at a time: a second question before the answer of
+the first one is dropped, with a warning.
+
+## What the computer says
+
+A view that reads one of these is described again when it changes. All of them need `.desktop`:
+
+| Call | What it says |
+|---|---|
+| `context.text_scale()` | How much larger than usual the person wants the texts. Multiply your sizes by it |
+| `context.reduces_motion()` | Whether what moves should be still |
+| `context.saves_power()` | Whether to spend as little as possible. Needs `.hears_power = true` |
+| `context.heat()` | How hot the computer is, only on a Mac. Needs `.hears_power = true` |
+| `context.keyboard_layout()` | What the keyboard writes with, such as "English (US)" |
+| `context.display(number)` | A screen: its name, place, size, scale and speed |
+| `context.title_buttons()` | Which buttons a title bar has, and at which side |
+
+`context.window_state()` also says whether the window `is_hidden`, and the number of the `display` that it is
+in. `ui.hear_sleep(page.on(.slept))` tells `true` before the computer sleeps and `false` after it woke up,
+with `.hears_power = true`. The computer does not wait for the app.
+
+`TitleBar` puts its buttons as the person has them in other windows with `.buttons = .of_desktop` in its data.
+`context.ask_window(.ring_bell)` makes the sound of something that cannot be done.
 
 ## Dark or light
 

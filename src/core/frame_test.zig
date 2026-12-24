@@ -821,7 +821,8 @@ test "frame: the default limits stay inside the budget" {
     try testing.expect(scenes <= 4 << 20);
     const glyphs = std.mem.sliceAsBytes(frame.tree.texts.glyphs.blocks).len;
     try testing.expect(glyphs <= 2 << 20);
-    const engine_bytes = 116;
+    // A test of the layout says so too.
+    const engine_bytes = 112;
     const node_bytes = @sizeOf(@import("tree.zig").Node) + engine_bytes;
     try testing.expect(node_bytes * @as(u64, frame.limits.nodes) <= 6 << 20);
     const described = std.mem.sliceAsBytes(frame.update.builder.described).len +

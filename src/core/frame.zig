@@ -17,6 +17,7 @@ const Action = @import("shortcuts.zig").Action;
 const Dragged = @import("keys.zig").Dragged;
 const Hovered = @import("keys.zig").Hovered;
 const insides_max = @import("keys.zig").insides_max;
+const Pinched = @import("keys.zig").Pinched;
 const Pressed = @import("keys.zig").Pressed;
 const ElementId = @import("keys.zig").ElementId;
 const Focus = @import("keys.zig").Focus;
@@ -1198,7 +1199,7 @@ pub const Frame = struct {
         // goes.
         var at = tree.hovered;
         while (at != none) : (at = tree.nodes.items(.parent)[at]) {
-            if (!tree.nodes.items(.look)[at].has_lit_paint) continue;
+            if (!tree.nodes.items(.look)[at].marks.has_lit_paint) continue;
             frame.has_hovered = true;
             frame.has_changed = true;
             return;
@@ -1701,6 +1702,16 @@ pub const Frame = struct {
             const handler = found.keys.on_other_press orelse continue;
             if (!found.keys.presses.has(button)) continue;
             return handler.with(.of(frame.bounds_of(found.node), x, y, button));
+        }
+        return null;
+    }
+
+    /// Who wants to hear of two fingers that open or close here: the closest element that asks.
+    pub fn pinch(frame: *const Frame, x: f32, y: f32, what: Pinched.What, scale: f32) ?Handler {
+        var around = frame.outwards(x, y);
+        while (around.next()) |found| {
+            const handler = found.keys.on_pinch orelse continue;
+            return handler.with(.of(frame.bounds_of(found.node), x, y, what, scale));
         }
         return null;
     }

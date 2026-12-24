@@ -44,6 +44,9 @@ pub const Sources = struct {
         name: []const u8,
         /// The one of the `.desktop` file of the app, without its end. Empty when it has none.
         id: []const u8 = "",
+        /// To hear when the computer sleeps and wakes up, how hot it is, and whether it saves
+        /// energy. On Linux that is one more connection.
+        hears_power: bool = false,
     };
 
     pub const VoiceOptions = struct {
@@ -55,6 +58,8 @@ pub const Sources = struct {
     pub const LinuxOptions = struct {
         /// The address of the bus of the session. Null for the one that there is.
         session_bus: ?[]const u8 = null,
+        /// The one of the system. Null for the one that there is.
+        system_bus: ?[]const u8 = null,
         /// The one of the screen readers. Null for what the desktop says.
         readers_bus: ?[]const u8 = null,
     };
@@ -73,6 +78,8 @@ pub const Sources = struct {
             .is_scripted = options.is_scripted,
             .windows = options.windows,
             .address = options.linux.session_bus,
+            .hears_power = wanted_desktop.hears_power,
+            .system_address = options.linux.system_bus,
         }) else null;
         errdefer if (desktop) |*some| some.deinit(allocator);
         var voice: ?Voice = null;

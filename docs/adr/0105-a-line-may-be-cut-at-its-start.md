@@ -22,4 +22,4 @@ not do it by itself without knowing how wide its letters are.
 
 - What was cut cannot be clicked or selected with the mouse, as at the end. Copying takes it all the same, as
   it goes by bytes.
-- There is no cut in the middle. It needs two pieces of one line, and nobody asked for it.
+- There was no cut in the middle, which needs two pieces of one line. ADR 0108 adds it.

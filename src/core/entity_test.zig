@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const core = @import("core.zig");
+const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const hash = @import("handler.zig").hash;
@@ -174,7 +175,7 @@ test "entity: a counter counts its clicks and is described once for all of them"
     try screen.click(counter.view(), 3);
     try expect_equal(12, screen.store.read(counter).?.state.count);
     const bar = (try screen.describe(counter.view()))[1].element;
-    try expect_equal(12, bar.style.width.points);
+    try expect_equal(12, bar.style.unpack().width.points);
     try expect_equal(1, try screen.frame());
 }
 
@@ -288,7 +289,10 @@ test "entity: a view that is gone is described as an empty box" {
     try expect(!screen.store.destroy(counter));
     const described = try screen.describe(counter.view());
     try expect_equal(1, described.len);
-    try expect_equal(core.Element{}, described[0].element);
+    const empty = &described[0].element;
+    try expect_equal(layout.Style{}, empty.style.unpack());
+    try expect_equal(0, empty.fill.alpha);
+    try expect_equal(null, empty.view);
 }
 
 test "entity: a function that the code does not have is dropped and counted" {

@@ -23,6 +23,19 @@ const geometry: platform.Geometry = .{
     .scale_120 = 180,
 };
 
+const a_display = blk: {
+    const display: stdx.Display = .{
+        .name = .of("DP-1"),
+        .place = .{ -1920, 0 },
+        .size = .{ .width = 1920, .height = 1080 },
+        .scale = 1.5,
+        .rate_millihertz = 59_940,
+    };
+    var room: [stdx.Display.bytes_max]u8 = undefined;
+    const written = room[0..display.write(&room).len].*;
+    break :blk &written;
+};
+
 /// One of each thing that can be written.
 const everything = [_]platform.Event{
     .{ .geometry = geometry },
@@ -32,6 +45,14 @@ const everything = [_]platform.Event{
     .{ .time_of_day = 1_765_000_000 },
     .{ .desktop = .{ .color_scheme = .dark } },
     .{ .desktop = .{ .reduces_motion = true } },
+    .{ .desktop = .{ .text_scale = 1.25 } },
+    .{ .desktop = .{ .title_buttons = .{ .left = .{ .close, .none, .none } } } },
+    .{ .desktop = .{ .sleeps = true } },
+    .{ .desktop = .{ .saves_power = true } },
+    .{ .desktop = .{ .heat = .serious } },
+    .{ .desktop = .{ .keyboard_layout = "Español" } },
+    .{ .desktop = .{ .display = .{ .number = 3 } } },
+    .{ .desktop = .{ .display = .{ .number = 3, .told = a_display } } },
     .{ .desktop = .{ .files = .{ .window = .of(1), .answer = .chosen, .paths = "/a\x00/b\x00" } } },
     .{ .desktop = .{ .files = .{ .window = .main, .answer = .cancelled } } },
     .{ .desktop = .{ .notice = .{ .ticket = 7, .what = .pressed, .button = 2 } } },
@@ -47,6 +68,8 @@ const everything = [_]platform.Event{
     .{ .input = .{ .pointer_entered = .{ .x = 1.5, .y = -2 } } },
     .{ .input = .{ .pointer_moved = .{ .x = 3, .y = 4 } } },
     .{ .input = .{ .scrolled = .{ .x = 0, .y = 15 } } },
+    .{ .input = .{ .pinched = .{ .what = .change, .scale = 1.25 } } },
+    .{ .input = .{ .caps_lock_changed = true } },
     .{ .input = .{ .button_pressed = .middle } },
     .{ .input = .{ .button_released = .middle } },
     .{ .input = .pointer_left },
@@ -145,9 +168,9 @@ test "recording: the format does not change without its version" {
     defer recording.deinit(allocator);
     record_everything(&recording);
     // If this fails, what people recorded cannot be read any more: change `version` too.
-    try expect_equal(8, version);
+    try expect_equal(9, version);
     const digest = std.hash.Wyhash.hash(0, recording.contents());
-    try expect_equal(16696141489661138492, digest);
+    try expect_equal(8437623846629959650, digest);
 }
 
 test "recording: the clipboard is left out" {

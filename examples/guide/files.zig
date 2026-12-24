@@ -5,7 +5,7 @@ const gpuzi = @import("gpuzi");
 
 const theme: gpuzi.Theme = .{};
 
-const Wish = enum { open, show, link, notice, copy, paste };
+const Wish = enum { open, show, link, notice, copy, paste, sign_in };
 
 const Page = struct {
     const Context = gpuzi.Context(Page);
@@ -29,7 +29,14 @@ const Page = struct {
             .notice => _ = context.show_notice(.{ .title = "It is done" }, context.on(.noticed)),
             .copy => context.copy(page.text()),
             .paste => context.ask_paste(context.on(.pasted)),
+            .sign_in => context.find_secret("https://example.org/", context.on(.signed_in)),
         }
+    }
+
+    pub fn signed_in(page: *Page, context: *Context, answer: gpuzi.SecretAnswer) void {
+        // `told_secret().secret` is the password, which is wiped when this returns.
+        page.keep(if (answer == .done) context.told_secret().account else "Nobody signed in");
+        context.notify();
     }
 
     pub fn answered(page: *Page, context: *Context, answer: gpuzi.FilesAnswer) void {
@@ -63,7 +70,7 @@ const Page = struct {
     pub fn describe(page: *const Page, context: *const Context, builder: *gpuzi.Builder) !void {
         try builder.open(.{ .style = .{ .padding = .all(24), .gap = 12, .align_items = .start } });
         const labels = [_][]const u8{
-            "Open a file", "Show it", "Open a link", "Show a notice", "Copy", "Paste",
+            "Open a file", "Show it", "Open a link", "Show a notice", "Copy", "Paste", "Sign in",
         };
         for (std.enums.values(Wish), labels) |wish, label| {
             try builder.leaf(.{

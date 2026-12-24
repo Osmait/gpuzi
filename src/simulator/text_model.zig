@@ -42,6 +42,7 @@ const parts_of_samples = blk: {
 fn random_part(prng: *stdx.Prng, start: u32, end: u32) core.Text.Part {
     const scales = [_]f32{ 1, 1, 0.5, 1.5, 2 };
     const color: scene.Color = .{ .red = @truncate(prng.next()), .green = 1, .blue = 0 };
+    const other: scene.Color = .{ .red = 1, .green = 2, .blue = 3, .alpha = 100 };
     return .{
         .start = start,
         .end = end,
@@ -51,6 +52,19 @@ fn random_part(prng: *stdx.Prng, start: u32, end: u32) core.Text.Part {
         .fill = if (prng.chance(30)) color else .transparent,
         .is_underlined = prng.chance(30),
         .is_struck = prng.chance(20),
+        // From what is drawn already, as below.
+        .under = switch (color.red % 8) {
+            1 => .{ .is_wavy = true },
+            2 => .{ .is_wavy = true, .thickness = 0.75, .color = other },
+            3 => .{ .thickness = 3 },
+            else => .{},
+        },
+        .through = switch (color.red % 16) {
+            4 => .{ .color = other },
+            5 => .{ .thickness = 0.5, .is_wavy = true },
+            else => .{},
+        },
+        .opacity = if (color.red % 16 >= 13) 0.5 else 1,
         .on_click = if (prng.chance(40)) .{
             .function = @fromBackingInt(1),
             .entity = .{ .index = 0, .generation = 1 },
@@ -84,6 +98,8 @@ pub fn random(prng: *stdx.Prng) core.Text {
     if (red % 8 == 6) random_text.marks = &.{ .lines_max = 1 };
     if (red % 8 == 7) random_text.marks = &.{ .lines_max = 2 };
     if (red % 16 == 8) random_text.marks = &.{ .breaks_words = true, .lines_max = 1 };
+    if (red % 16 == 3) random_text.marks = &.{ .cuts_middle = true };
+    if (red % 16 == 5) random_text.marks = &.{ .cuts_middle = true, .lines_max = 1 };
     if (red % 16 == 1) random_text.marks = &.{ .cuts_start = true };
     if (red % 16 == 2) random_text.marks = &.{ .cuts_start = true, .lines_max = 1 };
     return random_text;
@@ -136,7 +152,13 @@ pub fn width_between(text: core.Text, first: usize, end: usize) f32 {
 }
 
 /// What is left of a line, and on which side the "…" goes.
-const Cut = struct { first: u32, end: u32, is_before: bool };
+const Cut = struct {
+    first: u32,
+    end: u32,
+    is_before: bool,
+    /// What is seen after the "…", when it is in the middle.
+    rest: Line = .{ .first = 0, .end = 0 },
+};
 
 /// Where a line that does not fit, or the last one that is seen, is cut. Null when nothing is.
 fn cut_of(text: core.Text, line: Line, width: f32, is_last_seen: bool) ?Cut {
@@ -152,12 +174,21 @@ fn cut_of(text: core.Text, line: Line, width: f32, is_last_seen: bool) ?Cut {
         while (first < line.end and text.bytes[first] == ' ') first += 1;
         return .{ .first = first, .end = line.end, .is_before = true };
     }
+    const is_middle = if (text.marks) |marks| marks.cuts_middle and !has_room else false;
+    const half = if (is_middle) (room - tolerance) / 2 + tolerance else room;
     var end = line.end;
-    while (width_between(text, line.first, end) > room) end -= 1;
+    while (width_between(text, line.first, end) > half) end -= 1;
+    end = trimmed(text.bytes, line.first, end).end;
+    if (!is_middle) return .{ .first = line.first, .end = end, .is_before = false };
+    const left = @max(tolerance, room - width_between(text, line.first, end));
+    var rest = line.first;
+    while (width_between(text, rest, line.end) > left) rest += 1;
+    while (rest < line.end and text.bytes[rest] == ' ') rest += 1;
     return .{
         .first = line.first,
-        .end = trimmed(text.bytes, line.first, end).end,
+        .end = end,
         .is_before = false,
+        .rest = .{ .first = rest, .end = line.end },
     };
 }
 
@@ -237,6 +268,15 @@ pub fn height(text: core.Text, width: f32) f32 {
     return scales_of(text, lines.slice()) * (text.style.line_height * text.style.size);
 }
 
+/// From the top of the text to where the letters of its first line stand.
+pub fn first_baseline(text: core.Text, width: f32) f32 {
+    const lines = lines_of(text, width);
+    if (lines.count > 0) return place(text, &lines, 0, .{ 0, 0, width }).baseline;
+    const size = text.style.size;
+    const letters = (measures.ascent + measures.descent) * size;
+    return (text.style.line_height * size - letters) / 2 + measures.ascent * size;
+}
+
 fn scales_of(text: core.Text, lines: []const Line) f32 {
     var total: f32 = 0;
     for (lines) |line| total += line.scale(text);
@@ -256,6 +296,13 @@ pub const Place = struct {
     first: u32,
     end: u32,
     ellipsis: ?f32 = null,
+    /// The ones after it, when it is in the middle, and where they start.
+    rest: struct { x: f32 = 0, first: u32 = 0, end: u32 = 0 } = .{},
+
+    pub fn half(its: *const Place, index: u1) struct { x: f32, first: u32, end: u32 } {
+        if (index == 0) return .{ .x = its.x, .first = its.first, .end = its.end };
+        return .{ .x = its.rest.x, .first = its.rest.first, .end = its.rest.end };
+    }
 };
 
 /// Where the first letter of a line goes, in a box that starts at `x` and `y`.
@@ -273,8 +320,9 @@ pub fn place(text: core.Text, lines: *const Lines, index: usize, box: [3]f32) Pl
     else
         .{ .first = line.first, .end = line.end };
     const is_before = if (cut) |its| its.is_before else false;
+    const rest: Line = if (cut) |its| its.rest else .{ .first = 0, .end = 0 };
     const more: f32 = if (cut != null) advance else 0;
-    const whole = seen.width(text) + more;
+    const whole = seen.width(text) + more + rest.width(text);
     const free = box[2] - whole * size;
     const x = switch (text.style.alignment) {
         .start => box[0] + free * 0,
@@ -293,6 +341,11 @@ pub fn place(text: core.Text, lines: *const Lines, index: usize, box: [3]f32) Pl
         .ellipsis = if (cut == null)
             null
         else if (is_before) x else x + seen.width(text) * size,
+        .rest = .{
+            .x = x + (seen.width(text) + advance) * size,
+            .first = rest.first,
+            .end = rest.end,
+        },
     };
 }
 

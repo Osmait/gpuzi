@@ -115,7 +115,21 @@ static float4 multiplied(float4 straight) {
     return float4(straight.rgb * straight.a, straight.a);
 }
 
+// A wave as tall as the shape. The distance to it is the one along y, made shorter where it is
+// steep.
+static float4 wave(Shape in) {
+    float thickness = in.parameters.w;
+    float height = max(in.half_size.y - thickness * 0.5, 0.0);
+    float turn = 3.14159265 / max(2.0 * in.half_size.y, 1e-6);
+    float along = (in.local.x + in.half_size.x) * turn;
+    float slope = height * turn * cos(along);
+    float away = abs(in.local.y - height * sin(along)) / sqrt(1.0 + slope * slope);
+    float2 outside = abs(in.local) - in.half_size;
+    return multiplied(in.color) * coverage(max(away - thickness * 0.5, outside.x));
+}
+
 static float4 rectangle(Shape in) {
+    if (in.parameters.w > 0.0) return wave(in);
     float border_width = in.parameters.y;
     float distance = rounded_box(in, of_corner(in.radii, in.local));
     float4 body = multiplied(in.color);
@@ -135,6 +149,24 @@ static float4 gradient(Shape in) {
     float part = clamp(dot(in.local, direction) / max(2.0 * reach, 1e-6) + 0.5, 0.0, 1.0);
     float4 body = mix(multiplied(in.color), multiplied(in.border_color), part);
     return body * coverage(rounded_box(in, of_corner(in.radii, in.local)));
+}
+
+// How much of a dash there is here. Each quarter of the edge, from the middle of one side to the
+// middle of the next one, has a whole number of them and starts and ends in the middle of one.
+static float dash(Shape in) {
+    if (in.parameters.w <= 0.0) return 1.0;
+    float radius = of_corner(in.radii, in.local);
+    float2 straight = in.half_size - radius;
+    float2 q = abs(in.local) - straight;
+    float bend = radius * 1.57079633;
+    float whole = straight.x + bend + straight.y;
+    float along;
+    if (min(q.x, q.y) > 0.0) along = straight.x + radius * atan2(q.x, q.y);
+    else if (q.y > q.x) along = abs(in.local.x);
+    else along = whole - abs(in.local.y);
+    float period = whole / max(floor(whole / in.parameters.w + 0.5), 1.0);
+    float place = along / period;
+    return coverage((abs(place - floor(place + 0.5)) - 0.3) * period);
 }
 
 // What is inside the box and not inside of its border, whose corners are ellipses when its sides
@@ -158,7 +190,7 @@ static float4 frame(Shape in) {
         inner = near * (near - 1.0) / length(q / (radius * radius));
     }
     float outer = coverage(rounded_box(in, of_corner(in.radii, in.local)));
-    return multiplied(in.color) * outer * (1.0 - coverage(inner));
+    return multiplied(in.color) * outer * (1.0 - coverage(inner)) * dash(in);
 }
 
 static float4 shadow(Shape in) {

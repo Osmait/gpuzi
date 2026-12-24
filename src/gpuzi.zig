@@ -127,6 +127,7 @@ pub const DrawingJoin = scene.drawing.Join;
 pub const DrawingLimits = runtime.Drawings.Limits;
 pub const FontOptions = runtime.FontOptions;
 pub const FontFamily = runtime.FontFamily;
+pub const FontFeature = runtime.FontFeature;
 pub const FontSource = runtime.FontSource;
 /// What `FontSource.load` returns.
 pub const FontFile = runtime.FontFile;
@@ -167,6 +168,7 @@ pub const Typed = core.Typed;
 pub const Pointed = core.Pointed;
 pub const Dragged = core.Dragged;
 pub const Pressed = core.Pressed;
+pub const Pinched = core.Pinched;
 pub const Presses = core.Presses;
 pub const Hovered = core.Hovered;
 pub const PointerShape = core.PointerShape;
@@ -214,6 +216,15 @@ pub const AreaAction = elements.AreaAction;
 
 /// What the person prefers: `Context.color_scheme`.
 pub const ColorScheme = core.ColorScheme;
+pub const TitleButtons = core.TitleButtons;
+pub const Heat = core.Heat;
+/// The passwords that the desktop keeps: `Context.find_secret`.
+pub const Secret = core.Secret;
+pub const SecretAnswer = core.SecretAnswer;
+/// The screens of the computer: `Context.display`.
+pub const Display = core.Display;
+pub const ShortName = core.ShortName;
+pub const displays_max = core.displays_max;
 /// The dialogs of files: `Context.choose_files`.
 pub const FilesAsked = core.FilesAsked;
 pub const FilesAnswer = core.FilesAnswer;
@@ -291,6 +302,7 @@ pub const testing = struct {
     pub const KeyPress = runtime.KeyPress;
     pub const KeyText = runtime.KeyText;
     pub const Reset = runtime.Reset;
+    pub const Pinch = runtime.Pinch;
     /// The size of a window and its scale.
     pub const Geometry = runtime.Geometry;
     pub const DesktopNews = runtime.DesktopNews;
@@ -342,6 +354,7 @@ pub const low = struct {
     /// The letters that are kept drawn.
     pub const Glyphs = runtime.Glyphs;
     pub const Shadow = scene.Shadow;
+    pub const Wave = scene.Wave;
     /// The channels, the clock and the desktop.
     pub const Sources = runtime.Sources;
     pub const Message = runtime.Message;

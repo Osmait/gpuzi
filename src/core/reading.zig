@@ -11,6 +11,7 @@ const stdx = @import("stdx");
 const Access = @import("access.zig").Access;
 const Builder = @import("element.zig").Builder;
 const Element = @import("element.zig").Element;
+const Kept = @import("element.zig").Kept;
 const ElementId = @import("keys.zig").ElementId;
 const Frame = @import("frame.zig").Frame;
 const Handler = @import("handler.zig").Handler;
@@ -117,9 +118,20 @@ pub const Reading = struct {
         return reading.frame.update.element_of_const()[node];
     }
 
-    pub fn element(reading: *const Reading, node: u32) ?*const Element {
+    pub fn kept(reading: *const Reading, node: u32) ?*const Kept {
         const index = reading.index_of(node);
         return if (index == none) null else &reading.frame.update.builder.described[index].element;
+    }
+
+    /// What described it. It stays until the next one is asked for.
+    pub fn element(reading: *const Reading, node: u32) ?*const Element {
+        const what = reading.kept(node) orelse return null;
+        const room = &reading.frame.update.element_read;
+        inline for (@typeInfo(Element).@"struct".field_names) |field| {
+            const is_style = comptime std.mem.eql(u8, field, "style");
+            @field(room, field) = if (is_style) what.style.unpack() else @field(what, field);
+        }
+        return room;
     }
 
     fn thing(reading: *const Reading, node: u32) Thing {
@@ -170,7 +182,7 @@ pub const Reading = struct {
         // Only a text. In a button or a row it is a part of what that is called.
         var at = node;
         while (true) {
-            if (reading.element(at)) |what| if (what.floats) return true;
+            if (reading.kept(at)) |what| if (what.floats) return true;
             at = reading.frame.tree.nodes.items(.parent)[at];
             if (reading.is_window(at)) return true;
             if (reading.told(at)) |outer| return outer.role.holds();
@@ -185,7 +197,7 @@ pub const Reading = struct {
         if (reading.is_window(node)) result.role = .window;
         const frame = reading.frame;
         result.states.is_seen = reading.is_seen(node);
-        const what = reading.element(node) orelse return result;
+        const what = reading.kept(node) orelse return result;
         result.states.takes_focus = if (what.keys) |keys| keys.takes_focus else false;
         const focus = frame.focus.current orelse return result;
         const own = reading.id(named) orelse return result;
@@ -203,7 +215,7 @@ pub const Reading = struct {
 
     /// What a click on it does.
     pub fn click(reading: *const Reading, named: Thing) ?Handler {
-        const what = reading.element(named.node) orelse return null;
+        const what = reading.kept(named.node) orelse return null;
         return what.on_click;
     }
 
@@ -223,7 +235,7 @@ pub const Reading = struct {
         var at = node;
         while (nodes.items(.parent)[at] != none) {
             // Only the window cuts what floats.
-            if (reading.element(at)) |what| if (what.floats) break;
+            if (reading.kept(at)) |what| if (what.floats) break;
             at = nodes.items(.parent)[at];
             if (!nodes.items(.look)[at].clips) continue;
             const outer = frame.bounds_of(at);
@@ -275,7 +287,7 @@ pub const Reading = struct {
         var line: Line = .{ .room = room };
         var walk: Walk = .{ .tree = &reading.frame.tree, .root = named.node };
         while (walk.next()) |node| {
-            const what = reading.element(node) orelse continue;
+            const what = reading.kept(node) orelse continue;
             // What floats from it, such as its open menu, is not part of its name. A button in a
             // row has its own.
             walk.skips = node != named.node and (what.floats or reading.is_thing(node));
@@ -336,7 +348,7 @@ pub const Reading = struct {
     pub fn is_floating(reading: *const Reading, node: u32) bool {
         var above = node;
         while (above != none) : (above = reading.frame.tree.nodes.items(.parent)[above]) {
-            const what = reading.element(above) orelse continue;
+            const what = reading.kept(above) orelse continue;
             if (what.floats) return true;
         }
         return false;
@@ -344,7 +356,7 @@ pub const Reading = struct {
 
     /// Whether what is written in it is a secret.
     pub fn is_private(reading: *const Reading, named: Thing) bool {
-        const what = reading.element(named.node) orelse return false;
+        const what = reading.kept(named.node) orelse return false;
         return if (what.keys) |keys| keys.is_private else false;
     }
 
@@ -352,13 +364,13 @@ pub const Reading = struct {
     pub fn hint(reading: *const Reading, named: Thing) []const u8 {
         const told_of = reading.told(named.node) orelse return "";
         if (!told_of.role.is_written_in() or !told_of.states.is_empty) return "";
-        const text = reading.element(named.node).?.text orelse return "";
+        const text = reading.kept(named.node).?.text orelse return "";
         return text.bytes;
     }
 
     /// What puts the caret somewhere in a field: a function that takes a `Pointed`.
     pub fn pointed(reading: *const Reading, named: Thing) ?HandlerOf(Pointed) {
-        const what = reading.element(named.node) orelse return null;
+        const what = reading.kept(named.node) orelse return null;
         return if (what.keys) |keys| keys.on_point else null;
     }
 
@@ -392,7 +404,7 @@ pub const Reading = struct {
     pub fn written(reading: *const Reading, named: Thing) ?Written {
         const told_of = reading.told(named.node) orelse return null;
         if (!told_of.role.is_written_in()) return null;
-        const what = reading.element(named.node).?;
+        const what = reading.kept(named.node).?;
         const text = what.text orelse return null;
         if (what.keys) |keys| if (keys.is_private) return null;
         const marks: Text.Marks = if (text.marks) |some| some.* else .{};

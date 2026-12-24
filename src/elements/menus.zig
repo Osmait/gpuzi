@@ -635,14 +635,23 @@ pub const ContextMenu = struct {
 pub const Tooltip = struct {
     pub const Context = core.Context(Tooltip);
 
+    /// How long the pointer may take to go from what it is about to what it shows.
+    const way_ns = 300 * std.time.ns_per_ms;
+
     state: struct {
         bubble: ?core.Entity(TooltipText) = null,
+        is_shown: bool = false,
         timer: ?core.Timer = null,
     } = .{},
     data: struct {
         /// The view that it is about.
         content: stdx.Handle,
-        text: []const u8,
+        text: []const u8 = "",
+        /// Shown instead of the text. It belongs to the app.
+        view: ?stdx.Handle = null,
+        /// The pointer can go to what it shows, and that stays while it is there. For one with
+        /// something to click.
+        stays: bool = false,
         wait_ns: u64 = 500 * std.time.ns_per_ms,
         style: layout.Style = .{},
         theme: Theme = .{},
@@ -659,6 +668,14 @@ pub const Tooltip = struct {
     }
 
     pub fn point(tooltip: *Tooltip, context: *Context, hovered: core.Hovered) void {
+        if (tooltip.data.stays and tooltip.state.is_shown) {
+            if (tooltip.state.timer) |timer| _ = context.timers().cancel(timer);
+            tooltip.state.timer = null;
+            if (hovered.is_over) return;
+            tooltip.state.timer = context.timers().after(context.on(.leave), way_ns) catch
+                return tooltip.hide(context);
+            return;
+        }
         tooltip.hide(context);
         if (!hovered.is_over) return;
         // Without a timer free there is no text, which is only a help.
@@ -669,19 +686,28 @@ pub const Tooltip = struct {
     pub fn show(tooltip: *Tooltip, context: *Context) void {
         assert(tooltip.state.bubble == null);
         tooltip.state.timer = null;
-        tooltip.state.bubble = context.create(TooltipText, .{ .data = .{
-            .text = tooltip.data.text,
-            .theme = tooltip.data.theme,
-        } }) catch return;
+        if (tooltip.data.view == null) {
+            tooltip.state.bubble = context.create(TooltipText, .{ .data = .{
+                .text = tooltip.data.text,
+                .theme = tooltip.data.theme,
+            } }) catch return;
+        }
+        tooltip.state.is_shown = true;
         context.notify();
+    }
+
+    pub fn leave(tooltip: *Tooltip, context: *Context) void {
+        tooltip.state.timer = null;
+        tooltip.hide(context);
     }
 
     fn hide(tooltip: *Tooltip, context: *Context) void {
         if (tooltip.state.timer) |timer| _ = context.timers().cancel(timer);
         tooltip.state.timer = null;
-        const bubble = tooltip.state.bubble orelse return;
-        _ = context.destroy(bubble);
+        if (!tooltip.state.is_shown) return;
+        if (tooltip.state.bubble) |bubble| _ = context.destroy(bubble);
         tooltip.state.bubble = null;
+        tooltip.state.is_shown = false;
         context.notify();
     }
 
@@ -690,14 +716,17 @@ pub const Tooltip = struct {
         context: *const Context,
         builder: *core.Builder,
     ) !void {
-        try builder.open(.{
-            .key = key,
-            .style = tooltip.data.style,
-            .keys = &.{ .on_hover = context.on_hover(.point, 0) },
-        });
+        const on_hover = context.on_hover(.point, 0);
+        // A press hushes the first one, and one inside of what stays is no reason to close it.
+        const keys: core.Keys = if (tooltip.data.stays)
+            .{ .on_inside = on_hover }
+        else
+            .{ .on_hover = on_hover };
+        try builder.open(.{ .key = key, .style = tooltip.data.style, .keys = &keys });
         try builder.leaf(.{ .style = .{ .grow = 1 }, .view = tooltip.data.content });
-        if (tooltip.state.bubble) |bubble| try builder.leaf(.{
-            .view = bubble.view(),
+        const view = if (tooltip.state.bubble) |bubble| bubble.view() else tooltip.data.view;
+        if (tooltip.state.is_shown) try builder.leaf(.{
+            .view = view,
             .floats = true,
             .style = .{
                 .position = .absolute,

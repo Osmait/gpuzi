@@ -104,7 +104,7 @@ fn menus(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     ui.show(try ui.create(Window, .{ .state = .{
         .file = file,
         .tooltip = try ui.create(elements.Tooltip, .{
-            .state = .{ .bubble = try ui.create(elements.TooltipText, .{
+            .state = .{ .is_shown = true, .bubble = try ui.create(elements.TooltipText, .{
                 .data = .{ .text = "Goes there", .theme = theme },
             }) },
             .data = .{ .content = go.view(), .text = "Goes there", .theme = theme },

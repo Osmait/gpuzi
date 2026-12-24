@@ -50,11 +50,11 @@ test "line: one turned piece with round ends between each two points" {
     try std.testing.expectEqual(3, described.len);
     const first = described[1].element;
     // Half a width past each end, so that the pieces meet.
-    try std.testing.expectEqual(52, first.style.width.points);
+    try std.testing.expectEqual(52, first.style.unpack().width.points);
     try std.testing.expectEqual(1, first.radius);
     try std.testing.expectApproxEqAbs(std.math.atan2(@as(f32, 40), 30), first.turn, 1e-6);
-    try std.testing.expectEqual(-11, first.style.inset.left.points);
+    try std.testing.expectEqual(-11, first.style.unpack().inset.left.points);
     const second = described[2].element;
     try std.testing.expectEqual(0, second.turn);
-    try std.testing.expectEqual(39, second.style.inset.top.points);
+    try std.testing.expectEqual(39, second.style.unpack().inset.top.points);
 }

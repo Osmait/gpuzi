@@ -181,13 +181,26 @@ pub fn act(form: *Form, context: *Context, action: Action) void {
 The element with the focus is asked first, then those around it. So a shortcut for the whole window goes in
 the first element of the view that fills it. That one is asked too when nothing has the focus.
 
+A shortcut may have two keys, with a space between them: `"primary+k primary+s"`. The first one waits one second
+for the second one. If that one does not come, or is another, the first one does what it does alone.
+
 Copying, pasting, undo, the arrows in a control and the keys of a menu work without doing anything.
+
+Who shows something else while a key is held hears it with `ui.hear_modifiers(handler)`, and a click reads
+`context.modifiers()`. `context.has_caps_lock()` says while describing whether the capitals are on.
 
 ## The focus
 
 Tab and shift+tab move it. Enter and space press what has it. An element of yours takes it with a `key`, and
 with `.takes_focus = true` in its `keys`. `builder.has_focus(key)` says whether it has it now, to paint a
 border.
+
+Tab goes in the order in which the elements are described. Three fields of `keys` change it:
+
+- `tab_index`: the lowest one goes first. It is 0 without saying it.
+- `groups_tabs`, in a box: Tab goes through all that is inside before it goes on, and the numbers inside only
+  count there.
+- `skips_tab`: only a click and `ask_focus` give it the focus.
 
 To move it from the code:
 
@@ -256,6 +269,9 @@ pub fn choose(page: *Page, context: *Context, choice: Choice) void {
     context.notify();
 }
 ```
+
+A `Tooltip` goes away when the pointer leaves what it is about. With `.stays = true` the pointer can go to it,
+and it stays while it is there. With `.view` it shows that view and not a text, such as one with a link.
 
 `MenuEntry.Item.shortcut` is only a text at the right of the entry. The shortcut itself goes in
 `Ui.Options.shortcuts`.

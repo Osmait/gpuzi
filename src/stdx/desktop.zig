@@ -11,6 +11,53 @@ pub const ColorScheme = enum(u8) {
     light,
 };
 
+/// How hot the computer is. An app that draws a lot does less from `serious` on.
+pub const Heat = enum(u8) { usual, fair, serious, critical };
+
+/// The buttons that the person wants in a title bar, and at which side. For an app that draws its
+/// own.
+pub const TitleButtons = struct {
+    left: Side = @splat(.none),
+    right: Side = .{ .minimize, .maximize, .close },
+
+    pub const Button = enum(u8) { none, minimize, maximize, close };
+    /// From left to right. The ones that are not there are `none`, at the end.
+    pub const Side = [3]Button;
+
+    /// As GNOME writes it: "close:minimize,maximize". What is no button of a window is passed by.
+    pub fn parse(text: []const u8) TitleButtons {
+        const colon = std.mem.findScalar(u8, text, ':') orelse text.len;
+        const after = text[@min(colon + 1, text.len)..];
+        return .{ .left = side(text[0..colon]), .right = side(after) };
+    }
+
+    fn side(text: []const u8) Side {
+        var found: Side = @splat(.none);
+        var count: usize = 0;
+        var names = std.mem.splitScalar(u8, text, ',');
+        while (names.next()) |name| {
+            const button = std.meta.stringToEnum(Button, name) orelse continue;
+            if (button == .none or std.mem.findScalar(Button, &found, button) != null) continue;
+            // Three buttons, each one once, have room for all.
+            found[count] = button;
+            count += 1;
+        }
+        return found;
+    }
+};
+
+test "desktop: the buttons of a title bar, as they are written" {
+    const none: TitleButtons.Side = @splat(.none);
+    for ([_]struct { []const u8, TitleButtons }{
+        .{ "appmenu:minimize,maximize,close", .{} },
+        .{ ":minimize,maximize,close", .{} },
+        .{ "close,minimize:", .{ .left = .{ .close, .minimize, .none }, .right = none } },
+        .{ "close", .{ .left = .{ .close, .none, .none }, .right = none } },
+        .{ ":close,close,none,spacer", .{ .right = .{ .close, .none, .none } } },
+        .{ "", .{ .right = none } },
+    }) |case| try std.testing.expectEqual(case[1], TitleButtons.parse(case[0]));
+}
+
 /// A dialog of the desktop to choose files.
 pub const FilesAsked = struct {
     kind: Kind = .open,
@@ -47,6 +94,68 @@ pub const Paths = struct {
         return paths.rest[0..end];
     }
 };
+
+/// Something about the passwords that the desktop keeps for the app.
+pub const SecretAsked = struct {
+    kind: Kind,
+    /// Of what it is, such as `https://example.org`. It has one account and one secret.
+    place: []const u8,
+    account: []const u8 = "",
+    secret: []const u8 = "",
+
+    pub const Kind = enum { find, keep, forget };
+
+    /// Whether it can be asked at all. The secret may be any bytes, and the others are texts.
+    pub fn is_good(asked: *const SecretAsked) bool {
+        if (asked.place.len == 0 or asked.place.len > secret_place_max) return false;
+        if (asked.account.len > secret_account_max or asked.secret.len > secret_max) return false;
+        for ([_][]const u8{ asked.place, asked.account }) |text| {
+            if (!std.unicode.utf8ValidateSlice(text)) return false;
+            if (std.mem.findScalar(u8, text, 0) != null) return false;
+        }
+        return true;
+    }
+};
+
+pub const secret_place_max = 512;
+pub const secret_account_max = 256;
+pub const secret_max = 4 << 10;
+/// Both of them, and the zero between.
+pub const secret_told_max = secret_account_max + 1 + secret_max;
+
+pub const SecretAnswer = enum(u8) {
+    /// It was found, it is kept, or it is not there any more.
+    done,
+    /// Nothing is kept for that place.
+    nothing,
+    /// The person did not let the app have it.
+    refused,
+    /// There is nobody to ask, or it is too long.
+    failed,
+};
+
+/// What was found. It is wiped when the function that hears it returns.
+pub const Secret = struct {
+    account: []const u8,
+    secret: []const u8,
+
+    pub fn parse(told: []const u8) Secret {
+        const end = std.mem.findScalar(u8, told, 0) orelse return .{ .account = "", .secret = "" };
+        return .{ .account = told[0..end], .secret = told[end + 1 ..] };
+    }
+};
+
+test "desktop: an account ends where its secret starts, which may be any bytes" {
+    const found: Secret = .parse("ana\x00a\x00b");
+    try std.testing.expectEqualStrings("ana", found.account);
+    try std.testing.expectEqualStrings("a\x00b", found.secret);
+    try std.testing.expectEqual(0, Secret.parse("").secret.len);
+    for ([_]struct { bool, SecretAsked }{
+        .{ false, .{ .kind = .find, .place = "" } },
+        .{ false, .{ .kind = .keep, .place = "a", .account = "\xff" } },
+        .{ true, .{ .kind = .keep, .place = "a", .secret = "\xff\x00" } },
+    }) |case| try std.testing.expectEqual(case[0], case[1].is_good());
+}
 
 /// What is dragged from one program to another.
 pub const DropKind = enum(u8) { files, text };

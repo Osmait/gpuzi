@@ -19,6 +19,9 @@ pub const Leaves = struct {
     /// How narrow it can be, and how wide it wants to be.
     widths: *const fn (context: *const anyopaque, node: u32) ?Range,
     height: *const fn (context: *const anyopaque, node: u32, width: f32) ?f32,
+    /// From the top of what it has inside to where its first line of letters stands. Null when it
+    /// has no letters.
+    baseline: *const fn (context: *const anyopaque, node: u32, width: f32) ?f32,
 };
 
 /// The nodes whose children go in rows and columns. They may only change with a `mark`.
@@ -67,6 +70,12 @@ pub const Tree = struct {
         const height = known orelse return style_rules.leaf_height(&tree.style_of(node), width);
         assert(height >= 0);
         return style_rules.bounded(height);
+    }
+
+    pub fn leaf_baseline(tree: Tree, node: u32, width: f32) ?f32 {
+        const leaves = tree.leaves orelse return null;
+        const baseline = leaves.baseline(leaves.context, node, width) orelse return null;
+        return style_rules.bounded(baseline);
     }
 
     pub fn first_in_flow(tree: Tree, parent: u32) u32 {

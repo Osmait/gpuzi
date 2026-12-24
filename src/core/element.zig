@@ -4,6 +4,7 @@
 const std = @import("std");
 const layout = @import("layout");
 const scene = @import("scene");
+const numbers = @import("numbers.zig");
 const stdx = @import("stdx");
 const Access = @import("access.zig").Access;
 const Handler = @import("handler.zig").Handler;
@@ -126,10 +127,39 @@ pub const Paint = struct {
     /// What its image does when its box has another shape. The round corners are the ones of what
     /// is seen of it.
     fit: scene.ImageFit = .fill,
+    /// What is inside it in the same view, and says `follows_group`, looks as if the mouse were
+    /// over it while the mouse is anywhere over this one.
+    is_group: bool = false,
+    /// Its looks for the mouse, which are the `hovered_` ones and `pressed_fill`, go with the
+    /// closest group around it, and not only with itself. For the icon of a row that lights up with
+    /// the row.
+    follows_group: bool = false,
+    /// Its border is made of dashes, as around a place where something can be dropped.
+    is_dashed: bool = false,
 };
 
+/// An `Element` as it waits for its frame: the same fields, with the style as the tree keeps it. A
+/// style is almost half of an element, and packed it takes two thirds.
+pub const Kept = kept: {
+    const element = @typeInfo(Element).@"struct";
+    var types: [element.field_names.len]type = undefined;
+    for (element.field_names, element.field_types, &types) |name, Field, *Type| {
+        Type.* = if (std.mem.eql(u8, name, "style")) layout.PackedStyle else Field;
+    }
+    break :kept @Struct(.auto, null, element.field_names, &types, &@splat(.{}));
+};
+
+fn kept_from(element: *const Element, style: *const layout.Style) Kept {
+    var kept: Kept = undefined;
+    inline for (@typeInfo(Element).@"struct".field_names) |name| {
+        const is_style = comptime std.mem.eql(u8, name, "style");
+        @field(kept, name) = if (is_style) .from(style) else @field(element, name);
+    }
+    return kept;
+}
+
 pub const Described = struct {
-    element: Element,
+    element: Kept,
     /// Index in the same description, or `none` for the first one.
     parent: u32,
     kind: Kind = .{},
@@ -137,7 +167,9 @@ pub const Described = struct {
     /// What was opened, and where the rest of it is in the builder. No element is two of these, and
     /// there are as many as elements, so they share one number.
     pub const Kind = packed struct(u32) {
-        index: u30 = 0,
+        index: u29 = 0,
+        /// It had a number that cannot be drawn. Packing could hide it, so it is looked at before.
+        has_wrong_style: bool = false,
         name: enum(u2) { plain, grid, drawing } = .plain,
 
         /// In `Builder.grids`.
@@ -422,9 +454,19 @@ pub const Builder = struct {
         const keys = if (element.keys) |keys| try builder.keep_keys(keys) else null;
         const scroll = if (element.scroll) |scroll| try builder.keep_scroll(scroll) else null;
         const paint = if (element.paint) |paint| try builder.keep_paint(paint) else null;
+        const outer = if (is_root)
+            null
+        else
+            &builder.described[builder.stack[builder.depth - 1]].element;
+        var style = element.style;
+        if (outer) |around| if (around.scroll) |scrolled| {
+            style.shrink = 0;
+            if (scrolled.rows) |rows| if (rows.own != null) keep_height(&style, rows.height);
+        };
         builder.described[builder.count] = .{
-            .element = element,
+            .element = kept_from(&element, &style),
             .parent = if (is_root) none else builder.stack[builder.depth - 1],
+            .kind = .{ .has_wrong_style = !numbers.is_right_style(&style) },
         };
         builder.described[builder.count].element.text = text;
         builder.described[builder.count].element.keys = keys;
@@ -434,14 +476,7 @@ pub const Builder = struct {
         // `clamp` would hide one that is not a number, and it has to refuse the frame.
         const is_number = !std.math.isNan(element.opacity);
         if (is_number) item.opacity = std.math.clamp(element.opacity, 0, 1);
-        if (!is_root) {
-            const outer = &builder.described[builder.stack[builder.depth - 1]].element;
-            if (outer.scroll) |around| {
-                item.style.shrink = 0;
-                if (around.rows) |rows| if (rows.own != null) keep_height(&item.style, rows.height);
-            }
-            item.opacity *= outer.opacity;
-        }
+        if (outer) |around| item.opacity *= around.opacity;
         if (builder.origins) |origins| origins[builder.count] = origin;
         builder.stack[builder.depth] = builder.count;
         builder.depth += 1;
@@ -464,7 +499,8 @@ pub const Builder = struct {
         try builder.begin(element, .of_caller());
         builder.grids[builder.grids_count] = .from(template);
         const kind = &builder.described[index].kind;
-        kind.* = .{ .index = @intCast(builder.grids_count), .name = .grid };
+        kind.index = @intCast(builder.grids_count);
+        kind.name = .grid;
         builder.grids_count += 1;
     }
 
@@ -490,7 +526,8 @@ pub const Builder = struct {
             .is_wrong = !is_right,
         };
         const kind = &builder.described[index].kind;
-        kind.* = .{ .index = @intCast(builder.drawings_count), .name = .drawing };
+        kind.index = @intCast(builder.drawings_count);
+        kind.name = .drawing;
         defer builder.drawings_count += 1;
         return .{
             .builder = builder,

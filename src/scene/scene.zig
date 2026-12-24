@@ -52,6 +52,15 @@ pub const Color = extern struct {
     alpha: u8 = 255,
 
     pub const transparent: Color = .{ .red = 0, .green = 0, .blue = 0, .alpha = 0 };
+
+    /// With this part of its alpha, from 0 to 1.
+    pub fn faded(color: Color, opacity: f32) Color {
+        if (opacity == 1) return color;
+        var result = color;
+        const alpha: f32 = @floatFromInt(color.alpha);
+        result.alpha = @intFromFloat(@round(alpha * opacity));
+        return result;
+    }
 };
 
 pub const Rectangle = struct {
@@ -67,6 +76,17 @@ pub const Rectangle = struct {
     corners: ?Corners = null,
     /// Instead of `border_width`.
     sides: ?Sides = null,
+    /// Its border is made of dashes three times as long as it is wide, with two between them. They
+    /// grow or shrink a little so that each side has the same at both ends.
+    is_dashed: bool = false,
+};
+
+/// A line that goes up and down inside its bounds, such as the one under a word that is wrong.
+pub const Wave = struct {
+    /// A whole wave is twice as long as they are tall. It always starts in the middle.
+    bounds: Rect,
+    color: Color,
+    thickness: f32,
 };
 
 /// From the color of a box, on one side of it, to another one on the opposite side. The colors are
@@ -220,8 +240,9 @@ pub const Kind = enum(u32) {
 pub const Primitive = extern struct {
     bounds: [4]f32,
     clip: Clip,
-    /// Rectangle: radius, border width and turn. Shadow: radius, blur and turn. Gradient: radius,
-    /// whether its edge is under a border, turn and angle. Frame: radius, the widest side and turn.
+    /// Rectangle: radius, border width, turn and, when it is a wave, how thick its line is.
+    /// Shadow: radius, blur and turn. Gradient: radius, whether its edge is under a border, turn
+    /// and angle. Frame: radius, the widest side, turn and how far each dash is from the next one.
     /// Letter and picture: the corner and the size in the atlas, in texels. Strip: the corner in
     /// the atlas, how far its first corner is from one color to the other, and how many texels each
     /// pixel goes ahead. Named drawing: the box inside its padding, from the corner of its bounds.
@@ -368,7 +389,7 @@ pub const Scene = struct {
         assert(std.math.isFinite(rectangle.turn));
         // Almost every one. A border that is the same all around is mixed with the inside of the
         // box in one shape.
-        if (rectangle.gradient != null or rectangle.sides != null) {
+        if (rectangle.gradient != null or rectangle.sides != null or rectangle.is_dashed) {
             return scene.add_in_two(rectangle);
         }
         const rounding: Rounding = .of(rectangle.radius, rectangle.corners);
@@ -395,7 +416,8 @@ pub const Scene = struct {
         const to = if (rectangle.gradient) |gradient| gradient.to else rectangle.color;
         if (rectangle.color.alpha > 0 or to.alpha > 0) {
             // Under the middle of an opaque border, or the inside would be seen along the edge.
-            const hides = has_border and rectangle.border_color.alpha == 255;
+            const is_whole = has_border and !rectangle.is_dashed;
+            const hides = is_whole and rectangle.border_color.alpha == 255;
             const inner = under(rectangle, if (hides) sides else .{});
             const rounding: Rounding = .of(inner.radius, inner.corners);
             const angle = if (rectangle.gradient) |gradient| gradient.angle else 0;
@@ -422,7 +444,12 @@ pub const Scene = struct {
         try scene.add(turned(.from(rectangle.bounds), rectangle.turn), .{
             .bounds = corner_and_size(rectangle.bounds),
             .clip = clip,
-            .parameters = .{ rounding.radius, widest, rectangle.turn, 0 },
+            .parameters = .{
+                rounding.radius,
+                widest,
+                rectangle.turn,
+                if (rectangle.is_dashed) widest * dash_period else 0,
+            },
             .color = rectangle.border_color,
             .border_color = .{
                 .red = part_of(parts[0], widest),
@@ -432,6 +459,20 @@ pub const Scene = struct {
             },
             .kind = .frame,
             .name = rounding.reductions,
+        });
+    }
+
+    pub fn add_wave(scene: *Scene, wave: Wave) error{SceneFull}!void {
+        wave.bounds.check();
+        assert(std.math.isFinite(wave.thickness));
+        assert(wave.thickness > 0);
+        try scene.add(.from(wave.bounds), .{
+            .bounds = corner_and_size(wave.bounds),
+            .clip = scene.current_clip(),
+            .parameters = .{ 0, 0, 0, wave.thickness },
+            .color = wave.color,
+            .border_color = .transparent,
+            .kind = .rectangle,
         });
     }
 
@@ -571,8 +612,9 @@ pub const Scene = struct {
                 edges_in_pixels(other.bounds, scale)
             else
                 @as(@Vector(4, f32), other.bounds) * @as(@Vector(4, f32), @splat(scale));
-            // The last two are a turn and nothing, which do not grow.
+            // The third one is a turn, and the last one of a gradient is an angle.
             for (primitive.parameters[0..2]) |*length| length.* *= scale;
+            if (other.kind != .gradient) primitive.parameters[3] *= scale;
             primitive.clip = clip_in_pixels(other.clip, scale);
         }
         scene.count += @intCast(others.len);
@@ -651,6 +693,8 @@ fn under(rectangle: Rectangle, sides: Sides) Rectangle {
 }
 
 const under_border: f32 = 1;
+/// In times the width of the border: three for the dash and two up to the next one.
+const dash_period: f32 = 5;
 
 /// A corner and a size, with each edge on the closest whole pixel. Two boxes that touch have the
 /// same edge there, so nothing is seen between them. A thin one never disappears (ADR 0092).
@@ -853,6 +897,30 @@ test "scene: a clip is the intersection of all the ones around it" {
     const outer: Clip = .{ .left = 10, .top = 10, .right = 110, .bottom = 110 };
     try std.testing.expectEqual(outer, scene.items()[1].clip);
     scene.pop_clip();
+}
+
+test "scene: a dashed border is a shape apart, and what is inside is not hidden under it" {
+    var scene: Scene = try .init(std.testing.allocator, 4);
+    defer scene.deinit(std.testing.allocator);
+    var box = square(0, 0, 20);
+    box.border_width = 2;
+    box.border_color = white;
+    box.is_dashed = true;
+    try scene.add_rectangle(box);
+    const items = scene.items();
+    try std.testing.expectEqual(2, items.len);
+    try std.testing.expectEqual([4]f32{ 0, 0, 20, 20 }, items[0].bounds);
+    try std.testing.expectEqual(.frame, items[1].kind);
+    try std.testing.expectEqual(10, items[1].parameters[3]);
+
+    // On a denser screen its dashes and a wave grow as the rest does.
+    var pixels: Scene = try .init(std.testing.allocator, 4);
+    defer pixels.deinit(std.testing.allocator);
+    const line: Rect = .{ .x = 0, .y = 30, .width = 20, .height = 4 };
+    try scene.add_wave(.{ .bounds = line, .color = white, .thickness = 1 });
+    try pixels.add_scaled(scene.items(), 2);
+    try std.testing.expectEqual(20, pixels.items()[1].parameters[3]);
+    try std.testing.expectEqual(2, pixels.items()[2].parameters[3]);
 }
 
 test "scene: what cannot be seen takes no place" {

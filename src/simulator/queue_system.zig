@@ -74,6 +74,19 @@ const Press = struct {
 
 const letters = "abcdefghijklmnop";
 
+/// What a compositor may say, and what the app hears of it, which is null for what is no scale.
+const pinch_scales = [_]struct { f32, ?f32 }{
+    .{ 1, 1 },
+    .{ 1.25, 1.25 },
+    .{ 0.5, 0.5 },
+    .{ 1_000_000, 64 },
+    .{ 1e-9, 1.0 / 64.0 },
+    .{ 0, null },
+    .{ -2, null },
+    .{ std.math.inf(f32), null },
+    .{ std.math.nan(f32), null },
+};
+
 const Offer = union(enum) {
     geometry: platform.Geometry,
     frame_taken,
@@ -97,6 +110,9 @@ const Offer = union(enum) {
     key_up: u32,
     /// The four bits of what is held, which may be the same as before.
     modifiers: u8,
+    caps_lock: bool,
+    /// A step of two fingers over a touchpad, with one of `pinch_scales`.
+    pinch: struct { what: platform.Pinch.What, scale: u8 },
     reset: Place,
     /// The answer to somebody who pasted: a text of this size, or nothing.
     paste: u8,
@@ -156,6 +172,7 @@ const Held = struct {
     keys: std.ArrayList(u32) = .empty,
     /// They are not released one by one: a reset says them again.
     modifiers: stdx.Modifiers = .{},
+    caps_lock: bool = false,
 
     fn count(held: *const Held) u64 {
         const finger = @intFromBool(held.finger != null);
@@ -467,6 +484,8 @@ pub const QueueSystem = struct {
         finger_lost,
         /// The keyboard said again what was held already, which is no news.
         modifiers_same,
+        /// A pinch that says no size.
+        no_scale,
     };
 
     app: *App,
@@ -608,7 +627,12 @@ pub const QueueSystem = struct {
 
     fn random_offer(system: *const QueueSystem, prng: *stdx.Prng) Offer {
         if (prng.chance(system.options.messages_percent)) return random_message(prng);
-        return switch (prng.below(134)) {
+        return switch (prng.below(142)) {
+            134...137 => .{ .pinch = .{
+                .what = @fromBackingInt(@intCast(prng.below(4))),
+                .scale = @intCast(prng.below(pinch_scales.len)),
+            } },
+            138...141 => .{ .caps_lock = prng.chance(50) },
             125...129 => .{ .drag_over = random_place(prng) },
             130...131 => .drag_away,
             132...133 => .{ .let_go = random_place(prng) },
@@ -937,6 +961,11 @@ pub const QueueSystem = struct {
             .key_again => |press| .{ .key_repeated = press.event() },
             .key_up => |code| .{ .key_released = @fromBackingInt(code) },
             .modifiers => |bits| .{ .modifiers_changed = @bitCast(bits) },
+            .caps_lock => |is_on| .{ .caps_lock_changed = is_on },
+            .pinch => |pinch| .{ .pinched = .{
+                .what = pinch.what,
+                .scale = pinch_scales[pinch.scale][0],
+            } },
             .reset => |place| .{ .reset = .{
                 .lost_count = 1,
                 .pointer = place.point(),
@@ -974,6 +1003,11 @@ pub const QueueSystem = struct {
                 return to_event(offer, 0).input;
             },
             .modifiers => |bits| return system.understand_modifiers(@bitCast(bits)),
+            .caps_lock => |is_on| {
+                if (!held.focused or held.caps_lock == is_on) return null;
+                return .{ .caps_lock_changed = is_on };
+            },
+            .pinch => |pinch| return if (inside) system.understand_pinch(pinch) else null,
             .button_down, .key_down => {
                 const is_key = offer == .key_down;
                 const code = if (is_key) offer.key_down.key else offer.button_down;
@@ -1007,6 +1041,17 @@ pub const QueueSystem = struct {
             .drag_over, .drag_away, .let_go => unreachable,
             .line, .lost, .closed, .time_of_day, .desktop, .time_passed => unreachable,
         }
+    }
+
+    fn understand_pinch(
+        system: *QueueSystem,
+        pinch: @FieldType(Offer, "pinch"),
+    ) ?platform.Input {
+        const scale = pinch_scales[pinch.scale][1] orelse {
+            system.note(.no_scale);
+            return null;
+        };
+        return .{ .pinched = .{ .what = pinch.what, .scale = scale } };
     }
 
     /// What it says of windows that the app does not have is not true.
@@ -1172,6 +1217,7 @@ pub const QueueSystem = struct {
             reset.pointer_window = .of(system.held.pointer_window);
             reset.focus_window = .of(system.held.focus_window);
             reset.modifiers = system.held.modifiers;
+            reset.caps_lock = system.held.caps_lock;
             other.window = reset.focus_window.index();
             return;
         }
@@ -1207,6 +1253,7 @@ pub const QueueSystem = struct {
                 .pointer_window = .of(held.pointer_window),
                 .focus_window = .of(held.focus_window),
                 .modifiers = held.modifiers,
+                .caps_lock = held.caps_lock,
             } } },
         };
     }
@@ -1233,7 +1280,7 @@ pub const QueueSystem = struct {
     fn window_of(held: *const Held, input: platform.Input) u8 {
         return switch (input) {
             .pointer_entered, .pointer_moved, .pointer_left => held.pointer_window,
-            .button_pressed, .button_released, .scrolled => held.pointer_window,
+            .button_pressed, .button_released, .scrolled, .pinched => held.pointer_window,
             .finger_pressed, .finger_moved => held.finger_window,
             .finger_released, .finger_cancelled => held.finger_window,
             .reset => |reset| reset.focus_window.index(),
@@ -1276,7 +1323,7 @@ pub const QueueSystem = struct {
                 const index = position_of(held.buttons.items, @backingInt(button));
                 _ = held.buttons.swapRemove(index orelse return error.ReleasedWithoutPress);
             },
-            .scrolled => {},
+            .scrolled, .pinched => {},
             .finger_pressed => |point| {
                 if (held.finger != null) return error.PressedTwice;
                 held.finger = point;
@@ -1295,10 +1342,15 @@ pub const QueueSystem = struct {
                 held.focused = false;
                 held.keys.clearRetainingCapacity();
                 held.modifiers = .{};
+                held.caps_lock = false;
             },
             .modifiers_changed => |now| {
                 if (!held.focused) return error.ModifiersWithoutFocus;
                 held.modifiers = now;
+            },
+            .caps_lock_changed => |is_on| {
+                if (!held.focused) return error.ModifiersWithoutFocus;
+                held.caps_lock = is_on;
             },
             .key_pressed => |press| try held.keys.append(arena, @backingInt(press.key)),
             .key_repeated => |press| {
@@ -1316,6 +1368,7 @@ pub const QueueSystem = struct {
                 held.pointer_window = reset.pointer_window.index();
                 held.focus_window = reset.focus_window.index();
                 held.modifiers = reset.modifiers;
+                held.caps_lock = reset.caps_lock;
             },
         }
     }
@@ -1404,8 +1457,9 @@ pub const QueueSystem = struct {
             .button_pressed, .button_released, .key_pressed, .key_released, .text_written => true,
             .finger_pressed, .finger_released => true,
             .finger_moved, .finger_cancelled => false,
-            .pointer_entered, .pointer_moved, .pointer_left, .scrolled => false,
+            .pointer_entered, .pointer_moved, .pointer_left, .scrolled, .pinched => false,
             .focus_gained, .focus_lost, .key_repeated, .modifiers_changed, .reset => false,
+            .caps_lock_changed => false,
         };
     }
 
@@ -1449,6 +1503,7 @@ pub const QueueSystem = struct {
         if (state.pointer_window.index() != known.pointer_window) return error.PointerDiffers;
         if (state.focus_window.index() != known.focus_window) return error.FocusDiffers;
         if (!std.meta.eql(state.modifiers, known.modifiers)) return error.ModifiersDiffer;
+        if (state.caps_lock != known.caps_lock) return error.ModifiersDiffer;
         if (state.held_count != known.count()) return error.HeldDiffers;
         for (known.keys.items) |code| {
             if (!state.holds_key(@fromBackingInt(code))) return error.HeldDiffers;

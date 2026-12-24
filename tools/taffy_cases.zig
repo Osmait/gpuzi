@@ -215,7 +215,7 @@ fn write_value(writer: *std.Io.Writer, value: anytype) !void {
     switch (@TypeOf(value)) {
         f32, u32 => try writer.print("{d}", .{value}),
         bool => try writer.print("{}", .{value}),
-        ?u32 => try writer.print("{?d}", .{value}),
+        ?u32, ?f32 => try writer.print("{?d}", .{value}),
         format.Length => try write_length(writer, value),
         ?format.Align => try writer.print(".{t}", .{value.?}),
         [2]f32, [4]f32 => {

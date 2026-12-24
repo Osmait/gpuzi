@@ -257,6 +257,7 @@ fn announce(registry: *Proxy) void {
         "wl_data_device_manager",
         "zwp_primary_selection_device_manager_v1",
         "zwp_text_input_manager_v3",
+        "zwp_pointer_gestures_v1",
     };
     for (globals, 1..) |name, number| {
         if (std.mem.eql(u8, std.mem.span(name), compositor.lacks)) continue;

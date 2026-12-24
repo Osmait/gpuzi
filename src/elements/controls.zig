@@ -774,7 +774,7 @@ test "controls: a progress bar is as full as what is done, and never more" {
         try (ProgressBar{ .done = done }).add(&builder);
         try std.testing.expectEqual(count, builder.count);
         if (count == 2) {
-            const percent = builder.described[1].element.style.width.percent;
+            const percent = builder.described[1].element.style.unpack().width.percent;
             try std.testing.expectEqual(@min(done, 1) * 100, percent);
         }
     }

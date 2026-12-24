@@ -2,6 +2,15 @@
 
 pub const BoundedHeap = @import("bounded_heap.zig").BoundedHeap;
 pub const ColorScheme = @import("desktop.zig").ColorScheme;
+pub const Heat = @import("desktop.zig").Heat;
+pub const TitleButtons = @import("desktop.zig").TitleButtons;
+pub const Secret = @import("desktop.zig").Secret;
+pub const SecretAsked = @import("desktop.zig").SecretAsked;
+pub const SecretAnswer = @import("desktop.zig").SecretAnswer;
+pub const secret_place_max = @import("desktop.zig").secret_place_max;
+pub const secret_account_max = @import("desktop.zig").secret_account_max;
+pub const secret_max = @import("desktop.zig").secret_max;
+pub const secret_told_max = @import("desktop.zig").secret_told_max;
 pub const Composed = @import("composed.zig").Composed;
 pub const FilesAnswer = @import("desktop.zig").FilesAnswer;
 pub const FilesAsked = @import("desktop.zig").FilesAsked;
@@ -25,6 +34,9 @@ pub const Symbol = @import("stroke.zig").Symbol;
 pub const Size = @import("window.zig").Size;
 pub const TitleBarBy = @import("window.zig").TitleBarBy;
 pub const WindowCommand = @import("window.zig").WindowCommand;
+pub const Display = @import("window.zig").Display;
+pub const ShortName = @import("window.zig").ShortName;
+pub const displays_max = @import("window.zig").displays_max;
 pub const WindowIndex = @import("window.zig").WindowIndex;
 pub const WindowEdge = @import("window.zig").WindowEdge;
 pub const WindowState = @import("window.zig").WindowState;

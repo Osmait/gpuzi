@@ -44,7 +44,21 @@ vec4 multiplied(vec4 straight) {
     return vec4(straight.rgb * straight.a, straight.a);
 }
 
+/// A wave as tall as the shape. The distance to it is the one along y, made shorter where it is
+/// steep.
+vec4 wave() {
+    float thickness = parameters.w;
+    float height = max(half_size.y - thickness * 0.5, 0.0);
+    float turn = 3.14159265 / max(2.0 * half_size.y, 1e-6);
+    float along = (local.x + half_size.x) * turn;
+    float slope_there = height * turn * cos(along);
+    float away = abs(local.y - height * sin(along)) / sqrt(1.0 + slope_there * slope_there);
+    vec2 outside = abs(local) - half_size;
+    return multiplied(color) * coverage(max(away - thickness * 0.5, outside.x));
+}
+
 vec4 rectangle() {
+    if (parameters.w > 0.0) return wave();
     float border_width = parameters.y;
     float distance = rounded_box(of_corner(radii, local));
     vec4 body = multiplied(color);
@@ -64,6 +78,24 @@ vec4 gradient() {
     float part = clamp(dot(local, direction) / max(2.0 * reach, 1e-6) + 0.5, 0.0, 1.0);
     vec4 body = mix(multiplied(color), multiplied(border_color), part);
     return body * coverage(rounded_box(of_corner(radii, local)));
+}
+
+/// How much of a dash there is here. Each quarter of the edge, from the middle of one side to the
+/// middle of the next one, has a whole number of them and starts and ends in the middle of one.
+float dash() {
+    if (parameters.w <= 0.0) return 1.0;
+    float radius = of_corner(radii, local);
+    vec2 straight = half_size - radius;
+    vec2 q = abs(local) - straight;
+    float bend = radius * 1.57079633;
+    float whole = straight.x + bend + straight.y;
+    float along;
+    if (min(q.x, q.y) > 0.0) along = straight.x + radius * atan(q.x, q.y);
+    else if (q.y > q.x) along = abs(local.x);
+    else along = whole - abs(local.y);
+    float period = whole / max(floor(whole / parameters.w + 0.5), 1.0);
+    float place = along / period;
+    return coverage((abs(place - floor(place + 0.5)) - 0.3) * period);
 }
 
 /// What is inside the box and not inside of its border, whose corners are ellipses when its sides
@@ -87,7 +119,7 @@ vec4 frame() {
         inner = near * (near - 1.0) / length(q / (radius * radius));
     }
     float outer = coverage(rounded_box(of_corner(radii, local)));
-    return multiplied(color) * outer * (1.0 - coverage(inner));
+    return multiplied(color) * outer * (1.0 - coverage(inner)) * dash();
 }
 
 vec4 shadow() {

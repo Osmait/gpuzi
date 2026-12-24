@@ -67,7 +67,20 @@ pub const Piece = struct {
     direction: Direction,
     /// Of ISO 15924, such as "Latn".
     script: [4]u8,
+    features: []const Feature = &.{},
 };
+
+/// Something that a font can do and that a text turns on or off, by its name in OpenType: "tnum"
+/// for digits that are all as wide, or "calt" with a zero for a font of code without its joined
+/// arrows. A font without it stays as it was.
+pub const Feature = struct {
+    tag: [4]u8,
+    /// Zero turns it off. Some have more than one form, and this says which.
+    value: u32 = 1,
+};
+
+/// More than any font needs at once.
+pub const features_max = 16;
 
 pub const Glyph = struct {
     /// Inside its font. Zero is the box that says that something is missing.
@@ -370,7 +383,17 @@ pub const Fonts = struct {
         const tag = std.mem.readInt(u32, &piece.script, .big);
         c.hb_buffer_set_script(buffer, c.hb_script_from_iso15924_tag(tag));
         const font = fonts.get(id);
-        c.hb_shape(font.shaping, buffer, null, 0);
+        assert(piece.features.len <= features_max);
+        var features: [features_max]c.hb_feature_t = undefined;
+        for (piece.features, features[0..piece.features.len]) |feature, *wanted| {
+            wanted.* = .{
+                .tag = std.mem.readInt(u32, &feature.tag, .big),
+                .value = feature.value,
+                .start = 0,
+                .end = std.math.maxInt(c_uint),
+            };
+        }
+        c.hb_shape(font.shaping, buffer, &features, @intCast(piece.features.len));
         var count: c_uint = 0;
         const infos = c.hb_buffer_get_glyph_infos(buffer, &count);
         const positions = c.hb_buffer_get_glyph_positions(buffer, null);

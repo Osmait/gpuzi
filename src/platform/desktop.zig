@@ -8,7 +8,12 @@ const Bus = @import("bus/bus.zig").Bus;
 const EventQueue = @import("event.zig").EventQueue;
 const Head = @import("bus/envelope.zig").Head;
 const Message = @import("bus/envelope.zig").Message;
+const Owner = @import("bus/owner.zig").Owner;
 const PollList = @import("poll_list.zig").PollList;
+const Power = @import("power.zig").Power;
+const PowerNews = @import("power.zig").PowerNews;
+const Secrets = @import("secrets.zig").Secrets;
+const secret_service = @import("secrets.zig").service;
 const Reader = @import("bus/reader.zig").Reader;
 const Writer = @import("bus/writer.zig").Writer;
 const session_address = @import("bus/address.zig").session_address;
@@ -27,6 +32,11 @@ const portal_path = "/org/freedesktop/portal/desktop";
 const settings = "org.freedesktop.portal.Settings";
 const request = "org.freedesktop.portal.Request";
 const appearance = "org.freedesktop.appearance";
+/// Not of the portal, which only passes them on. A desktop without them does not answer.
+const texts_of_gnome = "org.gnome.desktop.interface";
+const windows_of_gnome = "org.gnome.desktop.wm.preferences";
+const text_scale_key = "text-scaling-factor";
+const buttons_key = "button-layout";
 const notifier = "org.freedesktop.Notifications";
 const bus_name = "org.freedesktop.DBus";
 /// A program that ends without a word, or that another one takes the place of.
@@ -40,7 +50,27 @@ pub const DesktopNews = union(enum(u8)) {
     notice: stdx.NoticeNews,
     /// Whether the person wants things that move to be still.
     reduces_motion: bool,
+    /// How much larger the person wants the texts of every app.
+    text_scale: f32,
+    title_buttons: stdx.TitleButtons,
+    /// The computer goes to sleep, or woke up.
+    sleeps: bool,
+    /// The person, or a battery that is almost empty, wants less energy spent.
+    saves_power: bool,
+    heat: stdx.Heat,
+    /// `told` is what `stdx.Secret.parse` reads, and only when something was found.
+    secret: struct { answer: stdx.SecretAnswer, told: []const u8 = "" },
+    /// These two come from `Surroundings`, which keeps what they say until the next one. A name
+    /// such as "English (US)".
+    keyboard_layout: []const u8,
+    /// A screen that is there, as `stdx.Display.parse` reads it. Empty when it is not there any
+    /// more.
+    display: struct { number: u8, told: []const u8 = "" },
 };
+
+/// Nobody reads letters of other sizes than these, and a desktop that says one is wrong.
+const text_scale_min = 0.5;
+const text_scale_max = 4;
 
 pub const Desktop = struct {
     bus: Bus,
@@ -56,6 +86,18 @@ pub const Desktop = struct {
     motion_asked: u32 = 0,
     reduces_motion: bool = false,
     motion_is_news: bool = false,
+    text_scale_asked: u32 = 0,
+    text_scale: f32 = 1,
+    text_scale_is_news: bool = false,
+    buttons_asked: u32 = 0,
+    title_buttons: stdx.TitleButtons = .{},
+    buttons_are_news: bool = false,
+    /// Null when the app does not want to hear of it. On a Mac `MacDesktop` hears it.
+    power: ?Power = null,
+    power_news: PowerNews = .{},
+    heat: stdx.Heat = .usual,
+    heat_is_news: bool = false,
+    secrets: Secrets = .{},
     portal_owner: Owner = .{},
     notifier_owner: Owner = .{},
     dialogs: [windows_max]Dialog,
@@ -75,6 +117,10 @@ pub const Desktop = struct {
         windows: u8 = 1,
         /// Null for the bus of the session.
         address: ?[]const u8 = null,
+        /// Whether the app hears when the computer sleeps, and whether it saves energy.
+        hears_power: bool = false,
+        /// Null for the bus of the system.
+        system_address: ?[]const u8 = null,
     };
 
     /// The two ways to ask the portal for a setting. Those before 1.17.1 only have `Read`, which
@@ -92,26 +138,6 @@ pub const Desktop = struct {
         handle_size: u16 = 0,
         /// The call of one that nobody wants any more, whose handle did not come yet.
         serial_unwanted: u32 = 0,
-    };
-
-    /// The program that has one of the names, as the bus calls it. Any other one could send its
-    /// signals straight to the app, and the rules of `greet` do not stop those.
-    const Owner = struct {
-        /// The bus gives no longer name.
-        name: [255]u8 = undefined,
-        size: u8 = 0,
-
-        fn keep(owner: *Owner, name: []const u8) void {
-            owner.size = 0;
-            // Not a program: the bus itself says that nobody has the name.
-            if (name.len > owner.name.len or !std.mem.startsWith(u8, name, ":")) return;
-            @memcpy(owner.name[0..name.len], name);
-            owner.size = @intCast(name.len);
-        }
-
-        fn said(owner: *const Owner, head: *const Head) bool {
-            return std.mem.eql(u8, owner.name[0..owner.size], head.sender);
-        }
     };
 
     const Shown = struct {
@@ -138,12 +164,17 @@ pub const Desktop = struct {
         for (dialogs[0..options.windows]) |*dialog| {
             dialog.paths = try allocator.alloc(u8, if (is_real) paths_size_max else 16);
         }
+        const power: ?Power = if (is_real and options.hears_power)
+            try .init(allocator, options.system_address)
+        else
+            null;
         var desktop: Desktop = .{
             .bus = bus,
             .name = options.name,
             .id = options.id,
             .is_scripted = options.is_scripted,
             .dialogs = dialogs,
+            .power = power,
         };
         if (!options.is_scripted) desktop.connect(options.address);
         return desktop;
@@ -151,6 +182,7 @@ pub const Desktop = struct {
 
     pub fn deinit(desktop: *Desktop, allocator: std.mem.Allocator) void {
         for (desktop.dialogs) |dialog| allocator.free(dialog.paths);
+        if (desktop.power) |*power| power.deinit(allocator);
         desktop.bus.deinit(allocator);
         desktop.* = undefined;
     }
@@ -167,6 +199,12 @@ pub const Desktop = struct {
         for ([_][]const u8{
             "type='signal',sender='" ++ portal ++ "',interface='" ++ settings ++
                 "',member='SettingChanged',arg0='" ++ appearance ++ "'",
+            "type='signal',sender='" ++ secret_service ++
+                "',interface='org.freedesktop.Secret.Prompt',member='Completed'",
+            "type='signal',sender='" ++ bus_name ++ "',member='NameOwnerChanged',arg0='" ++
+                secret_service ++ "'",
+            setting_changed ++ texts_of_gnome ++ "',arg1='" ++ text_scale_key ++ "'",
+            setting_changed ++ windows_of_gnome ++ "',arg1='" ++ buttons_key ++ "'",
             "type='signal',sender='" ++ portal ++ "',interface='" ++ request ++
                 "',member='Response'",
             "type='signal',sender='" ++ notifier ++ "',interface='" ++ notifier ++ "'",
@@ -175,11 +213,21 @@ pub const Desktop = struct {
             // All of it has room: nothing was sent before.
         }) |rule| bus.listen(rule) catch unreachable;
         desktop.ask_scheme(.ReadOne) catch unreachable;
-        // The portals that know of it have `ReadOne`.
+        // The portals that know of these have `ReadOne`.
+        desktop.motion_asked = desktop.ask_setting(appearance, "reduced-motion");
+        desktop.text_scale_asked = desktop.ask_setting(texts_of_gnome, text_scale_key);
+        desktop.buttons_asked = desktop.ask_setting(windows_of_gnome, buttons_key);
+    }
+
+    const setting_changed = "type='signal',sender='" ++ portal ++ "',interface='" ++ settings ++
+        "',member='SettingChanged',arg0='";
+
+    /// Only at the start, when there is room for all.
+    fn ask_setting(desktop: *Desktop, space: []const u8, key: []const u8) u32 {
         var draft = desktop.call_portal(settings, "ReadOne", "ss");
-        draft.values.string(appearance);
-        draft.values.string("reduced-motion");
-        desktop.motion_asked = draft.send() catch unreachable;
+        draft.values.string(space);
+        draft.values.string(key);
+        return draft.send() catch unreachable;
     }
 
     fn ask_scheme(desktop: *Desktop, with: SchemeCall) error{NotSent}!void {
@@ -446,13 +494,13 @@ pub const Desktop = struct {
         const head = &message.head;
         var body = message.body;
         if (head.kind == .call) return desktop.bus.decline(message);
+        if (desktop.secrets.hear(&desktop.bus, message)) return;
         if (head.reply_to != 0) return desktop.hear_answer(message);
         if (message.is_signal(settings, "SettingChanged")) {
-            if (!std.mem.eql(u8, try body.string(), appearance)) return;
+            const space = try body.string();
             const key = try body.string();
             if (!desktop.portal_owner.said(head)) return;
-            if (std.mem.eql(u8, key, "color-scheme")) try desktop.hear_scheme(&body);
-            if (std.mem.eql(u8, key, "reduced-motion")) try desktop.hear_motion(&body);
+            try desktop.hear_setting(space, key, &body);
         } else if (message.is_signal(request, "Response")) {
             for (&desktop.dialogs) |*dialog| {
                 if (dialog.state != .open) continue;
@@ -473,12 +521,34 @@ pub const Desktop = struct {
                 if (had_owner) desktop.give_up_dialogs();
                 desktop.portal_owner.keep(owner);
             }
+            if (std.mem.eql(u8, name, secret_service) and had_owner) desktop.secrets.give_up();
             if (std.mem.eql(u8, name, notifier)) {
                 if (had_owner) desktop.give_up_notices();
                 desktop.notifier_owner.keep(owner);
             }
         } else if (std.mem.eql(u8, head.interface, notifier)) {
             if (desktop.notifier_owner.said(head)) try desktop.hear_notifier(message);
+        }
+    }
+
+    fn hear_setting(
+        desktop: *Desktop,
+        space: []const u8,
+        key: []const u8,
+        body: *Reader,
+    ) Reader.Error!void {
+        const is = struct {
+            fn is(one: []const u8, other: []const u8) bool {
+                return std.mem.eql(u8, one, other);
+            }
+        }.is;
+        if (is(space, appearance)) {
+            if (is(key, "color-scheme")) try desktop.hear_scheme(body);
+            if (is(key, "reduced-motion")) try desktop.hear_motion(body);
+        } else if (is(space, texts_of_gnome) and is(key, text_scale_key)) {
+            try desktop.hear_text_scale(body);
+        } else if (is(space, windows_of_gnome) and is(key, buttons_key)) {
+            try desktop.hear_buttons(body);
         }
     }
 
@@ -546,6 +616,18 @@ pub const Desktop = struct {
             desktop.portal_owner.keep(message.head.sender);
             return desktop.hear_motion(&body);
         }
+        if (serial == desktop.text_scale_asked) {
+            desktop.text_scale_asked = 0;
+            if (!is_good) return;
+            desktop.portal_owner.keep(message.head.sender);
+            return desktop.hear_text_scale(&body);
+        }
+        if (serial == desktop.buttons_asked) {
+            desktop.buttons_asked = 0;
+            if (!is_good) return;
+            desktop.portal_owner.keep(message.head.sender);
+            return desktop.hear_buttons(&body);
+        }
         for (&desktop.dialogs) |*dialog| {
             if (serial != 0 and dialog.serial_unwanted == serial) {
                 dialog.serial_unwanted = 0;
@@ -599,6 +681,24 @@ pub const Desktop = struct {
         desktop.motion_is_news = true;
     }
 
+    fn hear_text_scale(desktop: *Desktop, body: *Reader) Reader.Error!void {
+        var held = try body.open(.variant);
+        const said = try held.number(f64);
+        if (!std.math.isFinite(said)) return;
+        const scale: f32 = @floatCast(std.math.clamp(said, text_scale_min, text_scale_max));
+        if (scale == desktop.text_scale) return;
+        desktop.text_scale = scale;
+        desktop.text_scale_is_news = true;
+    }
+
+    fn hear_buttons(desktop: *Desktop, body: *Reader) Reader.Error!void {
+        var held = try body.open(.variant);
+        const buttons: stdx.TitleButtons = .parse(try held.string());
+        if (std.meta.eql(buttons, desktop.title_buttons)) return;
+        desktop.title_buttons = buttons;
+        desktop.buttons_are_news = true;
+    }
+
     fn read_paths(dialog: *Dialog, body: *Reader) !stdx.FilesAnswer {
         switch (try body.number(u32)) {
             0 => {},
@@ -628,6 +728,21 @@ pub const Desktop = struct {
         if (desktop.is_scripted) return;
         desktop.give_up_dialogs();
         desktop.give_up_notices();
+        desktop.secrets.give_up();
+    }
+
+    /// Asks for a password that the desktop keeps, or to keep one. False when another question
+    /// waits for its answer, and then nothing happens.
+    pub fn ask_secret(desktop: *Desktop, asked: stdx.SecretAsked) bool {
+        if (!desktop.is_scripted) return desktop.secrets.ask(&desktop.bus, asked);
+        if (desktop.secrets.state != .idle) return false;
+        desktop.secrets.state = .elsewhere;
+        return true;
+    }
+
+    /// The app has what it was told, so nothing of it stays here.
+    pub fn close_secret(desktop: *Desktop) void {
+        desktop.secrets.close();
     }
 
     fn give_up_dialogs(desktop: *Desktop) void {
@@ -654,10 +769,12 @@ pub const Desktop = struct {
 
     pub fn prepare_wait(desktop: *Desktop, list: *PollList) void {
         desktop.bus.prepare_wait(list);
+        if (desktop.power) |*power| power.prepare_wait(list);
         if (desktop.bus.state == .closed) desktop.give_up();
     }
 
     pub fn after_wait(desktop: *Desktop, list: *const PollList) void {
+        if (desktop.power) |*power| power.after_wait(list, &desktop.power_news);
         if (!desktop.bus.after_wait(list)) return;
         while (desktop.bus.next()) |message| desktop.hear(&message) catch continue;
         if (desktop.bus.state == .closed) desktop.give_up();
@@ -681,6 +798,21 @@ pub const Desktop = struct {
     fn next_news(desktop: *const Desktop) ?DesktopNews {
         if (desktop.scheme_is_news) return .{ .color_scheme = desktop.scheme };
         if (desktop.motion_is_news) return .{ .reduces_motion = desktop.reduces_motion };
+        if (desktop.text_scale_is_news) return .{ .text_scale = desktop.text_scale };
+        if (desktop.buttons_are_news) return .{ .title_buttons = desktop.title_buttons };
+        const power = &desktop.power_news;
+        if (power.fell_asleep) return .{ .sleeps = true };
+        if (power.woke) return .{ .sleeps = false };
+        if (power.saving_is_news) return .{ .saves_power = power.is_saving };
+        if (desktop.heat_is_news) return .{ .heat = desktop.heat };
+        const secrets = &desktop.secrets;
+        if (secrets.state == .answered) return .{ .secret = .{
+            .answer = secrets.answer,
+            .told = if (secrets.kind == .find and secrets.answer == .done)
+                secrets.room.told()
+            else
+                "",
+        } };
         for (&desktop.dialogs, 0..) |*dialog, window| {
             if (dialog.state != .answered) continue;
             return .{ .files = .{
@@ -716,6 +848,32 @@ pub const Desktop = struct {
                 if (desktop.is_scripted) desktop.reduces_motion = reduces;
                 if (desktop.reduces_motion == reduces) desktop.motion_is_news = false;
             },
+            .text_scale => |scale| {
+                if (desktop.is_scripted) desktop.text_scale = scale;
+                if (desktop.text_scale == scale) desktop.text_scale_is_news = false;
+            },
+            .title_buttons => |buttons| {
+                if (desktop.is_scripted) desktop.title_buttons = buttons;
+                if (std.meta.eql(desktop.title_buttons, buttons)) desktop.buttons_are_news = false;
+            },
+            .sleeps => |sleeps| {
+                const power = &desktop.power_news;
+                if (sleeps) power.fell_asleep = false else power.woke = false;
+            },
+            .saves_power => |saves| {
+                const power = &desktop.power_news;
+                if (desktop.is_scripted) power.is_saving = saves;
+                if (power.is_saving == saves) power.saving_is_news = false;
+            },
+            .heat => |heat| {
+                if (desktop.is_scripted) desktop.heat = heat;
+                if (desktop.heat == heat) desktop.heat_is_news = false;
+            },
+            // Nothing of them is kept here.
+            .keyboard_layout => {},
+            .display => |display| return display.number < stdx.displays_max,
+            // It is over with `close_secret`.
+            .secret => return desktop.secrets.state != .idle,
             .files => |files| {
                 if (files.window.index() >= windows_max) return false;
                 const dialog = &desktop.dialogs[files.window.index()];

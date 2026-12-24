@@ -18,6 +18,15 @@ pub const none = std.math.maxInt(u32);
 pub const Keys = struct {
     /// Tab and a click can give it the focus. Then the element needs a `key` of its own.
     takes_focus: bool = false,
+    /// Only a click and `Context.focus` give it the focus, and Tab passes it by. For what has
+    /// another way there, such as the rows of a list that is walked with the arrows.
+    skips_tab: bool = false,
+    /// Tab goes from the lowest one to the highest one, and through those that are the same in the
+    /// order in which they are described.
+    tab_index: i16 = 0,
+    /// Tab goes through all that is inside before it goes on. The `tab_index` of what is inside
+    /// only counts there, and the one of the element says when Tab comes in.
+    groups_tabs: bool = false,
     /// Its view is described again when the layout gives it another size, and reads that size
     /// with `Context.size_of`. For what lays itself out by its size, such as a chart. That size
     /// must not depend on what the view describes inside it, or it would never rest.
@@ -45,6 +54,10 @@ pub const Keys = struct {
     on_other_press: ?HandlerOf(Pressed) = null,
     /// Which buttons `on_other_press` gets. The others go on to what is around the element.
     presses: Presses = .{},
+    /// Gets each step of two fingers that open or close on a touchpad while the pointer is over the
+    /// element, or over something inside it that does not hear them: a function that takes a
+    /// `Pinched`. To make something larger. The element needs a `key` of its own.
+    on_pinch: ?HandlerOf(Pinched) = null,
     /// Hears that the pointer came over the element, or over something inside it that does not hear
     /// it, and that it went away or pressed a button: a function that takes a `Hovered`. The
     /// element needs a `key` of its own.
@@ -82,7 +95,8 @@ pub const Keys = struct {
     /// Whether it has to be found under the pointer, also when it paints nothing.
     pub fn hears_pointer(keys: *const Keys) bool {
         return keys.on_other_press != null or keys.on_hover != null or keys.on_inside != null or
-            keys.moves_window or keys.on_drop != null or keys.on_drag_out != null;
+            keys.moves_window or keys.on_drop != null or keys.on_drag_out != null or
+            keys.on_pinch != null;
     }
 };
 
@@ -143,6 +157,42 @@ pub const Pressed = packed struct(u64) {
     fn whole(distance: f32) i24 {
         const far = std.math.maxInt(i24);
         return @intFromFloat(@round(std.math.clamp(distance * parts, -far, far)));
+    }
+};
+
+/// How much further apart two fingers are since the step before, and where the pointer is, as a
+/// part of the width and of the height of the element.
+pub const Pinched = packed struct(u64) {
+    /// Of the size: 1 is the same and 2 is twice as large. Whoever keeps a size multiplies it.
+    scale: f32,
+    x: u15,
+    y: u15,
+    what: What,
+
+    const whole = std.math.maxInt(u15);
+
+    pub const What = enum(u2) { begin, change, end, cancel };
+
+    pub fn of(box: scene.Rect, x: f32, y: f32, what: What, scale: f32) Pinched {
+        return .{
+            .scale = scale,
+            .x = part(x - box.x, box.width),
+            .y = part(y - box.y, box.height),
+            .what = what,
+        };
+    }
+
+    pub fn fraction_x(pinched: Pinched) f32 {
+        return @as(f32, @floatFromInt(pinched.x)) / whole;
+    }
+
+    pub fn fraction_y(pinched: Pinched) f32 {
+        return @as(f32, @floatFromInt(pinched.y)) / whole;
+    }
+
+    fn part(distance: f32, length: f32) u15 {
+        if (!(length > 0)) return 0;
+        return @intFromFloat(@round(std.math.clamp(distance / length, 0, 1) * whole));
     }
 };
 
@@ -254,6 +304,9 @@ pub const Stop = struct {
     /// The closest one around it in the same list, or `none`.
     outer: u32,
     takes_focus: bool,
+    skips_tab: bool,
+    groups_tabs: bool,
+    tab_index: i16,
     is_private: bool,
     on_text: ?HandlerOf(Typed),
     takes_whole: bool,
@@ -295,6 +348,9 @@ pub const Stop = struct {
             .node = node,
             .outer = outer,
             .takes_focus = keys.takes_focus,
+            .skips_tab = keys.skips_tab,
+            .groups_tabs = keys.groups_tabs,
+            .tab_index = keys.tab_index,
             .is_private = keys.is_private,
             .on_text = keys.on_text,
             .takes_whole = keys.takes_whole,
@@ -365,20 +421,24 @@ pub const Focus = struct {
         return find(stops, focus.current orelse return null);
     }
 
-    /// To the next one that can have it, and from the last one to the first one.
+    /// To the next one that Tab comes to, and from the last one to the first one.
     pub fn move(focus: *Focus, stops: []const Stop, direction: Direction) void {
-        const count: u32 = @intCast(stops.len);
-        // From nobody, forward starts at the first one and backward at the last one.
-        var index: u32 = if (focus.current) |id| find(stops, id) orelse none else none;
-        for (0..count) |_| {
-            index = switch (direction) {
-                .forward => if (index == none or index + 1 == count) 0 else index + 1,
-                .backward => if (index == none or index == 0) count - 1 else index - 1,
-            };
-            if (!stops[index].takes_focus) continue;
-            focus.wanted = null;
-            return focus.put(stops, index);
+        const from = if (focus.current) |id| find(stops, id) else null;
+        // The closest one on that side, and the one that is furthest on the other side.
+        var closest: ?u32 = null;
+        var furthest: ?u32 = null;
+        for (stops, 0..) |*stop, position| {
+            if (!stop.takes_focus or stop.skips_tab) continue;
+            const index: u32 = @intCast(position);
+            if (furthest == null or goes_to(stops, index, furthest.?, direction)) furthest = index;
+            const now = from orelse continue;
+            if (index == now or !goes_to(stops, now, index, direction)) continue;
+            if (closest == null or goes_to(stops, index, closest.?, direction)) closest = index;
         }
+        // From nobody, forward starts at the first one and backward at the last one.
+        const index = closest orelse furthest orelse return;
+        focus.wanted = null;
+        focus.put(stops, index);
     }
 
     /// The closest one that can have it, from this one outwards. If there is none it stays where it
@@ -422,6 +482,45 @@ pub const Focus = struct {
         return if (stops.len > 0 and stops[0].outer == none) 0 else none;
     }
 };
+
+/// Whether Tab comes to `one` before `other` when it goes in this direction.
+fn goes_to(stops: []const Stop, one: u32, other: u32, direction: Focus.Direction) bool {
+    return switch (direction) {
+        .forward => is_before(stops, one, other),
+        .backward => is_before(stops, other, one),
+    };
+}
+
+/// Two in the same group go by their `tab_index`. Otherwise it is what is around them in the group
+/// that has both, and a group itself goes before what is inside.
+fn is_before(stops: []const Stop, one: u32, other: u32) bool {
+    const depths = [2]u32{ groups_around(stops, one), groups_around(stops, other) };
+    var first = one;
+    var second = other;
+    for (depths[1]..@max(depths[0], depths[1])) |_| first = group_of(stops, first);
+    for (depths[0]..@max(depths[0], depths[1])) |_| second = group_of(stops, second);
+    if (first == second) return depths[0] < depths[1];
+    while (group_of(stops, first) != group_of(stops, second)) {
+        first = group_of(stops, first);
+        second = group_of(stops, second);
+    }
+    const indices = [2]i16{ stops[first].tab_index, stops[second].tab_index };
+    return if (indices[0] == indices[1]) first < second else indices[0] < indices[1];
+}
+
+/// The closest one around it whose content Tab goes through at once, or `none`.
+fn group_of(stops: []const Stop, index: u32) u32 {
+    var outer = stops[index].outer;
+    while (outer != none and !stops[outer].groups_tabs) outer = stops[outer].outer;
+    return outer;
+}
+
+fn groups_around(stops: []const Stop, index: u32) u32 {
+    var count: u32 = 0;
+    var group = group_of(stops, index);
+    while (group != none) : (group = group_of(stops, group)) count += 1;
+    return count;
+}
 
 /// Only among those that can have the focus. There are few, and nobody asks in a loop.
 fn find(stops: []const Stop, id: ElementId) ?u32 {
@@ -486,6 +585,35 @@ test "focus: tab goes around in order, in both directions" {
     alone.move(window[0..1], .forward);
     alone.move(&.{}, .forward);
     try expect_equal(null, alone.current);
+}
+
+test "focus: tab goes by the number of each one, inside of its group" {
+    const field: Keys = .{ .takes_focus = true };
+    const list = [_]Stop{
+        stop_of(1, none, .{}),
+        // Two buttons at the end of a dialog, one of them the last one of all.
+        stop_of(2, 0, .{ .takes_focus = true, .tab_index = 9 }),
+        // A group that comes first, whose own number has nothing to do with those inside.
+        stop_of(3, 0, .{ .groups_tabs = true, .tab_index = -1 }),
+        stop_of(4, 2, .{ .takes_focus = true, .tab_index = 5 }),
+        stop_of(5, 2, field),
+        stop_of(6, 0, .{ .takes_focus = true, .skips_tab = true }),
+        stop_of(7, 0, field),
+    };
+    var focus: Focus = .{};
+    for ([_]u64{ 5, 4, 7, 2, 5 }) |key| {
+        focus.move(&list, .forward);
+        try expect_equal(id_of(key), focus.current.?);
+    }
+    for ([_]u64{ 2, 7, 4, 5 }) |key| {
+        focus.move(&list, .backward);
+        try expect_equal(id_of(key), focus.current.?);
+    }
+    // From one that Tab does not come to, it goes on from where that one is.
+    focus.press(&list, 5);
+    try expect_equal(id_of(6), focus.current.?);
+    focus.move(&list, .forward);
+    try expect_equal(id_of(7), focus.current.?);
 }
 
 test "focus: when its element goes away, the closest one around it has it" {

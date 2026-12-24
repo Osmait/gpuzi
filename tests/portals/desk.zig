@@ -11,6 +11,14 @@ pub const Desk = struct {
     bus: platform.Bus,
     scheme_asked: u32 = 0,
     motion_asked: u32 = 0,
+    text_scale_asked: u32 = 0,
+    buttons_asked: u32 = 0,
+    /// Of the bus of the system: who puts the computer to sleep, and the two names of who saves
+    /// energy.
+    sleeper_asked: u32 = 0,
+    profile_asked: [2]u32 = @splat(0),
+    /// The last call to who keeps the passwords.
+    secret_serial: u32 = 0,
     /// The same, in the words of the portals before 1.17.1, which know no others.
     scheme_asked_before: u32 = 0,
     dialog_serial: u32 = 0,
@@ -32,6 +40,13 @@ pub const Desk = struct {
     pub const portal_sender = ":1.2";
     const portal = "org.freedesktop.portal.";
     const notifier = "org.freedesktop.Notifications";
+    const appearance = "org.freedesktop.appearance";
+    const secret_item = "/org/freedesktop/secrets/item/";
+    const sleeper = "org.freedesktop.login1.Manager";
+    pub const profiles = [_][]const u8{
+        "org.freedesktop.UPower.PowerProfiles",
+        "net.hadess.PowerProfiles",
+    };
 
     pub fn init(gpa: std.mem.Allocator) !Desk {
         const listener: Listener = try .init();
@@ -50,7 +65,11 @@ pub const Desk = struct {
 
     /// The app has connected. Takes its greeting and gives it a name.
     pub fn greet(desk: *Desk, app: *platform.Desktop) !void {
-        app.bus.flush();
+        try desk.greet_bus(&app.bus);
+    }
+
+    pub fn greet_bus(desk: *Desk, app: *platform.Bus) !void {
+        app.flush();
         try desk.listener.accept(&desk.bus);
         try desk.listen();
     }
@@ -99,15 +118,11 @@ pub const Desk = struct {
         } else if (message.is_call("org.freedesktop.DBus", "AddMatch")) {
             return;
         } else if (message.is_call(portal ++ "Settings", "ReadOne")) {
-            if (!std.mem.eql(u8, try body.string(), "org.freedesktop.appearance")) {
-                return error.AskedForAnother;
-            }
-            const key = try body.string();
-            if (std.mem.eql(u8, key, "color-scheme")) {
-                desk.scheme_asked = head.serial;
-            } else if (std.mem.eql(u8, key, "reduced-motion")) {
-                desk.motion_asked = head.serial;
-            } else return error.AskedForAnother;
+            try desk.note_setting(head.serial, &body);
+        } else if (message.is_call("org.freedesktop.DBus.Properties", "Get") and
+            !std.mem.startsWith(u8, head.path, secret_item))
+        {
+            try desk.note_property(head.serial, &body);
         } else if (message.is_call(portal ++ "Settings", "Read")) {
             desk.scheme_asked_before = head.serial;
             try expect_scheme_key(&body);
@@ -128,12 +143,51 @@ pub const Desk = struct {
         } else if (message.is_call(portal ++ "Request", "Close")) {
             desk.closed_dialog_size = @intCast(head.path.len);
             @memcpy(desk.closed_dialog[0..head.path.len], head.path);
+        } else if (std.mem.startsWith(u8, head.interface, "org.freedesktop.Secret.") or
+            (message.is_call("org.freedesktop.DBus.Properties", "Get") and
+                std.mem.startsWith(u8, head.path, secret_item)))
+        {
+            desk.secret_serial = head.serial;
+            try desk.note_secret(head.member, head.path, &body);
         } else if (message.is_call(notifier, "Notify")) {
             desk.notice_serial = head.serial;
             try desk.note_notice(&body);
         } else if (message.is_call(notifier, "CloseNotification")) {
             desk.closed_id = try body.number(u32);
         } else return error.UnknownCall;
+    }
+
+    /// Remembers who asked for it, to answer later.
+    fn note_setting(desk: *Desk, serial: u32, body: *platform.BusReader) !void {
+        const space = try body.string();
+        const key = try body.string();
+        for ([_]struct { []const u8, []const u8, *u32 }{
+            .{ appearance, "color-scheme", &desk.scheme_asked },
+            .{ appearance, "reduced-motion", &desk.motion_asked },
+            .{ "org.gnome.desktop.interface", "text-scaling-factor", &desk.text_scale_asked },
+            .{ "org.gnome.desktop.wm.preferences", "button-layout", &desk.buttons_asked },
+        }) |known| {
+            if (!std.mem.eql(u8, space, known[0]) or !std.mem.eql(u8, key, known[1])) continue;
+            known[2].* = serial;
+            return;
+        }
+        return error.AskedForAnother;
+    }
+
+    fn note_property(desk: *Desk, serial: u32, body: *platform.BusReader) !void {
+        const interface = try body.string();
+        const name = try body.string();
+        for ([_]struct { []const u8, []const u8, *u32 }{
+            .{ sleeper, "PreparingForSleep", &desk.sleeper_asked },
+            .{ profiles[0], "ActiveProfile", &desk.profile_asked[0] },
+            .{ profiles[1], "ActiveProfile", &desk.profile_asked[1] },
+        }) |known| {
+            if (!std.mem.eql(u8, interface, known[0])) continue;
+            if (!std.mem.eql(u8, name, known[1])) continue;
+            known[2].* = serial;
+            return;
+        }
+        return error.AskedForAnother;
     }
 
     fn expect_scheme_key(body: *platform.BusReader) !void {
@@ -184,6 +238,42 @@ pub const Desk = struct {
                 try pattern.string(),
                 if (patterns.has_more()) "," else ")",
             });
+        }
+    }
+
+    /// The call, the last part of its path, and what it says.
+    fn note_secret(
+        desk: *Desk,
+        member: []const u8,
+        path: []const u8,
+        body: *platform.BusReader,
+    ) !void {
+        desk.line_size = 0;
+        const start = std.mem.findScalarLast(u8, path, '/').? + 1;
+        try desk.note("{s} {s}", .{ member, path[start..] });
+        if (std.mem.eql(u8, member, "SearchItems")) return desk.note_pairs(body);
+        if (!std.mem.eql(u8, member, "CreateItem")) return;
+        var fields = try body.open(.array);
+        while (fields.has_more()) {
+            var pair = try fields.open(.entry);
+            const name = try pair.string();
+            var held = try pair.open(.variant);
+            if (std.mem.endsWith(u8, name, ".Attributes")) try desk.note_pairs(&held);
+        }
+        var secret = try body.open(.structure);
+        try desk.note(" | {s} ", .{try secret.string()});
+        try secret.skip();
+        var bytes = try secret.open(.array);
+        while (bytes.has_more()) try desk.note("{c}", .{try bytes.number(u8)});
+        if (!try body.boolean()) return error.KeepsTheOther;
+    }
+
+    fn note_pairs(desk: *Desk, body: *platform.BusReader) !void {
+        var pairs = try body.open(.array);
+        while (pairs.has_more()) {
+            var pair = try pairs.open(.entry);
+            const key = try pair.string();
+            try desk.note(" {s}={s}", .{ key, try pair.string() });
         }
     }
 
@@ -283,6 +373,157 @@ pub const Desk = struct {
         draft.values.variant("u");
         draft.values.number(u32, value);
         _ = draft.send() catch unreachable;
+    }
+
+    pub fn answer_text_scale(desk: *Desk, scale: f64) void {
+        var draft = desk.answer(desk.text_scale_asked, "v");
+        draft.values.variant("d");
+        draft.values.number(f64, scale);
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn answer_buttons(desk: *Desk, layout: []const u8) void {
+        var draft = desk.answer(desk.buttons_asked, "v");
+        draft.values.variant("s");
+        draft.values.string(layout);
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn answer_sleeper(desk: *Desk) void {
+        var draft = desk.answer(desk.sleeper_asked, "v");
+        draft.values.variant("b");
+        draft.values.boolean(false);
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn answer_profile(desk: *Desk, which: u8, profile: []const u8) void {
+        var draft = desk.answer(desk.profile_asked[which], "v");
+        draft.values.variant("s");
+        draft.values.string(profile);
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn refuse_profile(desk: *Desk, which: u8) void {
+        desk.refuse(desk.profile_asked[which]);
+    }
+
+    pub fn sleep(desk: *Desk, falls: bool) void {
+        var draft = desk.signal("/org/freedesktop/login1", sleeper, "PrepareForSleep", "b");
+        draft.values.boolean(falls);
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn change_profile(desk: *Desk, which: u8, profile: []const u8) void {
+        const interface = "org.freedesktop.DBus.Properties";
+        var draft = desk.signal("/p", interface, "PropertiesChanged", "sa{sv}as");
+        draft.values.string(profiles[which]);
+        const changed = draft.values.open_array("{sv}");
+        draft.values.option("Other", .{ .boolean = true });
+        draft.values.option("ActiveProfile", .{ .string = profile });
+        draft.values.close_array(changed);
+        draft.values.close_array(draft.values.open_array("s"));
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn change_text(desk: *Desk, space: []const u8, key: []const u8, value: []const u8) void {
+        const member = "SettingChanged";
+        var draft = desk.signal("/a", portal ++ "Settings", member, "ssv");
+        draft.values.string(space);
+        draft.values.string(key);
+        draft.values.variant("s");
+        draft.values.string(value);
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn open_session(desk: *Desk) void {
+        var draft = desk.answer(desk.secret_serial, "vo");
+        draft.values.variant("s");
+        draft.values.string("");
+        draft.values.path("/org/freedesktop/secrets/session/1");
+        _ = draft.send() catch unreachable;
+    }
+
+    /// The items of a place, by the last part of their paths. Empty for none.
+    pub fn find_items(desk: *Desk, open: []const u8, locked: []const u8) void {
+        var draft = desk.answer(desk.secret_serial, "aoao");
+        for ([_][]const u8{ open, locked }) |name| {
+            const list = draft.values.open_array("o");
+            if (name.len > 0) write_item(&draft, name);
+            draft.values.close_array(list);
+        }
+        _ = draft.send() catch unreachable;
+    }
+
+    fn write_item(draft: *platform.Bus.Draft, name: []const u8) void {
+        var room: [64]u8 = undefined;
+        const path = std.fmt.bufPrint(&room, secret_item ++ "{s}", .{name}) catch unreachable;
+        draft.values.path(path);
+    }
+
+    /// Nothing is locked any more, or the person is asked in `prompt`.
+    pub fn unlock(desk: *Desk, prompt: []const u8) void {
+        var draft = desk.answer(desk.secret_serial, "aoo");
+        draft.values.close_array(draft.values.open_array("o"));
+        draft.values.path(if (prompt.len == 0) "/" else prompt);
+        _ = draft.send() catch unreachable;
+    }
+
+    /// The answer of a call that says nothing.
+    pub fn agree(desk: *Desk) void {
+        var draft = desk.answer(desk.secret_serial, "");
+        _ = draft.send() catch unreachable;
+    }
+
+    /// Nobody has to be asked before an item goes.
+    pub fn agree_to_delete(desk: *Desk) void {
+        var draft = desk.answer(desk.secret_serial, "o");
+        draft.values.path("/");
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn end_prompt(desk: *Desk, prompt: []const u8, is_dismissed: bool) void {
+        const member = "Completed";
+        var draft = desk.signal(prompt, "org.freedesktop.Secret.Prompt", member, "bv");
+        draft.values.boolean(is_dismissed);
+        draft.values.variant("s");
+        draft.values.string("");
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn tell_account(desk: *Desk, account: []const u8) void {
+        var draft = desk.answer(desk.secret_serial, "v");
+        draft.values.variant("a{ss}");
+        const pairs = draft.values.open_array("{ss}");
+        for ([_][2][]const u8{ .{ "other", "x" }, .{ "username", account } }) |pair| {
+            draft.values.structure();
+            draft.values.string(pair[0]);
+            draft.values.string(pair[1]);
+        }
+        draft.values.close_array(pairs);
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn tell_secret(desk: *Desk, secret: []const u8) void {
+        var draft = desk.answer(desk.secret_serial, "(oayays)");
+        draft.values.structure();
+        draft.values.path("/org/freedesktop/secrets/session/1");
+        draft.values.close_array(draft.values.open_array("y"));
+        const bytes = draft.values.open_array("y");
+        for (secret) |byte| draft.values.number(u8, byte);
+        draft.values.close_array(bytes);
+        draft.values.string("text/plain");
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn tell_kept(desk: *Desk, name: []const u8) void {
+        var draft = desk.answer(desk.secret_serial, "oo");
+        write_item(&draft, name);
+        draft.values.path("/");
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn refuse_secret(desk: *Desk) void {
+        desk.refuse(desk.secret_serial);
     }
 
     pub fn refuse_scheme(desk: *Desk) void {

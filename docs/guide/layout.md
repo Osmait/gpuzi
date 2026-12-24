@@ -55,7 +55,9 @@ fn add_sidebar(page: *const Page, context: *const Context, builder: *gpuzi.Build
   pointer is over the box, also of those inside it. A photo without a `tint` keeps its colors, and so does what
   says `keeps_color` in its own `paint`, such as an arrow that stays quiet at the end of a row. `pressed_fill`
   is the color while the button of the mouse is held on it, and `hovered_border` that of its border under the
-  pointer. `fit` says what an image does in a box of another shape.
+  pointer. `fit` says what an image does in a box of another shape. With `is_group` in a row and
+  `follows_group` in the icon inside it, the icon looks as if the pointer were over it while it is anywhere over
+  the row. `is_dashed` makes the border of dashes.
 - `key` is the name of the element in its view. An element needs one when something is asked of it later: the
   focus, scrolling, its size, or the keyboard. Zero means that it has none. Give each row or button its own.
 
@@ -93,6 +95,19 @@ fn add_cards(builder: *gpuzi.Builder) !void {
 
 With `grow = 1` and the same `basis`, the three get the same width. With `wrap`, those that do not fit in a
 line go on in the next one.
+
+Other things that a line can do, all of them in `style`:
+
+- `reverse` puts the items from the end: the first one is at the right, or at the bottom. `wrap_reverse` puts
+  each new line above the one before it. The keyboard and a screen reader go on in the order in which you
+  describe them, so do not use it to change what comes first.
+- `row_gap` is the gap from one line to the next, when it is not the same as `gap`.
+- `align_items = .baseline` puts the letters of a row at one height, although their sizes are not the same: a
+  large number and its unit, or a label and what is written in its field. A box without letters stands on its
+  bottom.
+- `aspect` is the width divided by the height, such as `16.0 / 9.0`. Give the box a width of any kind and its
+  height follows, or a height in points and its width does. What stretches does not follow: in a row, say
+  another `align_self`.
 
 `paint` has what few boxes need: a gradient, corners that are not all equal, and borders on some sides only.
 It is a pointer to a value that may be temporary, because it is copied.
@@ -219,7 +234,32 @@ fn add_file_name(builder: *gpuzi.Builder) !void {
 ```
 
 With `marks = &.{ .cuts_start = true }` the "…" goes at the start instead, as with a path, where the last
-name says the most.
+name says the most. `cuts_middle` keeps both ends, as with a long name and its extension.
+
+A part also says how its lines look, and how pale it is:
+
+<!-- from examples/guide/texts.zig -->
+```zig
+/// What somebody wrote, with a wave under the word that is wrong and the note after it paler.
+fn add_spelling(builder: *gpuzi.Builder) !void {
+    const words = [_][]const u8{ "It ", "recieves", " a file", "  suggested by you" };
+    const wrong_start = words[0].len;
+    const note_start = wrong_start + words[1].len + words[2].len;
+    try builder.leaf(.{ .text = .{
+        .bytes = words[0] ++ words[1] ++ words[2] ++ words[3],
+        .style = theme.text,
+        .parts = &.{
+            .{
+                .start = wrong_start,
+                .end = wrong_start + words[1].len,
+                .is_underlined = true,
+                .under = .{ .color = theme.accent, .is_wavy = true },
+            },
+            .{ .start = note_start, .end = note_start + words[3].len, .opacity = 0.5 },
+        },
+    } });
+}
+```
 
 ## Texts that are selected
 

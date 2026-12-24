@@ -53,7 +53,9 @@ pub const Cells = struct { at: ?u8 = null, span: u8 = 1 };
 
 pub const Direction = enum(u1) { row, column };
 pub const Position = enum(u1) { flow, absolute };
-pub const Align = enum(u2) { start, end, center, stretch };
+/// `baseline` puts the first lines of the texts of a row at one height, whatever the size of their
+/// letters. What has no text stands on its bottom. In a column, and in a grid, it is `start`.
+pub const Align = enum(u3) { start, end, center, stretch, baseline };
 pub const Justify = enum(u3) { start, end, center, space_between, space_around, space_evenly };
 pub const AlignContent = enum(u3) {
     start,
@@ -69,6 +71,9 @@ pub const AlignContent = enum(u3) {
 /// otherwise. Sizes include the padding, as with `box-sizing: border-box`.
 pub const Style = struct {
     direction: Direction = .column,
+    /// The items go from the end: the first one is the one at the right, or at the bottom. `start`
+    /// is then there too. The keyboard and a screen reader go on in the order of the tree.
+    reverse: bool = false,
     width: Length = .auto,
     height: Length = .auto,
     /// For an item, `auto` along the direction of its parent means "no smaller than its content".
@@ -78,6 +83,10 @@ pub const Style = struct {
     /// `auto` is no maximum.
     max_width: Length = .auto,
     max_height: Length = .auto,
+    /// The width divided by the height. Zero is none. A height that is `auto` follows the width,
+    /// and a width that is `auto` follows a height in points. What stretches does not follow: an
+    /// image in a row wants another `align_self`, as in CSS.
+    aspect: f32 = 0,
     grow: f32 = 0,
     shrink: f32 = 1,
     /// Where growing and shrinking start from. `auto` is the width or the height.
@@ -89,7 +98,11 @@ pub const Style = struct {
     margin_auto: Sides = .{},
     /// Between neighbours, and also between lines.
     gap: f32 = 0,
+    /// From one row to the next one below it, when it is not `gap`.
+    row_gap: ?f32 = null,
     wrap: bool = false,
+    /// Only with `wrap`: each line goes over the one before, or at its left.
+    wrap_reverse: bool = false,
     justify_content: Justify = .start,
     align_items: Align = .stretch,
     /// Null is what the parent says in `align_items`.
@@ -144,7 +157,8 @@ pub fn check(style: *const Style) void {
     };
     for (margins) |margin| assert(std.math.isFinite(margin));
     const others = [_]f32{
-        style.grow, style.shrink, style.gap, style.content.width, style.content.height,
+        style.grow,          style.shrink,         style.gap,    style.row_gap orelse 0,
+        style.content.width, style.content.height, style.aspect,
     };
     for (others) |other| assert(other >= 0);
     for (others) |other| assert(std.math.isFinite(other));
@@ -164,8 +178,11 @@ fn check_length(length: Length, least: f32) void {
 pub fn looks_same_outside(before: *const Style, after: *const Style) bool {
     var other = before.*;
     other.direction = after.direction;
+    other.reverse = after.reverse;
     other.gap = after.gap;
+    other.row_gap = after.row_gap;
     other.wrap = after.wrap;
+    other.wrap_reverse = after.wrap_reverse;
     other.justify_content = after.justify_content;
     other.align_items = after.align_items;
     other.align_content = after.align_content;
@@ -231,6 +248,17 @@ pub const Side = struct {
                 .inset_after = style.inset.bottom,
             },
         };
+    }
+
+    /// As seen from the other end.
+    pub fn turned(side: Side, is_turned: bool) Side {
+        if (!is_turned) return side;
+        var other = side;
+        other.padding_before = side.padding - side.padding_before;
+        std.mem.swap(f32, &other.margin_before, &other.margin_after);
+        std.mem.swap(bool, &other.auto_before, &other.auto_after);
+        std.mem.swap(Length, &other.inset_before, &other.inset_after);
+        return other;
     }
 
     pub fn margins(side: Side) f32 {
@@ -322,11 +350,58 @@ pub fn align_of(parent: *const Style, child: *const Style) Align {
     return child.align_self orelse parent.align_items;
 }
 
+/// Between two neighbours along an axis.
+pub fn gap_along(style: *const Style, axis: Axis) f32 {
+    const gap = if (axis == .vertical) style.row_gap orelse style.gap else style.gap;
+    return @min(gap, extent_max);
+}
+
+/// Whether the height is the one that `aspect` gives to the width.
+pub fn follows_width(style: *const Style) bool {
+    return style.aspect > 0 and style.height == .auto;
+}
+
+/// Writes the lengths that `aspect` gives before any layout, for which only points count. After it,
+/// a box with both sizes has no `aspect`, unless its width is the one that came from the height:
+/// then it returns true.
+pub fn settle_aspect(style: *Style) bool {
+    if (style.aspect == 0) return false;
+    if (style.width != .auto) {
+        if (style.height != .auto) style.aspect = 0;
+        return false;
+    }
+    if (style.height == .points) {
+        const height = Side.of(style, .vertical).clamp(bounded(style.height.points), null);
+        style.width = .{ .points = bounded(height * style.aspect) };
+        return true;
+    }
+    if (style.min_width == .auto and style.min_height == .points) {
+        style.min_width = .{ .points = bounded(style.min_height.points * style.aspect) };
+    }
+    if (style.max_width == .auto and style.max_height == .points) {
+        style.max_width = .{ .points = bounded(style.max_height.points * style.aspect) };
+    }
+    return false;
+}
+
+/// The width that a child asks for. In a row of a known height, one that stretches and has an
+/// `aspect` follows that height.
+pub fn width_in(parent: *const Style, child: *const Style) Length {
+    if (child.aspect == 0 or child.width != .auto or child.height != .auto) return child.width;
+    if (parent.direction == .column or parent.wrap or parent.height != .points) return .auto;
+    if (child.position == .absolute or !stretches(parent, child)) return .auto;
+    const above: Side = .of(parent, .vertical);
+    const space = above.clamp(bounded(parent.height.points), null) - above.padding;
+    const height = Side.of(child, .vertical).stretched(space, space);
+    return .{ .points = bounded(height * child.aspect) };
+}
+
 /// Whether the child fills its line across the direction of the parent.
 pub fn stretches(parent: *const Style, child: *const Style) bool {
     const cross: Side = .of(child, Axis.main(parent.direction).other());
-    return align_of(parent, child) == .stretch and cross.size == .auto and
-        !cross.has_auto_margin();
+    const is_open = cross.size == .auto or
+        (parent.direction == .column and child.aspect > 0 and child.height == .points);
+    return align_of(parent, child) == .stretch and is_open and !cross.has_auto_margin();
 }
 
 test "layout: free space is shared as each mode says" {

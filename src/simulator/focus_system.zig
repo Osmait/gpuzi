@@ -19,6 +19,9 @@ const Part = struct {
     depth: u32,
     key: u64,
     takes_focus: bool,
+    skips_tab: bool,
+    groups_tabs: bool,
+    tab_index: i16,
     writes: bool,
     /// One bit for each action.
     answers: u8,
@@ -74,6 +77,47 @@ const Picture = struct {
         }
         return null;
     }
+
+    /// How many go before it with Tab.
+    fn turn_of(picture: *const Picture, index: u32) u32 {
+        const own = picture.address_of(index);
+        var turn: u32 = 0;
+        for (0..picture.count) |other| {
+            const its = picture.address_of(@intCast(other));
+            turn += @intFromBool(std.mem.order(i32, its.slice(), own.slice()) == .lt);
+        }
+        return turn;
+    }
+
+    /// As the number of a chapter: for each group around it, from the outside, its number and its
+    /// place, and then its own.
+    fn address_of(picture: *const Picture, index: u32) Address {
+        const shown = &picture.list[index];
+        var address: Address = .{};
+        var left = shown.path_count;
+        while (left > 0) {
+            left -= 1;
+            const around = shown.path[left];
+            if (picture.list[around].part.groups_tabs) address.add(picture, around);
+        }
+        address.add(picture, index);
+        return address;
+    }
+};
+
+const Address = struct {
+    numbers: [2 * (2 * depth_max + 1)]i32 = undefined,
+    count: u32 = 0,
+
+    fn add(address: *Address, picture: *const Picture, index: u32) void {
+        address.numbers[address.count] = picture.list[index].part.tab_index;
+        address.numbers[address.count + 1] = @intCast(index);
+        address.count += 2;
+    }
+
+    fn slice(address: *const Address) []const i32 {
+        return address.numbers[0..address.count];
+    }
 };
 
 const Focused = struct {
@@ -110,6 +154,7 @@ pub const FocusSystem = struct {
         asked_before_it_exists,
         asked_for_nobody,
         went_around,
+        out_of_order,
         crossed_views,
         pressed_without_effect,
         written,
@@ -182,6 +227,9 @@ pub const FocusSystem = struct {
             .takes_focus = prng.chance(55),
             .writes = prng.chance(50),
             .answers = @truncate(prng.next() & prng.next()),
+            .skips_tab = prng.chance(15),
+            .groups_tabs = prng.chance(25),
+            .tab_index = if (prng.chance(60)) 0 else @as(i16, @intCast(prng.below(4))) - 2,
         };
     }
 
@@ -310,6 +358,9 @@ pub const FocusSystem = struct {
     fn keys_of(view: u32, part: Part) core.Keys {
         return .{
             .takes_focus = part.takes_focus,
+            .skips_tab = part.skips_tab,
+            .groups_tabs = part.groups_tabs,
+            .tab_index = part.tab_index,
             .on_text = if (part.writes) .{
                 .function = handler_of(view, part, 1).function,
                 .entity = handle_of(view),
@@ -453,11 +504,15 @@ pub const FocusSystem = struct {
         // The one that is fewest places away in that direction, going around the end.
         var best_distance: u32 = std.math.maxInt(u32);
         for (picture.slice(), 0..) |shown, position| {
-            if (!shown.part.takes_focus) continue;
+            if (!shown.part.takes_focus or shown.part.skips_tab) continue;
             const index: u32 = @intCast(position);
-            const from = start orelse if (is_forward) picture.count - 1 else 0;
-            const ahead = if (is_forward) index + 2 * picture.count - from else from +
-                2 * picture.count - index;
+            const from = if (start) |one|
+                picture.turn_of(one)
+            else if (is_forward) picture.count - 1 else 0;
+            const turn = picture.turn_of(index);
+            if (turn != index) system.note(.out_of_order);
+            const ahead = if (is_forward) turn + 2 * picture.count - from else from +
+                2 * picture.count - turn;
             const distance = (ahead - 1) % picture.count;
             if (distance >= best_distance) continue;
             best_distance = distance;
@@ -465,7 +520,8 @@ pub const FocusSystem = struct {
         }
         const index = best orelse return system.check();
         if (start) |from| {
-            if (is_forward and index <= from) system.note(.went_around);
+            const turns = [2]u32{ picture.turn_of(from), picture.turn_of(index) };
+            if (is_forward and turns[1] <= turns[0]) system.note(.went_around);
             if (picture.list[from].id.view != picture.list[index].id.view) {
                 system.note(.crossed_views);
             }

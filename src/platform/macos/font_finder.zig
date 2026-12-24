@@ -167,10 +167,20 @@ fn fill(list: *List, family: Family) FontFinder.Error!void {
     const font = CTFontCreateWithFontDescriptor(wanted, 16, null) orelse return error.NoFonts;
     defer cf.CFRelease(font);
     append(list, CTFontCopyFontDescriptor(font) orelse return error.NoFonts);
+    for (family.fallbacks) |name| {
+        var other = family;
+        other.name = name;
+        const described = try describe(other);
+        defer cf.CFRelease(described);
+        const found = CTFontCreateWithFontDescriptor(described, 16, null) orelse continue;
+        defer cf.CFRelease(found);
+        if (list.count == list_length_max / 2) break;
+        append(list, CTFontCopyFontDescriptor(found) orelse continue);
+    }
     const others = CTFontCopyDefaultCascadeListForLanguages(font, null) orelse return;
     defer cf.CFRelease(others);
     const count: usize = @intCast(cf.CFArrayGetCount(others));
-    for (0..@min(count, list_length_max - 1)) |index| {
+    for (0..@min(count, list_length_max - list.count)) |index| {
         append(list, cf.CFRetain(cf.CFArrayGetValueAtIndex(others, @intCast(index))));
     }
 }

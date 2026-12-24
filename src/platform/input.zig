@@ -108,6 +108,25 @@ const key_count = 768;
 /// The most that Wayland can express. Beyond it an `f32` no longer tells one unit from the next.
 pub const coordinate_max = 1 << 23;
 
+/// Two fingers that open or close over a touchpad, a step at a time.
+pub const Pinch = struct {
+    what: What,
+    /// How much further apart they are since the step before: 1 is the same, 2 is twice as far.
+    scale: f32 = 1,
+
+    pub const What = enum(u2) { begin, change, end, cancel };
+
+    /// The most that one step can say. No hand gets there.
+    pub const scale_max = 64;
+
+    /// Null for what is no scale at all.
+    fn bounded_scale(pinch: Pinch) ?Pinch {
+        if (!std.math.isFinite(pinch.scale) or pinch.scale <= 0) return null;
+        const scale = std.math.clamp(pinch.scale, 1.0 / @as(f32, scale_max), scale_max);
+        return .{ .what = pinch.what, .scale = scale };
+    }
+};
+
 /// Some input was lost. Nothing is held any more, and a drag or a composition in progress is
 /// cancelled, not finished. The rest says what is true now, since the events that said it may be
 /// among the lost ones.
@@ -120,6 +139,7 @@ pub const Reset = struct {
     focus_window: WindowIndex = .main,
     /// Those held when it was lost, which are still held after it.
     modifiers: stdx.Modifiers = .{},
+    caps_lock: bool = false,
 };
 
 pub const Input = union(enum) {
@@ -130,6 +150,8 @@ pub const Input = union(enum) {
     button_released: Button,
     /// How far, not where. Positive is down and to the right.
     scrolled: Point,
+    /// Where the pointer is, which stays there meanwhile.
+    pinched: Pinch,
     /// A finger on the screen. It is no pointer: before it comes down nobody knows where it is, and
     /// after it goes up it is nowhere.
     finger_pressed: Point,
@@ -149,6 +171,9 @@ pub const Input = union(enum) {
     /// Which of ctrl, shift, alt and super are held now, after any of them went up or down. It
     /// only comes with the focus, and clicks and scrolls read it from the state.
     modifiers_changed: stdx.Modifiers,
+    /// Whether what is written now comes out in capitals because of that key. It comes with the
+    /// focus too.
+    caps_lock_changed: bool,
     reset: Reset,
 
     /// Whether somebody did it once and looks for what it did. Moving and scrolling go on, and the
@@ -181,6 +206,8 @@ pub const InputState = struct {
     /// Held while the app has the focus, as the keyboard said last. A click with ctrl is a press
     /// with them.
     modifiers: stdx.Modifiers = .{},
+    /// The same, for the key that stays on.
+    caps_lock: bool = false,
 
     /// What the app may be told after this state, or null when there is nothing to tell.
     pub fn accept(state: *const InputState, offered: Input) ?Input {
@@ -194,6 +221,10 @@ pub const InputState = struct {
             .scrolled => |distance| {
                 if (state.pointer == null) return null;
                 return .{ .scrolled = bounded(distance) orelse return null };
+            },
+            .pinched => |pinch| {
+                if (state.pointer == null) return null;
+                return .{ .pinched = pinch.bounded_scale() orelse return null };
             },
             .button_pressed => |button| {
                 if (state.pointer == null) return null;
@@ -224,6 +255,9 @@ pub const InputState = struct {
             .modifiers_changed => |held| {
                 if (!state.focused or std.meta.eql(held, state.modifiers)) return null;
             },
+            .caps_lock_changed => |is_on| {
+                if (!state.focused or is_on == state.caps_lock) return null;
+            },
             .reset => |reset| return .{ .reset = .{
                 .lost_count = reset.lost_count,
                 .pointer = if (reset.pointer) |place| bounded(place) else null,
@@ -231,6 +265,7 @@ pub const InputState = struct {
                 .pointer_window = reset.pointer_window,
                 .focus_window = reset.focus_window,
                 .modifiers = if (reset.focused) reset.modifiers else .{},
+                .caps_lock = reset.focused and reset.caps_lock,
             } },
         }
         return offered;
@@ -262,7 +297,7 @@ pub const InputState = struct {
                 state.buttons.unset(button_index(button).?);
                 state.held_count -= 1;
             },
-            .scrolled => assert(state.pointer != null),
+            .scrolled, .pinched => assert(state.pointer != null),
             .finger_pressed => |point| {
                 assert(state.finger == null);
                 state.finger = point;
@@ -283,6 +318,7 @@ pub const InputState = struct {
                 state.held_count -= @intCast(state.keys.count());
                 state.keys = .empty;
                 state.modifiers = .{};
+                state.caps_lock = false;
             },
             .key_repeated => |press| assert(state.holds_key(press.key)),
             .text_written => assert(state.focused),
@@ -290,20 +326,21 @@ pub const InputState = struct {
                 assert(state.focused);
                 state.modifiers = held;
             },
-            .key_pressed => |press| {
-                const key = press.key;
-                assert(!state.holds_key(key));
-                state.keys.set(key_index(key).?);
-                state.held_count += 1;
+            .caps_lock_changed => |is_on| {
+                assert(state.focused);
+                state.caps_lock = is_on;
             },
-            .key_released => |key| {
-                assert(state.holds_key(key));
-                state.keys.unset(key_index(key).?);
-                state.held_count -= 1;
-            },
+            .key_pressed => |press| state.hold_key(press.key, true),
+            .key_released => |key| state.hold_key(key, false),
             // From the start, so that whatever this state remembers one day is forgotten too.
             .reset => |reset| state.* = from_reset(reset),
         }
+    }
+
+    fn hold_key(state: *InputState, key: Key, is_down: bool) void {
+        assert(state.holds_key(key) != is_down);
+        state.keys.setValue(key_index(key).?, is_down);
+        if (is_down) state.held_count += 1 else state.held_count -= 1;
     }
 
     /// What a reset says is true, and nothing held.
@@ -314,6 +351,7 @@ pub const InputState = struct {
             .pointer_window = reset.pointer_window,
             .focus_window = reset.focus_window,
             .modifiers = reset.modifiers,
+            .caps_lock = reset.caps_lock,
         };
     }
 

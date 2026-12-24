@@ -11,6 +11,7 @@ const KeyText = @import("input.zig").KeyText;
 const Keymap = @import("keymap.zig").Keymap;
 const Meaning = @import("keymap.zig").Meaning;
 const PollList = @import("poll_list.zig").PollList;
+const Surroundings = @import("surroundings.zig").Surroundings;
 const now_ns = @import("clock.zig").now_ns;
 const window_of = @import("pointer.zig").window_of;
 const windows_max = @import("event.zig").windows_max;
@@ -26,6 +27,8 @@ pub const Keyboard = struct {
     repeat: KeyRepeat = .{},
     /// How many times the user went to another window. The clipboard asks.
     leave_count: u32 = 0,
+    /// Where the name of the layout is told, if anybody wants it.
+    around: ?*Surroundings = null,
     /// The surface of each window of the app, to tell which one gets the focus (ADR 0041).
     windows: ?*const [windows_max]?*wl.Surface = null,
     /// Set by a callback, which cannot return an error.
@@ -103,6 +106,8 @@ pub const Keyboard = struct {
                 });
                 // The queue keeps it only when it is news.
                 keyboard.push(.{ .modifiers_changed = keymap.held() });
+                keyboard.push(.{ .caps_lock_changed = keymap.has_caps_lock() });
+                keyboard.tell_layout();
             },
             .repeat_info => |speed| keyboard.repeat.configure(speed.rate, speed.delay),
         }
@@ -116,6 +121,12 @@ pub const Keyboard = struct {
             // The last good one stays, and the keys go on working.
             error.BrokenKeymap => std.log.warn("the desktop sent a keyboard that is broken", .{}),
         };
+        keyboard.tell_layout();
+    }
+
+    fn tell_layout(keyboard: *Keyboard) void {
+        const around = keyboard.around orelse return;
+        around.set_layout(keyboard.keymap.?.layout_name());
     }
 
     fn press(keyboard: *Keyboard, key: Key) void {

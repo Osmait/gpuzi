@@ -15,6 +15,7 @@ const KeyPress = @import("../input.zig").KeyPress;
 const KeyText = @import("../input.zig").KeyText;
 const MacDrag = @import("drag.zig").MacDrag;
 const MacPopups = @import("popups.zig").MacPopups;
+const MacSurroundings = @import("surroundings.zig").MacSurroundings;
 const MacWindow = @import("window.zig").MacWindow;
 const Parent = @import("popups.zig").Parent;
 const Point = @import("../input.zig").Point;
@@ -29,7 +30,12 @@ const objc = stdx.objc;
 const send = objc.send;
 const assert = stdx.assert;
 
+/// Plays the sound that the person chose for warnings.
+extern fn NSBeep() callconv(.c) void;
+
 const scale_unit = 120;
+/// Of what the system says of a window: some of it is seen.
+const state_seen: usize = 1 << 1;
 /// Of the edges of a frame. A corner is two of them.
 const position_top: usize = 1 << 0;
 const position_left: usize = 1 << 1;
@@ -183,6 +189,8 @@ pub const Surface = struct {
             // The system says it of every window that has only one size.
             .is_maximized = is_zoomed and !is_full_screen and style & style_resizable != 0,
             .has_title_bar = surface.title_bar == .desktop,
+            .is_hidden = send(usize, surface.object, "occlusionState", .{}) & state_seen == 0,
+            .display = MacSurroundings.index_of(surface.object),
             .system_buttons = if (is_full_screen) .{ .width = 0, .height = 0 } else buttons: {
                 break :buttons surface.system_buttons();
             },
@@ -272,6 +280,7 @@ pub const Surface = struct {
                 _ = send(isize, surface.owner.application, "requestUserAttention:", .{once});
             },
             .stay_awake => |is_on| surface.stay_awake(is_on),
+            .ring_bell => NSBeep(),
             .take_drop => |kind| if (surface.owner.drag) |*drag| drag.accept(surface.index, kind),
         }
     }
@@ -464,6 +473,8 @@ pub const Surface = struct {
         const flags = send(usize, objc.class("NSEvent"), "modifierFlags", .{});
         const held = @as(Flags, @bitCast(@as(u64, flags))).held();
         surface.push_input(.{ .modifiers_changed = held });
+        const has_caps_lock = @as(Flags, @bitCast(@as(u64, flags))).caps_lock;
+        surface.push_input(.{ .caps_lock_changed = has_caps_lock });
     }
 
     fn key_down(surface: *Surface, event: Id) void {
@@ -497,6 +508,7 @@ pub const Surface = struct {
         const code = send(c_ushort, event, "keyCode", .{});
         const flags = flags_of(event);
         surface.push_input(.{ .modifiers_changed = flags.held() });
+        surface.push_input(.{ .caps_lock_changed = flags.caps_lock });
         const is_down = keys.is_down(code, flags) orelse return;
         const key = keys.key_of(code) orelse return;
         surface.push_input(if (is_down)
@@ -514,6 +526,15 @@ pub const Surface = struct {
         if (x == 0 and y == 0) return;
         surface.pointer_at(surface.point_of(view, event));
         surface.push_input(.{ .scrolled = .{ .x = @floatCast(x), .y = @floatCast(y) } });
+    }
+
+    fn pinched(surface: *Surface, view: Id, event: Id) void {
+        const what = keys.pinch_of(send(usize, event, "phase", .{})) orelse return;
+        // Each event says how much larger than the one before it is, so 0 is the same.
+        const grown = send(f64, event, "magnification", .{});
+        const scale: f32 = if (what == .change) @floatCast(1 + grown) else 1;
+        surface.pointer_at(surface.point_of(view, event));
+        surface.push_input(.{ .pinched = .{ .what = what, .scale = scale } });
     }
 
     fn ticked(surface: *Surface) void {
@@ -640,6 +661,7 @@ const of_pointer = [_]objc.Added{
     .{ .name = "mouseExited:", .types = on_event, .function = @ptrCast(&on_exited) },
     .{ .name = "cursorUpdate:", .types = on_event, .function = @ptrCast(&on_cursor) },
     .{ .name = "scrollWheel:", .types = on_event, .function = @ptrCast(&on_scroll) },
+    .{ .name = "magnifyWithEvent:", .types = on_event, .function = @ptrCast(&on_magnify) },
     .{ .name = "draggingEntered:", .types = "Q@:@", .function = @ptrCast(&on_drag_enter) },
     .{ .name = "draggingUpdated:", .types = "Q@:@", .function = @ptrCast(&on_drag_move) },
     .{ .name = "draggingExited:", .types = on_event, .function = @ptrCast(&on_drag_end) },
@@ -666,7 +688,12 @@ fn view_class() objc.Class {
         .{ .name = "windowShouldClose:", .types = "B@:@", .function = @ptrCast(&on_close) },
         .{ .name = "windowDidResize:", .types = on_event, .function = @ptrCast(&on_size) },
         .{ .name = "windowDidMove:", .types = on_event, .function = @ptrCast(&on_place) },
-        .{ .name = "windowDidChangeScreen:", .types = on_event, .function = @ptrCast(&on_place) },
+        .{ .name = "windowDidChangeScreen:", .types = on_event, .function = @ptrCast(&on_screen) },
+        .{
+            .name = "windowDidChangeOcclusionState:",
+            .types = on_event,
+            .function = @ptrCast(&on_seen),
+        },
         .{
             .name = "windowDidChangeBackingProperties:",
             .types = on_event,
@@ -766,6 +793,10 @@ fn on_scroll(view: Id, _: Selector, event: Id) callconv(.c) void {
     if (surface_of(view)) |surface| surface.scrolled(view, event);
 }
 
+fn on_magnify(view: Id, _: Selector, event: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.pinched(view, event);
+}
+
 fn on_drag_enter(view: Id, _: Selector, info: Id) callconv(.c) usize {
     const surface = surface_of(view) orelse return 0;
     const owner = surface.owner;
@@ -844,8 +875,21 @@ fn on_place(view: Id, _: Selector, _: Id) callconv(.c) void {
     surface.popups.place_again(surface.popup_parent());
 }
 
+fn on_screen(view: Id, selector: Selector, notice: Id) callconv(.c) void {
+    on_place(view, selector, notice);
+    on_seen(view, selector, notice);
+}
+
+/// It came to another screen, or nobody sees it any more, or somebody does again.
+fn on_seen(view: Id, _: Selector, _: Id) callconv(.c) void {
+    const surface = surface_of(view) orelse return;
+    if (surface.tell_geometry()) surface.owner.arrived();
+}
+
 fn on_focus(view: Id, _: Selector, _: Id) callconv(.c) void {
-    if (surface_of(view)) |surface| surface.focus_gained();
+    const surface = surface_of(view) orelse return;
+    surface.focus_gained();
+    surface.owner.around.read_layout();
 }
 
 /// The buttons that go up in another window are not told here.

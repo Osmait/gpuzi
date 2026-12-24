@@ -23,6 +23,11 @@ const Box = struct {
     is_hidden: bool = false,
     row_gap: f32 = 0,
     column_gap: f32 = 0,
+    /// It names a side of the page and not one of the box, which is another one only when the
+    /// items or the lines go the other way round.
+    names_side_along: bool = false,
+    names_side_across: bool = false,
+    names_own_side: bool = false,
     reason: ?Reason = null,
 
     /// With several reasons, the first one of the list is the one that counts.
@@ -186,7 +191,7 @@ fn apply(box: *Box, name: Name, value: []const u8) !void {
         .@"grid-column-start",
         .@"grid-column-end",
         => {},
-        .@"aspect-ratio" => box.refuse(.aspect_ratio),
+        .@"aspect-ratio" => box.node.aspect = try std.fmt.parseFloat(f32, value),
         .@"border-left", .@"border-top", .@"border-right", .@"border-bottom" => {
             if (try number_of(value, "px") != 0) box.refuse(.border);
         },
@@ -208,20 +213,31 @@ fn is_one_of(value: []const u8, known: []const []const u8) bool {
 
 fn apply_word(box: *Box, name: Name, value: []const u8) !void {
     const node = &box.node;
+    const names_side = !std.mem.startsWith(u8, value, "flex-") and
+        (std.mem.endsWith(u8, value, "start") or std.mem.endsWith(u8, value, "end"));
+    switch (name) {
+        .@"justify-content" => box.names_side_along = names_side,
+        .@"align-items", .@"align-content" => box.names_side_across |= names_side,
+        .@"align-self" => box.names_own_side = names_side,
+        else => {},
+    }
     switch (name) {
         .@"flex-direction" => {
-            if (std.mem.endsWith(u8, value, "-reverse")) box.refuse(.reversed_direction);
+            node.reverse = std.mem.endsWith(u8, value, "-reverse");
             const end = std.mem.indexOfScalar(u8, value, '-') orelse value.len;
             node.direction = try word(format.Direction, value[0..end]);
         },
         .@"flex-wrap" => {
-            if (std.mem.startsWith(u8, value, "wrap-reverse")) return box.refuse(.reversed_lines);
-            if (std.mem.eql(u8, value, "balance")) return box.refuse(.balanced_lines);
+            if (std.mem.eql(u8, value, "wrap-reverse")) {
+                node.wrap = true;
+                node.wrap_reverse = true;
+                return;
+            }
+            if (std.mem.endsWith(u8, value, "balance")) return box.refuse(.balanced_lines);
             if (!std.mem.eql(u8, value, "wrap")) return error.UnknownValue;
             node.wrap = true;
         },
         .@"align-items", .@"align-self" => {
-            if (std.mem.eql(u8, value, "baseline")) return box.refuse(.baseline);
             const mode = try word(format.Align, without_overflow(box, value));
             if (name == .@"align-items") node.align_items = mode else node.align_self = mode;
         },
@@ -360,13 +376,18 @@ fn finish(box: *Box, boxes: []const Box) void {
     } else if (node.position == .flow) {
         for (node.inset) |inset| if (inset != .auto) box.refuse(.moved_in_flow);
     }
+    if (node.reverse and box.names_side_along) box.refuse(.side_of_the_page);
+    if (node.wrap_reverse and box.names_side_across) box.refuse(.side_of_the_page);
+    if (node.parent) |parent| {
+        if (boxes[parent].node.wrap_reverse and box.names_own_side) box.refuse(.side_of_the_page);
+    }
     if (std.mem.eql(u8, box.display, "grid")) box.refuse(.grid);
     if (std.mem.eql(u8, box.display, "none")) box.refuse(.display_none);
     // Without children, how they would be arranged makes no difference.
     if (std.mem.eql(u8, box.display, "block") and has_children) box.refuse(.block);
 
-    node.gap = if (node.direction == .row) box.column_gap else box.row_gap;
-    if (node.wrap and box.row_gap != box.column_gap) box.refuse(.two_gaps);
+    node.gap = box.column_gap;
+    if (box.row_gap != box.column_gap) node.row_gap = box.row_gap;
     if (box.content_box) {
         const along = if (node.parent) |parent| boxes[parent].node.direction else .row;
         include_padding(box, along);
@@ -442,16 +463,11 @@ test "taffy convert: what the engine does not have is refused by name" {
         .{ .reason = .block, .outer = "display=\"block\"" },
         .{ .reason = .display_none, .inner = "display=\"none\"" },
         .{ .reason = .writing_mode, .inner = "writing-mode=\"vertical-lr\"" },
-        .{ .reason = .aspect_ratio, .inner = "aspect-ratio=\"2\"" },
         .{ .reason = .border, .inner = "border-top=\"1px\"" },
         .{ .reason = .scrollbar, .inner = "overflow-x=\"scroll\"" },
-        .{ .reason = .reversed_direction, .outer = "flex-direction=\"row-reverse\"" },
-        .{ .reason = .reversed_lines, .outer = "flex-wrap=\"wrap-reverse\"" },
         .{ .reason = .balanced_lines, .outer = "flex-wrap=\"balance\"" },
-        .{ .reason = .baseline, .inner = "align-self=\"baseline\"" },
         .{ .reason = .safe_alignment, .outer = "justify-content=\"safe end\"" },
         .{ .reason = .percent_spacing, .inner = "margin-left=\"5%\"" },
-        .{ .reason = .two_gaps, .outer = "flex-wrap=\"wrap\" row-gap=\"5px\"" },
         .{ .reason = .keyword_size, .inner = "width=\"max-content\"" },
         .{
             .reason = .percent_without_padding,
@@ -468,7 +484,6 @@ test "taffy convert: what the engine does not have is refused by name" {
     const harmless = [_]Sample{
         .{ .reason = .block, .inner = "display=\"block\"" },
         .{ .reason = .border, .inner = "border-top=\"0px\"" },
-        .{ .reason = .two_gaps, .outer = "row-gap=\"5px\"" },
         .{ .reason = .safe_alignment, .outer = "justify-content=\"unsafe end\"" },
     };
     for (harmless) |sample| {

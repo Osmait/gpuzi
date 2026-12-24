@@ -16,7 +16,7 @@ const ledger = @import("ledger");
 const names_count = 2848;
 const names_digest = 0x9a1d4ef13873e191;
 /// Only goes up. The list of what is left out is for missing features, never for wrong results.
-const run_count = 740;
+const run_count = 910;
 /// Only goes down. These are the cases where Firefox and Chrome do not agree: see ADR 0011.
 const differing_count = 2;
 
@@ -201,7 +201,28 @@ const Tree = struct {
             .first_child = tree.first_child[0..tree.count],
             .next_sibling = tree.next_sibling[0..tree.count],
             .style = tree.style[0..tree.count],
+            .leaves = .{
+                .context = tree,
+                .widths = &nothing_known,
+                .height = &no_height,
+                .baseline = &baseline_of,
+            },
         };
+    }
+
+    fn nothing_known(_: *const anyopaque, _: u32) ?layout.Range {
+        return null;
+    }
+
+    fn no_height(_: *const anyopaque, _: u32, _: f32) ?f32 {
+        return null;
+    }
+
+    /// Only texts have a content, and in their font a letter stands at four fifths of its size.
+    fn baseline_of(context: *const anyopaque, node: u32, _: f32) ?f32 {
+        const tree: *const Tree = @ptrCast(@alignCast(context));
+        const height = tree.style[node].content.height;
+        return if (height == 0) null else 0.8 * height;
     }
 
     fn restyle(
@@ -223,12 +244,14 @@ fn style_of(node: format.Node) layout.Style {
     const margins = node.margin;
     return .{
         .direction = same_name(layout.Direction, node.direction),
+        .reverse = node.reverse,
         .width = length_of(node.width),
         .height = length_of(node.height),
         .min_width = length_of(node.min_width),
         .min_height = length_of(node.min_height),
         .max_width = length_of(node.max_width),
         .max_height = length_of(node.max_height),
+        .aspect = node.aspect,
         .grow = node.grow,
         .shrink = node.shrink,
         .basis = length_of(node.basis),
@@ -244,7 +267,9 @@ fn style_of(node: format.Node) layout.Style {
             .bottom = margins[3] == .auto,
         },
         .gap = node.gap,
+        .row_gap = node.row_gap,
         .wrap = node.wrap,
+        .wrap_reverse = node.wrap_reverse,
         .justify_content = same_name(layout.Justify, node.justify_content),
         .align_items = same_name(layout.Align, node.align_items),
         .align_self = if (node.align_self) |mode| same_name(layout.Align, mode) else null,
@@ -403,7 +428,10 @@ fn check_incremental(
 
 const Change = enum {
     direction,
+    reverse,
     wrap,
+    wrap_reverse,
+    aspect,
     width,
     height,
     basis,
@@ -423,7 +451,10 @@ const Change = enum {
         var style = before;
         switch (change) {
             .direction => style.direction = if (before.direction == .row) .column else .row,
+            .reverse => style.reverse = !before.reverse,
             .wrap => style.wrap = !before.wrap,
+            .wrap_reverse => style.wrap_reverse = !before.wrap_reverse,
+            .aspect => style.aspect = if (before.aspect == 0) 2 else 0,
             .width => style.width = other_length(before.width),
             .height => style.height = other_length(before.height),
             .basis => style.basis = other_length(before.basis),
@@ -440,7 +471,11 @@ const Change = enum {
             .padding => style.padding.left += 3,
             .margin => style.margin.top += 7,
             .gap => style.gap += 5,
-            .alignment => style.align_items = if (before.align_items == .end) .stretch else .end,
+            .alignment => style.align_items = switch (before.align_items) {
+                .end => .stretch,
+                .stretch => .baseline,
+                else => .end,
+            },
             .position => style.position = if (before.position == .flow) .absolute else .flow,
             .content => style.content = .{
                 .width = before.content.width + 13,

@@ -9,10 +9,30 @@ const ledger = @import("ledger");
 const Desk = @import("desk.zig").Desk;
 const Stage = @import("stage").Stage(Asker);
 
-const Wish = enum(u8) { open, save, folder, link, notice, take_away, file, place, none };
+const Wish = enum(u8) {
+    open,
+    save,
+    folder,
+    link,
+    notice,
+    take_away,
+    file,
+    place,
+    find_secret,
+    keep_secret,
+    forget_secret,
+    none,
+};
 const row_height = 10;
+/// The desktop of a Mac has the one of the bus inside.
+const has_books = @import("builtin").os.tag == .macos;
+const secret_place = "https://example.org";
 const portal_name = "org.freedesktop.portal.Desktop";
 const notifier_name = "org.freedesktop.Notifications";
+
+/// What the view read the last time that it was described.
+var seen: struct { text_scale: f32 = 0, buttons: gpuzi.TitleButtons = .{}, saves: bool = false } =
+    .{};
 
 /// Each row asks for one thing.
 const Asker = struct {
@@ -28,12 +48,38 @@ const Asker = struct {
         ticket: u32 = 0,
         news: [256]gpuzi.NoticeNews = undefined,
         news_count: u32 = 0,
+        slept: [8]bool = undefined,
+        slept_count: u32 = 0,
+        secret_count: u32 = 0,
+        secret_answer: gpuzi.SecretAnswer = .failed,
+        secret: [64]u8 = undefined,
+        secret_size: u32 = 0,
     };
+
+    pub fn hear_secret(asker: *Asker, context: *Context, answer: gpuzi.SecretAnswer) void {
+        const state = &asker.state;
+        const told = context.told_secret();
+        var writer: std.Io.Writer = .fixed(&state.secret);
+        writer.print("{s}:{s}", .{ told.account, told.secret }) catch unreachable;
+        state.secret_size = @intCast(writer.end);
+        state.secret_answer = answer;
+        state.secret_count += 1;
+    }
+
+    pub fn sleep(asker: *Asker, _: *Context, falls: bool) void {
+        asker.state.slept[asker.state.slept_count] = falls;
+        asker.state.slept_count += 1;
+    }
 
     pub fn describe(_: *const Asker, context: *const Context, builder: *gpuzi.Builder) !void {
         // Seen in what is painted.
         const shade: u8 = @backingInt(context.color_scheme());
         const stillness: u8 = @intFromBool(context.reduces_motion());
+        seen = .{
+            .text_scale = context.text_scale(),
+            .buttons = context.title_buttons(),
+            .saves = context.saves_power(),
+        };
         try builder.open(.{ .style = .{ .direction = .column } });
         for (std.enums.values(Wish)) |wish| try builder.leaf(.{
             .key = @backingInt(wish) + 1,
@@ -46,6 +92,13 @@ const Asker = struct {
 
     pub fn ask(asker: *Asker, context: *Context, wish: Wish) void {
         switch (wish) {
+            .find_secret => context.find_secret(secret_place, context.on(.hear_secret)),
+            .forget_secret => context.forget_secret(secret_place, context.on(.hear_secret)),
+            .keep_secret => context.keep_secret(
+                secret_place,
+                .{ .account = "ana", .secret = "new" },
+                context.on(.hear_secret),
+            ),
             .open => context.choose_files(.{
                 .kind = .open_many,
                 .title = "Open <it>",
@@ -101,6 +154,11 @@ const Case = struct {
     desk: Desk,
 
     fn init(case: *Case, gpa: std.mem.Allocator) !void {
+        return case.init_with(gpa, null);
+    }
+
+    /// `system` is the bus of the system, for an app that hears of the energy.
+    fn init_with(case: *Case, gpa: std.mem.Allocator, system: ?*Desk) !void {
         case.desk = try .init(gpa);
         errdefer case.desk.deinit(gpa);
         var ui: gpuzi.Ui = try .init(gpa, .{
@@ -108,14 +166,22 @@ const Case = struct {
             .limits = .{ .nodes = 16, .descriptions = 16 },
             .fonts = null,
             .sources = .{
-                .desktop = .{ .name = "Asker", .id = "org.example.Asker" },
+                .desktop = .{
+                    .name = "Asker",
+                    .id = "org.example.Asker",
+                    .hears_power = system != null,
+                },
                 // This desktop has no screen reader to talk to.
                 .voice = null,
-                .linux = .{ .session_bus = case.desk.address() },
+                .linux = .{
+                    .session_bus = case.desk.address(),
+                    .system_bus = if (system) |desk| desk.address() else null,
+                },
             },
         });
         errdefer ui.deinit(gpa);
         const root = try ui.create(Asker, .{});
+        if (system != null) ui.hear_sleep(root.on(.sleep));
         ui.show(root);
         const app: gpuzi.testing.HeadlessApp = try .init(gpa, .{
             .size = .{ .width = 100, .height = 100 },
@@ -123,8 +189,9 @@ const Case = struct {
         case.stage = .{ .ui = ui, .app = app, .root = root };
         const desktop = &case.stage.ui.inner.sources.desktop.?;
         // The one of a Mac has the one of the bus inside.
-        const has_books = @hasField(@TypeOf(desktop.*), "books");
-        try case.desk.greet(if (has_books) &desktop.books else desktop);
+        const books = if (has_books) &desktop.books else desktop;
+        try case.desk.greet(books);
+        if (system) |desk| try desk.greet_bus(&books.power.?.bus);
         // The first frame, and the first question.
         try case.stage.run(&.{});
         try case.desk.listen();
@@ -201,6 +268,22 @@ const Case = struct {
         try std.testing.expectEqual(@intFromBool(wanted), fill.green);
     }
 
+    fn expect_call(case: *const Case, wanted: []const u8) !void {
+        try std.testing.expectEqualStrings(wanted, case.desk.asked());
+    }
+
+    fn expect_secret(
+        case: *const Case,
+        count: u32,
+        answer: gpuzi.SecretAnswer,
+        both: []const u8,
+    ) !void {
+        const state = case.stage.state();
+        try std.testing.expectEqual(count, state.secret_count);
+        try std.testing.expectEqual(answer, state.secret_answer);
+        try std.testing.expectEqualStrings(both, state.secret[0..state.secret_size]);
+    }
+
     fn expect_files(
         case: *const Case,
         count: u32,
@@ -275,6 +358,173 @@ fn reduced_motion(gpa: std.mem.Allocator) !void {
     try case.hear();
     try case.expect_stillness(true);
     try case.expect_scheme(.dark);
+}
+
+/// The size of the texts and the buttons of a window, which only some desktops say.
+fn preferences(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa);
+    defer case.deinit(gpa);
+    const desk = &case.desk;
+    const usual: gpuzi.TitleButtons = .{};
+    try std.testing.expectEqual(1, seen.text_scale);
+    try std.testing.expectEqual(usual, seen.buttons);
+    desk.answer_text_scale(1.25);
+    desk.answer_buttons("close:minimize");
+    try case.hear();
+    try case.hear();
+    try std.testing.expectEqual(1.25, seen.text_scale);
+    const none: gpuzi.TitleButtons.Button = .none;
+    const own: gpuzi.TitleButtons = .{
+        .left = .{ .close, none, none },
+        .right = .{ .minimize, none, none },
+    };
+    try std.testing.expectEqual(own, seen.buttons);
+    // A key of another place, and a value of another type.
+    desk.change_text("org.gnome.other", "button-layout", ":close");
+    desk.change_text("org.gnome.desktop.interface", "text-scaling-factor", "2");
+    try case.hear();
+    try std.testing.expectEqual(own, seen.buttons);
+    try std.testing.expectEqual(1.25, seen.text_scale);
+    const layout = ":minimize,maximize,close";
+    desk.change_text("org.gnome.desktop.wm.preferences", "button-layout", layout);
+    try case.hear();
+    try case.hear();
+    try std.testing.expectEqual(usual, seen.buttons);
+}
+
+/// What the bus of the system says: the computer sleeps, and spends less.
+fn energy(gpa: std.mem.Allocator) !void {
+    for ([_]u8{ 0, 1 }) |which| {
+        var system: Desk = try .init(gpa);
+        defer system.deinit(gpa);
+        var case: Case = undefined;
+        try case.init_with(gpa, &system);
+        defer case.deinit(gpa);
+        try system.listen();
+        try expect(system.sleeper_asked != 0, "the app asks who puts it to sleep");
+        // Nobody knows yet who may say it.
+        system.sleep(true);
+        system.answer_sleeper();
+        if (which == 1) system.refuse_profile(0);
+        try hear_system(&case, &system);
+        try std.testing.expectEqual(0, case.stage.state().slept_count);
+        try expect(system.profile_asked[which] != 0, "both names are asked, one after the other");
+        system.answer_profile(which, "power-saver");
+        try hear_system(&case, &system);
+        try std.testing.expect(seen.saves);
+        system.change_profile(which, "balanced");
+        try hear_system(&case, &system);
+        try std.testing.expect(!seen.saves);
+        // A whole night between two turns of the loop.
+        system.sleep(true);
+        system.sleep(false);
+        try hear_system(&case, &system);
+        const state = case.stage.state();
+        const slept = state.slept[0..state.slept_count];
+        try std.testing.expectEqualSlices(bool, &.{ true, false }, slept);
+        system.sender = ":1.666";
+        system.sleep(true);
+        system.change_profile(which, "power-saver");
+        try hear_system(&case, &system);
+        try std.testing.expectEqual(2, case.stage.state().slept_count);
+        try std.testing.expect(!seen.saves);
+    }
+}
+
+/// A password is found, kept in the place of another one, and forgotten.
+fn secrets(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa);
+    defer case.deinit(gpa);
+    const desk = &case.desk;
+    const search = "SearchItems secrets url=" ++ secret_place;
+    try case.click(.find_secret);
+    try case.expect_call("OpenSession secrets");
+    desk.open_session();
+    try case.hear();
+    try case.expect_call(search);
+    desk.find_items("", "7");
+    try case.hear();
+    try case.expect_call("Unlock secrets");
+    const prompt = "/org/freedesktop/secrets/prompt/3";
+    desk.unlock(prompt);
+    try case.hear();
+    try case.expect_call("Prompt 3");
+    desk.agree();
+    // Another program says that the person agreed, and then the one that asked them.
+    desk.sender = ":1.666";
+    desk.end_prompt(prompt, false);
+    try case.hear();
+    try case.expect_call("Prompt 3");
+    desk.sender = Desk.portal_sender;
+    desk.end_prompt(prompt, false);
+    try case.hear();
+    try case.expect_call("Get 7");
+    desk.tell_account("ana");
+    try case.hear();
+    try case.expect_call("GetSecret 7");
+    desk.tell_secret("a b");
+    try case.hear();
+    try case.expect_secret(1, .done, "ana:a b");
+
+    // The session is open. The item of another account goes when the new one is there.
+    try case.click(.keep_secret);
+    try case.expect_call(search);
+    desk.find_items("7", "");
+    try case.hear();
+    desk.unlock("");
+    try case.hear();
+    const created = "CreateItem default url=" ++ secret_place ++ " username=ana | ";
+    try case.expect_call(created ++ "/org/freedesktop/secrets/session/1 new");
+    desk.tell_kept("8");
+    try case.hear();
+    try case.expect_call("Delete 7");
+    try std.testing.expectEqual(1, case.stage.state().secret_count);
+    desk.agree_to_delete();
+    try case.hear();
+    try case.expect_secret(2, .done, ":");
+
+    // Nothing to forget is as good as forgotten, and nothing to find is not.
+    for ([_]Wish{ .forget_secret, .find_secret }, 3..) |wish, count| {
+        try case.click(wish);
+        desk.find_items("", "");
+        try case.hear();
+        const answer: gpuzi.SecretAnswer = if (wish == .find_secret) .nothing else .done;
+        try case.expect_secret(@intCast(count), answer, ":");
+    }
+    try secrets_refused(&case);
+}
+
+fn secrets_refused(case: *Case) !void {
+    const desk = &case.desk;
+    const prompt = "/org/freedesktop/secrets/prompt/4";
+    try case.click(.forget_secret);
+    desk.find_items("", "8");
+    try case.hear();
+    desk.unlock(prompt);
+    try case.hear();
+    desk.agree();
+    desk.end_prompt(prompt, true);
+    try case.hear();
+    try case.expect_secret(5, .refused, ":");
+    try case.click(.find_secret);
+    desk.refuse_secret();
+    try case.hear();
+    try case.expect_secret(6, .failed, ":");
+    // It does not know the session any more, so there is another one. Then it is gone.
+    try case.click(.find_secret);
+    try case.expect_call("OpenSession secrets");
+    desk.change_owner("org.freedesktop.secrets", "");
+    try case.hear();
+    try case.expect_secret(7, .failed, ":");
+}
+
+fn hear_system(case: *Case, system: *Desk) !void {
+    system.speak();
+    // One thing is told in each turn.
+    for (0..3) |_| try case.stage.run(&.{});
+    try system.listen();
 }
 
 /// A portal from before `ReadOne`, and one that knows no colors at all.
@@ -508,14 +758,21 @@ fn anything(gpa: std.mem.Allocator, seed: u64) !void {
     const random = source.random();
     var dialogs_shown: u32 = 0;
     var notices_shown: u32 = 0;
+    var secrets_asked: u32 = 0;
     for (0..steps) |_| {
         if (random.uintLessThan(u32, 100) < 45) {
             const wish = random.enumValue(Wish);
-            const is_free = !case.stage.ui.inner.sources.desktop.?.is_choosing(.main);
+            const desktop = &case.stage.ui.inner.sources.desktop.?;
+            const is_free = !desktop.is_choosing(.main);
+            const books = if (has_books) &desktop.books else desktop;
+            const has_no_question = books.secrets.state == .idle;
             try case.click(wish);
             switch (wish) {
                 .open, .save, .folder => dialogs_shown += @intFromBool(is_free),
                 .notice => notices_shown += 1,
+                .find_secret, .keep_secret, .forget_secret => {
+                    secrets_asked += @intFromBool(has_no_question);
+                },
                 .link, .take_away, .file, .place, .none => {},
             }
             continue;
@@ -528,6 +785,7 @@ fn anything(gpa: std.mem.Allocator, seed: u64) !void {
     for (0..8) |_| try case.stage.run(&.{ .pointer_left, .pointer_left });
     const state = case.stage.state();
     try expect(state.answer_count == dialogs_shown, "each dialog answers once");
+    try expect(state.secret_count == secrets_asked, "each question about a secret too");
     try expect_ends(state.news[0..state.news_count], notices_shown);
 }
 
@@ -536,7 +794,7 @@ fn say_anything(desk: *Desk, random: std.Random) void {
     const handle = handles[random.uintLessThan(usize, handles.len)];
     const uris: []const []const u8 = &.{ "file:///a%20b", "file:///c", "http://no" };
     const id = random.uintLessThan(u32, 6);
-    switch (random.uintLessThan(u32, 11)) {
+    switch (random.uintLessThan(u32, 17)) {
         0, 1 => desk.show_dialog(handle),
         2 => desk.choose(handle, random.uintLessThan(u32, 4), uris[0..random.uintAtMost(usize, 3)]),
         3 => desk.refuse_dialog(),
@@ -546,6 +804,12 @@ fn say_anything(desk: *Desk, random: std.Random) void {
         8 => desk.close_notice(id),
         9 => desk.change_owner(portal_name, if (random.boolean()) "" else ":1.3"),
         10 => desk.change_owner(notifier_name, ""),
+        11 => desk.open_session(),
+        12 => desk.find_items(if (random.boolean()) "7" else "", if (random.boolean()) "8" else ""),
+        13 => desk.unlock(if (random.boolean()) "" else handle),
+        14 => desk.end_prompt(handle, random.boolean()),
+        15 => desk.tell_secret("a"),
+        16 => desk.refuse_secret(),
         else => unreachable,
     }
 }
@@ -584,6 +848,10 @@ pub fn main(init: std.process.Init) !void {
     const gpa = debug.allocator();
     try color_scheme(gpa);
     try reduced_motion(gpa);
+    try preferences(gpa);
+    try secrets(gpa);
+    // On a Mac the system says it, and not a bus.
+    if (@import("builtin").os.tag == .linux) try energy(gpa);
     try old_portals(gpa);
     try calls(gpa);
     try dialogs(gpa);

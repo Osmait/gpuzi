@@ -12,7 +12,7 @@ pub const Boxes = enum { border_box, content_box, both };
 pub const Length = union(enum) { auto, points: f32, percent: f32 };
 pub const Direction = enum { row, column };
 pub const Position = enum { flow, absolute };
-pub const Align = enum { start, end, center, stretch };
+pub const Align = enum { start, end, center, stretch, baseline };
 pub const Justify = enum { start, end, center, space_between, space_around, space_evenly };
 pub const AlignContent = enum {
     start,
@@ -32,7 +32,9 @@ pub const Node = struct {
     /// Index in the case. Null for the first one.
     parent: ?u32 = null,
     direction: Direction = .row,
+    reverse: bool = false,
     wrap: bool = false,
+    wrap_reverse: bool = false,
     justify_content: Justify = .start,
     align_items: Align = .stretch,
     align_content: AlignContent = .stretch,
@@ -44,10 +46,12 @@ pub const Node = struct {
     min_height: Length = .auto,
     max_width: Length = .auto,
     max_height: Length = .auto,
+    aspect: f32 = 0,
     grow: f32 = 0,
     shrink: f32 = 1,
     basis: Length = .auto,
     gap: f32 = 0,
+    row_gap: ?f32 = null,
     margin: [4]Length = @splat(zero),
     padding: [4]f32 = @splat(0),
     inset: [4]Length = @splat(.auto),
@@ -88,14 +92,12 @@ pub const Reason = enum {
     aspect_ratio,
     border,
     scrollbar,
-    reversed_direction,
-    reversed_lines,
     balanced_lines,
-    baseline,
     safe_alignment,
+    /// `start` in a box that goes the other way round. The one of the engine is `flex-start`.
+    side_of_the_page,
     breakable_text,
     percent_spacing,
-    two_gaps,
     keyword_size,
     percent_without_padding,
     moved_in_flow,

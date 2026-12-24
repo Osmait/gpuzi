@@ -13,6 +13,7 @@ const now_ns = @import("clock.zig").now_ns;
 const windows_max = @import("event.zig").windows_max;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
+const zwp = wayland.client.zwp;
 
 /// A compositor says that a step of a wheel is as long as a line, of 10 or 15 units. Everybody
 /// expects three lines of it, as the other systems move them. What the user chose for the speed is
@@ -30,6 +31,12 @@ pub const Pointer = struct {
     down: u32 = 0,
     /// Null in old compositors. Then the pointer keeps the shape that it had outside.
     shapes: ?*wp.CursorShapeManagerV1,
+    /// Null in a compositor that tells nothing of the fingers over a touchpad.
+    gestures: ?*zwp.PointerGesturesV1 = null,
+    pinch: ?*zwp.PointerGesturePinchV1 = null,
+    /// How far apart the fingers were, since they came down. The compositor always counts from
+    /// there.
+    pinch_scale: f64 = 1,
     pointer: ?*wl.Pointer = null,
     shape: ?*wp.CursorShapeDeviceV1 = null,
     /// What the app wants over its window. It is asked for again each time that the pointer enters.
@@ -54,6 +61,10 @@ pub const Pointer = struct {
         if (pointer.pointer != null) return;
         pointer.pointer = try seat.getPointer();
         pointer.pointer.?.setListener(*Pointer, on_pointer, pointer);
+        if (pointer.gestures) |gestures| {
+            pointer.pinch = try gestures.getPinchGesture(pointer.pointer.?);
+            pointer.pinch.?.setListener(*Pointer, on_pinch, pointer);
+        }
         const shapes = pointer.shapes orelse return;
         pointer.shape = try shapes.getPointer(pointer.pointer.?);
     }
@@ -61,8 +72,10 @@ pub const Pointer = struct {
     /// The manager of shapes is not its own, and stays.
     pub fn unplug(pointer: *Pointer) void {
         if (pointer.shape) |shape| shape.destroy();
+        if (pointer.pinch) |pinch| pinch.destroy();
         if (pointer.pointer) |object| object.release();
         pointer.shape = null;
+        pointer.pinch = null;
         pointer.pointer = null;
         pointer.entered = null;
         pointer.let_go();
@@ -112,6 +125,30 @@ pub const Pointer = struct {
             .axis_source => |source| pointer.is_wheel = source.axis_source == .wheel,
             // Only useful for inertia, and to move by whole steps.
             .axis_stop, .axis_discrete => {},
+        }
+    }
+
+    fn on_pinch(
+        _: *zwp.PointerGesturePinchV1,
+        event: zwp.PointerGesturePinchV1.Event,
+        pointer: *Pointer,
+    ) void {
+        switch (event) {
+            .begin => {
+                pointer.pinch_scale = 1;
+                pointer.push(.{ .pinched = .{ .what = .begin } });
+            },
+            .update => |update| {
+                const scale = update.scale.toDouble();
+                // Nothing can be told from fingers that are at no distance.
+                if (!(scale > 0)) return;
+                const step: f32 = @floatCast(scale / pointer.pinch_scale);
+                pointer.pinch_scale = scale;
+                if (step != 1) pointer.push(.{ .pinched = .{ .what = .change, .scale = step } });
+            },
+            .end => |end| pointer.push(.{ .pinched = .{
+                .what = if (end.cancelled != 0) .cancel else .end,
+            } }),
         }
     }
 
@@ -223,6 +260,45 @@ test "pointer: a step of a wheel moves three lines, and fingers what they move" 
         try std.testing.expect(!pointer.is_wheel);
         try std.testing.expectEqual(Point{ .x = 0, .y = 0 }, pointer.take_scrolled());
     };
+}
+
+test "pointer: a pinch says each step, and the compositor counts from the start" {
+    var held: ?u32 = null;
+    var serial: ?u32 = null;
+    var queue: EventQueue = try .init(std.testing.allocator, 32);
+    defer queue.deinit(std.testing.allocator);
+    var pointer: Pointer = .{ .queue = &queue, .serial = &serial, .held = &held, .shapes = null };
+    pointer.push(.{ .pointer_entered = .{ .x = 1, .y = 1 } });
+    const nobody: *zwp.PointerGesturePinchV1 = @ptrFromInt(0x1000);
+    Pointer.on_pinch(nobody, .{ .begin = .{
+        .serial = 1,
+        .time = 0,
+        .surface = null,
+        .fingers = 2,
+    } }, &pointer);
+    // Twice as far, the same, nonsense, and back to where they began.
+    for ([_]f64{ 2, 2, 0, 1 }) |scale| Pointer.on_pinch(nobody, .{ .update = .{
+        .time = 0,
+        .dx = .fromInt(0),
+        .dy = .fromInt(0),
+        .scale = .fromDouble(scale),
+        .rotation = .fromInt(0),
+    } }, &pointer);
+    const end = zwp.PointerGesturePinchV1.Event{ .end = .{
+        .serial = 2,
+        .time = 0,
+        .cancelled = 1,
+    } };
+    Pointer.on_pinch(nobody, end, &pointer);
+    _ = queue.pop().?;
+    const Pinch = @import("input.zig").Pinch;
+    for ([_]Pinch{
+        .{ .what = .begin },
+        .{ .what = .change, .scale = 2 },
+        .{ .what = .change, .scale = 0.5 },
+        .{ .what = .cancel },
+    }) |expected| try std.testing.expectEqual(expected, queue.pop().?.event.input.pinched);
+    try std.testing.expectEqual(null, queue.pop());
 }
 
 test "pointer: over a popup it counts from where the popup starts in the window" {

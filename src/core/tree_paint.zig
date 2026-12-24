@@ -20,6 +20,7 @@ const untinted = @import("element.zig").untinted;
 const ScrollRef = @import("scroll.zig").Ref;
 const thumb_margin = @import("scroll.zig").thumb_margin;
 const Stop = @import("keys.zig").Stop;
+const Text = @import("texts.zig").Text;
 const tree_zig = @import("tree.zig");
 const Cursor = tree_zig.Cursor;
 const Look = tree_zig.Look;
@@ -603,11 +604,7 @@ pub const Painter = struct {
 
     /// Of the element that is painted now.
     fn faded(painter: *const Painter, color: scene.Color) scene.Color {
-        if (painter.opacity == 1) return color;
-        var result = color;
-        const alpha: f32 = @floatFromInt(color.alpha);
-        result.alpha = @intFromFloat(@round(alpha * painter.opacity));
-        return result;
+        return color.faded(painter.opacity);
     }
 
     fn add_shadow(
@@ -668,6 +665,7 @@ pub const Painter = struct {
             .gradient = paint.gradient,
             .corners = paint.corners,
             .sides = paint.sides,
+            .is_dashed = paint.is_dashed,
         });
         painter.primitive_count += painter.target.count - before;
         if (painter.areas == null) painter.target.count = 0;
@@ -683,7 +681,7 @@ pub const Painter = struct {
     ) error{SceneFull}!void {
         if (look.image == .none) return;
         var tint = look.tint;
-        const is_icon = !std.meta.eql(tint, untinted) or look.has_hovered_color;
+        const is_icon = !std.meta.eql(tint, untinted) or look.marks.has_hovered_color;
         if (is_icon) if (tree.hovered_color(node)) |color| {
             tint = color;
         };
@@ -755,7 +753,7 @@ pub const Painter = struct {
         if (entry.marks.underline) |underline| {
             var pieces = tree.texts.pieces_in(slot, box, underline);
             while (pieces.next()) |piece| {
-                const line = pieces.under(piece, 1);
+                const line = pieces.under(piece, 1, 0);
                 try painter.add_box(.{ .bounds = line, .color = painter.faded(underline.color) });
             }
         }
@@ -786,23 +784,46 @@ pub const Painter = struct {
                 .over => part.is_underlined or part.is_struck,
             };
             if (!is_seen) continue;
-            const color = painter.faded(part.color orelse color_usual);
             pieces.turn_to(part);
             while (pieces.next()) |piece| switch (use) {
                 .behind => try painter.add_box(.{
                     .bounds = pieces.behind(piece, part.scale),
-                    .color = painter.faded(part.fill),
+                    .color = painter.faded(part.fill.faded(part.opacity)),
                 }),
                 .over => {
-                    const under = pieces.under(piece, part.scale);
-                    const through = pieces.through(piece, part.scale);
                     if (part.is_underlined) {
-                        try painter.add_box(.{ .bounds = under, .color = color });
+                        const bounds = pieces.under(piece, part.scale, part.under.thickness);
+                        try painter.add_line(part, part.under, bounds, color_usual);
                     }
-                    if (part.is_struck) try painter.add_box(.{ .bounds = through, .color = color });
+                    if (part.is_struck) {
+                        const bounds = pieces.through(piece, part.scale, part.through.thickness);
+                        try painter.add_line(part, part.through, bounds, color_usual);
+                    }
                 },
             };
         }
+    }
+
+    /// `bounds` is where it is when it is straight. A wavy one goes from as much above it as it is
+    /// thick, to three times that below.
+    fn add_line(
+        painter: *Painter,
+        part: *const Text.Part,
+        line: Text.Line,
+        bounds: scene.Rect,
+        color_usual: scene.Color,
+    ) error{SceneFull}!void {
+        const own = line.color orelse part.color orelse color_usual;
+        const color = painter.faded(own.faded(part.opacity));
+        if (!line.is_wavy) return painter.add_box(.{ .bounds = bounds, .color = color });
+        const before = painter.target.count;
+        var around = bounds;
+        around.y -= bounds.height;
+        around.height *= 4;
+        const thickness = bounds.height;
+        try painter.target.add_wave(.{ .bounds = around, .color = color, .thickness = thickness });
+        painter.primitive_count += painter.target.count - before;
+        if (painter.areas == null) painter.target.count = 0;
     }
 
     /// Over the area of the whole text. False when there is no room for them.

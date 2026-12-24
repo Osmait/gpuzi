@@ -43,7 +43,7 @@ const hidden = [_]struct { type, []const []const u8 }{
         "init",         "deinit",     "start_again", "hear",    "is_behind",
         "prepare_wait", "after_wait", "tell",        "Options",
     } },
-    .{ gpuzi.Reading, &.{ "of", "row_at" } },
+    .{ gpuzi.Reading, &.{ "of", "row_at", "kept" } },
     .{ gpuzi.photo.Header, &.{"kind"} },
     .{ gpuzi.testing.HeadlessApp, &.{"Other"} },
     .{ gpuzi.testing.Recording, &.{ "start", "add", "end_turn" } },

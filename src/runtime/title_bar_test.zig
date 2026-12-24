@@ -72,3 +72,41 @@ test "title bar: below the buttons of the system there is nothing of the app, no
         try expect(frame.moves_window(200, 10));
     }
 }
+
+test "title bar: its buttons are where the person has them in other windows" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{ .of(Page, 1), .of(TitleBar, 1) },
+        .limits = .{ .nodes = 32, .keys = 8 },
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        .sources = .{ .desktop = .{ .name = "Notes" }, .is_scripted = true },
+    });
+    defer ui.deinit(allocator);
+    const bar = try ui.store.create(TitleBar, .{
+        .data = .{ .title = "Notes", .buttons = .of_desktop },
+    });
+    ui.show(try ui.store.create(Page, .{ .state = .{ .bar = bar } }));
+    try app.run(ui.view(), &.{
+        .{ .time_ns = 1, .event = .{ .geometry = .{
+            .size = .{ .width = 400, .height = 100 },
+            .scale_120 = 120,
+            .state = .{ .has_title_bar = false },
+        } } },
+        .{ .time_ns = 2, .event = .{ .desktop = .{ .title_buttons = .parse("close:maximize") } } },
+        .{ .time_ns = 20_000_000 },
+        .{ .time_ns = 40_000_000 },
+    });
+    const frame = ui.frame_of(.main);
+    const place_of = struct {
+        fn place_of(from: anytype, view: anytype, key: u64) ?[2]f32 {
+            const found = from.bounds(.{ .view = view, .key = key }) orelse return null;
+            return .{ found.x, found.x + found.width };
+        }
+    }.place_of;
+    // The keys of minimize, maximize and close.
+    try expect_equal(null, place_of(frame, bar.view(), 2));
+    try expect_equal(400, place_of(frame, bar.view(), 3).?[1]);
+    try expect_equal(0, place_of(frame, bar.view(), 4).?[0]);
+}

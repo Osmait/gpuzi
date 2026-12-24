@@ -14,6 +14,7 @@ const InputMethod = @import("input_method.zig").InputMethod;
 const Layer = @import("../layer.zig").Layer;
 const MacClipboard = @import("clipboard.zig").MacClipboard;
 const MacDrag = @import("drag.zig").MacDrag;
+const MacSurroundings = @import("surroundings.zig").MacSurroundings;
 const Patience = @import("../sources.zig").Patience;
 const PopupBox = @import("../popups.zig").Box;
 const PopupState = @import("../popups.zig").State(*anyopaque);
@@ -68,6 +69,7 @@ pub const MacWindow = struct {
     input_method: InputMethod,
     /// What a title bar of the app asks of the system.
     title_bar: TitleBar = .{},
+    around: MacSurroundings = .{},
     /// The shape over what is under the pointer now.
     shape: stdx.PointerShape = .default,
     busy: ?Busy = null,
@@ -134,6 +136,7 @@ pub const MacWindow = struct {
         window.delegate = create_delegate(window);
         send(void, application, "setDelegate:", .{window.delegate});
         add_menu(application, options.title);
+        window.around.listen();
         try window.watcher.init(window, wake_from_watcher);
         window.has_watcher = true;
         send(void, application, "finishLaunching", .{});
@@ -169,6 +172,7 @@ pub const MacWindow = struct {
         for (&window.surfaces) |*slot| if (slot.*) |*surface| surface.deinit();
         if (window.has_watcher) window.watcher.deinit();
         if (window.drag) |*drag| drag.deinit();
+        window.around.deinit();
         window.answer_quit();
         send(void, window.application, "setDelegate:", .{@as(Id, null)});
         if (window.delegate) |delegate| {
@@ -233,6 +237,7 @@ pub const MacWindow = struct {
         assert(!window.is_waiting);
         const pool: objc.Pool = .start();
         defer pool.end();
+        window.around.around.deliver(now_ns(), window.queue);
         var list: PollList = .{};
         const asked = patience.prepare_wait(&list, window.queue);
         const limit_ms = if (window.queue.count > 0) 0 else list.timeout(now_ns(), asked);
@@ -244,6 +249,7 @@ pub const MacWindow = struct {
             window.failure = null;
             return failure;
         }
+        window.around.around.deliver(now_ns(), window.queue);
         // Only to ask who is ready.
         list.wait(0);
         try patience.after_wait(&list, window.queue);

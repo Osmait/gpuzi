@@ -363,6 +363,30 @@ test "menus: a tooltip waits, follows the element and goes away" {
     try expect_equal(null, try tooltip_after(900, 0, true));
 }
 
+test "menus: a tooltip that stays waits for the pointer to come to it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const store = &case.ui.store;
+    {
+        var lease = store.lease(store.read(case.page).?.state.tooltip).?;
+        defer lease.release();
+        lease.value.data.stays = true;
+        lease.context.notify();
+    }
+    const frame = case.ui.frame_of(.main);
+    try case.move(10, 70, 600);
+    try expect_equal(1, frame.floats_in_scene().len);
+    // Between the button, which ends at 84, and the text, which starts at 88.
+    try case.move(10, 86, 100);
+    try expect_equal(1, frame.floats_in_scene().len);
+    try case.move(10, 92, 1_000);
+    try expect_equal(1, frame.floats_in_scene().len);
+    try case.move(300, 200, 400);
+    try expect_equal(0, frame.floats_in_scene().len);
+    try expect_equal(0, count_of(store, elements.TooltipText));
+    try expect_equal(0, store.timers.count);
+}
+
 test "menus: a submenu without entries opens, and its arrows do nothing" {
     var case: Case = try .init();
     defer case.deinit();

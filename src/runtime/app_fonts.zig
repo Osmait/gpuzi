@@ -16,6 +16,12 @@ pub const Family = struct {
     /// A font that comes with the app, such as `@embedFile("inter.ttf")`. They have to stay. The
     /// computer gives only the characters that it lacks.
     bytes: ?[]const u8 = null,
+    /// Families of the computer that are asked, in order, for the characters that this one lacks,
+    /// before the ones that the computer would choose.
+    fallbacks: []const [:0]const u8 = &.{},
+    /// What is asked of its fonts, such as `.{ .tag = "tnum".* }` for digits that are all as wide.
+    /// They have to stay too, and there may be 16.
+    features: []const text.FontFeature = &.{},
 };
 
 pub const Options = struct {
@@ -32,7 +38,11 @@ pub const AppFonts = struct {
     families: []Own,
 
     /// What came with the app for each family.
-    const Own = struct { bytes: ?[]const u8, is_open: bool = false };
+    const Own = struct {
+        bytes: ?[]const u8,
+        is_open: bool = false,
+        features: []const text.FontFeature,
+    };
 
     /// Marks the number of a font that came with the app. The rest is its family.
     const own_first = 0xffff_0000;
@@ -48,7 +58,8 @@ pub const AppFonts = struct {
         errdefer allocator.free(fonts.families);
         var all_have_bytes = true;
         for (options.families, fonts.families) |family, *own| {
-            own.* = .{ .bytes = family.bytes };
+            assert(family.features.len <= text.font_features_max);
+            own.* = .{ .bytes = family.bytes, .features = family.features };
             all_have_bytes = all_have_bytes and family.bytes != null;
         }
         fonts.finder = null;
@@ -63,8 +74,12 @@ pub const AppFonts = struct {
             };
         }
         errdefer if (fonts.finder) |*finder| finder.deinit(allocator);
-        const source = options.source orelse
-            text.FontSource{ .context = fonts, .find = &find, .load = &load };
+        const source = options.source orelse text.FontSource{
+            .context = fonts,
+            .find = &find,
+            .load = &load,
+            .features = &features_of,
+        };
         try fonts.composer.init(allocator, source, .{
             .families = @intCast(count),
             .limits = options.limits,
@@ -83,6 +98,7 @@ pub const AppFonts = struct {
                 .name = family.name,
                 .weight = family.weight,
                 .is_italic = family.is_italic,
+                .fallbacks = family.fallbacks,
             };
         }
         families[count] = .{ .name = "emoji" };
@@ -146,6 +162,11 @@ pub const AppFonts = struct {
         }
         const candidate = finder.find(wanted.family, wanted.code, last) orelse return null;
         return pack(candidate);
+    }
+
+    fn features_of(context: *anyopaque, family: u8) []const text.FontFeature {
+        const fonts: *const AppFonts = @ptrCast(@alignCast(context));
+        return fonts.families[family].features;
     }
 
     fn load(context: *anyopaque, number: u32) ?text.FontFile {

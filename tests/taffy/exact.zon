@@ -5,9 +5,37 @@
 // the same style sheet, from left to right, without a window. `getBoundingClientRect` gave each box,
 // from which the corner of its parent was subtracted. The program that did it is not kept here.
 //
-// Firefox was asked about every case that runs. It agrees with the rounded numbers of Chrome in all
-// of them, except where `differs_from_chrome` says so.
+// Firefox was asked about every case that runs, and 162.0.1 again when more of them did. It agrees
+// with the rounded numbers of Chrome in all of them, except where `differs_from_chrome` says so.
 .{
+    .{
+        .name = "absolute_aspect_ratio_fill_height",
+        .rects = .{
+            .{ 0, 0, 400, 300 },
+            .{ 20, 15, 200, 66.6667 },
+        },
+    },
+    .{
+        .name = "absolute_aspect_ratio_fill_height_from_inset",
+        .rects = .{
+            .{ 0, 0, 400, 300 },
+            .{ 40, 15, 320, 106.6667 },
+        },
+    },
+    .{
+        .name = "absolute_aspect_ratio_fill_min_height",
+        .rects = .{
+            .{ 0, 0, 400, 300 },
+            .{ 0, 0, 50, 16.6667 },
+        },
+    },
+    .{
+        .name = "absolute_aspect_ratio_width_overrides_inset",
+        .rects = .{
+            .{ 0, 0, 400, 300 },
+            .{ 40, 15, 160, 53.3333 },
+        },
+    },
     .{
         .name = "align_content_space_around_single_line",
         .rects = .{
@@ -84,6 +112,17 @@
             .{ 3.3333, 0, 20, 100 },
             .{ 40, 0, 20, 100 },
             .{ 76.6667, 0, 20, 100 },
+        },
+    },
+    .{
+        .name = "gap_column_gap_wrap_align_stretch",
+        .rects = .{
+            .{ 0, 0, 300, 300 },
+            .{ 0, 0, 71.25, 150 },
+            .{ 76.25, 0, 71.25, 150 },
+            .{ 152.5, 0, 71.25, 150 },
+            .{ 228.75, 0, 71.25, 150 },
+            .{ 0, 150, 300, 150 },
         },
     },
     .{

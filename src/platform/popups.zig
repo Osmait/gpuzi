@@ -167,7 +167,7 @@ pub const Popups = struct {
         /// coordinates of the window from its box, so it is clicked where the frame placed it.
         fn on_popup(_: *xdg.Popup, event: xdg.Popup.Event, slot: *Slot) void {
             switch (event) {
-                .configure => {},
+                .configure, .repositioned => {},
                 // Its float is drawn in the window again, until it is asked for somewhere else.
                 .popup_done => {
                     slot.is_dismissed = true;

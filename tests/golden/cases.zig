@@ -28,6 +28,7 @@ pub const all = [_]Case{
     .{ .name = "thousand", .build = thousand },
     .{ .name = "lines", .build = lines },
     .{ .name = "fills", .build = fills },
+    .{ .name = "dashes", .build = dashes },
 };
 
 fn rect(x: f32, y: f32, rect_width: f32, rect_height: f32) scene.Rect {
@@ -233,6 +234,45 @@ fn sides(target: *Scene) error{SceneFull}!void {
         .border_color = white,
         .radius = 9,
     });
+}
+
+/// Borders of dashes, around and on one side, sharp and round, and waves of three thicknesses.
+fn dashes(target: *Scene) error{SceneFull}!void {
+    for (0..3) |index| {
+        const step: f32 = @floatFromInt(index);
+        try target.add_rectangle(.{
+            .bounds = rect(8 + step * 50, 8, 42, 34),
+            .color = if (index == 1) blue else .transparent,
+            .radius = step * 8,
+            .border_width = 1 + step,
+            .border_color = white,
+            .is_dashed = true,
+        });
+    }
+    try target.add_rectangle(.{
+        .bounds = rect(8, 52, 42, 20),
+        .color = .transparent,
+        .sides = .{ .bottom = 2 },
+        .border_color = green,
+        .is_dashed = true,
+    });
+    try target.add_rectangle(.{
+        .bounds = rect(62, 50, 34, 24),
+        .color = with_alpha(red, 128),
+        .corners = .{ .top_left = 12 },
+        .border_width = 2,
+        .border_color = white,
+        .is_dashed = true,
+        .turn = std.math.pi / 6.0,
+    });
+    for ([_]f32{ 0.75, 1, 2 }, 0..) |thickness, index| {
+        const step: f32 = @floatFromInt(index);
+        try target.add_wave(.{
+            .bounds = rect(8, 84 + step * 11, 100 + step * 20, 4 * thickness),
+            .color = red,
+            .thickness = thickness,
+        });
+    }
 }
 
 fn mixed(target: *Scene) error{SceneFull}!void {

@@ -26,21 +26,14 @@ pub const Item = struct {
     base: f32 = 0,
     limits: style.Range = .{},
     margins: f32 = 0,
-    grow: f32 = 0,
-    /// The shrink factor times what there is to shrink, as CSS asks.
+    /// The shrink factor times what there is to shrink, as CSS asks. The factors themselves are in
+    /// the style.
     shrink: f32 = 0,
-    shrink_factor: f32 = 0,
     target: f32 = 0,
     rest: Rest = .{},
 
     fn hypothetical(item: Item) f32 {
         return style.clamp_to(item.limits, item.base);
-    }
-
-    /// The length before applying the limits, when `free` is shared by `weights`.
-    fn wanted(item: Item, grows: bool, free: f32, weights: f32) f32 {
-        const weight = if (grows) item.grow else item.shrink;
-        return if (weights > 0) item.base + free * (weight / weights) else item.base;
     }
 };
 
@@ -95,6 +88,18 @@ pub const Line = struct {
         return !style.fits(line.length(), line.space);
     }
 
+    fn factor_of(line: Line, child: u32, grows: bool) f32 {
+        const kept = &line.tree.style[child];
+        return style.bounded(if (grows) kept.grow else kept.shrink);
+    }
+
+    /// The length before applying the limits, when `free` is shared by `weights`.
+    fn wanted(line: Line, child: u32, grows: bool, free: f32, weights: f32) f32 {
+        const item = &line.items[child];
+        const weight = if (grows) line.factor_of(child, true) else item.shrink;
+        return if (weights > 0) item.base + free * (weight / weights) else item.base;
+    }
+
     /// Writes the `target` of every item.
     pub fn share(line: Line) void {
         const used = line.length();
@@ -105,8 +110,7 @@ pub const Line = struct {
         while (child != none) : (child = line.next(child)) {
             const item = &line.items[child];
             item.target = item.hypothetical();
-            const factor = if (grows) item.grow else item.shrink_factor;
-            item.rest.frozen = still or factor == 0 or
+            item.rest.frozen = still or line.factor_of(child, grows) == 0 or
                 (if (grows) item.base > item.target else item.base < item.target);
             if (!item.rest.frozen) unfrozen += 1;
         }
@@ -130,8 +134,9 @@ pub const Line = struct {
             if (child != line.first) result.free -= line.gap;
             result.free -= item.margins + if (item.rest.frozen) item.target else item.base;
             if (item.rest.frozen) continue;
-            result.factors += if (grows) item.grow else item.shrink_factor;
-            result.weights += if (grows) item.grow else item.shrink;
+            const factor = line.factor_of(child, grows);
+            result.factors += factor;
+            result.weights += if (grows) factor else item.shrink;
         }
         return result;
     }
@@ -150,20 +155,20 @@ pub const Line = struct {
         while (child != none) : (child = line.next(child)) {
             const item = &line.items[child];
             if (item.rest.frozen) continue;
-            const wanted = item.wanted(grows, free, now.weights);
-            item.target = style.clamp_to(item.limits, wanted);
-            violation += item.target - wanted;
+            const wanted_length = line.wanted(child, grows, free, now.weights);
+            item.target = style.clamp_to(item.limits, wanted_length);
+            violation += item.target - wanted_length;
         }
         var count: u32 = 0;
         child = line.first;
         while (child != none) : (child = line.next(child)) {
             const item = &line.items[child];
             if (item.rest.frozen) continue;
-            const wanted = item.wanted(grows, free, now.weights);
+            const wanted_length = line.wanted(child, grows, free, now.weights);
             item.rest.frozen = if (violation > 0)
-                item.target > wanted
+                item.target > wanted_length
             else if (violation < 0)
-                item.target < wanted
+                item.target < wanted_length
             else
                 true;
             if (item.rest.frozen) count += 1;
@@ -177,13 +182,15 @@ test "layout: a line shares again what a limited item could not take" {
         .parent = &.{ 3, 3, 3, none },
         .first_child = &.{ none, none, none, 0 },
         .next_sibling = &.{ 1, 2, none, none },
-        .style = &@as([4]PackedStyle, @splat(.from(&.{}))),
+        .style = &.{
+            .from(&.{ .grow = 1 }), .from(&.{ .grow = 1 }), .from(&.{ .grow = 3 }), .from(&.{}),
+        },
     };
     const free: style.Range = .{ .max = 1000 };
     var items = [_]Item{
-        .{ .base = 0, .grow = 1, .limits = .{ .max = 20 }, .rest = .{ .starts_line = true } },
-        .{ .base = 0, .grow = 1, .limits = free },
-        .{ .base = 0, .grow = 3, .limits = free },
+        .{ .base = 0, .limits = .{ .max = 20 }, .rest = .{ .starts_line = true } },
+        .{ .base = 0, .limits = free },
+        .{ .base = 0, .limits = free },
     };
     const line: Line = .{ .tree = tree, .items = &items, .first = 0, .space = 220, .gap = 10 };
     line.share();

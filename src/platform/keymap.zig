@@ -131,6 +131,22 @@ pub const Keymap = struct {
         return layout.modifiers(0);
     }
 
+    /// Whether the key that keeps the capitals on is on.
+    pub fn has_caps_lock(keymap: *const Keymap) bool {
+        const layout = &(keymap.layout orelse return false);
+        const index = c.xkb_keymap_mod_get_index(layout.keymap, "Lock");
+        return c.xkb_state_mod_index_is_active(layout.state, index, c.XKB_STATE_MODS_LOCKED) > 0;
+    }
+
+    /// Of the layout that writes now, for people. Empty when it has none.
+    pub fn layout_name(keymap: *const Keymap) []const u8 {
+        const layout = &(keymap.layout orelse return "");
+        const effective = c.XKB_STATE_LAYOUT_EFFECTIVE;
+        const index = c.xkb_state_serialize_layout(layout.state, effective);
+        const name = c.xkb_keymap_layout_get_name(layout.keymap, index);
+        return if (name == null) "" else std.mem.span(name);
+    }
+
     /// Forgets a dead key that still waits for its letter.
     pub fn cancel(keymap: *Keymap) void {
         c.xkb_compose_state_reset(keymap.composer orelse return);

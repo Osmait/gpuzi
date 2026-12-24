@@ -40,7 +40,8 @@ pub const Storage = [lines_zig.line_glyphs_max]Letters;
 
 /// The letters of a line from left to right, with the spaces at its end. Those go with the
 /// paragraph (rule L1), and where it goes from right to left they are left of the line.
-pub fn letters_of(line: Line, storage: *Storage) []const Letters {
+pub fn letters_of(line: Line, storage: []Letters) []const Letters {
+    assert(storage.len >= line.count_whole);
     var count: u32 = 0;
     var cursor = line.start;
     var offset = line.offset;

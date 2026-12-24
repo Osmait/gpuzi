@@ -92,6 +92,12 @@ pub const FontFinder = struct {
             c.FcPatternAddInteger(pattern, c.FC_WEIGHT, weight) != 0 and
             c.FcPatternAddInteger(pattern, c.FC_SLANT, slant) != 0;
         if (!is_added) return error.OutOfMemory;
+        // Each one goes after those that are there.
+        for (family.fallbacks) |name| {
+            if (c.FcPatternAddString(pattern, c.FC_FAMILY, name.ptr) == 0) {
+                return error.OutOfMemory;
+            }
+        }
         if (c.FcConfigSubstitute(config, pattern, c.FcMatchPattern) == 0) return error.OutOfMemory;
         // The old one loads all the fonts of the system again to know the languages.
         if (set_defaults) |set| set(config, pattern) else c.FcDefaultSubstitute(pattern);

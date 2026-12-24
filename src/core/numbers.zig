@@ -19,6 +19,11 @@ const text_size_min = 0.1;
 const line_height_max = 100;
 
 pub fn are_right(element: *const Element) bool {
+    return is_right_style(&element.style) and are_right_but_style(element);
+}
+
+/// Of an `Element`, or of one that is kept.
+pub fn are_right_but_style(element: anytype) bool {
     comptime expect_fields(Element, 21);
     if (!is_length(element.radius) or !is_length(element.border_width)) return false;
     if (!is_amount(element.opacity) or !std.math.isFinite(element.turn)) return false;
@@ -36,11 +41,11 @@ pub fn are_right(element: *const Element) bool {
         // The number after the last row is one too, so nobody who adds has to care.
         if (rows.own) |own| _ = std.math.add(i64, own.numbered_from, rows.count) catch return false;
     };
-    return is_right_style(&element.style);
+    return true;
 }
 
 fn is_right_paint(paint: *const Paint) bool {
-    comptime expect_fields(Paint, 9);
+    comptime expect_fields(Paint, 12);
     if (!is_distance(paint.shadow_spread)) return false;
     if (paint.gradient) |gradient| if (!std.math.isFinite(gradient.angle)) return false;
     if (paint.corners) |corners| {
@@ -64,7 +69,7 @@ fn is_right_text(text: Text) bool {
     if (style.size > texts.size_max) return false;
     if (!is_amount(style.line_height) or style.line_height > line_height_max) return false;
     // Where a part is may come from a file too, such as the changes of color of some code.
-    comptime expect_fields(Text.Part, 9);
+    comptime expect_fields(Text.Part, 12);
     var end: u32 = 0;
     for (text.parts) |part| {
         if (part.start < end or part.end <= part.start or part.end > text.bytes.len) return false;
@@ -72,12 +77,15 @@ fn is_right_text(text: Text) bool {
         if (!std.math.isFinite(part.scale)) return false;
         const size = style.size * part.scale;
         if (size < text_size_min or size > texts.size_max) return false;
+        if (!(part.opacity >= 0 and part.opacity <= 1)) return false;
+        comptime expect_fields(Text.Line, 3);
+        if (!is_length(part.under.thickness) or !is_length(part.through.thickness)) return false;
     }
     return true;
 }
 
-fn is_right_style(style: *const layout.Style) bool {
-    comptime expect_fields(layout.Style, 25);
+pub fn is_right_style(style: *const layout.Style) bool {
+    comptime expect_fields(layout.Style, 29);
     const sizes = [_]layout.Length{
         style.width,     style.height,     style.min_width, style.min_height,
         style.max_width, style.max_height, style.basis,
@@ -104,7 +112,9 @@ fn is_right_style(style: *const layout.Style) bool {
     for ([_]f32{ padding.left, padding.top, padding.right, padding.bottom }) |edge| {
         if (edge < 0) return false;
     }
-    if (!is_amount(style.gap) or style.gap > distance_max) return false;
+    for ([_]f32{ style.gap, style.row_gap orelse 0 }) |gap| if (!is_length(gap)) return false;
+    // A box that is a thousand times wider than tall is a line, and its height still has digits.
+    if (style.aspect != 0 and !(style.aspect >= 0.001 and style.aspect <= 1000)) return false;
     for ([_]f32{ style.grow, style.shrink, style.content.width, style.content.height }) |amount| {
         if (!is_amount(amount)) return false;
     }
@@ -155,12 +165,19 @@ test "numbers: each kind of wrong number is found, and the odd ones that are rig
         .{ .style = .{ .margin = .{ .top = 1e30 } } },
         .{ .style = .{ .padding = .{ .right = -1 } } },
         .{ .style = .{ .gap = -1 } },
+        .{ .style = .{ .row_gap = nan } },
+        .{ .style = .{ .aspect = 1e-9 } },
         .{ .style = .{ .shrink = nan } },
         .{ .style = .{ .content = .{ .height = -1 } } },
         .{ .text = .{ .bytes = "abc", .parts = &.{.{ .start = 1, .end = 4 }} } },
         .{ .text = .{ .bytes = "abc", .parts = &.{.{ .start = 1, .end = 1 }} } },
         .{ .text = .{ .bytes = "abc", .parts = &.{.{ .start = 0, .end = 1, .scale = nan }} } },
         .{ .text = .{ .bytes = "abc", .parts = &.{.{ .start = 0, .end = 1, .scale = 0 }} } },
+        .{ .text = .{ .bytes = "abc", .parts = &.{.{ .start = 0, .end = 1, .opacity = nan }} } },
+        .{ .text = .{ .bytes = "abc", .parts = &.{.{ .start = 0, .end = 1, .opacity = 2 }} } },
+        .{ .text = .{ .bytes = "abc", .parts = &.{
+            .{ .start = 0, .end = 1, .under = .{ .thickness = -1 } },
+        } } },
         .{ .text = .{ .bytes = "abc", .parts = &.{
             .{ .start = 0, .end = 2 },
             .{ .start = 1, .end = 3 },

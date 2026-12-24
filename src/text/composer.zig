@@ -8,6 +8,7 @@ const stdx = @import("stdx");
 const fonts_zig = @import("fonts.zig");
 const glyph_store = @import("glyph_store.zig");
 const Bidi = @import("bidi.zig").Bidi;
+const Feature = fonts_zig.Feature;
 const FontFile = fonts_zig.FontFile;
 const FontId = fonts_zig.FontId;
 const Fonts = fonts_zig.Fonts;
@@ -38,6 +39,8 @@ pub const FontSource = struct {
     find: *const fn (context: *anyopaque, wanted: Wanted, previous: ?u32) ?u32,
     /// The bytes have to stay. Null when the file is gone.
     load: *const fn (context: *anyopaque, candidate: u32) ?FontFile,
+    /// What the texts of a family ask of their fonts. Null when none asks for anything.
+    features: ?*const fn (context: *anyopaque, family: u8) []const Feature = null,
 
     pub const Wanted = struct { family: u8, code: u21, is_emoji: bool };
 };
@@ -181,6 +184,11 @@ pub const Composer = struct {
         return composer.families[composer.known_family(family)];
     }
 
+    fn features_of(composer: *const Composer, family: u8) []const Feature {
+        const features = composer.source.features orelse return &.{};
+        return features(composer.source.context, composer.known_family(family));
+    }
+
     fn known_family(composer: *const Composer, family: u8) u8 {
         return if (family < composer.families.len) family else 0;
     }
@@ -296,6 +304,7 @@ pub const Composer = struct {
             .size = bytes.len,
             .direction = .left_to_right,
             .script = "Zyyy".*,
+            .features = composer.features_of(family),
         }).glyph(0);
         return .{
             .name = .{ .index = @intCast(glyph.index), .font = @backingInt(font) },
@@ -387,6 +396,7 @@ pub const Composer = struct {
                 .size = size,
                 .direction = if (is_right_to_left) .right_to_left else .left_to_right,
                 .script = piece.script,
+                .features = composer.features_of(piece.look.family),
             });
             const count = shaped.count();
             if (count == 0) {

@@ -254,7 +254,7 @@ pub const Report = struct {
             report.add("text", if (is_private) "a secret" else report.excerpt(text.bytes));
             report.add_changed(core.Text.Style, &text.style, &.{});
         }
-        report.add_changed(layout.Style, &element.style, &.{});
+        report.add_changed(layout.Style, &element.style.unpack(), &.{});
         report.add_changed(core.Element, element, &.{
             // Said above, or in another way.
             "key", "style", "text", "view", "on_click", "keys", "scroll", "paint", "image",
@@ -276,7 +276,7 @@ pub const Report = struct {
     fn add_changed(
         report: *Report,
         comptime T: type,
-        value: *const T,
+        value: anytype,
         comptime left_out: []const []const u8,
     ) void {
         const usual: T = .{};

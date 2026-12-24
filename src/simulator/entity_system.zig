@@ -8,6 +8,9 @@ const stdx = @import("stdx");
 /// Counts who has been freed, to notice a leak and also freeing twice.
 const Freed = struct { count: u32 = 0, last: u32 = 0 };
 
+/// As the builder keeps an element.
+const KeptElement = @FieldType(std.meta.Child(@FieldType(core.Builder, "described")), "element");
+
 /// A view with data.
 const Note = struct {
     const Context = core.Context(Note);
@@ -633,7 +636,9 @@ pub const EntitySystem = struct {
         const element = try system.describe(record.handle);
         if (!record.live) {
             system.reached(.stale_describe);
-            if (!std.meta.eql(element, core.Element{})) return error.DeadViewDescribed;
+            const is_empty = element.key == 0 and element.on_click == null and
+                element.view == null and element.text == null and element.fill.alpha == 0;
+            if (!is_empty) return error.DeadViewDescribed;
             return 0;
         }
         if (element.key != record.value) return error.DescribedAnother;
@@ -641,7 +646,7 @@ pub const EntitySystem = struct {
         return element.key;
     }
 
-    fn describe(system: *EntitySystem, view: stdx.Handle) !core.Element {
+    fn describe(system: *EntitySystem, view: stdx.Handle) !KeptElement {
         system.builder.clear();
         const source = system.store.source();
         try source.describe(source.context, view, &system.builder);

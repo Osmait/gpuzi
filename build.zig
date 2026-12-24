@@ -491,7 +491,9 @@ fn add_platform_imports(
     target: std.Build.ResolvedTarget,
 ) void {
     if (is_macos(target)) {
-        const names = [_][]const u8{ "AppKit", "CoreText", "QuartzCore", "UserNotifications" };
+        const names = [_][]const u8{
+            "AppKit", "CoreText", "QuartzCore", "Security", "UserNotifications",
+        };
         return add_frameworks(module, &names);
     }
     const scanner = Scanner.create(b, .{});
@@ -511,9 +513,13 @@ fn add_platform_imports(
     scanner.addSystemProtocol("unstable/xdg-foreign/xdg-foreign-unstable-v2.xml");
     scanner.addSystemProtocol("staging/xdg-activation/xdg-activation-v1.xml");
     scanner.addSystemProtocol("unstable/idle-inhibit/idle-inhibit-unstable-v1.xml");
+    const gestures = "unstable/pointer-gestures/pointer-gestures-unstable-v1.xml";
+    scanner.addSystemProtocol(gestures);
+    scanner.addSystemProtocol("unstable/xdg-output/xdg-output-unstable-v1.xml");
+    scanner.addSystemProtocol("staging/xdg-system-bell/xdg-system-bell-v1.xml");
     scanner.generate("wl_compositor", 4);
     scanner.generate("wl_seat", 5);
-    scanner.generate("xdg_wm_base", 2);
+    scanner.generate("xdg_wm_base", 6);
     scanner.generate("wp_viewporter", 1);
     scanner.generate("wp_fractional_scale_manager_v1", 1);
     scanner.generate("zwp_tablet_manager_v2", 1);
@@ -527,6 +533,9 @@ fn add_platform_imports(
     scanner.generate("zxdg_exporter_v2", 1);
     scanner.generate("xdg_activation_v1", 1);
     scanner.generate("zwp_idle_inhibit_manager_v1", 1);
+    scanner.generate("zwp_pointer_gestures_v1", 1);
+    scanner.generate("zxdg_output_manager_v1", 3);
+    scanner.generate("xdg_system_bell_v1", 1);
     const bindings = b.createModule(.{ .root_source_file = scanner.result });
     module.addImport("wayland", bindings);
     module.link_libc = true;

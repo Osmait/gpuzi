@@ -443,6 +443,7 @@ pub const EventQueue = struct {
             .focus_window = state.focus_window,
             .finger_window = state.finger_window,
             .modifiers = state.modifiers,
+            .caps_lock = state.caps_lock,
         };
         queue.push_single(.reset, .{ .input = .{ .reset = .{
             .lost_count = lost_before +| count,
@@ -451,6 +452,7 @@ pub const EventQueue = struct {
             .pointer_window = state.pointer_window,
             .focus_window = state.focus_window,
             .modifiers = state.modifiers,
+            .caps_lock = state.caps_lock,
         } } });
     }
 
@@ -496,7 +498,7 @@ pub const EventQueue = struct {
         return switch (event) {
             .input => |input| switch (input) {
                 .pointer_entered, .pointer_moved, .pointer_left => state.pointer_window,
-                .button_pressed, .button_released, .scrolled => state.pointer_window,
+                .button_pressed, .button_released, .scrolled, .pinched => state.pointer_window,
                 .finger_pressed, .finger_moved => state.finger_window,
                 .finger_released, .finger_cancelled => state.finger_window,
                 .reset => |reset| reset.focus_window,

@@ -133,6 +133,17 @@ pub const Ui = struct {
         return ui.inner.sources.channels.open_pair(channel, framing);
     }
 
+    /// `handler` is told `true` when the computer is about to sleep, and `false` when it woke up.
+    /// To save something before, or to ask a server again after. The computer waits for nobody.
+    pub fn hear_sleep(ui: *Ui, handler: core.HandlerOf(bool)) void {
+        ui.inner.hear_sleep(handler);
+    }
+
+    /// `handler` is told which modifiers are held each time they change, with no key pressed.
+    pub fn hear_modifiers(ui: *Ui, handler: core.HandlerOf(stdx.Modifiers)) void {
+        ui.inner.hear_modifiers(handler);
+    }
+
     /// A window as a screen reader finds it. Null when it is not on the screen, or changed since.
     pub fn reading(ui: *Ui, window: WindowIndex) ?core.Reading {
         return ui.inner.read(window);

@@ -184,6 +184,15 @@ pub fn Context(comptime T: type) type {
             return context.inner.modifiers;
         }
 
+        /// Whether the key that keeps the capitals on is on, while a window of the app has the
+        /// focus. A view that reads it is described again when it changes. For a field with a
+        /// password.
+        pub fn has_caps_lock(context: *const Self) bool {
+            context.inner.window_readers.add(context.inner.live(context.entity.handle) orelse
+                return false);
+            return context.inner.has_caps_lock;
+        }
+
         /// Describes this view again in the next frame, for something that moves (ADR 0039). It is
         /// asked while describing, for as long as it moves.
         pub fn next_frame(context: *const Self) void {
@@ -368,6 +377,50 @@ pub fn Context(comptime T: type) type {
             return store.reduces_motion;
         }
 
+        /// How much larger than usual the person wants the texts of every app, such as 1.25. An app
+        /// multiplies its sizes by it. As with the two above, a view that reads it is described
+        /// again when it changes, and it is 1 where nobody says it.
+        pub fn text_scale(context: *const Self) f32 {
+            return if (context.reads_desktop()) context.inner.text_scale else 1;
+        }
+
+        /// The buttons that the person wants in a title bar and at which side, for an app that
+        /// draws its own.
+        pub fn title_buttons(context: *const Self) stdx.TitleButtons {
+            return if (context.reads_desktop()) context.inner.title_buttons else .{};
+        }
+
+        /// Whether the computer spends as little as it can. What moves for no reason should stop.
+        /// The app says in `Sources.DesktopOptions.hears_power` that it wants to know, as for
+        /// `heat`.
+        pub fn saves_power(context: *const Self) bool {
+            return context.reads_desktop() and context.inner.saves_power;
+        }
+
+        /// How hot the computer is. Only a Mac says it.
+        pub fn heat(context: *const Self) stdx.Heat {
+            return if (context.reads_desktop()) context.inner.heat else .usual;
+        }
+
+        /// The name of what the keyboard writes with, such as "English (US)". Empty until a desktop
+        /// says it.
+        pub fn keyboard_layout(context: *const Self) []const u8 {
+            return if (context.reads_desktop()) context.inner.keyboard_layout.slice() else "";
+        }
+
+        /// One of the screens of the computer, by its number: from zero to `gpuzi.displays_max`.
+        /// Null when there is none with it. One keeps its number for as long as it is there.
+        pub fn display(context: *const Self, number: u8) ?stdx.Display {
+            if (number >= stdx.displays_max or !context.reads_desktop()) return null;
+            return context.inner.displays[number];
+        }
+
+        fn reads_desktop(context: *const Self) bool {
+            const store = context.inner;
+            store.window_readers.add(store.live(context.entity.handle) orelse return false);
+            return true;
+        }
+
         /// Shows the dialog of the desktop to choose files, over the window whose input is being
         /// answered. `handler` runs later with what became of it, and what was chosen is in
         /// `told_paths()`. A window has one dialog at a time: with one open already, nothing
@@ -379,6 +432,55 @@ pub fn Context(comptime T: type) type {
         ) void {
             const desktop = context.desktop_for("dialog of files");
             desktop.choose_files(desktop.context, asked, handler);
+        }
+
+        /// Asks for the password that the desktop keeps for `place`, such as an address. It is in
+        /// `told_secret()` when `handler` hears `done`. One question at a time in the whole app,
+        /// and the person may be asked for a password of the desktop first.
+        pub fn find_secret(
+            context: *Self,
+            place: []const u8,
+            handler: HandlerOf(stdx.SecretAnswer),
+        ) void {
+            context.ask_secret(.{ .kind = .find, .place = place }, handler);
+        }
+
+        /// Keeps a password for `place`, instead of the one that it had. An app with two accounts
+        /// in one place gives each one a place of its own.
+        pub fn keep_secret(
+            context: *Self,
+            place: []const u8,
+            what: stdx.Secret,
+            handler: HandlerOf(stdx.SecretAnswer),
+        ) void {
+            context.ask_secret(.{
+                .kind = .keep,
+                .place = place,
+                .account = what.account,
+                .secret = what.secret,
+            }, handler);
+        }
+
+        pub fn forget_secret(
+            context: *Self,
+            place: []const u8,
+            handler: HandlerOf(stdx.SecretAnswer),
+        ) void {
+            context.ask_secret(.{ .kind = .forget, .place = place }, handler);
+        }
+
+        fn ask_secret(
+            context: *Self,
+            asked: stdx.SecretAsked,
+            handler: HandlerOf(stdx.SecretAnswer),
+        ) void {
+            const desktop = context.desktop_for("secret");
+            desktop.ask_secret(desktop.context, asked, handler);
+        }
+
+        /// What was found, in the function of `find_secret`. It is wiped when that returns.
+        pub fn told_secret(context: *const Self) stdx.Secret {
+            return .parse(context.inner.told);
         }
 
         /// In the browser of the person, or in whatever opens that kind of link.
@@ -676,6 +778,7 @@ pub const PixelsError = error{
 pub const DesktopAccess = struct {
     context: *anyopaque,
     choose_files: *const fn (*anyopaque, stdx.FilesAsked, HandlerOf(stdx.FilesAnswer)) void,
+    ask_secret: *const fn (*anyopaque, stdx.SecretAsked, HandlerOf(stdx.SecretAnswer)) void,
     open_link: *const fn (*anyopaque, []const u8) void,
     open_file: *const fn (*anyopaque, []const u8) void,
     show_in_folder: *const fn (*anyopaque, []const u8) void,
@@ -728,8 +831,8 @@ pub const Store = struct {
     /// The views that asked to be described again in the next frame, because something in them
     /// moves (ADR 0039).
     moving: ViewSet,
-    /// The ones that read `window_state`, `color_scheme` or `reduces_motion` the last time that
-    /// they were described.
+    /// The ones that read `window_state`, `has_caps_lock` or what the person prefers in the whole
+    /// desktop the last time that they were described.
     window_readers: ViewSet,
     /// The ones that read `focus` then.
     focus_readers: ViewSet,
@@ -739,6 +842,12 @@ pub const Store = struct {
     change_count: u64 = 0,
     color_scheme: stdx.ColorScheme = .unknown,
     reduces_motion: bool = false,
+    text_scale: f32 = 1,
+    title_buttons: stdx.TitleButtons = .{},
+    saves_power: bool = false,
+    heat: stdx.Heat = .usual,
+    keyboard_layout: stdx.ShortName = .{},
+    displays: [stdx.displays_max]?stdx.Display = @splat(null),
     /// Null for an app that asks the desktop for nothing.
     desktop: ?DesktopAccess = null,
     focus_wish: ?ElementId = null,
@@ -746,6 +855,7 @@ pub const Store = struct {
     row_move: ?RowMove = null,
     /// Held during the input that is being answered, as the window says.
     modifiers: stdx.Modifiers = .{},
+    has_caps_lock: bool = false,
     /// Of the windows after the first one, in the order asked. Few are asked at once.
     window_wishes: [window_wishes_max]WindowWish = undefined,
     /// What the wishes say of a title, which may be gone when they are looked at.

@@ -10,6 +10,7 @@ const Touch = @import("touch.zig").Touch;
 const now_ns = @import("clock.zig").now_ns;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
+const zwp = wayland.client.zwp;
 
 pub const Seat = struct {
     seat: *wl.Seat,
@@ -21,19 +22,21 @@ pub const Seat = struct {
     touch: Touch,
     keyboard: Keyboard,
 
-    /// In place, because Wayland keeps a pointer to each part. Takes the seat, but not `shapes`,
-    /// which is null in old compositors.
+    /// In place, because Wayland keeps a pointer to each part. Takes the seat, but not `shapes`
+    /// nor `gestures`, which are null in old compositors.
     pub fn init(
         seat: *Seat,
         queue: *EventQueue,
         object: *wl.Seat,
         shapes: ?*wp.CursorShapeManagerV1,
+        gestures: ?*zwp.PointerGesturesV1,
     ) void {
         seat.* = .{
             .seat = object,
             .pointer = .{
                 .queue = queue,
                 .shapes = shapes,
+                .gestures = gestures,
                 .serial = &seat.serial,
                 .held = &seat.held,
             },

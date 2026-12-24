@@ -15,7 +15,7 @@ const sections_zig = @import("sections.zig");
 const texts_zig = @import("texts.zig");
 const tree_zig = @import("tree.zig");
 const Builder = element_zig.Builder;
-const Element = element_zig.Element;
+const Kept = element_zig.Kept;
 const ElementId = @import("keys.zig").ElementId;
 const FramePool = @import("limits.zig").Pool;
 const Full = @import("limits.zig").Full;
@@ -27,6 +27,7 @@ const Refusal = @import("limits.zig").Refusal;
 const Paint = @import("element.zig").Paint;
 const Scroll = @import("scroll.zig").Scroll;
 const goes_along = @import("scroll.zig").goes_along;
+const Axis = @import("scroll.zig").Axis;
 const Source = element_zig.Source;
 const TextMaker = texts_zig.TextMaker;
 const Tree = tree_zig.Tree;
@@ -85,6 +86,8 @@ const Returning = struct { slot: u32, mount: u32 };
 
 pub const Update = struct {
     builder: Builder,
+    /// The last one that `Reading.element` gave.
+    element_read: element_zig.Element = .{},
     items: []Item,
     views: []Described,
     views_count: u32 = 0,
@@ -469,16 +472,17 @@ pub const Update = struct {
                 .grid => builder.grids[item.kind.index].is_right(),
                 .drawing => !builder.drawings[item.kind.index].is_wrong,
             };
-            if (!is_right or !numbers.are_right(&item.element)) {
+            const is_wrong = item.kind.has_wrong_style or !is_right;
+            if (is_wrong or !numbers.are_right_but_style(&item.element)) {
                 update.refusal = .{ .view = view.handle, .cause = .wrong_number };
                 return error.Refused;
             }
             shape_count += @intFromBool(needs_shape(item));
             inner_count += @intFromBool(item.element.view != null);
-            is_tied = is_tied or ties(item.element);
-            check_use(item.element);
+            is_tied = is_tied or ties(&item.element);
+            check_use(&item.element);
             if (item.parent == none) continue;
-            const outer = builder.described[item.parent].element;
+            const outer = &builder.described[item.parent].element;
             if (outer.view == null and outer.text == null) continue;
             @panic("an element that shows a view or a text has other content too");
         }
@@ -658,15 +662,15 @@ pub const Update = struct {
         const elements = update.builder.described[view.first..][0..view.count];
         const items = update.items;
         const root = tree.views[view.slot].root;
-        const root_stays = identity_of(elements[0].element).eql(.of_node(tree, root));
+        const root_stays = identity_of(&elements[0].element).eql(.of_node(tree, root));
         if (!root_stays) return update.leave_out(tree, root);
         update.keep(tree, view.first, root);
-        for (elements[1..], view.first + 1..) |item, index| {
+        for (elements[1..], view.first + 1..) |*item, index| {
             if (items[item.parent].node == none) continue;
-            const node = update.find_child(tree, &items[item.parent], item.element);
+            const node = update.find_child(tree, &items[item.parent], &item.element);
             if (node != none) update.keep(tree, @intCast(index), node);
         }
-        for (elements, items[view.first..][0..view.count]) |element, item| {
+        for (elements, items[view.first..][0..view.count]) |*element, item| {
             if (item.node == none or element.element.view != null) continue;
             var child = tree.nodes.items(.first_child)[item.node];
             while (child != none) : (child = tree.nodes.items(.next_sibling)[child]) {
@@ -683,7 +687,7 @@ pub const Update = struct {
     }
 
     /// The old child of `parent` that `element` continues, or `none`.
-    fn find_child(update: *Update, tree: *const Tree, parent: *Item, element: Element) u32 {
+    fn find_child(update: *Update, tree: *const Tree, parent: *Item, element: *const Kept) u32 {
         const identity = identity_of(element);
         const next = tree.nodes.items(.next_sibling);
         if (identity.is_anonymous()) {
@@ -1027,9 +1031,9 @@ pub const Update = struct {
     fn write_view(update: *Update, tree: *Tree, engine: *layout.Engine, view: Described) void {
         const elements = update.builder.described[view.first..][0..view.count];
         const nodes = tree.nodes;
-        for (elements, view.first..) |described_item, index| {
+        for (elements, view.first..) |*described_item, index| {
             const item = &update.items[index];
-            const element = described_item.element;
+            const element = &described_item.element;
             const is_new = item.node == none;
             if (is_new) {
                 item.node = create_node(tree, view.slot, element, update.epoch);
@@ -1037,7 +1041,7 @@ pub const Update = struct {
                 item.rest.needs_layout = true;
             } else {
                 const before = nodes.items(.style)[item.node];
-                const after: layout.PackedStyle = .from(&element.style);
+                const after = element.style;
                 nodes.items(.style)[item.node] = after;
                 if (!std.meta.eql(before, after)) {
                     item.rest.needs_layout = true;
@@ -1058,8 +1062,9 @@ pub const Update = struct {
                 const slot = tree.drawings.add(drawing, update.builder.words);
                 nodes.items(.drawing)[item.node] = slot;
             }
+            const way: Axis = if (element.style.choices.direction == .row) .across else .down;
             const keeps_start = if (element.scroll) |scroll|
-                goes_along(scroll.axes, if (element.style.direction == .row) .across else .down)
+                goes_along(scroll.axes, way)
             else
                 false;
             engine.keep_start(tree.links(), item.node, keeps_start);
@@ -1080,7 +1085,7 @@ pub const Update = struct {
                 if (mount != none) nodes.items(.first_child)[mount] = item.node;
             }
         }
-        for (elements, update.items[view.first..][0..view.count]) |described_item, *item| {
+        for (elements, update.items[view.first..][0..view.count]) |*described_item, *item| {
             // What shows a view has that view as its child, whoever described it last.
             if (described_item.element.view == null) end_children(tree, item);
         }
@@ -1120,14 +1125,14 @@ pub const Update = struct {
         };
     }
 
-    fn create_node(tree: *Tree, owner: u32, element: Element, made: u64) u32 {
+    fn create_node(tree: *Tree, owner: u32, element: *const Kept, made: u64) u32 {
         const node = tree.node_slots.acquire();
         tree.nodes.set(node, .{
             .parent = none,
             .owner = owner,
             .key = element.key,
             .made = made,
-            .style = .from(&element.style),
+            .style = element.style,
             .look = .from(element),
             .on_click = element.on_click,
         });
@@ -1175,7 +1180,7 @@ pub const Update = struct {
 };
 
 fn needs_shape(described: *const element_zig.Described) bool {
-    const element = described.element;
+    const element = &described.element;
     return Look.from(element).needs_shape(.{
         .has_handler = element.on_click != null,
         .has_view = element.view != null,
@@ -1186,7 +1191,7 @@ fn needs_shape(described: *const element_zig.Described) bool {
 }
 
 /// What the element has would come back with it: where it was, who has the focus, the caret.
-fn ties(element: Element) bool {
+fn ties(element: *const Kept) bool {
     if (element.keys != null or element.scroll != null) return true;
     const text = element.text orelse return false;
     const marks = text.marks orelse return false;
@@ -1194,7 +1199,7 @@ fn ties(element: Element) bool {
 }
 
 /// The focus and the scroll find their element again by its key.
-fn check_use(element: Element) void {
+fn check_use(element: *const Kept) void {
     if (element.scroll != null) {
         if (element.key == 0) @panic("what scrolls has no key");
         const is_outside = element.view == null and element.text == null;
@@ -1240,7 +1245,7 @@ const Identity = struct {
 };
 
 /// A view is an identity by itself: moving it among its siblings does not need a key.
-fn identity_of(element: Element) Identity {
+fn identity_of(element: *const Kept) Identity {
     return .{ .key = element.key, .view = element.view };
 }
 

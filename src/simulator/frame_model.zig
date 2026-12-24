@@ -607,6 +607,10 @@ fn random_style(prng: *stdx.Prng) layout.Style {
     if (extra.chance(25)) style.justify_items = @fromBackingInt(@intCast(extra.below(4)));
     if (extra.chance(15)) style.column = .{ .at = @intCast(extra.below(3)) };
     if (extra.chance(15)) style.row.span = 2;
+    if (extra.chance(10)) style.align_items = .baseline;
+    if (extra.chance(8)) style.reverse = true;
+    if (extra.chance(8)) style.aspect = 0.5 + quarters(&extra, 12);
+    if (extra.chance(8)) style.row_gap = quarters(&extra, 20);
     return style;
 }
 
@@ -752,7 +756,12 @@ pub const Picture = struct {
             .next_sibling = picture.next_sibling,
             .style = picture.style,
             .grids = .{ .slots = picture.grid, .all = &grids },
-            .leaves = .{ .context = picture, .widths = &text_widths, .height = &text_height },
+            .leaves = .{
+                .context = picture,
+                .widths = &text_widths,
+                .height = &text_height,
+                .baseline = &text_baseline,
+            },
         };
     }
 
@@ -764,6 +773,11 @@ pub const Picture = struct {
     fn text_height(context: *const anyopaque, node: u32, width: f32) ?f32 {
         const picture: *const Picture = @ptrCast(@alignCast(context));
         return text_model.height(picture.element[node].text orelse return null, width);
+    }
+
+    fn text_baseline(context: *const anyopaque, node: u32, width: f32) ?f32 {
+        const picture: *const Picture = @ptrCast(@alignCast(context));
+        return text_model.first_baseline(picture.element[node].text orelse return null, width);
     }
 
     /// View after view, not from top to bottom: the numbers mean nothing, only the links do.
@@ -1169,25 +1183,41 @@ pub const Picture = struct {
             const place = text_model.place(text, &lines, index, box);
             if (place.top - reach >= clip[3]) break;
             if (place.top + place.height + reach <= clip[1]) continue;
-            var x = place.x;
-            for (place.first..place.end) |at| {
-                const part = text_model.part_at(text, at);
-                const scale = if (part) |known| known.scale else 1;
-                const color = (if (part) |known| known.color else null) orelse text.style.color;
-                const family = (if (part) |known| known.family else null) orelse text.style.family;
-                picture.add_letter(clip, .{ x, place.baseline }, size * scale, .{
-                    .color = faded(color, opacity),
-                    // The family that PlainText writes as the font, above the glyph.
-                    .name = @as(u32, family) << 24 | text.bytes[at],
-                });
-                x += 0.5 * scale * size;
-            }
+            picture.paint_letters(clip, text, &place, 0, opacity);
             if (place.ellipsis) |left| picture.add_letter(clip, .{ left, place.baseline }, size, .{
                 .color = faded(text.style.color, opacity),
                 .name = @as(u32, text.style.family) << 24 | '~',
             });
+            picture.paint_letters(clip, text, &place, 1, opacity);
         }
         picture.paint_parts(clip, text, &lines, box, opacity, .over);
+    }
+
+    /// The ones before the "…" of a line that is cut in the middle, or the ones after it.
+    fn paint_letters(
+        picture: *Picture,
+        clip: [4]f32,
+        text: core.Text,
+        place: *const text_model.Place,
+        half: u1,
+        opacity: f32,
+    ) void {
+        const size = text.style.size;
+        const seen = place.half(half);
+        var x = seen.x;
+        for (seen.first..seen.end) |at| {
+            const part = text_model.part_at(text, at);
+            const scale = if (part) |known| known.scale else 1;
+            const color = (if (part) |known| known.color else null) orelse text.style.color;
+            const family = (if (part) |known| known.family else null) orelse text.style.family;
+            const strength = if (part) |known| known.opacity else 1;
+            picture.add_letter(clip, .{ x, place.baseline }, size * scale, .{
+                .color = faded(faded(color, strength), opacity),
+                // The family that PlainText writes as the font, above the glyph.
+                .name = @as(u32, family) << 24 | text.bytes[at],
+            });
+            x += 0.5 * scale * size;
+        }
     }
 
     fn add_letter(
@@ -1212,16 +1242,18 @@ pub const Picture = struct {
     /// The letters of a part in one line, from the left edge to the right one.
     fn piece_of(
         text: core.Text,
-        place: text_model.Place,
+        place: *const text_model.Place,
+        half: u1,
         part: *const core.Text.Part,
     ) ?[2]f32 {
-        const first = @max(part.start, place.first);
-        const end = @min(part.end, place.end);
+        const seen = place.half(half);
+        const first = @max(part.start, seen.first);
+        const end = @min(part.end, seen.end);
         if (first >= end) return null;
         const size = text.style.size;
-        const left = text_model.width_between(text, place.first, first);
+        const left = text_model.width_between(text, seen.first, first);
         const width = text_model.width_between(text, first, end);
-        return .{ place.x + left * size, width * size };
+        return .{ seen.x + left * size, width * size };
     }
 
     /// The fills before the letters of the text, and the lines after them.
@@ -1235,9 +1267,10 @@ pub const Picture = struct {
         use: enum { behind, over },
     ) void {
         const measures = core.PlainText.measures;
-        for (text.parts) |*part| for (0..lines.count) |index| {
-            const place = text_model.place(text, lines, index, box);
-            const x, const width = piece_of(text, place, part) orelse continue;
+        for (text.parts) |*part| for (0..2 * lines.count) |index| {
+            const place = text_model.place(text, lines, index / 2, box);
+            const half: u1 = @intCast(index % 2);
+            const x, const width = piece_of(text, &place, half, part) orelse continue;
             const size = text.style.size * part.scale;
             const thick = @max(1, @round(size / 16));
             const y = place.baseline;
@@ -1245,16 +1278,41 @@ pub const Picture = struct {
             if (use == .behind) {
                 const height = (measures.ascent + measures.descent) * size;
                 const top = y - measures.ascent * size;
-                picture.add_plain(clip, .{ x, top, width, height }, part.fill, opacity);
+                const fill = faded(part.fill, part.opacity);
+                picture.add_plain(clip, .{ x, top, width, height }, fill, opacity);
                 continue;
             }
-            const under = @round(y + measures.descent / 2 * size);
-            const through = @round(y - 0.25 * size);
-            const line_color: scene.Color = if (part.is_underlined) color else .transparent;
-            picture.add_plain(clip, .{ x, under, width, thick }, line_color, opacity);
-            const struck_color: scene.Color = if (part.is_struck) color else .transparent;
-            picture.add_plain(clip, .{ x, through, width, thick }, struck_color, opacity);
+            const both = [_]struct { bool, core.Text.Line, f32 }{
+                .{ part.is_underlined, part.under, @round(y + measures.descent / 2 * size) },
+                .{ part.is_struck, part.through, @round(y - 0.25 * size) },
+            };
+            for (both) |each| {
+                const is_there, const line, const at = each;
+                if (!is_there) continue;
+                const tall = if (line.thickness > 0) line.thickness else thick;
+                const ink = faded(line.color orelse color, part.opacity);
+                if (line.is_wavy) {
+                    picture.add_wave(clip, .{ x, at - tall, width, tall * 4 }, ink, opacity);
+                } else picture.add_plain(clip, .{ x, at, width, tall }, ink, opacity);
+            }
         };
+    }
+
+    fn add_wave(
+        picture: *Picture,
+        clip: [4]f32,
+        bounds: [4]f32,
+        color: scene.Color,
+        opacity: f32,
+    ) void {
+        picture.add(clip, 0, .{
+            .bounds = bounds,
+            .clip = undefined,
+            .parameters = .{ 0, 0, 0, bounds[3] / 4 },
+            .color = faded(color, opacity),
+            .border_color = .transparent,
+            .kind = .rectangle,
+        });
     }
 
     /// Nothing when it is transparent.
@@ -1287,9 +1345,10 @@ pub const Picture = struct {
         const lines = text_model.lines_of(text, width);
         for (text.parts) |*part| {
             if (part.on_click == null) continue;
-            for (0..lines.count) |index| {
-                const place = text_model.place(text, &lines, index, box);
-                const x, const wide = piece_of(text, place, part) orelse continue;
+            for (0..2 * lines.count) |index| {
+                const place = text_model.place(text, &lines, index / 2, box);
+                const half: u1 = @intCast(index % 2);
+                const x, const wide = piece_of(text, &place, half, part) orelse continue;
                 const bottom = place.top + place.height;
                 const seen = intersect(clip, .{ x, place.top, x + wide, bottom });
                 picture.add_area(seen, part.on_click, visit.stop);

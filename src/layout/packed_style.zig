@@ -42,40 +42,61 @@ fn PackedCells(comptime count: comptime_int) type {
     };
 }
 
-const Choices = packed struct(u64) {
+const Choices = packed struct(u32) {
     units: u22,
     direction: style_zig.Direction,
     position: style_zig.Position,
+    reverse: bool,
     wrap: bool,
+    wrap_reverse: bool,
+    has_row_gap: bool,
+    margin_auto: style_zig.Sides,
+};
+
+/// Where the items go, across and along.
+const Places = packed struct(u16) {
     has_align_self: bool,
     align_self: style_zig.Align,
     align_items: style_zig.Align,
     align_content: style_zig.AlignContent,
     justify_content: style_zig.Justify,
-    margin_auto: style_zig.Sides,
     justify_items: style_zig.Align,
+};
+
+/// Only inside a grid, but for the last one.
+const Cell = packed struct(u32) {
     column: PackedColumns,
     row: PackedRows,
+    /// `aspect` gave the width from the height.
+    width_followed: bool,
+    _: u9 = 0,
 };
 
 pub const PackedStyle = struct {
     choices: Choices,
-    /// In the order of `from`. Zero for `auto`.
+    cell: Cell,
+    places: Places,
+    /// In the order of `from`. Zero for `auto`, but for the first of the width and the height that
+    /// is `auto`, which has `aspect`: once it is settled, one of them is.
     numbers: [lengths_count]f32,
     padding: style_zig.Edges,
     margin: style_zig.Edges,
     grow: f32,
     shrink: f32,
     gap: f32,
+    row_gap: f32,
     content: style_zig.Size,
 
     comptime {
         // Whoever adds a field to `Style` has to give it a place here.
-        assert(@typeInfo(Style).@"struct".field_names.len == 25);
-        assert(@sizeOf(PackedStyle) == 104);
+        assert(@typeInfo(Style).@"struct".field_names.len == 29);
+        assert(@sizeOf(PackedStyle) == 112);
     }
 
-    pub fn from(style: *const Style) PackedStyle {
+    pub fn from(asked: *const Style) PackedStyle {
+        var settled = asked.*;
+        const width_followed = style_zig.settle_aspect(&settled);
+        const style = &settled;
         const lengths = [lengths_count]Length{
             style.width,     style.height,      style.min_width,    style.min_height,
             style.max_width, style.max_height,  style.basis,        style.inset.left,
@@ -95,21 +116,32 @@ pub const PackedStyle = struct {
                 .points, .percent => |value| number.* = value,
             }
         }
+        if (style.width == .auto) {
+            numbers[0] = style.aspect;
+        } else if (style.height == .auto) numbers[1] = style.aspect;
         return .{
             .choices = .{
                 .units = units,
                 .direction = style.direction,
                 .position = style.position,
+                .reverse = style.reverse,
                 .wrap = style.wrap,
+                .wrap_reverse = style.wrap_reverse,
+                .has_row_gap = style.row_gap != null,
+                .margin_auto = style.margin_auto,
+            },
+            .cell = .{
+                .column = .from(style.column),
+                .row = .from(style.row),
+                .width_followed = width_followed,
+            },
+            .places = .{
                 .has_align_self = style.align_self != null,
                 .align_self = style.align_self orelse .start,
                 .align_items = style.align_items,
                 .align_content = style.align_content,
                 .justify_content = style.justify_content,
-                .margin_auto = style.margin_auto,
                 .justify_items = style.justify_items,
-                .column = .from(style.column),
-                .row = .from(style.row),
             },
             .numbers = numbers,
             .padding = style.padding,
@@ -117,16 +149,19 @@ pub const PackedStyle = struct {
             .grow = style.grow,
             .shrink = style.shrink,
             .gap = style.gap,
+            .row_gap = style.row_gap orelse 0,
             .content = style.content,
         };
     }
 
-    /// Inline, so that whoever wants one field does not pay for the other 24. In a window that
+    /// Inline, so that whoever wants one field does not pay for the other 28. In a window that
     /// changes its size that was a third of the time.
     pub inline fn unpack(kept: *const PackedStyle) Style {
         const choices = kept.choices;
+        const places = kept.places;
         return .{
             .direction = choices.direction,
+            .reverse = choices.reverse,
             .width = kept.length_at(0),
             .height = kept.length_at(1),
             .min_width = kept.length_at(2),
@@ -140,23 +175,35 @@ pub const PackedStyle = struct {
                 .right = kept.length_at(9),
                 .bottom = kept.length_at(10),
             },
+            .aspect = kept.aspect(),
             .grow = kept.grow,
             .shrink = kept.shrink,
             .padding = kept.padding,
             .margin = kept.margin,
             .margin_auto = choices.margin_auto,
             .gap = kept.gap,
+            .row_gap = if (choices.has_row_gap) kept.row_gap else null,
             .wrap = choices.wrap,
-            .justify_content = choices.justify_content,
-            .align_items = choices.align_items,
-            .align_self = if (choices.has_align_self) choices.align_self else null,
-            .align_content = choices.align_content,
-            .justify_items = choices.justify_items,
-            .column = choices.column.unpack(),
-            .row = choices.row.unpack(),
+            .wrap_reverse = choices.wrap_reverse,
+            .justify_content = places.justify_content,
+            .align_items = places.align_items,
+            .align_self = if (places.has_align_self) places.align_self else null,
+            .align_content = places.align_content,
+            .justify_items = places.justify_items,
+            .column = kept.cell.column.unpack(),
+            .row = kept.cell.row.unpack(),
             .position = choices.position,
             .content = kept.content,
         };
+    }
+
+    inline fn aspect(kept: *const PackedStyle) f32 {
+        const units = kept.choices.units;
+        if (units & 0b11 == 0) return kept.numbers[0];
+        if (units & 0b1100 == 0) return kept.numbers[1];
+        if (!kept.cell.width_followed) return 0;
+        // The limits may have changed it. Nobody works out a length with it again.
+        return if (kept.numbers[1] > 0) kept.numbers[0] / kept.numbers[1] else 1;
     }
 
     inline fn length_at(kept: *const PackedStyle, index: u32) Length {
@@ -218,6 +265,7 @@ fn fill(field: anytype) void {
         bool => field.* = true,
         Length => field.* = .{ .percent = 7 },
         ?style_zig.Align => field.* = .center,
+        ?f32 => field.* = 0,
         else => switch (@typeInfo(Field)) {
             .@"enum" => |info| {
                 const first = @field(Field, info.field_names[0]);

@@ -9,6 +9,8 @@ const EventQueue = @import("../event.zig").EventQueue;
 const Handler = @import("desktop.zig").Handler;
 const Id = objc.Id;
 const MacDesktop = @import("desktop.zig").MacDesktop;
+const Room = @import("../secrets.zig").Room;
+const SecretJob = @import("secrets.zig").Job;
 const objc = stdx.objc;
 const read_paths = @import("desktop.zig").read_paths;
 const send = objc.send;
@@ -329,4 +331,75 @@ test "mac desktop: with a script nothing of the system is touched" {
     try expect_equal(null, Asked.panel);
     try expect_equal(before, Asked.link_count);
     try expect_equal(null, desktop.listener);
+}
+
+/// A keychain with one password, which the person may refuse.
+const Kept = struct {
+    var room: Room = .{};
+    var has_one = false;
+
+    fn ask(job: *SecretJob) void {
+        const is_refused = std.mem.eql(u8, job.place[0..job.place_size], "refused");
+        if (is_refused) {
+            job.answer = .refused;
+            return;
+        }
+        job.answer = .done;
+        switch (job.kind) {
+            .keep => {
+                room = job.room;
+                has_one = true;
+            },
+            .find => if (has_one) {
+                job.room = room;
+            } else {
+                job.answer = .nothing;
+            },
+            .forget => has_one = false,
+        }
+    }
+};
+
+/// The keychain answers in another thread, so it takes some turns of the app.
+fn wait_for_secret(case: *Case) !stdx.SecretAnswer {
+    for (0..2000) |_| {
+        const news = case.news() orelse {
+            _ = std.c.usleep(1000);
+            continue;
+        };
+        // What the person prefers may still come.
+        if (news != .secret) continue;
+        const told = stdx.Secret.parse(news.secret.told);
+        if (news.secret.answer == .done and case.desktop.books.secrets.kind == .find) {
+            try expect_text("ana", told.account);
+            try expect_text("a\x00b", told.secret);
+        } else try expect_equal(0, news.secret.told.len);
+        case.desktop.close_secret();
+        return news.secret.answer;
+    }
+    return error.NobodyAnswered;
+}
+
+test "mac desktop: a password is kept, found and forgotten, one question at a time" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    case.desktop.calls.ask_secret = &Kept.ask;
+    const place = "https://example.org";
+    const steps = [_]struct { stdx.SecretAsked, stdx.SecretAnswer }{
+        .{ .{ .kind = .find, .place = place }, .nothing },
+        .{ .{ .kind = .keep, .place = place, .account = "ana", .secret = "a\x00b" }, .done },
+        .{ .{ .kind = .find, .place = place }, .done },
+        .{ .{ .kind = .find, .place = "refused" }, .refused },
+        .{ .{ .kind = .find, .place = "" }, .failed },
+        .{ .{ .kind = .forget, .place = place }, .done },
+        .{ .{ .kind = .find, .place = place }, .nothing },
+    };
+    for (steps) |step| {
+        try expect(case.desktop.ask_secret(step[0]));
+        try expect(!case.desktop.ask_secret(step[0]));
+        try expect_equal(step[1], try wait_for_secret(&case));
+    }
+    // It closes with a question on its way.
+    try expect(case.desktop.ask_secret(steps[0][0]));
 }

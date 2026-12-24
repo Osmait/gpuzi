@@ -387,5 +387,5 @@ test "layout: what the engine keeps of each box has a known size" {
         @sizeOf(std.meta.Child(@FieldType(Engine, "items"))) + @sizeOf(Rect) +
         // `changed` and the five queues.
         6 * @sizeOf(u32);
-    try expectEqual(116, kept);
+    try expectEqual(112, kept);
 }

@@ -7,6 +7,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const Key = @import("../input.zig").Key;
 const KeyText = @import("../input.zig").KeyText;
+const Pinch = @import("../input.zig").Pinch;
 const assert = stdx.assert;
 
 /// The bits of `NSEventModifierFlags`.
@@ -39,6 +40,25 @@ pub const Flags = packed struct(u64) {
         };
     }
 };
+
+/// What an `NSEventPhase` says of a pinch. Null for a finger that is still, and for one that only
+/// may begin it.
+pub fn pinch_of(phase: usize) ?Pinch.What {
+    return switch (phase) {
+        1 << 0 => .begin,
+        1 << 2 => .change,
+        1 << 3 => .end,
+        1 << 4 => .cancel,
+        else => null,
+    };
+}
+
+test "keys: the phases of a pinch" {
+    for ([_]?Pinch.What{ .begin, null, .change, .end, .cancel, null }, 0..) |expected, bit| {
+        try std.testing.expectEqual(expected, pinch_of(@as(usize, 1) << @intCast(bit)));
+    }
+    try std.testing.expectEqual(null, pinch_of(0));
+}
 
 comptime {
     assert(@as(u64, @bitCast(Flags{ .shift = true })) == 1 << 17);

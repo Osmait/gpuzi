@@ -10,10 +10,6 @@ const wl = wayland.client.wl;
 const zwlr = wayland.client.zwlr;
 const assert = stdx.assert;
 
-/// More screens than this are not looked at when one is asked for by its name.
-const outputs_max = 16;
-const name_size_max = 64;
-
 pub const Layer = struct {
     edge: Edge = .top,
     /// In units of the app. Zero reaches from edge to edge. When it does not, the surface is in
@@ -50,50 +46,6 @@ pub const Layer = struct {
             .left = wide or layer.edge == .left,
             .right = wide or layer.edge == .right,
         };
-    }
-};
-
-/// The screens, while one of them is looked for. They are let go once the surface exists.
-pub const Outputs = struct {
-    list: [outputs_max]Output = undefined,
-    count: u32 = 0,
-
-    const Output = struct {
-        proxy: *wl.Output,
-        name: [name_size_max]u8 = undefined,
-        name_size: u32 = 0,
-    };
-
-    /// In place: Wayland keeps a pointer to each one.
-    pub fn add(outputs: *Outputs, registry: *wl.Registry, name: u32) !void {
-        if (outputs.count == outputs_max) return;
-        const output = &outputs.list[outputs.count];
-        output.* = .{ .proxy = try registry.bind(name, wl.Output, 4) };
-        outputs.count += 1;
-        output.proxy.setListener(*Output, on_output, output);
-    }
-
-    pub fn find(outputs: *const Outputs, name: []const u8) ?*wl.Output {
-        for (outputs.list[0..outputs.count]) |*output| {
-            if (std.mem.eql(u8, output.name[0..output.name_size], name)) return output.proxy;
-        }
-        return null;
-    }
-
-    pub fn release_all(outputs: *Outputs) void {
-        for (outputs.list[0..outputs.count]) |output| output.proxy.release();
-        outputs.count = 0;
-    }
-
-    fn on_output(_: *wl.Output, event: wl.Output.Event, output: *Output) void {
-        const name = switch (event) {
-            .name => |value| std.mem.span(value.name),
-            else => return,
-        };
-        // One that is too long is of no screen that can be asked for.
-        if (name.len > name_size_max) return;
-        @memcpy(output.name[0..name.len], name);
-        output.name_size = @intCast(name.len);
     }
 };
 

@@ -7,7 +7,7 @@
 const std = @import("std");
 const scene = @import("scene");
 const stdx = @import("stdx");
-const Element = @import("element.zig").Element;
+const Kept = @import("element.zig").Kept;
 const Origin = stdx.Origin;
 const Reading = @import("reading.zig").Reading;
 const Thing = @import("reading.zig").Thing;
@@ -112,8 +112,8 @@ pub const Inspection = struct {
 
     /// As its view said it, after what its place changed. Null when the view said something else
     /// this time, which only one that looks at the clock or the like does.
-    pub fn element(inspection: *const Inspection, named: Thing) ?*const Element {
-        return inspection.reading.element(named.node);
+    pub fn element(inspection: *const Inspection, named: Thing) ?*const Kept {
+        return inspection.reading.kept(named.node);
     }
 
     pub fn origin(inspection: *const Inspection, named: Thing) Origin {

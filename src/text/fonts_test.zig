@@ -53,6 +53,28 @@ test "fonts: a letter and its accents are one glyph, and kerning moves letters c
     try expect(pair.glyph(0).advance + pair.glyph(1).advance < one + other);
 }
 
+test "fonts: a text turns off what its font does by itself" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const one = case.shape(case.latin, "Latn", "T").glyph(0).advance;
+    const usual = case.shape(case.latin, "Latn", "To").glyph(0).advance;
+    try expect(usual < one);
+    const off = [_]fonts_zig.Feature{
+        .{ .tag = "zzzz".* },
+        .{ .tag = "kern".*, .value = 0 },
+    };
+    const apart = case.fonts.shape(case.latin, .{
+        .text = "To",
+        .offset = 0,
+        .size = 2,
+        .direction = .left_to_right,
+        .script = "Latn".*,
+        .features = &off,
+    });
+    try expect_equal(one, apart.glyph(0).advance);
+}
+
 test "fonts: arabic letters join, and come from left to right" {
     var case: Case = .{};
     try case.init();

@@ -8,9 +8,10 @@ const Clipboard = @import("clipboard.zig").Clipboard;
 const ClipboardMemory = @import("clipboard.zig").ClipboardMemory;
 const Event = @import("event.zig").Event;
 const EventQueue = @import("event.zig").EventQueue;
+const Surroundings = @import("surroundings.zig").Surroundings;
 const Geometry = @import("event.zig").Geometry;
 const Layer = @import("layer.zig").Layer;
-const Outputs = @import("layer.zig").Outputs;
+const Outputs = @import("outputs.zig").Outputs;
 const Patience = @import("sources.zig").Patience;
 const PollList = @import("poll_list.zig").PollList;
 const Popups = @import("popups.zig").Popups;
@@ -47,6 +48,7 @@ pub const WaylandWindow = struct {
     viewporter: ?*wp.Viewporter = null,
     scale_manager: ?*wp.FractionalScaleManagerV1 = null,
     shapes: ?*wp.CursorShapeManagerV1 = null,
+    gestures: ?*zwp.PointerGesturesV1 = null,
     copying: WaylandClipboard.Managers = .{ .copied = null, .selected = null },
     /// Null in a desktop without input methods.
     text_inputs: ?*zwp.TextInputManagerV3 = null,
@@ -65,8 +67,10 @@ pub const WaylandWindow = struct {
     activation: ?*xdg.ActivationV1 = null,
     /// Null in a desktop that cannot be kept awake.
     waking: ?*zwp.IdleInhibitManagerV1 = null,
-    /// Only while the one with the wanted name is looked for.
-    outputs: ?Outputs = null,
+    outputs: Outputs,
+    around: Surroundings = .{},
+    /// Null in a desktop that makes no sound.
+    bell: ?*xdg.SystemBellV1 = null,
     /// One for each window that is open. The first one is the app.
     surfaces: [windows_max]?WindowSurface = @splat(null),
     /// The same, for the pointer and the keyboard, which find their window by its surface.
@@ -105,11 +109,12 @@ pub const WaylandWindow = struct {
     /// In place, because Wayland keeps a pointer to the window. `queue` must outlive it.
     pub fn init(window: *WaylandWindow, queue: *EventQueue, options: Options) !void {
         const display = try wl.Display.connect(null);
-        window.* = .{ .display = display, .queue = queue };
-        errdefer window.deinit();
-        if (options.layer) |layer| if (layer.output != null) {
-            window.outputs = .{};
+        window.* = .{
+            .display = display,
+            .queue = queue,
+            .outputs = .{ .around = &window.around },
         };
+        errdefer window.deinit();
         window.registry = try display.getRegistry();
         window.registry.?.setListener(*WaylandWindow, on_registry, window);
         if (display.roundtrip() != .SUCCESS) return error.ConnectionLost;
@@ -173,6 +178,7 @@ pub const WaylandWindow = struct {
             .size = options.size,
         };
         const surface = &window.surfaces[which.index()].?;
+        created.setListener(*WindowSurface, WindowSurface.on_surface, surface);
         window.wl_surfaces[which.index()] = surface.surface;
         try surface.init(options);
     }
@@ -195,12 +201,13 @@ pub const WaylandWindow = struct {
         window.seat = null;
         window.person = @as(Seat, undefined);
         const person = &window.person.?;
-        person.init(window.queue, seat, window.shapes);
+        person.init(window.queue, seat, window.shapes, window.gestures);
         person.pointer.popups = &window.surfaces[0].?.popups;
         person.pointer.windows = &window.wl_surfaces;
         person.touch.popups = person.pointer.popups;
         person.touch.windows = &window.wl_surfaces;
         person.keyboard.windows = &window.wl_surfaces;
+        person.keyboard.around = &window.around;
         if (window.text_inputs) |manager| {
             const object = try manager.getTextInput(seat);
             window.method = .{ .queue = window.queue, .object = object };
@@ -238,7 +245,9 @@ pub const WaylandWindow = struct {
         if (window.copying.selected) |manager| manager.destroy();
         if (window.text_inputs) |manager| manager.destroy();
         if (window.shapes) |shapes| shapes.destroy();
-        if (window.outputs) |*outputs| outputs.release_all();
+        if (window.gestures) |gestures| gestures.destroy();
+        window.outputs.deinit();
+        if (window.bell) |bell| bell.destroy();
         if (window.scale_manager) |manager| manager.destroy();
         if (window.viewporter) |viewporter| viewporter.destroy();
         if (window.layer_shell) |shell| shell.destroy();
@@ -284,6 +293,7 @@ pub const WaylandWindow = struct {
     /// Returns once something arrives from anywhere, or when the patience ends.
     pub fn wait(window: *WaylandWindow, patience: Patience) !void {
         const display = window.display;
+        window.around.deliver(now_ns(), window.queue);
         // Ends because each turn empties what is already here.
         while (!display.prepareRead()) {
             if (display.dispatchPending() != .SUCCESS) return error.ConnectionLost;
@@ -295,7 +305,9 @@ pub const WaylandWindow = struct {
         // What does not fit now leaves with the next call, which comes as soon as there is room.
         if (display.flush() == .AGAIN) _ = list.add(display.getFd(), .write);
         window.prepare_wait(&list);
-        list.wait(patience.prepare_wait(&list, window.queue));
+        const timeout_ms = patience.prepare_wait(&list, window.queue);
+        // What the surroundings had to tell is in the queue already.
+        list.wait(if (window.queue.count > 0) 0 else timeout_ms);
         if (list.is_ready(place)) {
             if (display.readEvents() != .SUCCESS) return error.ConnectionLost;
         } else {
@@ -306,6 +318,7 @@ pub const WaylandWindow = struct {
         if (display.dispatchPending() != .SUCCESS) return error.ConnectionLost;
         try window.check_memory();
         if (window.person) |*person| person.keyboard.after_wait();
+        window.around.deliver(now_ns(), window.queue);
         try patience.after_wait(&list, window.queue);
     }
 
@@ -383,9 +396,13 @@ pub const WaylandWindow = struct {
             return;
         }
         if (command == .stay_awake) return surface.stay_awake(command.stay_awake);
+        if (command == .ring_bell) {
+            if (window.bell) |bell| bell.ring(surface.surface);
+            return;
+        }
         const toplevel = surface.toplevel orelse return;
         switch (command) {
-            .close, .take_drop, .stay_awake => unreachable,
+            .close, .take_drop, .stay_awake, .ring_bell => unreachable,
             .title => |title| toplevel.setTitle(title),
             .size_min => |size| {
                 // A dialog has the size that it opened with.
@@ -436,16 +453,19 @@ pub const WaylandWindow = struct {
     fn on_registry(registry: *wl.Registry, event: wl.Registry.Event, window: *WaylandWindow) void {
         const global = switch (event) {
             .global => |global| global,
-            .global_remove => return,
+            .global_remove => |gone| return window.outputs.remove(gone.name),
         };
         window.bind_global(registry, global, wl.Compositor, 4, &window.compositor);
         window.bind_global(registry, global, wl.Seat, 5, &window.seat);
-        // The second version says which edges are against something.
+        // The second version says which edges are against something, and the sixth whether
+        // anybody sees the window.
+        window.bind_global(registry, global, xdg.WmBase, 6, &window.wm_base);
         window.bind_global(registry, global, xdg.WmBase, 2, &window.wm_base);
         window.bind_global(registry, global, xdg.WmBase, 1, &window.wm_base);
         window.bind_global(registry, global, wp.Viewporter, 1, &window.viewporter);
         window.bind_global(registry, global, wp.FractionalScaleManagerV1, 1, &window.scale_manager);
         window.bind_global(registry, global, wp.CursorShapeManagerV1, 1, &window.shapes);
+        window.bind_global(registry, global, zwp.PointerGesturesV1, 1, &window.gestures);
         const copying = &window.copying;
         window.bind_global(registry, global, wl.DataDeviceManager, 3, &copying.copied);
         const Selected = zwp.PrimarySelectionDeviceManagerV1;
@@ -457,12 +477,25 @@ pub const WaylandWindow = struct {
         window.bind_global(registry, global, zxdg.ExporterV2, 1, &window.exporter);
         window.bind_global(registry, global, xdg.ActivationV1, 1, &window.activation);
         window.bind_global(registry, global, zwp.IdleInhibitManagerV1, 1, &window.waking);
-        const outputs = if (window.outputs) |*some| some else return;
-        if (global.version < 4) return;
-        if (std.mem.orderZ(u8, global.interface, wl.Output.interface.name) != .eq) return;
-        outputs.add(registry, global.name) catch {
+        window.bind_global(registry, global, xdg.SystemBellV1, 1, &window.bell);
+        window.bind_outputs(registry, global) catch {
             window.out_of_memory = true;
         };
+    }
+
+    /// The only globals that there are several of, and that come and go.
+    fn bind_outputs(window: *WaylandWindow, registry: *wl.Registry, global: anytype) !void {
+        const outputs = &window.outputs;
+        const Manager = zxdg.OutputManagerV1;
+        // The first two versions say themselves when they are done, which nobody hears here.
+        if (outputs.manager == null and global.version >= 3 and
+            std.mem.orderZ(u8, global.interface, Manager.interface.name) == .eq)
+        {
+            return outputs.add_manager(try registry.bind(global.name, Manager, 3));
+        }
+        if (global.version < 4) return;
+        if (std.mem.orderZ(u8, global.interface, wl.Output.interface.name) != .eq) return;
+        try outputs.add(registry, global.name);
     }
 
     fn bind_global(
@@ -599,15 +632,13 @@ const WindowSurface = struct {
         if (layer.output) |wanted| {
             // Their names arrive after being asked for.
             if (owner.display.roundtrip() != .SUCCESS) return error.ConnectionLost;
-            output = owner.outputs.?.find(wanted) orelse return error.OutputMissing;
+            output = owner.outputs.find(wanted) orelse return error.OutputMissing;
         }
         surface.layer_surface = try create_layer_surface(shell, surface.surface, output, .{
             .layer = layer,
             .name = name,
         });
         surface.layer_surface.?.setListener(*WindowSurface, on_layer_surface, surface);
-        if (owner.outputs) |*outputs| outputs.release_all();
-        owner.outputs = null;
     }
 
     /// The inside goes before the outside.
@@ -701,6 +732,22 @@ const WindowSurface = struct {
         }
     }
 
+    /// It may be in several screens at the same time. The one that it came to last counts, until it
+    /// leaves that one.
+    fn on_surface(_: *wl.Surface, event: wl.Surface.Event, surface: *WindowSurface) void {
+        const outputs = &surface.owner.outputs;
+        switch (event) {
+            .enter => |entered| surface.state.display = outputs.index_of(entered.output),
+            .leave => |left| {
+                const index = outputs.index_of(left.output);
+                if (index != surface.state.display) return;
+                surface.state.display = null;
+            },
+        }
+        // Before the first configuration there is no size to tell.
+        if (surface.told != null) _ = surface.tell_geometry();
+    }
+
     fn on_xdg_surface(_: *xdg.Surface, event: xdg.Surface.Event, surface: *WindowSurface) void {
         switch (event) {
             .configure => |configure| surface.configured(configure.serial),
@@ -743,10 +790,12 @@ const WindowSurface = struct {
                 const was_large = state.is_maximized or state.is_full_screen;
                 state.is_maximized = false;
                 state.is_full_screen = false;
+                state.is_hidden = false;
                 var tiled_edges: u32 = 0;
                 for (configure.states.slice(xdg.Toplevel.State)) |each| switch (each) {
                     .maximized => state.is_maximized = true,
                     .fullscreen => state.is_full_screen = true,
+                    .suspended => state.is_hidden = true,
                     .tiled_left, .tiled_right, .tiled_top, .tiled_bottom => tiled_edges += 1,
                     else => {},
                 };
@@ -759,6 +808,8 @@ const WindowSurface = struct {
                 if (!is_large) surface.size_free = surface.size;
             },
             .close => surface.mark_closed(),
+            // The app chooses its own size, and shows what it wants of a title bar.
+            .configure_bounds, .wm_capabilities => {},
         }
     }
 
