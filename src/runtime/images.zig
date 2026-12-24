@@ -219,8 +219,8 @@ pub const Images = struct {
     }
 
     /// Enough for any file that fits, of any kind. Rows of a PNG of 16 bits are twice their pixels.
-    /// A progressive JPEG with all of its colors takes nine bytes for each pixel, of blocks that
-    /// may go out of the picture. A WebP takes less, and some room for its codes.
+    /// A progressive JPEG in four inks takes eight bytes for each pixel, of blocks that may go out
+    /// of the picture, and a little more. A WebP takes less, and some room for its codes.
     fn room_size_max(limits: Limits) usize {
         if (limits.count_max == 0) return 0;
         const rows_max: usize = png.side_max * 7;

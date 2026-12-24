@@ -234,17 +234,27 @@ fn color_of(header: *const Header, has_jfif: bool, adobe: ?u8) Color {
     };
 }
 
-/// What `decode` needs besides the place of the pixels: how much of each color there is, and in a
-/// progressive file all that was read of each block, because every scan adds something to it.
+/// What `decode` needs besides the place of the pixels: how much of each color there is. In a
+/// progressive file it is all that was read of each block, because every scan adds something to it,
+/// and the colors take its place at the end.
 pub fn room_size(header: *const Header, reduction: Reduction) usize {
     var size: usize = @alignOf(i16);
     for (header.components[0..header.count]) |*component| {
         const blocks = @as(usize, component.columns_all) * component.rows_all;
         const side = header.side_of(component, reduction);
-        size += blocks * side * side;
-        if (header.is_progressive) size += blocks * 64 * @sizeOf(i16);
+        size += if (header.is_progressive)
+            lead_size(component) + blocks * 64 * @sizeOf(i16)
+        else
+            blocks * side * side;
     }
     return size;
+}
+
+/// How far what was read of the blocks is after the start of the plane that takes its place. The
+/// blocks go one row after another, and one of them is at most 64 pixels and always 128 bytes. So
+/// with a row of pixels before them, none is written over before it was used.
+fn lead_size(component: *const Component) usize {
+    return @as(usize, component.columns_all) * 64;
 }
 
 /// `room` holds at least `room_size`.
@@ -306,23 +316,22 @@ const Decoder = struct {
         const start = std.mem.alignPointerOffset(room.ptr, @alignOf(i16)).?;
         var rest = room[start..];
         for (0..header.count) |index| {
-            const component = header.components[index];
-            const blocks = @as(usize, component.columns_all) * component.rows_all;
-            if (header.is_progressive) {
-                const size = blocks * 64 * @sizeOf(i16);
-                const words: []align(@alignOf(i16)) u8 = @alignCast(rest[0..size]);
-                decoder.coefficients[index] = std.mem.bytesAsSlice(i16, words);
-                @memset(decoder.coefficients[index], 0);
-                rest = rest[size..];
-            }
-        }
-        for (0..header.count) |index| {
             const component = &header.components[index];
             const blocks = @as(usize, component.columns_all) * component.rows_all;
             const side = header.side_of(component, decoder.reduction);
             const size = blocks * side * side;
             decoder.visits_left += blocks * visits_max;
             decoder.planes[index] = rest[0..size];
+            if (header.is_progressive) {
+                assert(side <= 8);
+                const words_size = blocks * 64 * @sizeOf(i16);
+                const after = rest[lead_size(component)..];
+                const words: []align(@alignOf(i16)) u8 = @alignCast(after[0..words_size]);
+                decoder.coefficients[index] = std.mem.bytesAsSlice(i16, words);
+                @memset(decoder.coefficients[index], 0);
+                rest = after[words_size..];
+                continue;
+            }
             // One that no scan brings is in the middle: no color.
             @memset(decoder.planes[index], 128);
             rest = rest[size..];
@@ -648,6 +657,7 @@ const Decoder = struct {
         transform.inverse(block, table, target, stride, side);
     }
 
+    /// Each plane takes the place of its blocks: see `lead_size`.
     fn transform_all(decoder: *Decoder) Error!void {
         for (0..decoder.header.count) |member| {
             const component = decoder.header.components[member];

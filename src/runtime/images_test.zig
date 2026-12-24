@@ -501,6 +501,43 @@ test "images: a large one that moves is seen whole, and leaves room for what com
     try std.testing.expect(changes_count >= 8);
 }
 
+/// One of 1000 by 1000 for a printer, in four inks. There is nothing in its blocks, which takes one
+/// bit for the average of each one, and one more for its end when it is not progressive.
+fn inks(comptime is_progressive: bool) [16_000]u8 {
+    const ones: [64]u8 = @splat(1);
+    const zeros: [15]u8 = @splat(0);
+    const frame = "\x00\x14\x08\x03\xe8\x03\xe8\x04" ++
+        "\x01\x11\x00" ++ "\x02\x11\x00" ++ "\x03\x11\x00" ++ "\x04\x11\x00";
+    const start = "\xff\xd8" ++ "\xff\xdb\x00\x43\x00" ++ ones ++
+        (if (is_progressive) "\xff\xc2" else "\xff\xc0") ++ frame ++
+        "\xff\xc4\x00\x14\x00\x01" ++ zeros ++ "\x00" ++
+        "\xff\xc4\x00\x14\x10\x01" ++ zeros ++ "\x00" ++
+        "\xff\xda\x00\x0e\x04" ++ "\x01\x00\x02\x00\x03\x00\x04\x00" ++
+        (if (is_progressive) "\x00\x00\x00" else "\x00\x3f\x00");
+    var file: [16_000]u8 = @splat(0);
+    file[0..start.len].* = start.*;
+    file[file.len - 2 ..].* = "\xff\xd9".*;
+    return file;
+}
+
+test "images: a progressive photo in four inks loads where one that is not does" {
+    const allocator = std.testing.allocator;
+    for ([_][16_000]u8{ inks(false), inks(true) }) |file| {
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Picture, 1)},
+            .fonts = null,
+            .images = .{
+                .count_max = 1,
+                .pixels_bytes_max = 4_000_000,
+                .file_bytes_max = 131_072,
+            },
+        });
+        defer ui.deinit(allocator);
+        const image = try ui.images.load(&file);
+        try expect_equal([2]u32{ 1_000, 1_000 }, ui.images.size_of(image).?);
+    }
+}
+
 test "images: a damaged photo is refused, and leaves the room as it was" {
     const allocator = std.testing.allocator;
     var ui: Ui = try .init(allocator, .{
