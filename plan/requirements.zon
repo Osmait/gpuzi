@@ -483,6 +483,23 @@
         } } },
         // The interface is made ready for other systems (ADR 0081).
         .{ .id = "V5", .verification = .{ .recorded = .{ .phase = 12, .adr = "0082" } } },
+        // What GPUI 0.3.0 has and gpuzi does not (ADR 0122).
+        .{ .id = "W1", .verification = .{ .pending = .{ .phase = 12, .checks = .{
+            "simulation.shortcuts.read_as_written",
+        } } } },
+        .{ .id = "W2", .verification = .{ .pending = .{ .phase = 12, .checks = .{
+            "faults.windows_of_any_kind",
+        } } } },
+        .{ .id = "W3", .verification = .{ .pending = .{ .phase = 12, .checks = .{
+            "images.other_kinds",
+        } } } },
+        .{ .id = "W4", .verification = .{ .pending = .{ .phase = 12, .checks = .{
+            "golden.patterns",
+            "simulation.springs.ends_in_its_place",
+        } } } },
+        .{ .id = "W5", .verification = .{ .pending = .{ .phase = 12, .checks = .{
+            "faults.details_of_a_window",
+        } } } },
 
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },

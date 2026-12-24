@@ -499,6 +499,30 @@ And before the API is stable (ADR 0081):
 - **An interface for other systems [V5].** What is only of Linux has a place of its own in the API, so that
   Windows and macOS can come after 1.0 without breaking an app.
 
+And what an app with GPUI 0.3.0 can do and one with gpuzi cannot, on Linux and on a Mac (ADR 0122):
+
+- **Shortcuts of the person [W1].** An app reads them from a text while it runs, says what is wrong with them,
+  and changes the ones that it has. Its menus show the new ones.
+- **Windows of any kind [W2].** Up to 16 in one app. Any of them may be a part of the desktop, as a bar is, and
+  change its place while it is open. An app may give a window another size, and let the clicks go through it.
+- **More kinds of images [W3].** BMP, TIFF, ICO and PNM, with readers of our own.
+- **Springs, patterns and pictures that move [W4].** A transition may end as a spring does, a fill may be of
+  stripes or squares, and an image may be drawn larger, smaller or beside its place without another layout.
+- **Details of a window [W5].** It has its own icon, and it draws less often while nobody writes in it or the
+  computer saves power, if the app wants so.
+
+### After 1.0
+
+They have no code because nothing waits for them (ADR 0122):
+
+- **Windows and X11** (ADR 0081), and macOS as a system that 1.0 promises.
+- **Seeing the screen of others.** On Linux it needs PipeWire, which is a new dependency.
+- **Colors of P3**, which need another format from the atlas to the screen.
+- **What only a Mac has:** video straight from the GPU, views of AppKit inside of a window, and how hard a
+  trackpad is pressed.
+- **Choosing the screen of a normal window**, where the system lets an app do it, and changing whether a
+  window lets the desktop through while it is open.
+
 ## 8. Open source project
 
 - **License: Apache 2.0**, like GPUI and TigerBeetle [R1].
