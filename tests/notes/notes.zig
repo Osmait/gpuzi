@@ -137,8 +137,9 @@ fn mouse_only(gpa: std.mem.Allocator) !void {
     const area = s.area.view();
     const id: gpuzi.ElementId = .{ .view = area, .key = gpuzi.TextArea.key };
     const bounds = stage.ui.inner.frame_of(0).bounds(id).?;
-    // In the second line, under a heading that is 36 points tall.
-    const word: [2]f32 = .{ bounds.x + 12, bounds.y + 36 + 11 };
+    // In the second line, under a heading that is 36 points tall. Around the text there are 28
+    // points at each side and 20 above it.
+    const word: [2]f32 = .{ bounds.x + 28 + 12, bounds.y + 20 + 36 + 11 };
     try stage.click_at(word, 2);
     try expect(std.mem.eql(u8, stage.read(s.area).data.editor.selected(), "one"), "a word");
     try stage.click(button_of(&stage, .italic), gpuzi.controls_key);

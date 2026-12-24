@@ -480,6 +480,33 @@ fn Writable(comptime has_lines: bool) type {
             };
         }
 
+        /// What takes the focus and hears the mouse, without the text yet.
+        fn box_of_text(field: *const Self, border: ?scene.Color) core.Element {
+            const box = &field.data.options.box;
+            // It covers all of the area, also the space around the text, so that a press there or
+            // below the last line is in it. The area keeps that space around the caret too.
+            const around = box.style.padding;
+            if (has_lines) return .{
+                .key = key,
+                .style = .{
+                    .grow = 1,
+                    .shrink = 0,
+                    .padding = around,
+                    .margin = .{
+                        .left = -around.left,
+                        .top = -around.top,
+                        .right = -around.right,
+                        .bottom = -around.bottom,
+                    },
+                },
+            };
+            var element = box.*;
+            element.key = key;
+            element.clips = true;
+            element.border_color = border orelse element.border_color;
+            return element;
+        }
+
         pub fn describe(
             field: *const Self,
             context: *const Context,
@@ -498,13 +525,7 @@ fn Writable(comptime has_lines: bool) type {
             else
                 field.marks_of_written(is_focused);
             const border = if (is_focused) options.border_focused else null;
-            var element: core.Element = if (has_lines) .{
-                // At least as tall as the box, so that a press below the last line is in it.
-                .style = .{ .min_height = .{ .percent = 100 } },
-            } else options.box;
-            element.key = key;
-            element.clips = !has_lines;
-            if (!has_lines) element.border_color = border orelse element.border_color;
+            var element = field.box_of_text(border);
             element.text = .{
                 .bytes = if (joined) |some|
                     some.bytes
@@ -522,7 +543,7 @@ fn Writable(comptime has_lines: bool) type {
             // text does not measure. The area keeps room for it, so that it can be scrolled to.
             const shown = element.text.?.bytes;
             if (has_lines and shown.len > 0 and shown[shown.len - 1] == '\n') {
-                element.style.padding.bottom = options.text.size * options.text.line_height;
+                element.style.padding.bottom += options.text.size * options.text.line_height;
             }
             element.keys = &.{
                 .takes_focus = true,

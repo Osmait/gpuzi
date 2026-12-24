@@ -354,3 +354,45 @@ test "area: undoing goes line by line" {
         try expect_text(expected, case.editor().bytes());
     }
 }
+
+test "area: a press in the space around the text puts the caret, and a selection starts there" {
+    var case: Case = try .init();
+    defer case.deinit();
+    {
+        var lease = case.ui.store.lease(case.area).?;
+        defer lease.release();
+        lease.value.data.options.box.style = .{
+            .width = .{ .points = 66 },
+            .height = .{ .points = 46 },
+            .padding = .all(8),
+        };
+    }
+    try case.type_text("abcd\nef");
+    const press: platform.Input = .{ .button_pressed = .left };
+    const release: platform.Input = .{ .button_released = .left };
+    // To the left of each row, above the first one, to the right of it and below the last one.
+    for ([_]struct { f32, f32, u32 }{
+        .{ 4, 12, 0 }, .{ 4, 22, 5 }, .{ 19, 3, 2 }, .{ 62, 12, 4 }, .{ 62, 43, 7 },
+    }) |place| {
+        const x, const y, const offset = place;
+        case.ui.frame_of(0).focus.current = null;
+        try case.run(&.{ .{ .pointer_entered = .{ .x = x, .y = y } }, press, release });
+        const id: core.ElementId = .{ .view = case.area.handle, .key = TextArea.key };
+        try expect_equal(id, case.ui.frame_of(0).focus.current);
+        try expect_equal(offset, case.editor().cursor);
+    }
+    try case.run(&.{
+        .{ .pointer_entered = .{ .x = 3, .y = 12 } },
+        press,
+        .{ .pointer_moved = .{ .x = 18, .y = 12 } },
+        release,
+    });
+    try expect_text("ab", case.editor().selected());
+    // The text is where it was, inside of that space.
+    try expect_equal([2]f32{ 18, 8 }, try case.caret());
+    // It scrolls as far as it did, with the same space around the caret.
+    try case.type_text("\n1\n2\n3\n4\n5\n6");
+    try expect_equal(40, case.scrolled());
+    try case.run(&.{text_start});
+    try expect_equal(0, case.scrolled());
+}
