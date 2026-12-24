@@ -1919,6 +1919,15 @@
         .failure = "error: AskedRowUnseen",
     },
     .{
+        .name = "sections_that_stay_break_their_words_as_before",
+        .layer = "core",
+        .file = "texts.zig",
+        .find = "if (broke_words != breaks_words) texts.measure_again(slot) else texts.add_up_widths(slot);",
+        .replace = "_ = broke_words;\n        texts.add_up_widths(slot);",
+        .system = "sections",
+        .failure = "error: PaintsAnotherCount",
+    },
+    .{
         .name = "element_brought_only_when_it_has_rows",
         .layer = "core",
         .file = "frame.zig",

@@ -414,6 +414,7 @@ pub const Texts = struct {
         const slot = texts.slots.acquire();
         texts.entries[slot].sections = .{};
         texts.entries[slot].gap = none;
+        texts.entries[slot].marks = marks_of(new.written);
         texts.fill(slot, new);
         return slot;
     }
@@ -448,6 +449,7 @@ pub const Texts = struct {
     pub fn fill(texts: *Texts, slot: u32, new: New) void {
         const written = new.written;
         const breaks_words = marks_of(written).breaks_words;
+        const broke_words = texts.entries[slot].marks.breaks_words;
         var sections = texts.entries[slot].sections;
         var before = texts.entries[slot].gap;
         for (new.sections) |*section| {
@@ -469,7 +471,8 @@ pub const Texts = struct {
             .measures = new.measures,
             .ellipsis = new.ellipsis,
         };
-        texts.add_up_widths(slot);
+        // The sections that stay were measured with the words as they were cut then.
+        if (broke_words != breaks_words) texts.measure_again(slot) else texts.add_up_widths(slot);
         texts.write_parts(slot, written.parts);
     }
 

@@ -326,7 +326,8 @@ pub const SectionsSystem = struct {
                 .end = @min(@max(ends[0], ends[1]), content.size),
                 .color = .{ .red = 4, .green = 0, .blue = 0 },
             },
-            .breaks_words = system.style.alignment == .center,
+            // It goes with the style, and with how long the text is, so that both change at once.
+            .breaks_words = (system.style.alignment == .center) != (content.size % 4 == 3),
         };
         try builder.open(.{
             .key = 1,

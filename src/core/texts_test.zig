@@ -433,6 +433,38 @@ test "texts: a word that is too wide goes on in the next line, only if it is ask
     try expect(window.frame.scene.items().len < 8);
 }
 
+test "texts: words may be broken from the frame that also changes the text, in all of it" {
+    const texts = [_][]const u8{
+        "abcdefgh\nabcdefgh\nabcdefgh",
+        "abcdefgh\nabcdefgh\nabcdefghi",
+        "abcdefgh\nxabcdefgh\nabcdefgh",
+    };
+    for (texts) |after| for ([_]bool{ false, true }) |breaks| {
+        // One window comes from the other text and the other way to cut, and the other does not.
+        var sizes: [2][2]f32 = undefined;
+        for (&sizes, [_]bool{ true, false }) |*size, had_another| {
+            var window: Window = .{};
+            try window.init(20);
+            defer window.deinit();
+            window.frame.tree.texts.section_size_min = 4;
+            var element = written(texts[0]);
+            element.key = 1;
+            element.style.align_self = .start;
+            var marks: Text.Marks = .{ .breaks_words = !breaks };
+            element.text.?.marks = &marks;
+            if (had_another) try expect_equal(null, window.build(&.{element}));
+            element.text.?.bytes = after;
+            marks.breaks_words = breaks;
+            try expect_equal(null, window.build(&.{element}));
+            const entry = &window.frame.tree.texts.entries[0];
+            try expect(entry.sections.first != entry.sections.last);
+            const box = window.frame.bounds(.{ .view = Window.view, .key = 1 }).?;
+            size.* = .{ box.width, box.height };
+        }
+        try expect_equal(sizes[1], sizes[0]);
+    };
+}
+
 test "texts: what is selected has a box behind its letters" {
     var window: Window = .{};
     try window.init(40);
