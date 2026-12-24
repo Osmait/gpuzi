@@ -412,3 +412,53 @@ test "composer: a text with many lines does not ask for the space of each one" {
     try expect_equal(300, case.compose(&bytes).len);
     try expect_equal(asked, case.composer.fonts.pieces_count);
 }
+
+test "composer: a word that is cut at a soft hyphen shows a hyphen, and only there" {
+    var case: Case = .{};
+    try case.init();
+    defer case.deinit();
+    const hyphen = case.compose("-")[0];
+    const Stored = struct {
+        store: glyph_store.GlyphStore,
+        chain: glyph_store.Chain,
+
+        fn init(glyphs: []const Glyph) !@This() {
+            var store: glyph_store.GlyphStore = try .init(std.testing.allocator, 64);
+            return .{ .store = store, .chain = store.add(glyphs) };
+        }
+
+        fn width(stored: *@This()) f32 {
+            defer stored.store.deinit(std.testing.allocator);
+            return lines_zig.widths(stored.store.cursor(stored.chain), false).max;
+        }
+    };
+    var plain: Stored = try .init(case.compose("Donaudampfschiff"));
+    const width_plain = plain.width();
+    var start: Stored = try .init(case.compose("Donaudampf"));
+    const width_start = start.width();
+
+    var stored: Stored = try .init(case.compose("Donau\u{ad}dampf\u{ad}schiff"));
+    const cursor = stored.store.cursor(stored.chain);
+    var lines: lines_zig.Lines = .init(cursor, 4);
+    var count: u32 = 0;
+    while (lines.next()) |line| : (count += 1) {
+        const glyphs = lines_zig.visual(line, &case.line);
+        const last = glyphs[glyphs.len - 1];
+        try expect_equal(count < 2, line.has_hyphen);
+        try expect_equal(line.has_hyphen, last.name == hyphen.name);
+        if (line.has_hyphen) {
+            try std.testing.expectApproxEqAbs(hyphen.advance, last.advance, 0.001);
+        }
+        var width: f32 = 0;
+        for (glyphs) |glyph| width += glyph.advance;
+        try std.testing.expectApproxEqAbs(line.width, width, 0.001);
+        try expect(width <= 4.001);
+    }
+    try expect_equal(3, count);
+    // With room for the letters and not for the hyphen, the word is cut before.
+    lines = .init(cursor, width_start + hyphen.advance / 2);
+    try expect(lines.next().?.has_hyphen);
+    try expect_equal("Donau\u{ad}".len, lines.offset);
+    // In one line none is seen, and it is as wide as without them.
+    try std.testing.expectApproxEqAbs(width_plain, stored.width(), 0.001);
+}

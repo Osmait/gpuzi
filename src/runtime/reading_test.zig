@@ -375,3 +375,52 @@ test "reading: without room for all that is said, it reads what fits, and the wi
     try case.run(&.{key("tab")});
     try expect(case.app.shown().len > 0);
 }
+
+/// Counts how many times it is described.
+const Counted = struct {
+    const Context = core.Context(Counted);
+
+    state: struct {} = .{},
+    data: struct { described: *u32 },
+
+    pub fn describe(it: *const Counted, _: *const Context, builder: *core.Builder) !void {
+        it.data.described.* += 1;
+        try builder.leaf(.{ .text = .{ .bytes = "one" } });
+    }
+
+    /// The number is of the test.
+    pub fn deinit(_: *Counted) void {}
+};
+
+test "reading: a window is described once for all that is asked until something may change" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Counted, 1)},
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+    });
+    defer ui.deinit(allocator);
+    var count: u32 = 0;
+    const view = try ui.store.create(Counted, .{ .data = .{ .described = &count } });
+    ui.show(view);
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    try app.run(ui.view(), &.{.{ .time_ns = 1 }});
+    count = 0;
+    for (0..3) |_| {
+        const reading = ui.read(0).?;
+        try expect(reading.element(reading.window().node) != null);
+    }
+    try expect_equal(1, count);
+    // What it said may be gone, also when nobody was told that it changed.
+    ui.store.lease(view).?.release();
+    _ = ui.read(0).?;
+    try expect_equal(2, count);
+    // After the next frame it is another one.
+    ui.store.notify(view);
+    try expect_equal(null, ui.read(0));
+    try expect(ui.lay_out(0));
+    count = 0;
+    _ = ui.read(0).?;
+    _ = ui.read(0).?;
+    try expect_equal(1, count);
+}

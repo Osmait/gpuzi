@@ -208,8 +208,15 @@ pub const Measured = struct {
     seen: f64 = 1,
 
     /// The rows to describe. They cover `tallest` whatever their heights are, since none is lower
-    /// than what the app said. Nothing changes here: the description may be refused.
-    pub fn choose(measured: *const Measured, asked: Asked, offset: f64, tallest: f32) Chosen {
+    /// than what the app said, and what is above them in the padding of the list. Nothing changes
+    /// here: the description may be refused.
+    pub fn choose(
+        measured: *const Measured,
+        asked: Asked,
+        offset: f64,
+        tallest: f32,
+        padding_top: f32,
+    ) Chosen {
         assert(asked.least_height > 0);
         var own: Own = .{
             .numbered_from = asked.numbered_from,
@@ -231,10 +238,33 @@ pub const Measured = struct {
         own.anchor = anchor;
         const is_gone = anchor.number -| asked.numbered_from >= asked.count;
         if (own.aim == null and is_gone) own.aim = .end;
-        const last = asked.count - 1;
-        const wanted: struct { row: u32, above: f64 = 0, below: f64 } = if (own.aim) |aim|
-            switch (aim) {
-                .end => .{ .row = last, .above = tallest, .below = tallest },
+        const wanted: Wanted = if (own.aim) |aim| .of(aim, asked, tallest) else .{
+            .row = asked.index_of(anchor.number),
+            .above = @max(0, anchor.top - offset),
+            .below = offset + tallest - (anchor.covers_until orelse anchor.top),
+        };
+        var first = wanted.row -| asked.enough(wanted.above + padding_top);
+        var end = wanted.row +| 1 +| asked.enough(@max(0, wanted.below));
+        // At one of its ends the list goes back to fill what is seen.
+        const window = asked.enough(tallest);
+        if (end >= asked.count) first = @min(first, asked.count -| window);
+        if (first == 0) end = @max(end, window);
+        first = first / group * group;
+        end = @min(end, asked.count);
+        end = @min(std.mem.alignForward(u32, end, group), asked.count);
+        assert(first <= wanted.row and wanted.row < end);
+        return .{ .first = first, .end = end, .own = own };
+    }
+
+    /// A row that has to be there, and how much around it.
+    const Wanted = struct {
+        row: u32,
+        above: f64 = 0,
+        below: f64,
+
+        fn of(aim: Aim, asked: Asked, tallest: f32) Wanted {
+            return switch (aim) {
+                .end => .{ .row = asked.count - 1, .above = tallest, .below = tallest },
                 .part => |part| .{
                     .row = row_of_part(part, asked.count).index,
                     .above = part * tallest,
@@ -253,25 +283,9 @@ pub const Measured = struct {
                     .above = tallest,
                     .below = tallest,
                 },
-            }
-        else
-            .{
-                .row = asked.index_of(anchor.number),
-                .above = @max(0, anchor.top - offset),
-                .below = offset + tallest - (anchor.covers_until orelse anchor.top),
             };
-        var first = wanted.row -| asked.enough(wanted.above);
-        var end = wanted.row +| 1 +| asked.enough(@max(0, wanted.below));
-        // At one of its ends the list goes back to fill what is seen.
-        const window = asked.enough(tallest);
-        if (end >= asked.count) first = @min(first, asked.count -| window);
-        if (first == 0) end = @max(end, window);
-        first = first / group * group;
-        end = @min(end, asked.count);
-        end = @min(std.mem.alignForward(u32, end, group), asked.count);
-        assert(first <= wanted.row and wanted.row < end);
-        return .{ .first = first, .end = end, .own = own };
-    }
+        }
+    };
 
     /// What a list wants by itself: to open where it was left, or to stay at its end.
     fn own_aim(measured: *const Measured, own: *const Own) ?Aim {

@@ -7,6 +7,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const core = @import("core");
+const gpu = @import("gpu");
 const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
@@ -619,6 +620,7 @@ pub const Ui = struct {
             is_late = try ui.inspect(drawn, scale, target) or is_late;
         }
         ui.tell_left_out(window, capacity);
+        tell_full_atlas(window, drawn.glyphs);
         if (window.now.draws_too_much and !drew_too_much) {
             ui.tell_full(window, .drawing_sheet, ui.drawings.raster.sheet.len);
         }
@@ -649,6 +651,16 @@ pub const Ui = struct {
         const is_short = window.kept_ink.left_out_count > 0;
         defer window.now.leaves_out = is_short;
         if (is_short and !window.now.leaves_out) ui.tell_full(window, .primitives, capacity);
+    }
+
+    /// How much is seen of an image may be up to who uses the app, so this never stops it.
+    fn tell_full_atlas(window: *AppWindow, glyphs: *const gpu.Glyphs) void {
+        if (window.now.was_atlas_full or !glyphs.has_too_many_pictures()) return;
+        window.now.was_atlas_full = true;
+        const format = "the images that are seen at once do not fit in an atlas of {d} by {d} " ++
+            "pixels, and parts of them are missing. Its size is `pictures_side`";
+        const side = glyphs.limits.pictures_side;
+        std.log.warn(format, .{ side, side });
     }
 
     fn tell_full(ui: *Ui, window: *AppWindow, pool: core.FramePool, capacity: usize) void {

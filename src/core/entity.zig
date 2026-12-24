@@ -677,6 +677,8 @@ pub const Store = struct {
     window_readers: ViewSet,
     /// Of the window that is described or answered now, from whoever has the windows.
     window_state: stdx.WindowState = .{},
+    /// Grows whenever the code of the app may have changed something, also when it told no view.
+    change_count: u64 = 0,
     color_scheme: stdx.ColorScheme = .unknown,
     /// Null for an app that asks the desktop for nothing.
     desktop: ?DesktopAccess = null,
@@ -772,7 +774,8 @@ pub const Store = struct {
     }
 
     /// What describes itself would be reading what somebody frees or changes.
-    fn expect_changes(store: *const Store) void {
+    fn expect_changes(store: *Store) void {
+        store.change_count += 1;
         if (store.is_describing) @panic("nothing can change while a view describes itself");
     }
 

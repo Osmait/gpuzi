@@ -2,6 +2,7 @@
 //! the top of the content, in 64 bits.
 
 const std = @import("std");
+const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const ElementId = @import("keys.zig").ElementId;
@@ -30,8 +31,26 @@ pub const Rows = struct {
     /// The first one that is described.
     first: u32 = 0,
     end: u32 = 0,
+    /// Of the list, above its rows and below them. It scrolls with them, so a row is seen under it
+    /// until it has left the box.
+    padding: Padding = .{},
     /// Null when all of them are as tall.
     own: ?measured_zig.Own = null,
+
+    pub const Padding = struct {
+        top: f32 = 0,
+        bottom: f32 = 0,
+
+        /// One that makes no sense is refused later, with the rest of the style.
+        pub fn of(style: *const layout.Style) Padding {
+            const padding = style.padding;
+            return .{ .top = length_of(padding.top), .bottom = length_of(padding.bottom) };
+        }
+
+        fn length_of(value: f32) f32 {
+            return if (std.math.isFinite(value)) @max(0, value) else 0;
+        }
+    };
 
     pub fn top_of(rows: Rows, row: u32) f64 {
         return @as(f64, rows.height) * @as(f64, @floatFromInt(row));
@@ -61,9 +80,15 @@ pub const Axis = enum(u8) { down, across };
 
 /// The rows to describe when nobody knows yet how tall the list will be, apart from that it is not
 /// more than `tallest`.
-pub fn rows_for(count: u32, height: f32, offset: f64, tallest: f32) Rows {
+pub fn rows_for(
+    count: u32,
+    height: f32,
+    offset: f64,
+    tallest: f32,
+    padding: Rows.Padding,
+) Rows {
     assert(height > 0);
-    var rows: Rows = .{ .count = count, .height = height };
+    var rows: Rows = .{ .count = count, .height = height, .padding = padding };
     if (count == 0) return rows;
     const total = rows.total();
     // If the list is that tall, it cannot go further than this. If it is lower, it can, up to the
@@ -72,7 +97,7 @@ pub fn rows_for(count: u32, height: f32, offset: f64, tallest: f32) Rows {
     // It is painted on whole pixels, so a little of one more may be seen on each side.
     const more = 1;
     const bottom = @min(@max(offset, top) + tallest + more, total);
-    const first: u32 = @intFromFloat(@floor(@max(0, top - more) / height));
+    const first: u32 = @intFromFloat(@floor(@max(0, top - padding.top - more) / height));
     const end: u32 = @intFromFloat(@min(@ceil(bottom / height), @as(f64, @floatFromInt(count))));
     rows.first = @min(first, count - 1) / group * group;
     rows.end = @min(std.mem.alignForward(u32, @max(end, rows.first + 1), group), count);
@@ -135,14 +160,16 @@ pub const Entry = struct {
 
     /// A list inside of something that scrolls may be taller than the window.
     pub fn tallest(entry: *const Entry, window: f32) f32 {
-        return @max(entry.down.viewport, window);
+        const padding: Rows.Padding = if (entry.scroll.rows) |rows| rows.padding else .{};
+        return @max(entry.down.viewport + padding.top + padding.bottom, window);
     }
 
     /// Whether some row that may be seen is not described.
     pub fn lacks_rows(entry: *const Entry, window: f32) bool {
         const rows = entry.scroll.rows orelse return false;
         if (rows.own != null) return entry.lacks_measured(rows, window);
-        const wanted = rows_for(rows.count, rows.height, entry.down.offset, entry.tallest(window));
+        const height = entry.tallest(window);
+        const wanted = rows_for(rows.count, rows.height, entry.down.offset, height, rows.padding);
         return wanted.first < rows.first or wanted.end > rows.end;
     }
 
@@ -177,7 +204,8 @@ pub const Entry = struct {
         const top = entry.down.offset;
         // It is painted on whole pixels, so a little of one more may be seen on each side.
         const margin = 1;
-        if (rows.first > 0 and top - margin < measured.block_top) return true;
+        const highest = top - rows.padding.top - margin;
+        if (rows.first > 0 and highest < measured.block_top) return true;
         const bottom = measured.block_top + measured.block_height;
         return rows.end < rows.count and top + entry.tallest(window) + margin > bottom;
     }
@@ -332,9 +360,10 @@ pub const Track = struct {
     /// How far the thumb can go, as of the last time it was painted. Zero without one.
     travel: f32 = 0,
 
-    /// As far as the offset may go.
+    /// As far as the offset may go. What only seems longer does not move, or it would keep the
+    /// first turn of the wheel from what is around it.
     pub fn last(track: *const Track) f64 {
-        return @max(track.start, track.end - track.viewport);
+        return if (track.is_longer()) track.end - track.viewport else track.start;
     }
 
     pub fn is_known(track: *const Track) bool {
@@ -449,13 +478,24 @@ pub const Scrolls = struct {
 
 const expect_equal = std.testing.expectEqual;
 
+test "scroll: what is longer only because of a rounding does not move" {
+    // Three rows of 33.3 as the layout adds them, and in the box that is as tall as them.
+    var track: Track = .{ .viewport = 99.89999, .end = 99.9 };
+    try std.testing.expect(!track.move_to(50));
+    try expect_equal(0, track.last());
+    track.end = 101;
+    try std.testing.expect(track.move_to(50));
+    track.end = std.math.inf(f64);
+    try std.testing.expect(track.move_to(500));
+}
+
 test "scroll: rows cover the window from any place, and few more" {
     for ([_]u32{ 0, 1, 7, 8, 9, 100, 100_000 }) |count| {
         for ([_]f32{ 1, 24, 33.3, 500 }) |height| {
             const total = @as(f64, height) * @as(f64, @floatFromInt(count));
             for ([_]f64{ 0, 0.5, total / 3, total - 50, total, total + 900 }) |offset| {
                 const window = 300;
-                const rows = rows_for(count, height, offset, window);
+                const rows = rows_for(count, height, offset, window, .{});
                 try std.testing.expect(rows.end <= count);
                 try std.testing.expect(rows.first <= rows.end);
                 // Whatever height below the window the list has, what it shows is there.

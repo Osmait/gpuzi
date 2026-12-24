@@ -62,6 +62,9 @@ const Image = struct { swapchain: u32 = 0, age: u32 = 0 };
 /// The image that they draw, by its place and by its age when they were recorded.
 const Commands = struct { pool: u32 = 0, place: u32 = 0, age: u32 = 0 };
 
+/// What the GPU says that each frame took.
+pub const frame_ns = 1_000;
+
 pub const Driver = struct {
     alive: [objects_max]bool = @splat(false),
     /// What each object was created from.
@@ -107,6 +110,10 @@ pub const Driver = struct {
     is_lost: bool = false,
     devices_created: u32 = 0,
     has_unfit_device: bool = false,
+    /// Of the counter of the GPU. Zero for one that has none.
+    time_bits: u32 = 36,
+    /// How many times somebody asked for the times of a frame.
+    times_asked: u32 = 0,
     /// The only mode is the one in which `present` waits for the compositor.
     has_only_fifo: bool = false,
     /// Of a swapchain, whether its `present` waits, and whether it has one without an answer.
@@ -338,7 +345,7 @@ const table = [_]Entry{
     .{ "vkQueueSubmit2", @ptrCast(&submit) },
     .{ "vkWaitForFences", @ptrCast(&wait_for_fences) },
     .{ "vkResetFences", @ptrCast(&reset_fences) },
-    does_nothing("vkGetQueryPoolResults", vk.PfnGetQueryPoolResults),
+    .{ "vkGetQueryPoolResults", @ptrCast(&get_times) },
     does_nothing("vkCmdResetQueryPool", vk.PfnCmdResetQueryPool),
     does_nothing("vkCmdWriteTimestamp2", vk.PfnCmdWriteTimestamp2),
     .{ "vkCmdPipelineBarrier2", @ptrCast(&change_images) },
@@ -723,7 +730,30 @@ fn get_families(
     count.* = 1;
     out.?[0] = std.mem.zeroes(vk.QueueFamilyProperties);
     out.?[0].queue_flags = .{ .graphics = true };
-    out.?[0].timestamp_valid_bits = 36;
+    out.?[0].timestamp_valid_bits = driver.time_bits;
+}
+
+/// The counter starts again inside of each frame, and what is above its bits means nothing.
+fn get_times(
+    device: vk.Device,
+    pool: vk.QueryPool,
+    _: u32,
+    count: u32,
+    size: usize,
+    out: *anyopaque,
+    _: vk.DeviceSize,
+    _: vk.QueryResultFlags,
+) callconv(vk.vulkan_call_conv) vk.Result {
+    const name = "vkGetQueryPoolResults";
+    Driver.check_alive(device, name);
+    Driver.check_alive(pool, name);
+    driver.times_asked += 1;
+    const ticks: *[2]u64 = @ptrCast(@alignCast(out));
+    if (count != ticks.len or size != @sizeOf([2]u64)) blame(name);
+    const bits: u6 = @intCast(driver.time_bits);
+    const above = @as(u64, 5) << bits;
+    ticks.* = .{ above | ((@as(u64, 1) << bits) - 400), frame_ns - 400 };
+    return Driver.may_fail(name);
 }
 
 fn get_queue(

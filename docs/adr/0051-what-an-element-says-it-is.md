@@ -29,5 +29,7 @@ Closes: nothing.
 
 - `describe` runs also when nothing changed. It has to say the same for the same state, as it already did.
 - The first question after a frame costs what it costs to describe the window, and the others only a walk.
+  That lasts until the next frame, or until any code of the app runs, because what is described may point
+  into what it changes.
 - An icon alone has no text, so its button needs a name. The slider, the select, the progress bar and the
   fields got one that can be given.

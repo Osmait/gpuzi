@@ -1003,6 +1003,7 @@ gpuzi.AccessStates: struct
   _: u7
 
 gpuzi.Reading: struct, used through its functions
+  fn known(*const Reading) Reading.Known
   fn index_of(*const Reading, u32) u32
   fn element(*const Reading, u32) ?*const Element
   fn window(*const Reading) testing.Thing
@@ -1831,6 +1832,10 @@ gpuzi.Access.Value: struct
 gpuzi.Access.Row: struct
   index: u32
   count: u32
+
+gpuzi.Reading.Known: struct
+  is_whole: bool
+  clear_count: u64
 
 gpuzi.FrameRefusal.cause: union
   full: FrameFull

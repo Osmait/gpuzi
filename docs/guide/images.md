@@ -103,6 +103,26 @@ longer. There are two ways to have less of it:
   `photo.decode` writes the pixels in your memory, and `ui.load_pixels` takes them. No sample does it yet.
   [outside.md](outside.md) shows how a thread tells the window that it is ready.
 
+### A photo as large as the window
+
+What is seen of the images goes to the GPU in pieces of 128 by 128 pixels, and all the pieces that are seen
+at once have to fit in one atlas. The usual one has room for 64 pieces, which is a photo of 1,024 by 1,024
+pixels of the screen. When there are more, parts of the images are missing, and a warning says so once. An
+app of photos asks for more in `App.Options.limits.glyphs`:
+
+| Largest photo on the screen, in pixels | `pictures_side` | Memory of the GPU |
+| --- | ---: | ---: |
+| 1,024 by 1,024 | 1,024 | 4 MiB |
+| 2,560 by 1,440 | 2,048 | 16 MiB |
+| 3,840 by 2,160 | 4,096 | 64 MiB |
+
+These are pixels of the screen: a photo of 640 by 480 units is 1,280 by 960 pixels on a screen with a scale of
+two. The other windows have an atlas of their own, of 512 by 512 pixels, which `App.Options.other_glyphs`
+changes.
+
+A frame brings three pieces, so a large photo takes many of them to be whole. `upload_bytes` says how much each
+one brings: with `4 << 20` it is 48 pieces, and a photo of 1,920 by 1,080 pixels is there after three frames.
+
 ## Icons of the desktop
 
 `gpuzi.IconFinder` finds the file of an icon by its name and size in the theme of the desktop. Read that file,

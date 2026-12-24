@@ -321,6 +321,16 @@ test "keymap: in Russian a shortcut has the letters of the next layout" {
     try expect(&alone, ctrl_held, place.semicolon, "ctrl+ж", "");
 }
 
+test "keymap: of two layouts with Latin letters, a shortcut has what the one in use says" {
+    var keymap = try create("us,de,ru");
+    defer keymap.deinit();
+    try expect(&keymap, ctrl_held, place.semicolon, "ctrl+;", "");
+    const german: Held = .{ .names = ctrl_held.names, .group = 1 };
+    try expect(&keymap, german, place.semicolon, "ctrl+ö", "");
+    const russian: Held = .{ .names = ctrl_held.names, .group = 2 };
+    try expect(&keymap, russian, place.semicolon, "ctrl+;", "");
+}
+
 test "keymap: a broken layout leaves the one from before, and none leaves only places" {
     var keymap = try create("us");
     defer keymap.deinit();

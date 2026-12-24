@@ -183,6 +183,7 @@ const Painter = struct {
         corner: ?Corner,
     ) ?gpu.Glyph {
         if (painter.glyphs.find(.picture, @bitCast(key))) |entry| return entry;
+        if (painter.glyphs.refuses_picture(part.width, part.height)) return null;
         if (!painter.is_full and !painter.has_no_share) {
             painter.has_no_share = !painter.glyphs.take_image_share(part.width * part.height * 4);
         }
@@ -298,6 +299,7 @@ const Painter = struct {
                 const left: u32 = @intCast(index % count * glyph_piece_side);
                 const top: u32 = @intCast(index / count * glyph_piece_side);
                 const piece = piece_of_glyph(bitmap, left, top);
+                if (painter.glyphs.refuses_picture(piece.width, piece.height)) continue;
                 const bytes = piece.width * piece.height * 4;
                 painter.has_no_share = !painter.glyphs.take_image_share(bytes);
                 if (painter.has_no_share) continue;

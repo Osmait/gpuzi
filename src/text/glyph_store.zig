@@ -28,6 +28,16 @@ pub const Glyph = extern struct {
     comptime {
         assert(@sizeOf(Glyph) == 16);
     }
+
+    /// While a soft hyphen is not seen, `x` says how wide it would be.
+    pub fn shown_hyphen(glyph: Glyph) Glyph {
+        assert(glyph.flags.is_soft_hyphen);
+        var shown = glyph;
+        shown.advance = @as(f32, @floatFromInt(glyph.x)) / parts_per_em;
+        shown.x = 0;
+        shown.flags.is_soft_hyphen = false;
+        return shown;
+    }
 };
 
 pub const Flags = packed struct(u8) {
@@ -41,7 +51,10 @@ pub const Flags = packed struct(u8) {
     is_right_to_left: bool = false,
     /// Somebody wrote a line break here. After the last one there is one more line.
     is_break: bool = false,
-    _: u3 = 0,
+    /// Says that its word may be cut here. It is a hyphen that takes no room and is not seen,
+    /// unless its line ends in it: see `Glyph.shown_hyphen`.
+    is_soft_hyphen: bool = false,
+    _: u2 = 0,
 };
 
 /// Parts of an em in `Glyph.x` and `Glyph.y`. It reaches 8 em away, more than any mark needs.

@@ -22,6 +22,9 @@ pub const AppWindow = struct {
     /// Who hears what was chosen, also when the window closed meanwhile.
     on_files: ?core.HandlerOf(stdx.FilesAnswer) = null,
 
+    /// And how many changes the entities had then.
+    last_reading: ?struct { known: core.Reading.Known, change_count: u64 } = null,
+
     /// What is known of it while it is open, and nothing of it is of the next one.
     pub const Now = struct {
         /// Drawn since it opened.
@@ -38,6 +41,8 @@ pub const AppWindow = struct {
         leaves_out: bool = false,
         /// The same, for a shape of a drawing that has more pixels or strips than are worked out.
         draws_too_much: bool = false,
+        /// Whether some frame had more pictures than the atlas holds. It is told once.
+        was_atlas_full: bool = false,
         /// Where the floats of its last scene are in what it drew, for the popups (ADR 0038).
         floats: [platform.popups_max]Float = undefined,
         float_count: u32 = 0,
@@ -97,7 +102,13 @@ pub const AppWindow = struct {
         const before = store.window_state;
         defer store.window_state = before;
         store.window_state = window.now.state;
-        return window.frame.read(store.source());
+        // A screen reader asks one thing in each turn, and nothing changes between most of them.
+        if (window.last_reading) |last| if (last.change_count == store.change_count) {
+            if (window.frame.read_again(last.known)) |reading| return reading;
+        };
+        const reading = window.frame.read(store.source()) orelse return null;
+        window.last_reading = .{ .known = reading.known(), .change_count = store.change_count };
+        return reading;
     }
 
     /// The edge or the corner of the window that is at a point, when pulling it is up to the app.

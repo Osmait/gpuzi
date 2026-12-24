@@ -282,6 +282,8 @@ pub const Builder = struct {
     said_count: u32 = 0,
     /// Somebody wants to hear the window. Otherwise `say` does nothing.
     is_read: bool = false,
+    /// What was described before the last one is gone.
+    clear_count: u64 = 0,
     /// Who opened each element, when somebody inspects the window (ADR 0063).
     origins: ?[]Origin = null,
     /// The view that is described now, and who has the focus.
@@ -371,6 +373,7 @@ pub const Builder = struct {
     }
 
     pub fn clear(builder: *Builder) void {
+        builder.clear_count += 1;
         builder.longest = @max(builder.longest, builder.count);
         const is_short = builder.count <= builder.longest / left_over_share;
         builder.short_count = if (is_short) builder.short_count +| 1 else 0;
@@ -550,7 +553,8 @@ pub const Builder = struct {
         const offset = if (entry) |known| known.down.offset else 0;
         const window = builder.window_height;
         const tallest = if (entry) |known| known.tallest(window) else window;
-        const rows = rows_for(list.count, list.row_height, offset, tallest);
+        const padding: RowsChosen.Padding = .of(&element.style);
+        const rows = rows_for(list.count, list.row_height, offset, tallest, padding);
         return builder.open_list(element, entry, rows, .of_caller());
     }
 
@@ -572,12 +576,14 @@ pub const Builder = struct {
         const measured = if (entry) |known| &known.measured else &nobody;
         const offset = if (entry) |known| known.down.offset else 0;
         const tallest = if (entry) |known| known.tallest(window) else window;
-        const chosen = measured.choose(list, offset, tallest);
+        const padding: RowsChosen.Padding = .of(&element.style);
+        const chosen = measured.choose(list, offset, tallest, padding.top);
         return builder.open_list(element, entry, .{
             .count = list.count,
             .height = list.least_height,
             .first = chosen.first,
             .end = chosen.end,
+            .padding = padding,
             .own = chosen.own,
         }, .of_caller());
     }

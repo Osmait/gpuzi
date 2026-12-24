@@ -211,7 +211,37 @@ pub const Composer = struct {
             looks.base += @intCast(paragraph.len);
         }
         assert(writer.break_next == null);
+        if (writer.has_soft_hyphens) composer.give_hyphens(storage[0..writer.count]);
         return writer.count;
+    }
+
+    /// Each soft hyphen gets the hyphen of its font. HarfBuzz hides them, and only a line that ends
+    /// in one shows it.
+    fn give_hyphens(composer: *Composer, glyphs: []Glyph) void {
+        var known: ?struct { font: u8, index: u32, advance: f32 } = null;
+        for (glyphs) |*glyph| {
+            if (!glyph.flags.is_soft_hyphen) continue;
+            const font = glyph.name.font;
+            if (known == null or known.?.font != font) {
+                const shaped = composer.fonts.shape(@fromBackingInt(font), .{
+                    .text = "-",
+                    .offset = 0,
+                    .size = 1,
+                    .direction = .left_to_right,
+                    .script = "Zyyy".*,
+                }).glyph(0);
+                known = .{ .font = font, .index = shaped.index, .advance = shaped.advance };
+            }
+            // A font without one would show an empty box.
+            if (known.?.index == 0) {
+                glyph.flags.is_soft_hyphen = false;
+                glyph.x = 0;
+                continue;
+            }
+            glyph.name.index = @intCast(known.?.index);
+            const scale = @as(f32, @floatFromInt(glyph.x)) / glyph_store.parts_per_em;
+            glyph.x = to_parts(known.?.advance * scale);
+        }
     }
 
     /// The first paragraph, if it only has what is most common: letters, digits and signs that go
@@ -578,6 +608,7 @@ const Writer = struct {
     /// Where the letters of the last glyph start, and which one has them.
     cluster: u32 = 0,
     cluster_glyph: u32 = 0,
+    has_soft_hyphens: bool = false,
 
     fn init(text: []const u8, storage: []Glyph) Writer {
         var breaks: LineBreaks = .init(text);
@@ -594,6 +625,21 @@ const Writer = struct {
 
     fn add(writer: *Writer, shaped: fonts_zig.Glyph, piece: Piece) error{GlyphsFull}!void {
         assert(shaped.cluster < writer.paragraph.len);
+        const is_first = writer.count == writer.first or shaped.cluster > writer.cluster;
+        const is_soft_hyphen = std.mem.startsWith(u8, writer.paragraph[shaped.cluster..], "\u{ad}");
+        // A mark that follows it is seen.
+        if (is_first and is_soft_hyphen) {
+            writer.has_soft_hyphens = true;
+            return writer.put(shaped.cluster, .{
+                .name = .{ .index = @intCast(shaped.index), .font = @backingInt(piece.font) },
+                .advance = 0,
+                // How large it is, until `give_hyphens` knows how wide.
+                .x = to_parts(piece.look.scale),
+                .y = 0,
+                .flags = .{ .is_soft_hyphen = true },
+                .level = piece.level,
+            });
+        }
         try writer.put(shaped.cluster, .{
             .name = .{ .index = @intCast(shaped.index), .font = @backingInt(piece.font) },
             .advance = shaped.advance * piece.look.scale,

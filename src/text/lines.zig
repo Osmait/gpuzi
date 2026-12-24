@@ -28,6 +28,8 @@ pub const Line = struct {
     offset: u32,
     /// With the spaces at its end, where a person may still write.
     count_whole: u32 = 0,
+    /// It ends where a word is cut, and its last glyph is a soft hyphen that is seen.
+    has_hyphen: bool = false,
 };
 
 pub const Lines = struct {
@@ -89,7 +91,15 @@ pub const Lines = struct {
             line.count_whole = @intCast(index + 1);
             if (glyph.flags.must_end) break;
             if (glyph.flags.may_end) {
-                ended = .{ .line = line, .rest = cursor, .offset = offset };
+                var end: End = .{ .line = line, .rest = cursor, .offset = offset };
+                if (glyph.flags.is_soft_hyphen) {
+                    const whole = width + glyph.shown_hyphen().advance;
+                    // The hyphen has to fit too, if there is another place.
+                    if (whole > lines.width + tolerance and ended != null) continue;
+                    end.line.width = @max(line.width, whole);
+                    end.line.has_hyphen = true;
+                }
+                ended = end;
             }
         }
         lines.cursor = cursor;
@@ -104,6 +114,7 @@ pub fn shortened(line: Line, width: f32) Line {
     var result = line;
     result.count = 0;
     result.width = 0;
+    result.has_hyphen = false;
     // What there is up to the letter that is being read.
     var whole: struct { count: u32 = 0, width: f32 = 0 } = .{};
     var cursor = line.start;
@@ -166,6 +177,7 @@ pub fn visual(line: Line, storage: *[line_glyphs_max]Glyph) []const Glyph {
     const glyphs = storage[0..line.count];
     var cursor = line.start;
     for (glyphs) |*glyph| glyph.* = cursor.next().?.*;
+    if (line.has_hyphen) glyphs[glyphs.len - 1] = glyphs[glyphs.len - 1].shown_hyphen();
     reorder(Glyph, glyphs);
     return glyphs;
 }

@@ -23,6 +23,10 @@ const bar_color: scene.Color = .{ .red = 9, .green = 9, .blue = 9, .alpha = 99 }
 /// What the app has.
 const Chat = struct {
     window: f32 = 200,
+    /// Above the rows and below them. It goes away with them.
+    padding: f32 = 0,
+    /// Its rows are at the bottom when they do not fill it, as in a chat.
+    is_low: bool = false,
     least: f32,
     gap: f32,
     stays: core.Stays,
@@ -49,8 +53,12 @@ const Chat = struct {
         return chat.least + more;
     }
 
-    fn seen(chat: *const Chat) f32 {
+    fn box(chat: *const Chat) f32 {
         return @max(0, chat.window - header);
+    }
+
+    fn seen(chat: *const Chat) f32 {
+        return @max(0, chat.box() - 2 * chat.padding);
     }
 };
 
@@ -89,7 +97,14 @@ pub const RowsSystem = struct {
         leave: u8,
         show,
     };
-    pub const Options = struct { least: f32, gap: f32, stays: core.Stays, count: u32 };
+    pub const Options = struct {
+        least: f32,
+        gap: f32,
+        stays: core.Stays,
+        count: u32,
+        padding: f32 = 0,
+        is_low: bool = false,
+    };
     pub const Situation = enum {
         moved,
         moved_far,
@@ -111,13 +126,20 @@ pub const RowsSystem = struct {
         opened_at_its_end,
         opened_without_rows,
         asked_during_an_aim,
+        rows_at_the_bottom,
     };
 
     frame: core.Frame,
     chat: Chat,
     /// The heights as of the last frame: where each row starts, and where the last one ends.
     tops: []f64,
-    laid: struct { count: u32 = 0, numbered_from: i64 = 0, seen: f32 = 0 } = .{},
+    laid: struct {
+        count: u32 = 0,
+        numbered_from: i64 = 0,
+        /// Of the list without its padding, and with it.
+        seen: f32 = 0,
+        box: f32 = 0,
+    } = .{},
     offset: f64 = 0,
     /// The row that should stay where it is, and how far from the start of what is seen.
     held: ?struct { number: i64, distance: f64, part: ?f64 } = null,
@@ -147,12 +169,16 @@ pub const RowsSystem = struct {
 
     pub fn random_options(prng: *stdx.Prng) Options {
         const heights = [_]f32{ 8, 20, 33.3 };
-        return .{
+        var options: Options = .{
             .least = heights[prng.below(heights.len)],
             .gap = if (prng.chance(50)) 0 else 3,
             .stays = if (prng.chance(50)) .at_its_start else .at_its_end,
             .count = random_count(prng),
         };
+        // It came later. A number of its own would change what every seed does.
+        options.padding = if (options.count % 3 == 1) 3 else 0;
+        options.is_low = options.count % 5 < 2;
+        return options;
     }
 
     fn random_count(prng: *stdx.Prng) u32 {
@@ -174,6 +200,8 @@ pub const RowsSystem = struct {
             .gap = options.gap,
             .stays = options.stays,
             .count = options.count,
+            .padding = options.padding,
+            .is_low = options.is_low,
         };
         var system: RowsSystem = .{
             .frame = try .init(arena, .{
@@ -310,6 +338,11 @@ pub const RowsSystem = struct {
         return system.tops[system.laid.count];
     }
 
+    /// Of the rows, when they are at the bottom and do not fill what is seen.
+    fn room_above(system: *const RowsSystem) f64 {
+        return if (system.chat.is_low) @max(0, system.laid.seen - system.total()) else 0;
+    }
+
     fn offset_max(system: *const RowsSystem) f64 {
         return @max(0, system.total() - system.laid.seen);
     }
@@ -373,7 +406,8 @@ pub const RowsSystem = struct {
         }
         system.held = .{
             .number = laid.numbered_from + row,
-            .distance = system.tops[row] - system.offset,
+            // On the screen, also when it is at the bottom because there are few.
+            .distance = system.tops[row] - system.offset + system.room_above(),
             .part = if (covers) (system.offset - system.tops[row]) /
                 (system.tops[row + 1] - system.tops[row]) else null,
         };
@@ -519,6 +553,8 @@ pub const RowsSystem = struct {
                 .basis = .{ .points = 0 },
                 .min_height = .{ .points = 0 },
                 .gap = chat.gap,
+                .padding = .{ .top = chat.padding, .bottom = chat.padding },
+                .justify_content = if (chat.is_low) .end else .start,
             },
             .scroll = &.{ .thumb = bar_color },
         }, .{
@@ -615,7 +651,12 @@ pub const RowsSystem = struct {
             if (index + 1 < chat.count) top += chat.gap;
         }
         system.tops[chat.count] = top;
-        laid.* = .{ .count = chat.count, .numbered_from = chat.numbered_from, .seen = chat.seen() };
+        laid.* = .{
+            .count = chat.count,
+            .numbered_from = chat.numbered_from,
+            .seen = chat.seen(),
+            .box = chat.box(),
+        };
         if (chat.count == 0) {
             system.is_guess = false;
             if (!system.is_opening) system.aim = null;
@@ -714,7 +755,7 @@ pub const RowsSystem = struct {
         return .{
             .start = last.bounds[1],
             .size = last.bounds[3],
-            .room = system.laid.seen - 4,
+            .room = system.laid.box - 4,
         };
     }
 
@@ -725,7 +766,7 @@ pub const RowsSystem = struct {
         const rows = primitives[0 .. primitives.len - @intFromBool(bar != null)];
         const more = system.total() - laid.seen;
         const is_tie = @abs(more - 0.5) < 0.01;
-        const has_bar = more >= 0.5 and laid.seen >= 12;
+        const has_bar = more >= 0.5 and laid.box >= 12;
         if (!is_tie and (bar != null) != has_bar) return error.BarOrNot;
         if (laid.count == 0 or laid.seen < 1) {
             if (laid.count == 0 and rows.len > 0) return error.RowsLeft;
@@ -734,7 +775,10 @@ pub const RowsSystem = struct {
         }
         if (rows.len == 0) return error.RowMissing;
         const first = system.find_row(rows[0].color) orelse return error.UnknownRow;
-        try system.check_place(first, rows[0].bounds[1] - header);
+        const room = system.room_above();
+        if (room > 0) system.note(.rows_at_the_bottom);
+        const start = rows[0].bounds[1] - header - system.chat.padding;
+        try system.check_place(first, start - room);
         try system.check_rows(first, rows);
         if (rows.len == 1 and rows[0].bounds[3] >= laid.seen) system.note(.covered_by_one_row);
         if (bar) |shown| try system.check_bar(shown);

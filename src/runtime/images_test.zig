@@ -668,3 +668,50 @@ test "images: an app without letters goes on when the only one that it shows is 
     try app.run(ui.view(), &.{.{ .time_ns = 2, .event = .{ .input = .{ .reset = .{} } } }});
     try expect_equal(0, app.shown().len);
 }
+
+/// As large as its window, and larger than it when the test says so.
+const Wall = struct {
+    state: struct { image: core.Image, width: f32, height: f32 },
+
+    pub fn describe(it: *const Wall, _: *const core.Context(Wall), builder: *core.Builder) !void {
+        try builder.leaf(.{
+            .style = .{
+                .width = .{ .points = it.state.width },
+                .height = .{ .points = it.state.height },
+            },
+            .image = it.state.image,
+        });
+    }
+};
+
+test "images: one that has more pieces than the atlas is told once, and one that fits is not" {
+    const allocator = std.testing.allocator;
+    // With the usual atlas, of 1,024 by 1,024 pixels.
+    for ([_][2]f32{ .{ 1_024, 768 }, .{ 1_600, 1_200 } }, [_]bool{ false, true }) |size, is_full| {
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Wall, 1)},
+            .fonts = null,
+            .images = .{ .count_max = 1, .pixels_bytes_max = 64, .file_bytes_max = 1_024 },
+        });
+        defer ui.deinit(allocator);
+        const image = try ui.images.load_rgba(&@as([16]u8, @splat(255)), 2, 2);
+        const state: @FieldType(Wall, "state") = .{
+            .image = image,
+            .width = size[0],
+            .height = size[1],
+        };
+        ui.show(try ui.store.create(Wall, .{ .state = state }));
+        var app: HeadlessApp = try .init(allocator, .{
+            .size = .{ .width = @intFromFloat(size[0]), .height = @intFromFloat(size[1]) },
+            .primitives_max = 256,
+        });
+        defer app.deinit(allocator);
+        // Three pieces in each frame, until all that may come is there.
+        for (1..40) |time_ns| _ = try draws(&app, &ui, time_ns);
+        // Of 128 by 128, and those of the edges are smaller.
+        const pieces: usize = if (is_full) 13 * 10 else 8 * 6;
+        try expect_equal(is_full, app.shown().len < pieces);
+        try std.testing.expect(app.shown().len >= 48);
+        try expect_equal(is_full, ui.windows[0].?.now.was_atlas_full);
+    }
+}

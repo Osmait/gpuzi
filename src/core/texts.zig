@@ -1086,15 +1086,19 @@ pub const Seen = struct {
 
     pub fn next(seen: *Seen) ?scene.NamedGlyph {
         const style = &seen.entry.style;
-        while (seen.glyphs.len == 0) {
-            if (seen.row.ellipsis) |x| {
-                seen.row.ellipsis = null;
-                return seen.place(&seen.entry.ellipsis.?, x, style.size, seen.color);
+        const glyph = while (true) {
+            while (seen.glyphs.len == 0) {
+                if (seen.row.ellipsis) |x| {
+                    seen.row.ellipsis = null;
+                    return seen.place(&seen.entry.ellipsis.?, x, style.size, seen.color);
+                }
+                if (!seen.next_line()) return null;
             }
-            if (!seen.next_line()) return null;
-        }
-        const glyph = &seen.glyphs[0];
-        seen.glyphs = seen.glyphs[1..];
+            const first = &seen.glyphs[0];
+            seen.glyphs = seen.glyphs[1..];
+            // In the middle of a line it is not seen.
+            if (!first.flags.is_soft_hyphen) break first;
+        };
         defer seen.x += glyph.advance * style.size;
         const number = if (seen.entry.parts.count == 0) unstyled else glyph.size;
         if (number == unstyled) return seen.place(glyph, seen.x, style.size, seen.color);
@@ -1159,6 +1163,7 @@ pub const Seen = struct {
             offset += glyph.size;
             glyph.size = number;
         }
+        if (line.has_hyphen) glyphs[glyphs.len - 1] = glyphs[glyphs.len - 1].shown_hyphen();
         text.reorder(text.Glyph, glyphs);
         return glyphs;
     }

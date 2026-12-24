@@ -66,6 +66,8 @@ pub const Glyphs = struct {
     staging_used: u32 = 0,
     /// How much of it images took.
     images_used: u32 = 0,
+    /// What the last piece took of it, until it is added.
+    share_last: u32 = 0,
     limits: Limits,
     /// No other one of this program has it, not even one that takes its place in memory later. A
     /// `Use` is only good for the one that gave it.
@@ -78,6 +80,8 @@ pub const Glyphs = struct {
     /// Something was left out of this frame, and the reason may be gone in the next one.
     lacks_staging: bool = false,
     lacks_room: std.EnumArray(Kind, bool) = .initFill(false),
+    /// The size of the last picture that had no room in this frame.
+    refused: ?[2]u32 = null,
     /// How many times everything was lost.
     loss_count: u32 = 0,
 
@@ -167,6 +171,8 @@ pub const Glyphs = struct {
         bitmap: Bitmap,
     ) error{ UploadsFull, AtlasFull }!Entry {
         assert(glyphs.is_building);
+        const share = glyphs.share_last;
+        glyphs.share_last = 0;
         const atlas = glyphs.atlas_of(kind);
         // Asking for another frame would not help.
         if (!glyphs.may_hold(kind, bitmap.width, bitmap.height)) return error.AtlasFull;
@@ -188,6 +194,11 @@ pub const Glyphs = struct {
             .offset = bitmap.offset,
         }, glyphs.frame) catch |failure| {
             glyphs.lacks_room.set(kind, true);
+            if (kind == .picture) {
+                glyphs.refused = .{ bitmap.width, bitmap.height };
+                // It brings nothing. If it counted, the next one would seem to wait for its turn.
+                glyphs.images_used -= share;
+            }
             return failure;
         };
         if (size > 0) glyphs.upload(kind, key, entry, bitmap);
@@ -205,7 +216,15 @@ pub const Glyphs = struct {
             return false;
         }
         glyphs.images_used += size;
+        glyphs.share_last = size;
         return true;
+    }
+
+    /// Whether one that was not larger had no room already in this frame. Until the next one there
+    /// is only less, so this one does not have to be drawn to know it.
+    pub fn refuses_picture(glyphs: *const Glyphs, width: u32, height: u32) bool {
+        const refused = glyphs.refused orelse return false;
+        return width >= refused[0] and height >= refused[1];
     }
 
     /// False for what is too large for every frame, also for one with nothing else.
@@ -248,6 +267,12 @@ pub const Glyphs = struct {
         return false;
     }
 
+    /// Whether pictures were left out of this frame, and drawing it again will not bring them: what
+    /// is seen at once is more than what their atlas holds.
+    pub fn has_too_many_pictures(glyphs: *const Glyphs) bool {
+        return glyphs.lacks_room.get(.picture) and !glyphs.wants_another_frame();
+    }
+
     /// For an app that gives up what it was drawing and draws something else in the same frame.
     /// What was found or added before has to be asked for again.
     pub fn start_again(glyphs: *Glyphs) void {
@@ -264,6 +289,8 @@ pub const Glyphs = struct {
         glyphs.upload_count = 0;
         glyphs.staging_used = 0;
         glyphs.images_used = 0;
+        glyphs.share_last = 0;
+        glyphs.refused = null;
         glyphs.lacks_staging = false;
         glyphs.lacks_room = .initFill(false);
         glyphs.release();
@@ -464,6 +491,41 @@ test "glyphs: an app that obeys stops asking when its content can never fit" {
         glyphs.submitted(slot);
     }
     try std.testing.expectEqual(3, frames);
+}
+
+test "glyphs: a piece of an image that did not fit takes no turn from the next one" {
+    const allocator = std.testing.allocator;
+    var limits = tiny;
+    limits.upload_bytes = 512;
+    var glyphs: Glyphs = try .init(allocator, limits);
+    defer glyphs.deinit(allocator);
+    var staging: [512]u8 = undefined;
+    const pixels: [256]u8 = @splat(9);
+    var frames: u32 = 0;
+    while (frames < 10) {
+        const slot = frames % frames_in_flight;
+        if (glyphs.slots[slot] != null) glyphs.rendered(slot);
+        glyphs.start_frame(slot, &staging);
+        frames += 1;
+        // The first one takes the whole atlas. The last one is lower, so nobody refused it yet.
+        for ([_]u32{ 8, 8, 6 }, 0..) |height, key| {
+            if (glyphs.find(.picture, key) != null) continue;
+            if (glyphs.refuses_picture(8, height)) continue;
+            if (!glyphs.take_image_share(8 * height * 4)) break;
+            _ = glyphs.add(.picture, key, .{
+                .width = 8,
+                .height = height,
+                .pixels = &pixels,
+                .stride = 32,
+            }) catch {
+                // Nobody has to draw another one as large to know.
+                try std.testing.expect(glyphs.refuses_picture(8, 8));
+            };
+        }
+        if (!glyphs.wants_another_frame()) break;
+        glyphs.submitted(slot);
+    }
+    try std.testing.expect(frames < 10);
 }
 
 test "glyphs: what an abandoned attempt added is not there, and its place is free" {

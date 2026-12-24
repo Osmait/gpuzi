@@ -46,8 +46,15 @@ pub const Reading = struct {
     /// Every view could be described again as it is seen. Of those that could not, what they show
     /// is left out.
     is_whole: bool,
-    /// The attempt that made what is read. The next one takes its memory.
-    epoch: u64,
+    /// Of the builder, when this was described. Whoever describes after it takes its memory.
+    clear_count: u64,
+
+    /// What it takes to have the same one again, while nobody described anything after it.
+    pub const Known = struct { is_whole: bool, clear_count: u64 };
+
+    pub fn known(reading: *const Reading) Known {
+        return .{ .is_whole = reading.is_whole, .clear_count = reading.clear_count };
+    }
 
     /// `origins` gets who opened each element, for `inspecting.zig`.
     pub fn of(frame: *Frame, source: Source, origins: ?[]Origin) Reading {
@@ -78,7 +85,7 @@ pub const Reading = struct {
             assert(builder.depth == 0);
             is_whole = pair(frame, slot, builder.first, builder.count) and is_whole;
         }
-        return .{ .frame = frame, .is_whole = is_whole, .epoch = frame.update.epoch };
+        return .{ .frame = frame, .is_whole = is_whole, .clear_count = builder.clear_count };
     }
 
     /// Both are in the same order, from the outside in. False when they are not the same.
@@ -106,7 +113,7 @@ pub const Reading = struct {
     }
 
     pub fn index_of(reading: *const Reading, node: u32) u32 {
-        assert(reading.epoch == reading.frame.update.epoch);
+        assert(reading.clear_count == reading.frame.update.builder.clear_count);
         return reading.frame.update.element_of_const()[node];
     }
 

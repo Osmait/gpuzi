@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 
@@ -27,9 +28,44 @@ const Page = struct {
     /// Of its rows, which may be wider than the list.
     row_width: f32,
     count: u32,
+    /// Of the list, above its rows and below them.
+    padding: f32,
+    /// Where its rows go when they do not fill it.
+    justify: layout.Justify,
+    /// It is as tall as its rows, up to `list_height`.
+    grows: bool,
+    is_open: bool = true,
+
+    fn list_box(page: Page) f64 {
+        if (!page.is_open) return 0;
+        if (!page.grows) return page.list_height;
+        return @min(page.list_height, page.rows_total() + 2 * page.padding);
+    }
+
+    /// What is left for its rows.
+    fn list_room(page: Page) f64 {
+        return @max(0, page.list_box() - 2 * page.padding);
+    }
+
+    /// Before its first row, when there is more room than rows.
+    fn room_before(page: Page) f64 {
+        const left = @max(0, page.list_room() - page.rows_total());
+        return switch (page.justify) {
+            .center => left / 2,
+            .end => left,
+            else => 0,
+        };
+    }
 
     fn content(page: Page) f64 {
-        return page.header + page.list_height + page.footer;
+        return page.header + page.list_box() + page.footer;
+    }
+
+    /// How many frames it may take until it has all of its rows. One that is taller than the
+    /// window gets its last ones in a second frame, and one that grows does it little by little.
+    fn frames_max(page: Page) u32 {
+        if (page.grows) return 3 + @as(u32, @intFromFloat(page.list_height / page.window));
+        return if (page.list_height > page.window) 2 else 1;
     }
 
     fn rows_total(page: Page) f64 {
@@ -46,7 +82,9 @@ const Position = struct {
     painted_offset: f64 = 0,
 
     fn offset_max(position: Position) f64 {
-        return @max(0, position.content - position.viewport);
+        // Less is what a layout rounds.
+        const room = position.content - position.viewport;
+        return if (room >= 0.5) room else 0;
     }
 
     fn settle(position: *Position, viewport: f64, content: f64) void {
@@ -87,11 +125,21 @@ pub const ScrollSystem = struct {
         breadth: u32,
         reveal: u32,
         count: u32,
+        /// The list goes from the page, or comes back.
+        open_or_close,
         header: u32,
         resize: u32,
         show,
     };
-    pub const Options = struct { row_height: f32, list_height: u32, row_width: u32, count: u32 };
+    pub const Options = struct {
+        row_height: f32,
+        list_height: u32,
+        row_width: u32,
+        count: u32,
+        padding: f32 = 0,
+        justify: layout.Justify = .start,
+        grows: bool = false,
+    };
     pub const Situation = enum {
         list_moved,
         page_moved,
@@ -109,6 +157,12 @@ pub const ScrollSystem = struct {
         two_bars,
         is_at_the_end,
         row_cut_above,
+        row_in_the_padding,
+        closed,
+        opened,
+        revealed_while_it_opens,
+        rows_at_the_bottom,
+        as_tall_as_its_rows,
     };
 
     frame: core.Frame,
@@ -121,10 +175,13 @@ pub const ScrollSystem = struct {
     window_shown: f64 = 0,
     /// How many rows the frame knows of.
     count_shown: u32 = 0,
+    has_list: bool = false,
     described: core.Builder.Range = .{ .first = 0, .end = 0 },
     /// How tall the window or the list was then.
     described_for: f32 = 0,
     described_lists: u32 = 0,
+    /// The row that was asked for while the list was not there.
+    asked: ?u32 = null,
     /// The app or the window changed since the last frame, or the list went where it had no rows,
     /// even if it came back.
     needs_rows: bool = true,
@@ -132,12 +189,20 @@ pub const ScrollSystem = struct {
 
     pub fn random_options(prng: *stdx.Prng) Options {
         const heights = [_]f32{ 10, 24, 7.5, 33.3 };
-        return .{
+        var options: Options = .{
             .row_height = heights[prng.below(heights.len)],
             .list_height = prng.between(10, 200),
             .row_width = prng.between(20, 300),
             .count = random_count(prng),
         };
+        // It came later. A number of its own would change what every seed does.
+        const paddings = [_]f32{ 0, 0, 5, 20 };
+        const is_tall = options.list_height >= 50;
+        options.padding = if (is_tall) paddings[options.row_width % paddings.len] else 0;
+        const justifies = [_]layout.Justify{ .start, .end, .center };
+        options.justify = justifies[options.list_height % justifies.len];
+        options.grows = options.count % 4 == 1;
+        return options;
     }
 
     fn random_count(prng: *stdx.Prng) u32 {
@@ -162,6 +227,9 @@ pub const ScrollSystem = struct {
             .row_height = options.row_height,
             .row_width = @floatFromInt(options.row_width),
             .count = options.count,
+            .padding = options.padding,
+            .justify = options.justify,
+            .grows = options.grows,
         };
         var system: ScrollSystem = .{
             .frame = try .init(arena, .{
@@ -213,6 +281,7 @@ pub const ScrollSystem = struct {
             53...56 => .{ .count = random_count(prng) },
             57...59 => .{ .header = prng.below(120) },
             60...63 => .{ .resize = prng.between(1, 400) },
+            64...66 => .open_or_close,
             else => .show,
         };
     }
@@ -251,7 +320,7 @@ pub const ScrollSystem = struct {
             .count => |count| if (count > 0) .{ .count = count / 2 } else null,
             .header => |height| if (height > 0) .{ .header = height / 2 } else null,
             .resize => |height| if (height > 1) .{ .resize = height / 2 } else null,
-            .show => null,
+            .show, .open_or_close => null,
         };
     }
 
@@ -272,6 +341,10 @@ pub const ScrollSystem = struct {
             .count => |count| {
                 system.page.count = count;
                 system.edit(1);
+            },
+            .open_or_close => {
+                system.page.is_open = !system.page.is_open;
+                system.edit(0);
             },
             .header => |height| {
                 system.page.header = @floatFromInt(height);
@@ -368,14 +441,22 @@ pub const ScrollSystem = struct {
         if (row >= system.page.count or system.window_shown == 0) return;
         const list: core.ElementId = .{ .view = handle_of(1), .key = list_key };
         system.frame.reveal_row(.{ .list = list, .row = row });
+        if (!system.has_list) {
+            system.asked = row;
+            return;
+        }
+        system.go_to(row);
+        system.look_for_rows();
+        system.note(.revealed);
+    }
+
+    fn go_to(system: *ScrollSystem, row: u32) void {
         const top = @as(f64, system.page.row_height) * @as(f64, @floatFromInt(row));
         const bottom = top + system.page.row_height;
         const position = &system.list;
         if (bottom > position.offset + position.viewport) position.offset = bottom -
             position.viewport;
         if (top < position.offset) position.offset = top;
-        system.look_for_rows();
-        system.note(.revealed);
     }
 
     fn look_for_rows(system: *ScrollSystem) void {
@@ -396,8 +477,10 @@ pub const ScrollSystem = struct {
                 .scroll = &.{},
             });
             try builder.leaf(.{ .style = .{ .height = .{ .points = page.header } } });
-            try builder.leaf(.{
-                .style = .{ .height = .{ .points = page.list_height } },
+            if (page.is_open) try builder.leaf(.{
+                .style = .{
+                    .height = if (page.grows) .auto else .{ .points = page.list_height },
+                },
                 .view = handle_of(1),
             });
             try builder.leaf(.{ .style = .{ .height = .{ .points = page.footer } } });
@@ -405,7 +488,13 @@ pub const ScrollSystem = struct {
         }
         const rows = try builder.open_rows(.{
             .key = list_key,
-            .style = .{ .height = .{ .percent = 100 }, .align_items = .start },
+            .style = .{
+                .height = if (page.grows) .auto else .{ .percent = 100 },
+                .max_height = if (page.grows) .{ .points = page.list_height } else .auto,
+                .align_items = .start,
+                .justify_content = page.justify,
+                .padding = .{ .top = page.padding, .bottom = page.padding },
+            },
             .scroll = &.{ .axes = .both, .thumb = bar_color },
         }, .{ .count = page.count, .row_height = page.row_height });
         system.described_lists += 1;
@@ -433,11 +522,14 @@ pub const ScrollSystem = struct {
     fn show(system: *ScrollSystem) !void {
         const lists_before = system.described_lists;
         const source: core.Source = .{ .context = system, .describe = &describe };
-        // A list that is taller than the window gets its last rows in a second one.
-        for (0..3) |_| switch (system.frame.build(source)) {
+        // A row that was asked for before is looked for once the list is there.
+        const frames_max = system.page.frames_max() + @intFromBool(system.asked != null);
+        var is_settled = false;
+        for (0..frames_max + 1) |_| switch (system.frame.build(source)) {
             .prepared => |number| {
                 system.frame.submit(number);
                 if (!system.frame.present(number)) return error.NotPresented;
+                is_settled = true;
             },
             .nothing => break,
             .refused => return error.Refused,
@@ -445,28 +537,97 @@ pub const ScrollSystem = struct {
         const page = &system.page;
         const before = system.list.offset;
         system.outer.settle(page.window, page.content());
-        system.list.settle(page.list_height, page.rows_total());
-        const row_width = if (page.count == 0) 0 else page.row_width;
-        system.list_across.settle(width, row_width);
+        try system.settle_list(is_settled);
+        system.round_as_the_frame();
         if (system.list.offset < before) system.note(.cut_at_the_end);
         if (page.count == 0) system.note(.empty_list);
         if (system.list.offset > 1_000_000) system.note(.far_away);
         const top = page.header - system.outer.painted();
-        system.list_shown = .{ .top = top, .bottom = top + page.list_height };
+        system.list_shown = .{ .top = top, .bottom = top + page.list_box() };
         system.window_shown = page.window;
-        system.count_shown = page.count;
+        system.count_shown = if (page.is_open) page.count else 0;
         try system.check_rows();
         try system.check_bars();
-        const enough = 2 * (system.described_for / page.row_height + 1) + 20;
+        const enough = 2 * ((system.described_for + page.padding) / page.row_height + 1) + 20;
         const count: f32 = @floatFromInt(system.described.end - system.described.first);
         if (count > enough) return error.TooManyRows;
+        // A list that says how tall it may be is not one that lacks a height.
+        if (system.frame.take_endless_list() != null) return error.CalledEndless;
         if (system.described_lists == lists_before) system.note(.described_nothing);
-        const is_taller = page.list_height > page.window;
-        const most: u32 = if (is_taller) 2 else 1;
-        if (system.described_lists > lists_before + most) return error.DescribedTwice;
+        if (system.described_lists > lists_before + frames_max) return error.DescribedTwice;
         const is_described = system.described_lists > lists_before;
         if (is_described and !system.needs_rows) return error.DescribedInVain;
         system.needs_rows = false;
+    }
+
+    /// After frames that were laid out, if there was any.
+    fn settle_list(system: *ScrollSystem, is_settled: bool) !void {
+        const page = &system.page;
+        const had_list = system.has_list;
+        system.has_list = page.is_open;
+        if (!page.is_open) {
+            if (had_list) system.note(.closed);
+            system.list = .{};
+            system.list_across = .{};
+            // What was asked of a list that did not come is forgotten.
+            if (is_settled) system.asked = null;
+            return;
+        }
+        system.list.settle(page.list_room(), page.rows_total());
+        system.list_across.settle(width, if (page.count == 0) 0 else page.row_width);
+        if (!had_list) system.note(.opened);
+        if (page.room_before() > 0) system.note(.rows_at_the_bottom);
+        if (page.grows and page.list_box() < page.list_height) system.note(.as_tall_as_its_rows);
+        const row = system.asked orelse return;
+        system.asked = null;
+        // One that is not there any more is after the end, and there the list stops.
+        system.go_to(row);
+        system.list.settle(page.list_room(), page.rows_total());
+        if (page.grows and row < page.count) try system.take_place(row);
+        system.note(.revealed_while_it_opens);
+    }
+
+    /// The frame adds up some heights in 32 bits, so what is on the edge between two pixels may
+    /// round either way.
+    fn round_as_the_frame(system: *ScrollSystem) void {
+        const outer: core.ElementId = .{ .view = handle_of(0), .key = page_key };
+        const list: core.ElementId = .{ .view = handle_of(1), .key = list_key };
+        for ([_]core.ElementId{ outer, list }) |id| {
+            const entry = system.frame.tree.scrolls.find(id) orelse continue;
+            const position = if (id.key == page_key) &system.outer else &system.list;
+            const is_rounded = @abs(entry.down.offset - position.offset) <= 1e-4;
+            const is_page = id.key == page_key;
+            if (!is_rounded and !(is_page and system.was_cut_short(entry.down.offset))) continue;
+            position.offset = entry.down.offset;
+            position.painted_offset = position.painted();
+        }
+    }
+
+    /// The list may need some frames to grow. In the first one it was at least as tall as the
+    /// window, or as it is now, and the page could not be after its end of then.
+    fn was_cut_short(system: *const ScrollSystem, offset: f64) bool {
+        const page = &system.page;
+        if (!page.grows or offset > system.outer.offset) return false;
+        const first = page.header + @min(page.list_box(), page.window) + page.footer;
+        return offset >= @max(0, first - page.window) - 1e-4;
+    }
+
+    /// One that grows was lower when it looked for the row, so it may have gone further than it had
+    /// to. What matters is that all of the row is seen, or its start when it does not fit.
+    fn take_place(system: *ScrollSystem, row: u32) !void {
+        const list: core.ElementId = .{ .view = handle_of(1), .key = list_key };
+        const entry = system.frame.tree.scrolls.find(list) orelse return error.NoList;
+        const position = &system.list;
+        const offset = entry.down.offset;
+        const doubt = 0.01 + 1e-6 * position.offset_max();
+        if (offset < -doubt or offset > position.offset_max() + doubt) return error.PlaceElsewhere;
+        const top = @as(f64, system.page.row_height) * @as(f64, @floatFromInt(row));
+        const bottom = top + system.page.row_height;
+        const is_seen = top > offset - doubt and bottom < offset + position.viewport + doubt;
+        const fits = system.page.row_height <= position.viewport;
+        if (!is_seen and (fits or @abs(top - offset) > doubt)) return error.AskedRowUnseen;
+        position.offset = offset;
+        position.settle(position.viewport, position.content);
     }
 
     /// Whether these rows cover the whole height that the list may show, with room to spare.
@@ -474,7 +635,7 @@ pub const ScrollSystem = struct {
         const page = &system.page;
         const tallest = @max(page.window, page.list_height);
         const height: f64 = page.row_height;
-        const top = @min(system.list.offset, @max(0, page.rows_total() - tallest));
+        const top = @min(system.list.offset, @max(0, page.rows_total() - tallest)) - page.padding;
         const bottom = @min(system.list.offset + tallest, page.rows_total());
         return height * @as(f64, @floatFromInt(rows.first)) <= @max(0, top - 2) and
             height * @as(f64, @floatFromInt(rows.end)) >= @min(bottom + 2, page.rows_total());
@@ -483,7 +644,8 @@ pub const ScrollSystem = struct {
     /// Every row that can be seen is painted once, in its place, and no other is.
     fn check_rows(system: *ScrollSystem) !void {
         const page = &system.page;
-        const origin = system.list_shown.top - system.list.painted();
+        const first_top = system.list_shown.top + page.padding + page.room_before();
+        const origin = first_top - system.list.painted();
         const top = @max(0, system.list_shown.top);
         const bottom = @min(system.list_shown.bottom, page.window);
         const height: f64 = page.row_height;
@@ -492,7 +654,7 @@ pub const ScrollSystem = struct {
         var row: u32 = @intFromFloat(start);
         const primitives = system.frame.scene.items();
         var index: u32 = 0;
-        while (row < page.count) : (row += 1) {
+        while (page.is_open and row < page.count) : (row += 1) {
             const place = origin + height * @as(f64, @floatFromInt(row));
             if (place >= bottom) break;
             const seen = @min(bottom, place + height) - @max(top, place);
@@ -504,6 +666,8 @@ pub const ScrollSystem = struct {
                 return error.RowMissing;
             }
             if (seen < -0.1) return error.RowUnseen;
+            const rows_top = system.list_shown.top + page.padding;
+            if (place + height <= rows_top) system.note(.row_in_the_padding);
             if (@abs(primitives[index].bounds[1] - place) > 0.1) return error.RowElsewhere;
             const left = primitives[index].bounds[0] + system.list_across.painted();
             if (@abs(left) > 0.1) return error.RowBesideItsPlace;

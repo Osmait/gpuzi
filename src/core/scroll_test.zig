@@ -838,3 +838,64 @@ test "scroll: what has no room to float is in the page, so the page shows its fo
     try expect_equal(4, frame.floats_in_scene().len);
     try expect_equal(110, Menu.offset_of(&frame, Menu.page));
 }
+
+/// A list with room above its rows and below them.
+const Padded = struct {
+    is_measured: bool,
+
+    fn describe(context: *anyopaque, _: stdx.Handle, builder: *Builder) !void {
+        const list: *const Padded = @ptrCast(@alignCast(context));
+        const element: Element = .{
+            .key = 1,
+            .style = .{
+                .height = .{ .points = 100 },
+                .padding = .{ .top = 20, .bottom = 20 },
+            },
+        };
+        try builder.open(.{});
+        const rows = if (list.is_measured)
+            try builder.open_measured_rows(element, .{ .count = 1_000, .least_height = 10 })
+        else
+            try builder.open_rows(element, .{ .count = 1_000, .row_height = 10 });
+        for (rows.first..rows.end) |row| try builder.leaf(.{
+            .key = row + 1,
+            .style = .{ .height = .{ .points = 10 }, .shrink = 0 },
+            .fill = .{ .red = 1, .green = 2, .blue = 3 },
+        });
+        builder.close();
+        builder.close();
+    }
+};
+
+test "scroll: in a list with padding, some row touches the top of the box from any place" {
+    for ([_]bool{ false, true }) |is_measured| {
+        var window: Window = try .init(1);
+        defer window.deinit();
+        var list: Padded = .{ .is_measured = is_measured };
+        const source: Source = .{ .context = &list, .describe = &Padded.describe };
+        const frame = &window.frame;
+        for (0..200) |step| {
+            for (0..3) |_| switch (frame.build(source)) {
+                .prepared => |number| {
+                    frame.submit(number);
+                    try expect(frame.present(number));
+                },
+                .nothing => break,
+                .refused => return error.Refused,
+            };
+            var top: f32 = 100;
+            var bottom: f32 = 0;
+            for (frame.scene.items()) |*row| {
+                top = @min(top, row.bounds[1]);
+                bottom = @max(bottom, row.bounds[1] + row.bounds[3]);
+            }
+            // Only near the start is the padding empty.
+            const offset: f32 = @floatFromInt(5 * @min(step, 240 - step));
+            try expect(top <= @max(0, 20 - offset));
+            try expect(bottom >= 100);
+            // Down for a while, and then up.
+            const distance: f32 = if (step < 120) 5 else -5;
+            frame.scroll(50, 50, .{ .x = 0, .y = distance });
+        }
+    }
+}

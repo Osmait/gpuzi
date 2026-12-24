@@ -17,7 +17,7 @@ const PopupDraw = @import("popups.zig").PopupDraw;
 const popups_max = @import("popups.zig").popups_max;
 const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("frame_schedule.zig").Size;
-const color_range = @import("device.zig").color_range;
+const Swapchain = @import("swapchain.zig").Swapchain;
 const is_lost = @import("device.zig").is_lost;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
 const swapchains_max = @import("frame_schedule.zig").swapchains_max;
@@ -25,7 +25,6 @@ const assert = stdx.assert;
 
 const formats_max = 64;
 const present_modes_max = 16;
-const images_max = 8;
 const images_wanted = 3;
 /// On the screen, leaving it, waiting for it, and the one that takes the place of that one. With
 /// less, replacing a frame could wait for the compositor.
@@ -33,23 +32,6 @@ const images_replacing = 4;
 const acquire_wait_max_ns = std.time.ns_per_s;
 /// The window may change again while a swapchain is being created. Then the frame waits.
 const attempts_max = 3;
-
-const Image = struct {
-    handle: vk.Image = .null,
-    view: vk.ImageView = .null,
-    /// The GPU finished drawing it.
-    rendered: vk.Semaphore = .null,
-    /// The compositor no longer needs anything of its last presentation.
-    released: vk.Fence = .null,
-    held: bool = false,
-};
-
-const Swapchain = struct {
-    handle: vk.SwapchainKHR = .null,
-    size: Size = .{ .width = 0, .height = 0 },
-    images: [images_max]Image = @splat(.{}),
-    image_count: u32 = 0,
-};
 
 pub const Window = struct {
     device: *Device,
@@ -251,18 +233,11 @@ pub const Window = struct {
         window.durations = @splat(null);
     }
 
-    fn wait_released(window: *const Window) void {
-        for (window.swapchains) |swapchain| {
-            for (swapchain.images[0..swapchain.image_count]) |image| {
-                if (!image.held) continue;
-                const fences = [_]vk.Fence{image.released};
-                const handle = window.device.handle;
-                // The others were waiting during the same second, so they get no more time. Then
-                // destroying them is still the best that can be done.
-                const result = handle.waitForFences(&fences, .true, acquire_wait_max_ns) catch
-                    return;
-                if (result != .success) return;
-            }
+    fn wait_released(window: *Window) void {
+        for (&window.swapchains) |*swapchain| {
+            // The others were waiting during the same second, so they get no more time. Then
+            // destroying them is still the best that can be done.
+            swapchain.wait_released(window.device) catch return;
         }
     }
 
@@ -361,7 +336,7 @@ pub const Window = struct {
             },
             .draw => |frame| {
                 const image = switch (try window.acquire(frame)) {
-                    .image => |image| image,
+                    .image => |image| image.index,
                     .outdated => {
                         window.schedule.swapchain_stale();
                         continue;
@@ -418,26 +393,9 @@ pub const Window = struct {
         });
         // Not before, because until the GPU has the new glyphs they can still be lost.
         window.glyphs.submitted(frame.slot);
-        image.held = true;
-        const present_fence: vk.SwapchainPresentFenceInfoEXT = .{
-            .swapchain_count = 1,
-            .p_fences = @ptrCast(&image.released),
-        };
-        _ = window.device.handle.queuePresentKHR(window.device.queue, &.{
-            .p_next = &present_fence,
-            .wait_semaphore_count = 1,
-            .p_wait_semaphores = @ptrCast(&image.rendered),
-            .swapchain_count = 1,
-            .p_swapchains = @ptrCast(&swapchain.handle),
-            .p_image_indices = @ptrCast(&ready.image),
-        }) catch |failure| switch (failure) {
-            error.OutOfDateKHR => {
-                window.schedule.swapchain_stale();
-                return false;
-            },
-            else => return failure,
-        };
-        return true;
+        const is_seen = try swapchain.present(window.device, ready.image);
+        if (!is_seen) window.schedule.swapchain_stale();
+        return is_seen;
     }
 
     /// Draws a popup after a frame that `finish` accepted. Returns false when it keeps the last
@@ -496,12 +454,8 @@ pub const Window = struct {
             window.glyphs.rendered(slot);
         }
         for (&window.swapchains, 0..) |*swapchain, index| {
-            for (swapchain.images[0..swapchain.image_count]) |*image| {
-                if (!image.held) continue;
-                const status = try window.device.handle.getFenceStatus(image.released);
-                if (status != .success) continue;
-                try window.give_back(image, @intCast(index));
-            }
+            const count = try swapchain.collect_released(window.device);
+            for (0..count) |_| window.schedule.released(@intCast(index));
         }
         for (0..swapchains_max) |_| {
             const index = window.schedule.reclaim() orelse break;
@@ -509,48 +463,17 @@ pub const Window = struct {
         }
     }
 
-    fn give_back(window: *Window, image: *Image, swapchain: u32) !void {
-        try window.device.handle.resetFences(&.{image.released});
-        image.held = false;
-        window.schedule.released(swapchain);
-    }
-
-    const Acquired = union(enum) {
-        image: u32,
-        /// The window no longer accepts this swapchain.
-        outdated,
-        /// None is free yet. What is seen stays, and the next turn asks again.
-        late,
-    };
-
-    fn acquire(window: *Window, frame: Frame) !Acquired {
+    fn acquire(window: *Window, frame: Frame) !Swapchain.Acquired {
         const swapchain = &window.swapchains[frame.swapchain];
-        const acquired = window.device.handle.acquireNextImageKHR(
-            swapchain.handle,
-            // Who was late once is only asked, so that the app hears its events meanwhile.
-            if (window.is_image_late) 0 else acquire_wait_max_ns,
-            window.acquired[frame.slot],
-            .null,
-        ) catch |failure| switch (failure) {
-            error.OutOfDateKHR => return .outdated,
-            else => return failure,
-        };
-        window.is_image_late = switch (acquired.result) {
-            .success, .suboptimal_khr => false,
-            else => true,
-        };
-        if (window.is_image_late) return .late;
-        const image = &swapchain.images[acquired.image_index];
-        if (image.held) {
-            // Having the image again means that its presentation ended, or is about to say so.
-            const fences = [_]vk.Fence{image.released};
-            const handle = window.device.handle;
-            const result = try handle.waitForFences(&fences, .true, acquire_wait_max_ns);
-            // The image is ours now and cannot be used, so only starting again helps.
-            if (result != .success) return error.DeviceLost;
-            try window.give_back(image, frame.swapchain);
+        // Who was late once is only asked, so that the app hears its events meanwhile.
+        const wait_ns: u64 = if (window.is_image_late) 0 else acquire_wait_max_ns;
+        const semaphore = window.acquired[frame.slot];
+        const acquired = try swapchain.acquire(window.device, semaphore, wait_ns);
+        if (acquired != .outdated) window.is_image_late = acquired == .late;
+        if (acquired == .image and acquired.image.was_held) {
+            window.schedule.released(frame.swapchain);
         }
-        return .{ .image = acquired.image_index };
+        return acquired;
     }
 
     fn create_swapchain(
@@ -559,71 +482,25 @@ pub const Window = struct {
         size: Size,
         old: vk.SwapchainKHR,
     ) !void {
-        const device = window.device;
-        const swapchain = &window.swapchains[index];
-        assert(swapchain.handle == .null);
-        const capabilities = try device.instance.getPhysicalDeviceSurfaceCapabilitiesKHR(
-            device.physical,
-            window.surface,
-        );
-        // Zero means that there is no maximum.
-        const most = if (capabilities.max_image_count == 0)
-            images_max
-        else
-            @min(images_max, capabilities.max_image_count);
-        const wanted: u32 = if (window.can_replace()) images_replacing else images_wanted;
-        errdefer window.destroy_swapchain(swapchain);
-        swapchain.size = size;
-        swapchain.handle = try device.handle.createSwapchainKHR(&.{
+        assert(window.swapchains[index].handle == .null);
+        window.swapchains[index] = try .init(window.device, .{
             .surface = window.surface,
-            .min_image_count = @min(most, @max(wanted, capabilities.min_image_count)),
-            .image_format = window.format.format,
-            .image_color_space = window.format.color_space,
-            .image_extent = .{ .width = size.width, .height = size.height },
-            .image_array_layers = 1,
-            .image_usage = .{ .color_attachment = true },
-            .image_sharing_mode = .exclusive,
-            .pre_transform = capabilities.current_transform,
-            .composite_alpha = .{ .opaque_khr = true },
-            .present_mode = window.present_mode,
-            .clipped = .true,
-            .old_swapchain = old,
-        }, null);
-        try window.init_images(swapchain);
-    }
-
-    fn init_images(window: *const Window, swapchain: *Swapchain) !void {
-        const handle = window.device.handle;
-        var images: [images_max]vk.Image = undefined;
-        var count: u32 = images.len;
-        const result = try handle.getSwapchainImagesKHR(swapchain.handle, &count, &images);
-        if (result == .incomplete) return error.TooManyImages;
-        swapchain.image_count = count;
-        for (swapchain.images[0..count], images[0..count]) |*image, image_handle| {
-            image.handle = image_handle;
-            image.view = try handle.createImageView(&.{
-                .image = image_handle,
-                .view_type = .@"2d",
-                .format = window.format.format,
-                .components = .{ .r = .identity, .g = .identity, .b = .identity, .a = .identity },
-                .subresource_range = color_range,
-            }, null);
-            image.rendered = try handle.createSemaphore(&.{}, null);
-            image.released = try handle.createFence(&.{}, null);
-        }
+            .format = window.format,
+            .size = size,
+            .images_wanted = if (window.can_replace()) images_replacing else images_wanted,
+            .mode = window.present_mode,
+            .old = old,
+        });
     }
 
     /// Its images belong to the swapchain and end with it.
     fn destroy_swapchain(window: *Window, swapchain: *Swapchain) void {
-        const handle = window.device.handle;
-        for (swapchain.images[0..swapchain.image_count]) |image| {
-            if (window.renderer) |*renderer| renderer.forget_image(image.handle);
-            handle.destroyFence(image.released, null);
-            handle.destroySemaphore(image.rendered, null);
-            handle.destroyImageView(image.view, null);
+        if (window.renderer) |*renderer| {
+            for (swapchain.images[0..swapchain.image_count]) |image| {
+                renderer.forget_image(image.handle);
+            }
         }
-        handle.destroySwapchainKHR(swapchain.handle, null);
-        swapchain.* = .{};
+        swapchain.deinit(window.device);
     }
 };
 

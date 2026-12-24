@@ -460,6 +460,16 @@ pub const Frame = struct {
         return .of(frame, source, null);
     }
 
+    /// The same as `read` gave before, without asking any view. Null when somebody described
+    /// something meanwhile. Whoever asks knows that no code of the app ran: what is described may
+    /// point into what it changes.
+    pub fn read_again(frame: *Frame, known: Reading.Known) ?Reading {
+        if (known.clear_count != frame.update.builder.clear_count) return null;
+        const root = frame.root orelse return null;
+        if (frame.is_behind(root)) return null;
+        return .{ .frame = frame, .is_whole = known.is_whole, .clear_count = known.clear_count };
+    }
+
     /// How much each view takes, for who writes the app. Null before the first frame.
     pub fn usages(frame: *const Frame) ?UsageWalk {
         return .of(&frame.tree);

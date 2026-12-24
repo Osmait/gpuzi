@@ -202,6 +202,11 @@ const Layout = struct {
     state: *c.xkb_state,
     /// The first one with Latin letters. Null when none has them.
     latin: ?u32,
+    /// Those that have them, by their number. Asked once, because it looks at every key.
+    latin_ones: std.StaticBitSet(layouts_max),
+
+    /// No keymap has more groups than these.
+    const layouts_max = 32;
 
     const modifier_names = .{
         .ctrl = c.XKB_MOD_NAME_CTRL,
@@ -220,10 +225,17 @@ const Layout = struct {
         ) orelse return error.BrokenKeymap;
         errdefer c.xkb_keymap_unref(keymap);
         const state = c.xkb_state_new(keymap) orelse return error.OutOfMemory;
-        const latin = for (0..c.xkb_keymap_num_layouts(keymap)) |index| {
-            if (has_latin(keymap, @intCast(index))) break @as(u32, @intCast(index));
-        } else null;
-        return .{ .keymap = keymap, .state = state, .latin = latin };
+        var latin_ones: std.StaticBitSet(layouts_max) = .empty;
+        for (0..@min(layouts_max, c.xkb_keymap_num_layouts(keymap))) |index| {
+            latin_ones.setValue(index, has_latin(keymap, @intCast(index)));
+        }
+        const first = latin_ones.findFirstSet();
+        return .{
+            .keymap = keymap,
+            .state = state,
+            .latin = if (first) |index| @intCast(index) else null,
+            .latin_ones = latin_ones,
+        };
     }
 
     fn deinit(layout: *Layout) void {
@@ -275,7 +287,7 @@ const Layout = struct {
         const latin = layout.latin orelse return null;
         if (c.xkb_keysym_to_utf32(own) < 0x80) return null;
         const current = c.xkb_state_key_get_layout(layout.state, code);
-        if (current == latin or has_latin(layout.keymap, current)) return null;
+        if (current < layouts_max and layout.latin_ones.isSet(current)) return null;
         const level = c.xkb_state_key_get_level(layout.state, code, latin);
         const symbol = symbol_at(layout.keymap, code, latin, level) orelse return null;
         const alone = symbol_at(layout.keymap, code, latin, 0) orelse symbol;

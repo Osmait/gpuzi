@@ -30,7 +30,15 @@ var wish: gpuzi.low.Wish = .animate;
 /// As if another window drew with the same device.
 var has_other_window = false;
 
-fn hear_times(_: gpuzi.Times) void {}
+/// The frames that had a time of the GPU, and those whose time was not the right one.
+var timed_count: u32 = 0;
+var mistimed_count: u32 = 0;
+
+fn hear_times(times: gpuzi.Times) void {
+    const gpu_ns = times.gpu_ns orelse return;
+    timed_count += 1;
+    if (gpu_ns != fake_driver.frame_ns) mistimed_count += 1;
+}
 
 fn may_try_again() bool {
     const names = [_][]const u8{
@@ -253,6 +261,20 @@ test "faults: every call of an app with a window may fail" {
 fn run_typing(allocator: std.mem.Allocator) anyerror!void {
     fake_typist.typist.writes = true;
     try typing.run(allocator);
+}
+
+test "faults: the time of a frame is right with a counter of few bits, and there may be none" {
+    for ([_]u32{ 36, 0 }) |bits| {
+        start_again();
+        timed_count = 0;
+        mistimed_count = 0;
+        fake_driver.driver.time_bits = bits;
+        try run_app(std.testing.allocator);
+        try expect_clean();
+        try std.testing.expectEqual(bits > 0, timed_count > 0);
+        try std.testing.expectEqual(bits > 0, fake_driver.driver.times_asked > 0);
+        try std.testing.expectEqual(0, mistimed_count);
+    }
 }
 
 test "faults: every call of an app where somebody writes and pastes may fail" {

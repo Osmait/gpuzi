@@ -321,3 +321,50 @@ test "text: the outline of a letter covers what its picture does" {
         try expect(off * 100 < expected);
     }
 }
+
+/// A word that may be cut in two places, in as much room as the test gives.
+const Long = struct {
+    state: struct { width: f32, has_part: bool = false },
+
+    pub fn describe(long: *const Long, _: *const core.Context(Long), builder: *core.Builder) !void {
+        const bytes = "Donau\u{ad}dampf\u{ad}wagen";
+        const red: scene.Color = .{ .red = 255, .green = 0, .blue = 0 };
+        const parts = [_]core.Text.Part{.{ .start = 0, .end = 5, .color = red }};
+        // Not as the root, which takes the whole window.
+        try builder.open(.{ .style = .{ .align_items = .start } });
+        defer builder.close();
+        try builder.leaf(.{
+            .style = .{ .width = .{ .points = long.state.width } },
+            .text = .{
+                .bytes = bytes,
+                .style = .{ .size = 20 },
+                .parts = if (long.state.has_part) &parts else &.{},
+            },
+        });
+    }
+};
+
+test "text: a hyphen is painted where a word is cut, and nowhere else" {
+    const allocator = std.testing.allocator;
+    for ([_]bool{ false, true }) |has_part| {
+        for ([_]f32{ 80, 400 }, [_]usize{ 17, 15 }) |width, count| {
+            var ui: Ui = try .init(allocator, .{
+                .entities = &.{.of(Long, 1)},
+                .limits = .{ .nodes = 4, .glyphs = 64 },
+                .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+            });
+            defer ui.deinit(allocator);
+            ui.show(try ui.store.create(Long, .{ .state = .{
+                .width = width,
+                .has_part = has_part,
+            } }));
+            var app: HeadlessApp = try .init(allocator, .{
+                .size = .{ .width = 500, .height = 200 },
+                .primitives_max = 64,
+            });
+            defer app.deinit(allocator);
+            try app.run(ui.view(), &quiet);
+            try expect_equal(count, app.shown().len);
+        }
+    }
+}
