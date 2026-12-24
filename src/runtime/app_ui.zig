@@ -77,8 +77,8 @@ pub const Ui = struct {
         return ui.inner.images.load_rgba(pixels.rgba, pixels.width, pixels.height);
     }
 
-    /// `handler` hears that the user closed this window. It is not the first one, whose closing
-    /// ends the app.
+    /// `handler` hears that the user closed this window, or that it could not open. It is not the
+    /// first one, whose closing ends the app.
     pub fn hear_closed(ui: *Ui, window: u8, handler: core.Handler) void {
         ui.inner.hear_closed(window, handler);
     }

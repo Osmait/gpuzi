@@ -15,7 +15,7 @@ pub const AppWindow = struct {
     /// What it painted last.
     kept_ink: KeptInk,
     now: Now = .{},
-    /// Who hears that the user closed it, each time that one opens here.
+    /// Who hears that the user closed it, or that it did not open, each time that one should here.
     on_closed: ?core.Handler = null,
     /// It closed, and who listens has not heard of it yet.
     is_unheard: bool = false,

@@ -9,7 +9,9 @@ const platform = @import("platform");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
-const Loop = @import("loop.zig").Loop;
+const loop_zig = @import("loop.zig");
+const InputEvent = loop_zig.InputEvent;
+const Loop = loop_zig.Loop;
 const Ui = @import("ui.zig").Ui;
 const key = @import("field_test.zig").key;
 const to_pixels = @import("loop.zig").to_pixels;
@@ -785,4 +787,125 @@ fn expect_offsets(ui: *Ui, two: core.Entity(Two), wanted: [2]f64) !void {
         const id: core.ElementId = .{ .view = two.handle, .key = list };
         try expect_equal(offset, ui.frame_of(0).tree.scrolls.find(id).?.down.offset);
     }
+}
+
+/// Opens the second window, and may try again each time that it hears that there is none.
+const Door = struct {
+    const Context = core.Context(Door);
+
+    state: struct {
+        lamp: core.Entity(Lamp),
+        is_open: bool = false,
+        insists: bool = false,
+        told_count: u32 = 0,
+    },
+
+    fn asked(title: [:0]const u8) core.WindowAsked {
+        return .{ .title = title, .size = .{ .width = 60, .height = 30 } };
+    }
+
+    pub fn open(door: *Door, context: *Context) void {
+        door.state.is_open = true;
+        context.open_window(1, door.state.lamp, asked("Lamp"));
+    }
+
+    pub fn open_itself(_: *Door, context: *Context) void {
+        context.open_window(1, context.entity, asked("Door"));
+    }
+
+    pub fn closed(door: *Door, context: *Context) void {
+        door.state.is_open = false;
+        door.state.told_count += 1;
+        if (door.state.insists) door.open(context);
+    }
+
+    pub fn describe(_: *const Door, _: *const Context, builder: *core.Builder) !void {
+        try builder.leaf(.{});
+    }
+};
+
+/// A desktop that opens a window, or says why not.
+const Opening = struct {
+    failure: ?loop_zig.OpenError = null,
+    count: u32 = 0,
+
+    fn opener(opening: *Opening) loop_zig.Opener {
+        return .{
+            .context = opening,
+            .open = &open,
+            .close = &close,
+            .control = &control,
+            .raise = &raise,
+            .name = &name,
+        };
+    }
+
+    fn open(context: *anyopaque, _: u8, _: loop_zig.WindowOptions) loop_zig.OpenError!void {
+        const opening: *Opening = @ptrCast(@alignCast(context));
+        opening.count += 1;
+        if (opening.failure) |failure| return failure;
+    }
+
+    fn close(_: *anyopaque, _: u8) void {}
+    fn control(_: *anyopaque, _: u8, _: stdx.WindowCommand) void {}
+    fn raise(_: *anyopaque, _: u8, _: [:0]const u8) void {}
+    fn name(_: *anyopaque, _: u8) []const u8 {
+        return "";
+    }
+};
+
+test "ui: the app hears that a window did not open, and one that is open keeps its content" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{ .of(Lamp, 1), .of(Door, 1) },
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = null,
+        .windows = 2,
+    });
+    defer ui.deinit(allocator);
+    const lamp = try ui.store.create(Lamp, .{});
+    const door = try ui.store.create(Door, .{ .state = .{ .lamp = lamp } });
+    ui.show(door);
+    ui.hear_closed(1, door.on(.closed));
+    const view = ui.view();
+    var opening: Opening = .{ .failure = error.OpenFailed };
+    view.windows.?(view.context, opening.opener());
+    const state: platform.InputState = .{};
+    const still: InputEvent = .{ .time_ns = 0, .input = .pointer_left, .state = &state };
+    const window = &ui.windows[1].?;
+
+    _ = ui.store.dispatch(door.on(.open));
+    _ = view.input.?(view.context, still);
+    try expect_equal(1, opening.count);
+    try expect_equal(false, ui.store.read(door).?.state.is_open);
+    try expect_equal(1, ui.store.read(door).?.state.told_count);
+    try expect_equal(null, window.frame.root);
+    try std.testing.expectEqualStrings("", window.now.title.slice());
+
+    // One that asks again at once does not keep the app from going on.
+    {
+        var lease = ui.store.lease(door).?;
+        defer lease.release();
+        lease.value.state.insists = true;
+    }
+    _ = ui.store.dispatch(door.on(.open));
+    _ = view.input.?(view.context, still);
+    try expect(opening.count > 2 and opening.count < 20);
+
+    // Now it opens, which is what the last one asked for.
+    opening = .{};
+    _ = view.input.?(view.context, still);
+    try expect_equal(1, opening.count);
+    try expect_equal(true, ui.store.read(door).?.state.is_open);
+    try expect_equal(lamp.handle, window.frame.root.?);
+    const told_count = ui.store.read(door).?.state.told_count;
+
+    // It is open already: nobody closed it, and it shows what it did.
+    opening.failure = error.WindowOpen;
+    _ = ui.store.dispatch(door.on(.open_itself));
+    _ = view.input.?(view.context, still);
+    try expect_equal(2, opening.count);
+    try expect_equal(lamp.handle, window.frame.root.?);
+    try std.testing.expectEqualStrings("Lamp", window.now.title.slice());
+    try expect_equal(told_count, ui.store.read(door).?.state.told_count);
 }

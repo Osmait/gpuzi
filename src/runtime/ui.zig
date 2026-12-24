@@ -247,8 +247,8 @@ pub const Ui = struct {
         return ui.window_at(ui.at);
     }
 
-    /// `handler` hears that the user closed this window. It is not the first one, whose closing
-    /// ends the app.
+    /// `handler` hears that the user closed this window, or that it could not open. It is not the
+    /// first one, whose closing ends the app.
     pub fn hear_closed(ui: *Ui, window: u8, handler: core.Handler) void {
         assert(window > 0);
         ui.window_at(window).on_closed = handler;
@@ -449,7 +449,7 @@ pub const Ui = struct {
         if (ui.reader) |*reader| reader.is_late = true;
     }
 
-    /// What the app asked of its windows. A window that cannot open is told as a warning, and the
+    /// What the app asked of its windows. One that cannot open is told as if it closed, and the
     /// others go on.
     fn open_and_close(ui: *Ui) void {
         for (ui.store.take_window_wishes()) |wish| switch (wish) {
@@ -457,10 +457,11 @@ pub const Ui = struct {
                 const window = open.window;
                 assert(window < windows_max);
                 assert(window > 0);
-                ui.frame_of(window).set_root(open.root);
-                ui.window_at(window).now.title = .of(open.asked.title);
-                const opener = ui.opener orelse continue;
                 const asked = open.asked;
+                const opener = ui.opener orelse {
+                    ui.fill(window, open.root, asked.title);
+                    continue;
+                };
                 const size = asked.size;
                 const options: loop_zig.WindowOptions = .{
                     .title = asked.title,
@@ -471,7 +472,11 @@ pub const Ui = struct {
                 };
                 opener.open(opener.context, window, options) catch |failure| {
                     std.log.warn("window {d} did not open: {t}", .{ window, failure });
+                    // One that is open already goes on as it was, and nobody closed it.
+                    if (failure != error.WindowOpen) ui.window_at(window).is_unheard = true;
+                    continue;
                 };
+                ui.fill(window, open.root, asked.title);
             },
             .close => |window| {
                 ui.forget_window(window);
@@ -480,6 +485,11 @@ pub const Ui = struct {
             },
             .command => |command| ui.control(command.window orelse ui.at, command.what),
         };
+    }
+
+    fn fill(ui: *Ui, window: u8, root: stdx.Handle, title: []const u8) void {
+        ui.frame_of(window).set_root(root);
+        ui.window_at(window).now.title = .of(title);
     }
 
     pub fn control(ui: *Ui, window: u8, command: stdx.WindowCommand) void {
@@ -1073,6 +1083,21 @@ pub const Ui = struct {
 
     /// After something ran. Whether a window has to change, and in `changed_windows` which ones.
     fn look(ui: *Ui) Reaction {
+        // Who hears that a window did not open may ask for another one, but not for ever.
+        for (0..windows_max) |_| {
+            ui.do_wishes();
+            if (!ui.has_unheard()) break;
+        }
+        ui.take_marks();
+        ui.changed_windows = 0;
+        for (&ui.windows, 0..) |*reserved, window| {
+            const some = if (reserved.*) |*some| some else continue;
+            if (some.frame.has_changed) ui.changed_windows |= @as(u8, 1) << @intCast(window);
+        }
+        return if (ui.changed_windows != 0) .changed else .same;
+    }
+
+    fn do_wishes(ui: *Ui) void {
         ui.tell_closed();
         if (ui.store.take_full_kind()) |name| {
             const format = "there is no room for one more {s}: `Ui.Options.entities` says how many";
@@ -1085,13 +1110,14 @@ pub const Ui = struct {
             ui.frame_showing(wish.list.view).reveal_row(wish);
         if (ui.store.take_row_move()) |wish| ui.move_rows(wish);
         ui.open_and_close();
-        ui.take_marks();
-        ui.changed_windows = 0;
-        for (&ui.windows, 0..) |*reserved, window| {
-            const some = if (reserved.*) |*some| some else continue;
-            if (some.frame.has_changed) ui.changed_windows |= @as(u8, 1) << @intCast(window);
-        }
-        return if (ui.changed_windows != 0) .changed else .same;
+    }
+
+    fn has_unheard(ui: *const Ui) bool {
+        if (ui.is_stopped()) return false;
+        for (&ui.windows) |*window| if (window.*) |*some| {
+            if (some.is_unheard) return true;
+        };
+        return false;
     }
 
     /// An app that is stopped hears of its windows when it goes on.
