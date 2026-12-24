@@ -280,25 +280,35 @@ pub const Renderer = struct {
         };
         @memcpy(frame.instances.bytes[shapes_end..], std.mem.asBytes(&count));
 
+        const textures = &renderer.textures.?;
+        const copies = content.uploads.len > 0 or !textures.is_ready;
+        // An older layer only hears a mistake with the glyphs when it sees both in one place.
+        const is_together = copies and renderer.device.validates_by_buffer;
         const said = said_of(target, content.background);
         const choice = frame.kept.choose(said);
         const drawing: vk.CommandBufferProxy = .init(
             frame.drawing[choice.index].?,
             renderer.device.handle.wrapper,
         );
-        if (!choice.is_recorded) {
+        if (!choice.is_recorded or is_together) {
             frame.kept.start(choice.index);
-            try renderer.record(drawing, frame, timed, target, content.background);
+            // Not for one time: it is sent again, always after its last frame ended.
+            try drawing.beginCommandBuffer(&.{});
+            const staged = frame.staging.handle;
+            if (is_together) textures.record_uploads(drawing, staged, content.uploads);
+            renderer.record(drawing, frame, timed, target, content.background);
+            try drawing.endCommandBuffer();
             frame.kept.finish(choice.index, said);
         }
-        const textures = &renderer.textures.?;
-        const copies = content.uploads.len > 0 or !textures.is_ready;
-        if (copies) try renderer.record_copies(frame, content.uploads);
+        const is_apart = copies and !is_together;
+        if (is_apart) try renderer.record_copies(frame, content.uploads);
         var commands: [2]vk.CommandBuffer = .{ drawing.handle, drawing.handle };
-        if (copies) commands[0] = frame.copying.?;
-        const first: u32 = if (copies) 0 else 1;
+        if (is_apart) commands[0] = frame.copying.?;
+        const first: u32 = if (is_apart) 0 else 1;
         try submit(renderer.device, commands[first..], target, frame.fence);
         frame.kept.note_sent(choice.index);
+        // These copies are of this frame only.
+        if (is_together) frame.kept.start(choice.index);
         textures.is_ready = true;
     }
 
@@ -323,9 +333,7 @@ pub const Renderer = struct {
         timed: ?u32,
         target: Target,
         background: scene.Color,
-    ) !void {
-        // Not for one time: it is sent again, always after its last frame ended.
-        try command.beginCommandBuffer(&.{});
+    ) void {
         const query = (timed orelse 0) * timestamps_per_frame;
         const is_timed = renderer.queries != .null and timed != null;
         if (is_timed) {
@@ -341,7 +349,6 @@ pub const Renderer = struct {
         if (is_timed) {
             command.writeTimestamp2(.{ .bottom_of_pipe = true }, renderer.queries, query + 1);
         }
-        try command.endCommandBuffer();
     }
 
     fn record_shapes(

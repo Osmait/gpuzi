@@ -73,6 +73,9 @@ pub const Device = struct {
     /// Whether a shader may say how much of each color it covers, which `Smoothing.stripes` needs.
     mixes_each_color: bool = false,
     side_max: u32,
+    /// The layer that validates is from before `VK_EXT_layer_settings`, as the one of Ubuntu 24.04.
+    /// It only counts what a shader reads when the same commands prepared it.
+    validates_by_buffer: bool = false,
     /// What the validation layer complained about. It may speak from any thread.
     message_count: std.atomic.Value(u32),
     /// To open it again after losing it.
@@ -164,6 +167,7 @@ pub const Device = struct {
         var extensions: [extensions_max][*:0]const u8 = undefined;
         var extension_count: u32 = 0;
         const takes_settings = options.validation and try layer_takes_settings(&base);
+        device.validates_by_buffer = options.validation and !takes_settings;
         if (options.validation) {
             extensions[0] = vk.instance_extensions.ext_debug_utils.name;
             extensions[1] = if (takes_settings)
