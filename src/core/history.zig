@@ -346,12 +346,22 @@ pub const History = struct {
         history.grave_count = count;
     }
 
-    /// Frees the data of one for good.
+    /// Frees the data of one for good. It may point into itself, so it is where it lived while that
+    /// runs, and whoever is there now waits in the grave. Nobody can see that: no other function
+    /// runs meanwhile.
     fn bury(history: *History, store: *Store, grave: *Grave) void {
         assert(!grave.is_empty);
-        const value: *anyopaque = history.grave_bytes[grave.offset..].ptr;
-        store.storage_for(grave.handle).kind.deinit.?(value);
+        const storage = store.storage_for(grave.handle);
+        const place: [*]u8 = @ptrCast(storage.value_at(grave.handle.index - storage.first));
+        const kept = history.grave_bytes[grave.offset..][0..grave.size];
+        swap(place[0..grave.size], kept);
+        storage.kind.deinit.?(place);
+        swap(place[0..grave.size], kept);
         grave.is_empty = true;
+    }
+
+    fn swap(left: []u8, right: []u8) void {
+        for (left, right) |*one, *other| std.mem.swap(u8, one, other);
     }
 
     fn forget_oldest(history: *History, store: *Store) void {

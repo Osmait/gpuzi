@@ -15,6 +15,8 @@ It has these fields and no others:
   `Entity(T)` or a `Handler`.
 - `data`: optional. Pointers, slices and memory of its own go here. A type with `data` must have a public
   `deinit(*T)`, even when there is nothing to free. `deinit` gets no allocator: keep it in `data`.
+  While you develop, the inspector keeps the past, and `deinit` may run long after the entity was destroyed.
+  So nothing outside of the entity may point into it: what a thread writes in goes in memory of its own.
 
 <!-- from examples/guide/model.zig -->
 ```zig

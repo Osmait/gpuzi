@@ -1,5 +1,5 @@
 //! Going from moment to moment. That everything is as it was then is checked by the system
-//! `entities` of the simulator. Here is what that costs.
+//! `entities` of the simulator. Here is what that costs, and where the data of the dead is freed.
 
 const std = @import("std");
 const core = @import("core.zig");
@@ -65,4 +65,60 @@ test "history: going to another moment looks at each entity a few times, however
     try expect(history.looked_count - before <= 8 * notes_max);
     try expect_equal(notes_max, freed_count);
     try expect_equal(0, history.grave_count);
+}
+
+/// Its data points into itself, as an allocator over its own memory does.
+const Knot = struct {
+    state: struct { value: u32 },
+    data: struct { counts: *Counts, room: [40]u8 = undefined, end: ?*u8 = null },
+
+    const Counts = struct { freed: u32 = 0, freed_elsewhere: u32 = 0 };
+
+    pub fn deinit(knot: *Knot) void {
+        const is_elsewhere = knot.data.end != &knot.data.room[39] or knot.data.room[39] != 7;
+        knot.data.counts.freed_elsewhere += @intFromBool(is_elsewhere);
+        knot.data.counts.freed += 1;
+        knot.* = undefined;
+    }
+
+    fn tie(store: *core.Store, counts: *Counts, value: u32) !core.Entity(Knot) {
+        const knot = try store.create(Knot, .{
+            .state = .{ .value = value },
+            .data = .{ .counts = counts },
+        });
+        const lease = store.lease(knot).?;
+        defer lease.release();
+        lease.value.data.end = &lease.value.data.room[39];
+        lease.value.data.end.?.* = 7;
+        return knot;
+    }
+};
+
+test "history: the data of the dead is freed where it was, also when another one is there now" {
+    var store: core.Store = try .init(allocator, &.{.of(Knot, 2)});
+    defer store.deinit(allocator);
+    var history: core.History = try .init(allocator, .{ .moments_max = 2 }, &store);
+    defer history.deinit(allocator, &store);
+    store.history = &history;
+    var counts: Knot.Counts = .{};
+    const first = try Knot.tie(&store, &counts, 1);
+    const second = try Knot.tie(&store, &counts, 2);
+    history.remember(&store, 0);
+    try expect(store.destroy(first));
+    try expect(store.destroy(second));
+    // Only one of the two places is taken again.
+    const third = try Knot.tie(&store, &counts, 3);
+    try expect_equal(0, counts.freed);
+    history.remember(&store, 0);
+    const lease = store.lease(third).?;
+    lease.value.state.value = 4;
+    lease.release();
+    // The oldest moment leaves, and with it the two that only it had.
+    history.remember(&store, 0);
+    try expect_equal(2, counts.freed);
+    try expect_equal(4, store.read(third).?.state.value);
+    try expect(store.destroy(third));
+    history.forget_all(&store);
+    try expect_equal(3, counts.freed);
+    try expect_equal(0, counts.freed_elsewhere);
 }

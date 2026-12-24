@@ -11,7 +11,9 @@ Closes: nothing.
 2. **What an entity has in `data` goes back only if its type has `snapshot` and `restore`.** The fields of text
    have them. Without them the data stays as it is now, and the inspector says of which types.
 3. **An entity that was destroyed keeps its data while some moment has it.** It is freed when that moment is
-   forgotten. So it can live again, with the same handle.
+   forgotten. So it can live again, with the same handle. Meanwhile its place may be of another entity. Its
+   `deinit` runs in its own place, because `data` may point into itself: whoever is there is put aside until it
+   returns.
 4. **`T` in the inspector stops the app and goes from moment to moment.** Escape comes back to now with nothing
    lost. Enter goes on from the moment that is seen, and what came after it is forgotten.
 5. **While another moment is seen, the app hears nothing:** no keys, timers, messages or answers. The timers
@@ -32,4 +34,6 @@ Closes: nothing.
 - Where a list was and what had the focus are of the window and not of the app, and do not go back.
 - The windows that were opened or closed stay as they are.
 - What the app did outside, such as a file that it wrote, stays done.
+- With the inspector `deinit` may run long after `destroy`. So what a thread writes in may not be inside of an
+  entity, and what has to stop at once goes in `before_destroy` (ADR 0089).
 - What undo knows of a field starts again when its text is another one.

@@ -1,6 +1,11 @@
 //! Where the state of an app lives (ADR 0005, ADR 0012). Entities of one type share a block of
 //! memory reserved at the start, so an entity never moves while it lives.
 //!
+//! While the inspector remembers the past, `deinit` may run long after the entity was destroyed,
+//! and another one may have its place by then (ADR 0066). `data` may point into itself all the
+//! same: it is back in its place when `deinit` runs. What somebody else writes in, such as a
+//! thread, may not be inside of the entity.
+//!
 //! An entity is a struct with a `state` without pointers and, if it needs memory of its own, `data`
 //! with a `deinit`. With a public `describe` it is also a view. Its public functions of the shape
 //! `fn (*T, *Context(T)) void`, with one argument more at most, can be handlers.
