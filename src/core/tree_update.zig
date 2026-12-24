@@ -101,6 +101,12 @@ pub const Update = struct {
     /// Views kept from before that go now.
     forgotten: []u32,
     forgotten_count: u32 = 0,
+    /// Where `forget_next` goes on, among those kept from before and among those that leave. The
+    /// ones that it passed do not come back to either list in the same frame.
+    kept_next: u32 = none,
+    leaving_next: u32 = 0,
+    /// How many views `forget_next` looked at in this frame, for tests and measurements.
+    looked_count: u32 = 0,
     table: Table,
     text_maker: ?TextMaker = null,
     /// The glyphs of the texts that changed. Never more than those that may be kept.
@@ -266,6 +272,9 @@ pub const Update = struct {
         update.leaving_count = 0;
         update.returning_count = 0;
         update.forgotten_count = 0;
+        update.kept_next = tree.kept_oldest;
+        update.leaving_next = 0;
+        update.looked_count = 0;
         update.closing = .{};
         update.glyphs_count = 0;
         update.sections_count = 0;
@@ -607,11 +616,16 @@ pub const Update = struct {
 
     /// The one that nobody shows since longest ago. Null when there is none left.
     fn forget_next(update: *Update, tree: *Tree) ?Amounts {
-        var slot = tree.kept_oldest;
-        while (slot != none) : (slot = tree.views[slot].newer) {
+        while (update.kept_next != none) {
+            const slot = update.kept_next;
+            update.kept_next = tree.views[slot].newer;
+            update.looked_count += 1;
             if (update.is_away(tree.views[slot])) return update.forget(tree, slot);
         }
-        for (update.leaving[0..update.leaving_count]) |left| {
+        while (update.leaving_next < update.leaving_count) {
+            const left = update.leaving[update.leaving_next];
+            update.leaving_next += 1;
+            update.looked_count += 1;
             if (update.is_away(tree.views[left])) return update.forget(tree, left);
         }
         return null;

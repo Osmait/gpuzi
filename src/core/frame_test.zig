@@ -773,6 +773,54 @@ test "frame: a wrong number refuses the frame, and correcting it goes on" {
     try testing.expectEqual(blue, frame.scene.items()[0].color);
 }
 
+/// A list whose rows are other views each time.
+const Pages = struct {
+    const rows = 200;
+    number: u32 = 0,
+
+    fn describe(
+        context: *anyopaque,
+        view: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const pages: *const Pages = @ptrCast(@alignCast(context));
+        if (view.index > 0) return builder.leaf(box(10, 1, red));
+        try builder.open(.{});
+        for (0..rows) |row| {
+            const index: u32 = @intCast(1 + pages.number * rows + row);
+            try builder.leaf(.{ .view = view_of(index) });
+        }
+        builder.close();
+    }
+};
+
+test "frame: making room looks once at each view that is kept, however many have to go" {
+    const limits: Limits = .{
+        .nodes = 1_024,
+        // The window, the rows that are seen and the ones that were seen before.
+        .views = 1 + 2 * Pages.rows,
+        .view_depth = 2,
+        .entities = 1 + 4 * Pages.rows,
+        .descriptions = 1_024,
+        .blocks = 1_024,
+        .primitives = 512,
+        .hit_areas = 512,
+    };
+    var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var pages: Pages = .{};
+    frame.set_root(view_of(0));
+    for (0..4) |number| {
+        pages.number = @intCast(number);
+        frame.mark(view_of(0));
+        const built = frame.build(.{ .context = &pages, .describe = &Pages.describe });
+        try testing.expect(built == .prepared);
+        const wanted: u32 = if (number < 2) 0 else Pages.rows;
+        try testing.expectEqual(wanted, frame.update.forgotten_count);
+        try testing.expect(frame.update.looked_count <= 2 * Pages.rows);
+    }
+}
+
 test "frame: a view marked before it is shown asks for no frames, and is not out of date later" {
     var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
     defer frame.deinit(testing.allocator);
