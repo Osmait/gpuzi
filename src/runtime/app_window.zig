@@ -31,6 +31,8 @@ pub const AppWindow = struct {
         is_shown: bool = false,
         /// How the desktop shows it, as it was drawn last.
         state: stdx.WindowState = .{},
+        /// Who had the focus when the views that read it were marked for the last time.
+        focus: ?core.ElementId = null,
         /// For who does not see it.
         title: stdx.WindowTitle = .{},
         /// Given to the compositor, which has not taken it yet.

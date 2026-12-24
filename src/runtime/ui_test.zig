@@ -507,6 +507,55 @@ test "ui: with one view in two windows, each wish and each state is of the right
     try expect(ui.frame_of(.of(1)).focus.current == null);
 }
 
+/// Lit while somebody inside of it has the focus.
+const Shade = struct {
+    const Context = core.Context(Shade);
+
+    state: struct { lamp: core.Entity(Lamp) },
+
+    pub fn describe(shade: *const Shade, context: *const Context, builder: *core.Builder) !void {
+        const focused = context.focus();
+        const has_it = focused != null and std.meta.eql(focused.?.view, shade.state.lamp.view());
+        try builder.open(.{ .fill = if (has_it) on else off });
+        try builder.leaf(.{ .view = shade.state.lamp.view() });
+        builder.close();
+    }
+};
+
+test "ui: a view that reads the focus is described again when it moves inside of another" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{ .of(Lamp, 1), .of(Shade, 1) },
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = null,
+    });
+    defer ui.deinit(allocator);
+    const lamp = try ui.store.create(Lamp, .{});
+    ui.show(try ui.store.create(Shade, .{ .state = .{ .lamp = lamp } }));
+    const view = ui.view();
+    view.start.?(view.context, app.clipboard());
+    const state: platform.InputState = .{};
+    try draw_as(&ui, &app, .main, .{});
+    _ = view.outcome.?(view.context, .main, .taken);
+    try expect_equal(off, app.content.items()[0].color);
+    // Asked by somebody else, and lost again. The lamp says nothing to who is around it.
+    for ([_]bool{ true, false, true }) |has_focus| {
+        if (has_focus) ui.store.ask_focus(lamp, 1) else ui.frame_of(.main).focus.current = null;
+        const reaction = view.input.?(view.context, .{
+            .time_ns = 0,
+            .input = .{ .pointer_entered = .{ .x = 30, .y = 20 } },
+            .state = &state,
+            .window = .main,
+        });
+        try expect_equal(.changed, reaction);
+        try draw_as(&ui, &app, .main, .{});
+        _ = view.outcome.?(view.context, .main, .taken);
+        try expect_equal(if (has_focus) on else off, app.content.items()[0].color);
+    }
+}
+
 test "ui: a window that closes leaves nothing for the next one, apart from who hears of it" {
     const allocator = std.testing.allocator;
     var app: HeadlessApp = try .init(allocator, .{});

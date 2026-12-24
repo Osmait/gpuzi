@@ -104,7 +104,7 @@ A view is also described again by itself when:
 
 - it asked for it with `context.next_frame()` while it was described, for something that moves;
 - the focus, or the rows that are seen of a list, changed in it;
-- it reads `context.window_state()` or `context.color_scheme()`, and that changed.
+- it reads `context.window_state()`, `context.color_scheme()` or `context.focus()`, and that changed.
 
 It is not described again when:
 

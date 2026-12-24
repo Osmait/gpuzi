@@ -200,8 +200,11 @@ pub fn Context(comptime T: type) type {
             context.inner.ask_focus(entity, key);
         }
 
-        /// Who has the focus in the window that is being answered.
+        /// Who has the focus in the window that is described or answered now. A view that reads it
+        /// is described again when the focus moves, also inside of another view.
         pub fn focus(context: *const Self) ?ElementId {
+            const store = context.inner;
+            store.focus_readers.add(store.live(context.entity.handle) orelse return null);
             const measure = context.inner.measure orelse return null;
             return measure.focus(measure.context);
         }
@@ -685,6 +688,8 @@ pub const Store = struct {
     moving: ViewSet,
     /// The ones that read `window_state` or `color_scheme` the last time that they were described.
     window_readers: ViewSet,
+    /// The ones that read `focus` then.
+    focus_readers: ViewSet,
     /// Of the window that is described or answered now, from whoever has the windows.
     window_state: stdx.WindowState = .{},
     /// Grows whenever the code of the app may have changed something, also when it told no view.
@@ -761,6 +766,8 @@ pub const Store = struct {
         errdefer moving.deinit(allocator);
         const window_readers: ViewSet = try .init(allocator, dirty.len);
         errdefer window_readers.deinit(allocator);
+        const focus_readers: ViewSet = try .init(allocator, dirty.len);
+        errdefer focus_readers.deinit(allocator);
         return .{
             .telling = try .init(allocator, total),
             .storages = storages,
@@ -768,6 +775,7 @@ pub const Store = struct {
             .dirty = dirty,
             .moving = moving,
             .window_readers = window_readers,
+            .focus_readers = focus_readers,
         };
     }
 
@@ -778,6 +786,7 @@ pub const Store = struct {
         allocator.free(store.storage_of);
         store.moving.deinit(allocator);
         store.window_readers.deinit(allocator);
+        store.focus_readers.deinit(allocator);
         store.telling.deinit(allocator);
         allocator.free(store.dirty);
         store.* = undefined;
@@ -871,6 +880,7 @@ pub const Store = struct {
         }
         store.moving.remove(handle);
         store.window_readers.remove(handle);
+        store.focus_readers.remove(handle);
         _ = store.take_dirty(handle);
         slot.doomed = true;
         if (!slot.leased) store.bury(storage, handle);
@@ -1009,6 +1019,11 @@ pub const Store = struct {
     /// The window that is about to be described is shown in another way than the last time.
     pub fn wake_window_readers(store: *Store) void {
         store.wake(&store.window_readers);
+    }
+
+    /// Another element has the focus, or none.
+    pub fn wake_focus_readers(store: *Store) void {
+        store.wake(&store.focus_readers);
     }
 
     /// Marks all of them and leaves the set empty. Being described puts them in it again.
@@ -1234,7 +1249,9 @@ pub const Store = struct {
     pub fn start_again(store: *Store) void {
         @memset(store.dirty, 0);
         store.dirty_count = 0;
-        for ([_]*ViewSet{ &store.moving, &store.window_readers }) |views| {
+        for ([_]*ViewSet{
+            &store.moving, &store.window_readers, &store.focus_readers,
+        }) |views| {
             @memset(views.words, 0);
             views.count = 0;
         }

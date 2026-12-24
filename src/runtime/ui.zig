@@ -822,6 +822,12 @@ pub const Ui = struct {
     }
 
     fn take_marks(ui: *Ui) void {
+        for (&ui.windows) |*window| if (window.*) |*some| {
+            const current = some.frame.focus.current;
+            if (std.meta.eql(some.now.focus, current)) continue;
+            some.now.focus = current;
+            ui.store.wake_focus_readers();
+        };
         var views = ui.store.dirty_views();
         while (views.next()) |marked| {
             for (&ui.windows) |*window| if (window.*) |*some| some.frame.mark(marked);
