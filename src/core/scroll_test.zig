@@ -4,6 +4,7 @@ const std = @import("std");
 const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const Axes = @import("scroll.zig").Axes;
 const Builder = @import("element.zig").Builder;
 const Element = @import("element.zig").Element;
 const ElementId = @import("keys.zig").ElementId;
@@ -655,6 +656,132 @@ test "scroll: a row that is asked for in the turn that opens the list is shown" 
     try chat.show();
     const top = chat.place_of(200).?;
     try expect(top >= 0 and top + 10 <= 100);
+}
+
+/// Something with one thing in it, such as a picture, which goes where the style says.
+const Viewer = struct {
+    frame: Frame,
+    style: layout.Style,
+    self: ?layout.Align = null,
+    position: layout.Position = .flow,
+    grid: ?layout.Template = null,
+    picture: [2]f32,
+    axes: ?Axes = .both,
+
+    const picture_key = 2;
+
+    fn describe(
+        context: *anyopaque,
+        _: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const viewer: *Viewer = @ptrCast(@alignCast(context));
+        const box: Element = .{
+            .key = 1,
+            .style = viewer.style,
+            .scroll = if (viewer.axes) |axes| &.{ .axes = axes } else null,
+        };
+        if (viewer.grid) |grid| try builder.open_grid(box, grid) else try builder.open(box);
+        try builder.leaf(.{ .key = picture_key, .style = .{
+            .width = .{ .points = viewer.picture[0] },
+            .height = .{ .points = viewer.picture[1] },
+            .shrink = 0,
+            .align_self = viewer.self,
+            .position = viewer.position,
+        } });
+        builder.close();
+    }
+
+    /// Where the picture is after the wheel went that far.
+    fn place_after(viewer: *Viewer, distance: f32) ![2]f32 {
+        viewer.frame.mark(view);
+        for (0..2) |_| {
+            for (0..3) |_| {
+                switch (viewer.frame.build(.{ .context = viewer, .describe = &describe })) {
+                    .prepared => |number| {
+                        viewer.frame.submit(number);
+                        _ = viewer.frame.present(number);
+                    },
+                    .nothing => break,
+                    .refused => return error.Refused,
+                }
+            } else return error.NeverRests;
+            viewer.frame.scroll(50, 50, .{ .x = distance, .y = distance });
+        }
+        _ = viewer.frame.build(.{ .context = viewer, .describe = &describe });
+        const place = viewer.frame.bounds(.{ .view = view, .key = picture_key }).?;
+        return .{ place.x, place.y };
+    }
+};
+
+test "scroll: what is centered and does not fit can be seen from its start to its end" {
+    const Case = struct {
+        style: layout.Style,
+        self: ?layout.Align = null,
+        position: layout.Position = .flow,
+        grid: ?layout.Template = null,
+    };
+    const cases = [_]Case{
+        .{ .style = .{
+            .direction = .row,
+            .justify_content = .center,
+            .align_items = .center,
+        } },
+        .{ .style = .{ .justify_content = .center, .align_items = .center } },
+        .{ .style = .{}, .self = .end },
+        .{ .style = .{ .direction = .row, .wrap = true, .align_content = .center } },
+        .{ .style = .{ .justify_content = .center, .align_content = .center }, .grid = .{} },
+        // The same where the issue did not look.
+        .{ .style = .{ .direction = .row, .wrap = true, .wrap_reverse = true } },
+        .{ .style = .{ .direction = .row, .reverse = true, .align_items = .end } },
+        .{ .style = .{ .wrap = true, .wrap_reverse = true, .align_content = .end } },
+        .{
+            .style = .{ .justify_items = .center, .align_items = .end },
+            .grid = .{ .columns = &.{.{ .points = 60 }}, .rows = &.{.{ .points = 60 }} },
+        },
+        .{
+            .style = .{ .justify_content = .center, .align_items = .center },
+            .position = .absolute,
+        },
+        .{
+            .style = .{ .justify_items = .end, .align_items = .center },
+            .position = .absolute,
+            .grid = .{},
+        },
+    };
+    for (cases, 0..) |case, index| {
+        errdefer std.debug.print("case {d}\n", .{index});
+        var window: Window = try .init(0);
+        defer window.deinit();
+        var viewer: Viewer = .{
+            .frame = window.frame,
+            .style = case.style,
+            .self = case.self,
+            .position = case.position,
+            .grid = case.grid,
+            .picture = .{ 300, 260 },
+        };
+        defer window.frame = viewer.frame;
+        viewer.style.width = .{ .percent = 100 };
+        viewer.style.height = .{ .percent = 100 };
+        try expect_equal([2]f32{ 0, 0 }, try viewer.place_after(-1_000));
+        try expect_equal([2]f32{ -200, -160 }, try viewer.place_after(1_000));
+
+        // Of one that only scrolls down, what goes out to the sides is as in one that does not.
+        viewer.axes = null;
+        const still = try viewer.place_after(-1_000);
+        viewer.axes = .vertical;
+        try expect_equal([2]f32{ still[0], 0 }, try viewer.place_after(-1_000));
+        viewer.axes = .horizontal;
+        try expect_equal([2]f32{ 0, still[1] }, try viewer.place_after(-1_000));
+
+        // With room left, it is where the style says.
+        viewer.picture = .{ 40, 20 };
+        viewer.axes = null;
+        const small = try viewer.place_after(-1_000);
+        viewer.axes = .both;
+        try expect_equal(small, try viewer.place_after(-1_000));
+    }
 }
 
 /// Boxes in something that scrolls to a side, inside of something that scrolls down, or the other

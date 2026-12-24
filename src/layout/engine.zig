@@ -60,11 +60,11 @@ const Flags = packed struct(u16) {
     /// Its style changed in something that its parent looks at, since the last `compute`.
     outside_changed: bool = false,
     /// See `keep_start`.
-    keeps_start: bool = false,
+    keeps_left: bool = false,
+    keeps_top: bool = false,
     /// Somebody above aligns by its first line of letters, so a change here matters to it even
     /// with the same height.
     baseline_used: bool = false,
-    _: u1 = 0,
 };
 
 const Node = struct {
@@ -222,14 +222,23 @@ pub const Engine = struct {
         engine.nodes[node].flags.outside_changed = true;
     }
 
-    /// Whether what does not fit in a line of this box goes out of it only at the end, whatever
-    /// `justify_content` says, as `safe` does in CSS. Nobody could scroll to what is before the
-    /// start.
-    pub fn keep_start(engine: *Engine, tree: Tree, node: u32, keeps_start: bool) void {
+    /// On which axes what does not fit in this box goes out of it only at the end, whatever its
+    /// style says, as `safe` does in CSS. Nobody could scroll to what is before the start.
+    pub fn keep_start(engine: *Engine, tree: Tree, node: u32, axes: Kept) void {
         const flags = &engine.nodes[node].flags;
-        if (flags.keeps_start == keeps_start) return;
-        flags.keeps_start = keeps_start;
+        if (flags.keeps_left == axes.horizontal and flags.keeps_top == axes.vertical) return;
+        flags.keeps_left = axes.horizontal;
+        flags.keeps_top = axes.vertical;
         engine.mark(tree, node);
+    }
+
+    pub const Kept = struct { horizontal: bool = false, vertical: bool = false };
+
+    /// The room that is left in a box along one axis, or less than zero when something goes out.
+    fn free_in(engine: *const Engine, node: u32, axis: Axis, left: f32) f32 {
+        const flags = engine.nodes[node].flags;
+        const keeps = if (axis == .horizontal) flags.keeps_left else flags.keeps_top;
+        return if (keeps) @max(left, 0) else left;
     }
 
     fn enlist(engine: *Engine, node: u32) void {
@@ -898,7 +907,7 @@ pub const Engine = struct {
         if (tree.grid_of(node) != null) return side.margin_before;
         if (style.direction == .row) {
             if (style.wrap) return side.margin_before + engine.top_line(tree, node, style, space);
-            const free = space - height - side.margins();
+            const free = engine.free_in(node, .vertical, space - height - side.margins());
             const mode = style_rules.align_of(style, child_style);
             return side.margin_before + cross_offset(mode, side, free);
         }
@@ -927,7 +936,7 @@ pub const Engine = struct {
 
     /// From the start of the content of a row that wraps to its line at the top.
     fn top_line(engine: *Engine, tree: Tree, node: u32, style: *const Style, space: f32) f32 {
-        const free = space - engine.nodes[node].height;
+        const free = engine.free_in(node, .vertical, space - engine.nodes[node].height);
         if (style.align_content == .stretch and free > 0) return 0;
         var count: u32 = 0;
         var child = tree.first_in_flow(node);
@@ -963,7 +972,7 @@ pub const Engine = struct {
             grows = grows or item_style.grow > 0;
         }
         const left = space - if (style.wrap) used else engine.nodes[node].height;
-        const free = if (engine.nodes[node].flags.keeps_start) @max(left, 0) else left;
+        const free = engine.free_in(node, .vertical, left);
         // What grows takes what is free.
         if (free == 0 or (free > 0 and grows)) return 0;
         const before = style_rules.justify(style.justify_content, free, count).before;
@@ -1071,11 +1080,12 @@ pub const Engine = struct {
                 free -= engine.line_extent(line, style, inside).height() + gap;
                 count += 1;
             }
-            spacing = style_rules.distribute(style.align_content, free, count);
+            const kept = engine.free_in(node, inside.axis.other(), free);
+            spacing = style_rules.distribute(style.align_content, kept, count);
             const number: f32 = @floatFromInt(count);
             if (style.align_content == .stretch) extra = @max(free, 0) / number;
-            // Nobody could scroll to what goes out by the start.
-            if (engine.nodes[node].flags.keeps_start) inside.cross_whole += @max(-free, 0);
+            // The lines that start at the other side.
+            inside.cross_whole += kept - free;
         }
         const is_turned = style.wrap and style.wrap_reverse;
         const side = Side.of(style, inside.axis.other()).turned(is_turned);
@@ -1152,12 +1162,10 @@ pub const Engine = struct {
         }
         const auto_margin = if (autos > 0) @max(free, 0) / autos else 0;
         if (autos > 0 and free > 0) free = 0;
-        var whole = inside.whole;
-        if (engine.nodes[node].flags.keeps_start) {
-            whole += @max(-free, 0);
-            free = @max(free, 0);
-        }
-        const spacing = style_rules.justify(style.justify_content, free, count);
+        const kept = engine.free_in(node, inside.axis, free);
+        // For the items that start at the other side.
+        const whole = inside.whole + (kept - free);
+        const spacing = style_rules.justify(style.justify_content, kept, count);
         const box = Side.of(style, inside.axis).turned(style.reverse);
         var at = box.padding_before + spacing.before;
         child = line.first;
@@ -1240,7 +1248,8 @@ pub const Engine = struct {
             const baseline = engine.baseline_of(tree, child, size);
             at += band.letters - if (is_turned) size - baseline else baseline;
         } else {
-            const free = band.cross - size - side.margins();
+            const left = band.cross - size - side.margins();
+            const free = engine.free_in(parent, inside.axis.other(), left);
             const mode = style_rules.align_of(parent_style, style);
             // Without letters to meet, it goes to the first side of the page.
             const is_end = is_turned and mode == .baseline;
@@ -1272,14 +1281,68 @@ pub const Engine = struct {
             }
         }
         const width = engine.nodes[child].width_arranged;
-        const parent_style = &tree.style_of(parent);
-        const is_grid = tree.grid_of(parent) != null;
         engine.write_rect(child, .{
-            .x = absolute_at(parent_style, style, .horizontal, whole.width, width, is_grid),
-            .y = absolute_at(parent_style, style, .vertical, whole.height, height, is_grid),
+            .x = engine.absolute_at(tree, parent, child, .horizontal, width),
+            .y = engine.absolute_at(tree, parent, child, .vertical, height),
             .width = width,
             .height = height,
         }, fills or style.height != .auto or style.aspect > 0);
+    }
+
+    /// The position of an absolute box along one axis.
+    fn absolute_at(
+        engine: *const Engine,
+        tree: Tree,
+        parent_node: u32,
+        child_node: u32,
+        axis: Axis,
+        size: f32,
+    ) f32 {
+        const parent = &tree.style_of(parent_node);
+        const child = &tree.style_of(child_node);
+        const box = engine.rects[parent_node];
+        const whole = if (axis == .horizontal) box.width else box.height;
+        const side: Side = .of(child, axis);
+        const before = style_rules.resolve(side.inset_before, whole);
+        const after = style_rules.resolve(side.inset_after, whole);
+        if (before) |inset| {
+            // Insets that cross each other leave no room, instead of a negative one.
+            const room = @max(whole - inset - (after orelse 0), 0);
+            const free = room - size - side.margins();
+            const offset = if (after != null) auto_margin_before(side, axis, free) else 0;
+            return inset + side.margin_before + offset;
+        }
+        if (after) |inset| return whole - inset - side.margin_after - size;
+        if (tree.grid_of(parent_node) != null) {
+            // Browsers count from the padding here, and not from the content as in a row or in a
+            // column.
+            const free = engine.free_in(parent_node, axis, whole - size - side.margins());
+            const mode = if (axis == .horizontal)
+                parent.justify_items
+            else
+                style_rules.align_of(parent, child);
+            return side.margin_before + align_offset(mode, free);
+        }
+        // Without insets it goes where it would if it were the only item of its parent.
+        const parent_side: Side = .of(parent, axis);
+        const left = @max(whole - parent_side.padding, 0) - size - side.margins();
+        const free = engine.free_in(parent_node, axis, left);
+        const is_main = axis == Axis.main(parent.direction);
+        const offset = if (is_main)
+            switch (parent.justify_content) {
+                .start, .space_between => 0,
+                .end => free,
+                .center, .space_around, .space_evenly => free / 2,
+            }
+        else
+            align_offset(style_rules.align_of(parent, child), free);
+        const is_turned = if (is_main)
+            parent.reverse
+        else
+            parent.wrap and parent.wrap_reverse and
+                style_rules.align_of(parent, child) != .baseline;
+        const from_start = if (is_turned) free - offset else offset;
+        return parent_side.padding_before + side.margin_before + from_start;
     }
 
     // Grids. The columns depend only on widths and the rows only on heights, as all of this.
@@ -1378,11 +1441,11 @@ pub const Engine = struct {
         item.limits = part;
     }
 
-    /// Where each lane starts, from the edge of the box.
-    fn set_places(sizing: grid_zig.Sizing, padding: f32, whole: f32, mode: AlignContent) void {
+    /// Where each lane starts, from the edge of the box. `free` is what the lanes leave.
+    fn set_places(sizing: grid_zig.Sizing, padding: f32, free: f32, mode: AlignContent) void {
         const count: u32 = @intCast(sizing.lanes.len);
         if (count == 0) return;
-        const spacing = style_rules.distribute(mode, whole - sizing.length(), count);
+        const spacing = style_rules.distribute(mode, free, count);
         var at = padding + spacing.before;
         for (sizing.lanes) |*lane| {
             lane.at = at;
@@ -1416,7 +1479,8 @@ pub const Engine = struct {
         const style = &tree.style_of(node);
         const sizing = engine.size_columns(tree, node, grid, .{ .points = space });
         const padding = Side.of(style, .horizontal).padding_before;
-        set_places(sizing, padding, space, style_rules.as_content(style.justify_content));
+        const room = engine.free_in(node, .horizontal, space - sizing.length());
+        set_places(sizing, padding, room, style_rules.as_content(style.justify_content));
         child = sizing.first;
         while (child != none) : (child = tree.next_in_flow(child)) {
             const side: Side = .of(&tree.style_of(child), .horizontal);
@@ -1428,10 +1492,10 @@ pub const Engine = struct {
             else if (fills)
                 side.stretched(part.length, part.length)
             else blk: {
-                const room = part.length - side.margins();
-                break :blk side.clamp(engine.fitting_width(tree, child, room), part.length);
+                const most = part.length - side.margins();
+                break :blk side.clamp(engine.fitting_width(tree, child, most), part.length);
             };
-            const free = part.length - width - side.margins();
+            const free = engine.free_in(node, .horizontal, part.length - width - side.margins());
             const item = &engine.items[child];
             item.limits.max = width;
             item.target = part.at + side.margin_before +
@@ -1457,7 +1521,8 @@ pub const Engine = struct {
         if (is_open and (sizing.length() < height or grid_zig.crosses_share(sizing.lanes))) {
             sizing = engine.size_rows(tree, node, grid, .{ .points = height });
         }
-        set_places(sizing, Side.of(style, .vertical).padding_before, height, style.align_content);
+        const room = engine.free_in(node, .vertical, height - sizing.length());
+        set_places(sizing, Side.of(style, .vertical).padding_before, room, style.align_content);
         var child = sizing.first;
         while (child != none) : (child = tree.next_in_flow(child)) {
             engine.visited_count += 1;
@@ -1471,7 +1536,7 @@ pub const Engine = struct {
                 side.stretched(part.length, part.length)
             else
                 engine.own_height(tree, child, part.length);
-            const free = part.length - size - side.margins();
+            const free = engine.free_in(node, .vertical, part.length - size - side.margins());
             engine.write_rect(child, .{
                 .x = engine.items[child].target,
                 .y = part.at + side.margin_before + cross_offset(mode, side, free),
@@ -1589,56 +1654,6 @@ fn align_offset(mode: style_rules.Align, free: f32) f32 {
 fn stands_on_line(row: *const Style, child: *const Style) bool {
     if (style_rules.align_of(row, child) != .baseline) return false;
     return !child.margin_auto.top and !child.margin_auto.bottom;
-}
-
-/// The position of an absolute box along one axis.
-fn absolute_at(
-    parent: *const Style,
-    child: *const Style,
-    axis: Axis,
-    whole: f32,
-    size: f32,
-    is_grid: bool,
-) f32 {
-    const side: Side = .of(child, axis);
-    const before = style_rules.resolve(side.inset_before, whole);
-    const after = style_rules.resolve(side.inset_after, whole);
-    if (before) |inset| {
-        // Insets that cross each other leave no room, instead of a negative one.
-        const room = @max(whole - inset - (after orelse 0), 0);
-        const free = room - size - side.margins();
-        const offset = if (after != null) auto_margin_before(side, axis, free) else 0;
-        return inset + side.margin_before + offset;
-    }
-    if (after) |inset| return whole - inset - side.margin_after - size;
-    if (is_grid) {
-        // Browsers count from the padding here, and not from the content as in a row or a column.
-        const free = whole - size - side.margins();
-        const mode = if (axis == .horizontal)
-            parent.justify_items
-        else
-            style_rules.align_of(parent, child);
-        return side.margin_before + align_offset(mode, free);
-    }
-    // Without insets it goes where it would if it were the only item of its parent.
-    const parent_side: Side = .of(parent, axis);
-    const free = @max(whole - parent_side.padding, 0) - size - side.margins();
-    const is_main = axis == Axis.main(parent.direction);
-    const offset = if (is_main)
-        switch (parent.justify_content) {
-            .start, .space_between => 0,
-            .end => free,
-            .center, .space_around, .space_evenly => free / 2,
-        }
-    else
-        align_offset(style_rules.align_of(parent, child), free);
-    const is_turned = if (is_main)
-        parent.reverse
-    else
-        parent.wrap and parent.wrap_reverse and
-            style_rules.align_of(parent, child) != .baseline;
-    const from_start = if (is_turned) free - offset else offset;
-    return parent_side.padding_before + side.margin_before + from_start;
 }
 
 /// Between two insets, automatic margins center the box or push it to one side. One that does not

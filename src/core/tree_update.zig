@@ -27,7 +27,6 @@ const Refusal = @import("limits.zig").Refusal;
 const Paint = @import("element.zig").Paint;
 const Scroll = @import("scroll.zig").Scroll;
 const goes_along = @import("scroll.zig").goes_along;
-const Axis = @import("scroll.zig").Axis;
 const Source = element_zig.Source;
 const TextMaker = texts_zig.TextMaker;
 const Tree = tree_zig.Tree;
@@ -1062,12 +1061,10 @@ pub const Update = struct {
                 const slot = tree.drawings.add(drawing, update.builder.words);
                 nodes.items(.drawing)[item.node] = slot;
             }
-            const way: Axis = if (element.style.choices.direction == .row) .across else .down;
-            const keeps_start = if (element.scroll) |scroll|
-                goes_along(scroll.axes, way)
-            else
-                false;
-            engine.keep_start(tree.links(), item.node, keeps_start);
+            engine.keep_start(tree.links(), item.node, if (element.scroll) |scroll| .{
+                .horizontal = goes_along(scroll.axes, .across),
+                .vertical = goes_along(scroll.axes, .down),
+            } else .{});
             if (element.scroll) |scroll| {
                 const id: ElementId = .{ .view = view.handle, .key = element.key };
                 write_scroll(tree, item.node, id, scroll);

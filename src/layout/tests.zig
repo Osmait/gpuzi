@@ -382,6 +382,38 @@ test "layout: a leaf of fixed size among 3,000 leaves" {
     try std.testing.expect(engine.visited_count <= 20);
 }
 
+test "layout: what keeps its start has its letters where they are seen" {
+    const cases = [_]Style{
+        .{ .direction = .row, .align_items = .end },
+        .{ .direction = .row, .wrap = true, .align_content = .end },
+        .{ .direction = .row, .wrap = true, .wrap_reverse = true },
+        .{ .justify_content = .end },
+        .{ .reverse = true },
+    };
+    for (cases) |case| for ([_]bool{ false, true }) |keeps| {
+        var sample: Sample(4) = .{};
+        const root = sample.add(none, .{ .direction = .row, .align_items = .baseline });
+        var style = case;
+        style.width = .{ .points = 10 };
+        style.height = .{ .points = 20 };
+        style.shrink = 0;
+        const box = sample.add(root, style);
+        const inside = sample.add(box, fixed(10, 60));
+        const beside = sample.add(root, leaf(10, 5));
+        var engine: Engine = try .init(allocator, sample.parent.len);
+        defer engine.deinit(allocator);
+        engine.compute(sample.tree(), root, .{ .width = 100, .height = 100 });
+        // Its end is at the end of the box, 40 are above it, and the other one ends there too.
+        try expectEqual(-40, engine.rects[inside].y);
+        try expectEqual(15, engine.rects[beside].y);
+        // The other axis changes nothing here.
+        engine.keep_start(sample.tree(), box, .{ .horizontal = true, .vertical = keeps });
+        engine.compute(sample.tree(), root, .{ .width = 100, .height = 100 });
+        try expectEqual(@as(f32, if (keeps) 0 else -40), engine.rects[inside].y);
+        try expectEqual(@as(f32, if (keeps) 55 else 15), engine.rects[beside].y);
+    };
+}
+
 test "layout: what the engine keeps of each box has a known size" {
     const kept = @sizeOf(std.meta.Child(@FieldType(Engine, "nodes"))) +
         @sizeOf(std.meta.Child(@FieldType(Engine, "items"))) + @sizeOf(Rect) +
