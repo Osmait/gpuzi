@@ -128,6 +128,7 @@ test {
         _ = @import("keyboard.zig");
         _ = @import("keymap_test.zig");
         _ = @import("layer.zig");
+        _ = @import("pointer.zig");
         _ = @import("text_transfer.zig");
         _ = @import("wall_clock.zig");
         _ = @import("wayland.zig");

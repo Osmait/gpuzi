@@ -28,6 +28,7 @@ pub const WindowEdge = @import("window.zig").WindowEdge;
 pub const WindowState = @import("window.zig").WindowState;
 pub const WindowTitle = @import("window.zig").WindowTitle;
 pub const assert = @import("assert.zig").assert;
+pub const unescape = @import("unescape.zig").unescape;
 pub const shape_of = @import("shape.zig").shape_of;
 pub const objc = @import("objc.zig");
 pub const fitting = @import("composed.zig").fitting;
@@ -47,6 +48,7 @@ test {
     _ = @import("prng.zig");
     _ = @import("shape.zig");
     _ = @import("stroke.zig");
+    _ = @import("unescape.zig");
     _ = @import("window.zig");
     _ = @import("zlib.zig");
 }

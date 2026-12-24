@@ -3,7 +3,6 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
-const assert = stdx.assert;
 
 pub const Place = struct { socket: std.c.sockaddr.un, size: std.c.socklen_t };
 
@@ -45,32 +44,13 @@ fn parse(written: []const u8) ?Place {
         const start: u32 = @intFromBool(is_abstract);
         // A path keeps a zero behind it.
         const room = place.socket.path[start .. place.socket.path.len - 1];
-        const size = unescape(value, room) orelse return null;
+        const size = stdx.unescape(value, room) orelse return null;
         if (size == 0) return null;
         const before = @offsetOf(std.c.sockaddr.un, "path");
         place.size = @intCast(before + start + size + @intFromBool(!is_abstract));
         return place;
     }
     return null;
-}
-
-/// `%20` is a space. Null when it does not fit or is not well written.
-fn unescape(value: []const u8, room: []u8) ?u32 {
-    var size: u32 = 0;
-    var at: u32 = 0;
-    while (at < value.len) : (size += 1) {
-        if (size == room.len) return null;
-        if (value[at] != '%') {
-            room[size] = value[at];
-            at += 1;
-            continue;
-        }
-        if (value.len - at < 3) return null;
-        room[size] = std.fmt.parseInt(u8, value[at + 1 ..][0..2], 16) catch return null;
-        if (room[size] == 0) return null;
-        at += 3;
-    }
-    return size;
 }
 
 test "bus address: the places of this computer, in their order" {
@@ -97,6 +77,7 @@ test "bus address: what is not well written is no place" {
         "unix:path=/a%2",
         "unix:path=/a%zz",
         "unix:path=/a%00",
+        "unix:path=/a%+1",
         "unix:path=" ++ long,
     }) |address| {
         var found = places(address);

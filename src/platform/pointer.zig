@@ -65,11 +65,7 @@ pub const Pointer = struct {
                 pointer.entered = enter.serial;
                 const chosen = wayland_shape(pointer.chosen);
                 if (pointer.shape) |shape| shape.setShape(enter.serial, chosen);
-                pointer.offset = .{ .x = 0, .y = 0 };
-                const popups = pointer.popups;
-                if (enter.surface) |surface| if (popups) |some| if (some.corner_of(surface)) |at| {
-                    pointer.offset = .{ .x = @floatFromInt(at[0]), .y = @floatFromInt(at[1]) };
-                };
+                pointer.offset = Popups.offset_of(pointer.popups, enter.surface);
                 const point = pointer.point_of(enter.surface_x, enter.surface_y);
                 const window = window_of(pointer.windows, enter.surface);
                 const entered: Input = .{ .pointer_entered = point };
@@ -147,4 +143,25 @@ fn wayland_shape(shape: stdx.PointerShape) wp.CursorShapeDeviceV1.Shape {
     return switch (shape) {
         inline else => |each| @field(wp.CursorShapeDeviceV1.Shape, @tagName(each)),
     };
+}
+
+test "pointer: over a popup it counts from where the popup starts in the window" {
+    // Nobody looks inside of them.
+    const surfaces: [3]*wl.Surface = .{
+        @ptrFromInt(0x1000), @ptrFromInt(0x2000), @ptrFromInt(0x3000),
+    };
+    var popups: Popups = .{};
+    popups.slots[0].surface = surfaces[0];
+    popups.slots[0].popup = @ptrFromInt(0x4000);
+    popups.slots[0].box = .{ .x = 10.5, .y = -3, .width = 20, .height = 9 };
+    // Closed, and its surface stays for the next one.
+    popups.slots[1].surface = surfaces[1];
+    popups.slots[1].box = popups.slots[0].box;
+    const start: Point = .{ .x = 0, .y = 0 };
+    const over_popup = Popups.offset_of(&popups, surfaces[0]);
+    try std.testing.expectEqual(Point{ .x = 10, .y = -3 }, over_popup);
+    try std.testing.expectEqual(start, Popups.offset_of(&popups, surfaces[1]));
+    try std.testing.expectEqual(start, Popups.offset_of(&popups, surfaces[2]));
+    try std.testing.expectEqual(start, Popups.offset_of(&popups, null));
+    try std.testing.expectEqual(start, Popups.offset_of(null, surfaces[0]));
 }

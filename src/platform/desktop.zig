@@ -648,21 +648,8 @@ pub fn path_of(uri: []const u8, room: []u8) ?u32 {
     const own = "localhost/";
     if (std.ascii.startsWithIgnoreCase(rest, own)) rest = rest[own.len - 1 ..];
     if (rest.len == 0 or rest[0] != '/') return null;
-    var size: u32 = 0;
-    var at: u32 = 0;
-    while (at < rest.len) : (size += 1) {
-        if (size == room.len) return null;
-        if (rest[at] != '%') {
-            room[size] = rest[at];
-            at += 1;
-            continue;
-        }
-        if (rest.len - at < 3) return null;
-        room[size] = std.fmt.parseInt(u8, rest[at + 1 ..][0..2], 16) catch return null;
-        if (room[size] == 0) return null;
-        at += 3;
-    }
-    if (size == room.len) return null;
+    if (room.len == 0) return null;
+    const size = stdx.unescape(rest, room[0 .. room.len - 1]) orelse return null;
     room[size] = 0;
     return size + 1;
 }
@@ -677,6 +664,7 @@ test "desktop: the path of a file, and what is none" {
         .{ "file://server/a", "" },
         .{ "file:///a%2", "" },
         .{ "file:///a%00", "" },
+        .{ "file:///a%+1", "" },
         .{ "https://a/b", "" },
         .{ "file://", "" },
     }) |pair| {

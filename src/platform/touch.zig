@@ -49,12 +49,7 @@ pub const Touch = struct {
                 if (touch.followed != null) return;
                 touch.followed = down.id;
                 touch.held.* = down.serial;
-                touch.offset = .{ .x = 0, .y = 0 };
-                if (down.surface) |surface| if (touch.popups) |popups| {
-                    if (popups.corner_of(surface)) |at| {
-                        touch.offset = .{ .x = @floatFromInt(at[0]), .y = @floatFromInt(at[1]) };
-                    }
-                };
+                touch.offset = Popups.offset_of(touch.popups, down.surface);
                 const window = window_of(touch.windows, down.surface);
                 const pressed: Input = .{ .finger_pressed = touch.point_of(down.x, down.y) };
                 touch.queue.push_in(now_ns(), window, .{ .input = pressed });

@@ -9,6 +9,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const wayland = @import("wayland");
 const EventQueue = @import("event.zig").EventQueue;
+const Point = @import("input.zig").Point;
 const Size = @import("event.zig").Size;
 const now_ns = @import("clock.zig").now_ns;
 const wl = wayland.client.wl;
@@ -232,13 +233,19 @@ pub const Popups = struct {
         slot.has_buffer = true;
     }
 
-    /// Where a surface of a popup starts in the window, or null for any other surface.
-    pub fn corner_of(popups: *const Popups, surface: *wl.Surface) ?[2]i32 {
-        for (&popups.slots) |*slot| {
-            if (slot.surface != surface or slot.popup == null) continue;
-            return slot.box.corner();
+    /// Where a surface starts in the window. Only the one of a popup starts somewhere else than
+    /// in its corner. `popups` is null while the window has not said which ones it has, and
+    /// `surface` when it is gone.
+    pub fn offset_of(popups: ?*const Popups, surface: ?*wl.Surface) Point {
+        const start: Point = .{ .x = 0, .y = 0 };
+        const some = popups orelse return start;
+        const wanted = surface orelse return start;
+        for (&some.slots) |*slot| {
+            if (slot.surface != wanted or slot.popup == null) continue;
+            const corner = slot.box.corner();
+            return .{ .x = @floatFromInt(corner[0]), .y = @floatFromInt(corner[1]) };
         }
-        return null;
+        return start;
     }
 };
 

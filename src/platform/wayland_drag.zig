@@ -8,6 +8,7 @@ const Clipboard = @import("clipboard.zig").Clipboard;
 const DropNews = @import("drop.zig").DropNews;
 const Point = @import("input.zig").Point;
 const PollList = @import("poll_list.zig").PollList;
+const Popups = @import("popups.zig").Popups;
 const Reading = @import("text_transfer.zig").Reading;
 const WaylandClipboard = @import("wayland_clipboard.zig").WaylandClipboard;
 const files_name = @import("drop.zig").files_name;
@@ -75,18 +76,11 @@ pub const WaylandDrag = struct {
                 if (offer.object != enter.id) return;
                 arriving.* = null;
                 const pointer = &drag.clipboard.seat.pointer;
-                var offset: Point = .{ .x = 0, .y = 0 };
-                if (enter.surface) |surface| if (pointer.popups) |popups| {
-                    if (popups.corner_of(surface)) |corner| offset = .{
-                        .x = @floatFromInt(corner[0]),
-                        .y = @floatFromInt(corner[1]),
-                    };
-                };
                 drag.coming = .{
                     .offer = offer,
                     .serial = enter.serial,
                     .window = window_of(pointer.windows, enter.surface),
-                    .offset = offset,
+                    .offset = Popups.offset_of(pointer.popups, enter.surface),
                     .at = undefined,
                 };
                 // When it left and came back in one turn, the app hears nothing of it, and each
