@@ -12,6 +12,8 @@ Each version that breaks something has its part here [R7]. Compile, and look for
 - They delete up to the start or the end of the line. Only the usual keys of macOS ask for them.
 - `testing.HeadlessApp` gives the app no more room than its own `limits.primitives`, as a window does. A test of
   an app with a small limit may see now what its users saw: something is left out.
+- The element that has `TextArea.key` covers the space around the text too, so its bounds are larger.
+- `ui.hear_closed` also hears of a window that could not open.
 - An SVG whose style sheet asks for something that is not understood, such as `rect:not(.b)`, is refused when that
   changes the drawing. Before, it was drawn in other colors.
 

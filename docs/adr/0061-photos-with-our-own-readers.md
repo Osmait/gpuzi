@@ -49,7 +49,6 @@ Closes: nothing.
   Pillow. The rest of what is wrong in a GIF refuses it.
 - A GIF whose first frame asks to go back to what was before it goes back to nothing. ImageMagick and Pillow
   leave the frame.
-- Profiles of color are not read, so a photo of a wide screen looks a little less vivid than it should. PNG
-  has the same limit (ADR 0040).
+- Profiles of color were not read at first. They are since ADR 0070.
 - A photo that is shown larger than it is shows its squares.
 - The numbers of `webp_tables.zig` are the ones of RFC 6386. Any reader of the format has them.

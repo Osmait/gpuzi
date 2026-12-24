@@ -13,6 +13,8 @@ Closes: nothing.
 3. **Over something that is dragged it takes hold at once**: a slider, a bar to scroll, the title bar and the
    edges of the window. There it does what the left button does.
 4. **The app hears of one finger, the first one.** The others do nothing until it goes up.
+   The mouse and a finger do not hold two things at once either: whoever came first keeps what it has, and
+   the other one waits.
 5. **A view does not know that there are fingers.** A tap runs `on_click`, and a drag runs `on_drag`.
 6. **A finger that is down has its place in the queue to go up**, as a button does. When the queue loses
    something, it is taken away and does nothing.

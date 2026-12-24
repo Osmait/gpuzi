@@ -369,15 +369,7 @@ fn notices(gpa: std.mem.Allocator) !void {
     desk.start_owner(notifier_name, Desk.portal_sender);
     desk.show_notice(40);
     try case.hear();
-    for ([_][]const u8{ ":1.666", ":1.22", "" }) |stranger| {
-        desk.sender = stranger;
-        desk.press_notice(40, "0", "a word");
-        desk.close_notice(40);
-        desk.change_owner(notifier_name, "");
-        try case.hear();
-        try expect(case.stage.state().news_count == 0, "only who shows a notice tells of it");
-    }
-    desk.sender = Desk.portal_sender;
+    try strangers_press(&case);
     desk.press_notice(40, "1", "");
     try case.hear();
     desk.press_notice(41, "0", "");
@@ -429,6 +421,20 @@ fn notices(gpa: std.mem.Allocator) !void {
     try case.hear();
     try case.stage.run(&.{ .pointer_left, .pointer_left, .pointer_left, .pointer_left });
     try expect(case.stage.state().news_count == 9 + 14, "all of them close with the desktop");
+}
+
+/// Any program may say what it wants of the notice 40, which nobody has touched.
+fn strangers_press(case: *Case) !void {
+    const desk = &case.desk;
+    for ([_][]const u8{ ":1.666", ":1.22", "" }) |stranger| {
+        desk.sender = stranger;
+        desk.press_notice(40, "0", "a word");
+        desk.close_notice(40);
+        desk.change_owner(notifier_name, "");
+        try case.hear();
+        try expect(case.stage.state().news_count == 0, "only who shows a notice tells of it");
+    }
+    desk.sender = Desk.portal_sender;
 }
 
 /// Whoever shows them ends, with one that it never answered about. `count` was heard before.
