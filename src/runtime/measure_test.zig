@@ -180,6 +180,107 @@ fn change(ui: *Ui, app: *HeadlessApp, chats: core.Entity(Chats), second: u64) !v
     try app.run(ui.view(), &script);
 }
 
+/// Says which row is the first one that is seen, and moves the end when it is there.
+const Index = struct {
+    const Context = core.Context(Index);
+
+    state: struct { count: u32 = 2, jumps: bool = false } = .{},
+    data: struct { said: *?core.RowPlace, described: *u32 },
+
+    /// Both are of the test.
+    pub fn deinit(_: *Index) void {}
+
+    pub fn describe(index: *const Index, context: *const Context, builder: *core.Builder) !void {
+        const place = context.row_place(1);
+        index.data.said.* = place;
+        index.data.described.* += 1;
+        const is_at_end = place != null and place.?.is_at_end;
+        const more: u32 = @intFromBool(index.state.jumps and is_at_end);
+        const rows = try builder.open_measured_rows(.{
+            .key = 1,
+            .style = .{ .height = .{ .points = 45 } },
+            .scroll = &.{},
+        }, .{ .count = index.state.count + more, .least_height = 10 });
+        for (rows.first..rows.end) |row| try builder.leaf(.{
+            .key = 10 + row,
+            .style = .{ .height = .{ .points = 20 } },
+        });
+        builder.close();
+    }
+};
+
+test "measure: a view that reads the place of its list is described again when it is another" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Index, 1)}, .fonts = null });
+    defer ui.deinit(allocator);
+    var said: ?core.RowPlace = null;
+    var described: u32 = 0;
+    const index = try ui.store.create(Index, .{ .data = .{
+        .said = &said,
+        .described = &described,
+    } });
+    ui.show(index);
+    var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 100, .height = 45 } });
+    defer app.deinit(allocator);
+    const rests = [_]platform.Moment{ .{ .time_ns = 1 }, .{ .time_ns = 2 }, .{ .time_ns = 3 } };
+    try app.run(ui.view(), &rests);
+    // Two rows of 20 fit in 45.
+    try expect_equal(true, said.?.is_at_end);
+    // More rows come, and the end is no longer seen.
+    try set_index(&ui, index, .{ .count = 5 });
+    try app.run(ui.view(), &moments_at(1));
+    try expect_equal(false, said.?.is_at_end);
+    // The rows that are described are enough for this, and nobody says `notify`.
+    for ([_]f32{ 25, 1_000 }, [_]i64{ 1, 2 }, [_]bool{ false, true }, 2..) |by, row, is_end, at| {
+        var moments = moments_at(at);
+        moments[0].event = .{ .input = .{ .pointer_entered = .{ .x = 5, .y = 5 } } };
+        moments[1].event = .{ .input = .{ .scrolled = .{ .x = 0, .y = by } } };
+        try app.run(ui.view(), &moments);
+        try expect_equal(row, said.?.number);
+        try expect_equal(is_end, said.?.is_at_end);
+    }
+    // Part of a row is not another place.
+    described = 0;
+    var moments = moments_at(4);
+    moments[0].event = .{ .input = .{ .pointer_entered = .{ .x = 5, .y = 5 } } };
+    moments[1].event = .{ .input = .{ .scrolled = .{ .x = 0, .y = -5 } } };
+    moments[2].event = .{ .input = .{ .scrolled = .{ .x = 0, .y = -5 } } };
+    try app.run(ui.view(), &moments);
+    try expect_equal(1, described);
+}
+
+test "measure: a view that moves the end because of where it is comes to rest" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Index, 1)}, .fonts = null });
+    defer ui.deinit(allocator);
+    var said: ?core.RowPlace = null;
+    var described: u32 = 0;
+    const index = try ui.store.create(Index, .{ .state = .{ .jumps = true }, .data = .{
+        .said = &said,
+        .described = &described,
+    } });
+    ui.show(index);
+    var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 100, .height = 45 } });
+    defer app.deinit(allocator);
+    for (1..9) |second| try app.run(ui.view(), &moments_at(second));
+    try std.testing.expect(described < 16);
+}
+
+fn set_index(ui: *Ui, index: core.Entity(Index), state: @FieldType(Index, "state")) !void {
+    var lease = ui.store.lease(index).?;
+    defer lease.release();
+    lease.value.state = state;
+    lease.context.notify();
+}
+
+fn moments_at(second: u64) [6]platform.Moment {
+    var moments: [6]platform.Moment = undefined;
+    for (&moments, 0..) |*moment, number| {
+        moment.* = .{ .time_ns = second * std.time.ns_per_s + number * std.time.ns_per_ms };
+    }
+    return moments;
+}
+
 /// A chat whose messages arrive after it opens.
 const Late = struct {
     const Context = core.Context(Late);

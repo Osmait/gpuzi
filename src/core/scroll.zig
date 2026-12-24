@@ -131,6 +131,15 @@ pub const Entry = struct {
     /// How many frames in a row it asked for by itself, while it was this tall.
     asked_count: u8 = 0,
     asked_height: f32 = 0,
+    /// What a view was told of its place, until that is no longer so.
+    told: ?Told = null,
+    /// How many times in a row a layout alone changed it.
+    told_count: u8 = 0,
+
+    const Told = struct { number: i64, is_at_end: bool };
+
+    /// A view that says something else at the end of a list may move that end, and so on for ever.
+    const told_max = 8;
 
     /// Two or three are enough for any list whose rows are as tall as it says.
     const asked_max = 16;
@@ -248,6 +257,29 @@ pub const Entry = struct {
             .hidden = @max(0, offset - rows.top_of(number)),
             .is_at_end = offset >= entry.down.last() - 0.5,
         };
+    }
+
+    /// From here on `has_new_place` says when this is not so any more.
+    pub fn tell_place(entry: *Entry, place: RowPlace) void {
+        entry.told = .{ .number = place.number, .is_at_end = place.is_at_end };
+    }
+
+    /// True once for each time that it was told, and never for a part of a row.
+    pub fn has_new_place(
+        entry: *Entry,
+        place: ?RowPlace,
+        cause: enum { layout, move },
+    ) bool {
+        if (cause == .move) entry.told_count = 0;
+        const told = entry.told orelse return false;
+        if (place) |now| if (now.number == told.number and now.is_at_end == told.is_at_end) {
+            if (cause == .layout) entry.told_count = 0;
+            return false;
+        };
+        if (entry.told_count == told_max) return false;
+        if (cause == .layout) entry.told_count += 1;
+        entry.told = null;
+        return true;
     }
 
     /// Holds on to a row that is seen, now that the list moved or that its rows were measured.

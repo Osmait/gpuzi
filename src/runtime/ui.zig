@@ -902,7 +902,7 @@ pub const Ui = struct {
 
     fn row_place(context: *anyopaque, id: core.ElementId) ?core.RowPlace {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        return ui.frame_showing(id.view).row_place(id);
+        return ui.frame_showing(id.view).tell_place(id);
     }
 
     fn focus(context: *anyopaque) ?core.ElementId {

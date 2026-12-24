@@ -340,6 +340,8 @@ pub const Frame = struct {
     epoch_seen: u64 = 0,
     /// Rows of lists that were not in any frame yet.
     reveals: Reveals = .{},
+    /// Lists that a view asked the place of when they had none.
+    placeless: Reveals = .{},
     /// Where a caret that goes up and down wants to be, so that after a short line it comes back
     /// to its column. It counts while the caret is where the last move left it.
     row_goal: ?RowGoal = null,
@@ -673,6 +675,7 @@ pub const Frame = struct {
                 entry.is_told = true;
                 continue;
             }
+            frame.renew_place(entry, .layout);
             // It is taller than anybody expected. The rest of its rows come in the next frame.
             switch (entry.ask(frame.window.height)) {
                 .rests => {},
@@ -682,6 +685,9 @@ pub const Frame = struct {
                     entry.is_told = true;
                 },
             }
+        }
+        for (frame.placeless.take().items()) |wish| {
+            if (frame.row_place(wish.list) != null) frame.mark(wish.list.view);
         }
         for (frame.reveals.take().items()) |wish| {
             // If it is not here by now, it does not exist.
@@ -1350,6 +1356,28 @@ pub const Frame = struct {
         _ = frame.hold_rows(entry);
         entry.asked_count = 0;
         if (entry.lacks_rows(frame.window.height)) frame.mark(entry.id.view);
+        frame.renew_place(entry, .move);
+    }
+
+    /// The view that was told which row is seen is described again when it is another one.
+    fn renew_place(frame: *Frame, entry: *ScrollEntry, cause: enum { layout, move }) void {
+        if (entry.told == null) return;
+        const place = frame.row_place(entry.id);
+        const is_new = switch (cause) {
+            .layout => entry.has_new_place(place, .layout),
+            .move => entry.has_new_place(place, .move),
+        };
+        if (is_new) frame.mark(entry.id.view);
+    }
+
+    /// As `row_place`, for a view that says something of it.
+    pub fn tell_place(frame: *Frame, id: ElementId) ?RowPlace {
+        const place = frame.row_place(id) orelse {
+            frame.placeless.add(.{ .list = id });
+            return null;
+        };
+        frame.tree.scrolls.find(id).?.tell_place(place);
+        return place;
     }
 
     /// Which row of a list is the first one that is seen.

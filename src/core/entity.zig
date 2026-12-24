@@ -472,7 +472,8 @@ pub fn Context(comptime T: type) type {
 
         /// Which row of the list of this view with that key is the first one that is seen, and
         /// whether its end is. Null when it has no rows or was never shown. A list with rows of any
-        /// height opens there again with `opens_at`.
+        /// height opens there again with `opens_at`. A view that reads it is described again when
+        /// another row is the first one, or when its end comes or goes.
         pub fn row_place(context: *const Self, key: u64) ?RowPlace {
             const measure = context.inner.measure orelse return null;
             const id: ElementId = .{ .view = context.entity.handle, .key = key };
