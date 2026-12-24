@@ -377,7 +377,7 @@ pub const Glyphs = struct {
     fn check_in_frame(glyphs: *const Glyphs, content: []const scene.Primitive) !void {
         for (content) |primitive| {
             const atlas = switch (primitive.kind) {
-                .rectangle, .shadow, .gradient, .frame, .inner_shadow => continue,
+                .rectangle, .shadow, .gradient, .frame, .inner_shadow, .pattern => continue,
                 .letter, .striped_letter => glyphs.atlases.getPtrConst(.letter),
                 .picture => glyphs.atlases.getPtrConst(.picture),
                 .strip => {
@@ -398,7 +398,7 @@ pub const Glyphs = struct {
             if (source[2] != @as(f32, @floatFromInt(entry.width))) return error.GlyphCut;
             if (source[3] != @as(f32, @floatFromInt(entry.height))) return error.GlyphCut;
             // Only one that says so, or a mistake would not show.
-            if (primitive.kind == .picture and primitive.name == 1) continue;
+            if (primitive.kind == .picture and scene.Glyph.is_stretched_in(&primitive)) continue;
             const columns: f32 = if (primitive.kind == .striped_letter) 3 else 1;
             if (primitive.bounds[2] * columns != source[2]) return error.GlyphStretched;
             if (primitive.bounds[3] != source[3]) return error.GlyphStretched;

@@ -14,6 +14,7 @@ const cases = @import("cases.zig");
 pub const all = [_]Case{
     .{ .name = "photos", .build = photos },
     .{ .name = "photos_round_and_larger", .build = photos_round_and_larger },
+    .{ .name = "posed_images", .build = posed_images },
 };
 
 const files = [_][]const u8{
@@ -82,6 +83,60 @@ const Rounded = struct {
         try builder.leaf(element);
     }
 };
+
+/// Turned, larger, smaller and moved, each one over the box where it is laid out. The large one is
+/// painted in many pieces, and nothing may be seen where they meet.
+const Posed = struct {
+    const Context = core.Context(Posed);
+
+    state: struct { photo: core.Image, clear: core.Image },
+
+    pub fn describe(posed: *const Posed, _: *const Context, builder: *core.Builder) !void {
+        const photo = posed.state.photo;
+        const clear = posed.state.clear;
+        try builder.open(.{ .style = .{ .padding = .all(10), .gap = 14 } });
+        try builder.open(.{ .style = .{ .direction = .row, .gap = 14 } });
+        try one(builder, 24, 24, .{ .image = photo }, .{ .turn = 0.4 });
+        try one(builder, 24, 24, .{ .image = photo, .radius = 6 }, .{ .scale = 1.4 });
+        try one(builder, 24, 24, .{ .image = photo }, .{ .x = 5.4, .y = -5.4 });
+        const tint: scene.Color = .{ .red = 90, .green = 250, .blue = 120 };
+        try one(builder, 24, 24, .{ .image = clear, .tint = tint }, .{ .scale = 0.6, .turn = -2 });
+        builder.close();
+        try one(builder, 136, 40, .{ .image = photo, .radius = 12 }, .{ .turn = 0.2, .y = 6 });
+        builder.close();
+    }
+
+    fn one(
+        builder: *core.Builder,
+        width: f32,
+        height: f32,
+        look: core.Element,
+        pose: scene.Pose,
+    ) !void {
+        var element = look;
+        element.fill = .{ .red = 60, .green = 90, .blue = 160 };
+        element.paint = &.{ .pose = pose, .fit = .cover };
+        try Rounded.one(builder, width, height, element);
+    }
+};
+
+fn posed_images(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
+    const gpa = std.heap.page_allocator;
+    var ui: runtime.Ui = try .init(gpa, .{
+        .entities = &.{.of(Posed, 1)},
+        .fonts = null,
+        .images = .{
+            .count_max = 2,
+            .pixels_bytes_max = 64 << 10,
+            .file_bytes_max = 16 << 10,
+        },
+    });
+    defer ui.deinit(gpa);
+    const photo = try ui.load_image(samples.jpeg);
+    const clear = try ui.load_image(samples.clear);
+    ui.show(try ui.create(Posed, .{ .state = .{ .photo = photo.image, .clear = clear.image } }));
+    try draw(&ui, target, glyphs);
+}
 
 fn photos_round_and_larger(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
     const gpa = std.heap.page_allocator;

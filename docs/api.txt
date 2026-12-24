@@ -7,6 +7,7 @@ gpuzi
   fn HandlerOf(type) type
   const box_shadows_max
   fn Transition(type) type
+  fn Spring(type) type
   fn list_font_families(mem.Allocator) error{FontsUnavailable,OutOfMemory}![]const [:0]const u8
   ImageError = error{Damaged,ImagesFull,NotAnImage,TooLarge,Unsupported}
   PixelsError = error{ImagesFull,WrongSize}
@@ -522,6 +523,7 @@ gpuzi.BoxShadow: struct
 
 gpuzi.Paint: struct
   gradient: ?Gradient
+  pattern: ?Pattern
   corners: ?Corners
   sides: ?Sides
   hovered_color: Color
@@ -531,6 +533,7 @@ gpuzi.Paint: struct
   shadow_spread: f32
   shadows: [3]BoxShadow
   fit: ImageFit
+  pose: Pose
   is_group: bool
   follows_group: bool
   is_dashed: bool
@@ -540,6 +543,14 @@ gpuzi.Gradient: struct
   angle: f32
   const right
   const down
+
+gpuzi.Pattern: union
+  stripes: Pattern.Stripes
+  squares: Pattern.Squares
+  const slash
+  const backslash
+  fn color(Pattern) Color
+  fn faded(Pattern, f32) Pattern
 
 gpuzi.Corners: struct
   top_left: f32
@@ -565,6 +576,11 @@ gpuzi.Easing: enum
   .ease_out
   .ease_in_out
   fn apply(Easing, f32) f32
+
+gpuzi.SpringFeel: struct
+  duration_ns: u64
+  bounce: f32
+  const bounce_max
 
 gpuzi.Drawing: struct
   space: ?[2]f32
@@ -653,6 +669,14 @@ gpuzi.ImageFit: enum
   .fill
   .contain
   .cover
+
+gpuzi.Pose: struct
+  x: f32
+  y: f32
+  scale: f32
+  turn: f32
+  const still
+  fn is_still(Pose) bool
 
 gpuzi.LoadedImage: struct
   image: Image
@@ -1584,6 +1608,7 @@ gpuzi.testing.PrimitiveKind: enum
   .gradient
   .frame
   .inner_shadow
+  .pattern
   .letter
   .picture
   .strip
@@ -1721,6 +1746,7 @@ gpuzi.low.Scene: struct, used through its functions
   fn add_wave(*low.Scene, low.Wave) error{SceneFull}!void
   fn add_shadow(*low.Scene, low.Shadow) error{SceneFull}!void
   fn add_inner_shadow(*low.Scene, low.InnerShadow) error{SceneFull}!void
+  fn add_pattern(*low.Scene, low.PatternedBox) error{SceneFull}!void
   fn add_scaled(*low.Scene, []const testing.Primitive, f32) error{SceneFull}!void
 
 gpuzi.low.Rectangle: struct
@@ -1764,6 +1790,13 @@ gpuzi.low.InnerShadow: struct
   x: f32
   y: f32
   spread: f32
+  turn: f32
+
+gpuzi.low.PatternedBox: struct
+  bounds: Rect
+  pattern: Pattern
+  radius: f32
+  corners: ?Corners
   turn: f32
 
 gpuzi.low.Wave: struct
@@ -1955,6 +1988,17 @@ gpuzi.Text.Style: struct
   alignment: TextAlignment
   wraps: bool
   has_ellipsis: bool
+
+gpuzi.Pattern.Stripes: struct
+  color: Color
+  width: f32
+  gap: f32
+  angle: f32
+  shift: f32
+
+gpuzi.Pattern.Squares: struct
+  color: Color
+  side: f32
 
 gpuzi.FontSource.Wanted: struct
   family: u8

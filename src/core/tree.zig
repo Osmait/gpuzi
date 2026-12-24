@@ -58,7 +58,7 @@ pub const Look = struct {
         follows_group: bool = false,
         /// More than the one of the element.
         has_shadows: bool = false,
-        _: u1 = 0,
+        has_pattern: bool = false,
 
         fn from(element: *const Kept) Marks {
             const paint = element.paint orelse return .{ .is_box = has_box(element) };
@@ -70,6 +70,7 @@ pub const Look = struct {
                 .keeps_color = paint.keeps_color,
                 .is_group = paint.is_group,
                 .follows_group = paint.follows_group,
+                .has_pattern = if (paint.pattern) |pattern| pattern.color().alpha > 0 else false,
                 .has_shadows = for (&paint.shadows) |*shadow| {
                     if (shadow.is_seen()) break true;
                 } else false,
@@ -144,7 +145,8 @@ pub const Look = struct {
         if (use.has_drawing) return true;
         if (look.clips or look.hears_mouse()) return true;
         const has_shadow = look.shadow.is_seen() or look.marks.has_shadows;
-        return look.paints_box() or has_shadow or look.image != .none;
+        const is_filled = look.paints_box() or look.marks.has_pattern;
+        return is_filled or has_shadow or look.image != .none;
     }
 };
 

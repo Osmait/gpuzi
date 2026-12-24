@@ -197,6 +197,15 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
     }
     // Where it is clicked does not turn.
     if (look.turn != 0) reach.add(top, top + rect.height);
+    const paint_slot = nodes.items(.paint)[node];
+    if (look.image != .none and paint_slot != none) {
+        const pose = tree.few.paints.items[paint_slot].pose;
+        // Turned in any way, it stays in this circle.
+        const far = @sqrt(rect.width * rect.width + rect.height * rect.height) / 2 * pose.scale;
+        const padding = nodes.items(.style)[node].padding;
+        const middle = top + (rect.height + padding.top - padding.bottom) / 2 + pose.y;
+        if (!pose.is_still()) reach.add(middle - far, middle + far);
+    }
     if (use.has_view) {
         const inner = tree.views[nodes.items(.mounted)[node]].reach.moved(top);
         reach.add(inner.top, inner.bottom);
@@ -663,6 +672,24 @@ pub const Painter = struct {
         bounds: scene.Rect,
         shadow: BoxShadow,
     ) error{SceneFull}!void {
+        const inside = within_border(look, paint, bounds) orelse return;
+        try painter.target.add_inner_shadow(.{
+            .bounds = inside.bounds,
+            .color = painter.faded(shadow.color),
+            .radius = inside.radius,
+            .corners = inside.corners,
+            .blur = shadow.blur,
+            .x = shadow.x,
+            .y = shadow.y,
+            .spread = shadow.spread,
+            .turn = look.turn,
+        });
+    }
+
+    const Within = struct { bounds: scene.Rect, radius: f32, corners: ?scene.Corners };
+
+    /// Null when the border leaves nothing.
+    fn within_border(look: Look, paint: *const Paint, bounds: scene.Rect) ?Within {
         const all = look.border_width;
         const sides = paint.sides orelse
             scene.Sides{ .left = all, .top = all, .right = all, .bottom = all };
@@ -673,19 +700,30 @@ pub const Painter = struct {
             .bottom = sides.bottom,
         };
         const inside = inside_padding(bounds, border);
-        if (inside.width == 0 or inside.height == 0) return;
+        if (inside.width == 0 or inside.height == 0) return null;
         const widest = @max(sides.left, sides.top, sides.right, sides.bottom);
         const has_corners = paint.corners != null or paint.sides != null;
         const corners = paint.corners orelse scene.Corners.all(look.radius);
-        try painter.target.add_inner_shadow(.{
+        return .{
             .bounds = inside,
-            .color = painter.faded(shadow.color),
             .radius = @max(look.radius - widest, 0),
             .corners = if (has_corners) corners_inside(corners, bounds, border) else null,
-            .blur = shadow.blur,
-            .x = shadow.x,
-            .y = shadow.y,
-            .spread = shadow.spread,
+        };
+    }
+
+    fn add_pattern(
+        painter: *Painter,
+        look: Look,
+        paint: *const Paint,
+        bounds: scene.Rect,
+    ) error{SceneFull}!void {
+        if (!look.marks.has_pattern) return;
+        const inside = within_border(look, paint, bounds) orelse return;
+        try painter.target.add_pattern(.{
+            .bounds = inside.bounds,
+            .pattern = paint.pattern.?.faded(painter.opacity),
+            .radius = inside.radius,
+            .corners = inside.corners,
             .turn = look.turn,
         });
     }
@@ -724,6 +762,7 @@ pub const Painter = struct {
             .sides = paint.sides,
             .is_dashed = paint.is_dashed,
         });
+        try painter.add_pattern(look, &paint, bounds);
         for (&paint.shadows) |*more| {
             if (more.is_seen() and more.is_inside) {
                 try painter.add_inner_shadow(look, &paint, bounds, more.*);
@@ -756,6 +795,7 @@ pub const Painter = struct {
             .color = painter.faded(tint),
             .corners = corners_inside(paint.corners orelse .all(look.radius), bounds, padding),
             .fit = paint.fit,
+            .pose = paint.pose,
         });
         painter.primitive_count += painter.target.count - before;
         if (painter.areas == null) painter.target.count = 0;

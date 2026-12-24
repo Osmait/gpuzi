@@ -498,10 +498,12 @@
             "images.other_kinds",
             "test.runtime.images: a photo of another kind is kept smaller too, and a file of text is one",
         } } },
-        .{ .id = "W4", .verification = .{ .pending = .{ .phase = 12, .checks = .{
+        .{ .id = "W4", .verification = .{ .automatic = .{
             "golden.patterns",
+            "golden.posed_images",
             "simulation.springs.ends_in_its_place",
-        } } } },
+            "test.runtime.images: one that turns or grows keeps its pieces, and one that moves is sharp",
+        } } },
         .{ .id = "W5", .verification = .{ .pending = .{ .phase = 12, .checks = .{
             "faults.details_of_a_window",
         } } } },

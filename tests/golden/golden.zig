@@ -87,6 +87,8 @@ pub fn main(init: std.process.Init) !void {
             "golden.fills",
             "golden.dashes",
             "golden.inner_shadows",
+            "golden.patterns",
+            "golden.posed_images",
             "golden.image_app",
             "golden.striped_letters",
             "golden.glyphs_in_flight",

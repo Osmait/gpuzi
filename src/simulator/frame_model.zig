@@ -520,6 +520,10 @@ fn random_element(prng: *stdx.Prng) core.Element {
     // After all the others, for the same reason.
     if (extra.chance(8)) element.paint = &paints_spread[extra.below(paints_spread.len)];
     if (extra.chance(8)) element.paint = &paints_shaded[extra.below(paints_shaded.len)];
+    if (extra.chance(8)) {
+        element.paint = &paints_drawn[extra.below(paints_drawn.len)];
+        if (!element.paint.?.pose.is_still()) element.image = @fromBackingInt(1);
+    }
     return element;
 }
 
@@ -552,6 +556,22 @@ const paints_shaded = [_]core.Paint{
         .none,
         .{ .spread = 2, .color = .{ .red = 10, .green = 11, .blue = 12, .alpha = 90 } },
     }) },
+};
+
+const paints_drawn = [_]core.Paint{
+    .{ .pattern = .{ .stripes = .{
+        .color = .{ .red = 13, .green = 14, .blue = 15 },
+        .width = 1.5,
+        .gap = 2.5,
+        .angle = 0.5,
+        .shift = 3,
+    } } },
+    .{
+        .pattern = .{ .squares = .{ .color = .{ .red = 16, .green = 17, .blue = 18 }, .side = 3 } },
+        .pose = .{ .y = -150 },
+    },
+    .{ .pose = .{ .x = 4, .y = 20, .scale = 6, .turn = 0.75 }, .fit = .contain },
+    .{ .pose = .{ .scale = 0 } },
 };
 
 fn told_text(handler: core.Handler) core.HandlerOf(core.Typed) {
@@ -870,7 +890,7 @@ pub const Picture = struct {
     /// Whether the element can be seen or used, or changes what others can.
     fn matters(element: core.Element) bool {
         return element.on_click != null or element.view != null or element.clips or
-            element.shadow.is_seen() or has_more_shadows(element) or
+            element.shadow.is_seen() or has_more_shadows(element) or has_pattern(element) or
             element.text != null or has_box(element) or
             element.pointer != .default or element.image != .none;
     }
@@ -1048,6 +1068,39 @@ pub const Picture = struct {
         });
     }
 
+    /// Where a shadow inside of it would be.
+    fn paint_pattern(
+        picture: *Picture,
+        clip: [4]f32,
+        element: core.Element,
+        bounds: [4]f32,
+        opacity: f32,
+        pattern: scene.Pattern,
+    ) void {
+        const border = element.border_width;
+        const width = @max(0, bounds[2] - border - border);
+        const height = @max(0, bounds[3] - border - border);
+        if (width == 0 or height == 0) return;
+        const lengths: [2]f32, const way: [2]f16 = switch (pattern) {
+            // None of the stripes is moved further than the next one.
+            .stripes => |stripes| .{ .{ stripes.width, stripes.width + stripes.gap }, .{
+                @floatCast(stripes.angle),
+                @floatCast(stripes.shift / (stripes.width + stripes.gap)),
+            } },
+            .squares => |squares| .{ .{ squares.side, 0 }, .{ 0, 0 } },
+        };
+        picture.add(clip, 0, .{
+            .bounds = .{ bounds[0] + border, bounds[1] + border, width, height },
+            .clip = undefined,
+            .parameters = .{
+                @max(0, element.radius - border), lengths[0], element.turn, lengths[1],
+            },
+            .color = faded(pattern.color(), opacity),
+            .border_color = std.mem.bytesToValue(scene.Color, std.mem.asBytes(&way)),
+            .kind = .pattern,
+        });
+    }
+
     /// Returns what its children start from.
     fn paint_one(picture: *Picture, visit: Visit) Visit {
         const element = picture.element[visit.node];
@@ -1085,6 +1138,9 @@ pub const Picture = struct {
             .kind = .rectangle,
             .name = name,
         });
+        if (said.pattern) |pattern| {
+            picture.paint_pattern(visit.clip, element, bounds, opacity, pattern);
+        }
         for (said.shadows) |shadow| if (shadow.is_inside and shadow.is_seen()) {
             picture.paint_inner_shadow(visit.clip, element, bounds, opacity, shadow);
         };
@@ -1210,17 +1266,29 @@ pub const Picture = struct {
         const most = @min(bounds[2], bounds[3]) / 2;
         const left = padding.left;
         const right = padding.right;
-        picture.add_in(clip, .{ x, y, x + width, y + height }, .{
-            .bounds = .{ x, y, width, height },
+        const radii = [4]f32{
+            @max(0, @min(first, most) - @max(left, padding.top)),
+            @max(0, @min(others, most) - @max(right, padding.top)),
+            @max(0, @min(others, most) - @max(right, padding.bottom)),
+            @max(0, @min(others, most) - @max(left, padding.bottom)),
+        };
+        const largest = @max(radii[0], radii[1], radii[2], radii[3]);
+        var smaller: [4]u8 = @splat(0);
+        if (largest > 0) for (&smaller, radii) |*less, radius| {
+            less.* = 255 - @as(u8, @intFromFloat(@round(255 * radius / largest)));
+        };
+        const pose: scene.Pose = if (element.paint) |its| its.pose else .still;
+        if (pose.scale == 0) return;
+        const code: f32 = @floatFromInt(@backingInt(fit));
+        const moved = [4]f32{ x + pose.x, y + pose.y, width, height };
+        picture.add_in(clip, reach_of(moved, pose), .{
+            .bounds = moved,
             .clip = undefined,
             .parameters = .{
-                @max(0, @min(first, most) - @max(left, padding.top)),
-                @max(0, @min(others, most) - @max(right, padding.top)),
-                @max(0, @min(others, most) - @max(right, padding.bottom)),
-                @max(0, @min(others, most) - @max(left, padding.bottom)),
+                largest, pose.scale, pose.turn, code + @as(f32, if (pose.is_still()) 0 else 3),
             },
             .color = faded(.{ .red = 255, .green = 255, .blue = 255, .alpha = 255 }, opacity),
-            .border_color = .{ .red = @backingInt(fit), .green = 0, .blue = 0, .alpha = 0 },
+            .border_color = std.mem.bytesToValue(scene.Color, &smaller),
             .kind = .named_image,
             .name = @backingInt(image),
         });
@@ -1470,10 +1538,40 @@ pub const Picture = struct {
     }
 };
 
+/// Everything that an image could paint.
+fn reach_of(box: [4]f32, pose: scene.Pose) [4]f32 {
+    const scale = pose.scale;
+    const seen = [2]f32{ box[2] * scale, box[3] * scale };
+    const corner = [2]f32{
+        box[0] + box[2] * (1 - scale) / 2,
+        box[1] + box[3] * (1 - scale) / 2,
+    };
+    const half = [2]f32{
+        (corner[0] + seen[0] - corner[0]) / 2,
+        (corner[1] + seen[1] - corner[1]) / 2,
+    };
+    const middle = [2]f32{ corner[0] + half[0], corner[1] + half[1] };
+    const cosine = @abs(@cos(pose.turn));
+    const sine = @abs(@sin(pose.turn));
+    const far = [2]f32{ cosine * half[0] + sine * half[1], sine * half[0] + cosine * half[1] };
+    return if (pose.turn == 0) .{
+        corner[0],           corner[1],
+        corner[0] + seen[0], corner[1] + seen[1],
+    } else .{
+        middle[0] - far[0], middle[1] - far[1],
+        middle[0] + far[0], middle[1] + far[1],
+    };
+}
+
 fn has_more_shadows(element: core.Element) bool {
     const paint = element.paint orelse return false;
     for (paint.shadows) |shadow| if (shadow.is_seen()) return true;
     return false;
+}
+
+fn has_pattern(element: core.Element) bool {
+    const paint = element.paint orelse return false;
+    return if (paint.pattern) |pattern| pattern.color().alpha > 0 else false;
 }
 
 fn has_box(element: core.Element) bool {

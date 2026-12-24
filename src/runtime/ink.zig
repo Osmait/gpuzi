@@ -130,10 +130,11 @@ const Painter = struct {
         const images = painter.sources.images orelse return;
         const id: core.Image = @fromBackingInt(@intCast(primitive.name));
         const own_size = images.size_of(id) orelse return;
-        const fitted: Fitted = .init(&primitive, own_size, painter.scale);
+        const look = scene.NamedImage.look_of(&primitive);
+        const fitted: Fitted = .init(&primitive, look, own_size, painter.scale);
         const piece_side = images.side_of_pieces(id, fitted.whole) orelse return;
         const frames = images.show(id, painter.sources.now_ns);
-        var radii = primitive.parameters;
+        var radii = look.radii;
         for (&radii) |*radius| radius.* *= painter.scale;
         const placed: Placed = .init(.{
             .name = primitive.name,
@@ -143,7 +144,7 @@ const Painter = struct {
             .radii = radii,
             .piece_side = piece_side,
             .frame = frames[0],
-        }, fitted.corner, scene.clip_in_pixels(primitive.clip, painter.scale));
+        }, &fitted, scene.clip_in_pixels(primitive.clip, painter.scale));
         const uploads_before = painter.glyphs.uploads().len;
         painter.waits = false;
         // One that moves stays in this frame until all that is seen of it has arrived. Otherwise
@@ -170,12 +171,15 @@ const Painter = struct {
                 // Of an image, the color is its tint, and how clear it is.
                 .color = untinted(primitive.color),
                 .is_picture = true,
+                .posed = placed.posed(part),
                 .tint = primitive.color,
             }, placed.clip);
         }
         const frame = painter.glyphs.frame;
         if (seen_count == 0) return;
         if (late_count == 0) return painter.whole_images.remember(&placed.shown, frame);
+        // A photo that turns does not change its size, so nothing has to stand in for it.
+        if (placed.turned != null) return;
         const old = painter.whole_images.find(primitive.name, frame) orelse return;
         painter.stand_in(&old.shown, &placed, frames[1], primitive.color, target);
         const has_progress = painter.glyphs.uploads().len > uploads_before or
@@ -529,14 +533,29 @@ const Fitted = struct {
     /// All of it. Only one that covers its box is larger than what is seen.
     whole: [2]u32,
     covers: bool,
+    /// Null for one in whole pixels, whose texels are pixels.
+    turned: ?Turned,
 
-    fn init(primitive: *const scene.Primitive, own_size: [2]u32, scale: f32) Fitted {
-        const fit: scene.ImageFit = @fromBackingInt(primitive.border_color.red);
+    const Turned = struct { center: [2]f32, scale: f32, turn: f32 };
+
+    fn init(
+        primitive: *const scene.Primitive,
+        look: scene.NamedImage.Look,
+        own_size: [2]u32,
+        scale: f32,
+    ) Fitted {
+        const fit = look.fit;
         const bounds = if (fit == .contain)
             scene.contained(primitive.bounds, own_size, scale)
         else
             primitive.bounds;
-        const edges = scene.edges_in_pixels(bounds, scale);
+        var edges = scene.edges_in_pixels(bounds, scale);
+        // It has the same size wherever it goes, or its pieces would be made again on the way.
+        if (look.is_posed) for (edges[2..], bounds[2..4]) |*side, length| {
+            side.* = @max(@round(length * scale), 1);
+        };
+        const turn = scene.exact_turn(look.turn);
+        const is_turned = turn != 0 or look.scale != 1;
         const size: [2]u32 = .{
             @intFromFloat(@min(edges[2], Images.side_max)),
             @intFromFloat(@min(edges[3], Images.side_max)),
@@ -547,6 +566,14 @@ const Fitted = struct {
             .size = size,
             .whole = if (covers) scene.covering(size, own_size, Images.side_max) else size,
             .covers = covers,
+            .turned = if (!is_turned) null else .{
+                .center = .{
+                    (bounds[0] + bounds[2] / 2) * scale,
+                    (bounds[1] + bounds[3] / 2) * scale,
+                },
+                .scale = look.scale,
+                .turn = turn,
+            },
         };
     }
 
@@ -565,14 +592,55 @@ const Placed = struct {
     corner: [2]f32,
     clip: scene.Clip,
     pieces: Pieces,
+    turned: ?Fitted.Turned,
 
-    fn init(shown: Shown, corner: [2]f32, clip: scene.Clip) Placed {
-        const pieces: Pieces = .init(shown.size, shown.piece_side, shown.radii);
-        return .{ .shown = shown, .corner = corner, .clip = clip, .pieces = pieces };
+    fn init(shown: Shown, fitted: *const Fitted, clip: scene.Clip) Placed {
+        return .{
+            .shown = shown,
+            .corner = fitted.corner,
+            .clip = clip,
+            .pieces = .init(shown.size, shown.piece_side, shown.radii),
+            .turned = fitted.turned,
+        };
+    }
+
+    fn posed(placed: *const Placed, part: Part) ?scene.Glyph.Posed {
+        const turned = placed.turned orelse return null;
+        const size = placed.shown.size;
+        return .{ .turn = turned.turn, .soft = .{
+            .left = part.x == 0,
+            .top = part.y == 0,
+            .right = part.x + part.width == size[0],
+            .bottom = part.y + part.height == size[1],
+        } };
+    }
+
+    /// Before it turns around its own center, which goes around the one of the image.
+    fn turned_box_of(placed: *const Placed, turned: Fitted.Turned, part: Part) ?scene.Rect {
+        const starts = [2]u32{ part.x, part.y };
+        const sides = [2]u32{ part.width, part.height };
+        var away: [2]f32 = undefined;
+        var size: [2]f32 = undefined;
+        for (&away, &size, starts, sides, placed.shown.size) |*far, *side, start, length, whole| {
+            const twice: f32 = @floatFromInt(2 * start + length);
+            far.* = (twice - @as(f32, @floatFromInt(whole))) / 2 * turned.scale;
+            side.* = @as(f32, @floatFromInt(length)) * turned.scale;
+        }
+        const cosine = @cos(turned.turn);
+        const sine = @sin(turned.turn);
+        const box: scene.Rect = .{
+            .x = turned.center[0] + cosine * away[0] - sine * away[1] - size[0] / 2,
+            .y = turned.center[1] + sine * away[0] + cosine * away[1] - size[1] / 2,
+            .width = size[0],
+            .height = size[1],
+        };
+        const reach = scene.turned(.from(box), turned.turn);
+        return if (reach.intersect(placed.clip).is_empty()) null else box;
     }
 
     /// Null when nothing of the piece is seen.
     fn box_of(placed: *const Placed, part: Part) ?scene.Rect {
+        if (placed.turned) |turned| return placed.turned_box_of(turned, part);
         const box: scene.Rect = .{
             .x = placed.corner[0] + @as(f32, @floatFromInt(part.x)),
             .y = placed.corner[1] + @as(f32, @floatFromInt(part.y)),

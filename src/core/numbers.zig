@@ -18,6 +18,9 @@ const distance_max = layout.extent_max;
 /// Smaller letters cannot be seen, and dividing by their size would overflow.
 const text_size_min = 0.1;
 const line_height_max = 100;
+/// Larger than any screen for the smallest of images.
+const pose_scale_max = 10_000;
+const pattern_length_min = 0.01;
 
 pub fn are_right(element: *const Element) bool {
     return is_right_style(&element.style) and are_right_but_style(element);
@@ -46,7 +49,9 @@ pub fn are_right_but_style(element: anytype) bool {
 }
 
 fn is_right_paint(paint: *const Paint) bool {
-    comptime expect_fields(Paint, 13);
+    comptime expect_fields(Paint, 15);
+    if (!is_right_pose(paint.pose)) return false;
+    if (paint.pattern) |pattern| if (!is_right_pattern(pattern)) return false;
     if (!is_distance(paint.shadow_spread)) return false;
     for (&paint.shadows) |*shadow| {
         comptime expect_fields(BoxShadow, 6);
@@ -66,6 +71,29 @@ fn is_right_paint(paint: *const Paint) bool {
         }
     }
     return true;
+}
+
+fn is_right_pose(pose: scene.Pose) bool {
+    comptime expect_fields(scene.Pose, 4);
+    if (!is_distance(pose.x) or !is_distance(pose.y)) return false;
+    return is_amount(pose.scale) and pose.scale <= pose_scale_max and
+        std.math.isFinite(pose.turn);
+}
+
+/// A length of zero would divide by it.
+fn is_right_pattern(pattern: scene.Pattern) bool {
+    comptime expect_fields(scene.Pattern.Stripes, 5);
+    comptime expect_fields(scene.Pattern.Squares, 2);
+    return switch (pattern) {
+        .stripes => |stripes| is_pattern_length(stripes.width) and
+            is_pattern_length(stripes.gap) and std.math.isFinite(stripes.angle) and
+            is_distance(stripes.shift),
+        .squares => |squares| is_pattern_length(squares.side),
+    };
+}
+
+fn is_pattern_length(length: f32) bool {
+    return is_length(length) and length >= pattern_length_min;
 }
 
 fn is_right_text(text: Text) bool {
@@ -166,6 +194,17 @@ test "numbers: each kind of wrong number is found, and the odd ones that are rig
         .{ .paint = &.{ .shadows = .{ .{ .spread = nan, .color = .transparent }, .none, .none } } },
         .{ .paint = &.{ .sides = .{ .left = infinity } } },
         .{ .paint = &.{ .gradient = .{ .to = .transparent, .angle = nan } } },
+        .{ .paint = &.{ .pose = .{ .scale = -0.5 } } },
+        .{ .paint = &.{ .pose = .{ .scale = 1e30 } } },
+        .{ .paint = &.{ .pose = .{ .turn = nan } } },
+        .{ .paint = &.{ .pose = .{ .x = infinity } } },
+        .{ .paint = &.{ .pattern = .{ .squares = .{ .color = .transparent, .side = 0 } } } },
+        .{ .paint = &.{ .pattern = .{
+            .stripes = .{ .color = .transparent, .width = 1, .gap = 0 },
+        } } },
+        .{ .paint = &.{ .pattern = .{
+            .stripes = .{ .color = .transparent, .width = 1, .gap = 1, .shift = nan },
+        } } },
         .{ .shadow = .{ .blur = -1, .color = .transparent } },
         .{ .shadow = .{ .x = infinity, .blur = 0, .color = .transparent } },
         .{ .style = .{ .width = .{ .points = -1 } } },

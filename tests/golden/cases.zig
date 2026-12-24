@@ -30,6 +30,7 @@ pub const all = [_]Case{
     .{ .name = "fills", .build = fills },
     .{ .name = "dashes", .build = dashes },
     .{ .name = "inner_shadows", .build = inner_shadows },
+    .{ .name = "patterns", .build = patterns },
 };
 
 fn rect(x: f32, y: f32, rect_width: f32, rect_height: f32) scene.Rect {
@@ -317,6 +318,54 @@ fn inner_shadows(target: *Scene) error{SceneFull}!void {
     // More of it than fits: all of the box.
     const full = rect(10, 90, 40, 14);
     try target.add_inner_shadow(.{ .bounds = full, .color = blue, .radius = 4, .spread = 20 });
+}
+
+/// Stripes of each direction, thin ones and moved ones, squares, and both in round and turned
+/// boxes.
+fn patterns(target: *Scene) error{SceneFull}!void {
+    const Stripes = scene.Pattern.Stripes;
+    const rows = [_]Stripes{
+        .{ .color = red, .width = 4, .gap = 6 },
+        .{ .color = green, .width = 3, .gap = 3, .angle = scene.Pattern.backslash },
+        .{ .color = blue, .width = 2, .gap = 4, .angle = 0 },
+        .{ .color = white, .width = 0.5, .gap = 3.5, .angle = -std.math.pi / 2.0 },
+    };
+    for (rows, 0..) |stripes, index| {
+        const step: f32 = @floatFromInt(index);
+        try target.add_pattern(.{
+            .bounds = rect(6 + step * 38, 6, 32, 24),
+            .pattern = .{ .stripes = stripes },
+            .radius = step * 4,
+        });
+        // A part of the way to the next one, and more than a whole one.
+        var moved = stripes;
+        moved.shift = 2 + step * 9;
+        const box = rect(6 + step * 38, 36, 32, 14);
+        try target.add_rectangle(.{ .bounds = box, .color = black });
+        try target.add_pattern(.{ .bounds = box, .pattern = .{ .stripes = moved } });
+    }
+    for ([_]f32{ 1, 5, 6.5 }, 0..) |side, index| {
+        const step: f32 = @floatFromInt(index);
+        const color = with_alpha(white, 160);
+        try target.add_pattern(.{
+            .bounds = rect(6 + step * 38, 56, 32, 24),
+            .pattern = .{ .squares = .{ .color = color, .side = side } },
+            .corners = .{ .top_left = step * 6, .bottom_right = step * 8 },
+        });
+    }
+    const turned = rect(122, 60, 28, 28);
+    try target.add_rectangle(.{ .bounds = turned, .color = blue, .turn = 0.5 });
+    try target.add_pattern(.{
+        .bounds = turned,
+        .pattern = .{ .squares = .{ .color = black, .side = 7 } },
+        .turn = 0.5,
+    });
+    try target.add_pattern(.{
+        .bounds = rect(12, 90, 90, 18),
+        .pattern = .{ .stripes = .{ .color = green, .width = 8, .gap = 8 } },
+        .radius = 9,
+        .turn = -0.1,
+    });
 }
 
 fn mixed(target: *Scene) error{SceneFull}!void {

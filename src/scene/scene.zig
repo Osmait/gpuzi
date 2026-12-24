@@ -100,6 +100,71 @@ pub const Gradient = struct {
     pub const down: f32 = std.math.pi / 2.0;
 };
 
+/// What is painted again and again over the fill of a box, in one color. It starts in its top left
+/// corner, and turns with it.
+pub const Pattern = union(enum) {
+    stripes: Stripes,
+    /// As those of a board to play on. The first one is painted, and the ones beside it are not.
+    squares: Squares,
+
+    pub const Stripes = struct {
+        color: Color,
+        width: f32,
+        /// From one to the next.
+        gap: f32,
+        /// Where they go, in radians. 0 is to the right, and it grows clockwise on the screen.
+        angle: f32 = slash,
+        /// How far they are moved, to the right of where they go. Going from 0 to their width and
+        /// their gap together, again and again, they move without an end.
+        shift: f32 = 0,
+    };
+    pub const Squares = struct { color: Color, side: f32 };
+
+    pub const slash: f32 = -std.math.pi / 4.0;
+    pub const backslash: f32 = std.math.pi / 4.0;
+
+    pub fn color(pattern: Pattern) Color {
+        return switch (pattern) {
+            inline else => |some| some.color,
+        };
+    }
+
+    pub fn faded(pattern: Pattern, opacity: f32) Pattern {
+        var result = pattern;
+        switch (result) {
+            inline else => |*some| some.color = some.color.faded(opacity),
+        }
+        return result;
+    }
+};
+
+pub const PatternedBox = struct {
+    bounds: Rect,
+    pattern: Pattern,
+    radius: f32 = 0,
+    /// Instead of `radius`.
+    corners: ?Corners = null,
+    turn: f32 = 0,
+};
+
+/// How an image is drawn away from its place. What is around it and where it is clicked stay, so it
+/// may change at every frame without another layout.
+pub const Pose = struct {
+    x: f32 = 0,
+    y: f32 = 0,
+    /// Of its size, around its center. Its pixels are those of its size without this, so an image
+    /// that stays large is sharper with a larger box.
+    scale: f32 = 1,
+    /// Around its center, in radians, clockwise.
+    turn: f32 = 0,
+
+    pub const still: Pose = .{};
+
+    pub fn is_still(pose: Pose) bool {
+        return std.meta.eql(pose, still);
+    }
+};
+
 /// The radius of each one.
 pub const Corners = struct {
     top_left: f32 = 0,
@@ -200,9 +265,46 @@ pub const Glyph = struct {
     /// A picture that is as large as `bounds` say, and not as in the atlas. For a moment, while the
     /// one of the right size is on its way.
     is_stretched: bool = false,
+    /// A picture whose `bounds` are not in whole pixels. It is stretched too.
+    posed: ?Posed = null,
     /// Multiplies the colors of a picture: white leaves them as they are, and makes a white mask
     /// take this color. It travels as the border color, which a picture does not have.
     tint: Color = .{ .red = 255, .green = 255, .blue = 255 },
+
+    pub const Posed = struct {
+        /// One that `exact_turn` gave, or the pieces of an image would not meet.
+        turn: f32,
+        /// Its sides that are an edge of the image. Two pieces meet in the others.
+        soft: Soft,
+    };
+
+    /// In the bits of the name of the primitive that the shaders read.
+    pub const Soft = packed struct(u4) { left: bool, top: bool, right: bool, bottom: bool };
+
+    const Name = packed struct(u32) {
+        is_stretched: bool,
+        soft: Soft = @bitCast(@as(u4, 0)),
+        is_posed: bool = false,
+        _: u10 = 0,
+        turn: u16 = 0,
+    };
+
+    fn name(glyph: *const Glyph) u32 {
+        const posed = glyph.posed orelse
+            return @bitCast(Name{ .is_stretched = glyph.is_stretched });
+        assert(glyph.is_picture);
+        return @bitCast(Name{
+            .is_stretched = true,
+            .soft = posed.soft,
+            .is_posed = true,
+            .turn = turn_steps(posed.turn),
+        });
+    }
+
+    /// Whether its size may be another one than in the atlas.
+    pub fn is_stretched_in(primitive: *const Primitive) bool {
+        return @as(Name, @bitCast(primitive.name)).is_stretched;
+    }
 
     fn kind(glyph: *const Glyph) Kind {
         assert(!(glyph.is_picture and glyph.is_striped));
@@ -233,6 +335,30 @@ pub const NamedImage = struct {
     color: Color = .{ .red = 255, .green = 255, .blue = 255, .alpha = 255 },
     corners: Corners = .{},
     fit: ImageFit = .fill,
+    pose: Pose = .still,
+
+    /// What whoever paints it reads of its primitive.
+    pub const Look = struct { radii: [4]f32, fit: ImageFit, scale: f32, turn: f32, is_posed: bool };
+
+    pub fn look_of(primitive: *const Primitive) Look {
+        assert(primitive.kind == .named_image);
+        const radius, const scale, const turn, const code = primitive.parameters;
+        var radii: [4]f32 = undefined;
+        const reductions = std.mem.asBytes(&primitive.border_color);
+        for (&radii, reductions) |*each, reduction| {
+            each.* = radius * @as(f32, @floatFromInt(255 - reduction)) / 255;
+        }
+        const whole: u8 = @intFromFloat(code);
+        return .{
+            .radii = radii,
+            .fit = @fromBackingInt(whole % fits_count),
+            .scale = scale,
+            .turn = turn,
+            .is_posed = whole >= fits_count,
+        };
+    }
+
+    const fits_count: u8 = std.enums.values(ImageFit).len;
 };
 
 /// What an image does in a box that has not its shape.
@@ -254,22 +380,24 @@ pub const Kind = enum(u32) {
     frame = 3,
     /// What is inside a box and outside of the same box moved and made smaller.
     inner_shadow = 4,
+    /// Stripes or squares in a box.
+    pattern = 5,
     /// One byte per texel says how much of it is covered. `color` is the ink.
-    letter = 5,
+    letter = 6,
     /// A glyph with its own colors, such as an emoji.
-    picture = 6,
+    picture = 7,
     /// A piece of a drawing, as tall as `strips.rows`. How much of it is covered is among the
     /// letters. Its color goes to the one in `border_color` along the whole drawing.
-    strip = 7,
+    strip = 8,
     /// A letter with three texels for each pixel: how much of its red, its green and its blue
     /// stripe is covered.
-    striped_letter = 8,
+    striped_letter = 9,
     /// Never reaches the graphics card.
-    named_glyph = 9,
+    named_glyph = 10,
     /// Never reaches it either: it becomes a picture at the size of the screen.
-    named_image = 10,
+    named_image = 11,
     /// Nor this one: it becomes strips.
-    named_drawing = 11,
+    named_drawing = 12,
 };
 
 /// The instance that the GPU reads. ADR 0004 fixes its size.
@@ -283,16 +411,19 @@ pub const Primitive = extern struct {
     /// Letter and picture: the corner and the size in the atlas, in texels. Strip: the corner in
     /// the atlas, how far its first corner is from one color to the other, and how many texels each
     /// pixel goes ahead. Named drawing: the box inside its padding, from the corner of its bounds.
-    /// Named image: the radius of each corner, from the top left one and clockwise.
+    /// Pattern: radius, how wide a stripe or a square is, turn and how far each stripe is from the
+    /// next one, or zero for squares.
+    /// Named image: radius, scale, turn and its `ImageFit`, with one more of each when it is posed.
     parameters: [4]f32,
     color: Color,
     /// Gradient: the other color. Frame: left, top, right and bottom, as a part of the widest one.
     /// Inner shadow: how far it is moved across and down, in 16 bits each, before the box turns.
-    /// Named image: its `ImageFit`, as red.
+    /// Pattern: where its stripes go, and which part of the way to the next one they are moved, in
+    /// 16 bits each. Named image: how much smaller than the radius each corner is.
     border_color: Color,
     kind: Kind,
-    /// Of a `NamedGlyph`, a `NamedImage` or a `NamedDrawing`. A picture has one if it is stretched,
-    /// and zero if each texel is a pixel, which is for who checks it. A strip has how much its
+    /// Of a `NamedGlyph`, a `NamedImage` or a `NamedDrawing`. A picture has a `Glyph.Name`, which
+    /// is zero if each texel is a pixel. A strip has how much its
     /// color changes for each pixel across and down, in 16 bits each. The other shapes have how
     /// much smaller than the radius each corner is, one byte for each, from the top left one and
     /// clockwise.
@@ -306,7 +437,7 @@ pub const Primitive = extern struct {
     /// no edge, and what is under a border has to stay under it.
     fn has_whole_pixels(primitive: *const Primitive) bool {
         return switch (primitive.kind) {
-            .rectangle, .frame, .inner_shadow => primitive.parameters[2] == 0,
+            .rectangle, .frame, .inner_shadow, .pattern => primitive.parameters[2] == 0,
             .gradient => primitive.parameters[2] == 0 and primitive.parameters[1] == 0,
             else => false,
         };
@@ -559,6 +690,36 @@ pub const Scene = struct {
         });
     }
 
+    pub fn add_pattern(scene: *Scene, box: PatternedBox) error{SceneFull}!void {
+        box.bounds.check();
+        assert(box.radius >= 0);
+        assert(std.math.isFinite(box.turn));
+        var width: f32 = undefined;
+        var period: f32 = 0;
+        var way: [2]f32 = .{ 0, 0 };
+        switch (box.pattern) {
+            .stripes => |stripes| {
+                assert(stripes.gap > 0);
+                assert(std.math.isFinite(stripes.angle) and std.math.isFinite(stripes.shift));
+                width = stripes.width;
+                period = stripes.width + stripes.gap;
+                way = .{ @rem(stripes.angle, std.math.tau), @mod(stripes.shift / period, 1) };
+            },
+            .squares => |squares| width = squares.side,
+        }
+        assert(width > 0 and std.math.isFinite(width + period));
+        const rounding: Rounding = .of(box.radius, box.corners);
+        try scene.add(turned(.from(box.bounds), box.turn), .{
+            .bounds = corner_and_size(box.bounds),
+            .clip = scene.current_clip(),
+            .parameters = .{ rounding.radius, width, box.turn, period },
+            .color = box.pattern.color(),
+            .border_color = halves(way),
+            .kind = .pattern,
+            .name = rounding.reductions,
+        });
+    }
+
     pub fn add_glyph(scene: *Scene, glyph: Glyph) error{SceneFull}!void {
         return scene.add_glyph_in(glyph, scene.current_clip());
     }
@@ -569,14 +730,15 @@ pub const Scene = struct {
         glyph.source.check();
         assert(glyph.source.x >= 0);
         assert(glyph.source.y >= 0);
-        try scene.add(.from(glyph.bounds), .{
+        const box: Clip = .from(glyph.bounds);
+        try scene.add(if (glyph.posed) |posed| turned(box, posed.turn) else box, .{
             .bounds = corner_and_size(glyph.bounds),
             .clip = clip,
             .parameters = corner_and_size(glyph.source),
             .color = glyph.color,
             .border_color = if (glyph.is_picture) glyph.tint else .transparent,
             .kind = glyph.kind(),
-            .name = @intFromBool(glyph.is_stretched),
+            .name = glyph.name(),
         });
     }
 
@@ -604,16 +766,30 @@ pub const Scene = struct {
     }
 
     pub fn add_named_image(scene: *Scene, image: NamedImage) error{SceneFull}!void {
-        const bounds = image.bounds;
+        var bounds = image.bounds;
+        const pose = image.pose;
+        assert(std.math.isFinite(pose.scale) and std.math.isFinite(pose.turn));
+        assert(pose.scale >= 0);
+        bounds.x += pose.x;
+        bounds.y += pose.y;
         assert(std.math.isFinite(bounds.x) and std.math.isFinite(bounds.y));
         assert(bounds.width >= 0 and bounds.height >= 0);
-        if (bounds.width == 0 or bounds.height == 0) return;
-        try scene.add(.from(bounds), .{
-            .bounds = .{ bounds.x, bounds.y, bounds.width, bounds.height },
+        if (bounds.width == 0 or bounds.height == 0 or pose.scale == 0) return;
+        const rounding: Rounding = .of(0, image.corners);
+        const fit = @backingInt(image.fit) +
+            if (pose.is_still()) 0 else NamedImage.fits_count;
+        const seen: Clip = .from(.{
+            .x = bounds.x + bounds.width * (1 - pose.scale) / 2,
+            .y = bounds.y + bounds.height * (1 - pose.scale) / 2,
+            .width = bounds.width * pose.scale,
+            .height = bounds.height * pose.scale,
+        });
+        try scene.add(turned(seen, pose.turn), .{
+            .bounds = corner_and_size(bounds),
             .clip = scene.current_clip(),
-            .parameters = image.corners.array(),
+            .parameters = .{ rounding.radius, pose.scale, pose.turn, @floatFromInt(fit) },
             .color = image.color,
-            .border_color = .{ .red = @backingInt(image.fit), .green = 0, .blue = 0, .alpha = 0 },
+            .border_color = std.mem.bytesToValue(Color, std.mem.asBytes(&rounding.reductions)),
             .kind = .named_image,
             .name = image.name,
         });
@@ -701,8 +877,21 @@ fn halves(pair: [2]f32) Color {
     return std.mem.bytesToValue(Color, std.mem.asBytes(&small));
 }
 
+const turns_count = 1 << 16;
+
+fn turn_steps(turn: f32) u16 {
+    const part = @mod(@as(f64, turn) / std.math.tau, 1);
+    return @truncate(@as(u32, @intFromFloat(@round(part * turns_count))));
+}
+
+/// The closest turn that a picture can have, which is less than a pixel away in any screen.
+pub fn exact_turn(turn: f32) f32 {
+    const step: f32 = @floatFromInt(turn_steps(turn));
+    return step * (std.math.tau / @as(f32, turns_count));
+}
+
 /// The upright box around a box turned around its center.
-fn turned(box: Clip, turn: f32) Clip {
+pub fn turned(box: Clip, turn: f32) Clip {
     if (turn == 0) return box;
     const half_width = (box.right - box.left) / 2;
     const half_height = (box.bottom - box.top) / 2;

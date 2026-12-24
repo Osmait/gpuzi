@@ -27,6 +27,8 @@ struct Shape {
     // Of each corner, from the top left one and clockwise. None is larger than what fits.
     float4 radii [[flat]];
     // Of a strip: how much its color changes for each pixel. Of an inner shadow: how far it is moved.
+    // Of a pattern: where its stripes go, and which part of the way they are moved. Of a picture: the
+    // bits that say how it is posed.
     float2 slope [[flat]];
     uint kind [[flat]];
 };
@@ -35,9 +37,10 @@ constant uint kind_rectangle = 0;
 constant uint kind_shadow = 1;
 constant uint kind_gradient = 2;
 constant uint kind_inner_shadow = 4;
-constant uint kind_letter = 5;
-constant uint kind_picture = 6;
-constant uint kind_strip = 7;
+constant uint kind_pattern = 5;
+constant uint kind_letter = 6;
+constant uint kind_picture = 7;
+constant uint kind_strip = 8;
 
 // Of what is drawn to, and where it starts in the scene. A popup shows a part of it.
 struct Viewport {
@@ -55,7 +58,12 @@ vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
     float2 half_size = shape.bounds.zw * 0.5;
     float2 origin;
     float2 position;
-    if (shape.kind >= kind_letter) {
+    // The bits of `Glyph.Name`.
+    uint flags = shape.name & 63;
+    bool is_posed = shape.kind == kind_picture && flags >= 32;
+    float turned = shape.kind < kind_letter ? parameters.z : 0.0;
+    if (is_posed) turned = float(shape.name >> 16) * (6.28318531 / 65536.0);
+    if (shape.kind >= kind_letter && !is_posed) {
         // From whole pixels and as large as in the atlas, so every pixel gets exactly one texel. A
         // picture that is stretched says its own size, and all the others have the same there.
         origin = floor(shape.bounds.xy + 0.5);
@@ -66,7 +74,7 @@ vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
         origin = shape.bounds.xy + half_size;
         // A turned shape gets the upright quad around it.
         float2 reach = half_size + margin;
-        float2 turn = abs(float2(cos(parameters.z), sin(parameters.z)));
+        float2 turn = abs(float2(cos(turned), sin(turned)));
         reach = float2(turn.x * reach.x + turn.y * reach.y, turn.y * reach.x + turn.x * reach.y);
         position = origin - reach + corner * 2.0 * reach;
     }
@@ -75,21 +83,24 @@ vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
 
     Shape out;
     out.local = position - origin;
-    if (shape.kind < kind_letter && parameters.z != 0.0) {
+    if (turned != 0.0) {
         // Back to the shape as it is before it turns, which is linear, so it can be interpolated.
-        float cosine = cos(parameters.z);
-        float sine = sin(parameters.z);
+        float cosine = cos(turned);
+        float sine = sin(turned);
         out.local = float2(cosine * out.local.x + sine * out.local.y,
                            cosine * out.local.y - sine * out.local.x);
     }
+    // As any other picture, from its corner.
+    if (is_posed) out.local += half_size;
     out.half_size = half_size;
     out.clip = shape.clip - viewport.offset.xyxy;
     out.parameters = parameters;
     out.color = float4(shape.color) / 255.0;
     out.border_color = float4(shape.border_color) / 255.0;
     out.kind = shape.kind;
-    out.slope = float2(as_type<half2>(
-        shape.kind == kind_inner_shadow ? uchar4(shape.border_color) : uchar4(shape.name)));
+    bool is_in_border = shape.kind == kind_inner_shadow || shape.kind == kind_pattern;
+    out.slope = shape.kind == kind_picture ? float2(flags, 0.0) : float2(as_type<half2>(
+        is_in_border ? uchar4(shape.border_color) : uchar4(shape.name)));
     float4 reductions = float4(shape.name) / 255.0;
     out.radii = min(parameters.x * (1.0 - reductions), float4(min(half_size.x, half_size.y)));
     // Up is positive here, and down in Vulkan.
@@ -222,6 +233,27 @@ static float4 inner_shadow(Shape in) {
     return multiplied(in.color) * smoothstep(-blur, blur, distance) * edge;
 }
 
+// Stripes, or squares when there is no way from one stripe to the next. From the top left corner.
+static float4 pattern(Shape in) {
+    float2 at = in.local + in.half_size;
+    float width = in.parameters.y;
+    float covered;
+    if (in.parameters.w > 0.0) {
+        float across = dot(at, float2(-sin(in.slope.x), cos(in.slope.x)));
+        float place = (across - width * 0.5) / in.parameters.w - in.slope.y;
+        // From the middle of the closest stripe.
+        float away = abs(place - floor(place + 0.5)) * in.parameters.w;
+        covered = min(coverage(away - width * 0.5), width);
+    } else {
+        float2 turn = at + width * 0.5;
+        // From the closest side, and negative in the first of every two.
+        float2 beside = abs(turn - 2.0 * width * floor(turn / (2.0 * width)) - width) - width * 0.5;
+        float2 first = clamp(0.5 - beside, 0.0, 1.0);
+        covered = mix(1.0 - first.y, first.y, first.x);
+    }
+    return multiplied(in.color) * covered * coverage(rounded_box(in, of_corner(in.radii, in.local)));
+}
+
 // Outside of an atlas nothing is drawn, as in Vulkan with its robust access.
 static float4 texel_of(texture2d<float> atlas, float2 place) {
     int2 texel = int2(place);
@@ -260,13 +292,26 @@ static float4 stretched_picture(Shape in, texture2d<float> pictures) {
     return mix(above, below, part.y);
 }
 
+// One that is turned or not in whole pixels. A side is only soft at the edge of the image. In the
+// others a pixel is of the piece where its middle is.
+static float4 posed_picture(Shape in, texture2d<float> pictures) {
+    uint bits = uint(in.slope.x + 0.5) >> 1;
+    float4 beside = float4(in.local, 2.0 * in.half_size - in.local);
+    float4 hard = float4(step(float2(0.0), beside.xy), 1.0 - step(float2(0.0), -beside.zw));
+    float4 soft = clamp(beside + 0.5, 0.0, 1.0);
+    float4 each = select(hard, soft, (uint4(bits) & uint4(1, 2, 4, 8)) != uint4(0));
+    return stretched_picture(in, pictures) * min(min(each.x, each.y), min(each.z, each.w));
+}
+
 static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictures) {
     if (in.kind == kind_rectangle) return rectangle(in);
     if (in.kind == kind_shadow) return shadow(in);
     if (in.kind == kind_gradient) return gradient(in);
     if (in.kind == kind_inner_shadow) return inner_shadow(in);
+    if (in.kind == kind_pattern) return pattern(in);
     if (in.kind < kind_letter) return frame(in);
     if (in.kind == kind_strip) return strip(in, letters);
+    if (in.kind == kind_picture && in.slope.x > 31.0) return posed_picture(in, pictures);
     // The middle of a pixel is half a texel away from every edge.
     float2 texel = in.parameters.xy + floor(in.local);
     // Nobody makes a letter with stripes here, where the whole system has grays.

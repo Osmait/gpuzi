@@ -479,6 +479,56 @@ test "images: one that moves stops at the frame before a damaged one, with its p
     try expect_equal(null, ui.images.take_due());
 }
 
+test "images: one that turns or grows keeps its pieces, and one that moves is sharp" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Fitted, 1)},
+        .fonts = null,
+        .images = .{ .count_max = 1, .pixels_bytes_max = 64, .file_bytes_max = 64 },
+    });
+    defer ui.deinit(allocator);
+    const image = try ui.images.load_rgba(&@as([16]u8, @splat(200)), 2, 2);
+    const fitted = try ui.store.create(Fitted, .{ .state = .{
+        .image = image,
+        .paint = .{ .corners = .all(4) },
+    } });
+    ui.show(fitted);
+    // At this scale its box is not in whole pixels.
+    var app: HeadlessApp = try .init(allocator, .{
+        .size = .{ .width = 200, .height = 200 },
+        .scale_120 = 150,
+        .primitives_max = 16,
+    });
+    defer app.deinit(allocator);
+    _ = try draws(&app, &ui, 1);
+    var pieces_count: ?u32 = null;
+    for (0..40) |step| {
+        const part: f32 = @floatFromInt(step);
+        const is_moved = step % 2 == 0;
+        const pose: scene.Pose = if (is_moved)
+            .{ .x = part / 3, .y = 40 }
+        else
+            .{ .x = 40, .y = 40, .scale = 1 + part / 40, .turn = part / 5 };
+        {
+            var lease = ui.store.lease(fitted).?;
+            defer lease.release();
+            lease.value.state.paint.pose = pose;
+            lease.context.notify();
+        }
+        const shown = try draws(&app, &ui, 2 + step);
+        // Four, for its four corners.
+        try expect_equal(4, shown.len);
+        for (shown) |piece| {
+            try expect_equal(.picture, piece.kind);
+            try expect_equal(!is_moved, scene.Glyph.is_stretched_in(&piece));
+        }
+        // They are the same ones for every pose.
+        const count = app.target.glyphs.atlas_of(.picture).count;
+        try expect_equal(pieces_count orelse count, count);
+        pieces_count = count;
+    }
+}
+
 const Film = struct {
     const Context = core.Context(Film);
 

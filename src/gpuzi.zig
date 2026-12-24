@@ -123,12 +123,15 @@ pub const box_shadows_max = core.box_shadows_max;
 /// Gradients, and corners and sides that are not equal: `Element.paint`.
 pub const Paint = core.Paint;
 pub const Gradient = scene.Gradient;
+pub const Pattern = scene.Pattern;
 pub const Corners = scene.Corners;
 pub const Sides = scene.Sides;
 pub const Rect = scene.Rect;
 /// Something that goes from one value to another in some time.
 pub const Transition = core.Transition;
 pub const Easing = core.Easing;
+pub const Spring = core.Spring;
+pub const SpringFeel = core.SpringFeel;
 /// How the drawing of `Builder.open_drawing` is measured.
 pub const Drawing = core.Drawing;
 /// Draws lines and shapes: `Builder.open_drawing` gives it.
@@ -157,6 +160,7 @@ pub const FontFile = runtime.FontFile;
 /// An image that was kept, for `Element.image`.
 pub const Image = core.Image;
 pub const ImageFit = scene.ImageFit;
+pub const Pose = scene.Pose;
 /// The same with its size: `Ui.load_image`.
 pub const LoadedImage = core.LoadedImage;
 pub const ImageError = core.ImageError;
@@ -386,6 +390,7 @@ pub const low = struct {
     pub const Glyphs = runtime.Glyphs;
     pub const Shadow = scene.Shadow;
     pub const InnerShadow = scene.InnerShadow;
+    pub const PatternedBox = scene.PatternedBox;
     pub const Wave = scene.Wave;
     /// The channels, the clock and the desktop.
     pub const Sources = runtime.Sources;

@@ -132,6 +132,8 @@ pub const box_shadows_max = 3;
 pub const Paint = struct {
     /// From the `fill` of the element. Under the mouse, `hovered_fill` takes the place of both.
     gradient: ?scene.Gradient = null,
+    /// Over its fill or its gradient, within its border. It stays under the mouse.
+    pattern: ?scene.Pattern = null,
     /// Instead of `radius`.
     corners: ?scene.Corners = null,
     /// Instead of `border_width`. All of them have the `border_color` of the element, and none
@@ -158,6 +160,9 @@ pub const Paint = struct {
     /// What its image does when its box has another shape. The round corners are the ones of what
     /// is seen of it.
     fit: scene.ImageFit = .fill,
+    /// How its image is drawn away from its place, for one that turns, grows or jumps. The box, its
+    /// clicks and what is around it stay as they are, so nothing is laid out again.
+    pose: scene.Pose = .still,
     /// What is inside it in the same view, and says `follows_group`, looks as if the mouse were
     /// over it while the mouse is anywhere over this one.
     is_group: bool = false,

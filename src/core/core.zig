@@ -123,6 +123,8 @@ pub const TextMaker = @import("texts.zig").TextMaker;
 pub const Timer = @import("timers.zig").Timer;
 pub const Transition = @import("transition.zig").Transition;
 pub const Easing = @import("transition.zig").Easing;
+pub const Spring = @import("spring.zig").Spring;
+pub const SpringFeel = @import("spring.zig").SpringFeel;
 pub const Timers = @import("timers.zig").Timers;
 pub const Typed = @import("keys.zig").Typed;
 pub const floats_max = @import("tree_paint.zig").Painter.floats_max;
@@ -138,6 +140,7 @@ test {
     _ = @import("entity_test.zig");
     _ = @import("frame.zig");
     _ = @import("transition.zig");
+    _ = @import("spring.zig");
     _ = @import("frame_test.zig");
     _ = @import("handler.zig");
     _ = @import("history.zig");

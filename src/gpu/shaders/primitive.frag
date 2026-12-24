@@ -14,6 +14,8 @@ layout(location = 6) flat in uint kind;
 // Of each corner, from the top left one and clockwise. None is larger than what fits.
 layout(location = 7) flat in vec4 radii;
 /// Of a strip: how much its color changes for each pixel. Of an inner shadow: how far it is moved.
+/// Of a pattern: where its stripes go, and which part of the way they are moved. Of a picture: the
+/// bits that say how it is posed.
 layout(location = 8) flat in vec2 slope;
 #ifdef STRIPES
 layout(location = 0, index = 0) out vec4 result;
@@ -27,9 +29,11 @@ const uint kind_rectangle = 0;
 const uint kind_shadow = 1;
 const uint kind_gradient = 2;
 const uint kind_inner_shadow = 4;
-const uint kind_letter = 5;
-const uint kind_strip = 7;
-const uint kind_striped_letter = 8;
+const uint kind_pattern = 5;
+const uint kind_letter = 6;
+const uint kind_picture = 7;
+const uint kind_strip = 8;
+const uint kind_striped_letter = 9;
 
 /// Distance from the edge in pixels, negative inside.
 float rounded_box(float radius) {
@@ -155,6 +159,27 @@ vec4 inner_shadow() {
     return multiplied(color) * smoothstep(-blur, blur, distance) * edge;
 }
 
+/// Stripes, or squares when there is no way from one stripe to the next. From the top left corner.
+vec4 pattern() {
+    vec2 at = local + half_size;
+    float width = parameters.y;
+    float covered;
+    if (parameters.w > 0.0) {
+        float across = dot(at, vec2(-sin(slope.x), cos(slope.x)));
+        float place = (across - width * 0.5) / parameters.w - slope.y;
+        // From the middle of the closest stripe.
+        float away = abs(place - floor(place + 0.5)) * parameters.w;
+        covered = min(coverage(away - width * 0.5), width);
+    } else {
+        vec2 turn = at + width * 0.5;
+        // From the closest side, and negative in the first of every two.
+        vec2 beside = abs(turn - 2.0 * width * floor(turn / (2.0 * width)) - width) - width * 0.5;
+        vec2 first = clamp(0.5 - beside, 0.0, 1.0);
+        covered = mix(1.0 - first.y, first.y, first.x);
+    }
+    return multiplied(color) * covered * coverage(rounded_box(of_corner(radii, local)));
+}
+
 vec4 letter(ivec2 texel) {
     return multiplied(color) * texelFetch(letters, texel, 0).r;
 }
@@ -178,6 +203,17 @@ vec4 stretched_picture() {
     return mix(above, below, part.y);
 }
 
+/// One that is turned or not in whole pixels. A side is only soft at the edge of the image. In the
+/// others a pixel is of the piece where its middle is.
+vec4 posed_picture() {
+    uint bits = uint(slope.x + 0.5) >> 1;
+    vec4 beside = vec4(local, 2.0 * half_size - local);
+    vec4 hard = vec4(step(vec2(0.0), beside.xy), 1.0 - step(vec2(0.0), -beside.zw));
+    vec4 soft = clamp(beside + 0.5, 0.0, 1.0);
+    vec4 each = mix(hard, soft, notEqual(uvec4(bits) & uvec4(1, 2, 4, 8), uvec4(0)));
+    return stretched_picture() * min(min(each.x, each.y), min(each.z, each.w));
+}
+
 /// A piece of a drawing. When it is even, all of its columns are the first one.
 vec4 strip() {
     ivec2 texel = ivec2(parameters.xy + floor(local) * vec2(parameters.w, 1.0));
@@ -199,10 +235,12 @@ vec4 painted() {
     if (kind == kind_shadow) return shadow();
     if (kind == kind_gradient) return gradient();
     if (kind == kind_inner_shadow) return inner_shadow();
+    if (kind == kind_pattern) return pattern();
     if (kind < kind_letter) return frame();
     if (kind == kind_strip) return strip();
     // Where the colors cannot be mixed one by one.
     if (kind == kind_striped_letter) return multiplied(color) * dot(stripes(), vec3(1.0 / 3.0));
+    if (kind == kind_picture && slope.x > 31.0) return posed_picture();
     // The middle of a pixel is half a texel away from every edge.
     ivec2 texel = ivec2(parameters.xy + floor(local));
     if (kind == kind_letter) return letter(texel);

@@ -157,6 +157,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open two counters and their sum, of the guide",
     },
     .{
+        .name = "motion",
+        .file = "motion.zig",
+        .help = "Open a drawer, a star and a bar that move, of the guide",
+    },
+    .{
         .name = "glass",
         .file = "glass.zig",
         .help = "Open a window that lets the desktop through, of the guide",
