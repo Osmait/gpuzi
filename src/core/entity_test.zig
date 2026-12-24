@@ -309,6 +309,27 @@ test "entity: a function that the code does not have is dropped and counted" {
     try expect_equal(0, screen.store.read(counter).?.state.count);
 }
 
+test "entity: a function that was given its argument has it, whatever a control says" {
+    var store: core.Store = try .init(std.testing.allocator, &.{.of(Counter, 1)});
+    defer store.deinit(std.testing.allocator);
+    const counter = try store.create(Counter, .{});
+    const add = counter.on_with(.add, 42);
+    try expect_equal(add, add.ignoring(bool).with(true));
+    try expect_equal(add, add.ignoring(enum(u8) { one = 1 }).by_number().with(1));
+    const hovered: core.Hovered = .{ .tag = 3, .is_over = true };
+    try expect_equal(add, add.ignoring(core.Hovered).with(hovered));
+    const pointed: core.Pointed = .{ .offset = 5, .what = .press, .extends = false };
+    try expect_equal(add, pointed.told_to(add.ignoring(core.Pointed)));
+    try expect_equal(.ran, store.dispatch(add.ignoring(bool).with(true)));
+    try expect_equal(42, store.read(counter).?.state.count);
+
+    // One that takes nothing is told nothing.
+    const increment = counter.on(.increment);
+    try expect_equal(increment, increment.ignoring(f32).with(2));
+    // And one that takes what is given has it.
+    try expect_equal(7, counter.on(.add).with(7).argument);
+}
+
 test "entity: a function is named by its type, its name and the type of its argument" {
     // Spelled out: with another way to write the name, recordings would lose their handlers.
     const increment = core.Function.of(Counter, "increment");

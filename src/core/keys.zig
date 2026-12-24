@@ -247,7 +247,7 @@ pub const Stop = struct {
     outer: u32,
     takes_focus: bool,
     is_private: bool,
-    on_text: ?Target,
+    on_text: ?HandlerOf(Typed),
     takes_whole: bool,
     group: u64,
     actions: u64,
@@ -260,7 +260,7 @@ pub const Stop = struct {
         function: Function,
         entity: stdx.Handle,
 
-        fn of(handler: anytype) Target {
+        fn of(handler: Handler) Target {
             return .{ .function = handler.function, .entity = handler.entity };
         }
 
@@ -288,7 +288,7 @@ pub const Stop = struct {
             .outer = outer,
             .takes_focus = keys.takes_focus,
             .is_private = keys.is_private,
-            .on_text = if (keys.on_text) |handler| .of(handler) else null,
+            .on_text = keys.on_text,
             .takes_whole = keys.takes_whole,
             .group = answers.group,
             .actions = answers.actions,
@@ -399,8 +399,8 @@ pub const Focus = struct {
     /// Who writes: the one with the focus and nobody else.
     pub fn write(focus: *const Focus, stops: []const Stop, typed: Typed) ?Handler {
         const index = find(stops, focus.current orelse return null) orelse return null;
-        const target = stops[index].on_text orelse return null;
-        return target.with(@bitCast(typed));
+        const handler = stops[index].on_text orelse return null;
+        return handler.with(typed);
     }
 
     /// Whether the one that writes wants all of a text in one call.
@@ -560,4 +560,13 @@ test "focus: pressing where nobody can have it changes nothing" {
     focus.press(&window, 0);
     focus.press(&window, none);
     try expect_equal(id_of(5), focus.current.?);
+}
+
+test "focus: a function that was given its argument has it, whatever is written" {
+    const send = handler_of(42);
+    const keys: Keys = .{ .takes_focus = true, .on_text = send.ignoring(Typed) };
+    const stops = [_]Stop{stop_of(1, none, keys)};
+    var focus: Focus = .{};
+    focus.move(&stops, .forward);
+    try expect_equal(send, focus.write(&stops, .of("a")).?);
 }

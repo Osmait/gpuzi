@@ -41,4 +41,5 @@ Closes: nothing.
 - Zig cannot hide a function that the rest of the framework uses. Those that are public only for it are in a
   list in `tests/api/api.zig`, and an app that uses them has no promise.
 - A control that a function hears without its value needs `ignoring`, and a menu needs `by_number`.
+  A function that was given its argument with `on_with` runs with that one, and not with the value.
 - Upkeep, the examples and the guide moved in the same change.

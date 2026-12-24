@@ -41,6 +41,9 @@ pub fn HandlerOf(comptime T: type) type {
         function: Function,
         entity: stdx.Handle,
         argument: u64 = 0,
+        /// The function had its argument before `ignoring`, and what is given does not change it.
+        /// A `Handler` always has it, and is not larger for saying so.
+        is_said: if (T == void) void else bool = if (T == void) {} else false,
 
         /// Ready to run, with what its function takes.
         pub fn with(handler: Self, given: T) Handler {
@@ -49,10 +52,16 @@ pub fn HandlerOf(comptime T: type) type {
         }
 
         /// For a function that only wants to know that something happened, where a value is given:
-        /// `form.on(.changed).ignoring(bool)`. So one function can hear several controls.
+        /// `form.on(.changed).ignoring(bool)`. So one function can hear several controls. One that
+        /// was given its argument with `on_with` runs with that one.
         pub fn ignoring(handler: Self, comptime Other: type) Named(Other) {
             if (T != void) @compileError("this function takes a " ++ @typeName(T));
-            return .{ .function = handler.function, .entity = handler.entity };
+            return .{
+                .function = handler.function,
+                .entity = handler.entity,
+                .argument = handler.argument,
+                .is_said = if (Other == void) {} else true,
+            };
         }
 
         /// For a menu or another control that keeps a choice as a number, when the function takes
@@ -61,15 +70,21 @@ pub fn HandlerOf(comptime T: type) type {
         pub fn by_number(handler: Self) Named(u32) {
             if (@typeInfo(T) != .@"enum") @compileError("only the values of an enum are numbers");
             comptime assert(@typeInfo(@typeInfo(T).@"enum".tag_type).int.bits <= 32);
-            return .{ .function = handler.function, .entity = handler.entity };
+            return .{
+                .function = handler.function,
+                .entity = handler.entity,
+                .argument = handler.argument,
+                .is_said = handler.is_said,
+            };
         }
 
         /// The same with the number that stands for it, as it is kept and recorded.
         pub fn with_number(handler: Self, number: u64) Handler {
+            const is_said = T != void and handler.is_said;
             return .{
                 .function = handler.function,
                 .entity = handler.entity,
-                .argument = number,
+                .argument = if (is_said) handler.argument else number,
             };
         }
     };
