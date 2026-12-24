@@ -470,10 +470,10 @@ pub const History = struct {
                 left -= 1;
             }
         }
-        // One that no moment has is of the newest one, which is where the app was.
-        const newest = history.moment_at(history.count - 1).number;
+        // One that no moment has came after all of them, so going on from any of them frees it.
+        const after = history.moment_at(history.count - 1).number + 1;
         for (graves) |*grave| if (grave.last == 0) {
-            grave.last = newest;
+            grave.last = after;
         };
     }
 

@@ -67,6 +67,25 @@ test "history: going to another moment looks at each entity a few times, however
     try expect_equal(0, history.grave_count);
 }
 
+test "history: one that was made after every moment is freed when the app goes on from the last" {
+    var store: core.Store = try .init(allocator, &.{.of(Note, 1)});
+    defer store.deinit(allocator);
+    var history: core.History = try .init(allocator, .{}, &store);
+    defer history.deinit(allocator, &store);
+    store.history = &history;
+    var freed_count: u32 = 0;
+    history.remember(&store, 0);
+    const note = try store.create(Note, .{
+        .state = .{ .value = 1 },
+        .data = .{ .freed_count = &freed_count },
+    });
+    try expect(history.show(&store, 0));
+    try expect_equal(null, store.read(note));
+    try expect_equal(0, freed_count);
+    history.go_on(&store);
+    try expect_equal(1, freed_count);
+}
+
 /// Its data points into itself, as an allocator over its own memory does.
 const Knot = struct {
     state: struct { value: u32 },
