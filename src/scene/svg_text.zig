@@ -12,6 +12,7 @@ pub const Tag = struct {
     name: []const u8,
     /// Between the name and the end of the tag.
     attributes: []const u8,
+    attribute_count: u32,
     /// It has no content and no closing tag.
     is_empty: bool,
     /// Where its content starts.
@@ -202,10 +203,12 @@ pub const Tags = struct {
         const is_empty = at > first and bytes[at - 1] == '/';
         const attributes = bytes[first .. at - @intFromBool(is_empty)];
         var check: Attributes = .{ .bytes = attributes };
-        while (try check.next()) |_| {}
+        var attribute_count: u32 = 0;
+        while (try check.next()) |_| attribute_count += 1;
         const tag: Tag = .{
             .name = own_name(name),
             .attributes = attributes,
+            .attribute_count = attribute_count,
             .is_empty = is_empty,
             .end = at + 1,
         };

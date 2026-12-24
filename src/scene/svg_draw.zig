@@ -293,13 +293,13 @@ fn to_byte(value: f32) u8 {
 const Brush = union(enum) {
     none,
     color: [4]f32,
-    linear: struct { spread: read_zig.Spread, along: [3]f32, stops: []const u32 },
+    linear: struct { spread: read_zig.Spread, along: [3]f32, stops: Stops },
     radial: struct {
         spread: read_zig.Spread,
         matrix: Matrix,
         focus: Point,
         inner: f32,
-        stops: []const u32,
+        stops: Stops,
     },
 
     fn from(cursor: *Cursor) Brush {
@@ -311,7 +311,7 @@ const Brush = union(enum) {
                 const spread: read_zig.Spread = @fromBackingInt(cursor.next());
                 const along = [3]f32{ cursor.float(), cursor.float(), cursor.float() };
                 const count = cursor.next();
-                const stops = cursor.take(2 * count);
+                const stops: Stops = .{ .words = cursor.take(2 * count) };
                 return .{ .linear = .{ .spread = spread, .along = along, .stops = stops } };
             },
             .radial => {
@@ -325,7 +325,7 @@ const Brush = union(enum) {
                     .matrix = matrix,
                     .focus = focus,
                     .inner = inner,
-                    .stops = cursor.take(2 * count),
+                    .stops = .{ .words = cursor.take(2 * count) },
                 } };
             },
         }
@@ -372,23 +372,40 @@ fn folded(t: f32, spread: read_zig.Spread) f32 {
     };
 }
 
-fn color_at(stops: []const u32, t: f32) [4]f32 {
-    var before: f32 = @bitCast(stops[0]);
-    if (t < before) return color_of(stops[1]);
-    var index: usize = 2;
-    while (index < stops.len) : (index += 2) {
-        const offset: f32 = @bitCast(stops[index]);
-        if (t < offset) {
-            const from = color_of(stops[index - 1]);
-            const to = color_of(stops[index + 1]);
-            const part = (t - before) / (offset - before);
-            var color: [4]f32 = undefined;
-            for (&color, from, to) |*channel, a, b| channel.* = a + (b - a) * part;
-            return color;
-        }
-        before = offset;
+/// The stops of a gradient, as the reader wrote them: each one is its place and its color.
+const Stops = struct {
+    words: []const u32,
+
+    fn count(stops: Stops) usize {
+        return stops.words.len / 2;
     }
-    return color_of(stops[stops.len - 1]);
+
+    fn offset(stops: Stops, index: usize) f32 {
+        return @bitCast(stops.words[2 * index]);
+    }
+
+    fn color(stops: Stops, index: usize) [4]f32 {
+        return color_of(stops.words[2 * index + 1]);
+    }
+};
+
+/// `stops` are `Stops`, or what counts how many of them are looked at. They are in order.
+fn color_at(stops: anytype, t: f32) [4]f32 {
+    const last = stops.count() - 1;
+    if (t < stops.offset(0)) return stops.color(0);
+    if (t >= stops.offset(last)) return stops.color(last);
+    // The first one after `t`. There may be thousands of them, and this is for each pixel.
+    var low: usize = 1;
+    var high = last;
+    while (low < high) {
+        const middle = low + (high - low) / 2;
+        if (t < stops.offset(middle)) high = middle else low = middle + 1;
+    }
+    const before = stops.offset(low - 1);
+    const part = (t - before) / (stops.offset(low) - before);
+    var color = stops.color(low - 1);
+    for (&color, stops.color(low)) |*channel, next| channel.* += (next - channel.*) * part;
+    return color;
 }
 
 fn color_of(word: u32) [4]f32 {
@@ -490,4 +507,62 @@ fn shape_of(words: Cursor) edges_zig.Line {
         .offset = offset,
         .dashes = cursor.take(count),
     };
+}
+
+test "svg_draw: of thousands of stops only a few are looked at for each color" {
+    const Counted = struct {
+        stops: Stops,
+        looked: *u32,
+
+        fn count(counted: @This()) usize {
+            return counted.stops.count();
+        }
+
+        fn offset(counted: @This(), index: usize) f32 {
+            counted.looked.* += 1;
+            return counted.stops.offset(index);
+        }
+
+        fn color(counted: @This(), index: usize) [4]f32 {
+            return counted.stops.color(index);
+        }
+    };
+    var prng: stdx.Prng = .init(147);
+    var words: [2 * 8_000]u32 = undefined;
+    for ([_]u32{ 2, 3, 16, 8_000 }) |count| {
+        // Some are in the same place, also at both ends.
+        var place: f32 = 0;
+        for (0..count) |index| {
+            if (prng.chance(60)) place += 1.5 / @as(f32, @floatFromInt(count));
+            words[2 * index] = @bitCast(@min(place, 1));
+            words[2 * index + 1] = @truncate(prng.next());
+        }
+        const stops: Stops = .{ .words = words[0 .. 2 * count] };
+        for (0..300) |step| {
+            const t = if (step % 2 == 0)
+                @as(f32, @floatFromInt(step)) / 298
+            else
+                stops.offset(prng.below(count));
+            var looked: u32 = 0;
+            const color = color_at(Counted{ .stops = stops, .looked = &looked }, t);
+            try std.testing.expect(looked <= std.math.log2_int_ceil(u32, count) + 4);
+            try std.testing.expectEqual(color_one_by_one(stops, t), color);
+        }
+    }
+}
+
+fn color_one_by_one(stops: Stops, t: f32) [4]f32 {
+    if (t < stops.offset(0)) return stops.color(0);
+    for (1..stops.count()) |index| {
+        const offset = stops.offset(index);
+        if (t >= offset) continue;
+        const before = stops.offset(index - 1);
+        const part = (t - before) / (offset - before);
+        var color: [4]f32 = undefined;
+        for (&color, stops.color(index - 1), stops.color(index)) |*channel, from, to| {
+            channel.* = from + (to - from) * part;
+        }
+        return color;
+    }
+    return stops.color(stops.count() - 1);
 }

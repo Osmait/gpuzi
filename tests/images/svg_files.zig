@@ -51,6 +51,7 @@ pub fn every_file(arena: std.mem.Allocator) !Counts {
     try refusals(&room);
     try too_much(arena, &room);
     try large_ones(arena);
+    try many_stops(arena, &room);
     var counts: Counts = .{};
     for (samples, 0..) |sample, seed| {
         try room.take(sample.bytes);
@@ -218,7 +219,30 @@ const large_files = [_][]const Part{
         .{ "L9 9 9 0 0 9 0 0", 4_000 },
         .{ "'/>", 1 },
     },
+    // A tag with many attributes that is used many times: by its name, inside of a group, as a
+    // gradient, as a stop, and as what cuts a group.
+    &.{
+        .{ start ++ "<rect id='a' ", 1 }, .{ "b=''", 15_000 },
+        .{ "/>", 1 },                     .{ "<use href='#a'/>", 130 },
+    },
+    &.{
+        .{ start ++ "<g id='a'><rect ", 1 }, .{ "b=''", 15_000 },
+        .{ "/></g>", 1 },                    .{ "<use href='#a'/>", 130 },
+    },
+    &.{
+        .{ start ++ "<linearGradient id='a' ", 1 }, .{ "b=''", 15_000 },
+        .{ "><stop/><stop/></linearGradient>", 1 }, .{ painted, 130 },
+    },
+    &.{
+        .{ start ++ "<linearGradient id='a'><stop/><stop ", 1 }, .{ "b=''", 15_000 },
+        .{ "/></linearGradient>", 1 },                           .{ painted, 130 },
+    },
+    &.{
+        .{ start ++ "<clipPath id='a'><rect ", 1 }, .{ "b=''", 15_000 },
+        .{ "/></clipPath>", 1 },                    .{ "<g clip-path='url(#a)'/>", 130 },
+    },
 };
+const painted = "<path d='M0 0h1v1' fill='url(#a)'/>";
 
 /// Each one of them is refused, because it is too large and not for another reason.
 fn too_much(arena: std.mem.Allocator, room: *const Room) !void {
@@ -259,13 +283,50 @@ fn large_ones(arena: std.mem.Allocator) !void {
         "<path class='cls-{d}' d='M{d} {d}h2v2h-2z'/>",
         .{ index % 600, index % 97, index / 97 },
     );
-    for ([_]*std.Io.Writer.Allocating{ &page, &sheet }, 0..) |file, index| {
+    // One tag with more attributes than any program writes, and one with many that is used a lot.
+    var said: std.Io.Writer.Allocating = .init(arena);
+    try said.writer.writeAll("<svg width='99' height='99'><path d='M0 0h9v9z'");
+    try said.writer.splatBytesAll(" b=''", 40_000);
+    try said.writer.writeAll("/><path id='a' d='M0 0h9v9z'");
+    try said.writer.splatBytesAll(" b=''", 60);
+    try said.writer.writeAll("/>");
+    try said.writer.splatBytesAll("<use href='#a'/>", 2_000);
+    for ([_]*std.Io.Writer.Allocating{ &page, &sheet, &said }, 0..) |file, index| {
         try file.writer.writeAll("</svg>");
         var kept: svg.Words = .{ .all = words };
         _ = svg.read(file.written(), &kept) catch |failure| {
             std.debug.print("images: {t} for the drawing {d}\n", .{ failure, index });
             return error.RefusedWhatIsQuick;
         };
+    }
+}
+
+/// A gradient from black to red in as many stops as fit in what an app usually reserves. Each
+/// column has the color of its place.
+fn many_stops(arena: std.mem.Allocator, room: *const Room) !void {
+    const count = 8_000;
+    const side = 1_024;
+    var file: std.Io.Writer.Allocating = .init(arena);
+    try file.writer.writeAll("<svg width='9' height='9'><linearGradient id='a'>");
+    for (0..count) |index| {
+        const part = @as(f32, @floatFromInt(index)) / (count - 1);
+        try file.writer.print(
+            "<stop offset='{d}' stop-color='rgb({d},0,0)'/>",
+            .{ part, @round(part * 255) },
+        );
+    }
+    try file.writer.writeAll("</linearGradient><path fill='url(#a)' d='M0 0h9v9H0'/></svg>");
+    var words: svg.Words = .{ .all = room.words };
+    _ = try svg.read(file.written(), &words);
+    const drawing = try arena.alloc(u32, svg.room_size(side));
+    const pixels = try arena.alloc(u8, side * side * 4);
+    svg.draw(words.all[0..words.used], drawing, pixels, side, side);
+    for (0..side * side) |index| {
+        const pixel = pixels[index * 4 ..][0..4];
+        const place = (@as(f32, @floatFromInt(index % side)) + 0.5) / side;
+        const red: f32 = @floatFromInt(pixel[0]);
+        if (@abs(red - place * 255) > 1.1) return error.ColorOfAnotherStop;
+        if (pixel[1] != 0 or pixel[2] != 0 or pixel[3] != 255) return error.ColorOfAnotherStop;
     }
 }
 

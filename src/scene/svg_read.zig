@@ -62,6 +62,10 @@ const chain_max = 8;
 const search_max = 8 << 20;
 /// A stop of a gradient takes as long as passing over this many bytes.
 const bytes_per_stop = 32;
+/// Whoever reads a tag looks for some twenty attributes in it, one after the other. A few of them
+/// are nothing, and each one of the rest takes as long as passing over this many bytes.
+const attributes_usual = 64;
+const bytes_per_attribute = 256;
 /// How much a drawing may take to draw, in times that all of it is painted once. Drawing cannot
 /// fail, so what would take too long is refused here.
 const work_max = 128;
@@ -231,6 +235,8 @@ const Reader = struct {
             const start = tags.at;
             const token = try tags.next() orelse return;
             if (token != .open) continue;
+            // Once each tag may be read, as each byte.
+            reader.search_left += work_of_attributes(token.open);
             if (token.open.get("id")) |name| {
                 reader.names.add(name, start);
             }
@@ -306,7 +312,12 @@ const Reader = struct {
         const start = tags.at;
         const token = try tags.next();
         try reader.search(tags.at - start);
+        if (token) |found| if (found == .open) try reader.search(work_of_attributes(found.open));
         return token;
+    }
+
+    fn work_of_attributes(tag: Tag) u32 {
+        return (tag.attribute_count -| attributes_usual) *| bytes_per_attribute;
     }
 
     fn skip(reader: *Reader, tags: *text.Tags, tag: Tag) Error!void {
