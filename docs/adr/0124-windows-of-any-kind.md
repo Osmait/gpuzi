@@ -3,7 +3,10 @@
 Status: accepted, 2026-12-24. Evidence: the tests of `faults` about panels and sizes, and the test of `runtime`
 that opens sixteen windows.
 
-Closes: nothing. It replaces the limit of four windows of [ADR 0041](0041-several-windows-share-one-connection-and-one-store.md).
+Closes: nothing.
+
+It replaces the limit of four windows of
+[ADR 0041](0041-several-windows-share-one-connection-and-one-store.md).
 
 ## Decision
 
