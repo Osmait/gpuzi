@@ -50,6 +50,8 @@ pub const Window = struct {
         times_frames: bool = false,
         primitives_max: u32,
         glyphs: Glyphs.Limits = .{},
+        /// Always grays here, as in the rest of the system.
+        smoothing: stdx.Smoothing = .gray,
     };
 
     /// A frame that only needs its content.

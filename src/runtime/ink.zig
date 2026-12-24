@@ -29,8 +29,10 @@ const Key = packed struct(u128) {
     /// Which of its pieces, and which frame of one that moves. A large emoji has pieces too.
     piece: u16 = 0,
     frame: u16 = 0,
+    /// Of a letter with a column for each stripe of a pixel.
+    is_striped: bool = false,
     /// Of the only corner that the piece has, in 256ths of a pixel.
-    radius: u27 = 0,
+    radius: u26 = 0,
     /// Set in the keys of `drawings.zig`, which has its own.
     is_drawing: bool = false,
 };
@@ -364,6 +366,7 @@ const Painter = struct {
         const name: text.Name = @bitCast(primitive.name);
         const font: text.FontId = @fromBackingInt(name.font);
         const is_picture = fonts.has_pictures(font);
+        const is_striped = painter.glyphs.is_striped and !is_picture;
         const size_64 = painter.size_of(primitive);
         if (is_picture and painter.is_large(size_64)) return .large;
         // Letters stand on whole pixels, or every line would be blurred in another way. To the
@@ -375,6 +378,7 @@ const Painter = struct {
             .name = primitive.name,
             .size = size_64,
             .step = if (is_picture) 0 else @intFromFloat(across - x * steps),
+            .is_striped = is_striped,
         };
         const kind: gpu.GlyphKind = if (is_picture) .picture else .letter;
         const entry = painter.glyphs.find(kind, @bitCast(key)) orelse
@@ -384,12 +388,13 @@ const Painter = struct {
             .bounds = .{
                 .x = x + @as(f32, @floatFromInt(entry.offset[0])),
                 .y = y + @as(f32, @floatFromInt(entry.offset[1])),
-                .width = @floatFromInt(entry.width),
+                .width = @floatFromInt(if (is_striped) entry.width / 3 else entry.width),
                 .height = @floatFromInt(entry.height),
             },
             .source = entry.source(),
             .color = primitive.color,
             .is_picture = is_picture,
+            .is_striped = is_striped,
         };
         return .{ .letter = .{
             .glyph = found,
@@ -409,6 +414,7 @@ const Painter = struct {
             .glyph = index,
             .size_64 = key.size,
             .step = key.step,
+            .is_striped = key.is_striped,
         });
         // What has nothing to show is remembered too, or it would be drawn in every frame.
         const drawn: gpu.Bitmap = if (bitmap) |some| .{

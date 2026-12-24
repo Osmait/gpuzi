@@ -172,6 +172,17 @@ pub const Backdrop = enum {
     blurred,
 };
 
+/// How the edges of letters are made soft.
+pub const Smoothing = enum {
+    /// With grays. It is right on every screen.
+    gray,
+    /// With the red, the green and the blue stripes of each pixel, which are a third of it wide.
+    /// Letters are sharper on a screen whose stripes stand in that order, and have colored edges on
+    /// any other, such as one that is turned. A Mac has grays anyway, and so has a window that is
+    /// not solid.
+    stripes,
+};
+
 /// Who draws the title bar.
 pub const TitleBarBy = enum {
     /// The desktop, where it does. GNOME does not, for example, and there it is of the app.

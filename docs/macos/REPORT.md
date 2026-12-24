@@ -239,7 +239,7 @@ None of these changes is made. `docs/api.txt` is the same on both systems except
 | `ctrl+shift+i` of the inspector | It says `ctrl`, and not `primary` | Decide if it should be `primary+shift+i` |
 | `TitleBar`, `WindowState.has_title_bar` | The buttons are at the right, and the app draws them. On a Mac they are at the left, and the system draws them on top | Done in stage 4: `WindowState.system_buttons` |
 | `WindowCommand.show_menu` | The menu of the window, of Wayland. A Mac has none | Say that it may do nothing |
-| There is nothing for the menu of the app | A Mac app has a bar at the top, with Quit, Copy and Paste. Now it has only Quit | A list of actions in `App.Options`, which Linux ignores. It is the only new idea in this table |
+| ~~There is nothing for the menu of the app~~ | Done: `Ui.set_menus`, which Linux ignores (ADR 0113) | |
 | Scrolling | Only the distance arrives. A trackpad of a Mac also says when the fingers go away, and goes on by itself | Nothing for now: the system already sends the rest of the movement. For the bounce at the end, a phase in the event |
 | `ChannelEnd` | It is a socket inside. On a Mac `MSG_DONTWAIT` is not respected when sending, so both ends do not wait and the function does | None: it is behind the function, and it works |
 | `Ui.Options.reload` | The library ends in `.so` on Linux and in `.dylib` on a Mac, and the app says the whole path | None: `builtin.target.dynamicLibSuffix()` says it |

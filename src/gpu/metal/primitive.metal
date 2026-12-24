@@ -164,7 +164,8 @@ static float dash(Shape in) {
     float whole = straight.x + bend + straight.y;
     float along;
     if (min(q.x, q.y) > 0.0) along = straight.x + radius * atan2(q.x, q.y);
-    else if (q.y > q.x) along = abs(in.local.x);
+    // Where both are the same, every device has to choose the same side.
+    else if (q.y > q.x + 0.01) along = abs(in.local.x);
     else along = whole - abs(in.local.y);
     float period = whole / max(floor(whole / in.parameters.w + 0.5), 1.0);
     float place = along / period;
@@ -245,6 +246,7 @@ static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictu
     if (in.kind == kind_strip) return strip(in, letters);
     // The middle of a pixel is half a texel away from every edge.
     float2 texel = in.parameters.xy + floor(in.local);
+    // Nobody makes a letter with stripes here, where the whole system has grays.
     if (in.kind == kind_letter) return multiplied(in.color) * texel_of(letters, texel).r;
     // Its colors are already multiplied by its own alpha. Its tint, in the border color that a
     // picture does not have, multiplies them: white leaves them as they are.

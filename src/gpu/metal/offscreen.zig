@@ -33,6 +33,8 @@ pub const Offscreen = struct {
         size: Size,
         primitives_max: u32,
         glyphs: Glyphs.Limits = .{},
+        /// Always grays here, as in the rest of the system.
+        smoothing: stdx.Smoothing = .gray,
         maker: ?*PipelineMaker = null,
     };
 

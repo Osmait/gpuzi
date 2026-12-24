@@ -195,9 +195,17 @@ pub const Glyph = struct {
     /// Tints a letter. Of a picture only its alpha counts.
     color: Color,
     is_picture: bool = false,
+    /// A letter with three texels for each pixel, so `source` is three times as wide.
+    is_striped: bool = false,
     /// Multiplies the colors of a picture: white leaves them as they are, and makes a white mask
     /// take this color. It travels as the border color, which a picture does not have.
     tint: Color = .{ .red = 255, .green = 255, .blue = 255 },
+
+    fn kind(glyph: *const Glyph) Kind {
+        assert(!(glyph.is_picture and glyph.is_striped));
+        if (glyph.is_picture) return .picture;
+        return if (glyph.is_striped) .striped_letter else .letter;
+    }
 };
 
 /// A glyph before it has a picture. Whoever knows the scale of the screen gives it one, and changes
@@ -249,12 +257,15 @@ pub const Kind = enum(u32) {
     /// A piece of a drawing, as tall as `strips.rows`. How much of it is covered is among the
     /// letters. Its color goes to the one in `border_color` along the whole drawing.
     strip = 7,
+    /// A letter with three texels for each pixel: how much of its red, its green and its blue
+    /// stripe is covered.
+    striped_letter = 8,
     /// Never reaches the graphics card.
-    named_glyph = 8,
+    named_glyph = 9,
     /// Never reaches it either: it becomes a picture at the size of the screen.
-    named_image = 9,
+    named_image = 10,
     /// Nor this one: it becomes strips.
-    named_drawing = 10,
+    named_drawing = 11,
 };
 
 /// The instance that the GPU reads. ADR 0004 fixes its size.
@@ -559,7 +570,7 @@ pub const Scene = struct {
             .parameters = corner_and_size(glyph.source),
             .color = glyph.color,
             .border_color = if (glyph.is_picture) glyph.tint else .transparent,
-            .kind = if (glyph.is_picture) .picture else .letter,
+            .kind = glyph.kind(),
         });
     }
 

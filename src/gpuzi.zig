@@ -37,6 +37,7 @@ pub const WindowEdge = core.WindowEdge;
 pub const WindowState = core.WindowState;
 /// What is seen through a window: `App.Options.backdrop`.
 pub const Backdrop = core.Backdrop;
+pub const Smoothing = core.Smoothing;
 /// Who draws the title bar.
 pub const TitleBarBy = core.TitleBarBy;
 /// What only a Mac has: `App.Options.mac`.

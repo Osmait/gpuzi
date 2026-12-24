@@ -45,6 +45,7 @@ pub const Offscreen = struct {
         size: Size,
         primitives_max: u32,
         glyphs: Glyphs.Limits = .{},
+        smoothing: stdx.Smoothing = .gray,
         /// As in a window.
         maker: ?*PipelineMaker = null,
     };
@@ -64,9 +65,11 @@ pub const Offscreen = struct {
             .glyphs = try .init(allocator, options.glyphs),
         };
         errdefer offscreen.deinit(allocator);
+        offscreen.glyphs.is_striped = options.smoothing == .stripes;
         offscreen.renderer = try .init(device, format, .{
             .primitives_max = options.primitives_max,
             .glyphs = options.glyphs,
+            .smoothing = options.smoothing,
             .maker = options.maker,
         });
         for (&offscreen.pictures) |*picture| try offscreen.init_picture(picture);

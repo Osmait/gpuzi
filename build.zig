@@ -609,12 +609,16 @@ fn add_gpu_imports(b: *std.Build, module: *Module, target: std.Build.ResolvedTar
         return add_frameworks(module, &.{ "CoreGraphics", "Metal", "QuartzCore" });
     }
     module.addImport("vulkan", vulkan_bindings(b));
-    for ([_][]const u8{ "primitive.vert", "primitive.frag" }) |name| {
+    for ([_][]const u8{ "primitive.vert", "primitive.frag", "primitive_stripes.frag" }) |name| {
         const compile = b.addSystemCommand(&.{"glslc"});
         compile.setCwd(b.path("."));
         compile.addArgs(&.{ "--target-env=vulkan1.3", "-Werror", "-O", "-o" });
         const output = compile.addOutputFileArg(b.fmt("{s}.spv", .{name}));
-        compile.addFileArg(b.path(b.fmt("src/gpu/shaders/{s}", .{name})));
+        // The same source, for letters that have a coverage for each color.
+        const has_stripes = std.mem.eql(u8, name, "primitive_stripes.frag");
+        if (has_stripes) compile.addArg("-DSTRIPES");
+        const source = if (has_stripes) "primitive.frag" else name;
+        compile.addFileArg(b.path(b.fmt("src/gpu/shaders/{s}", .{source})));
         module.addAnonymousImport(name, .{ .root_source_file = output });
     }
 }

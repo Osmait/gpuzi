@@ -286,6 +286,13 @@ fn add_spelling(builder: *gpuzi.Builder) !void {
 }
 ```
 
+### Sharper letters
+
+The edges of letters are made soft with grays, which is right on every screen. `App.Options.smoothing =
+.stripes` uses the red, the green and the blue stripe of each pixel, so small letters are sharper on a screen
+with few pixels. On one that is turned, or whose stripes stand in another order, they get colored edges. So let
+the person choose, or leave it as it is. A Mac and a window that is not solid have grays anyway.
+
 ## Texts that are selected
 
 A text is not selected unless you say so. [selecting.zig](../../examples/guide/selecting.zig) has a

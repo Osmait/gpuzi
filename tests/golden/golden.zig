@@ -10,6 +10,7 @@ const ledger = @import("ledger");
 const scene = @import("scene");
 const cases = @import("cases.zig");
 const image_app_case = @import("image_app_case.zig");
+const stripes_case = @import("stripes_case.zig");
 const flight = @import("flight.zig");
 const glyph_cases = @import("glyph_cases.zig");
 const png = @import("png.zig");
@@ -87,6 +88,7 @@ pub fn main(init: std.process.Init) !void {
             "golden.dashes",
             "golden.inner_shadows",
             "golden.image_app",
+            "golden.striped_letters",
             "golden.glyphs_in_flight",
             "golden.tolerance",
             "gpu.no_leaks",
@@ -186,12 +188,13 @@ pub fn draw_all(
     }
     const is_software = arguments.device == .software;
     const loader: gpu.Loader = @ptrCast(&vkGetInstanceProcAddr);
-    const painted = try image_app_case.build(arena, loader, is_software);
-    const painted_size: gpu.Size = .{ .width = painted.width, .height = painted.height };
-    const name = image_app_case.name;
-    const pixels = painted.pixels;
-    const is_same = try album.take_sized(arguments.command, name, pixels, painted_size);
-    return failures + @intFromBool(!is_same);
+    inline for (.{ image_app_case, stripes_case }) |case| {
+        const painted = try case.build(arena, loader, is_software);
+        const side: gpu.Size = .{ .width = painted.width, .height = painted.height };
+        const is_same = try album.take_sized(arguments.command, case.name, painted.pixels, side);
+        failures += @intFromBool(!is_same);
+    }
+    return failures;
 }
 
 /// A whole example, at the size of its own window, with a target of its own.

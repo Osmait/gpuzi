@@ -841,7 +841,8 @@ pub const Ui = struct {
         if (frame.tree.drawings.used_count > 0) return false;
         for (items) |*item| switch (item.kind) {
             .named_glyph, .named_image, .named_drawing => return false,
-            .rectangle, .shadow, .gradient, .frame, .inner_shadow, .letter, .picture, .strip => {},
+            .rectangle, .shadow, .gradient, .frame, .inner_shadow, .letter => {},
+            .striped_letter, .picture, .strip => {},
         };
         return true;
     }

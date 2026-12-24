@@ -118,6 +118,7 @@ const AppOptions = struct {
     background: scene.Color = .{ .red = 24, .green = 24, .blue = 37 },
     /// Whether the desktop is seen through the windows.
     backdrop: stdx.Backdrop = .solid,
+    smoothing: stdx.Smoothing = .gray,
     /// What only a Mac has. Elsewhere it changes nothing.
     mac: stdx.MacOptions = .{},
     limits: AppLimits = .{},
@@ -180,6 +181,7 @@ pub const App = struct {
     title: [*:0]const u8,
     background: scene.Color,
     backdrop: stdx.Backdrop,
+    smoothing: stdx.Smoothing,
     /// What it draws and hears.
     view: View,
     other_glyphs: gpu.Glyphs.Limits,
@@ -204,6 +206,7 @@ pub const App = struct {
         app.title = options.title;
         app.background = options.background;
         app.backdrop = options.backdrop;
+        app.smoothing = options.smoothing;
         app.view = view;
         app.other_glyphs = options.other_glyphs;
         const limits = options.limits;
@@ -268,8 +271,14 @@ pub const App = struct {
             .is_clear = options.backdrop != .solid,
             .primitives_max = app.view.primitives_max,
             .glyphs = options.limits.glyphs,
+            .smoothing = app.smoothing_over(options.backdrop),
             .times_frames = options.on_frame != null,
         });
+    }
+
+    /// Over what is behind a window nobody knows how much of each color shows through.
+    fn smoothing_over(app: *const App, backdrop: stdx.Backdrop) stdx.Smoothing {
+        return if (backdrop == .solid) app.smoothing else .gray;
     }
 
     fn reserve_other(
@@ -389,6 +398,7 @@ pub const App = struct {
             .is_clear = backdrop != .solid,
             .primitives_max = app.view.primitives_max,
             .glyphs = app.other_glyphs,
+            .smoothing = app.smoothing_over(backdrop),
             .times_frames = app.loop.on_frame != null,
         }, other.glyphs.?) catch |failure| {
             std.log.warn("the GPU did not take window {d}: {t}", .{ which, failure });

@@ -691,8 +691,11 @@ fn get_features(
     physical: vk.PhysicalDevice,
     out: *vk.PhysicalDeviceFeatures2,
 ) callconv(vk.vulkan_call_conv) void {
+    out.features.dual_src_blend = .true;
+    // Asked without it, it is only about the ones that every device knows.
+    const next = out.p_next orelse return;
     const maintenance: *vk.PhysicalDeviceSwapchainMaintenance1FeaturesEXT =
-        @ptrCast(@alignCast(out.p_next.?));
+        @ptrCast(@alignCast(next));
     if (physical != unfit_device) maintenance.swapchain_maintenance_1 = .true;
 }
 

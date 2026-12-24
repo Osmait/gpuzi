@@ -215,6 +215,10 @@ gpuzi.Backdrop: enum
   .clear
   .blurred
 
+gpuzi.Smoothing: enum
+  .gray
+  .stripes
+
 gpuzi.TitleBarBy: enum
   .desktop
   .app
@@ -1527,6 +1531,7 @@ gpuzi.testing.PrimitiveKind: enum
   .letter
   .picture
   .strip
+  .striped_letter
   .named_glyph
   .named_image
   .named_drawing
@@ -1774,6 +1779,7 @@ gpuzi.App.Options: struct
   size_min: Size
   background: Color
   backdrop: Backdrop
+  smoothing: Smoothing
   mac: MacOptions
   limits: App.Limits
   in_threads: bool
@@ -1803,6 +1809,7 @@ gpuzi.ImageApp.Options: struct
   scale_120: u32
   background: Color
   glyphs: GlyphLimits
+  smoothing: Smoothing
   loader: ?*const fn (?*vk.Instance, [*:0]const u8) ?*const fn () void
   in_software: bool
 

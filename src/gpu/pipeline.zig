@@ -2,6 +2,7 @@
 
 const vk = @import("vulkan");
 const scene = @import("scene");
+const stdx = @import("stdx");
 const Device = @import("device.zig").Device;
 
 const attributes = [_]vk.VertexInputAttributeDescription{
@@ -35,6 +36,19 @@ const blend: vk.PipelineColorBlendAttachmentState = .{
     .color_blend_op = .add,
     .src_alpha_blend_factor = .one,
     .dst_alpha_blend_factor = .one_minus_src_alpha,
+    .alpha_blend_op = .add,
+    .color_write_mask = .{ .r = true, .g = true, .b = true, .a = true },
+};
+
+/// The shader also says how much of each color is covered, so red, green and blue can be mixed
+/// each one in its own way.
+const blend_stripes: vk.PipelineColorBlendAttachmentState = .{
+    .blend_enable = .true,
+    .src_color_blend_factor = .one,
+    .dst_color_blend_factor = .one_minus_src1_color,
+    .color_blend_op = .add,
+    .src_alpha_blend_factor = .one,
+    .dst_alpha_blend_factor = .one_minus_src1_alpha,
     .alpha_blend_op = .add,
     .color_write_mask = .{ .r = true, .g = true, .b = true, .a = true },
 };
@@ -74,10 +88,16 @@ pub fn create_pipeline(
     device: *const Device,
     layout: vk.PipelineLayout,
     format: vk.Format,
+    smoothing: stdx.Smoothing,
 ) !vk.Pipeline {
     const vertex = try create_shader(device, "primitive.vert");
     defer device.handle.destroyShaderModule(vertex, null);
-    const fragment = try create_shader(device, "primitive.frag");
+    // Without it stripes are drawn as grays.
+    const has_stripes = smoothing == .stripes and device.mixes_each_color;
+    const fragment = if (has_stripes)
+        try create_shader(device, "primitive_stripes.frag")
+    else
+        try create_shader(device, "primitive.frag");
     defer device.handle.destroyShaderModule(fragment, null);
     const stages = [_]vk.PipelineShaderStageCreateInfo{
         .{ .stage = .{ .vertex = true }, .module = vertex, .p_name = "main" },
@@ -108,7 +128,7 @@ pub fn create_pipeline(
             .logic_op_enable = .false,
             .logic_op = .copy,
             .attachment_count = 1,
-            .p_attachments = &.{blend},
+            .p_attachments = &.{if (has_stripes) blend_stripes else blend},
             .blend_constants = .{ 0, 0, 0, 0 },
         },
         .p_dynamic_state = &.{

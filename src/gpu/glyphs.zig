@@ -69,6 +69,9 @@ pub const Glyphs = struct {
     /// What the last piece took of it, until it is added.
     share_last: u32 = 0,
     limits: Limits,
+    /// Its letters have three columns for each pixel. Set by the target, and never changed while
+    /// it has any.
+    is_striped: bool = false,
     /// No other one of this program has it, not even one that takes its place in memory later. A
     /// `Use` is only good for the one that gave it.
     id: u64,
@@ -371,7 +374,7 @@ pub const Glyphs = struct {
         for (content) |primitive| {
             const atlas = switch (primitive.kind) {
                 .rectangle, .shadow, .gradient, .frame, .inner_shadow => continue,
-                .letter => glyphs.atlases.getPtrConst(.letter),
+                .letter, .striped_letter => glyphs.atlases.getPtrConst(.letter),
                 .picture => glyphs.atlases.getPtrConst(.picture),
                 .strip => {
                     try glyphs.check_strip(&primitive);
@@ -390,7 +393,8 @@ pub const Glyphs = struct {
             const entry = atlas.used_at(x, y, glyphs.frame) orelse return error.GlyphNotInAtlas;
             if (source[2] != @as(f32, @floatFromInt(entry.width))) return error.GlyphCut;
             if (source[3] != @as(f32, @floatFromInt(entry.height))) return error.GlyphCut;
-            if (primitive.bounds[2] != source[2]) return error.GlyphStretched;
+            const columns: f32 = if (primitive.kind == .striped_letter) 3 else 1;
+            if (primitive.bounds[2] * columns != source[2]) return error.GlyphStretched;
             if (primitive.bounds[3] != source[3]) return error.GlyphStretched;
         }
     }

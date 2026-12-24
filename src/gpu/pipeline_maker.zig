@@ -22,9 +22,10 @@ pub const PipelineMaker = struct {
         device: *const Device,
         layout: vk.PipelineLayout,
         format: vk.Format,
+        smoothing: stdx.Smoothing,
 
         fn work(task: Task) Made {
-            return create_pipeline(task.device, task.layout, task.format);
+            return create_pipeline(task.device, task.layout, task.format, task.smoothing);
         }
     };
 
@@ -35,11 +36,17 @@ pub const PipelineMaker = struct {
         device: *const Device,
         layout: vk.PipelineLayout,
         format: vk.Format,
+        smoothing: stdx.Smoothing,
     ) bool {
         assert(layout != .null);
         if (maker.task != null) return false;
         assert(maker.thread == null);
-        const task: Task = .{ .device = device, .layout = layout, .format = format };
+        const task: Task = .{
+            .device = device,
+            .layout = layout,
+            .format = format,
+            .smoothing = smoothing,
+        };
         maker.task = task;
         if (device.options.in_threads) {
             // Without a thread the app still starts, only later.

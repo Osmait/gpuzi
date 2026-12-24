@@ -72,6 +72,7 @@ const FrameResources = struct {
 pub const Renderer = struct {
     device: *const Device,
     format: vk.Format,
+    smoothing: stdx.Smoothing,
     layout: vk.PipelineLayout = .null,
     /// Null until the first frame, when somebody else makes it.
     pipeline: vk.Pipeline = .null,
@@ -89,6 +90,7 @@ pub const Renderer = struct {
     pub const Options = struct {
         primitives_max: u32,
         glyphs: Glyphs.Limits,
+        smoothing: stdx.Smoothing = .gray,
         /// With one, `init` does not wait for the pipeline. It must not move.
         maker: ?*PipelineMaker = null,
     };
@@ -105,6 +107,7 @@ pub const Renderer = struct {
         var renderer: Renderer = .{
             .device = device,
             .format = format,
+            .smoothing = options.smoothing,
             .primitives_max = options.primitives_max,
         };
         errdefer renderer.deinit();
@@ -121,7 +124,8 @@ pub const Renderer = struct {
             }},
         }, null);
         if (options.maker) |maker| {
-            if (maker.start(device, renderer.layout, format)) renderer.maker = maker;
+            const has_started = maker.start(device, renderer.layout, format, options.smoothing);
+            if (has_started) renderer.maker = maker;
         }
         if (renderer.maker == null) try renderer.need_pipeline();
         renderer.commands = try handle.createCommandPool(&.{
@@ -200,7 +204,12 @@ pub const Renderer = struct {
         renderer.pipeline = if (maker) |busy|
             try busy.wait()
         else
-            try create_pipeline(renderer.device, renderer.layout, renderer.format);
+            try create_pipeline(
+                renderer.device,
+                renderer.layout,
+                renderer.format,
+                renderer.smoothing,
+            );
     }
 
     /// Where the pixels of new glyphs go before drawing. The slot must be free.

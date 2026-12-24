@@ -4,3 +4,4 @@
 #include FT_FREETYPE_H
 #include FT_MODULE_H
 #include FT_OUTLINE_H
+#include FT_LCD_FILTER_H

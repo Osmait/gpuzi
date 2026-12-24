@@ -15,7 +15,13 @@ layout(location = 6) flat in uint kind;
 layout(location = 7) flat in vec4 radii;
 /// Of a strip: how much its color changes for each pixel. Of an inner shadow: how far it is moved.
 layout(location = 8) flat in vec2 slope;
+#ifdef STRIPES
+layout(location = 0, index = 0) out vec4 result;
+// How much of what is already there each color covers.
+layout(location = 0, index = 1) out vec4 covered;
+#else
 layout(location = 0) out vec4 result;
+#endif
 
 const uint kind_rectangle = 0;
 const uint kind_shadow = 1;
@@ -23,6 +29,7 @@ const uint kind_gradient = 2;
 const uint kind_inner_shadow = 4;
 const uint kind_letter = 5;
 const uint kind_strip = 7;
+const uint kind_striped_letter = 8;
 
 /// Distance from the edge in pixels, negative inside.
 float rounded_box(float radius) {
@@ -92,7 +99,8 @@ float dash() {
     float whole = straight.x + bend + straight.y;
     float along;
     if (min(q.x, q.y) > 0.0) along = straight.x + radius * atan(q.x, q.y);
-    else if (q.y > q.x) along = abs(local.x);
+    // Where both are the same, every device has to choose the same side.
+    else if (q.y > q.x + 0.01) along = abs(local.x);
     else along = whole - abs(local.y);
     float period = whole / max(floor(whole / parameters.w + 0.5), 1.0);
     float place = along / period;
@@ -165,6 +173,14 @@ vec4 strip() {
     return body * texelFetch(letters, texel, 0).r;
 }
 
+/// How much of the red, the green and the blue stripe of this pixel the ink covers.
+vec3 stripes() {
+    ivec2 texel = ivec2(parameters.xy + floor(local) * vec2(3.0, 1.0));
+    return vec3(texelFetch(letters, texel, 0).r,
+                texelFetch(letters, texel + ivec2(1, 0), 0).r,
+                texelFetch(letters, texel + ivec2(2, 0), 0).r);
+}
+
 vec4 painted() {
     if (kind == kind_rectangle) return rectangle();
     if (kind == kind_shadow) return shadow();
@@ -172,6 +188,8 @@ vec4 painted() {
     if (kind == kind_inner_shadow) return inner_shadow();
     if (kind < kind_letter) return frame();
     if (kind == kind_strip) return strip();
+    // Where the colors cannot be mixed one by one.
+    if (kind == kind_striped_letter) return multiplied(color) * dot(stripes(), vec3(1.0 / 3.0));
     // The middle of a pixel is half a texel away from every edge.
     ivec2 texel = ivec2(parameters.xy + floor(local));
     return kind == kind_letter ? letter(texel) : picture(texel);
@@ -180,5 +198,16 @@ vec4 painted() {
 void main() {
     vec2 inside = min(gl_FragCoord.xy - clip.xy, clip.zw - gl_FragCoord.xy);
     float visible = coverage(-min(inside.x, inside.y));
+#ifdef STRIPES
+    if (kind == kind_striped_letter) {
+        vec3 ink = stripes();
+        covered = vec4(ink, max(ink.r, max(ink.g, ink.b))) * color.a * visible;
+        result = vec4(color.rgb, 1.0) * covered;
+        return;
+    }
+#endif
     result = painted() * visible;
+#ifdef STRIPES
+    covered = vec4(result.a);
+#endif
 }

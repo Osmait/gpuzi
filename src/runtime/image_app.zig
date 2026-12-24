@@ -32,6 +32,8 @@ pub const ImageApp = struct {
         scale_120: u32 = 120,
         background: scene.Color = .transparent,
         glyphs: gpu.Glyphs.Limits = .{},
+        /// Stripes are only right for an image that is seen on a screen, at its own size.
+        smoothing: stdx.Smoothing = .gray,
         /// Another way to find the driver, for tests. Null for the one of the system.
         loader: ?gpu.Loader = null,
         /// The processor instead of the GPU, which gives the same bytes in every computer that has
@@ -75,6 +77,7 @@ pub const ImageApp = struct {
             .size = to_pixels(app.geometry),
             .primitives_max = view.primitives_max,
             .glyphs = options.glyphs,
+            .smoothing = options.smoothing,
         });
     }
 

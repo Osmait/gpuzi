@@ -96,6 +96,27 @@ test "text: letters arrive as pictures on whole pixels, and a space is not one o
     try expect(letters[0].bounds[0] + letters[0].bounds[2] < letters[1].bounds[0]);
 }
 
+test "text: a letter with stripes has three columns for each pixel, and stands in its place" {
+    var case: Case = try .init(120);
+    defer case.deinit();
+    try case.run(&quiet);
+    const plain = case.app.shown()[0];
+    var other: Case = try .init(120);
+    defer other.deinit();
+    other.app.target.glyphs.is_striped = true;
+    // The target checks that each one is whole and at its own size.
+    try other.run(&quiet);
+    const letters = other.app.shown();
+    try expect_equal(2, letters.len);
+    for (letters) |letter| {
+        try expect_equal(.striped_letter, letter.kind);
+        try expect_equal(3 * letter.bounds[2], letter.parameters[2]);
+        try expect_equal(letter.bounds[3], letter.parameters[3]);
+    }
+    try expect(@abs(letters[0].bounds[0] - plain.bounds[0]) <= 1);
+    try expect(@abs(letters[0].bounds[2] - plain.bounds[2]) <= 2);
+}
+
 test "text: a click changes one letter, and only that one is drawn again" {
     var case: Case = try .init(120);
     defer case.deinit();

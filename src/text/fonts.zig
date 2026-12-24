@@ -42,10 +42,13 @@ pub const Sketch = struct {
     size_64: u32,
     /// How far from a whole pixel it starts, in steps to the right.
     step: u2 = 0,
+    /// Three columns for each pixel: its red, its green and its blue stripe. Not for pictures.
+    is_striped: bool = false,
 };
 
 /// The picture of a glyph. Its bytes are good until the next call.
 pub const Bitmap = struct {
+    /// In columns, of which a striped letter has three for each pixel.
     width: u32,
     height: u32,
     /// From the place of the glyph on its line to the corner of the picture: right and down.
@@ -239,6 +242,9 @@ pub const Fonts = struct {
         // The only way in which starting FreeType fails.
         if (c.FT_New_Library(&fonts.memory, &fonts.library) != 0) return error.OutOfMemory;
         c.FT_Add_Default_Modules(fonts.library);
+        // For letters with stripes. A FreeType that was built without this filter does not need it:
+        // it draws each color where its own stripe is.
+        _ = c.FT_Library_SetLcdFilter(fonts.library, c.FT_LCD_FILTER_LIGHT);
     }
 
     pub fn deinit(fonts: *Fonts, allocator: std.mem.Allocator) void {
@@ -424,7 +430,9 @@ pub const Fonts = struct {
         if (slot.*.format != c.FT_GLYPH_FORMAT_OUTLINE) return null;
         const shift = @as(c_long, sketch.step) * (64 / steps_per_pixel);
         c.FT_Outline_Translate(&slot.*.outline, shift, 0);
-        if (c.FT_Render_Glyph(slot, c.FT_RENDER_MODE_NORMAL) != 0) return null;
+        const stripes = c.FT_RENDER_MODE_LCD;
+        const mode = if (sketch.is_striped) stripes else c.FT_RENDER_MODE_NORMAL;
+        if (c.FT_Render_Glyph(slot, @intCast(mode)) != 0) return null;
         return fonts.copy_letter(slot);
     }
 
@@ -471,7 +479,7 @@ pub const Fonts = struct {
         const width: u32 = bitmap.width;
         const height: u32 = bitmap.rows;
         if (width == 0 or height == 0) return null;
-        if (width > picture_side_max or height > picture_side_max) return null;
+        if (width > 3 * picture_side_max or height > picture_side_max) return null;
         // It draws from the top down, as long as nobody asks for something else.
         assert(bitmap.pitch >= width);
         const pitch: u32 = @intCast(bitmap.pitch);

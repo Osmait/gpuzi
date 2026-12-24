@@ -58,6 +58,7 @@ pub const NoticeNews = @import("stdx").NoticeNews;
 pub const Paths = @import("stdx").Paths;
 pub const TitleBarBy = @import("stdx").TitleBarBy;
 pub const Backdrop = @import("stdx").Backdrop;
+pub const Smoothing = @import("stdx").Smoothing;
 pub const WindowCommand = @import("stdx").WindowCommand;
 pub const MacOptions = @import("stdx").MacOptions;
 pub const TabCommand = @import("stdx").TabCommand;

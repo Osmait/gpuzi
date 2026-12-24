@@ -47,6 +47,7 @@ pub const Symbol = @import("stroke.zig").Symbol;
 pub const Size = @import("window.zig").Size;
 pub const TitleBarBy = @import("window.zig").TitleBarBy;
 pub const Backdrop = @import("window.zig").Backdrop;
+pub const Smoothing = @import("window.zig").Smoothing;
 pub const MacOptions = @import("window.zig").MacOptions;
 pub const TabCommand = @import("window.zig").TabCommand;
 pub const WindowCommand = @import("window.zig").WindowCommand;

@@ -70,6 +70,8 @@ pub const Device = struct {
     timestamp_bits: u32,
     name: [vk.MAX_PHYSICAL_DEVICE_NAME_SIZE]u8,
     /// The longest side of an image.
+    /// Whether a shader may say how much of each color it covers, which `Smoothing.stripes` needs.
+    mixes_each_color: bool = false,
     side_max: u32,
     /// What the validation layer complained about. It may speak from any thread.
     message_count: std.atomic.Value(u32),
@@ -305,6 +307,11 @@ pub const Device = struct {
             .dynamic_rendering = .true,
             .synchronization_2 = .true,
         };
+        var known: vk.PhysicalDeviceFeatures2 = .{ .features = .{} };
+        device.instance.getPhysicalDeviceFeatures2(device.physical, &known);
+        const mixes = known.features.dual_src_blend;
+        device.mixes_each_color = mixes == .true;
+        const wanted: vk.PhysicalDeviceFeatures = .{ .dual_src_blend = mixes };
         const priority: f32 = 1;
         const handle = try device.instance.createDevice(device.physical, &.{
             .p_next = &features,
@@ -316,6 +323,7 @@ pub const Device = struct {
             }},
             .enabled_extension_count = if (shows) window_device_extensions.len else 0,
             .pp_enabled_extension_names = &window_device_extensions,
+            .p_enabled_features = &wanted,
         }, null);
         const loader = device.instance_wrapper.dispatch.vkGetDeviceProcAddr.?;
         device.device_wrapper = .load(handle, loader);
