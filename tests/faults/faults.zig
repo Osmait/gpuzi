@@ -6,6 +6,7 @@ const std = @import("std");
 const gpu = @import("gpu");
 const platform = @import("platform");
 const scene = @import("scene");
+const stdx = @import("stdx");
 const gpuzi = @import("gpuzi");
 const fake_driver = @import("fake_driver.zig");
 const fake_wayland = @import("fake_wayland.zig");
@@ -953,6 +954,94 @@ test "faults: a popup never goes while one that opened later is there" {
         }
     }
     try std.testing.expectEqual(null, calls.misuse);
+}
+
+/// A mouse and a keyboard whose events say which one they are.
+const Hands = struct {
+    const left = 0x110;
+    const right = 0x111;
+
+    fn plug(capabilities: u32) void {
+        fake_wayland.send(fake_wayland.find("wl_seat").?, 0, &.{.{ .number = capabilities }});
+    }
+
+    fn click(serial: u32, button: u32, is_down: bool) void {
+        fake_wayland.send(fake_wayland.find("wl_pointer").?, 3, &.{
+            .{ .number = serial },
+            .{ .number = 0 },
+            .{ .number = button },
+            .{ .number = @intFromBool(is_down) },
+        });
+    }
+
+    fn write(serial: u32) void {
+        for ([_]u32{ 1, 0 }) |state| fake_wayland.send(fake_wayland.find("wl_keyboard").?, 3, &.{
+            .{ .number = serial }, .{ .number = 0 }, .{ .number = 30 }, .{ .number = state },
+        });
+    }
+
+    fn leave() void {
+        const pointer = fake_wayland.find("wl_pointer").?;
+        fake_wayland.send(pointer, 1, &.{ .{ .number = 0 }, .{ .pointer = pointer } });
+    }
+
+    fn expect_grab(window: *platform.Window, serial: u32) !void {
+        for ([_]stdx.WindowCommand{ .move, .{ .pull = .left } }) |command| {
+            fake_wayland.compositor.grab_serial = null;
+            window.control(0, command);
+            try std.testing.expectEqual(serial, fake_wayland.compositor.grab_serial);
+        }
+    }
+};
+
+test "faults: a window is moved with the press that is held, whatever came after it" {
+    start_again();
+    // Nobody else touches anything.
+    fake_typist.typist = .{ .writes = true, .turn = fake_typist.turns };
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "moved",
+        .app_id = "dev.gpuzi.moved",
+        .size = .{ .width = 90, .height = 90 },
+    });
+    defer window.deinit();
+    const mouse = 1;
+    const keyboard = 2;
+    Hands.plug(mouse | keyboard);
+    Hands.click(10, Hands.left, true);
+    Hands.write(11);
+    try Hands.expect_grab(&window, 10);
+    // Another button changes nothing while the first one is down.
+    Hands.click(12, Hands.right, true);
+    try Hands.expect_grab(&window, 10);
+    Hands.click(13, Hands.right, false);
+    try Hands.expect_grab(&window, 10);
+    // With nothing held the last thing that was done is the best proof that there is.
+    Hands.click(14, Hands.left, false);
+    try Hands.expect_grab(&window, 14);
+    // The first one may also go up first.
+    Hands.click(15, Hands.left, true);
+    Hands.click(16, Hands.right, true);
+    Hands.click(17, Hands.left, false);
+    try Hands.expect_grab(&window, 15);
+    Hands.click(18, Hands.right, false);
+    // What was held when the pointer left, or when the mouse was unplugged, is not any more.
+    Hands.click(20, Hands.left, true);
+    Hands.leave();
+    Hands.write(21);
+    try Hands.expect_grab(&window, 21);
+    Hands.click(22, Hands.left, true);
+    Hands.plug(keyboard);
+    Hands.write(23);
+    try Hands.expect_grab(&window, 23);
+    Hands.plug(mouse | keyboard);
+    Hands.click(24, Hands.right, true);
+    Hands.click(25, Hands.right, false);
+    Hands.write(26);
+    try Hands.expect_grab(&window, 26);
 }
 
 fn is_told_size(window: *platform.Window) !bool {

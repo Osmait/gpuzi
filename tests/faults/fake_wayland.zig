@@ -78,6 +78,8 @@ pub const Compositor = struct {
     /// The numbers of the last question whether the app is alive, and of its last answer.
     ping: u32 = 0,
     pong: u32 = 0,
+    /// What the app showed as proof the last time that it asked to move or to resize its window.
+    grab_serial: ?u32 = null,
 
     pub fn alive_count() u32 {
         var count: u32 = 0;
@@ -400,6 +402,11 @@ export fn wl_proxy_marshal_array_flags(
     if (std.mem.eql(u8, proxy.name, "wp_viewport") and opcode == set_source) {
         // With eight bits after the point.
         compositor.part = .{ arguments.?[2].number >> 8, arguments.?[3].number >> 8 };
+    }
+    const move = 5;
+    const resize = 6;
+    if (std.mem.eql(u8, proxy.name, "xdg_toplevel") and (opcode == move or opcode == resize)) {
+        compositor.grab_serial = arguments.?[1].number;
     }
     typist.hear(proxy, opcode, arguments);
     const surface_commit = 6;

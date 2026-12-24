@@ -401,12 +401,14 @@ pub const WaylandWindow = struct {
             .move, .pull, .show_menu => {
                 const person = if (window.person) |*person| person else return;
                 // The desktop only believes who was just pressed.
-                const serial = person.serial orelse return;
+                const last = person.serial orelse return;
+                // It moves with the press that is held, and a key may have come after it.
+                const serial = person.held orelse last;
                 switch (command) {
                     .move => toplevel.move(person.seat, serial),
                     .pull => |edge| toplevel.resize(person.seat, serial, wayland_edge(edge)),
                     .show_menu => |at| {
-                        toplevel.showWindowMenu(person.seat, serial, at[0], at[1]);
+                        toplevel.showWindowMenu(person.seat, last, at[0], at[1]);
                     },
                     else => unreachable,
                 }

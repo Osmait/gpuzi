@@ -18,8 +18,11 @@ pub const Pointer = struct {
     queue: *EventQueue,
     /// The last thing that the user did. Copying needs to prove that it was asked for.
     serial: *?u32,
-    /// The same, only while the button is held: what is dragged out of the app needs it.
+    /// Of the press that began it, while any button is held. What is dragged out of the app needs
+    /// it, and so does a window that is moved.
     held: *?u32,
+    /// One bit for each button that is down.
+    down: u32 = 0,
     /// Null in old compositors. Then the pointer keeps the shape that it had outside.
     shapes: ?*wp.CursorShapeManagerV1,
     pointer: ?*wl.Pointer = null,
@@ -55,6 +58,7 @@ pub const Pointer = struct {
         pointer.shape = null;
         pointer.pointer = null;
         pointer.entered = null;
+        pointer.let_go();
         pointer.scrolled = .{ .x = 0, .y = 0 };
     }
 
@@ -73,7 +77,7 @@ pub const Pointer = struct {
             },
             .leave => {
                 pointer.entered = null;
-                pointer.held.* = null;
+                pointer.let_go();
                 pointer.push(.pointer_left);
             },
             .motion => |motion| pointer.push(.{
@@ -81,7 +85,7 @@ pub const Pointer = struct {
             }),
             .button => |button| {
                 pointer.serial.* = button.serial;
-                pointer.held.* = if (button.state == .pressed) button.serial else null;
+                pointer.hold(button.button, button.state == .pressed, button.serial);
                 const which: Button = @fromBackingInt(button.button);
                 switch (button.state) {
                     .pressed => pointer.push(.{ .button_pressed = which }),
@@ -102,6 +106,25 @@ pub const Pointer = struct {
             // Only useful to scroll by whole lines or with inertia, which arrive in phase 4.
             .axis_source, .axis_stop, .axis_discrete => {},
         }
+    }
+
+    /// A second button changes nothing: the compositor knows all of it by the first press.
+    fn hold(pointer: *Pointer, button: u32, is_down: bool, serial: u32) void {
+        // Linux numbers those of a mouse one after another, so each one has its own bit.
+        const bit = @as(u32, 1) << @truncate(button);
+        if (is_down) {
+            if (pointer.down == 0) pointer.held.* = serial;
+            pointer.down |= bit;
+        } else {
+            pointer.down &= ~bit;
+            if (pointer.down == 0) pointer.held.* = null;
+        }
+    }
+
+    /// Whatever is still down goes up somewhere else.
+    fn let_go(pointer: *Pointer) void {
+        if (pointer.down != 0) pointer.held.* = null;
+        pointer.down = 0;
     }
 
     /// Asks the compositor only when the shape changes, and only while the pointer is inside.

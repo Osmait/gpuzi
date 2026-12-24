@@ -15,7 +15,7 @@ pub const Seat = struct {
     seat: *wl.Seat,
     /// Of the last key or button. Null until the user does something.
     serial: ?u32 = null,
-    /// Of the button or the finger that is held now.
+    /// Of the press that began it, while a button or a finger is held.
     held: ?u32 = null,
     pointer: Pointer,
     touch: Touch,
