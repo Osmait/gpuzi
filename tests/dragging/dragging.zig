@@ -198,20 +198,24 @@ const App = struct {
         return .{ .x = at[0], .y = at[1] };
     }
 
-    fn hear(app: *App, news: gpuzi.low.DropNews) !void {
+    /// All that is told of one thing that is dragged, from the start of the app: it knows nothing
+    /// of what was over it when it ran before.
+    fn hear(app: *App, all: []const gpuzi.low.DropNews) !void {
+        var moments: [2 * (route_max + 1) + 1]gpuzi.testing.Moment = undefined;
         app.stage.now_ns += std.time.ns_per_ms;
-        const now = app.stage.now_ns;
-        try app.stage.app.run(app.stage.ui.view(), &.{
-            .{ .time_ns = now },
-            .{ .time_ns = now, .event = .{ .drop = news } },
-            .{ .time_ns = now + std.time.ns_per_ms },
-        });
-        app.stage.now_ns += std.time.ns_per_ms;
+        moments[0] = .{ .time_ns = app.stage.now_ns };
+        for (all, 0..) |news, index| {
+            const now = app.stage.now_ns;
+            moments[2 * index + 1] = .{ .time_ns = now, .event = .{ .drop = news } };
+            app.stage.now_ns += std.time.ns_per_ms;
+            moments[2 * index + 2] = .{ .time_ns = app.stage.now_ns };
+        }
+        try app.stage.app.run(app.stage.ui.view(), moments[0 .. 2 * all.len + 1]);
     }
 
-    /// What the app would take of what is over it, if it said something new about it.
-    fn answer(app: *App, last: ?gpuzi.DropKind) ?gpuzi.DropKind {
-        var result = last;
+    /// What the app would take of what is over it, as it said last.
+    fn answer(app: *App) ?gpuzi.DropKind {
+        var result: ?gpuzi.DropKind = null;
         for (app.stage.app.commands[0..app.stage.app.command_count]) |asked| {
             if (asked.what == .take_drop) result = asked.what.take_drop;
         }
@@ -219,6 +223,8 @@ const App = struct {
         return result;
     }
 };
+
+const route_max = 4;
 
 /// Over each place of `route`, and let go in the last one.
 fn carry(from: *App, to: *App, route: []const Place) !void {
@@ -230,22 +236,28 @@ fn carry(from: *App, to: *App, route: []const Place) !void {
     };
     try to.stage.run(&.{});
     var taken: ?gpuzi.DropKind = null;
-    var at: platform.Point = undefined;
-    _ = to.answer(null);
-    for (route) |place| {
-        at = try to.middle(place);
-        try to.hear(.{ .over = .{ .at = at, .kinds = kinds } });
-        taken = to.answer(taken);
+    var all: [route_max + 1]gpuzi.low.DropNews = undefined;
+    for (route, 0..) |place, index| {
+        all[index] = .{ .over = .{ .at = try to.middle(place), .kinds = kinds } };
+        _ = to.answer();
+        try to.hear(all[0 .. index + 1]);
+        taken = to.answer();
         try expect(taken == wanted_by(place, kinds), "the app says what it takes where it is");
         try expect(to.state().files_over == (taken == .files), "the files are seen over it");
         try expect(to.state().words_over == (taken == .text), "the text is seen over it");
     }
-    const kind = taken orelse return to.hear(.left);
+    const news = &all[route.len];
+    const kind = taken orelse {
+        news.* = .left;
+        return to.hear(all[0 .. route.len + 1]);
+    };
     var room: [drop_bytes_max]u8 = undefined;
     @memcpy(room[0..dragged.bytes.len], dragged.bytes);
     const whole = room[0..dragged.bytes.len];
     const bytes = if (kind == .files) platform.paths_of_list(whole) else whole;
-    try to.hear(.{ .dropped = .{ .at = at, .kind = kind, .bytes = bytes } });
+    const at = all[route.len - 1].over.at;
+    news.* = .{ .dropped = .{ .at = at, .kind = kind, .bytes = bytes } };
+    try to.hear(all[0 .. route.len + 1]);
     const after = to.state();
     try expect(!after.files_over and !after.words_over, "nothing is over it any more");
 }
