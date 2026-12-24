@@ -314,7 +314,7 @@ test "field: a letter shapes one text, and only the field is described" {
 test "field: the shortcuts of the app go before those of the field" {
     var case: Case = try .init(64);
     defer case.deinit();
-    case.ui.shortcuts = core.shortcuts(Action, .{.{ "home", .home }});
+    case.ui.store.shortcuts = core.shortcuts(Action, .{.{ "home", .home }});
     try case.type_text("ab");
     try case.run(&.{ key("home"), key("backspace") });
     try expect_equal(1, case.ui.store.read(case.page).?.state.went_home);

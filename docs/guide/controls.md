@@ -186,6 +186,46 @@ for the second one. If that one does not come, or is another, the first one does
 
 Copying, pasting, undo, the arrows in a control and the keys of a menu work without doing anything.
 
+### Shortcuts of the person
+
+An app may take its keys from a text, such as a file of the person: `gpuzi.read_shortcuts` reads one shortcut in
+each line, its keys first and then the name of the action.
+
+```text
+// Keys of mine.
+f2 more
+primary+k primary+m more
+primary+down -
+```
+
+The last line leaves those keys without what they usually do. The usual ones that the text does not name stay
+as they were. This is in [keys.zig](../../examples/guide/keys.zig), which reads them each time that the text
+changes:
+
+<!-- from examples/guide/keys.zig -->
+```zig
+/// Each time that the text changes. A line that is half written is only left out.
+pub fn read_keys(counter: *Counter, context: *Context) void {
+    const text = context.read(counter.state.field).?.text();
+    var room: [shortcuts_max]gpuzi.Shortcut = undefined;
+    const read = gpuzi.read_shortcuts(Action, text, usual, &room) catch return;
+    // There is as much room in the app as here.
+    context.set_shortcuts(read.list) catch unreachable;
+    counter.state.wrong_line = if (read.wrong) |wrong| wrong.line else null;
+    context.notify();
+}
+```
+
+- `Ui.Options.shortcuts_max` says how many there may be. It is 0 without saying it, and then they cannot
+  change.
+- `read.wrong` has the first line that is not a shortcut, the word that is wrong and why. `read.wrong_count`
+  says how many there are. The other lines work.
+- `ui.set_shortcuts` does the same before the app opens.
+- `context.shortcuts()` has the ones of now, for a page of help, and `shortcut.stroke.write(&room)` the name
+  of a key. The menus at the top of a Mac show the new ones by themselves.
+- For an app with several enums, read one text for each and join the lists. `gpuzi.TextAction` and the others
+  of the controls can also be read so.
+
 Who shows something else while a key is held hears it with `ui.hear_modifiers(handler)`, and a click reads
 `context.modifiers()`. `context.has_caps_lock()` says while describing whether the capitals are on.
 

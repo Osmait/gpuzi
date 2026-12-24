@@ -433,6 +433,22 @@ pub fn Context(comptime T: type) type {
             return context.inner.displays[number];
         }
 
+        /// What the keys do from now on, in place of what they did: the ones of `read_shortcuts`,
+        /// and those of another enum too if the app has them. They are copied. It fails with more
+        /// than `Ui.Options.shortcuts_max`, and then nothing changes.
+        pub fn set_shortcuts(
+            context: *Self,
+            list: []const stdx.Shortcut,
+        ) error{ShortcutsFull}!void {
+            return context.inner.set_shortcuts(list);
+        }
+
+        /// The ones that the app has now. A view that reads them is described again when they
+        /// change.
+        pub fn shortcuts(context: *const Self) []const stdx.Shortcut {
+            return if (context.reads_desktop()) context.inner.shortcuts else &.{};
+        }
+
         fn reads_desktop(context: *const Self) bool {
             const store = context.inner;
             store.window_readers.add(store.live(context.entity.handle) orelse return false);
@@ -892,6 +908,11 @@ pub const Store = struct {
     /// Null for an app that asks the desktop for nothing.
     desktop: ?DesktopAccess = null,
     focus_wish: ?ElementId = null,
+    /// What the keys do, from the options of the app or in `shortcuts_room`.
+    shortcuts: []const stdx.Shortcut = &.{},
+    shortcuts_room: []stdx.Shortcut = &.{},
+    /// Grows when they change.
+    shortcuts_change: u32 = 0,
     reveals: Reveals = .{},
     row_move: ?RowMove = null,
     /// Held during the input that is being answered, as the window says.
@@ -983,6 +1004,7 @@ pub const Store = struct {
         store.window_readers.deinit(allocator);
         store.focus_readers.deinit(allocator);
         store.telling.deinit(allocator);
+        allocator.free(store.shortcuts_room);
         allocator.free(store.dirty);
         store.* = undefined;
     }
@@ -1233,6 +1255,30 @@ pub const Store = struct {
     }
 
     /// The window that is about to be described is shown in another way than the last time.
+    /// Room for so many, for an app that changes them. Without it the ones that it starts with are
+    /// all that it has.
+    pub fn reserve_shortcuts(
+        store: *Store,
+        allocator: std.mem.Allocator,
+        count: u32,
+    ) std.mem.Allocator.Error!void {
+        assert(store.shortcuts_room.len == 0);
+        store.shortcuts_room = try allocator.alloc(stdx.Shortcut, count);
+    }
+
+    pub fn set_shortcuts(
+        store: *Store,
+        list: []const stdx.Shortcut,
+    ) error{ShortcutsFull}!void {
+        store.expect_changes();
+        if (list.len > store.shortcuts_room.len) return error.ShortcutsFull;
+        // The list may be a part of the one before.
+        @memmove(store.shortcuts_room[0..list.len], list);
+        store.shortcuts = store.shortcuts_room[0..list.len];
+        store.shortcuts_change +%= 1;
+        store.wake_window_readers();
+    }
+
     pub fn wake_window_readers(store: *Store) void {
         store.wake(&store.window_readers);
     }

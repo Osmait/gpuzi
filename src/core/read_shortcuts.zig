@@ -1,0 +1,217 @@
+//! The shortcuts that a person wrote for an app, read while it runs (ADR 0123).
+//!
+//! One in each line: its keys, as in `shortcuts`, and the name of what they do.
+//!
+//! ```
+//! // The ones of Ana.
+//! ctrl+s save
+//! ctrl+k ctrl+w close_all
+//! ctrl+q -
+//! ```
+//!
+//! The last one leaves those keys without what they usually do.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const shortcuts_zig = @import("shortcuts.zig");
+const Action = stdx.Action;
+const Shortcut = stdx.Shortcut;
+const Stroke = stdx.Stroke;
+
+/// What came out of a text.
+pub const ReadShortcuts = struct {
+    /// The ones of the text in its order, and then the usual ones whose keys it does not name. They
+    /// are in the room that was given.
+    list: []const Shortcut,
+    /// The first line that is not one. It was left out, and the others were read.
+    wrong: ?WrongShortcut = null,
+    wrong_count: u32 = 0,
+};
+
+pub const WrongShortcut = struct {
+    /// The first one is 1.
+    line: u32,
+    /// The part of the text that is wrong.
+    word: []const u8,
+    why: Why,
+
+    pub const Why = enum {
+        /// It has keys and nothing that they do.
+        no_action,
+        /// The app has nothing with that name.
+        unknown_action,
+        /// It has three keys or more, one after the other.
+        too_many_keys,
+        /// It is only what is held, such as "ctrl+".
+        no_key,
+        unknown_key,
+        /// The same is held twice.
+        repeated_modifier,
+        /// Another line before has the same keys.
+        repeated,
+    };
+};
+
+/// What a line says in the place of an action to leave its keys without one. No name of Zig can be
+/// this.
+const nothing = "-";
+/// Of the lines that say it, until the usual ones are in the list. No enum has this group.
+const no_action: Action = .{ .group = 0, .value = std.math.maxInt(u16) };
+
+const Line = union(enum) {
+    empty,
+    shortcut: Shortcut,
+    wrong: struct { word: []const u8, why: WrongShortcut.Why },
+};
+
+/// `usual` are the ones that the app has when nobody writes any. `room` needs a place for each line
+/// and for each of them.
+pub fn read_shortcuts(
+    comptime Actions: type,
+    text: []const u8,
+    usual: []const Shortcut,
+    room: []Shortcut,
+) error{ShortcutsFull}!ReadShortcuts {
+    var result: ReadShortcuts = .{ .list = &.{} };
+    var count: usize = 0;
+    var number: u32 = 0;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |bytes| {
+        number +|= 1;
+        const line = read_line(Actions, bytes, room[0..count]);
+        switch (line) {
+            .empty => {},
+            .shortcut => |shortcut| {
+                if (count == room.len) return error.ShortcutsFull;
+                room[count] = shortcut;
+                count += 1;
+            },
+            .wrong => |wrong| {
+                result.wrong_count += 1;
+                if (result.wrong != null) continue;
+                result.wrong = .{ .line = number, .word = wrong.word, .why = wrong.why };
+            },
+        }
+    }
+    const written = count;
+    for (usual) |shortcut| {
+        if (has_keys(room[0..written], shortcut)) continue;
+        if (count == room.len) return error.ShortcutsFull;
+        room[count] = shortcut;
+        count += 1;
+    }
+    result.list = without_empty(room[0..count]);
+    return result;
+}
+
+fn read_line(comptime Actions: type, bytes: []const u8, before: []const Shortcut) Line {
+    if (std.mem.startsWith(u8, std.mem.trimStart(u8, bytes, blanks), "//")) return .empty;
+    var words: [3][]const u8 = undefined;
+    var count: usize = 0;
+    var rest = std.mem.tokenizeAny(u8, bytes, blanks);
+    while (rest.next()) |word| : (count += 1) {
+        if (count == words.len) return .{ .wrong = .{ .word = word, .why = .too_many_keys } };
+        words[count] = word;
+    }
+    if (count == 0) return .empty;
+    if (count == 1) return .{ .wrong = .{ .word = words[0], .why = .no_action } };
+    var strokes: [2]?Stroke = @splat(null);
+    for (words[0 .. count - 1], strokes[0 .. count - 1]) |word, *stroke| {
+        stroke.* = Stroke.parse(word) catch |failure| return .{ .wrong = .{
+            .word = word,
+            .why = switch (failure) {
+                error.NoKey => .no_key,
+                error.UnknownKey => .unknown_key,
+                error.RepeatedModifier => .repeated_modifier,
+            },
+        } };
+    }
+    const name = words[count - 1];
+    const action: Action = if (std.mem.eql(u8, name, nothing))
+        no_action
+    else if (std.meta.stringToEnum(Actions, name)) |known|
+        .of(known)
+    else
+        return .{ .wrong = .{ .word = name, .why = .unknown_action } };
+    const shortcut: Shortcut = .{ .stroke = strokes[0].?, .then = strokes[1], .action = action };
+    if (has_keys(before, shortcut)) return .{ .wrong = .{ .word = words[0], .why = .repeated } };
+    return .{ .shortcut = shortcut };
+}
+
+const blanks = " \t\r";
+
+fn has_keys(list: []const Shortcut, wanted: Shortcut) bool {
+    for (list) |shortcut| {
+        if (!std.meta.eql(shortcut.stroke, wanted.stroke)) continue;
+        if (std.meta.eql(shortcut.then, wanted.then)) return true;
+    }
+    return false;
+}
+
+fn without_empty(list: []Shortcut) []const Shortcut {
+    var kept: usize = 0;
+    for (list) |shortcut| {
+        if (std.meta.eql(shortcut.action, no_action)) continue;
+        list[kept] = shortcut;
+        kept += 1;
+    }
+    return list[0..kept];
+}
+
+const Sample = enum { save, open, close };
+const samples = shortcuts_zig.shortcuts(Sample, .{
+    .{ "ctrl+s", .save },
+    .{ "ctrl+o", .open },
+    .{ "ctrl+q", .close },
+});
+
+test "read shortcuts: those of the person go first, and the usual ones keep the other keys" {
+    var room: [8]Shortcut = undefined;
+    const read = try read_shortcuts(Sample,
+        \\// Mine.
+        \\f2 save
+        \\  Ctrl+K   ctrl+c  close
+        \\
+        \\ctrl+o save
+        \\ctrl+q -
+    , samples, &room);
+    try std.testing.expectEqual(null, read.wrong);
+    const expected = shortcuts_zig.shortcuts(Sample, .{
+        .{ "f2", .save },
+        .{ "ctrl+k ctrl+c", .close },
+        .{ "ctrl+o", .save },
+        .{ "ctrl+s", .save },
+    });
+    try std.testing.expectEqual(expected.len, read.list.len);
+    for (expected, read.list) |wanted, found| try std.testing.expectEqual(wanted, found);
+}
+
+test "read shortcuts: a wrong line is told and left out" {
+    var room: [8]Shortcut = undefined;
+    const Case = struct { []const u8, u32, []const u8, WrongShortcut.Why };
+    for ([_]Case{
+        .{ "ctrl+a", 1, "ctrl+a", .no_action },
+        .{ "f2 save\r\nf3 jump\r\n", 2, "jump", .unknown_action },
+        .{ "a b c save", 1, "save", .too_many_keys },
+        .{ "\nctrl+ save", 2, "ctrl+", .no_key },
+        .{ "f2 hyper+a save", 1, "hyper+a", .unknown_key },
+        .{ "ctrl+ctrl+a save", 1, "ctrl+ctrl+a", .repeated_modifier },
+        .{ "f2 save\nF2 open\nf4 jump", 2, "F2", .repeated },
+    }) |case| {
+        const read = try read_shortcuts(Sample, case[0], samples, &room);
+        const wrong = read.wrong.?;
+        try std.testing.expectEqual(case[1], wrong.line);
+        try std.testing.expectEqualStrings(case[2], wrong.word);
+        try std.testing.expectEqual(case[3], wrong.why);
+        // The usual ones are there all the same.
+        try std.testing.expect(has_keys(read.list, samples[2]));
+    }
+}
+
+test "read shortcuts: without room for all nothing is lost in silence" {
+    var room: [3]Shortcut = undefined;
+    const same = try read_shortcuts(Sample, "ctrl+s open", samples, &room);
+    try std.testing.expectEqual(3, same.list.len);
+    const more = read_shortcuts(Sample, "f2 open", samples, &room);
+    try std.testing.expectError(error.ShortcutsFull, more);
+}

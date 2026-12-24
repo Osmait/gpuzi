@@ -27,6 +27,7 @@ const QueueSystem = @import("queue_system.zig").QueueSystem;
 const RowsSystem = @import("rows_system.zig").RowsSystem;
 const ScrollSystem = @import("scroll_system.zig").ScrollSystem;
 const SectionsSystem = @import("sections_system.zig").SectionsSystem;
+const ShortcutsSystem = @import("shortcuts_system.zig").ShortcutsSystem;
 const StripsSystem = @import("strips_system.zig").StripsSystem;
 const HoverSystem = @import("hover_system.zig").HoverSystem;
 const TextSystem = @import("text_system.zig").TextSystem;
@@ -54,6 +55,7 @@ const systems_all = .{
     PopupSystem,
     InkSystem,
     NestedSystem,
+    ShortcutsSystem,
 };
 /// A build with a fault has only the system that must notice it. There are a hundred of them, and
 /// most of what each one takes is compiling.

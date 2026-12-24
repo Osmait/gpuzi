@@ -90,6 +90,33 @@ pub const Stroke = struct {
         return .{ .symbol = try symbol_of(rest), .modifiers = modifiers };
     }
 
+    /// What `write` needs at most.
+    pub const text_max = "ctrl+shift+alt+super+".len + 16;
+
+    /// As `parse` reads it, to show it to the person or to keep it in a file. Null for a key that
+    /// has no name, such as one of a keyboard with music.
+    pub fn write(stroke: Stroke, room: *[text_max]u8) ?[]const u8 {
+        var text: std.Io.Writer = .fixed(room);
+        inline for (.{ "ctrl", "shift", "alt", "super" }) |known| {
+            if (@field(stroke.modifiers, known)) text.writeAll(known ++ "+") catch unreachable;
+        }
+        if (std.enums.tagName(Symbol, stroke.symbol)) |known| {
+            text.writeAll(known) catch unreachable;
+            return text.buffered();
+        }
+        const number = @backingInt(stroke.symbol);
+        const code = if (number < 0x100) number else number ^ 1 << 24;
+        if (code < ' ' or code > std.math.maxInt(u21)) return null;
+        if (code == ' ') {
+            text.writeAll("space") catch unreachable;
+            return text.buffered();
+        }
+        var letter: [4]u8 = undefined;
+        const size = std.unicode.utf8Encode(@intCast(code), &letter) catch return null;
+        text.writeAll(letter[0..size]) catch unreachable;
+        return text.buffered();
+    }
+
     /// The part that is not a modifier, for a message about it.
     pub fn key_name(text: []const u8) []const u8 {
         var rest = text;
@@ -139,6 +166,22 @@ test "stroke: primary is the key that most shortcuts of the system use" {
     try std.testing.expectEqual(usual, try Stroke.parse("Primary+shift+s"));
     const twice = Stroke.parse("primary+" ++ Modifiers.primary ++ "+s");
     try std.testing.expectError(error.RepeatedModifier, twice);
+}
+
+test "stroke: it is written as it is read" {
+    var room: [Stroke.text_max]u8 = undefined;
+    for ([_][]const u8{
+        "ctrl+shift+alt+super+page_down", "a", "ctrl++", "space",
+        "shift+ñ",
+        "ctrl+中",
+        "f12",
+    }) |text| {
+        const stroke: Stroke = try .parse(text);
+        try std.testing.expectEqualStrings(text, stroke.write(&room).?);
+    }
+    // The key that makes the sound louder.
+    const loud: Stroke = .{ .symbol = @fromBackingInt(@as(u32, 0x1008ff13)) };
+    try std.testing.expectEqual(null, loud.write(&room));
 }
 
 test "stroke: what is not one is an error that says why" {

@@ -179,7 +179,15 @@ pub const Keys = core.Keys;
 pub const Answers = core.Answers;
 /// Makes the shortcuts of `Ui.Options.shortcuts` from an enum of the app.
 pub const shortcuts = core.shortcuts;
+/// Reads the ones that a person wrote, for `Context.set_shortcuts`.
+pub const read_shortcuts = core.read_shortcuts;
+pub const ReadShortcuts = core.ReadShortcuts;
+pub const WrongShortcut = core.WrongShortcut;
 pub const Shortcut = core.Shortcut;
+/// A key with what is held at the same time: `Shortcut.stroke`.
+pub const Stroke = stdx.Stroke;
+/// The key of a `Stroke`.
+pub const Symbol = stdx.Symbol;
 /// One value of an enum of shortcuts, without its type.
 pub const Action = core.Action;
 /// Which of ctrl, shift, alt and super are held: `Context.modifiers`.

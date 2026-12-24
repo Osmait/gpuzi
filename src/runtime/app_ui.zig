@@ -145,6 +145,11 @@ pub const Ui = struct {
         ui.inner.hear_links(handler);
     }
 
+    /// As `Context.set_shortcuts`, for the ones that were read before the app opens.
+    pub fn set_shortcuts(ui: *Ui, list: []const core.Shortcut) error{ShortcutsFull}!void {
+        return ui.inner.set_shortcuts(list);
+    }
+
     /// The menus at the top of the screen of a Mac, and the one of its Dock, in place of the ones
     /// before. They have to stay while the app runs. Again when a mark changes: whether something
     /// can be chosen is asked each time that a menu opens. Elsewhere nothing shows them.

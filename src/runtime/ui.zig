@@ -60,7 +60,8 @@ pub const Ui = struct {
     /// The library whose code takes the place of the one that runs. Null without it.
     reload: ?Reload = null,
     drawings: Drawings,
-    shortcuts: []const core.Shortcut,
+    /// Which change of the shortcuts the menus of the system show.
+    shortcuts_shown: u32 = 0,
     on_refusal: *const fn (core.FrameRefusal) void,
     /// The window of what is being handled now.
     at: WindowIndex = .main,
@@ -126,6 +127,9 @@ pub const Ui = struct {
         /// From `core.shortcuts`. When several have the same keys, the first one that somebody
         /// answers.
         shortcuts: []const core.Shortcut = &.{},
+        /// How many of them the app may have when it changes them with `Context.set_shortcuts`.
+        /// Zero for one that never does.
+        shortcuts_max: u32 = 0,
         /// The pointer goes away while somebody writes, until it moves.
         hides_pointer: bool = false,
         /// Called when a change does not fit. The window stays as it was, or without the images and
@@ -162,6 +166,8 @@ pub const Ui = struct {
         defer allocator.free(kinds);
         var store: core.Store = try .init(allocator, kinds);
         errdefer store.deinit(allocator);
+        try store.reserve_shortcuts(allocator, options.shortcuts_max);
+        store.shortcuts = options.shortcuts;
         var limits = options.limits;
         limits.entities = 0;
         for (kinds) |kind| limits.entities += kind.entities_max;
@@ -203,7 +209,6 @@ pub const Ui = struct {
             .drawings = drawings,
             .sources = sources,
             .reader = reader,
-            .shortcuts = options.shortcuts,
             .hides_pointer = options.hides_pointer,
             .on_refusal = options.on_refusal,
         };
@@ -388,6 +393,11 @@ pub const Ui = struct {
         ui.links_listener = handler;
     }
 
+    /// As `Context.set_shortcuts`, for the ones that were read before the app opens.
+    pub fn set_shortcuts(ui: *Ui, list: []const core.Shortcut) error{ShortcutsFull}!void {
+        return ui.store.set_shortcuts(list);
+    }
+
     /// The menus at the top of the screen of a Mac, and the one of its Dock, in place of the ones
     /// before. They have to stay while the app runs. Again when a mark changes: whether something
     /// can be chosen is asked each time that a menu opens. Elsewhere nothing shows them.
@@ -398,12 +408,13 @@ pub const Ui = struct {
     }
 
     fn show_menus(ui: *Ui) void {
+        ui.shortcuts_shown = ui.store.shortcuts_change;
         const menus = ui.menus orelse return;
         const opener = ui.opener orelse return;
         const set = opener.set_menus orelse return;
         set(opener.context, .{
             .menus = menus,
-            .shortcuts = ui.shortcuts,
+            .shortcuts = ui.store.shortcuts,
             .context = ui,
             .can_do = &can_do,
         });
@@ -1392,6 +1403,7 @@ pub const Ui = struct {
         }
         if (ui.inspector) |inspector| inspector.remember(&ui.store);
         for (&ui.windows) |*window| if (window.*) |*some| ui.tell_hover(&some.frame);
+        if (ui.shortcuts_shown != ui.store.shortcuts_change) ui.show_menus();
         if (ui.store.take_focus_wish()) |id| ui.frame_showing(id.view).ask_focus(id);
         for (ui.store.take_reveals().items()) |wish|
             ui.frame_showing(wish.list.view).reveal_row(wish);
@@ -1705,13 +1717,13 @@ pub const Ui = struct {
             return ui.press_key(press, .first);
         };
         if (ui.chord) |chord| {
-            if (ui.try_shortcuts(ui.shortcuts, chord.press.stroke.?, stroke)) {
+            if (ui.try_shortcuts(ui.store.shortcuts, chord.press.stroke.?, stroke)) {
                 ui.chord = null;
                 return;
             }
             ui.end_chord();
         }
-        const starts = for (ui.shortcuts) |shortcut| {
+        const starts = for (ui.store.shortcuts) |shortcut| {
             if (shortcut.then == null or !std.meta.eql(shortcut.stroke, stroke)) continue;
             if (ui.here().answer(shortcut.action) != null) break true;
         } else false;
@@ -1730,7 +1742,7 @@ pub const Ui = struct {
         if (press.stroke) |stroke| {
             // The app may give other keys to the fields, or use theirs for something else.
             const lists = [_][]const core.Shortcut{
-                ui.shortcuts,
+                ui.store.shortcuts,
                 elements.menu_shortcuts,
                 elements.text_shortcuts,
                 elements.area_shortcuts,

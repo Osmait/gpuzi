@@ -18,7 +18,7 @@ const all: []const core.Shortcut = elements.mac_keys.text_shortcuts ++
 fn field_with(comptime written: []const u8) !Case {
     var case: Case = try .init(64);
     errdefer case.deinit();
-    case.ui.shortcuts = all;
+    case.ui.store.shortcuts = all;
     try case.type_text(written);
     return case;
 }
@@ -68,7 +68,7 @@ test "text keys: on a Mac option deletes a word, and command up to the start of 
 test "text keys: on a Mac an area has lines, and command goes to the edges of all of it" {
     var case: AreaCase = try .init();
     defer case.deinit();
-    case.ui.shortcuts = all;
+    case.ui.store.shortcuts = all;
     try case.type_text("ab cd\nef gh");
     try case.run(&.{key("super+shift+left")});
     try expect_text("ef gh", case.editor().selected());

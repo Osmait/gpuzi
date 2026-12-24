@@ -207,6 +207,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open the form of the guide",
     },
     .{
+        .name = "keys",
+        .file = "keys.zig",
+        .help = "Open the counter of the guide, whose keys the person writes",
+    },
+    .{
         .name = "menus",
         .file = "menus.zig",
         .help = "Open the menus of the guide",

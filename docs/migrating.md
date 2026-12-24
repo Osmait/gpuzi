@@ -2,6 +2,13 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
+## After 0.7.0
+
+Everything that 0.7.0 had is there with the same name. What an app may notice:
+
+- `Ui.shortcuts` is in the store now. It was never for apps: they have `ui.set_shortcuts` and
+  `context.set_shortcuts` ([ADR 0123](adr/0123-shortcuts-that-a-person-writes.md)).
+
 ## From 0.6.0 to 0.7.0
 
 This may not compile, in an app that names the errors of `App.init` or `App.run`

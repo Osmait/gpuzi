@@ -127,6 +127,9 @@ pub const Timers = @import("timers.zig").Timers;
 pub const Typed = @import("keys.zig").Typed;
 pub const floats_max = @import("tree_paint.zig").Painter.floats_max;
 pub const shortcuts = @import("shortcuts.zig").shortcuts;
+pub const read_shortcuts = @import("read_shortcuts.zig").read_shortcuts;
+pub const ReadShortcuts = @import("read_shortcuts.zig").ReadShortcuts;
+pub const WrongShortcut = @import("read_shortcuts.zig").WrongShortcut;
 pub const stroke = @import("shortcuts.zig").stroke_of;
 pub const timers_max = @import("timers.zig").timers_max;
 
@@ -146,6 +149,7 @@ test {
     _ = @import("scroll.zig");
     _ = @import("sections.zig");
     _ = @import("scroll_test.zig");
+    _ = @import("read_shortcuts.zig");
     _ = @import("shortcuts.zig");
     _ = @import("texts_test.zig");
     _ = @import("telling.zig");

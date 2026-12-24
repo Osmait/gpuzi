@@ -12,13 +12,16 @@ gpuzi
   PixelsError = error{ImagesFull,WrongSize}
   IconPath = [4096]u8
   fn shortcuts(type, anytype) []const Shortcut
+  fn read_shortcuts(type, []const u8, []const Shortcut, []Shortcut) error{ShortcutsFull}!ReadShortcuts
   const controls_key
   const displays_max
   fn export_code([]const Kind) void
   const version
 
 gpuzi.testing
-  fn stroke([]const u8) testing.Stroke
+  fn stroke([]const u8) Stroke
+  Stroke = Stroke
+  Symbol = Symbol
 
 gpuzi.low
 
@@ -63,6 +66,8 @@ gpuzi.Context(T): struct, used through its functions
   fn heat(*const Context(T)) Heat
   fn keyboard_layout(*const Context(T)) []const u8
   fn display(*const Context(T), u8) ?Display
+  fn set_shortcuts(*Context(T), []const Shortcut) error{ShortcutsFull}!void
+  fn shortcuts(*const Context(T)) []const Shortcut
   fn choose_files(*Context(T), FilesAsked, HandlerOf(FilesAnswer)) void
   fn find_secret(*Context(T), []const u8, HandlerOf(SecretAnswer)) void
   fn keep_secret(*Context(T), []const u8, Secret, HandlerOf(SecretAnswer)) void
@@ -146,6 +151,7 @@ gpuzi.Ui: struct, used through its functions
   fn open_channel_pair(*Ui, ChannelIndex, Framing) ?ChannelEnd
   fn hear_sleep(*Ui, HandlerOf(bool)) void
   fn hear_links(*Ui, Handler) void
+  fn set_shortcuts(*Ui, []const Shortcut) error{ShortcutsFull}!void
   fn set_menus(*Ui, AppMenus) void
   fn hear_modifiers(*Ui, HandlerOf(Modifiers)) void
   fn reading(*Ui, WindowIndex) ?Reading
@@ -710,10 +716,59 @@ gpuzi.Answers: struct
   actions: u64
   handler: Handler
 
+gpuzi.ReadShortcuts: struct
+  list: []const Shortcut
+  wrong: ?WrongShortcut
+  wrong_count: u32
+
+gpuzi.WrongShortcut: struct
+  line: u32
+  word: []const u8
+  why: WrongShortcut.Why
+
 gpuzi.Shortcut: struct
-  stroke: testing.Stroke
-  then: ?testing.Stroke
+  stroke: Stroke
+  then: ?Stroke
   action: Action
+
+gpuzi.Stroke: struct
+  symbol: Symbol
+  modifiers: Modifiers
+  ParseError = error{NoKey,RepeatedModifier,UnknownKey}
+  fn parse([]const u8) error{NoKey,RepeatedModifier,UnknownKey}!Stroke
+  const text_max
+  fn write(Stroke, *[37]u8) ?[]const u8
+  fn key_name([]const u8) []const u8
+
+gpuzi.Symbol: enum
+  .backspace
+  .tab
+  .enter
+  .escape
+  .home
+  .left
+  .up
+  .right
+  .down
+  .page_up
+  .page_down
+  .end
+  .insert
+  .menu
+  .f1
+  .f2
+  .f3
+  .f4
+  .f5
+  .f6
+  .f7
+  .f8
+  .f9
+  .f10
+  .f11
+  .f12
+  .delete
+  fn of(u21) Symbol
 
 gpuzi.Action: struct
   group: u64
@@ -774,7 +829,7 @@ gpuzi.Pinched: struct
   fn fraction_y(Pinched) f32
 
 gpuzi.Struck: struct
-  symbol: testing.Symbol
+  symbol: Symbol
   place: u16
   modifiers: Modifiers
   what: Struck.What
@@ -1449,7 +1504,7 @@ gpuzi.testing.Key: enum
 
 gpuzi.testing.KeyPress: struct
   key: testing.Key
-  stroke: ?testing.Stroke
+  stroke: ?Stroke
   text: testing.KeyText
 
 gpuzi.testing.KeyText: struct
@@ -1508,43 +1563,6 @@ gpuzi.testing.Asked: struct
   start: u32
   end: u32
   value: f32
-
-gpuzi.testing.Stroke: struct
-  symbol: testing.Symbol
-  modifiers: Modifiers
-  ParseError = error{NoKey,RepeatedModifier,UnknownKey}
-  fn parse([]const u8) error{NoKey,RepeatedModifier,UnknownKey}!testing.Stroke
-  fn key_name([]const u8) []const u8
-
-gpuzi.testing.Symbol: enum
-  .backspace
-  .tab
-  .enter
-  .escape
-  .home
-  .left
-  .up
-  .right
-  .down
-  .page_up
-  .page_down
-  .end
-  .insert
-  .menu
-  .f1
-  .f2
-  .f3
-  .f4
-  .f5
-  .f6
-  .f7
-  .f8
-  .f9
-  .f10
-  .f11
-  .f12
-  .delete
-  fn of(u21) testing.Symbol
 
 gpuzi.testing.Primitive: struct
   bounds: [4]f32
@@ -1860,6 +1878,7 @@ gpuzi.Ui.Options: struct
   drawings: DrawingLimits
   sources: low.Sources.Options
   shortcuts: []const Shortcut
+  shortcuts_max: u32
   hides_pointer: bool
   on_refusal: *const fn (FrameRefusal) void
   windows: u8
@@ -1951,6 +1970,15 @@ gpuzi.IconFinder.Options: struct
   bases: ?[]const []const u8
   directories_max: u32
   index_bytes_max: u32
+
+gpuzi.WrongShortcut.Why: enum
+  .no_action
+  .unknown_action
+  .too_many_keys
+  .no_key
+  .unknown_key
+  .repeated_modifier
+  .repeated
 
 gpuzi.Pointed.What: enum
   .press

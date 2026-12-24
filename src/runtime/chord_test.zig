@@ -137,3 +137,73 @@ test "chords: a press of the mouse and losing the window forget the first key" {
     try case.run(&.{ key("ctrl+k"), .focus_lost }, 2_000);
     try case.expect(.{ 0, 0, 0 }, 0);
 }
+
+/// Changes its own keys, and shows the ones that it has.
+const Settings = struct {
+    state: struct { refused: u32 = 0 } = .{},
+
+    pub fn act(settings: *Settings, context: *core.Context(Settings), action: Action) void {
+        var room: [4]core.Shortcut = undefined;
+        const text = if (action == .save) "f2 comment\nctrl+s -" else "f2 save";
+        const read = core.read_shortcuts(Action, text, usual, &room) catch unreachable;
+        context.set_shortcuts(read.list) catch {
+            settings.state.refused += 1;
+        };
+    }
+
+    pub fn describe(
+        _: *const Settings,
+        context: *const core.Context(Settings),
+        builder: *core.Builder,
+    ) !void {
+        try builder.leaf(.{
+            .key = context.shortcuts().len,
+            .style = .{ .grow = 1 },
+            .keys = &.{ .answers = context.answers(Action, &.{ .save, .comment }, .act) },
+        });
+    }
+};
+
+const usual = core.shortcuts(Action, .{ .{ "ctrl+s", .save }, .{ "ctrl+w", .close } });
+
+test "shortcuts: an app changes them while it runs, also in the menus" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Settings, 1)},
+        .limits = .{ .nodes = 16, .glyphs = 16 },
+        .fonts = null,
+        .shortcuts = usual,
+        .shortcuts_max = 2,
+        .sources = .{ .desktop = .{ .name = "Settings" }, .is_scripted = true },
+    });
+    defer ui.deinit(allocator);
+    const settings = try ui.store.create(Settings, .{});
+    ui.show(settings);
+    ui.set_menus(.{ .bar = &.{.{ .title = "File", .items = &.{.of("Save", Action.save)} }} });
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+
+    try app.run(ui.view(), &.{.{ .time_ns = 20_000_000 }});
+    try expect_equal(2, app.menus.?.shortcuts.len);
+    try expect_equal(core.stroke("ctrl+s"), app.menus.?.shortcuts[0].stroke);
+
+    try app.run(ui.view(), &.{
+        .{ .time_ns = 40_000_000, .event = .{ .input = .focus_gained } },
+        .{ .time_ns = 50_000_000, .event = .{ .input = key("ctrl+s") } },
+        .{ .time_ns = 60_000_000 },
+    });
+    try expect_equal(core.stroke("f2"), app.menus.?.shortcuts[0].stroke);
+    try expect_equal(core.stroke("f2"), ui.store.shortcuts[0].stroke);
+    try expect_equal(2, ui.store.shortcuts.len);
+
+    // These are three, and there is room for two: what there was goes on.
+    try app.run(ui.view(), &.{
+        .{ .time_ns = 70_000_000, .event = .{ .input = .focus_gained } },
+        .{ .time_ns = 80_000_000, .event = .{ .input = key("ctrl+s") } },
+        .{ .time_ns = 85_000_000, .event = .{ .input = .{ .key_released = @fromBackingInt(31) } } },
+        .{ .time_ns = 90_000_000, .event = .{ .input = key("f2") } },
+        .{ .time_ns = 100_000_000 },
+    });
+    try expect_equal(1, ui.store.read(settings).?.state.refused);
+    try expect_equal(2, ui.store.shortcuts.len);
+}
