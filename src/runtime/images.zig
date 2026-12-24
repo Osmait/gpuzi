@@ -340,7 +340,8 @@ pub const Images = struct {
         const room = images.room[0..room_size];
         photo.decode(bytes, &header, room, pixels, reduction) catch |failure|
             return known(failure);
-        png.premultiply(pixels);
+        // A JPEG says nothing of being clear.
+        if (header.kind != .jpeg) png.premultiply(pixels);
         return images.keep_pixels(slot, reduction.of(header.width), reduction.of(header.height));
     }
 

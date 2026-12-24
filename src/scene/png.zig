@@ -329,6 +329,28 @@ fn divide(pixels: []const u8, out: []u8) void {
 pub fn premultiply(pixels: []u8) void {
     assert(pixels.len % 4 == 0);
     var at: usize = 0;
+    while (at < pixels.len) {
+        const run = pixels[at..@min(at + opaque_run.len, pixels.len)];
+        at += run.len;
+        // Most pictures are opaque nearly everywhere, and what is opaque stays as it is.
+        if (!is_opaque(run)) premultiply_run(run);
+    }
+}
+
+/// The alphas of sixteen opaque pixels.
+const opaque_run: [64]u8 = @bitCast(@as([16][4]u8, @splat(.{ 0, 0, 0, 255 })));
+
+/// False for the last ones of a picture when they are fewer than a run.
+fn is_opaque(run: []const u8) bool {
+    if (run.len < opaque_run.len) return false;
+    const Run = @Vector(opaque_run.len, u8);
+    const alphas: Run = opaque_run;
+    const bytes: Run = run[0..opaque_run.len].*;
+    return @reduce(.And, bytes & alphas == alphas);
+}
+
+fn premultiply_run(pixels: []u8) void {
+    var at: usize = 0;
     while (at < pixels.len) : (at += 4) {
         const alpha: u32 = pixels[at + 3];
         for (pixels[at..][0..3]) |*channel| {
@@ -527,6 +549,24 @@ test "png: colors are multiplied by their alpha, rounded" {
     var pixels = [_]u8{ 255, 128, 0, 128, 10, 20, 30, 0, 9, 8, 7, 255 };
     premultiply(&pixels);
     try std.testing.expectEqualSlices(u8, &.{ 128, 64, 0, 128, 0, 0, 0, 0, 9, 8, 7, 255 }, &pixels);
+}
+
+test "png: runs of opaque pixels are passed over, and no other pixel is" {
+    var prng: std.Random.DefaultPrng = .init(3);
+    const random = prng.random();
+    var pixels: [4 * 50]u8 = undefined;
+    // Every size, with one pixel that is not opaque in each place, or none.
+    for (0..pixels.len / 4 + 1) |count| for (0..count + 1) |clear| {
+        const some = pixels[0 .. count * 4];
+        random.bytes(some);
+        for (0..count) |index| {
+            some[index * 4 + 3] = if (index == clear) random.int(u7) else 255;
+        }
+        var expected = pixels;
+        premultiply_run(expected[0..some.len]);
+        premultiply(some);
+        try std.testing.expectEqualSlices(u8, expected[0..some.len], some);
+    };
 }
 
 test "png: what is encoded is read again, and is the same where it is not clear" {
