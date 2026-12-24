@@ -252,6 +252,9 @@ pub const Place = struct {
     /// Somebody only counted since then, and the place is another one. What was painted is still in
     /// the one before.
     is_counted: bool = false,
+    /// Something inside of it floats, so it is painted after everything else, and the shapes of
+    /// this view are not all that it shows.
+    holds_float: bool = false,
 
     /// Whether what is painted from here is the same as from there, shape by shape, as long as
     /// nothing inside changed. Where its shapes start in the list does not matter (`shift`). What

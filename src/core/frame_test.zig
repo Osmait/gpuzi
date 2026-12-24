@@ -357,6 +357,82 @@ test "frame: what is taken may start in another place of the list of shapes" {
     try expect_colors(&frame, &.{ red, blue, blue });
 }
 
+test "frame: while something floats, what is outside of it is taken from the frame before" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    const menu: Element = .{
+        .view = view_of(3),
+        .floats = true,
+        .style = .{ .position = .absolute },
+    };
+    // One view that holds a float and one that does not.
+    const views = [_]Element{ .{ .view = view_of(1) }, .{ .view = view_of(2) } };
+    content.views[0] = &(.{Element{}} ++ views);
+    content.views[1] = &.{ .{}, box(10, 10, red) };
+    content.views[2] = &.{ .{}, box(10, 10, blue), menu };
+    content.views[3] = &.{ .{}, box(5, 5, red) };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(1, frame.floats_in_scene().len);
+
+    // The window is put together again, with one box more. The view with the float is painted, or
+    // the float would be lost.
+    content.views[0] = &(.{Element{}} ++ views ++ .{box(10, 10, blue)});
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(.everything, frame.painted);
+    try testing.expectEqual(1, frame.taken_count);
+    try testing.expectEqual(1, frame.floats_in_scene().len);
+    try expect_colors(&frame, &.{ red, blue, blue, red });
+
+    // In the frame after it closes too.
+    content.views[2] = &.{ .{}, box(10, 10, blue) };
+    frame.mark(view_of(2));
+    try show(&frame, &content);
+    try testing.expectEqual(.everything, frame.painted);
+    try testing.expectEqual(1, frame.taken_count);
+    try expect_colors(&frame, &.{ red, blue, blue });
+
+    // And now nothing floats, so the other one is taken as well.
+    content.views[0] = &(.{Element{}} ++ views);
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(2, frame.taken_count);
+    try expect_colors(&frame, &.{ red, blue });
+}
+
+test "frame: a view with something that had no room to float is not taken when there is room" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var menus: [5]Element = undefined;
+    for (&menus, 2..) |*menu, index| {
+        menu.* = .{
+            .view = view_of(@intCast(index)),
+            .floats = true,
+            .style = .{ .position = .absolute },
+        };
+        content.views[index] = &.{box(5, 5, red)};
+    }
+    // The last one is inside of a view that does not change.
+    content.views[6] = &.{box(5, 5, blue)};
+    content.views[1] = &.{ .{}, menus[4] };
+    const last: Element = .{ .view = view_of(1) };
+    content.views[0] = &.{ .{}, menus[0], menus[1], menus[2], menus[3], last };
+    frame.set_root(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(4, frame.floats_in_scene().len);
+    // It is in its place, before all that float.
+    try expect_colors(&frame, &.{ blue, red, red, red, red });
+
+    content.views[0] = &.{ .{}, menus[0], menus[1], menus[2], last };
+    frame.mark(view_of(0));
+    try show(&frame, &content);
+    try testing.expectEqual(4, frame.floats_in_scene().len);
+    try expect_colors(&frame, &.{ red, red, red, blue });
+}
+
 fn expect_colors(frame: *const Frame, colors: []const scene.Color) !void {
     try testing.expectEqual(colors.len, frame.scene.items().len);
     for (colors, frame.scene.items()) |color, shape| try testing.expectEqual(color, shape.color);

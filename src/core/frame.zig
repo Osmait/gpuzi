@@ -796,10 +796,10 @@ pub const Frame = struct {
         return null;
     }
 
-    /// Null when it is not complete, or something floated in it: what floats is after everything
-    /// else, and not inside of the views around it.
+    /// Null when it is not complete. What floated in it is after everything else, so the rest has
+    /// the places that it would have without it (`Place.holds_float`).
     fn last_painted(frame: *const Frame) ?paint.Painter.Last {
-        if (!frame.is_composed or frame.float_count > 0) return null;
+        if (!frame.is_composed) return null;
         return .{
             .primitives = frame.scene.items(),
             .areas = frame.areas[0..frame.area_count],

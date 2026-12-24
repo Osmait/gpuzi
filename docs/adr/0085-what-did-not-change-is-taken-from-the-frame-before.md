@@ -14,7 +14,9 @@ Closes: nothing.
 3. **Its shapes may start in another place of their list.** Each view remembers when what is inside of it was
    really painted (`Place.since`), and how many places all of that moved since then (`Place.shift`), so the
    places inside stay right without going through them.
-4. **Nothing is taken from a frame where something floated,** because what floats is after everything else.
+4. **A view that holds something that floats is not taken, nor the ones around it.** What floats is after
+   everything else, so it would be lost. The rest has the same places as if nothing floated, and is taken. What
+   is inside of a float is always painted again.
 
 ## Why
 

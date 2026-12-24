@@ -288,12 +288,13 @@ pub const Painter = struct {
                 if (slot == start) return null;
                 cursor = view.place.back;
                 slot = tree.nodes.items(.owner)[view.mount];
+                if (view.place.holds_float) tree.views[slot].place.holds_float = true;
                 continue;
             }
             if (painter.skip_unseen(tree, view, &cursor)) continue;
             const shape = cursor.shape(tree).*;
             cursor.advance(tree);
-            if (painter.put_aside(tree, view.place, shape)) continue;
+            if (painter.put_aside(tree, view, shape)) continue;
             if (painter.add(tree, view.place, shape)) |refused| {
                 return .{ .view = view.handle, .cause = .{ .full = refused } };
             }
@@ -313,8 +314,11 @@ pub const Painter = struct {
 
     /// A view that floats waits until the rest is composed. False when the shape does not mount
     /// one, or there is no room to put it aside.
-    fn put_aside(painter: *Painter, tree: *const Tree, outer: Place, shape: Shape) bool {
+    fn put_aside(painter: *Painter, tree: *const Tree, view: *View, shape: Shape) bool {
         if (!tree.floats(shape.node)) return false;
+        const outer = &view.place;
+        // Also when there is no room, because in the next frame there may be.
+        if (painter.areas != null) outer.holds_float = true;
         if (painter.float_count == floats_max) return false;
         painter.floats[painter.float_count] = .{
             .slot = tree.nodes.items(.mounted)[shape.node],
@@ -406,6 +410,7 @@ pub const Painter = struct {
             return false;
         }
         place.is_counted = false;
+        place.holds_float = false;
         place.shift = 0;
         place.shift_last = 0;
         place.whole = painter.whole;
@@ -418,6 +423,8 @@ pub const Painter = struct {
         place.since_last = if (was_there) was.since else 0;
         if (was_there) place.shift_last = outer.shift_last + was.shift;
         if (!was_there or was.is_counted) return false;
+        // What floats has to be put aside again.
+        if (was.holds_float) return false;
         if (inner.touched == painter.whole or !place.is_like(&was)) return false;
         // With more shapes before it, it may not fit any more. Then painting it says so.
         const target = painter.target;
