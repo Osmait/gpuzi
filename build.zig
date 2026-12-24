@@ -28,6 +28,9 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const gpuzi = create_public_module(b, target, optimize);
+    // What follows is for whoever works on gpuzi. An app that depends on it can use none of that,
+    // and would wait for it each time that one of its options changes.
+    if (b.dep_prefix.len > 0) return;
     const examples = add_examples(b, gpuzi, target, optimize);
     if (is_macos(target)) add_mac_app(b, gpuzi, target, optimize);
 
