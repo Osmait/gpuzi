@@ -511,6 +511,8 @@ const Tree = struct {
     directory: std.testing.TmpDir,
     path: Path = undefined,
     length: u32 = 0,
+    /// What `found` gives back is in here, until it is called again.
+    last: Path = undefined,
 
     fn init() !Tree {
         var tree: Tree = .{ .directory = std.testing.tmpDir(.{}) };
@@ -531,14 +533,13 @@ const Tree = struct {
 
     /// The path that was found, after the base.
     fn found(
-        tree: *const Tree,
+        tree: *Tree,
         finder: *const IconFinder,
         name: []const u8,
         size: u32,
         scale: u32,
     ) ?[]const u8 {
-        var path: Path = undefined;
-        const whole = finder.find(name, size, scale, &path) orelse return null;
+        const whole = finder.find(name, size, scale, &tree.last) orelse return null;
         assert(std.mem.startsWith(u8, whole, tree.base()));
         return whole[tree.length..];
     }
