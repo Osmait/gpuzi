@@ -313,20 +313,41 @@ pub const Editor = struct {
 
     /// The start of the word before, past spaces and signs.
     fn word_before(editor: *const Editor, offset: u32) u32 {
-        var line = editor.line_before(offset);
+        var search: SearchBefore = .{ .bytes = editor.bytes(), .end = offset };
+        return search.find();
+    }
+};
+
+/// Looks for the word before a place, one line after the other towards the start.
+const SearchBefore = struct {
+    bytes: []const u8,
+    /// What starts from here on is not looked for.
+    end: u32,
+    /// How many words and what is between them were read, for tests.
+    looked_count: u32 = 0,
+
+    fn find(search: *SearchBefore) u32 {
+        var line = places.line_before(search.bytes, search.end);
         while (true) {
-            var before: ?u32 = null;
-            var words: text.Words = .init(editor.bytes()[line..]);
-            while (words.next()) |word| {
-                const start = line + word.offset;
-                if (start >= offset) break;
-                if (is_word(editor.room[start .. start + word.size])) before = start;
-            }
-            if (before) |found| return places.boundary_to(editor.bytes(), found);
+            if (search.last_of(line)) |found| return places.boundary_to(search.bytes, found);
             if (line == 0) return 0;
-            // Only spaces and signs up to here.
-            line = editor.line_before(line);
+            // Only spaces and signs from here on, so they are not read again.
+            search.end = line;
+            line = places.line_before(search.bytes, line);
         }
+    }
+
+    /// The start of the last word between the start of a line and the end.
+    fn last_of(search: *SearchBefore, line: u32) ?u32 {
+        var last: ?u32 = null;
+        var words: text.Words = .init(search.bytes[line..]);
+        while (words.next()) |word| {
+            search.looked_count += 1;
+            const start = line + word.offset;
+            if (start >= search.end) break;
+            if (is_word(search.bytes[start..][0..word.size])) last = start;
+        }
+        return last;
     }
 };
 
@@ -636,6 +657,30 @@ fn undo_all(editor: *Editor, seen: *const Seen) !void {
     for (0..count) |_| try testing.expect(editor.redo());
     try testing.expect(!editor.redo());
     try testing.expectEqualStrings(seen.at(seen.count - 1), editor.bytes());
+}
+
+test "editor: looking for the word before reads nothing again, however many lines have none" {
+    const room = try testing.allocator.alloc(u8, 64 << 10);
+    defer testing.allocator.free(room);
+    // Each one with how many pieces it has: a line break is one, and so is each sign.
+    for ([_]struct { line: []const u8, pieces: u32 }{
+        .{ .line = "\n", .pieces = 1 },
+        .{ .line = "- - -\n", .pieces = 6 },
+        .{ .line = "---------------\n", .pieces = 16 },
+    }) |each| for ([_]usize{ 1 << 10, room.len }) |room_size| {
+        // A short one first, so that reading again fails here and not after minutes.
+        const first = "word";
+        @memcpy(room[0..first.len], first);
+        const count = (room_size - first.len) / each.line.len;
+        for (0..count) |index| {
+            @memcpy(room[first.len + index * each.line.len ..][0..each.line.len], each.line);
+        }
+        const size: u32 = @intCast(first.len + count * each.line.len);
+        var search: SearchBefore = .{ .bytes = room[0..size], .end = size };
+        try testing.expectEqual(0, search.find());
+        // Each line sees where the one after it starts.
+        try testing.expect(search.looked_count <= count * (each.pieces + 1) + 1);
+    };
 }
 
 test "editor: undoing goes word by word, and redoing too" {
