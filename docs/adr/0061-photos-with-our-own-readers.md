@@ -33,7 +33,7 @@ Closes: nothing.
 
 ## How it is known to be right
 
-- `tests/photos` has 29 small files of our own, and next to each one what another program read in it:
+- `tests/photos` has 30 small files of our own, and next to each one what another program read in it:
   libjpeg-turbo, libwebp or ImageMagick. What has no loss has to be the same. The colors of a WebP may be 2
   apart of 255, because its format does not say how to round, and those of a JPEG 3.
 - Before that, 483 JPEG files, 873 WebP files and 54 that move were compared in the same way, once. They were

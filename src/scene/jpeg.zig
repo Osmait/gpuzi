@@ -219,9 +219,12 @@ fn color_of(header: *const Header, has_jfif: bool, adobe: ?u8) Color {
     };
     return switch (header.count) {
         1 => .gray,
-        3 => if (adobe) |said|
+        // A JFIF is never of red, green and blue, also when a later program added who it is.
+        3 => if (has_jfif)
+            .ycc
+        else if (adobe) |said|
             (if (said == 0) .rgb else .ycc)
-        else if (!has_jfif and std.mem.eql(u8, &ids, "RGB"))
+        else if (std.mem.eql(u8, &ids, "RGB"))
             .rgb
         else
             .ycc,
