@@ -15,6 +15,7 @@ const PlainText = @import("plain_text.zig").PlainText;
 const Reveals = @import("frame.zig").Reveals;
 const reveals_max = @import("frame.zig").reveals_max;
 const Source = @import("element.zig").Source;
+const Stays = @import("measured.zig").Stays;
 const Typed = @import("keys.zig").Typed;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
@@ -355,6 +356,9 @@ const Chat = struct {
     justify: layout.Justify = .start,
     /// A mistake, when it is less than zero.
     margin: f32 = 0,
+    stays: Stays = .at_its_end,
+    /// Of every row. Null when each one has its own.
+    height: ?f32 = null,
 
     fn describe(
         context: *anyopaque,
@@ -370,7 +374,7 @@ const Chat = struct {
             .count = chat.count,
             .least_height = 10,
             .numbered_from = chat.first,
-            .stays = .at_its_end,
+            .stays = chat.stays,
         });
         for (rows.first..rows.end) |index| {
             const number = chat.first + @as(i64, @intCast(index));
@@ -378,7 +382,7 @@ const Chat = struct {
             try builder.leaf(.{
                 .key = @intCast(1_000 + number),
                 .style = .{
-                    .height = .{ .points = tens * 10 },
+                    .height = .{ .points = chat.height orelse tens * 10 },
                     .margin = .{ .top = chat.margin },
                 },
                 .fill = color_of(@intCast(1_000 + number)),
@@ -573,6 +577,82 @@ test "scroll: a row that is asked for before the rows came is shown" {
     chat.frame.mark(view);
     try chat.show();
     // Of 10, and the end of the chat is far from it.
+    const top = chat.place_of(200).?;
+    try expect(top >= 0 and top + 10 <= 100);
+}
+
+test "scroll: a row that is asked for in the turn that changes the rows is one of the new ones" {
+    const Change = enum { none, older, fewer, taller, last_ones };
+    for (std.enums.values(Change)) |change| for ([_]f32{ 0, 1_000 }) |distance| {
+        for ([_]u32{ 0, 3, 10, 38, 44, 49, 60, 90, 120 }) |row| {
+            var places: [2]f32 = undefined;
+            for (&places, [_]bool{ true, false }) |*place, has_frame_between| {
+                var window: Window = try .init(0);
+                defer window.deinit();
+                var chat: Chat = .{
+                    .frame = window.frame,
+                    .count = 100,
+                    .stays = .at_its_start,
+                    .height = 25,
+                };
+                defer window.frame = chat.frame;
+                try chat.show();
+                chat.frame.scroll(50, 50, .{ .y = distance });
+                try chat.show();
+                switch (change) {
+                    .none => {},
+                    .older => {
+                        chat.first -= 50;
+                        chat.count += 50;
+                    },
+                    .fewer => {
+                        chat.first += 30;
+                        chat.count -= 30;
+                    },
+                    .taller => chat.height = 60,
+                    .last_ones => chat.count = 5,
+                }
+                chat.frame.mark(view);
+                if (has_frame_between) try chat.show();
+                chat.frame.reveal_row(.{
+                    .list = .{ .view = view, .key = list_key },
+                    .row = row,
+                });
+                const number = chat.first + @min(row, chat.count - 1);
+                if (!has_frame_between) {
+                    // Nobody sees the list somewhere else before.
+                    const built = chat.frame.build(.{
+                        .context = &chat,
+                        .describe = &Chat.describe,
+                    });
+                    chat.frame.submit(built.prepared);
+                    _ = chat.frame.present(built.prepared);
+                    place.* = chat.place_of(number) orelse return error.AskedRowUnseen;
+                }
+                try chat.show();
+                const last = chat.place_of(number) orelse return error.AskedRowUnseen;
+                if (!has_frame_between) try expect_equal(place.*, last);
+                place.* = last;
+                // Past the end there is nothing to bring, unless the last one is far.
+                if (row < chat.count)
+                    try expect(last >= 0 and last + chat.height.? <= 100);
+            }
+            try expect_equal(places[0], places[1]);
+        }
+    };
+}
+
+test "scroll: a row that is asked for in the turn that opens the list is shown" {
+    var window: Window = try .init(0);
+    defer window.deinit();
+    var chat: Chat = .{ .frame = window.frame, .count = 500 };
+    defer window.frame = chat.frame;
+    chat.frame.reveal_row(.{
+        .list = .{ .view = view, .key = list_key },
+        .row = 200,
+        .is_of_new_rows = true,
+    });
+    try chat.show();
     const top = chat.place_of(200).?;
     try expect(top >= 0 and top + 10 <= 100);
 }

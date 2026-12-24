@@ -79,6 +79,7 @@ pub const RowsSystem = struct {
         "few_rows_are_described",
         "bar_follows",
         "opens_where_it_was_left",
+        "asked_row_is_one_of_the_new_ones",
     };
     pub const Event = union(enum) {
         wheel: i32,
@@ -114,6 +115,7 @@ pub const RowsSystem = struct {
         dragged_far,
         revealed_here,
         revealed_far,
+        revealed_among_new_rows,
         stayed_at_the_end,
         older_above,
         grew_above,
@@ -145,6 +147,8 @@ pub const RowsSystem = struct {
     held: ?struct { number: i64, distance: f64, part: ?f64 } = null,
     is_at_end: bool = true,
     aim: ?Aim = null,
+    /// A row that was asked for since the rows changed, by its index in what the app has now.
+    wish: ?u32 = null,
     /// The list came back and was not shown with rows yet, so where it was left still counts.
     is_opening: bool = false,
     /// The frame had to guess, so only it knows where this is.
@@ -444,8 +448,15 @@ pub const RowsSystem = struct {
 
     fn reveal(system: *RowsSystem, row: u32) void {
         const laid = &system.laid;
-        if (!system.has_shown or row >= laid.count) return;
+        const count = if (system.has_changed) system.chat.count else laid.count;
+        if (!system.has_shown or row >= count) return;
+        const is_waiting = system.frame.tree.marked_count > 0;
         system.frame.reveal_row(.{ .list = .{ .view = view, .key = list_key }, .row = row });
+        if (is_waiting) {
+            system.wish = row;
+            if (system.has_changed) system.note(.revealed_among_new_rows);
+            return;
+        }
         const block = system.described;
         const number = laid.numbered_from + row;
         if (row < block.first or row >= block.end) {
@@ -486,6 +497,7 @@ pub const RowsSystem = struct {
         const offset = system.tops[@intCast(row)] + place.hidden;
         if (@abs(offset - system.offset) > 0.6) return error.PlaceElsewhere;
         chat.is_away = true;
+        system.wish = null;
         system.edit();
         try system.build();
         if (system.frame.row_place(id) != null) return error.PlaceOfNothing;
@@ -609,6 +621,7 @@ pub const RowsSystem = struct {
         if (times > 1) system.note(.described_again);
         if (times > 2) return error.DescribedTooOften;
         try system.check();
+        try system.check_wish();
         system.has_shown = true;
         system.has_changed = false;
         system.is_guess = false;
@@ -638,8 +651,48 @@ pub const RowsSystem = struct {
         return error.NeverRests;
     }
 
-    /// Where everything should be now.
+    /// Where everything should be now, with the row that was asked for in sight.
     fn lay_out(system: *RowsSystem) void {
+        system.lay_out_rows();
+        const row = system.wished() orelse return;
+        const is_dragged = if (system.aim) |aim| aim == .part else false;
+        system.aim = null;
+        system.is_opening = false;
+        if (is_dragged) system.is_guess = true;
+        // `check_wish` looks at it when nobody knows where the list was.
+        if (system.is_guess) {
+            system.guess_goes = 0;
+            system.is_at_end = false;
+            return;
+        }
+        const before = system.offset;
+        const seen = system.laid.seen;
+        system.offset = @max(before, system.bottom_of(row) - seen);
+        system.offset = @min(system.offset, system.tops[row]);
+        if (system.offset != before) system.is_at_end = false;
+    }
+
+    /// Null while there are no rows. It waits for them.
+    fn wished(system: *const RowsSystem) ?u32 {
+        const row = system.wish orelse return null;
+        return if (system.laid.count == 0) null else @min(row, system.laid.count - 1);
+    }
+
+    /// The row that was asked for is whole, or its start is what is seen.
+    fn check_wish(system: *RowsSystem) !void {
+        const row = system.wished() orelse return;
+        system.wish = null;
+        const seen = system.laid.seen;
+        if (seen < 1) return;
+        // Painted on whole pixels, and half a unit from the end is at the end.
+        const doubt = 1.1;
+        const top = system.tops[row] - system.offset;
+        const bottom = system.bottom_of(row) - system.offset;
+        const is_whole = top >= -doubt and bottom <= seen + doubt;
+        if (!is_whole and @abs(top) > doubt) return error.AskedRowUnseen;
+    }
+
+    fn lay_out_rows(system: *RowsSystem) void {
         const chat = &system.chat;
         const laid = &system.laid;
         const before = laid.numbered_from;

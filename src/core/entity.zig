@@ -1186,8 +1186,15 @@ pub const Store = struct {
         return store.row_move;
     }
 
+    /// All of them, once. Before `take_dirty`, or nobody knows which rows they are about.
     pub fn take_reveals(store: *Store) Reveals {
-        return store.reveals.take();
+        var taken = store.reveals.take();
+        for (taken.all[0..taken.count]) |*wish| {
+            const view = wish.list.view;
+            const bit = @as(u64, 1) << @intCast(view.index % 64);
+            wish.is_of_new_rows = store.dirty[view.index / 64] & bit != 0;
+        }
+        return taken;
     }
 
     /// The type that had no room for one more entity, once.

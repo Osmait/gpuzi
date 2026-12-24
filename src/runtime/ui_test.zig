@@ -1016,6 +1016,64 @@ fn expect_offsets(ui: *Ui, two: core.Entity(Two), wanted: [2]f64) !void {
     }
 }
 
+/// A chat that loads older messages and goes to one of them, all in one function.
+const History = struct {
+    const Context = core.Context(History);
+    const list_key = 1;
+    const height = 25;
+
+    state: struct { first: i64 = 0, count: u32 = 100, row: u32 },
+
+    pub fn go(history: *History, context: *Context) void {
+        // In any order: what counts is what there is when the function ends.
+        context.reveal_row(list_key, history.state.row);
+        history.state.first -= 50;
+        history.state.count += 50;
+        context.notify();
+    }
+
+    pub fn describe(history: *const History, _: *const Context, builder: *core.Builder) !void {
+        const state = &history.state;
+        const rows = try builder.open_measured_rows(.{
+            .key = list_key,
+            .style = .{ .height = .{ .points = 100 } },
+            .scroll = &.{},
+        }, .{ .count = state.count, .least_height = height, .numbered_from = state.first });
+        for (rows.first..rows.end) |_| {
+            try builder.leaf(.{ .style = .{ .height = .{ .points = height } } });
+        }
+        builder.close();
+    }
+};
+
+test "ui: a function loads older rows and shows the one that it asks for" {
+    const allocator = std.testing.allocator;
+    // The first row that is seen after it, among the ones that there are then.
+    for ([_][2]u32{ .{ 0, 0 }, .{ 10, 10 }, .{ 49, 49 }, .{ 109, 107 }, .{ 120, 117 } }) |case| {
+        var app: HeadlessApp = try .init(allocator, .{ .size = .{ .width = 200, .height = 100 } });
+        defer app.deinit(allocator);
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(History, 1)},
+            .limits = .{ .nodes = 64, .keys = 8, .scrolls = 1 },
+            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        });
+        defer ui.deinit(allocator);
+        const history = try ui.store.create(History, .{ .state = .{ .row = case[0] } });
+        ui.show(history);
+        const id: core.ElementId = .{ .view = history.handle, .key = History.list_key };
+        // Also before the list is there.
+        ui.store.reveal_row(history, History.list_key, 60);
+        _ = try ui.store.timers.after(history.on(.go), 50);
+        const ms = std.time.ns_per_ms;
+        try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 }, .{ .time_ns = 3 } });
+        try expect_equal(57, ui.frame_of(.main).row_place(id).?.number);
+        try app.run(ui.view(), &.{ .{ .time_ns = 60 * ms }, .{ .time_ns = 80 * ms } });
+        const place = ui.frame_of(.main).row_place(id).?;
+        try expect_equal(@as(i64, case[1]) - 50, place.number);
+        try expect_equal(0, place.hidden);
+    }
+}
+
 /// Opens the second window, and may try again each time that it hears that there is none.
 const Door = struct {
     const Context = core.Context(Door);

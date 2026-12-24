@@ -74,6 +74,7 @@ pub fn show_last(_: *Files, context: *Context) void {
 ```
 
 Up to eight lists can be asked in the same function. The last row asked of a list is the one that counts.
+If that function also changes the rows, the number is the one that the row has in the new list.
 
 ## Rows of any height
 

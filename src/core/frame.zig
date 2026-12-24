@@ -224,6 +224,9 @@ pub const Reveal = struct {
     row: u32 = 0,
     offset: ?[2]f64 = null,
     is_whole: bool = false,
+    /// What shows the list changed in the same turn, so `row` is one of those that it has now.
+    /// `Store.take_reveals` says it, because the frame hears of the change after the wish.
+    is_of_new_rows: bool = false,
 };
 
 /// What somebody asked to see, once for each list.
@@ -682,6 +685,9 @@ pub const Frame = struct {
             }
             if (entry.scroll.rows) |rows| down = entry.extent_of(rows, down.viewport);
             var moves = entry.settle(down, across, frame.pixels_per_unit);
+            if (frame.show_wished(entry)) {
+                moves = entry.settle(down, across, frame.pixels_per_unit) or moves;
+            }
             if (frame.hold_rows(entry)) moves = true;
             if (moves) frame.add_repaint(tree.nodes.items(.owner)[entry.node]);
             if (is_laid_out and entry.is_endless() and !frame.has_limit(entry)) {
@@ -711,6 +717,18 @@ pub const Frame = struct {
             // If it is not here by now, it does not exist.
             if (tree.scrolls.find(wish.list) != null) frame.reveal_row(wish);
         }
+    }
+
+    /// The row that was asked for before this description, which is here now. True when the list
+    /// moved.
+    fn show_wished(frame: *const Frame, entry: *ScrollEntry) bool {
+        const rows = entry.scroll.rows orelse return false;
+        if (rows.own == null or entry.measured.aim != null) return false;
+        const wished = entry.measured.wished(rows.count) orelse return false;
+        entry.measured.wish = null;
+        const row = frame.block_of(entry, rows).row_at(wished) orelse return false;
+        const top = entry.measured.block_top;
+        return entry.down.reveal(top + row.top, top + row.bottom);
     }
 
     /// True when the bar of a list has to be painted again.
@@ -1497,7 +1515,8 @@ pub const Frame = struct {
     }
 
     /// Scrolls a list as little as possible to show one of its rows, now or in the first frame that
-    /// has the list.
+    /// has the list. When the list is about to be described again, `row` is one of those that it
+    /// will have then.
     pub fn reveal_row(frame: *Frame, wish: Reveal) void {
         if (wish.is_whole) {
             // It may come or change its size in this same turn, so it waits for the next layout.
@@ -1506,12 +1525,24 @@ pub const Frame = struct {
             frame.has_changed = true;
             return;
         }
-        const entry = frame.tree.scrolls.find(wish.list) orelse return frame.reveals.add(wish);
+        const entry = frame.tree.scrolls.find(wish.list) orelse {
+            // It waits for the list, and then these are its rows.
+            var waiting = wish;
+            waiting.is_of_new_rows = false;
+            return frame.reveals.add(waiting);
+        };
         if (wish.offset) |offset| return frame.scroll_to(entry, offset);
         const rows = entry.scroll.rows orelse return;
         if (rows.own) |own| {
-            // They may come in the same turn, after this.
-            if (rows.count == 0) return frame.reveals.add(wish);
+            const slot = frame.tree.find(wish.list.view).?;
+            const is_marked = frame.tree.views[slot].is_marked;
+            // They may come in the same turn, after this. And if they are about to be described,
+            // it is one of those, which may have other numbers and other heights.
+            if (rows.count == 0 or is_marked or wish.is_of_new_rows) {
+                entry.measured.wish = wish.row;
+                if (is_marked) frame.has_changed = true;
+                return;
+            }
             const block = frame.block_of(entry, rows);
             const row = block.row_at(wish.row) orelse {
                 const number = own.numbered_from + wish.row;

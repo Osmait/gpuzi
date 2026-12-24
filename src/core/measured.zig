@@ -195,6 +195,9 @@ pub const Measured = struct {
     /// Null while it has no rows.
     anchor: ?Anchor = null,
     aim: ?Aim = null,
+    /// A row that is to be seen, among the ones that the next description says. Only then does
+    /// anybody know its number.
+    wish: ?u32 = null,
     /// A list that nobody has seen yet is there, for the ones that open at their end.
     is_at_end: bool = true,
     has_opened: bool = false,
@@ -217,12 +220,35 @@ pub const Measured = struct {
         tallest: f32,
         padding_top: f32,
     ) Chosen {
+        const here = measured.choose_for(measured.aim, asked, offset, tallest, padding_top);
+        const row = measured.wished(asked.count) orelse return here;
+        // It is measured where it is, and the list moves as little as possible.
+        if (row >= here.first and row < here.end) return here;
+        const number = asked.numbered_from + row;
+        const aim: Aim = if (row < here.first) .{ .first = number } else .{ .last = number };
+        return measured.choose_for(aim, asked, offset, tallest, padding_top);
+    }
+
+    /// The last row, if there are not so many. Null while there are none.
+    pub fn wished(measured: *const Measured, count: u32) ?u32 {
+        const row = measured.wish orelse return null;
+        return if (count == 0) null else @min(row, count - 1);
+    }
+
+    fn choose_for(
+        measured: *const Measured,
+        aim_first: ?Aim,
+        asked: Asked,
+        offset: f64,
+        tallest: f32,
+        padding_top: f32,
+    ) Chosen {
         assert(asked.least_height > 0);
         var own: Own = .{
             .numbered_from = asked.numbered_from,
             .stays = asked.stays,
             .anchor = measured.anchor,
-            .aim = measured.aim,
+            .aim = aim_first,
             .opens_at = asked.opens_at,
         };
         if (asked.count == 0) {
@@ -238,10 +264,16 @@ pub const Measured = struct {
         own.anchor = anchor;
         const is_gone = anchor.number -| asked.numbered_from >= asked.count;
         if (own.aim == null and is_gone) own.aim = .end;
+        // What takes room from there on. A row that covers everything may be lower now, and what is
+        // after it counts at once if a row is to be seen.
+        const from = if (anchor.covers_until) |bottom|
+            if (measured.wish == null) bottom else offset
+        else
+            anchor.top;
         const wanted: Wanted = if (own.aim) |aim| .of(aim, asked, tallest) else .{
             .row = asked.index_of(anchor.number),
             .above = @max(0, anchor.top - offset),
-            .below = offset + tallest - (anchor.covers_until orelse anchor.top),
+            .below = offset + tallest - from,
         };
         var first = wanted.row -| asked.enough(wanted.above + padding_top);
         var end = wanted.row +| 1 +| asked.enough(@max(0, wanted.below));
