@@ -324,10 +324,23 @@ pub const Desk = struct {
 
     /// Who has a name of the bus changes. Empty when nobody has it from now on.
     pub fn change_owner(desk: *Desk, name: []const u8, owner: []const u8) void {
+        desk.tell_owner(name, portal_sender, owner);
+    }
+
+    /// The bus started a program because of a call that waits for it.
+    pub fn start_owner(desk: *Desk, name: []const u8, owner: []const u8) void {
+        desk.tell_owner(name, "", owner);
+    }
+
+    fn tell_owner(desk: *Desk, name: []const u8, before: []const u8, owner: []const u8) void {
         const bus = "org.freedesktop.DBus";
+        const sender = desk.sender;
+        defer desk.sender = sender;
+        // The bus itself says it, unless a stranger does.
+        if (std.mem.eql(u8, sender, portal_sender)) desk.sender = bus;
         var draft = desk.signal("/org/freedesktop/DBus", bus, "NameOwnerChanged", "sss");
         draft.values.string(name);
-        draft.values.string(":1.2");
+        draft.values.string(before);
         draft.values.string(owner);
         _ = draft.send() catch unreachable;
     }

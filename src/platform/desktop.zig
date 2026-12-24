@@ -6,6 +6,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const Bus = @import("bus/bus.zig").Bus;
 const EventQueue = @import("event.zig").EventQueue;
+const Head = @import("bus/envelope.zig").Head;
 const Message = @import("bus/envelope.zig").Message;
 const PollList = @import("poll_list.zig").PollList;
 const Reader = @import("bus/reader.zig").Reader;
@@ -48,6 +49,8 @@ pub const Desktop = struct {
     scheme_asked_with: SchemeCall = .ReadOne,
     scheme: stdx.ColorScheme = .unknown,
     scheme_is_news: bool = false,
+    portal_owner: Owner = .{},
+    notifier_owner: Owner = .{},
     dialogs: [windows_max]Dialog,
     notices: [notices_max]Shown = @splat(.{}),
     ticket_last: u32 = 0,
@@ -80,11 +83,28 @@ pub const Desktop = struct {
         serial: u32 = 0,
         handle: [256]u8 = undefined,
         handle_size: u16 = 0,
-        /// Who gave the handle. Any other program that knows it could answer too.
-        portal: [255]u8 = undefined,
-        portal_size: u8 = 0,
         /// The call of one that nobody wants any more, whose handle did not come yet.
         serial_unwanted: u32 = 0,
+    };
+
+    /// The program that has one of the names, as the bus calls it. Any other one could send its
+    /// signals straight to the app, and the rules of `greet` do not stop those.
+    const Owner = struct {
+        /// The bus gives no longer name.
+        name: [255]u8 = undefined,
+        size: u8 = 0,
+
+        fn keep(owner: *Owner, name: []const u8) void {
+            owner.size = 0;
+            // Not a program: the bus itself says that nobody has the name.
+            if (name.len > owner.name.len or !std.mem.startsWith(u8, name, ":")) return;
+            @memcpy(owner.name[0..name.len], name);
+            owner.size = @intCast(name.len);
+        }
+
+        fn said(owner: *const Owner, head: *const Head) bool {
+            return std.mem.eql(u8, owner.name[0..owner.size], head.sender);
+        }
     };
 
     const Shown = struct {
@@ -381,23 +401,39 @@ pub const Desktop = struct {
         if (message.is_signal(settings, "SettingChanged")) {
             if (!std.mem.eql(u8, try body.string(), appearance)) return;
             if (!std.mem.eql(u8, try body.string(), "color-scheme")) return;
-            try desktop.hear_scheme(&body);
+            if (desktop.portal_owner.said(head)) try desktop.hear_scheme(&body);
         } else if (message.is_signal(request, "Response")) {
             for (&desktop.dialogs) |*dialog| {
                 if (dialog.state != .open) continue;
                 if (!std.mem.eql(u8, dialog.handle[0..dialog.handle_size], head.path)) continue;
-                if (!std.mem.eql(u8, dialog.portal[0..dialog.portal_size], head.sender)) continue;
+                if (!desktop.portal_owner.said(head)) continue;
                 dialog.state = .answered;
                 dialog.answer = if (message.is_cut) .failed else read_paths(dialog, &body) catch
                     .failed;
             }
         } else if (message.is_signal(bus_name, "NameOwnerChanged")) {
+            if (!std.mem.eql(u8, head.sender, bus_name)) return;
             const name = try body.string();
-            _ = try body.string();
+            // When nobody had it, the bus started this one for what it was asked.
+            const had_owner = (try body.string()).len > 0;
+            const owner = try body.string();
             // Somebody else may have it now, who knows nothing of what the last one was asked.
-            if (std.mem.eql(u8, name, portal)) desktop.give_up_dialogs();
-            if (std.mem.eql(u8, name, notifier)) desktop.give_up_notices();
-        } else if (message.is_signal(notifier, "ActionInvoked")) {
+            if (std.mem.eql(u8, name, portal)) {
+                if (had_owner) desktop.give_up_dialogs();
+                desktop.portal_owner.keep(owner);
+            }
+            if (std.mem.eql(u8, name, notifier)) {
+                if (had_owner) desktop.give_up_notices();
+                desktop.notifier_owner.keep(owner);
+            }
+        } else if (std.mem.eql(u8, head.interface, notifier)) {
+            if (desktop.notifier_owner.said(head)) try desktop.hear_notifier(message);
+        }
+    }
+
+    fn hear_notifier(desktop: *Desktop, message: *const Message) Reader.Error!void {
+        var body = message.body;
+        if (message.is_signal(notifier, "ActionInvoked")) {
             const shown = desktop.find_shown(try body.number(u32)) orelse return;
             const key = try body.string();
             if (std.mem.eql(u8, key, "default")) {
@@ -439,6 +475,7 @@ pub const Desktop = struct {
         const is_good = message.head.kind == .reply;
         var body = message.body;
         if (serial == desktop.scheme_asked) {
+            desktop.portal_owner.keep(message.head.sender);
             desktop.scheme_asked = 0;
             switch (desktop.scheme_asked_with) {
                 .ReadOne => if (is_good) try desktop.hear_scheme(&body) else {
@@ -463,12 +500,10 @@ pub const Desktop = struct {
             dialog.answer = .failed;
             if (!is_good) return;
             const handle = try body.string();
-            const sender = message.head.sender;
-            if (handle.len > dialog.handle.len or sender.len > dialog.portal.len) return;
+            if (handle.len > dialog.handle.len) return;
+            desktop.portal_owner.keep(message.head.sender);
             @memcpy(dialog.handle[0..handle.len], handle);
             dialog.handle_size = @intCast(handle.len);
-            @memcpy(dialog.portal[0..sender.len], sender);
-            dialog.portal_size = @intCast(sender.len);
             dialog.state = .open;
             return;
         }
@@ -480,6 +515,7 @@ pub const Desktop = struct {
             shown.is_closed = true;
             if (!is_good) return;
             shown.id = try body.number(u32);
+            desktop.notifier_owner.keep(message.head.sender);
             shown.is_closed = false;
             if (shown.is_unwanted) desktop.close_notice(shown.ticket);
             return;

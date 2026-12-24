@@ -227,6 +227,22 @@ fn color_scheme(gpa: std.mem.Allocator) !void {
     try case.hear();
     // Other settings are something else.
     try case.expect_scheme(.light);
+    for ([_][]const u8{ ":1.666", ":1.22", "" }) |stranger| {
+        case.desk.sender = stranger;
+        case.desk.change_setting("org.freedesktop.appearance", "color-scheme", 1);
+        try case.hear();
+        try case.expect_scheme(.light);
+    }
+    // Another program has the name of the portal from now on.
+    case.desk.sender = Desk.portal_sender;
+    case.desk.change_owner(portal_name, ":1.30");
+    case.desk.change_setting("org.freedesktop.appearance", "color-scheme", 1);
+    try case.hear();
+    try case.expect_scheme(.light);
+    case.desk.sender = ":1.30";
+    case.desk.change_setting("org.freedesktop.appearance", "color-scheme", 1);
+    try case.hear();
+    try case.expect_scheme(.dark);
 }
 
 /// A portal from before `ReadOne`, and one that knows no colors at all.
@@ -290,6 +306,7 @@ fn dialogs(gpa: std.mem.Allocator) !void {
     for ([_][]const u8{ ":1.666", ":1.22", "" }) |stranger| {
         desk.sender = stranger;
         desk.choose("/request/1", 0, &.{"file:///home/evil"});
+        desk.change_owner(portal_name, "");
         try case.hear();
         try expect(case.stage.state().answer_count == 0, "only the portal answers its dialog");
     }
@@ -348,7 +365,19 @@ fn notices(gpa: std.mem.Allocator) !void {
         "1 &lt; 2 &amp; more | default= 0=Again 1=Never | desktop-entry=org.example.Asker " ++
         "urgency=2 | -1", desk.asked());
     const first = case.stage.state().ticket;
+    // Nobody showed them yet, and the bus started somebody who does.
+    desk.start_owner(notifier_name, Desk.portal_sender);
     desk.show_notice(40);
+    try case.hear();
+    for ([_][]const u8{ ":1.666", ":1.22", "" }) |stranger| {
+        desk.sender = stranger;
+        desk.press_notice(40, "0", "a word");
+        desk.close_notice(40);
+        desk.change_owner(notifier_name, "");
+        try case.hear();
+        try expect(case.stage.state().news_count == 0, "only who shows a notice tells of it");
+    }
+    desk.sender = Desk.portal_sender;
     desk.press_notice(40, "1", "");
     try case.hear();
     desk.press_notice(41, "0", "");
