@@ -237,6 +237,11 @@ fn unpack(
         const stride = 1 + header.row_size(width);
         for (0..height) |row| {
             const line = part[row * stride + 1 ..][0 .. stride - 1];
+            if (header.depth == 8 and key == null and !header.interlaced) {
+                const all = @as(usize, width) * 4;
+                put_row(header.color, line, palette, pixels[row * all ..][0..all]);
+                continue;
+            }
             for (0..width) |column| {
                 const x = pass.x + @as(u32, @intCast(column)) * pass.dx;
                 const y = pass.y + @as(u32, @intCast(row)) * pass.dy;
@@ -247,6 +252,29 @@ fn unpack(
         }
     }
     assert(offset == filtered.len);
+}
+
+/// A whole row of 8 bits where no color is clear, as nearly every file has them.
+fn put_row(color: ColorType, line: []const u8, palette: *const Palette, out: []u8) void {
+    const pixels = std.mem.bytesAsSlice([4]u8, out);
+    assert(line.len == pixels.len * color.channels());
+    switch (color) {
+        .gray => for (pixels, line) |*pixel, level| {
+            pixel.* = .{ level, level, level, 255 };
+        },
+        .palette => for (pixels, line) |*pixel, index| {
+            pixel.* = palette.colors[index];
+        },
+        .gray_alpha => for (pixels, 0..) |*pixel, index| {
+            const level = line[index * 2];
+            pixel.* = .{ level, level, level, line[index * 2 + 1] };
+        },
+        .rgb => for (pixels, 0..) |*pixel, index| {
+            pixel.* = line[index * 3 ..][0..3].* ++ [1]u8{255};
+        },
+        .rgba => @memcpy(out, line),
+        _ => unreachable,
+    }
 }
 
 /// What `encode` needs besides the file that it writes: where to look back, and the rows.
@@ -401,41 +429,97 @@ const Palette = struct {
 
 /// In place. Each row starts with the byte of its filter.
 fn unfilter(rows: []u8, row_size: u32, pixel_size: u32) Error!void {
-    const stride = 1 + row_size;
-    assert(rows.len % stride == 0);
-    var previous: ?[]const u8 = null;
-    var at: usize = 0;
-    while (at < rows.len) : (at += stride) {
-        const filter = rows[at];
-        const row = rows[at + 1 ..][0..row_size];
-        for (row, 0..) |*byte, index| {
-            const left: u8 = if (index >= pixel_size) row[index - pixel_size] else 0;
-            const up: u8 = if (previous) |above| above[index] else 0;
-            const corner: u8 = if (previous != null and index >= pixel_size)
-                previous.?[index - pixel_size]
-            else
-                0;
-            byte.* +%= switch (filter) {
-                0 => 0,
-                1 => left,
-                2 => up,
-                3 => @intCast((@as(u16, left) + up) / 2),
-                4 => paeth(left, up, corner),
-                else => return error.Damaged,
-            };
-        }
-        previous = row;
+    switch (pixel_size) {
+        inline 1, 2, 3, 4, 6, 8 => |size| return Filters(size).undo(rows, row_size),
+        else => unreachable,
     }
 }
 
+/// For pixels of `size` bytes. The filter is chosen once for each row, and not for each byte.
+fn Filters(comptime size: u32) type {
+    return struct {
+        fn undo(rows: []u8, row_size: u32) Error!void {
+            const stride = 1 + row_size;
+            assert(rows.len % stride == 0 and row_size % size == 0);
+            // Above the first row everything is zero.
+            const first = rows[1..stride];
+            switch (rows[0]) {
+                0, 2 => {},
+                1, 4 => add_left(first),
+                3 => add_half(first),
+                else => return error.Damaged,
+            }
+            var at: usize = stride;
+            while (at < rows.len) : (at += stride) {
+                const above = rows[at - row_size ..][0..row_size];
+                const row = rows[at + 1 ..][0..row_size];
+                switch (rows[at]) {
+                    0 => {},
+                    1 => add_left(row),
+                    2 => for (row, above) |*byte, up| {
+                        byte.* +%= up;
+                    },
+                    3 => add_mean(row, above),
+                    4 => add_nearest(row, above),
+                    else => return error.Damaged,
+                }
+            }
+        }
+
+        fn add_left(row: []u8) void {
+            var left: [size]u8 = @splat(0);
+            var at: usize = 0;
+            while (at < row.len) : (at += size) {
+                inline for (&left, 0..) |*byte, channel| {
+                    byte.* +%= row[at + channel];
+                    row[at + channel] = byte.*;
+                }
+            }
+        }
+
+        /// The mean of the left and of nothing.
+        fn add_half(row: []u8) void {
+            for (size..row.len) |at| row[at] +%= row[at - size] / 2;
+        }
+
+        fn add_mean(row: []u8, above: []const u8) void {
+            var left: [size]u8 = @splat(0);
+            var at: usize = 0;
+            while (at < row.len) : (at += size) {
+                inline for (&left, 0..) |*byte, channel| {
+                    const mean: u8 = @intCast((@as(u16, byte.*) + above[at + channel]) / 2);
+                    byte.* = row[at + channel] +% mean;
+                    row[at + channel] = byte.*;
+                }
+            }
+        }
+
+        fn add_nearest(row: []u8, above: []const u8) void {
+            var left: [size]u8 = @splat(0);
+            var corner: [size]u8 = @splat(0);
+            var at: usize = 0;
+            while (at < row.len) : (at += size) {
+                inline for (&left, &corner, 0..) |*byte, *before, channel| {
+                    const up = above[at + channel];
+                    byte.* = row[at + channel] +% paeth(byte.*, up, before.*);
+                    row[at + channel] = byte.*;
+                    before.* = up;
+                }
+            }
+        }
+    };
+}
+
+/// Whichever is nearer to where the three of them point. It never leaves early, because nobody can
+/// foresee which one it is.
 fn paeth(left: u8, up: u8, corner: u8) u8 {
-    const estimate = @as(i16, left) + up - corner;
-    const to_left = @abs(estimate - left);
-    const to_up = @abs(estimate - up);
-    const to_corner = @abs(estimate - corner);
-    if (to_left <= to_up and to_left <= to_corner) return left;
-    if (to_up <= to_corner) return up;
-    return corner;
+    const down = @as(i16, up) - corner;
+    const across = @as(i16, left) - corner;
+    const to_left = @abs(down);
+    const to_up = @abs(across);
+    const to_corner = @abs(down + across);
+    const other = if (to_up <= to_corner) up else corner;
+    return if (to_left <= @min(to_up, to_corner)) left else other;
 }
 
 fn sample(header: Header, line: []const u8, index: u32) u16 {
@@ -543,6 +627,76 @@ test "png: what is not a png, or is too large, says so" {
     bytes[24..29].* = .{ 8, 6, 0, 0, 0 };
     std.mem.writeInt(u32, bytes[29..33], std.hash.Crc32.hash(bytes[12..29]), .big);
     try std.testing.expectError(error.TooLarge, read_header(&bytes));
+}
+
+/// As the format says it: byte by byte.
+fn unfilter_slowly(rows: []u8, row_size: u32, pixel_size: u32) Error!void {
+    const stride = 1 + row_size;
+    for (0..rows.len / stride) |y| for (0..row_size) |x| {
+        const at = y * stride + 1 + x;
+        const left: i16 = if (x >= pixel_size) rows[at - pixel_size] else 0;
+        const up: i16 = if (y > 0) rows[at - stride] else 0;
+        const corner: i16 = if (y > 0 and x >= pixel_size) rows[at - stride - pixel_size] else 0;
+        const target = left + up - corner;
+        const nearest = @min(@abs(target - left), @abs(target - up), @abs(target - corner));
+        rows[at] +%= @intCast(switch (rows[y * stride]) {
+            0 => 0,
+            1 => left,
+            2 => up,
+            3 => @divFloor(left + up, 2),
+            4 => if (@abs(target - left) == nearest)
+                left
+            else if (@abs(target - up) == nearest) up else corner,
+            else => return error.Damaged,
+        });
+    };
+}
+
+test "png: each filter gives what the format says, for pixels of every size" {
+    var prng: stdx.Prng = .init(162);
+    for ([_]u32{ 1, 2, 3, 4, 6, 8 }) |pixel_size| for (0..400) |round| {
+        const row_size = pixel_size * prng.between(1, 20);
+        const stride = 1 + row_size;
+        const height = prng.between(1, 6);
+        var room: [6 * 161]u8 = undefined;
+        const rows = room[0 .. height * stride];
+        // Near to each other, so that some are as near as others, or anything.
+        const limit: u32 = if (round % 2 == 0) 4 else 256;
+        for (rows) |*byte| byte.* = @intCast(prng.below(limit));
+        for (0..height) |y| rows[y * stride] = @intCast(prng.below(5));
+        // One that does not exist, in any row.
+        if (round % 10 == 0) rows[prng.below(height) * stride] = @intCast(prng.between(5, 255));
+        var expected = room;
+        const result = unfilter_slowly(expected[0..rows.len], row_size, pixel_size);
+        try std.testing.expectEqual(result, unfilter(rows, row_size, pixel_size));
+        if (std.meta.isError(result)) continue;
+        try std.testing.expectEqualSlices(u8, expected[0..rows.len], rows);
+    };
+}
+
+test "png: a whole row gives what each of its pixels does" {
+    var prng: stdx.Prng = .init(163);
+    var palette: Palette = .{};
+    for (palette.colors[0..200]) |*color| color.* = @bitCast(@as(u32, @truncate(prng.next())));
+    var line: [4 * 33]u8 = undefined;
+    for (&line) |*byte| byte.* = @truncate(prng.next());
+    for ([_]ColorType{ .gray, .rgb, .palette, .gray_alpha, .rgba }) |color| {
+        for ([_]u32{ 1, 2, 33 }) |width| {
+            const header: Header = .{
+                .width = width,
+                .height = 1,
+                .depth = 8,
+                .color = color,
+                .interlaced = false,
+            };
+            var out: [4 * 33]u8 = undefined;
+            put_row(color, line[0..header.row_size(width)], &palette, out[0 .. 4 * width]);
+            for (0..width) |x| {
+                const pixel = color_of(header, &line, @intCast(x), &palette, null);
+                try std.testing.expectEqual(pixel, out[4 * x ..][0..4].*);
+            }
+        }
+    }
 }
 
 test "png: colors are multiplied by their alpha, rounded" {
