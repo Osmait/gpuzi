@@ -909,3 +909,30 @@ test "ui: the app hears that a window did not open, and one that is open keeps i
     try std.testing.expectEqualStrings("Lamp", window.now.title.slice());
     try expect_equal(told_count, ui.store.read(door).?.state.told_count);
 }
+
+test "ui: a window of the app before is not on the screen of the next one" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Lamp, 1)},
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = null,
+        .windows = 2,
+    });
+    defer ui.deinit(allocator);
+    const lamp = try ui.store.create(Lamp, .{});
+    ui.show(lamp);
+    ui.show_in(1, lamp);
+    for ([_]u8{ 1, 0 }) |open_count| {
+        var app: HeadlessApp = try .init(allocator, .{ .windows = 2, .open_at_start = open_count });
+        defer app.deinit(allocator);
+        try app.run(ui.view(), &.{
+            .{ .time_ns = 1 },
+            .{ .time_ns = 2, .event = .{ .input = .focus_gained } },
+            .{ .time_ns = 3 },
+        });
+        try expect_equal(true, ui.windows[0].?.now.is_shown);
+        try expect_equal(open_count == 1, ui.windows[1].?.now.is_shown);
+        // It is described from the start for the next app, and the first one has the focus.
+        try expect_equal(0, ui.active.?);
+    }
+}

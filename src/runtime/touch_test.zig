@@ -332,3 +332,30 @@ test "touch: a drag is heard over what is inside, unless that hears the press by
         try expect_equal(inner, after.inner - before.inner);
     };
 }
+
+test "touch: what one app held is not held in the next one, whose clock may start again" {
+    const allocator = std.testing.allocator;
+    var case: Case = try .init();
+    defer case.deinit();
+    const size: platform.Size = .{ .width = 100, .height = 100 };
+    const enter: platform.Input = .{ .pointer_entered = .{ .x = 50, .y = 9 } };
+    const press: platform.Input = .{ .button_pressed = .left };
+    const far: platform.Input = .{ .pointer_moved = .{ .x = 100, .y = 9 } };
+    for ([_][]const platform.Input{ &.{ enter, press }, &.{pressed(50, 9)} }) |inputs| {
+        try case.run(inputs);
+        try case.expect(0, 0, 50);
+        const next: HeadlessApp = try .init(allocator, .{ .size = size });
+        case.app.deinit(allocator);
+        case.app = next;
+        try case.run(&.{ enter, far });
+        try case.expect(0, 0, 50);
+    }
+    // The first press of an app is never the second one of a double press.
+    try case.run(&.{ enter, press, .{ .button_released = .left } });
+    try expect_equal(1, case.ui.gesture.last_press.count);
+    const next: HeadlessApp = try .init(allocator, .{ .size = size });
+    case.app.deinit(allocator);
+    case.app = next;
+    try case.run(&.{ enter, press });
+    try expect_equal(1, case.ui.gesture.last_press.count);
+}

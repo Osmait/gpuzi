@@ -61,9 +61,19 @@ pub const AppWindow = struct {
 
     /// Whoever closed it. Only who has to hear of it is still known.
     pub fn close(window: *AppWindow) void {
-        window.forget_frame();
+        window.leave_screen();
         window.frame.leave();
         window.now = .{};
+    }
+
+    /// The same for one that opens again at once with what it has, as the first one of an app that
+    /// comes after another. What was told of it is not told again, and the first input says where
+    /// the mouse is.
+    pub fn leave_screen(window: *AppWindow) void {
+        window.forget_frame();
+        window.frame.end_composition();
+        window.now.is_shown = false;
+        window.now.float_count = 0;
     }
 
     /// The frame on its way of a surface that is gone: nobody will say what became of it. The next

@@ -812,8 +812,7 @@ pub const Ui = struct {
     /// The interface stays in its place from here on, so others may point to it.
     fn start(context: *anyopaque, clipboard: platform.Clipboard) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        // Those of another app that showed the same and ended.
-        for (&ui.windows) |*window| if (window.*) |*some| some.forget_frame();
+        ui.forget_run();
         if (ui.reload) |*reload| reload.start(&ui.sources.channels);
         ui.clipboard = clipboard;
         ui.store.clipboard = .{ .context = ui, .copy = &copy, .ask = &ask, .drag = &start_drag };
@@ -838,6 +837,24 @@ pub const Ui = struct {
             .row_place = &row_place,
             .focus = &focus,
         };
+    }
+
+    /// What was of another app that showed the same and ended: its windows, what was held in them
+    /// and its clock. What the views have, and who has the focus, stays.
+    fn forget_run(ui: *Ui) void {
+        // It says so when it starts to run.
+        ui.opener = null;
+        ui.gesture = .{};
+        ui.finger = .{};
+        ui.written.forget();
+        ui.active = null;
+        ui.focus_window = 0;
+        ui.turn_to(0);
+        ui.aim(null);
+        ui.window_at(0).leave_screen();
+        for (1..windows_max) |window| {
+            if (ui.windows[window] != null) ui.forget_window(@intCast(window));
+        }
     }
 
     fn size_of(context: *anyopaque, id: core.ElementId) ?[2]f32 {
