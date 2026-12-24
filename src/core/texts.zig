@@ -71,6 +71,9 @@ pub const Text = struct {
         /// Only the first lines are seen, and there is only room for them. Zero for all of them, as
         /// it is always in a text with a caret.
         lines_max: u32 = 0,
+        /// With `has_ellipsis` in a text that does not wrap: what does not fit is cut at the start
+        /// of the line instead of at its end, as with a path, where the last name says the most.
+        cuts_start: bool = false,
     };
 
     /// Places are in bytes from the start of the text.
@@ -982,11 +985,18 @@ const Rows = struct {
             return row;
         }
         const advance = entry.ellipsis.?.advance;
-        row.line = text.shortened(line, @max(0, width / size - advance));
+        const room = @max(0, width / size - advance);
+        // A last line that fits says that there are more of them after it.
+        const cuts_start = entry.marks.cuts_start and !has_room;
+        row.line = if (cuts_start)
+            text.shortened_before(line, room)
+        else
+            text.shortened(line, room);
         const whole = row.line.width + advance;
         const left = rows.box.x + entry.left_of(width, whole, is_right_to_left);
-        row.left = if (is_right_to_left) left + advance * size else left;
-        row.ellipsis = if (is_right_to_left) left else left + row.line.width * size;
+        const is_first = is_right_to_left != cuts_start;
+        row.left = if (is_first) left + advance * size else left;
+        row.ellipsis = if (is_first) left else left + row.line.width * size;
         return row;
     }
 };

@@ -54,6 +54,7 @@ pub const offset_at = @import("caret.zig").offset_at;
 pub const parts_per_em = @import("glyph_store.zig").parts_per_em;
 pub const reorder = @import("lines.zig").reorder;
 pub const shortened = @import("lines.zig").shortened;
+pub const shortened_before = @import("lines.zig").shortened_before;
 pub const size_max = @import("fonts.zig").size_max;
 pub const steps_per_pixel = @import("fonts.zig").steps_per_pixel;
 pub const unicode_version = @import("unicode.zig").version;

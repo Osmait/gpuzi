@@ -1594,6 +1594,7 @@ gpuzi.Text.Marks: struct
   underline: ?Text.Selection
   breaks_words: bool
   lines_max: u32
+  cuts_start: bool
 
 gpuzi.Text.Caret: struct
   offset: u32

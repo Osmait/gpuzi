@@ -84,6 +84,8 @@ pub fn random(prng: *stdx.Prng) core.Text {
     if (red % 8 == 6) random_text.marks = &.{ .lines_max = 1 };
     if (red % 8 == 7) random_text.marks = &.{ .lines_max = 2 };
     if (red % 16 == 8) random_text.marks = &.{ .breaks_words = true, .lines_max = 1 };
+    if (red % 16 == 1) random_text.marks = &.{ .cuts_start = true };
+    if (red % 16 == 2) random_text.marks = &.{ .cuts_start = true, .lines_max = 1 };
     return random_text;
 }
 
@@ -133,16 +135,30 @@ pub fn width_between(text: core.Text, first: usize, end: usize) f32 {
     return width;
 }
 
+/// What is left of a line, and on which side the "…" goes.
+const Cut = struct { first: u32, end: u32, is_before: bool };
+
 /// Where a line that does not fit, or the last one that is seen, is cut. Null when nothing is.
-fn cut_of(text: core.Text, line: Line, width: f32, is_last_seen: bool) ?u32 {
+fn cut_of(text: core.Text, line: Line, width: f32, is_last_seen: bool) ?Cut {
     const size = text.style.size;
     if (!text.style.has_ellipsis) return null;
     const has_room = text.style.wraps or line.width(text) * size <= width + 0.01;
     if (has_room and !is_last_seen) return null;
     const room = @max(0, width / size - advance) + tolerance;
+    const cuts_start = if (text.marks) |marks| marks.cuts_start else false;
+    if (cuts_start and !has_room) {
+        var first = line.first;
+        while (width_between(text, first, line.end) > room) first += 1;
+        while (first < line.end and text.bytes[first] == ' ') first += 1;
+        return .{ .first = first, .end = line.end, .is_before = true };
+    }
     var end = line.end;
     while (width_between(text, line.first, end) > room) end -= 1;
-    return trimmed(text.bytes, line.first, end).end;
+    return .{
+        .first = line.first,
+        .end = trimmed(text.bytes, line.first, end).end,
+        .is_before = false,
+    };
 }
 
 /// The ones that are seen.
@@ -236,7 +252,8 @@ pub const Place = struct {
     baseline: f32,
     top: f32,
     height: f32,
-    /// The last letter that is seen, and where the "…" goes after it.
+    /// The letters that are seen, and where the "…" goes before them or after them.
+    first: u32,
     end: u32,
     ellipsis: ?f32 = null,
 };
@@ -251,7 +268,11 @@ pub fn place(text: core.Text, lines: *const Lines, index: usize, box: [3]f32) Pl
     const top = box[1] + scales_of(text, lines.slice()[0..index]) *
         (text.style.line_height * text.style.size);
     const cut = cut_of(text, line, box[2], lines.has_more and index + 1 == lines.count);
-    const seen: Line = .{ .first = line.first, .end = cut orelse line.end };
+    const seen: Line = if (cut) |its|
+        .{ .first = its.first, .end = its.end }
+    else
+        .{ .first = line.first, .end = line.end };
+    const is_before = if (cut) |its| its.is_before else false;
     const more: f32 = if (cut != null) advance else 0;
     const whole = seen.width(text) + more;
     const free = box[2] - whole * size;
@@ -263,12 +284,15 @@ pub fn place(text: core.Text, lines: *const Lines, index: usize, box: [3]f32) Pl
     const largest = size * line.scale(text);
     const letters = (measures.ascent + measures.descent) * largest;
     return .{
-        .x = x,
+        .x = if (is_before) x + advance * size else x,
         .baseline = top + (line_height - letters) / 2 + measures.ascent * largest,
         .top = top,
         .height = line_height,
+        .first = seen.first,
         .end = seen.end,
-        .ellipsis = if (cut != null) x + seen.width(text) * size else null,
+        .ellipsis = if (cut == null)
+            null
+        else if (is_before) x else x + seen.width(text) * size,
     };
 }
 

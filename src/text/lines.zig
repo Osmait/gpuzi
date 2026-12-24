@@ -137,6 +137,34 @@ pub fn shortened(line: Line, width: f32) Line {
     return result;
 }
 
+/// The same from its end: what is left of a line without its first letters. It starts with a letter
+/// that is not a space.
+pub fn shortened_before(line: Line, width: f32) Line {
+    assert(!line.has_hyphen);
+    var cursor = line.start;
+    var left: f32 = 0;
+    for (0..line.count) |_| left += cursor.next().?.advance;
+    var result = line;
+    for (0..line.count) |index| {
+        const gone: u32 = @intCast(index);
+        var next = result.start;
+        const glyph = next.next().?;
+        if (glyph.size > 0 and !glyph.flags.is_space and left <= width + tolerance) {
+            result.count = line.count - gone;
+            result.count_whole = @max(line.count, line.count_whole) - gone;
+            result.width = left;
+            return result;
+        }
+        left -= glyph.advance;
+        result.offset += glyph.size;
+        result.start = next;
+    }
+    result.count = 0;
+    result.count_whole = 0;
+    result.width = 0;
+    return result;
+}
+
 pub const Widths = struct {
     min: f32,
     max: f32,
@@ -375,6 +403,30 @@ test "lines: a line is shortened to whole letters, without the spaces after them
     const marked = lines.next().?;
     for ([_]u32{ 0, 0, 2, 3 }, 0..) |expected, width| {
         try testing.expectEqual(expected, shortened(marked, @floatFromInt(width)).count);
+    }
+}
+
+test "lines: the start of a line is cut, with the spaces before what stays" {
+    var sample: Sample = try .init("one two");
+    defer sample.deinit();
+    var lines: Lines = .init(sample.store.cursor(sample.chain), 100);
+    const line = lines.next().?;
+    for ([_]u32{ 0, 1, 2, 3, 3, 5, 6, 7, 7 }, 0..) |expected, width| {
+        const short = shortened_before(line, @floatFromInt(width));
+        try testing.expectEqual(expected, short.count);
+        try testing.expectEqual(7 - expected, short.offset);
+        try testing.expectEqual(@as(f32, @floatFromInt(expected)), short.width);
+    }
+    // The second glyph is a mark of the first one, and never starts a line without it.
+    var glyphs: [3]Glyph = @splat(sample.store.blocks[0].glyphs[0]);
+    glyphs[1].size = 0;
+    var store: GlyphStore = try .init(testing.allocator, 16);
+    defer store.deinit(testing.allocator);
+    lines = .init(store.cursor(store.add(&glyphs)), 100);
+    const marked = lines.next().?;
+    for ([_]u32{ 0, 1, 1, 3 }, 0..) |expected, width| {
+        const short = shortened_before(marked, @floatFromInt(width));
+        try testing.expectEqual(expected, short.count);
     }
 }
 

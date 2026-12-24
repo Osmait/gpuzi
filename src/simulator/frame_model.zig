@@ -1165,12 +1165,12 @@ pub const Picture = struct {
         // Letters may leave their line by as much as their size, and no more is looked at.
         var reach = size;
         for (text.parts) |part| reach = @max(reach, size * part.scale);
-        for (lines.slice(), 0..) |line, index| {
+        for (0..lines.count) |index| {
             const place = text_model.place(text, &lines, index, box);
             if (place.top - reach >= clip[3]) break;
             if (place.top + place.height + reach <= clip[1]) continue;
             var x = place.x;
-            for (line.first..place.end) |at| {
+            for (place.first..place.end) |at| {
                 const part = text_model.part_at(text, at);
                 const scale = if (part) |known| known.scale else 1;
                 const color = (if (part) |known| known.color else null) orelse text.style.color;
@@ -1212,15 +1212,14 @@ pub const Picture = struct {
     /// The letters of a part in one line, from the left edge to the right one.
     fn piece_of(
         text: core.Text,
-        line: text_model.Line,
         place: text_model.Place,
         part: *const core.Text.Part,
     ) ?[2]f32 {
-        const first = @max(part.start, line.first);
+        const first = @max(part.start, place.first);
         const end = @min(part.end, place.end);
         if (first >= end) return null;
         const size = text.style.size;
-        const left = text_model.width_between(text, line.first, first);
+        const left = text_model.width_between(text, place.first, first);
         const width = text_model.width_between(text, first, end);
         return .{ place.x + left * size, width * size };
     }
@@ -1236,9 +1235,9 @@ pub const Picture = struct {
         use: enum { behind, over },
     ) void {
         const measures = core.PlainText.measures;
-        for (text.parts) |*part| for (lines.slice(), 0..) |line, index| {
+        for (text.parts) |*part| for (0..lines.count) |index| {
             const place = text_model.place(text, lines, index, box);
-            const x, const width = piece_of(text, line, place, part) orelse continue;
+            const x, const width = piece_of(text, place, part) orelse continue;
             const size = text.style.size * part.scale;
             const thick = @max(1, @round(size / 16));
             const y = place.baseline;
@@ -1288,9 +1287,9 @@ pub const Picture = struct {
         const lines = text_model.lines_of(text, width);
         for (text.parts) |*part| {
             if (part.on_click == null) continue;
-            for (lines.slice(), 0..) |line, index| {
+            for (0..lines.count) |index| {
                 const place = text_model.place(text, &lines, index, box);
-                const x, const wide = piece_of(text, line, place, part) orelse continue;
+                const x, const wide = piece_of(text, place, part) orelse continue;
                 const bottom = place.top + place.height;
                 const seen = intersect(clip, .{ x, place.top, x + wide, bottom });
                 picture.add_area(seen, part.on_click, visit.stop);

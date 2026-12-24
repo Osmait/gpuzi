@@ -218,6 +218,9 @@ fn add_file_name(builder: *gpuzi.Builder) !void {
 }
 ```
 
+With `marks = &.{ .cuts_start = true }` the "…" goes at the start instead, as with a path, where the last
+name says the most.
+
 ## Texts that are selected
 
 A text is not selected unless you say so. [selecting.zig](../../examples/guide/selecting.zig) has a

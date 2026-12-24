@@ -1190,6 +1190,15 @@
         .failure = "error: WrongPrimitiveCount",
     },
     .{
+        .name = "start_is_cut_as_the_end",
+        .layer = "core",
+        .file = "texts.zig",
+        .find = "const is_first = is_right_to_left != cuts_start;",
+        .replace = "const is_first = is_right_to_left;",
+        .system = "frame",
+        .failure = "error: WrongPrimitive",
+    },
+    .{
         .name = "new_style_keeps_old_letters",
         .layer = "core",
         .file = "texts.zig",
