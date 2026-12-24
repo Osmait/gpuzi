@@ -382,7 +382,9 @@ pub const App = struct {
 
     fn close_window(context: *anyopaque, which: WindowIndex) void {
         const app: *App = @ptrCast(@alignCast(context));
-        if (app.loop.is_open(which)) app.loop.close(which);
+        if (which == .main) app.loop.closing = true else if (app.loop.is_open(which)) {
+            app.loop.close(which);
+        }
     }
 
     fn control_window(context: *anyopaque, which: WindowIndex, command: stdx.WindowCommand) void {

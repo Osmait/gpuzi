@@ -307,3 +307,11 @@ pub fn dismiss(page: *Page, context: *Context) void {
 There is no dialog that stops the rest of the window. A second window is another way:
 [windows.zig](../../examples/windows.zig) opens one with `context.open_window(.of(1), …)`. A `gpuzi.WindowIndex`
 says which one it is, and `.main` is the first.
+
+A window closes when the person says so, and the first one ends the app. An app with something that is not
+saved hears it first with `ui.hear_close(.main, view.on(.decide))`. Then the window stays, and the app may ask,
+save, and close it with `context.close_window(.main)`. `ui.hear_closed` is told afterwards, for a window that is
+not the first one.
+
+`context.ask_window(.ask_attention)` shows that something waits in a window that the person is not in. How, the
+desktop says: a color in its bar, or an icon that jumps.

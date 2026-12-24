@@ -257,6 +257,12 @@ pub const Ui = struct {
         ui.window_at(window).on_closed = handler;
     }
 
+    /// `handler` is told when the user asks to close this window, which may be the first one. The
+    /// window stays until the app closes it.
+    pub fn hear_close(ui: *Ui, window: WindowIndex, handler: core.Handler) void {
+        ui.window_at(window).on_close = handler;
+    }
+
     /// The frame of the window that is being handled now.
     pub fn here(ui: *Ui) *core.Frame {
         return ui.frame_of(ui.at);
@@ -348,6 +354,7 @@ pub const Ui = struct {
             .floats = &floats,
             .changed = &changed,
             .closed = &closed,
+            .asks_to_close = &asks_to_close,
             .windows = &take_opener,
             .speak = &speak,
             .asked = &do_asked,
@@ -486,7 +493,7 @@ pub const Ui = struct {
                 ui.fill(window, open.root, asked.title);
             },
             .close => |window| {
-                ui.forget_window(window);
+                if (window != .main) ui.forget_window(window);
                 const opener = ui.opener orelse continue;
                 opener.close(opener.context, window);
             },
@@ -512,6 +519,17 @@ pub const Ui = struct {
     fn changed(context: *anyopaque) u8 {
         const ui: *const Ui = @ptrCast(@alignCast(context));
         return ui.changed_windows;
+    }
+
+    /// An app that is stopped cannot answer, and the window has to close all the same.
+    fn asks_to_close(context: *anyopaque, window: WindowIndex) ?Reaction {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        if (ui.is_stopped()) return null;
+        const handler = ui.window_at(window).on_close orelse return null;
+        ui.turn_to(window);
+        // Whoever would decide may be gone.
+        if (ui.store.dispatch(handler) != .ran) return null;
+        return ui.look();
     }
 
     fn closed(context: *anyopaque, window: WindowIndex) Reaction {
@@ -1030,6 +1048,10 @@ pub const Ui = struct {
                 if (ui.is_stopped()) return ui.look();
                 const listener = ui.colors_listener orelse return ui.look();
                 _ = ui.store.dispatch(listener.with(scheme));
+            },
+            .reduces_motion => |reduces| {
+                ui.store.reduces_motion = reduces;
+                ui.store.wake_window_readers();
             },
             .files => |files| {
                 if (ui.is_stopped()) return .same;

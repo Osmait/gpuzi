@@ -33,11 +33,12 @@ const Asker = struct {
     pub fn describe(_: *const Asker, context: *const Context, builder: *gpuzi.Builder) !void {
         // Seen in what is painted.
         const shade: u8 = @backingInt(context.color_scheme());
+        const stillness: u8 = @intFromBool(context.reduces_motion());
         try builder.open(.{ .style = .{ .direction = .column } });
         for (std.enums.values(Wish)) |wish| try builder.leaf(.{
             .key = @backingInt(wish) + 1,
             .style = .{ .width = .{ .points = 100 }, .height = .{ .points = row_height } },
-            .fill = .{ .red = 10 + shade, .green = 0, .blue = 0 },
+            .fill = .{ .red = 10 + shade, .green = stillness, .blue = 0 },
             .on_click = context.on_with(.ask, wish),
         });
         builder.close();
@@ -195,6 +196,11 @@ const Case = struct {
         try std.testing.expectEqual(10 + @as(u8, @backingInt(wanted)), fill.red);
     }
 
+    fn expect_stillness(case: *const Case, wanted: bool) !void {
+        const fill = case.stage.app.shown()[0].color;
+        try std.testing.expectEqual(@intFromBool(wanted), fill.green);
+    }
+
     fn expect_files(
         case: *const Case,
         count: u32,
@@ -246,6 +252,28 @@ fn color_scheme(gpa: std.mem.Allocator) !void {
     case.desk.sender = ":1.30";
     case.desk.change_setting("org.freedesktop.appearance", "color-scheme", 1);
     try case.hear();
+    try case.expect_scheme(.dark);
+}
+
+fn reduced_motion(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa);
+    defer case.deinit(gpa);
+    try expect(case.desk.motion_asked != 0, "the app asks at the start");
+    try case.expect_stillness(false);
+    case.desk.answer_motion(1);
+    try case.hear();
+    try case.expect_stillness(true);
+    try case.expect_scheme(.unknown);
+    case.desk.change_setting("org.freedesktop.appearance", "reduced-motion", 0);
+    try case.hear();
+    try case.expect_stillness(false);
+    // Both change before the app hears of any. It is told one thing at a time.
+    case.desk.change_setting("org.freedesktop.appearance", "reduced-motion", 1);
+    case.desk.change_setting("org.freedesktop.appearance", "color-scheme", 1);
+    try case.hear();
+    try case.hear();
+    try case.expect_stillness(true);
     try case.expect_scheme(.dark);
 }
 
@@ -555,6 +583,7 @@ pub fn main(init: std.process.Init) !void {
     var debug: std.heap.DebugAllocator(.{}) = .init;
     const gpa = debug.allocator();
     try color_scheme(gpa);
+    try reduced_motion(gpa);
     try old_portals(gpa);
     try calls(gpa);
     try dialogs(gpa);

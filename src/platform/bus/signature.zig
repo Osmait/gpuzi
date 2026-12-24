@@ -91,8 +91,8 @@ pub fn is_valid(signature: []const u8) bool {
 
 test "bus signature: whole types, and what looks like one" {
     const good = [_][]const u8{
-        "",            "y",             "ybnqiuxtdsogv", "as", "a{sv}", "(so)", "a(so)", "aaay",
-        "(a{s(uv)}i)", "a{oa{sa{sv}}}", "((y)(y))", "sha{sv}",
+        "",     "y",           "ybnqiuxtdsogv", "as",       "a{sv}",   "(so)", "a(so)",
+        "aaay", "(a{s(uv)}i)", "a{oa{sa{sv}}}", "((y)(y))", "sha{sv}",
     };
     for (good) |signature| try std.testing.expect(is_valid(signature));
     const bad = [_][]const u8{

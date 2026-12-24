@@ -32,6 +32,7 @@ const Switch = struct {
         is_on: bool = false,
         hears: bool = false,
         shows_press: bool = false,
+        has_border: bool = false,
         shape: stdx.PointerShape = .default,
         /// Whether ctrl was held at the last click.
         with_ctrl: bool = false,
@@ -63,7 +64,12 @@ const Switch = struct {
             .style = .{ .width = .{ .points = 10 }, .height = .{ .points = 10 } },
             .fill = if (it.state.is_on) on else off,
             .hovered_fill = if (it.state.hears) hovered else .transparent,
-            .paint = &.{ .pressed_fill = if (it.state.shows_press) held else .transparent },
+            .border_width = if (it.state.has_border) 1 else 0,
+            .border_color = off,
+            .paint = &.{
+                .pressed_fill = if (it.state.shows_press) held else .transparent,
+                .hovered_border = if (it.state.has_border) hovered else .transparent,
+            },
             .pointer = it.state.shape,
             .on_click = context.on(.flip),
         });
@@ -761,6 +767,22 @@ test "ui: what is held has another fill, only while the mouse is over it" {
     }
 }
 
+test "ui: a border may change alone under the mouse" {
+    for ([_]bool{ true, false }) |is_over| {
+        var desk: Desk = try .init();
+        defer desk.deinit();
+        var lease = desk.ui.store.lease(desk.switches[0]).?;
+        lease.value.state.has_border = true;
+        lease.release();
+        const far = input(.{ .pointer_entered = .{ .x = 50, .y = 25 } });
+        const last = if (is_over) at(6, 5) else at(15, 5);
+        try desk.run(&(quiet ++ .{far} ++ quiet ++ .{ at(5, 5), last } ++ quiet));
+        const primitive = desk.target.items()[0];
+        try expect_equal(off, primitive.color);
+        try expect_equal(if (is_over) hovered else off, primitive.border_color);
+    }
+}
+
 test "ui: the pointer takes the shape of what is under it, and nothing is drawn for it" {
     const Case = struct { last: [2]platform.Moment, shape: stdx.PointerShape, changes: u32 };
     const cases = [_]Case{
@@ -866,6 +888,58 @@ test "ui: closing the window that the inspector stopped in the past lets the app
     try expect_equal(null, ui.inspector.?.window);
     try expect(ui.store.read(counter).?.state.count > 0);
 }
+
+test "ui: an app with something to say about it closes its windows itself" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{ .windows = 2 });
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{ .of(Careful, 2), .of(Counter, 1) },
+        .limits = .{ .nodes = 16 },
+        .fonts = null,
+        .windows = 2,
+    });
+    defer ui.deinit(allocator);
+    const first = try ui.store.create(Careful, .{ .state = .{ .window = .main } });
+    const other = try ui.store.create(Careful, .{ .state = .{ .window = .of(1) } });
+    const counter = try ui.store.create(Counter, .{});
+    ui.show(first);
+    ui.show_in(.of(1), other);
+    ui.hear_close(.main, first.on(.decide));
+    ui.hear_close(.of(1), other.on(.decide));
+    ui.hear_closed(.of(1), counter.on(.tick));
+    _ = try ui.store.timers.every(counter.on(.tick), 100);
+    // The first time each one says no.
+    try app.run(ui.view(), &.{
+        .{ .time_ns = 1, .window = .of(1), .event = .close_requested },
+        .{ .time_ns = 2, .event = .close_requested },
+        .{ .time_ns = 3, .window = .of(1), .event = .close_requested },
+        .{ .time_ns = 150 },
+        .{ .time_ns = 151, .event = .close_requested },
+        .{ .time_ns = 250 },
+        .{ .time_ns = 251 },
+    });
+    try expect_equal(2, ui.store.read(first).?.state.asked_count);
+    try expect_equal(2, ui.store.read(other).?.state.asked_count);
+    // The one that the app closed is not told as closed, and nothing ran after the first one.
+    try expect_equal(1, ui.store.read(counter).?.state.count);
+}
+
+/// It closes only when it is asked for the second time.
+const Careful = struct {
+    const Context = core.Context(Careful);
+
+    state: struct { window: WindowIndex, asked_count: u32 = 0 },
+
+    pub fn decide(careful: *Careful, context: *Context) void {
+        careful.state.asked_count += 1;
+        if (careful.state.asked_count == 2) context.close_window(careful.state.window);
+    }
+
+    pub fn describe(_: *const Careful, _: *const Context, builder: *core.Builder) !void {
+        try builder.leaf(.{});
+    }
+};
 
 const Counter = struct {
     const Context = core.Context(Counter);

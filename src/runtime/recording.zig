@@ -317,6 +317,7 @@ pub const Recording = struct {
         recording.put(u8, @backingInt(std.meta.activeTag(news)));
         switch (news) {
             .color_scheme => |scheme| recording.put(u8, @backingInt(scheme)),
+            .reduces_motion => |reduces| recording.put(u8, @intFromBool(reduces)),
             .files => |files| {
                 recording.put(u8, files.window.index());
                 recording.put(u8, @backingInt(files.answer));
@@ -491,6 +492,7 @@ pub const Reader = struct {
         const Tag = std.meta.Tag(platform.DesktopNews);
         return switch (try reader.option(Tag)) {
             .color_scheme => .{ .color_scheme = try reader.option(stdx.ColorScheme) },
+            .reduces_motion => .{ .reduces_motion = try reader.flag() },
             .files => {
                 const which = try reader.window();
                 const answer = try reader.option(stdx.FilesAnswer);

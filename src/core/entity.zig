@@ -224,6 +224,7 @@ pub fn Context(comptime T: type) type {
             context.inner.open_window(window, root, asked);
         }
 
+        /// At once, also when `Ui.hear_close` has a handler for it. The first one ends the app.
         pub fn close_window(context: *Self, window: WindowIndex) void {
             context.inner.close_window(window);
         }
@@ -348,6 +349,15 @@ pub fn Context(comptime T: type) type {
             const store = context.inner;
             store.window_readers.add(store.live(context.entity.handle) orelse return .unknown);
             return store.color_scheme;
+        }
+
+        /// Whether the person asked the desktop for things that do not move. Then what slides or
+        /// turns goes to its end at once. A view that reads it is described again when it changes.
+        /// It needs what `color_scheme` needs.
+        pub fn reduces_motion(context: *const Self) bool {
+            const store = context.inner;
+            store.window_readers.add(store.live(context.entity.handle) orelse return false);
+            return store.reduces_motion;
         }
 
         /// Shows the dialog of the desktop to choose files, over the window whose input is being
@@ -710,7 +720,8 @@ pub const Store = struct {
     /// The views that asked to be described again in the next frame, because something in them
     /// moves (ADR 0039).
     moving: ViewSet,
-    /// The ones that read `window_state` or `color_scheme` the last time that they were described.
+    /// The ones that read `window_state`, `color_scheme` or `reduces_motion` the last time that
+    /// they were described.
     window_readers: ViewSet,
     /// The ones that read `focus` then.
     focus_readers: ViewSet,
@@ -719,6 +730,7 @@ pub const Store = struct {
     /// Grows whenever the code of the app may have changed something, also when it told no view.
     change_count: u64 = 0,
     color_scheme: stdx.ColorScheme = .unknown,
+    reduces_motion: bool = false,
     /// Null for an app that asks the desktop for nothing.
     desktop: ?DesktopAccess = null,
     focus_wish: ?ElementId = null,
@@ -973,7 +985,6 @@ pub const Store = struct {
     }
 
     pub fn close_window(store: *Store, window: WindowIndex) void {
-        assert(window != .main);
         store.wish_window(.{ .close = window });
     }
 

@@ -86,6 +86,13 @@ pub const Ui = struct {
         ui.inner.hear_closed(window, handler);
     }
 
+    /// `handler` is told when the user asks to close this window, which may be the first one, and
+    /// the window stays. The app may ask first about what is not saved, and closes it with
+    /// `Context.close_window`. Without a handler the window closes.
+    pub fn hear_close(ui: *Ui, window: WindowIndex, handler: core.Handler) void {
+        ui.inner.hear_close(window, handler);
+    }
+
     /// `handler` hears what arrives from this channel, one of `Options.sources.channels`. The line
     /// is in `Context.told`.
     pub fn listen(

@@ -31,6 +31,7 @@ const everything = [_]platform.Event{
     .{ .message = .{ .channel = .of(1), .what = .closed } },
     .{ .time_of_day = 1_765_000_000 },
     .{ .desktop = .{ .color_scheme = .dark } },
+    .{ .desktop = .{ .reduces_motion = true } },
     .{ .desktop = .{ .files = .{ .window = .of(1), .answer = .chosen, .paths = "/a\x00/b\x00" } } },
     .{ .desktop = .{ .files = .{ .window = .main, .answer = .cancelled } } },
     .{ .desktop = .{ .notice = .{ .ticket = 7, .what = .pressed, .button = 2 } } },
@@ -146,7 +147,7 @@ test "recording: the format does not change without its version" {
     // If this fails, what people recorded cannot be read any more: change `version` too.
     try expect_equal(8, version);
     const digest = std.hash.Wyhash.hash(0, recording.contents());
-    try expect_equal(7276096185728710478, digest);
+    try expect_equal(16696141489661138492, digest);
 }
 
 test "recording: the clipboard is left out" {

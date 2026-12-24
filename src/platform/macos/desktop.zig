@@ -76,6 +76,9 @@ pub const MacDesktop = struct {
             send(void, shared_application(), "removeObserver:forKeyPath:", .{
                 listener, objc.string(observed),
             });
+            const workspace = send(Id, objc.class("NSWorkspace"), "sharedWorkspace", .{});
+            const center = send(Id, workspace, "notificationCenter", .{});
+            send(void, center, "removeObserver:", .{listener});
             objc.set_owner(listener, null);
             objc.release(listener);
         }
@@ -225,18 +228,39 @@ pub const MacDesktop = struct {
     // Light or dark.
 
     fn listen(desktop: *MacDesktop) void {
-        const class = objc.define("GpuziAppearance", "NSObject", &.{.{
-            .name = "observeValueForKeyPath:ofObject:change:context:",
-            .types = "v@:@@@^v",
-            .function = @ptrCast(&on_appearance),
-        }});
+        const class = objc.define("GpuziAppearance", "NSObject", &.{
+            .{
+                .name = "observeValueForKeyPath:ofObject:change:context:",
+                .types = "v@:@@@^v",
+                .function = @ptrCast(&on_appearance),
+            },
+            .{ .name = "motionChanged:", .types = "v@:@", .function = @ptrCast(&on_motion) },
+        });
         const listener = send(Id, send(Id, class, "alloc", .{}), "init", .{});
         const nothing: ?*anyopaque = null;
         send(void, shared_application(), "addObserver:forKeyPath:options:context:", .{
             listener, objc.string(observed), @as(usize, 0), nothing,
         });
+        const workspace = send(Id, objc.class("NSWorkspace"), "sharedWorkspace", .{});
+        const center = send(Id, workspace, "notificationCenter", .{});
+        send(void, center, "addObserver:selector:name:object:", .{
+            listener,
+            objc.selector("motionChanged:"),
+            objc.string("NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"),
+            @as(Id, null),
+        });
         desktop.listener = listener;
         desktop.read_scheme();
+        desktop.read_motion();
+    }
+
+    fn read_motion(desktop: *MacDesktop) void {
+        const workspace = send(Id, objc.class("NSWorkspace"), "sharedWorkspace", .{});
+        const said = send(objc.Bool, workspace, "accessibilityDisplayShouldReduceMotion", .{});
+        const reduces = objc.is_yes(said);
+        if (reduces == desktop.books.reduces_motion) return;
+        desktop.books.reduces_motion = reduces;
+        desktop.books.motion_is_news = true;
     }
 
     fn read_scheme(desktop: *MacDesktop) void {
@@ -265,6 +289,12 @@ fn on_appearance(
 ) callconv(.c) void {
     const desktop = objc.owner_of(MacDesktop, listener) orelse return;
     desktop.read_scheme();
+    post_wake(shared_application());
+}
+
+fn on_motion(listener: Id, _: objc.Selector, _: Id) callconv(.c) void {
+    const desktop = objc.owner_of(MacDesktop, listener) orelse return;
+    desktop.read_motion();
     post_wake(shared_application());
 }
 

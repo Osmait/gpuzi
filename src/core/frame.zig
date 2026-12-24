@@ -1189,7 +1189,7 @@ pub const Frame = struct {
         // goes.
         var at = tree.hovered;
         while (at != none) : (at = tree.nodes.items(.parent)[at]) {
-            if (!tree.nodes.items(.look)[at].has_pressed_fill) continue;
+            if (!tree.nodes.items(.look)[at].has_lit_paint) continue;
             frame.has_hovered = true;
             frame.has_changed = true;
             return;

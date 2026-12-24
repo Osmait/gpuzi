@@ -10,6 +10,7 @@ pub const Desk = struct {
     /// Our end of the connection, once the greeting is over.
     bus: platform.Bus,
     scheme_asked: u32 = 0,
+    motion_asked: u32 = 0,
     /// The same, in the words of the portals before 1.17.1, which know no others.
     scheme_asked_before: u32 = 0,
     dialog_serial: u32 = 0,
@@ -98,8 +99,15 @@ pub const Desk = struct {
         } else if (message.is_call("org.freedesktop.DBus", "AddMatch")) {
             return;
         } else if (message.is_call(portal ++ "Settings", "ReadOne")) {
-            desk.scheme_asked = head.serial;
-            try expect_scheme_key(&body);
+            if (!std.mem.eql(u8, try body.string(), "org.freedesktop.appearance")) {
+                return error.AskedForAnother;
+            }
+            const key = try body.string();
+            if (std.mem.eql(u8, key, "color-scheme")) {
+                desk.scheme_asked = head.serial;
+            } else if (std.mem.eql(u8, key, "reduced-motion")) {
+                desk.motion_asked = head.serial;
+            } else return error.AskedForAnother;
         } else if (message.is_call(portal ++ "Settings", "Read")) {
             desk.scheme_asked_before = head.serial;
             try expect_scheme_key(&body);
@@ -263,9 +271,17 @@ pub const Desk = struct {
     }
 
     pub fn answer_scheme(desk: *Desk, scheme: u32) void {
-        var draft = desk.answer(desk.scheme_asked, "v");
+        desk.answer_setting(desk.scheme_asked, scheme);
+    }
+
+    pub fn answer_motion(desk: *Desk, value: u32) void {
+        desk.answer_setting(desk.motion_asked, value);
+    }
+
+    fn answer_setting(desk: *Desk, serial: u32, value: u32) void {
+        var draft = desk.answer(serial, "v");
         draft.values.variant("u");
-        draft.values.number(u32, scheme);
+        draft.values.number(u32, value);
         _ = draft.send() catch unreachable;
     }
 

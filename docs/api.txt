@@ -48,6 +48,7 @@ gpuzi.Context(T): struct, used through its functions
   fn load_pixels(*Context(T), Pixels) error{ImagesFull,WrongSize}!Image
   fn forget_image(*Context(T), Image) void
   fn color_scheme(*const Context(T)) ColorScheme
+  fn reduces_motion(*const Context(T)) bool
   fn choose_files(*Context(T), FilesAsked, HandlerOf(FilesAnswer)) void
   fn open_link(*Context(T), []const u8) void
   fn open_file(*Context(T), []const u8) void
@@ -109,6 +110,7 @@ gpuzi.Ui: struct, used through its functions
   fn load_image(*Ui, []const u8) error{Damaged,ImagesFull,NotAnImage,TooLarge,Unsupported}!LoadedImage
   fn load_pixels(*Ui, Pixels) error{ImagesFull,WrongSize}!Image
   fn hear_closed(*Ui, WindowIndex, Handler) void
+  fn hear_close(*Ui, WindowIndex, Handler) void
   fn listen(*Ui, ChannelIndex, HandlerOf(ChannelNews)) void
   fn hear_time(*Ui, HandlerOf(u64)) void
   fn hear_color_scheme(*Ui, HandlerOf(ColorScheme)) void
@@ -142,6 +144,7 @@ gpuzi.WindowCommand: union
   move: void
   pull: WindowEdge
   show_menu: [2]i32
+  ask_attention: void
   take_drop: ?DropKind
 
 gpuzi.WindowIndex: enum
@@ -402,6 +405,7 @@ gpuzi.Paint: struct
   hovered_color: Color
   keeps_color: bool
   pressed_fill: Color
+  hovered_border: Color
   shadow_spread: f32
   fit: ImageFit
 
@@ -1243,6 +1247,7 @@ gpuzi.testing.DesktopNews: union
   color_scheme: ColorScheme
   files: testing.DesktopNews.files
   notice: NoticeNews
+  reduces_motion: bool
 
 gpuzi.testing.Asked: struct
   window: WindowIndex
@@ -1351,6 +1356,7 @@ gpuzi.low.View: struct
   is_private: ?*const fn (*anyopaque) bool
   changed: ?*const fn (*anyopaque) u8
   closed: ?*const fn (*anyopaque, WindowIndex) low.Reaction
+  asks_to_close: ?*const fn (*anyopaque, WindowIndex) ?low.Reaction
   windows: ?*const fn (*anyopaque, low.Opener) void
   asked: ?*const fn (*anyopaque, testing.Asked) low.Reaction
   window_count: u8

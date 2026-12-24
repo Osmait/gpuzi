@@ -540,7 +540,10 @@ pub const Painter = struct {
         var look = tree.nodes.items(.look)[shape.node];
         const paint_slot = tree.nodes.items(.paint)[shape.node];
         var paint: Paint = if (paint_slot == none) .{} else tree.few.paints.items[paint_slot];
-        if (look.has_pressed_fill and tree.is_pressed(shape.node)) {
+        if (paint.hovered_border.alpha > 0 and tree.is_hovered(shape.node)) {
+            look.border_color = paint.hovered_border;
+        }
+        if (paint.pressed_fill.alpha > 0 and tree.is_pressed(shape.node)) {
             look.fill = paint.pressed_fill;
             paint.gradient = null;
         } else if (look.hovered_fill.alpha > 0 and tree.is_hovered(shape.node)) {

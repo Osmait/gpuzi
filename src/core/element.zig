@@ -118,6 +118,8 @@ pub const Paint = struct {
     /// The fill while the left button that went down on it is held, and the mouse is over it. It
     /// takes the place of `hovered_fill`. Transparent is no change.
     pressed_fill: scene.Color = .transparent,
+    /// The color of the border while the mouse is over the element. Transparent is no change.
+    hovered_border: scene.Color = .transparent,
     /// How much larger than the element its shadow is, on each side. Less than zero is smaller. A
     /// shadow without blur is then a ring around the element.
     shadow_spread: f32 = 0,

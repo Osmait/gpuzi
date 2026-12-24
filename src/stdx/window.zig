@@ -104,6 +104,9 @@ pub const WindowCommand = union(enum) {
     pull: WindowEdge,
     /// The menu of the desktop for a window, at a point of it.
     show_menu: [2]i32,
+    /// Shows that something here waits for the person, who is in another window. How, the desktop
+    /// says: a color in its bar, an icon that jumps, or nothing.
+    ask_attention,
     /// Whether what is dragged over the window may be let go where it is now, and as what.
     take_drop: ?DropKind,
 };

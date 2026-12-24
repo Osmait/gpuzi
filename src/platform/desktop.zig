@@ -38,6 +38,8 @@ pub const DesktopNews = union(enum(u8)) {
     color_scheme: stdx.ColorScheme,
     files: struct { window: WindowIndex, answer: stdx.FilesAnswer, paths: []const u8 = "" },
     notice: stdx.NoticeNews,
+    /// Whether the person wants things that move to be still.
+    reduces_motion: bool,
 };
 
 pub const Desktop = struct {
@@ -51,6 +53,9 @@ pub const Desktop = struct {
     scheme_asked_with: SchemeCall = .ReadOne,
     scheme: stdx.ColorScheme = .unknown,
     scheme_is_news: bool = false,
+    motion_asked: u32 = 0,
+    reduces_motion: bool = false,
+    motion_is_news: bool = false,
     portal_owner: Owner = .{},
     notifier_owner: Owner = .{},
     dialogs: [windows_max]Dialog,
@@ -170,6 +175,11 @@ pub const Desktop = struct {
             // All of it has room: nothing was sent before.
         }) |rule| bus.listen(rule) catch unreachable;
         desktop.ask_scheme(.ReadOne) catch unreachable;
+        // The portals that know of it have `ReadOne`.
+        var draft = desktop.call_portal(settings, "ReadOne", "ss");
+        draft.values.string(appearance);
+        draft.values.string("reduced-motion");
+        desktop.motion_asked = draft.send() catch unreachable;
     }
 
     fn ask_scheme(desktop: *Desktop, with: SchemeCall) error{NotSent}!void {
@@ -439,8 +449,10 @@ pub const Desktop = struct {
         if (head.reply_to != 0) return desktop.hear_answer(message);
         if (message.is_signal(settings, "SettingChanged")) {
             if (!std.mem.eql(u8, try body.string(), appearance)) return;
-            if (!std.mem.eql(u8, try body.string(), "color-scheme")) return;
-            if (desktop.portal_owner.said(head)) try desktop.hear_scheme(&body);
+            const key = try body.string();
+            if (!desktop.portal_owner.said(head)) return;
+            if (std.mem.eql(u8, key, "color-scheme")) try desktop.hear_scheme(&body);
+            if (std.mem.eql(u8, key, "reduced-motion")) try desktop.hear_motion(&body);
         } else if (message.is_signal(request, "Response")) {
             for (&desktop.dialogs) |*dialog| {
                 if (dialog.state != .open) continue;
@@ -528,6 +540,12 @@ pub const Desktop = struct {
             }
             return;
         }
+        if (serial == desktop.motion_asked) {
+            desktop.motion_asked = 0;
+            if (!is_good) return;
+            desktop.portal_owner.keep(message.head.sender);
+            return desktop.hear_motion(&body);
+        }
         for (&desktop.dialogs) |*dialog| {
             if (serial != 0 and dialog.serial_unwanted == serial) {
                 dialog.serial_unwanted = 0;
@@ -571,6 +589,14 @@ pub const Desktop = struct {
         if (scheme == desktop.scheme) return;
         desktop.scheme = scheme;
         desktop.scheme_is_news = true;
+    }
+
+    fn hear_motion(desktop: *Desktop, body: *Reader) Reader.Error!void {
+        var held = try body.open(.variant);
+        const reduces = try held.number(u32) == 1;
+        if (reduces == desktop.reduces_motion) return;
+        desktop.reduces_motion = reduces;
+        desktop.motion_is_news = true;
     }
 
     fn read_paths(dialog: *Dialog, body: *Reader) !stdx.FilesAnswer {
@@ -654,6 +680,7 @@ pub const Desktop = struct {
 
     fn next_news(desktop: *const Desktop) ?DesktopNews {
         if (desktop.scheme_is_news) return .{ .color_scheme = desktop.scheme };
+        if (desktop.motion_is_news) return .{ .reduces_motion = desktop.reduces_motion };
         for (&desktop.dialogs, 0..) |*dialog, window| {
             if (dialog.state != .answered) continue;
             return .{ .files = .{
@@ -684,6 +711,10 @@ pub const Desktop = struct {
                 if (desktop.is_scripted) desktop.scheme = scheme;
                 // It may have changed again since.
                 if (desktop.scheme == scheme) desktop.scheme_is_news = false;
+            },
+            .reduces_motion => |reduces| {
+                if (desktop.is_scripted) desktop.reduces_motion = reduces;
+                if (desktop.reduces_motion == reduces) desktop.motion_is_news = false;
             },
             .files => |files| {
                 if (files.window.index() >= windows_max) return false;

@@ -264,6 +264,10 @@ pub const Surface = struct {
             },
             // The edges are always of the system, and a window has no menu of its own here.
             .pull, .show_menu => {},
+            .ask_attention => {
+                const once: usize = 10;
+                _ = send(isize, surface.owner.application, "requestUserAttention:", .{once});
+            },
             .take_drop => |kind| if (surface.owner.drag) |*drag| drag.accept(surface.index, kind),
         }
     }

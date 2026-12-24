@@ -110,6 +110,9 @@ pub const View = struct {
     /// A window that is not the first one was closed, because the user asked. Closing the first
     /// one ends `run`. Null when the app has one window.
     closed: ?*const fn (*anyopaque, WindowIndex) Reaction = null,
+    /// Called before any window closes because the user asked, the first one too. Null when nobody
+    /// has something to say about it, and then it closes. Else it stays until the app closes it.
+    asks_to_close: ?*const fn (*anyopaque, WindowIndex) ?Reaction = null,
     /// Called when the app starts to run, with what opens, closes and controls its windows. Null
     /// for an app that does none of it.
     windows: ?*const fn (*anyopaque, Opener) void = null,
@@ -132,6 +135,7 @@ pub const Opener = struct {
     /// The surface, its target and its part in the loop. The window says its size through the
     /// queue, and its first frame follows.
     open: *const fn (*anyopaque, WindowIndex, WindowOptions) OpenError!void,
+    /// With the first one the app ends.
     close: *const fn (*anyopaque, WindowIndex) void,
     /// For any window, also the first one. What cannot be done is not.
     control: *const fn (*anyopaque, WindowIndex, stdx.WindowCommand) void,
@@ -410,11 +414,15 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     if (!part.pending_is_lost) _ = loop.tell(view, window, .taken);
                 },
                 .close_requested => {
+                    if (loop.part_of(window) == null) return;
+                    if (view.asks_to_close) |ask| if (ask(view.context, window)) |reaction| {
+                        _ = loop.react(view, reaction);
+                        return;
+                    };
                     if (window == .main) {
                         loop.closing = true;
                         return;
                     }
-                    if (loop.part_of(window) == null) return;
                     loop.close(window);
                     if (view.closed) |hear| _ = loop.react(view, hear(view.context, window));
                 },

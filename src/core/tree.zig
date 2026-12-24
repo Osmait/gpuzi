@@ -46,8 +46,8 @@ pub const Look = struct {
     is_box: bool,
     /// Its paint gives another color to what is inside while the mouse is over it.
     has_hovered_color: bool,
-    /// Its paint gives it another fill while it is pressed.
-    has_pressed_fill: bool,
+    /// Its paint gives it another fill while it is pressed, or another border under the mouse.
+    has_lit_paint: bool,
     /// Its paint says that what is around it does not color it.
     keeps_color: bool,
 
@@ -69,7 +69,10 @@ pub const Look = struct {
             .floats = element.floats and element.view != null,
             .is_box = has_box(element),
             .has_hovered_color = gives_color(element),
-            .has_pressed_fill = if (element.paint) |paint| paint.pressed_fill.alpha > 0 else false,
+            .has_lit_paint = if (element.paint) |paint|
+                paint.pressed_fill.alpha > 0 or paint.hovered_border.alpha > 0
+            else
+                false,
             .keeps_color = if (element.paint) |paint| paint.keeps_color else false,
         };
     }
@@ -108,7 +111,7 @@ pub const Look = struct {
     /// It has another fill under the mouse, pressed or not, or gives another color to what is
     /// inside.
     pub fn is_lit(look: Look) bool {
-        return look.hovered_fill.alpha > 0 or look.has_hovered_color or look.has_pressed_fill;
+        return look.hovered_fill.alpha > 0 or look.has_hovered_color or look.has_lit_paint;
     }
 
     pub const Use = struct {

@@ -17,6 +17,8 @@ pub const AppWindow = struct {
     now: Now = .{},
     /// Who hears that the user closed it, or that it did not open, each time that one should here.
     on_closed: ?core.Handler = null,
+    /// Who decides whether it closes when the user asks for it.
+    on_close: ?core.Handler = null,
     /// It closed, and who listens has not heard of it yet.
     is_unheard: bool = false,
     /// Who hears what was chosen, also when the window closed meanwhile.

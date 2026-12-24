@@ -399,6 +399,7 @@ pub const WaylandWindow = struct {
                 toplevel.setFullscreen(null)
             else
                 toplevel.unsetFullscreen(),
+            .ask_attention => surface.ask_attention(),
             .move, .pull, .show_menu => {
                 const person = if (window.person) |*person| person else return;
                 // The desktop only believes who was just pressed.
@@ -497,6 +498,8 @@ const WindowSurface = struct {
     toplevel: ?*xdg.Toplevel = null,
     decoration: ?*zxdg.ToplevelDecorationV1 = null,
     exported: ?*zxdg.ExportedV2 = null,
+    /// The word asked for to say that something waits for the person. Null when none is on its way.
+    attention: ?*xdg.ActivationTokenV1 = null,
     /// For the portals, which want to hear the kind of desktop before the name itself.
     name: [name_max]u8 = undefined,
     name_size: u8 = 0,
@@ -607,6 +610,7 @@ const WindowSurface = struct {
         if (surface.layer_surface) |layer_surface| layer_surface.destroy();
         if (surface.decoration) |decoration| decoration.destroy();
         if (surface.exported) |exported| exported.destroy();
+        if (surface.attention) |token| token.destroy();
         if (surface.toplevel) |toplevel| toplevel.destroy();
         if (surface.xdg_surface) |xdg_surface| xdg_surface.destroy();
         if (surface.scale) |scale| scale.destroy();
@@ -759,6 +763,30 @@ const WindowSurface = struct {
         const handle = std.mem.span(event.handle.handle);
         const written = std.fmt.bufPrint(&surface.name, "wayland:{s}", .{handle}) catch return;
         surface.name_size = @intCast(written.len);
+    }
+
+    /// A word that nobody pressed for does not raise the window, and a compositor marks it instead.
+    fn ask_attention(surface: *WindowSurface) void {
+        const activation = surface.owner.activation orelse return;
+        if (surface.attention != null) return;
+        // Without room for the object nothing is marked, and the app goes on.
+        const token = activation.getActivationToken() catch return;
+        surface.attention = token;
+        token.setListener(*WindowSurface, on_attention, surface);
+        token.setSurface(surface.surface);
+        token.commit();
+    }
+
+    fn on_attention(
+        token: *xdg.ActivationTokenV1,
+        event: xdg.ActivationTokenV1.Event,
+        surface: *WindowSurface,
+    ) void {
+        if (surface.owner.activation) |activation| {
+            activation.activate(event.done.token, surface.surface);
+        }
+        token.destroy();
+        surface.attention = null;
     }
 
     fn on_decoration(

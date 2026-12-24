@@ -155,7 +155,9 @@ pub const HeadlessApp = struct {
 
             fn close(context: *anyopaque, which: WindowIndex) void {
                 const driver: *Self = @ptrCast(@alignCast(context));
-                if (driver.loop.is_open(which)) driver.loop.close(which);
+                if (which == .main) {
+                    driver.loop.closing = true;
+                } else if (driver.loop.is_open(which)) driver.loop.close(which);
             }
 
             /// There is nobody else to say it to.
