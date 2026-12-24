@@ -30,6 +30,8 @@ pub const Times = runtime.Times;
 pub const WindowAsked = core.WindowAsked;
 /// What the desktop is asked for a window: `Context.ask_window`.
 pub const WindowCommand = core.WindowCommand;
+pub const WindowIcon = core.WindowIcon;
+pub const Pace = runtime.Pace;
 /// `.main` is the one that the app opens with, and `.of(1)` the next one of `Ui.Options.windows`.
 pub const WindowIndex = core.WindowIndex;
 pub const WindowEdge = core.WindowEdge;

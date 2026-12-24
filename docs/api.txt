@@ -181,6 +181,7 @@ gpuzi.WindowCommand: union
   size_min: Size
   takes_input: bool
   layer: linux.Layer
+  icon: WindowIcon
   minimize: void
   maximize: bool
   full_screen: bool
@@ -198,6 +199,19 @@ gpuzi.WindowCommand: union
   show_symbols: void
   tab: TabCommand
   hide: void
+
+gpuzi.WindowIcon: union
+  app: void
+  name: [:0]const u8
+  pixels: WindowIcon.Pixels
+  const side_max
+  fn is_right(WindowIcon) bool
+
+gpuzi.Pace: struct
+  inactive_ns: u64
+  saving_ns: u64
+  hot_ns: u64
+  const calm
 
 gpuzi.WindowIndex: enum
   .main
@@ -1807,6 +1821,7 @@ gpuzi.low.Wave: struct
 gpuzi.low.Sources: struct, used through its functions
   Error = error{ClockUnavailable,OutOfMemory}
   fn init(mem.Allocator, low.Sources.Options) error{ClockUnavailable,OutOfMemory}!low.Sources
+  fn hears_power(*const low.Sources) bool
   fn deinit(*low.Sources, mem.Allocator) void
   fn is_behind(*const low.Sources) bool
 
@@ -1878,6 +1893,7 @@ gpuzi.App.Options: struct
   in_threads: bool
   vulkan: App.Vulkan
   linux: App.Linux
+  pace: Pace
   on_frame: ?*const fn (Times) void
   recording: ?*testing.Recording
   other_glyphs: GlyphLimits
@@ -1928,6 +1944,10 @@ gpuzi.Ui.Options: struct
 
 gpuzi.WindowAsked.Linux: struct
   layer: ?linux.Layer
+
+gpuzi.WindowIcon.Pixels: struct
+  side: u32
+  bytes: []const u8
 
 gpuzi.AppMenuItem.action: struct
   title: [:0]const u8
@@ -2332,6 +2352,7 @@ gpuzi.testing.HeadlessApp.Options: struct
   open_at_start: ?u8
   other_size: Size
   screen: Size
+  pace: Pace
   has_title_bars: bool
 
 gpuzi.testing.KeyText.Part: enum

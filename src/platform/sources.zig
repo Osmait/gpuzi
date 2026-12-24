@@ -20,6 +20,7 @@ pub const Sources = struct {
     desktop: ?Desktop = null,
     /// Null for an app that no screen reader may read.
     voice: ?Voice = null,
+    is_told_power: bool = false,
 
     pub const Options = struct {
         /// When the minute changes, and once at the start.
@@ -99,7 +100,13 @@ pub const Sources = struct {
             .channels = channels,
             .desktop = desktop,
             .voice = voice,
+            .is_told_power = if (options.desktop) |some| some.hears_power else false,
         };
+    }
+
+    /// Whether the app is told how hot the computer is, and whether it saves energy.
+    pub fn hears_power(sources: *const Sources) bool {
+        return sources.is_told_power;
     }
 
     pub fn deinit(sources: *Sources, allocator: std.mem.Allocator) void {

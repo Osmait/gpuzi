@@ -1701,3 +1701,67 @@ test "faults: an app gives its window another size, and lets the clicks through"
     }
     try expect_clean();
 }
+
+const icon_pixels = [_]u8{ 255, 128, 0, 255 } ++ @as([12]u8, @splat(90));
+const icons_given = [_]@FieldType(fake_wayland.IconAsked, "given"){
+    .pixels, .name, .of_the_app,
+};
+const icons_all = [_]gpuzi.WindowIcon{
+    .{ .pixels = .{ .side = 2, .bytes = &icon_pixels } },
+    .{ .name = "folder" },
+    .app,
+};
+
+fn run_icons(allocator: std.mem.Allocator) anyerror!void {
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "chat",
+        .app_id = "dev.gpuzi.chat",
+        .size = .{ .width = 90, .height = 90 },
+    });
+    defer window.deinit();
+    const asked = &fake_wayland.compositor.icon;
+    for (icons_all, icons_given) |icon, given| {
+        const before = asked.given;
+        window.control(.main, .{ .icon = icon });
+        if (asked.given == given) continue;
+        // One that cannot be made leaves the window as it was, and the app goes on.
+        try std.testing.expectEqual(before, asked.given);
+        return error.IconMissing;
+    }
+}
+
+test "faults: every call that gives an icon to a window may fail" {
+    try fail_each_call(&run_icons, 20);
+}
+
+test "faults: a window has an icon of its own, and then the one of the app again" {
+    start_again();
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "chat",
+        .app_id = "dev.gpuzi.chat",
+        .size = .{ .width = 90, .height = 90 },
+    });
+    {
+        defer window.deinit();
+        const asked = &fake_wayland.compositor.icon;
+        for (icons_all, icons_given) |icon, given| {
+            window.control(.main, .{ .icon = icon });
+            try std.testing.expectEqual(given, asked.given);
+        }
+        try std.testing.expectEqual([3]u32{ 2, 8, 0 }, asked.buffer);
+        try std.testing.expectEqual(0xffff_8000, asked.first_pixel);
+        try std.testing.expectEqualStrings("folder", std.mem.sliceTo(&asked.name, 0));
+        // What is not a square of that side is not given.
+        window.control(.main, .{ .icon = .{ .pixels = .{ .side = 3, .bytes = &icon_pixels } } });
+        window.control(.main, .{ .icon = .{ .name = "" } });
+        try std.testing.expectEqual(.of_the_app, asked.given);
+    }
+    try expect_clean();
+}

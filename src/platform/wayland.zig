@@ -24,6 +24,7 @@ const Size = @import("event.zig").Size;
 const windows_max = @import("event.zig").windows_max;
 const create_layer_surface = @import("layer.zig").create_surface;
 const InputMethod = @import("input_method.zig").InputMethod;
+const IconManagers = @import("window_icon.zig").Managers;
 const WaylandClipboard = @import("wayland_clipboard.zig").WaylandClipboard;
 const Writing = @import("writing.zig").Writing;
 const now_ns = @import("clock.zig").now_ns;
@@ -74,6 +75,7 @@ pub const WaylandWindow = struct {
     around: Surroundings = .{},
     /// Null in a desktop that makes no sound.
     bell: ?*xdg.SystemBellV1 = null,
+    icons: IconManagers = .{},
     /// Null in a desktop that never blurs what is behind a window.
     effects: ?*ext.BackgroundEffectManagerV1 = null,
     /// One for each window that is open. The first one is the app.
@@ -264,6 +266,7 @@ pub const WaylandWindow = struct {
         if (window.gestures) |gestures| gestures.destroy();
         window.outputs.deinit();
         if (window.bell) |bell| bell.destroy();
+        window.icons.deinit();
         if (window.effects) |effects| effects.destroy();
         if (window.scale_manager) |manager| manager.destroy();
         if (window.viewporter) |viewporter| viewporter.destroy();
@@ -447,6 +450,13 @@ pub const WaylandWindow = struct {
                 toplevel.setMinSize(whole(size.width), whole(size.height));
                 surface.commit_at_rest();
             },
+            .icon => |icon| {
+                if (!icon.is_right()) return stdx.log.warn("an icon of a wrong size", .{});
+                window.icons.give(toplevel, icon) catch |failure| {
+                    return stdx.log.warn("a window stays without its icon: {t}", .{failure});
+                };
+                surface.commit_at_rest();
+            },
             .minimize => toplevel.setMinimized(),
             .maximize => |is_on| {
                 surface.wants_maximized = is_on;
@@ -514,6 +524,8 @@ pub const WaylandWindow = struct {
         window.bind_global(registry, global, xdg.ActivationV1, 1, &window.activation);
         window.bind_global(registry, global, zwp.IdleInhibitManagerV1, 1, &window.waking);
         window.bind_global(registry, global, xdg.SystemBellV1, 1, &window.bell);
+        window.bind_global(registry, global, xdg.ToplevelIconManagerV1, 1, &window.icons.icons);
+        window.bind_global(registry, global, wl.Shm, 1, &window.icons.memory);
         const Effects = ext.BackgroundEffectManagerV1;
         window.bind_global(registry, global, Effects, 1, &window.effects);
         window.bind_outputs(registry, global) catch {

@@ -555,6 +555,8 @@ fn add_platform_imports(
     scanner.addSystemProtocol(gestures);
     scanner.addSystemProtocol("unstable/xdg-output/xdg-output-unstable-v1.xml");
     scanner.addSystemProtocol("staging/xdg-system-bell/xdg-system-bell-v1.xml");
+    const icons = "staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml";
+    scanner.addSystemProtocol(icons);
     const effects = "staging/ext-background-effect/ext-background-effect-v1.xml";
     scanner.addSystemProtocol(effects);
     scanner.generate("wl_compositor", 4);
@@ -576,6 +578,8 @@ fn add_platform_imports(
     scanner.generate("zwp_pointer_gestures_v1", 1);
     scanner.generate("zxdg_output_manager_v1", 3);
     scanner.generate("xdg_system_bell_v1", 1);
+    scanner.generate("wl_shm", 1);
+    scanner.generate("xdg_toplevel_icon_manager_v1", 1);
     scanner.generate("ext_background_effect_manager_v1", 1);
     const bindings = b.createModule(.{ .root_source_file = scanner.result });
     module.addImport("wayland", bindings);

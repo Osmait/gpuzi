@@ -54,6 +54,7 @@ pub const Smoothing = @import("window.zig").Smoothing;
 pub const MacOptions = @import("window.zig").MacOptions;
 pub const TabCommand = @import("window.zig").TabCommand;
 pub const WindowCommand = @import("window.zig").WindowCommand;
+pub const WindowIcon = @import("window.zig").WindowIcon;
 pub const Hearing = @import("hearing.zig").Hearing;
 pub const byte_at_unit = @import("units.zig").byte_at_unit;
 pub const units_of = @import("units.zig").units_of;

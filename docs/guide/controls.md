@@ -124,6 +124,7 @@ fn create_field(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !gpuzi.Entity(gpuzi.TextF
   field keeps it, so what its `scroll` and its `paint` point to has to stay as long as the field: a constant,
   and not something made on the way.
 - `text` and `caret_color` are black by default, so give both.
+- With `.hides_pointer = true` in `Ui.Options` the pointer goes away while somebody writes, until it moves.
 - What does not fit in `bytes_max` is left out, and nobody is told. It is 4 KiB by default, and 16 KiB is the
   most that a `TextField` may have.
 - `field.text()` is what is written. It stays until the field changes.
@@ -417,6 +418,10 @@ desktop says: a color in its bar, or an icon that jumps.
 
 `context.ask_window(.{ .stay_awake = true })` keeps the screen from going dark while nobody touches anything,
 for a video or a page that is read from far away. Say `false` when it is over. It ends with the window too.
+
+`context.ask_window(.{ .icon = .{ .name = "folder" } })` gives the window an icon of its own, for the desktops
+that show one for each window. It may also be some pixels, with `.{ .pixels = .{ .side = 64, .bytes = rgba } }`,
+and `.app` brings back the one of the app. A Mac shows the pixels in the Dock while the window is minimized.
 
 ## Several windows
 

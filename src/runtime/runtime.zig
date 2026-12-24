@@ -60,6 +60,7 @@ pub const Outcome = @import("loop.zig").Outcome;
 pub const Pinch = platform.Pinch;
 pub const Point = platform.Point;
 pub const Opener = @import("loop.zig").Opener;
+pub const Pace = @import("loop.zig").Pace;
 pub const Reaction = @import("loop.zig").Reaction;
 pub const Recording = @import("recording.zig").Recording;
 pub const Reset = platform.Reset;
@@ -133,6 +134,9 @@ const AppOptions = struct {
     vulkan: VulkanOptions = .{},
     /// What only Linux has.
     linux: LinuxOptions = .{},
+    /// How often the windows are drawn when nobody would notice. `.calm` spends less in what moves
+    /// without the focus. The power counts with `hears_power` in the options of the desktop.
+    pace: Pace = .{},
     /// Called after each frame, for measuring.
     on_frame: ?*const fn (Times) void = null,
     /// Gets all that the app hears, to do it again with `HeadlessApp.replay`. It is made with the
@@ -268,6 +272,7 @@ pub const App = struct {
             .geometry = app.window.geometry(),
             .on_frame = options.on_frame,
             .recording = options.recording,
+            .pace = options.pace,
         });
         if (options.in_threads) app.target.start_opening();
         app.loop.closer = .{ .context = app, .close = &release_window };

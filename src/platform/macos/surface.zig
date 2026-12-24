@@ -44,6 +44,7 @@ const position_right: usize = 1 << 3;
 const wheel_line = 16;
 
 extern const NSAppearanceNameAqua: Id;
+extern const NSDeviceRGBColorSpace: Id;
 extern const NSAppearanceNameDarkAqua: Id;
 
 const style_titled = 1 << 0;
@@ -305,6 +306,10 @@ pub const Surface = struct {
             .takes_input => |is_on| surface.take_input(is_on),
             // There is no such part of the desktop.
             .layer => {},
+            .icon => |icon| {
+                if (!icon.is_right()) return stdx.log.warn("an icon of a wrong size", .{});
+                surface.show_icon(icon);
+            },
             .minimize => send(void, object, "miniaturize:", .{nobody}),
             .maximize => |is_on| {
                 if (surface.is_double) return surface.do_double_press();
@@ -353,6 +358,39 @@ pub const Surface = struct {
             .y = before.origin.y + before.size.height - after.size.height,
         };
         send(void, object, "setFrame:display:", .{ after, objc.bool_of(true) });
+    }
+
+    /// In the Dock, while the window is minimized. Nothing else here is of one window alone.
+    fn show_icon(surface: *Surface, icon: stdx.WindowIcon) void {
+        const nobody: Id = null;
+        const pixels = switch (icon) {
+            .app, .name => return send(void, surface.object, "setMiniwindowImage:", .{nobody}),
+            .pixels => |pixels| pixels,
+        };
+        const side: isize = pixels.side;
+        const kind = objc.class("NSBitmapImageRep");
+        const made = send(Id, kind, "alloc", .{});
+        const make = "initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:" ++
+            "samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bitmapFormat:" ++
+            "bytesPerRow:bitsPerPixel:";
+        const no_planes: ?*anyopaque = null;
+        const not_multiplied: usize = 2;
+        const picture = send(Id, made, make, .{
+            no_planes,           side,                  side,
+            @as(isize, 8),       @as(isize, 4),         objc.bool_of(true),
+            objc.bool_of(false), NSDeviceRGBColorSpace, not_multiplied,
+            side * 4,            @as(isize, 32),
+        }) orelse return;
+        defer send(void, picture, "release", .{});
+        const bytes = send(?[*]u8, picture, "bitmapData", .{}) orelse return;
+        @memcpy(bytes[0..pixels.bytes.len], pixels.bytes);
+        const size: objc.Size = .{ .width = @floatFromInt(side), .height = @floatFromInt(side) };
+        const image = send(Id, send(Id, objc.class("NSImage"), "alloc", .{}), "initWithSize:", .{
+            size,
+        }) orelse return;
+        defer send(void, image, "release", .{});
+        send(void, image, "addRepresentation:", .{picture});
+        send(void, surface.object, "setMiniwindowImage:", .{image});
     }
 
     /// What no other desktop has.

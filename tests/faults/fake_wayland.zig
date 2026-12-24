@@ -100,6 +100,7 @@ pub const Compositor = struct {
     pong: u32 = 0,
     /// What the app showed as proof the last time that it asked to move or to resize its window.
     grab_serial: ?u32 = null,
+    icon: IconAsked = .{},
     /// The socket takes nothing more for now.
     is_full: bool = false,
 
@@ -109,6 +110,53 @@ pub const Compositor = struct {
         return count;
     }
 };
+
+/// What the window has now, and the icon that is being made.
+pub const IconAsked = struct {
+    given: enum { nothing, of_the_app, name, pixels } = .nothing,
+    next: enum { nothing, name, pixels } = .nothing,
+    /// Of the last buffer: its side, its row in bytes and its kind.
+    buffer: [3]u32 = .{ 0, 0, 0 },
+    first_pixel: u32 = 0,
+    name: [16]u8 = @splat(0),
+};
+
+/// A real compositor ends the connection when the buffer goes before the icon, or when an icon
+/// changes after it was given.
+fn hear_icon(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
+    const asked = &compositor.icon;
+    if (std.mem.eql(u8, proxy.name, "wl_shm") and opcode == 0) {
+        const file: std.c.fd_t = @bitCast(arguments.?[1].number);
+        var pixel: [4]u8 = undefined;
+        if (std.c.pread(file, &pixel, pixel.len, 0) != pixel.len) blame("wl_shm");
+        asked.first_pixel = std.mem.readInt(u32, &pixel, .native);
+    } else if (std.mem.eql(u8, proxy.name, "wl_shm_pool") and opcode == 0) {
+        const all = arguments.?;
+        if (all[1].number != 0 or all[2].number != all[3].number) blame("wl_shm_pool");
+        asked.buffer = .{ all[2].number, all[4].number, all[5].number };
+    } else if (std.mem.eql(u8, proxy.name, "wl_buffer") and opcode == 0) {
+        for (compositor.proxies) |other| {
+            if (other.alive and std.mem.eql(u8, other.name, "xdg_toplevel_icon_v1")) {
+                blame("wl_buffer");
+            }
+        }
+    } else if (std.mem.eql(u8, proxy.name, "xdg_toplevel_icon_v1") and opcode == 1) {
+        const name: [*:0]const u8 = @ptrCast(arguments.?[0].pointer.?);
+        const size = @min(std.mem.len(name), asked.name.len);
+        asked.name = @splat(0);
+        @memcpy(asked.name[0..size], name[0..size]);
+        asked.next = .name;
+    } else if (std.mem.eql(u8, proxy.name, "xdg_toplevel_icon_v1") and opcode == 2) {
+        asked.next = .pixels;
+    } else if (std.mem.eql(u8, proxy.name, "xdg_toplevel_icon_manager_v1") and opcode == 2) {
+        asked.given = if (arguments.?[1].pointer == null) .of_the_app else switch (asked.next) {
+            .nothing => .nothing,
+            .name => .name,
+            .pixels => .pixels,
+        };
+        asked.next = .nothing;
+    }
+}
 
 pub const LayerAsked = struct {
     depth: u32 = 0,
@@ -295,6 +343,8 @@ fn announce(registry: *Proxy) void {
         "zwp_primary_selection_device_manager_v1",
         "zwp_text_input_manager_v3",
         "zwp_pointer_gestures_v1",
+        "wl_shm",
+        "xdg_toplevel_icon_manager_v1",
     };
     for (globals, 1..) |name, number| {
         if (std.mem.eql(u8, std.mem.span(name), compositor.lacks)) continue;
@@ -476,6 +526,7 @@ export fn wl_proxy_marshal_array_flags(
         compositor.grab_serial = arguments.?[1].number;
     }
     typist.hear(proxy, opcode, arguments);
+    hear_icon(proxy, opcode, arguments);
     const surface_commit = 6;
     if (std.mem.eql(u8, proxy.name, "wl_surface") and opcode == surface_commit) {
         if (proxy.is_of_popup) fake_popups.commit(proxy, null) else commit();

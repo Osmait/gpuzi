@@ -100,7 +100,12 @@ pub fn main(init: std.process.Init) !void {
     try show_page(&ui);
 
     var app: gpuzi.App = undefined;
-    try app.init(init.gpa, .{ .title = "Motion", .app_id = "org.example.motion" }, ui.view());
+    try app.init(init.gpa, .{
+        .title = "Motion",
+        .app_id = "org.example.motion",
+        // 30 times in a second is enough while the person is somewhere else.
+        .pace = .{ .inactive_ns = gpuzi.Pace.calm.inactive_ns },
+    }, ui.view());
     defer app.deinit();
     try app.run();
 }

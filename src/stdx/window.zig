@@ -223,6 +223,9 @@ pub const WindowCommand = union(enum) {
     /// Of a window that is part of the desktop on Linux: where it is and what it takes from now on.
     /// Its screen stays the one that it has. Others do nothing.
     layer: Layer,
+    /// What the desktop shows for this window in its lists. It is copied. Not every desktop has
+    /// one for each window, and a Mac shows it when the window is minimized.
+    icon: WindowIcon,
     minimize,
     maximize: bool,
     full_screen: bool,
@@ -259,6 +262,36 @@ pub const WindowCommand = union(enum) {
     tab: TabCommand,
     /// All the windows of the app, until the person comes back to it.
     hide,
+};
+
+/// What stands for a window where all of them are listed, as the picture of who is in a chat.
+pub const WindowIcon = union(enum) {
+    /// The one of the app, as its `.desktop` file says.
+    app,
+    /// One of the theme of the person, such as "folder". Only on Linux.
+    name: [:0]const u8,
+    pixels: Pixels,
+
+    /// As many wide as tall.
+    pub const Pixels = struct {
+        /// From 1 to 512. Desktops like 64 or more.
+        side: u32,
+        /// Red, green, blue and alpha of each pixel, by rows. The colors are not multiplied by the
+        /// alpha.
+        bytes: []const u8,
+    };
+
+    pub const side_max = 512;
+
+    /// A wrong one is not shown.
+    pub fn is_right(icon: WindowIcon) bool {
+        return switch (icon) {
+            .app => true,
+            .name => |name| name.len > 0,
+            .pixels => |pixels| pixels.side > 0 and pixels.side <= side_max and
+                pixels.bytes.len == @as(usize, pixels.side) * pixels.side * 4,
+        };
+    }
 };
 
 pub const TabCommand = enum {

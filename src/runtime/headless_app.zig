@@ -11,6 +11,7 @@ const OpenError = @import("loop.zig").OpenError;
 const WindowOptions = @import("loop.zig").WindowOptions;
 const InputEvent = @import("loop.zig").InputEvent;
 const Loop = @import("loop.zig").Loop;
+const Pace = @import("loop.zig").Pace;
 const Loaded = @import("recording.zig").Loaded;
 const Reaction = @import("loop.zig").Reaction;
 const Recording = @import("recording.zig").Recording;
@@ -32,6 +33,7 @@ pub const HeadlessApp = struct {
     others: [windows_max - 1]?Other = @splat(null),
     /// The window shows what floats in popups, as a compositor would.
     has_popups: bool,
+    pace: Pace,
     /// How many popups the last run opened.
     popups_opened: u32 = 0,
     clipboard_memory: platform.ClipboardMemory,
@@ -80,6 +82,7 @@ pub const HeadlessApp = struct {
         open_at_start: ?u8 = null,
         other_size: platform.Size = .{ .width = 320, .height = 240 },
         screen: platform.Size = .{ .width = 1_920, .height = 1_080 },
+        pace: Pace = .{},
         /// Without it the app has its own title bar, as in GNOME.
         has_title_bars: bool = true,
     };
@@ -293,6 +296,7 @@ pub const HeadlessApp = struct {
             .geometry = geometry,
             .others = others,
             .has_popups = options.has_popups,
+            .pace = options.pace,
             .screen = options.screen,
             .clipboard_memory = clipboard_memory,
         };
@@ -371,6 +375,7 @@ pub const HeadlessApp = struct {
             .background = .transparent,
             .geometry = app.geometry,
             .recording = app.recording,
+            .pace = app.pace,
         });
         for (&app.others, 1..) |*other, index| if (other.*) |*some| {
             if (!some.is_open) continue;

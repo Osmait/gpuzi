@@ -504,9 +504,12 @@
             "simulation.springs.ends_in_its_place",
             "test.runtime.images: one that turns or grows keeps its pieces, and one that moves is sharp",
         } } },
-        .{ .id = "W5", .verification = .{ .pending = .{ .phase = 12, .checks = .{
-            "faults.details_of_a_window",
-        } } } },
+        .{ .id = "W5", .verification = .{ .automatic = .{
+            "test.faults.faults: a window has an icon of its own, and then the one of the app again",
+            "test.faults.faults: every call that gives an icon to a window may fail",
+            "test.runtime.loop: what moves is drawn less often without the focus, and what a person does is not",
+            "test.runtime.loop: the pace is the longest one of those that count now",
+        } } },
 
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },

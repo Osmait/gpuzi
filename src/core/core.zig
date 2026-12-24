@@ -60,6 +60,7 @@ pub const TitleBarBy = @import("stdx").TitleBarBy;
 pub const Backdrop = @import("stdx").Backdrop;
 pub const Smoothing = @import("stdx").Smoothing;
 pub const WindowCommand = @import("stdx").WindowCommand;
+pub const WindowIcon = @import("stdx").WindowIcon;
 pub const MacOptions = @import("stdx").MacOptions;
 pub const TabCommand = @import("stdx").TabCommand;
 pub const AppMenus = @import("stdx").AppMenus;

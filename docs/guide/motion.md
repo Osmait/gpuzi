@@ -85,3 +85,25 @@ fn add_bar(builder: *gpuzi.Builder, now_ns: u64, is_working: bool) !void {
 ```
 
 They look as if they never ended when `shift` goes from 0 to `width` and `gap` together, and starts again.
+
+## Less often, when nobody would notice
+
+What moves is drawn as often as the screen shows a frame. An app that moves all day, such as a chart or a bar,
+can spend less with `pace` in the options of `App`:
+
+<!-- from examples/guide/motion.zig -->
+```zig
+try app.init(init.gpa, .{
+    .title = "Motion",
+    .app_id = "org.example.motion",
+    // 30 times in a second is enough while the person is somewhere else.
+    .pace = .{ .inactive_ns = gpuzi.Pace.calm.inactive_ns },
+}, ui.view());
+```
+
+`inactive_ns` is the least time between two frames of a window without the focus, `saving_ns` while the computer
+saves energy, and `hot_ns` while it is too hot. The last two need `.hears_power = true` in the options of the
+desktop ([outside.md](outside.md)), and `.pace = .calm` has all three.
+
+What a person does in a window is always shown at once, and so is a new size. What a timer or a message changes
+waits for the pace. A panel of the desktop never has the focus, so `inactive_ns` always counts for it.

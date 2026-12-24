@@ -200,6 +200,30 @@ pub const Float = struct {
     count: u32,
 };
 
+/// How long there is at least from a frame of a window to its next one, for an app that spends less
+/// when nobody would notice. What the person does in a window is always shown at once, and so is a
+/// new size. The rest waits: what moves, a timer, a message. Zero is as often as the screen shows
+/// one, and the longest of those that count now is the one that is used.
+pub const Pace = struct {
+    /// Of a window that has no focus, although it is seen. A bar of the desktop never has it.
+    inactive_ns: u64 = 0,
+    /// While the computer saves energy.
+    saving_ns: u64 = 0,
+    /// While it is so hot that it goes slower. Only a Mac says it.
+    hot_ns: u64 = 0,
+
+    /// 30 times in a second when it saves or has no focus, and 60 when it is hot.
+    pub const calm: Pace = .{
+        .inactive_ns = std.time.ns_per_s / 30,
+        .saving_ns = std.time.ns_per_s / 30,
+        .hot_ns = std.time.ns_per_s / 60,
+    };
+
+    fn hears_power(pace: *const Pace) bool {
+        return pace.saving_ns > 0 or pace.hot_ns > 0;
+    }
+};
+
 pub const windows_max = platform.windows_max;
 /// Some of the windows, one bit for each.
 pub const WindowSet = u16;
@@ -224,6 +248,10 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         events_per_turn: u32 = events_per_turn_max,
         /// Gets all that the app hears, when somebody asked for it.
         recording: ?*Recording = null,
+        pace: Pace = .{},
+        /// What the desktop said last, for the pace.
+        saves_power: bool = false,
+        is_hot: bool = false,
         now_ns: u64 = 0,
         /// The same for the buttons and the keys.
         input: platform.InputState = .{},
@@ -250,10 +278,19 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             /// A key or a button changed something that no frame shows yet.
             owes_answer: bool = false,
             needs_frame: bool = true,
+            /// It does not wait for the pace.
+            is_urgent: bool = true,
+            /// When its last frame was drawn.
+            drawn_ns: u64 = 0,
             /// The app wanted to show more than its scene holds, and somebody was told.
             is_overfull: bool = false,
             /// What the view asked for when all of it fitted.
             last_wish: Wish = .rest,
+
+            fn ask_now(part: *@This()) void {
+                part.needs_frame = true;
+                part.is_urgent = true;
+            }
         };
 
         pub const Options = struct {
@@ -266,6 +303,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             on_frame: ?*const fn (Times) void = null,
             events_per_turn: u32 = events_per_turn_max,
             recording: ?*Recording = null,
+            pace: Pace = .{},
         };
 
         /// With the first window.
@@ -276,6 +314,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 .on_frame = options.on_frame,
                 .events_per_turn = options.events_per_turn,
                 .recording = options.recording,
+                .pace = options.pace,
             };
             loop.parts[0] = .{
                 .target = options.target,
@@ -313,6 +352,11 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         }
 
         pub fn run(loop: *Self, view: View) !void {
+            if (loop.pace.hears_power()) {
+                const hears = if (view.sources) |sources| sources.hears_power() else false;
+                const format = "the pace asks for the power, and `hears_power` is not set";
+                if (!hears) stdx.log.warn(format, .{});
+            }
             if (view.sources) |sources| {
                 var wanted = sources.wanted();
                 // The windows were said when they opened.
@@ -375,10 +419,27 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
 
         fn turn_window(loop: *Self, view: View, window: WindowIndex, part: *Part) !Shown {
             if (part.frame_pending and !loop.may_replace(part)) return .nothing;
-            if (part.needs_frame) return loop.draw(view, window, part);
+            const waits = loop.due_ns(window, part) != null;
+            if (part.needs_frame and !waits) return loop.draw(view, window, part);
             // Nobody else would notice that the last frame of a still window never got there.
-            if (part.target.is_rendering()) part.needs_frame = !try part.target.check();
+            if (part.target.is_rendering() and !try part.target.check()) part.ask_now();
             return .nothing;
+        }
+
+        /// Until when the next frame of a window waits. Null when it does not.
+        fn due_ns(loop: *const Self, window: WindowIndex, part: *const Part) ?u64 {
+            if (!part.needs_frame or part.is_urgent) return null;
+            const due = part.drawn_ns +| loop.interval_ns(window);
+            return if (loop.now_ns < due) due else null;
+        }
+
+        fn interval_ns(loop: *const Self, window: WindowIndex) u64 {
+            const is_active = loop.input.focused and loop.input.focus_window == window;
+            return @max(
+                if (is_active) 0 else loop.pace.inactive_ns,
+                if (loop.saves_power) loop.pace.saving_ns else 0,
+                if (loop.is_hot) loop.pace.hot_ns else 0,
+            );
         }
 
         /// Who presses something gets the answer in the next refresh, also when a frame that does
@@ -393,9 +454,16 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         }
 
         fn patience(loop: *const Self, view: View) platform.Patience {
+            var deadline = if (view.timers) |timers| timers.deadline(view.context) else null;
+            for (&loop.parts, 0..) |*slot, index| {
+                const part = &(slot.* orelse continue);
+                if (part.frame_pending) continue;
+                const due = loop.due_ns(.of(index), part) orelse continue;
+                deadline = @min(deadline orelse due, due);
+            }
             return .{
                 .timeout_ms = loop.timeout_ms(),
-                .deadline_ns = if (view.timers) |timers| timers.deadline(view.context) else null,
+                .deadline_ns = deadline,
                 .sources = view.sources,
             };
         }
@@ -404,10 +472,11 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         fn timeout_ms(loop: *const Self) ?u31 {
             if (loop.queue.count > 0) return 0;
             var result: ?u31 = null;
-            for (loop.parts) |slot| {
-                const part = slot orelse continue;
+            for (&loop.parts, 0..) |*slot, index| {
+                const part = &(slot.* orelse continue);
                 if (part.frame_pending) continue;
-                if (part.needs_frame or part.target.is_rendering()) result = fence_interval_ms;
+                const is_due = part.needs_frame and loop.due_ns(.of(index), part) == null;
+                if (is_due or part.target.is_rendering()) result = fence_interval_ms;
             }
             return result;
         }
@@ -419,7 +488,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     const part = loop.part_of(window) orelse return;
                     part.geometry = geometry;
                     part.target.resize(to_pixels(geometry));
-                    part.needs_frame = true;
+                    part.ask_now();
                 },
                 .frame_taken => {
                     const part = loop.part_of(window) orelse return;
@@ -433,7 +502,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 .close_requested => {
                     if (loop.part_of(window) == null) return;
                     if (view.asks_to_close) |ask| if (ask(view.context, window)) |reaction| {
-                        _ = loop.react(view, reaction);
+                        _ = loop.react_now(view, reaction);
                         return;
                     };
                     if (window == .main) {
@@ -441,20 +510,20 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                         return;
                     }
                     loop.close(window);
-                    if (view.closed) |hear| _ = loop.react(view, hear(view.context, window));
+                    if (view.closed) |hear| _ = loop.react_now(view, hear(view.context, window));
                 },
                 .popups_changed => if (loop.part_of(window)) |part| {
-                    part.needs_frame = true;
+                    part.ask_now();
                 },
                 .clipboard => |answer| {
                     const hear = view.clipboard orelse return;
-                    _ = loop.react(view, hear(view.context, answer));
+                    _ = loop.react_now(view, hear(view.context, answer));
                 },
                 .drop => |news| if (view.drop) |hear| {
-                    _ = loop.react(view, hear(view.context, window, news));
+                    _ = loop.react_now(view, hear(view.context, window, news));
                 },
                 .composed => |composed| if (view.composed) |hear| {
-                    _ = loop.react(view, hear(view.context, composed));
+                    _ = loop.react_now(view, hear(view.context, composed));
                 },
                 .input => |input| loop.handle_input(view, window, input),
                 .message => |message| if (view.message) |hear| {
@@ -467,11 +536,16 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     const sources = view.sources orelse return;
                     const desktop = if (sources.desktop) |*some| some else return;
                     if (!desktop.hears(news)) return;
+                    switch (news) {
+                        .saves_power => |saves| loop.saves_power = saves,
+                        .heat => |heat| loop.is_hot = heat == .serious or heat == .critical,
+                        else => {},
+                    }
                     const hear = view.desktop orelse return;
                     _ = loop.react(view, hear(view.context, news));
                 },
                 .asked => |asked| if (view.asked) |hear| {
-                    _ = loop.react(view, hear(view.context, asked));
+                    _ = loop.react_now(view, hear(view.context, asked));
                 },
                 .time_passed => {},
             }
@@ -497,6 +571,16 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             return windows;
         }
 
+        /// The same for what a person did, who waits for the answer.
+        fn react_now(loop: *Self, view: View, reaction: Reaction) WindowSet {
+            const windows = loop.react(view, reaction);
+            for (&loop.parts, 0..) |*slot, index| {
+                const part = &(slot.* orelse continue);
+                if (windows & bit(.of(index)) != 0) part.is_urgent = true;
+            }
+            return windows;
+        }
+
         fn handle_input(loop: *Self, view: View, window: WindowIndex, input: platform.Input) void {
             loop.input.apply(input);
             // The queue said which window each one is in.
@@ -513,7 +597,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 .state = &loop.input,
                 .window = window,
             });
-            const windows = loop.react(view, reaction);
+            const windows = loop.react_now(view, reaction);
             if (!input.wants_answer()) return;
             for (&loop.parts, 0..) |*slot, index| {
                 const part = &(slot.* orelse continue);
@@ -529,12 +613,13 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 if (!loop.give_up_pending(view, window, part)) return .nothing;
             }
             part.owes_answer = false;
+            part.drawn_ns = loop.now_ns;
             part.content.clear();
             const wish = loop.ask_draw(view, window, part);
             // The first frame does not wait for the GPU until here (ADR 0083).
             if (comptime @hasDecl(Target, "end_opening")) {
                 if (!try part.target.end_opening(&started)) {
-                    part.needs_frame = true;
+                    part.ask_now();
                     _ = loop.tell(view, window, .lost);
                     return .lost;
                 }
@@ -554,6 +639,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             const is_whole = shown and
                 try loop.draw_popups(window, part, floats[0..float_count], items);
             part.needs_frame = wish == .animate or !is_whole;
+            part.is_urgent = !is_whole;
             if (loop.on_frame) |on_frame| on_frame(.{
                 .cpu_ns = loop.clock() - begin_ns,
                 .gpu_ns = part.target.take_duration_ns(),
@@ -718,6 +804,8 @@ pub fn to_pixels(geometry: platform.Geometry) gpu.Size {
     return .{ .width = geometry.size.width, .height = geometry.size.height };
 }
 
+const ns_per_ms = std.time.ns_per_ms;
+
 const Harness = struct {
     queue: platform.EventQueue = undefined,
     window: platform.HeadlessWindow = undefined,
@@ -736,6 +824,9 @@ const Harness = struct {
     lost_count: u32 = 0,
     /// How many events the app had seen when it drew each of its first frames.
     seen: [8]u32 = @splat(0),
+    pace: Pace = .{},
+    /// When each of the first frames was drawn, in milliseconds.
+    drawn_ms: [32]u64 = @splat(0),
 
     const TestLoop = Loop(platform.HeadlessWindow, gpu.Recorder);
 
@@ -759,6 +850,7 @@ const Harness = struct {
             .background = .transparent,
             .geometry = start,
             .events_per_turn = harness.events_per_turn,
+            .pace = harness.pace,
         });
         defer harness.shown_count = harness.target.frame_count;
         defer harness.recovery_count = harness.target.recovery_count;
@@ -783,6 +875,9 @@ const Harness = struct {
         const harness: *Harness = @ptrCast(@alignCast(context));
         if (harness.draw_count < harness.seen.len) {
             harness.seen[harness.draw_count] = harness.input_count;
+        }
+        if (harness.draw_count < harness.drawn_ms.len) {
+            harness.drawn_ms[harness.draw_count] = frame.time_ns / std.time.ns_per_ms;
         }
         // The app knows what became of every earlier frame.
         assert(harness.draw_count == harness.taken_count + harness.lost_count);
@@ -839,6 +934,63 @@ test "loop: an animation draws one frame for each one the screen takes" {
     const script: [20]platform.Moment = @splat(.{ .time_ns = 5 });
     try harness.run(&script);
     try std.testing.expectEqual(20, harness.draw_count);
+}
+
+/// A moment each 10 milliseconds, as a screen that shows 100 frames in a second.
+fn moments_of(comptime count: u32) [count]platform.Moment {
+    var script: [count]platform.Moment = undefined;
+    for (&script, 1..) |*moment, number| {
+        moment.* = .{ .time_ns = number * 10 * std.time.ns_per_ms };
+    }
+    return script;
+}
+
+test "loop: what moves is drawn less often without the focus, and what a person does is not" {
+    const focused = 10;
+    const away = 15;
+    const pressed = 17;
+    var script = moments_of(22);
+    script[focused - 1].event = .{ .input = .focus_gained };
+    script[away - 1].event = .{ .input = .focus_lost };
+    script[pressed - 1].event = .{ .geometry = wide(30) };
+    var harness: Harness = .{ .wish = .animate, .pace = .{ .inactive_ns = 35 * ns_per_ms } };
+    try harness.run(&script);
+    // Each 35 until the focus comes at 100, then as often as the screen takes one, and each 35
+    // again from 150 on. The new size is seen at once, at 170, and the next one waits from there.
+    const expected = [_]u64{ 0, 35, 70, 100, 100, 110, 120, 130, 165, 170, 205 };
+    try std.testing.expectEqualSlices(u64, &expected, harness.drawn_ms[0..harness.draw_count]);
+}
+
+test "loop: with a pace, a still app draws no more than without it" {
+    var harness: Harness = .{ .pace = .calm };
+    const script = moments_of(20);
+    try harness.run(&script);
+    try std.testing.expectEqual(1, harness.draw_count);
+}
+
+test "loop: the pace is the longest one of those that count now" {
+    var queue: platform.EventQueue = undefined;
+    var window: platform.HeadlessWindow = undefined;
+    var target: gpu.Recorder = undefined;
+    var content: scene.Scene = undefined;
+    var loop: Harness.TestLoop = .init(.{
+        .window = &window,
+        .queue = &queue,
+        .target = &target,
+        .content = &content,
+        .background = .transparent,
+        .geometry = wide(10),
+        .pace = .{ .inactive_ns = 5, .saving_ns = 7, .hot_ns = 9 },
+    });
+    try std.testing.expectEqual(5, loop.interval_ns(.main));
+    loop.input.focused = true;
+    try std.testing.expectEqual(0, loop.interval_ns(.main));
+    // The focus is in another window of the app.
+    try std.testing.expectEqual(5, loop.interval_ns(.of(1)));
+    loop.saves_power = true;
+    try std.testing.expectEqual(7, loop.interval_ns(.main));
+    loop.is_hot = true;
+    try std.testing.expectEqual(9, loop.interval_ns(.of(1)));
 }
 
 test "loop: nothing is drawn while the window has no size" {

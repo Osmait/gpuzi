@@ -181,5 +181,6 @@ test {
         _ = @import("wall_clock.zig");
         _ = @import("wayland.zig");
         _ = @import("wayland_clipboard.zig");
+        _ = @import("window_icon.zig");
     }
 }
