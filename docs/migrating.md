@@ -2,6 +2,15 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
+## From 0.4.0 to 0.5.0
+
+Nothing has to change: everything that 0.4.0 had is there with the same name. What an app may notice:
+
+- A menu, a tooltip or a select goes on being drawn after its first four images. In 0.4.0 it stopped, so an app
+  with 0.4.0 should move ([ADR 0101](adr/0101-an-image-is-asked-for-with-a-short-wait.md)).
+- A step of the wheel of a mouse moves three lines, as in other systems. Before, it moved one.
+- A view that reads the focus, its window or the place of a list is described again when that changes.
+
 ## From 0.3.0 to 0.4.0
 
 A window and a channel each have a type of their own, so that one is never taken for the other.
