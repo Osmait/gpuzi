@@ -510,6 +510,7 @@ fn add_platform_imports(
     scanner.addSystemProtocol("unstable/xdg-decoration/xdg-decoration-unstable-v1.xml");
     scanner.addSystemProtocol("unstable/xdg-foreign/xdg-foreign-unstable-v2.xml");
     scanner.addSystemProtocol("staging/xdg-activation/xdg-activation-v1.xml");
+    scanner.addSystemProtocol("unstable/idle-inhibit/idle-inhibit-unstable-v1.xml");
     scanner.generate("wl_compositor", 4);
     scanner.generate("wl_seat", 5);
     scanner.generate("xdg_wm_base", 2);
@@ -525,6 +526,7 @@ fn add_platform_imports(
     scanner.generate("zxdg_decoration_manager_v1", 1);
     scanner.generate("zxdg_exporter_v2", 1);
     scanner.generate("xdg_activation_v1", 1);
+    scanner.generate("zwp_idle_inhibit_manager_v1", 1);
     const bindings = b.createModule(.{ .root_source_file = scanner.result });
     module.addImport("wayland", bindings);
     module.link_libc = true;

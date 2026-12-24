@@ -63,6 +63,8 @@ pub const WaylandWindow = struct {
     /// Gives a window a name for other programs, which put their dialogs over it.
     exporter: ?*zxdg.ExporterV2 = null,
     activation: ?*xdg.ActivationV1 = null,
+    /// Null in a desktop that cannot be kept awake.
+    waking: ?*zwp.IdleInhibitManagerV1 = null,
     /// Only while the one with the wanted name is looked for.
     outputs: ?Outputs = null,
     /// One for each window that is open. The first one is the app.
@@ -243,6 +245,7 @@ pub const WaylandWindow = struct {
         if (window.decorations) |manager| manager.destroy();
         if (window.exporter) |exporter| exporter.destroy();
         if (window.activation) |activation| activation.destroy();
+        if (window.waking) |waking| waking.destroy();
         if (window.wm_base) |wm_base| wm_base.destroy();
         if (window.compositor) |compositor| compositor.destroy();
         if (window.registry) |registry| registry.destroy();
@@ -379,9 +382,10 @@ pub const WaylandWindow = struct {
             if (window.clipboard) |*clipboard| clipboard.drag.accept(which, command.take_drop);
             return;
         }
+        if (command == .stay_awake) return surface.stay_awake(command.stay_awake);
         const toplevel = surface.toplevel orelse return;
         switch (command) {
-            .close, .take_drop => unreachable,
+            .close, .take_drop, .stay_awake => unreachable,
             .title => |title| toplevel.setTitle(title),
             .size_min => |size| {
                 // A dialog has the size that it opened with.
@@ -452,6 +456,7 @@ pub const WaylandWindow = struct {
         window.bind_global(registry, global, Decorations, 1, &window.decorations);
         window.bind_global(registry, global, zxdg.ExporterV2, 1, &window.exporter);
         window.bind_global(registry, global, xdg.ActivationV1, 1, &window.activation);
+        window.bind_global(registry, global, zwp.IdleInhibitManagerV1, 1, &window.waking);
         const outputs = if (window.outputs) |*some| some else return;
         if (global.version < 4) return;
         if (std.mem.orderZ(u8, global.interface, wl.Output.interface.name) != .eq) return;
@@ -500,6 +505,8 @@ const WindowSurface = struct {
     exported: ?*zxdg.ExportedV2 = null,
     /// The word asked for to say that something waits for the person. Null when none is on its way.
     attention: ?*xdg.ActivationTokenV1 = null,
+    /// While the desktop may not go to sleep.
+    awake: ?*zwp.IdleInhibitorV1 = null,
     /// For the portals, which want to hear the kind of desktop before the name itself.
     name: [name_max]u8 = undefined,
     name_size: u8 = 0,
@@ -611,6 +618,7 @@ const WindowSurface = struct {
         if (surface.decoration) |decoration| decoration.destroy();
         if (surface.exported) |exported| exported.destroy();
         if (surface.attention) |token| token.destroy();
+        if (surface.awake) |awake| awake.destroy();
         if (surface.toplevel) |toplevel| toplevel.destroy();
         if (surface.xdg_surface) |xdg_surface| xdg_surface.destroy();
         if (surface.scale) |scale| scale.destroy();
@@ -763,6 +771,18 @@ const WindowSurface = struct {
         const handle = std.mem.span(event.handle.handle);
         const written = std.fmt.bufPrint(&surface.name, "wayland:{s}", .{handle}) catch return;
         surface.name_size = @intCast(written.len);
+    }
+
+    fn stay_awake(surface: *WindowSurface, is_on: bool) void {
+        if (is_on == (surface.awake != null)) return;
+        if (surface.awake) |awake| {
+            awake.destroy();
+            surface.awake = null;
+            return;
+        }
+        const waking = surface.owner.waking orelse return;
+        // Without room for the object the desktop sleeps when it wants, and the app goes on.
+        surface.awake = waking.createInhibitor(surface.surface) catch return;
     }
 
     /// A word that nobody pressed for does not raise the window, and a compositor marks it instead.

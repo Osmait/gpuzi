@@ -315,3 +315,6 @@ not the first one.
 
 `context.ask_window(.ask_attention)` shows that something waits in a window that the person is not in. How, the
 desktop says: a color in its bar, or an icon that jumps.
+
+`context.ask_window(.{ .stay_awake = true })` keeps the screen from going dark while nobody touches anything,
+for a video or a page that is read from far away. Say `false` when it is over. It ends with the window too.

@@ -81,6 +81,8 @@ pub const Surface = struct {
     pressed_in: ?u8 = null,
     /// Of the left button while it is down, which a drag out of the window starts with.
     press_event: Id = null,
+    /// While the screen may not go dark: what the system gave for it.
+    awake: Id = null,
     press_view: Id = null,
     /// The last press was the second one of a double press, and nobody used it yet.
     is_double: bool = false,
@@ -155,6 +157,7 @@ pub const Surface = struct {
         send(void, surface.link, "invalidate", .{});
         objc.release(surface.link);
         surface.owner.input_method.leave(surface.view);
+        surface.stay_awake(false);
         surface.forget_press();
         surface.popups.deinit(surface.object);
         if (send(Id, surface.object, "attachedSheet", .{})) |sheet| {
@@ -268,8 +271,16 @@ pub const Surface = struct {
                 const once: usize = 10;
                 _ = send(isize, surface.owner.application, "requestUserAttention:", .{once});
             },
+            .stay_awake => |is_on| surface.stay_awake(is_on),
             .take_drop => |kind| if (surface.owner.drag) |*drag| drag.accept(surface.index, kind),
         }
+    }
+
+    /// The system knows of apps and not of windows, so a window that is hidden counts too.
+    fn stay_awake(surface: *Surface, is_on: bool) void {
+        if (is_on == (surface.awake != null)) return;
+        if (surface.awake) |awake| end_awake(awake);
+        surface.awake = if (is_on) begin_awake() else null;
     }
 
     /// What the person chose for the title bar of every window. The second press may have gone up
@@ -876,4 +887,27 @@ test {
 
 fn picture_of(cursor: Id) Id {
     return send(Id, send(Id, cursor, "image", .{}), "TIFFRepresentation", .{});
+}
+
+/// The screen and the computer stay awake until `end_awake`. The reason is seen in the monitor of
+/// activity of the system.
+fn begin_awake() Id {
+    const options: u64 = 1 << 40 | 0x00FFFFFF;
+    const process = send(Id, objc.class("NSProcessInfo"), "processInfo", .{});
+    const reason = objc.string("Something is shown");
+    return objc.retain(send(Id, process, "beginActivityWithOptions:reason:", .{ options, reason }));
+}
+
+fn end_awake(awake: Id) void {
+    const process = send(Id, objc.class("NSProcessInfo"), "processInfo", .{});
+    send(void, process, "endActivity:", .{awake});
+    objc.release(awake);
+}
+
+test "surface: the screen is kept awake, and let go" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const awake = begin_awake();
+    try std.testing.expect(awake != null);
+    end_awake(awake);
 }

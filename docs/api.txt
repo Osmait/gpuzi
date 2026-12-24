@@ -146,6 +146,7 @@ gpuzi.WindowCommand: union
   pull: WindowEdge
   show_menu: [2]i32
   ask_attention: void
+  stay_awake: bool
   take_drop: ?DropKind
 
 gpuzi.WindowIndex: enum

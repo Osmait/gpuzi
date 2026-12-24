@@ -107,6 +107,9 @@ pub const WindowCommand = union(enum) {
     /// Shows that something here waits for the person, who is in another window. How, the desktop
     /// says: a color in its bar, an icon that jumps, or nothing.
     ask_attention,
+    /// While it is so and the window is seen, the screen does not go dark because nobody touches
+    /// anything: a video, or a page to read from far away. It ends with the window.
+    stay_awake: bool,
     /// Whether what is dragged over the window may be let go where it is now, and as what.
     take_drop: ?DropKind,
 };
