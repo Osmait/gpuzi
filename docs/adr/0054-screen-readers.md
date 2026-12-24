@@ -43,6 +43,11 @@ Closes: nothing.
   that it gives the focus, and the person uses the keys.
 - The offsets of a text are in letters, and ours in bytes. Each question about one goes through the text up to
   there, which in a long note is the slow part of the answer.
+- An answer has 64 KiB. So the children of one element are told all at once up to nine hundred of them, and
+  a text as long as that. Above it the reader gets `LimitsExceeded`, and has to ask for the children one by one
+  with `GetChildAtIndex`, or for a part of the text. A long list written with `open_rows` never gets there:
+  only the rows in sight exist. Room for the largest answer that the limits of an app allow would be more
+  than a megabyte in every app, for windows that nobody reads whole.
 - A text of more than 16 KiB tells where the caret is, and not which letters changed.
 - If `AT_SPI_BUS_ADDRESS` is set, that is the bus of the readers. When nobody can say whether there is a
   reader, as in a session that is only for a program, the app connects to it at once.

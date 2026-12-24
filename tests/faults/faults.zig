@@ -505,6 +505,63 @@ test "faults: a window that changes at the wrong moment is drawn again" {
     }
 }
 
+test "faults: a compositor that gives no image for a moment does not end the app" {
+    start_again();
+    try run_app(std.testing.allocator);
+    const count = fake_driver.driver.window_calls;
+    var late_waits_count: u32 = 0;
+    for (0..count) |call| {
+        start_again();
+        fake_driver.driver.late_at = @intCast(call);
+        fake_driver.driver.late_count = 3;
+        try run_app(std.testing.allocator);
+        try std.testing.expectEqual(1, fake_driver.driver.devices_created);
+        // Only the first time stops the app, and the others only ask.
+        try std.testing.expect(fake_driver.driver.late_waits_count <= 1);
+        late_waits_count += fake_driver.driver.late_waits_count;
+        try expect_clean();
+    }
+    try std.testing.expect(late_waits_count > 4);
+}
+
+test "faults: with the memory of the GPU full, that of the computer is used" {
+    start_again();
+    fake_driver.driver.first_memory_is_full = true;
+    try run_app(std.testing.allocator);
+    try expect_clean();
+}
+
+test "faults: an image that comes back and never ends its presentation counts as lost" {
+    start_again();
+    fake_driver.driver.presents_end_late = true;
+    try run_app(std.testing.allocator);
+    try expect_clean();
+    const count = fake_driver.driver.stuck_calls;
+    var recovered_count: u32 = 0;
+    for (0..count) |call| {
+        start_again();
+        fake_driver.driver.presents_end_late = true;
+        fake_driver.driver.stuck_at = @intCast(call);
+        try run_app(std.testing.allocator);
+        try expect_clean();
+        recovered_count += fake_driver.driver.devices_created - 1;
+    }
+    try std.testing.expect(recovered_count > 0);
+}
+
+test "faults: a GPU that does not end the work of a popup counts as lost" {
+    start_again();
+    try draw_popups(std.testing.allocator);
+    const count = fake_driver.driver.stuck_calls;
+    try std.testing.expect(count > 4);
+    for (0..count) |call| {
+        start_again();
+        fake_driver.driver.stuck_at = @intCast(call);
+        try draw_popups(std.testing.allocator);
+        try expect_clean();
+    }
+}
+
 /// Loses something at each call that can say so, in turn, and once more some calls later. Returns
 /// how many times the app recovered.
 fn lose_at_each_call(loss: fake_driver.Loss, again_after: ?u32) !u32 {

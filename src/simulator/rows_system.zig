@@ -109,6 +109,7 @@ pub const RowsSystem = struct {
         described_again,
         opened_again,
         opened_at_its_end,
+        opened_without_rows,
         asked_during_an_aim,
     };
 
@@ -122,6 +123,8 @@ pub const RowsSystem = struct {
     held: ?struct { number: i64, distance: f64, part: ?f64 } = null,
     is_at_end: bool = true,
     aim: ?Aim = null,
+    /// The list came back and was not shown with rows yet, so where it was left still counts.
+    is_opening: bool = false,
     /// The frame had to guess, so only it knows where this is.
     is_guess: bool = false,
     /// Two rows could be the one that stays, and only a rounding in 32 bits decides.
@@ -316,6 +319,7 @@ pub const RowsSystem = struct {
         system.turned_for = @max(system.turned_for, system.chat.window, system.laid.seen);
         system.frame.scroll(width / 2, header + 0.5, .{ .x = 0, .y = @floatCast(distance) });
         if (system.laid.seen == 0) return;
+        if (system.is_opening) return system.note(.nothing_moved);
         const was_guess = system.is_guess or system.aim != null;
         const before = system.offset;
         system.offset += distance;
@@ -458,6 +462,7 @@ pub const RowsSystem = struct {
         const goes_to_end = place.is_at_end and chat.stays == .at_its_end;
         system.is_at_end = goes_to_end;
         system.aim = if (goes_to_end) null else .{ .at = place };
+        system.is_opening = true;
         system.held = null;
         system.note(if (goes_to_end) .opened_at_its_end else .opened_again);
         try system.show();
@@ -572,8 +577,11 @@ pub const RowsSystem = struct {
         system.has_changed = false;
         system.is_guess = false;
         system.is_tie = false;
-        system.aim = null;
+        if (chat.count > 0) system.is_opening = false;
+        if (!system.is_opening) system.aim = null;
         system.hold(false);
+        // Where it was left is what counts, and not the end of an empty list.
+        if (system.aim != null) system.is_at_end = false;
     }
 
     fn build(system: *RowsSystem) !void {
@@ -610,7 +618,8 @@ pub const RowsSystem = struct {
         laid.* = .{ .count = chat.count, .numbered_from = chat.numbered_from, .seen = chat.seen() };
         if (chat.count == 0) {
             system.is_guess = false;
-            system.aim = null;
+            if (!system.is_opening) system.aim = null;
+            if (system.aim != null) system.note(.opened_without_rows);
             system.offset = 0;
             return system.note(.empty_list);
         }

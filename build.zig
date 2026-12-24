@@ -906,6 +906,8 @@ const Harness = struct {
                 .name = "change_while_describing",
                 .message = "nothing can change while a view describes itself",
             },
+            .{ .name = "endless_telling", .message = "handlers tell each other without end" },
+            .{ .name = "telling_from_outside", .message = "was told to panics.Echo while" },
         };
         for (std.enums.values(Optimize)) |optimize| {
             const imports = harness.create_layers(optimize, null);

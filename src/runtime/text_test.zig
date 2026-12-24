@@ -6,6 +6,7 @@ const files = @import("test_fonts");
 const gpu = @import("gpu");
 const platform = @import("platform");
 const scene = @import("scene");
+const text = @import("text");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
 const expect = std.testing.expect;
@@ -226,4 +227,97 @@ test "text: an emoji of any size is seen, in pieces when one frame does not brin
 fn rect_of(shape: scene.Primitive) scene.Rect {
     const bounds = shape.bounds;
     return .{ .x = bounds[0], .y = bounds[1], .width = bounds[2], .height = bounds[3] };
+}
+
+/// Two letters of 400 units.
+const Huge = struct {
+    state: struct {} = .{},
+
+    pub fn describe(_: *const Huge, _: *const core.Context(Huge), builder: *core.Builder) !void {
+        try builder.leaf(.{ .text = .{ .bytes = "nn", .style = .{ .size = 400 } } });
+    }
+};
+
+/// How far all that is shown reaches: left, top, right and bottom.
+fn reach_at(scale_120: u32, kind: scene.Kind) ![4]f32 {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Huge, 1)},
+        .limits = .{ .nodes = 4, .glyphs = 64 },
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+    });
+    defer ui.deinit(allocator);
+    ui.show(try ui.store.create(Huge, .{}));
+    var app: HeadlessApp = try .init(allocator, .{
+        .size = .{ .width = 1_000 * scale_120 / 120, .height = 600 * scale_120 / 120 },
+        .scale_120 = scale_120,
+        .primitives_max = 8_192,
+    });
+    defer app.deinit(allocator);
+    try app.run(ui.view(), &(quiet ++ quiet));
+    try expect(app.shown().len > 0);
+    var reach: [4]f32 = .{ std.math.inf(f32), std.math.inf(f32), 0, 0 };
+    for (app.shown()) |shape| {
+        try expect_equal(kind, shape.kind);
+        const x, const y, const width, const height = shape.bounds;
+        reach = .{
+            @min(reach[0], x),
+            @min(reach[1], y),
+            @max(reach[2], x + width),
+            @max(reach[3], y + height),
+        };
+    }
+    try expect_equal(0, ui.drawings.refused_count);
+    return reach;
+}
+
+test "text: letters larger than any picture of them are as large as they are asked" {
+    const small = try reach_at(120, .letter);
+    const large = try reach_at(240, .strip);
+    // The rows of a strip go in fours.
+    for (small, large) |one, other| try std.testing.expectApproxEqAbs(one * 2, other, 5);
+}
+
+test "text: the outline of a letter covers what its picture does" {
+    const allocator = std.testing.allocator;
+    var fonts: text.Fonts = undefined;
+    try fonts.init(allocator, .{});
+    defer fonts.deinit(allocator);
+    const font = try fonts.open(.{ .bytes = files.latin });
+    var raster: scene.strips.Raster = try .init(allocator, .{});
+    defer raster.deinit(allocator);
+    const size = 300;
+    for (3..60) |glyph| {
+        var words: [4_096]u32 = undefined;
+        var pen: scene.drawing.Writer = .{ .words = &words };
+        const picture = fonts.draw(font, .{ .glyph = @intCast(glyph), .size_64 = size * 64 });
+        const reach = try fonts.trace(font, @intCast(glyph), &pen) orelse {
+            try expect(picture == null);
+            continue;
+        };
+        try pen.paint(.{ .fill = .{ .color = .transparent } });
+        var shapes: scene.drawing.Shapes = .{ .words = words[0..pen.count] };
+        const left = @floor(reach.left * size);
+        const top = @floor(reach.top * size);
+        const width: u32 = @intFromFloat(@ceil(reach.right * size) - left);
+        const height: u32 = @intFromFloat(@ceil(reach.bottom * size) - top);
+        const outline: scene.strips.Outline = .{
+            .words = shapes.next().?.outline,
+            .line = null,
+            .before = .{ .a = size, .d = size, .e = -left, .f = -top },
+            .matrix = .{},
+        };
+        const result = try raster.draw(width, height, .nonzero, &outline);
+        var covered: u64 = 0;
+        for (result.strips) |strip| for (0..strip.height) |row| for (0..strip.width) |column| {
+            const across = if (strip.is_even) 0 else column;
+            const at = (strip.sheet[1] + row) * scene.strips.sheet_width;
+            covered += result.pixels[at + strip.sheet[0] + across];
+        };
+        var expected: u64 = 0;
+        for (picture.?.pixels) |pixel| expected += pixel;
+        const off = @max(covered, expected) - @min(covered, expected);
+        // A curve is painted as straight pieces, which in a dot is up to half of this.
+        try expect(off * 100 < expected);
+    }
 }

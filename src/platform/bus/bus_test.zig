@@ -4,6 +4,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const system = @import("../system.zig");
 const Bus = @import("bus.zig").Bus;
+const PollList = @import("../poll_list.zig").PollList;
 const Reader = @import("reader.zig").Reader;
 const Writer = @import("writer.zig").Writer;
 const envelope = @import("envelope.zig");
@@ -227,4 +228,39 @@ test "bus: every kind of value goes and comes back" {
     try expect(!reader.has_more());
     // One byte less is not the same values any more.
     try expect(Reader.init(written[0 .. written.len - 1], "ynda{sv}at(og)", .little) == null);
+}
+
+test "bus: with no room to read and nobody who listens, the app sleeps" {
+    var case: Case = try .init_open(.{ .in_size = 1 << 10, .out_size = 4 << 10 });
+    defer case.deinit();
+    var room: [256]u8 = undefined;
+    const message = write(&room, signal, "hello");
+    for (0..2 * case.bus.in.len / message.len) |_| try case.say(message);
+    var refused_count: u32 = 0;
+    // The other side takes nothing, so at some point its socket is full, and then `out`.
+    while (refused_count < 2) {
+        var draft = case.bus.start(signal);
+        draft.values.string("hello");
+        if (draft.send()) |_| {} else |_| {
+            case.bus.flush();
+            refused_count += 1;
+            if (case.bus.out_end == 0) refused_count = 0;
+        }
+    }
+    case.bus.receive();
+    try expect_equal(0, case.bus.room_for_more().len);
+    for (0..2) |_| {
+        var list: PollList = .{};
+        case.bus.prepare_wait(&list);
+        list.wait(0);
+        for (list.descriptors[0..list.count]) |descriptor| try expect_equal(0, descriptor.revents);
+        try expect(!case.bus.after_wait(&list));
+    }
+    // Once there is room, what the other side said wakes the app again.
+    while (case.bus.next()) |_| {}
+    var list: PollList = .{};
+    case.bus.prepare_wait(&list);
+    list.wait(0);
+    try expect(case.bus.after_wait(&list));
+    try expect(case.bus.next() != null);
 }

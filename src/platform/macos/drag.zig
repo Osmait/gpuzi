@@ -42,6 +42,8 @@ pub const MacDrag = struct {
     memory: *ClipboardMemory,
     /// Over a window of the app.
     coming: ?Coming = null,
+    /// What the app said last, and of which window. It says it again only when it changes.
+    said: struct { window: u8, kind: ?stdx.DropKind } = .{ .window = 0, .kind = null },
     /// Who tells the system that others get a copy. Made with the first drag.
     source: Id = null,
     /// A test looks at what the system would get instead.
@@ -84,6 +86,8 @@ pub const MacDrag = struct {
                 .files = has(pasteboard, NSPasteboardTypeFileURL),
                 .text = has(pasteboard, NSPasteboardTypeString),
             },
+            // When it left and came back in one turn, the app hears nothing of it.
+            .accepted = if (drag.said.window == window) drag.said.kind else null,
             .may_copy = operations & operation_copy != 0,
         };
         drag.tell_over();
@@ -112,6 +116,7 @@ pub const MacDrag = struct {
 
     /// What the app takes where it is now.
     pub fn accept(drag: *MacDrag, window: u8, kind: ?stdx.DropKind) void {
+        drag.said = .{ .window = window, .kind = kind };
         const coming = &(drag.coming orelse return);
         if (coming.window == window) coming.accepted = kind;
     }

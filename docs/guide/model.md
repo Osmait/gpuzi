@@ -87,7 +87,8 @@ pub fn move(counter: *Counter, context: *Context, step: Step) void {
 integer of up to 64 bits, a float, a bool, an enum, a packed struct or an `Entity`.
 
 A handler that belongs to another entity is `entity.on(.name)`. To call one, use `context.tell(handler)`. It
-runs after the function that is running now has finished.
+runs after the function that is running now has finished. Only a handler can tell something. It may tell every
+entity of the app, but handlers that tell each other in a circle stop the program.
 
 ## When a view is described again
 

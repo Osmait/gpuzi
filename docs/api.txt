@@ -89,7 +89,7 @@ gpuzi.App: struct, used through its functions
   fn init(*App, mem.Allocator, App.Options, low.View) error{CompositorDoesNotAnswer,CompositorMissing,ConnectFailed,ConnectionLost,LayerShellMissing,OutOfMemory,OutputMissing,SurfaceClosed,XdgShellMissing}!void
   fn deinit(*App) void
   fn clipboard(*App) low.Clipboard
-  fn run(*App) error{AcquireTimeout,ClockUnavailable,CompressionExhaustedEXT,ConnectionLost,DeviceLost,ExtensionNotPresent,FeatureNotPresent,FragmentationEXT,FragmentedPool,FullScreenExclusiveModeLostEXT,GpuTimeout,IncompatibleDriver,InitializationFailed,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,InvalidVideoStdParametersKHR,LayerNotPresent,MemoryMapFailed,NativeWindowInUseKHR,NoSuitableDevice,NoSuitableFormat,NoSuitableMemory,OutOfDateKHR,OutOfDeviceMemory,OutOfHostMemory,OutOfMemory,OutOfPoolMemory,PresentTimeout,PresentTimingQueueFullEXT,SurfaceLostKHR,TooManyImages,TooManyObjects,Unknown,VulkanMissing,XdgShellMissing}!void
+  fn run(*App) error{ClockUnavailable,CompressionExhaustedEXT,ConnectionLost,DeviceLost,ExtensionNotPresent,FeatureNotPresent,FragmentationEXT,FragmentedPool,FullScreenExclusiveModeLostEXT,IncompatibleDriver,InitializationFailed,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,InvalidVideoStdParametersKHR,LayerNotPresent,MemoryMapFailed,NativeWindowInUseKHR,NoSuitableDevice,NoSuitableFormat,NoSuitableMemory,OutOfDateKHR,OutOfDeviceMemory,OutOfHostMemory,OutOfMemory,OutOfPoolMemory,PresentTimingQueueFullEXT,SurfaceLostKHR,TooManyImages,TooManyObjects,Unknown,VulkanMissing,XdgShellMissing}!void
   fn close(*App) void
 
 gpuzi.Ui: struct, used through its functions
@@ -1524,7 +1524,7 @@ gpuzi.App.Limits: struct
 gpuzi.App.Vulkan: struct
   validation: bool
   complaints: ?*u32
-  loader: ?*const fn (?*vk.Instance__opaque_36, [*:0]const u8) ?*const fn () void
+  loader: ?*const fn (?*vk.Instance, [*:0]const u8) ?*const fn () void
 
 gpuzi.App.Linux: struct
   layer: ?linux.Layer

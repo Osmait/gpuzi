@@ -25,6 +25,7 @@ const Reveals = @import("frame.zig").Reveals;
 const RowPlace = @import("measured.zig").RowPlace;
 const RowMove = @import("frame.zig").RowMove;
 const Fingerprint = @import("texts.zig").Fingerprint;
+const Telling = @import("telling.zig").Telling;
 
 /// Up or down from a place in a text, by rows as they are seen.
 pub const RowsAsked = struct { rows: i32, extends: bool, from: u32, bytes: []const u8 };
@@ -657,9 +658,6 @@ const ViewSet = struct {
     }
 };
 
-/// Handlers that one handler may start, also through the ones that it starts. More is a circle.
-const told_max = 32;
-
 pub const Store = struct {
     storages: []Storage,
     /// The storage of every possible index of a handle.
@@ -694,8 +692,7 @@ pub const Store = struct {
     /// Who gets what was asked for last.
     paste_listener: ?PasteListener = null,
     /// Run right after the handler that runs now.
-    telling: [told_max]Handler = undefined,
-    telling_count: u32 = 0,
+    telling: Telling,
     /// Grows with every `notify`, also of a view that was already marked. A frame that was refused
     /// is tried again when this has changed.
     notified_count: u64 = 0,
@@ -746,7 +743,9 @@ pub const Store = struct {
         const moving: ViewSet = try .init(allocator, dirty.len);
         errdefer moving.deinit(allocator);
         const window_readers: ViewSet = try .init(allocator, dirty.len);
+        errdefer window_readers.deinit(allocator);
         return .{
+            .telling = try .init(allocator, total),
             .storages = storages,
             .storage_of = storage_of,
             .dirty = dirty,
@@ -762,6 +761,7 @@ pub const Store = struct {
         allocator.free(store.storage_of);
         store.moving.deinit(allocator);
         store.window_readers.deinit(allocator);
+        store.telling.deinit(allocator);
         allocator.free(store.dirty);
         store.* = undefined;
     }
@@ -1041,21 +1041,36 @@ pub const Store = struct {
     pub fn dispatch(store: *Store, handler: Handler) Dispatched {
         store.expect_changes();
         // What was told during the last one is over.
-        assert(store.telling_count == 0);
-        defer store.telling_count = 0;
+        const telling = &store.telling;
+        assert(telling.count == 0);
+        const depth_before = telling.depth;
+        defer {
+            telling.count = 0;
+            telling.depth = depth_before;
+        }
+        telling.depth = 0;
         const result = store.run(handler);
         var done: u32 = 0;
         // They may tell something too, at the end of the same list.
-        while (done < store.telling_count) : (done += 1) _ = store.run(store.telling[done]);
+        while (done < telling.count) : (done += 1) _ = store.run(telling.start(done));
         return result;
     }
 
     /// Runs `handler` when the one that runs now has returned, so it may change what that one was
     /// changing. It is how a field says that its text is another one.
     pub fn tell(store: *Store, handler: Handler) void {
-        if (store.telling_count == told_max) @panic("handlers tell each other without end");
-        store.telling[store.telling_count] = handler;
-        store.telling_count += 1;
+        const telling = &store.telling;
+        telling.add(handler) catch |failure| switch (failure) {
+            error.WithoutEnd => @panic("handlers tell each other without end"),
+            error.Full => std.debug.panic(
+                "a handler told more than {d} things, also through the ones that it told",
+                .{telling.handlers.len},
+            ),
+            error.NobodyRuns => std.debug.panic(
+                "something was told to {s} while no handler was running, so nothing would run it",
+                .{store.name_of(handler.entity)},
+            ),
+        };
     }
 
     fn run(store: *Store, handler: Handler) Dispatched {
@@ -1209,7 +1224,7 @@ pub const Store = struct {
         store.row_move = null;
         store.window_wish_count = 0;
         store.paste_listener = null;
-        store.telling_count = 0;
+        store.telling.count = 0;
         store.mark_all();
     }
 

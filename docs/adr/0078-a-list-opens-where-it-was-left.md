@@ -9,7 +9,8 @@ Closes: nothing.
 1. **`context.row_place(key)` says where a list is:** the number of the first row that is seen, how much of it
    is hidden above, and whether the end is seen. It works in both kinds of lists.
 2. **`MeasuredRows.opens_at` takes that back.** The first frame of the list is already there. It counts only
-   until the list is shown, so an app may leave it there.
+   until the list is shown with rows, so an app may leave it there. A list that is empty until its messages arrive
+   from a server opens there when they do.
 3. **The place is a row and not a distance,** because in a list with rows of any height nobody knows the
    distance (ADR 0059). The row is counted from `numbered_from`, so older rows that come before do not move it.
 4. **A list that stays at its end and was left there opens at its end,** also when there are more rows now.

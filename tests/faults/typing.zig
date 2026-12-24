@@ -34,6 +34,8 @@ const long_size = 3_071;
 pub const Typing = struct {
     clipboard: gpuzi.low.Clipboard,
     opener: ?gpuzi.low.Opener = null,
+    /// What was said of what is dragged over the window.
+    takes_drop: bool = false,
     heard: [512]u8 = undefined,
     heard_size: u32 = 0,
     /// The last thing that could not be copied.
@@ -152,12 +154,19 @@ pub const Typing = struct {
             .over => |over| {
                 const is_there = over.kinds.files and over.at.x == 5 and over.at.y == 6;
                 const opener = typing.opener.?;
+                // Said only when it changes, as `Ui` does.
+                if (is_there == typing.takes_drop) return .same;
+                typing.takes_drop = is_there;
                 opener.control(opener.context, window, .{
                     .take_drop = if (is_there) .files else null,
                 });
             },
-            .left => typing.note("{}"),
+            .left => {
+                typing.note("{}");
+                typing.takes_drop = false;
+            },
             .dropped => |dropped| {
+                typing.takes_drop = false;
                 assert(dropped.kind == .files and dropped.at.x == 5);
                 var paths: stdx.Paths = .{ .rest = dropped.bytes };
                 while (paths.next()) |path| {

@@ -89,7 +89,7 @@ pub const Offscreen = struct {
             .initial_layout = .undefined,
         }, null);
         const requirements = handle.getImageMemoryRequirements(picture.image);
-        const wishes = [_]vk.MemoryPropertyFlags{.{ .device_local = true }};
+        const wishes = [_]vk.MemoryPropertyFlags{ .{ .device_local = true }, .{} };
         picture.memory = try offscreen.device.allocate(requirements, &wishes);
         try handle.bindImageMemory(picture.image, picture.memory, 0);
         picture.view = try handle.createImageView(&.{

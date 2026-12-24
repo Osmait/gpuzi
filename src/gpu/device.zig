@@ -328,7 +328,7 @@ pub const Device = struct {
         device.timestamp_period_ns = if (measures) properties.limits.timestamp_period else null;
     }
 
-    /// The first kind of memory in `wishes` that the GPU has.
+    /// The first kind of memory in `wishes` that the GPU has, and has room in.
     pub fn allocate(
         device: *const Device,
         requirements: vk.MemoryRequirements,
@@ -336,18 +336,27 @@ pub const Device = struct {
     ) !vk.DeviceMemory {
         assert(wishes.len > 0);
         const types = device.memory.memory_types[0..device.memory.memory_type_count];
+        var left = requirements.memory_type_bits;
+        var is_full = false;
         for (wishes) |wish| {
             for (types, 0..) |kind, index| {
                 const bit = @as(u32, 1) << @intCast(index);
-                if (requirements.memory_type_bits & bit == 0) continue;
+                if (left & bit == 0) continue;
                 if (!kind.property_flags.contains(wish)) continue;
+                left &= ~bit;
                 return device.handle.allocateMemory(&.{
                     .allocation_size = requirements.size,
                     .memory_type_index = @intCast(index),
-                }, null);
+                }, null) catch |failure| switch (failure) {
+                    error.OutOfDeviceMemory => {
+                        is_full = true;
+                        continue;
+                    },
+                    else => failure,
+                };
             }
         }
-        return error.NoSuitableMemory;
+        return if (is_full) error.OutOfDeviceMemory else error.NoSuitableMemory;
     }
 };
 

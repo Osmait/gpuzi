@@ -338,7 +338,10 @@ pub const Bus = struct {
         bus.read_place = null;
         bus.write_place = null;
         if (bus.state == .closed) return;
-        bus.read_place = list.add(bus.descriptor, .read);
+        // With no room to read, being woken for it would never end. It goes on once somebody took a
+        // message, and until then the end of the connection arrives where it waits to write.
+        const has_room = bus.in_end - bus.in_start < bus.in.len;
+        if (has_room) bus.read_place = list.add(bus.descriptor, .read);
         if (bus.out_end > 0) bus.write_place = list.add(bus.descriptor, .write);
     }
 

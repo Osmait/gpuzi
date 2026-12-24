@@ -440,6 +440,45 @@ test "scroll: rows of a height that cannot be refuse the frame" {
     }
 }
 
+test "scroll: rows whose numbers do not fit refuse the frame" {
+    const Far = struct {
+        first: i64,
+
+        fn describe(
+            context: *anyopaque,
+            _: stdx.Handle,
+            builder: *Builder,
+        ) error{DescriptionFull}!void {
+            const far: *@This() = @ptrCast(@alignCast(context));
+            const rows = try builder.open_measured_rows(.{
+                .key = list_key,
+                .style = .{ .height = .{ .percent = 100 } },
+                .scroll = &.{},
+            }, .{ .count = 100, .least_height = 10, .numbered_from = far.first });
+            for (rows.first..rows.end) |_| {
+                try builder.leaf(.{ .style = .{ .height = .{ .points = 10 } } });
+            }
+            builder.close();
+        }
+    };
+    const last = std.math.maxInt(i64);
+    for ([_]i64{ last - 50, last - 99, last - 100, std.math.minInt(i64) }, 0..) |first, index| {
+        var window: Window = try .init(0);
+        defer window.deinit();
+        var far: Far = .{ .first = first };
+        const source: Source = .{ .context = &far, .describe = &Far.describe };
+        const built = window.frame.build(source);
+        if (index < 2) {
+            try expect_equal(.wrong_number, built.refused.cause);
+            continue;
+        }
+        window.frame.submit(built.prepared);
+        window.frame.reveal_row(.{ .list = .{ .view = view, .key = list_key }, .row = 99 });
+        window.frame.scroll(50, 50, .{ .y = 25 });
+        try expect(window.frame.build(source) == .prepared);
+    }
+}
+
 test "scroll: a list with a height of its own may be taller than the window" {
     // As tall as what is described before its height is known, and not.
     for ([_]f32{ 160, 170, 400 }) |height| {

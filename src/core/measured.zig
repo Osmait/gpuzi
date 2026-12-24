@@ -19,6 +19,10 @@ pub const Stays = enum(u8) {
 /// Less than this is only what a layout rounds.
 const rounding = 0.5;
 
+/// How much a list that opens describes above its first row, at most. No screen is taller, and an
+/// app may ask for any place.
+const above_max = 4_096;
+
 /// Rows are described in groups, so that most steps of a wheel describe nothing.
 pub const group = 8;
 
@@ -74,7 +78,7 @@ pub const Asked = struct {
     numbered_from: i64 = 0,
     stays: Stays = .at_its_start,
     /// Where it opens, from `Context.row_place` of the last time that it was seen. It counts only
-    /// until the list is shown.
+    /// until the list is shown with rows, which may come long after it.
     opens_at: ?RowPlace = null,
 
     /// The closest one there is, if that one is not in the list any more.
@@ -240,7 +244,8 @@ pub const Measured = struct {
                 // All of that row is here, however much of it is above.
                 .at => |at| .{
                     .row = asked.index_of(at.number),
-                    .above = std.math.clamp(-at.hidden, 0, tallest),
+                    // It was read in a window that may have been taller than this one.
+                    .above = std.math.clamp(-at.hidden, 0, @max(tallest, above_max)),
                     .below = tallest,
                 },
                 .last => |number| .{
@@ -337,7 +342,8 @@ pub const Measured = struct {
             };
         }
         measured.aim = null;
-        measured.has_opened = true;
+        // Rows that come later open where it was left, too.
+        if (block.count > 0) measured.has_opened = true;
         return true;
     }
 

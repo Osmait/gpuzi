@@ -142,8 +142,8 @@ pub fn change_chat(messages: *Messages, context: *Context) void {
 
 Each chat has its own key here, so each one is another list.
 
-`opens_at` counts only until the list is shown, so you do not have to take it away. The answer also says
-`is_at_end`, for a button that goes to the last message. A list that stays at its end and was left there opens
+`opens_at` counts only until the list is shown with rows, so you do not have to take it away, and the rows may
+arrive after the list. The answer also says `is_at_end`, for a button that goes to the last message. A list that stays at its end and was left there opens
 at its end, with what came since.
 
 ## Something that scrolls and is no list

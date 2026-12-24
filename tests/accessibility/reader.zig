@@ -24,6 +24,8 @@ pub const Reader = struct {
     readers: platform.Bus,
     /// Null for a desktop where nobody knows.
     is_enabled: ?bool = true,
+    /// What the registry answers to an app that says that it is there.
+    welcome: enum { right, no_path, no_text } = .right,
     /// How many times the app said that it is there.
     embed_count: u32 = 0,
     /// How many messages came over the session, the greeting included.
@@ -144,10 +146,25 @@ pub const Reader = struct {
                 var app = try body.open(.structure);
                 if (!std.mem.eql(u8, try app.string(), app_name)) return error.WrongName;
                 reader.embed_count += 1;
-                var draft = reader.readers.reply(head, "(so)");
-                draft.values.structure();
-                draft.values.string(":1.0");
-                draft.values.path("/org/a11y/atspi/accessible/root");
+                const signature = switch (reader.welcome) {
+                    .right => "(so)",
+                    .no_path => "(ss)",
+                    .no_text => "u",
+                };
+                var draft = reader.readers.reply(head, signature);
+                switch (reader.welcome) {
+                    .right => {
+                        draft.values.structure();
+                        draft.values.string(":1.0");
+                        draft.values.path("/org/a11y/atspi/accessible/root");
+                    },
+                    .no_path => {
+                        draft.values.structure();
+                        draft.values.string("x");
+                        draft.values.string("not a path");
+                    },
+                    .no_text => draft.values.number(u32, 7),
+                }
                 _ = try draft.send();
             } else return error.UnknownCall,
             .signal => try reader.hear_news(message),

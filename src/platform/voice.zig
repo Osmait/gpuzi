@@ -8,9 +8,12 @@ const std = @import("std");
 const stdx = @import("stdx");
 const Bus = @import("bus/bus.zig").Bus;
 const Message = @import("bus/envelope.zig").Message;
+const Reader = @import("bus/reader.zig").Reader;
+const is_path = @import("bus/reader.zig").is_path;
 const PollList = @import("poll_list.zig").PollList;
 const readers_address = @import("bus/address.zig").readers_address;
 const session_address = @import("bus/address.zig").session_address;
+const system = @import("system.zig");
 const assert = stdx.assert;
 
 pub const Voice = struct {
@@ -44,6 +47,9 @@ pub const Voice = struct {
     const registry = "org.a11y.atspi.Registry";
     const properties = "org.freedesktop.DBus.Properties";
     const name_max = 255;
+    /// Of an answer, in bytes. It may be all that is written in a field, or a name for each of nine
+    /// hundred things (ADR 0054).
+    pub const answer_size_max = 64 << 10;
 
     pub const Options = struct {
         address: ?[]const u8 = null,
@@ -56,8 +62,8 @@ pub const Voice = struct {
         errdefer session.deinit(allocator);
         return .{
             .session = session,
-            // Questions are short. An answer may be all that is written in a field.
-            .bus = try .init(allocator, .{ .in_size = 16 << 10, .out_size = 64 << 10 }),
+            // Questions are short.
+            .bus = try .init(allocator, .{ .in_size = 16 << 10, .out_size = answer_size_max }),
             .address = options.address,
             .readers = options.readers,
             .name = options.name,
@@ -138,11 +144,18 @@ pub const Voice = struct {
         if (head.reply_to == 0 or head.reply_to != voice.embed_asked) return;
         voice.embed_asked = 0;
         if (head.kind != .reply) return voice.hang_up();
-        var body = message.body;
+        // Asking again would bring the same answer.
+        voice.take_parent(message.body) catch voice.hang_up();
+    }
+
+    /// Whoever answers may be any program of the session, so nothing is kept before it is checked.
+    fn take_parent(voice: *Voice, answer: Reader) !void {
+        var body = answer;
         var pair = try body.open(.structure);
         const name = try pair.string();
         const path = try pair.string();
-        if (name.len > name_max or path.len == 0 or path.len > name_max) return;
+        if (name.len > name_max or path.len > name_max) return error.TooLong;
+        if (!is_path(path)) return error.NotAPath;
         voice.parent_name_size = @intCast(name.len);
         @memcpy(voice.parent_name[0..name.len], name);
         voice.parent_path_size = @intCast(path.len);
@@ -233,7 +246,10 @@ pub const Voice = struct {
     pub fn prepare_wait(voice: *Voice, list: *PollList) void {
         if (!voice.is_started) return;
         voice.session.prepare_wait(list);
+        const was_crowded = voice.bus.is_crowded();
         voice.bus.prepare_wait(list);
+        // What waited for this room is here already, so nothing else would wake the app for it.
+        if (was_crowded and !voice.bus.is_crowded()) voice.has_calls = true;
         if (voice.bus.state == .closed) voice.hang_up();
     }
 
@@ -266,3 +282,31 @@ pub const Voice = struct {
         voice.after_wait(&list);
     }
 };
+
+test "voice: the questions that waited for room are heard once there is some" {
+    const allocator = std.testing.allocator;
+    var pair: [2]std.c.fd_t = undefined;
+    try std.testing.expect(system.open_socket_pair(&pair, .fail));
+    defer _ = std.c.close(pair[1]);
+    var voice: Voice = try .init(allocator, .{});
+    defer voice.deinit(allocator);
+    voice.is_started = true;
+    voice.bus.adopt(pair[0]);
+    voice.bus.state = .open;
+    voice.parent_path_size = 1;
+    // The reader takes nothing, until not even half of what is said has left.
+    while (!voice.bus.is_crowded()) {
+        while (!voice.bus.is_crowded()) voice.bus.listen("nothing") catch unreachable;
+        voice.bus.flush();
+    }
+    voice.has_calls = true;
+    try std.testing.expect(voice.next() == null);
+    try std.testing.expect(!voice.has_calls);
+    // It takes all of it just before the app sleeps.
+    var room: [4_096]u8 = undefined;
+    while (std.c.recv(pair[1], &room, room.len, 0) > 0) {}
+    var list: PollList = .{};
+    voice.prepare_wait(&list);
+    try std.testing.expect(!voice.bus.is_crowded());
+    try std.testing.expect(voice.has_calls);
+}

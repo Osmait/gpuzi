@@ -189,6 +189,25 @@ test "atspi: a path says which thing it is, and others are none of ours" {
     }) |path| try std.testing.expectEqual(null, object_of(path));
 }
 
+test "atspi: the names of nine hundred things fit in one answer" {
+    var answer: [platform.Voice.answer_size_max]u8 = undefined;
+    // What goes before the values takes less than this.
+    var values: platform.BusWriter = .{ .room = answer[0 .. answer.len - 256] };
+    const list = values.open_array("(so)");
+    for (0..900) |index| {
+        var room: Room = undefined;
+        values.structure();
+        values.string(":1.123456");
+        // As after some hours in an app that changes all the time.
+        values.path(path_of(&room, .{ .thing = .{ .window = 0, .thing = .{
+            .node = @intCast(100_000 + index),
+            .made = 1 << 40,
+        } } }));
+    }
+    values.close_array(list);
+    try std.testing.expect(!values.is_full);
+}
+
 test "atspi: the names of the roles are words" {
     try std.testing.expectEqualStrings("menu item check", role_name(.menu_item_check));
     try std.testing.expectEqualStrings("switch", role_name(.switch_));

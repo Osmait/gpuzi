@@ -19,6 +19,8 @@ pub fn main(init: std.process.Init) !void {
         unfinished_view,
         drag_without_key,
         change_while_describing,
+        endless_telling,
+        telling_from_outside,
     };
     switch (std.meta.stringToEnum(Case, arguments[1]).?) {
         .assert => stdx.assert(arguments.len == 0),
@@ -52,6 +54,8 @@ pub fn main(init: std.process.Init) !void {
             const source = store.source();
             try source.describe(source.context, view, &builder);
         },
+        .endless_telling => try tell(arena, true),
+        .telling_from_outside => try tell(arena, false),
         .change_while_describing => {
             var store: core.Store = try .init(arena, &.{.of(Meddler, 1)});
             var builder: core.Builder = try .init(arena, .{ .elements = 4 });
@@ -78,6 +82,21 @@ const Counter = struct {
         defer lease.release();
         lease.value.state.count += 1;
         counter.state.count += 1;
+    }
+};
+
+fn tell(arena: std.mem.Allocator, from_a_handler: bool) !void {
+    var store: core.Store = try .init(arena, &.{.of(Echo, 1)});
+    const echo = (try store.create(Echo, .{})).on(.hear);
+    if (from_a_handler) _ = store.dispatch(echo) else store.tell(echo);
+}
+
+/// Each time that it hears something, it tells itself the same.
+const Echo = struct {
+    state: struct {} = .{},
+
+    pub fn hear(_: *Echo, context: *core.Context(Echo)) void {
+        context.tell(context.on(.hear));
     }
 };
 

@@ -179,3 +179,63 @@ fn change(ui: *Ui, app: *HeadlessApp, chats: core.Entity(Chats), second: u64) !v
     }
     try app.run(ui.view(), &script);
 }
+
+/// A chat whose messages arrive after it opens.
+const Late = struct {
+    const Context = core.Context(Late);
+
+    state: struct { count: u32, stays: core.Stays } = .{ .count = 0, .stays = .at_its_start },
+
+    pub fn describe(late: *const Late, _: *const Context, builder: *core.Builder) !void {
+        const rows = try builder.open_measured_rows(.{
+            .key = 1,
+            .style = .{ .height = .{ .points = 45 } },
+            .scroll = &.{},
+        }, .{
+            .count = late.state.count,
+            .least_height = 10,
+            .stays = late.state.stays,
+            .opens_at = .{ .number = 300, .hidden = 4 },
+        });
+        for (rows.first..rows.end) |row| try builder.leaf(.{
+            .key = 10 + row,
+            .style = .{ .height = .{ .points = @floatFromInt(10 * (1 + row % 3)) } },
+        });
+        builder.close();
+    }
+};
+
+test "measure: a list opens where it was left, also when its rows come after it" {
+    const allocator = std.testing.allocator;
+    for ([_]core.Stays{ .at_its_start, .at_its_end }) |stays| for ([_]u32{ 1_000, 0 }) |count| {
+        var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Late, 1)}, .fonts = null });
+        defer ui.deinit(allocator);
+        const late = try ui.store.create(Late, .{ .state = .{ .count = count, .stays = stays } });
+        ui.show(late);
+        const size: platform.Size = .{ .width = 100, .height = 45 };
+        var app: HeadlessApp = try .init(allocator, .{ .size = size });
+        defer app.deinit(allocator);
+        // It empties at the end, and then it does not go back there.
+        for ([_]u32{ count, 1_000, 0, 1_000 }, 0..) |now, turn| {
+            {
+                var lease = ui.store.lease(late).?;
+                defer lease.release();
+                lease.value.state.count = now;
+                lease.context.notify();
+            }
+            const time_ns = (1 + turn) * std.time.ns_per_s;
+            try app.run(ui.view(), &.{
+                .{ .time_ns = time_ns },
+                .{ .time_ns = time_ns + 1 },
+                .{ .time_ns = time_ns + 2 },
+            });
+            const place = ui.frame_of(0).row_place(.{ .view = late.handle, .key = 1 });
+            if (now == 0) {
+                try expect_equal(null, place);
+            } else if (turn == 1) {
+                try expect_equal(300, place.?.number);
+                try expect_equal(4, place.?.hidden);
+            } else if (turn == 3) try std.testing.expect(place.?.number != 300);
+        }
+    };
+}

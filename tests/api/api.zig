@@ -228,7 +228,11 @@ fn text_of(comptime Whole: ?type) []const u8 {
             if (T == gpuzi.Entity(each.type)) return text ++ "Entity(" ++ name;
         };
         if (is_container(T) and !is_foreign(T)) return text ++ unnamed ++ @typeName(T);
-        return text ++ @typeName(T) ++ end;
+        // The compiler numbers what has no name, and any new type anywhere changes the number.
+        const name = @typeName(T);
+        const has_number = @typeInfo(T) == .@"opaque";
+        const size = if (has_number) std.mem.find(u8, name, "__opaque_") else null;
+        return text ++ name[0 .. size orelse name.len] ++ end;
     }
 }
 

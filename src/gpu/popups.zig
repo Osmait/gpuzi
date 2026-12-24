@@ -168,7 +168,8 @@ pub const Popup = struct {
     fn give_back(device: *Device, image: *Image) !void {
         const fences = [_]vk.Fence{image.released};
         const result = try device.handle.waitForFences(&fences, .true, release_wait_max_ns);
-        if (result != .success) return error.PresentTimeout;
+        // As a device that is lost, which is replaced (ADR 0095).
+        if (result != .success) return error.DeviceLost;
         try device.handle.resetFences(&fences);
         image.held = false;
     }

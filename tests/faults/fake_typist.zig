@@ -133,6 +133,7 @@ const Turn = enum {
     paste_nothing,
     drag_over,
     drag_files_over,
+    drag_them_out_and_back,
     let_them_go,
     files_arrive,
     drag_out,
@@ -189,7 +190,12 @@ pub fn act() void {
         .own_arrives, .own_arrives_later => pass_own(),
         .ask_and_not_read => ask_and_not_read(),
         .read_at_last => read_at_last(),
-        .drag_files_over => drag_files_over(),
+        .drag_files_over => drag_files_over(1),
+        .drag_them_out_and_back => {
+            if (find("wl_data_device")) |device| send(device, 2, &.{});
+            typist.drag.is_accepted = false;
+            drag_files_over(5);
+        },
         .let_them_go => if (find("wl_data_device")) |device| send(device, 4, &.{}),
         .files_arrive => {
             say("# of a manager of files\r\nfile:///a%20b\r\nhttps://a/b\r\n");
@@ -434,12 +440,12 @@ fn pass_own() void {
 }
 
 /// Two moves, and the second one is where the app takes them.
-fn drag_files_over() void {
+fn drag_files_over(x: u32) void {
     const device = find("wl_data_device") orelse return;
     const surface: Argument = .{ .pointer = device };
     const offered = say_hello(device, &.{ "UTF8_STRING", "text/uri-list" });
     typist.drag.offered = offered;
-    const start: Argument = .{ .number = 1 << 8 };
+    const start: Argument = .{ .number = x << 8 };
     const enter_serial: Argument = .{ .number = typist.drag.serial };
     send(device, 1, &.{ enter_serial, surface, start, start, .{ .pointer = offered } });
     send(device, 3, &.{ zero, .{ .number = 5 << 8 }, .{ .number = 6 << 8 } });

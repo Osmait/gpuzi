@@ -7,6 +7,7 @@ Each version that breaks something has its part here [R7]. Compile, and look for
 | Before | Now |
 | --- | --- |
 | A `switch` over every value of `gpuzi.TextAction` | It also needs `.delete_start` and `.delete_end` |
+| A `switch` over the errors of `App.run` that names `error.AcquireTimeout`, `error.GpuTimeout` or `error.PresentTimeout` | They are gone. The app goes on, and what does not come back is `error.DeviceLost` |
 
 - They delete up to the start or the end of the line. Only the usual keys of macOS ask for them.
 - `testing.HeadlessApp` gives the app no more room than its own `limits.primitives`, as a window does. A test of

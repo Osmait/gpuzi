@@ -125,6 +125,7 @@ test {
     _ = @import("scroll_test.zig");
     _ = @import("shortcuts.zig");
     _ = @import("texts_test.zig");
+    _ = @import("telling.zig");
     _ = @import("timers.zig");
     _ = @import("tree.zig");
     _ = @import("tree_paint.zig");

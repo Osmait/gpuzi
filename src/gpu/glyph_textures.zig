@@ -163,7 +163,7 @@ fn init_texture(device: *const Device, texture: *Texture, kind: Kind, side: u32)
         .initial_layout = .undefined,
     }, null);
     const requirements = handle.getImageMemoryRequirements(texture.image);
-    const wishes = [_]vk.MemoryPropertyFlags{.{ .device_local = true }};
+    const wishes = [_]vk.MemoryPropertyFlags{ .{ .device_local = true }, .{} };
     texture.memory = try device.allocate(requirements, &wishes);
     try handle.bindImageMemory(texture.image, texture.memory, 0);
     texture.view = try handle.createImageView(&.{

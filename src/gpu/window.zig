@@ -70,6 +70,8 @@ pub const Window = struct {
     opening: ?Opening = null,
     /// Where the glyphs of the first frame wait for the memory of the device.
     early_staging: []u8 = &.{},
+    /// The last time that an image was asked for, none came.
+    is_image_late: bool = false,
 
     /// The first frame is drawn while a thread opens the device (ADR 0083).
     const Opening = struct {
@@ -358,9 +360,13 @@ pub const Window = struct {
                 window.schedule.swapchain_created(request.index);
             },
             .draw => |frame| {
-                const image = try window.acquire(frame) orelse {
-                    window.schedule.swapchain_stale();
-                    continue;
+                const image = switch (try window.acquire(frame)) {
+                    .image => |image| image,
+                    .outdated => {
+                        window.schedule.swapchain_stale();
+                        continue;
+                    },
+                    .late => return null,
                 };
                 return .{ .frame = frame, .image = image };
             },
@@ -509,32 +515,42 @@ pub const Window = struct {
         window.schedule.released(swapchain);
     }
 
-    /// Null when the window no longer accepts this swapchain.
-    fn acquire(window: *Window, frame: Frame) !?u32 {
+    const Acquired = union(enum) {
+        image: u32,
+        /// The window no longer accepts this swapchain.
+        outdated,
+        /// None is free yet. What is seen stays, and the next turn asks again.
+        late,
+    };
+
+    fn acquire(window: *Window, frame: Frame) !Acquired {
         const swapchain = &window.swapchains[frame.swapchain];
         const acquired = window.device.handle.acquireNextImageKHR(
             swapchain.handle,
-            acquire_wait_max_ns,
+            // Who was late once is only asked, so that the app hears its events meanwhile.
+            if (window.is_image_late) 0 else acquire_wait_max_ns,
             window.acquired[frame.slot],
             .null,
         ) catch |failure| switch (failure) {
-            error.OutOfDateKHR => return null,
+            error.OutOfDateKHR => return .outdated,
             else => return failure,
         };
-        switch (acquired.result) {
-            .success, .suboptimal_khr => {},
-            else => return error.AcquireTimeout,
-        }
+        window.is_image_late = switch (acquired.result) {
+            .success, .suboptimal_khr => false,
+            else => true,
+        };
+        if (window.is_image_late) return .late;
         const image = &swapchain.images[acquired.image_index];
         if (image.held) {
             // Having the image again means that its presentation ended, or is about to say so.
             const fences = [_]vk.Fence{image.released};
             const handle = window.device.handle;
             const result = try handle.waitForFences(&fences, .true, acquire_wait_max_ns);
-            if (result != .success) return error.AcquireTimeout;
+            // The image is ours now and cannot be used, so only starting again helps.
+            if (result != .success) return error.DeviceLost;
             try window.give_back(image, frame.swapchain);
         }
-        return acquired.image_index;
+        return .{ .image = acquired.image_index };
     }
 
     fn create_swapchain(

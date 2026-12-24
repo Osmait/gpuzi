@@ -29,6 +29,8 @@ pub const WaylandDrag = struct {
     clipboard: *WaylandClipboard,
     /// Over a window of the app.
     coming: ?Coming = null,
+    /// What the app said last, and of which window. It says it again only when it changes.
+    said: struct { window: u8, kind: ?stdx.DropKind } = .{ .window = 0, .kind = null },
     /// It was let go, and the other program is giving it.
     reading: ?Arriving = null,
     /// What others may take of the last thing that was dragged out of here.
@@ -87,6 +89,9 @@ pub const WaylandDrag = struct {
                     .offset = offset,
                     .at = undefined,
                 };
+                // When it left and came back in one turn, the app hears nothing of it, and each
+                // offer has to be accepted.
+                if (drag.said.kind) |kind| drag.accept(drag.said.window, kind);
                 drag.move(enter.x, enter.y);
             },
             .motion => |motion| drag.move(motion.x, motion.y),
@@ -119,6 +124,7 @@ pub const WaylandDrag = struct {
 
     /// What the app takes where it is now. The other program shows it.
     pub fn accept(drag: *WaylandDrag, window: u8, kind: ?stdx.DropKind) void {
+        drag.said = .{ .window = window, .kind = kind };
         const coming = &(drag.coming orelse return);
         if (coming.window != window) return;
         coming.accepted = kind;

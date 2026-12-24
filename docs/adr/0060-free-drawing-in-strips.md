@@ -39,6 +39,8 @@ Closes: nothing.
 
 ## Consequences
 
+- A letter of more than 512 pixels, which no atlas would hold, is painted in this way from its outline. An
+  emoji of that size stays at 512, because its font has only pictures.
 - A shape that changes in each frame is worked out in each frame. A smooth line of 4,096 points takes
   0.69 ms on the machine of the maintainer, over the 0.5 ms of the budget, and one that is all noise takes
   17 ms. It is left for the phase that measures and tunes (ADR 0037).

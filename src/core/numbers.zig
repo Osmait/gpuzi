@@ -33,6 +33,8 @@ pub fn are_right(element: *const Element) bool {
     if (element.text) |text| if (!is_right_text(text)) return false;
     if (element.scroll) |scroll| if (scroll.rows) |rows| {
         if (!is_amount(rows.height) or rows.height == 0) return false;
+        // The number after the last row is one too, so nobody who adds has to care.
+        if (rows.own) |own| _ = std.math.add(i64, own.numbered_from, rows.count) catch return false;
     };
     return is_right_style(&element.style);
 }

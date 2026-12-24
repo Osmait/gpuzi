@@ -634,6 +634,33 @@ fn silence(gpa: std.mem.Allocator) !void {
     }
 }
 
+/// A registry that answers nonsense, which may be any program that took its name. The app leaves,
+/// and comes back with the next reader.
+fn wrong_welcome(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa, false);
+    defer case.deinit(gpa);
+    var times: u32 = 0;
+    for ([_]@TypeOf(case.reader.welcome){ .no_path, .no_text }) |welcome| {
+        case.reader.welcome = welcome;
+        try case.reader.enable(true);
+        for (0..8) |_| {
+            try case.stage.run(&.{});
+            try case.reader.serve();
+        }
+        times += 1;
+        try expect(case.reader.embed_count == times, "it asks once and not for ever");
+        try expect(!case.stage.ui.inner.sources.voice.?.is_heard(), "it is not among readers");
+        try case.stage.keys(&.{ "tab", "enter" });
+        try case.reader.enable(false);
+        try case.settle();
+    }
+    case.reader.welcome = .right;
+    try case.reader.enable(true);
+    try case.settle();
+    _ = try case.find("button", "Press me");
+}
+
 /// A desktop that cannot say whether somebody reads, but where.
 fn told_where(gpa: std.mem.Allocator) !void {
     var case: Case = undefined;
@@ -830,6 +857,7 @@ pub fn main(init: std.process.Init) !void {
     try keep_secret(gpa);
     std.debug.print("accessibility: its controls are used, and its fields written\n", .{});
     try silence(gpa);
+    try wrong_welcome(gpa);
     try told_where(gpa);
     try refuse(gpa);
     try never_listens(gpa);

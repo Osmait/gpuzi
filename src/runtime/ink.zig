@@ -38,6 +38,8 @@ const Key = packed struct(u128) {
 const steps = text.steps_per_pixel;
 /// The pieces of a large emoji, as the ones of a photo.
 const glyph_piece_side = 128;
+/// Of the outline of a large letter. The ones of Chinese have some hundreds of points.
+const letter_words_max = 4_096;
 
 /// What letters and images come from. Either may be missing in an app that has none.
 pub const Sources = struct {
@@ -194,6 +196,70 @@ const Painter = struct {
         return painter.add(.picture, key, bitmap);
     }
 
+    /// One larger than any picture of a letter. When its outline cannot be painted, it is as large
+    /// as the largest of them, which is better than nothing.
+    fn large_letter(
+        painter: *Painter,
+        primitive: scene.Primitive,
+        target: *scene.Scene,
+    ) error{SceneFull}!void {
+        if (try painter.outlined(primitive, target)) return;
+        switch (painter.picture_of(primitive)) {
+            .letter => |letter| {
+                const clip = scene.clip_in_pixels(primitive.clip, painter.scale);
+                try target.add_glyph_in(letter.glyph, clip);
+            },
+            .nothing, .missing, .large => {},
+        }
+    }
+
+    /// Paints a letter as something that an app draws. False when it does not fit.
+    fn outlined(
+        painter: *Painter,
+        primitive: scene.Primitive,
+        target: *scene.Scene,
+    ) error{SceneFull}!bool {
+        const drawings = painter.sources.drawings orelse return false;
+        const name: text.Name = @bitCast(primitive.name);
+        var words: [letter_words_max]u32 = undefined;
+        var pen: scene.drawing.Writer = .{ .words = &words };
+        const font: text.FontId = @fromBackingInt(name.font);
+        const traced = painter.sources.fonts.?.trace(font, name.index, &pen) catch return false;
+        const reach = traced orelse return true;
+        const rule: scene.drawing.Rule = if (reach.is_even_odd) .evenodd else .nonzero;
+        pen.paint(.{ .fill = .{ .color = primitive.color, .rule = rule } }) catch return false;
+        if (pen.is_wrong) return false;
+        const scale = painter.scale;
+        const size = primitive.bounds[2] * scale;
+        // It starts where a smaller one would.
+        const across = @round(primitive.bounds[0] * scale * steps) / steps;
+        const x = @floor(across);
+        const left = @floor(reach.left * size);
+        const top = @floor(reach.top * size);
+        const counts = [_]u64{ drawings.refused_count, drawings.too_large_count };
+        drawings.paint(.{ .words = words[0..pen.count] }, .{
+            .corner = .{ x + left, @round(primitive.bounds[1] * scale) + top },
+            .width = to_pixels(@ceil(reach.right * size) + 1 - left),
+            .height = to_pixels(@ceil(reach.bottom * size) - top),
+            .clip = scene.clip_in_pixels(primitive.clip, scale),
+            .opacity = 1,
+            .before = .{
+                .a = primitive.bounds[2],
+                .d = primitive.bounds[2],
+                .e = (across - x - left) / scale,
+                .f = -top / scale,
+            },
+            .scale = scale,
+        }, painter.is_full, painter.glyphs, target) catch |failure| switch (failure) {
+            error.SceneFull => return error.SceneFull,
+            error.UploadsFull => painter.is_full = true,
+        };
+        if (drawings.too_large_count == counts[1]) return true;
+        // It is not a drawing of the app that was left out.
+        drawings.refused_count, drawings.too_large_count = counts;
+        return false;
+    }
+
     /// The pieces of an emoji that is too large to go in one frame, each one with its own place in
     /// the atlas. How large it is, only its font knows. So there are enough pieces for one that is
     /// twice as wide and as tall as its size, and those that have nothing are remembered as empty.
@@ -203,6 +269,9 @@ const Painter = struct {
         target: *scene.Scene,
     ) error{SceneFull}!void {
         const name: text.Name = @bitCast(primitive.name);
+        if (!painter.sources.fonts.?.has_pictures(@fromBackingInt(name.font))) {
+            return painter.large_letter(primitive, target);
+        }
         const across = @round(primitive.bounds[0] * painter.scale * steps);
         const x = @round(across / steps);
         const y = @round(primitive.bounds[1] * painter.scale);
@@ -280,6 +349,16 @@ const Painter = struct {
     }
 
     pub fn glyph(painter: *Painter, primitive: scene.Primitive) Found {
+        if (painter.sources.fonts) |fonts| {
+            const name: text.Name = @bitCast(primitive.name);
+            const is_letter = !fonts.has_pictures(@fromBackingInt(name.font));
+            const size = primitive.bounds[2] * painter.scale;
+            if (is_letter and size > text.size_max) return .large;
+        }
+        return painter.picture_of(primitive);
+    }
+
+    fn picture_of(painter: *Painter, primitive: scene.Primitive) Found {
         const fonts = painter.sources.fonts orelse return .missing;
         const name: text.Name = @bitCast(primitive.name);
         const font: text.FontId = @fromBackingInt(name.font);

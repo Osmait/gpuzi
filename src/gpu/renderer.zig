@@ -233,9 +233,14 @@ pub const Renderer = struct {
         });
     }
 
-    /// Blocks until the last frame of a slot of a popup left the GPU.
+    /// Blocks until the last frame of a slot of a popup left the GPU. One that does not end counts
+    /// as a device that is lost, which is replaced (ADR 0095).
     pub fn wait_popup(renderer: *Renderer, slot: u32) !void {
-        try renderer.wait_fence(renderer.popup_frames[slot].fence);
+        const fence = renderer.popup_frames[slot].fence;
+        renderer.wait_fence(fence) catch |failure| return switch (failure) {
+            error.GpuTimeout => error.DeviceLost,
+            else => |other| other,
+        };
     }
 
     /// Before an image is destroyed. No frame may be using it.

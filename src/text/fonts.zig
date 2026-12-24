@@ -11,7 +11,8 @@ const assert = stdx.assert;
 
 /// Bytes of one piece. Longer ones are cut by whoever calls, where a word ends if possible.
 pub const piece_size_max = 1_024;
-/// In pixels. Larger letters would not fit in the atlas anyway.
+/// In pixels, of a picture. Larger ones would not fit in the atlas anyway: `Fonts.trace` gives the
+/// outline of a letter, which has no size.
 pub const size_max = 512;
 /// Places between two pixels where a glyph may start.
 pub const steps_per_pixel = 4;
@@ -89,6 +90,93 @@ const Font = struct {
     /// The last size asked to FreeType, in 64ths of a pixel.
     size_64: u32 = 0,
 };
+
+/// How far an outline reaches from where its letter stands, for a font of size one.
+pub const Reach = struct {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+    /// What it covers twice is empty.
+    is_even_odd: bool,
+};
+
+/// Passes on to a pen what FreeType says of an outline.
+fn OutlineFollower(comptime Pen: type) type {
+    return struct {
+        pen: Pen,
+        /// The size of a unit of the font.
+        part: f32,
+        failure: ?Failure = null,
+
+        const Self = @This();
+        const Failure = @typeInfo(@typeInfo(
+            @TypeOf(@typeInfo(Pen).pointer.child.close),
+        ).@"fn".return_type.?).error_union.error_set;
+
+        const functions: c.FT_Outline_Funcs = .{
+            .move_to = &move,
+            .line_to = &line,
+            .conic_to = &quadratic,
+            .cubic_to = &cubic,
+            .shift = 0,
+            .delta = 0,
+        };
+
+        fn point(follower: *const Self, at: *const c.FT_Vector) [2]f32 {
+            const across: f32 = @floatFromInt(at.x);
+            const up: f32 = @floatFromInt(at.y);
+            return .{ across * follower.part, -up * follower.part };
+        }
+
+        fn from(user: ?*anyopaque) *Self {
+            return @ptrCast(@alignCast(user.?));
+        }
+
+        /// Anything but zero ends the walk.
+        fn pass(follower: *Self, result: Failure!void) c_int {
+            result catch |failure| {
+                follower.failure = failure;
+                return 1;
+            };
+            return 0;
+        }
+
+        fn move(to: [*c]const c.FT_Vector, user: ?*anyopaque) callconv(.c) c_int {
+            const follower = from(user);
+            if (follower.pass(follower.pen.close()) != 0) return 1;
+            return follower.pass(follower.pen.move(follower.point(to)));
+        }
+
+        fn line(to: [*c]const c.FT_Vector, user: ?*anyopaque) callconv(.c) c_int {
+            const follower = from(user);
+            return follower.pass(follower.pen.line(follower.point(to)));
+        }
+
+        fn quadratic(
+            by: [*c]const c.FT_Vector,
+            to: [*c]const c.FT_Vector,
+            user: ?*anyopaque,
+        ) callconv(.c) c_int {
+            const follower = from(user);
+            return follower.pass(follower.pen.quadratic(follower.point(by), follower.point(to)));
+        }
+
+        fn cubic(
+            first: [*c]const c.FT_Vector,
+            second: [*c]const c.FT_Vector,
+            to: [*c]const c.FT_Vector,
+            user: ?*anyopaque,
+        ) callconv(.c) c_int {
+            const follower = from(user);
+            return follower.pass(follower.pen.cubic(
+                follower.point(first),
+                follower.point(second),
+                follower.point(to),
+            ));
+        }
+    };
+}
 
 /// The largest picture of a glyph, with room for what leaves its size.
 const picture_side_max = 2 * size_max;
@@ -315,6 +403,43 @@ pub const Fonts = struct {
         c.FT_Outline_Translate(&slot.*.outline, shift, 0);
         if (c.FT_Render_Glyph(slot, c.FT_RENDER_MODE_NORMAL) != 0) return null;
         return fonts.copy_letter(slot);
+    }
+
+    /// Writes the outline of a letter with a pen that has `move`, `line`, `quadratic`, `cubic` and
+    /// `close`. One is the size of the font, and what is higher is less. Null when there is nothing
+    /// to see, or when the font is broken or has pictures.
+    pub fn trace(
+        fonts: *Fonts,
+        id: FontId,
+        glyph: u32,
+        pen: anytype,
+    ) OutlineFollower(@TypeOf(pen)).Failure!?Reach {
+        const font = fonts.get(id);
+        if (font.has_pictures) return null;
+        const flags = c.FT_LOAD_NO_SCALE | c.FT_LOAD_NO_HINTING | c.FT_LOAD_NO_BITMAP;
+        if (c.FT_Load_Glyph(font.drawing, glyph, flags) != 0) return null;
+        const slot = font.drawing.*.glyph;
+        if (slot.*.format != c.FT_GLYPH_FORMAT_OUTLINE) return null;
+        const outline = &slot.*.outline;
+        if (outline.n_points == 0) return null;
+        const Follower = OutlineFollower(@TypeOf(pen));
+        var follower: Follower = .{ .pen = pen, .part = 1 / font.units_per_em };
+        if (c.FT_Outline_Decompose(outline, &Follower.functions, &follower) != 0) {
+            if (follower.failure) |failure| return failure;
+            return null;
+        }
+        try pen.close();
+        var box: c.FT_BBox = undefined;
+        c.FT_Outline_Get_CBox(outline, &box);
+        const low = follower.point(&.{ .x = box.xMin, .y = box.yMin });
+        const high = follower.point(&.{ .x = box.xMax, .y = box.yMax });
+        return .{
+            .left = low[0],
+            .top = high[1],
+            .right = high[0],
+            .bottom = low[1],
+            .is_even_odd = outline.flags & c.FT_OUTLINE_EVEN_ODD_FILL != 0,
+        };
     }
 
     /// Without the empty bytes that FreeType may leave at the end of each row.

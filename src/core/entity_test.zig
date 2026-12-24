@@ -217,6 +217,37 @@ test "entity: everything that is told runs once, in order and after who told it"
     try std.testing.expectEqualStrings("0abcd", state.heard[0..state.count]);
 }
 
+/// Tells all the others what it hears.
+const Speaker = struct {
+    const Context = core.Context(Speaker);
+
+    state: struct { heard: u32 = 0 } = .{},
+    data: struct { others: []const core.Entity(Speaker) = &.{} } = .{},
+
+    pub fn deinit(_: *Speaker) void {}
+
+    pub fn say(speaker: *Speaker, context: *Context) void {
+        for (speaker.data.others) |other| context.tell(other.on(.hear));
+    }
+
+    pub fn hear(speaker: *Speaker, _: *Context) void {
+        speaker.state.heard += 1;
+    }
+};
+
+test "entity: a handler tells something to every entity that there may be" {
+    const many = 2_000;
+    var store: core.Store = try .init(std.testing.allocator, &.{.of(Speaker, many)});
+    defer store.deinit(std.testing.allocator);
+    var others: [many - 1]core.Entity(Speaker) = undefined;
+    for (&others) |*other| other.* = try store.create(Speaker, .{});
+    const speaker = try store.create(Speaker, .{ .data = .{ .others = &others } });
+    for (1..3) |times| {
+        try expect_equal(.ran, store.dispatch(speaker.on(.say)));
+        for (others) |other| try expect_equal(times, store.read(other).?.state.heard);
+    }
+}
+
 test "entity: the rows of a list are added, marked and removed by clicking" {
     var screen: Screen = try .init(2);
     defer screen.deinit();

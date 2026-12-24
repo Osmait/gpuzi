@@ -83,6 +83,19 @@ pub const Driver = struct {
     /// Counting the calls that acquire and present: the one that finds that the window changed.
     outdated_at: ?u32 = null,
     window_calls: u32 = 0,
+    /// How many times in a row there is no free image, from this call of `window_calls` on.
+    late_at: u32 = never,
+    late_count: u32 = 0,
+    /// Of those, how many had time to wait for it.
+    late_waits_count: u32 = 0,
+    /// Counting the waits for the GPU or the compositor: the one that takes too long.
+    stuck_at: u32 = never,
+    stuck_calls: u32 = 0,
+    /// The memory of the GPU has no room. The one of the computer does.
+    first_memory_is_full: bool = false,
+    /// The compositor says late that it does not need an image any more, so only waiting tells.
+    presents_end_late: bool = false,
+    is_presenting: [objects_max]bool = @splat(false),
     /// Null when nothing gets lost.
     loss: ?Loss = null,
     /// Counting the calls that may report it: the ones where it happens, first and again.
@@ -293,7 +306,7 @@ const table = [_]Entry{
     destroys("vkDestroySwapchainKHR", vk.SwapchainKHR),
     destroys("vkDestroySemaphore", vk.Semaphore),
     does_nothing("vkDeviceWaitIdle", vk.PfnDeviceWaitIdle),
-    does_nothing("vkGetFenceStatus", vk.PfnGetFenceStatus),
+    .{ "vkGetFenceStatus", @ptrCast(&fence_status) },
     creates("vkCreateDevice", vk.PfnCreateDevice),
     creates("vkAllocateMemory", vk.PfnAllocateMemory),
     creates("vkCreateBuffer", vk.PfnCreateBuffer),
@@ -369,6 +382,10 @@ fn creates(comptime name: []const u8, comptime Function: type) Entry {
             }
             const result = Driver.may_fail(name);
             if (result != .success) return result;
+            if (Handle == vk.DeviceMemory) {
+                const is_first = info.memory_type_index == 0;
+                if (is_first and driver.first_memory_is_full) return .error_out_of_device_memory;
+            }
             out.* = Driver.create(Handle, owner_number(owner));
             const size = &driver.sizes[to_number(out.*)];
             if (Handle == vk.Image) size.* = info.extent.width;
@@ -689,12 +706,13 @@ fn get_memory_properties(
     out: *vk.PhysicalDeviceMemoryProperties,
 ) callconv(vk.vulkan_call_conv) void {
     out.* = std.mem.zeroes(vk.PhysicalDeviceMemoryProperties);
-    out.memory_type_count = 1;
+    out.memory_type_count = 2;
     out.memory_types[0].property_flags = .{
         .device_local = true,
         .host_visible = true,
         .host_coherent = true,
     };
+    out.memory_types[1].property_flags = .{ .host_visible = true, .host_coherent = true };
 }
 
 fn get_families(
@@ -722,7 +740,7 @@ fn get_buffer_requirements(
     _: vk.Buffer,
     out: *vk.MemoryRequirements,
 ) callconv(vk.vulkan_call_conv) void {
-    out.* = .{ .size = 4096, .alignment = 64, .memory_type_bits = 1 };
+    out.* = .{ .size = 4096, .alignment = 64, .memory_type_bits = 3 };
 }
 
 fn get_image_requirements(
@@ -730,7 +748,7 @@ fn get_image_requirements(
     _: vk.Image,
     out: *vk.MemoryRequirements,
 ) callconv(vk.vulkan_call_conv) void {
-    out.* = .{ .size = 4096, .alignment = 64, .memory_type_bits = 1 };
+    out.* = .{ .size = 4096, .alignment = 64, .memory_type_bits = 3 };
 }
 
 fn destroy_surface(
@@ -801,14 +819,20 @@ fn get_images(
 fn acquire(
     _: vk.Device,
     swapchain: vk.SwapchainKHR,
-    _: u64,
+    wait_ns: u64,
     semaphore: vk.Semaphore,
     _: vk.Fence,
     out: *u32,
 ) callconv(vk.vulkan_call_conv) vk.Result {
     Driver.check_alive(swapchain, "vkAcquireNextImageKHR");
     Driver.check_alive(semaphore, "vkAcquireNextImageKHR");
-    out.* = driver.window_calls % swapchain_images;
+    if (driver.window_calls >= driver.late_at and driver.late_count > 0) {
+        driver.late_count -= 1;
+        driver.late_waits_count += @intFromBool(wait_ns > 0);
+        return if (wait_ns > 0) .timeout else .not_ready;
+    }
+    // The same one each time, so that it comes back while its presentation has not ended.
+    out.* = if (driver.presents_end_late) 0 else driver.window_calls % swapchain_images;
     return Driver.may_be_outdated("vkAcquireNextImageKHR");
 }
 
@@ -825,6 +849,7 @@ fn present(
     const result = Driver.may_be_outdated(name);
     if (result != .success) return result;
     driver.present_count += 1;
+    driver.is_presenting[to_number(fences.p_fences[0])] = true;
     const swapchain = to_number(info.p_swapchains[0]);
     if (driver.waits[swapchain] and driver.is_unanswered[swapchain]) driver.waits_count += 1;
     driver.is_unanswered[swapchain] = true;
@@ -858,6 +883,13 @@ fn submit(
     return Driver.may_fail(name);
 }
 
+fn fence_status(device: vk.Device, fence: vk.Fence) callconv(vk.vulkan_call_conv) vk.Result {
+    Driver.check_alive(device, "vkGetFenceStatus");
+    Driver.check_alive(fence, "vkGetFenceStatus");
+    if (driver.presents_end_late and driver.is_presenting[to_number(fence)]) return .not_ready;
+    return Driver.may_fail("vkGetFenceStatus");
+}
+
 fn wait_for_fences(
     device: vk.Device,
     count: u32,
@@ -867,6 +899,8 @@ fn wait_for_fences(
 ) callconv(vk.vulkan_call_conv) vk.Result {
     Driver.check_alive(device, "vkWaitForFences");
     for (fences[0..count]) |fence| Driver.check_alive(fence, "vkWaitForFences");
+    defer driver.stuck_calls += 1;
+    if (driver.stuck_calls == driver.stuck_at) return .timeout;
     return Driver.may_fail("vkWaitForFences");
 }
 
@@ -876,7 +910,10 @@ fn reset_fences(
     fences: [*]const vk.Fence,
 ) callconv(vk.vulkan_call_conv) vk.Result {
     Driver.check_alive(device, "vkResetFences");
-    for (fences[0..count]) |fence| Driver.check_alive(fence, "vkResetFences");
+    for (fences[0..count]) |fence| {
+        Driver.check_alive(fence, "vkResetFences");
+        driver.is_presenting[to_number(fence)] = false;
+    }
     return Driver.may_fail("vkResetFences");
 }
 
