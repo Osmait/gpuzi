@@ -197,6 +197,10 @@ test "metal: a popup shows its part of the scene from its corner, and what is ar
         .color = .{ .red = 200, .green = 100, .blue = 50 },
     });
     const renderer = &offscreen.renderer;
+    // Nothing is reserved for popups before the first one, and then only what that one needs.
+    for (&renderer.popup_frames) |*frame| {
+        try std.testing.expectEqual(0, frame.instances.bytes.len);
+    }
     const picture = offscreen.pictures[0];
     for (0..2) |_| {
         // Nothing was drawn yet the first time, and then there is nothing to wait for.
@@ -209,6 +213,10 @@ test "metal: a popup shows its part of the scene from its corner, and what is ar
         }, content.items());
     }
     try renderer.wait_popup(3);
+    const size = renderer.frames[0].instances.bytes.len;
+    for (&renderer.popup_frames, 0..) |*frame, slot| {
+        try std.testing.expectEqual(if (slot == 3) size else 0, frame.instances.bytes.len);
+    }
     const pixels = picture.pixels.bytes;
     for ([_]struct { u32, u32, [4]u8 }{
         .{ 2, 1, .{ 200, 100, 50, 255 } },

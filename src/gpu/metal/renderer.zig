@@ -70,10 +70,12 @@ const FrameResources = struct {
 
 pub const Renderer = struct {
     device: *const Device,
+    primitives_max: u32,
     pipeline: Id = null,
     textures: std.EnumArray(Kind, Id) = .initFill(null),
     frames: [frames_in_flight]FrameResources = @splat(.{}),
-    /// The same for popups, which upload no glyphs and are not timed.
+    /// The same for popups, which upload no glyphs and are not timed. Each one is made when it is
+    /// drawn for the first time, because most windows never show that many.
     popup_frames: [popup_slots]FrameResources = @splat(.{}),
 
     pub const Options = struct { primitives_max: u32, glyphs: Glyphs.Limits };
@@ -92,7 +94,10 @@ pub const Renderer = struct {
         assert(options.primitives_max > 0);
         const pool: objc.Pool = .start();
         defer pool.end();
-        var renderer: Renderer = .{ .device = device };
+        var renderer: Renderer = .{
+            .device = device,
+            .primitives_max = options.primitives_max,
+        };
         errdefer renderer.deinit();
         renderer.pipeline = try create_pipeline(device, format);
         for (std.enums.values(Kind)) |kind| {
@@ -105,15 +110,14 @@ pub const Renderer = struct {
             renderer.textures.set(kind, try create_texture(device, size, texels, usage_read));
         }
         for (&renderer.frames) |*frame| {
-            const size = options.primitives_max * @sizeOf(scene.Primitive);
-            frame.instances = try device.create_buffer(size);
+            frame.instances = try renderer.create_instances();
             frame.staging = try device.create_buffer(options.glyphs.upload_bytes);
         }
-        for (&renderer.popup_frames) |*frame| {
-            const size = options.primitives_max * @sizeOf(scene.Primitive);
-            frame.instances = try device.create_buffer(size);
-        }
         return renderer;
+    }
+
+    fn create_instances(renderer: *const Renderer) Error!Buffer {
+        return renderer.device.create_buffer(renderer.primitives_max * @sizeOf(scene.Primitive));
     }
 
     /// Waits for what the graphics card still draws. Also after an `init` that stopped half way.
@@ -147,8 +151,10 @@ pub const Renderer = struct {
         target: Target,
         primitives: []const scene.Primitive,
     ) Error!void {
+        const frame = &renderer.popup_frames[slot];
+        if (frame.instances.handle == null) frame.instances = try renderer.create_instances();
         // Its corners are round, so what is around them has to be seen through.
-        try renderer.draw_with(&renderer.popup_frames[slot], target, .{
+        try renderer.draw_with(frame, target, .{
             .background = .transparent,
             .primitives = primitives,
             .uploads = &.{},
