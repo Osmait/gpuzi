@@ -8,16 +8,16 @@ const flate = std.compress.flate;
 /// What `inflate` needs to look back at.
 pub const window_size = flate.max_window_len;
 
-/// Fills `out` exactly, or says that `compressed` is not that.
+/// Fills `out`, or says that `compressed` has less than that or is damaged. What it has after it is
+/// not looked at.
 pub fn inflate(compressed: []const u8, window: []u8, out: []u8) error{Damaged}!void {
     assert(window.len >= window_size);
     var input: std.Io.Reader = .fixed(compressed);
     var decompress: flate.Decompress = .init(&input, .zlib, window[0..window_size]);
     decompress.reader.readSliceAll(out) catch return error.Damaged;
-    // More than was announced.
+    // One that has no more than this has to have its end too.
     var extra: [1]u8 = undefined;
-    const read = decompress.reader.readSliceShort(&extra) catch return error.Damaged;
-    if (read != 0) return error.Damaged;
+    _ = decompress.reader.readSliceShort(&extra) catch return error.Damaged;
 }
 
 /// Of something that does not say how large it is. Returns what it was, which is in `out`.
@@ -78,7 +78,7 @@ test "zlib: without asking for memory, and an end that is too near" {
     }
 }
 
-test "zlib: what is deflated inflates to the same, and nothing more or less" {
+test "zlib: what is deflated inflates to the same, or to as much of it as is asked for" {
     const allocator = std.testing.allocator;
     const bytes = "abcabcabcabc and then something else entirely";
     const compressed = try deflate(allocator, bytes);
@@ -90,5 +90,11 @@ test "zlib: what is deflated inflates to the same, and nothing more or less" {
     try std.testing.expectEqualStrings(bytes, &out);
     var longer: [bytes.len + 1]u8 = undefined;
     try std.testing.expectError(error.Damaged, inflate(compressed, window, &longer));
-    try std.testing.expectError(error.Damaged, inflate(compressed, window, out[0 .. out.len - 1]));
+    // What is left is of nobody.
+    @memset(&out, 0);
+    try inflate(compressed, window, out[0 .. out.len - 1]);
+    try std.testing.expectEqualStrings(bytes[0 .. bytes.len - 1], out[0 .. out.len - 1]);
+    // And one without its end was cut.
+    const cut = compressed[0 .. compressed.len - 1];
+    try std.testing.expectError(error.Damaged, inflate(cut, window, &out));
 }

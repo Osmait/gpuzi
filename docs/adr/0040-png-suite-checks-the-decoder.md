@@ -21,6 +21,19 @@ Closes: nothing.
    the background color are not applied: an app that draws images gets the numbers in the file.
 4. **The files whose names start with `x` are damaged on purpose, and each one must be refused.** The
    other 162 must be read.
+5. **What is wrong and takes nothing from the picture does not refuse it.** These are read. Pillow
+   opens all of them too:
+   - More data than rows. What is after the last row is not looked at.
+   - No `IEND`, when the file ends after a whole chunk and the data is complete.
+   - `tRNS` after the data, which is used as if it were in its place, because it says what the picture
+     should be. libpng leaves it out.
+   - `tRNS` with more values than the palette has colors. The ones that are left over say nothing.
+     libpng leaves all of it out.
+   - A pixel with a color that is not in the palette, which is black, as in libpng.
+
+   Still refused on purpose: a wrong sum in any chunk, a chunk that is cut, also the last one, data that
+   is not together, rows that are missing, and a palette after the data or after its `tRNS`. There a part
+   of the picture is lost, or the file was damaged on its way and nobody knows what else changed.
 
 ## Why
 

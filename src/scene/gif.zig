@@ -50,8 +50,6 @@ pub fn read_header(bytes: []const u8) Error!Header {
         .start = 13,
         .colors = &.{},
     };
-    if (header.width == 0 or header.height == 0) return error.Damaged;
-    if (header.width > side_max or header.height > side_max) return error.TooLarge;
     header.colors = try take_colors(bytes, &header.start, bytes[10]);
     // How many times it is seen comes before the first frame, among other things.
     var at = header.start;
@@ -59,7 +57,23 @@ pub fn read_header(bytes: []const u8) Error!Header {
         if (try read_times(bytes[at..])) |times| header.times = times;
         at = try after_extension(bytes, at);
     }
+    if (header.width == 0 or header.height == 0) try take_size(&header, bytes[at..]);
+    if (header.width > side_max or header.height > side_max) return error.TooLarge;
     return header;
+}
+
+/// Some programs write no size for the canvas. Then it is as large as its first frame needs.
+fn take_size(header: *Header, frame: []const u8) Error!void {
+    if (frame.len < 9 or frame[0] != ',') return error.Damaged;
+    const width = std.mem.readInt(u16, frame[5..7], .little);
+    const height = std.mem.readInt(u16, frame[7..9], .little);
+    if (width == 0 or height == 0) return error.Damaged;
+    if (header.width == 0) {
+        header.width = @as(u32, std.mem.readInt(u16, frame[1..3], .little)) + width;
+    }
+    if (header.height == 0) {
+        header.height = @as(u32, std.mem.readInt(u16, frame[3..5], .little)) + height;
+    }
 }
 
 fn take_colors(bytes: []const u8, at: *u64, flags: u8) Error![]const u8 {
@@ -355,4 +369,38 @@ test "gif: a side longer than what a PNG takes is refused, as in every other kin
             try std.testing.expectEqual(size[0], (try header).width);
         }
     }
+}
+
+test "gif: a canvas without a size is as large as its first frame needs" {
+    for ([_]struct { [2]u16, [2]u16, [2]u16, ?[2]u32 }{
+        // What the file says, where its first frame starts, its size, and what it is read as.
+        .{ .{ 0, 0 }, .{ 0, 0 }, .{ 2, 1 }, .{ 2, 1 } },
+        .{ .{ 0, 0 }, .{ 3, 4 }, .{ 2, 1 }, .{ 5, 5 } },
+        .{ .{ 0, 7 }, .{ 0, 0 }, .{ 2, 1 }, .{ 2, 7 } },
+        .{ .{ 7, 0 }, .{ 0, 0 }, .{ 2, 1 }, .{ 7, 1 } },
+        .{ .{ 0, 0 }, .{ 0, 0 }, .{ 0, 1 }, null },
+        .{ .{ 2, 2 }, .{ 0, 0 }, .{ 40, 30 }, .{ 2, 2 } },
+    }) |case| {
+        var file = test_file(case[2][0], case[2][1]);
+        std.mem.writeInt(u16, file[6..8], case[0][0], .little);
+        std.mem.writeInt(u16, file[8..10], case[0][1], .little);
+        std.mem.writeInt(u16, file[20..22], case[1][0], .little);
+        std.mem.writeInt(u16, file[22..24], case[1][1], .little);
+        const size = case[3] orelse {
+            try std.testing.expectError(error.Damaged, read_header(&file));
+            continue;
+        };
+        const header = try read_header(&file);
+        try std.testing.expectEqual(size, .{ header.width, header.height });
+        var at = header.start;
+        try std.testing.expect(try next_frame(&file, &at, &header) != null);
+    }
+    // No frame at all, one that is cut, and one that goes too far.
+    var file = test_file(side_max, 1);
+    file[6..10].* = @splat(0);
+    try std.testing.expectError(error.Damaged, read_header(file[0..19]));
+    try std.testing.expectError(error.Damaged, read_header(file[0..27]));
+    try std.testing.expectEqual(side_max, (try read_header(&file)).width);
+    file[20] = 1;
+    try std.testing.expectError(error.TooLarge, read_header(&file));
 }

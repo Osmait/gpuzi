@@ -172,10 +172,7 @@ fn read_chunks(bytes: []const u8, header: Header, joined: []u8) Error!Found {
     var stage: enum { before_data, data, after_data } = .before_data;
     while (try chunks.next()) |chunk| {
         const name = chunk.name;
-        if (std.mem.eql(u8, &name, "IEND")) {
-            if (stage == .before_data) return error.Damaged;
-            break;
-        }
+        if (std.mem.eql(u8, &name, "IEND")) break;
         if (std.mem.eql(u8, &name, "IDAT")) {
             if (stage == .after_data) return error.Damaged;
             stage = .data;
@@ -190,7 +187,7 @@ fn read_chunks(bytes: []const u8, header: Header, joined: []u8) Error!Found {
             if (stage != .before_data or palette.count > 0) return error.Damaged;
             try palette.read_colors(chunk.data);
         } else if (std.mem.eql(u8, &name, "tRNS")) {
-            if (stage != .before_data) return error.Damaged;
+            // Its place is before the data, and some programs write it after.
             switch (header.color) {
                 .palette => try palette.read_alphas(chunk.data),
                 .gray => {
@@ -212,7 +209,9 @@ fn read_chunks(bytes: []const u8, header: Header, joined: []u8) Error!Found {
             // A chunk that a reader must understand to show the image.
             return error.Unsupported;
         }
-    } else return error.Damaged;
+    }
+    // Some files end without saying so, and nothing is missing in them if the data came.
+    if (stage == .before_data) return error.Damaged;
     if (header.color == .palette and palette.count == 0) return error.Damaged;
     return .{ .palette = palette, .key = key, .joined_size = joined_size, .profile = profile };
 }
@@ -242,7 +241,7 @@ fn unpack(
                 const x = pass.x + @as(u32, @intCast(column)) * pass.dx;
                 const y = pass.y + @as(u32, @intCast(row)) * pass.dy;
                 const at = (@as(usize, y) * header.width + x) * 4;
-                const pixel = try color_of(header, line, @intCast(column), palette, key);
+                const pixel = color_of(header, line, @intCast(column), palette, key);
                 pixels[at..][0..4].* = pixel;
             }
         }
@@ -380,7 +379,8 @@ const Chunks = struct {
 };
 
 const Palette = struct {
-    colors: [256][4]u8 = undefined,
+    /// One that the file does not say is black, as in a GIF.
+    colors: [256][4]u8 = @splat(.{ 0, 0, 0, 255 }),
     count: u32 = 0,
 
     fn read_colors(palette: *Palette, data: []const u8) Error!void {
@@ -392,8 +392,10 @@ const Palette = struct {
     }
 
     fn read_alphas(palette: *Palette, data: []const u8) Error!void {
-        if (palette.count == 0 or data.len > palette.count) return error.Damaged;
-        for (palette.colors[0..data.len], data) |*color, alpha| color[3] = alpha;
+        if (palette.count == 0) return error.Damaged;
+        // Some programs write one for each color that there could be.
+        const count = @min(data.len, palette.count);
+        for (palette.colors[0..count], data[0..count]) |*color, alpha| color[3] = alpha;
     }
 };
 
@@ -465,14 +467,12 @@ fn color_of(
     column: u32,
     palette: *const Palette,
     key: ?[3]u16,
-) Error![4]u8 {
+) [4]u8 {
     const channels = header.color.channels();
     const first = column * channels;
     switch (header.color) {
         .palette => {
-            const index = sample(header, line, first);
-            if (index >= palette.count) return error.Damaged;
-            return palette.colors[index];
+            return palette.colors[sample(header, line, first)];
         },
         .gray => {
             const gray = sample(header, line, first);
@@ -606,4 +606,89 @@ test "png: what is encoded is read again, and is the same where it is not clear"
             try std.testing.expectError(error.NoRoom, result);
         }
     }
+}
+
+/// A picture of two pixels by one with a palette of two colors, or with the chunks that are said.
+const TestFile = struct {
+    bytes: [512]u8 = undefined,
+    size: u32 = 0,
+
+    fn init(chunks: []const struct { *const [4]u8, []const u8 }) TestFile {
+        var file: TestFile = .{ .size = signature.len };
+        file.bytes[0..signature.len].* = signature.*;
+        const header = [13]u8{ 0, 0, 0, 2, 0, 0, 0, 1, 8, 3, 0, 0, 0 };
+        file.size += @intCast(put_chunk(file.bytes[file.size..], "IHDR", &header));
+        for (chunks) |chunk| {
+            file.size += @intCast(put_chunk(file.bytes[file.size..], chunk[0], chunk[1]));
+        }
+        return file;
+    }
+
+    fn read(file: *const TestFile) ![2][4]u8 {
+        const allocator = std.testing.allocator;
+        const bytes = file.bytes[0..file.size];
+        const room = try allocator.alloc(u8, room_size(try read_header(bytes), bytes.len));
+        defer allocator.free(room);
+        var pixels: [8]u8 = undefined;
+        _ = try decode(bytes, room, &pixels);
+        return @bitCast(pixels);
+    }
+};
+
+test "png: what is wrong and harms nothing is read as other programs read it" {
+    const allocator = std.testing.allocator;
+    const colors = "\x0a\x14\x1e\x28\x32\x3c";
+    const right = try zlib.deflate(allocator, "\x00\x00\x01");
+    defer allocator.free(right);
+    const longer = try zlib.deflate(allocator, "\x00\x00\x01 and a row that nobody asked for");
+    defer allocator.free(longer);
+    const outside = try zlib.deflate(allocator, "\x00\x01\x02");
+    defer allocator.free(outside);
+    const first = [4]u8{ 10, 20, 30, 255 };
+    const second = [4]u8{ 40, 50, 60, 255 };
+    const faint = [4]u8{ 10, 20, 30, 7 };
+    const fainter = [4]u8{ 40, 50, 60, 9 };
+    const expect_equal = std.testing.expectEqual;
+
+    var file: TestFile = .init(&.{ .{ "PLTE", colors }, .{ "IDAT", longer }, .{ "IEND", "" } });
+    try expect_equal([2][4]u8{ first, second }, try file.read());
+    // Without its end.
+    file = .init(&.{ .{ "PLTE", colors }, .{ "IDAT", right } });
+    try expect_equal([2][4]u8{ first, second }, try file.read());
+    // What is clear, after the data.
+    file = .init(&.{
+        .{ "PLTE", colors }, .{ "IDAT", right }, .{ "tRNS", "\x07" }, .{ "IEND", "" },
+    });
+    try expect_equal([2][4]u8{ faint, second }, try file.read());
+    // More of it than colors.
+    file = .init(&.{
+        .{ "PLTE", colors }, .{ "tRNS", "\x07\x09\x0b" }, .{ "IDAT", right }, .{ "IEND", "" },
+    });
+    try expect_equal([2][4]u8{ faint, fainter }, try file.read());
+    // A color that nobody said is black.
+    file = .init(&.{ .{ "PLTE", colors }, .{ "IDAT", outside }, .{ "IEND", "" } });
+    try expect_equal([2][4]u8{ second, .{ 0, 0, 0, 255 } }, try file.read());
+}
+
+test "png: what takes something from the picture is still refused" {
+    const allocator = std.testing.allocator;
+    const colors = "\x0a\x14\x1e\x28\x32\x3c";
+    const right = try zlib.deflate(allocator, "\x00\x00\x01");
+    defer allocator.free(right);
+    const shorter = try zlib.deflate(allocator, "\x00\x00");
+    defer allocator.free(shorter);
+    for ([_]TestFile{
+        // A row that is not whole, data that is cut, no data and no colors.
+        .init(&.{ .{ "PLTE", colors }, .{ "IDAT", shorter }, .{ "IEND", "" } }),
+        .init(&.{ .{ "PLTE", colors }, .{ "IDAT", right[0 .. right.len - 5] } }),
+        .init(&.{.{ "PLTE", colors }}),
+        .init(&.{ .{ "IDAT", right }, .{ "IEND", "" } }),
+        // Colors after the data, and what is clear of them before they are said.
+        .init(&.{ .{ "IDAT", right }, .{ "PLTE", colors }, .{ "IEND", "" } }),
+        .init(&.{ .{ "tRNS", "\x07" }, .{ "PLTE", colors }, .{ "IDAT", right } }),
+    }) |file| try std.testing.expectError(error.Damaged, file.read());
+    // The end is there, and not all of it.
+    var file: TestFile = .init(&.{ .{ "PLTE", colors }, .{ "IDAT", right }, .{ "IEND", "" } });
+    file.size -= 1;
+    try std.testing.expectError(error.Damaged, file.read());
 }

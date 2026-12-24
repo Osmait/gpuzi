@@ -45,6 +45,8 @@ Closes: nothing.
 
 - The colors of a JPEG that come every four pixels are mixed here, and libjpeg repeats them. Ours are
   smoother and up to 80 of 255 apart, in files that nearly nobody makes.
+- A GIF whose canvas says that a side of it is zero has there the side that its first frame needs, as in
+  Pillow. The rest of what is wrong in a GIF refuses it.
 - A GIF whose first frame asks to go back to what was before it goes back to nothing. ImageMagick and Pillow
   leave the frame.
 - Profiles of color are not read, so a photo of a wide screen looks a little less vivid than it should. PNG
