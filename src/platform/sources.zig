@@ -9,7 +9,7 @@ const Wanted = @import("event.zig").Wanted;
 const Voice = @import("voice.zig").Voice;
 const WallClock = system.WallClock;
 const system = @import("system.zig");
-const now_ns = @import("wayland.zig").now_ns;
+const now_ns = @import("clock.zig").now_ns;
 
 pub const Sources = struct {
     /// Null when the app did not ask for it, and also with a script, which tells the time itself.

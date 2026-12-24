@@ -11,7 +11,7 @@ const LineBuffer = @import("message.zig").LineBuffer;
 const Message = @import("message.zig").Message;
 const PollList = @import("poll_list.zig").PollList;
 const channels_max = @import("message.zig").channels_max;
-const now_ns = @import("wayland.zig").now_ns;
+const now_ns = @import("clock.zig").now_ns;
 const system = @import("system.zig");
 const assert = stdx.assert;
 

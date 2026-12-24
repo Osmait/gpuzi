@@ -67,13 +67,14 @@ pub const Writing = @import("writing.zig").Writing;
 pub const channels_max = @import("message.zig").channels_max;
 pub const coordinate_max = @import("input.zig").coordinate_max;
 pub const notices_max = @import("desktop.zig").notices_max;
-pub const now_ns = @import("wayland.zig").now_ns;
+pub const now_ns = @import("clock.zig").now_ns;
 pub const popups_max = @import("popups.zig").popups_max;
 
 test {
     _ = @import("channel_end.zig");
     _ = @import("channels.zig");
     _ = @import("clipboard.zig");
+    _ = @import("clock.zig");
     _ = @import("drop.zig");
     _ = @import("desktop.zig");
     _ = @import("popups.zig");

@@ -23,6 +23,7 @@ const create_layer_surface = @import("layer.zig").create_surface;
 const InputMethod = @import("input_method.zig").InputMethod;
 const WaylandClipboard = @import("wayland_clipboard.zig").WaylandClipboard;
 const Writing = @import("writing.zig").Writing;
+const now_ns = @import("clock.zig").now_ns;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const xdg = wayland.client.xdg;
@@ -818,12 +819,4 @@ fn wayland_edge(edge: stdx.WindowEdge) xdg.Toplevel.ResizeEdge {
 /// An app may ask for more than any screen has.
 fn whole(length: u32) i32 {
     return @intCast(@min(length, Geometry.side_max));
-}
-
-/// Monotonic, with no relation to the time of day.
-pub fn now_ns() u64 {
-    var time: std.c.timespec = undefined;
-    const result = std.c.clock_gettime(.MONOTONIC, &time);
-    assert(result == 0);
-    return @as(u64, @intCast(time.sec)) * std.time.ns_per_s + @as(u64, @intCast(time.nsec));
 }

@@ -7,7 +7,7 @@ const libraries = @import("libraries");
 const stdx = @import("stdx");
 const EventQueue = @import("event.zig").EventQueue;
 const PollList = @import("poll_list.zig").PollList;
-const now_ns = @import("wayland.zig").now_ns;
+const now_ns = @import("clock.zig").now_ns;
 const linux = std.os.linux;
 const assert = stdx.assert;
 

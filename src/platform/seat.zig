@@ -7,7 +7,7 @@ const Input = @import("input.zig").Input;
 const Keyboard = @import("keyboard.zig").Keyboard;
 const Pointer = @import("pointer.zig").Pointer;
 const Touch = @import("touch.zig").Touch;
-const now_ns = @import("wayland.zig").now_ns;
+const now_ns = @import("clock.zig").now_ns;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 

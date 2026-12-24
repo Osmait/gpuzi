@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
-const now_ns = @import("wayland.zig").now_ns;
+const now_ns = @import("clock.zig").now_ns;
 const open_socket_pair = @import("system.zig").open_socket_pair;
 const assert = stdx.assert;
 
