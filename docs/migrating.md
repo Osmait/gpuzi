@@ -2,6 +2,24 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
+## From 0.5.0 to 0.6.0
+
+Everything that 0.5.0 had is there with the same name. Only this may not compile:
+
+| Before | Now |
+| --- | --- |
+| A `switch` without `else` over every value of `gpuzi.Role`, `gpuzi.Align`, `gpuzi.PointerShape` or `gpuzi.WindowCommand` | They have new values. Add an `else`, or the ones that are missing |
+| The same in a test, over `testing.Input`, `testing.DesktopNews`, `testing.PrimitiveKind` or `testing.Asked.What` | The same |
+
+What an app may notice:
+
+- A recording that was made with 0.5.0 is not read any more. Make it again
+  ([ADR 0109](adr/0109-keys-in-order-and-fingers.md)).
+- On a Mac, VoiceOver reads the app, unless `sources.voice` is null
+  ([ADR 0114](adr/0114-voiceover-and-more-to-say.md)).
+
+What is new has its place in the [guide](guide/README.md), and its reasons in the ADRs from 0107 to 0116.
+
 ## From 0.4.0 to 0.5.0
 
 Nothing has to change: everything that 0.4.0 had is there with the same name. What an app may notice:
