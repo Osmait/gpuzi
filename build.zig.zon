@@ -1,6 +1,6 @@
 .{
     .name = .gpuzi,
-    .version = "0.3.0",
+    .version = "0.4.0",
     .fingerprint = 0x358b1ee7c14d81a7,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{

@@ -2,7 +2,9 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
-## After 0.3.0
+## From 0.3.0 to 0.4.0
+
+A window and a channel each have a type of their own, so that one is never taken for the other.
 
 | Before | Now |
 | --- | --- |
