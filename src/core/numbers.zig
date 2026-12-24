@@ -7,6 +7,7 @@ const layout = @import("layout");
 const stdx = @import("stdx");
 const Element = @import("element.zig").Element;
 const Paint = @import("element.zig").Paint;
+const BoxShadow = @import("element.zig").BoxShadow;
 const Shadow = @import("element.zig").Shadow;
 const scene = @import("scene");
 const Text = texts.Text;
@@ -45,8 +46,14 @@ pub fn are_right_but_style(element: anytype) bool {
 }
 
 fn is_right_paint(paint: *const Paint) bool {
-    comptime expect_fields(Paint, 12);
+    comptime expect_fields(Paint, 13);
     if (!is_distance(paint.shadow_spread)) return false;
+    for (&paint.shadows) |*shadow| {
+        comptime expect_fields(BoxShadow, 6);
+        if (!is_distance(shadow.x) or !is_distance(shadow.y)) return false;
+        if (!is_distance(shadow.spread)) return false;
+        if (!is_amount(shadow.blur) or shadow.blur > distance_max) return false;
+    }
     if (paint.gradient) |gradient| if (!std.math.isFinite(gradient.angle)) return false;
     if (paint.corners) |corners| {
         inline for (@typeInfo(scene.Corners).@"struct".field_names) |name| {
@@ -155,6 +162,8 @@ test "numbers: each kind of wrong number is found, and the odd ones that are rig
         .{ .scroll = &.{ .rows = .{ .count = 1, .height = 0 } } },
         .{ .paint = &.{ .corners = .{ .top_right = -1 } } },
         .{ .paint = &.{ .shadow_spread = nan } },
+        .{ .paint = &.{ .shadows = .{ .none, .none, .{ .blur = -1, .color = .transparent } } } },
+        .{ .paint = &.{ .shadows = .{ .{ .spread = nan, .color = .transparent }, .none, .none } } },
         .{ .paint = &.{ .sides = .{ .left = infinity } } },
         .{ .paint = &.{ .gradient = .{ .to = .transparent, .angle = nan } } },
         .{ .shadow = .{ .blur = -1, .color = .transparent } },

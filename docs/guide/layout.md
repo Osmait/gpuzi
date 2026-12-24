@@ -162,6 +162,31 @@ An element with `.position = .absolute` takes no room among the others. `inset` 
 of the element that it is in. What has to go out of the window, such as a menu, is in
 [controls.md](controls.md).
 
+## Shadows
+
+`shadow` of an element is one shadow under it. `shadows` in `paint` are up to three more, each with its own
+spread, and any of them may be on the inside. This is from [glass.zig](../../examples/guide/glass.zig):
+
+<!-- from examples/guide/glass.zig -->
+```zig
+/// A shadow close to it, one far away, and a line of light on the inside of its edge.
+fn add_card(builder: *gpuzi.Builder) !void {
+    try builder.leaf(.{
+        .style = .{ .grow = 1, .padding = .all(16) },
+        .fill = theme.surface,
+        .radius = 14,
+        .paint = &.{ .shadows = gpuzi.BoxShadow.several(&.{
+            .{ .y = 1, .blur = 3, .color = black.faded(0.5) },
+            .{ .y = 12, .blur = 24, .spread = -4, .color = black.faded(0.4) },
+            .{ .y = 1, .color = white.faded(0.15), .is_inside = true },
+        }) },
+        .text = .{ .bytes = "Over the desktop", .style = theme.text },
+    });
+}
+```
+
+The ones inside are painted over the fill and under the border and the text.
+
 ## Texts
 
 An element with `.text` is a text. `Text.Style` has its size, color, alignment and the height of its lines.

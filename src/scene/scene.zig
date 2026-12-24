@@ -148,6 +148,25 @@ pub const Shadow = struct {
     corners: ?Corners = null,
 };
 
+/// On the inside of a box, as if light came in through it and its edge were higher.
+pub const InnerShadow = struct {
+    /// Of the box that it is inside of, without its border.
+    bounds: Rect,
+    color: Color,
+    radius: f32 = 0,
+    /// Instead of `radius`.
+    corners: ?Corners = null,
+    /// How far it fades from its edge, to both sides.
+    blur: f32 = 0,
+    /// Where the light goes: with a `y` of 2 the shadow is under the top edge.
+    x: f32 = 0,
+    y: f32 = 0,
+    /// How much further in it comes from every side.
+    spread: f32 = 0,
+    /// Around the center of the box, in radians, clockwise on the screen.
+    turn: f32 = 0,
+};
+
 /// A piece of a line from one point to another, with round ends so that the pieces of a line of
 /// many points meet without gaps.
 pub fn segment(from: [2]f32, to: [2]f32, width: f32, color: Color) Rectangle {
@@ -221,19 +240,21 @@ pub const Kind = enum(u32) {
     gradient = 2,
     /// Only a border, with its own width on each side.
     frame = 3,
+    /// What is inside a box and outside of the same box moved and made smaller.
+    inner_shadow = 4,
     /// One byte per texel says how much of it is covered. `color` is the ink.
-    letter = 4,
+    letter = 5,
     /// A glyph with its own colors, such as an emoji.
-    picture = 5,
+    picture = 6,
     /// A piece of a drawing, as tall as `strips.rows`. How much of it is covered is among the
     /// letters. Its color goes to the one in `border_color` along the whole drawing.
-    strip = 6,
+    strip = 7,
     /// Never reaches the graphics card.
-    named_glyph = 7,
+    named_glyph = 8,
     /// Never reaches it either: it becomes a picture at the size of the screen.
-    named_image = 8,
+    named_image = 9,
     /// Nor this one: it becomes strips.
-    named_drawing = 9,
+    named_drawing = 10,
 };
 
 /// The instance that the GPU reads. ADR 0004 fixes its size.
@@ -243,6 +264,7 @@ pub const Primitive = extern struct {
     /// Rectangle: radius, border width, turn and, when it is a wave, how thick its line is.
     /// Shadow: radius, blur and turn. Gradient: radius, whether its edge is under a border, turn
     /// and angle. Frame: radius, the widest side, turn and how far each dash is from the next one.
+    /// Inner shadow: radius, blur, turn and spread.
     /// Letter and picture: the corner and the size in the atlas, in texels. Strip: the corner in
     /// the atlas, how far its first corner is from one color to the other, and how many texels each
     /// pixel goes ahead. Named drawing: the box inside its padding, from the corner of its bounds.
@@ -250,6 +272,7 @@ pub const Primitive = extern struct {
     parameters: [4]f32,
     color: Color,
     /// Gradient: the other color. Frame: left, top, right and bottom, as a part of the widest one.
+    /// Inner shadow: how far it is moved across and down, in 16 bits each, before the box turns.
     /// Named image: its `ImageFit`, as red.
     border_color: Color,
     kind: Kind,
@@ -267,7 +290,7 @@ pub const Primitive = extern struct {
     /// no edge, and what is under a border has to stay under it.
     fn has_whole_pixels(primitive: *const Primitive) bool {
         return switch (primitive.kind) {
-            .rectangle, .frame => primitive.parameters[2] == 0,
+            .rectangle, .frame, .inner_shadow => primitive.parameters[2] == 0,
             .gradient => primitive.parameters[2] == 0 and primitive.parameters[1] == 0,
             else => false,
         };
@@ -498,6 +521,28 @@ pub const Scene = struct {
         });
     }
 
+    pub fn add_inner_shadow(scene: *Scene, shadow: InnerShadow) error{SceneFull}!void {
+        shadow.bounds.check();
+        assert(shadow.radius >= 0 and shadow.blur >= 0);
+        assert(std.math.isFinite(shadow.spread) and std.math.isFinite(shadow.turn));
+        const rounding: Rounding = .of(shadow.radius, shadow.corners);
+        // The light does not turn with the box, and the shader works before it turns.
+        const cosine = @cos(shadow.turn);
+        const sine = @sin(shadow.turn);
+        try scene.add(turned(.from(shadow.bounds), shadow.turn), .{
+            .bounds = corner_and_size(shadow.bounds),
+            .clip = scene.current_clip(),
+            .parameters = .{ rounding.radius, shadow.blur, shadow.turn, shadow.spread },
+            .color = shadow.color,
+            .border_color = halves(.{
+                cosine * shadow.x + sine * shadow.y,
+                cosine * shadow.y - sine * shadow.x,
+            }),
+            .kind = .inner_shadow,
+            .name = rounding.reductions,
+        });
+    }
+
     pub fn add_glyph(scene: *Scene, glyph: Glyph) error{SceneFull}!void {
         return scene.add_glyph_in(glyph, scene.current_clip());
     }
@@ -615,6 +660,10 @@ pub const Scene = struct {
             // The third one is a turn, and the last one of a gradient is an angle.
             for (primitive.parameters[0..2]) |*length| length.* *= scale;
             if (other.kind != .gradient) primitive.parameters[3] *= scale;
+            if (other.kind == .inner_shadow) {
+                const way = std.mem.bytesToValue([2]f16, std.mem.asBytes(&other.border_color));
+                primitive.border_color = halves(.{ way[0] * scale, way[1] * scale });
+            }
             primitive.clip = clip_in_pixels(other.clip, scale);
         }
         scene.count += @intCast(others.len);
@@ -628,6 +677,12 @@ pub const Scene = struct {
         scene.count += 1;
     }
 };
+
+/// Two numbers where a color would be.
+fn halves(pair: [2]f32) Color {
+    const small = [2]f16{ @floatCast(pair[0]), @floatCast(pair[1]) };
+    return std.mem.bytesToValue(Color, std.mem.asBytes(&small));
+}
 
 /// The upright box around a box turned around its center.
 fn turned(box: Clip, turn: f32) Clip {

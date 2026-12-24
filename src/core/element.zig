@@ -98,6 +98,35 @@ pub const Shadow = struct {
     }
 };
 
+/// One of the `shadows` of a `Paint`. A transparent one is none.
+pub const BoxShadow = struct {
+    x: f32 = 0,
+    y: f32 = 0,
+    blur: f32 = 0,
+    /// How much larger than the element it is, on each side. Of one inside, how much further in it
+    /// comes. Less than zero is the other way.
+    spread: f32 = 0,
+    color: scene.Color,
+    /// On the inside of the box, over its fill and within its border.
+    is_inside: bool = false,
+
+    pub const none: BoxShadow = .{ .color = .transparent };
+
+    /// The first of them, up to `box_shadows_max`, for the field of a `Paint`.
+    pub fn several(some: []const BoxShadow) [box_shadows_max]BoxShadow {
+        var all: [box_shadows_max]BoxShadow = @splat(.none);
+        const count = @min(some.len, all.len);
+        @memcpy(all[0..count], some[0..count]);
+        return all;
+    }
+
+    pub fn is_seen(shadow: BoxShadow) bool {
+        return shadow.color.alpha != 0;
+    }
+};
+
+pub const box_shadows_max = 3;
+
 /// How an element is painted beyond one color, one radius and one border. Its shadow has the same
 /// corners.
 pub const Paint = struct {
@@ -124,6 +153,8 @@ pub const Paint = struct {
     /// How much larger than the element its shadow is, on each side. Less than zero is smaller. A
     /// shadow without blur is then a ring around the element.
     shadow_spread: f32 = 0,
+    /// Besides the `shadow` of the element. Each one goes over the ones before it.
+    shadows: [box_shadows_max]BoxShadow = @splat(.none),
     /// What its image does when its box has another shape. The round corners are the ones of what
     /// is seen of it.
     fit: scene.ImageFit = .fill,

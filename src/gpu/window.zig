@@ -69,6 +69,8 @@ pub const Window = struct {
         size: Size,
         /// The compositor can show only a part of an image, which is `frame_size`.
         crops: bool = false,
+        /// What is behind the window is seen through it, where the compositor can.
+        is_clear: bool = false,
         primitives_max: u32,
         glyphs: Glyphs.Limits = .{},
         /// Without it, `take_duration_ns` is always null, and nothing is asked of the driver.
@@ -487,6 +489,7 @@ pub const Window = struct {
             .surface = window.surface,
             .format = window.format,
             .size = size,
+            .is_clear = window.options.is_clear,
             .images_wanted = if (window.can_replace()) images_replacing else images_wanted,
             .mode = window.present_mode,
             .old = old,

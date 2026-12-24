@@ -370,7 +370,7 @@ pub const Glyphs = struct {
     fn check_in_frame(glyphs: *const Glyphs, content: []const scene.Primitive) !void {
         for (content) |primitive| {
             const atlas = switch (primitive.kind) {
-                .rectangle, .shadow, .gradient, .frame => continue,
+                .rectangle, .shadow, .gradient, .frame, .inner_shadow => continue,
                 .letter => glyphs.atlases.getPtrConst(.letter),
                 .picture => glyphs.atlases.getPtrConst(.picture),
                 .strip => {

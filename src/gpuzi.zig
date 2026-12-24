@@ -18,6 +18,8 @@ const stdx = @import("stdx");
 
 /// Opens the first window and runs until it is closed. `App.Options` says how it looks.
 pub const App = runtime.App;
+/// Paints an app into an image, without a window.
+pub const ImageApp = runtime.ImageApp;
 /// The entities of the app and what it hears. `Ui.Options` says how much of everything there is.
 pub const Ui = runtime.Ui;
 /// In units of the app, which are pixels only at scale 1.
@@ -34,6 +36,7 @@ pub const WindowEdge = core.WindowEdge;
 /// How the desktop shows a window: `Context.window_state`.
 pub const WindowState = core.WindowState;
 /// Who draws the title bar.
+pub const Backdrop = core.Backdrop;
 pub const TitleBarBy = core.TitleBarBy;
 
 // Entities: what an app is made of.
@@ -103,6 +106,8 @@ pub const Text = core.Text;
 pub const TextAlignment = core.TextAlignment;
 /// The shadow of an element.
 pub const Shadow = core.Shadow;
+pub const BoxShadow = core.BoxShadow;
+pub const box_shadows_max = core.box_shadows_max;
 /// Gradients, and corners and sides that are not equal: `Element.paint`.
 pub const Paint = core.Paint;
 pub const Gradient = scene.Gradient;
@@ -354,6 +359,7 @@ pub const low = struct {
     /// The letters that are kept drawn.
     pub const Glyphs = runtime.Glyphs;
     pub const Shadow = scene.Shadow;
+    pub const InnerShadow = scene.InnerShadow;
     pub const Wave = scene.Wave;
     /// The channels, the clock and the desktop.
     pub const Sources = runtime.Sources;

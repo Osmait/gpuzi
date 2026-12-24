@@ -33,6 +33,7 @@ pub const Stroke = @import("stroke.zig").Stroke;
 pub const Symbol = @import("stroke.zig").Symbol;
 pub const Size = @import("window.zig").Size;
 pub const TitleBarBy = @import("window.zig").TitleBarBy;
+pub const Backdrop = @import("window.zig").Backdrop;
 pub const WindowCommand = @import("window.zig").WindowCommand;
 pub const Display = @import("window.zig").Display;
 pub const ShortName = @import("window.zig").ShortName;

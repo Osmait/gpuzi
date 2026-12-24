@@ -29,6 +29,7 @@ const closed = [_]type{
     gpuzi.testing.HeadlessApp, gpuzi.testing.Loaded, gpuzi.testing.Recording,
     gpuzi.low.Glyphs,          gpuzi.low.InputState, gpuzi.low.Scene,
     gpuzi.low.Sources,         gpuzi.low.Clipboard,  gpuzi.ChannelEnd,
+    gpuzi.ImageApp,
 };
 
 /// Zig has no way to say that something is public only for the rest of the framework. These are,

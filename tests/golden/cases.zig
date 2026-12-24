@@ -29,6 +29,7 @@ pub const all = [_]Case{
     .{ .name = "lines", .build = lines },
     .{ .name = "fills", .build = fills },
     .{ .name = "dashes", .build = dashes },
+    .{ .name = "inner_shadows", .build = inner_shadows },
 };
 
 fn rect(x: f32, y: f32, rect_width: f32, rect_height: f32) scene.Rect {
@@ -273,6 +274,49 @@ fn dashes(target: *Scene) error{SceneFull}!void {
             .thickness = thickness,
         });
     }
+}
+
+/// Pressed boxes, rings on the inside, light from a corner, and one that turns.
+fn inner_shadows(target: *Scene) error{SceneFull}!void {
+    try target.add_rectangle(.{ .bounds = rect(0, 0, width, height), .color = white });
+    for (0..3) |index| {
+        const step: f32 = @floatFromInt(index);
+        const box = rect(10 + step * 48, 10, 40, 30);
+        try target.add_rectangle(.{ .bounds = box, .color = green, .radius = step * 8 });
+        try target.add_inner_shadow(.{
+            .bounds = box,
+            .color = with_alpha(black, 160),
+            .radius = step * 8,
+            .blur = 2 + step * 3,
+            .y = 1 + step,
+        });
+    }
+    const ring = rect(10, 50, 40, 30);
+    try target.add_inner_shadow(.{ .bounds = ring, .color = red, .radius = 10, .spread = 3 });
+    const corners: scene.Corners = .{ .top_left = 15, .bottom_right = 15 };
+    const lit = rect(58, 50, 40, 30);
+    try target.add_rectangle(.{ .bounds = lit, .color = blue, .corners = corners });
+    try target.add_inner_shadow(.{
+        .bounds = lit,
+        .color = with_alpha(black, 200),
+        .corners = corners,
+        .blur = 4,
+        .x = 4,
+        .y = 4,
+    });
+    const turned = rect(108, 52, 36, 26);
+    try target.add_rectangle(.{ .bounds = turned, .color = red, .radius = 5, .turn = 0.4 });
+    try target.add_inner_shadow(.{
+        .bounds = turned,
+        .color = black,
+        .radius = 5,
+        .blur = 3,
+        .y = 4,
+        .turn = 0.4,
+    });
+    // More of it than fits: all of the box.
+    const full = rect(10, 90, 40, 14);
+    try target.add_inner_shadow(.{ .bounds = full, .color = blue, .radius = 4, .spread = 20 });
 }
 
 fn mixed(target: *Scene) error{SceneFull}!void {

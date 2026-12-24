@@ -26,7 +26,7 @@ struct Shape {
     float4 border_color [[flat]];
     // Of each corner, from the top left one and clockwise. None is larger than what fits.
     float4 radii [[flat]];
-    // Of a strip: how much its color changes for each pixel.
+    // Of a strip: how much its color changes for each pixel. Of an inner shadow: how far it is moved.
     float2 slope [[flat]];
     uint kind [[flat]];
 };
@@ -34,8 +34,9 @@ struct Shape {
 constant uint kind_rectangle = 0;
 constant uint kind_shadow = 1;
 constant uint kind_gradient = 2;
-constant uint kind_letter = 4;
-constant uint kind_strip = 6;
+constant uint kind_inner_shadow = 4;
+constant uint kind_letter = 5;
+constant uint kind_strip = 7;
 
 // Of what is drawn to, and where it starts in the scene. A popup shows a part of it.
 struct Viewport {
@@ -85,7 +86,8 @@ vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
     out.color = float4(shape.color) / 255.0;
     out.border_color = float4(shape.border_color) / 255.0;
     out.kind = shape.kind;
-    out.slope = float2(as_type<half2>(shape.name));
+    out.slope = float2(as_type<half2>(
+        shape.kind == kind_inner_shadow ? uchar4(shape.border_color) : uchar4(shape.name)));
     float4 reductions = float4(shape.name) / 255.0;
     out.radii = min(parameters.x * (1.0 - reductions), float4(min(half_size.x, half_size.y)));
     // Up is positive here, and down in Vulkan.
@@ -202,6 +204,21 @@ static float4 shadow(Shape in) {
     return multiplied(in.color) * (1.0 - smoothstep(-blur, blur, distance));
 }
 
+// Inside the box and outside of a smaller one, which has the corners of the box brought in.
+static float4 inner_shadow(Shape in) {
+    float spread = in.parameters.w;
+    float2 at = in.local - in.slope;
+    float2 hole = in.half_size - spread;
+    // Without blur the edge is as soft as the one of a box.
+    float blur = max(in.parameters.y, 0.5);
+    float corner = max(of_corner(in.radii, at) - spread, 0.0);
+    float radius = clamp(max(corner, in.parameters.y), 0.0, max(min(hole.x, hole.y), 0.0));
+    float2 q = abs(at) - hole + radius;
+    float distance = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+    float edge = coverage(rounded_box(in, of_corner(in.radii, in.local)));
+    return multiplied(in.color) * smoothstep(-blur, blur, distance) * edge;
+}
+
 // Outside of an atlas nothing is drawn, as in Vulkan with its robust access.
 static float4 texel_of(texture2d<float> atlas, float2 place) {
     int2 texel = int2(place);
@@ -223,6 +240,7 @@ static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictu
     if (in.kind == kind_rectangle) return rectangle(in);
     if (in.kind == kind_shadow) return shadow(in);
     if (in.kind == kind_gradient) return gradient(in);
+    if (in.kind == kind_inner_shadow) return inner_shadow(in);
     if (in.kind < kind_letter) return frame(in);
     if (in.kind == kind_strip) return strip(in, letters);
     // The middle of a pixel is half a texel away from every edge.

@@ -160,6 +160,17 @@ pub const WindowTitle = struct {
     }
 };
 
+/// What is seen of the desktop through a window, where the app paints nothing or something with
+/// little alpha.
+pub const Backdrop = enum {
+    /// Nothing. The desktop does not have to paint what is under the window.
+    solid,
+    /// What is under it.
+    clear,
+    /// The same, blurred by the desktop. Where it cannot, it is `clear`.
+    blurred,
+};
+
 /// Who draws the title bar.
 pub const TitleBarBy = enum {
     /// The desktop, where it does. GNOME does not, for example, and there it is of the app.

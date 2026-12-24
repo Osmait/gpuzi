@@ -9,6 +9,7 @@ const std = @import("std");
 const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const BoxShadow = @import("element.zig").BoxShadow;
 const depth_max = @import("element.zig").depth_max;
 const Handler = @import("handler.zig").Handler;
 const ElementId = @import("keys.zig").ElementId;
@@ -183,6 +184,16 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
         const grows = @max(spread, 0) * (@abs(@sin(look.turn)) + @abs(@cos(look.turn)));
         const above = highest + shadow.y - shadow.blur - grows;
         reach.add(above, above + tall + 2 * (shadow.blur + grows));
+    }
+    const several: []const BoxShadow = if (look.marks.has_shadows)
+        &tree.few.paints.items[nodes.items(.paint)[node]].shadows
+    else
+        &.{};
+    for (several) |*more| {
+        if (more.is_inside or !more.is_seen()) continue;
+        const grows = @max(more.spread, 0) * (@abs(@sin(look.turn)) + @abs(@cos(look.turn)));
+        const above = highest + more.y - more.blur - grows;
+        reach.add(above, above + tall + 2 * (more.blur + grows));
     }
     // Where it is clicked does not turn.
     if (look.turn != 0) reach.add(top, top + rect.height);
@@ -612,9 +623,9 @@ pub const Painter = struct {
         look: Look,
         paint: *const Paint,
         bounds: scene.Rect,
+        shadow: BoxShadow,
     ) error{SceneFull}!void {
-        const shadow = look.shadow;
-        const spread = paint.shadow_spread;
+        const spread = shadow.spread;
         const caster: scene.Rect = .{
             .x = bounds.x + shadow.x - spread,
             .y = bounds.y + shadow.y - spread,
@@ -644,6 +655,41 @@ pub const Painter = struct {
         });
     }
 
+    /// Within the border, whose corners are rounder than the ones there.
+    fn add_inner_shadow(
+        painter: *Painter,
+        look: Look,
+        paint: *const Paint,
+        bounds: scene.Rect,
+        shadow: BoxShadow,
+    ) error{SceneFull}!void {
+        const all = look.border_width;
+        const sides = paint.sides orelse
+            scene.Sides{ .left = all, .top = all, .right = all, .bottom = all };
+        const border: layout.Edges = .{
+            .left = sides.left,
+            .top = sides.top,
+            .right = sides.right,
+            .bottom = sides.bottom,
+        };
+        const inside = inside_padding(bounds, border);
+        if (inside.width == 0 or inside.height == 0) return;
+        const widest = @max(sides.left, sides.top, sides.right, sides.bottom);
+        const has_corners = paint.corners != null or paint.sides != null;
+        const corners = paint.corners orelse scene.Corners.all(look.radius);
+        try painter.target.add_inner_shadow(.{
+            .bounds = inside,
+            .color = painter.faded(shadow.color),
+            .radius = @max(look.radius - widest, 0),
+            .corners = if (has_corners) corners_inside(corners, bounds, border) else null,
+            .blur = shadow.blur,
+            .x = shadow.x,
+            .y = shadow.y,
+            .spread = shadow.spread,
+            .turn = look.turn,
+        });
+    }
+
     fn add_look(
         painter: *Painter,
         look: Look,
@@ -653,7 +699,18 @@ pub const Painter = struct {
         var paint = shown;
         const before = painter.target.count;
         const shadow = look.shadow;
-        if (shadow.is_seen()) try painter.add_shadow(look, &paint, bounds);
+        if (shadow.is_seen()) try painter.add_shadow(look, &paint, bounds, .{
+            .x = shadow.x,
+            .y = shadow.y,
+            .blur = shadow.blur,
+            .spread = paint.shadow_spread,
+            .color = shadow.color,
+        });
+        for (&paint.shadows) |*more| {
+            if (more.is_seen() and !more.is_inside) {
+                try painter.add_shadow(look, &paint, bounds, more.*);
+            }
+        }
         if (paint.gradient) |*gradient| gradient.to = painter.faded(gradient.to);
         if (look.paints_box()) try painter.target.add_rectangle(.{
             .bounds = bounds,
@@ -667,6 +724,11 @@ pub const Painter = struct {
             .sides = paint.sides,
             .is_dashed = paint.is_dashed,
         });
+        for (&paint.shadows) |*more| {
+            if (more.is_seen() and more.is_inside) {
+                try painter.add_inner_shadow(look, &paint, bounds, more.*);
+            }
+        }
         painter.primitive_count += painter.target.count - before;
         if (painter.areas == null) painter.target.count = 0;
     }

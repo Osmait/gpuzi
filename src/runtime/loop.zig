@@ -158,6 +158,9 @@ pub const WindowOptions = struct {
     dialog: bool = false,
     title_bar: stdx.TitleBarBy = .desktop,
     size_min: platform.Size = .{ .width = 0, .height = 0 },
+    /// Null for the ones of the app.
+    background: ?scene.Color = null,
+    backdrop: ?stdx.Backdrop = null,
 };
 
 /// The window is not there, and the app goes on with the others.

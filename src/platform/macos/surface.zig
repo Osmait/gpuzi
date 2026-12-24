@@ -50,6 +50,11 @@ const style_resizable = 1 << 3;
 const style_full_screen = 1 << 14;
 const style_full_content = 1 << 15;
 const title_hidden: isize = 1;
+const material_under_window: c_long = 21;
+const blending_behind_window: c_long = 0;
+const effect_active: c_long = 1;
+/// The width and the height of what it is in.
+const follows_both_sizes: c_ulong = 2 | 16;
 /// Of the three buttons, from the left.
 const button_close: usize = 0;
 const button_zoom: usize = 2;
@@ -125,13 +130,33 @@ pub const Surface = struct {
         if (options.size_min.width > 0 or options.size_min.height > 0) {
             send(void, surface.object, "setContentMinSize:", .{size_of(options.size_min)});
         }
-        surface.init_view(area);
+        surface.init_view(area, options.backdrop);
         send(void, surface.object, "setDelegate:", .{surface.view});
         send(void, surface.object, "center", .{});
         _ = surface.tell_geometry();
     }
 
-    fn init_view(surface: *Surface, area: objc.Rect) void {
+    /// The view of AppKit that blurs goes under the one of the app.
+    fn show_behind(surface: *Surface, area: objc.Rect, backdrop: stdx.Backdrop) void {
+        const no = objc.bool_of(false);
+        send(void, surface.layer, "setOpaque:", .{no});
+        send(void, surface.object, "setOpaque:", .{no});
+        const clear = send(Id, objc.class("NSColor"), "clearColor", .{});
+        send(void, surface.object, "setBackgroundColor:", .{clear});
+        if (backdrop != .blurred) return;
+        const effect = send(Id, objc.class("NSVisualEffectView"), "alloc", .{});
+        const under = send(Id, effect, "initWithFrame:", .{area});
+        defer objc.release(under);
+        send(void, under, "setMaterial:", .{material_under_window});
+        send(void, under, "setBlendingMode:", .{blending_behind_window});
+        // Also while another app is in use.
+        send(void, under, "setState:", .{effect_active});
+        send(void, surface.object, "setContentView:", .{under});
+        send(void, surface.view, "setAutoresizingMask:", .{follows_both_sizes});
+        send(void, under, "addSubview:", .{surface.view});
+    }
+
+    fn init_view(surface: *Surface, area: objc.Rect, backdrop: stdx.Backdrop) void {
         const view = send(Id, view_class(), "alloc", .{});
         surface.view = send(Id, view, "initWithFrame:", .{area});
         objc.set_owner(surface.view, surface);
@@ -144,7 +169,8 @@ pub const Surface = struct {
         send(void, surface.view, "setWantsLayer:", .{objc.bool_of(true)});
         track_pointer(surface.view, area);
         if (surface.owner.drag != null) MacDrag.register(surface.view);
-        send(void, surface.object, "setContentView:", .{surface.view});
+        if (backdrop != .solid) surface.show_behind(area, backdrop);
+        if (backdrop != .blurred) send(void, surface.object, "setContentView:", .{surface.view});
         _ = send(objc.Bool, surface.object, "makeFirstResponder:", .{surface.view});
         surface.link = objc.retain(send(Id, surface.view, "displayLinkWithTarget:selector:", .{
             surface.view, objc.selector("gpuziTick:"),

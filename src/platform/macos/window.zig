@@ -94,6 +94,7 @@ pub const MacWindow = struct {
         layer: ?Layer = null,
         title_bar: stdx.TitleBarBy = .desktop,
         size_min: Size = .{ .width = 0, .height = 0 },
+        backdrop: stdx.Backdrop = .solid,
     };
 
     pub const WindowOptions = struct {
@@ -103,6 +104,7 @@ pub const MacWindow = struct {
         dialog: bool = false,
         title_bar: stdx.TitleBarBy = .desktop,
         size_min: Size = .{ .width = 0, .height = 0 },
+        backdrop: stdx.Backdrop = .solid,
     };
 
     pub const Handles = struct { display: *anyopaque, surface: *anyopaque };
@@ -147,6 +149,7 @@ pub const MacWindow = struct {
             .size = options.size,
             .title_bar = options.title_bar,
             .size_min = options.size_min,
+            .backdrop = options.backdrop,
         });
     }
 

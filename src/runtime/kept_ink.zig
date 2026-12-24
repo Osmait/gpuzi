@@ -194,7 +194,8 @@ pub const KeptInk = struct {
                     break :found if (target.count == before) .nothing else .letter;
                 },
             },
-            .rectangle, .shadow, .gradient, .frame, .letter, .picture, .strip => box: {
+            // All the others are ready to be drawn.
+            else => box: {
                 try target.add_scaled(&.{primitive.*}, kept.scale);
                 break :box .box;
             },

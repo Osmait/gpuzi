@@ -154,6 +154,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open two counters and their sum, of the guide",
     },
     .{
+        .name = "glass",
+        .file = "glass.zig",
+        .help = "Open a window that lets the desktop through, of the guide",
+    },
+    .{
         .name = "boxes",
         .file = "boxes.zig",
         .help = "Open the boxes of the guide",
@@ -517,6 +522,8 @@ fn add_platform_imports(
     scanner.addSystemProtocol(gestures);
     scanner.addSystemProtocol("unstable/xdg-output/xdg-output-unstable-v1.xml");
     scanner.addSystemProtocol("staging/xdg-system-bell/xdg-system-bell-v1.xml");
+    const effects = "staging/ext-background-effect/ext-background-effect-v1.xml";
+    scanner.addSystemProtocol(effects);
     scanner.generate("wl_compositor", 4);
     scanner.generate("wl_seat", 5);
     scanner.generate("xdg_wm_base", 6);
@@ -536,6 +543,7 @@ fn add_platform_imports(
     scanner.generate("zwp_pointer_gestures_v1", 1);
     scanner.generate("zxdg_output_manager_v1", 3);
     scanner.generate("xdg_system_bell_v1", 1);
+    scanner.generate("ext_background_effect_manager_v1", 1);
     const bindings = b.createModule(.{ .root_source_file = scanner.result });
     module.addImport("wayland", bindings);
     module.link_libc = true;

@@ -17,8 +17,8 @@ pub const entities_max = 24;
 pub const elements_max = 10;
 pub const nodes_max = entities_max * elements_max;
 /// An element has a shadow, a box and the letters of a text at most.
-/// A box, a shadow, letters, a "…", and up to three boxes for each letter of a part.
-pub const primitives_max = nodes_max * (4 + 3 * text_model.letters_max);
+/// A box, up to four shadows, letters, a "…", and up to three boxes for each letter of a part.
+pub const primitives_max = nodes_max * (7 + 3 * text_model.letters_max);
 pub const parts_max = text_model.parts_max;
 /// The box of each one, and the letters of a text that are clicked apart.
 pub const areas_max = nodes_max * (2 + text_model.letters_max);
@@ -519,6 +519,7 @@ fn random_element(prng: *stdx.Prng) core.Element {
     if (extra.chance(20)) element.paint = &paints[extra.below(paints.len)];
     // After all the others, for the same reason.
     if (extra.chance(8)) element.paint = &paints_spread[extra.below(paints_spread.len)];
+    if (extra.chance(8)) element.paint = &paints_shaded[extra.below(paints_shaded.len)];
     return element;
 }
 
@@ -533,6 +534,24 @@ const paints = [_]core.Paint{
 const paints_spread = [_]core.Paint{
     .{ .shadow_spread = 1.5 },
     .{ .shadow_spread = -2.25, .corners = .{ .top_left = 4 }, .fit = .cover },
+};
+
+const paints_shaded = [_]core.Paint{
+    .{ .shadows = core.BoxShadow.several(&.{
+        .{ .y = 1, .blur = 2, .color = .{ .red = 1, .green = 2, .blue = 3 } },
+        .{ .y = 9.5, .blur = 6, .spread = -1, .color = .{ .red = 4, .green = 5, .blue = 6 } },
+    }) },
+    .{ .shadows = core.BoxShadow.several(&.{
+        .{
+            .x = 0.5,
+            .y = 2,
+            .blur = 3,
+            .color = .{ .red = 7, .green = 8, .blue = 9 },
+            .is_inside = true,
+        },
+        .none,
+        .{ .spread = 2, .color = .{ .red = 10, .green = 11, .blue = 12, .alpha = 90 } },
+    }) },
 };
 
 fn told_text(handler: core.Handler) core.HandlerOf(core.Typed) {
@@ -851,7 +870,8 @@ pub const Picture = struct {
     /// Whether the element can be seen or used, or changes what others can.
     fn matters(element: core.Element) bool {
         return element.on_click != null or element.view != null or element.clips or
-            element.shadow.is_seen() or element.text != null or has_box(element) or
+            element.shadow.is_seen() or has_more_shadows(element) or
+            element.text != null or has_box(element) or
             element.pointer != .default or element.image != .none;
     }
 
@@ -977,10 +997,10 @@ pub const Picture = struct {
         element: core.Element,
         bounds: [4]f32,
         opacity: f32,
+        shadow: core.BoxShadow,
     ) void {
-        const shadow = element.shadow;
         const said: core.Paint = if (element.paint) |its| its.* else .{};
-        const more = said.shadow_spread;
+        const more = shadow.spread;
         const width = bounds[2] + 2 * more;
         const height = bounds[3] + 2 * more;
         if (!shadow.is_seen() or width < 0 or height < 0) return;
@@ -994,6 +1014,37 @@ pub const Picture = struct {
             .border_color = .transparent,
             .kind = if (shadow.blur > 0) .shadow else .rectangle,
             .name = if (said.corners == null) 0 else 0xffff_ff00,
+        });
+    }
+
+    /// Within the border. None of the paints that say one also says its corners or its sides.
+    fn paint_inner_shadow(
+        picture: *Picture,
+        clip: [4]f32,
+        element: core.Element,
+        bounds: [4]f32,
+        opacity: f32,
+        shadow: core.BoxShadow,
+    ) void {
+        const border = element.border_width;
+        const width = @max(0, bounds[2] - border - border);
+        const height = @max(0, bounds[3] - border - border);
+        if (width == 0 or height == 0) return;
+        const cosine = @cos(element.turn);
+        const sine = @sin(element.turn);
+        const way: [2]f16 = .{
+            @floatCast(cosine * shadow.x + sine * shadow.y),
+            @floatCast(cosine * shadow.y - sine * shadow.x),
+        };
+        picture.add(clip, 0, .{
+            .bounds = .{ bounds[0] + border, bounds[1] + border, width, height },
+            .clip = undefined,
+            .parameters = .{
+                @max(0, element.radius - border), shadow.blur, element.turn, shadow.spread,
+            },
+            .color = faded(shadow.color, opacity),
+            .border_color = std.mem.bytesToValue(scene.Color, std.mem.asBytes(&way)),
+            .kind = .inner_shadow,
         });
     }
 
@@ -1011,8 +1062,18 @@ pub const Picture = struct {
         const radius = if (corners) |each| each.top_left else element.radius;
         // How much smaller than the first one each corner is. The others have none.
         const name: u32 = if (corners == null) 0 else 0xffff_ff00;
-        picture.paint_shadow(visit.clip, element, bounds, opacity);
-        const gradient = if (element.paint) |said| said.gradient else null;
+        const said: core.Paint = if (element.paint) |its| its.* else .{};
+        picture.paint_shadow(visit.clip, element, bounds, opacity, .{
+            .x = element.shadow.x,
+            .y = element.shadow.y,
+            .blur = element.shadow.blur,
+            .spread = said.shadow_spread,
+            .color = element.shadow.color,
+        });
+        for (said.shadows) |shadow| if (!shadow.is_inside) {
+            picture.paint_shadow(visit.clip, element, bounds, opacity, shadow);
+        };
+        const gradient = said.gradient;
         if (gradient) |to| {
             picture.paint_gradient(visit.clip, element, to, bounds, opacity);
         } else if (has_box(element)) picture.add(visit.clip, 0, .{
@@ -1024,6 +1085,9 @@ pub const Picture = struct {
             .kind = .rectangle,
             .name = name,
         });
+        for (said.shadows) |shadow| if (shadow.is_inside and shadow.is_seen()) {
+            picture.paint_inner_shadow(visit.clip, element, bounds, opacity, shadow);
+        };
         const handler = element.on_click orelse visit.handler;
         const cut = intersect(visit.clip, .{ x, y, x + rect.width, y + rect.height });
         picture.paint_image(visit.clip, element, bounds, opacity);
@@ -1405,6 +1469,12 @@ pub const Picture = struct {
         picture.needs.primitives += 1;
     }
 };
+
+fn has_more_shadows(element: core.Element) bool {
+    const paint = element.paint orelse return false;
+    for (paint.shadows) |shadow| if (shadow.is_seen()) return true;
+    return false;
+}
 
 fn has_box(element: core.Element) bool {
     const has_border = element.border_width > 0 and element.border_color.alpha > 0;

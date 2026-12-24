@@ -123,6 +123,31 @@ changes.
 A frame brings three pieces, so a large photo takes many of them to be whole. `upload_bytes` says how much each
 one brings: with `4 << 20` it is 48 pieces, and a photo of 1,920 by 1,080 pixels is there after three frames.
 
+## An app as an image
+
+`ImageApp` paints the view of an app without a window, at the scale that is asked for: for a preview, or for a
+picture that a person saves. It waits until its texts and pictures are ready.
+
+<!-- from examples/guide/glass.zig -->
+```zig
+/// The colors are multiplied by the alpha, as they come from the GPU.
+fn paint(gpa: std.mem.Allocator, io: std.Io, ui: *gpuzi.Ui, path: []const u8) !void {
+    var app: gpuzi.ImageApp = undefined;
+    try app.init(gpa, .{ .size = .{ .width = 420, .height = 320 }, .scale_120 = 240 }, ui.view());
+    defer app.deinit(gpa);
+    const image = try app.draw(ui.view());
+    var file = try std.Io.Dir.cwd().createFile(io, path, .{});
+    defer file.close(io);
+    var room: [4096]u8 = undefined;
+    var writer = file.writer(io, &room);
+    // The simplest kind of picture with an alpha, which most programs open.
+    try writer.interface.print("P7\nWIDTH {d}\nHEIGHT {d}\nDEPTH 4\nMAXVAL 255\n" ++
+        "TUPLTYPE RGB_ALPHA\nENDHDR\n", .{ image.width, image.height });
+    try writer.interface.writeAll(image.pixels);
+    try writer.interface.flush();
+}
+```
+
 ## Icons of the desktop
 
 `gpuzi.IconFinder` finds the file of an icon by its name and size in the theme of the desktop. Read that file,

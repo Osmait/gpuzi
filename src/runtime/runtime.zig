@@ -39,6 +39,7 @@ pub const Frame = @import("loop.zig").Frame;
 pub const Event = platform.Event;
 pub const Framing = platform.Framing;
 pub const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+pub const ImageApp = @import("image_app.zig").ImageApp;
 pub const Input = platform.Input;
 pub const Images = @import("images.zig").Images;
 pub const InputEvent = @import("loop.zig").InputEvent;
@@ -81,7 +82,7 @@ pub const Writing = platform.Writing;
 extern fn vkGetInstanceProcAddr() callconv(.c) void;
 fn nobody() callconv(.c) void {}
 /// Where the driver of Vulkan is found. Without Vulkan nobody asks.
-const system_loader: gpu.Loader = if (gpu.has_vulkan)
+pub const system_loader: gpu.Loader = if (gpu.has_vulkan)
     @ptrCast(&vkGetInstanceProcAddr)
 else
     &nobody;
@@ -112,7 +113,10 @@ const AppOptions = struct {
     title_bar: stdx.TitleBarBy = .desktop,
     /// The user cannot make it smaller. Zero for no limit.
     size_min: platform.Size = .{ .width = 0, .height = 0 },
+    /// Under all that the app paints. Its alpha only counts with a `backdrop` that is not solid.
     background: scene.Color = .{ .red = 24, .green = 24, .blue = 37 },
+    /// Whether the desktop is seen through the windows.
+    backdrop: stdx.Backdrop = .solid,
     limits: AppLimits = .{},
     /// Part of the start is done in a thread. Without it the driver is always called in the same
     /// order, for tests.
@@ -172,6 +176,7 @@ pub const App = struct {
     app_id: [*:0]const u8,
     title: [*:0]const u8,
     background: scene.Color,
+    backdrop: stdx.Backdrop,
     /// What it draws and hears.
     view: View,
     other_glyphs: gpu.Glyphs.Limits,
@@ -195,6 +200,7 @@ pub const App = struct {
         app.app_id = options.app_id;
         app.title = options.title;
         app.background = options.background;
+        app.backdrop = options.backdrop;
         app.view = view;
         app.other_glyphs = options.other_glyphs;
         const limits = options.limits;
@@ -222,25 +228,11 @@ pub const App = struct {
             .layer = options.linux.layer,
             .title_bar = options.title_bar,
             .size_min = options.size_min,
+            .backdrop = options.backdrop,
             .clipboard = &app.clipboard_memory,
         });
         errdefer app.window.deinit();
-        const handles = app.window.handles();
-        // The first frame opens it, or waits for it.
-        app.device.prepare(.{
-            .loader = options.vulkan.loader orelse system_loader,
-            .in_threads = options.in_threads,
-            .validation = options.vulkan.validation,
-            .display = handles.display,
-        });
-        app.target = try .init(app.memory.allocator(), &app.device, .{
-            .surface = handles.surface,
-            .size = to_pixels(app.window.geometry()),
-            .crops = app.window.crops(.main),
-            .primitives_max = view.primitives_max,
-            .glyphs = limits.glyphs,
-            .times_frames = options.on_frame != null,
-        });
+        try app.init_target(&options);
         app.loop = .init(.{
             .window = &app.window,
             .queue = &app.queue,
@@ -254,6 +246,26 @@ pub const App = struct {
         if (options.in_threads) app.target.start_opening();
         app.loop.closer = .{ .context = app, .close = &release_window };
         app.memory.start_running();
+    }
+
+    /// The first frame opens the device, or waits for it.
+    fn init_target(app: *App, options: *const Options) !void {
+        const handles = app.window.handles();
+        app.device.prepare(.{
+            .loader = options.vulkan.loader orelse system_loader,
+            .in_threads = options.in_threads,
+            .validation = options.vulkan.validation,
+            .display = handles.display,
+        });
+        app.target = try .init(app.memory.allocator(), &app.device, .{
+            .surface = handles.surface,
+            .size = to_pixels(app.window.geometry()),
+            .crops = app.window.crops(.main),
+            .is_clear = options.backdrop != .solid,
+            .primitives_max = app.view.primitives_max,
+            .glyphs = options.limits.glyphs,
+            .times_frames = options.on_frame != null,
+        });
     }
 
     fn reserve_other(
@@ -343,6 +355,7 @@ pub const App = struct {
         const app: *App = @ptrCast(@alignCast(context));
         if (which == .main or which.index() >= windows_max) return error.OpenFailed;
         const other = &(app.others[which.index() - 1] orelse return error.OpenFailed);
+        const backdrop = options.backdrop orelse app.backdrop;
         if (other.target != null) return error.WindowOpen;
         // They share the device, which the first window opens.
         app.target.need_open() catch |failure| {
@@ -356,6 +369,7 @@ pub const App = struct {
             .dialog = options.dialog,
             .title_bar = options.title_bar,
             .size_min = options.size_min,
+            .backdrop = backdrop,
         }) catch |failure| {
             std.log.warn("the desktop did not open window {d}: {t}", .{ which, failure });
             return error.OpenFailed;
@@ -365,6 +379,7 @@ pub const App = struct {
             .surface = app.window.handles_of(which).surface,
             .size = to_pixels(geometry),
             .crops = app.window.crops(which),
+            .is_clear = backdrop != .solid,
             .primitives_max = app.view.primitives_max,
             .glyphs = app.other_glyphs,
             .times_frames = app.loop.on_frame != null,
@@ -377,7 +392,7 @@ pub const App = struct {
         app.loop.open(which, .{
             .target = &other.target.?,
             .content = &other.content,
-            .background = app.background,
+            .background = options.background orelse app.background,
             .geometry = geometry,
         });
     }

@@ -44,6 +44,8 @@ pub const Window = struct {
         size: Size,
         /// Only for a compositor that shows a part of an image. A layer shows all of it.
         crops: bool = false,
+        /// Its layer already says it.
+        is_clear: bool = false,
         /// Without it, `take_duration_ns` is always null.
         times_frames: bool = false,
         primitives_max: u32,

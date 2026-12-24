@@ -246,6 +246,30 @@ pub fn recolor(page: *Page, context: *Context, scheme: gpuzi.ColorScheme) void {
 Both need `.sources = .{ .desktop = .{ .name = "…" } }` in the options of the `Ui`. Without it `color_scheme` is
 always `.unknown`, and `hear_color_scheme` stops the program.
 
+## A window that lets the desktop through
+
+With `backdrop`, what is behind the window is seen where the background has some transparency: `.clear` as it is,
+and `.blurred` out of focus. A desktop that does not blur shows it clear.
+
+<!-- from examples/guide/glass.zig -->
+```zig
+fn open(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !void {
+    var app: gpuzi.App = undefined;
+    try app.init(gpa, .{
+        .title = "Glass",
+        .app_id = "org.example.glass",
+        .size = .{ .width = 420, .height = 320 },
+        // Without some transparency here nothing would be seen through it.
+        .background = night.faded(0.6),
+        .backdrop = .blurred,
+    }, ui.view());
+    defer app.deinit();
+    try app.run();
+}
+```
+
+It is said when the window opens and stays so. `WindowOptions` has the same two fields for the other windows.
+
 ## The clipboard
 
 `context.copy(bytes)` copies a text. To paste, ask for it and name the handler that gets the answer. It is

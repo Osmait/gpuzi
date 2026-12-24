@@ -5,6 +5,7 @@ gpuzi
   fn Context(type) type
   fn Lease(type) type
   fn HandlerOf(type) type
+  const box_shadows_max
   fn Transition(type) type
   ImageError = error{Damaged,ImagesFull,NotAnImage,TooLarge,Unsupported}
   PixelsError = error{ImagesFull,WrongSize}
@@ -109,6 +110,11 @@ gpuzi.App: struct, used through its functions
   fn run(*App) error{ClockUnavailable,CompressionExhaustedEXT,ConnectionLost,DeviceLost,ExtensionNotPresent,FeatureNotPresent,FragmentationEXT,FragmentedPool,FullScreenExclusiveModeLostEXT,IncompatibleDriver,InitializationFailed,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,InvalidVideoStdParametersKHR,LayerNotPresent,MemoryMapFailed,NativeWindowInUseKHR,NoSuitableDevice,NoSuitableFormat,NoSuitableMemory,OutOfDateKHR,OutOfDeviceMemory,OutOfHostMemory,OutOfMemory,OutOfPoolMemory,PresentTimingQueueFullEXT,SurfaceLostKHR,TooManyImages,TooManyObjects,Unknown,VulkanMissing,XdgShellMissing}!void
   fn close(*App) void
 
+gpuzi.ImageApp: struct, used through its functions
+  fn init(*ImageApp, mem.Allocator, ImageApp.Options, low.View) error{CompressionExhaustedEXT,DeviceLost,ExtensionNotPresent,FeatureNotPresent,FragmentationEXT,FragmentedPool,IncompatibleDriver,InitializationFailed,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,LayerNotPresent,MemoryMapFailed,NoSuitableDevice,NoSuitableMemory,OutOfDeviceMemory,OutOfHostMemory,OutOfMemory,OutOfPoolMemory,TooManyObjects,Unknown,VulkanMissing}!void
+  fn deinit(*ImageApp, mem.Allocator) void
+  fn draw(*ImageApp, low.View) error{DeviceLost,GpuTimeout,InvalidShaderNV,InvalidVideoStdParametersKHR,OutOfDeviceMemory,OutOfHostMemory,SceneFull,Unknown}!ImageApp.Image
+
 gpuzi.Ui: struct, used through its functions
   Error = error{ClockUnavailable,FontsUnavailable,NoFont,NoFonts,OutOfMemory}
   fn init(mem.Allocator, Ui.Options) error{ClockUnavailable,FontsUnavailable,NoFont,NoFonts,OutOfMemory}!Ui
@@ -189,6 +195,11 @@ gpuzi.WindowState: struct
   system_buttons: Size
   is_hidden: bool
   display: ?u8
+
+gpuzi.Backdrop: enum
+  .solid
+  .clear
+  .blurred
 
 gpuzi.TitleBarBy: enum
   .desktop
@@ -423,6 +434,17 @@ gpuzi.Shadow: struct
   const none
   fn is_seen(Shadow) bool
 
+gpuzi.BoxShadow: struct
+  x: f32
+  y: f32
+  blur: f32
+  spread: f32
+  color: Color
+  is_inside: bool
+  const none
+  fn several([]const BoxShadow) [3]BoxShadow
+  fn is_seen(BoxShadow) bool
+
 gpuzi.Paint: struct
   gradient: ?Gradient
   corners: ?Corners
@@ -432,6 +454,7 @@ gpuzi.Paint: struct
   pressed_fill: Color
   hovered_border: Color
   shadow_spread: f32
+  shadows: [3]BoxShadow
   fit: ImageFit
   is_group: bool
   follows_group: bool
@@ -1414,6 +1437,7 @@ gpuzi.testing.PrimitiveKind: enum
   .shadow
   .gradient
   .frame
+  .inner_shadow
   .letter
   .picture
   .strip
@@ -1503,6 +1527,8 @@ gpuzi.low.WindowOptions: struct
   dialog: bool
   title_bar: TitleBarBy
   size_min: Size
+  background: ?Color
+  backdrop: ?Backdrop
 
 gpuzi.low.Float: struct
   box: low.FloatBox
@@ -1544,6 +1570,7 @@ gpuzi.low.Scene: struct, used through its functions
   fn add_rectangle(*low.Scene, low.Rectangle) error{SceneFull}!void
   fn add_wave(*low.Scene, low.Wave) error{SceneFull}!void
   fn add_shadow(*low.Scene, low.Shadow) error{SceneFull}!void
+  fn add_inner_shadow(*low.Scene, low.InnerShadow) error{SceneFull}!void
   fn add_scaled(*low.Scene, []const testing.Primitive, f32) error{SceneFull}!void
 
 gpuzi.low.Rectangle: struct
@@ -1577,6 +1604,17 @@ gpuzi.low.Shadow: struct
   blur: f32
   turn: f32
   corners: ?Corners
+
+gpuzi.low.InnerShadow: struct
+  bounds: Rect
+  color: Color
+  radius: f32
+  corners: ?Corners
+  blur: f32
+  x: f32
+  y: f32
+  spread: f32
+  turn: f32
 
 gpuzi.low.Wave: struct
   bounds: Rect
@@ -1648,6 +1686,7 @@ gpuzi.App.Options: struct
   title_bar: TitleBarBy
   size_min: Size
   background: Color
+  backdrop: Backdrop
   limits: App.Limits
   in_threads: bool
   vulkan: App.Vulkan
@@ -1670,6 +1709,19 @@ gpuzi.App.Vulkan: struct
 
 gpuzi.App.Linux: struct
   layer: ?linux.Layer
+
+gpuzi.ImageApp.Options: struct
+  size: Size
+  scale_120: u32
+  background: Color
+  glyphs: GlyphLimits
+  loader: ?*const fn (?*vk.Instance, [*:0]const u8) ?*const fn () void
+  in_software: bool
+
+gpuzi.ImageApp.Image: struct
+  width: u32
+  height: u32
+  pixels: []const u8
 
 gpuzi.Ui.Options: struct
   entities: []const Kind

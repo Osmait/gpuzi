@@ -13,15 +13,16 @@ layout(location = 5) flat in vec4 border_color;
 layout(location = 6) flat in uint kind;
 // Of each corner, from the top left one and clockwise. None is larger than what fits.
 layout(location = 7) flat in vec4 radii;
-/// Of a strip: how much its color changes for each pixel.
+/// Of a strip: how much its color changes for each pixel. Of an inner shadow: how far it is moved.
 layout(location = 8) flat in vec2 slope;
 layout(location = 0) out vec4 result;
 
 const uint kind_rectangle = 0;
 const uint kind_shadow = 1;
 const uint kind_gradient = 2;
-const uint kind_letter = 4;
-const uint kind_strip = 6;
+const uint kind_inner_shadow = 4;
+const uint kind_letter = 5;
+const uint kind_strip = 7;
 
 /// Distance from the edge in pixels, negative inside.
 float rounded_box(float radius) {
@@ -131,6 +132,21 @@ vec4 shadow() {
     return multiplied(color) * (1.0 - smoothstep(-blur, blur, distance));
 }
 
+/// Inside the box and outside of a smaller one, which has the corners of the box brought in.
+vec4 inner_shadow() {
+    float spread = parameters.w;
+    vec2 at = local - slope;
+    vec2 hole = half_size - spread;
+    // Without blur the edge is as soft as the one of a box.
+    float blur = max(parameters.y, 0.5);
+    float corner = max(of_corner(radii, at) - spread, 0.0);
+    float radius = clamp(max(corner, parameters.y), 0.0, max(min(hole.x, hole.y), 0.0));
+    vec2 q = abs(at) - hole + radius;
+    float distance = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+    float edge = coverage(rounded_box(of_corner(radii, local)));
+    return multiplied(color) * smoothstep(-blur, blur, distance) * edge;
+}
+
 vec4 letter(ivec2 texel) {
     return multiplied(color) * texelFetch(letters, texel, 0).r;
 }
@@ -153,6 +169,7 @@ vec4 painted() {
     if (kind == kind_rectangle) return rectangle();
     if (kind == kind_shadow) return shadow();
     if (kind == kind_gradient) return gradient();
+    if (kind == kind_inner_shadow) return inner_shadow();
     if (kind < kind_letter) return frame();
     if (kind == kind_strip) return strip();
     // The middle of a pixel is half a texel away from every edge.

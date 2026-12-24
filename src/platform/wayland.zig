@@ -28,6 +28,7 @@ const now_ns = @import("clock.zig").now_ns;
 const WindowIndex = stdx.WindowIndex;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
+const ext = wayland.client.ext;
 const xdg = wayland.client.xdg;
 const zwlr = wayland.client.zwlr;
 const zwp = wayland.client.zwp;
@@ -71,6 +72,8 @@ pub const WaylandWindow = struct {
     around: Surroundings = .{},
     /// Null in a desktop that makes no sound.
     bell: ?*xdg.SystemBellV1 = null,
+    /// Null in a desktop that never blurs what is behind a window.
+    effects: ?*ext.BackgroundEffectManagerV1 = null,
     /// One for each window that is open. The first one is the app.
     surfaces: [windows_max]?WindowSurface = @splat(null),
     /// The same, for the pointer and the keyboard, which find their window by its surface.
@@ -91,6 +94,7 @@ pub const WaylandWindow = struct {
         title_bar: stdx.TitleBarBy = .desktop,
         /// Zero for no limit.
         size_min: Size = .{ .width = 0, .height = 0 },
+        backdrop: stdx.Backdrop = .solid,
     };
 
     /// Another window of the same app, which is always a normal one.
@@ -102,6 +106,7 @@ pub const WaylandWindow = struct {
         dialog: bool = false,
         title_bar: stdx.TitleBarBy = .desktop,
         size_min: Size = .{ .width = 0, .height = 0 },
+        backdrop: stdx.Backdrop = .solid,
     };
 
     pub const Surface = struct { display: *anyopaque, surface: *anyopaque };
@@ -138,6 +143,7 @@ pub const WaylandWindow = struct {
             .size = options.size,
             .title_bar = options.title_bar,
             .size_min = options.size_min,
+            .backdrop = options.backdrop,
         });
         if (options.dialog) window.make_dialog(which, options.size);
         try window.wait_configured(which);
@@ -248,6 +254,7 @@ pub const WaylandWindow = struct {
         if (window.gestures) |gestures| gestures.destroy();
         window.outputs.deinit();
         if (window.bell) |bell| bell.destroy();
+        if (window.effects) |effects| effects.destroy();
         if (window.scale_manager) |manager| manager.destroy();
         if (window.viewporter) |viewporter| viewporter.destroy();
         if (window.layer_shell) |shell| shell.destroy();
@@ -478,6 +485,8 @@ pub const WaylandWindow = struct {
         window.bind_global(registry, global, xdg.ActivationV1, 1, &window.activation);
         window.bind_global(registry, global, zwp.IdleInhibitManagerV1, 1, &window.waking);
         window.bind_global(registry, global, xdg.SystemBellV1, 1, &window.bell);
+        const Effects = ext.BackgroundEffectManagerV1;
+        window.bind_global(registry, global, Effects, 1, &window.effects);
         window.bind_outputs(registry, global) catch {
             window.out_of_memory = true;
         };
@@ -540,6 +549,8 @@ const WindowSurface = struct {
     attention: ?*xdg.ActivationTokenV1 = null,
     /// While the desktop may not go to sleep.
     awake: ?*zwp.IdleInhibitorV1 = null,
+    /// The blur of what is behind it.
+    effect: ?*ext.BackgroundEffectSurfaceV1 = null,
     /// For the portals, which want to hear the kind of desktop before the name itself.
     name: [name_max]u8 = undefined,
     name_size: u8 = 0,
@@ -594,6 +605,20 @@ const WindowSurface = struct {
         } else {
             try surface.init_toplevel(options);
         }
+        if (options.backdrop == .blurred) try surface.blur_behind();
+    }
+
+    /// Shown with the first frame. A desktop that cannot blur now does it when it can.
+    fn blur_behind(surface: *WindowSurface) !void {
+        const effects = surface.owner.effects orelse return;
+        const compositor = surface.owner.compositor orelse return;
+        surface.effect = try effects.getBackgroundEffect(surface.surface);
+        const region = try compositor.createRegion();
+        defer region.destroy();
+        // The compositor cuts it to the size of the window, which changes.
+        const everywhere = std.math.maxInt(i32);
+        region.add(0, 0, everywhere, everywhere);
+        surface.effect.?.setBlurRegion(region);
     }
 
     fn init_toplevel(surface: *WindowSurface, options: WaylandWindow.Options) !void {
@@ -650,6 +675,7 @@ const WindowSurface = struct {
         if (surface.exported) |exported| exported.destroy();
         if (surface.attention) |token| token.destroy();
         if (surface.awake) |awake| awake.destroy();
+        if (surface.effect) |effect| effect.destroy();
         if (surface.toplevel) |toplevel| toplevel.destroy();
         if (surface.xdg_surface) |xdg_surface| xdg_surface.destroy();
         if (surface.scale) |scale| scale.destroy();

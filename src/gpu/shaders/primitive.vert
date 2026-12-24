@@ -21,8 +21,9 @@ layout(location = 7) flat out vec4 radii;
 layout(location = 8) flat out vec2 slope;
 
 const uint kind_shadow = 1;
-const uint kind_letter = 4;
-const uint kind_strip = 6;
+const uint kind_inner_shadow = 4;
+const uint kind_letter = 5;
+const uint kind_strip = 7;
 
 void main() {
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
@@ -58,8 +59,9 @@ void main() {
     color_out = color;
     border_color_out = border_color;
     kind_out = kind;
-    // Of a letter it is not one, and nobody reads it. The bytes of a strip are two numbers.
-    slope = unpackHalf2x16(packUnorm4x8(reductions));
+    // Of a letter it is not one, and nobody reads it. The bytes of a strip are two numbers, and so
+    // is the border color of an inner shadow.
+    slope = unpackHalf2x16(packUnorm4x8(kind == kind_inner_shadow ? border_color : reductions));
     radii = min(parameters.x * (1.0 - reductions), vec4(min(half_size.x, half_size.y)));
     gl_Position = vec4((position - offset) / viewport * 2.0 - 1.0, 0.0, 1.0);
 }
