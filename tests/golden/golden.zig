@@ -7,6 +7,7 @@
 const std = @import("std");
 const gpu = @import("gpu");
 const ledger = @import("ledger");
+const runtime = @import("runtime");
 const scene = @import("scene");
 const cases = @import("cases.zig");
 const image_app_case = @import("image_app_case.zig");
@@ -189,9 +190,10 @@ pub fn draw_all(
         failures += @intFromBool(!try draw_window(case, arena, device, album, arguments.command));
     }
     const is_software = arguments.device == .software;
-    const loader: gpu.Loader = @ptrCast(&vkGetInstanceProcAddr);
-    inline for (.{ image_app_case, stripes_case }) |case| {
-        const painted = try case.build(arena, loader, is_software);
+    // Metal has no letters with stripes, and no device that needs to be told how it mixes.
+    const both = if (gpu.has_vulkan) .{ image_app_case, stripes_case } else .{image_app_case};
+    inline for (both) |case| {
+        const painted = try case.build(arena, runtime.system_loader, is_software);
         const side: gpu.Size = .{ .width = painted.width, .height = painted.height };
         const is_same = try album.take_sized(arguments.command, case.name, painted.pixels, side);
         failures += @intFromBool(!is_same);

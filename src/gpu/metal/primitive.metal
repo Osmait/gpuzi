@@ -59,10 +59,11 @@ vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
     float2 origin;
     float2 position;
     // The bits of `Glyph.Name`.
-    uint flags = shape.name & 63;
+    uint name = as_type<uint>(uchar4(shape.name));
+    uint flags = name & 63;
     bool is_posed = shape.kind == kind_picture && flags >= 32;
     float turned = shape.kind < kind_letter ? parameters.z : 0.0;
-    if (is_posed) turned = float(shape.name >> 16) * (6.28318531 / 65536.0);
+    if (is_posed) turned = float(name >> 16) * (6.28318531 / 65536.0);
     if (shape.kind >= kind_letter && !is_posed) {
         // From whole pixels and as large as in the atlas, so every pixel gets exactly one texel. A
         // picture that is stretched says its own size, and all the others have the same there.
