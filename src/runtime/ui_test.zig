@@ -923,6 +923,8 @@ test "ui: an app with something to say about it closes its windows itself" {
     try expect_equal(2, ui.store.read(other).?.state.asked_count);
     // The one that the app closed is not told as closed, and nothing ran after the first one.
     try expect_equal(1, ui.store.read(counter).?.state.count);
+    // Each one said once that it stays, and not when it closed.
+    try expect_equal([2]u32{ 1, 1 }, app.kept_windows[0..2].*);
 }
 
 /// It closes only when it is asked for the second time.
@@ -933,7 +935,10 @@ const Careful = struct {
 
     pub fn decide(careful: *Careful, context: *Context) void {
         careful.state.asked_count += 1;
-        if (careful.state.asked_count == 2) context.close_window(careful.state.window);
+        const window = careful.state.window;
+        if (careful.state.asked_count == 2) context.close_window(window) else {
+            context.keep_window(window);
+        }
     }
 
     pub fn describe(_: *const Careful, _: *const Context, builder: *core.Builder) !void {

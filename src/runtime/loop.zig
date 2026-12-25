@@ -157,6 +157,9 @@ pub const Opener = struct {
     /// A double press in the title bar of a window, where the person chooses what it does. Null
     /// where it maximizes the window, or gives it its size back.
     press_title_bar_twice: ?*const fn (*anyopaque, WindowIndex) void = null,
+    /// The app heard that somebody wants a window closed, and it stays. Null where nobody waits to
+    /// hear it.
+    keep: ?*const fn (*anyopaque, WindowIndex) void = null,
     /// Where a screen reader asks the windows and not a bus. Null elsewhere.
     hear: ?*const fn (*anyopaque, stdx.Hearing) void = null,
     /// What one asked for goes in the queue, as if it came from the desktop.

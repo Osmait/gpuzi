@@ -686,6 +686,9 @@ pub const Ui = struct {
                 const opener = ui.opener orelse continue;
                 opener.close(opener.context, window);
             },
+            .keep => |window| if (ui.opener) |opener| if (opener.keep) |keep| {
+                keep(opener.context, window);
+            },
             .command => |command| ui.control(command.window orelse ui.at, command.what),
         };
     }

@@ -72,6 +72,8 @@ const window_wishes_max = 32;
 pub const WindowWish = union(enum) {
     open: struct { window: WindowIndex, root: stdx.Handle, asked: WindowAsked },
     close: WindowIndex,
+    /// It was asked to close, and stays.
+    keep: WindowIndex,
     /// Null for the window whose input is being answered.
     command: struct { window: ?WindowIndex, what: stdx.WindowCommand },
 };
@@ -250,6 +252,14 @@ pub fn Context(comptime T: type) type {
         /// At once, also when `Ui.hear_close` has a handler for it. The first one ends the app.
         pub fn close_window(context: *Self, window: WindowIndex) void {
             context.inner.close_window(window);
+        }
+
+        /// The answer of who heard `Ui.hear_close` and does not close, such as when the person
+        /// says no to an app that asks whether to save. The end of the session of a Mac, or the
+        /// Quit of its Dock, waits for the first window, and hears here that it was cancelled. An
+        /// app that is still asking says nothing yet. On Linux nobody waits, and it does nothing.
+        pub fn keep_window(context: *Self, window: WindowIndex) void {
+            context.inner.wish_window(.{ .keep = window });
         }
 
         /// How the desktop shows the window that is described or answered now. A view that reads it
@@ -1298,7 +1308,7 @@ pub const Store = struct {
                 },
                 else => {},
             },
-            .close => {},
+            .close, .keep => {},
         }
     }
 

@@ -498,6 +498,9 @@ saved hears it first with `ui.hear_close(.main, view.on(.decide))`. Then the win
 save, and close it with `context.close_window(.main)`. `ui.hear_closed` is told afterwards, for a window that is
 not the first one.
 
+When the person decides to stay, say `context.keep_window(.main)`. On a Mac the end of the session, or the Quit of
+the Dock, waits until the app answers, and this tells it that the person cancelled. On Linux nobody waits.
+
 `context.ask_window(.ask_attention)` shows that something waits in a window that the person is not in. How, the
 desktop says: a color in its bar, or an icon that jumps.
 

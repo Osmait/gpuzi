@@ -361,8 +361,19 @@ pub const MacWindow = struct {
         window.quits_count = 0;
     }
 
-    /// The app is still open, so nobody hears a yes meanwhile. An app that stays never answers, and
-    /// then whoever asked first has waited for the longest and hears that it was cancelled.
+    /// The app heard that somebody wants it closed, and stays. What waits is only about all of the
+    /// app, which its first window stands for.
+    pub fn keep_window(window: *MacWindow, which: WindowIndex) void {
+        if (which != .main or window.quits_count == 0) return;
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        const manager = send(Id, objc.class("NSAppleEventManager"), "sharedAppleEventManager", .{});
+        for (window.quits_asked[0..window.quits_count]) |asked| cancel_quit(manager, asked);
+        window.quits_count = 0;
+    }
+
+    /// The app is still open, so nobody hears a yes meanwhile. An app may stay without saying it,
+    /// and then whoever asked first has waited for the longest and hears that it was cancelled.
     fn wait_to_quit(window: *MacWindow) void {
         const manager = send(Id, objc.class("NSAppleEventManager"), "sharedAppleEventManager", .{});
         const asked = send(Suspension, manager, "suspendCurrentAppleEvent", .{}) orelse return;
@@ -714,6 +725,41 @@ test "mac window: the end of the session waits for the app to close, and nobody 
     try std.testing.expectEqual(0, window.quits_count);
     const closed: [quits_max]i32 = @splat(0);
     try std.testing.expectEqualSlices(i32, &closed, answers.errors[1..answers.count]);
+}
+
+test "mac window: whoever asked an app that stays to quit hears that it was cancelled" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const allocator = std.testing.allocator;
+    var queue: EventQueue = try .init(allocator, EventQueue.events_min);
+    defer queue.deinit(allocator);
+    var window: MacWindow = .{
+        .application = shared_application(),
+        .queue = &queue,
+        .input_method = .{ .queue = &queue },
+    };
+    window.delegate = create_delegate(&window);
+    defer window.deinit();
+    hear_quit(window.delegate);
+    var answers: Answers = .{};
+    answers.listen();
+    defer answers.stop();
+    // Nobody asked: it was the button of the window.
+    window.keep_window(.main);
+    try std.testing.expectEqual(0, answers.count);
+    for (0..2) |_| _ = ask_to_quit(0.05);
+    // The end of the app is only the one of its first window.
+    window.keep_window(.of(1));
+    try std.testing.expectEqual(0, answers.count);
+    window.keep_window(.main);
+    const cancelled: [2]i32 = @splat(user_cancelled);
+    try std.testing.expectEqualSlices(i32, &cancelled, answers.errors[0..answers.count]);
+    // The next one waits as the first one did, and hears that the app closed.
+    _ = ask_to_quit(0.05);
+    try std.testing.expectEqual(2, answers.count);
+    window.answer_quit();
+    try std.testing.expectEqual(3, answers.count);
+    try std.testing.expectEqual(0, answers.errors[2]);
 }
 
 /// What each one hears, looked at when it goes out: nobody may read it later.

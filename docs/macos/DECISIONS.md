@@ -97,8 +97,10 @@ when the focus goes. An accent that waits is not shown, and only the letter that
 It was asked for `should_terminate` to answer later. With `NSTerminateLater` AppKit stays inside of `terminate:`,
 and ends the program as soon as it hears yes, so nothing after `App.run` would happen, such as saving. Instead, the
 event of the system is suspended with `NSAppleEventManager` and goes on when the window ends. For whoever asked it is
-the same: no answer until the app closed. Up to four wait. With `hear_close` an app may stay open, and nothing says so
-yet, so with a fifth one the first hears that it was cancelled (-128). Nobody hears a yes from an app that is open.
+the same: no answer until the app closed. With `hear_close` an app may stay open. It says so with
+`Context.keep_window`, and then all that wait hear that it was cancelled (-128). It is not enough that the function of
+`hear_close` returned, because the app may be asking the person at that moment. Up to four wait, for an app that never
+says it: with a fifth one the first hears that it was cancelled. Nobody hears a yes from an app that is open.
 
 ## 17. What floats is a panel without a border, child of its window
 
