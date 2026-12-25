@@ -124,7 +124,7 @@ pub const ImageApp = struct {
             const pixels = try app.target.wait(slot);
             if (view.outcome) |tell| _ = tell(view.context, .main, .taken);
             app.now_ns += frame_ns;
-            if (wish == .animate and index + 1 < frames_max) continue;
+            if (wish != .rest and index + 1 < frames_max) continue;
             return .{
                 .width = app.target.size.width,
                 .height = app.target.size.height,

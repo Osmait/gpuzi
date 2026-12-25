@@ -889,11 +889,11 @@ pub const Ui = struct {
             ui.tell_full(window, .drawing_sheet, ui.drawings.raster.sheet.len);
         }
         // Soon, the letters that did not arrive will be there.
-        return if (is_late or ui.wants_frame(frame)) .animate else .rest;
+        return if (is_late) .incomplete else if (ui.wants_frame(frame)) .animate else .rest;
     }
 
     fn wants_frame(ui: *const Ui, frame: *const core.Frame) bool {
-        // After two refusals, one that was lost before is still owed.
+        // What moves wants the next one. After two refusals, one that was lost before is owed.
         return frame.has_changed or frame.is_owed or ui.store.moving.count > 0;
     }
 

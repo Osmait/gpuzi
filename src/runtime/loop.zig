@@ -32,6 +32,9 @@ pub const Wish = enum {
     rest,
     /// Draw again as soon as the screen wants another frame.
     animate,
+    /// Something that is seen did not arrive in time, such as a part of a photo. The rest of it
+    /// comes at once, without waiting for the pace.
+    incomplete,
 };
 
 pub const Reaction = enum {
@@ -685,8 +688,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             // One that found no free image shows what it had, and nobody else would notice.
             const is_whole = shown and
                 try loop.draw_popups(window, part, floats[0..float_count], items);
-            part.needs_frame = wish == .animate or !is_whole;
-            part.is_urgent = !is_whole;
+            part.needs_frame = wish != .rest or !is_whole;
+            part.is_urgent = wish == .incomplete or !is_whole;
             if (loop.on_frame) |on_frame| on_frame(.{
                 .cpu_ns = loop.clock() - begin_ns,
                 .gpu_ns = part.target.take_duration_ns(),
@@ -711,7 +714,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                     if (!part.is_overfull) stdx.log.warn(format, .{ window, capacity });
                     part.is_overfull = true;
                     // The view could not say it. What was moving goes on, and nothing else starts.
-                    return part.last_wish;
+                    return if (part.last_wish == .rest) .rest else .animate;
                 },
             };
             part.is_overfull = false;

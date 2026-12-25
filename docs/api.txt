@@ -1826,6 +1826,7 @@ gpuzi.low.Frame: struct
 gpuzi.low.Wish: enum
   .rest
   .animate
+  .incomplete
 
 gpuzi.low.Reaction: enum
   .same

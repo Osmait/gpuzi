@@ -57,6 +57,8 @@ Everything that 0.7.0 had is there with the same name. What an app may notice:
   the wrong one.
 - `Ui.hear_links` is told on Linux too, in an app that calls `Ui.give_to_first`
   ([ADR 0138](adr/0138-one-process-of-an-app.md)).
+- `low.Wish` has `.incomplete`, for a frame whose letters or images did not arrive yet. The next one does not wait
+  for the pace. A `switch` without `else` has to name it.
 - `low.View.changed` returns 16 bits and not 8, because an app may have 16 windows.
 
 ## From 0.6.0 to 0.7.0
