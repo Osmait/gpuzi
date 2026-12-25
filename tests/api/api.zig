@@ -44,7 +44,9 @@ const hidden = [_]struct { type, []const []const u8 }{
         "init",         "deinit",     "start_again", "hear",    "is_behind",
         "prepare_wait", "after_wait", "tell",        "Options",
     } },
-    .{ gpuzi.Reading, &.{ "of", "row_at", "kept" } },
+    .{ gpuzi.Reading, &.{
+        "of", "row_at", "rows", "RowRanges", "kept", "float_of", "child_at", "index_in",
+    } },
     .{ gpuzi.photo.Header, &.{"kind"} },
     .{ gpuzi.testing.HeadlessApp, &.{"Other"} },
     .{ gpuzi.testing.Recording, &.{ "start", "add", "end_turn" } },
@@ -56,7 +58,7 @@ const hidden = [_]struct { type, []const []const u8 }{
     .{ gpuzi.GlyphLimits, &.{"side"} },
     // With the queue of the platform, which has no promise.
     .{ gpuzi.low.View, &.{"speak"} },
-    .{ gpuzi.low.Opener, &.{ "set_menus", "hear", "ask" } },
+    .{ gpuzi.low.Opener, &.{ "set_menus", "hear", "ask", "press_title_bar_twice" } },
     .{ gpuzi.low.Glyphs, std.meta.declarations(gpuzi.low.Glyphs) },
     .{ gpuzi.low.Sources, &.{"wanted"} },
     .{ gpuzi.low.Clipboard, &.{"none"} },
