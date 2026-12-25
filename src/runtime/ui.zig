@@ -17,11 +17,12 @@ const AppFonts = @import("app_fonts.zig").AppFonts;
 const FontOptions = @import("app_fonts.zig").Options;
 const ink = @import("ink.zig");
 const KeptInk = @import("kept_ink.zig").KeptInk;
+const answering = @import("answering.zig");
+const AppDesktop = @import("app_desktop.zig").AppDesktop;
+const AppKeyboard = @import("app_keyboard.zig").AppKeyboard;
 const AppWindow = @import("app_window.zig").AppWindow;
 const Finger = @import("finger.zig").Finger;
-const HeldKeys = @import("held_keys.zig").HeldKeys;
 const Gesture = @import("gesture.zig").Gesture;
-const Everywhere = @import("everywhere.zig").Everywhere;
 const loop_zig = @import("loop.zig");
 const Room = @import("screen_reader.zig").Room;
 const ScreenReader = @import("screen_reader.zig").ScreenReader;
@@ -30,7 +31,6 @@ const Drawings = @import("drawings.zig").Drawings;
 const Images = @import("images.zig").Images;
 const Inspector = @import("inspector.zig").Inspector;
 const Reload = @import("reload.zig").Reload;
-const Written = @import("written.zig").Written;
 const WindowIndex = stdx.WindowIndex;
 const ChannelIndex = platform.ChannelIndex;
 const InputEvent = loop_zig.InputEvent;
@@ -42,28 +42,7 @@ const assert = stdx.assert;
 
 const windows_max = platform.windows_max;
 
-const Chord = struct {
-    press: platform.KeyPress,
-    /// Where it was pressed.
-    window: WindowIndex,
-    due_ns: u64,
-
-    /// Long enough for whoever looks for the second key, and as other editors wait.
-    const wait_ns = std.time.ns_per_s;
-};
-
-const ScreenListener = struct {
-    handler: core.HandlerOf(stdx.ScreenNews),
-    window: WindowIndex,
-    /// That it was told last.
-    size: [2]u16 = @splat(0),
-};
-
-/// Who hears the pictures of the screens: `Ui.hear_screens`.
-pub const ScreenHearer = struct {
-    context: *anyopaque,
-    hear: *const fn (*anyopaque, stdx.VideoIndex, *const stdx.VideoFrame) void,
-};
+pub const ScreenHearer = @import("app_desktop.zig").ScreenHearer;
 
 pub const Ui = struct {
     store: core.Store,
@@ -82,8 +61,6 @@ pub const Ui = struct {
     /// The library whose code takes the place of the one that runs. Null without it.
     reload: ?Reload = null,
     drawings: Drawings,
-    /// Which change of the shortcuts the menus of the system show.
-    shortcuts_shown: u32 = 0,
     on_refusal: *const fn (core.FrameRefusal) void,
     /// The window of what is being handled now.
     at: WindowIndex = .main,
@@ -98,34 +75,23 @@ pub const Ui = struct {
     /// Who hears each channel and the time of day.
     listeners: [platform.channels_max]?core.HandlerOf(platform.ChannelNews) = @splat(null),
     time_listener: ?core.HandlerOf(u64) = null,
-    colors_listener: ?core.HandlerOf(stdx.ColorScheme) = null,
-    sleep_listener: ?core.HandlerOf(bool) = null,
-    links_listener: ?core.Handler = null,
-    everywhere: Everywhere = .{},
-    /// What the system shows of the app outside of its windows.
-    menus: ?stdx.AppMenus = null,
+    /// Who hears what the desktop says, and what was asked of it.
+    desktop: AppDesktop = .{},
     /// Somebody wrote since the pointer moved, and the app wants it out of the way.
     hides_pointer: bool,
     is_pointer_hidden: bool = false,
-    /// Who asked about a secret, and from which window.
-    on_secret: ?struct { handler: core.HandlerOf(stdx.SecretAnswer), window: WindowIndex } = null,
-    /// Who asked for a screen of another program, for each video.
-    on_screens: [stdx.videos_max]?ScreenListener = @splat(null),
-    screen_hearer: ?ScreenHearer = null,
-    modifiers_listener: ?core.HandlerOf(stdx.Modifiers) = null,
-    /// What it heard last.
-    modifiers_told: stdx.Modifiers = .{},
-    notice_listeners: [platform.notices_max]NoticeListener = @splat(.{}),
+    keyboard: AppKeyboard = .{},
     gesture: Gesture = .{},
     /// The first key of a shortcut of two, while the second one is waited for.
-    chord: ?Chord = null,
-    held_keys: HeldKeys = .{},
+    chord: ?AppKeyboard.Chord = null,
     clipboard: ?platform.Clipboard = null,
     /// Who would take what is dragged from another program now, and in which window.
     aimed: ?core.DropTarget = null,
     aimed_window: WindowIndex = .main,
     /// That window closed, and who is aimed at has to hear that nothing is over it.
     is_aim_lost: bool = false,
+    /// From where somebody asked for what was copied. The answer comes later.
+    pasted_in: WindowIndex = .main,
     /// The windows that closed since the pointer was in them. Nobody says that it left those.
     lost_pointers: std.StaticBitSet(windows_max) = .empty,
     /// The one on the screen, and what it is doing.
@@ -133,8 +99,6 @@ pub const Ui = struct {
     /// Who hears how hard the trackpad is pressed, until it is not.
     is_running: bool = false,
     pushed: ?core.ElementId = null,
-    /// What an input method is writing, until all of it came.
-    written: Written = .{},
     /// Null when no screen reader may read the app.
     reader: ?ScreenReader,
     /// The window that has the focus now, if one of them has it.
@@ -184,13 +148,8 @@ pub const Ui = struct {
 
     pub const Error = AppFonts.Error || platform.Sources.Error;
 
-    const NoticeListener = struct {
-        /// Zero when nobody uses this one.
-        ticket: u32 = 0,
-        /// The one that shows it, which a press on the notice brings to the front.
-        window: WindowIndex = .main,
-        handler: core.HandlerOf(stdx.NoticeNews) = undefined,
-    };
+    const turn_to = answering.turn_to;
+    const is_stopped = answering.is_stopped;
 
     /// Reserves everything. Nothing is reserved later.
     pub fn init(allocator: std.mem.Allocator, options: Options) Error!Ui {
@@ -357,18 +316,6 @@ pub const Ui = struct {
         return ui.frame_of(ui.at);
     }
 
-    /// The one where the person writes, wherever the mouse is. The first one when it closed.
-    fn window_of_keys(ui: *Ui) WindowIndex {
-        const window = ui.focus_window;
-        return if (ui.window_at(window).now.is_shown) window else .main;
-    }
-
-    /// Input, and what is described, is of this window from here on.
-    fn turn_to(ui: *Ui, window: WindowIndex) void {
-        ui.at = window;
-        ui.store.window_state = ui.window_here().now.state;
-    }
-
     /// The window that shows a view: the one that is being handled, when several do. That one too
     /// when none does yet, as for a list that just opened there: it keeps the wish until it does.
     fn window_showing(ui: *Ui, view_handle: stdx.Handle) WindowIndex {
@@ -391,24 +338,16 @@ pub const Ui = struct {
     /// Whoever closed it, another one may open in its place.
     fn forget_window(ui: *Ui, window: WindowIndex) void {
         assert(window != .main);
-        // Who is dragged there hears it while it is still there.
-        if (ui.at == window) {
-            ui.gesture.hold_nothing(ui);
-            ui.turn_to(.main);
-        }
+        // Who holds something there hears that it is over from `look`: this may be inside of a
+        // handler, and what it asked is not done yet.
+        if (ui.focus_window == window) ui.keyboard.lose(ui);
+        if ((ui.gesture.window orelse ui.at) == window) ui.gesture.lose();
+        if (ui.at == window) ui.turn_to(.main);
         ui.window_at(window).close();
         ui.lost_pointers.set(window.index());
         if (ui.aimed != null and ui.aimed_window == window) ui.is_aim_lost = true;
-        // A notice stays when its window is gone. The next one there did not show it.
-        for (&ui.notice_listeners) |*one| if (one.window == window) {
-            one.window = .main;
-        };
-        if (ui.on_secret) |*asked| if (asked.window == window) {
-            asked.window = .main;
-        };
-        for (&ui.on_screens) |*one| if (one.*) |*asked| if (asked.window == window) {
-            asked.window = .main;
-        };
+        if (ui.pasted_in == window) ui.pasted_in = .main;
+        ui.desktop.forget_window(window);
         if (ui.inspector) |inspector| inspector.forget_window(window, &ui.store);
         if (ui.sources.desktop) |*desktop| desktop.forget(window);
         ui.is_news();
@@ -437,21 +376,21 @@ pub const Ui = struct {
     /// paints with them reads `Context.color_scheme` instead.
     pub fn hear_color_scheme(ui: *Ui, handler: core.HandlerOf(stdx.ColorScheme)) void {
         if (ui.sources.desktop == null) @panic("`Ui.Options.sources.desktop` is null");
-        ui.colors_listener = handler;
+        ui.desktop.colors_listener = handler;
     }
 
     /// `handler` is told `true` when the computer is about to sleep, and `false` when it woke up.
     /// To save something before, or to ask a server again after. The computer waits for nobody.
     pub fn hear_sleep(ui: *Ui, handler: core.HandlerOf(bool)) void {
         if (ui.sources.desktop == null) @panic("`Ui.Options.sources.desktop` is null");
-        ui.sleep_listener = handler;
+        ui.desktop.sleep_listener = handler;
     }
 
     /// `handler` is told when the app is given something to open, and then `Context.told_links` has
     /// it. A Mac does it by itself, and on Linux what `give_to_first` was called with comes so.
     pub fn hear_links(ui: *Ui, handler: core.Handler) void {
         if (ui.sources.desktop == null) @panic("`Ui.Options.sources.desktop` is null");
-        ui.links_listener = handler;
+        ui.desktop.links_listener = handler;
     }
 
     pub fn give_to_first(
@@ -472,33 +411,15 @@ pub const Ui = struct {
     /// can be chosen is asked each time that a menu opens. Elsewhere nothing shows them.
     pub fn set_menus(ui: *Ui, menus: stdx.AppMenus) void {
         if (ui.sources.desktop == null) @panic("`Ui.Options.sources.desktop` is null");
-        ui.menus = menus;
-        ui.show_menus();
-    }
-
-    fn show_menus(ui: *Ui) void {
-        ui.shortcuts_shown = ui.store.shortcuts_change;
-        const menus = ui.menus orelse return;
-        const opener = ui.opener orelse return;
-        const set = opener.set_menus orelse return;
-        set(opener.context, .{
-            .menus = menus,
-            .shortcuts = ui.store.shortcuts,
-            .context = ui,
-            .can_do = &can_do,
-        });
-    }
-
-    fn can_do(context: *anyopaque, action: core.Action) bool {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        return !ui.is_stopped() and ui.frame_of(ui.window_of_keys()).answer(action) != null;
+        ui.desktop.menus = menus;
+        ui.desktop.show_menus(ui);
     }
 
     /// `handler` is told which of ctrl, shift, alt and super are held, each time that one goes down
     /// or up while a window of the app has the focus, and that none is when it loses it. For what
     /// shows something else while a key is held. A click reads `Context.modifiers` instead.
     pub fn hear_modifiers(ui: *Ui, handler: core.HandlerOf(stdx.Modifiers)) void {
-        ui.modifiers_listener = handler;
+        ui.keyboard.modifiers_listener = handler;
     }
 
     /// For `App.run`. The interface must not move meanwhile.
@@ -563,7 +484,7 @@ pub const Ui = struct {
         ui.opener = opener;
         ui.store.windows = .{ .context = ui, .do_now = &open_and_close_now };
         ui.window_at(.main).now.title = .of(opener.title);
-        ui.show_menus();
+        ui.desktop.show_menus(ui);
         ui.put_away_at_start();
         // A test that wants to be heard says where.
         if (ui.sources.voice) |*voice| {
@@ -721,6 +642,8 @@ pub const Ui = struct {
     /// While a function of the app runs. The window that it answers for has to stay until it ends.
     fn open_and_close_now(context: *anyopaque) bool {
         const ui: *Ui = @ptrCast(@alignCast(context));
+        // Between two apps, what was asked waits for the next one.
+        if (ui.opener == null) return false;
         for (ui.store.window_wishes[0..ui.store.window_wish_count]) |wish| {
             if (wish == .close and wish.close == ui.at) return false;
         }
@@ -1080,11 +1003,11 @@ pub const Ui = struct {
         const input = event.input;
         const before = inspector.keeps();
         const heard = inspector.hear(event.window, input, event.state, app, &ui.store);
+        var windows = loop_zig.bit(event.window);
         if (inspector.keeps().is_more_than(before)) {
-            // The app will not hear that they are let go.
-            ui.held_keys.let_all_go(ui);
-            ui.gesture.hold_nothing(ui);
-            ui.finger = .{};
+            // The app will not hear that it goes up. Who hears it now may change any window.
+            ui.let_go(.{});
+            if (ui.look() == .changed) windows |= ui.changed_windows;
         }
         switch (heard) {
             .not_mine => return null,
@@ -1098,7 +1021,7 @@ pub const Ui = struct {
                 }
             },
         }
-        ui.changed_windows = loop_zig.bit(event.window);
+        ui.changed_windows = windows;
         return .changed;
     }
 
@@ -1159,6 +1082,9 @@ pub const Ui = struct {
     fn start(context: *anyopaque, clipboard: platform.Clipboard) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         if (ui.reload) |*reload| reload.start(&ui.sources.channels);
+        // The same app may run again, with the clock of before. Then the second key may still come.
+        const is_same = if (ui.clipboard) |before| before.context == clipboard.context else false;
+        const chord = if (is_same) ui.chord else null;
         ui.clipboard = clipboard;
         ui.store.clipboard = .{
             .context = ui,
@@ -1176,22 +1102,7 @@ pub const Ui = struct {
             .show_native_view = &show_native_view_for_view,
             .copy = &copy_image,
         };
-        if (ui.sources.desktop != null) ui.store.desktop = .{
-            .context = ui,
-            .choose_files = &choose_files,
-            .ask_secret = &ask_secret,
-            .show_screen = &show_screen,
-            .stop_screen = &stop_screen,
-            .open_link = &open_link,
-            .open_file = &open_file,
-            .show_in_folder = &show_in_folder,
-            .tell_file = &tell_file,
-            .show_notice = &show_notice,
-            .close_notice = &close_notice,
-            .show_tray = &show_tray,
-            .hide_tray = &hide_tray,
-            .ask_global_shortcuts = &ask_global_shortcuts,
-        };
+        if (ui.sources.desktop != null) ui.store.desktop = AppDesktop.access(ui);
         ui.store.measure = .{
             .context = ui,
             .size_of = &size_of,
@@ -1200,7 +1111,9 @@ pub const Ui = struct {
             .focus = &focus,
         };
         // Who hears that what they held is over may ask for any of these.
+        if (is_same) ui.chord = null;
         ui.forget_run();
+        ui.chord = chord;
     }
 
     /// What was of another app that showed the same and ended: its windows, what was held in them
@@ -1208,11 +1121,8 @@ pub const Ui = struct {
     fn forget_run(ui: *Ui) void {
         // It says so when it starts to run.
         ui.opener = null;
-        ui.held_keys.let_all_go(ui);
-        ui.gesture.hold_nothing(ui);
+        ui.let_go(.{});
         ui.gesture = .{};
-        ui.finger = .{};
-        ui.written.forget();
         ui.make_active(null);
         ui.focus_window = .main;
         ui.turn_to(.main);
@@ -1256,6 +1166,7 @@ pub const Ui = struct {
 
     fn ask(context: *anyopaque, kind: core.PasteKind) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.pasted_in = ui.at;
         // If another answer is on its way, it is the one that will be pasted.
         _ = switch (kind) {
             .text => ui.clipboard.?.read(.clipboard),
@@ -1338,271 +1249,15 @@ pub const Ui = struct {
         return true;
     }
 
-    /// What the desktop calls the window whose input is being answered.
-    fn name_here(ui: *Ui) []const u8 {
-        const opener = ui.opener orelse return "";
-        return opener.name(opener.context, ui.at);
-    }
-
-    fn choose_files(
-        context: *anyopaque,
-        asked: stdx.FilesAsked,
-        listener: core.HandlerOf(stdx.FilesAnswer),
-    ) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        const desktop = &ui.sources.desktop.?;
-        if (!desktop.choose_files(ui.at, ui.name_here(), asked)) {
-            stdx.log.warn("window {d} waits for the files of another dialog", .{ui.at});
-            return;
-        }
-        ui.window_here().on_files = listener;
-    }
-
-    fn ask_secret(
-        context: *anyopaque,
-        asked: stdx.SecretAsked,
-        listener: core.HandlerOf(stdx.SecretAnswer),
-    ) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        if (!ui.sources.desktop.?.ask_secret(asked)) {
-            stdx.log.warn("the app waits for the answer about another secret", .{});
-            return;
-        }
-        ui.on_secret = .{ .handler = listener, .window = ui.at };
-    }
-
-    fn show_screen(
-        context: *anyopaque,
-        asked: stdx.ScreenAsked,
-        listener: core.HandlerOf(stdx.ScreenNews),
-    ) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        if (!ui.sources.desktop.?.show_screen(ui.name_here(), asked)) {
-            stdx.log.warn("video {d} shows a screen already", .{asked.video});
-            return;
-        }
-        ui.on_screens[asked.video] = .{ .handler = listener, .window = ui.at };
-    }
-
-    fn stop_screen(context: *anyopaque, video: stdx.VideoIndex) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        if (ui.on_screens[video] == null) return;
-        ui.on_screens[video] = null;
-        ui.sources.desktop.?.stop_screen(video);
-        ui.show_video(video, null) catch unreachable;
-    }
-
     /// Hears every picture of a screen that the app sees, to send it or to keep it. Its bytes are
     /// gone when `hear` returns. It runs in the thread of the app, so it should be short.
     pub fn hear_screens(ui: *Ui, hearer: ?ScreenHearer) void {
-        ui.screen_hearer = hearer;
-    }
-
-    fn open_link(context: *anyopaque, link: []const u8) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.sources.desktop.?.open_link(ui.name_here(), link);
-    }
-
-    fn open_file(context: *anyopaque, path: []const u8) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.sources.desktop.?.open_file(ui.name_here(), path);
-    }
-
-    fn show_in_folder(context: *anyopaque, path: []const u8) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.sources.desktop.?.show_in_folder(ui.name_here(), path);
-    }
-
-    fn tell_file(context: *anyopaque, wish: stdx.FileWish, path: []const u8) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.sources.desktop.?.tell_file(ui.name_here(), wish, path);
-    }
-
-    fn show_notice(
-        context: *anyopaque,
-        notice: stdx.Notice,
-        listener: core.HandlerOf(stdx.NoticeNews),
-    ) u32 {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        const ticket = ui.sources.desktop.?.show_notice(notice);
-        // The same one that the desktop forgets when there are too many.
-        var free = &ui.notice_listeners[0];
-        for (&ui.notice_listeners) |*one| if (one.ticket < free.ticket) {
-            free = one;
-        };
-        free.* = .{ .ticket = ticket, .window = ui.at, .handler = listener };
-        return ticket;
-    }
-
-    fn close_notice(context: *anyopaque, ticket: u32) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.sources.desktop.?.close_notice(ticket);
-    }
-
-    fn show_tray(
-        context: *anyopaque,
-        shown: stdx.Tray,
-        listener: core.HandlerOf(stdx.TrayNews),
-    ) error{TrayFull}!void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        return ui.everywhere.show_tray(&ui.sources, shown, listener);
-    }
-
-    fn hide_tray(context: *anyopaque) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.everywhere.hide_tray(&ui.sources);
-    }
-
-    fn ask_global_shortcuts(
-        context: *anyopaque,
-        asked: []const stdx.GlobalShortcut,
-        listener: core.HandlerOf(stdx.GlobalShortcutNews),
-    ) error{ShortcutsFull}!void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        return ui.everywhere.ask_global_shortcuts(&ui.sources, asked, listener);
+        ui.desktop.screen_hearer = hearer;
     }
 
     fn hear_desktop(context: *anyopaque, news: platform.DesktopNews) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        switch (news) {
-            .color_scheme => |scheme| {
-                ui.store.color_scheme = scheme;
-                ui.store.wake_desktop_readers();
-                if (ui.is_stopped()) return ui.look();
-                const listener = ui.colors_listener orelse return ui.look();
-                _ = ui.store.dispatch(listener.with(scheme));
-            },
-            .reduces_motion => |reduces| {
-                ui.store.reduces_motion = reduces;
-                ui.store.wake_desktop_readers();
-            },
-            .text_scale => |scale| {
-                ui.store.text_scale = scale;
-                ui.store.wake_desktop_readers();
-            },
-            .title_buttons => |buttons| {
-                ui.store.title_buttons = buttons;
-                ui.store.wake_desktop_readers();
-            },
-            .saves_power => |saves| {
-                ui.store.saves_power = saves;
-                ui.store.wake_desktop_readers();
-            },
-            .heat => |heat| {
-                ui.store.heat = heat;
-                ui.store.wake_desktop_readers();
-            },
-            .sleeps => |sleeps| {
-                if (ui.is_stopped()) return .same;
-                const listener = ui.sleep_listener orelse return .same;
-                _ = ui.store.dispatch(listener.with(sleeps));
-            },
-            .menu => |action| {
-                if (ui.is_stopped()) return .same;
-                // The mouse crosses other windows on its way to the menu.
-                ui.turn_to(ui.window_of_keys());
-                // Whoever answered when the menu opened may be gone.
-                _ = ui.store.dispatch(ui.here().answer(action) orelse return .same);
-            },
-            .links => |links| ui.hear_given(links),
-            .keyboard_layout => |name| {
-                ui.store.keyboard_layout = .of(name);
-                ui.store.wake_desktop_readers();
-            },
-            .display => |display| {
-                ui.store.displays[display.number] = .parse(display.told);
-                ui.store.wake_desktop_readers();
-            },
-            .secret => |secret| ui.hear_secret(secret.answer, secret.told),
-            .screen => |screen| ui.hear_screen(screen),
-            .files => |files| {
-                if (ui.is_stopped()) return .same;
-                const window = ui.window_at(files.window);
-                const listener = window.on_files orelse return .same;
-                window.on_files = null;
-                // It may have closed meanwhile.
-                ui.turn_to(if (window.now.is_shown) files.window else .main);
-                _ = ui.store.dispatch_told(listener.with(files.answer), files.paths);
-            },
-            .notice => |notice| if (!ui.is_stopped()) ui.hear_notice(notice),
-            .tray, .global_shortcut => if (!ui.is_stopped()) ui.hear_everywhere(news),
-        }
-        return ui.look();
-    }
-
-    fn hear_everywhere(ui: *Ui, news: platform.DesktopNews) void {
-        ui.turn_to(ui.window_of_keys());
-        ui.everywhere.hear(&ui.store, news);
-    }
-
-    fn hear_secret(ui: *Ui, answer: stdx.SecretAnswer, told: []const u8) void {
-        // The one that hears it may ask for the next one, which goes where this one was.
-        var room: [stdx.secret_told_max]u8 = undefined;
-        @memcpy(room[0..told.len], told);
-        defer std.crypto.secureZero(u8, room[0..told.len]);
-        ui.sources.desktop.?.close_secret();
-        const listener = ui.on_secret orelse return;
-        ui.on_secret = null;
-        if (ui.is_stopped()) return;
-        // It may have closed meanwhile.
-        ui.turn_to(if (ui.window_at(listener.window).now.is_shown) listener.window else .main);
-        _ = ui.store.dispatch_told(listener.handler.with(answer), room[0..told.len]);
-    }
-
-    fn hear_screen(ui: *Ui, news: stdx.ScreenNews) void {
-        const video: stdx.VideoIndex = @intCast(news.video);
-        const listener = if (ui.on_screens[video]) |*one| one else return;
-        var told = news;
-        if (news.what == .shown) {
-            const size = [2]u16{ news.width, news.height };
-            if (ui.show_picture(video, size)) {
-                if (std.meta.eql(listener.size, size)) return;
-                listener.size = size;
-            } else {
-                ui.sources.desktop.?.stop_screen(video);
-                told = .{ .what = .too_large, .video = video };
-            }
-        }
-        const heard = listener.*;
-        if (told.what != .shown) {
-            ui.show_video(video, null) catch unreachable;
-            ui.on_screens[video] = null;
-        }
-        if (ui.is_stopped()) return;
-        // It may have closed meanwhile.
-        ui.turn_to(if (ui.window_at(heard.window).now.is_shown) heard.window else .main);
-        _ = ui.store.dispatch(heard.handler.with(told));
-    }
-
-    /// False when it does not fit. A recording only has its size.
-    fn show_picture(ui: *Ui, video: stdx.VideoIndex, size: [2]u16) bool {
-        if (!ui.videos.fits_screen(video, size[0], size[1])) return false;
-        const frame = ui.sources.desktop.?.screen_frame(video) orelse return true;
-        if (ui.screen_hearer) |hearer| hearer.hear(hearer.context, video, &frame);
-        ui.show_video(video, frame) catch return false;
-        return true;
-    }
-
-    /// Also when nothing was given: then the person only wants to see the app.
-    fn hear_given(ui: *Ui, links: []const u8) void {
-        if (ui.sources.desktop) |*desktop| if (desktop.take_token()) |token| {
-            if (ui.opener) |opener| opener.raise(opener.context, .main, token);
-        };
-        if (ui.is_stopped()) return;
-        _ = ui.store.dispatch_told(ui.links_listener orelse return, links);
-    }
-
-    fn hear_notice(ui: *Ui, news: stdx.NoticeNews) void {
-        const listener = for (&ui.notice_listeners) |*one| {
-            if (one.ticket == news.ticket) break one;
-        } else return;
-        ui.turn_to(listener.window);
-        if (news.what == .opened) if (ui.sources.desktop.?.take_token()) |token| {
-            if (ui.opener) |opener| opener.raise(opener.context, ui.at, token);
-        };
-        const handler = listener.handler.with(news);
-        if (news.what == .closed) listener.* = .{};
-        _ = ui.store.dispatch(handler);
+        return if (ui.desktop.hear(ui, news)) ui.look() else .same;
     }
 
     fn hear_clipboard(context: *anyopaque, answer: platform.ClipboardAnswer) Reaction {
@@ -1617,6 +1272,7 @@ pub const Ui = struct {
             .too_long => .too_long,
             .too_slow, .failed => .failed,
         };
+        ui.turn_to(answering.still_open(ui, ui.pasted_in));
         ui.store.paste(kind, said, switch (answer.result) {
             .text, .picture => |bytes| bytes,
             else => "",
@@ -1655,11 +1311,12 @@ pub const Ui = struct {
             if (target) |new| std.meta.eql(old.id, new.id) and old.kind == new.kind else false
         else
             target == null;
+        const window_before = ui.aimed_window;
         ui.aimed = target;
         ui.aimed_window = ui.at;
         if (is_same) return;
         if (before) |old| if (old.told(false)) |handler| {
-            _ = ui.store.dispatch(handler);
+            answering.run_in(ui, window_before, handler, "");
         };
         if (target) |new| if (new.told(true)) |handler| {
             _ = ui.store.dispatch(handler);
@@ -1674,7 +1331,7 @@ pub const Ui = struct {
         ui.is_aim_lost = false;
         const old = ui.aimed orelse return;
         ui.aimed = null;
-        if (old.told(false)) |handler| _ = ui.store.dispatch(handler);
+        if (old.told(false)) |handler| answering.run_in(ui, .main, handler, "");
     }
 
     fn hear(context: *anyopaque, window: WindowIndex, outcome: loop_zig.Outcome) Reaction {
@@ -1691,11 +1348,6 @@ pub const Ui = struct {
         assert(is_known);
         // The focus may be somewhere else now.
         return ui.look();
-    }
-
-    /// Somebody looks at another moment of the app, which does not hear anything meanwhile.
-    fn is_stopped(ui: *const Ui) bool {
-        return if (ui.inspector) |inspector| inspector.is_in_the_past() else false;
     }
 
     /// After something ran. Whether a window has to change, and in `changed_windows` which ones.
@@ -1725,8 +1377,8 @@ pub const Ui = struct {
             stdx.log.warn(format, .{name});
         }
         if (ui.inspector) |inspector| inspector.remember(&ui.store);
-        for (ui.windows) |*some| ui.tell_hover(&some.frame);
-        if (ui.shortcuts_shown != ui.store.shortcuts_change) ui.show_menus();
+        for (0..ui.windows.len) |window| ui.tell_hover(.of(window));
+        if (ui.desktop.shortcuts_shown != ui.store.shortcuts_change) ui.desktop.show_menus(ui);
         if (ui.store.take_row_move()) |wish| ui.move_rows(wish);
         // The rest may be about something in a window that opens now.
         ui.open_and_close();
@@ -1754,7 +1406,7 @@ pub const Ui = struct {
 
     fn has_unheard(ui: *const Ui) bool {
         if (ui.is_stopped()) return false;
-        if (ui.is_aim_lost) return true;
+        if (ui.is_aim_lost or ui.keyboard.is_lost or ui.gesture.is_lost) return true;
         for (ui.windows) |*some| {
             if (some.is_unheard) return true;
         }
@@ -1764,20 +1416,27 @@ pub const Ui = struct {
     /// An app that is stopped hears of its windows when it goes on.
     fn tell_closed(ui: *Ui) void {
         if (ui.is_stopped()) return;
+        if (ui.keyboard.is_lost) ui.keyboard.let_go(ui, .{});
+        if (ui.gesture.is_lost) {
+            if (ui.finger.is_holding(&ui.gesture)) ui.finger = .{};
+            ui.gesture.hold_nothing(ui);
+        }
         ui.lose_aim();
         for (ui.windows) |*some| {
             if (!some.is_unheard) continue;
             some.is_unheard = false;
-            _ = ui.store.dispatch(some.on_closed orelse continue);
+            // It is not there any more, so who hears it is in the first one.
+            answering.run_in(ui, .main, some.on_closed orelse continue, "");
         }
     }
 
-    fn tell_hover(ui: *Ui, frame: *core.Frame) void {
+    fn tell_hover(ui: *Ui, window: WindowIndex) void {
+        const frame = ui.frame_of(window);
         const news = frame.take_hover_news();
-        if (news.gone) |handler| _ = ui.store.dispatch(handler);
-        if (news.come) |handler| _ = ui.store.dispatch(handler);
+        if (news.gone) |handler| answering.run_in(ui, window, handler, "");
+        if (news.come) |handler| answering.run_in(ui, window, handler, "");
         const insides = frame.take_inside_news();
-        for (insides.items()) |handler| _ = ui.store.dispatch(handler);
+        for (insides.items()) |handler| answering.run_in(ui, window, handler, "");
     }
 
     /// Keys may come faster than frames. Then what the app has now is laid out first, in a frame
@@ -1790,7 +1449,7 @@ pub const Ui = struct {
             // Not even now: it shows something else, such as what an input method composes.
             break :laid_out frame.move_rows(wish) catch null;
         };
-        if (handler) |found| _ = ui.store.dispatch(found);
+        if (handler) |found| answering.run_in(ui, window, found, "");
     }
 
     /// Lays out what the app has now, in a frame that nobody sees. False when it is refused.
@@ -1825,6 +1484,9 @@ pub const Ui = struct {
         // Nobody waits less because somebody looked at the past.
         if (is_stopped_now) ui.store.timers.move_to(time_ns);
         var has_run = false;
+        // A timer, as what comes from a channel, is of no window. What it asks of "the window" is
+        // for the one where the person writes.
+        ui.turn_to(answering.window_of_keys(ui));
         while (!is_stopped_now) switch (ui.store.pass_time_until_asked(time_ns)) {
             .nothing => break,
             .ran => {
@@ -1837,7 +1499,7 @@ pub const Ui = struct {
             },
         };
         if (ui.chord) |chord| if (chord.due_ns <= time_ns) {
-            ui.end_chord();
+            AppKeyboard.end_chord(ui);
             has_run = true;
         };
         if (ui.gesture.turning) |turning| {
@@ -1869,6 +1531,7 @@ pub const Ui = struct {
         };
         if (ui.is_stopped()) return .same;
         const listener = ui.listeners[message.channel.index()] orelse return .same;
+        ui.turn_to(answering.window_of_keys(ui));
         // What cannot run is counted there.
         _ = ui.store.dispatch_told(listener.with(message.what), message.bytes);
         return ui.look();
@@ -1878,6 +1541,7 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         if (ui.is_stopped()) return .same;
         const listener = ui.time_listener orelse return .same;
+        ui.turn_to(answering.window_of_keys(ui));
         _ = ui.store.dispatch(listener.with(seconds));
         return ui.look();
     }
@@ -1899,11 +1563,14 @@ pub const Ui = struct {
         ui.store.wake_desktop_readers();
     }
 
-    /// What was being written, or half of a shortcut.
-    fn forget_keys(ui: *Ui) void {
-        ui.forget_chord();
-        ui.here().end_composition();
-        ui.written.forget();
+    /// Nobody will say how anything that is held goes on: the inspector takes the input, another
+    /// app starts, or something was lost. `modifiers` are held all the same. Who only loses the
+    /// focus lets go of the keys, and not of the mouse.
+    fn let_go(ui: *Ui, modifiers: stdx.Modifiers) void {
+        ui.keyboard.let_go(ui, modifiers);
+        ui.push_nothing(null);
+        ui.gesture.hold_nothing(ui);
+        ui.finger = .{};
     }
 
     /// The state says where the pointer is in the whole app, and each window only cares when it is
@@ -1946,7 +1613,10 @@ pub const Ui = struct {
         defer ui.store.modifiers = .{};
         if (ui.inspector_hears(event)) |reaction| return reaction;
         ui.place_pointer(event);
-        ui.held_keys.hear(ui, event);
+        ui.keyboard.held_keys.hear(ui, event);
+        // The inspector has the keys of the window that it looks at.
+        const has_keys = !ui.is_inspected(ui.focus_window);
+        const modifiers: stdx.Modifiers = if (has_keys) event.state.modifiers else .{};
         // There is only one thing to hold, and it is of who came first.
         const is_of_finger = ui.finger.is_holding(&ui.gesture);
         switch (event.input) {
@@ -1967,33 +1637,29 @@ pub const Ui = struct {
                 if (!is_of_finger) ui.gesture.hold_nothing(ui);
             },
             .reset => {
-                ui.push_nothing(null);
-                ui.gesture.hold_nothing(ui);
-                ui.forget_keys();
+                ui.let_go(modifiers);
+                ui.here().end_composition();
             },
             .finger_pressed, .finger_moved => ui.finger.hear(ui, event),
             .finger_released, .finger_cancelled => ui.finger.hear(ui, event),
             .focus_lost => {
-                ui.forget_keys();
+                ui.keyboard.let_go(ui, modifiers);
+                ui.here().end_composition();
                 // As a press in another app: what floats closes.
                 const every = ui.here().every_float();
                 for (every.handlers[0..every.count]) |handler| _ = ui.store.dispatch(handler);
             },
-            .text_written => |piece| {
-                // That letter was written before.
-                ui.end_chord();
-                if (ui.written.add(&piece)) |text| _ = ui.write(text, .input_method);
-            },
-            .key_pressed => |press| ui.press_in_chord(press, event.time_ns),
+            .text_written => |piece| ui.keyboard.write_piece(ui, &piece),
+            .key_pressed => |press| AppKeyboard.press_in_chord(ui, press, event.time_ns),
             // The first key of a shortcut of two is held while the second one is looked for.
-            .key_repeated => |press| if (ui.chord == null) ui.press_key(press, .held),
+            .key_repeated => |press| if (ui.chord == null) AppKeyboard.press_key(ui, press, .held),
             .scrolled => |distance| ui.wheel(distance, event.state),
             .pinched => |change| if (event.state.pointer) |point| ui.pinch(point, change),
             .pushed => |force| ui.hear_push(force, event.state.pointer),
             else => {},
         }
-        if (ui.hides_pointer) ui.hide_pointer(event.input);
-        ui.tell_modifiers(event.state.modifiers);
+        if (ui.hides_pointer) AppKeyboard.hide_pointer(ui, event.input);
+        ui.keyboard.tell_modifiers(ui, modifiers);
         return ui.look();
     }
 
@@ -2004,7 +1670,7 @@ pub const Ui = struct {
         event: InputEvent,
         is_of_finger: bool,
     ) bool {
-        ui.forget_chord();
+        AppKeyboard.forget_chord(ui);
         if (button == .left) ui.here().hold(true);
         if (ui.here().hush_hover()) |handler| _ = ui.store.dispatch(handler);
         if (ui.close_floats(event.state)) return true;
@@ -2016,26 +1682,6 @@ pub const Ui = struct {
             ui.gesture.press(ui, event);
         }
         return false;
-    }
-
-    fn hide_pointer(ui: *Ui, input: platform.Input) void {
-        switch (input) {
-            .text_written => ui.is_pointer_hidden = ui.here().is_writing(),
-            .key_pressed => |press| if (press.text.size > 0 and ui.here().is_writing()) {
-                ui.is_pointer_hidden = true;
-            },
-            .pointer_moved, .pointer_entered, .pointer_left => ui.is_pointer_hidden = false,
-            .button_pressed, .scrolled, .focus_lost, .reset => ui.is_pointer_hidden = false,
-            else => {},
-        }
-    }
-
-    /// Only when they are others. A reset and the end of the focus change them too.
-    fn tell_modifiers(ui: *Ui, held: stdx.Modifiers) void {
-        const listener = ui.modifiers_listener orelse return;
-        if (ui.modifiers_told == held) return;
-        ui.modifiers_told = held;
-        _ = ui.store.dispatch(listener.with(held));
     }
 
     fn wheel(ui: *Ui, distance: platform.Point, state: *const platform.InputState) void {
@@ -2089,8 +1735,9 @@ pub const Ui = struct {
         ui.pushed = null;
         const point: platform.Point = pointer orelse .{ .x = 0, .y = 0 };
         const at: [2]f32 = .{ point.x, point.y };
-        const handler = ui.frame_showing(id.view).push(id, at, .none, 0) orelse return;
-        _ = ui.store.dispatch(handler);
+        const window = ui.window_showing(id.view);
+        const handler = ui.frame_of(window).push(id, at, .none, 0) orelse return;
+        answering.run_in(ui, window, handler, "");
     }
 
     fn press_other(ui: *Ui, button: platform.Button, state: *const platform.InputState) void {
@@ -2108,146 +1755,6 @@ pub const Ui = struct {
             return ui.control(ui.at, .{ .show_menu = .{ whole(point.x), whole(point.y) } });
         };
         _ = ui.store.dispatch(handler);
-    }
-
-    /// The first key of a shortcut of two only waits. If the second one is none that goes with it,
-    /// or takes too long, it does what it does alone (ADR 0109).
-    fn press_in_chord(ui: *Ui, press: platform.KeyPress, time_ns: u64) void {
-        // A modifier alone, which the second key may need.
-        const stroke = press.stroke orelse {
-            if (press.text.size > 0) ui.end_chord();
-            return ui.press_key(press, .first);
-        };
-        if (ui.chord) |chord| {
-            if (ui.try_shortcuts(ui.store.shortcuts, chord.press.stroke.?, stroke)) {
-                ui.chord = null;
-                return;
-            }
-            ui.end_chord();
-        }
-        const starts = for (ui.store.shortcuts) |shortcut| {
-            if (shortcut.then == null or !std.meta.eql(shortcut.stroke, stroke)) continue;
-            if (ui.here().answer(shortcut.action) != null) break true;
-        } else false;
-        if (!starts) return ui.press_key(press, .first);
-        ui.chord = .{
-            .press = press,
-            .window = ui.at,
-            .due_ns = time_ns + Chord.wait_ns,
-        };
-    }
-
-    fn end_chord(ui: *Ui) void {
-        const chord = ui.chord orelse return;
-        ui.chord = null;
-        const before = ui.at;
-        ui.turn_to(chord.window);
-        defer ui.turn_to(before);
-        ui.press_key(chord.press, .first);
-    }
-
-    /// Nobody waits for the second key any more, and the first one does nothing. But a letter that
-    /// somebody wrote is still written.
-    fn forget_chord(ui: *Ui) void {
-        const chord = ui.chord orelse return;
-        ui.chord = null;
-        const before = ui.at;
-        ui.turn_to(chord.window);
-        defer ui.turn_to(before);
-        _ = ui.write(chord.press.text.slice(), .key);
-    }
-
-    /// Shortcuts go first, then what every window does, and what is left is writing (ADR 0020).
-    fn press_key(ui: *Ui, press: platform.KeyPress, time: enum { first, held }) void {
-        if (press.stroke) |stroke| {
-            // The app may give other keys to the fields, or use theirs for something else.
-            if (ui.try_shortcuts(ui.store.shortcuts, stroke, null)) return;
-            // Or the person left it without anything to do, and then it only writes.
-            if (ui.does_nothing(stroke)) {
-                _ = ui.write(press.text.slice(), .key);
-                return;
-            }
-            const lists = [_][]const core.Shortcut{
-                elements.menu_shortcuts,
-                elements.text_shortcuts,
-                elements.area_shortcuts,
-                elements.control_shortcuts,
-            };
-            for (lists) |list| {
-                if (ui.try_shortcuts(list, stroke, null)) return;
-            }
-            if (stroke.symbol == .tab) {
-                const modifiers = stroke.modifiers;
-                const is_back = std.meta.eql(modifiers, .{ .shift = true });
-                if (is_back or std.meta.eql(modifiers, .{})) return ui.move_focus(is_back);
-            }
-        }
-        if (ui.write(press.text.slice(), .key)) return;
-        // Holding it is one click, or what it runs would run again and again.
-        if (time == .held) return;
-        const stroke = press.stroke orelse return;
-        // As a click on what has the focus. If it writes, these are letters like any other.
-        const space: stdx.Symbol = .of(' ');
-        const is_press = stroke.symbol == .enter or stroke.symbol == space;
-        if (!is_press or !std.meta.eql(stroke.modifiers, .{})) return;
-        if (ui.here().click_focus()) |handler| _ = ui.store.dispatch(handler);
-    }
-
-    fn does_nothing(ui: *const Ui, stroke: stdx.Stroke) bool {
-        for (ui.store.shortcuts) |shortcut| {
-            if (shortcut.then != null or !std.meta.eql(shortcut.stroke, stroke)) continue;
-            if (std.meta.eql(shortcut.action, .nothing)) return true;
-        }
-        return false;
-    }
-
-    /// What an element floats closes when the focus leaves it.
-    fn move_focus(ui: *Ui, is_back: bool) void {
-        const frame = ui.here();
-        // It may have opened after the last frame. A refused one is told, and the focus moves.
-        if (frame.has_changed) _ = ui.lay_out(ui.at);
-        const before = frame.focus.current;
-        frame.move_focus(if (is_back) .backward else .forward);
-        const left = frame.left_floats(before orelse return);
-        for (left.handlers[0..left.count]) |handler| _ = ui.store.dispatch(handler);
-    }
-
-    /// False when nobody answers.
-    fn try_shortcuts(
-        ui: *Ui,
-        list: []const core.Shortcut,
-        stroke: stdx.Stroke,
-        then: ?stdx.Stroke,
-    ) bool {
-        for (list) |shortcut| {
-            if (!std.meta.eql(shortcut.stroke, stroke)) continue;
-            if (!std.meta.eql(shortcut.then, then)) continue;
-            const handler = ui.here().answer(shortcut.action) orelse continue;
-            _ = ui.store.dispatch(handler);
-            return true;
-        }
-        return false;
-    }
-
-    /// False when nobody writes.
-    fn write(ui: *Ui, text: []const u8, by: enum { key, input_method }) bool {
-        if (text.len > 0 and ui.here().takes_whole()) {
-            const typed: core.Typed = switch (by) {
-                .key => .of(text[0..core.Typed.fitting(text)]),
-                .input_method => .by_input_method,
-            };
-            const handler = ui.here().write(typed) orelse return false;
-            _ = ui.store.dispatch_told(handler, text);
-            return true;
-        }
-        var rest = text;
-        while (rest.len > 0) {
-            const size = core.Typed.fitting(rest);
-            const handler = ui.here().write(.of(rest[0..size])) orelse return false;
-            _ = ui.store.dispatch(handler);
-            rest = rest[size..];
-        }
-        return text.len > 0;
     }
 
     /// Whether the press was outside of the views that float, which were told.

@@ -8,6 +8,7 @@ const platform = @import("platform");
 const stdx = @import("stdx");
 const InputEvent = @import("loop.zig").InputEvent;
 const Ui = @import("ui.zig").Ui;
+const answering = @import("answering.zig");
 const WindowIndex = stdx.WindowIndex;
 
 pub const HeldKeys = struct {
@@ -48,24 +49,27 @@ pub const HeldKeys = struct {
                 tell(ui, &entry.*.?, modifiers, .repeat);
             },
             .key_released => |key| keys.let_go(ui, place_of(key), modifiers),
-            .focus_lost, .reset => keys.let_all_go(ui),
             else => {},
         }
     }
 
-    /// Nobody will say when they go up.
+    /// Nobody will say when they go up. None is held any more when the first one is told.
     pub fn let_all_go(keys: *HeldKeys, ui: *Ui) void {
-        for (&keys.entries) |*entry| {
-            const held = entry.* orelse continue;
-            entry.* = null;
-            tell(ui, &held, .{}, .release);
-        }
+        const entries = keys.entries;
+        keys.entries = @splat(null);
+        for (&entries) |*entry| if (entry.*) |*held| tell(ui, held, .{}, .release);
+    }
+
+    pub fn is_holding(keys: *const HeldKeys) bool {
+        for (&keys.entries) |*entry| if (entry.* != null) return true;
+        return false;
     }
 
     fn let_go(keys: *HeldKeys, ui: *Ui, place: u16, modifiers: stdx.Modifiers) void {
         const entry = keys.find(place) orelse return;
-        tell(ui, &entry.*.?, modifiers, .release);
+        const held = entry.*.?;
         entry.* = null;
+        tell(ui, &held, modifiers, .release);
     }
 
     fn find(keys: *HeldKeys, place: u16) ?*?Held {
@@ -81,15 +85,14 @@ pub const HeldKeys = struct {
         modifiers: stdx.Modifiers,
         what: core.Struck.What,
     ) void {
-        // The key may have closed its window.
-        const window = ui.frame_of(held.window);
-        const handler = window.strike(held.id, .{
+        // What a window that closed had is still in its frame.
+        const handler = ui.frame_of(held.window).strike(held.id, .{
             .symbol = held.symbol,
             .place = held.place,
             .modifiers = modifiers,
             .what = what,
         }) orelse return;
-        _ = ui.store.dispatch(handler);
+        answering.run_in(ui, held.window, handler, "");
     }
 
     /// The queue only lets through the numbers that a keyboard has.

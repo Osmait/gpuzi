@@ -22,8 +22,6 @@ pub const AppWindow = struct {
     on_close: ?core.Handler = null,
     /// It closed, and who listens has not heard of it yet.
     is_unheard: bool = false,
-    /// Who hears what was chosen, also when the window closed meanwhile.
-    on_files: ?core.HandlerOf(stdx.FilesAnswer) = null,
 
     /// And how many changes the entities had then.
     last_reading: ?struct { known: core.Reading.Known, change_count: u64 } = null,

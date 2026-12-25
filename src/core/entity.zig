@@ -1394,7 +1394,8 @@ pub const Store = struct {
         const windows = store.windows orelse return;
         if (windows.do_now(windows.context)) return;
         store.window_wish_count -= 1;
-        stdx.log.warn("the icon of a window was asked for after closing the one in use", .{});
+        stdx.log.warn("the icon of a window was asked for after closing the one in use, or " ++
+            "before the app runs", .{});
     }
 
     /// All of them, once, in order.

@@ -544,7 +544,10 @@ test "runtime: an app may name every error, on any system" {
 }
 
 test {
+    _ = @import("answering_test.zig");
+    _ = @import("app_desktop_test.zig");
     _ = @import("app_errors.zig");
+    _ = @import("app_keyboard_test.zig");
     _ = @import("app_ui.zig");
     _ = @import("atspi/answers.zig");
     _ = @import("atspi/field_text.zig");

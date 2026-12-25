@@ -163,7 +163,7 @@ const Case = struct {
     /// As an app does in `main`, before it runs, with `gpuzi.Ui`.
     fn show_tray(case: *Case) !void {
         const listener = case.notes.on(.hear_tray);
-        try case.ui.everywhere.show_tray(&case.ui.sources, shown(true), listener);
+        try case.ui.desktop.everywhere.show_tray(&case.ui.sources, shown(true), listener);
     }
 
     fn expect_notes(case: *const Case, expected: []const u8) !void {
@@ -284,7 +284,7 @@ test "everywhere: a shortcut is heard by its name, with the keys that the deskto
     try case.init();
     defer case.deinit();
     const listener = case.notes.on(.hear_shortcut);
-    try case.ui.everywhere.ask_global_shortcuts(&case.ui.sources, three[0..2], listener);
+    try case.ui.desktop.everywhere.ask_global_shortcuts(&case.ui.sources, three[0..2], listener);
     try case.app.run(case.ui.view(), &.{
         // Nobody can press it before it is there.
         shortcut(1, .pressed, .show, ""),

@@ -44,20 +44,4 @@ pub const Everywhere = struct {
         try desktop.ask_global_shortcuts(asked);
         everywhere.on_shortcuts = listener;
     }
-
-    pub fn hear(
-        everywhere: *const Everywhere,
-        store: *core.Store,
-        news: platform.DesktopNews,
-    ) void {
-        switch (news) {
-            .tray => |tray| if (everywhere.on_tray) |listener| {
-                _ = store.dispatch(listener.with(tray));
-            },
-            .global_shortcut => |said| if (everywhere.on_shortcuts) |listener| {
-                _ = store.dispatch_told(listener.with(said.news), said.keys);
-            },
-            else => unreachable,
-        }
-    }
 };

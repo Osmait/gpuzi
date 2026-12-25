@@ -104,7 +104,7 @@ pub const Ui = struct {
         tray: stdx.Tray,
         handler: core.HandlerOf(stdx.TrayNews),
     ) error{TrayFull}!void {
-        return ui.inner.everywhere.show_tray(&ui.inner.sources, tray, handler);
+        return ui.inner.desktop.everywhere.show_tray(&ui.inner.sources, tray, handler);
     }
 
     /// The shortcuts that the app hears while any other has the focus, from before it runs. A view
@@ -114,7 +114,7 @@ pub const Ui = struct {
         asked: []const stdx.GlobalShortcut,
         handler: core.HandlerOf(stdx.GlobalShortcutNews),
     ) error{ShortcutsFull}!void {
-        return ui.inner.everywhere.ask_global_shortcuts(&ui.inner.sources, asked, handler);
+        return ui.inner.desktop.everywhere.ask_global_shortcuts(&ui.inner.sources, asked, handler);
     }
 
     /// Takes a window off the screen, as `Context.hide_window`. Before the app runs it is how it
