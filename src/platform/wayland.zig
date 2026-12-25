@@ -437,6 +437,7 @@ pub const WaylandWindow = struct {
             .size_min => |size| {
                 // A dialog has the size that it opened with.
                 if (surface.is_fixed) return;
+                surface.size_min = size;
                 toplevel.setMinSize(whole(size.width), whole(size.height));
                 surface.commit_at_rest();
             },
@@ -600,7 +601,7 @@ const WindowSurface = struct {
     size: Size,
     /// The one that it had before it was maximized or took the whole screen.
     size_free: Size = .{ .width = 0, .height = 0 },
-    /// What the app said when it opened. Zero is no limit.
+    /// What the app said last. Zero is no limit.
     size_min: Size = .{ .width = 0, .height = 0 },
     state: stdx.WindowState = .{},
     /// A dialog, which has one size.

@@ -1987,6 +1987,15 @@ test "faults: an app gives its window another size, and lets the clicks through"
         try std.testing.expectEqual([2]u32{ 0, 0 }, compositor.least);
         try std.testing.expectEqual([2]u32{ 0, 0 }, compositor.most);
         try std.testing.expectEqual(80, window.geometry().size.width);
+        // The limit that the app gave last is the one that stays, also when it is none.
+        for ([_]platform.Size{
+            .{ .width = 40, .height = 30 }, .{ .width = 0, .height = 0 },
+        }) |limit| {
+            window.control(.main, .{ .size_min = limit });
+            window.control(.main, .{ .size = size });
+            try std.testing.expectEqual([2]u32{ limit.width, limit.height }, compositor.least);
+            try std.testing.expectEqual([2]u32{ 0, 0 }, compositor.most);
+        }
 
         for ([_]bool{ false, true }) |takes_input| {
             window.control(.main, .{ .takes_input = takes_input });
