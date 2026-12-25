@@ -708,6 +708,8 @@ pub const Builder = struct {
     fn check_list(style: *const layout.Style) void {
         const is_column = style.direction == .column and !style.wrap;
         if (!is_column) @panic("the rows of a list go one below the other");
+        if (style.reverse) @panic("a list cannot have `reverse`: its first row is the one at " ++
+            "the top. `.stays = .at_its_end` is for a chat");
     }
 
     /// With no rows, because nobody could say which ones. Its height goes on, and then the frame is

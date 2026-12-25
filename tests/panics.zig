@@ -20,6 +20,7 @@ pub fn main(init: std.process.Init) !void {
         unlisted_kind,
         unfinished_view,
         drag_without_key,
+        reversed_list,
         change_while_describing,
         endless_telling,
         telling_from_outside,
@@ -67,6 +68,7 @@ pub fn main(init: std.process.Init) !void {
             const source = store.source();
             try source.describe(source.context, view, &builder);
         },
+        .reversed_list => try open_reversed_list(arena),
         .drag_without_key => {
             var store: core.Store = try .init(arena, &.{.of(Dragged, 1)});
             const window: @FieldType(core.Frame, "window") = .{ .width = 10, .height = 10 };
@@ -114,6 +116,12 @@ const Counter = struct {
         counter.state.count += 1;
     }
 };
+
+fn open_reversed_list(arena: std.mem.Allocator) !void {
+    var builder: core.Builder = try .init(arena, .{ .elements = 4 });
+    const style: @FieldType(core.Element, "style") = .{ .reverse = true };
+    _ = try builder.open_rows(.{ .style = style }, .{ .count = 1, .row_height = 1 });
+}
 
 fn tell(arena: std.mem.Allocator, from_a_handler: bool) !void {
     var store: core.Store = try .init(arena, &.{.of(Echo, 1)});

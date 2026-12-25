@@ -72,7 +72,8 @@ pub const AlignContent = enum(u3) {
 pub const Style = struct {
     direction: Direction = .column,
     /// The items go from the end: the first one is the one at the right, or at the bottom. `start`
-    /// is then there too. The keyboard and a screen reader go on in the order of the tree.
+    /// is then there too. The keyboard and a screen reader go on in the order of the tree. Not in
+    /// a list, whose rows are counted from the top: for a chat it has `.stays = .at_its_end`.
     reverse: bool = false,
     width: Length = .auto,
     height: Length = .auto,

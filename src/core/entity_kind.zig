@@ -112,7 +112,7 @@ fn Erase(comptime T: type) type {
         const methods: []const Method = blk: {
             var list: []const Method = &.{};
             for (@typeInfo(T).@"struct".decl_names) |name| {
-                if (!handler.is_handler(T, name)) continue;
+                if (!handler.can_be_told(T, name)) continue;
                 list = list ++ &[_]Method{.{ .function = .of(T, name), .call = Call(name).call }};
             }
             break :blk list;
