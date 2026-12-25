@@ -9,6 +9,7 @@ const std = @import("std");
 const layout = @import("layout");
 const stdx = @import("stdx");
 const element_zig = @import("element.zig");
+const reading_zig = @import("reading.zig");
 const numbers = @import("numbers.zig");
 const text_zig = @import("text");
 const sections_zig = @import("sections.zig");
@@ -87,6 +88,11 @@ pub const Update = struct {
     builder: Builder,
     /// The last one that `Reading.element` gave.
     element_read: element_zig.Element = .{},
+    /// What `Reading` found last.
+    remembered: reading_zig.Remembered = .{},
+    /// How many nodes it went through to find a child or what is chosen, for tests and
+    /// measurements.
+    nodes_walked: u64 = 0,
     items: []Item,
     views: []Described,
     views_count: u32 = 0,
