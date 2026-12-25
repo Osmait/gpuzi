@@ -14,6 +14,10 @@ pub const start_size = 16;
 
 pub const Kind = enum(u8) { call = 1, reply = 2, failure = 3, signal = 4 };
 
+/// Of a call that waits for its answer. Other numbers of a desktop, such as the one of a notice,
+/// do not compile in its place. In a `Head` it is a plain number, as it comes and goes.
+pub const Serial = enum(u32) { _ };
+
 /// Empty is that it does not say it.
 pub const Head = struct {
     kind: Kind,
@@ -32,6 +36,12 @@ pub const Head = struct {
     signature: []const u8 = "",
     /// How many open files go with it.
     files: u32 = 0,
+
+    /// Whether it is the answer to a call. Null for one that waits for none.
+    pub fn answers(head: *const Head, call: ?Serial) bool {
+        const serial = call orelse return false;
+        return head.reply_to == @backingInt(serial);
+    }
 
     fn is_whole(head: *const Head) bool {
         if (head.serial == 0) return false;

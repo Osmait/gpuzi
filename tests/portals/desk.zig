@@ -359,7 +359,7 @@ pub const Desk = struct {
             .member = member,
             .sender = ":1.5",
         });
-        return draft.send() catch unreachable;
+        return @backingInt(draft.send() catch unreachable);
     }
 
     /// Null when nothing came, and empty for an answer without a failure.

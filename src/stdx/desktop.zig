@@ -205,7 +205,8 @@ pub const Notice = struct {
 
 /// What became of a notice.
 pub const NoticeNews = packed struct(u64) {
-    /// The number that showing it returned.
+    /// The number that showing it returned. It has no type of its own, because apps keep it in a
+    /// `u32`.
     ticket: u32,
     what: enum(u8) {
         /// The person pressed the notice itself.

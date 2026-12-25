@@ -11,6 +11,7 @@ const Bus = @import("bus/bus.zig").Bus;
 const KeptPath = @import("bus/kept_path.zig").KeptPath;
 const Head = @import("bus/envelope.zig").Head;
 const Message = @import("bus/envelope.zig").Message;
+const Serial = @import("bus/envelope.zig").Serial;
 const Owner = @import("bus/owner.zig").Owner;
 const Reader = @import("bus/reader.zig").Reader;
 const Writer = @import("bus/writer.zig").Writer;
@@ -85,7 +86,7 @@ pub const Secrets = struct {
     place: [stdx.secret_place_max]u8 = undefined,
     place_size: u16 = 0,
     /// Of the call that waits for its answer.
-    serial: u32 = 0,
+    serial: ?Serial = null,
     /// With whom the secrets are passed. It lasts as long as the connection.
     session: KeptPath = .{},
     found: KeptPath = .{},
@@ -258,7 +259,7 @@ pub const Secrets = struct {
         if (answer != .done or secrets.kind != .find) secrets.room.wipe();
         secrets.answer = answer;
         secrets.state = .answered;
-        secrets.serial = 0;
+        secrets.serial = null;
     }
 
     /// The app heard it.
@@ -280,9 +281,9 @@ pub const Secrets = struct {
     /// Whether the answer was for this.
     pub fn hear(secrets: *Secrets, bus: *Bus, message: *const Message) bool {
         const head = &message.head;
-        if (secrets.serial == 0) return false;
+        if (secrets.serial == null) return false;
         if (head.reply_to != 0) {
-            if (head.reply_to != secrets.serial) return false;
+            if (!head.answers(secrets.serial)) return false;
             secrets.owner.keep(head.sender);
             if (head.kind != .reply and secrets.lacks_collection(head)) {
                 secrets.make_collection(bus) catch secrets.end(.failed);

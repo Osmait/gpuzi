@@ -8,6 +8,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const Bus = @import("bus/bus.zig").Bus;
 const Message = @import("bus/envelope.zig").Message;
+const Serial = @import("bus/envelope.zig").Serial;
 const Reader = @import("bus/reader.zig").Reader;
 const is_path = @import("bus/reader.zig").is_path;
 const PollList = @import("poll_list.zig").PollList;
@@ -31,7 +32,7 @@ pub const Voice = struct {
     is_started: bool = false,
     /// The serial of the question whether somebody reads. It is no part of `way`, because the
     /// desktop may say it by itself before it answers.
-    state_asked: u32 = 0,
+    state_asked: ?Serial = null,
     way: Way = .none,
     /// Something may have arrived since `next` gave the last one, or there is room again.
     has_calls: bool = false,
@@ -45,10 +46,10 @@ pub const Voice = struct {
     const Way = union(enum) {
         none,
         /// The serial of the question where that bus is, which goes to the one of the session.
-        address_asked: u32,
+        address_asked: Serial,
         connected,
         /// The serial of the question that makes the app a part of what is read.
-        embed_asked: u32,
+        embed_asked: Serial,
         embedded,
     };
 
@@ -102,7 +103,7 @@ pub const Voice = struct {
         voice.state_asked = voice.ask_state() catch unreachable;
     }
 
-    fn ask_state(voice: *Voice) error{NotSent}!u32 {
+    fn ask_state(voice: *Voice) error{NotSent}!Serial {
         var draft = voice.session.start(.{
             .kind = .call,
             .destination = starter,
@@ -153,7 +154,7 @@ pub const Voice = struct {
     /// What the bus of the readers says of the app itself.
     fn hear(voice: *Voice, message: *const Message) !void {
         const head = &message.head;
-        if (voice.way != .embed_asked or voice.way.embed_asked != head.reply_to) return;
+        if (voice.way != .embed_asked or !head.answers(voice.way.embed_asked)) return;
         if (head.kind != .reply) return voice.hang_up();
         // Asking again would bring the same answer.
         voice.take_parent(message.body) catch return voice.hang_up();
@@ -198,17 +199,16 @@ pub const Voice = struct {
             return;
         }
         if (head.reply_to == 0) return;
-        const is_address = voice.way == .address_asked and
-            voice.way.address_asked == head.reply_to;
+        const is_address = voice.way == .address_asked and head.answers(voice.way.address_asked);
         if (is_address) voice.way = .none;
         if (head.kind == .failure) {
             // Without an address it may work the next time that a reader starts.
             // Nobody knows whether somebody reads. A place to be read in says that it may be.
-            if (head.reply_to == voice.state_asked and voice.readers != null) try voice.turn(true);
+            if (head.answers(voice.state_asked) and voice.readers != null) try voice.turn(true);
             return;
         }
-        if (head.reply_to == voice.state_asked) {
-            voice.state_asked = 0;
+        if (head.answers(voice.state_asked)) {
+            voice.state_asked = null;
             var held = try body.open(.variant);
             try voice.turn(try held.boolean());
         } else if (is_address) {

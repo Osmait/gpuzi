@@ -292,7 +292,7 @@ pub const BusSystem = struct {
             system.note(.sent_without_room);
             return 0;
         };
-        if (serial != head.serial) return error.WrongSerial;
+        if (@backingInt(serial) != head.serial) return error.WrongSerial;
         const written = bus.out[bus.out_start + kept .. bus.out_end];
         if (!std.mem.eql(u8, written, encoder.room[0..encoder.size])) return error.WroteOtherBytes;
         system.note(.sent);
