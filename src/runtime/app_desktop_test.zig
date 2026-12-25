@@ -219,3 +219,62 @@ test "app desktop: what nobody asked is told in the window with the focus" {
         try expect_equal(expected, case.app.commands[0].window);
     };
 }
+
+const Opened = struct {
+    state: struct { count: u32 = 0, told: [256]u8 = undefined, told_size: u32 = 0 } = .{},
+
+    pub fn take(opened: *Opened, context: *core.Context(Opened)) void {
+        const state = &opened.state;
+        state.count += 1;
+        var writer: std.Io.Writer = .fixed(&state.told);
+        var links = context.told_links();
+        while (links.next()) |given| switch (given) {
+            .file => |path| writer.print("file {s}|", .{path}) catch unreachable,
+            .link => |link| writer.print("link {s}|", .{link}) catch unreachable,
+        };
+        state.told_size = @intCast(writer.end);
+    }
+
+    pub fn describe(_: *const Opened, _: *const core.Context(Opened), b: *core.Builder) !void {
+        try b.leaf(.{});
+    }
+};
+
+test "app desktop: a file to open is its path, and anything else is the link as it was" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Opened, 1)},
+        .limits = .{ .nodes = 4, .keys = 4 },
+        .sources = .{ .desktop = .{ .name = "Opened" }, .is_scripted = true },
+    });
+    defer ui.deinit(allocator);
+    const page = try ui.store.create(Opened, .{});
+    ui.show(page);
+    ui.hear_links(page.on(.take));
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    const many: [platform.links_size_max + 1]u8 = @splat('a');
+    for ([_][2][]const u8{
+        .{ "file:///tmp/my%20notes.txt\x00a:1\x00", "file /tmp/my notes.txt|link a:1|" },
+        .{ "FILE://localhost/a%C3%B1o\x00", "file /a\u{f1}o|" },
+        // The shortest path, and one that has the sign itself.
+        .{ "file:///\x00file:///100%25\x00", "file /|file /100%|" },
+        // Of another computer, badly written, and with a zero that would end it.
+        .{ "file://server/a\x00file:///a%2\x00", "link file://server/a|link file:///a%2|" },
+        .{ "file:///a%00b\x00file://\x00", "link file:///a%00b|link file://|" },
+        // Nobody makes a file of a link with the mark of one.
+        .{ "\x01/etc\x00b:2\x00", "link b:2|" },
+        // Only to see the app, and too many of them, which nobody hears.
+        .{ "", "" },
+        .{ &many, "" },
+    }) |pair| {
+        errdefer std.debug.print("the links were {s}\n", .{pair[0][0..@min(pair[0].len, 80)]});
+        const count = ui.store.read(page).?.state.count;
+        const event: platform.Event = .{ .desktop = .{ .links = pair[0] } };
+        try app.run(ui.view(), &.{.{ .time_ns = 1, .event = event }});
+        const state = &ui.store.read(page).?.state;
+        try expect_equal(count + @intFromBool(pair[0].len < many.len), state.count);
+        if (state.count == count) continue;
+        try std.testing.expectEqualStrings(pair[1], state.told[0..state.told_size]);
+    }
+}

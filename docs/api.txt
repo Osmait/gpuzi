@@ -60,7 +60,7 @@ gpuzi.Context(T): struct, used through its functions
   fn try_copy(*Context(T), []const u8) bool
   fn start_drag(*Context(T), Dragging) bool
   fn told_paths(*const Context(T)) Paths
-  fn told_links(*const Context(T)) Paths
+  fn told_links(*const Context(T)) Links
   fn keep_search(*Context(T), []const u8) bool
   fn ask_search(*Context(T), HandlerOf(PasteAnswer)) void
   fn ask_paste(*Context(T), HandlerOf(PasteAnswer)) void
@@ -1338,6 +1338,15 @@ gpuzi.FilesAnswer: enum
 
 gpuzi.Paths: struct, used through its functions
   fn next(*Paths) ?[]const u8
+
+gpuzi.Link: union
+  file: []const u8
+  link: []const u8
+
+gpuzi.Links: struct
+  rest: []const u8
+  const file_mark
+  fn next(*Links) ?Link
 
 gpuzi.Notice: struct
   title: []const u8

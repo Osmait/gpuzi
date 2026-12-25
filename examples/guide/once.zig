@@ -20,7 +20,10 @@ const Page = struct {
         const state = &page.state;
         // There are none when somebody started the app again only to see it.
         var links = context.told_links();
-        while (links.next()) |link| {
+        while (links.next()) |given| {
+            const link = switch (given) {
+                .file, .link => |text| text,
+            };
             if (link.len > state.link.len) continue;
             @memcpy(state.link[0..link.len], link);
             state.link_size = @intCast(link.len);

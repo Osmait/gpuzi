@@ -126,8 +126,11 @@ const Notes = struct {
 
     pub fn take_links(notes: *Notes, context: *core.Context(Notes)) void {
         var links = context.told_links();
-        while (links.next()) |link| {
+        while (links.next()) |given| {
             notes.state.links += 1;
+            const link = switch (given) {
+                .file, .link => |text| text,
+            };
             @memcpy(notes.state.last[0..link.len], link);
         }
     }

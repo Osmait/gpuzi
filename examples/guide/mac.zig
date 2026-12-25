@@ -49,16 +49,14 @@ const Page = struct {
         page.show(context, paths.next() orelse return);
     }
 
-    /// A link of the app, or a file that was let go over its icon, as `file://`.
+    /// A file that was let go over the icon of the app, or a link of its own.
     pub fn take_links(page: *Page, context: *Context) void {
         var links = context.told_links();
-        while (links.next()) |link| {
-            const written = std.mem.cutPrefix(u8, link, "file://") orelse continue;
-            // A link writes a space as `%20`, and an ñ as `%C3%B1`.
-            var room: [3 * 512]u8 = undefined;
-            if (written.len > room.len) continue;
-            page.show(context, std.Uri.percentDecodeBackwards(&room, written));
-        }
+        while (links.next()) |given| switch (given) {
+            .file => |path| page.show(context, path),
+            // This app declares none.
+            .link => {},
+        };
     }
 
     fn show(page: *Page, context: *Context, path: []const u8) void {

@@ -69,7 +69,10 @@ const Asker = struct {
         state.links_count += 1;
         var links = context.told_links();
         var writer: std.Io.Writer = .fixed(&state.links);
-        while (links.next()) |link| writer.print("{s}|", .{link}) catch unreachable;
+        while (links.next()) |given| switch (given) {
+            .file => |path| writer.print("{s}|", .{path}) catch unreachable,
+            .link => |link| writer.print("{s}|", .{link}) catch unreachable,
+        };
         state.links_size = @intCast(writer.end);
     }
 
@@ -1059,10 +1062,10 @@ fn first_instance(gpa: std.mem.Allocator) !void {
     var case: Case = undefined;
     try case.init(gpa);
     defer case.deinit(gpa);
-    try expect(!try give(&case, &.{"notes://one"}), "it is the first one");
+    try expect(!try give(&case, &.{ "notes://one", "/tmp/a b" }), "it is the first one");
     try case.expect_call("RequestName org.example.Asker");
     try case.hear();
-    try case.expect_links(1, "notes://one|");
+    try case.expect_links(1, "notes://one|/tmp/a b|");
     try expect(case.stage.app.raised == null, "nobody gave a word to raise it");
 
     // Two others before the app hears of the first of them.

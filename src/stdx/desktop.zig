@@ -105,6 +105,31 @@ pub const Paths = struct {
     }
 };
 
+/// Something that the system gave the app to open.
+pub const Link = union(enum) {
+    /// The whole path of a file of this computer.
+    file: []const u8,
+    /// Anything else, as it was written, such as `notes://one`.
+    link: []const u8,
+};
+
+/// What the system gave to open, one after another.
+pub const Links = struct {
+    /// Each one ends with a zero. A path has `file_mark` before it.
+    rest: []const u8,
+
+    /// No link starts with it.
+    pub const file_mark = 1;
+
+    pub fn next(links: *Links) ?Link {
+        const end = std.mem.findScalar(u8, links.rest, 0) orelse return null;
+        defer links.rest = links.rest[end + 1 ..];
+        const one = links.rest[0..end];
+        if (one.len == 0 or one[0] != file_mark) return .{ .link = one };
+        return .{ .file = one[1..] };
+    }
+};
+
 /// Something about the passwords that the desktop keeps for the app.
 pub const SecretAsked = struct {
     kind: Kind,

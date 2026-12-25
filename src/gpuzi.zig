@@ -287,6 +287,8 @@ pub const FilesAsked = core.FilesAsked;
 pub const FilesAnswer = core.FilesAnswer;
 /// The files that came with a call: `Context.told_paths`.
 pub const Paths = core.Paths;
+pub const Link = core.Link;
+pub const Links = core.Links;
 /// What the desktop shows for a while: `Context.show_notice`.
 pub const Notice = core.Notice;
 pub const NoticeNews = core.NoticeNews;

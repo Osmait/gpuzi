@@ -129,7 +129,7 @@ pub const AppDesktop = struct {
                 if (ui.sources.desktop) |*some| if (some.take_token()) |token| {
                     if (ui.opener) |opener| opener.raise(opener.context, .main, token);
                 };
-                return tell(ui, null, desktop.links_listener orelse return false, links);
+                return tell_links(ui, desktop.links_listener orelse return false, links);
             },
             .files => |files| {
                 const listener = &desktop.on_files[files.window.index()];
@@ -165,6 +165,30 @@ pub const AppDesktop = struct {
             else => unreachable,
         }
         store.wake_desktop_readers();
+    }
+
+    /// The system writes a file as a link, with a space as `%20`. The app hears its path.
+    fn tell_links(ui: *Ui, listener: core.Handler, links: []const u8) bool {
+        var room: [platform.links_size_max]u8 = undefined;
+        // A path with its mark is shorter than its link, so what fits as links fits so too.
+        if (links.len > room.len) {
+            stdx.log.warn("{d} bytes of links are too many to open", .{links.len});
+            return false;
+        }
+        var size: usize = 0;
+        var each = std.mem.tokenizeScalar(u8, links, 0);
+        while (each.next()) |link| {
+            if (std.ascii.isControl(link[0])) continue;
+            if (platform.path_of(link, room[size + 1 ..][0 .. link.len - 1])) |path_size| {
+                room[size] = stdx.Links.file_mark;
+                size += 1 + path_size;
+            } else {
+                @memcpy(room[size..][0..link.len], link);
+                room[size + link.len] = 0;
+                size += link.len + 1;
+            }
+        }
+        return tell(ui, null, listener, room[0..size]);
     }
 
     fn hear_secret(

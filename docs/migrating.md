@@ -4,7 +4,12 @@ Each version that breaks something has its part here [R7]. Compile, and look for
 
 ## From 0.7.0 to 0.8.0
 
-Everything that 0.7.0 had is there with the same name, except `Menu.state.child_at`. What an app may notice:
+Everything that 0.7.0 had is there with the same name, except `Menu.state.child_at`. What an app has to change:
+
+- `context.told_links()` gives a `Link` each time, and not the bytes of one: `.file` has the whole path, ready to
+  use, and `.link` anything else as it was written. Take away what the app did with `file://` and with `%20`.
+
+What an app may notice:
 
 - `Ui.shortcuts` is in the store now. It was never for apps: they have `ui.set_shortcuts` and
   `context.set_shortcuts` ([ADR 0123](adr/0123-shortcuts-that-a-person-writes.md)).

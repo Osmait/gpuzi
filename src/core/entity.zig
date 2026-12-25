@@ -377,10 +377,8 @@ pub fn Context(comptime T: type) type {
         }
 
         /// The links and the files that the system gave to open, in the function of
-        /// `Ui.hear_links`. A file is a link that starts with `file://`, and what comes after it
-        /// is not its path yet: a link writes some bytes as `%XX`, such as a space as `%20` and an
-        /// ñ as `%C3%B1`. `std.Uri.percentDecodeBackwards` undoes it.
-        pub fn told_links(context: *const Self) stdx.Paths {
+        /// `Ui.hear_links`. They are gone when it returns.
+        pub fn told_links(context: *const Self) stdx.Links {
             return .{ .rest = context.inner.told };
         }
 

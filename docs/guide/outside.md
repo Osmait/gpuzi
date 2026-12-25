@@ -430,22 +430,19 @@ fn start(ui: *gpuzi.Ui) !void {
 Which links are its own is said where it is packed: see [packing.md](packing.md). On Linux they come with the
 arguments, and [one process](#only-one-process) gives them to the same handler.
 
-A file is a link too, which starts with `file://` and has some bytes written as `%XX`: `my notes.txt` is
-`file:///Users/ana/my%20notes.txt`. Undo that before you use it as a path. What `told_paths` gives, after a dialog
-or a drop, is a path already.
+Each one is a file, with its whole path, or a link as it was written. A file of another computer is a link too, such
+as `file://server/notes.txt`.
 
 <!-- from examples/guide/mac.zig -->
 ```zig
-    /// A link of the app, or a file that was let go over its icon, as `file://`.
+    /// A file that was let go over the icon of the app, or a link of its own.
     pub fn take_links(page: *Page, context: *Context) void {
         var links = context.told_links();
-        while (links.next()) |link| {
-            const written = std.mem.cutPrefix(u8, link, "file://") orelse continue;
-            // A link writes a space as `%20`, and an ñ as `%C3%B1`.
-            var room: [3 * 512]u8 = undefined;
-            if (written.len > room.len) continue;
-            page.show(context, std.Uri.percentDecodeBackwards(&room, written));
-        }
+        while (links.next()) |given| switch (given) {
+            .file => |path| page.show(context, path),
+            // This app declares none.
+            .link => {},
+        };
     }
 ```
 
@@ -485,7 +482,7 @@ same process, `give_to_first` is the first thing after `Ui.init`:
 
 When another process of the app is there it gets the arguments, its first window comes to the front, and this one
 ends. Otherwise this is the first one, and `Ui.hear_links` tells it its own arguments and later those of the others.
-A path arrives as a `file://` link. There are no links when somebody started the app again only to see it.
+A path arrives as a file. There are no links when somebody started the app again only to see it.
 
 - `id` in `sources.desktop` is the name by which they find each other: the one of the `.desktop` file, with a dot in
   it, as `org.example.notes`.
