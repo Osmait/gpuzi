@@ -333,13 +333,14 @@ pub const Renderer = struct {
         renderer.end(frame);
     }
 
-    fn end(_: *Renderer, frame: *FrameResources) void {
+    fn end(renderer: *Renderer, frame: *FrameResources) void {
         const start = send(f64, frame.command, "GPUStartTime", .{});
         const stop = send(f64, frame.command, "GPUEndTime", .{});
         frame.duration_ns = @intFromFloat(@max(0, stop - start) * std.time.ns_per_s);
         objc.release(frame.command);
         frame.command = null;
         release_held(&frame.held);
+        if (renderer.videos) |*videos| videos.forget_unused();
     }
 
     /// How long the graphics card took for the last frame of a slot that finished.

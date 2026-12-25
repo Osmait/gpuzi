@@ -15,6 +15,7 @@ extern fn CVPixelBufferLockBaseAddress(Id, u64) callconv(.c) i32;
 extern fn CVPixelBufferUnlockBaseAddress(Id, u64) callconv(.c) i32;
 extern fn CVPixelBufferGetBaseAddressOfPlane(Id, usize) callconv(.c) [*]u8;
 extern fn CVPixelBufferGetBytesPerRowOfPlane(Id, usize) callconv(.c) usize;
+extern fn CVPixelBufferGetIOSurface(Id) callconv(.c) Id;
 extern const kCVPixelBufferIOSurfacePropertiesKey: Id;
 
 const side = 16;
@@ -30,6 +31,14 @@ fn create(kind: u32, attributes: Id) !*anyopaque {
         return error.NoPixelBuffer;
     }
     return @ptrCast(made.?);
+}
+
+/// What a buffer needs for the graphics card to read it where it is.
+fn with_surface() Id {
+    const nothing = send(Id, objc.class("NSDictionary"), "dictionary", .{});
+    return send(Id, objc.class("NSDictionary"), "dictionaryWithObject:forKey:", .{
+        nothing, kCVPixelBufferIOSurfacePropertiesKey,
+    });
 }
 
 fn fill(given: *anyopaque, planes: []const []const u8) void {
@@ -93,10 +102,7 @@ test "metal: a frame of the system looks as the same one that is copied" {
     defer stage.offscreen.deinit(allocator);
     defer stage.content.deinit(allocator);
 
-    const nothing = send(Id, objc.class("NSDictionary"), "dictionary", .{});
-    const attributes = send(Id, objc.class("NSDictionary"), "dictionaryWithObject:forKey:", .{
-        nothing, kCVPixelBufferIOSurfacePropertiesKey,
-    });
+    const attributes = with_surface();
     var light: [side * side]u8 = undefined;
     for (&light, 0..) |*each, index| each.* = @intCast(index % 251);
     var colors: [side * side / 2]u8 = undefined;
@@ -140,4 +146,84 @@ test "metal: a frame of the system looks as the same one that is copied" {
         });
         try std.testing.expectError(error.Unsupported, refused);
     }
+}
+
+/// The memory of a buffer, by the number that it has in the system.
+const Surfaces = struct {
+    find: *const fn (u32) callconv(.c) Id,
+    number_of: *const fn (Id) callconv(.c) u32,
+
+    /// CoreVideo brings the library that knows them.
+    fn init() !Surfaces {
+        const everywhere: ?*anyopaque = @ptrFromInt(@as(usize, @bitCast(@as(isize, -2))));
+        const find = std.c.dlsym(everywhere, "IOSurfaceLookup") orelse return error.NoSurfaces;
+        const number_of = std.c.dlsym(everywhere, "IOSurfaceGetID") orelse
+            return error.NoSurfaces;
+        return .{
+            .find = @ptrCast(@alignCast(find)),
+            .number_of = @ptrCast(@alignCast(number_of)),
+        };
+    }
+
+    /// How many of them somebody still has. The system gives the number of one that is gone to
+    /// another one, so the same number may be there twice.
+    fn count(surfaces: Surfaces, numbers: []const u32) u32 {
+        var result: u32 = 0;
+        for (numbers, 0..) |number, index| {
+            if (std.mem.indexOfScalar(u32, numbers[0..index], number) != null) continue;
+            const surface = surfaces.find(number);
+            result += @intFromBool(surface != null);
+            objc.release(surface);
+        }
+        return result;
+    }
+};
+
+test "metal: the frames of a video are given back while it plays, and all of them after it" {
+    const allocator = std.testing.allocator;
+    var device: Device = undefined;
+    device.init(.{ .loader = &nobody }) catch |failure| switch (failure) {
+        error.MetalMissing => return error.SkipZigTest,
+        else => return failure,
+    };
+    defer device.deinit();
+    const surfaces: Surfaces = try .init();
+    var stage: Stage = .{
+        .offscreen = try .init(allocator, &device, .{
+            .size = .{ .width = side, .height = side },
+            .primitives_max = 1,
+            .glyphs = .smallest,
+        }),
+        .content = try .init(allocator, 1),
+    };
+    defer stage.offscreen.deinit(allocator);
+    defer stage.content.deinit(allocator);
+    var videos: Videos = try .init(allocator, .{
+        .{ .width_max = side, .height_max = side, .kind = .pixels }, null, null, null,
+    });
+    defer videos.deinit(allocator);
+    var numbers: [20]u32 = undefined;
+    var seen: [side * side * 4]u8 = undefined;
+    for (&numbers, 1..) |*number, count| {
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        const kind: u32 = if (count % 2 == 0) full_range else packed_kind;
+        const buffer = try create(kind, with_surface());
+        defer objc.release(@ptrCast(buffer));
+        number.* = surfaces.number_of(CVPixelBufferGetIOSurface(@ptrCast(buffer)));
+        try videos.show(0, .{ .width = 0, .height = 0, .what = .{ .mac_buffer = buffer } });
+        try stage.draw(&videos, &seen);
+        // The one that is shown, and the one that was before.
+        try std.testing.expect(surfaces.count(numbers[0..count]) <= 2);
+    }
+    try std.testing.expect(surfaces.count(&numbers) >= 1);
+    try videos.show(0, null);
+    // The window goes on without it.
+    for (0..2) |_| {
+        const slot = stage.offscreen.start();
+        const black: scene.Color = .{ .red = 0, .green = 0, .blue = 0 };
+        try stage.offscreen.submit(slot, black, &.{});
+        _ = try stage.offscreen.wait(slot);
+    }
+    try std.testing.expectEqual(0, surfaces.count(&numbers));
 }
