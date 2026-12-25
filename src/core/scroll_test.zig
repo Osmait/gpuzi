@@ -1348,3 +1348,90 @@ test "scroll: in a list with padding, some row touches the top of the box from a
         }
     }
 }
+
+/// Columns side by side, each one a view with a list of 6 rows of 25 in a box of 100, that says
+/// where its list is.
+const Board = struct {
+    frame: Frame,
+    said: [count]?RowPlace = @splat(null),
+
+    const count = 12;
+
+    fn column(index: u32) stdx.Handle {
+        return .{ .index = 1 + index, .generation = 1 };
+    }
+
+    fn describe(
+        context: *anyopaque,
+        described: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const board: *Board = @ptrCast(@alignCast(context));
+        if (described.index == 0) {
+            try builder.open(.{ .style = .{ .direction = .row } });
+            for (0..count) |index| try builder.leaf(.{
+                .style = .{ .width = .{ .points = 10 } },
+                .view = column(@intCast(index)),
+            });
+            return builder.close();
+        }
+        const id: ElementId = .{ .view = described, .key = list_key };
+        board.said[described.index - 1] = board.frame.tell_place(id);
+        // It never comes, and nobody waits for it for ever.
+        try expect_nothing(board.frame.tell_place(.{ .view = described, .key = 99 }));
+        const rows = try builder.open_rows(.{
+            .key = list_key,
+            .style = .{ .height = .{ .points = 100 } },
+            .scroll = &.{},
+        }, .{ .count = 6, .row_height = 25 });
+        for (rows.first..rows.end) |row| try builder.leaf(.{
+            .key = 1 + row,
+            .style = .{ .height = .{ .points = 25 } },
+            .fill = color_of(@intCast(row)),
+        });
+        builder.close();
+    }
+
+    fn expect_nothing(place: ?RowPlace) error{DescriptionFull}!void {
+        if (place != null) return error.DescriptionFull;
+    }
+
+    fn show(board: *Board) !void {
+        for (0..3) |_| switch (board.frame.build(.{ .context = board, .describe = &describe })) {
+            .prepared => |number| {
+                board.frame.submit(number);
+                _ = board.frame.present(number);
+            },
+            .nothing => return,
+            .refused => return error.Refused,
+        };
+        return error.NeverRests;
+    }
+};
+
+test "scroll: each view of a window with many lists knows the place of its own" {
+    var board: Board = .{ .frame = try .init(std.testing.allocator, .{
+        .nodes = 128,
+        .views = 1 + Board.count,
+        .entities = 1 + Board.count,
+        .descriptions = 128,
+        .text_size = 0,
+        .texts = 1,
+        .glyphs = 16,
+        .keys = 1,
+        .scrolls = 2 * Board.count,
+        .blocks = 64,
+        .primitives = 128,
+        .hit_areas = 128,
+    }, .{ .width = 10 * Board.count, .height = 100 }) };
+    defer board.frame.deinit(std.testing.allocator);
+    board.frame.set_root(view);
+    try board.show();
+    for (board.said) |said| try expect_equal(false, said.?.is_at_end);
+    for (0..Board.count) |index| {
+        const x: f32 = @floatFromInt(10 * index + 5);
+        board.frame.scroll(x, 50, .{ .y = 1_000 });
+        try board.show();
+        try expect(board.said[index].?.is_at_end);
+    }
+}

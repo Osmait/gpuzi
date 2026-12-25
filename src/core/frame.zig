@@ -361,7 +361,8 @@ pub const Frame = struct {
     /// It has the focus because somebody asked, and the next layout brings it to where it is seen.
     focus_to_show: ?ElementId = null,
     /// Lists that a view asked the place of when they had none.
-    placeless: Reveals = .{},
+    placeless: []ElementId,
+    placeless_count: u32 = 0,
     /// The app or the window changed something since the last layout. A list that is at another
     /// place then is not there because of what its view said of the one before.
     is_moved_from_outside: bool = false,
@@ -400,6 +401,9 @@ pub const Frame = struct {
         // One inside the other, so there is at most one for each depth.
         const lit = try allocator.alloc(stdx.Handle, limits.view_depth);
         errdefer allocator.free(lit);
+        // Each list that may come has room, so none of those that wait for one is forgotten.
+        const placeless = try allocator.alloc(ElementId, limits.scrolls);
+        errdefer allocator.free(placeless);
         const areas = try allocator.alloc(HitArea, lists_count * limits.hit_areas);
         errdefer allocator.free(areas);
         const stops = try allocator.alloc(Stop, lists_count * limits.keys);
@@ -428,6 +432,7 @@ pub const Frame = struct {
             .shots = shots,
             .repaints = repaints,
             .lit = lit,
+            .placeless = placeless,
             .window = window,
         };
     }
@@ -442,6 +447,7 @@ pub const Frame = struct {
         allocator.free(frame.stops_all);
         allocator.free(frame.repaints);
         allocator.free(frame.lit);
+        allocator.free(frame.placeless);
         frame.* = undefined;
     }
 
@@ -679,6 +685,8 @@ pub const Frame = struct {
         frame.has_scrolled = false;
         const focus_to_show = frame.focus_to_show;
         frame.focus_to_show = null;
+        const placeless = frame.placeless[0..frame.placeless_count];
+        frame.placeless_count = 0;
         const is_from_outside = frame.is_moved_from_outside;
         frame.is_moved_from_outside = false;
         if (tree.scrolls.used_count == 0) return;
@@ -725,8 +733,8 @@ pub const Frame = struct {
             }
         }
         if (focus_to_show) |id| frame.show_focus(id);
-        for (frame.placeless.take().items()) |wish| {
-            if (frame.row_place(wish.list) != null) frame.mark_again(wish.list.view);
+        for (placeless) |list| {
+            if (frame.row_place(list) != null) frame.mark_again(list.view);
         }
         for (frame.reveals.take().items()) |wish| {
             if (wish.is_whole) {
@@ -1521,11 +1529,21 @@ pub const Frame = struct {
     /// As `row_place`, for a view that says something of it.
     pub fn tell_place(frame: *Frame, id: ElementId) ?RowPlace {
         const place = frame.row_place(id) orelse {
-            frame.placeless.add(.{ .list = id });
+            frame.wait_for_place(id);
             return null;
         };
         frame.tree.scrolls.find(id).?.tell_place(place);
         return place;
+    }
+
+    fn wait_for_place(frame: *Frame, id: ElementId) void {
+        for (frame.placeless[0..frame.placeless_count]) |other| {
+            if (std.meta.eql(other, id)) return;
+        }
+        // Only somebody who asks for lists that never come gets here.
+        if (frame.placeless_count == frame.placeless.len) return;
+        frame.placeless[frame.placeless_count] = id;
+        frame.placeless_count += 1;
     }
 
     /// Which row of a list is the first one that is seen.
