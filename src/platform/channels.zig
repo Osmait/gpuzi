@@ -26,7 +26,8 @@ pub const Channels = struct {
     const Link = struct {
         buffer: LineBuffer,
         socket: ?std.c.fd_t = null,
-        /// In the list of the wait that goes on. Null when there is no room to read into.
+        /// Of `socket` in the list of the wait that goes on. Null when there is no room to read
+        /// into, and once that socket is closed.
         place: ?PollList.Place = null,
         /// From `open` until the app hears that it is closed.
         is_open: bool = false,
@@ -217,6 +218,8 @@ pub const Channels = struct {
         const socket = link.socket orelse return;
         _ = std.c.close(socket);
         link.socket = null;
+        // A Mac may run a turn of the app inside of its wait, whose list still has this one.
+        link.place = null;
     }
 
     /// Null when nobody listens there, or when the path is too long for the system.
@@ -401,4 +404,41 @@ test "channels: a pair gives the app the other end, for a thread of its own to t
     }
     try std.testing.expectEqual(.closed, desk.next().?.what);
     try std.testing.expect(!desk.channels.is_open(.of(0)));
+}
+
+test "channels: one that closes while the wait goes on, as on a Mac, is not read after it" {
+    var desk: Desk = try .init();
+    defer desk.deinit();
+    const first = desk.channels.open_pair(.of(0), .lines) orelse return error.NoPair;
+    try std.testing.expect(first.send("old\n"));
+    var list: PollList = .{};
+    desk.channels.prepare_wait(&list, &desk.queue);
+    // What a turn of the app inside of the wait may do.
+    desk.channels.close(.of(0));
+    list.wait(0);
+    desk.channels.after_wait(&list, &desk.queue);
+    try std.testing.expectEqual(.closed, desk.next().?.what);
+    first.close();
+}
+
+test "channels: one that is opened again while the wait goes on starts with the next one" {
+    var desk: Desk = try .init();
+    defer desk.deinit();
+    const first = desk.channels.open_pair(.of(0), .lines) orelse return error.NoPair;
+    defer first.close();
+    var list: PollList = .{};
+    desk.channels.prepare_wait(&list, &desk.queue);
+    desk.channels.close(.of(0));
+    desk.channels.tell(0, &desk.queue);
+    const ended = desk.queue.pop().?.event.message;
+    try std.testing.expectEqual(.closed, ended.what);
+    try std.testing.expect(desk.channels.hear(ended));
+    const second = desk.channels.open_pair(.of(0), .lines) orelse return error.NoPair;
+    defer second.close();
+    try std.testing.expect(second.send("new\n"));
+    // The list asks about the first one, whose number the system may have given to the second.
+    list.wait(0);
+    desk.channels.after_wait(&list, &desk.queue);
+    try std.testing.expectEqual(null, desk.queue.pop());
+    try std.testing.expectEqualStrings("new", desk.next().?.bytes);
 }
