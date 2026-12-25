@@ -7,6 +7,7 @@ const gpu = @import("gpu");
 const platform = @import("platform");
 const scene = @import("scene");
 const text = @import("text");
+const Drawings = @import("drawings.zig").Drawings;
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
 const expect = std.testing.expect;
@@ -115,6 +116,20 @@ test "text: a letter with stripes has three columns for each pixel, and stands i
     }
     try expect(@abs(letters[0].bounds[0] - plain.bounds[0]) <= 1);
     try expect(@abs(letters[0].bounds[2] - plain.bounds[2]) <= 2);
+}
+
+test "text: letters that do not change have stripes only while their window is solid" {
+    var case: Case = try .init(120);
+    defer case.deinit();
+    try case.run(&quiet);
+    for ([_]bool{ true, false }) |is_striped| {
+        // As the target does when the desktop is seen behind the window, or not any more.
+        case.app.target.glyphs.is_striped = is_striped;
+        try case.run(&(click(5, 10) ++ quiet));
+        const wanted: scene.Kind = if (is_striped) .striped_letter else .letter;
+        try expect_equal(2, case.app.shown().len);
+        for (case.app.shown()) |shape| try expect_equal(wanted, shape.kind);
+    }
 }
 
 test "text: a click changes one letter, and only that one is drawn again" {
@@ -443,4 +458,264 @@ test "text: the end of a list and its start are not worked out again when they c
     try expect_equal(asked[0], asked[1]);
     try expect_equal(asked[0], asked[2]);
     try expect_equal(shown[0], shown[2]);
+}
+
+/// More letters than its atlas has room for, each one in four sizes, and a box that changes.
+const Crowd = struct {
+    const Context = core.Context(Crowd);
+
+    state: struct { shade: u8 = 0, is_short: bool = false } = .{},
+
+    pub fn describe(crowd: *const Crowd, _: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .width = .{ .points = 700 } } });
+        for ([_]f32{ 14, 17, 20, 23 }) |size| {
+            const all = "abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ .,:;'|il aa bb cc";
+            try builder.leaf(.{ .text = .{
+                .bytes = if (crowd.state.is_short) all[0..12] else all,
+                .style = .{ .size = size },
+            } });
+        }
+        try builder.leaf(.{
+            .style = .{ .width = .{ .points = 9 }, .height = .{ .points = 9 } },
+            .fill = .{ .red = crowd.state.shade, .green = 0, .blue = 0 },
+        });
+        builder.close();
+    }
+};
+
+const CrowdCase = struct {
+    ui: Ui,
+    app: HeadlessApp,
+    crowd: core.Entity(Crowd),
+
+    fn init(letters_side: u32) !CrowdCase {
+        const allocator = std.testing.allocator;
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Crowd, 1)},
+            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        });
+        errdefer ui.deinit(allocator);
+        const crowd = try ui.store.create(Crowd, .{});
+        ui.show(crowd);
+        const size: platform.Size = .{ .width = 800, .height = 300 };
+        var app: HeadlessApp = try .init(allocator, .{ .size = size, .primitives_max = 512 });
+        errdefer app.deinit(allocator);
+        app.target.deinit(allocator);
+        const pixels: gpu.Size = .{ .width = 800, .height = 300 };
+        app.target = try .init(allocator, pixels, 512, .{
+            .letters_side = letters_side,
+            .pictures_side = 8,
+            .pictures_max = 1,
+        });
+        return .{ .ui = ui, .app = app, .crowd = crowd };
+    }
+
+    fn deinit(case: *CrowdCase) void {
+        case.app.deinit(std.testing.allocator);
+        case.ui.deinit(std.testing.allocator);
+    }
+
+    fn change(case: *CrowdCase, is_short: bool) !void {
+        {
+            var lease = case.ui.store.lease(case.crowd).?;
+            defer lease.release();
+            lease.value.state.shade +%= 1;
+            lease.value.state.is_short = is_short;
+            lease.context.notify();
+        }
+        try case.app.run(case.ui.view(), &@as([12]platform.Moment, @splat(.{ .time_ns = 1 })));
+    }
+
+    fn drawn_count(case: *const CrowdCase) u64 {
+        return case.ui.windows[0].kept_ink.letter_sizes.drawn_count;
+    }
+};
+
+test "text: letters without room are told once, and are not drawn again in each frame" {
+    var whole: CrowdCase = try .init(1_024);
+    defer whole.deinit();
+    try whole.change(false);
+    try expect(!whole.ui.windows[0].now.was_letters_full);
+    var case: CrowdCase = try .init(128);
+    defer case.deinit();
+    // The same without knowing what had no room. It draws all of them to see the same.
+    var other: CrowdCase = try .init(128);
+    defer other.deinit();
+    for (0..4) |_| {
+        try case.change(false);
+        other.ui.windows[0].kept_ink.letter_sizes.is_empty = true;
+        try other.change(false);
+    }
+    try expect(case.ui.windows[0].now.was_letters_full);
+    const all_count = whole.app.shown().len;
+    const shown_count = case.app.shown().len;
+    try expect(shown_count < all_count);
+    const before = [_]u64{ case.drawn_count(), other.drawn_count() };
+    const frames_before = case.app.frame_count;
+    try case.change(false);
+    other.ui.windows[0].kept_ink.letter_sizes.is_empty = true;
+    try other.change(false);
+    // It rests, and only the first letter of each size is drawn to know that there is no room.
+    try expect_equal(frames_before + 1, case.app.frame_count);
+    const missing_count = all_count - shown_count;
+    try expect((case.drawn_count() - before[0]) * 8 < missing_count);
+    try expect(other.drawn_count() - before[1] > missing_count);
+    const shown = std.mem.sliceAsBytes(case.app.shown());
+    try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(other.app.shown()), shown);
+    // Once there is room, each one has its own again.
+    try whole.change(true);
+    try case.change(true);
+    try expect_equal(whole.app.shown().len, case.app.shown().len);
+    for (whole.app.shown(), case.app.shown()) |one, same| try expect_equal(one.bounds, same.bounds);
+}
+
+test "text: a letter without room is seen with the pixels of another part of a pixel" {
+    var whole: CrowdCase = try .init(1_024);
+    defer whole.deinit();
+    try whole.change(false);
+    var case: CrowdCase = try .init(128);
+    defer case.deinit();
+    for (0..4) |_| try case.change(false);
+    const all = whole.app.shown();
+    var borrowed_count: u32 = 0;
+    var next: u32 = 0;
+    for (case.app.shown()) |shown| {
+        // Those between this one and the last one are missing.
+        while (@abs(all[next].bounds[0] - shown.bounds[0]) > 1 or
+            all[next].bounds[1] != shown.bounds[1]) next += 1;
+        borrowed_count += @intFromBool(!std.meta.eql(all[next].bounds, shown.bounds));
+        next += 1;
+    }
+    try expect(borrowed_count > 0);
+}
+
+/// One text of any size.
+const Title = struct {
+    const Context = core.Context(Title);
+
+    state: struct { words: Words, size: f32, shade: u8 = 0 },
+
+    const Words = enum {
+        two,
+        /// A single letter that is wider than it is tall.
+        wide,
+        wide_and_small,
+        small,
+
+        fn bytes(words: Words) []const u8 {
+            return switch (words) {
+                .two => "nW",
+                .wide => "\u{1c4}",
+                .wide_and_small => "\u{1c4}n",
+                .small => "n",
+            };
+        }
+    };
+
+    pub fn describe(title: *const Title, _: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .fill = .{ .red = title.state.shade, .green = 0, .blue = 0 } });
+        try builder.leaf(.{ .text = .{
+            .bytes = title.state.words.bytes(),
+            .style = .{ .size = title.state.size, .wraps = false },
+        } });
+        builder.close();
+    }
+};
+
+const TitleCase = struct {
+    ui: Ui,
+    app: HeadlessApp,
+    title: core.Entity(Title),
+
+    fn init(
+        words: Title.Words,
+        size: f32,
+        is_striped: bool,
+        drawings: Drawings.Limits,
+    ) !TitleCase {
+        const allocator = std.testing.allocator;
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Title, 1)},
+            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+            .drawings = drawings,
+        });
+        errdefer ui.deinit(allocator);
+        const title = try ui.store.create(Title, .{ .state = .{ .words = words, .size = size } });
+        ui.show(title);
+        var app: HeadlessApp = try .init(allocator, .{
+            .size = .{ .width = 1_800, .height = 900 },
+            .primitives_max = 8_192,
+        });
+        app.target.glyphs.is_striped = is_striped;
+        return .{ .ui = ui, .app = app, .title = title };
+    }
+
+    fn deinit(case: *TitleCase) void {
+        case.app.deinit(std.testing.allocator);
+        case.ui.deinit(std.testing.allocator);
+    }
+
+    /// Until it rests, and then once more. Returns how many letters were drawn for the last frame.
+    fn run(case: *TitleCase) !u64 {
+        try case.app.run(case.ui.view(), &(quiet ++ quiet ++ quiet));
+        const sizes = &case.ui.windows[0].kept_ink.letter_sizes;
+        const before = sizes.drawn_count;
+        {
+            var lease = case.ui.store.lease(case.title).?;
+            defer lease.release();
+            lease.value.state.shade +%= 1;
+            lease.context.notify();
+        }
+        try case.app.run(case.ui.view(), &quiet);
+        return sizes.drawn_count - before;
+    }
+
+    /// From the left of the first letter to the right of the last one, and from top to bottom.
+    fn reach(case: *const TitleCase) [2]f32 {
+        const all = case.app.shown()[1..];
+        var box: scene.Clip = .from(rect_of(all[0]));
+        for (all[1..]) |shape| {
+            const bounds = rect_of(shape);
+            box.left = @min(box.left, bounds.x);
+            box.top = @min(box.top, bounds.y);
+            box.right = @max(box.right, bounds.x + bounds.width);
+            box.bottom = @max(box.bottom, bounds.y + bounds.height);
+        }
+        return .{ box.right - box.left, box.bottom - box.top };
+    }
+};
+
+test "text: a letter that is too large for a frame is painted as a drawing, with stripes or not" {
+    for ([_]Title.Words{ .two, .wide }) |words| for ([_]bool{ false, true }) |is_striped| {
+        var small: TitleCase = try .init(words, 100, is_striped, .{});
+        defer small.deinit();
+        _ = try small.run();
+        for ([_]f32{ 200, 340, 400, 490, 512 }) |size| {
+            var case: TitleCase = try .init(words, size, is_striped, .{});
+            defer case.deinit();
+            // Nobody draws a letter in each frame to know that it is too large.
+            try expect_equal(0, try case.run());
+            for (small.reach(), case.reach()) |one, other| {
+                // The edges are in whole pixels, and the rows of a strip go in fours.
+                try std.testing.expectApproxEqAbs(one * size / 100, other, size / 50 + 5);
+            }
+            try expect(!case.ui.windows[0].now.was_letter_left_out);
+        }
+    };
+}
+
+test "text: a letter that cannot be shown in any way is told" {
+    // Too few for the outline of any letter.
+    var few: Drawings.Limits = .smallest;
+    few.raster.strips_max = 8;
+    var case: TitleCase = try .init(.wide_and_small, 512, false, few);
+    defer case.deinit();
+    try expect_equal(0, try case.run());
+    // The box, and the letter that a frame brings.
+    try expect_equal(2, case.app.shown().len);
+    try expect(case.ui.windows[0].now.was_letter_left_out);
+    var other: TitleCase = try .init(.small, 512, false, few);
+    defer other.deinit();
+    _ = try other.run();
+    try expect(!other.ui.windows[0].now.was_letter_left_out);
 }

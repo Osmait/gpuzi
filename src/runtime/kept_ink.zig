@@ -8,6 +8,7 @@ const std = @import("std");
 const gpu = @import("gpu");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const LetterSizes = @import("letter_sizes.zig").LetterSizes;
 const WholeImages = @import("whole_images.zig").WholeImages;
 const assert = stdx.assert;
 
@@ -20,7 +21,10 @@ pub const Found = union(enum) {
     /// There was no room for it in this frame.
     missing,
     letter: Letter,
-    /// An emoji that goes in several pieces. `large_glyph` paints it.
+    /// The same letter for another part of a pixel, until there is room for its own.
+    borrowed: scene.Glyph,
+    /// An emoji that goes in several pieces, or a letter that is painted as a drawing. It is what
+    /// `large_glyph` paints.
     large,
 };
 
@@ -46,6 +50,8 @@ pub const KeptInk = struct {
     states: []State,
     /// It outlives `forget`: what it says is good at any scale.
     whole_images: WholeImages,
+    /// The same.
+    letter_sizes: LetterSizes,
     /// Zero when nothing is known.
     count: u32 = 0,
     /// The first shape that is after the free places.
@@ -53,6 +59,8 @@ pub const KeptInk = struct {
     scale: f32 = 0,
     /// Whose letters `uses` are. A window that opens again has others.
     glyphs_id: u64 = 0,
+    /// Whether those letters have stripes.
+    is_striped: bool = false,
     /// `start` saw that the first ones and the last ones did not change.
     head: u32 = 0,
     tail_first: u32 = 0,
@@ -70,16 +78,20 @@ pub const KeptInk = struct {
         errdefer allocator.free(uses);
         var whole_images: WholeImages = try .init(allocator, capacity);
         errdefer whole_images.deinit(allocator);
+        var letter_sizes: LetterSizes = try .init(allocator, capacity);
+        errdefer letter_sizes.deinit(allocator);
         return .{
             .sources = sources,
             .painted = painted,
             .uses = uses,
             .states = try allocator.alloc(State, capacity),
             .whole_images = whole_images,
+            .letter_sizes = letter_sizes,
         };
     }
 
     pub fn deinit(kept: *KeptInk, allocator: std.mem.Allocator) void {
+        kept.letter_sizes.deinit(allocator);
         kept.whole_images.deinit(allocator);
         allocator.free(kept.states);
         allocator.free(kept.uses);
@@ -111,6 +123,9 @@ pub const KeptInk = struct {
         kept.scale = scale;
         if (kept.glyphs_id != glyphs.id) kept.forget();
         kept.glyphs_id = glyphs.id;
+        // Its letters are others when what is behind the window is seen, or not any more.
+        if (kept.is_striped != glyphs.is_striped) kept.forget();
+        kept.is_striped = glyphs.is_striped;
         const new: u32 = @intCast(source.len);
         const old = kept.count;
         const most = @min(old, new);
@@ -192,6 +207,10 @@ pub const KeptInk = struct {
             .named_glyph => switch (painter.glyph(primitive.*)) {
                 .missing => return,
                 .nothing => .nothing,
+                .borrowed => |glyph| {
+                    const clip = scene.clip_in_pixels(primitive.clip, kept.scale);
+                    return target.add_glyph_in(glyph, clip);
+                },
                 .large => return kept.paint_many(painter, primitive, number, target),
                 .letter => |letter| found: {
                     kept.uses[index] = letter.use;

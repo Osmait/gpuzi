@@ -149,8 +149,9 @@ const AppOptions = struct {
     /// Gets all that the app hears, to do it again with `HeadlessApp.replay`. It is made with the
     /// room that it may take, and it stays until the app ends.
     recording: ?*Recording = null,
-    /// The atlases of the other windows, which are often small.
-    other_glyphs: gpu.Glyphs.Limits = .{ .letters_side = 1_024, .pictures_side = 512 },
+    /// The atlases of the other windows, which are often small and with few pictures. They have as
+    /// much room for letters as the first one: a page of Chinese needs it at any size.
+    other_glyphs: gpu.Glyphs.Limits = .{ .pictures_side = 512 },
 };
 
 const VulkanOptions = struct {
@@ -277,6 +278,7 @@ pub const App = struct {
             .target = &app.target,
             .content = &app.content,
             .background = options.background,
+            .backdrop = options.backdrop,
             .geometry = app.window.geometry(),
             .on_frame = options.on_frame,
             .recording = options.recording,
@@ -447,6 +449,7 @@ pub const App = struct {
             .target = &other.target.?,
             .content = &other.content,
             .background = options.background orelse app.background,
+            .backdrop = backdrop,
             .geometry = geometry,
         });
     }
@@ -464,8 +467,7 @@ pub const App = struct {
         if (command != .backdrop) return;
         const part = &(app.loop.parts[which.index()] orelse return);
         part.target.set_clear(command.backdrop != .solid);
-        part.needs_frame = true;
-        part.is_urgent = true;
+        app.loop.set_backdrop(which, command.backdrop);
     }
 
     fn set_menus(context: *anyopaque, asked: stdx.AppMenusAsked) void {

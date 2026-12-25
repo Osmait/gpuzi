@@ -33,6 +33,8 @@ extern fn CVMetalTextureCacheCreateTextureFromImage(
     made: *Id,
 ) callconv(.c) i32;
 extern fn CVMetalTextureGetTexture(texture: Id) callconv(.c) Id;
+extern fn CVMetalTextureCacheFlush(cache: Id, options: u64) callconv(.c) void;
+extern const kCVMetalTextureCacheMaximumTextureAgeKey: Id;
 
 /// What the frame of a slot reads and that has to live until it ends.
 pub const Held = [videos_max][2]Id;
@@ -57,8 +59,7 @@ pub const VideoTextures = struct {
     pub fn init(device: *const Device, rooms: *const Videos.Rooms) Device.Error!VideoTextures {
         var textures: VideoTextures = .{};
         errdefer textures.deinit();
-        const made = CVMetalTextureCacheCreate(null, null, device.handle, null, &textures.cache);
-        if (made != 0) return error.OutOfDeviceMemory;
+        textures.cache = try create_cache(device);
         var size: u32 = 0;
         for (rooms, &textures.planes, &textures.starts) |maybe, *planes, *start| {
             const room = maybe orelse continue;
@@ -83,6 +84,25 @@ pub const VideoTextures = struct {
         if (size == 0) return textures;
         for (&textures.staging) |*buffer| buffer.* = try device.create_buffer(size);
         return textures;
+    }
+
+    /// It would keep each buffer that it saw for a second, which is 700 MB of a film of 4K, and the
+    /// last ones for ever. Here none is too old by itself, and `forget_unused` says when.
+    fn create_cache(device: *const Device) Device.Error!Id {
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        const never = send(Id, objc.class("NSNumber"), "numberWithInt:", .{@as(c_int, 0)});
+        const wishes = send(Id, objc.class("NSDictionary"), "dictionaryWithObject:forKey:", .{
+            never, kCVMetalTextureCacheMaximumTextureAgeKey,
+        });
+        var cache: Id = null;
+        const made = CVMetalTextureCacheCreate(null, wishes, device.handle, null, &cache);
+        return if (made == 0) cache else error.OutOfDeviceMemory;
+    }
+
+    /// After each frame that ended, and what it held was let go of.
+    pub fn forget_unused(textures: *const VideoTextures) void {
+        CVMetalTextureCacheFlush(textures.cache, 0);
     }
 
     pub fn deinit(textures: *VideoTextures) void {
@@ -148,13 +168,8 @@ pub const VideoTextures = struct {
         if (plane >= video.texels.planes_count()) return null;
         const place = &held[index][plane];
         assert(place.* == null);
-        const format: Format = switch (kind_of(video.buffer)) {
-            .bgra => .bgra8,
-            .planes_8, .planes_8_full => if (plane == 0) .r8 else .rg8,
-            .planes_10, .planes_10_full => if (plane == 0) .r16 else .rg16,
-            // Nobody kept one of another kind.
-            _ => unreachable,
-        };
+        // Nobody kept one of another kind.
+        const format = kind_of(video.buffer).formats().?[plane];
         const made = CVMetalTextureCacheCreateTextureFromImage(
             null,
             textures.cache,

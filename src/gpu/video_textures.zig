@@ -1,5 +1,7 @@
 //! What a window has of the videos of the app, from the first one that it shows (ADR 0130). All of
-//! them are as large as their rooms, so a frame of another size needs nothing new.
+//! them are as large as their rooms, so a frame of another size needs nothing new. A graphics card
+//! may have no image as large as a room. Then it has the largest one, and a frame that is larger
+//! than that is not shown.
 
 const std = @import("std");
 const vk = @import("vulkan");
@@ -27,6 +29,11 @@ pub const VideoTextures = struct {
     starts: [videos_max]u32 = @splat(0),
     /// What is in the textures, as `Video.version`.
     versions: [videos_max]u32 = @splat(0),
+    /// The ones whose frame of now is too large for an image. `renderer.zig` leaves them out, also
+    /// in the popups that are drawn after the window.
+    left_out: VideoSet = 0,
+    /// Somebody was told of one of them.
+    was_told: bool = false,
     /// Whether the GPU was told to prepare them, which is part of the first frame.
     is_ready: bool = false,
     set: vk.DescriptorSet = .null,
@@ -41,8 +48,8 @@ pub const VideoTextures = struct {
             start.* = size;
             size += std.mem.alignForward(u32, room.bytes_max(), 4);
             const whole: vk.Extent3D = .{
-                .width = room.width_max,
-                .height = room.height_max,
+                .width = @min(room.width_max, device.side_max),
+                .height = @min(room.height_max, device.side_max),
                 .depth = 1,
             };
             switch (room.kind) {
@@ -67,6 +74,16 @@ pub const VideoTextures = struct {
         textures.* = undefined;
     }
 
+    /// Before the copies of a frame.
+    pub fn choose(textures: *VideoTextures, videos: *const Videos, side_max: u32) void {
+        textures.left_out = videos.larger_than(side_max);
+        if (textures.left_out == 0 or textures.was_told) return;
+        textures.was_told = true;
+        const format = "a frame of a video is not shown, because this graphics card has no " ++
+            "image of more than {d} pixels on a side";
+        stdx.log.warn(format, .{side_max});
+    }
+
     /// Whether one of these has something that is not in its texture.
     pub fn needs_copies(
         textures: *const VideoTextures,
@@ -83,7 +100,7 @@ pub const VideoTextures = struct {
             const own = bit(@intCast(index));
             if (named & own != 0 and video.is_live() and video.version != version) result |= own;
         }
-        return result;
+        return result & ~textures.left_out;
     }
 
     /// Before the render pass that shows them. The slot must be free.

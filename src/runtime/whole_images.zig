@@ -77,13 +77,16 @@ pub const WholeImages = struct {
         is_used: bool = false,
         /// The last frame that was painted with it.
         frame: u64 = 0,
+        /// The last frame in which another size of it was not whole.
+        late_frame: u64 = 0,
         /// In how many frames in a row no piece of the new size found room.
         stuck_count: u32 = 0,
 
-        /// The old pieces may take all the room that the new ones need. Then they have to go.
+        /// The old pieces may take all the room that the new ones need. Then they have to go, and
+        /// `find` does not give them any more.
         pub fn note_progress(entry: *Entry, has_progress: bool) void {
+            assert(entry.stuck_count < stuck_max);
             entry.stuck_count = if (has_progress) 0 else entry.stuck_count + 1;
-            if (entry.stuck_count == stuck_max) entry.is_used = false;
         }
     };
 
@@ -110,6 +113,10 @@ pub const WholeImages = struct {
     pub fn find(images: *WholeImages, name: u32, frame: u64) ?*Entry {
         const entry = images.place_of(name);
         if (!entry.is_used or entry.shown.name != name) return null;
+        // All that is seen of it was whole in the last frame, so there may be room now.
+        if (entry.late_frame + 1 < frame) entry.stuck_count = 0;
+        entry.late_frame = frame;
+        if (entry.stuck_count == stuck_max) return null;
         entry.frame = frame;
         return entry;
     }
@@ -122,7 +129,10 @@ pub const WholeImages = struct {
         const is_same = entry.is_used and entry.shown.name == shown.name;
         const is_in_use = is_same and entry.frame + 1 >= frame;
         if (is_in_use and entry.shown.area() > shown.area()) return;
-        entry.* = .{ .shown = shown.*, .is_used = true, .frame = frame };
+        if (!is_same) entry.* = .{ .shown = shown.*, .is_used = true };
+        // A small one that is whole in each frame says nothing of a large one that finds no room.
+        entry.shown = shown.*;
+        entry.frame = frame;
     }
 };
 
@@ -159,6 +169,14 @@ test "whole images: the largest one is remembered while it is seen, and then the
     try std.testing.expect(images.find(1, 6) != null);
     entry.note_progress(false);
     try std.testing.expectEqual(null, images.find(1, 7));
+    // A small one that is there in each frame does not bring it back, until the other one is whole.
+    for (7..12) |frame| {
+        images.remember(&sample(1, 100, 100), frame);
+        images.remember(&sample(1, 80, 80), frame);
+        try std.testing.expectEqual(null, images.find(1, frame));
+    }
+    images.remember(&sample(1, 100, 100), 12);
+    try std.testing.expectEqual(100, images.find(1, 13).?.shown.size[0]);
 }
 
 test "whole images: one that is stretched fills its box, and one that covers it keeps its shape" {

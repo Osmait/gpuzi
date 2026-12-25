@@ -21,6 +21,7 @@ const color_range = @import("device.zig").color_range;
 const create_pipeline = @import("pipeline.zig").create_pipeline;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
 const kept_max = @import("kept_commands.zig").kept_max;
+const leave_out = @import("videos.zig").leave_out;
 const popups_max = @import("popups.zig").popups_max;
 /// Each popup draws in turns, as the window does, with its own resources (ADR 0038).
 pub const popup_slots = popups_max * frames_in_flight;
@@ -298,6 +299,10 @@ pub const Renderer = struct {
 
         const textures = &renderer.textures.?;
         const has_videos = try renderer.has_new_videos(&content);
+        if (renderer.videos) |*videos| if (videos.left_out != 0) {
+            const sent: [*]scene.Primitive = @ptrCast(@alignCast(frame.instances.bytes.ptr));
+            leave_out(sent[0..content.primitives.len], videos.left_out);
+        };
         const copies = content.uploads.len > 0 or !textures.is_ready or has_videos;
         // An older layer only hears a mistake with the glyphs when it sees both in one place.
         const is_together = copies and renderer.device.validates_by_buffer;
@@ -340,6 +345,7 @@ pub const Renderer = struct {
             // All that was recorded names the other set.
             for (&renderer.frames) |*frame| frame.kept = .{};
         }
+        renderer.videos.?.choose(videos, renderer.device.side_max);
         return renderer.videos.?.needs_copies(videos, content.videos_named);
     }
 

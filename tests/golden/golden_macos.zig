@@ -9,6 +9,7 @@
 const std = @import("std");
 const gpu = @import("gpu");
 const golden = @import("golden.zig");
+const posed_pieces = @import("posed_pieces.zig");
 const video_flight = @import("video_flight.zig");
 const wide_colors = @import("wide_colors.zig");
 const straight_lines = @import("straight_lines.zig");
@@ -28,6 +29,7 @@ pub fn main(init: std.process.Init) !void {
     try video_flight.check(arena, &device);
     try wide_colors.check(arena, &device);
     try straight;
+    try posed_pieces.check(arena, &device);
     std.debug.print("golden: {d} images differ\n", .{failures});
     if (failures > 0) return error.ImagesDiffer;
 }

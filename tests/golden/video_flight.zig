@@ -14,6 +14,8 @@ const black: scene.Color = .{ .red = 0, .green = 0, .blue = 0 };
 const paces = [_]u32{ 1, 3 };
 
 pub fn check(arena: std.mem.Allocator, device: *const gpu.Device) !void {
+    // Every Mac has larger images than the largest room.
+    if (gpu.has_vulkan) try check_small_images(arena, device);
     var videos: gpu.Videos = try .init(arena, .{
         .{ .width_max = side, .height_max = side, .kind = .pixels },
         null,
@@ -52,6 +54,44 @@ pub fn check(arena: std.mem.Allocator, device: *const gpu.Device) !void {
         try offscreen.glyphs.check_drawn(content.items());
         try offscreen.submit(slot, black, content.items());
         before.* = number;
+    }
+}
+
+/// With a graphics card whose largest image is smaller than the room of a video.
+fn check_small_images(arena: std.mem.Allocator, device: *const gpu.Device) !void {
+    const limit = 2 * side;
+    var small = device.*;
+    small.side_max = limit;
+    const wide = limit + side;
+    var videos: gpu.Videos = try .init(arena, .{
+        .{ .width_max = wide, .height_max = side, .kind = .pixels }, null, null, null,
+    });
+    defer videos.deinit(arena);
+    var offscreen: gpu.Offscreen = try .init(arena, &small, .{
+        .size = size,
+        .primitives_max = 1,
+        .glyphs = .smallest,
+    });
+    defer offscreen.deinit(arena);
+    // The graphics card has to be done before closing, also after a failure.
+    defer small.handle.deviceWaitIdle() catch {};
+    offscreen.glyphs.videos = &videos;
+    offscreen.glyphs.videos_named = gpu.video_bit(0);
+    var content: scene.Scene = try .init(arena, 1);
+    const bytes = try arena.alloc(u8, wide * side * 4);
+    @memset(bytes, 200);
+    // One that is too large ends nothing, and the ones after it are seen.
+    for ([_]u32{ wide, limit, wide, side }) |width| {
+        try videos.show(0, .{ .width = width, .height = side, .what = .{
+            .rgba = .{ .bytes = bytes, .row_bytes = wide * 4 },
+        } });
+        const slot = offscreen.start();
+        content.clear();
+        try draw(&content, &videos, 0, 0);
+        try offscreen.submit(slot, black, content.items());
+        const seen = try offscreen.wait(slot);
+        const shade: u8 = if (width > limit) 0 else 200;
+        if (seen[0] != shade) return error.WrongVideoDrawn;
     }
 }
 

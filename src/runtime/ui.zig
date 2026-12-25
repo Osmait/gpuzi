@@ -870,6 +870,8 @@ pub const Ui = struct {
         }
         ui.tell_left_out(window, capacity);
         tell_full_atlas(window, drawn.glyphs);
+        tell_full_letters(window, drawn.glyphs);
+        tell_letter_left_out(window, drawn.glyphs);
         if (window.now.draws_too_much and !drew_too_much) {
             ui.tell_full(window, .drawing_sheet, ui.drawings.raster.sheet.len);
         }
@@ -910,6 +912,27 @@ pub const Ui = struct {
             "pixels, and parts of them are missing. Its size is `pictures_side`";
         const side = glyphs.limits.pictures_side;
         stdx.log.warn(format, .{ side, side });
+    }
+
+    /// The same for letters, whose number is also up to the text.
+    fn tell_full_letters(window: *AppWindow, glyphs: *const gpu.Glyphs) void {
+        if (window.now.was_letters_full or !glyphs.has_too_many_letters()) return;
+        window.now.was_letters_full = true;
+        const format = "the letters and drawings that are seen at once do not fit in an atlas " ++
+            "of {d} by {d} pixels, and some are missing. Its size is `letters_side`, of " ++
+            "`limits.glyphs` for the first window and of `other_glyphs` for the others";
+        const side = glyphs.limits.letters_side;
+        stdx.log.warn(format, .{ side, side });
+    }
+
+    fn tell_letter_left_out(window: *AppWindow, glyphs: *const gpu.Glyphs) void {
+        const size = window.kept_ink.letter_sizes.left_out orelse return;
+        if (window.now.was_letter_left_out) return;
+        window.now.was_letter_left_out = true;
+        const format = "a letter of {d} by {d} pixels is missing. It is larger than what a " ++
+            "frame brings, which is {d} bytes and is `upload_bytes`, and its outline has more " ++
+            "than the limits of `drawings`";
+        stdx.log.warn(format, .{ size[0], size[1], glyphs.limits.upload_bytes });
     }
 
     fn tell_full(ui: *Ui, window: *AppWindow, pool: core.FramePool, capacity: usize) void {

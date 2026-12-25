@@ -9,7 +9,9 @@ const assert = @import("assert.zig").assert;
 pub const videos_max = 4;
 pub const VideoIndex = std.math.IntFittingRange(0, videos_max - 1);
 
-/// What is kept for one of them, for as long as the app runs.
+/// What is kept for one of them, for as long as the app runs. It may be larger than the largest
+/// image of a graphics card, which is of 4,096 pixels on each side at least, and of 16,384 in most
+/// of them. Then a frame that is larger than that image is not shown, and the log says it once.
 pub const VideoRoom = struct {
     /// Of the largest frame. A larger one is refused.
     width_max: u32,
@@ -72,8 +74,9 @@ pub const VideoFrame = struct {
         i420: struct { light: Plane, blue: Plane, red: Plane },
         /// A `CVPixelBuffer` of a Mac, which is not copied and needs no room. It is kept until
         /// another frame comes. It has to have an `IOSurface`, as the ones of the system do, and be
-        /// of the kinds `BGRA`, `420v`, `420f`, `x420` or `xf20`. It says
-        /// itself what its colors are.
+        /// of the kinds `BGRA`, `420v`, `420f`, `x420` or `xf20`. When a program made it with rows
+        /// that the graphics card cannot read, it is `Unsupported`. It says itself what its colors
+        /// are.
         mac_buffer: *anyopaque,
     };
 
@@ -92,7 +95,7 @@ pub const VideoFrame = struct {
         WrongVideoFrame,
         /// The app reserved no room for it, a smaller one, or one of the other kind.
         NoRoomForVideo,
-        /// This system has no such frames.
+        /// This system has no such frames, or its graphics card cannot read this one where it is.
         Unsupported,
     };
 
@@ -137,7 +140,7 @@ pub const VideoFrame = struct {
                     const blue = planes.blue.bytes[row * planes.blue.row_bytes ..][0..across];
                     const red = planes.red.bytes[row * planes.red.row_bytes ..][0..across];
                     const both = colors[row * across * 2 ..][0 .. across * 2];
-                    for (blue, red, 0..) |b, r, index| both[index * 2 ..][0..2].* = .{ b, r };
+                    _ = interleave(blue, red, both);
                 }
             },
             .mac_buffer => unreachable,
@@ -162,6 +165,74 @@ pub const VideoFrame = struct {
         }
     }
 };
+
+/// One of each in turn, many at the same time: a frame of 4K has two million of each. Returns how
+/// many of each were left at the end, which go one by one.
+fn interleave(first: []const u8, second: []const u8, to: []u8) usize {
+    assert(first.len == second.len);
+    assert(to.len == first.len * 2);
+    const lanes = 16;
+    const Many = @Vector(lanes, u8);
+    var index: usize = 0;
+    while (index + lanes <= first.len) : (index += lanes) {
+        const ones: Many = first[index..][0..lanes].*;
+        const others: Many = second[index..][0..lanes].*;
+        to[index * 2 ..][0 .. lanes * 2].* = std.simd.interlace(.{ ones, others });
+    }
+    for (first[index..], second[index..], index..) |one, other, at| {
+        to[at * 2 ..][0..2].* = .{ one, other };
+    }
+    return first.len - index;
+}
+
+test "video: only the last colors of a row are put together one by one" {
+    const first: [100]u8 = @splat(1);
+    const second: [100]u8 = @splat(2);
+    var to: [200]u8 = undefined;
+    for (0..first.len + 1) |count| {
+        const left = interleave(first[0..count], second[0..count], to[0 .. count * 2]);
+        try std.testing.expect(left < 16);
+        for (to[0 .. count * 2], 0..) |byte, index| {
+            try std.testing.expectEqual(index % 2 + 1, byte);
+        }
+    }
+}
+
+test "video: the colors of any width are put together as one by one, and nothing beside them" {
+    const width_max = 100;
+    const height = 6;
+    const down = height / 2;
+    const row_bytes = width_max / 2 + 3;
+    // None is as the one before it, nor as the one of the other color.
+    var blue: [row_bytes * down]u8 = undefined;
+    var red: [row_bytes * down]u8 = undefined;
+    for (&blue, &red, 0..) |*b, *r, index| {
+        b.* = @truncate(index * 7);
+        r.* = @truncate(index * 11 + 128);
+    }
+    const light: [width_max * height]u8 = @splat(1);
+    const room: VideoRoom = .{ .width_max = width_max, .height_max = height, .kind = .planes };
+    for (1..width_max + 1) |wide| {
+        const width: u32 = @intCast(wide);
+        const frame: VideoFrame = .{ .width = width, .height = height, .what = .{ .i420 = .{
+            .light = .{ .bytes = &light, .row_bytes = width },
+            .blue = .{ .bytes = &blue, .row_bytes = row_bytes },
+            .red = .{ .bytes = &red, .row_bytes = row_bytes },
+        } } };
+        const untouched = 0xaa;
+        var bytes: [width_max * height * 3 / 2]u8 = @splat(untouched);
+        const size = try frame.copy(room, &bytes);
+        const colors = bytes[VideoRoom.colors_start(width, height)..size];
+        const across = half(width);
+        try std.testing.expectEqual(across * 2 * down, colors.len);
+        for (0..down) |row| for (0..across) |column| {
+            const pair = colors[(row * across + column) * 2 ..][0..2];
+            const from = row * row_bytes + column;
+            try std.testing.expectEqual([2]u8{ blue[from], red[from] }, pair.*);
+        };
+        for (bytes[size..]) |byte| try std.testing.expectEqual(untouched, byte);
+    }
+}
 
 test "video: planes are kept one after the other, without what is after each row" {
     const room: VideoRoom = .{ .width_max = 4, .height_max = 4, .kind = .planes };

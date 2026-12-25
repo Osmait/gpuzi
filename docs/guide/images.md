@@ -171,6 +171,8 @@ are as with any other image. A `tint` does nothing. Then give it a frame each ti
   [outside.md](outside.md) shows how.
 - On a Mac, `.mac_buffer` takes the `CVPixelBuffer` of AVFoundation or VideoToolbox without copying it, and needs
   no room.
+- A graphics card has a largest image: 4,096 pixels on a side at least, and 16,384 in most of them. A frame that is
+  larger than that is not shown, and the log says it once.
 - There are at most four, and no colors of HDR.
 
 `zig build guide-video` plays one that it draws itself.
