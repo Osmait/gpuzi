@@ -529,8 +529,27 @@ pub const X11Window = struct {
         return window.popups[which.index()].state(index);
     }
 
+    /// Off the screen and out of the lists of the desktop, and still open, until `raise`.
+    pub fn hide_window(window: *X11Window, which: WindowIndex) void {
+        const surface = if (window.surfaces[which.index()]) |*some| some else return;
+        if (surface.is_away) return;
+        window.popups[which.index()].show(window.parent(which), &.{});
+        surface.hide();
+        window.push(which, .frame_taken);
+        window.server.flush();
+    }
+
+    pub fn takes_frames(window: *const X11Window, which: WindowIndex) bool {
+        const surface = if (window.surfaces[which.index()]) |*some| some else return false;
+        return !surface.is_away;
+    }
+
     pub fn raise(window: *X11Window, which: WindowIndex, word: [:0]const u8) void {
         const surface = if (window.surfaces[which.index()]) |*some| some else return;
+        if (surface.is_away) {
+            surface.come_back();
+            if (surface.news()) |news| window.push(which, .{ .geometry = news });
+        }
         surface.raise(word, window.pointer.time orelse 0);
     }
 
@@ -556,8 +575,13 @@ pub const X11Window = struct {
                 if (surface.state.is_full_screen) surface.fill_screen(true, &window.screens);
             },
             .minimize, .hide => surface.minimize(),
-            .maximize => |is_on| surface.maximize(is_on),
-            .full_screen => |is_on| surface.fill_screen(is_on, &window.screens),
+            .maximize => |is_on| if (surface.is_away) {
+                // No desktop listens to one that is hidden. It is told when it comes back.
+                surface.state.is_maximized = is_on;
+            } else surface.maximize(is_on),
+            .full_screen => |is_on| if (surface.is_away) {
+                surface.state.is_full_screen = is_on;
+            } else surface.fill_screen(is_on, &window.screens),
             .move => window.pull(surface, null),
             .pull => |edge| window.pull(surface, edge),
             .show_menu => |at| {

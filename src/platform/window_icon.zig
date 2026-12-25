@@ -1,5 +1,6 @@
 //! The icon of one window, given to the compositor in memory that both can see. It copies the
-//! icon when it hears of it, so nothing of this stays.
+//! icon when it hears of it. What it was made of stays for when a window that was hidden comes back
+//! as another one.
 
 const std = @import("std");
 const wayland = @import("wayland");
@@ -17,28 +18,50 @@ pub const Managers = struct {
         if (managers.memory) |memory| memory.destroy();
     }
 
-    /// The window has it from its next commit.
-    pub fn give(managers: *const Managers, toplevel: *xdg.Toplevel, icon: stdx.WindowIcon) !void {
+    /// The window has it from its next commit. Without a window it is only made.
+    pub fn give(
+        managers: *const Managers,
+        toplevel: ?*xdg.Toplevel,
+        icon: stdx.WindowIcon,
+        kept: *KeptIcon,
+    ) !void {
         const icons = managers.icons orelse return;
+        var made: KeptIcon = .{};
+        errdefer made.deinit();
         switch (icon) {
-            .app => icons.setIcon(toplevel, null),
+            .app => {},
             .name => |name| {
-                const object = try icons.createIcon();
-                defer object.destroy();
-                object.setName(name);
-                icons.setIcon(toplevel, object);
+                made.object = try icons.createIcon();
+                made.object.?.setName(name);
             },
             .pixels => |pixels| {
                 const memory = managers.memory orelse return;
-                const buffer = try fill_buffer(memory, pixels);
-                // The compositor ends the connection when this goes before the icon.
-                defer buffer.destroy();
-                const object = try icons.createIcon();
-                defer object.destroy();
-                object.addBuffer(buffer, 1);
-                icons.setIcon(toplevel, object);
+                made.buffer = try fill_buffer(memory, pixels);
+                made.object = try icons.createIcon();
+                made.object.?.addBuffer(made.buffer.?, 1);
             },
         }
+        kept.deinit();
+        kept.* = made;
+        if (toplevel) |some| icons.setIcon(some, kept.object);
+    }
+
+    /// To the window that took the place of one that was hidden.
+    pub fn repeat(managers: *const Managers, toplevel: *xdg.Toplevel, kept: *const KeptIcon) void {
+        const icons = managers.icons orelse return;
+        if (kept.object) |object| icons.setIcon(toplevel, object);
+    }
+};
+
+pub const KeptIcon = struct {
+    object: ?*xdg.ToplevelIconV1 = null,
+    buffer: ?*wl.Buffer = null,
+
+    /// The compositor ends the connection when the buffer goes before the icon.
+    pub fn deinit(kept: *KeptIcon) void {
+        if (kept.object) |object| object.destroy();
+        if (kept.buffer) |buffer| buffer.destroy();
+        kept.* = .{};
     }
 };
 

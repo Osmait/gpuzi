@@ -189,6 +189,7 @@ const Desk = struct {
             .content = &desk.content,
             .background = .transparent,
             .geometry = geometry,
+            .pace = .{},
         });
         try loop.run(desk.ui.view());
     }

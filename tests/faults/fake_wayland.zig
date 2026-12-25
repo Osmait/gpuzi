@@ -64,6 +64,10 @@ pub const Proxy = struct {
     destination: ?[2]u32 = null,
     /// Of a region: nothing was added to it.
     is_empty: bool = true,
+    /// Of an icon: the memory of its pixels.
+    holds: ?*Proxy = null,
+    /// Of a window: it was told its size, so it may have an image.
+    is_configured: bool = false,
 };
 
 pub const Compositor = struct {
@@ -107,6 +111,12 @@ pub const Compositor = struct {
     /// What the app showed as proof the last time that it asked to move or to resize its window.
     grab_serial: ?u32 = null,
     icon: IconAsked = .{},
+    /// What the last window said of itself.
+    title: [16]u8 = @splat(0),
+    has_parent: bool = false,
+    is_maximized: bool = false,
+    /// How many times a window said that it shows nothing.
+    emptied_count: u32 = 0,
     /// Null while the window never said it.
     is_blurred: ?bool = null,
     /// The last time that the window asked for the whole screen, and whether it said which one.
@@ -150,9 +160,7 @@ fn hear_icon(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
         asked.buffer = .{ all[2].number, all[4].number, all[5].number };
     } else if (std.mem.eql(u8, proxy.name, "wl_buffer") and opcode == 0) {
         for (compositor.proxies) |other| {
-            if (other.alive and std.mem.eql(u8, other.name, "xdg_toplevel_icon_v1")) {
-                blame("wl_buffer");
-            }
+            if (other.alive and other.holds == proxy) blame("wl_buffer");
         }
     } else if (std.mem.eql(u8, proxy.name, "xdg_toplevel_icon_v1") and opcode == 1) {
         const name: [*:0]const u8 = @ptrCast(arguments.?[0].pointer.?);
@@ -161,6 +169,7 @@ fn hear_icon(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
         @memcpy(asked.name[0..size], name[0..size]);
         asked.next = .name;
     } else if (std.mem.eql(u8, proxy.name, "xdg_toplevel_icon_v1") and opcode == 2) {
+        proxy.holds = @ptrCast(@alignCast(@constCast(arguments.?[0].pointer)));
         asked.next = .pixels;
     } else if (std.mem.eql(u8, proxy.name, "xdg_toplevel_icon_manager_v1") and opcode == 2) {
         asked.given = if (arguments.?[1].pointer == null) .of_the_app else switch (asked.next) {
@@ -169,6 +178,41 @@ fn hear_icon(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
             .pixels => .pixels,
         };
         asked.next = .nothing;
+    }
+}
+
+/// A new window says it again, because a desktop knows nothing of the one that it was before.
+fn hear_toplevel(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
+    if (std.mem.eql(u8, proxy.name, "xdg_surface") and opcode == 1) {
+        compositor.title = @splat(0);
+        compositor.has_parent = false;
+        compositor.is_maximized = false;
+        compositor.least = .{ 0, 0 };
+        compositor.most = .{ 0, 0 };
+    }
+    if (std.mem.eql(u8, proxy.name, "wl_surface") and opcode == 1) {
+        if (arguments.?[0].pointer == null) compositor.emptied_count += 1;
+    }
+    if (!std.mem.eql(u8, proxy.name, "xdg_toplevel")) return;
+    switch (opcode) {
+        1 => compositor.has_parent = arguments.?[0].pointer != null,
+        2 => {
+            const title: [*:0]const u8 = @ptrCast(arguments.?[0].pointer.?);
+            const size = @min(std.mem.len(title), compositor.title.len);
+            compositor.title = @splat(0);
+            @memcpy(compositor.title[0..size], title[0..size]);
+        },
+        9, 10 => compositor.is_maximized = opcode == 9,
+        else => {},
+    }
+}
+
+/// A real compositor ends the connection of who gives an image to a window that has no place.
+fn check_configured(surface: ?*anyopaque) void {
+    for (&compositor.proxies) |*proxy| {
+        if (!proxy.alive or @as(?*anyopaque, proxy.surface) != surface) continue;
+        if (!std.mem.eql(u8, proxy.name, "xdg_surface")) continue;
+        if (!proxy.is_configured) blame("xdg_surface");
     }
 }
 
@@ -236,7 +280,8 @@ pub const LayerAsked = struct {
     height: u32 = 0,
     anchor: u32 = 0,
     reserved: i32 = 0,
-    margin_top: u32 = 0,
+    /// Top, right, bottom and left.
+    margin: [4]u32 = @splat(0),
     keyboard: u32 = 0,
     acknowledged: u32 = 0,
 
@@ -261,6 +306,7 @@ pub fn show(surface: ?*anyopaque, size: [2]u32) void {
             return fake_popups.commit(proxy, size);
         }
     }
+    check_configured(surface);
     compositor.image = size;
     commit();
 }
@@ -467,7 +513,9 @@ fn note_layer(opcode: u32, arguments: [*]const Argument) void {
         },
         1 => asked.anchor = arguments[0].number,
         2 => asked.reserved = @bitCast(arguments[0].number),
-        3 => asked.margin_top = arguments[0].number,
+        3 => for (&asked.margin, 0..) |*side, index| {
+            side.* = arguments[index].number;
+        },
         4 => asked.keyboard = arguments[0].number,
         6 => asked.acknowledged = arguments[0].number,
         8 => asked.depth = arguments[0].number,
@@ -492,11 +540,13 @@ fn configure(surface: *Proxy) void {
     if (find("xdg_toplevel")) |toplevel| {
         send(toplevel, 0, &.{ width, width, states });
     }
+    surface.is_configured = true;
     send(surface, 0, &.{.{ .number = 7 }});
     // The other windows choose their size. A popup is told where it is in another way.
     for (compositor.proxies[0..compositor.used]) |*other| {
         if (other == surface or !other.alive or other.dispatcher == null) continue;
         if (!std.mem.eql(u8, other.name, "xdg_surface") or other.surface.?.is_of_popup) continue;
+        other.is_configured = true;
         send(other, 0, &.{.{ .number = 7 }});
     }
 }
@@ -624,6 +674,7 @@ export fn wl_proxy_marshal_array_flags(
     hear_blur(proxy, opcode, arguments);
     typist.hear(proxy, opcode, arguments);
     hear_icon(proxy, opcode, arguments);
+    hear_toplevel(proxy, opcode, arguments);
     const surface_commit = 6;
     if (std.mem.eql(u8, proxy.name, "wl_surface") and opcode == surface_commit) {
         if (proxy.is_of_popup) fake_popups.commit(proxy, null) else commit();

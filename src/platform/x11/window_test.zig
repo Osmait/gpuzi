@@ -93,6 +93,54 @@ test "x11: a window says what it is before it is shown" {
     try std.testing.expectEqual(400, fixture.window.geometry_of(.main).size.width);
 }
 
+test "x11: a window that is hidden leaves the desktop, and comes back as it was" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const window = &fixture.window;
+    const id = fixture.id();
+    const start = pretended.heard_count();
+    for (0..2) |_| window.hide_window(.main);
+    try std.testing.expect(!window.takes_frames(.main));
+    try std.testing.expectEqual(1, fixture.count(.frame_taken));
+    const unmap_window = 10;
+    const send_event = 25;
+    var hidden: usize = 0;
+    var said: usize = 0;
+    for (pretended.heard_since(start)) |request| {
+        if (request.major() == unmap_window and request.read(u32, 4) == id) hidden += 1;
+        // From here on the bytes are the ones of the event: which one it is, and of what window.
+        if (request.major() != send_event or request.bytes[12] != 18) continue;
+        try std.testing.expectEqual(window.server.screen.root, request.read(u32, 4));
+        try std.testing.expectEqual(id, request.read(u32, 20));
+        said += 1;
+    }
+    try std.testing.expectEqual(.{ 1, 1 }, .{ hidden, said });
+    window.control(.main, .{ .full_screen = true });
+    const before = pretended.heard_count();
+    window.raise(.main, "");
+    try std.testing.expect(window.takes_frames(.main));
+    try std.testing.expect(fixture.count(.geometry) > 0);
+    // How it wants to be goes before it is shown, and the focus after.
+    var order: [3]u8 = undefined;
+    var count: usize = 0;
+    for (pretended.heard_since(before)) |request| {
+        const change_property = 18;
+        const map_window = 8;
+        const is_of_it = switch (request.major()) {
+            change_property => request.read(u32, 8) == fixture.atom(._NET_WM_STATE) and
+                request.read(u32, 24) == fixture.atom(._NET_WM_STATE_FULLSCREEN),
+            map_window => request.read(u32, 4) == id,
+            send_event => request.read(u32, 20) == fixture.atom(._NET_ACTIVE_WINDOW),
+            else => false,
+        };
+        if (!is_of_it) continue;
+        order[count] = request.major();
+        count += 1;
+    }
+    try std.testing.expectEqualSlices(u8, &.{ 18, 8, 25 }, order[0..count]);
+}
+
 test "x11: the popups of another window are of it, and go with it" {
     var fixture: Fixture = undefined;
     try fixture.init();

@@ -90,6 +90,18 @@ pub const LinuxWindow = union(enum) {
         };
     }
 
+    pub fn hide_window(window: *LinuxWindow, which: WindowIndex) void {
+        switch (window.*) {
+            inline else => |*some| some.hide_window(which),
+        }
+    }
+
+    pub fn takes_frames(window: *const LinuxWindow, which: WindowIndex) bool {
+        return switch (window.*) {
+            inline else => |*some| some.takes_frames(which),
+        };
+    }
+
     /// In X11 an image is as large as its window.
     pub fn crops(window: *const LinuxWindow, which: WindowIndex) bool {
         return switch (window.*) {

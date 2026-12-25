@@ -27,6 +27,7 @@ const windows_max = @import("event.zig").windows_max;
 const create_layer_surface = @import("layer.zig").create_surface;
 const InputMethod = @import("input_method.zig").InputMethod;
 const IconManagers = @import("window_icon.zig").Managers;
+const KeptIcon = @import("window_icon.zig").KeptIcon;
 const WaylandClipboard = @import("wayland_clipboard.zig").WaylandClipboard;
 const Writing = @import("writing.zig").Writing;
 const now_ns = @import("clock.zig").now_ns;
@@ -178,6 +179,7 @@ pub const WaylandWindow = struct {
 
     /// Before its first commit, so that the compositor places it as one.
     fn make_dialog(window: *WaylandWindow, which: WindowIndex, size: Size) void {
+        assert(which != .main);
         const toplevel = window.surfaces[which.index()].?.toplevel orelse return;
         window.surfaces[which.index()].?.is_fixed = true;
         const parent = if (window.surfaces[0]) |*first| first.toplevel else null;
@@ -186,6 +188,14 @@ pub const WaylandWindow = struct {
         const height: i32 = @intCast(size.height);
         toplevel.setMinSize(width, height);
         toplevel.setMaxSize(width, height);
+    }
+
+    /// The first window is a new one for the desktop, and its dialogs are over it as before.
+    fn adopt_dialogs(window: *WaylandWindow) void {
+        const first = window.surfaces[0].?.toplevel;
+        for (window.surfaces[1..]) |*slot| if (slot.*) |*surface| {
+            if (surface.is_fixed) if (surface.toplevel) |toplevel| toplevel.setParent(first);
+        };
     }
 
     fn open_surface(window: *WaylandWindow, which: WindowIndex, options: Options) !void {
@@ -198,6 +208,13 @@ pub const WaylandWindow = struct {
             .index = which,
             .surface = created,
             .size = options.size,
+            .size_free = options.size,
+            .size_min = options.size_min,
+            .made = .{
+                .title = .of(std.mem.span(options.title)),
+                .app_id = options.app_id,
+                .title_bar = options.title_bar,
+            },
         };
         const surface = &window.surfaces[which.index()].?;
         created.setListener(*WindowSurface, WindowSurface.on_surface, surface);
@@ -407,22 +424,44 @@ pub const WaylandWindow = struct {
 
     /// To the front and with the focus. Compositors believe it only with a word that they gave to
     /// who the person pressed, such as a notice.
+    ///
+    /// One that was hidden comes back, also when nobody pressed anything.
     pub fn raise(window: *WaylandWindow, which: WindowIndex, word: [:0]const u8) void {
         const surface = if (window.surfaces[which.index()]) |*open_one| open_one else return;
+        if (surface.is_away) surface.come_back() catch {
+            // There was no memory for its objects, as for those of `on_registry`.
+            window.out_of_memory = true;
+            return;
+        };
         if (surface.toplevel == null) return;
         const activation = window.activation orelse return;
         activation.activate(word, surface.surface);
     }
 
+    /// Off the screen, and still open, until `raise`.
+    pub fn hide_window(window: *WaylandWindow, which: WindowIndex) void {
+        const surface = if (window.surfaces[which.index()]) |*some| some else return;
+        surface.hide();
+    }
+
+    /// Whether an image may be given to it. A desktop ends the connection of who gives one to a
+    /// window that it did not place yet.
+    pub fn takes_frames(window: *const WaylandWindow, which: WindowIndex) bool {
+        const surface = if (window.surfaces[which.index()]) |*some| some else return false;
+        return !surface.is_away and (surface.has_committed or surface.serial != null);
+    }
+
     /// What the app asks for one of its windows. A bar of the desktop is not one that moves.
     pub fn control(window: *WaylandWindow, which: WindowIndex, command: stdx.WindowCommand) void {
         const surface = if (window.surfaces[which.index()]) |*open_one| open_one else return;
+        surface.note(command);
         if (surface.control_any(command)) return;
+        if (command == .icon) return surface.set_icon(command.icon);
         const toplevel = surface.toplevel orelse return;
         switch (command) {
             // The surface did them.
             .close, .take_drop, .stay_awake, .ring_bell => unreachable,
-            .takes_input, .size, .layer, .backdrop => unreachable,
+            .takes_input, .size, .layer, .backdrop, .icon => unreachable,
             // Only a Mac has them.
             .edited, .system_scheme, .system_buttons, .show_symbols, .tab => {},
             // An app does not know how to come back from there, but the person does.
@@ -431,22 +470,11 @@ pub const WaylandWindow = struct {
             .size_min => |size| {
                 // A dialog has the size that it opened with.
                 if (surface.is_fixed) return;
-                surface.size_min = size;
                 toplevel.setMinSize(whole(size.width), whole(size.height));
                 surface.commit_at_rest();
             },
-            .icon => |icon| {
-                if (!icon.is_right()) return stdx.log.warn("an icon of a wrong size", .{});
-                window.icons.give(toplevel, icon) catch |failure| {
-                    return stdx.log.warn("a window stays without its icon: {t}", .{failure});
-                };
-                surface.commit_at_rest();
-            },
             .minimize => toplevel.setMinimized(),
-            .maximize => |is_on| {
-                surface.wants_maximized = is_on;
-                if (is_on) toplevel.setMaximized() else toplevel.unsetMaximized();
-            },
+            .maximize => |is_on| if (is_on) toplevel.setMaximized() else toplevel.unsetMaximized(),
             .full_screen => |is_on| if (is_on)
                 toplevel.setFullscreen(surface.chosen_output())
             else
@@ -614,6 +642,11 @@ const WindowSurface = struct {
     wants_maximized: bool = false,
     /// The screen that the app asked for, for when the window takes all of it.
     display: ?u8 = null,
+    /// What it has to be told again after it was hidden.
+    made: Made,
+    icon: KeptIcon = .{},
+    /// The app hid it.
+    is_away: bool = false,
     /// The part of its image that the last frame uses, in pixels.
     part: ?Size = null,
     /// The same for the one before, which is what is seen if the last one gets lost.
@@ -627,6 +660,14 @@ const WindowSurface = struct {
     has_committed: bool = false,
     /// The compositor took the surface away, or the user closed it.
     is_closed: bool = false,
+
+    const Made = struct {
+        title: stdx.WindowTitle,
+        app_id: [*:0]const u8,
+        title_bar: stdx.TitleBarBy,
+        /// Of a layer that asked for one screen, which one it was.
+        output: ?u8 = null,
+    };
 
     /// In place, because Wayland keeps a pointer to it.
     fn init(surface: *WindowSurface, options: WaylandWindow.Options) !void {
@@ -646,9 +687,16 @@ const WindowSurface = struct {
                 .width = @max(1, layer.size.width),
                 .height = @max(1, layer.size.height),
             };
-            try surface.init_layer(layer, options.app_id);
+            var output: ?*wl.Output = null;
+            if (layer.output) |wanted| {
+                // Their names arrive after being asked for.
+                if (owner.display.roundtrip() != .SUCCESS) return error.ConnectionLost;
+                output = owner.outputs.find(wanted) orelse return error.OutputMissing;
+                surface.made.output = owner.outputs.index_of(output);
+            }
+            try surface.init_layer(layer, output);
         } else {
-            try surface.init_toplevel(options);
+            try surface.init_toplevel();
         }
         if (options.backdrop == .blurred) try surface.blur_behind(true);
         if (!options.takes_input) try surface.take_input(false);
@@ -677,12 +725,18 @@ const WindowSurface = struct {
         return true;
     }
 
+    fn set_icon(surface: *WindowSurface, icon: stdx.WindowIcon) void {
+        if (surface.layer != null) return;
+        if (!icon.is_right()) return stdx.log.warn("an icon of a wrong size", .{});
+        surface.owner.icons.give(surface.toplevel, icon, &surface.icon) catch |failure| {
+            return stdx.log.warn("a window stays without its icon: {t}", .{failure});
+        };
+        surface.commit_at_rest();
+    }
+
     /// The screen that the app chose. Null for the one that the desktop chooses.
     fn chosen_output(surface: *const WindowSurface) ?*wl.Output {
-        const display = surface.display orelse return null;
-        if (display >= stdx.displays_max) return null;
-        const slot = &surface.owner.outputs.list[display];
-        return if (slot.*) |*some| some.proxy else null;
+        return surface.owner.outputs.at(surface.display orelse return null);
     }
 
     /// What was asked for counts from the next commit, and a window at rest has none.
@@ -717,6 +771,11 @@ const WindowSurface = struct {
         surface.size_free = size;
         const state = surface.state_now();
         if (state.is_maximized or state.is_full_screen) return;
+        if (surface.toplevel == null) {
+            // Hidden. It comes back with this one.
+            surface.size = size;
+            return;
+        }
         if (surface.is_fixed or surface.is_tiled) surface.limit(size, size);
         // Hyprland says of all its windows that they are tiled, so nobody here knows which one
         // may change. With both limits alike it changes only that one, and answers with its size.
@@ -731,8 +790,9 @@ const WindowSurface = struct {
     }
 
     fn place_layer(surface: *WindowSurface, layer: Layer) void {
-        change_layer(surface.layer_surface orelse return, layer);
+        if (surface.layer == null) return;
         surface.keep_layer(layer);
+        change_layer(surface.layer_surface orelse return, layer);
         surface.commit_at_rest();
     }
 
@@ -768,21 +828,19 @@ const WindowSurface = struct {
         surface.effect.?.setBlurRegion(region);
     }
 
-    fn init_toplevel(surface: *WindowSurface, options: WaylandWindow.Options) !void {
+    fn init_toplevel(surface: *WindowSurface) !void {
         const wm_base = surface.owner.wm_base orelse return error.XdgShellMissing;
         surface.xdg_surface = try wm_base.getXdgSurface(surface.surface);
         surface.xdg_surface.?.setListener(*WindowSurface, on_xdg_surface, surface);
         surface.toplevel = try surface.xdg_surface.?.getToplevel();
         surface.toplevel.?.setListener(*WindowSurface, on_toplevel, surface);
-        surface.toplevel.?.setTitle(options.title);
-        surface.toplevel.?.setAppId(options.app_id);
-        surface.size_free = options.size;
+        surface.toplevel.?.setTitle(surface.made.title.slice());
+        surface.toplevel.?.setAppId(surface.made.app_id);
         if (surface.owner.exporter) |exporter| {
             surface.exported = try exporter.exportToplevel(surface.surface);
             surface.exported.?.setListener(*WindowSurface, on_exported, surface);
         }
-        surface.size_min = options.size_min;
-        const least = options.size_min;
+        const least = surface.size_min;
         if (least.width > 0 or least.height > 0) {
             surface.toplevel.?.setMinSize(whole(least.width), whole(least.height));
         }
@@ -790,43 +848,119 @@ const WindowSurface = struct {
         surface.state.has_title_bar = false;
         // Some desktops answer that they draw it to whoever asks, also for the one of the app. The
         // protocol leaves it to the app when it does not ask.
-        if (options.title_bar == .app) return;
+        if (surface.made.title_bar == .app) return;
         const manager = surface.owner.decorations orelse return;
         surface.decoration = try manager.getToplevelDecoration(surface.toplevel.?);
         surface.decoration.?.setListener(*WindowSurface, on_decoration, surface);
         surface.decoration.?.setMode(.server_side);
     }
 
-    fn init_layer(surface: *WindowSurface, layer: Layer, name: [*:0]const u8) !void {
+    fn init_layer(surface: *WindowSurface, layer: Layer, output: ?*wl.Output) !void {
         const owner = surface.owner;
         // GNOME does not have it, for example.
         const shell = owner.layer_shell orelse return error.LayerShellMissing;
-        var output: ?*wl.Output = null;
-        if (layer.output) |wanted| {
-            // Their names arrive after being asked for.
-            if (owner.display.roundtrip() != .SUCCESS) return error.ConnectionLost;
-            output = owner.outputs.find(wanted) orelse return error.OutputMissing;
-        }
         surface.layer_surface = try create_layer_surface(shell, surface.surface, output, .{
             .layer = layer,
-            .name = name,
+            .name = surface.made.app_id,
         });
         surface.keep_layer(layer);
         surface.layer_surface.?.setListener(*WindowSurface, on_layer_surface, surface);
+    }
+
+    /// What the app says of it, for when it comes back.
+    fn note(surface: *WindowSurface, command: stdx.WindowCommand) void {
+        switch (command) {
+            .title => |title| surface.made.title = .of(title),
+            .size_min => |size| if (!surface.is_fixed) {
+                surface.size_min = size;
+            },
+            // How it is, the desktop says, but not of one that is hidden.
+            .maximize => |is_on| {
+                surface.wants_maximized = is_on;
+                if (surface.is_away) surface.state.is_maximized = is_on;
+            },
+            .full_screen => |is_on| if (surface.is_away) {
+                surface.state.is_full_screen = is_on;
+            },
+            else => {},
+        }
+    }
+
+    /// Every desktop hides a surface that is not of a window. To minimize it some do nothing.
+    fn hide(surface: *WindowSurface) void {
+        if (surface.is_away) return;
+        surface.is_away = true;
+        surface.state.is_hidden = true;
+        if (surface.frame) |frame| {
+            frame.destroy();
+            surface.frame = null;
+            // Nobody else would say that the screen is done with it.
+            surface.push(.frame_taken);
+        }
+        // Before its first frame it is not seen, and that one waits.
+        if (!surface.has_committed) return;
+        surface.popups.close_from(0);
+        surface.surface.attach(null, 0, 0);
+        surface.surface.commit();
+        surface.leave_role();
+        surface.has_committed = false;
+        surface.serial = null;
+        surface.part = null;
+        surface.part_before = null;
+    }
+
+    fn come_back(surface: *WindowSurface) !void {
+        assert(surface.is_away);
+        surface.is_away = false;
+        surface.state.is_hidden = false;
+        // With what it hears next the app draws it, also when it has the size of before.
+        surface.told = null;
+        if (surface.toplevel != null or surface.layer_surface != null) {
+            _ = surface.tell_geometry();
+            return;
+        }
+        if (surface.layer) |layer| {
+            const index = surface.made.output;
+            const output = if (index) |some| surface.owner.outputs.at(some) else null;
+            try surface.init_layer(layer, output);
+        } else {
+            const was = surface.state_now();
+            try surface.init_toplevel();
+            if (surface.is_fixed) surface.owner.make_dialog(surface.index, surface.size);
+            if (surface.index == .main) surface.owner.adopt_dialogs();
+            const toplevel = surface.toplevel.?;
+            surface.owner.icons.repeat(toplevel, &surface.icon);
+            if (was.is_maximized) toplevel.setMaximized();
+            if (was.is_full_screen) toplevel.setFullscreen(surface.chosen_output());
+        }
+        // The desktop answers with its place, and then it has an image.
+        surface.surface.commit();
+    }
+
+    /// The surface itself stays, with its size and what the graphics card knows of it.
+    fn leave_role(surface: *WindowSurface) void {
+        if (surface.layer_surface) |layer_surface| layer_surface.destroy();
+        surface.layer_surface = null;
+        if (surface.decoration) |decoration| decoration.destroy();
+        surface.decoration = null;
+        if (surface.exported) |exported| exported.destroy();
+        surface.exported = null;
+        surface.name_size = 0;
+        if (surface.toplevel) |toplevel| toplevel.destroy();
+        surface.toplevel = null;
+        if (surface.xdg_surface) |xdg_surface| xdg_surface.destroy();
+        surface.xdg_surface = null;
     }
 
     /// The inside goes before the outside.
     fn deinit(surface: *WindowSurface) void {
         if (surface.frame) |frame| frame.destroy();
         surface.popups.deinit();
-        if (surface.layer_surface) |layer_surface| layer_surface.destroy();
-        if (surface.decoration) |decoration| decoration.destroy();
-        if (surface.exported) |exported| exported.destroy();
         if (surface.attention) |token| token.destroy();
         if (surface.awake) |awake| awake.destroy();
         if (surface.effect) |effect| effect.destroy();
-        if (surface.toplevel) |toplevel| toplevel.destroy();
-        if (surface.xdg_surface) |xdg_surface| xdg_surface.destroy();
+        surface.leave_role();
+        surface.icon.deinit();
         if (surface.scale) |scale| scale.destroy();
         if (surface.viewport) |viewport| viewport.destroy();
         surface.surface.destroy();

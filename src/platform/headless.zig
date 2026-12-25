@@ -41,6 +41,8 @@ pub const HeadlessWindow = struct {
     commit_counts: [windows_max]u32 = @splat(0),
     /// Of every window.
     commit_count: u32 = 0,
+    /// As if the app hid it.
+    is_away: bool = false,
     /// What an input method would know now.
     writing: ?Writing = null,
     pointer_shape: stdx.PointerShape = .default,
@@ -136,6 +138,10 @@ pub const HeadlessWindow = struct {
         if (window.position == window.script.len) return null;
         if (window.script[window.position].time_ns < deadline_ns) return null;
         return deadline_ns;
+    }
+
+    pub fn takes_frames(window: *const HeadlessWindow, _: WindowIndex) bool {
+        return !window.is_away;
     }
 
     pub fn prepare_commit(window: *HeadlessWindow, which: WindowIndex, _: Size) !void {

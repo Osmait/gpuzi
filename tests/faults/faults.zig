@@ -1880,7 +1880,7 @@ test "faults: any window may be a panel, which changes its place while it is ope
         window.control(last_window, .{ .layer = .{
             .edge = .left,
             .size = .{ .width = 30, .height = 0 },
-            .margin = .{ .top = 5 },
+            .margin = .{ .top = 5, .right = 6, .bottom = 7, .left = 8 },
             .reserved = null,
             .depth = .overlay,
             .keyboard = .exclusive,
@@ -1891,7 +1891,7 @@ test "faults: any window may be a panel, which changes its place while it is ope
             .width = 30,
             .anchor = 1 | 2 | 4,
             .reserved = -1,
-            .margin_top = 5,
+            .margin = .{ 5, 6, 7, 8 },
             .keyboard = 1,
             .acknowledged = asked.acknowledged,
         };
@@ -1946,13 +1946,14 @@ test "faults: a panel that changes its size to one from edge to edge is held at 
         window.control(.main, .{ .layer = .{
             .edge = .bottom,
             .size = .{ .width = 0, .height = 30 },
-            .margin = .{ .top = 5 },
+            .margin = .{ .top = 5, .right = 6, .bottom = 7, .left = 8 },
             .reserved = 30,
         } });
         window.control(.main, .{ .size = .{ .width = 90, .height = 1 << 30 } });
         try std.testing.expectEqual(.{ 90, side_max }, .{ asked.width, asked.height });
         try std.testing.expectEqual(bottom, asked.anchor);
-        try std.testing.expectEqual(.{ 30, 5 }, .{ asked.reserved, asked.margin_top });
+        try std.testing.expectEqual(30, asked.reserved);
+        try std.testing.expectEqual([4]u32{ 5, 6, 7, 8 }, asked.margin);
     }
     try expect_clean();
 }
@@ -2163,6 +2164,193 @@ test "faults: a window has an icon of its own, and then the one of the app again
         window.control(.main, .{ .icon = .{ .pixels = .{ .side = 3, .bytes = &icon_pixels } } });
         window.control(.main, .{ .icon = .{ .name = "" } });
         try std.testing.expectEqual(.of_the_app, asked.given);
+    }
+    try expect_clean();
+}
+
+const HiddenCase = struct {
+    queue: platform.EventQueue,
+    window: platform.Window,
+
+    fn init(case: *HiddenCase, allocator: std.mem.Allocator, layer: ?platform.Layer) !void {
+        case.queue = try .init(allocator, 128);
+        errdefer case.queue.deinit(allocator);
+        try case.window.init(&case.queue, .{
+            .title = "notes",
+            .app_id = "dev.gpuzi.notes",
+            .size = .{ .width = 90, .height = 80 },
+            .size_min = .{ .width = 40, .height = 30 },
+            .layer = layer,
+        });
+        // Past everything that the desktop does by itself after some frames.
+        fake_wayland.compositor.commit_count = 10;
+        fake_wayland.compositor.commits_before_close = 1000;
+    }
+
+    fn deinit(case: *HiddenCase, allocator: std.mem.Allocator) void {
+        case.window.deinit();
+        case.queue.deinit(allocator);
+    }
+
+    fn show(case: *HiddenCase, which: stdx.WindowIndex) !void {
+        if (!case.window.takes_frames(which)) return error.NotPlaced;
+        const size = case.window.geometry_of(which).size;
+        try case.window.prepare_commit(which, size);
+        fake_wayland.show(case.window.handles_of(which).surface, .{ size.width, size.height });
+    }
+
+    /// The desktop says how large it is, or lets the app choose.
+    fn place(case: *HiddenCase, width: u32) !void {
+        fake_wayland.compositor.width = width;
+        fake_wayland.compositor.configures = true;
+        try case.window.wait(.{ .timeout_ms = 0 });
+    }
+
+    fn count(case: *HiddenCase, kind: std.meta.Tag(platform.Event)) u32 {
+        var found: u32 = 0;
+        while (case.queue.pop()) |entry| found += @intFromBool(entry.event == kind);
+        return found;
+    }
+
+    fn expect_title(title: []const u8) !void {
+        const told = std.mem.sliceTo(&fake_wayland.compositor.title, 0);
+        try std.testing.expectEqualStrings(title, told);
+    }
+};
+
+fn run_hidden(allocator: std.mem.Allocator) anyerror!void {
+    var case: HiddenCase = undefined;
+    try case.init(allocator, null);
+    defer case.deinit(allocator);
+    try case.show(.main);
+    case.window.hide_window(.main);
+    case.window.raise(.main, "");
+    try case.place(0);
+    try case.show(.main);
+}
+
+test "faults: every call that hides a window and brings it back may fail" {
+    try fail_each_call(&run_hidden, 30);
+}
+
+test "faults: a window that was hidden comes back as another one, with all that it was told" {
+    start_again();
+    const allocator = std.testing.allocator;
+    const compositor = &fake_wayland.compositor;
+    var case: HiddenCase = undefined;
+    try case.init(allocator, null);
+    {
+        defer case.deinit(allocator);
+        const window = &case.window;
+        try case.show(.main);
+        _ = case.count(.geometry);
+        // Twice is the same as once.
+        for (0..2) |_| window.hide_window(.main);
+        try std.testing.expect(!window.takes_frames(.main));
+        try std.testing.expectEqual(1, compositor.emptied_count);
+        try std.testing.expectEqual(null, fake_wayland.find("xdg_toplevel"));
+        try std.testing.expectEqual(1, case.count(.frame_taken));
+        // What it is told meanwhile is of the window that comes back.
+        window.control(.main, .{ .title = "other" });
+        window.control(.main, .{ .size_min = .{ .width = 50, .height = 20 } });
+        window.control(.main, .{ .icon = icons_all[0] });
+        window.control(.main, .{ .size = .{ .width = 70, .height = 50 } });
+        window.control(.main, .{ .maximize = true });
+        window.raise(.main, "");
+        try HiddenCase.expect_title("other");
+        try std.testing.expectEqual([2]u32{ 50, 20 }, compositor.least);
+        try std.testing.expectEqual(.pixels, compositor.icon.given);
+        try std.testing.expect(compositor.is_maximized);
+        // Until the desktop answers it has no place.
+        try std.testing.expect(!window.takes_frames(.main));
+        _ = case.count(.geometry);
+        try case.place(0);
+        const asked: platform.Size = .{ .width = 70, .height = 50 };
+        try std.testing.expectEqual(asked, window.geometry().size);
+        try std.testing.expect(!window.geometry().state.is_hidden);
+        try std.testing.expect(case.count(.geometry) > 0);
+        try case.show(.main);
+
+        // The size that it is given while it has all of the screen is for later.
+        window.control(.main, .{ .maximize = false });
+        fake_wayland.say_whole_screen(500, 400);
+        window.control(.main, .{ .size = .{ .width = 60, .height = 40 } });
+        try std.testing.expectEqual(500, window.geometry().size.width);
+        window.hide_window(.main);
+        compositor.whole_screen = .never;
+        window.raise(.main, "");
+        try std.testing.expectEqual(.any, compositor.whole_screen);
+        try std.testing.expect(!compositor.is_maximized);
+        try case.place(0);
+        const later: platform.Size = .{ .width = 60, .height = 40 };
+        try std.testing.expectEqual(later, window.geometry().size);
+    }
+    try expect_clean();
+}
+
+test "faults: a window that hides before its first frame, a dialog and a layer come back too" {
+    start_again();
+    const allocator = std.testing.allocator;
+    const compositor = &fake_wayland.compositor;
+    var case: HiddenCase = undefined;
+    try case.init(allocator, null);
+    {
+        defer case.deinit(allocator);
+        const window = &case.window;
+        // It never was on the screen, so it is the same window.
+        window.hide_window(.main);
+        try std.testing.expect(!window.takes_frames(.main));
+        window.raise(.main, "");
+        try std.testing.expectEqual(0, compositor.emptied_count);
+        try std.testing.expect(case.count(.geometry) > 0);
+        try case.show(.main);
+
+        compositor.configures = true;
+        try window.open(last_window, .{
+            .title = "sure?",
+            .app_id = "dev.gpuzi.notes",
+            .size = .{ .width = 50, .height = 40 },
+            .dialog = true,
+        });
+        try std.testing.expect(compositor.has_parent);
+        // It has one size, which only the app changes.
+        window.control(last_window, .{ .size_min = .{ .width = 9, .height = 9 } });
+        window.control(last_window, .{ .size = .{ .width = 30, .height = 20 } });
+        for ([_]bool{ false, true }) |was_hidden| {
+            if (was_hidden) {
+                try case.show(last_window);
+                window.hide_window(last_window);
+                window.raise(last_window, "");
+                try HiddenCase.expect_title("sure?");
+            }
+            try std.testing.expectEqual([2]u32{ 30, 20 }, compositor.least);
+            try std.testing.expectEqual([2]u32{ 30, 20 }, compositor.most);
+            try std.testing.expect(compositor.has_parent);
+        }
+    }
+    try expect_clean();
+
+    start_again();
+    const bar: platform.Layer = .{
+        .size = .{ .width = 80, .height = 30 },
+        .output = fake_wayland.output_name,
+    };
+    try case.init(allocator, bar);
+    {
+        defer case.deinit(allocator);
+        const window = &case.window;
+        try case.show(.main);
+        window.hide_window(.main);
+        try std.testing.expectEqual(null, fake_wayland.find("zwlr_layer_surface_v1"));
+        compositor.layer = .{};
+        window.control(.main, .{ .layer = .{ .size = .{ .width = 60, .height = 25 } } });
+        window.raise(.main, "");
+        try std.testing.expect(compositor.layer.has_output);
+        const told = &compositor.layer;
+        try std.testing.expectEqual(.{ 60, 25 }, .{ told.width, told.height });
+        try std.testing.expect(!window.takes_frames(.main));
+        try case.place(60);
+        try case.show(.main);
     }
     try expect_clean();
 }

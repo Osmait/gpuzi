@@ -338,7 +338,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             on_frame: ?*const fn (Times) void = null,
             events_per_turn: u32 = events_per_turn_max,
             recording: ?*Recording = null,
-            pace: Pace = .{},
+            /// Without a value of its own, because an app that asked for one would not notice.
+            pace: Pace,
         };
 
         /// With the first window.
@@ -462,7 +463,15 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             return shown;
         }
 
+        /// False for one that is hidden. What it has to show waits until it is seen again, and
+        /// then the desktop says how large it is.
+        fn takes_frames(loop: *const Self, window: WindowIndex) bool {
+            if (comptime !@hasDecl(Window, "takes_frames")) return true;
+            return loop.window.takes_frames(window);
+        }
+
         fn turn_window(loop: *Self, view: View, window: WindowIndex, part: *Part) !Shown {
+            if (!loop.takes_frames(window)) return .nothing;
             if (part.frame_pending and !loop.may_replace(part)) return .nothing;
             const waits = loop.due_ns(window, part) != null;
             if (part.needs_frame and !waits) return loop.draw(view, window, part);
@@ -512,7 +521,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             var deadline = if (view.timers) |timers| timers.deadline(view.context) else null;
             for (&loop.parts, 0..) |*slot, index| {
                 const part = &(slot.* orelse continue);
-                if (part.frame_pending) continue;
+                if (part.frame_pending or !loop.takes_frames(.of(index))) continue;
                 const due = loop.due_ns(.of(index), part) orelse continue;
                 deadline = @min(deadline orelse due, due);
             }
@@ -529,7 +538,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             var result: ?u31 = null;
             for (&loop.parts, 0..) |*slot, index| {
                 const part = &(slot.* orelse continue);
-                if (part.frame_pending) continue;
+                if (part.frame_pending or !loop.takes_frames(.of(index))) continue;
                 const is_due = part.needs_frame and loop.due_ns(.of(index), part) == null;
                 if (is_due or part.target.is_rendering()) result = fence_interval_ms;
             }
@@ -1105,6 +1114,44 @@ test "loop: a frame that waits for its time wakes nobody up before" {
     try std.testing.expectEqual(fence_interval_ms, loop.patience(view).timeout_ms.?);
 }
 
+test "loop: a hidden window is not drawn and wakes nobody up, and is drawn when it is back" {
+    const allocator = std.testing.allocator;
+    var harness: Harness = .{};
+    harness.queue = try .init(allocator, 64);
+    defer harness.queue.deinit(allocator);
+    harness.target = try .init(allocator, to_pixels(wide(10)), 4, .smallest);
+    defer harness.target.deinit(allocator);
+    harness.content = try .init(allocator, 4);
+    defer harness.content.deinit(allocator);
+    const start = wide(10);
+    try harness.window.init(&harness.queue, .{ .geometry = start, .script = &.{} });
+    var loop: Harness.TestLoop = .init(.{
+        .window = &harness.window,
+        .queue = &harness.queue,
+        .target = &harness.target,
+        .content = &harness.content,
+        .background = .transparent,
+        .geometry = start,
+        .pace = .{ .inactive_ns = 45 * ns_per_ms },
+    });
+    const view: View = .{ .context = &harness, .draw = &Harness.draw };
+    const part = loop.first();
+    harness.window.is_away = true;
+    for ([_]bool{ true, false }) |is_urgent| {
+        part.needs_frame = true;
+        part.is_urgent = is_urgent;
+        _ = try loop.turn(view);
+        try std.testing.expectEqual(0, harness.draw_count);
+        const patience = loop.patience(view);
+        try std.testing.expectEqual(null, patience.timeout_ms);
+        try std.testing.expectEqual(null, patience.deadline_ns);
+    }
+    harness.window.is_away = false;
+    harness.queue.push(5, .{ .geometry = start });
+    _ = try loop.turn(view);
+    try std.testing.expectEqual(1, harness.draw_count);
+}
+
 test "loop: what the computer says of its power and its heat changes the pace" {
     const allocator = std.testing.allocator;
     var harness: Harness = .{};
@@ -1297,6 +1344,7 @@ test "loop: a window that closes when it hears of its last frame is not drawn" {
         .content = &contents[0],
         .background = .transparent,
         .geometry = wide(10),
+        .pace = .{},
     });
     loop.open(.of(1), .{
         .target = &targets[1],
@@ -1344,6 +1392,7 @@ test "loop: a scene without room for everything shows what fits, and the app goe
         .content = &harness.content,
         .background = .transparent,
         .geometry = wide(10),
+        .pace = .{},
     });
     try loop.run(.{ .context = &harness, .draw = &Crowd.draw });
     try std.testing.expectEqual(4, harness.target.items().len);
@@ -1386,6 +1435,7 @@ test "loop: what moves goes on after a frame that did not fit, and what is still
             .content = &harness.content,
             .background = .transparent,
             .geometry = wide(10),
+            .pace = .{},
         });
         var swell: Swell = .{ .wish = wish };
         try loop.run(.{ .context = &swell, .draw = &Swell.draw });
@@ -1443,6 +1493,7 @@ test "loop: the alpha of the background counts only while something is seen behi
         .content = &harness.content,
         .background = color,
         .geometry = wide(10),
+        .pace = .{},
     });
     var backdrops: Backdrops = .{ .loop = &loop };
     try loop.run(.{

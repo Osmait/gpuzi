@@ -56,6 +56,8 @@ pub const Surface = struct {
     /// When the screen takes it, in a server that does not say it.
     frame_due_ns: ?u64 = null,
     is_awake: bool = false,
+    /// The app hid it.
+    is_away: bool = false,
     name: [16]u8 = undefined,
     name_size: u8 = 0,
 
@@ -211,6 +213,49 @@ pub const Surface = struct {
         surface.server.send(&wire.One{ .head = .{ .major = 8 }, .id = surface.id }, "");
     }
 
+    /// The desktop forgets a window that hides itself, so the second time says that it was not the
+    /// server who did it, as the documents ask for.
+    pub fn hide(surface: *Surface) void {
+        const server = surface.server;
+        surface.is_away = true;
+        surface.state.is_hidden = true;
+        // What the screen says later is of a frame that nobody waits for.
+        surface.frame +%= 1;
+        surface.frame_due_ns = null;
+        server.send(&wire.One{ .head = .{ .major = 10 }, .id = surface.id }, "");
+        const unmapped = 18;
+        var event: [32]u8 = @splat(0);
+        event[0] = unmapped;
+        event[4..8].* = @bitCast(server.screen.root);
+        event[8..12].* = @bitCast(surface.id);
+        server.send_event(server.screen.root, 1 << 19 | 1 << 20, event);
+    }
+
+    /// A desktop reads how a window wants to be when it is shown, and only then.
+    pub fn come_back(surface: *Surface) void {
+        const server = surface.server;
+        surface.is_away = false;
+        surface.state.is_hidden = false;
+        surface.told = null;
+        surface.origin_is_old = true;
+        var states: [3]u32 = undefined;
+        var count: usize = 0;
+        if (surface.state.is_maximized) {
+            states[0..2].* = .{
+                server.atom(._NET_WM_STATE_MAXIMIZED_VERT),
+                server.atom(._NET_WM_STATE_MAXIMIZED_HORZ),
+            };
+            count = 2;
+        }
+        if (surface.state.is_full_screen) {
+            states[count] = server.atom(._NET_WM_STATE_FULLSCREEN);
+            count += 1;
+        }
+        const name = server.atom(._NET_WM_STATE);
+        server.set_numbers(surface.id, name, known.atom, states[0..count]);
+        surface.show();
+    }
+
     pub fn geometry(surface: *const Surface) Geometry {
         const asked: Geometry = .{
             .size = surface.pixels,
@@ -251,6 +296,8 @@ pub const Surface = struct {
 
     /// What the desktop says of it changed.
     pub fn learn_state(surface: *Surface) void {
+        // It takes everything away from one that is hidden, which wants it back later.
+        if (surface.is_away) return;
         const server = surface.server;
         const name = server.atom(._NET_WM_STATE);
         const property = server.get_property(surface.id, name, 256, .keep) orelse return;

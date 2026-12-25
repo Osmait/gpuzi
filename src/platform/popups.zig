@@ -290,7 +290,7 @@ pub const Popups = struct {
     }
 
     /// From the last one, which is over the others.
-    fn close_from(popups: *Popups, first: usize) void {
+    pub fn close_from(popups: *Popups, first: usize) void {
         var index = popups.slots.len;
         while (index > first) {
             index -= 1;
