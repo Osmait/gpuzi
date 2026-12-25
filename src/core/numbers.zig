@@ -235,6 +235,12 @@ test "numbers: each kind of wrong number is found, and the odd ones that are rig
     const right = [_]Element{
         .{},
         .{ .style = .{ .width = .{ .points = 1e30 } } },
+        // The list opens at that row, and the rest of what a file says is not heard.
+        .{ .scroll = &.{ .rows = .{
+            .count = 1,
+            .height = 1,
+            .own = .{ .opens_at = .{ .number = std.math.maxInt(i64), .hidden = -infinity } },
+        } } },
         .{ .style = .{ .margin = .{ .left = -5 }, .inset = .{ .top = .{ .percent = -50 } } } },
     };
     for (&right) |*element| try std.testing.expect(are_right(element));

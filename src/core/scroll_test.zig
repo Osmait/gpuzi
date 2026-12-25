@@ -507,6 +507,7 @@ const Chat = struct {
     stays: Stays = .at_its_end,
     /// Of every row. Null when each one has its own.
     height: ?f32 = null,
+    opens_at: ?RowPlace = null,
     /// What the view says of its first row that is seen.
     says_place: bool = false,
     said: ?RowPlace = null,
@@ -529,6 +530,7 @@ const Chat = struct {
             .least_height = 10,
             .numbered_from = chat.first,
             .stays = chat.stays,
+            .opens_at = chat.opens_at,
         });
         for (rows.first..rows.end) |index| {
             const number = chat.first + @as(i64, @intCast(index));
@@ -597,6 +599,26 @@ test "scroll: a chat opens at its end, and what is read stays when older message
     chat.frame.mark(view);
     try chat.show();
     try expect_equal(place, chat.place_of(36).?);
+}
+
+test "scroll: a list opens at the row that a file says, whatever it says is hidden of it" {
+    const infinity = std.math.inf(f64);
+    const nan = std.math.nan(f64);
+    const wrong = [_]f64{ -infinity, infinity, nan, -nan, -1e17, 1e17, -std.math.floatMax(f64) };
+    for (wrong ++ [_]f64{ 0, 4, -4 }, 0..) |hidden, index| {
+        var window: Window = try .init(0);
+        defer window.deinit();
+        var chat: Chat = .{
+            .frame = window.frame,
+            .stays = .at_its_start,
+            .height = 20,
+            .opens_at = .{ .number = 3, .hidden = hidden },
+        };
+        defer window.frame = chat.frame;
+        try chat.show();
+        const place: f32 = if (index < wrong.len) 0 else @floatCast(-hidden);
+        try expect_equal(place, chat.place_of(3).?);
+    }
 }
 
 test "scroll: a view knows its place however many frames in a row move its list" {
