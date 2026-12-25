@@ -97,7 +97,9 @@ pub const MacWindow = struct {
     /// Those who asked the app to end, the first one first. They hear about it once it closed.
     quits_asked: [quits_max]Suspension = @splat(null),
     quits_count: u32 = 0,
-    /// Of a turn inside of a callback, which cannot return an error.
+    /// Of a turn inside of a callback, which cannot return an error. A turn draws and hears, so
+    /// what may go wrong in it is of `gpu` and `runtime`, which are not known here. `wait` only
+    /// passes it on, and nobody casts it back, so a set with those names would check nothing.
     failure: ?anyerror = null,
 
     pub const Options = struct {
@@ -112,7 +114,7 @@ pub const MacWindow = struct {
         size_min: Size = .{ .width = 0, .height = 0 },
         takes_input: bool = true,
         backdrop: stdx.Backdrop = .solid,
-        display: ?u8 = null,
+        display: ?stdx.DisplayIndex = null,
         mac: stdx.MacOptions = .{},
     };
 
@@ -127,7 +129,7 @@ pub const MacWindow = struct {
         /// There is none on a Mac.
         layer: ?Layer = null,
         backdrop: stdx.Backdrop = .solid,
-        display: ?u8 = null,
+        display: ?stdx.DisplayIndex = null,
     };
 
     pub const Handles = struct {

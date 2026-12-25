@@ -45,11 +45,14 @@ pub const WindowState = struct {
     /// desktop says so. What costs much and is only looked at may stop.
     is_hidden: bool = false,
     /// The screen that most of it is in, for `Context.display`. Null when nobody knows.
-    display: ?u8 = null,
+    display: ?DisplayIndex = null,
 };
 
 /// More screens than these are not told.
 pub const displays_max = 16;
+/// The number of a screen, below `displays_max`. It is a name and not an enum as `WindowIndex`,
+/// because apps write and compare it as a number.
+pub const DisplayIndex = u8;
 
 /// A screen of the computer.
 pub const Display = struct {
@@ -230,7 +233,7 @@ pub const WindowCommand = union(enum) {
     backdrop: Backdrop,
     /// To this screen, as `Context.display` counts them: in the middle of it. On Linux the desktop
     /// places the windows, and it only says in which one it takes the whole screen.
-    display: u8,
+    display: DisplayIndex,
     minimize,
     maximize: bool,
     full_screen: bool,

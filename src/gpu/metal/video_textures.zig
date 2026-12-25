@@ -9,7 +9,6 @@ const Format = @import("renderer.zig").Format;
 const Id = objc.Id;
 const VideoSet = @import("../videos.zig").VideoSet;
 const Videos = @import("../videos.zig").Videos;
-const bit = @import("../videos.zig").bit;
 const copy_to_texture = @import("renderer.zig").copy_to_texture;
 const create_texture = @import("renderer.zig").create_texture;
 const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
@@ -122,7 +121,7 @@ pub const VideoTextures = struct {
     ) void {
         var encoder: Id = null;
         for (&videos.all, &textures.versions, 0..) |*video, *version, index| {
-            if (named & bit(@intCast(index)) == 0 or !video.is_live()) continue;
+            if (!named.isSet(index) or !video.is_live()) continue;
             if (video.buffer != null or video.version == version.*) continue;
             version.* = video.version;
             if (encoder == null) encoder = send(Id, command, "blitCommandEncoder", .{});

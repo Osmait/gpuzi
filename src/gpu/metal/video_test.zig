@@ -7,6 +7,7 @@ const Device = @import("device.zig").Device;
 const Id = objc.Id;
 const Offscreen = @import("offscreen.zig").Offscreen;
 const Videos = @import("../videos.zig").Videos;
+const bit = @import("../videos.zig").bit;
 const objc = stdx.objc;
 const send = objc.send;
 
@@ -82,7 +83,7 @@ const Stage = struct {
         stage.content.clear();
         const video = &videos.all[0];
         stage.offscreen.glyphs.videos = videos;
-        stage.offscreen.glyphs.videos_named = 1;
+        stage.offscreen.glyphs.videos_named = bit(0);
         try stage.content.add_video_in(.{
             .bounds = .{ .x = 0, .y = 0, .width = side, .height = side },
             .index = 0,
@@ -342,7 +343,7 @@ test "metal: a video that cannot be drawn is left out, and all the rest is seen"
         .color = red,
     });
     stage.offscreen.glyphs.videos = &videos;
-    stage.offscreen.glyphs.videos_named = 3;
+    stage.offscreen.glyphs.videos_named = bit(0).unionWith(bit(1));
     for ([_]f32{ 0, half }, 0..) |x, index| try stage.content.add_video_in(.{
         .bounds = .{ .x = x, .y = 0, .width = half, .height = side },
         .index = @intCast(index),

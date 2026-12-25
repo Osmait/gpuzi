@@ -53,7 +53,7 @@ pub const Ui = struct {
     images: Images,
     videos: gpu.Videos,
     /// The ones that changed since somebody looked which windows show them.
-    videos_changed: gpu.VideoSet = 0,
+    videos_changed: gpu.VideoSet = .empty,
     native_views: stdx.NativeViews = .{},
     native_views_changed: bool = false,
     /// For who writes the app. Null in a build that did not ask for it.
@@ -1207,7 +1207,7 @@ pub const Ui = struct {
         frame: ?stdx.VideoFrame,
     ) stdx.VideoFrame.Error!void {
         try ui.videos.show(index, frame);
-        ui.videos_changed |= gpu.video_bit(index);
+        ui.videos_changed.set(index);
     }
 
     /// Null takes it away. It is kept until then.
@@ -1360,12 +1360,13 @@ pub const Ui = struct {
         ui.take_marks();
         ui.changed_windows = 0;
         for (ui.windows, 0..) |*some, window| {
-            const shows_new = some.now.videos_named & ui.videos_changed != 0;
+            const shown_new = some.now.videos_named.intersectWith(ui.videos_changed);
             // They are placed after a frame, and changing one is rare.
-            const has_changed = some.frame.has_changed or shows_new or ui.native_views_changed;
+            const has_changed = some.frame.has_changed or !shown_new.eql(.empty) or
+                ui.native_views_changed;
             if (has_changed) ui.changed_windows |= loop_zig.bit(.of(window));
         }
-        ui.videos_changed = 0;
+        ui.videos_changed = .empty;
         ui.native_views_changed = false;
         return if (ui.changed_windows != 0) .changed else .same;
     }

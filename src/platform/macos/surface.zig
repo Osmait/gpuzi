@@ -373,7 +373,7 @@ pub const Surface = struct {
     }
 
     /// To the middle of what is free in it. A window that is larger starts at its top left.
-    fn move_to(surface: *Surface, display: u8) void {
+    fn move_to(surface: *Surface, display: stdx.DisplayIndex) void {
         const free = MacSurroundings.free_area(display) orelse return;
         const size = send(objc.Rect, surface.object, "frame", .{}).size;
         const top = free.origin.y + free.size.height;

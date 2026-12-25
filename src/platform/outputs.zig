@@ -19,7 +19,7 @@ pub const Outputs = struct {
 
     const Output = struct {
         outputs: *Outputs,
-        index: u8,
+        index: stdx.DisplayIndex,
         /// In the registry, which says it when the screen goes.
         global: u32,
         proxy: *wl.Output,
@@ -93,7 +93,7 @@ pub const Outputs = struct {
     }
 
     /// Which one it was. Null for what is no screen.
-    pub fn remove(outputs: *Outputs, global: u32) ?u8 {
+    pub fn remove(outputs: *Outputs, global: u32) ?stdx.DisplayIndex {
         for (&outputs.list, 0..) |*slot, index| {
             const output = if (slot.*) |*some| some else continue;
             if (output.global != global) continue;
@@ -114,12 +114,12 @@ pub const Outputs = struct {
     }
 
     /// Null when it is gone.
-    pub fn at(outputs: *const Outputs, index: u8) ?*wl.Output {
+    pub fn at(outputs: *const Outputs, index: stdx.DisplayIndex) ?*wl.Output {
         if (index >= outputs.list.len) return null;
         return if (outputs.list[index]) |*output| output.proxy else null;
     }
 
-    pub fn index_of(outputs: *const Outputs, proxy: ?*wl.Output) ?u8 {
+    pub fn index_of(outputs: *const Outputs, proxy: ?*wl.Output) ?stdx.DisplayIndex {
         for (outputs.list, 0..) |slot, index| {
             if (slot) |output| if (output.proxy == proxy) return @intCast(index);
         }

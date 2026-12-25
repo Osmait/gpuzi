@@ -106,7 +106,7 @@ pub const WaylandWindow = struct {
         takes_input: bool = true,
         backdrop: stdx.Backdrop = .solid,
         /// Where it takes the whole screen, if it does. The desktop places the rest.
-        display: ?u8 = null,
+        display: ?stdx.DisplayIndex = null,
         /// Nothing of it is here.
         mac: stdx.MacOptions = .{},
     };
@@ -123,7 +123,7 @@ pub const WaylandWindow = struct {
         takes_input: bool = true,
         layer: ?Layer = null,
         backdrop: stdx.Backdrop = .solid,
-        display: ?u8 = null,
+        display: ?stdx.DisplayIndex = null,
     };
 
     /// For the graphics card. In X11 the display is the connection, the surface is a number, and it
@@ -383,7 +383,7 @@ pub const WaylandWindow = struct {
     /// closed is not ready, and what it would show is drawn in the window.
     pub fn show_popups(window: *WaylandWindow, which: WindowIndex, boxes: []const PopupBox) !void {
         const surface = &window.surfaces[which.index()].?;
-        if (boxes.len == 0 and surface.popups.slots[0].popup == null) return;
+        if (boxes.len == 0 and surface.popups.slots[0].role == null) return;
         // A bar may be there without the protocol of the windows. Its floats are drawn inside.
         const wm_base = window.wm_base orelse return;
         try surface.popups.show(.{
@@ -641,7 +641,7 @@ const WindowSurface = struct {
     /// What the app asked for last.
     wants_maximized: bool = false,
     /// The screen that the app asked for, for when the window takes all of it.
-    display: ?u8 = null,
+    display: ?stdx.DisplayIndex = null,
     /// What it has to be told again after it was hidden.
     made: Made,
     icon: KeptIcon = .{},
@@ -1060,7 +1060,7 @@ const WindowSurface = struct {
         if (surface.told != null) _ = surface.tell_geometry();
     }
 
-    fn leave_display(surface: *WindowSurface, index: u8) void {
+    fn leave_display(surface: *WindowSurface, index: stdx.DisplayIndex) void {
         surface.displays.unset(index);
         if (surface.state.display != index) return;
         surface.state.display = if (surface.displays.findFirstSet()) |other|

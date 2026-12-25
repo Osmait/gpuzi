@@ -117,9 +117,7 @@ pub const Menu = struct {
         back: core.Handler,
         /// Tells the menu around this one that the pointer got here.
         reached: ?core.Handler = null,
-        child: ?core.Entity(Menu) = null,
-        /// The entry that opened it.
-        child_at: u32 = 0,
+        child: ?Child = null,
         /// The pointer was here for the last time.
         pointed: u32 = 0,
         timer: ?core.Timer = null,
@@ -128,6 +126,13 @@ pub const Menu = struct {
         keys_lead: bool = false,
     },
     data: MenuContent,
+
+    /// The menu of an entry, while it is open.
+    const Child = struct {
+        menu: core.Entity(Menu),
+        /// The entry.
+        at: u32,
+    };
 
     /// On its way to a submenu the pointer crosses other entries, and they wait this long.
     const wait_ns = 150 * std.time.ns_per_ms;
@@ -204,9 +209,9 @@ pub const Menu = struct {
         context.ask_focus(key_first + hovered.tag);
         menu.state.pointed = hovered.tag;
         menu.stop_waiting(context);
-        const has_child = menu.state.child != null;
-        if (has_child and menu.state.child_at == hovered.tag) return;
-        if (!has_child and menu.data.entries[hovered.tag] != .submenu) return;
+        if (menu.state.child) |child| {
+            if (child.at == hovered.tag) return;
+        } else if (menu.data.entries[hovered.tag] != .submenu) return;
         menu.state.timer = context.timers().after(context.on(.settle), wait_ns) catch null;
         if (menu.state.timer == null) menu.settle(context);
     }
@@ -260,12 +265,12 @@ pub const Menu = struct {
         // More menus inside each other than the popups that a window has.
         assert(menu.state.depth + 1 < core.floats_max);
         menu.stop_waiting(context);
-        if (menu.state.child == null or menu.state.child_at != index) {
+        if (menu.child_of(index) == null) {
             menu.close_child(context);
             var content = menu.data;
             content.entries = submenu.entries;
             // Without room for it, it stays closed.
-            menu.state.child = context.create(Menu, .{
+            const child = context.create(Menu, .{
                 .state = .{
                     .depth = menu.state.depth + 1,
                     .choose = menu.state.choose,
@@ -275,22 +280,28 @@ pub const Menu = struct {
                 },
                 .data = content.cut(),
             }) catch return;
-            menu.state.child_at = index;
+            menu.state.child = .{ .menu = child, .at = index };
             context.notify();
         }
-        if (takes_focus) focus_first(context, menu.state.child.?, submenu.entries);
+        if (takes_focus) focus_first(context, menu.state.child.?.menu, submenu.entries);
+    }
+
+    /// The menu that an entry has open.
+    fn child_of(menu: *const Menu, index: u32) ?core.Entity(Menu) {
+        const child = menu.state.child orelse return null;
+        return if (child.at == index) child.menu else null;
     }
 
     /// Escape or the left arrow in the menu of an entry, which gets the focus back.
     pub fn close_submenu(menu: *Menu, context: *Context) void {
-        if (menu.state.child == null) return;
-        context.ask_focus(key_first + menu.state.child_at);
+        const child = menu.state.child orelse return;
+        context.ask_focus(key_first + child.at);
         menu.close_child(context);
     }
 
     fn close_child(menu: *Menu, context: *Context) void {
         const child = menu.state.child orelse return;
-        destroy_menus(context, child);
+        destroy_menus(context, child.menu);
         menu.state.child = null;
         context.notify();
     }
@@ -355,7 +366,7 @@ pub const Menu = struct {
         const theme = &menu.data.theme;
         const entry = menu.data.entries[index];
         const enabled = entry.is_enabled();
-        const child = if (menu.state.child_at == index) menu.state.child else null;
+        const child = menu.child_of(index);
         const is_lit = child != null or builder.has_focus(key_first + index);
         const on_move = if (menu.state.keys_lead)
             context.on_with(.lead, index).ignoring(core.Moved)
@@ -451,7 +462,7 @@ fn destroy_menus(context: anytype, first: core.Entity(Menu)) void {
         const menu = next orelse return;
         const state = (context.read(menu) orelse return).state;
         if (state.timer) |timer| _ = context.timers().cancel(timer);
-        next = state.child;
+        next = if (state.child) |child| child.menu else null;
         _ = context.destroy(menu);
     }
     assert(next == null);

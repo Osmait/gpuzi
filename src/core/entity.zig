@@ -57,7 +57,7 @@ pub const WindowAsked = struct {
     backdrop: ?stdx.Backdrop = null,
     /// The screen that it opens in, as `WindowCommand.display`. Null for the one that the desktop
     /// chooses.
-    display: ?u8 = null,
+    display: ?stdx.DisplayIndex = null,
     linux: Linux = .{},
 
     /// Only there.
@@ -508,7 +508,7 @@ pub fn Context(comptime T: type) type {
 
         /// One of the screens of the computer, by its number: from zero to `gpuzi.displays_max`.
         /// Null when there is none with it. One keeps its number for as long as it is there.
-        pub fn display(context: *const Self, number: u8) ?stdx.Display {
+        pub fn display(context: *const Self, number: stdx.DisplayIndex) ?stdx.Display {
             if (number >= stdx.displays_max or !context.reads_desktop()) return null;
             return context.inner.displays[number];
         }

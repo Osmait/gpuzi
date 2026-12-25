@@ -11,7 +11,6 @@ const Device = @import("device.zig").Device;
 const Texture = @import("glyph_textures.zig").Texture;
 const VideoSet = @import("videos.zig").VideoSet;
 const Videos = @import("videos.zig").Videos;
-const bit = @import("videos.zig").bit;
 const change = @import("glyph_textures.zig").change;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
 const init_texture = @import("glyph_textures.zig").init_texture;
@@ -31,7 +30,7 @@ pub const VideoTextures = struct {
     versions: [videos_max]u32 = @splat(0),
     /// The ones whose frame of now is too large for an image. `renderer.zig` leaves them out, also
     /// in the popups that are drawn after the window.
-    left_out: VideoSet = 0,
+    left_out: VideoSet = .empty,
     /// Somebody was told of one of them.
     was_told: bool = false,
     /// Whether the GPU was told to prepare them, which is part of the first frame.
@@ -77,7 +76,7 @@ pub const VideoTextures = struct {
     /// Before the copies of a frame.
     pub fn choose(textures: *VideoTextures, videos: *const Videos, side_max: u32) void {
         textures.left_out = videos.larger_than(side_max);
-        if (textures.left_out == 0 or textures.was_told) return;
+        if (textures.left_out.eql(.empty) or textures.was_told) return;
         textures.was_told = true;
         const format = "a frame of a video is not shown, because this graphics card has no " ++
             "image of more than {d} pixels on a side";
@@ -91,16 +90,16 @@ pub const VideoTextures = struct {
         named: VideoSet,
     ) bool {
         if (!textures.is_ready) return true;
-        return textures.new_ones(videos, named) != 0;
+        return !textures.new_ones(videos, named).eql(.empty);
     }
 
     fn new_ones(textures: *const VideoTextures, videos: *const Videos, named: VideoSet) VideoSet {
-        var result: VideoSet = 0;
+        var result: VideoSet = .empty;
         for (&videos.all, textures.versions, 0..) |*video, version, index| {
-            const own = bit(@intCast(index));
-            if (named & own != 0 and video.is_live() and video.version != version) result |= own;
+            if (!named.isSet(index) or !video.is_live()) continue;
+            if (video.version != version) result.set(index);
         }
-        return result & ~textures.left_out;
+        return result.differenceWith(textures.left_out);
     }
 
     /// Before the render pass that shows them. The slot must be free.
@@ -114,7 +113,7 @@ pub const VideoTextures = struct {
         const new = textures.new_ones(videos, named);
         const buffer = &textures.staging[slot];
         for (&videos.all, &textures.planes, 0..) |*video, *planes, index| {
-            const is_new = new & bit(@intCast(index)) != 0;
+            const is_new = new.isSet(index);
             // The shader may look at all of them, so the first frame has to prepare all.
             if (textures.is_ready and !is_new) continue;
             for (planes, 0..) |*plane, number| {

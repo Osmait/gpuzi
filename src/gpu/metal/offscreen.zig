@@ -219,7 +219,7 @@ test "metal: a popup shows its part of the scene from its corner, and what is ar
             .size = offscreen.size,
             .offset = .{ 100, 50 },
             .after = .{ .copy_to = picture.pixels.handle },
-        }, .{ .all = null, .named = 0 }, content.items());
+        }, .{ .all = null, .named = .empty }, content.items());
     }
     try renderer.wait_popup(3);
     const size = renderer.frames[0].instances.bytes.len;

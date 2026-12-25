@@ -111,7 +111,7 @@ pub const Renderer = struct {
         uploads: []const Upload,
         videos: ?*const Videos = null,
         /// The ones that this frame names, and the popups that are drawn after it.
-        videos_named: VideoSet = 0,
+        videos_named: VideoSet = .empty,
     };
 
     pub fn init(device: *const Device, format: vk.Format, options: Options) !Renderer {
@@ -299,7 +299,7 @@ pub const Renderer = struct {
 
         const textures = &renderer.textures.?;
         const has_videos = try renderer.has_new_videos(&content);
-        if (renderer.videos) |*videos| if (videos.left_out != 0) {
+        if (renderer.videos) |*videos| if (!videos.left_out.eql(.empty)) {
             const sent: [*]scene.Primitive = @ptrCast(@alignCast(frame.instances.bytes.ptr));
             leave_out(sent[0..content.primitives.len], videos.left_out);
         };
@@ -336,7 +336,7 @@ pub const Renderer = struct {
     /// Makes what the videos need when the window shows one for the first time.
     fn has_new_videos(renderer: *Renderer, content: *const Content) !bool {
         const videos = content.videos orelse return false;
-        if (content.videos_named == 0) return false;
+        if (content.videos_named.eql(.empty)) return false;
         if (renderer.videos == null) {
             var made = try VideoTextures.init(renderer.device, &videos.rooms) orelse return false;
             errdefer made.deinit(renderer.device);

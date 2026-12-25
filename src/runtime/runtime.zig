@@ -129,7 +129,7 @@ const AppOptions = struct {
     /// Whether the desktop is seen through the windows.
     backdrop: stdx.Backdrop = .solid,
     /// The screen that the first window opens in, as `WindowAsked.display`.
-    display: ?u8 = null,
+    display: ?stdx.DisplayIndex = null,
     smoothing: stdx.Smoothing = .gray,
     /// What only a Mac has. Elsewhere it changes nothing.
     mac: stdx.MacOptions = .{},
