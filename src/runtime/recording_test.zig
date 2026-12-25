@@ -149,6 +149,30 @@ test "recording: the room of the buttons of the system is kept, and without them
     try expect_equal(sizes[0] + 8, sizes[1]);
 }
 
+test "recording: all of the state of a window is kept, except what is of `Ui`" {
+    const State = stdx.WindowState;
+    const names = @typeInfo(State).@"struct".field_names;
+    inline for (names) |name| {
+        const is_of_ui = comptime std.mem.eql(u8, name, "is_active") or
+            std.mem.eql(u8, name, "size");
+        var with: platform.Geometry = geometry;
+        const usual = @field(with.state, name);
+        @field(with.state, name) = switch (@TypeOf(usual)) {
+            bool => !usual,
+            ?u8 => 3,
+            stdx.Size => .{ .width = 76, .height = 32 },
+            [2]f32 => .{ 5, 6 },
+            else => @compileError("say what another value of " ++ name ++ " is"),
+        };
+        var recording: Recording = try .init(allocator, 4_096);
+        defer recording.deinit(allocator);
+        recording.start(with);
+        recording.end_turn(.shown);
+        const loaded: Loaded = try .load(recording.contents());
+        try expect_equal(!is_of_ui, std.meta.eql(with, loaded.geometry));
+    }
+}
+
 test "recording: another version is refused" {
     var recording: Recording = try .init(allocator, 4_096);
     defer recording.deinit(allocator);

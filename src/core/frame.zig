@@ -1836,14 +1836,25 @@ pub const Frame = struct {
         return null;
     }
 
-    /// Who wants to hear how hard the trackpad is pressed here: the closest element that asks.
-    pub fn push(frame: *const Frame, x: f32, y: f32, depth: Pushed.Depth, amount: f32) ?Handler {
+    /// Who wants to hear how hard the trackpad is pressed here: the closest element that asks. It
+    /// hears the rest of that press, with `push`.
+    pub fn pushed_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
         var around = frame.outwards(x, y);
-        while (around.next()) |found| {
-            const handler = found.keys.on_push orelse continue;
-            return handler.with(.of(frame.bounds_of(found.node), x, y, depth, amount));
-        }
+        while (around.next()) |found| if (found.keys.on_push != null) return found.id;
         return null;
+    }
+
+    /// Null when the element is gone, or does not hear it any more.
+    pub fn push(
+        frame: *const Frame,
+        id: ElementId,
+        at: [2]f32,
+        depth: Pushed.Depth,
+        amount: f32,
+    ) ?Handler {
+        const node = frame.node_of(id) orelse return null;
+        const handler = frame.tree.keyed_of(node).keys.on_push orelse return null;
+        return handler.with(.of(frame.bounds_of(node), at[0], at[1], depth, amount));
     }
 
     /// Who hears that the pointer moves here: the closest element that asks.

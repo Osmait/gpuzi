@@ -203,9 +203,7 @@ pub fn Context(comptime T: type) type {
         /// focus. A view that reads it is described again when it changes. For a field with a
         /// password.
         pub fn has_caps_lock(context: *const Self) bool {
-            context.inner.window_readers.add(context.inner.live(context.entity.handle) orelse
-                return false);
-            return context.inner.has_caps_lock;
+            return context.reads_desktop() and context.inner.has_caps_lock;
         }
 
         /// Describes this view again in the next frame, for something that moves (ADR 0039). It is
@@ -420,7 +418,7 @@ pub fn Context(comptime T: type) type {
         /// wants to know, as it does for all the rest of the desktop.
         pub fn color_scheme(context: *const Self) stdx.ColorScheme {
             const store = context.inner;
-            store.window_readers.add(store.live(context.entity.handle) orelse return .unknown);
+            store.desktop_readers.add(store.live(context.entity.handle) orelse return .unknown);
             return store.color_scheme;
         }
 
@@ -429,7 +427,7 @@ pub fn Context(comptime T: type) type {
         /// It needs what `color_scheme` needs.
         pub fn reduces_motion(context: *const Self) bool {
             const store = context.inner;
-            store.window_readers.add(store.live(context.entity.handle) orelse return false);
+            store.desktop_readers.add(store.live(context.entity.handle) orelse return false);
             return store.reduces_motion;
         }
 
@@ -489,7 +487,7 @@ pub fn Context(comptime T: type) type {
 
         fn reads_desktop(context: *const Self) bool {
             const store = context.inner;
-            store.window_readers.add(store.live(context.entity.handle) orelse return false);
+            store.desktop_readers.add(store.live(context.entity.handle) orelse return false);
             return true;
         }
 
@@ -910,6 +908,13 @@ pub const DesktopAccess = struct {
     close_notice: *const fn (*anyopaque, u32) void,
 };
 
+/// Does what was asked of the windows without waiting for the end of the turn. False when it cannot
+/// be done yet.
+pub const WindowsAccess = struct {
+    context: *anyopaque,
+    do_now: *const fn (*anyopaque) bool,
+};
+
 /// One bit for every index of a handle.
 const ViewSet = struct {
     words: []u64,
@@ -955,9 +960,11 @@ pub const Store = struct {
     /// The views that asked to be described again in the next frame, because something in them
     /// moves (ADR 0039).
     moving: ViewSet,
-    /// The ones that read `window_state`, `has_caps_lock` or what the person prefers in the whole
-    /// desktop the last time that they were described.
+    /// The ones that read `window_state` the last time that they were described.
     window_readers: ViewSet,
+    /// Those that read what the desktop, the keyboard or the shortcuts are like. A step of a resize
+    /// changes none of it.
+    desktop_readers: ViewSet,
     /// The ones that read `focus` then.
     focus_readers: ViewSet,
     /// Of the window that is described or answered now, from whoever has the windows.
@@ -974,6 +981,8 @@ pub const Store = struct {
     displays: [stdx.displays_max]?stdx.Display = @splat(null),
     /// Null for an app that asks the desktop for nothing.
     desktop: ?DesktopAccess = null,
+    /// Null where nobody has windows, and then what is asked of them waits to be taken.
+    windows: ?WindowsAccess = null,
     focus_wish: ?ElementId = null,
     /// What the keys do, from the options of the app or in `shortcuts_room`.
     shortcuts: []const stdx.Shortcut = &.{},
@@ -987,7 +996,8 @@ pub const Store = struct {
     has_caps_lock: bool = false,
     /// Of the windows after the first one, in the order asked. Few are asked at once.
     window_wishes: [window_wishes_max]WindowWish = undefined,
-    /// What the wishes say of a title, which may be gone when they are looked at.
+    /// What the wishes say of a title or the name of an icon, which may be gone when they are
+    /// looked at.
     wish_titles: [window_wishes_max]stdx.WindowTitle = undefined,
     /// The same for the name of a screen.
     wish_outputs: [window_wishes_max]stdx.ShortName = undefined,
@@ -1051,6 +1061,8 @@ pub const Store = struct {
         errdefer moving.deinit(allocator);
         const window_readers: ViewSet = try .init(allocator, dirty.len);
         errdefer window_readers.deinit(allocator);
+        const desktop_readers: ViewSet = try .init(allocator, dirty.len);
+        errdefer desktop_readers.deinit(allocator);
         const focus_readers: ViewSet = try .init(allocator, dirty.len);
         errdefer focus_readers.deinit(allocator);
         return .{
@@ -1060,6 +1072,7 @@ pub const Store = struct {
             .dirty = dirty,
             .moving = moving,
             .window_readers = window_readers,
+            .desktop_readers = desktop_readers,
             .focus_readers = focus_readers,
         };
     }
@@ -1071,6 +1084,7 @@ pub const Store = struct {
         allocator.free(store.storage_of);
         store.moving.deinit(allocator);
         store.window_readers.deinit(allocator);
+        store.desktop_readers.deinit(allocator);
         store.focus_readers.deinit(allocator);
         store.telling.deinit(allocator);
         allocator.free(store.shortcuts_room);
@@ -1167,6 +1181,7 @@ pub const Store = struct {
         }
         store.moving.remove(handle);
         store.window_readers.remove(handle);
+        store.desktop_readers.remove(handle);
         store.focus_readers.remove(handle);
         _ = store.take_dirty(handle);
         slot.doomed = true;
@@ -1246,9 +1261,12 @@ pub const Store = struct {
         store.wish_window(.{ .close = window });
     }
 
-    /// More than fit in one turn is a mistake of the app.
+    /// More than fit in one function is a mistake of the app.
     fn wish_window(store: *Store, wish: WindowWish) void {
-        assert(store.window_wish_count < window_wishes_max);
+        if (store.window_wish_count == window_wishes_max) std.debug.panic(
+            "a function asked more than {d} things of the windows",
+            .{window_wishes_max},
+        );
         const title = &store.wish_titles[store.window_wish_count];
         const output = &store.wish_outputs[store.window_wish_count];
         const kept = &store.window_wishes[store.window_wish_count];
@@ -1262,12 +1280,32 @@ pub const Store = struct {
                 output.* = .of(layer.output orelse return);
                 layer.output = output.slice();
             },
-            .command => |*command| if (command.what == .title) {
-                title.* = .of(command.what.title);
-                command.what.title = title.slice();
+            .command => |*command| switch (command.what) {
+                .title => |given| {
+                    title.* = .of(given);
+                    command.what.title = title.slice();
+                },
+                .icon => |icon| switch (icon) {
+                    .name => |name| {
+                        title.* = .of(name);
+                        command.what.icon.name = title.slice();
+                    },
+                    .pixels => store.give_pixels(),
+                    .app => {},
+                },
+                else => {},
             },
             .close => {},
         }
+    }
+
+    /// They may be a megabyte, and gone when the function that has them returns, so the desktop
+    /// copies them now.
+    fn give_pixels(store: *Store) void {
+        const windows = store.windows orelse return;
+        if (windows.do_now(windows.context)) return;
+        store.window_wish_count -= 1;
+        stdx.log.warn("the icon of a window was asked for after closing the one in use", .{});
     }
 
     /// All of them, once, in order.
@@ -1349,11 +1387,15 @@ pub const Store = struct {
         @memmove(store.shortcuts_room[0..list.len], list);
         store.shortcuts = store.shortcuts_room[0..list.len];
         store.shortcuts_change +%= 1;
-        store.wake_window_readers();
+        store.wake_desktop_readers();
     }
 
     pub fn wake_window_readers(store: *Store) void {
         store.wake(&store.window_readers);
+    }
+
+    pub fn wake_desktop_readers(store: *Store) void {
+        store.wake(&store.desktop_readers);
     }
 
     /// Another element has the focus, or none.
@@ -1470,7 +1512,20 @@ pub const Store = struct {
     /// Runs what is due at this time. A timer whose handler cannot run is over, and is counted as
     /// any other handler that was dropped. Says whether something ran.
     pub fn pass_time(store: *Store, time_ns: u64) bool {
+        var ran = false;
+        while (true) switch (store.pass_time_until_asked(time_ns)) {
+            .nothing => return ran,
+            .ran => return true,
+            .asked => ran = true,
+        };
+    }
+
+    /// The same, and it stops with `asked` after a timer that asked something of the windows: they
+    /// do not know each other, and all of them together may ask more than there is room for. The
+    /// rest goes on when it is called again.
+    pub fn pass_time_until_asked(store: *Store, time_ns: u64) enum { nothing, ran, asked } {
         store.timers.advance(time_ns);
+        const count_before = store.window_wish_count;
         var ran = false;
         while (store.timers.take_due()) |due| {
             switch (store.dispatch(due.handler)) {
@@ -1478,8 +1533,9 @@ pub const Store = struct {
                 .stopped => {},
                 .entity_destroyed, .function_unknown => _ = store.timers.cancel(due.timer),
             }
+            if (store.window_wish_count > count_before) return .asked;
         }
-        return ran;
+        return if (ran) .ran else .nothing;
     }
 
     fn ask_paste(store: *Store, listener: PasteListener) void {
@@ -1585,7 +1641,8 @@ pub const Store = struct {
         @memset(store.dirty, 0);
         store.dirty_count = 0;
         for ([_]*ViewSet{
-            &store.moving, &store.window_readers, &store.focus_readers,
+            &store.moving,          &store.window_readers,
+            &store.desktop_readers, &store.focus_readers,
         }) |views| {
             @memset(views.words, 0);
             views.count = 0;

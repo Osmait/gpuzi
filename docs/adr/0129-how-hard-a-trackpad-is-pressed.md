@@ -7,7 +7,8 @@ Closes: nothing.
 ## Decision
 
 1. `Keys.on_push` hears a `Pushed`: `none`, `click` or `deep`, how far inside of that depth, and where in the
-   element. The closest element that asks hears it, as with `on_pinch`.
+   element. The closest element that asks hears it, as with `on_pinch`. Who hears it start hears the rest while it
+   is under the pointer, and hears one `none` at the end wherever the pointer is (#278).
 2. Once somebody heard a `deep` press, letting the button go is no click.
 3. It is one more kind of input, so it is recorded, and the format of the recordings goes to version 10.
 

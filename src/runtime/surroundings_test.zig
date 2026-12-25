@@ -98,6 +98,18 @@ test "surroundings: a view reads them, and is described again when they change" 
     try std.testing.expectEqualStrings("Spanish", seen.layout.slice());
     try expect_equal(screen, seen.display.?);
     try expect_equal(null, seen.beyond);
+    // None of it is of the window, so pulling its edge describes nobody again.
+    const count_before = seen.count;
+    var steps: [4]platform.Moment = undefined;
+    for (&steps, 1..) |*moment, index| moment.* = .{
+        .time_ns = (script.len + 2 + index) * 20_000_000,
+        .event = .{ .geometry = .{
+            .size = .{ .width = 300 + @as(u32, @intCast(index)), .height = 200 },
+            .scale_120 = 120,
+        } },
+    };
+    try app.run(ui.view(), &steps);
+    try expect_equal(count_before, seen.count);
     const state = ui.store.read(page).?.state;
     try expect_equal(2, state.count);
     try expect_equal([4]bool{ true, false, false, false }, state.slept);

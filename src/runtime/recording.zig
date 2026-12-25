@@ -14,6 +14,8 @@ const assert = stdx.assert;
 pub const version = 11;
 /// Of the byte that says who has the edges of a window.
 const buttons_shift = 1;
+const hidden_shift = 2;
+const display_shift = 3;
 const magic = "gpuzi recording\n";
 
 /// What became of the frame at the end of a turn of the loop.
@@ -400,12 +402,15 @@ pub const Recording = struct {
         recording.put(u8, @intFromBool(state.is_maximized));
         recording.put(u8, @intFromBool(state.is_full_screen));
         recording.put(u8, @intFromBool(state.has_title_bar));
-        // The buttons of the system go after a bit of this one, and without them it is written as
-        // it always was.
+        // What few windows have is a bit of this one, and what it says goes after it. A window
+        // without any of it is written as it always was.
         const buttons = state.system_buttons;
         const has_buttons = buttons.width > 0 or buttons.height > 0;
         const edges: u8 = @intFromBool(state.has_own_edges);
-        recording.put(u8, edges | @as(u8, @intFromBool(has_buttons)) << buttons_shift);
+        recording.put(u8, edges | @as(u8, @intFromBool(has_buttons)) << buttons_shift |
+            @as(u8, @intFromBool(state.is_hidden)) << hidden_shift |
+            @as(u8, @intFromBool(state.display != null)) << display_shift);
+        if (state.display) |display| recording.put(u8, display);
         if (!has_buttons) return;
         recording.put(u32, buttons.width);
         recording.put(u32, buttons.height);
@@ -698,9 +703,15 @@ pub const Reader = struct {
             },
         };
         const last = try reader.int(u8);
-        if (last >> buttons_shift + 1 != 0) return error.Broken;
+        if (last >> display_shift + 1 != 0) return error.Broken;
         found.state.has_own_edges = last & 1 != 0;
-        if (last >> buttons_shift != 0) {
+        found.state.is_hidden = last >> hidden_shift & 1 != 0;
+        if (last >> display_shift & 1 != 0) {
+            const number = try reader.int(u8);
+            if (number >= stdx.displays_max) return error.Broken;
+            found.state.display = number;
+        }
+        if (last >> buttons_shift & 1 != 0) {
             const width = try reader.int(u32);
             const height = try reader.int(u32);
             // Not larger than a window, and never written when there are none.

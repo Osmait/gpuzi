@@ -115,6 +115,11 @@ pub const View = struct {
     /// Called before any window closes because the user asked, the first one too. Null when nobody
     /// has something to say about it, and then it closes. Else it stays until the app closes it.
     asks_to_close: ?*const fn (*anyopaque, WindowIndex) ?Reaction = null,
+    /// Told when an app starts to run with it, and when that ends.
+    runs: ?*const fn (*anyopaque, is_running: bool) void = null,
+    /// Whether an app runs with it now. Then it cannot be painted into an image too, which would
+    /// give its window another size. Null for what does not know.
+    is_in_window: ?*const fn (*anyopaque) bool = null,
     /// Called when the app starts to run, with what opens, closes and controls its windows. Null
     /// for an app that does none of it.
     windows: ?*const fn (*anyopaque, Opener) void = null,
@@ -371,6 +376,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 sources.channels.start_again();
             }
             if (loop.recording) |recording| recording.start(loop.first().geometry);
+            if (view.runs) |say| say(view.context, true);
+            defer if (view.runs) |say| say(view.context, false);
             while (!loop.closing) try loop.step(view);
         }
 

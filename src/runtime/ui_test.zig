@@ -1225,3 +1225,164 @@ test "ui: a window of the app before is not on the screen of the next one" {
         try expect_equal(WindowIndex.main, ui.active.?);
     }
 }
+
+/// A window with a field and a list, which is opened by something that wants one of both at once.
+const Form = struct {
+    const Context = core.Context(Form);
+    const field_key = 7;
+    const list_key = 8;
+
+    state: struct {} = .{},
+
+    fn open(_: *Form, context: *Context) void {
+        context.open_window(.of(1), context.entity, Door.asked("Form"));
+    }
+
+    fn want(_: *Form, context: *Context) void {
+        context.ask_focus(field_key);
+        context.scroll_to(list_key, .{ 0, 40 });
+    }
+
+    pub fn open_first(form: *Form, context: *Context) void {
+        form.open(context);
+        form.want(context);
+    }
+
+    pub fn open_last(form: *Form, context: *Context) void {
+        form.want(context);
+        form.open(context);
+    }
+
+    pub fn describe(_: *const Form, context: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .direction = .column } });
+        try builder.leaf(.{
+            .key = field_key,
+            .style = .{ .height = .{ .points = 10 } },
+            .on_click = context.on(.open_first),
+            .keys = &.{ .takes_focus = true },
+        });
+        try builder.open(.{
+            .key = list_key,
+            .style = .{ .direction = .column, .height = .{ .points = 10 } },
+            .scroll = &.{},
+        });
+        try builder.leaf(.{ .style = .{ .height = .{ .points = 100 }, .shrink = 0 } });
+        builder.close();
+        builder.close();
+    }
+};
+
+test "ui: a window that opens has the focus and the place that were asked for with it" {
+    const allocator = std.testing.allocator;
+    for ([_]std.meta.DeclEnum(Form){ .open_first, .open_last }) |order| {
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{ .of(Form, 1), .of(Lamp, 1) },
+            .limits = .{ .nodes = 16, .keys = 4, .scrolls = 2 },
+            .fonts = null,
+            .windows = 2,
+        });
+        defer ui.deinit(allocator);
+        const form = try ui.store.create(Form, .{});
+        ui.show(try ui.store.create(Lamp, .{}));
+        var app: HeadlessApp = try .init(allocator, .{ .windows = 2, .open_at_start = 0 });
+        defer app.deinit(allocator);
+        _ = try ui.store.timers.after(switch (order) {
+            .open_first => form.on(.open_first),
+            else => form.on(.open_last),
+        }, 5);
+        const ms = std.time.ns_per_ms;
+        try app.run(ui.view(), &.{
+            .{ .time_ns = 1 },        .{ .time_ns = 10 },
+            .{ .time_ns = 40 * ms },  .{ .time_ns = 80 * ms },
+            .{ .time_ns = 120 * ms }, .{ .time_ns = 160 * ms },
+        });
+        const frame = ui.frame_of(.of(1));
+        const field: core.ElementId = .{ .view = form.handle, .key = Form.field_key };
+        try expect_equal(field, frame.focus.current.?);
+        const list: core.ElementId = .{ .view = form.handle, .key = Form.list_key };
+        try expect_equal(40, frame.tree.scrolls.find(list).?.distance().?[1]);
+        try expect_equal(null, ui.frame_of(.main).focus.current);
+    }
+}
+
+/// Gives its window an icon that is gone when the function returns.
+const Dressed = struct {
+    const Context = core.Context(Dressed);
+
+    state: struct { pixels: [64]u8 = @splat(0), name: [8:0]u8 = @splat(0) } = .{},
+
+    pub fn wear_pixels(dressed: *Dressed, context: *Context) void {
+        const pixels = &dressed.state.pixels;
+        @memset(pixels, 200);
+        context.ask_window(.{ .icon = .{ .pixels = .{ .side = 4, .bytes = pixels } } });
+        @memset(pixels, 7);
+    }
+
+    pub fn wear_name(dressed: *Dressed, context: *Context) void {
+        const name = &dressed.state.name;
+        name[0..6].* = "folder".*;
+        context.ask_window(.{ .icon = .{ .name = name[0..6 :0] } });
+        @memset(name, 'x');
+    }
+
+    /// The window that is being answered cannot close while its function runs.
+    pub fn leave(dressed: *Dressed, context: *Context) void {
+        context.close_window(.main);
+        dressed.wear_pixels(context);
+    }
+
+    pub fn describe(_: *const Dressed, _: *const Context, builder: *core.Builder) !void {
+        try builder.leaf(.{});
+    }
+};
+
+/// Copies the icon when it hears of it, as every desktop does.
+const Wardrobe = struct {
+    pixel: u8 = 0,
+    name: stdx.WindowTitle = .{},
+    count: u32 = 0,
+
+    fn opener(wardrobe: *Wardrobe) loop_zig.Opener {
+        var result = Opening.opener(undefined);
+        result.context = wardrobe;
+        result.control = &control;
+        return result;
+    }
+
+    fn control(context: *anyopaque, _: WindowIndex, command: stdx.WindowCommand) void {
+        const wardrobe: *Wardrobe = @ptrCast(@alignCast(context));
+        wardrobe.count += 1;
+        switch (command.icon) {
+            .pixels => |pixels| wardrobe.pixel = pixels.bytes[0],
+            .name => |name| wardrobe.name = .of(name),
+            .app => {},
+        }
+    }
+};
+
+test "ui: an icon arrives whole although the function that made it ended" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Dressed, 1)},
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = null,
+    });
+    defer ui.deinit(allocator);
+    const dressed = try ui.store.create(Dressed, .{});
+    ui.show(dressed);
+    const view = ui.view();
+    var wardrobe: Wardrobe = .{};
+    view.windows.?(view.context, wardrobe.opener());
+    const state: platform.InputState = .{};
+    const still: InputEvent = .{ .time_ns = 0, .input = .pointer_left, .state = &state };
+    _ = ui.store.dispatch(dressed.on(.wear_pixels));
+    _ = ui.store.dispatch(dressed.on(.wear_name));
+    _ = view.input.?(view.context, still);
+    try expect_equal(2, wardrobe.count);
+    try expect_equal(200, wardrobe.pixel);
+    try std.testing.expectEqualStrings("folder", wardrobe.name.slice());
+    // It has no icon, and nobody reads what is gone.
+    _ = ui.store.dispatch(dressed.on(.leave));
+    _ = view.input.?(view.context, still);
+    try expect_equal(2, wardrobe.count);
+}

@@ -53,6 +53,15 @@ fn run(inputs: []const platform.Input) !@FieldType(Page, "state") {
     return ui.store.read(page).?.state;
 }
 
+test "push: what did not hear it start does not hear the rest" {
+    const crossed = try run(&.{
+        .{ .pointer_entered = .{ .x = 300, .y = 300 } },
+        .{ .pushed = .{ .depth = .click } },
+        .{ .pushed = .{ .depth = .none } },
+    });
+    try expect_equal(0, crossed.steps);
+}
+
 test "push: a click is still one, and after a deep press letting go is none" {
     const clicked = try run(&.{
         .{ .pushed = .{ .depth = .click } },
@@ -65,6 +74,27 @@ test "push: a click is still one, and after a deep press letting go is none" {
     try expect_equal(1, clicked.opened);
     try expect_equal(2, clicked.steps);
     try expect_equal(.none, clicked.last.?.depth);
+
+    // It ends for who heard it, although the pointer is somewhere else by then.
+    const left = try run(&.{
+        .{ .pointer_entered = .{ .x = 25, .y = 25 } },
+        .{ .button_pressed = .left },
+        .{ .pushed = .{ .depth = .deep, .amount = 0.25 } },
+        .{ .pointer_moved = .{ .x = 300, .y = 300 } },
+        .{ .button_released = .left },
+        .{ .pushed = .{ .depth = .none } },
+        .{ .pushed = .{ .depth = .none } },
+    });
+    try expect_equal(2, left.steps);
+    try expect_equal(.none, left.last.?.depth);
+    // And also when the window is told that nothing is held any more.
+    const lost = try run(&.{
+        .{ .pointer_entered = .{ .x = 25, .y = 25 } },
+        .{ .pushed = .{ .depth = .deep, .amount = 0.25 } },
+        .{ .reset = .{ .lost_count = 1, .pointer = null } },
+    });
+    try expect_equal(2, lost.steps);
+    try expect_equal(.none, lost.last.?.depth);
 
     const looked = try run(&.{
         .{ .pointer_entered = .{ .x = 25, .y = 25 } },

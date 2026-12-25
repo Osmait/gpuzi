@@ -125,6 +125,9 @@ pub const Ui = struct {
     lost_pointers: std.StaticBitSet(windows_max) = .empty,
     /// The one on the screen, and what it is doing.
     finger: Finger = .{},
+    /// Who hears how hard the trackpad is pressed, until it is not.
+    is_running: bool = false,
+    pushed: ?core.ElementId = null,
     /// What an input method is writing, until all of it came.
     written: Written = .{},
     /// Null when no screen reader may read the app.
@@ -486,6 +489,8 @@ pub const Ui = struct {
             .message = &hear_message,
             .time_of_day = &tell_time,
             .desktop = &hear_desktop,
+            .runs = &runs,
+            .is_in_window = &is_in_window,
             .timers = .{ .deadline = &deadline, .pass = &pass_time },
             .clipboard = &hear_clipboard,
             .drop = &hear_drop,
@@ -520,9 +525,20 @@ pub const Ui = struct {
         return @intCast(ui.windows.len);
     }
 
+    fn is_in_window(context: *anyopaque) bool {
+        const ui: *const Ui = @ptrCast(@alignCast(context));
+        return ui.is_running;
+    }
+
+    fn runs(context: *anyopaque, is_running: bool) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.is_running = is_running;
+    }
+
     fn take_opener(context: *anyopaque, opener: loop_zig.Opener) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.opener = opener;
+        ui.store.windows = .{ .context = ui, .do_now = &open_and_close_now };
         ui.window_at(.main).now.title = .of(opener.title);
         ui.show_menus();
         // A test that wants to be heard says where.
@@ -660,6 +676,16 @@ pub const Ui = struct {
             },
             .command => |command| ui.control(command.window orelse ui.at, command.what),
         };
+    }
+
+    /// While a function of the app runs. The window that it answers for has to stay until it ends.
+    fn open_and_close_now(context: *anyopaque) bool {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        for (ui.store.window_wishes[0..ui.store.window_wish_count]) |wish| {
+            if (wish == .close and wish.close == ui.at) return false;
+        }
+        ui.open_and_close();
+        return true;
     }
 
     fn fill(ui: *Ui, window: WindowIndex, root: stdx.Handle, title: []const u8) void {
@@ -1327,30 +1353,30 @@ pub const Ui = struct {
         switch (news) {
             .color_scheme => |scheme| {
                 ui.store.color_scheme = scheme;
-                ui.store.wake_window_readers();
+                ui.store.wake_desktop_readers();
                 if (ui.is_stopped()) return ui.look();
                 const listener = ui.colors_listener orelse return ui.look();
                 _ = ui.store.dispatch(listener.with(scheme));
             },
             .reduces_motion => |reduces| {
                 ui.store.reduces_motion = reduces;
-                ui.store.wake_window_readers();
+                ui.store.wake_desktop_readers();
             },
             .text_scale => |scale| {
                 ui.store.text_scale = scale;
-                ui.store.wake_window_readers();
+                ui.store.wake_desktop_readers();
             },
             .title_buttons => |buttons| {
                 ui.store.title_buttons = buttons;
-                ui.store.wake_window_readers();
+                ui.store.wake_desktop_readers();
             },
             .saves_power => |saves| {
                 ui.store.saves_power = saves;
-                ui.store.wake_window_readers();
+                ui.store.wake_desktop_readers();
             },
             .heat => |heat| {
                 ui.store.heat = heat;
-                ui.store.wake_window_readers();
+                ui.store.wake_desktop_readers();
             },
             .sleeps => |sleeps| {
                 if (ui.is_stopped()) return .same;
@@ -1368,11 +1394,11 @@ pub const Ui = struct {
             },
             .keyboard_layout => |name| {
                 ui.store.keyboard_layout = .of(name);
-                ui.store.wake_window_readers();
+                ui.store.wake_desktop_readers();
             },
             .display => |display| {
                 ui.store.displays[display.number] = .parse(display.told);
-                ui.store.wake_window_readers();
+                ui.store.wake_desktop_readers();
             },
             .secret => |secret| ui.hear_secret(secret.answer, secret.told),
             .screen => |screen| ui.hear_screen(screen),
@@ -1573,11 +1599,29 @@ pub const Ui = struct {
         if (ui.inspector) |inspector| inspector.remember(&ui.store);
         for (ui.windows) |*some| ui.tell_hover(&some.frame);
         if (ui.shortcuts_shown != ui.store.shortcuts_change) ui.show_menus();
-        if (ui.store.take_focus_wish()) |id| ui.frame_showing(id.view).ask_focus(id);
-        for (ui.store.take_reveals().items()) |wish|
-            ui.frame_showing(wish.list.view).reveal_row(wish);
         if (ui.store.take_row_move()) |wish| ui.move_rows(wish);
+        // The rest may be about something in a window that opens now.
         ui.open_and_close();
+        if (ui.store.take_focus_wish()) |id| {
+            for (ui.windows, 0..) |*some, window| {
+                if (ui.may_show(.of(window), id.view)) some.frame.ask_focus(id);
+            }
+        }
+        for (ui.store.take_reveals().items()) |wish| {
+            for (ui.windows, 0..) |*some, window| {
+                if (ui.may_show(.of(window), wish.list.view)) some.frame.reveal_row(wish);
+            }
+        }
+    }
+
+    /// The one that `window_showing` says. When no window shows the view yet, also those that were
+    /// not drawn since they opened: each one keeps the wish until it is.
+    fn may_show(ui: *Ui, window: WindowIndex, view_handle: stdx.Handle) bool {
+        const showing = ui.window_showing(view_handle);
+        if (window == showing) return true;
+        const some = ui.window_at(window);
+        const is_new = some.frame.root != null and !some.now.is_shown;
+        return is_new and !ui.shows(showing, view_handle);
     }
 
     fn has_unheard(ui: *const Ui) bool {
@@ -1651,7 +1695,18 @@ pub const Ui = struct {
         const is_stopped_now = ui.is_stopped();
         // Nobody waits less because somebody looked at the past.
         if (is_stopped_now) ui.store.timers.move_to(time_ns);
-        var has_run = if (is_stopped_now) false else ui.store.pass_time(time_ns);
+        var has_run = false;
+        while (!is_stopped_now) switch (ui.store.pass_time_until_asked(time_ns)) {
+            .nothing => break,
+            .ran => {
+                has_run = true;
+                break;
+            },
+            .asked => {
+                has_run = true;
+                ui.do_wishes();
+            },
+        };
         if (ui.chord) |chord| if (chord.due_ns <= time_ns) {
             ui.turn_to(ui.focus_window);
             ui.end_chord();
@@ -1707,7 +1762,7 @@ pub const Ui = struct {
     fn hear_caps_lock(ui: *Ui, is_on: bool) void {
         if (ui.store.has_caps_lock == is_on) return;
         ui.store.has_caps_lock = is_on;
-        ui.store.wake_window_readers();
+        ui.store.wake_desktop_readers();
     }
 
     /// What was being written, or half of a shortcut.
@@ -1789,6 +1844,7 @@ pub const Ui = struct {
                 if (!is_of_finger) ui.gesture.hold_nothing();
             },
             .reset => {
+                ui.push_nothing(null);
                 ui.gesture.hold_nothing();
                 ui.forget_keys();
             },
@@ -1808,7 +1864,7 @@ pub const Ui = struct {
             .key_repeated => |press| if (ui.chord == null) ui.press_key(press, .held),
             .scrolled => |distance| ui.wheel(distance, event.state),
             .pinched => |change| if (event.state.pointer) |point| ui.pinch(point, change),
-            .pushed => |force| if (event.state.pointer) |point| ui.push(point, force),
+            .pushed => |force| ui.hear_push(force, event.state.pointer),
             else => {},
         }
         if (ui.hides_pointer) ui.hide_pointer(event.input);
@@ -1860,13 +1916,34 @@ pub const Ui = struct {
         _ = ui.store.dispatch(handler);
     }
 
+    fn hear_push(ui: *Ui, force: platform.Push, pointer: ?platform.Point) void {
+        if (force.depth == .none) return ui.push_nothing(pointer);
+        if (pointer) |point| ui.push(point, force);
+    }
+
     fn push(ui: *Ui, point: platform.Point, pushed: platform.Push) void {
         const depth: core.Pushed.Depth = switch (pushed.depth) {
             inline else => |depth| @field(core.Pushed.Depth, @tagName(depth)),
         };
-        const handler = ui.here().push(point.x, point.y, depth, pushed.amount) orelse return;
+        const under = ui.here().pushed_at(point.x, point.y) orelse return;
+        // It goes on with who heard it start, and only there.
+        const id = ui.pushed orelse under;
+        if (!std.meta.eql(id, under)) return;
+        ui.pushed = id;
+        const at: [2]f32 = .{ point.x, point.y };
+        const handler = ui.here().push(id, at, depth, pushed.amount) orelse return;
         // It was the second click that somebody heard, so letting go is not also the first one.
         if (depth == .deep) ui.gesture.pressed = null;
+        _ = ui.store.dispatch(handler);
+    }
+
+    /// Who heard that it is pressed hears that it is not, wherever the pointer is now.
+    fn push_nothing(ui: *Ui, pointer: ?platform.Point) void {
+        const id = ui.pushed orelse return;
+        ui.pushed = null;
+        const point: platform.Point = pointer orelse .{ .x = 0, .y = 0 };
+        const at: [2]f32 = .{ point.x, point.y };
+        const handler = ui.frame_showing(id.view).push(id, at, .none, 0) orelse return;
         _ = ui.store.dispatch(handler);
     }
 

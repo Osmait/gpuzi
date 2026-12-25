@@ -139,6 +139,12 @@ pub const Reading = struct {
         return .{ .node = node, .made = reading.frame.tree.nodes.items(.made)[node] };
     }
 
+    /// All of them, from the outside in, in the order in which they are described.
+    pub fn things(reading: *const Reading) Things {
+        const root = reading.window().node;
+        return .{ .reading = reading, .walk = .{ .tree = &reading.frame.tree, .root = root } };
+    }
+
     /// The window itself. Everything else is inside of it.
     pub fn window(reading: *const Reading) Thing {
         const tree = &reading.frame.tree;
@@ -246,6 +252,16 @@ pub const Reading = struct {
             bottom = @min(bottom, outer.y + outer.height);
         }
         return left < right and top < bottom;
+    }
+
+    /// Where the first thing with exactly this name is, in the order in which they are described.
+    pub fn find(reading: *const Reading, wanted: []const u8) ?scene.Rect {
+        var all = reading.things();
+        var room: [1024]u8 = undefined;
+        while (all.next()) |found| {
+            if (std.mem.eql(u8, reading.name(found, &room), wanted)) return reading.bounds(found);
+        }
+        return null;
     }
 
     /// The closest thing around it, or null for the window.
@@ -430,6 +446,18 @@ pub const Reading = struct {
             else
                 null,
         };
+    }
+};
+
+pub const Things = struct {
+    reading: *const Reading,
+    walk: Walk,
+
+    pub fn next(things: *Things) ?Thing {
+        while (things.walk.next()) |node| {
+            if (things.reading.is_thing(node)) return things.reading.thing(node);
+        }
+        return null;
     }
 };
 

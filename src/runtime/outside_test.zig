@@ -239,3 +239,34 @@ test "outside: the same script gives the same, also when the app starts again" {
     try expect_equal(notes[0], notes[1]);
     try expect(notes[0].size > 8);
 }
+
+/// Asks something of its window each time.
+const Clock = struct {
+    state: struct { count: u32 = 0 } = .{},
+
+    pub fn tick(clock: *Clock, context: *core.Context(Clock)) void {
+        clock.state.count += 1;
+        context.ask_window(.{ .title = "x" });
+    }
+
+    pub fn describe(_: *const Clock, _: *const core.Context(Clock), builder: *core.Builder) !void {
+        try builder.leaf(.{});
+    }
+};
+
+test "outside: every timer may ask something of a window at the same time" {
+    const allocator = std.testing.allocator;
+    const count = 60;
+    var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Clock, count)}, .fonts = null });
+    defer ui.deinit(allocator);
+    var clocks: [count]core.Entity(Clock) = undefined;
+    for (&clocks) |*clock| {
+        clock.* = try ui.store.create(Clock, .{});
+        _ = try ui.store.timers.after(clock.on(.tick), 5);
+    }
+    ui.show(clocks[0]);
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    try app.run(ui.view(), &.{ at(1, null), at(10, null), at(20, null) });
+    for (clocks) |clock| try expect_equal(1, ui.store.read(clock).?.state.count);
+}
