@@ -291,7 +291,7 @@ pub const Measured = struct {
         if (first == 0) end = @max(end, window);
         first = first / group * group;
         end = @min(end, asked.count);
-        end = @min(std.mem.alignForward(u32, end, group), asked.count);
+        end = @min(std.mem.alignForward(u64, end, group), asked.count);
         assert(first <= wanted.row and wanted.row < end);
         return .{ .first = first, .end = end, .own = own };
     }

@@ -227,6 +227,31 @@ test "scroll: a shorter list comes back, and a taller window shows more" {
     try window.expect_rows(0, 0, 20);
 }
 
+test "scroll: the last row of the longest list that there may be is shown" {
+    const last = std.math.maxInt(u32) - 1;
+    const list: ElementId = .{ .view = view, .key = list_key };
+    var window: Window = try .init(last + 1);
+    defer window.deinit();
+    try window.show();
+    window.frame.reveal_row(.{ .list = list, .row = last });
+    try window.show();
+    try window.expect_rows(last - 7, last + 1, 20);
+
+    var measured: Window = try .init(0);
+    defer measured.deinit();
+    var chat: Chat = .{ .frame = measured.frame, .count = last + 1, .height = 10 };
+    defer measured.frame = chat.frame;
+    // It opens at its end, and that row has a number with a color of its own.
+    chat.first = 5_000 - @as(i64, last);
+    try chat.show();
+    try expect_equal(90, chat.place_of(5_000).?);
+    chat.frame.scroll(50, 50, .{ .y = -200 });
+    try chat.show();
+    chat.frame.reveal_row(.{ .list = list, .row = last });
+    try chat.show();
+    try expect_equal(90, chat.place_of(5_000).?);
+}
+
 test "scroll: a row is shown when it is asked for, also before the list exists" {
     var window: Window = try .init(1_000);
     defer window.deinit();

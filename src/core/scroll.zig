@@ -100,7 +100,7 @@ pub fn rows_for(
     const first: u32 = @intFromFloat(@floor(@max(0, top - padding.top - more) / height));
     const end: u32 = @intFromFloat(@min(@ceil(bottom / height), @as(f64, @floatFromInt(count))));
     rows.first = @min(first, count - 1) / group * group;
-    rows.end = @min(std.mem.alignForward(u32, @max(end, rows.first + 1), group), count);
+    rows.end = @min(std.mem.alignForward(u64, @max(end, rows.first + 1), group), count);
     return rows;
 }
 

@@ -2021,7 +2021,7 @@
         .name = "every_row_described",
         .layer = "core",
         .file = "scroll.zig",
-        .find = "rows.end = @min(std.mem.alignForward(u32, @max(end, rows.first + 1), group), count);",
+        .find = "rows.end = @min(std.mem.alignForward(u64, @max(end, rows.first + 1), group), count);",
         .replace = "rows.end = @min(end + 64, count);",
         .system = "scroll",
         .failure = "error: TooManyRows",
