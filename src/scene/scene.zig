@@ -4,8 +4,8 @@ const std = @import("std");
 const stdx = @import("stdx");
 const assert = stdx.assert;
 
-/// Reads PNG files into pixels, with no memory of its own.
 pub const color_profile = @import("color_profile.zig");
+/// Reads PNG files into pixels, with no memory of its own.
 pub const png = @import("png.zig");
 
 /// Pictures of files of every kind with pixels, and those that move.

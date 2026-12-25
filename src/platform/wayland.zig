@@ -971,7 +971,6 @@ const WindowSurface = struct {
         }
     }
 
-    /// Takes effect with the `configure` of the surface too.
     fn on_exported(
         _: *zxdg.ExportedV2,
         event: zxdg.ExportedV2.Event,
@@ -1018,6 +1017,7 @@ const WindowSurface = struct {
         surface.attention = null;
     }
 
+    /// Takes effect with the `configure` of the surface too.
     fn on_decoration(
         _: *zxdg.ToplevelDecorationV1,
         event: zxdg.ToplevelDecorationV1.Event,

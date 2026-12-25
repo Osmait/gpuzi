@@ -44,6 +44,10 @@ When two good ideas collide, the one higher up wins.
 | CI actions are pinned to a commit and can only read | `workflow_pinned` |
 | The simulator runs every night with new seeds | `nightly_seeds` |
 
+It also compares each file with the one of `origin/main`, or of the commit before, and fails when something new
+took the comment of the declaration that it was written over. `zig build comments -- COMMIT` compares with
+another commit.
+
 `tidy` works on the text of one file. It does not see indirect recursion, nor a forbidden function
 reached through another name. The reviewer still looks for those.
 

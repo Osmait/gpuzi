@@ -844,7 +844,20 @@ const Harness = struct {
         run.addFileArg(b.path("plan/layers.zon"));
         run.addArg("--ledger");
         harness.record(run.addOutputFileArg("tidy"));
-        b.step("tidy", "Check the style rules").dependOn(&run.step);
+        const step = b.step("tidy", "Check the style rules");
+        step.dependOn(&run.step);
+        const comments = harness.create_tool("comments");
+        for ([_][]const u8{ "tidy", "comments" }) |name| {
+            const compare = run_here(b, comments);
+            compare.has_side_effects = true;
+            if (std.mem.eql(u8, name, "tidy")) {
+                step.dependOn(&compare.step);
+            } else {
+                compare.addPassthruArgs();
+                b.step(name, "Look for comments that lost their place since a commit")
+                    .dependOn(&compare.step);
+            }
+        }
     }
 
     fn add_tests(harness: *Harness) void {
@@ -855,7 +868,7 @@ const Harness = struct {
                 harness.add_test(step, layer.name, layer.module);
             }
             harness.add_test(step, "simulator", harness.create_simulator(optimize, null, ""));
-            for ([_][]const u8{ "tidy", "plan", "mutate", "taffy_cases", "guide" }) |name| {
+            for ([_][]const u8{ "tidy", "comments", "plan", "mutate", "guide", "taffy_cases" }) |name| {
                 const root = b.path(b.fmt("tools/{s}.zig", .{name}));
                 harness.add_test(step, name, harness.create_module(root, optimize, &.{}));
             }
