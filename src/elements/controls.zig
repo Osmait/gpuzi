@@ -344,7 +344,7 @@ pub const Select = struct {
         is_enabled: bool = true,
     } = .{},
     data: struct {
-        /// They have to stay. Without any it does not open.
+        /// They have to stay. Without any it does not open. `set_options` changes them.
         options: []const []const u8,
         /// What it chooses, for who does not see what is around it. It has to stay.
         name: []const u8 = "",
@@ -357,8 +357,70 @@ pub const Select = struct {
         select.* = undefined;
     }
 
+    /// Other options, and which of them is chosen, without telling `on_change`. An open list shows
+    /// them at once, with the same one highlighted if it is still there. Nothing looks at the
+    /// ones before any more.
+    pub fn set_options(
+        select: *Select,
+        context: *Context,
+        options: []const []const u8,
+        chosen: u32,
+    ) void {
+        select.data.options = options;
+        select.state.chosen = chosen;
+        context.notify();
+        if (options.len == 0) return select.close(context);
+        {
+            var lease = context.lease(select.state.list orelse return) orelse return;
+            defer lease.release();
+            const list = lease.value;
+            const before = list.data.options;
+            const last: u32 = @intCast(options.len - 1);
+            const highlighted = place_of(options, before, list.state.highlighted) orelse
+                @min(chosen, last);
+            select.state.highlighted = highlighted;
+            list.data.options = options;
+            list.state = .{
+                .highlighted = highlighted,
+                .chosen = chosen,
+                .pick = list.state.pick,
+                .change = list.state.change +% 1,
+            };
+            lease.context.notify();
+        }
+        select.show_highlighted(context);
+    }
+
+    /// Where an option of another list is in this one. The same place wins over another with the
+    /// same name.
+    fn place_of(options: []const []const u8, others: []const []const u8, index: u32) ?u32 {
+        if (index >= others.len) return null;
+        const name = others[index];
+        if (index < options.len and std.mem.eql(u8, options[index], name)) return index;
+        for (options, 0..) |option, place| {
+            if (std.mem.eql(u8, option, name)) return @intCast(place);
+        }
+        return null;
+    }
+
+    /// Whether the open list has other options, because the app wrote `data.options` by itself.
+    /// What a row says there is not what its number means here, and the old ones may be gone.
+    fn is_list_old(select: *const Select, context: *const Context) bool {
+        const list = context.read(select.state.list orelse return false) orelse return false;
+        const ours = select.data.options;
+        const theirs = list.data.options;
+        return ours.ptr != theirs.ptr or ours.len != theirs.len;
+    }
+
+    /// A click on an option of the open list.
+    pub fn pick(select: *Select, context: *Context, index: u32) void {
+        if (select.is_list_old(context)) return select.close(context);
+        select.choose(context, index);
+    }
+
     /// A click, enter or space: opens it, or chooses what is highlighted.
     pub fn toggle(select: *Select, context: *Context) void {
+        if (select.is_list_old(context)) return select.close(context);
         if (!select.state.is_enabled or select.data.options.len == 0) return;
         if (select.state.list != null) {
             select.choose(context, select.state.highlighted);
@@ -369,7 +431,7 @@ pub const Select = struct {
             .state = .{
                 .highlighted = select.state.chosen,
                 .chosen = select.state.chosen,
-                .pick = context.on(.choose),
+                .pick = context.on(.pick),
             },
             .data = .{
                 .options = select.data.options,
@@ -395,6 +457,7 @@ pub const Select = struct {
     }
 
     pub fn act(select: *Select, context: *Context, action: ControlAction) void {
+        if (select.is_list_old(context)) return select.close(context);
         if (select.data.options.len == 0) return;
         const last: u32 = @intCast(select.data.options.len - 1);
         const list = select.state.list orelse {
@@ -535,6 +598,8 @@ pub const SelectList = struct {
         chosen: u32,
         /// What a click on an option tells, with the index of the option.
         pick: core.HandlerOf(u32),
+        /// Grows when the options are others.
+        change: u32 = 0,
     },
     data: struct {
         options: []const []const u8,
@@ -547,7 +612,20 @@ pub const SelectList = struct {
         list.* = undefined;
     }
 
-    pub fn describe(list: *const SelectList, _: *const Context, builder: *core.Builder) !void {
+    /// A row, and of which options.
+    pub const Pressed = packed struct(u64) { index: u32, change: u32 };
+
+    /// Nothing when the row that was on the screen is not there any more.
+    pub fn press(list: *SelectList, context: *Context, pressed: Pressed) void {
+        if (pressed.change != list.state.change) return;
+        context.tell(list.state.pick.with(pressed.index));
+    }
+
+    pub fn describe(
+        list: *const SelectList,
+        context: *const Context,
+        builder: *core.Builder,
+    ) !void {
         const theme = &list.data.theme;
         const count: u32 = @intCast(list.data.options.len);
         const around = theme.padding;
@@ -589,7 +667,10 @@ pub const SelectList = struct {
                 .hovered_fill = theme.hovered,
                 .radius = theme.radius / 2,
                 .pointer = .pointer,
-                .on_click = list.state.pick.with(@intCast(index)),
+                .on_click = context.on_with(.press, .{
+                    .index = @intCast(index),
+                    .change = list.state.change,
+                }),
                 .text = .{ .bytes = option, .style = style },
             });
             try builder.say(.{

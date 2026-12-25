@@ -523,6 +523,96 @@ test "controls: a select opens its list with the mouse, over the rest, and a cli
     try expect_equal(1, case.page_state().pressed);
 }
 
+const By = enum { call, field };
+
+/// The options of the select from now on, as an app says them or as it writes them by itself.
+fn give_options(case: *Case, options: []const []const u8, by: By) void {
+    var lease = case.ui.store.lease(case.page_state().select).?;
+    defer lease.release();
+    switch (by) {
+        .call => lease.value.set_options(&lease.context, options, 1),
+        .field => {
+            lease.value.data.options = options;
+            lease.context.notify();
+        },
+    }
+}
+
+test "controls: the options of an open select change, and a click is what its row says" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&.{.{ .pointer_entered = .{ .x = 110, .y = 250 } }});
+    // What was given first is gone, as when the app frees it.
+    var letters = "RedGreenBlue".*;
+    var names: [3][]const u8 = .{ letters[0..3], letters[3..8], letters[8..12] };
+    give_options(&case, &names, .call);
+    try expect_equal(1, select_state(&case).chosen);
+    // The last one is lit, and stays so wherever it goes.
+    try case.click(20, select_y);
+    try case.run(&.{key("end")});
+    const select = case.page_state().select;
+    give_options(&case, &.{ "Grey", "Red", "Green", "Blue", "White" }, .call);
+    @memset(&letters, 'x');
+    @memset(&names, "");
+    try expect_equal(3, select_state(&case).highlighted);
+    try case.run(&.{.{ .pointer_moved = .{ .x = 110, .y = 250 } }});
+    const popup = case.ui.frame_of(.main).floats_in_scene()[0].box;
+    try expect_equal(4 + 5 * 22 + 4, popup.height);
+    try case.click(20, option_y(2));
+    try expect_equal(2, select_state(&case).chosen);
+    try expect_equal(null, select_state(&case).list);
+    // Enter chooses what is lit.
+    try case.run(&.{ key("space"), key("up") });
+    give_options(&case, &.{ "Blue", "Red" }, .call);
+    try case.run(&.{key("enter")});
+    try expect_equal(1, select_state(&case).chosen);
+    // Without any there is nothing to choose.
+    try case.run(&.{key("space")});
+    give_options(&case, &.{}, .call);
+    try expect_equal(null, select_state(&case).list);
+    try expect_equal(0, case.ui.store.read(select).?.data.options.len);
+}
+
+test "controls: a click on a row of a select that nobody painted yet chooses nothing" {
+    for ([_]By{ .call, .field }) |by| {
+        const by_field = by == .field;
+        var case: Case = try .init();
+        defer case.deinit();
+        try case.run(&.{.{ .pointer_entered = .{ .x = 110, .y = 250 } }});
+        try case.click(20, select_y);
+        try case.run(&.{.{ .pointer_moved = .{ .x = 20, .y = option_y(1) } }});
+        // The list on the screen says "Green" there, and the click comes before another frame.
+        const view = case.ui.view();
+        const input = view.input.?;
+        const held: platform.InputState = .{
+            .focused = true,
+            .pointer = .{ .x = 20, .y = option_y(1) },
+        };
+        for ([_]platform.Input{
+            .{ .button_pressed = .left },
+            .{ .button_released = .left },
+        }) |each| {
+            const options = &.{ "Grey", "Red", "Green" };
+            if (each == .button_released) give_options(&case, options, by);
+            _ = input(view.context, .{ .time_ns = 0, .input = each, .state = &held });
+        }
+        // The one that was chosen before, whatever its name is now.
+        try expect_equal(@as(u32, if (by_field) 0 else 1), select_state(&case).chosen);
+        try expect_equal(0, case.page_state().changed);
+        // Who only writes the field finds it closed, also with a key.
+        try expect_equal(!by_field, select_state(&case).list != null);
+        if (!by_field) continue;
+        for ([_]platform.Input{ key("down"), key("enter") }) |press| {
+            try case.click(20, select_y);
+            give_options(&case, &.{ "Black", "Grey", "Red" }, .field);
+            try case.run(&.{press});
+            try expect_equal(null, select_state(&case).list);
+            try expect_equal(0, select_state(&case).chosen);
+            give_options(&case, &.{ "Grey", "Red" }, .field);
+        }
+    }
+}
+
 test "controls: a select with a thousand options scrolls, and stays as tall as twelve" {
     var case: Case = try .init();
     defer case.deinit();

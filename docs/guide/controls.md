@@ -24,6 +24,12 @@ in the list as well:
 A `Select` with more than twelve options shows twelve of them and scrolls. Then each one takes one line, and
 what does not fit ends in "…".
 
+The options of a `Select` may change, also while its list is open, as when an answer of the network arrives. Lease
+it and call `select.value.set_options(&select.context, options, chosen)`, where `chosen` is the number that the
+chosen one has in the new ones. The list shows them at once, and the old ones may be freed when it returns. If you
+write `data.options` yourself, an open list closes with the next click or key without choosing anything, and the
+old ones have to stay until then.
+
 <!-- from examples/guide/form.zig -->
 ```zig
 const options: gpuzi.Ui.Options = .{
