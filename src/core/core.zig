@@ -35,6 +35,7 @@ pub const PasteAnswer = @import("entity.zig").PasteAnswer;
 pub const PasteKind = @import("entity.zig").PasteKind;
 pub const GrabbedThumb = @import("frame.zig").GrabbedThumb;
 pub const Keys = @import("keys.zig").Keys;
+pub const modals_max = @import("keys.zig").modals_max;
 pub const Kind = @import("entity_kind.zig").Kind;
 pub const TypeId = @import("entity_kind.zig").TypeId;
 pub const can_reload = @import("entity_kind.zig").can_reload;

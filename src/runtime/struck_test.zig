@@ -5,6 +5,7 @@ const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
 const stdx = @import("stdx");
+const files = @import("test_fonts");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
 const expect_equal = std.testing.expectEqual;
@@ -113,6 +114,18 @@ fn run(inputs: []const platform.Input) !Run {
     defer ui.deinit(allocator);
     const page = try ui.store.create(Page, .{});
     ui.show(page);
+    try play(&ui, inputs);
+    var result: Run = .{ .state = ui.store.read(page).?.state, .page_y = 0, .list_y = 0 };
+    for (ui.here().tree.scrolls.entries) |*entry| if (entry.is_live) {
+        if (entry.id.key == Page.page_id) result.page_y = entry.down.offset;
+        if (entry.id.key == Page.list_id) result.list_y = entry.down.offset;
+    };
+    return result;
+}
+
+/// In an app of its own.
+fn play(ui: *Ui, inputs: []const platform.Input) !void {
+    const allocator = std.testing.allocator;
     var app: HeadlessApp = try .init(allocator, .{});
     defer app.deinit(allocator);
     var script: [24]platform.Moment = undefined;
@@ -121,12 +134,6 @@ fn run(inputs: []const platform.Input) !Run {
     }
     script[inputs.len] = .{ .time_ns = (inputs.len + 2) * 20_000_000 };
     try app.run(ui.view(), script[0 .. inputs.len + 1]);
-    var result: Run = .{ .state = ui.store.read(page).?.state, .page_y = 0, .list_y = 0 };
-    for (ui.here().tree.scrolls.entries) |*entry| if (entry.is_live) {
-        if (entry.id.key == Page.page_id) result.page_y = entry.down.offset;
-        if (entry.id.key == Page.list_id) result.list_y = entry.down.offset;
-    };
-    return result;
 }
 
 const w: platform.Key = @fromBackingInt(17);
@@ -187,6 +194,71 @@ test "struck: a key goes up for who heard it go down, wherever the focus is" {
     }))).state;
     try expect_equal(4, left.count);
     for (left.struck[2..4]) |struck| try expect_equal(.release, struck.what);
+}
+
+/// Each one that went down goes up once, and nobody holds it any more.
+fn expect_all_up(state: *const @FieldType(Page, "state"), count: u32) !void {
+    try expect_equal(2 * count, state.count);
+    for (state.struck[0..count], state.struck[count..][0..count]) |down, up| {
+        try expect_equal(.press, down.what);
+        try expect_equal(.release, up.what);
+        try expect_equal(down.place, up.place);
+        try expect_equal(stdx.Modifiers{}, up.modifiers);
+    }
+}
+
+test "struck: what is held goes up when the inspector takes the keys" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Page, 1)},
+        .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        .inspector = .{},
+    });
+    defer ui.deinit(allocator);
+    const page = try ui.store.create(Page, .{});
+    ui.show(page);
+    const ctrl: platform.Key = @fromBackingInt(29);
+    const letter: platform.Key = @fromBackingInt(23);
+    try play(&ui, &(click_game ++ [_]platform.Input{
+        .{ .key_pressed = press_of(w, "w") },
+        .{ .key_pressed = press_of(ctrl, null) },
+        .{ .key_pressed = press_of(shift, null) },
+        .{ .key_pressed = press_of(letter, "ctrl+shift+i") },
+        .{ .key_released = letter },
+        .{ .key_released = shift },
+        .{ .key_released = ctrl },
+        .{ .key_released = w },
+        .{ .key_pressed = press_of(escape, "escape") },
+        .{ .key_released = escape },
+    }));
+    try expect_all_up(&ui.store.read(page).?.state, 3);
+}
+
+test "struck: what was held when an app ended goes up when the next one starts" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Page, 1)}, .fonts = null });
+    defer ui.deinit(allocator);
+    const page = try ui.store.create(Page, .{});
+    ui.show(page);
+    // More than there is room to hold at once, each one in another app.
+    for (0..20) |index| {
+        const key: platform.Key = @fromBackingInt(@intCast(30 + index));
+        try play(&ui, &(click_game ++ [_]platform.Input{
+            .{ .key_pressed = press_of(key, "w") },
+        }));
+        const state = &ui.store.read(page).?.state;
+        try expect_equal(@min(index + 1, 2), state.count);
+        const last = state.struck[state.count - 1];
+        try expect_equal(.press, last.what);
+        try expect_equal(30 + index, last.place);
+        if (index > 0) {
+            try expect_equal(.release, state.struck[0].what);
+            try expect_equal(30 + index - 1, state.struck[0].place);
+        }
+        var lease = ui.store.lease(page).?;
+        defer lease.release();
+        lease.value.state.count = 0;
+    }
 }
 
 test "wheel: what scrolls inside goes first, and nothing around moves" {

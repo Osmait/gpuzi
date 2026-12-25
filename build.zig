@@ -255,6 +255,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open a picture that changes as a video does, of the guide",
     },
     .{
+        .name = "dialog",
+        .file = "dialog.zig",
+        .help = "Open a question that has to be answered first, of the guide",
+    },
+    .{
         .name = "screen",
         .file = "screen.zig",
         .help = "Show a screen or a window of another program, of the guide",

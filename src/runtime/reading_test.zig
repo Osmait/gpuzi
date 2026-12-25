@@ -181,7 +181,7 @@ pub const Case = struct {
 const depth_max = 8;
 
 /// The thing, and those inside of it, each one deeper.
-fn write_thing(
+pub fn write_thing(
     writer: *std.Io.Writer,
     reading: *const core.Reading,
     first: core.Thing,
@@ -217,7 +217,10 @@ fn write_line(
     var room: [32]u8 = undefined;
     try writer.splatByteAll(' ', depth * 2);
     try writer.print("{t} \"{s}\"", .{ access.role, reading.name(thing, &room) });
-    inline for (.{ "is_disabled", "is_checked", "is_chosen", "is_open", "has_focus" }) |name| {
+    const states = .{
+        "is_disabled", "is_checked", "is_chosen", "is_open", "is_modal", "has_focus",
+    };
+    inline for (states) |name| {
         if (@field(access.states, name)) try writer.writeAll(" " ++ name);
     }
     if (!access.states.is_seen) try writer.writeAll(" unseen");

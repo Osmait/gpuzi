@@ -247,6 +247,8 @@ pub const MenuEntry = elements.MenuEntry;
 pub const Tooltip = elements.Tooltip;
 /// What a `Tooltip` shows, which needs room for one.
 pub const TooltipText = elements.TooltipText;
+/// Over the window, which does nothing else until it is closed.
+pub const Dialog = elements.Dialog;
 pub const TitleBar = elements.TitleBar;
 /// These two only show something, so they are not entities.
 pub const ProgressBar = elements.ProgressBar;

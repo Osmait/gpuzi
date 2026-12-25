@@ -38,8 +38,11 @@ const Extent = @import("scroll.zig").Extent;
 const Rows = @import("scroll.zig").Rows;
 const ScrollEntry = @import("scroll.zig").Entry;
 const ScrollRef = @import("scroll.zig").Ref;
+const Track = @import("scroll.zig").Track;
 const ScrollAxis = @import("scroll.zig").Axis;
 const Stop = @import("keys.zig").Stop;
+const modal_in = @import("keys.zig").modal_in;
+const part_from_modal = @import("keys.zig").part_from_modal;
 const TextMaker = @import("texts.zig").TextMaker;
 const Tree = @import("tree.zig").Tree;
 const Struck = @import("keys.zig").Struck;
@@ -98,6 +101,8 @@ const Shot = struct {
     area_count: u32 = 0,
     stops: []Stop,
     stop_count: u32 = 0,
+    /// Which of them is modal, or `none`.
+    modal: u32 = none,
     /// When what it shows was prepared. The nodes that were made later are not in it.
     epoch: u64 = 0,
 };
@@ -515,7 +520,12 @@ pub const Frame = struct {
         if (known.clear_count != frame.update.builder.clear_count) return null;
         const root = frame.root orelse return null;
         if (frame.is_behind(root)) return null;
-        return .{ .frame = frame, .is_whole = known.is_whole, .clear_count = known.clear_count };
+        return .{
+            .frame = frame,
+            .is_whole = known.is_whole,
+            .clear_count = known.clear_count,
+            .modal = frame.modal_node(),
+        };
     }
 
     /// How much each view takes, for who writes the app. Null before the first frame.
@@ -1044,6 +1054,8 @@ pub const Frame = struct {
         @memcpy(shot.areas[0..shot.area_count], frame.areas[0..frame.area_count]);
         shot.stop_count = frame.stop_count;
         @memcpy(shot.stops[0..shot.stop_count], frame.stops[0..frame.stop_count]);
+        part_from_modal(shot.stops[0..shot.stop_count]);
+        shot.modal = modal_in(shot.stops[0..shot.stop_count]);
         frame.prepared = null;
     }
 
@@ -1110,13 +1122,24 @@ pub const Frame = struct {
         } else null;
     }
 
+    /// What is modal in the last frame that was put together, or `none`.
+    pub fn modal_node(frame: *const Frame) u32 {
+        const index = modal_in(frame.stops[0..frame.stop_count]);
+        if (index == none) return none;
+        return frame.node_of_stop(&frame.stops[index]) orelse none;
+    }
+
+    /// Null over what is out of what is modal.
     fn area_at(frame: *const Frame, x: f32, y: f32) ?*const HitArea {
         const shot = frame.presented() orelse return null;
         // The last one drawn is on top.
         var index = shot.area_count;
         while (index > 0) {
             index -= 1;
-            if (shot.areas[index].contains(x, y)) return &shot.areas[index];
+            const area = &shot.areas[index];
+            if (!area.contains(x, y)) continue;
+            if (shot.modal == none) return area;
+            return if (area.stop == none or shot.stops[area.stop].is_behind) null else area;
         }
         return null;
     }
@@ -1230,7 +1253,12 @@ pub const Frame = struct {
 
     /// Who answers a click at this point of the window, in what the user is looking at.
     pub fn resolve(frame: *const Frame, x: f32, y: f32) ?Handler {
-        const area = frame.area_at(x, y) orelse return null;
+        const area = frame.area_at(x, y) orelse {
+            const shot = frame.presented() orelse return null;
+            if (shot.modal == none) return null;
+            const node = frame.node_of_stop(&shot.stops[shot.modal]) orelse return null;
+            return frame.tree.keyed_of(node).keys.on_click_outside;
+        };
         return area.handler;
     }
 
@@ -1386,7 +1414,15 @@ pub const Frame = struct {
     /// the right. Each axis moves the closest thing that still can that way.
     pub fn scroll(frame: *Frame, x: f32, y: f32, distance: Distance) void {
         const area = frame.area_at(x, y) orelse return;
-        _ = frame.scroll_until(area.scroll, .nobody, distance);
+        _ = frame.scroll_until(area.scroll, frame.scroll_end(area.scroll), distance);
+    }
+
+    /// Where a wheel stops going outwards: at what is modal, or at the window.
+    fn scroll_end(frame: *Frame, innermost: ScrollRef) ScrollRef {
+        const shot = frame.presented() orelse return .nobody;
+        if (shot.modal == none) return .nobody;
+        const node = frame.node_of_stop(&shot.stops[shot.modal]) orelse return .nobody;
+        return frame.scroll_outside(innermost, node);
     }
 
     /// Gives back what nobody took.
@@ -1419,7 +1455,7 @@ pub const Frame = struct {
             if (found.keys.on_wheel == null) continue;
             if (held == found.keys.wheel_modifiers orelse held) break found;
         } else {
-            _ = frame.scroll_until(area.scroll, .nobody, distance);
+            _ = frame.scroll_until(area.scroll, frame.scroll_end(area.scroll), distance);
             return null;
         };
         const wanted = found.keys.wheel_modifiers orelse stdx.Modifiers{};
@@ -1759,6 +1795,7 @@ pub const Frame = struct {
             const stops = frame.stops_shown();
             while (around.index != none) {
                 const stop = &stops[around.index];
+                if (stop.is_behind) return null;
                 // Those around come before in the list, so this ends.
                 assert(stop.outer == none or stop.outer < around.index);
                 around.index = stop.outer;
@@ -1898,6 +1935,72 @@ pub const Frame = struct {
             .letter => texts.letter_at(slot, box, x, y),
         };
         return .{ .handler = handler, .offset = offset };
+    }
+
+    /// A point past the edge of what scrolls around a text, where the text goes on.
+    pub const PastText = struct {
+        scroll: ScrollRef,
+        /// How far from the edge the point is, and how much of the text is not seen there. Zero for
+        /// an axis where it is inside, and below zero for one to the left or above.
+        out: Distance,
+        hidden: Distance,
+    };
+
+    /// The closest thing that scrolls around the text of an element and leaves some of it out where
+    /// this point is. Null when moving nothing would show more of that text there.
+    pub fn past_text(frame: *const Frame, id: ElementId, x: f32, y: f32) ?PastText {
+        const nodes = frame.tree.nodes;
+        var at = frame.node_of(id) orelse return null;
+        if (nodes.items(.text)[at] == none) return null;
+        const text = frame.bounds_of(at);
+        while (!frame.floats_now(at) and nodes.items(.parent)[at] != none) {
+            at = nodes.items(.parent)[at];
+            const slot = nodes.items(.scroll)[at];
+            if (slot == none) continue;
+            const entry = &frame.tree.scrolls.entries[slot];
+            const box = frame.bounds_of(at);
+            const across: Past = if (goes_along(entry.scroll.axes, .across))
+                .of(&entry.across, x, .{ box.x, box.width }, .{ text.x, text.width })
+            else
+                .{};
+            const down: Past = if (goes_along(entry.scroll.axes, .down))
+                .of(&entry.down, y, .{ box.y, box.height }, .{ text.y, text.height })
+            else
+                .{};
+            if (across.out == 0 and down.out == 0) continue;
+            return .{
+                .scroll = frame.tree.scrolls.ref_of(slot),
+                .out = .{ .x = across.out, .y = down.out },
+                .hidden = .{ .x = across.hidden, .y = down.hidden },
+            };
+        }
+        return null;
+    }
+
+    /// One axis of `past_text`.
+    const Past = struct {
+        out: f32 = 0,
+        hidden: f32 = 0,
+
+        /// The box and the text say where they start and how long they are.
+        fn of(track: *const Track, at: f32, box: [2]f32, text: [2]f32) Past {
+            // It has scrolled since it was laid out.
+            const text_start = text[0] - @as(f32, @floatCast(track.offset - track.painted));
+            const before = text_start - box[0];
+            const after = text_start + text[1] - (box[0] + box[1]);
+            // Less than this is what a layout rounds.
+            if (at < box[0] and before <= -0.5) return .{ .out = at - box[0], .hidden = before };
+            const end = box[0] + box[1];
+            if (at > end and after >= 0.5) return .{ .out = at - end, .hidden = after };
+            return .{};
+        }
+    };
+
+    /// Moves only what `past_text` found. False when it is at its end.
+    pub fn scroll_text(frame: *Frame, past: *const PastText, distance: Distance) bool {
+        const entry = frame.tree.scrolls.get(past.scroll) orelse return false;
+        const rest = frame.scroll_until(past.scroll, entry.outer, distance);
+        return !std.meta.eql(rest, distance);
     }
 
     /// The text of an element as it was laid out last: how long it is, and which part of it an

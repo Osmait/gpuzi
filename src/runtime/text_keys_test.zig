@@ -6,6 +6,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const core = @import("core");
 const elements = @import("elements");
+const platform = @import("platform");
 const AreaCase = @import("area_test.zig").Case;
 const Case = @import("field_test.zig").Case;
 const key = @import("field_test.zig").key;
@@ -98,4 +99,33 @@ test "text keys: each system has its own table, without asking the app" {
     // The one of the other system goes to the edge of the line, or nowhere.
     try case.run(&.{ key("end"), if (is_mac) key("ctrl+shift+left") else key("alt+shift+left") });
     try expect_text(if (is_mac) "one two" else "", case.selected());
+}
+
+test "text keys: a line of the person leaves a key of the fields without anything to do" {
+    const usual = elements.text_shortcuts;
+    var room: [elements.text_shortcuts.len + 4]core.Shortcut = undefined;
+    const undo = key("primary+z");
+    const is_mac = comptime builtin.os.tag.isDarwin();
+    const word: platform.Input = if (is_mac) key("alt+backspace") else key("ctrl+backspace");
+    const taken = "ctrl+backspace -\nalt+backspace -\nprimary+z -\ntab -\n";
+    for ([_]bool{ false, true }) |is_taken| {
+        var case: Case = try .init(64);
+        defer case.deinit();
+        const text = if (is_taken) taken else "";
+        const read = try core.read_shortcuts(elements.TextAction, text, usual, &room);
+        try expect_equal(null, read.wrong);
+        case.ui.store.shortcuts = read.list;
+        try case.type_text("one two");
+        try case.run(&.{word});
+        try expect_text(if (is_taken) "one two" else "one ", case.text());
+        try case.run(&.{undo});
+        try expect_text("one two", case.text());
+        try case.run(&.{undo});
+        // One word at a time.
+        try expect_text(if (is_taken) "one two" else "one ", case.text());
+        // The others go on, and so does writing.
+        try case.run(&.{key("shift+home")});
+        try case.type_text("x");
+        try expect_text("x", case.text());
+    }
 }

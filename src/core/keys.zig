@@ -27,6 +27,14 @@ pub const Keys = struct {
     /// Tab goes through all that is inside before it goes on. The `tab_index` of what is inside
     /// only counts there, and the one of the element says when Tab comes in.
     groups_tabs: bool = false,
+    /// While it is there, only the element and what is inside it take input: the pointer, the
+    /// wheel, the keys and the shortcuts of the rest of the window do nothing, and a screen reader
+    /// does not come to it. The focus goes in when it appears, and goes back to where it was when
+    /// it is gone. For a dialog. Of several, the one that is painted last counts, up to
+    /// `modals_max` one over the other. The element needs a `key` of its own.
+    is_modal: bool = false,
+    /// Of what is modal: hears a click anywhere out of it, which does nothing else.
+    on_click_outside: ?Handler = null,
     /// Its view is described again when the layout gives it another size, and reads that size
     /// with `Context.size_of`. For what lays itself out by its size, such as a chart. That size
     /// must not depend on what the view describes inside it, or it would never rest.
@@ -49,7 +57,10 @@ pub const Keys = struct {
     /// What is written here is never recorded, only how long it is. For a password.
     is_private: bool = false,
     /// Gets the press of the left button over the element, each move while it is held, also far
-    /// from it, and letting it go: a function that takes a `Dragged`. For a slider. It also hears
+    /// from it, and letting it go: a function that takes a `Dragged`. For a slider. When nobody
+    /// will say that the button went up, as when the desktop takes a finger for something of its
+    /// own, it hears a `cancel` instead. Once it moved away it is no click, neither of the element
+    /// nor of what is around it, but a press that stays where it was still is one. It also hears
     /// what happens over something inside it, unless that hears a drag too, takes the focus or is
     /// a text that is pointed at. The element needs a `key` of its own.
     on_drag: ?HandlerOf(Dragged) = null,
@@ -117,10 +128,10 @@ pub const Keys = struct {
 
     /// Whether it has to be found under the pointer, also when it paints nothing.
     pub fn hears_pointer(keys: *const Keys) bool {
-        return keys.on_other_press != null or keys.on_hover != null or keys.on_inside != null or
-            keys.moves_window or keys.on_drop != null or keys.on_drag_out != null or
-            keys.on_pinch != null or keys.on_wheel != null or keys.on_move != null or
-            keys.on_push != null;
+        return keys.is_modal or keys.on_other_press != null or keys.on_hover != null or
+            keys.on_inside != null or keys.moves_window or keys.on_drop != null or
+            keys.on_drag_out != null or keys.on_pinch != null or keys.on_wheel != null or
+            keys.on_move != null or keys.on_push != null;
     }
 };
 
@@ -347,7 +358,8 @@ pub const Dragged = packed struct(u64) {
 
     pub const whole = std.math.maxInt(u16);
 
-    pub const What = enum(u8) { press, drag, release };
+    /// Every press ends with one of the last two. `cancel` is told where it was last.
+    pub const What = enum(u8) { press, drag, release, cancel };
 
     pub fn of(box: scene.Rect, x: f32, y: f32, what: What) Dragged {
         const at: Moved = .of(box, x, y);
@@ -440,6 +452,9 @@ pub const Stop = struct {
     takes_focus: bool,
     skips_tab: bool,
     groups_tabs: bool,
+    is_modal: bool,
+    /// Out of what is modal, so nothing comes to it. `part_from_modal` writes it.
+    is_behind: bool = false,
     tab_index: i16,
     is_private: bool,
     on_text: ?HandlerOf(Typed),
@@ -484,6 +499,7 @@ pub const Stop = struct {
             .takes_focus = keys.takes_focus,
             .skips_tab = keys.skips_tab,
             .groups_tabs = keys.groups_tabs,
+            .is_modal = keys.is_modal,
             .tab_index = keys.tab_index,
             .is_private = keys.is_private,
             .on_text = keys.on_text,
@@ -501,6 +517,31 @@ pub const Stop = struct {
     }
 };
 
+/// The one that is over the others, or `none` when nothing is modal.
+pub fn modal_in(stops: []const Stop) u32 {
+    var index = stops.len;
+    while (index > 0) {
+        index -= 1;
+        if (stops[index].is_modal) return @intCast(index);
+    }
+    return none;
+}
+
+/// Says which ones are out of what is modal.
+pub fn part_from_modal(stops: []Stop) void {
+    const modal = modal_in(stops);
+    for (stops, 0..) |*stop, index| {
+        // Those around come before in the list, so they are known already.
+        assert(stop.outer == none or stop.outer < index);
+        const is_out = stop.outer == none or stops[stop.outer].is_behind;
+        stop.is_behind = modal != none and index != modal and is_out;
+    }
+}
+
+/// How many modal elements may be one over the other. With more, the focus does not go back to
+/// where it was before the last ones.
+pub const modals_max = 4;
+
 /// How many elements around the focus are remembered, to go to one of them if it disappears.
 const trail_max = 16;
 
@@ -511,10 +552,49 @@ pub const Focus = struct {
     trail_count: u32 = 0,
     /// Somebody asked for it and no frame had it yet.
     wanted: ?ElementId = null,
+    /// What is modal, the last one over the others, and who had the focus before each one.
+    modals: [modals_max]struct { modal: ElementId, before: ?ElementId } = undefined,
+    modals_count: u32 = 0,
 
     /// A frame with this list is now on the screen. `has_wanted` says that it was described after
     /// `ask`, so if what was asked for is not here, it does not exist.
     pub fn settle(focus: *Focus, stops: []const Stop, has_wanted: bool) void {
+        const returns_to = focus.settle_modals(stops);
+        focus.settle_wanted(stops, has_wanted);
+        // Somebody may have asked for another one, which is not here yet.
+        if (focus.wanted != null or modal_in(stops) == none and returns_to == null) return;
+        if (focus.current != null) return;
+        if (returns_to) |id| if (find(stops, id)) |index| return focus.put(stops, index);
+        // What is modal has the keys from the start.
+        if (modal_in(stops) != none) focus.move(stops, .forward);
+    }
+
+    /// Who had the focus before what is not modal any more, if something was.
+    fn settle_modals(focus: *Focus, stops: []const Stop) ?ElementId {
+        var returns_to: ?ElementId = null;
+        while (focus.modals_count > 0) {
+            const last = focus.modals[focus.modals_count - 1];
+            const is_there = for (stops) |stop| {
+                if (stop.is_modal and std.meta.eql(stop.id, last.modal)) break true;
+            } else false;
+            if (is_there) break;
+            returns_to = last.before;
+            focus.modals_count -= 1;
+        }
+        const modal = modal_in(stops);
+        if (modal == none or focus.modals_count == modals_max) return returns_to;
+        const id = stops[modal].id;
+        for (focus.modals[0..focus.modals_count]) |known| {
+            if (std.meta.eql(known.modal, id)) return returns_to;
+        }
+        // One may take the place of another in the same frame.
+        const before = returns_to orelse focus.current;
+        focus.modals[focus.modals_count] = .{ .modal = id, .before = before };
+        focus.modals_count += 1;
+        return null;
+    }
+
+    fn settle_wanted(focus: *Focus, stops: []const Stop, has_wanted: bool) void {
         if (focus.wanted) |id| {
             if (find(stops, id)) |index| {
                 focus.wanted = null;
@@ -527,7 +607,8 @@ pub const Focus = struct {
         for (focus.trail[0..focus.trail_count]) |id| {
             if (find(stops, id)) |index| return focus.put(stops, index);
         }
-        focus.* = .{ .wanted = focus.wanted };
+        focus.current = null;
+        focus.trail_count = 0;
     }
 
     fn put(focus: *Focus, stops: []const Stop, index: u32) void {
@@ -538,7 +619,7 @@ pub const Focus = struct {
         while (outer != none and focus.trail_count < trail_max) : (outer = stops[outer].outer) {
             // Those around come before in the list, so this ends.
             assert(outer < index);
-            if (!stops[outer].takes_focus) continue;
+            if (!stops[outer].takes_focus or stops[outer].is_behind) continue;
             focus.trail[focus.trail_count] = stops[outer].id;
             focus.trail_count += 1;
         }
@@ -562,7 +643,7 @@ pub const Focus = struct {
         var closest: ?u32 = null;
         var furthest: ?u32 = null;
         for (stops, 0..) |*stop, position| {
-            if (!stop.takes_focus or stop.skips_tab) continue;
+            if (!stop.takes_focus or stop.skips_tab or stop.is_behind) continue;
             const index: u32 = @intCast(position);
             if (furthest == null or goes_to(stops, index, furthest.?, direction)) furthest = index;
             const now = from orelse continue;
@@ -580,19 +661,21 @@ pub const Focus = struct {
     pub fn press(focus: *Focus, stops: []const Stop, stop: u32) void {
         var index = stop;
         while (index != none) : (index = stops[index].outer) {
-            if (!stops[index].takes_focus) continue;
+            if (!stops[index].takes_focus or stops[index].is_behind) continue;
             focus.wanted = null;
             return focus.put(stops, index);
         }
     }
 
-    /// Who answers, from the focus outwards. Without a focus it is the window that is asked, which
-    /// is the first one of the list.
+    /// Who answers, from the focus outwards, and never out of what is modal. Without a focus that
+    /// one is asked, or the window, which is the first one of the list.
     pub fn answer(focus: *const Focus, stops: []const Stop, action: Action) ?Handler {
+        if (std.meta.eql(action, .nothing)) return null;
         assert(action.value < 64);
         var index = focus.start(stops);
         while (index != none) : (index = stops[index].outer) {
             const stop = &stops[index];
+            if (stop.is_behind) return null;
             if (stop.answers_to(action)) return stop.on_action.with(action.value);
         }
         return null;
@@ -611,9 +694,12 @@ pub const Focus = struct {
         return stops[index].on_text != null and stops[index].takes_whole;
     }
 
-    /// The one with the focus, or the window without one. `none` when there is nobody.
+    /// The one with the focus. Without one, what is modal or the window. `none` when there is
+    /// nobody.
     pub fn start(focus: *const Focus, stops: []const Stop) u32 {
         if (focus.current) |id| if (find(stops, id)) |index| return index;
+        const modal = modal_in(stops);
+        if (modal != none) return modal;
         return if (stops.len > 0 and stops[0].outer == none) 0 else none;
     }
 };
@@ -660,6 +746,7 @@ fn groups_around(stops: []const Stop, index: u32) u32 {
 /// Only among those that can have the focus. There are few, and nobody asks in a loop.
 fn find(stops: []const Stop, id: ElementId) ?u32 {
     for (stops, 0..) |stop, index| {
+        if (stop.is_behind) continue;
         if (stop.takes_focus and std.meta.eql(stop.id, id)) return @intCast(index);
     }
     return null;

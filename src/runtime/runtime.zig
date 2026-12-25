@@ -553,9 +553,11 @@ test {
     _ = @import("headless_app.zig");
     _ = @import("loop.zig");
     _ = @import("area_test.zig");
+    _ = @import("past_edge_test.zig");
     _ = @import("text_keys_test.zig");
     _ = @import("chord_test.zig");
     _ = @import("controls_test.zig");
+    _ = @import("dialog_test.zig");
     _ = @import("drawings_test.zig");
     _ = @import("kept_shapes.zig");
     _ = @import("drop_test.zig");

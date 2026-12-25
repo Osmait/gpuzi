@@ -527,6 +527,7 @@ const about_it = [_]objc.Added{
     added("isAccessibilityExpanded", "B@:", is_expanded),
     added("isAccessibilityDisclosed", "B@:", is_expanded),
     added("isAccessibilityRequired", "B@:", is_required),
+    added("isAccessibilityModal", "B@:", is_modal),
     added("accessibilityPerformPress", "B@:", press_it),
 };
 
@@ -672,6 +673,11 @@ fn is_selected(object: Id, _: Selector) callconv(.c) objc.Bool {
 fn is_expanded(object: Id, _: Selector) callconv(.c) objc.Bool {
     const of = VoiceOver.of(object) orelse return objc.bool_of(false);
     return objc.bool_of(of.access().states.is_open);
+}
+
+fn is_modal(object: Id, _: Selector) callconv(.c) objc.Bool {
+    const of = VoiceOver.of(object) orelse return objc.bool_of(false);
+    return objc.bool_of(of.access().states.is_modal);
 }
 
 fn is_required(object: Id, _: Selector) callconv(.c) objc.Bool {

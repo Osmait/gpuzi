@@ -4,12 +4,14 @@
 //!
 //! ```
 //! // The ones of Ana.
-//! ctrl+s save
+//! ctrl+s save // And so is what goes after a space here.
 //! ctrl+k ctrl+w close_all
 //! ctrl+q -
 //! ```
 //!
-//! The last one leaves those keys without what they usually do.
+//! The last one leaves those keys without what they usually do, also in the controls. A key alone
+//! takes away the usual ones of two that begin with it, or it would wait for the second key of
+//! something that whoever wrote it may not know of.
 
 const std = @import("std");
 const stdx = @import("stdx");
@@ -21,7 +23,8 @@ const Stroke = stdx.Stroke;
 /// What came out of a text.
 pub const ReadShortcuts = struct {
     /// The ones of the text in its order, and then the usual ones whose keys it does not name. They
-    /// are in the room that was given.
+    /// are in the room that was given. A key that was left without an action is there with
+    /// `Action.nothing`.
     list: []const Shortcut,
     /// The first line that is not one. It was left out, and the others were read.
     wrong: ?WrongShortcut = null,
@@ -55,8 +58,8 @@ pub const WrongShortcut = struct {
 /// What a line says in the place of an action to leave its keys without one. No name of Zig can be
 /// this.
 const nothing = "-";
-/// Of the lines that say it, until the usual ones are in the list. No enum has this group.
-const no_action: Action = .{ .group = 0, .value = std.math.maxInt(u16) };
+/// Some editors begin a file with it.
+const byte_order_mark = "\xef\xbb\xbf";
 
 const Line = union(enum) {
     empty,
@@ -75,7 +78,9 @@ pub fn read_shortcuts(
     var result: ReadShortcuts = .{ .list = &.{} };
     var count: usize = 0;
     var number: u32 = 0;
-    var lines = std.mem.splitScalar(u8, text, '\n');
+    const has_mark = std.mem.startsWith(u8, text, byte_order_mark);
+    const written_text = text[if (has_mark) byte_order_mark.len else 0..];
+    var lines = std.mem.splitScalar(u8, written_text, '\n');
     while (lines.next()) |bytes| {
         number +|= 1;
         const line = read_line(Actions, bytes, room[0..count]);
@@ -95,7 +100,7 @@ pub fn read_shortcuts(
     }
     const written = count;
     for (usual) |shortcut| {
-        if (has_keys(room[0..written], shortcut)) continue;
+        if (is_named(room[0..written], shortcut)) continue;
         if (count == room.len) return error.ShortcutsFull;
         room[count] = shortcut;
         count += 1;
@@ -105,11 +110,12 @@ pub fn read_shortcuts(
 }
 
 fn read_line(comptime Actions: type, bytes: []const u8, before: []const Shortcut) Line {
-    if (std.mem.startsWith(u8, std.mem.trimStart(u8, bytes, blanks), "//")) return .empty;
     var words: [3][]const u8 = undefined;
     var count: usize = 0;
     var rest = std.mem.tokenizeAny(u8, bytes, blanks);
     while (rest.next()) |word| : (count += 1) {
+        // No key has this name, and neither has an action.
+        if (std.mem.startsWith(u8, word, "//")) break;
         if (count == words.len) return .{ .wrong = .{ .word = word, .why = .too_many_keys } };
         words[count] = word;
     }
@@ -128,7 +134,7 @@ fn read_line(comptime Actions: type, bytes: []const u8, before: []const Shortcut
     }
     const name = words[count - 1];
     const action: Action = if (std.mem.eql(u8, name, nothing))
-        no_action
+        .nothing
     else if (std.meta.stringToEnum(Actions, name)) |known|
         .of(known)
     else
@@ -148,10 +154,18 @@ fn has_keys(list: []const Shortcut, wanted: Shortcut) bool {
     return false;
 }
 
+/// Whether the text says what the keys of a usual one do.
+fn is_named(written: []const Shortcut, usual: Shortcut) bool {
+    if (has_keys(written, usual)) return true;
+    if (usual.then == null) return false;
+    return has_keys(written, .{ .stroke = usual.stroke, .action = usual.action });
+}
+
+/// Two keys that do nothing are only not there. One stays, so that no control answers it.
 fn without_empty(list: []Shortcut) []const Shortcut {
     var kept: usize = 0;
     for (list) |shortcut| {
-        if (std.meta.eql(shortcut.action, no_action)) continue;
+        if (shortcut.then != null and std.meta.eql(shortcut.action, .nothing)) continue;
         list[kept] = shortcut;
         kept += 1;
     }
@@ -174,6 +188,7 @@ test "read shortcuts: those of the person go first, and the usual ones keep the 
         \\
         \\ctrl+o save
         \\ctrl+q -
+        \\ctrl+x ctrl+q -
     , samples, &room);
     try std.testing.expectEqual(null, read.wrong);
     const expected = shortcuts_zig.shortcuts(Sample, .{
@@ -181,6 +196,65 @@ test "read shortcuts: those of the person go first, and the usual ones keep the 
         .{ "ctrl+k ctrl+c", .close },
         .{ "ctrl+o", .save },
         .{ "ctrl+s", .save },
+    });
+    // The one without an action is still there, so that nobody else answers those keys. One of two
+    // keys has nobody else.
+    try std.testing.expectEqual(expected.len + 1, read.list.len);
+    const left: Shortcut = .{ .stroke = .{
+        .symbol = .of('q'),
+        .modifiers = .{ .ctrl = true },
+    }, .action = .nothing };
+    try std.testing.expectEqual(left, read.list[3]);
+    try std.testing.expectEqual(null, read.list[3].action.as(Sample));
+    for (expected[0..3], read.list[0..3]) |wanted, found| {
+        try std.testing.expectEqual(wanted, found);
+    }
+    try std.testing.expectEqual(expected[3], read.list[4]);
+}
+
+test "read shortcuts: a key alone takes the usual ones that begin with it" {
+    const usual = shortcuts_zig.shortcuts(Sample, .{
+        .{ "ctrl+k ctrl+w", .close },
+        .{ "ctrl+k ctrl+s", .save },
+        .{ "ctrl+w ctrl+k", .open },
+    });
+    var room: [8]Shortcut = undefined;
+    for ([_]struct { []const u8, []const usize }{
+        .{ "ctrl+k open", &.{2} },
+        .{ "ctrl+k -", &.{2} },
+        .{ "ctrl+k ctrl+w open", &.{ 1, 2 } },
+        .{ "ctrl+k open\nctrl+k ctrl+s save", &.{2} },
+        .{ "f2 open", &.{ 0, 1, 2 } },
+    }) |case| {
+        const read = try read_shortcuts(Sample, case[0], usual, &room);
+        const kept = read.list[read.list.len - case[1].len ..];
+        for (case[1], kept) |place, found| try std.testing.expectEqual(usual[place], found);
+        for (read.list[0 .. read.list.len - kept.len]) |found| {
+            for (usual) |other| if (std.meta.eql(other, found)) {
+                try std.testing.expectEqual(usual[1], found);
+            };
+        }
+    }
+}
+
+test "read shortcuts: a comment after a shortcut and a mark at the start lose nothing" {
+    var room: [8]Shortcut = undefined;
+    const read = try read_shortcuts(Sample, "\xef\xbb\xbfctrl+s open // mine\r\n" ++
+        "ctrl+/ save\t// the one of others\n" ++
+        "ctrl+k // save //\n" ++
+        "// ctrl+o save // no\n" ++
+        "f2 save//\n" ++
+        "/ close //", samples, &room);
+    // What is cut off leaves a key without what it does, and only the space tells a comment.
+    try std.testing.expectEqual(3, read.wrong.?.line);
+    try std.testing.expectEqual(.no_action, read.wrong.?.why);
+    try std.testing.expectEqual(2, read.wrong_count);
+    const expected = shortcuts_zig.shortcuts(Sample, .{
+        .{ "ctrl+s", .open },
+        .{ "ctrl+/", .save },
+        .{ "/", .close },
+        .{ "ctrl+o", .open },
+        .{ "ctrl+q", .close },
     });
     try std.testing.expectEqual(expected.len, read.list.len);
     for (expected, read.list) |wanted, found| try std.testing.expectEqual(wanted, found);

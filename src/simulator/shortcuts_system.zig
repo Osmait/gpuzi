@@ -63,6 +63,7 @@ const Line = struct {
     /// Null leaves the keys without an action.
     verb: ?Verb = .save,
     mistake: Mistake = .none,
+    has_comment: bool = false,
 
     const Mistake = enum {
         none,
@@ -98,6 +99,7 @@ const Line = struct {
         }
         const name = if (line.verb) |verb| @tagName(verb) else "-";
         try text.writeAll(if (line.mistake == .unknown_action) "jump" else name);
+        if (line.has_comment) try text.writeAll("\t// ctrl+a save");
         try text.writeByte('\n');
     }
 
@@ -119,7 +121,7 @@ pub const ShortcutsSystem = struct {
         line: Line,
         clear,
         /// With so many of the usual ones, and room for so many.
-        read: struct { usual: u8, room: u8 },
+        read: struct { usual: u8, room: u8, has_mark: bool = false },
     };
     pub const Options = struct {};
     pub const Situation = enum { full, wrong, repeated, removed, usual_kept, usual_replaced };
@@ -147,11 +149,13 @@ pub const ShortcutsSystem = struct {
                     std.meta.Tag(Line.Mistake),
                     @intCast(prng.between(1, 8)),
                 )),
+                .has_comment = prng.chance(20),
             } },
             65...69 => .clear,
             else => .{ .read = .{
                 .usual = @intCast(prng.between(0, usual_max)),
                 .room = @intCast(if (prng.chance(80)) room_max else prng.between(0, 12)),
+                .has_mark = prng.chance(20),
             } },
         };
     }
@@ -170,13 +174,20 @@ pub const ShortcutsSystem = struct {
                     result.first.shift = false;
                 } else if (line.first.symbol > 0) {
                     result.first.symbol = 0;
+                } else if (line.has_comment) {
+                    result.has_comment = false;
                 } else return null;
                 return .{ .line = result };
             },
             .clear => return null,
             .read => |read| {
-                if (read.usual == 0) return null;
-                return .{ .read = .{ .usual = read.usual - 1, .room = read.room } };
+                var result = read;
+                if (read.has_mark) {
+                    result.has_mark = false;
+                } else if (read.usual > 0) {
+                    result.usual -= 1;
+                } else return null;
+                return .{ .read = result };
             },
         }
     }
@@ -196,6 +207,7 @@ pub const ShortcutsSystem = struct {
             .read => |read| return system.read_all(
                 usual_all[0..@min(read.usual, usual_max)],
                 @min(read.room, room_max),
+                read.has_mark,
             ),
         }
     }
@@ -243,9 +255,15 @@ pub const ShortcutsSystem = struct {
         return expected;
     }
 
-    fn read_all(system: *ShortcutsSystem, usual: []const core.Shortcut, room_size: usize) !u64 {
-        var bytes: [lines_max * 64]u8 = undefined;
+    fn read_all(
+        system: *ShortcutsSystem,
+        usual: []const core.Shortcut,
+        room_size: usize,
+        has_mark: bool,
+    ) !u64 {
+        var bytes: [3 + lines_max * 80]u8 = undefined;
         var text: std.Io.Writer = .fixed(&bytes);
+        if (has_mark) try text.writeAll("\u{feff}");
         for (system.lines[0..system.count]) |line| try line.write(&text);
         const expected = system.expect();
         var kept: [usual_max]core.Shortcut = undefined;
@@ -253,6 +271,8 @@ pub const ShortcutsSystem = struct {
         for (usual) |shortcut| {
             const is_replaced = for (expected.lines[0..expected.count]) |line| {
                 if (line.is_same(shortcut.stroke, shortcut.then)) break true;
+                // It would wait for a second key that whoever wrote this one did not ask for.
+                if (line.is_same(shortcut.stroke, null)) break true;
             } else false;
             const situation: Situation = if (is_replaced) .usual_replaced else .usual_kept;
             system.situations.getPtr(situation).* += 1;
@@ -298,16 +318,17 @@ pub const ShortcutsSystem = struct {
         var digest: u64 = expected.wrong_count;
         var at: usize = 0;
         for (expected.lines[0..expected.count]) |line| {
-            const verb = line.verb orelse {
-                system.situations.getPtr(.removed).* += 1;
-                continue;
-            };
+            if (line.verb == null) system.situations.getPtr(.removed).* += 1;
+            // One key is there to say that it does nothing. Two are only not there.
+            if (line.verb == null and line.then != null) continue;
             if (at == list.len) return error.ShortcutLost;
             const found = list[at];
             if (!line.is_same(found.stroke, found.then)) return error.AnotherKey;
-            if (found.action.as(Verb) != verb) return error.AnotherAction;
+            if (found.action.as(Verb) != line.verb) return error.AnotherAction;
+            const does_nothing = std.meta.eql(found.action, .nothing);
+            if (does_nothing != (line.verb == null)) return error.AnotherAction;
             try check_text(found.stroke);
-            digest = digest *% 31 +% @backingInt(found.stroke.symbol) +% @backingInt(verb);
+            digest = digest *% 31 +% @backingInt(found.stroke.symbol) +% found.action.value;
             at += 1;
         }
         if (list.len - at != usual.len) return error.UsualOnesDiffer;

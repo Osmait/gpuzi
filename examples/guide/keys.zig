@@ -64,9 +64,10 @@ const Counter = struct {
     fn list_keys(_: *const Counter, context: *const Context, builder: *gpuzi.Builder) !void {
         for (context.shortcuts()) |shortcut| {
             const action = shortcut.action.as(Action) orelse continue;
-            var name: [gpuzi.Stroke.text_max]u8 = undefined;
-            var room: [gpuzi.Stroke.text_max + 16]u8 = undefined;
-            const keys = shortcut.stroke.write(&name) orelse continue;
+            var name: [gpuzi.Shortcut.text_max]u8 = undefined;
+            var room: [gpuzi.Shortcut.text_max + 16]u8 = undefined;
+            // Both keys, when it has two.
+            const keys = shortcut.write(&name) orelse continue;
             const text = std.fmt.bufPrint(&room, "{s}: {t}", .{ keys, action }) catch unreachable;
             try builder.leaf(.{ .text = .{ .bytes = text, .style = theme.text } });
         }
@@ -134,4 +135,20 @@ test "keys: the ones that the person writes are the ones of the app" {
     try expect(person.sees("f2: more"));
     try person.presses("f2");
     try expect(person.sees("2"));
+}
+
+test "keys: the page shows both keys of a shortcut of two" {
+    const gpa = std.testing.allocator;
+    var ui: gpuzi.Ui = try .init(gpa, options);
+    defer ui.deinit(gpa);
+    try show_counter(gpa, &ui);
+    var person: Person = try .init(gpa, &ui);
+    defer person.deinit();
+
+    try person.writes("ctrl+k ctrl+m more");
+    try expect(person.sees("ctrl+k ctrl+m: more"));
+    try expect(!person.sees("ctrl+k: more"));
+    try person.presses("ctrl+k");
+    try person.presses("ctrl+m");
+    try expect(person.sees("1"));
 }

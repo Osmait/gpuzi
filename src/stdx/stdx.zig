@@ -47,6 +47,7 @@ pub const Modifiers = @import("stroke.zig").Modifiers;
 pub const Prng = @import("prng.zig").Prng;
 pub const Stroke = @import("stroke.zig").Stroke;
 pub const Symbol = @import("stroke.zig").Symbol;
+pub const small_of = @import("stroke.zig").small_of;
 pub const Size = @import("window.zig").Size;
 pub const TitleBarBy = @import("window.zig").TitleBarBy;
 pub const Backdrop = @import("window.zig").Backdrop;

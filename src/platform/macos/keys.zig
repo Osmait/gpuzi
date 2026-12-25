@@ -146,7 +146,7 @@ pub fn stroke_of(
     if (is_unwritten(own)) return null;
     const with_shift = one_letter(shifted) orelse own;
     var used = held;
-    if (with_shift == own or is_capital(with_shift, own)) {
+    if (with_shift == own or stdx.small_of(with_shift) == own) {
         return .{ .symbol = .of(own), .modifiers = used };
     }
     // Shift was needed to write it, so it is not part of the shortcut: "ctrl++".
@@ -169,12 +169,6 @@ fn one_letter(text: []const u8) ?u21 {
     var codes = view.iterator();
     const code = codes.nextCodepoint() orelse return null;
     return if (codes.nextCodepoint() == null) code else null;
-}
-
-/// The capital letters of Latin, Greek and Cyrillic that a keyboard has on a key.
-fn is_capital(large: u21, small: u21) bool {
-    if (small < 0x80) return std.ascii.isLower(@intCast(small)) and large == small - 0x20;
-    return large + 0x20 == small;
 }
 
 /// Control characters, and those that AppKit uses for the keys that write nothing.
@@ -232,6 +226,7 @@ test "keys: a stroke has the letter without its capital, and shift only when it 
     const command: stdx.Modifiers = .{ .super = true };
     try expect_equal(try stdx.Stroke.parse("super+s"), stroke_of(1, "s", "s", command).?);
     try expect_equal(try stdx.Stroke.parse("shift+ñ"), stroke_of(41, "ñ", "Ñ", shift).?);
+    try expect_equal(try stdx.Stroke.parse("shift+ž"), stroke_of(41, "ž", "Ž", shift).?);
     try expect_equal(try stdx.Stroke.parse("+"), stroke_of(24, "=", "+", shift).?);
     try expect_equal(try stdx.Stroke.parse("shift+space"), stroke_of(49, " ", " ", shift).?);
     try expect_equal(try stdx.Stroke.parse("shift+tab"), stroke_of(48, "\t", "\x19", shift).?);

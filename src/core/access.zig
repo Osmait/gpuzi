@@ -96,7 +96,8 @@ pub const States = packed struct(u16) {
     has_focus: bool = false,
     /// Some of it is inside the window, and not cut by what is around it.
     is_seen: bool = false,
-    _: u1 = 0,
+    /// Nothing out of it takes input.
+    is_modal: bool = false,
 };
 
 pub const Access = struct {

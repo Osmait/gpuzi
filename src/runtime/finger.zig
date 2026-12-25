@@ -28,7 +28,7 @@ pub const Finger = struct {
     pub fn hear(finger: *Finger, ui: *Ui, event: InputEvent) void {
         switch (event.input) {
             .finger_pressed => |point| finger.press(ui, event, point),
-            .finger_moved => |point| finger.move(ui, point),
+            .finger_moved => |point| finger.move(ui, point, event.time_ns),
             .finger_released => {
                 switch (finger.does) {
                     .nothing, .scrolls => {},
@@ -42,7 +42,7 @@ pub const Finger = struct {
                 finger.does = .nothing;
             },
             .finger_cancelled => {
-                if (finger.does == .drags) ui.gesture.hold_nothing();
+                if (finger.does == .drags) ui.gesture.hold_nothing(ui);
                 finger.does = .nothing;
             },
             else => unreachable,
@@ -65,8 +65,8 @@ pub const Finger = struct {
         if (finger.does == .drags) ui.gesture.press(ui, with_state(event, &state));
     }
 
-    fn move(finger: *Finger, ui: *Ui, point: platform.Point) void {
-        if (finger.does == .drags) ui.gesture.move(ui, point);
+    fn move(finger: *Finger, ui: *Ui, point: platform.Point, time_ns: u64) void {
+        if (finger.does == .drags) ui.gesture.move(ui, point, time_ns);
         const is_away = @abs(point.x - finger.start.x) > slop or
             @abs(point.y - finger.start.y) > slop;
         if (finger.does == .taps and is_away) finger.does = .scrolls;

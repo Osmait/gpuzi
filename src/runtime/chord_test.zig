@@ -20,14 +20,20 @@ const Action = enum { save, comment, close };
 
 /// Counts what each action ran, and keeps what was written.
 const Page = struct {
-    state: struct { ran: [3]u32 = @splat(0), written: u32 = 0, ran_ns: u64 = 0 } = .{},
+    state: struct {
+        ran: [3]u32 = @splat(0),
+        written: u32 = 0,
+        ran_ns: u64 = 0,
+        text: [8]core.Typed = undefined,
+    } = .{},
 
     pub fn act(page: *Page, context: *core.Context(Page), action: Action) void {
         page.state.ran[@backingInt(action)] += 1;
         page.state.ran_ns = context.now_ns();
     }
 
-    pub fn write(page: *Page, _: *core.Context(Page), _: core.Typed) void {
+    pub fn write(page: *Page, _: *core.Context(Page), typed: core.Typed) void {
+        page.state.text[page.state.written] = typed;
         page.state.written += 1;
     }
 
@@ -183,7 +189,7 @@ const Settings = struct {
 
     pub fn act(settings: *Settings, context: *core.Context(Settings), action: Action) void {
         var room: [4]core.Shortcut = undefined;
-        const text = if (action == .save) "f2 comment\nctrl+s -" else "f2 save";
+        const text = if (action == .save) "f2 comment\nctrl+s -" else "f2 save\nf3 close";
         const read = core.read_shortcuts(Action, text, usual, &room) catch unreachable;
         context.set_shortcuts(read.list) catch {
             settings.state.refused += 1;
@@ -214,7 +220,7 @@ test "shortcuts: an app changes them while it runs, also in the menus" {
         .limits = .{ .nodes = 16, .glyphs = 16 },
         .fonts = null,
         .shortcuts = usual,
-        .shortcuts_max = 2,
+        .shortcuts_max = 3,
         .sources = .{ .desktop = .{ .name = "Settings" }, .is_scripted = true },
     });
     defer ui.deinit(allocator);
@@ -238,9 +244,10 @@ test "shortcuts: an app changes them while it runs, also in the menus" {
     try expect_equal(core.stroke("f2"), app.menus.?.shortcuts[0].stroke);
     try expect_equal(core.stroke("f2"), ui.store.shortcuts[0].stroke);
     try expect_equal(core.stroke("f2"), seen.?);
-    try expect_equal(2, ui.store.shortcuts.len);
+    // The one that does nothing now has a place too.
+    try expect_equal(3, ui.store.shortcuts.len);
 
-    // These are three, and there is room for two: what there was goes on.
+    // These are four, and there is room for three: what there was goes on.
     try app.run(ui.view(), &.{
         .{ .time_ns = 70_000_000, .event = .{ .input = .focus_gained } },
         .{ .time_ns = 80_000_000, .event = .{ .input = key("ctrl+s") } },
@@ -249,5 +256,65 @@ test "shortcuts: an app changes them while it runs, also in the menus" {
         .{ .time_ns = 100_000_000 },
     });
     try expect_equal(1, ui.store.read(settings).?.state.refused);
-    try expect_equal(2, ui.store.shortcuts.len);
+    try expect_equal(3, ui.store.shortcuts.len);
+    try expect_equal(core.stroke("ctrl+s"), ui.store.shortcuts[1].stroke);
+}
+
+test "shortcuts: a key without anything to do neither moves the focus nor presses" {
+    var case: Case = try .init();
+    defer case.deinit();
+    var room: [8]core.Shortcut = undefined;
+    const read = try core.read_shortcuts(Action, "tab -\nctrl+k -", case.ui.store.shortcuts, &room);
+    case.ui.store.shortcuts = read.list;
+    try case.run(&.{ key("tab"), key("ctrl+k") }, 0);
+    try expect_equal(null, case.ui.frame_of(.main).focus.current);
+    try case.expect(.{ 0, 0, 0 }, 0);
+    // The other way round is another key.
+    try case.run(&.{key("shift+tab")}, 0);
+    try std.testing.expect(case.ui.frame_of(.main).focus.current != null);
+}
+
+test "shortcuts: a key alone that the person writes does not wait for the usual ones of two" {
+    var case: Case = try .init();
+    defer case.deinit();
+    var room: [8]core.Shortcut = undefined;
+    const usual_ones = case.ui.store.shortcuts;
+    for ([_]struct { []const u8, [3]u32 }{
+        .{ "ctrl+k comment", .{ 0, 1, 0 } },
+        .{ "ctrl+k comment\nctrl+k ctrl+s -", .{ 0, 2, 0 } },
+        // Whoever wants both writes both, and then it waits.
+        .{ "ctrl+k comment\nctrl+k ctrl+s save", .{ 0, 2, 0 } },
+    }) |line| {
+        const read = try core.read_shortcuts(Action, line[0], usual_ones, &room);
+        case.ui.store.shortcuts = read.list;
+        try case.run(&.{ key("tab"), key("ctrl+k") }, 100);
+        try case.expect(line[1], 0);
+        case.ui.chord = null;
+    }
+}
+
+test "chords: a letter that waited is written, whatever comes after it" {
+    const click = [_]platform.Input{
+        .{ .pointer_entered = .{ .x = 5, .y = 5 } },
+        .{ .button_pressed = .left },
+        .{ .button_released = .left },
+    };
+    const composed: platform.Input = .{ .text_written = platform.KeyText.of("é").? };
+    for ([_]struct { []const platform.Input, []const []const u8 }{
+        .{ &(.{ key("tab"), letter("g") } ++ click), &.{"g"} },
+        .{ &.{ key("tab"), letter("g"), .focus_lost }, &.{"g"} },
+        .{ &.{ key("tab"), letter("g"), .{ .reset = .{} } }, &.{"g"} },
+        .{ &.{ key("tab"), letter("g"), composed }, &.{ "g", "é" } },
+        // This one writes nothing.
+        .{ &.{ key("tab"), key("ctrl+k"), .focus_lost }, &.{} },
+    }) |each| {
+        var case: Case = try .init();
+        defer case.deinit();
+        try case.run(each[0], 1_500);
+        try case.expect(.{ 0, 0, 0 }, @intCast(each[1].len));
+        for (each[1], case.ui.store.read(case.page).?.state.text[0..each[1].len]) |text, typed| {
+            var room: [core.Typed.size_max]u8 = undefined;
+            try std.testing.expectEqualStrings(text, typed.slice(&room));
+        }
+    }
 }

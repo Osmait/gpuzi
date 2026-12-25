@@ -777,6 +777,8 @@ gpuzi.Keys: struct
   skips_tab: bool
   tab_index: i16
   groups_tabs: bool
+  is_modal: bool
+  on_click_outside: ?Handler
   measures_size: bool
   on_text: ?HandlerOf(Typed)
   takes_whole: bool
@@ -821,6 +823,8 @@ gpuzi.Shortcut: struct
   stroke: Stroke
   then: ?Stroke
   action: Action
+  const text_max
+  fn write(Shortcut, *[75]u8) ?[]const u8
 
 gpuzi.Stroke: struct
   symbol: Symbol
@@ -864,6 +868,7 @@ gpuzi.Symbol: enum
 gpuzi.Action: struct
   group: u64
   value: u16
+  const nothing
   fn of(anytype) Action
   fn as(Action, type) anytype
 
@@ -1135,6 +1140,13 @@ gpuzi.Tooltip: struct
 gpuzi.TooltipText: struct
   state: TooltipText.state
   data: TooltipText.data
+
+gpuzi.Dialog: struct
+  state: Dialog.state
+  data: Dialog.data
+  const over
+  fn act(*Dialog, *Context(Dialog), ControlAction) void
+  fn leave(*Dialog, *Context(Dialog)) void
 
 gpuzi.TitleBar: struct
   state: TitleBar.state
@@ -1440,7 +1452,7 @@ gpuzi.AccessStates: struct
   takes_focus: bool
   has_focus: bool
   is_seen: bool
-  _: u1
+  is_modal: bool
 
 gpuzi.Reading: struct, used through its functions
   fn known(*const Reading) Reading.Known
@@ -2236,6 +2248,7 @@ gpuzi.Dragged.What: enum
   .press
   .drag
   .release
+  .cancel
 
 gpuzi.Pressed.Button: enum
   .right
@@ -2439,6 +2452,17 @@ gpuzi.TooltipText.state: struct
 gpuzi.TooltipText.data: struct
   text: []const u8
   theme: Theme
+
+gpuzi.Dialog.state: struct
+  on_close: ?Handler
+  closes_outside: bool
+
+gpuzi.Dialog.data: struct
+  title: []const u8
+  content: Handle
+  width: f32
+  theme: Theme
+  shade: Color
 
 gpuzi.TitleBar.Data: struct
   title: []const u8

@@ -1,14 +1,15 @@
 # Controls, keyboard and menus
 
 The programs of this page are [form.zig](../../examples/guide/form.zig),
-[menus.zig](../../examples/guide/menus.zig) and [stage.zig](../../examples/guide/stage.zig).
+[menus.zig](../../examples/guide/menus.zig), [dialog.zig](../../examples/guide/dialog.zig) and
+[stage.zig](../../examples/guide/stage.zig).
 
 ## The controls that there are
 
 `Button`, `CheckBox`, `Switch`, `RadioGroup`, `Slider`, `Select`, `TextField`, `TextArea`, `MenuButton`,
-`ContextMenu`, `Tooltip` and `TitleBar`. Each one is an entity with its own view, so you create it, keep its
-`Entity` and show it with `.view`. `ProgressBar` and `Line` are not entities: `(gpuzi.ProgressBar{ .done = 0.5
-}).add(builder)` puts one where you are.
+`ContextMenu`, `Tooltip`, `Dialog` and `TitleBar`. Each one is an entity with its own view, so you create it,
+keep its `Entity` and show it with `.view`. `ProgressBar` and `Line` are not entities: `(gpuzi.ProgressBar{ .done
+= 0.5 }).add(builder)` puts one where you are.
 
 Each type goes in the list of entities. Some of them open something that is an entity too, and it has to be
 in the list as well:
@@ -203,14 +204,20 @@ each line, its keys first and then the name of the action.
 
 ```text
 // Keys of mine.
-f2 more
+f2 more // And this is why.
 primary+k primary+m more
 primary+down -
 ```
 
-The last line leaves those keys without what they usually do. The usual ones that the text does not name stay
-as they were. This is in [keys.zig](../../examples/guide/keys.zig), which reads them each time that the text
-changes:
+The last line leaves those keys without what they usually do, in the app and in its controls: with `primary+z -`
+no field undoes any more. The usual ones that the text does not name stay as they were. A key alone also takes
+away the usual ones of two that begin with it, because it would wait one second for them. Whoever wants both
+writes both.
+
+A capital letter is the small one: `ctrl+Ñ` is `ctrl+ñ`, and with shift it is `ctrl+shift+ñ`. A sign that needs
+shift is named by what it writes, without the shift: `ctrl++`, `ctrl+?`.
+
+This is in [keys.zig](../../examples/guide/keys.zig), which reads them each time that the text changes:
 
 <!-- from examples/guide/keys.zig -->
 ```zig
@@ -231,8 +238,8 @@ pub fn read_keys(counter: *Counter, context: *Context) void {
 - `read.wrong` has the first line that is not a shortcut, the word that is wrong and why. `read.wrong_count`
   says how many there are. The other lines work.
 - `ui.set_shortcuts` does the same before the app opens.
-- `context.shortcuts()` has the ones of now, for a page of help, and `shortcut.stroke.write(&room)` the name
-  of a key. The menus at the top of a Mac show the new ones by themselves.
+- `context.shortcuts()` has the ones of now, for a page of help. `shortcut.write(&room)` says its keys, which may
+  be two: `ctrl+k ctrl+m`. The menus at the top of a Mac show the new ones by themselves.
 - For an app with several enums, read one text for each and join the lists. `gpuzi.TextAction` and the others
   of the controls can also be read so.
 
@@ -436,9 +443,55 @@ pub fn dismiss(page: *Page, context: *Context) void {
 }
 ```
 
-There is no dialog that stops the rest of the window. A second window is another way:
-[windows.zig](../../examples/windows.zig) opens one with `context.open_window(.of(1), …)`. A `gpuzi.WindowIndex`
-says which one it is, and `.main` is the first.
+## A dialog
+
+A `Dialog` is a question or a small form that has to be answered before anything else in the window. It shows a
+view of yours under a title, and you create it to open it:
+
+<!-- from examples/guide/dialog.zig -->
+```zig
+pub fn ask(page: *Page, context: *Context) void {
+    if (page.state.dialog != null) return;
+    // The list has room for one, and there is none now.
+    page.state.dialog = context.create(gpuzi.Dialog, .{
+        .state = .{ .on_close = context.on(.close) },
+        .data = .{ .title = "Delete it?", .content = page.state.question.view() },
+    }) catch unreachable;
+    context.notify();
+}
+
+/// Escape, or the button that says no.
+pub fn close(page: *Page, context: *Context) void {
+    const dialog = page.state.dialog orelse return;
+    page.state.dialog = null;
+    _ = context.destroy(dialog);
+    context.notify();
+}
+```
+
+It goes last in the view of the window, in an element that covers all of it:
+
+<!-- from examples/guide/dialog.zig -->
+```zig
+if (page.state.dialog) |dialog| try builder.leaf(.{
+    .view = dialog.view(),
+    .style = gpuzi.Dialog.over,
+});
+```
+
+While it is there the pointer, the wheel, the keys and the shortcuts do nothing in the rest of the window, not
+even the ones of the whole app, such as the one that quits. Tab goes around inside, and a screen reader does not
+come to what is behind. The first control inside has the focus when it opens, or the one that you ask for with
+`context.ask_focus_of`. When it closes, the focus goes back to where it was.
+
+`on_close` hears escape, and with `.closes_outside = true` a click out of the dialog too. Closing it is up to you:
+without `on_close` it stays until something inside closes it. A `Select`, a menu or a tooltip works inside, and
+one dialog may open over another, up to four.
+
+For one of your own, `Keys.is_modal` is what does this, in any element with a key.
+
+A second window is another way: [windows.zig](../../examples/windows.zig) opens one with
+`context.open_window(.of(1), …)`. A `gpuzi.WindowIndex` says which one it is, and `.main` is the first.
 
 A window closes when the person says so, and the first one ends the app. An app with something that is not
 saved hears it first with `ui.hear_close(.main, view.on(.decide))`. Then the window stays, and the app may ask,
