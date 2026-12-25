@@ -40,6 +40,8 @@ pub const Window = struct {
     surface: vk.SurfaceKHR = .null,
     format: vk.SurfaceFormatKHR = undefined,
     present_mode: vk.PresentModeKHR = .fifo_khr,
+    /// Null when each one would wait for the compositor.
+    popup_mode: ?vk.PresentModeKHR = null,
     renderer: ?Renderer = null,
     /// What the app asks between `start` and `finish`. Outlives the device, but not its content.
     glyphs: Glyphs,
@@ -64,7 +66,7 @@ pub const Window = struct {
     };
 
     pub const Options = struct {
-        /// The `wl_surface`. It must outlive the window.
+        /// The `wl_surface`, or the number of the window in X11. It must outlive this.
         surface: *anyopaque,
         size: Size,
         /// The compositor can show only a part of an image, which is `frame_size`.
@@ -210,12 +212,11 @@ pub const Window = struct {
         assert(window.renderer == null);
         const device = window.device;
         errdefer window.destroy_objects();
-        window.surface = try device.instance.createWaylandSurfaceKHR(&.{
-            .display = @ptrCast(device.options.display.?),
-            .surface = @ptrCast(window.options.surface),
-        }, null);
+        window.surface = try device.create_surface(window.options.surface);
         window.format = try choose_format(device, window.surface, window.options.colors);
-        window.present_mode = try choose_present_mode(device, window.surface);
+        const modes = try choose_present_modes(device, window.surface);
+        window.present_mode = modes.window;
+        window.popup_mode = modes.popup;
         window.renderer = try .init(device, window.format.format, .{
             .primitives_max = window.options.primitives_max,
             .glyphs = window.options.glyphs,
@@ -310,7 +311,7 @@ pub const Window = struct {
     /// Whether what floats may have images of its own. Only with a mode that never waits for the
     /// compositor (ADR 0094).
     pub fn can_show_popups(window: *const Window) bool {
-        return window.present_mode == .mailbox_khr;
+        return window.popup_mode != null;
     }
 
     /// The compositor took a frame, or a newer one takes its place.
@@ -359,6 +360,8 @@ pub const Window = struct {
                 const old = if (request.old) |index| window.swapchains[index].handle else .null;
                 window.create_swapchain(request.index, request.size, old) catch |failure| {
                     window.schedule.swapchain_failed();
+                    // The app hears its new size soon, and draws then.
+                    if (failure == error.SizeChanged) return null;
                     return failure;
                 };
                 window.schedule.swapchain_created(request.index);
@@ -437,7 +440,10 @@ pub const Window = struct {
         if (window.schedule.lost) return false;
         const popup = &window.popups[index];
         const renderer = &window.renderer.?;
-        return popup.draw(window.device, renderer, index, window.format, content) catch |failure| {
+        const mode = window.popup_mode.?;
+        const device = window.device;
+        return popup.draw(device, renderer, index, window.format, mode, content) catch |failure| {
+            if (failure == error.SizeChanged) return false;
             if (!is_lost(failure)) return failure;
             window.schedule.device_lost();
             return false;
@@ -583,7 +589,9 @@ test "window: colors of P3 are only asked for where the desktop takes them" {
 }
 
 /// The frame callback paces the frames in both (ADR 0002), so neither draws more than the other.
-fn choose_present_mode(device: *const Device, surface: vk.SurfaceKHR) !vk.PresentModeKHR {
+const PresentModes = struct { window: vk.PresentModeKHR, popup: ?vk.PresentModeKHR };
+
+fn choose_present_modes(device: *const Device, surface: vk.SurfaceKHR) !PresentModes {
     var modes: [present_modes_max]vk.PresentModeKHR = undefined;
     var count: u32 = modes.len;
     const instance = device.instance;
@@ -593,9 +601,16 @@ fn choose_present_mode(device: *const Device, surface: vk.SurfaceKHR) !vk.Presen
         &count,
         &modes,
     );
-    for (modes[0..count]) |mode| if (mode == .mailbox_khr) return mode;
-    // The only one that every driver has.
-    return .fifo_khr;
+    const listed = modes[0..count];
+    if (std.mem.findScalar(vk.PresentModeKHR, listed, .mailbox_khr) != null) {
+        return .{ .window = .mailbox_khr, .popup = .mailbox_khr };
+    }
+    // Some drivers have no mailbox in X11. This one does not wait either, and what it shows is
+    // whole there, because a popup is only shown where somebody mixes the windows (ADR 0134).
+    const is_x11 = device.options.x11_visual != null;
+    const has_now = std.mem.findScalar(vk.PresentModeKHR, listed, .immediate_khr) != null;
+    // For the window, the only one that every driver has.
+    return .{ .window = .fifo_khr, .popup = if (is_x11 and has_now) .immediate_khr else null };
 }
 
 fn ErrorOf(comptime function: anytype) type {

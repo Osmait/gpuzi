@@ -292,6 +292,7 @@ pub const App = struct {
             .in_threads = options.in_threads,
             .validation = options.vulkan.validation,
             .display = handles.display,
+            .x11_visual = handles.x11_visual,
             .is_wide = app.view.colors != .srgb,
         });
         app.target = try .init(app.memory.allocator(), &app.device, .{

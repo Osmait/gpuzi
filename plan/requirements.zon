@@ -538,6 +538,16 @@
             "test.platform.bus: a file that comes is of who takes it, and is closed when nobody does",
             "test.platform.pipewire: a picture is inside of its memory, and a window is a part of it",
         } } },
+        .{ .id = "W12", .verification = .{ .automatic = .{
+            "test.platform.x11: a window says what it is before it is shown",
+            "test.platform.x11: a new size is told once, however many steps it had",
+            "test.platform.x11: only the frame that was announced last is taken",
+            "test.platform.x11: the desktop asks to close, and whether the app is alive",
+            "test.platform.x11: what is long is given in pieces, each one when the last was taken",
+            "test.platform.x11: what another program copied later stays",
+            "test.platform.x11: a server that ends is an error with a name",
+            "test.faults.faults: a window of X11 that changed its size is drawn when the app hears it",
+        } } },
 
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },

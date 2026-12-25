@@ -106,7 +106,7 @@ system, so a `switch` over them needs no `else`. What the desktop or the driver 
 
 | Error | What it means, and what an app can do |
 | --- | --- |
-| `NoDesktop` | There is no desktop, or `WAYLAND_DISPLAY` is not set. Say it in the terminal |
+| `NoDesktop` | There is no desktop, or neither `WAYLAND_DISPLAY` nor `DISPLAY` is set. Say it in the terminal |
 | `WindowRefused` | The desktop closed the window before it was shown, or did not answer. A bar can try again |
 | `LayerShellMissing` | The desktop has no bars of programs (`linux.layer`). Open a normal window |
 | `OutputMissing` | The screen that `linux.layer` names is not there. Try again later |

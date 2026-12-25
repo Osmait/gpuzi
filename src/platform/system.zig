@@ -9,7 +9,7 @@ const is_macos = builtin.os.tag == .macos;
 pub const Window = if (is_macos)
     @import("macos/window.zig").MacWindow
 else
-    @import("wayland.zig").WaylandWindow;
+    @import("linux_window.zig").LinuxWindow;
 
 /// The one of a Mac keeps the same books, without a bus.
 pub const Desktop = if (is_macos)
@@ -260,7 +260,9 @@ test {
         _ = @import("pointer.zig");
         _ = @import("text_transfer.zig");
         _ = @import("wall_clock.zig");
+        _ = @import("linux_window.zig");
         _ = @import("wayland.zig");
+        _ = @import("x11/window_test.zig");
         _ = @import("wayland_clipboard.zig");
         _ = @import("window_icon.zig");
     }

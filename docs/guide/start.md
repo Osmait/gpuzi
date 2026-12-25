@@ -12,8 +12,8 @@ sudo apt-get install glslc libvulkan-dev libwayland-dev wayland-protocols \
   libxkbcommon-dev libharfbuzz-dev libfreetype-dev libfontconfig-dev
 ```
 
-To open a window you need a desktop with Wayland and a driver of Vulkan 1.3. To compile, and to run the
-tests, you need neither.
+To open a window you need a desktop with Wayland, or with X11, which is being tried, and a driver of Vulkan
+1.3. To compile, and to run the tests, you need neither.
 
 ## A new project
 

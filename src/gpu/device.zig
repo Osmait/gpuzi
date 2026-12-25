@@ -9,7 +9,7 @@ const assert = stdx.assert;
 
 const devices_max = 16;
 const families_max = 32;
-const extensions_max = 2 + window_instance_extensions.len + 1;
+const extensions_max = 2 + window_instance_extensions.len + 2;
 const messages_printed_max = 5;
 
 const validation_layer = "VK_LAYER_KHRONOS_validation";
@@ -43,7 +43,6 @@ const validation_features: vk.ValidationFeaturesEXT = .{
 /// when a swapchain may be destroyed.
 const window_instance_extensions = [_][*:0]const u8{
     vk.instance_extensions.khr_surface.name,
-    vk.instance_extensions.khr_wayland_surface.name,
     vk.instance_extensions.khr_get_surface_capabilities_2.name,
     vk.instance_extensions.ext_surface_maintenance_1.name,
 };
@@ -94,8 +93,11 @@ pub const Device = struct {
         /// Needs the Khronos validation layer to be installed.
         validation: bool = false,
         prints_messages: bool = true,
-        /// The `wl_display` of the windows. Without it, only offscreen drawing works.
+        /// The `wl_display` of the windows, or the connection of libxcb. Without it, only offscreen
+        /// drawing works.
         display: ?*anyopaque = null,
+        /// In X11, how the screen shows colors. Null in Wayland.
+        x11_visual: ?u32 = null,
         /// The windows want colors that are not of sRGB, if there is a way to tell the desktop.
         is_wide: bool = false,
         prefer: enum { fastest, software } = .fastest,
@@ -187,6 +189,11 @@ pub const Device = struct {
                 extensions[extension_count] = extension;
                 extension_count += 1;
             }
+            extensions[extension_count] = if (options.x11_visual == null)
+                vk.instance_extensions.khr_wayland_surface.name
+            else
+                vk.instance_extensions.khr_xcb_surface.name;
+            extension_count += 1;
             // Without it no surface has other colors, and the windows do without them.
             const name = vk.instance_extensions.ext_swapchain_colorspace.name;
             if (options.is_wide and try has_extension(&base, null, name)) {
@@ -295,6 +302,22 @@ pub const Device = struct {
         return maintenance.swapchain_maintenance_1 == .true;
     }
 
+    /// What the windows of the desktop are for Vulkan. `surface` is the `wl_surface`, or the number
+    /// that the window has in X11.
+    pub fn create_surface(device: *const Device, surface: *anyopaque) !vk.SurfaceKHR {
+        const display = device.options.display.?;
+        if (device.options.x11_visual == null) {
+            return device.instance.createWaylandSurfaceKHR(&.{
+                .display = @ptrCast(display),
+                .surface = @ptrCast(surface),
+            }, null);
+        }
+        return device.instance.createXcbSurfaceKHR(&.{
+            .connection = @ptrCast(display),
+            .window = @intCast(@intFromPtr(surface)),
+        }, null);
+    }
+
     fn find_family(device: *const Device, physical: vk.PhysicalDevice) ?Family {
         var families: [families_max]vk.QueueFamilyProperties = undefined;
         var count: u32 = families.len;
@@ -306,11 +329,19 @@ pub const Device = struct {
                 .timestamp_bits = family.timestamp_valid_bits,
             };
             const display = device.options.display orelse return found;
-            const shows = device.instance.getPhysicalDeviceWaylandPresentationSupportKHR(
-                physical,
-                found.index,
-                @ptrCast(display),
-            );
+            const shows = if (device.options.x11_visual) |visual|
+                device.instance.getPhysicalDeviceXcbPresentationSupportKHR(
+                    physical,
+                    found.index,
+                    @ptrCast(display),
+                    visual,
+                )
+            else
+                device.instance.getPhysicalDeviceWaylandPresentationSupportKHR(
+                    physical,
+                    found.index,
+                    @ptrCast(display),
+                );
             if (shows == .true) return found;
         }
         return null;

@@ -122,7 +122,13 @@ pub const WaylandWindow = struct {
         display: ?u8 = null,
     };
 
-    pub const Surface = struct { display: *anyopaque, surface: *anyopaque };
+    /// For the graphics card. In X11 the display is the connection, the surface is a number, and it
+    /// has to know how the screen shows colors.
+    pub const Surface = struct {
+        display: *anyopaque,
+        surface: *anyopaque,
+        x11_visual: ?u32 = null,
+    };
 
     /// In place, because Wayland keeps a pointer to the window. `queue` must outlive it.
     pub fn init(window: *WaylandWindow, queue: *EventQueue, options: Options) !void {

@@ -1,0 +1,176 @@
+//! The windows of Linux: in the compositor of Wayland, or in X11 where there is none (ADR 0134).
+
+const std = @import("std");
+const stdx = @import("stdx");
+const Clipboard = @import("clipboard.zig").Clipboard;
+const EventQueue = @import("event.zig").EventQueue;
+const Geometry = @import("event.zig").Geometry;
+const Patience = @import("sources.zig").Patience;
+const PopupBox = @import("popups.zig").Box;
+const PopupShown = @import("popups.zig").Shown;
+const PopupState = @import("popups.zig").State(*anyopaque);
+const Size = stdx.Size;
+const WaylandWindow = @import("wayland.zig").WaylandWindow;
+const WindowIndex = stdx.WindowIndex;
+const Writing = @import("writing.zig").Writing;
+const X11Window = @import("x11/window.zig").X11Window;
+
+pub const LinuxWindow = union(enum) {
+    wayland: WaylandWindow,
+    x11: X11Window,
+
+    pub const Options = WaylandWindow.Options;
+    pub const WindowOptions = WaylandWindow.WindowOptions;
+
+    /// In place, because both keep pointers to themselves.
+    pub fn init(window: *LinuxWindow, queue: *EventQueue, options: Options) !void {
+        const has_x11 = is_set("DISPLAY");
+        // Without its name libwayland looks for one anyway, which the person may not want.
+        if (is_set("WAYLAND_DISPLAY") or is_set("WAYLAND_SOCKET") or !has_x11) {
+            window.* = .{ .wayland = undefined };
+            if (window.wayland.init(queue, options)) return else |failure| {
+                if (failure != error.ConnectFailed or !has_x11) return failure;
+            }
+        }
+        window.* = .{ .x11 = undefined };
+        try window.x11.init(queue, options);
+    }
+
+    fn is_set(name: [*:0]const u8) bool {
+        const value = std.c.getenv(name) orelse return false;
+        return value[0] != 0;
+    }
+
+    pub fn deinit(window: *LinuxWindow) void {
+        switch (window.*) {
+            inline else => |*some| some.deinit(),
+        }
+        window.* = undefined;
+    }
+
+    pub fn is_x11(window: *const LinuxWindow) bool {
+        return window.* == .x11;
+    }
+
+    pub fn open(window: *LinuxWindow, which: WindowIndex, options: WindowOptions) !void {
+        switch (window.*) {
+            inline else => |*some| try some.open(which, options),
+        }
+    }
+
+    pub fn close_window(window: *LinuxWindow, which: WindowIndex) void {
+        switch (window.*) {
+            inline else => |*some| some.close_window(which),
+        }
+    }
+
+    pub fn clipboard_access(window: *LinuxWindow) Clipboard {
+        return switch (window.*) {
+            inline else => |*some| some.clipboard_access(),
+        };
+    }
+
+    pub fn handles(window: *const LinuxWindow) WaylandWindow.Surface {
+        return window.handles_of(.main);
+    }
+
+    pub fn handles_of(window: *const LinuxWindow, which: WindowIndex) WaylandWindow.Surface {
+        return switch (window.*) {
+            inline else => |*some| some.handles_of(which),
+        };
+    }
+
+    pub fn geometry(window: *const LinuxWindow) Geometry {
+        return window.geometry_of(.main);
+    }
+
+    pub fn geometry_of(window: *const LinuxWindow, which: WindowIndex) Geometry {
+        return switch (window.*) {
+            inline else => |*some| some.geometry_of(which),
+        };
+    }
+
+    /// In X11 an image is as large as its window.
+    pub fn crops(window: *const LinuxWindow, which: WindowIndex) bool {
+        return switch (window.*) {
+            .wayland => |*some| some.crops(which),
+            .x11 => false,
+        };
+    }
+
+    pub fn wait(window: *LinuxWindow, patience: Patience) !void {
+        switch (window.*) {
+            inline else => |*some| try some.wait(patience),
+        }
+    }
+
+    pub fn prepare_commit(window: *LinuxWindow, which: WindowIndex, drawn: Size) !void {
+        switch (window.*) {
+            inline else => |*some| try some.prepare_commit(which, drawn),
+        }
+    }
+
+    /// In X11 what was asked for does not wait for a frame.
+    pub fn commit(window: *LinuxWindow, which: WindowIndex) void {
+        switch (window.*) {
+            .wayland => |*some| some.commit(which),
+            .x11 => {},
+        }
+    }
+
+    pub fn show_popups(window: *LinuxWindow, which: WindowIndex, boxes: []const PopupBox) !void {
+        switch (window.*) {
+            inline else => |*some| try some.show_popups(which, boxes),
+        }
+    }
+
+    pub fn popup_state(window: *const LinuxWindow, which: WindowIndex, index: u32) PopupState {
+        return switch (window.*) {
+            inline else => |*some| some.popup_state(which, index),
+        };
+    }
+
+    pub fn prepare_popup(
+        window: *LinuxWindow,
+        which: WindowIndex,
+        index: u32,
+        shown: PopupShown,
+    ) void {
+        switch (window.*) {
+            .wayland => |*some| some.prepare_popup(which, index, shown),
+            .x11 => {},
+        }
+    }
+
+    /// Without an input method in X11 yet: what the keys and the accents write arrives.
+    pub fn tell_writing(window: *LinuxWindow, writing: ?Writing) void {
+        switch (window.*) {
+            .wayland => |*some| some.tell_writing(writing),
+            .x11 => {},
+        }
+    }
+
+    pub fn raise(window: *LinuxWindow, which: WindowIndex, word: [:0]const u8) void {
+        switch (window.*) {
+            inline else => |*some| some.raise(which, word),
+        }
+    }
+
+    pub fn control(window: *LinuxWindow, which: WindowIndex, command: stdx.WindowCommand) void {
+        switch (window.*) {
+            inline else => |*some| some.control(which, command),
+        }
+    }
+
+    pub fn name_of(window: *const LinuxWindow, which: WindowIndex) []const u8 {
+        return switch (window.*) {
+            inline else => |*some| some.name_of(which),
+        };
+    }
+
+    pub fn tell_pointer(window: *LinuxWindow, shape: stdx.PointerShape) void {
+        switch (window.*) {
+            inline else => |*some| some.tell_pointer(shape),
+        }
+    }
+};

@@ -58,6 +58,14 @@ pub const Swapchain = struct {
         const is_clear = options.is_clear and
             capabilities.supported_composite_alpha.pre_multiplied_khr;
         const size = options.size;
+        // In X11 the images are as large as the window, whose size changes without waiting for
+        // anybody. In Wayland they give it its size, and it has none of its own.
+        const now = capabilities.current_extent;
+        const is_x11 = device.options.x11_visual != null;
+        if (is_x11 and (now.width != size.width or now.height != size.height)) {
+            return error.SizeChanged;
+        }
+        const alphas = capabilities.supported_composite_alpha;
         var swapchain: Swapchain = .{ .size = size };
         errdefer swapchain.deinit(device);
         swapchain.handle = try device.handle.createSwapchainKHR(&.{
@@ -72,6 +80,8 @@ pub const Swapchain = struct {
             .pre_transform = capabilities.current_transform,
             .composite_alpha = if (is_clear)
                 .{ .pre_multiplied_khr = true }
+            else if (is_x11 and !alphas.opaque_khr)
+                .{ .inherit_khr = true }
             else
                 .{ .opaque_khr = true },
             .present_mode = options.mode,

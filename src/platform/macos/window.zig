@@ -125,7 +125,12 @@ pub const MacWindow = struct {
         display: ?u8 = null,
     };
 
-    pub const Handles = struct { display: *anyopaque, surface: *anyopaque };
+    pub const Handles = struct {
+        display: *anyopaque,
+        surface: *anyopaque,
+        /// Never here.
+        x11_visual: ?u32 = null,
+    };
 
     /// In place, because AppKit keeps pointers to it. `queue` must outlive it. Only in the first
     /// thread of the program.

@@ -31,6 +31,8 @@ pub const Device = struct {
         validation: bool = false,
         prints_messages: bool = true,
         display: ?*anyopaque = null,
+        /// Never here.
+        x11_visual: ?u32 = null,
         is_wide: bool = false,
         prefer: enum { fastest, software } = .fastest,
         in_threads: bool = true,

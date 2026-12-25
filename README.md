@@ -37,9 +37,9 @@ zig build measure-frames -- scroll          # time whole frames on the screen; a
 zig build golden -- check tests/golden     # compare with the reference images
 ```
 
-It needs Linux, Zig 0.17.1, `glslc`, and the development files of Vulkan, Wayland,
-wayland-protocols, xkbcommon, HarfBuzz, FreeType and Fontconfig. The examples need a Vulkan 1.3
-driver. The images also need the Khronos validation layer and a driver in software, such as lavapipe.
+It needs Linux with Wayland (X11 is being tried), Zig 0.17.1, `glslc`, and the development files of
+Vulkan, Wayland, wayland-protocols, xkbcommon, HarfBuzz, FreeType and Fontconfig. The examples need a
+Vulkan 1.3 driver. The images also need the Khronos validation layer and a driver in software, such as lavapipe.
 
 | Read | To learn |
 | --- | --- |

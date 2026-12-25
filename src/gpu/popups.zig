@@ -26,7 +26,7 @@ const images_wanted = 4;
 
 /// What one popup shows now.
 pub const PopupDraw = struct {
-    /// Its `wl_surface`, which must outlive the window.
+    /// Its `wl_surface`, or its number in X11, which must outlive the window.
     surface: *anyopaque,
     /// In pixels, and no larger than `Window.limited` allows.
     size: Size,
@@ -52,6 +52,7 @@ pub const Popup = struct {
         renderer: *Renderer,
         index: u32,
         format: vk.SurfaceFormatKHR,
+        mode: vk.PresentModeKHR,
         content: PopupDraw,
     ) !bool {
         const size = content.size;
@@ -68,7 +69,7 @@ pub const Popup = struct {
                 .format = format,
                 .size = size,
                 .images_wanted = images_wanted,
-                .mode = .mailbox_khr,
+                .mode = mode,
                 // Its corners are round, so what is around them has to be seen through.
                 .is_clear = true,
             });
@@ -113,10 +114,7 @@ pub const Popup = struct {
             try popup.swapchain.wait_released(device);
         }
         popup.destroy(device);
-        popup.surface = try device.instance.createWaylandSurfaceKHR(&.{
-            .display = @ptrCast(device.options.display.?),
-            .surface = @ptrCast(surface),
-        }, null);
+        popup.surface = try device.create_surface(surface);
         popup.owner = surface;
         for (&popup.acquired) |*semaphore| {
             semaphore.* = try device.handle.createSemaphore(&.{}, null);

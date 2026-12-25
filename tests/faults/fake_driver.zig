@@ -118,6 +118,10 @@ pub const Driver = struct {
     times_asked: u32 = 0,
     /// The only mode is the one in which `present` waits for the compositor.
     has_only_fifo: bool = false,
+    /// As the one of NVIDIA in X11, which shows an image at once instead.
+    has_no_mailbox: bool = false,
+    /// The size that a window of X11 has. In Wayland it has none.
+    window_size: vk.Extent2D = .{ .width = std.math.maxInt(u32), .height = std.math.maxInt(u32) },
     /// Of a swapchain, whether its `present` waits, and whether it has one without an answer.
     waits: [objects_max]bool = @splat(false),
     is_unanswered: [objects_max]bool = @splat(false),
@@ -310,6 +314,8 @@ const table = [_]Entry{
     .{ "vkAcquireNextImageKHR", @ptrCast(&acquire) },
     .{ "vkQueuePresentKHR", @ptrCast(&present) },
     creates("vkCreateWaylandSurfaceKHR", vk.PfnCreateWaylandSurfaceKHR),
+    creates("vkCreateXcbSurfaceKHR", vk.PfnCreateXcbSurfaceKHR),
+    .{ "vkGetPhysicalDeviceXcbPresentationSupportKHR", @ptrCast(&get_x11_support) },
     creates("vkCreateSwapchainKHR", vk.PfnCreateSwapchainKHR),
     creates("vkCreateSemaphore", vk.PfnCreateSemaphore),
     destroys("vkDestroySwapchainKHR", vk.SwapchainKHR),
@@ -387,6 +393,10 @@ fn creates(comptime name: []const u8, comptime Function: type) Entry {
                 const extent = info.image_extent;
                 if (extent.width == 0 or extent.width > image_side_max) blame(name);
                 if (extent.height == 0 or extent.height > image_side_max) blame(name);
+                // What a window of X11 shows has its size.
+                const wanted = driver.window_size;
+                const is_free = wanted.width == std.math.maxInt(u32);
+                if (!is_free and !std.meta.eql(wanted, extent)) blame(name);
                 if (info.old_swapchain != .null) Driver.check_alive(info.old_swapchain, name);
             }
             const result = Driver.may_fail(name);
@@ -396,7 +406,8 @@ fn creates(comptime name: []const u8, comptime Function: type) Entry {
                 if (is_first and driver.first_memory_is_full) return .error_out_of_device_memory;
             }
             out.* = Driver.create(Handle, owner_number(owner));
-            if (Handle == vk.SurfaceKHR) driver.surfaces[to_number(out.*)] = info.surface;
+            if (Handle == vk.SurfaceKHR) driver.surfaces[to_number(out.*)] =
+                if (@hasField(@TypeOf(info.*), "window")) null else info.surface;
             const size = &driver.sizes[to_number(out.*)];
             if (Handle == vk.Image) size.* = info.extent.width;
             if (Handle == vk.SwapchainKHR) {
@@ -804,6 +815,15 @@ fn get_support(
     return .true;
 }
 
+fn get_x11_support(
+    _: vk.PhysicalDevice,
+    _: u32,
+    _: *vk.xcb_connection_t,
+    _: vk.xcb_visualid_t,
+) callconv(vk.vulkan_call_conv) vk.Bool32 {
+    return .true;
+}
+
 fn get_capabilities(
     _: vk.PhysicalDevice,
     surface: vk.SurfaceKHR,
@@ -812,6 +832,7 @@ fn get_capabilities(
     Driver.check_alive(surface, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
     out.* = std.mem.zeroes(vk.SurfaceCapabilitiesKHR);
     out.min_image_count = swapchain_images;
+    out.current_extent = driver.window_size;
     return Driver.may_fail("vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
 }
 
@@ -836,7 +857,9 @@ fn get_present_modes(
     Driver.check_alive(surface, "vkGetPhysicalDeviceSurfacePresentModesKHR");
     count.* = if (driver.has_only_fifo) 1 else 2;
     out.?[0] = .fifo_khr;
-    if (!driver.has_only_fifo) out.?[1] = .mailbox_khr;
+    if (!driver.has_only_fifo) {
+        out.?[1] = if (driver.has_no_mailbox) .immediate_khr else .mailbox_khr;
+    }
     return Driver.may_fail("vkGetPhysicalDeviceSurfacePresentModesKHR");
 }
 

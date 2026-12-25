@@ -518,6 +518,48 @@ fn draw_late_popup(allocator: std.mem.Allocator) !void {
     try std.testing.expectEqual(0, driver.late_waits_count);
 }
 
+/// A window of X11, whose size changes while the app draws with the one before.
+fn draw_in_x11(allocator: std.mem.Allocator) !void {
+    var display: u32 = 0;
+    var device: gpu.Device = undefined;
+    device.prepare(.{
+        .loader = &fake_driver.loader,
+        .display = &display,
+        .x11_visual = 33,
+        .in_threads = false,
+    });
+    defer device.deinit();
+    const driver = &fake_driver.driver;
+    driver.window_size = .{ .width = 8, .height = 8 };
+    var window: gpu.Window = try .init(allocator, &device, .{
+        .surface = @ptrFromInt(0x40_0001),
+        .size = .{ .width = 8, .height = 8 },
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    defer window.deinit(allocator);
+    var started = (try window.start()).?;
+    if (!try window.end_opening(&started)) return error.DeviceLost;
+    try std.testing.expect(window.can_show_popups());
+    try std.testing.expect(try window.finish(started, white, &.{}));
+    window.taken();
+    // The server made it larger, and the app has not heard it yet.
+    driver.window_size.width = 12;
+    driver.outdated_at = driver.window_calls;
+    try std.testing.expectEqual(null, try window.start());
+    try std.testing.expectEqual(null, try window.start());
+    window.resize(.{ .width = 12, .height = 8 });
+    started = (try window.start()).?;
+    try std.testing.expect(try window.finish(started, white, &.{}));
+}
+
+test "faults: a window of X11 that changed its size is drawn when the app hears it" {
+    start_again();
+    fake_driver.driver.has_no_mailbox = true;
+    try draw_in_x11(std.testing.allocator);
+    try expect_clean();
+}
+
 test "faults: a popup without a free image is drawn as soon as there is one" {
     start_again();
     try draw_late_popup(std.testing.allocator);
@@ -1379,7 +1421,7 @@ test "faults: a window is moved with the press that is held, whatever came after
 fn is_told_size(window: *platform.Window) !bool {
     try window.wait(.{});
     var told = false;
-    while (window.queue.pop()) |entry| told = told or entry.event == .geometry;
+    while (window.wayland.queue.pop()) |entry| told = told or entry.event == .geometry;
     return told;
 }
 
@@ -1427,7 +1469,7 @@ test "faults: a configuration with the same size is answered at once, and nothin
 fn hear_time(window: *platform.Window, sources: *platform.Sources) !i64 {
     try window.wait(.{ .sources = sources });
     var told: ?i64 = null;
-    while (window.queue.pop()) |entry| switch (entry.event) {
+    while (window.wayland.queue.pop()) |entry| switch (entry.event) {
         .time_of_day => |seconds| told = @intCast(seconds),
         else => {},
     };

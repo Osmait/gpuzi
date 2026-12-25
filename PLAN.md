@@ -20,8 +20,8 @@ so the work of a frame depends on what changed and not on the size of the window
 **Two programs prove version 0.1:** a search tool over 3,000 records driven by keyboard, and a desktop
 bar for Hyprland.
 
-**Out of scope until 1.0:** macOS, Windows, web, X11, a markup language of our own and a large widget
-library.
+**Out of scope until 1.0:** macOS and X11, which are being tried, Windows, web, a markup language of our own
+and a large widget library.
 
 ### What makes it different
 
@@ -258,7 +258,8 @@ No external input may cause a panic by itself. The simulator checks it. [T20]
   exceptions, with an owner, a limit and a test.
 - **Dependencies.** Closed list [T22]: libwayland-client, xkbcommon, Vulkan, HarfBuzz, FreeType and
   Fontconfig from the system, plus the binding generators pinned by hash. PipeWire is opened only by an app
-  that shows the screen of others, and nothing needs it to build (ADR 0133). Segmentation and bidirectional
+  that shows the screen of others, and nothing needs it to build (ADR 0133). So are libxcb,
+  libxkbcommon-x11 and libxcb-cursor where there is no Wayland (ADR 0134). Segmentation and bidirectional
   text: an ADR in phase 3, between a library and our own tables.
 - **Tools in Zig**, with no Bash or Python scripts in the repository [T23].
 
@@ -521,12 +522,13 @@ And what an app with GPUI 0.3.0 can do and one with gpuzi cannot, on Linux and o
   (ADR 0132).
 - **The screen of others [W11].** The person chooses a screen or a window of another program in the dialog of the
   desktop, and an element shows it as a video (ADR 0133).
+- **X11 [W12]**, where there is no Wayland. It is being tried, as macOS is (ADR 0134).
 
 ### After 1.0
 
 They have no code because nothing waits for them (ADR 0122):
 
-- **Windows and X11** (ADR 0081), and macOS as a system that 1.0 promises.
+- **Windows** (ADR 0081), and macOS and X11 as systems that 1.0 promises.
 
 ## 8. Open source project
 
