@@ -42,7 +42,9 @@ pub const Tree = struct {
     /// Null when there are none.
     grids: ?Grids = null,
 
-    /// Inline for the same reason as `PackedStyle.unpack`.
+    /// Inline for the same reason as `PackedStyle.unpack`. The address of what it returns must not
+    /// go to a function that is not inline, unless that one reads most of it: then all of it is
+    /// unpacked, also when the call never happens. Give it the node.
     pub inline fn style_of(tree: Tree, node: u32) Style {
         return tree.style[node].unpack();
     }

@@ -501,7 +501,7 @@ pub const Engine = struct {
         const style = &tree.style_of(child);
         const side: Side = .of(style, .horizontal);
         const margins = side.margins();
-        const asked = style_rules.width_in(&tree.style_of(parent), style);
+        const asked = if (style.aspect == 0) style.width else width_asked(tree, parent, child);
         if (asked == .points) {
             const width = side.clamp(style_rules.bounded(asked.points), null) + margins;
             return .{ .min = width, .max = width };
@@ -678,7 +678,7 @@ pub const Engine = struct {
         const style = &tree.style_of(child);
         var side: Side = .of(style, axis);
         if (axis == .horizontal and style.aspect > 0) {
-            side.size = style_rules.width_in(&tree.style_of(tree.parent[child]), style);
+            side.size = width_asked(tree, tree.parent[child], child);
         }
         const base = style_rules.resolve(style.basis, reference) orelse
             (if (style.basis == .auto) style_rules.resolve(side.size, reference) else null) orelse
@@ -766,23 +766,25 @@ pub const Engine = struct {
         const height = if (tree.grid_of(node)) |grid|
             engine.size_rows(tree, node, grid, .most).length()
         else if (tree.first_child[node] == none)
-            tree.leaf_height(node, engine.inner_width(style, node))
+            tree.leaf_height(node, engine.inner_width(tree, node))
         else if (style.direction == .row)
-            engine.row_height(tree, node, style)
+            engine.row_height(tree, node)
         else
-            engine.column_height(tree, node, style);
+            engine.column_height(tree, node);
         if (!style_rules.follows_width(style)) return height;
         const whole = engine.nodes[node].width_arranged / style.aspect;
         const padding = Side.of(style, .vertical).padding;
         return std.math.clamp(whole - padding, 0, style_rules.extent_max);
     }
 
-    fn inner_width(engine: *const Engine, style: *const Style, node: u32) f32 {
+    fn inner_width(engine: *const Engine, tree: Tree, node: u32) f32 {
+        const style = &tree.style_of(node);
         const padding = Side.of(style, .horizontal).padding;
         return @max(engine.nodes[node].width_arranged - padding, 0);
     }
 
-    fn column_height(engine: *Engine, tree: Tree, node: u32, style: *const Style) f32 {
+    fn column_height(engine: *Engine, tree: Tree, node: u32) f32 {
+        const style = &tree.style_of(node);
         const gap = style_rules.gap_along(style, .vertical);
         var sum: f32 = 0;
         const first = tree.first_in_flow(node);
@@ -798,7 +800,8 @@ pub const Engine = struct {
     }
 
     /// Also leaves in `ascent` where the letters of the first line stand.
-    fn row_height(engine: *Engine, tree: Tree, node: u32, style: *const Style) f32 {
+    fn row_height(engine: *Engine, tree: Tree, node: u32) f32 {
+        const style = &tree.style_of(node);
         const gap = style_rules.gap_along(style, .vertical);
         var sum: f32 = 0;
         var line: Extent = .{};
@@ -813,7 +816,7 @@ pub const Engine = struct {
                 sum += line.height() + gap;
                 line = .{};
             }
-            engine.add_to_line(tree, style, child, null, &line);
+            engine.add_to_line(tree, node, child, null, &line);
         }
         if (is_top_line) engine.nodes[node].ascent = line.ascent;
         // There the last line is the one at the top, and what is left over goes above the letters.
@@ -838,7 +841,7 @@ pub const Engine = struct {
     fn add_to_line(
         engine: *Engine,
         tree: Tree,
-        row: *const Style,
+        row: u32,
         child: u32,
         reference: ?f32,
         line: *Extent,
@@ -846,7 +849,7 @@ pub const Engine = struct {
         const style = &tree.style_of(child);
         const side: Side = .of(style, .vertical);
         const height = engine.own_height(tree, child, reference);
-        if (!stands_on_line(row, style)) {
+        if (!stands_on_line(&tree.style_of(row), style)) {
             line.whole = @max(line.whole, height + side.margins());
             return;
         }
@@ -867,7 +870,7 @@ pub const Engine = struct {
             const style = &tree.style_of(node);
             const side: Side = .of(style, .vertical);
             if (tree.first_child[node] == none) {
-                const letters = tree.leaf_baseline(node, engine.inner_width(style, node));
+                const letters = tree.leaf_baseline(node, engine.inner_width(tree, node));
                 return above + if (letters) |at| side.padding_before + at else height;
             }
             const is_row = style.direction == .row and tree.grid_of(node) == null;
@@ -1077,7 +1080,7 @@ pub const Engine = struct {
             var free = inside.cross + gap;
             var count: u32 = 0;
             while (line.first != none) : (line.first = line.end()) {
-                free -= engine.line_extent(line, style, inside).height() + gap;
+                free -= engine.line_extent(line, node, inside).height() + gap;
                 count += 1;
             }
             const kept = engine.free_in(node, inside.axis.other(), free);
@@ -1092,7 +1095,7 @@ pub const Engine = struct {
         var at = side.padding_before + spacing.before;
         line.first = first;
         while (line.first != none) : (line.first = line.end()) {
-            const extent = engine.line_extent(line, style, inside);
+            const extent = engine.line_extent(line, node, inside);
             const cross = if (style.wrap) extent.height() + extra else inside.cross;
             engine.place_line(node, line, inside, .{
                 .cross_at = at,
@@ -1107,17 +1110,18 @@ pub const Engine = struct {
     fn line_extent(
         engine: *Engine,
         line: flex.Line,
-        style: *const Style,
+        node: u32,
         inside: Inside,
     ) Extent {
+        const style = &line.tree.style_of(node);
         var extent: Extent = .{};
         // The only line of a box takes all of it.
-        if (!style.wrap and !engine.has_letters(line, style)) return extent;
+        if (!style.wrap and !engine.has_letters(line, node)) return extent;
         var child = line.first;
         while (child != none) : (child = line.next(child)) {
             engine.visited_count += 1;
             if (inside.axis == .horizontal) {
-                engine.add_to_line(line.tree, style, child, inside.reference, &extent);
+                engine.add_to_line(line.tree, node, child, inside.reference, &extent);
                 continue;
             }
             const side: Side = .of(&line.tree.style_of(child), .horizontal);
@@ -1127,7 +1131,8 @@ pub const Engine = struct {
     }
 
     /// Whether some item of the line goes where its letters meet the ones of the others.
-    fn has_letters(engine: *Engine, line: flex.Line, style: *const Style) bool {
+    fn has_letters(engine: *Engine, line: flex.Line, node: u32) bool {
+        const style = &line.tree.style_of(node);
         if (style.direction == .column) return false;
         if (style.align_items == .baseline) return true;
         var child = line.first;
@@ -1281,25 +1286,27 @@ pub const Engine = struct {
             }
         }
         const width = engine.nodes[child].width_arranged;
+        const parent_style = &tree.style_of(parent);
+        const is_grid = tree.grid_of(parent) != null;
         engine.write_rect(child, .{
-            .x = engine.absolute_at(tree, parent, child, .horizontal, width),
-            .y = engine.absolute_at(tree, parent, child, .vertical, height),
+            .x = engine.absolute_at(parent, parent_style, style, is_grid, .horizontal, width),
+            .y = engine.absolute_at(parent, parent_style, style, is_grid, .vertical, height),
             .width = width,
             .height = height,
         }, fills or style.height != .auto or style.aspect > 0);
     }
 
-    /// The position of an absolute box along one axis.
+    /// The position of an absolute box along one axis. Both axes read nearly every field, so the
+    /// styles are unpacked once, by the caller.
     fn absolute_at(
         engine: *const Engine,
-        tree: Tree,
         parent_node: u32,
-        child_node: u32,
+        parent: *const Style,
+        child: *const Style,
+        is_grid: bool,
         axis: Axis,
         size: f32,
     ) f32 {
-        const parent = &tree.style_of(parent_node);
-        const child = &tree.style_of(child_node);
         const box = engine.rects[parent_node];
         const whole = if (axis == .horizontal) box.width else box.height;
         const side: Side = .of(child, axis);
@@ -1313,7 +1320,7 @@ pub const Engine = struct {
             return inset + side.margin_before + offset;
         }
         if (after) |inset| return whole - inset - side.margin_after - size;
-        if (tree.grid_of(parent_node) != null) {
+        if (is_grid) {
             // Browsers count from the padding here, and not from the content as in a row or in a
             // column.
             const free = engine.free_in(parent_node, axis, whole - size - side.margins());
@@ -1571,6 +1578,13 @@ pub const Engine = struct {
     }
 };
 
+/// What `width_in` says of a box with an `aspect`.
+/// Not with the styles that whoever asks has at hand: their address would make all of both be
+/// unpacked, also when there is no `aspect`.
+fn width_asked(tree: Tree, parent: u32, child: u32) style_rules.Length {
+    return style_rules.width_in(&tree.style_of(parent), &tree.style_of(child));
+}
+
 /// Whether an absolute box takes its width from a height that depends on the one of its parent.
 /// `place_absolute` gives it then, after the widths of all the others.
 fn takes_late_width(tree: Tree, node: u32) bool {
@@ -1651,7 +1665,7 @@ fn align_offset(mode: style_rules.Align, free: f32) f32 {
 }
 
 /// Whether an item of a row goes where its letters meet the ones of the others.
-fn stands_on_line(row: *const Style, child: *const Style) bool {
+inline fn stands_on_line(row: *const Style, child: *const Style) bool {
     if (style_rules.align_of(row, child) != .baseline) return false;
     return !child.margin_auto.top and !child.margin_auto.bottom;
 }
