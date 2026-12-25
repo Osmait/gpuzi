@@ -3016,4 +3016,22 @@
         .system = "frame",
         .failure = "error: WrongPrimitive",
     },
+    .{
+        .name = "selection_stops_before_the_window_ends",
+        .layer = "core",
+        .file = "texts.zig",
+        .find = "if (pieces.rows.top - reach >= pieces.clip.bottom) return null;",
+        .replace = "if (pieces.rows.top >= pieces.clip.top) return null;",
+        .system = "sections",
+        .failure = "error: PaintsAnotherCount",
+    },
+    .{
+        .name = "selection_starts_after_the_first_line_seen",
+        .layer = "core",
+        .file = "texts.zig",
+        .find = "if (pieces.rows.top + reach <= pieces.clip.top) continue;",
+        .replace = "if (pieces.rows.top <= pieces.clip.top + reach) continue;",
+        .system = "sections",
+        .failure = "error: SelectionNotPainted",
+    },
 }

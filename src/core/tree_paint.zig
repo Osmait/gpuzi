@@ -876,7 +876,7 @@ pub const Painter = struct {
         const entry = &tree.texts.entries[slot];
         box.x -= tree.texts.follow_caret(slot, box);
         if (entry.marks.selection) |selection| {
-            var pieces = tree.texts.pieces_in(slot, box, selection);
+            var pieces = tree.texts.pieces_seen(slot, box, selection, clip_of(painter.target));
             while (pieces.next()) |piece| {
                 try painter.add_box(.{ .bounds = piece, .color = painter.faded(selection.color) });
             }
@@ -896,7 +896,7 @@ pub const Painter = struct {
         }
         if (has_parts) try painter.add_part_boxes(tree, slot, box, color_usual, .over);
         if (entry.marks.underline) |underline| {
-            var pieces = tree.texts.pieces_in(slot, box, underline);
+            var pieces = tree.texts.pieces_seen(slot, box, underline, clip_of(painter.target));
             while (pieces.next()) |piece| {
                 const line = pieces.under(piece, 1, 0);
                 try painter.add_box(.{ .bounds = line, .color = painter.faded(underline.color) });
