@@ -248,6 +248,7 @@ pub const PopupSystem = struct {
                 .background = .transparent,
                 .geometry = geometry,
                 .events_per_turn = options.events_per_turn,
+                .pace = .{},
             }),
         };
         app.target.popup_busy_every = 5;

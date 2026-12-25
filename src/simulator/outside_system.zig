@@ -358,6 +358,7 @@ pub const OutsideSystem = struct {
                 .background = .transparent,
                 .geometry = geometry,
                 .events_per_turn = options.events_per_turn,
+                .pace = .{},
             }),
             .people = undefined,
         };

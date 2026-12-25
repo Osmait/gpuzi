@@ -44,6 +44,7 @@ Everything that 0.7.0 had is there with the same name. What an app may notice:
   of `shortcuts_max` ([ADR 0123](adr/0123-shortcuts-that-a-person-writes.md)).
 - A `Slider` does not move when its knob is taken. A `Slider`, a `RadioGroup` and a closed `Select` let escape go
   to what is around them. A menu without entries does not open, and one taller than 640 scrolls.
+- `Menu.state.child` has the open submenu and `at`, its entry, together. `child_at` is gone.
 - `ContextMenu.on_open` is told before the menu opens, also when it has no entries. `Select.set_options` changes
   the options of one that may be open.
 - The other windows have as much room for letters as the first one, which is 3 MiB more of the graphics card for

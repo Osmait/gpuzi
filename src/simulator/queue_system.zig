@@ -603,6 +603,7 @@ pub const QueueSystem = struct {
                 .background = .transparent,
                 .geometry = first_geometry,
                 .events_per_turn = options.events_per_turn,
+                .pace = .{},
             }),
         };
         app.target.replaces = options.replaces;

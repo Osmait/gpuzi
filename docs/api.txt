@@ -19,6 +19,7 @@ gpuzi
   fn shortcuts(type, anytype) []const Shortcut
   fn read_shortcuts(type, []const u8, []const Shortcut, []Shortcut) error{ShortcutsFull}!ReadShortcuts
   const controls_key
+  DisplayIndex = u8
   const displays_max
   fn export_code([]const Kind) void
   const version
@@ -2468,14 +2469,17 @@ gpuzi.ContextMenu.data: struct
   menu: MenuContent
   style: Style
 
+gpuzi.Menu.Child: struct
+  menu: Entity(Menu)
+  at: u32
+
 gpuzi.Menu.state: struct
   depth: u32
   choose: HandlerOf(T)
   done: Handler
   back: Handler
   reached: ?Handler
-  child: ?Entity(Menu)
-  child_at: u32
+  child: ?Menu.Child
   pointed: u32
   timer: ?Timer
   keys_lead: bool

@@ -128,7 +128,7 @@ pub const Menu = struct {
     data: MenuContent,
 
     /// The menu of an entry, while it is open.
-    const Child = struct {
+    pub const Child = struct {
         menu: core.Entity(Menu),
         /// The entry.
         at: u32,
