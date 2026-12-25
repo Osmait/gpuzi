@@ -51,8 +51,12 @@ const terminate_cancel: usize = 0;
 /// `kCoreEventClass` and `kAEQuitApplication`, which are four letters each.
 const event_class_core = std.mem.readInt(u32, "aevt", .big);
 const event_quit = std.mem.readInt(u32, "quit", .big);
+const key_error = std.mem.readInt(u32, "errn", .big);
+const user_cancelled: i32 = -128;
 /// What names an event that waits for its answer.
 const Suspension = ?*opaque {};
+/// How many may wait to hear that the app closed: the end of the session, the Dock, a script.
+const quits_max = 4;
 
 /// What runs a turn of the app when AppKit does not return, because somebody pulls from an edge of
 /// a window or holds a menu open.
@@ -90,8 +94,9 @@ pub const MacWindow = struct {
     /// AppKit handles an event, which may take as long as the person holds the button.
     is_sending: bool = false,
     is_turning: bool = false,
-    /// The system asked the app to end, and hears about it once it closed.
-    quit_asked: Suspension = null,
+    /// Those who asked the app to end, the first one first. They hear about it once it closed.
+    quits_asked: [quits_max]Suspension = @splat(null),
+    quits_count: u32 = 0,
     /// Of a turn inside of a callback, which cannot return an error.
     failure: ?anyerror = null,
 
@@ -350,9 +355,24 @@ pub const MacWindow = struct {
         send(void, manager, "removeEventHandlerForEventClass:andEventID:", .{
             event_class_core, event_quit,
         });
-        const asked = window.quit_asked orelse return;
-        window.quit_asked = null;
-        send(void, manager, "resumeWithSuspensionID:", .{asked});
+        for (window.quits_asked[0..window.quits_count]) |asked| {
+            send(void, manager, "resumeWithSuspensionID:", .{asked});
+        }
+        window.quits_count = 0;
+    }
+
+    /// The app is still open, so nobody hears a yes meanwhile. An app that stays never answers, and
+    /// then whoever asked first has waited for the longest and hears that it was cancelled.
+    fn wait_to_quit(window: *MacWindow) void {
+        const manager = send(Id, objc.class("NSAppleEventManager"), "sharedAppleEventManager", .{});
+        const asked = send(Suspension, manager, "suspendCurrentAppleEvent", .{}) orelse return;
+        if (window.quits_count == quits_max) {
+            cancel_quit(manager, window.quits_asked[0]);
+            window.quits_count -= 1;
+            std.mem.copyForwards(Suspension, &window.quits_asked, window.quits_asked[1..]);
+        }
+        window.quits_asked[window.quits_count] = asked;
+        window.quits_count += 1;
     }
 
     fn wake_from_watcher(context: *anyopaque) void {
@@ -592,10 +612,20 @@ fn hear_quit(delegate: Id) void {
 fn on_quit(delegate: Id, _: objc.Selector, _: Id, _: Id) callconv(.c) void {
     const window = objc.owner_of(MacWindow, delegate) orelse return;
     window.ask_to_close();
-    // The app is closing already, so whoever asks twice needs no other answer.
-    if (window.quit_asked != null) return;
-    const manager = send(Id, objc.class("NSAppleEventManager"), "sharedAppleEventManager", .{});
-    window.quit_asked = send(Suspension, manager, "suspendCurrentAppleEvent", .{});
+    window.wait_to_quit();
+}
+
+/// As when the person says no to an app that asks whether to save.
+fn cancel_quit(manager: Id, asked: Suspension) void {
+    const answer = send(Id, manager, "replyAppleEventForSuspensionID:", .{asked});
+    const cancelled = send(
+        Id,
+        objc.class("NSAppleEventDescriptor"),
+        "descriptorWithInt32:",
+        .{user_cancelled},
+    );
+    send(void, answer, "setParamDescriptor:forKeyword:", .{ cancelled, key_error });
+    send(void, manager, "resumeWithSuspensionID:", .{asked});
 }
 
 /// Only what every app of a Mac has: a way to quit, with command and Q.
@@ -644,9 +674,7 @@ fn ask_to_quit(limit_s: f64) isize {
         wait_for_answer, limit_s, &failure,
     });
     if (failure != null) return send(isize, failure, "code", .{});
-    const error_key = std.mem.readInt(u32, "errn", .big);
-    const said = send(Id, answer, "paramDescriptorForKeyword:", .{error_key});
-    return send(i32, said, "int32Value", .{});
+    return error_in(answer);
 }
 
 test "mac window: the end of the session waits for the app to close, and nobody says no" {
@@ -667,9 +695,64 @@ test "mac window: the end of the session waits for the app to close, and nobody 
     const still_waiting = -1712;
     try std.testing.expectEqual(still_waiting, ask_to_quit(0.2));
     try std.testing.expect(queue.pop().?.event == .close_requested);
-    try std.testing.expect(window.quit_asked != null);
-    // Another one meanwhile changes nothing, and both are over when the app is.
-    _ = ask_to_quit(0.01);
+    try std.testing.expectEqual(1, window.quits_count);
+    // Nor does whoever asks meanwhile hear that the app closed, which may still stay.
+    for (1..quits_max) |_| {
+        try std.testing.expectEqual(still_waiting, ask_to_quit(0.05));
+        try std.testing.expect(queue.pop().?.event == .close_requested);
+    }
+    try std.testing.expectEqual(quits_max, window.quits_count);
+    // The first one has waited enough when there is no more room, and the last one waits.
+    var answers: Answers = .{};
+    answers.listen();
+    defer answers.stop();
+    const waiting = window.quits_asked;
+    try std.testing.expectEqual(still_waiting, ask_to_quit(0.05));
+    try std.testing.expectEqualSlices(i32, &.{user_cancelled}, answers.errors[0..answers.count]);
+    try std.testing.expectEqualSlices(Suspension, waiting[1..], window.quits_asked[0..3]);
     window.answer_quit();
-    try std.testing.expectEqual(null, window.quit_asked);
+    try std.testing.expectEqual(0, window.quits_count);
+    const closed: [quits_max]i32 = @splat(0);
+    try std.testing.expectEqualSlices(i32, &closed, answers.errors[1..answers.count]);
+}
+
+/// What each one hears, looked at when it goes out: nobody may read it later.
+const Answers = struct {
+    errors: [2 * quits_max]i32 = undefined,
+    count: u32 = 0,
+    before: ?*const anyopaque = null,
+
+    var here: *Answers = undefined;
+
+    fn listen(answers: *Answers) void {
+        here = answers;
+        answers.before = method_setImplementation(method(), @ptrCast(&resume_and_note));
+    }
+
+    fn stop(answers: *Answers) void {
+        _ = method_setImplementation(method(), answers.before.?);
+    }
+
+    fn method() ?*anyopaque {
+        return class_getInstanceMethod(
+            objc.class("NSAppleEventManager"),
+            objc.selector("resumeWithSuspensionID:"),
+        );
+    }
+
+    fn resume_and_note(manager: Id, name: objc.Selector, asked: Suspension) callconv(.c) void {
+        const answer = send(Id, manager, "replyAppleEventForSuspensionID:", .{asked});
+        here.errors[here.count] = error_in(answer);
+        here.count += 1;
+        const Resume = *const fn (Id, objc.Selector, Suspension) callconv(.c) void;
+        @as(Resume, @ptrCast(@alignCast(here.before.?)))(manager, name, asked);
+    }
+};
+
+extern fn class_getInstanceMethod(objc.Class, objc.Selector) callconv(.c) ?*anyopaque;
+extern fn method_setImplementation(?*anyopaque, *const anyopaque) callconv(.c) ?*const anyopaque;
+
+fn error_in(answer: Id) i32 {
+    const said = send(Id, answer, "paramDescriptorForKeyword:", .{key_error});
+    return send(i32, said, "int32Value", .{});
 }
