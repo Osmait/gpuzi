@@ -333,6 +333,8 @@ pub const Frame = struct {
     /// Something else is under the mouse since the last attempt.
     has_hovered: bool = false,
     hover_told: ?HoverTold = null,
+    /// Who heard two fingers begin, until they end.
+    pinching: ?ElementId = null,
     /// Who knows that the pointer is inside, from the inside out.
     insides: [insides_max]Inside = undefined,
     insides_count: u32 = 0,
@@ -1266,6 +1268,7 @@ pub const Frame = struct {
     /// Its window closed. What it has stays, for when it opens again.
     pub fn leave(frame: *Frame) void {
         frame.end_composition();
+        frame.pinching = null;
         frame.hold(false);
         frame.hover(null);
     }
@@ -1857,13 +1860,22 @@ pub const Frame = struct {
         return null;
     }
 
-    /// Who wants to hear of two fingers that open or close here: the closest element that asks.
-    pub fn pinch(frame: *const Frame, x: f32, y: f32, what: Pinched.What, scale: f32) ?Handler {
+    /// Who wants to hear of two fingers that open or close here: the closest element that asks
+    /// when they begin. It hears the rest too, because what it does may take it away from the
+    /// pointer.
+    pub fn pinch(frame: *Frame, x: f32, y: f32, what: Pinched.What, scale: f32) ?Handler {
+        if (what == .begin) frame.pinching = frame.pinched_at(x, y);
+        const id = frame.pinching orelse return null;
+        if (what == .end or what == .cancel) frame.pinching = null;
+        // It may be gone, or not hear them any more.
+        const node = frame.node_of(id) orelse return null;
+        const handler = frame.tree.keyed_of(node).keys.on_pinch orelse return null;
+        return handler.with(.of(frame.bounds_of(node), x, y, what, scale));
+    }
+
+    fn pinched_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
         var around = frame.outwards(x, y);
-        while (around.next()) |found| {
-            const handler = found.keys.on_pinch orelse continue;
-            return handler.with(.of(frame.bounds_of(found.node), x, y, what, scale));
-        }
+        while (around.next()) |found| if (found.keys.on_pinch != null) return found.id;
         return null;
     }
 

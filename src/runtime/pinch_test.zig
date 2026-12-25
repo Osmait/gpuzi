@@ -17,6 +17,8 @@ const Page = struct {
         around: u32 = 0,
         held: stdx.Modifiers = .{},
         told: u32 = 0,
+        /// The picture is as large as its zoom says.
+        shrinks: bool = false,
     } = .{},
     data: struct { seen_caps: *bool },
 
@@ -52,9 +54,13 @@ const Page = struct {
             .style = .{ .width = .{ .points = 200 }, .height = .{ .points = 200 } },
             .keys = &.{ .on_pinch = context.on(.pinch_around) },
         });
+        const zoom = if (page.state.shrinks) page.state.zoom else 1;
         try builder.leaf(.{
             .key = 2,
-            .style = .{ .width = .{ .points = 100 }, .height = .{ .points = 50 } },
+            .style = .{
+                .width = .{ .points = 100 * zoom },
+                .height = .{ .points = 50 * zoom },
+            },
             .keys = &.{ .on_pinch = context.on(.pinch) },
         });
         builder.close();
@@ -62,11 +68,20 @@ const Page = struct {
     }
 };
 
-fn run(inputs: []const platform.Input, seen_caps: *bool) !@FieldType(Page, "state") {
+const State = @FieldType(Page, "state");
+
+fn run(inputs: []const platform.Input, seen_caps: *bool) !State {
+    return run_from(.{}, inputs, seen_caps);
+}
+
+fn run_from(first: State, inputs: []const platform.Input, seen_caps: *bool) !State {
     const allocator = std.testing.allocator;
     var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Page, 1)}, .fonts = null });
     defer ui.deinit(allocator);
-    const page = try ui.store.create(Page, .{ .data = .{ .seen_caps = seen_caps } });
+    const page = try ui.store.create(Page, .{
+        .state = first,
+        .data = .{ .seen_caps = seen_caps },
+    });
     ui.hear_modifiers(page.on(.hold));
     ui.show(page);
     var app: HeadlessApp = try .init(allocator, .{});
@@ -100,6 +115,30 @@ test "pinch: the closest one hears each step, and where the pointer is" {
     try std.testing.expectApproxEqAbs(0.25, state.last.?.fraction_x(), 0.001);
     try std.testing.expectApproxEqAbs(0.5, state.last.?.fraction_y(), 0.001);
     try expect_equal(1, state.around);
+}
+
+test "pinch: who hears it begin hears all of it, also when it is not under the pointer any more" {
+    var seen_caps = false;
+    const step: platform.Input = .{ .pinched = .{ .what = .change, .scale = 0.5 } };
+    const state = try run_from(.{ .shrinks = true }, &.{
+        .{ .pointer_entered = .{ .x = 80, .y = 40 } },
+        .{ .pinched = .{ .what = .begin } },
+        step,
+        step,
+        step,
+        .{ .pinched = .{ .what = .end } },
+        // This one began where the picture is not, and it is of who is there.
+        .{ .pinched = .{ .what = .begin } },
+        .{ .pointer_moved = .{ .x = 1, .y = 1 } },
+        step,
+        .{ .pinched = .{ .what = .cancel } },
+        // Nobody heard it begin.
+        step,
+    }, &seen_caps);
+    try expect_equal(5, state.steps);
+    try expect_equal(0.125, state.zoom);
+    try expect_equal(.end, state.last.?.what);
+    try expect_equal(3, state.around);
 }
 
 test "keys: an app hears which modifiers are held, and that none is without the focus" {
