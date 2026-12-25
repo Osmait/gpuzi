@@ -227,6 +227,7 @@ test {
         _ = @import("text_transfer.zig");
         _ = @import("wall_clock.zig");
         _ = @import("linux_window.zig");
+        _ = @import("outputs.zig");
         _ = @import("wayland.zig");
         _ = @import("x11/window_test.zig");
         _ = @import("wayland_clipboard.zig");
