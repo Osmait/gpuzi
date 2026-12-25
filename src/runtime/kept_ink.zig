@@ -8,6 +8,7 @@ const std = @import("std");
 const gpu = @import("gpu");
 const scene = @import("scene");
 const stdx = @import("stdx");
+const LetterSizes = @import("letter_sizes.zig").LetterSizes;
 const WholeImages = @import("whole_images.zig").WholeImages;
 const assert = stdx.assert;
 
@@ -20,6 +21,8 @@ pub const Found = union(enum) {
     /// There was no room for it in this frame.
     missing,
     letter: Letter,
+    /// The same letter for another part of a pixel, until there is room for its own.
+    borrowed: scene.Glyph,
     /// An emoji that goes in several pieces. `large_glyph` paints it.
     large,
 };
@@ -46,6 +49,8 @@ pub const KeptInk = struct {
     states: []State,
     /// It outlives `forget`: what it says is good at any scale.
     whole_images: WholeImages,
+    /// The same.
+    letter_sizes: LetterSizes,
     /// Zero when nothing is known.
     count: u32 = 0,
     /// The first shape that is after the free places.
@@ -70,16 +75,20 @@ pub const KeptInk = struct {
         errdefer allocator.free(uses);
         var whole_images: WholeImages = try .init(allocator, capacity);
         errdefer whole_images.deinit(allocator);
+        var letter_sizes: LetterSizes = try .init(allocator, capacity);
+        errdefer letter_sizes.deinit(allocator);
         return .{
             .sources = sources,
             .painted = painted,
             .uses = uses,
             .states = try allocator.alloc(State, capacity),
             .whole_images = whole_images,
+            .letter_sizes = letter_sizes,
         };
     }
 
     pub fn deinit(kept: *KeptInk, allocator: std.mem.Allocator) void {
+        kept.letter_sizes.deinit(allocator);
         kept.whole_images.deinit(allocator);
         allocator.free(kept.states);
         allocator.free(kept.uses);
@@ -192,6 +201,10 @@ pub const KeptInk = struct {
             .named_glyph => switch (painter.glyph(primitive.*)) {
                 .missing => return,
                 .nothing => .nothing,
+                .borrowed => |glyph| {
+                    const clip = scene.clip_in_pixels(primitive.clip, kept.scale);
+                    return target.add_glyph_in(glyph, clip);
+                },
                 .large => return kept.paint_many(painter, primitive, number, target),
                 .letter => |letter| found: {
                     kept.uses[index] = letter.use;

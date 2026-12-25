@@ -44,6 +44,11 @@ Closes: nothing.
   none of them uses it.
 - A glyph larger than its atlas, or than 256 KiB, is never shown. The app does not get an error of its own
   for that: it is `AtlasFull`, and no other frame is wanted.
+- When the letters that are seen at once do not fit, some are missing. One that was drawn for another part of
+  a pixel is shown with those pixels, less than a pixel away from its place. The window says it once in the
+  log, with the name of the limit. It remembers how large the ones without room are, so it draws only the
+  first one of each size again to know that there is still none. The other windows have as much room for
+  letters as the first one, 4 MiB: one of 1,024 by 1,024 had not enough for a page of Chinese.
 - Glyphs whose sides are not multiples of 8 waste part of a tile. One of 9 x 13 takes as much as one of
   16 x 16.
 - `Recorder` cannot tell that a place now belongs to another glyph if this frame asked for that other one

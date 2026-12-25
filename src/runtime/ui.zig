@@ -828,6 +828,7 @@ pub const Ui = struct {
         }
         ui.tell_left_out(window, capacity);
         tell_full_atlas(window, drawn.glyphs);
+        tell_full_letters(window, drawn.glyphs);
         if (window.now.draws_too_much and !drew_too_much) {
             ui.tell_full(window, .drawing_sheet, ui.drawings.raster.sheet.len);
         }
@@ -867,6 +868,17 @@ pub const Ui = struct {
         const format = "the images that are seen at once do not fit in an atlas of {d} by {d} " ++
             "pixels, and parts of them are missing. Its size is `pictures_side`";
         const side = glyphs.limits.pictures_side;
+        stdx.log.warn(format, .{ side, side });
+    }
+
+    /// The same for letters, whose number is also up to the text.
+    fn tell_full_letters(window: *AppWindow, glyphs: *const gpu.Glyphs) void {
+        if (window.now.was_letters_full or !glyphs.has_too_many_letters()) return;
+        window.now.was_letters_full = true;
+        const format = "the letters and drawings that are seen at once do not fit in an atlas " ++
+            "of {d} by {d} pixels, and some are missing. Its size is `letters_side`, of " ++
+            "`limits.glyphs` for the first window and of `other_glyphs` for the others";
+        const side = glyphs.limits.letters_side;
         stdx.log.warn(format, .{ side, side });
     }
 

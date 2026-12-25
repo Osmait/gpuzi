@@ -11,6 +11,7 @@ const Atlas = @import("atlas.zig").Atlas;
 const AtlasUse = @import("atlas.zig").Use;
 const Entry = @import("atlas.zig").Entry;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
+const tile_side = @import("atlas.zig").tile_side;
 const Videos = @import("videos.zig").Videos;
 const VideoSet = @import("videos.zig").VideoSet;
 const assert = stdx.assert;
@@ -53,6 +54,10 @@ pub const Upload = struct {
 /// Vulkan wants a copy to start at a multiple of the size of a texel.
 const alignment = 4;
 
+/// Wide enough for a large letter with stripes, in tiles of the atlas.
+const refused_columns = 32;
+const nobody_refused = std.math.maxInt(u16);
+
 /// How many `Glyphs` this program ever made, in any thread.
 var made_count: std.atomic.Value(u64) = .init(0);
 
@@ -89,6 +94,9 @@ pub const Glyphs = struct {
     lacks_room: std.EnumArray(Kind, bool) = .initFill(false),
     /// The size of the last picture that had no room in this frame.
     refused: ?[2]u32 = null,
+    /// How tall the lowest letter was that had no room in this frame, for each width, both in
+    /// tiles. The last one is for all that are wider.
+    refused_letters: [refused_columns]u16 = @splat(nobody_refused),
     /// How many times everything was lost.
     loss_count: u32 = 0,
     /// Set by whoever paints one of them in this frame. They go to the graphics card with the
@@ -206,6 +214,7 @@ pub const Glyphs = struct {
             .offset = bitmap.offset,
         }, glyphs.frame) catch |failure| {
             glyphs.lacks_room.set(kind, true);
+            if (kind == .letter) glyphs.note_refused_letter(bitmap.width, bitmap.height);
             if (kind == .picture) {
                 glyphs.refused = .{ bitmap.width, bitmap.height };
                 // It brings nothing. If it counted, the next one would seem to wait for its turn.
@@ -237,6 +246,23 @@ pub const Glyphs = struct {
     pub fn refuses_picture(glyphs: *const Glyphs, width: u32, height: u32) bool {
         const refused = glyphs.refused orelse return false;
         return width >= refused[0] and height >= refused[1];
+    }
+
+    fn note_refused_letter(glyphs: *Glyphs, width: u32, height: u32) void {
+        // One without pixels only lacks a place in the list.
+        if (width == 0 or height == 0) return;
+        const columns = std.math.divCeil(u32, width, tile_side) catch unreachable;
+        const rows = std.math.divCeil(u32, height, tile_side) catch unreachable;
+        if (columns > refused_columns) return;
+        for (glyphs.refused_letters[columns - 1 ..]) |*lowest| lowest.* = @min(lowest.*, rows);
+    }
+
+    /// The same as `refuses_picture`, for a letter. It looks at every size that was refused.
+    pub fn refuses_letter(glyphs: *const Glyphs, width: u32, height: u32) bool {
+        assert(width > 0 and height > 0);
+        const columns = std.math.divCeil(u32, width, tile_side) catch unreachable;
+        const rows = std.math.divCeil(u32, height, tile_side) catch unreachable;
+        return rows >= glyphs.refused_letters[@min(columns, refused_columns) - 1];
     }
 
     /// False for what is too large for every frame, also for one with nothing else.
@@ -286,6 +312,11 @@ pub const Glyphs = struct {
         return glyphs.lacks_room.get(.picture) and !glyphs.wants_another_frame();
     }
 
+    /// The same for letters, and for the shapes of drawings, which are in their atlas.
+    pub fn has_too_many_letters(glyphs: *const Glyphs) bool {
+        return glyphs.lacks_room.get(.letter) and !glyphs.wants_another_frame();
+    }
+
     /// For an app that gives up what it was drawing and draws something else in the same frame.
     /// What was found or added before has to be asked for again.
     pub fn start_again(glyphs: *Glyphs) void {
@@ -304,6 +335,7 @@ pub const Glyphs = struct {
         glyphs.images_used = 0;
         glyphs.share_last = 0;
         glyphs.refused = null;
+        glyphs.refused_letters = @splat(nobody_refused);
         glyphs.videos = null;
         glyphs.videos_named = 0;
         glyphs.lacks_staging = false;
@@ -557,6 +589,37 @@ test "glyphs: a piece of an image that did not fit takes no turn from the next o
         glyphs.submitted(slot);
     }
     try std.testing.expect(frames < 10);
+}
+
+test "glyphs: a letter that is not smaller than one without room has none, and others may" {
+    const allocator = std.testing.allocator;
+    var limits = tiny;
+    limits.upload_bytes = 1_024;
+    var glyphs: Glyphs = try .init(allocator, limits);
+    defer glyphs.deinit(allocator);
+    var staging: [1_024]u8 = undefined;
+    const pixels: [256]u8 = @splat(9);
+    glyphs.start_frame(0, &staging);
+    // Of four tiles, only the last one is free.
+    _ = try glyphs.add(.letter, 0, .{ .width = 16, .height = 8, .pixels = &pixels, .stride = 16 });
+    _ = try glyphs.add(.letter, 1, dot);
+    try std.testing.expect(!glyphs.refuses_letter(16, 16));
+    const tall: Bitmap = .{ .width = 7, .height = 9, .pixels = &pixels, .stride = 7 };
+    try std.testing.expectError(error.AtlasFull, glyphs.add(.letter, 2, tall));
+    try std.testing.expect(glyphs.refuses_letter(1, 9));
+    try std.testing.expect(glyphs.refuses_letter(4_096, 16));
+    try std.testing.expect(!glyphs.refuses_letter(16, 8));
+    const wide: Bitmap = .{ .width = 9, .height = 1, .pixels = &pixels, .stride = 9 };
+    try std.testing.expectError(error.AtlasFull, glyphs.add(.letter, 3, wide));
+    try std.testing.expect(glyphs.refuses_letter(16, 8));
+    try std.testing.expect(!glyphs.refuses_letter(8, 8));
+    // All that is there is of this frame, so another one would be the same.
+    try std.testing.expect(glyphs.has_too_many_letters());
+    _ = try glyphs.add(.letter, 4, dot);
+    glyphs.submitted(0);
+    glyphs.start_frame(1, &staging);
+    try std.testing.expect(!glyphs.refuses_letter(16, 16));
+    try std.testing.expect(!glyphs.has_too_many_letters());
 }
 
 test "glyphs: what an abandoned attempt added is not there, and its place is free" {

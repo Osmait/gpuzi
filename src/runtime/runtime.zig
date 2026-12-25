@@ -146,8 +146,9 @@ const AppOptions = struct {
     /// Gets all that the app hears, to do it again with `HeadlessApp.replay`. It is made with the
     /// room that it may take, and it stays until the app ends.
     recording: ?*Recording = null,
-    /// The atlases of the other windows, which are often small.
-    other_glyphs: gpu.Glyphs.Limits = .{ .letters_side = 1_024, .pictures_side = 512 },
+    /// The atlases of the other windows, which are often small and with few pictures. They have as
+    /// much room for letters as the first one: a page of Chinese needs it at any size.
+    other_glyphs: gpu.Glyphs.Limits = .{ .pictures_side = 512 },
 };
 
 const VulkanOptions = struct {

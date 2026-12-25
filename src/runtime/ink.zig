@@ -14,6 +14,7 @@ const Corner = @import("images.zig").Corner;
 const Part = @import("images.zig").Part;
 const Found = @import("kept_ink.zig").Found;
 const KeptInk = @import("kept_ink.zig").KeptInk;
+const LetterSizes = @import("letter_sizes.zig").LetterSizes;
 const Shown = @import("whole_images.zig").Shown;
 const Stretch = @import("whole_images.zig").Stretch;
 const WholeImages = @import("whole_images.zig").WholeImages;
@@ -77,6 +78,7 @@ pub fn paint(
     assert(kept.scale > 0);
     var painter: Painter = .{ .sources = sources, .glyphs = glyphs, .scale = kept.scale };
     painter.whole_images = &kept.whole_images;
+    painter.letter_sizes = &kept.letter_sizes;
     try kept.paint(&painter, source, first, target);
     return glyphs.wants_another_frame();
 }
@@ -86,6 +88,7 @@ const Painter = struct {
     glyphs: *gpu.Glyphs,
     scale: f32,
     whole_images: *WholeImages = undefined,
+    letter_sizes: *LetterSizes = undefined,
     /// This frame can bring no more pixels, so there is no need to draw letters for it.
     is_full: bool = false,
     /// The images took their part of it.
@@ -399,13 +402,12 @@ const Painter = struct {
         target: *scene.Scene,
     ) error{SceneFull}!void {
         if (try painter.outlined(primitive, target)) return;
-        switch (painter.picture_of(primitive)) {
-            .letter => |letter| {
-                const clip = scene.clip_in_pixels(primitive.clip, painter.scale);
-                try target.add_glyph_in(letter.glyph, clip);
-            },
-            .nothing, .missing, .large => {},
-        }
+        const found = switch (painter.picture_of(primitive)) {
+            .letter => |letter| letter.glyph,
+            .borrowed => |borrowed| borrowed,
+            .nothing, .missing, .large => return,
+        };
+        try target.add_glyph_in(found, scene.clip_in_pixels(primitive.clip, painter.scale));
     }
 
     /// Paints a letter as something that an app draws. False when it does not fit.
@@ -574,25 +576,48 @@ const Painter = struct {
             .is_striped = is_striped,
         };
         const kind: gpu.GlyphKind = if (is_picture) .picture else .letter;
-        const entry = painter.glyphs.find(kind, @bitCast(key)) orelse
-            painter.draw(kind, font, name.index, key) orelse return .missing;
-        if (entry.is_empty()) return .nothing;
-        const found: scene.Glyph = .{
-            .bounds = .{
-                .x = x + @as(f32, @floatFromInt(entry.offset[0])),
-                .y = y + @as(f32, @floatFromInt(entry.offset[1])),
-                .width = @floatFromInt(if (is_striped) entry.width / 3 else entry.width),
-                .height = @floatFromInt(entry.height),
-            },
-            .source = entry.source(),
+        var found: scene.Glyph = .{
+            .bounds = .{ .x = x, .y = y, .width = 0, .height = 0 },
+            .source = undefined,
             .color = primitive.color,
             .is_picture = is_picture,
             .is_striped = is_striped,
         };
+        const entry = painter.glyphs.find(kind, @bitCast(key)) orelse
+            painter.draw(kind, font, name.index, key) orelse {
+            // One that only waits for its turn has its own place in the next frame.
+            if (is_picture or painter.is_full) return .missing;
+            place_letter(&found, painter.beside(key) orelse return .missing);
+            return .{ .borrowed = found };
+        };
+        if (entry.is_empty()) return .nothing;
+        place_letter(&found, entry);
         return .{ .letter = .{
             .glyph = found,
             .use = painter.glyphs.use_of(kind, @bitCast(key)),
         } };
+    }
+
+    /// `letter` starts where the pen is.
+    fn place_letter(letter: *scene.Glyph, entry: gpu.Glyph) void {
+        letter.bounds.x += @floatFromInt(entry.offset[0]);
+        letter.bounds.y += @floatFromInt(entry.offset[1]);
+        const columns: u32 = if (letter.is_striped) 3 else 1;
+        letter.bounds.width = @floatFromInt(entry.width / columns);
+        letter.bounds.height = @floatFromInt(entry.height);
+        letter.source = entry.source();
+    }
+
+    /// The same letter as it was drawn for another part of a pixel. It is less than a pixel away
+    /// from its place, which is better than a hole.
+    fn beside(painter: *Painter, key: Key) ?gpu.Glyph {
+        var other = key;
+        for (0..steps) |step| {
+            other.step = @intCast(step);
+            const entry = painter.glyphs.find(.letter, @bitCast(other)) orelse continue;
+            if (!entry.is_empty()) return entry;
+        }
+        return null;
     }
 
     fn draw(
@@ -603,6 +628,12 @@ const Painter = struct {
         key: Key,
     ) ?gpu.Glyph {
         if (painter.is_full) return null;
+        if (kind == .letter) {
+            if (painter.letter_sizes.find(@bitCast(key))) |size| {
+                if (painter.glyphs.refuses_letter(size[0], size[1])) return null;
+            }
+            painter.letter_sizes.drawn_count += 1;
+        }
         const bitmap = painter.sources.fonts.?.draw(font, .{
             .glyph = index,
             .size_64 = key.size,
@@ -627,7 +658,12 @@ const Painter = struct {
                 return null;
             },
             // The others may still fit.
-            error.AtlasFull => return null,
+            error.AtlasFull => {
+                if (kind == .letter) {
+                    painter.letter_sizes.remember(@bitCast(key), drawn.width, drawn.height);
+                }
+                return null;
+            },
         };
     }
 };

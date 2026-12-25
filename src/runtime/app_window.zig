@@ -52,6 +52,8 @@ pub const AppWindow = struct {
         draws_too_much: bool = false,
         /// Whether some frame had more pictures than the atlas holds. It is told once.
         was_atlas_full: bool = false,
+        /// The same for letters.
+        was_letters_full: bool = false,
         /// Where the floats of its last scene are in what it drew, for the popups (ADR 0038).
         floats: [platform.popups_max]Float = undefined,
         float_count: u32 = 0,

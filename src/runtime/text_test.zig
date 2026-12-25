@@ -444,3 +444,132 @@ test "text: the end of a list and its start are not worked out again when they c
     try expect_equal(asked[0], asked[2]);
     try expect_equal(shown[0], shown[2]);
 }
+
+/// More letters than its atlas has room for, each one in four sizes, and a box that changes.
+const Crowd = struct {
+    const Context = core.Context(Crowd);
+
+    state: struct { shade: u8 = 0, is_short: bool = false } = .{},
+
+    pub fn describe(crowd: *const Crowd, _: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .width = .{ .points = 700 } } });
+        for ([_]f32{ 14, 17, 20, 23 }) |size| {
+            const all = "abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ .,:;'|il aa bb cc";
+            try builder.leaf(.{ .text = .{
+                .bytes = if (crowd.state.is_short) all[0..12] else all,
+                .style = .{ .size = size },
+            } });
+        }
+        try builder.leaf(.{
+            .style = .{ .width = .{ .points = 9 }, .height = .{ .points = 9 } },
+            .fill = .{ .red = crowd.state.shade, .green = 0, .blue = 0 },
+        });
+        builder.close();
+    }
+};
+
+const CrowdCase = struct {
+    ui: Ui,
+    app: HeadlessApp,
+    crowd: core.Entity(Crowd),
+
+    fn init(letters_side: u32) !CrowdCase {
+        const allocator = std.testing.allocator;
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Crowd, 1)},
+            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        });
+        errdefer ui.deinit(allocator);
+        const crowd = try ui.store.create(Crowd, .{});
+        ui.show(crowd);
+        const size: platform.Size = .{ .width = 800, .height = 300 };
+        var app: HeadlessApp = try .init(allocator, .{ .size = size, .primitives_max = 512 });
+        errdefer app.deinit(allocator);
+        app.target.deinit(allocator);
+        const pixels: gpu.Size = .{ .width = 800, .height = 300 };
+        app.target = try .init(allocator, pixels, 512, .{
+            .letters_side = letters_side,
+            .pictures_side = 8,
+            .pictures_max = 1,
+        });
+        return .{ .ui = ui, .app = app, .crowd = crowd };
+    }
+
+    fn deinit(case: *CrowdCase) void {
+        case.app.deinit(std.testing.allocator);
+        case.ui.deinit(std.testing.allocator);
+    }
+
+    fn change(case: *CrowdCase, is_short: bool) !void {
+        {
+            var lease = case.ui.store.lease(case.crowd).?;
+            defer lease.release();
+            lease.value.state.shade +%= 1;
+            lease.value.state.is_short = is_short;
+            lease.context.notify();
+        }
+        try case.app.run(case.ui.view(), &@as([12]platform.Moment, @splat(.{ .time_ns = 1 })));
+    }
+
+    fn drawn_count(case: *const CrowdCase) u64 {
+        return case.ui.windows[0].kept_ink.letter_sizes.drawn_count;
+    }
+};
+
+test "text: letters without room are told once, and are not drawn again in each frame" {
+    var whole: CrowdCase = try .init(1_024);
+    defer whole.deinit();
+    try whole.change(false);
+    try expect(!whole.ui.windows[0].now.was_letters_full);
+    var case: CrowdCase = try .init(128);
+    defer case.deinit();
+    // The same without knowing what had no room. It draws all of them to see the same.
+    var other: CrowdCase = try .init(128);
+    defer other.deinit();
+    for (0..4) |_| {
+        try case.change(false);
+        other.ui.windows[0].kept_ink.letter_sizes.is_empty = true;
+        try other.change(false);
+    }
+    try expect(case.ui.windows[0].now.was_letters_full);
+    const all_count = whole.app.shown().len;
+    const shown_count = case.app.shown().len;
+    try expect(shown_count < all_count);
+    const before = [_]u64{ case.drawn_count(), other.drawn_count() };
+    const frames_before = case.app.frame_count;
+    try case.change(false);
+    other.ui.windows[0].kept_ink.letter_sizes.is_empty = true;
+    try other.change(false);
+    // It rests, and only the first letter of each size is drawn to know that there is no room.
+    try expect_equal(frames_before + 1, case.app.frame_count);
+    const missing_count = all_count - shown_count;
+    try expect((case.drawn_count() - before[0]) * 8 < missing_count);
+    try expect(other.drawn_count() - before[1] > missing_count);
+    const shown = std.mem.sliceAsBytes(case.app.shown());
+    try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(other.app.shown()), shown);
+    // Once there is room, each one has its own again.
+    try whole.change(true);
+    try case.change(true);
+    try expect_equal(whole.app.shown().len, case.app.shown().len);
+    for (whole.app.shown(), case.app.shown()) |one, same| try expect_equal(one.bounds, same.bounds);
+}
+
+test "text: a letter without room is seen with the pixels of another part of a pixel" {
+    var whole: CrowdCase = try .init(1_024);
+    defer whole.deinit();
+    try whole.change(false);
+    var case: CrowdCase = try .init(128);
+    defer case.deinit();
+    for (0..4) |_| try case.change(false);
+    const all = whole.app.shown();
+    var borrowed_count: u32 = 0;
+    var next: u32 = 0;
+    for (case.app.shown()) |shown| {
+        // Those between this one and the last one are missing.
+        while (@abs(all[next].bounds[0] - shown.bounds[0]) > 1 or
+            all[next].bounds[1] != shown.bounds[1]) next += 1;
+        borrowed_count += @intFromBool(!std.meta.eql(all[next].bounds, shown.bounds));
+        next += 1;
+    }
+    try expect(borrowed_count > 0);
+}
