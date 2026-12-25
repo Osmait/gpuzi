@@ -928,6 +928,49 @@ test "images: each one keeps its pixels while others come and go in any order" {
     try std.testing.expect(full_count > 10);
 }
 
+/// A TIFF of one color, with 16 bits in each of its four samples and only one strip.
+fn deep_tiff(file: *std.ArrayList(u8), side: u16, color: u8) void {
+    const data_at = 8 + 2 + 12 * 10 + 4;
+    const names = [_][2]u32{
+        .{ 256, side },    .{ 257, side }, .{ 258, 16 },   .{ 259, 32_773 }, .{ 262, 2 },
+        .{ 273, data_at }, .{ 277, 4 },    .{ 278, side }, .{ 279, 0 },
+        // Its fourth sample is an alpha.
+             .{ 338, 2 },
+    };
+    var words: [data_at]u8 = @splat(0);
+    words[0..10].* = "II*\x00\x08\x00\x00\x00\x0a\x00".*;
+    const size = @as(u32, side) * side * 8;
+    const run_count = (size + 127) / 128;
+    for (names, 0..) |name, index| {
+        const entry = words[10 + index * 12 ..][0..12];
+        std.mem.writeInt(u16, entry[0..2], @intCast(name[0]), .little);
+        entry[2] = 4;
+        entry[4] = 1;
+        const value = if (name[0] == 279) 2 * run_count else name[1];
+        std.mem.writeInt(u32, entry[8..12], value, .little);
+    }
+    file.appendSliceAssumeCapacity(&words);
+    for (0..run_count) |_| file.appendSliceAssumeCapacity(&.{ 129, color });
+}
+
+test "images: a TIFF of 16 bits in one strip has room when it has the pixels that an app allows" {
+    const allocator = std.testing.allocator;
+    const side = 400;
+    var file: std.ArrayList(u8) = try .initCapacity(allocator, 64 << 10);
+    defer file.deinit(allocator);
+    deep_tiff(&file, side, 0xff);
+    var images: Images = try .init(allocator, .{
+        .count_max = 1,
+        .pixels_bytes_max = side / 2 * side / 2 * 4,
+        .kept_side_max = side / 2,
+        .photo_pixels_max = side * side,
+    });
+    defer images.deinit(allocator);
+    const image = try images.load_with_size(file.items);
+    try expect_equal([2]u32{ side / 2, side / 2 }, [2]u32{ image.width, image.height });
+    try std.testing.expect(std.mem.allEqual(u8, images.pixels[0..images.entries[0].size], 0xff));
+}
+
 /// Of an app that shows more photos than it keeps, and forgets the oldest one when there is no
 /// room for the next one.
 const Gallery = struct {

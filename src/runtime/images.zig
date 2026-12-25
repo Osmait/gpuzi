@@ -114,12 +114,14 @@ pub const Images = struct {
         /// Of the largest PNG file, and of the largest file of one that moves. An SVG may also be
         /// larger, up to 16 times `drawings_bytes_max`.
         file_bytes_max: u32 = 0,
-        /// The longest side that is kept of a photo of a JPEG or a WebP file, in pixels. A larger
-        /// one is kept at a half, a quarter or an eighth of its size, so as not to give it more
-        /// memory than it can show.
+        /// The longest side that is kept of a photo, in pixels: of a JPEG, WebP, BMP, TIFF, ICO or
+        /// PNM file. A larger one is kept at a half, a quarter or an eighth of its size, so as not
+        /// to give it more memory than it can show. A PNG and what moves are always kept whole. So
+        /// is a GIF of one frame, which is `error.TooLarge` when it is larger than this.
         kept_side_max: u32 = photo_side_max,
-        /// Of the largest of those photos, which is read whole and then kept smaller. Zero when
-        /// none is larger than what `pixels_bytes_max` holds.
+        /// Of the largest photo of those same files, which is read whole and then kept smaller.
+        /// Zero when none is larger than what `pixels_bytes_max` holds. It reserves 9 bytes for
+        /// each pixel, or 12 when `kept_side_max` is said.
         photo_pixels_max: u32 = 0,
         /// Of the shapes of every SVG together: an icon of a theme takes 1 KiB, more or less.
         drawings_bytes_max: u32 = 0,
@@ -253,7 +255,9 @@ pub const Images = struct {
 
     /// Enough for any file that fits, of any kind. Rows of a PNG of 16 bits are twice their pixels.
     /// A progressive JPEG in four inks takes eight bytes for each pixel, of blocks that may go out
-    /// of the picture, and a little more. A WebP takes less, and some room for its codes.
+    /// of the picture, and a little more. A WebP takes less, and some room for its codes. A TIFF of
+    /// 16 bits and with alpha takes eight too, when it is all one piece. The picture that is then
+    /// made smaller is four more.
     fn room_size_max(limits: Limits) usize {
         if (limits.count_max == 0) return 0;
         const rows_max: usize = png.side_max * 7;
@@ -262,7 +266,8 @@ pub const Images = struct {
         const count: usize = @max(limits.pixels_bytes_max / 4, limits.photo_pixels_max);
         // Of the usual shapes. A photo as long as a ribbon may need more than what it is given.
         const around: usize = 64 * @as(usize, std.math.sqrt(count)) + 1_024;
-        return @max(png_size, 9 * (count + around) + 128 * 1_024);
+        const each: usize = if (limits.kept_side_max < photo_side_max) 12 else 9;
+        return @max(png_size, each * (count + around) + 128 * 1_024);
     }
 
     /// Null when there are as many as there may be. Nothing is taken yet.
