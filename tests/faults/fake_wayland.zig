@@ -101,6 +101,10 @@ pub const Compositor = struct {
     /// What the app showed as proof the last time that it asked to move or to resize its window.
     grab_serial: ?u32 = null,
     icon: IconAsked = .{},
+    /// Null while the window never said it.
+    is_blurred: ?bool = null,
+    /// The last time that the window asked for the whole screen, and whether it said which one.
+    whole_screen: enum { never, any, chosen } = .never,
     /// The socket takes nothing more for now.
     is_full: bool = false,
 
@@ -156,6 +160,27 @@ fn hear_icon(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
         };
         asked.next = .nothing;
     }
+}
+
+/// A real compositor ends the connection when a surface asks for a second one.
+fn hear_blur(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument) void {
+    const name = "ext_background_effect_surface_v1";
+    if (std.mem.eql(u8, proxy.name, "ext_background_effect_manager_v1") and opcode == 1) {
+        for (compositor.proxies) |other| {
+            if (other.alive and std.mem.eql(u8, other.name, name)) blame(name);
+        }
+    } else if (std.mem.eql(u8, proxy.name, name) and opcode == 1) {
+        compositor.is_blurred = arguments.?[0].pointer != null;
+    }
+}
+
+/// The window has all of the screen.
+pub fn say_whole_screen(width: u32, height: u32) void {
+    const states = [_]u32{ 2, 4 };
+    const list: [3]u64 = .{ @sizeOf(@TypeOf(states)), 0, @intFromPtr(&states) };
+    const told: Argument = .{ .pointer = &list };
+    send(find("xdg_toplevel").?, 0, &.{ .{ .number = width }, .{ .number = height }, told });
+    send(find("xdg_surface").?, 0, &.{.{ .number = 9 }});
 }
 
 pub const LayerAsked = struct {
@@ -345,6 +370,7 @@ fn announce(registry: *Proxy) void {
         "zwp_pointer_gestures_v1",
         "wl_shm",
         "xdg_toplevel_icon_manager_v1",
+        "ext_background_effect_manager_v1",
     };
     for (globals, 1..) |name, number| {
         if (std.mem.eql(u8, std.mem.span(name), compositor.lacks)) continue;
@@ -525,6 +551,11 @@ export fn wl_proxy_marshal_array_flags(
     if (std.mem.eql(u8, proxy.name, "xdg_toplevel") and (opcode == move or opcode == resize)) {
         compositor.grab_serial = arguments.?[1].number;
     }
+    const set_whole_screen = 11;
+    if (std.mem.eql(u8, proxy.name, "xdg_toplevel") and opcode == set_whole_screen) {
+        compositor.whole_screen = if (arguments.?[0].pointer == null) .any else .chosen;
+    }
+    hear_blur(proxy, opcode, arguments);
     typist.hear(proxy, opcode, arguments);
     hear_icon(proxy, opcode, arguments);
     const surface_commit = 6;

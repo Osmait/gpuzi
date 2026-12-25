@@ -145,6 +145,7 @@ pub const Surface = struct {
         surface.init_view(area, options.backdrop);
         send(void, surface.object, "setDelegate:", .{surface.view});
         send(void, surface.object, "center", .{});
+        if (options.display) |display| surface.move_to(display);
         _ = surface.tell_geometry();
     }
 
@@ -304,6 +305,8 @@ pub const Surface = struct {
             .size_min => |size| send(void, object, "setContentMinSize:", .{size_of(size)}),
             .size => |size| if (!state.is_full_screen) surface.resize(size),
             .takes_input => |is_on| surface.take_input(is_on),
+            .backdrop => |backdrop| surface.change_backdrop(backdrop),
+            .display => |display| if (!state.is_full_screen) surface.move_to(display),
             // There is no such part of the desktop.
             .layer => {},
             .icon => |icon| {
@@ -341,6 +344,36 @@ pub const Surface = struct {
 
     fn take_input(surface: *Surface, is_on: bool) void {
         send(void, surface.object, "setIgnoresMouseEvents:", .{objc.bool_of(!is_on)});
+    }
+
+    /// To the middle of what is free in it. A window that is larger starts at its top left.
+    fn move_to(surface: *Surface, display: u8) void {
+        const free = MacSurroundings.free_area(display) orelse return;
+        const size = send(objc.Rect, surface.object, "frame", .{}).size;
+        const top = free.origin.y + free.size.height;
+        const beside = @max(0, free.size.width - size.width) / 2;
+        const above = @max(0, free.size.height - size.height) / 2;
+        const corner: objc.Point = .{ .x = free.origin.x + beside, .y = top - above };
+        send(void, surface.object, "setFrameTopLeftPoint:", .{corner});
+    }
+
+    /// The view of the app is the same one, over another or alone.
+    fn change_backdrop(surface: *Surface, backdrop: stdx.Backdrop) void {
+        const before = send(Id, surface.object, "contentView", .{});
+        const area = send(objc.Rect, before, "bounds", .{});
+        if (backdrop == .blurred and before != surface.view) return;
+        if (backdrop == .solid) {
+            const yes = objc.bool_of(true);
+            send(void, surface.layer, "setOpaque:", .{yes});
+            send(void, surface.object, "setOpaque:", .{yes});
+            const usual = send(Id, objc.class("NSColor"), "windowBackgroundColor", .{});
+            send(void, surface.object, "setBackgroundColor:", .{usual});
+        } else surface.show_behind(area, backdrop);
+        if (backdrop != .blurred and before != surface.view) {
+            send(void, surface.object, "setContentView:", .{surface.view});
+        }
+        // A view that changes its place stops to be the one that hears the keys.
+        _ = send(objc.Bool, surface.object, "makeFirstResponder:", .{surface.view});
     }
 
     /// Its corner at the top left stays where it is, as on other desktops. The system counts from

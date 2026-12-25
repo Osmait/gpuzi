@@ -268,7 +268,12 @@ fn open(gpa: std.mem.Allocator, ui: *gpuzi.Ui) !void {
 }
 ```
 
-It is said when the window opens and stays so. `WindowOptions` has the same two fields for the other windows.
+`context.ask_window(.{ .backdrop = .solid })` changes it while the window is open. With `.solid` the
+transparency of the background does not count, so an app says one from the start and only changes this.
+
+`WindowAsked.backdrop` is for the other windows. Their `display`, and `App.Options.display` for the first one,
+say the screen, with the number that `context.display` takes. `.display` is a command too. On Linux the
+desktop places the windows, and the number only counts for one that takes the whole screen.
 
 ## What only a Mac has
 

@@ -226,6 +226,11 @@ pub const WindowCommand = union(enum) {
     /// What the desktop shows for this window in its lists. It is copied. Not every desktop has
     /// one for each window, and a Mac shows it when the window is minimized.
     icon: WindowIcon,
+    /// Whether what is behind is seen through it from now on, where its background is clear.
+    backdrop: Backdrop,
+    /// To this screen, as `Context.display` counts them: in the middle of it. On Linux the desktop
+    /// places the windows, and it only says in which one it takes the whole screen.
+    display: u8,
     minimize,
     maximize: bool,
     full_screen: bool,

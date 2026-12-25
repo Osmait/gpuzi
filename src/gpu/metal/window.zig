@@ -155,6 +155,10 @@ pub const Window = struct {
         window.schedule.resize(size);
     }
 
+    pub fn set_clear(window: *Window, is_clear: bool) void {
+        window.options.is_clear = is_clear;
+    }
+
     /// The layer shows its frames in order, and never one instead of another.
     pub fn can_replace(_: *const Window) bool {
         return false;

@@ -25,6 +25,7 @@ pub const GpuSystem = struct {
         "window_fits_in_its_image",
         "image_room_is_bounded",
         "commands_say_the_frame",
+        "new_images_when_the_kind_changes",
     };
     pub const Event = union(enum) {
         draw: Text,
@@ -36,6 +37,8 @@ pub const GpuSystem = struct {
         reclaim,
         creation_fails,
         swapchain_turns_stale,
+        /// As when what is behind the window has to be seen from now on.
+        kind_changes,
         /// Some call says that the device is gone, and everything it had goes with it.
         device_lost,
         /// The same, while a frame that the compositor was promised was on its way to the GPU.
@@ -62,6 +65,7 @@ pub const GpuSystem = struct {
         retired_while_shown,
         creation_failed,
         stale,
+        other_kind,
         drew_on_larger_image,
         reclaimed,
         recovered,
@@ -130,6 +134,8 @@ pub const GpuSystem = struct {
     /// Which one it is, of all that were created in this run.
     swapchain_ids: [gpu.swapchains_max]u64 = @splat(0),
     created_count: u64 = 0,
+    /// The one that nothing new may be drawn on, though its size is right. They count from one.
+    unwanted: u64 = 0,
     kept: [gpu.frames_in_flight]gpu.KeptCommands = @splat(.{}),
     commands: [gpu.frames_in_flight][gpu.kept_commands_max]?Drawing = @splat(@splat(null)),
     newest: ?u32 = null,
@@ -185,7 +191,8 @@ pub const GpuSystem = struct {
             78...86 => .compositor_releases,
             87...94 => .reclaim,
             95...96 => .creation_fails,
-            97...98 => .swapchain_turns_stale,
+            97 => .swapchain_turns_stale,
+            98 => .kind_changes,
             else => .{ .settle = .random(prng) },
         };
     }
@@ -225,6 +232,13 @@ pub const GpuSystem = struct {
                 system.schedule.swapchain_stale();
                 system.newest = null;
                 system.situations.getPtr(.stale).* += 1;
+            },
+            .kind_changes => {
+                system.schedule.replace();
+                if (system.newest) |newest| {
+                    system.unwanted = system.swapchain_ids[newest];
+                    system.situations.getPtr(.other_kind).* += 1;
+                }
             },
             .settle => |text| {
                 try system.settle();
@@ -274,6 +288,8 @@ pub const GpuSystem = struct {
             },
             .draw => |frame| {
                 try system.check_draw(frame);
+                const drawn_id = system.swapchain_ids[frame.swapchain];
+                if (drawn_id == system.unwanted) return error.DrewOnTheKindOfBefore;
                 const image = system.swapchains[frame.swapchain].?;
                 if (!std.meta.eql(image, system.window)) system.note(.drew_on_larger_image);
                 // The app gave up, so this same frame is still to be drawn.

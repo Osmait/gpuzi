@@ -510,6 +510,8 @@ And what an app with GPUI 0.3.0 can do and one with gpuzi cannot, on Linux and o
   stripes or squares, and an image may be drawn larger, smaller or beside its place without another layout.
 - **Details of a window [W5].** It has its own icon, and it draws less often while nobody writes in it or the
   computer saves power, if the app wants so.
+- **The screen of a window [W6]**, where the system lets an app choose it, and changing whether a window lets
+  the desktop through while it is open (ADR 0128).
 
 ### After 1.0
 
@@ -520,8 +522,6 @@ They have no code because nothing waits for them (ADR 0122):
 - **Colors of P3**, which need another format from the atlas to the screen.
 - **What only a Mac has:** video straight from the GPU, views of AppKit inside of a window, and how hard a
   trackpad is pressed.
-- **Choosing the screen of a normal window**, where the system lets an app do it, and changing whether a
-  window lets the desktop through while it is open.
 
 ## 8. Open source project
 

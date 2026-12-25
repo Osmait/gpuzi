@@ -170,6 +170,8 @@ pub const WindowOptions = struct {
     /// Null for the ones of the app.
     background: ?scene.Color = null,
     backdrop: ?stdx.Backdrop = null,
+    /// As `core.WindowAsked.display` says.
+    display: ?u8 = null,
 };
 
 /// The window is not there, and the app goes on with the others.

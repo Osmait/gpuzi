@@ -510,6 +510,10 @@
             "test.runtime.loop: what moves is drawn less often without the focus, and what a person does is not",
             "test.runtime.loop: the pace is the longest one of those that count now",
         } } },
+        .{ .id = "W6", .verification = .{ .automatic = .{
+            "test.faults.faults: a window is blurred while it is open, and takes the screen that it chose",
+            "simulation.gpu.new_images_when_the_kind_changes",
+        } } },
 
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },

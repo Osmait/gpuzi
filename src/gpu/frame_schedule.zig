@@ -58,6 +58,8 @@ pub const FrameSchedule = struct {
     side_max: ?u32 = null,
     /// The window changed its size once, so it will probably do it again.
     has_resized: bool = false,
+    /// The next frame needs other images, though these have a size that is right.
+    is_replaced: bool = false,
     swapchains: [swapchains_max]Swapchain = @splat(.{}),
     current: ?u32 = null,
     /// The swapchain that each slot is drawing to, until the GPU finishes.
@@ -79,6 +81,11 @@ pub const FrameSchedule = struct {
         schedule.window = window;
     }
 
+    /// The images have to be of another kind. A frame that started may still use the ones of now.
+    pub fn replace(schedule: *FrameSchedule) void {
+        schedule.is_replaced = schedule.current != null;
+    }
+
     /// What to do now to show a new frame. Asking again without doing it gives the same answer.
     pub fn next(schedule: *const FrameSchedule) Step {
         // Before anything else, because the rest talks about things that no longer exist.
@@ -90,7 +97,7 @@ pub const FrameSchedule = struct {
         if (schedule.waiting_count == frames_in_flight) return .wait;
         if (schedule.slots[schedule.slot_next] != null) return .wait;
         if (schedule.current) |index| {
-            if (schedule.fits(schedule.swapchains[index].size)) {
+            if (!schedule.is_replaced and schedule.fits(schedule.swapchains[index].size)) {
                 return .{ .draw = .{ .slot = schedule.slot_next, .swapchain = index } };
             }
         }
@@ -152,6 +159,7 @@ pub const FrameSchedule = struct {
         assert(schedule.swapchains[index].state == .current);
         schedule.swapchains[index].state = .retired;
         schedule.current = null;
+        schedule.is_replaced = false;
     }
 
     pub fn submitted(schedule: *FrameSchedule, frame: Frame) void {

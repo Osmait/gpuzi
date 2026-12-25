@@ -8,8 +8,10 @@ Everything that 0.7.0 had is there with the same name. What an app may notice:
 
 - `Ui.shortcuts` is in the store now. It was never for apps: they have `ui.set_shortcuts` and
   `context.set_shortcuts` ([ADR 0123](adr/0123-shortcuts-that-a-person-writes.md)).
-- `WindowCommand` has `.size`, `.takes_input`, `.layer` and `.icon` too, which a `switch` without `else` has to
-  name ([ADR 0124](adr/0124-windows-of-any-kind.md), [ADR 0127](adr/0127-the-icon-and-the-pace-of-a-window.md)).
+- `WindowCommand` has `.size`, `.takes_input`, `.layer`, `.icon`, `.backdrop` and `.display` too, which a
+  `switch` without `else` has to name ([ADR 0124](adr/0124-windows-of-any-kind.md),
+  [ADR 0127](adr/0127-the-icon-and-the-pace-of-a-window.md),
+  [ADR 0128](adr/0128-the-screen-and-the-backdrop-of-a-window.md)).
 - An app reads BMP, TIFF, ICO, CUR, PBM, PGM, PPM and PAM files too, which were `error.NotAnImage`, and
   `photo.Header.kind` names them ([ADR 0125](adr/0125-more-kinds-of-images.md)).
 - `low.PrimitiveKind` has `.pattern`, which a `switch` without `else` has to name

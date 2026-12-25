@@ -123,6 +123,8 @@ const AppOptions = struct {
     background: scene.Color = .{ .red = 24, .green = 24, .blue = 37 },
     /// Whether the desktop is seen through the windows.
     backdrop: stdx.Backdrop = .solid,
+    /// The screen that the first window opens in, as `WindowAsked.display`.
+    display: ?u8 = null,
     smoothing: stdx.Smoothing = .gray,
     /// What only a Mac has. Elsewhere it changes nothing.
     mac: stdx.MacOptions = .{},
@@ -258,6 +260,7 @@ pub const App = struct {
             .title_bar = options.title_bar,
             .size_min = options.size_min,
             .backdrop = options.backdrop,
+            .display = options.display,
             .mac = options.mac,
             .clipboard = &app.clipboard_memory,
         });
@@ -295,14 +298,9 @@ pub const App = struct {
             .is_clear = options.backdrop != .solid,
             .primitives_max = app.view.primitives_max,
             .glyphs = options.limits.glyphs,
-            .smoothing = app.smoothing_over(options.backdrop),
+            .smoothing = app.smoothing,
             .times_frames = options.on_frame != null,
         });
-    }
-
-    /// Over what is behind a window nobody knows how much of each color shows through.
-    fn smoothing_over(app: *const App, backdrop: stdx.Backdrop) stdx.Smoothing {
-        return if (backdrop == .solid) app.smoothing else .gray;
     }
 
     fn reserve_other(
@@ -414,6 +412,7 @@ pub const App = struct {
             .takes_input = options.takes_input,
             .layer = options.layer,
             .backdrop = backdrop,
+            .display = options.display,
         }) catch |failure| {
             stdx.log.warn("the desktop did not open window {d}: {t}", .{ which, failure });
             return error.OpenFailed;
@@ -426,7 +425,7 @@ pub const App = struct {
             .is_clear = backdrop != .solid,
             .primitives_max = app.view.primitives_max,
             .glyphs = app.other_glyphs,
-            .smoothing = app.smoothing_over(backdrop),
+            .smoothing = app.smoothing,
             .times_frames = app.loop.on_frame != null,
         }, other.glyphs.?) catch |failure| {
             stdx.log.warn("the GPU did not take window {d}: {t}", .{ which, failure });
@@ -452,6 +451,11 @@ pub const App = struct {
     fn control_window(context: *anyopaque, which: WindowIndex, command: stdx.WindowCommand) void {
         const app: *App = @ptrCast(@alignCast(context));
         app.window.control(which, command);
+        if (command != .backdrop) return;
+        const part = &(app.loop.parts[which.index()] orelse return);
+        part.target.set_clear(command.backdrop != .solid);
+        part.needs_frame = true;
+        part.is_urgent = true;
     }
 
     fn set_menus(context: *anyopaque, asked: stdx.AppMenusAsked) void {

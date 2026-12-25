@@ -49,6 +49,11 @@ pub const WindowAsked = struct {
     size_min: stdx.Size = .{ .width = 0, .height = 0 },
     /// Whether it hears the pointer, as `WindowCommand.takes_input`.
     takes_input: bool = true,
+    /// Null for the ones of the app.
+    backdrop: ?stdx.Backdrop = null,
+    /// The screen that it opens in, as `WindowCommand.display`. Null for the one that the desktop
+    /// chooses.
+    display: ?u8 = null,
     linux: Linux = .{},
 
     /// Only there.

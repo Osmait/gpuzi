@@ -107,6 +107,7 @@ pub const MacWindow = struct {
         size_min: Size = .{ .width = 0, .height = 0 },
         takes_input: bool = true,
         backdrop: stdx.Backdrop = .solid,
+        display: ?u8 = null,
         mac: stdx.MacOptions = .{},
     };
 
@@ -121,6 +122,7 @@ pub const MacWindow = struct {
         /// There is none on a Mac.
         layer: ?Layer = null,
         backdrop: stdx.Backdrop = .solid,
+        display: ?u8 = null,
     };
 
     pub const Handles = struct { display: *anyopaque, surface: *anyopaque };
@@ -169,6 +171,7 @@ pub const MacWindow = struct {
             .size_min = options.size_min,
             .takes_input = options.takes_input,
             .backdrop = options.backdrop,
+            .display = options.display,
         });
     }
 

@@ -76,6 +76,10 @@ pub const Window = struct {
         smoothing: stdx.Smoothing = .gray,
         /// Without it, `take_duration_ns` is always null, and nothing is asked of the driver.
         times_frames: bool = false,
+
+        fn has_stripes(options: *const Options) bool {
+            return options.smoothing == .stripes and !options.is_clear;
+        }
     };
 
     /// A frame that has its image and only needs its content.
@@ -97,7 +101,7 @@ pub const Window = struct {
         assert(device.windows_count == 0);
         var glyphs: Glyphs = try .init(allocator, options.glyphs);
         errdefer glyphs.deinit(allocator);
-        glyphs.is_striped = options.smoothing == .stripes;
+        glyphs.is_striped = options.has_stripes();
         const staging = try allocator.alloc(u8, options.glyphs.upload_bytes);
         device.windows_count = 1;
         return .{
@@ -172,7 +176,7 @@ pub const Window = struct {
             .schedule = .init(device.limited(options.size)),
             .glyphs = glyphs,
         };
-        window.glyphs.is_striped = options.smoothing == .stripes;
+        window.glyphs.is_striped = options.has_stripes();
         window.allow_room();
         try window.create_objects();
         device.windows_count += 1;
@@ -281,6 +285,15 @@ pub const Window = struct {
         window.options.size = size;
         // Without a device its limit is unknown. The recovery looks at the size again.
         if (window.device.is_open) window.schedule.resize(window.device.limited(size));
+    }
+
+    /// Whether what is behind is seen, from the next frame on. Letters with stripes are only right
+    /// over something that is known.
+    pub fn set_clear(window: *Window, is_clear: bool) void {
+        if (window.options.is_clear == is_clear) return;
+        window.options.is_clear = is_clear;
+        window.glyphs.is_striped = window.options.has_stripes();
+        window.schedule.replace();
     }
 
     /// Whether a new frame takes the place of the one that waits to be shown (ADR 0032). If not,

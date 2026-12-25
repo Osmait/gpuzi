@@ -101,6 +101,8 @@ pub const WaylandWindow = struct {
         /// Whether it hears the pointer.
         takes_input: bool = true,
         backdrop: stdx.Backdrop = .solid,
+        /// Where it takes the whole screen, if it does. The desktop places the rest.
+        display: ?u8 = null,
         /// Nothing of it is here.
         mac: stdx.MacOptions = .{},
     };
@@ -117,6 +119,7 @@ pub const WaylandWindow = struct {
         takes_input: bool = true,
         layer: ?Layer = null,
         backdrop: stdx.Backdrop = .solid,
+        display: ?u8 = null,
     };
 
     pub const Surface = struct { display: *anyopaque, surface: *anyopaque };
@@ -417,28 +420,12 @@ pub const WaylandWindow = struct {
     /// What the app asks for one of its windows. A bar of the desktop is not one that moves.
     pub fn control(window: *WaylandWindow, which: WindowIndex, command: stdx.WindowCommand) void {
         const surface = if (window.surfaces[which.index()]) |*open_one| open_one else return;
-        if (command == .close) return surface.push(.close_requested);
-        if (command == .take_drop) {
-            if (window.clipboard) |*clipboard| clipboard.drag.accept(which, command.take_drop);
-            return;
-        }
-        if (command == .stay_awake) return surface.stay_awake(command.stay_awake);
-        if (command == .takes_input) {
-            surface.take_input(command.takes_input) catch return;
-            return surface.commit_at_rest();
-        }
-        if (command == .size) return surface.resize(command.size);
-        if (command == .layer) {
-            change_layer(surface.layer_surface orelse return, command.layer);
-            return surface.commit_at_rest();
-        }
-        if (command == .ring_bell) {
-            if (window.bell) |bell| bell.ring(surface.surface);
-            return;
-        }
+        if (surface.control_any(command)) return;
         const toplevel = surface.toplevel orelse return;
         switch (command) {
-            .close, .take_drop, .stay_awake, .ring_bell, .takes_input, .size, .layer => unreachable,
+            // The surface did them.
+            .close, .take_drop, .stay_awake, .ring_bell => unreachable,
+            .takes_input, .size, .layer, .backdrop => unreachable,
             // Only a Mac has them.
             .edited, .system_scheme, .system_buttons, .show_symbols, .tab => {},
             // An app does not know how to come back from there, but the person does.
@@ -463,9 +450,13 @@ pub const WaylandWindow = struct {
                 if (is_on) toplevel.setMaximized() else toplevel.unsetMaximized();
             },
             .full_screen => |is_on| if (is_on)
-                toplevel.setFullscreen(null)
+                toplevel.setFullscreen(surface.chosen_output())
             else
                 toplevel.unsetFullscreen(),
+            .display => |display| {
+                surface.display = display;
+                if (surface.state.is_full_screen) toplevel.setFullscreen(surface.chosen_output());
+            },
             .ask_attention => surface.ask_attention(),
             .move, .pull, .show_menu => {
                 const person = if (window.person) |*person| person else return;
@@ -613,6 +604,8 @@ const WindowSurface = struct {
     is_tiled: bool = false,
     /// What the app asked for last.
     wants_maximized: bool = false,
+    /// The screen that the app asked for, for when the window takes all of it.
+    display: ?u8 = null,
     /// The part of its image that the last frame uses, in pixels.
     part: ?Size = null,
     /// The same for the one before, which is what is seen if the last one gets lost.
@@ -638,6 +631,7 @@ const WindowSurface = struct {
                 surface.scale.?.setListener(*WindowSurface, on_scale, surface);
             }
         }
+        surface.display = options.display;
         if (options.layer) |layer| {
             // What reaches from edge to edge is told by the compositor before anything is drawn.
             surface.size = .{
@@ -648,8 +642,42 @@ const WindowSurface = struct {
         } else {
             try surface.init_toplevel(options);
         }
-        if (options.backdrop == .blurred) try surface.blur_behind();
+        if (options.backdrop == .blurred) try surface.blur_behind(true);
         if (!options.takes_input) try surface.take_input(false);
+    }
+
+    /// What a bar of the desktop does as well as a window. False for the rest.
+    fn control_any(surface: *WindowSurface, command: stdx.WindowCommand) bool {
+        const owner = surface.owner;
+        switch (command) {
+            .close => surface.push(.close_requested),
+            .take_drop => |kind| {
+                if (owner.clipboard) |*clipboard| clipboard.drag.accept(surface.index, kind);
+            },
+            .stay_awake => |is_on| surface.stay_awake(is_on),
+            .takes_input => |is_on| {
+                surface.take_input(is_on) catch return true;
+                surface.commit_at_rest();
+            },
+            .size => |size| surface.resize(size),
+            // It is seen with the next frame, which has other images. Without the blur, clear.
+            .backdrop => |backdrop| surface.blur_behind(backdrop == .blurred) catch {},
+            .layer => |change| {
+                change_layer(surface.layer_surface orelse return true, change);
+                surface.commit_at_rest();
+            },
+            .ring_bell => if (owner.bell) |bell| bell.ring(surface.surface),
+            else => return false,
+        }
+        return true;
+    }
+
+    /// The screen that the app chose. Null for the one that the desktop chooses.
+    fn chosen_output(surface: *const WindowSurface) ?*wl.Output {
+        const display = surface.display orelse return null;
+        if (display >= stdx.displays_max) return null;
+        const slot = &surface.owner.outputs.list[display];
+        return if (slot.*) |*some| some.proxy else null;
     }
 
     /// What was asked for counts from the next commit, and a window at rest has none.
@@ -699,10 +727,17 @@ const WindowSurface = struct {
     }
 
     /// Shown with the first frame. A desktop that cannot blur now does it when it can.
-    fn blur_behind(surface: *WindowSurface) !void {
+    fn blur_behind(surface: *WindowSurface, is_blurred: bool) !void {
+        if (!is_blurred) {
+            if (surface.effect) |effect| effect.setBlurRegion(null);
+            return;
+        }
         const effects = surface.owner.effects orelse return;
         const compositor = surface.owner.compositor orelse return;
-        surface.effect = try effects.getBackgroundEffect(surface.surface);
+        // A surface has one at most.
+        if (surface.effect == null) {
+            surface.effect = try effects.getBackgroundEffect(surface.surface);
+        }
         const region = try compositor.createRegion();
         defer region.destroy();
         // The compositor cuts it to the size of the window, which changes.

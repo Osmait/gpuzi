@@ -601,6 +601,8 @@ pub const Ui = struct {
                     .title_bar = asked.title_bar,
                     .size_min = asked.size_min,
                     .takes_input = asked.takes_input,
+                    .backdrop = asked.backdrop,
+                    .display = asked.display,
                     .layer = asked.linux.layer,
                 };
                 opener.open(opener.context, window, options) catch |failure| {

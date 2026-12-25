@@ -149,3 +149,43 @@ test "mac only: what was looked for is in a board of its own" {
     try expect(access.read(.clipboard));
     try std.testing.expectEqualStrings("copied", case.queue.pop().?.event.clipboard.result.text);
 }
+
+test "mac only: what is behind a window is seen while it is open, and then it is not" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    const surface = case.surface();
+    const object = surface.object;
+    for ([_]stdx.Backdrop{ .blurred, .blurred, .clear, .solid, .blurred, .solid }) |backdrop| {
+        case.window.control(.main, .{ .backdrop = backdrop });
+        const is_solid = backdrop == .solid;
+        try expect_equal(is_solid, objc.is_yes(send(objc.Bool, object, "isOpaque", .{})));
+        try expect_equal(is_solid, objc.is_yes(send(objc.Bool, surface.layer, "isOpaque", .{})));
+        // Only what blurs has the view of the app inside of another one.
+        const outer = send(Id, object, "contentView", .{});
+        try expect_equal(backdrop != .blurred, outer == surface.view);
+        try expect_equal(object, send(Id, surface.view, "window", .{}));
+        try expect_equal(surface.view, send(Id, object, "firstResponder", .{}));
+        const size = send(objc.Rect, surface.view, "bounds", .{}).size;
+        try expect_equal(objc.Size{ .width = 300, .height = 200 }, size);
+    }
+}
+
+test "mac only: a window goes to the middle of the screen that the app says" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    const object = case.surface().object;
+    const free = @import("surroundings.zig").MacSurroundings.free_area(0) orelse {
+        return error.NoScreenToTryOn;
+    };
+    case.window.control(.main, .{ .display = 0 });
+    const frame = send(objc.Rect, object, "frame", .{});
+    const beside = frame.origin.x + frame.size.width / 2 - free.origin.x - free.size.width / 2;
+    const above = frame.origin.y + frame.size.height / 2 - free.origin.y - free.size.height / 2;
+    // The system puts it on whole points.
+    try expect(@abs(beside) <= 1 and @abs(above) <= 1);
+    // With no such screen it stays.
+    case.window.control(.main, .{ .display = stdx.displays_max - 1 });
+    try expect_equal(frame, send(objc.Rect, object, "frame", .{}));
+}

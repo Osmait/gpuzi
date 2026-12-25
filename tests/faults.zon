@@ -74,6 +74,15 @@
         .failure = "error: TooManyFramesWaiting",
     },
     .{
+        .name = "images_of_the_kind_before",
+        .layer = "gpu",
+        .file = "frame_schedule.zig",
+        .find = "if (!schedule.is_replaced and schedule.fits(",
+        .replace = "if (schedule.fits(",
+        .system = "gpu",
+        .failure = "error: DrewOnTheKindOfBefore",
+    },
+    .{
         .name = "swapchain_destroyed_while_drawing",
         .layer = "gpu",
         .file = "frame_schedule.zig",

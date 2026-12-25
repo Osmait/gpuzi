@@ -173,6 +173,8 @@ gpuzi.WindowAsked: struct
   title_bar: TitleBarBy
   size_min: Size
   takes_input: bool
+  backdrop: ?Backdrop
+  display: ?u8
   linux: WindowAsked.Linux
 
 gpuzi.WindowCommand: union
@@ -182,6 +184,8 @@ gpuzi.WindowCommand: union
   takes_input: bool
   layer: linux.Layer
   icon: WindowIcon
+  backdrop: Backdrop
+  display: u8
   minimize: void
   maximize: bool
   full_screen: bool
@@ -1717,6 +1721,7 @@ gpuzi.low.WindowOptions: struct
   layer: ?linux.Layer
   background: ?Color
   backdrop: ?Backdrop
+  display: ?u8
 
 gpuzi.low.Float: struct
   box: low.FloatBox
@@ -1887,6 +1892,7 @@ gpuzi.App.Options: struct
   takes_input: bool
   background: Color
   backdrop: Backdrop
+  display: ?u8
   smoothing: Smoothing
   mac: MacOptions
   limits: App.Limits

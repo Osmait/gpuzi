@@ -1765,3 +1765,46 @@ test "faults: a window has an icon of its own, and then the one of the app again
     }
     try expect_clean();
 }
+
+test "faults: a window is blurred while it is open, and takes the screen that it chose" {
+    start_again();
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "slides",
+        .app_id = "dev.gpuzi.slides",
+        .size = .{ .width = 90, .height = 90 },
+    });
+    {
+        defer window.deinit();
+        const compositor = &fake_wayland.compositor;
+        try std.testing.expectEqual(null, compositor.is_blurred);
+        // The second time it has one already.
+        for ([_]stdx.Backdrop{ .blurred, .clear, .blurred, .solid }) |backdrop| {
+            window.control(.main, .{ .backdrop = backdrop });
+            try std.testing.expectEqual(backdrop == .blurred, compositor.is_blurred);
+        }
+
+        window.control(.main, .{ .full_screen = true });
+        try std.testing.expectEqual(.any, compositor.whole_screen);
+        // It only counts once the window takes all of a screen.
+        window.control(.main, .{ .full_screen = false });
+        compositor.whole_screen = .never;
+        window.control(.main, .{ .display = 0 });
+        try std.testing.expectEqual(.never, compositor.whole_screen);
+        window.control(.main, .{ .full_screen = true });
+        try std.testing.expectEqual(.chosen, compositor.whole_screen);
+        // One that is not there, and one that nobody could have.
+        for ([_]u8{ stdx.displays_max - 1, 255 }) |display| {
+            window.control(.main, .{ .display = display });
+            window.control(.main, .{ .full_screen = true });
+            try std.testing.expectEqual(.any, compositor.whole_screen);
+        }
+        fake_wayland.say_whole_screen(500, 400);
+        window.control(.main, .{ .display = 0 });
+        try std.testing.expectEqual(.chosen, compositor.whole_screen);
+    }
+    try expect_clean();
+}
