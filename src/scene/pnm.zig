@@ -108,7 +108,7 @@ const Words = struct {
         }
     }
 
-    fn next(words: *Words) Error![]const u8 {
+    fn next(words: *Words) error{Damaged}![]const u8 {
         words.skip();
         const start = words.at;
         while (words.at < words.bytes.len) : (words.at += 1) {
@@ -119,7 +119,7 @@ const Words = struct {
         return words.bytes[start..words.at];
     }
 
-    fn number(words: *Words) Error!u32 {
+    fn number(words: *Words) error{Damaged}!u32 {
         const word = try words.next();
         var value: u32 = 0;
         for (word) |byte| {
@@ -130,7 +130,7 @@ const Words = struct {
     }
 
     /// One digit, which may touch the next one.
-    fn bit(words: *Words) Error!u32 {
+    fn bit(words: *Words) error{Damaged}!u32 {
         words.skip();
         if (words.at == words.bytes.len) return error.Damaged;
         defer words.at += 1;
@@ -167,29 +167,57 @@ pub fn decode(header: *const Header, target: *const photo_target.Target) Error!v
             &.{}
         else
             header.data[y * row_size(header) ..][0..row_size(header)];
-        var piece: [64][4]u8 = undefined;
-        var x: u32 = 0;
-        while (x < header.width) {
-            const count = @min(piece.len, header.width - x);
-            for (piece[0..count], x..) |*pixel, column| {
-                var values: [4]u8 = undefined;
-                for (values[0..header.count], 0..) |*value, index| {
-                    const said = if (header.written != .as_text)
-                        sample_at(header, line, column * header.count + index)
-                    else if (header.is_inverted) try words.bit() else try words.number();
-                    value.* = samples.scaled(said, header.most);
-                    if (header.is_inverted) value.* = 255 - value.*;
-                }
-                pixel.* = switch (header.count) {
-                    1, 2 => .{ values[0], values[0], values[0], 255 },
-                    else => .{ values[0], values[1], values[2], 255 },
-                };
-                if (header.count % 2 == 0) pixel[3] = values[header.count - 1];
-            }
-            target.put(x, @intCast(y), std.mem.sliceAsBytes(piece[0..count]));
-            x += count;
+        try target.put_line(0, @intCast(y), header.width, &Line{
+            .header = header,
+            .bytes = line,
+            .words = &words,
+        });
+    }
+}
+
+const Line = struct {
+    header: *const Header,
+    bytes: []const u8,
+    /// Where the next number of a file of text is.
+    words: *Words,
+
+    pub fn fill(line: *const Line, start: usize, piece: [][4]u8) error{Damaged}!void {
+        if (fill_usual(line.header, line.bytes, start, piece)) return;
+        for (piece, start..) |*pixel, x| {
+            pixel.* = try pixel_of(line.header, line.bytes, x, line.words);
         }
     }
+};
+
+/// When its numbers are bytes, and the most is what a byte can say, as in nearly every file. False
+/// for any other, and then nothing was done.
+fn fill_usual(header: *const Header, line: []const u8, start: usize, piece: [][4]u8) bool {
+    if (header.written != .as_bytes or header.most != 255) return false;
+    const each = header.count;
+    const bytes = line[start * each ..];
+    samples.put_colors(piece, bytes, each, each < 3);
+    if (each % 2 == 0) {
+        for (piece, 0..) |*pixel, index| pixel[3] = bytes[index * each + each - 1];
+    }
+    return true;
+}
+
+/// The numbers of a file of text come from `words`, one after the other.
+fn pixel_of(header: *const Header, line: []const u8, x: usize, words: *Words) error{Damaged}![4]u8 {
+    var values: [4]u8 = undefined;
+    for (values[0..header.count], 0..) |*value, index| {
+        const said = if (header.written != .as_text)
+            sample_at(header, line, x * header.count + index)
+        else if (header.is_inverted) try words.bit() else try words.number();
+        value.* = samples.scaled(said, header.most);
+        if (header.is_inverted) value.* = 255 - value.*;
+    }
+    var pixel: [4]u8 = switch (header.count) {
+        1, 2 => .{ values[0], values[0], values[0], 255 },
+        else => .{ values[0], values[1], values[2], 255 },
+    };
+    if (header.count % 2 == 0) pixel[3] = values[header.count - 1];
+    return pixel;
 }
 
 fn sample_at(header: *const Header, line: []const u8, index: usize) u32 {
@@ -211,4 +239,30 @@ test "pnm: words with notes between them, digits that touch, and a pixel that lo
     try std.testing.expectError(error.Damaged, read_header("P5\n2 2\n255\n\n \t"));
     try std.testing.expectError(error.Damaged, read_header("P5 2 2 0 1234"));
     try std.testing.expect(!is_likely("P8 2 2") and !is_likely("P6x"));
+}
+
+test "pnm: a row of the usual kind is what each of its pixels is" {
+    var prng: stdx.Prng = .init(244);
+    var line: [4 * 100]u8 = undefined;
+    for (&line) |*byte| byte.* = @truncate(prng.next());
+    for (1..5) |count| {
+        var header: Header = .{
+            .width = 90,
+            .height = 1,
+            .count = @intCast(count),
+            .most = 255,
+            .written = .as_bytes,
+            .is_inverted = false,
+            .data = &line,
+        };
+        var piece: [64][4]u8 = undefined;
+        for ([_]usize{ 0, 9 }) |start| {
+            try std.testing.expect(fill_usual(&header, &line, start, &piece));
+            for (piece, start..) |found, x| {
+                try std.testing.expectEqual(try pixel_of(&header, &line, x, undefined), found);
+            }
+        }
+        header.most = 254;
+        try std.testing.expect(!fill_usual(&header, &line, 0, &piece));
+    }
 }

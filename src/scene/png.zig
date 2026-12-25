@@ -10,6 +10,8 @@ const assert = stdx.assert;
 const zlib = stdx.zlib;
 
 const signature = "\x89PNG\r\n\x1a\n";
+/// Of the data of the first chunk.
+const header_size = 13;
 
 /// Of every kind of picture that is read or written. The other files take it from here, so that
 /// what was read from any of them can be copied as a PNG.
@@ -101,12 +103,19 @@ pub fn is_likely(bytes: []const u8) bool {
 
 pub fn read_header(bytes: []const u8) Error!Header {
     if (!is_likely(bytes)) return error.NotPng;
-    if (bytes.len < signature.len + 8 + 13 + 4) return error.Damaged;
     var chunks: Chunks = .{ .bytes = bytes, .at = signature.len };
+    return read_first(&chunks);
+}
+
+fn read_first(chunks: *Chunks) Error!Header {
+    // Before it is added up: an icon may name thousands of pictures, and all of them may be the
+    // same place of the file, with a first chunk that is as long as the rest.
+    const rest = chunks.bytes[chunks.at..];
+    if (rest.len < 4) return error.Damaged;
+    if (std.mem.readInt(u32, rest[0..4], .big) != header_size) return error.Damaged;
     const first = try chunks.next() orelse return error.Damaged;
     if (!std.mem.eql(u8, &first.name, "IHDR")) return error.Damaged;
-    if (first.data.len != 13) return error.Damaged;
-    const data = first.data;
+    const data = first.data[0..header_size];
     const header: Header = .{
         .width = std.mem.readInt(u32, data[0..4], .big),
         .height = std.mem.readInt(u32, data[4..8], .big),
@@ -364,7 +373,7 @@ pub fn encode_for(
     }
     const file = room[used..];
     file[0..signature.len].* = signature.*;
-    var header: [13]u8 = undefined;
+    var header: [header_size]u8 = undefined;
     std.mem.writeInt(u32, header[0..4], width, .big);
     std.mem.writeInt(u32, header[4..8], height, .big);
     // Of 8 bits, with alpha, and the only way of the rest.
@@ -393,7 +402,7 @@ fn put_chunk(room: []u8, name: *const [4]u8, data: []const u8) usize {
 fn end_chunk(room: []u8, name: *const [4]u8, size: usize) usize {
     std.mem.writeInt(u32, room[0..4], @intCast(size), .big);
     room[4..8].* = name.*;
-    const sum = std.hash.Crc32.hash(room[4..][0 .. size + 4]);
+    const sum = sum_of(room[4..][0 .. size + 4]);
     std.mem.writeInt(u32, room[size + 8 ..][0..4], sum, .big);
     return size + 12;
 }
@@ -445,11 +454,49 @@ fn premultiply_run(pixels: []u8) void {
     }
 }
 
+/// How many bytes are added up at once.
+const sum_step = 8;
+
+/// `sum_tables[n]` is what each byte does to the sum when `n` more of them come after it.
+const sum_tables: [sum_step][256]u32 = tables: {
+    @setEvalBranchQuota(20_000);
+    var tables: [sum_step][256]u32 = undefined;
+    for (&tables[0], 0..) |*result, byte| {
+        var sum: u32 = byte;
+        for (0..8) |_| sum = sum >> 1 ^ (if (sum & 1 == 1) 0xedb8_8320 else 0);
+        result.* = sum;
+    }
+    for (1..sum_step) |more| for (&tables[more], tables[more - 1]) |*result, sum| {
+        result.* = sum >> 8 ^ tables[0][sum & 255];
+    };
+    break :tables tables;
+};
+
+/// Of a chunk. It is `std.hash.Crc32`, which takes one byte at a time, and all of the file goes
+/// through it.
+fn sum_of(bytes: []const u8) u32 {
+    var sum: u32 = 0xffff_ffff;
+    var rest = bytes;
+    while (rest.len >= sum_step) : (rest = rest[sum_step..]) {
+        // Only the first four bytes meet what there was.
+        var step = rest[0..sum_step].*;
+        for (step[0..4], std.mem.toBytes(std.mem.nativeToLittle(u32, sum))) |*byte, was| {
+            byte.* ^= was;
+        }
+        sum = 0;
+        inline for (step, 0..) |byte, index| sum ^= sum_tables[sum_step - 1 - index][byte];
+    }
+    for (rest) |byte| sum = sum >> 8 ^ sum_tables[0][(sum ^ byte) & 255];
+    return ~sum;
+}
+
 const Chunk = struct { name: [4]u8, data: []const u8 };
 
 const Chunks = struct {
     bytes: []const u8,
     at: u64,
+    /// How many bytes were added up. Only the tests look at it.
+    summed: u64 = 0,
 
     fn next(chunks: *Chunks) Error!?Chunk {
         if (chunks.at == chunks.bytes.len) return null;
@@ -459,7 +506,8 @@ const Chunks = struct {
         if (size > rest.len - 12) return error.Damaged;
         const checked = rest[4..][0 .. 4 + size];
         const sum = std.mem.readInt(u32, rest[8 + size ..][0..4], .big);
-        if (std.hash.Crc32.hash(checked) != sum) return error.Damaged;
+        chunks.summed += checked.len;
+        if (sum_of(checked) != sum) return error.Damaged;
         chunks.at += 12 + size;
         return .{ .name = checked[0..4].*, .data = checked[4..] };
     }
@@ -686,6 +734,39 @@ test "png: what is not a png, or is too large, says so" {
     bytes[24..29].* = .{ 8, 6, 0, 0, 0 };
     std.mem.writeInt(u32, bytes[29..33], std.hash.Crc32.hash(bytes[12..29]), .big);
     try std.testing.expectError(error.TooLarge, read_header(&bytes));
+}
+
+test "png: the sum of a chunk is the one of the library, for every length and start" {
+    var prng: stdx.Prng = .init(277);
+    var bytes: [600]u8 = undefined;
+    for (&bytes) |*byte| byte.* = @truncate(prng.next());
+    for (0..100) |length| for (0..9) |start| {
+        const some = bytes[start..][0..length];
+        try std.testing.expectEqual(std.hash.Crc32.hash(some), sum_of(some));
+    };
+    try std.testing.expectEqual(std.hash.Crc32.hash(&bytes), sum_of(&bytes));
+    try std.testing.expectEqual(0xcbf4_3926, sum_of("123456789"));
+}
+
+test "png: a first chunk that is longer than a header is refused without adding it up" {
+    var room: [signature.len + 12 + 4_000]u8 = @splat(0);
+    room[0..signature.len].* = signature.*;
+    // One pixel of a gray of 8 bits, and whatever comes after it.
+    room[signature.len + 8 ..][0..9].* = .{ 0, 0, 0, 1, 0, 0, 0, 1, 8 };
+    for ([_]u32{ 13, 14, 4_000, 12 }) |size| {
+        // Its sum is right.
+        const used = signature.len + end_chunk(room[signature.len..], "IHDR", size);
+        var chunks: Chunks = .{ .bytes = room[0..used], .at = signature.len };
+        const result = read_first(&chunks);
+        if (size == 13) {
+            try std.testing.expectEqual(1, (try result).width);
+            try std.testing.expectEqual(4 + 13, chunks.summed);
+        } else {
+            try std.testing.expect(result == error.Damaged);
+            try std.testing.expectEqual(0, chunks.summed);
+        }
+    }
+    try std.testing.expectError(error.Damaged, read_header(room[0 .. signature.len + 3]));
 }
 
 /// As the format says it: byte by byte.

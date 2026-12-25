@@ -599,11 +599,12 @@ const Decoder = struct {
                 const plane, const at, const stride, const side = each;
                 // Across first, and then down.
                 for ([_][2]u32{ .{ 1, stride }, .{ stride, 1 } }, [_]usize{ x, y }) |ways, from| {
-                    if (from > 0) edge.outer(plane, at, ways, side, decoder.is_simple);
+                    var spot: Edge.Spot = .{ .plane = plane, .at = at, .ways = ways };
+                    if (from > 0) edge.smooth(true, spot, side, decoder.is_simple);
                     if (!square.has_inner_edges) continue;
-                    var inner: u32 = 4;
-                    while (inner < side) : (inner += 4) {
-                        edge.inner(plane, at + inner * ways[0], ways, side, decoder.is_simple);
+                    for (1..side / 4) |_| {
+                        spot.at += 4 * ways[0];
+                        edge.smooth(false, spot, side, decoder.is_simple);
                     }
                 }
             }
@@ -897,12 +898,12 @@ fn turned(rows: [4]@Vector(4, i32)) [4]@Vector(4, i32) {
 /// How different two pixels may be for the edge between them to be one of the format, and not one
 /// of the picture.
 const Edge = struct {
-    outer_limit: i32,
-    inner_limit: i32,
+    outer_limit: u8,
+    inner_limit: u8,
     /// Between one pixel and the next on each side.
-    flat_limit: i32,
+    flat_limit: u8,
     /// With more than this only the two closest pixels are changed.
-    sharp_limit: i32,
+    sharp_limit: u8,
 
     fn of(level: u32, sharpness: u32) Edge {
         var flat = level;
@@ -919,58 +920,193 @@ const Edge = struct {
         };
     }
 
-    /// `ways` are the steps over the edge and along it.
-    fn outer(
-        edge: Edge,
+    const Spot = struct {
         plane: []u8,
         at: u64,
+        /// The steps over the edge and along it.
         ways: [2]u32,
-        side: u32,
-        is_simple: bool,
-    ) void {
-        for (0..side) |index| {
-            var line: Line = .read(plane, at + index * ways[1], ways[0], is_simple);
-            if (!line.is_soft(edge.outer_limit)) continue;
-            if (is_simple) {
-                _ = line.change_two(true);
-            } else {
-                if (!line.is_flat(edge.flat_limit)) continue;
-                if (line.is_sharp(edge.sharp_limit)) {
-                    _ = line.change_two(true);
-                } else line.change_six();
-            }
-            line.write(plane, at + index * ways[1], ways[0], is_simple);
+    };
+
+    /// Between two squares, or else between two blocks of one. `side` is how long the edge is.
+    fn smooth(edge: Edge, comptime is_outer: bool, spot: Spot, side: u32, is_simple: bool) void {
+        switch (side) {
+            inline 8, 16 => |count| edge.smooth_all(is_outer, count, spot, is_simple),
+            else => unreachable,
         }
     }
 
-    fn inner(
+    fn smooth_all(
         edge: Edge,
-        plane: []u8,
-        at: u64,
-        ways: [2]u32,
-        side: u32,
+        comptime is_outer: bool,
+        comptime side: u32,
+        spot: Spot,
         is_simple: bool,
     ) void {
-        for (0..side) |index| {
-            var line: Line = .read(plane, at + index * ways[1], ways[0], is_simple);
-            if (!line.is_soft(edge.inner_limit)) continue;
-            if (is_simple) {
-                _ = line.change_two(true);
-            } else {
-                if (!line.is_flat(edge.flat_limit)) continue;
-                const is_sharp = line.is_sharp(edge.sharp_limit);
-                const change = line.change_two(is_sharp);
-                if (!is_sharp) {
-                    const half = (change + 1) >> 1;
-                    line.move(2, 5, half);
-                }
-            }
-            line.write(plane, at + index * ways[1], ways[0], is_simple);
-        }
+        const All = Lines(side);
+        var lines: All = .read(spot);
+        var changes = lines.are_soft(if (is_outer) edge.outer_limit else edge.inner_limit);
+        if (!is_simple) changes = changes & lines.are_flat(edge.flat_limit);
+        if (!@reduce(.Or, changes)) return;
+        const all: All.Mask = @splat(true);
+        const sharp = if (is_simple) all else lines.are_sharp(edge.sharp_limit);
+        if (is_outer) lines.smooth_outer(changes, sharp) else lines.smooth_inner(changes, sharp);
+        lines.write(spot);
     }
 };
 
-/// Four pixels before an edge and four after it.
+/// All the lines of pixels over an edge that is `side` of them long, at once. Each line has four
+/// pixels before the edge and four after it, and `pixels` has the first one of every line, then the
+/// second one of every line, and so on.
+///
+/// The format counts with bytes that have a sign, and what does not fit in them stays at the most
+/// that they can say. Here that is what the sums with a `|` do.
+fn Lines(comptime side: u32) type {
+    return struct {
+        const All = @This();
+        const Bytes = @Vector(side, u8);
+        const Signed = @Vector(side, i8);
+        const Wide = @Vector(side, i16);
+        const Mask = @Vector(side, bool);
+        const Eight = @Vector(8, u8);
+
+        pixels: [8]Bytes,
+
+        fn read(spot: Edge.Spot) All {
+            const start = spot.at - 4 * spot.ways[0];
+            var lines: All = undefined;
+            if (spot.ways[1] == 1) {
+                for (&lines.pixels, 0..) |*row, index| {
+                    row.* = spot.plane[start + index * spot.ways[0] ..][0..side].*;
+                }
+                return lines;
+            }
+            var columns: [8][side]u8 = undefined;
+            for (0..side / 8) |part| {
+                var rows: [8]Eight = undefined;
+                for (&rows, part * 8..) |*row, index| {
+                    row.* = spot.plane[start + index * spot.ways[1] ..][0..8].*;
+                }
+                for (&columns, turned_bytes(rows)) |*column, row| column[part * 8 ..][0..8].* = row;
+            }
+            for (&lines.pixels, columns) |*row, column| row.* = column;
+            return lines;
+        }
+
+        fn write(lines: *const All, spot: Edge.Spot) void {
+            const start = spot.at - 4 * spot.ways[0];
+            if (spot.ways[1] == 1) {
+                // The first one and the last one never change.
+                for (lines.pixels[1..7], 1..) |row, index| {
+                    spot.plane[start + index * spot.ways[0] ..][0..side].* = row;
+                }
+                return;
+            }
+            var columns: [8][side]u8 = undefined;
+            for (&columns, lines.pixels) |*column, row| column.* = row;
+            for (0..side / 8) |part| {
+                var rows: [8]Eight = undefined;
+                for (&rows, columns) |*row, column| row.* = column[part * 8 ..][0..8].*;
+                for (turned_bytes(rows), part * 8..) |row, index| {
+                    spot.plane[start + index * spot.ways[1] ..][0..8].* = row;
+                }
+            }
+        }
+
+        fn apart(lines: *const All, a: usize, b: usize) Bytes {
+            return @max(lines.pixels[a], lines.pixels[b]) - @min(lines.pixels[a], lines.pixels[b]);
+        }
+
+        fn are_soft(lines: *const All, limit: u8) Mask {
+            const near = lines.apart(3, 4);
+            const far = lines.apart(2, 5) >> @splat(1);
+            // No limit is as large as the most of a byte.
+            return near +| near +| far <= @as(Bytes, @splat(limit));
+        }
+
+        fn are_flat(lines: *const All, limit: u8) Mask {
+            var most: Bytes = @splat(0);
+            for ([_]usize{ 0, 1, 2, 4, 5, 6 }) |index| {
+                most = @max(most, lines.apart(index, index + 1));
+            }
+            return most <= @as(Bytes, @splat(limit));
+        }
+
+        fn are_sharp(lines: *const All, limit: u8) Mask {
+            return @max(lines.apart(2, 3), lines.apart(5, 4)) > @as(Bytes, @splat(limit));
+        }
+
+        /// As numbers from -128 on.
+        fn signed(lines: *const All, index: usize) Signed {
+            return @bitCast(lines.pixels[index] ^ @as(Bytes, @splat(128)));
+        }
+
+        /// The same amount is more for the ones before the edge and less for the ones after it.
+        fn move(lines: *All, before: usize, after: usize, amounts: [2]Signed) void {
+            const middle: Bytes = @splat(128);
+            const more = lines.signed(before) +| amounts[0];
+            const less = lines.signed(after) -| amounts[1];
+            lines.pixels[before] = @as(Bytes, @bitCast(more)) ^ middle;
+            lines.pixels[after] = @as(Bytes, @bitCast(less)) ^ middle;
+        }
+
+        fn only(mask: Mask, values: Signed) Signed {
+            return @select(i8, mask, values, @as(Signed, @splat(0)));
+        }
+
+        /// How far the two closest pixels of each line are, three times, and what the ones beside
+        /// them are apart.
+        fn sum_of(lines: *const All, far: Signed) Signed {
+            const near = lines.signed(4) -| lines.signed(3);
+            return far +| near +| near +| near;
+        }
+
+        /// For the pixels before the edge and after it. They add up to the change of both.
+        fn halves_of(sum: Signed) [2]Signed {
+            const less = sum +| @as(Signed, @splat(3));
+            const more = sum +| @as(Signed, @splat(4));
+            return .{ less >> @splat(3), more >> @splat(3) };
+        }
+
+        fn smooth_outer(lines: *All, changes: Mask, sharp: Mask) void {
+            const sum = lines.sum_of(lines.signed(2) -| lines.signed(5));
+            const halves = halves_of(only(changes & sharp, sum));
+            const wide: Wide = only(changes & ~sharp, sum);
+            lines.move(3, 4, halves);
+            for ([_]i16{ 27, 18, 9 }, 0..) |weight, index| {
+                const amounts = wide * @as(Wide, @splat(weight)) + @as(Wide, @splat(63));
+                const amount: Signed = @intCast(amounts >> @splat(7));
+                lines.move(3 - index, 4 + index, .{ amount, amount });
+            }
+        }
+
+        fn smooth_inner(lines: *All, changes: Mask, sharp: Mask) void {
+            const far = only(sharp, lines.signed(2) -| lines.signed(5));
+            const halves = halves_of(only(changes, lines.sum_of(far)));
+            lines.move(3, 4, halves);
+            const rounded = halves[1] + @as(Signed, @splat(1));
+            const amount = only(~sharp, rounded >> @splat(1));
+            lines.move(2, 5, .{ amount, amount });
+        }
+    };
+}
+
+/// Rows become columns, by mixing each one with the one that is four further, three times.
+fn turned_bytes(rows: [8]@Vector(8, u8)) [8]@Vector(8, u8) {
+    const low = @Vector(8, i32){ 0, -1, 1, -2, 2, -3, 3, -4 };
+    const high = @Vector(8, i32){ 4, -5, 5, -6, 6, -7, 7, -8 };
+    var result = rows;
+    inline for (0..3) |_| {
+        const before = result;
+        inline for (0..4) |index| {
+            result[2 * index] = @shuffle(u8, before[index], before[index + 4], low);
+            result[2 * index + 1] = @shuffle(u8, before[index], before[index + 4], high);
+        }
+    }
+    return result;
+}
+
+/// Four pixels before an edge and four after it, one by one as the format says it. Only the tests
+/// use it.
 const Line = struct {
     pixels: [8]i32,
 
@@ -1041,3 +1177,61 @@ const Line = struct {
         return std.math.clamp(value, 0, 255);
     }
 };
+
+fn smooth_by_line(edge: Edge, is_outer: bool, spot: Edge.Spot, side: u32, is_simple: bool) u32 {
+    var kinds: u32 = 0;
+    for (0..side) |index| {
+        const at = spot.at + index * spot.ways[1];
+        var line: Line = .read(spot.plane, at, spot.ways[0], is_simple);
+        if (!line.is_soft(if (is_outer) edge.outer_limit else edge.inner_limit)) continue;
+        if (!is_simple and !line.is_flat(edge.flat_limit)) continue;
+        const is_sharp = is_simple or line.is_sharp(edge.sharp_limit);
+        kinds |= if (is_sharp) 1 else 2;
+        if (is_outer) {
+            if (is_sharp) _ = line.change_two(true) else line.change_six();
+        } else {
+            const change = line.change_two(is_sharp);
+            if (!is_sharp) line.move(2, 5, (change + 1) >> 1);
+        }
+        line.write(spot.plane, at, spot.ways[0], is_simple);
+    }
+    return kinds;
+}
+
+test "webp_lossy: an edge that is made smooth at once is what each of its lines is" {
+    const stride = 40;
+    var prng: stdx.Prng = .init(275);
+    // Of the changes of the two kinds, how many edges had both, for each case.
+    var both_count: [2][2]u32 = @splat(@splat(0));
+    for (0..20_000) |round| {
+        // From nearly flat to anything, around some gray, so that some are at the ends of a byte.
+        const middle: i32 = @intCast(prng.below(256));
+        const apart: i32 = @as(i32, 1) << @intCast(prng.below(8));
+        var plane: [stride * stride]u8 = undefined;
+        for (&plane) |*pixel| {
+            const more = @as(i32, @intCast(prng.below(@intCast(2 * apart + 1)))) - apart;
+            pixel.* = @intCast(std.math.clamp(middle + more, 0, 255));
+        }
+        var expected = plane;
+        const edge: Edge = .of(prng.between(1, 63), prng.below(8));
+        const is_outer = round % 2 == 0;
+        const is_simple = round % 8 >= 6;
+        const side: u32 = if (prng.chance(50)) 8 else 16;
+        const ways: [2]u32 = if (prng.chance(50)) .{ 1, stride } else .{ stride, 1 };
+        const at = prng.between(4, 20) * stride + prng.between(4, 20);
+        const kinds = smooth_by_line(
+            edge,
+            is_outer,
+            .{ .plane = &expected, .at = at, .ways = ways },
+            side,
+            is_simple,
+        );
+        const spot: Edge.Spot = .{ .plane = &plane, .at = at, .ways = ways };
+        if (is_outer) {
+            edge.smooth(true, spot, side, is_simple);
+        } else edge.smooth(false, spot, side, is_simple);
+        both_count[@intFromBool(is_outer)][side / 16] += @intFromBool(kinds == 3);
+        try std.testing.expectEqualSlices(u8, &expected, &plane);
+    }
+    for (both_count) |counts| for (counts) |count| try std.testing.expect(count > 100);
+}

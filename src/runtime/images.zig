@@ -27,6 +27,10 @@ const piece_side_max = 128;
 /// A file of an SVG says its shapes in fewer bytes than what is kept of them. The rest is what
 /// programs write of themselves.
 const svg_size_factor = 16;
+/// A quarter more than what may be used is reserved for the pixels, and for the copies. Without it,
+/// a store that is full of photos of many sizes has the room of the next one in pieces, and all of
+/// them move every two or three photos.
+const spare_share = 4;
 
 /// Of an image, in the pixels of the screen.
 pub const Part = text.PicturePart;
@@ -69,6 +73,8 @@ pub const Images = struct {
     /// Of every image, with their colors multiplied by their alpha.
     pixels: []u8,
     pixels_room: Room,
+    /// How much of `pixels` may be taken. The rest is only there so that a hole is found.
+    pixels_max: u32,
     /// Of the large ones, at a part of their size, for their thumbnails.
     copies: []u8,
     copies_room: Room,
@@ -100,17 +106,22 @@ pub const Images = struct {
     pub const Limits = struct {
         count_max: u32 = 0,
         /// Of all of them, four bytes for each pixel. An SVG takes none. A fourteenth more is
-        /// reserved for copies of the large ones, from which their thumbnails are made.
+        /// reserved for copies of the large ones, from which their thumbnails are made. And a
+        /// quarter more of both, so that the others hardly ever have to move when one is loaded.
+        /// Images of one size never write in it, so then it takes addresses and no memory. With
+        /// many sizes all of it may be used.
         pixels_bytes_max: u32 = 0,
         /// Of the largest PNG file, and of the largest file of one that moves. An SVG may also be
         /// larger, up to 16 times `drawings_bytes_max`.
         file_bytes_max: u32 = 0,
-        /// The longest side that is kept of a photo of a JPEG or a WebP file, in pixels. A larger
-        /// one is kept at a half, a quarter or an eighth of its size, so as not to give it more
-        /// memory than it can show.
+        /// The longest side that is kept of a photo, in pixels: of a JPEG, WebP, BMP, TIFF, ICO or
+        /// PNM file. A larger one is kept at a half, a quarter or an eighth of its size, so as not
+        /// to give it more memory than it can show. A PNG and what moves are always kept whole. So
+        /// is a GIF of one frame, which is `error.TooLarge` when it is larger than this.
         kept_side_max: u32 = photo_side_max,
-        /// Of the largest of those photos, which is read whole and then kept smaller. Zero when
-        /// none is larger than what `pixels_bytes_max` holds.
+        /// Of the largest photo of those same files, which is read whole and then kept smaller.
+        /// Zero when none is larger than what `pixels_bytes_max` holds. It reserves 9 bytes for
+        /// each pixel, or 12 when `kept_side_max` is said.
         photo_pixels_max: u32 = 0,
         /// Of the shapes of every SVG together: an icon of a theme takes 1 KiB, more or less.
         drawings_bytes_max: u32 = 0,
@@ -173,9 +184,10 @@ pub const Images = struct {
         const entries = try allocator.alloc(Entry, limits.count_max);
         errdefer allocator.free(entries);
         @memset(entries, .{});
-        const pixels = try allocator.alloc(u8, limits.pixels_bytes_max);
+        const pixels = try allocator.alloc(u8, with_spare(limits.pixels_bytes_max));
         errdefer allocator.free(pixels);
-        const copies = try allocator.alloc(u8, limits.pixels_bytes_max / smaller.share);
+        const copies_size = with_spare(limits.pixels_bytes_max / smaller.share);
+        const copies = try allocator.alloc(u8, copies_size);
         errdefer allocator.free(copies);
         const room = try allocator.alloc(u8, room_size_max(limits));
         errdefer allocator.free(room);
@@ -204,6 +216,7 @@ pub const Images = struct {
             .entries = entries,
             .pixels = pixels,
             .pixels_room = pixels_room,
+            .pixels_max = limits.pixels_bytes_max,
             .copies = copies,
             .copies_room = copies_room,
             .room = room,
@@ -235,9 +248,16 @@ pub const Images = struct {
         images.* = undefined;
     }
 
+    /// Places are of 32 bits, so with nearly all that they can say there is less to spare.
+    fn with_spare(size: u32) u32 {
+        return size +| size / spare_share;
+    }
+
     /// Enough for any file that fits, of any kind. Rows of a PNG of 16 bits are twice their pixels.
     /// A progressive JPEG in four inks takes eight bytes for each pixel, of blocks that may go out
-    /// of the picture, and a little more. A WebP takes less, and some room for its codes.
+    /// of the picture, and a little more. A WebP takes less, and some room for its codes. A TIFF of
+    /// 16 bits and with alpha takes eight too, when it is all one piece. The picture that is then
+    /// made smaller is four more.
     fn room_size_max(limits: Limits) usize {
         if (limits.count_max == 0) return 0;
         const rows_max: usize = png.side_max * 7;
@@ -246,7 +266,8 @@ pub const Images = struct {
         const count: usize = @max(limits.pixels_bytes_max / 4, limits.photo_pixels_max);
         // Of the usual shapes. A photo as long as a ribbon may need more than what it is given.
         const around: usize = 64 * @as(usize, std.math.sqrt(count)) + 1_024;
-        return @max(png_size, 9 * (count + around) + 128 * 1_024);
+        const each: usize = if (limits.kept_side_max < photo_side_max) 12 else 9;
+        return @max(png_size, each * (count + around) + 128 * 1_024);
     }
 
     /// Null when there are as many as there may be. Nothing is taken yet.
@@ -295,7 +316,7 @@ pub const Images = struct {
     /// Where there is room for so many bytes of pixels. When they are free but not together, the
     /// others move. Nothing is taken yet.
     fn find_pixels(images: *Images, size: usize) error{ImagesFull}!u32 {
-        if (size > images.pixels_room.free()) return error.ImagesFull;
+        if (size > images.pixels_max - images.pixels_room.used) return error.ImagesFull;
         if (images.pixels_room.find(@intCast(size))) |offset| return offset;
         images.pixels_room.join(u8, images.pixels);
         for (images.entries) |*entry| switch (entry.kind) {

@@ -69,9 +69,9 @@ pub const Device = struct {
     /// How many bits its counter has.
     timestamp_bits: u32,
     name: [vk.MAX_PHYSICAL_DEVICE_NAME_SIZE]u8,
-    /// The longest side of an image.
     /// Whether a shader may say how much of each color it covers, which `Smoothing.stripes` needs.
     mixes_each_color: bool = false,
+    /// The longest side of an image.
     side_max: u32,
     /// The layer that validates is from before `VK_EXT_layer_settings`, as the one of Ubuntu 24.04.
     /// It only counts what a shader reads when the same commands prepared it.

@@ -1081,11 +1081,11 @@ pub const Picture = struct {
         const width = @max(0, bounds[2] - border - border);
         const height = @max(0, bounds[3] - border - border);
         if (width == 0 or height == 0) return;
-        const lengths: [2]f32, const way: [2]f16 = switch (pattern) {
-            // None of the stripes is moved further than the next one.
+        const lengths: [2]f32, const way: [2]u16 = switch (pattern) {
+            // None of them turns all around, nor is moved further than the next one.
             .stripes => |stripes| .{ .{ stripes.width, stripes.width + stripes.gap }, .{
-                @floatCast(stripes.angle),
-                @floatCast(stripes.shift / (stripes.width + stripes.gap)),
+                @intFromFloat(@round(stripes.angle / std.math.tau * 65_536)),
+                @intFromFloat(@round(stripes.shift / (stripes.width + stripes.gap) * 65_536)),
             } },
             .squares => |squares| .{ .{ squares.side, 0 }, .{ 0, 0 } },
         };

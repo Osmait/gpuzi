@@ -100,12 +100,13 @@ vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
     out.color = float4(shape.color) / 255.0;
     out.border_color = float4(shape.border_color) / 255.0;
     out.kind = shape.kind;
-    bool is_in_border = shape.kind == kind_inner_shadow || shape.kind == kind_pattern;
     out.slope = shape.kind == kind_picture ? float2(flags, 0.0) : float2(as_type<half2>(
-        is_in_border ? uchar4(shape.border_color) : uchar4(shape.name)));
-    if (shape.kind == kind_video) {
+        shape.kind == kind_inner_shadow ? uchar4(shape.border_color) : uchar4(shape.name)));
+    if (shape.kind == kind_video || shape.kind == kind_pattern) {
         out.slope = float2(as_type<ushort2>(uchar4(shape.border_color)));
     }
+    // Parts of a turn, and of the way to the next stripe.
+    if (shape.kind == kind_pattern) out.slope *= float2(6.28318531 / 65536.0, 1.0 / 65536.0);
     float4 reductions = float4(shape.name) / 255.0;
     out.radii = min(parameters.x * (1.0 - reductions), float4(min(half_size.x, half_size.y)));
     // Up is positive here, and down in Vulkan.
