@@ -54,11 +54,15 @@ pub const LineBuffer = struct {
     /// Where the next line starts, and where the last byte read ends.
     first: u32 = 0,
     last: u32 = 0,
+    /// No line ends before this byte, so nobody looks there again.
+    seen: u32 = 0,
     /// In the middle of a line that does not fit.
     skips: bool = false,
     stage: Stage = .over,
     /// There is something to tell, and the queue had no room for it.
     is_behind: bool = false,
+    /// How many bytes were looked at to find where lines end, for the tests.
+    looked_count: u64 = 0,
 
     pub const size_min = 16;
 
@@ -83,6 +87,7 @@ pub const LineBuffer = struct {
         if (lines_waiting == 0 and buffer.first > 0) {
             const rest = buffer.bytes[buffer.first..buffer.last];
             @memmove(buffer.bytes[0..rest.len], rest);
+            buffer.seen -|= buffer.first;
             buffer.first = 0;
             buffer.last = @intCast(rest.len);
         }
@@ -156,11 +161,12 @@ pub const LineBuffer = struct {
             buffer.skips = true;
         }
         buffer.last = buffer.first;
+        buffer.seen = buffer.first;
     }
 
     const End = struct { last: u32, next: u32 };
 
-    fn find_end(buffer: *const LineBuffer) ?End {
+    fn find_end(buffer: *LineBuffer) ?End {
         if (buffer.framing == .whole) {
             if (buffer.stage != .ended) return null;
             if (buffer.skips or buffer.first == buffer.last) return null;
@@ -168,9 +174,14 @@ pub const LineBuffer = struct {
             if (buffer.last - buffer.first == buffer.bytes.len) return null;
             return .{ .last = buffer.last, .next = buffer.last };
         }
-        const unread = buffer.bytes[buffer.first..buffer.last];
-        const offset = std.mem.indexOfScalar(u8, unread, '\n') orelse return null;
-        const last = buffer.first + @as(u32, @intCast(offset));
+        const start = @max(buffer.first, buffer.seen);
+        const unread = buffer.bytes[start..buffer.last];
+        const found = std.mem.indexOfScalar(u8, unread, '\n');
+        buffer.looked_count += if (found) |offset| offset + 1 else unread.len;
+        // The end that was found is there again when the queue had no room for the line.
+        buffer.seen = if (found) |offset| start + @as(u32, @intCast(offset)) else buffer.last;
+        if (found == null) return null;
+        const last = buffer.seen;
         return .{ .last = last, .next = last + 1 };
     }
 };
@@ -254,6 +265,54 @@ test "message: an answer that breaks is not told, and the lines before the break
         }
         try std.testing.expectEqual(.closed, queue.pop().?.event.message.what);
         try std.testing.expectEqual(null, queue.pop());
+    }
+}
+
+/// How many bytes are looked at while one line of `size` arrives in pieces of 8, with something
+/// else that happens after each one.
+fn looked_for_line(size: u32) !u64 {
+    var storage: [1 << 10]u8 = @splat('a');
+    var queue: EventQueue = try .init(std.testing.allocator, 16);
+    defer queue.deinit(std.testing.allocator);
+    queue.want(.{ .channels = 1 });
+    var buffer: LineBuffer = .{ .bytes = &storage };
+    buffer.restart(.lines);
+    // One before it, so that it moves to the start of the room while it arrives.
+    @memcpy(buffer.room(0)[0..2], "a\n");
+    buffer.fill(2);
+    var left = size;
+    while (left > 0) {
+        for (0..2) |_| buffer.deliver(.of(0), 0, &queue);
+        while (queue.pop()) |entry| {
+            try std.testing.expectEqualStrings("a", entry.event.message.bytes);
+        }
+        const piece = @min(left, 8);
+        left -= piece;
+        const room = buffer.room(0);
+        @memset(room[0..piece], 'b');
+        if (left == 0) room[piece - 1] = '\n';
+        buffer.fill(piece);
+    }
+    // The queue has no room for it at first.
+    while (queue.has_room_for_line(.of(0))) queue.push(0, .{ .message = .{
+        .channel = .of(0),
+        .what = .line,
+    } });
+    for (0..4) |_| buffer.deliver(.of(0), 0, &queue);
+    try std.testing.expect(buffer.is_behind);
+    while (queue.pop()) |_| {}
+    buffer.deliver(.of(0), 0, &queue);
+    const line = queue.pop().?.event.message.bytes;
+    try std.testing.expectEqual(size - 1, line.len);
+    try std.testing.expect(std.mem.allEqual(u8, line, 'b'));
+    return buffer.looked_count;
+}
+
+test "message: each byte of a line that arrives in pieces is looked at once" {
+    // The one before it, and the end that is found again while there is no room.
+    const few = 2 + 5;
+    for ([_]u32{ 64, 128, 256, 512, 1000 }) |size| {
+        try std.testing.expect(try looked_for_line(size) <= size + few);
     }
 }
 
