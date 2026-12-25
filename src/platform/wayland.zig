@@ -373,7 +373,7 @@ pub const WaylandWindow = struct {
     /// closed is not ready, and what it would show is drawn in the window.
     pub fn show_popups(window: *WaylandWindow, which: WindowIndex, boxes: []const PopupBox) !void {
         const surface = &window.surfaces[which.index()].?;
-        if (boxes.len == 0 and surface.popups.slots[0].popup == null) return;
+        if (boxes.len == 0 and surface.popups.slots[0].role == null) return;
         // A bar may be there without the protocol of the windows. Its floats are drawn inside.
         const wm_base = window.wm_base orelse return;
         try surface.popups.show(.{

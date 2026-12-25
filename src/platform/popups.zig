@@ -117,17 +117,9 @@ pub const Popups = struct {
     pub const Slot = struct {
         surface: ?*wl.Surface = null,
         viewport: ?*wp.Viewport = null,
-        xdg_surface: ?*xdg.Surface = null,
-        popup: ?*xdg.Popup = null,
+        /// What the surface is for the compositor, while the popup is open.
+        role: ?Role = null,
         box: Box = .{ .x = 0, .y = 0, .width = 0, .height = 0 },
-        /// A configuration that the next commit acknowledges.
-        serial: ?u32 = null,
-        /// The compositor said where it goes, so it may be drawn.
-        is_configured: bool = false,
-        /// The compositor closed it. It stays closed until it is asked for in another place.
-        is_dismissed: bool = false,
-        /// Something was presented in it since it was opened.
-        has_buffer: bool = false,
         /// What was said of the surface, which stays from one popup to the next.
         takes_input: bool = true,
         queue: ?*EventQueue = null,
@@ -136,8 +128,25 @@ pub const Popups = struct {
         /// How many times it was opened.
         opening: u32 = 0,
 
+        pub const Role = struct {
+            xdg_surface: *xdg.Surface,
+            popup: *xdg.Popup,
+            step: enum {
+                /// For the compositor, to say where it goes.
+                waiting,
+                /// It may be drawn.
+                ready,
+                /// The compositor closed it. It stays so until it is asked for in another place.
+                dismissed,
+            } = .waiting,
+            /// A configuration that the next commit acknowledges.
+            serial: ?u32 = null,
+            /// Something was presented in it, which is still there when it is dismissed.
+            has_buffer: bool = false,
+        };
+
         fn open(slot: *Slot, parent: Parent, box: Box) !void {
-            assert(slot.popup == null);
+            assert(slot.role == null);
             slot.queue = parent.queue;
             slot.window = parent.index;
             if (slot.surface == null) {
@@ -147,20 +156,24 @@ pub const Popups = struct {
                 }
             }
             const xdg_surface = try parent.wm_base.getXdgSurface(slot.surface.?);
-            slot.xdg_surface = xdg_surface;
             xdg_surface.setListener(*Slot, on_xdg_surface, slot);
-            const positioner = try positioner_of(parent, box);
-            defer positioner.destroy();
-            const popup = try xdg_surface.getPopup(parent.xdg_surface, positioner);
-            slot.popup = popup;
+            const popup = popup_of(xdg_surface, parent, box) catch |failure| {
+                xdg_surface.destroy();
+                return failure;
+            };
+            slot.role = .{ .xdg_surface = xdg_surface, .popup = popup };
             slot.opening +%= 1;
             popup.setListener(*Slot, on_popup, slot);
             if (parent.layer_surface) |layer_surface| layer_surface.getPopup(popup);
             slot.box = box;
-            slot.is_configured = false;
-            slot.is_dismissed = false;
             try slot.tell_input(parent, box.takes_input);
             slot.surface.?.commit();
+        }
+
+        fn popup_of(xdg_surface: *xdg.Surface, parent: Parent, box: Box) !*xdg.Popup {
+            const positioner = try positioner_of(parent, box);
+            defer positioner.destroy();
+            return xdg_surface.getPopup(parent.xdg_surface, positioner);
         }
 
         /// The same popup in another box, so it is seen all the time. Its next image may come at
@@ -168,12 +181,12 @@ pub const Popups = struct {
         /// Returns false when it has to be opened again: nothing was seen in it yet, or the
         /// compositor is too old.
         fn move(slot: *Slot, parent: Parent, box: Box) !bool {
-            const popup = slot.popup orelse return false;
-            if (!slot.has_buffer or popup.getVersion() < repositions_since) return false;
+            const role = slot.role orelse return false;
+            if (!role.has_buffer or role.popup.getVersion() < repositions_since) return false;
             const positioner = try positioner_of(parent, box);
             defer positioner.destroy();
             // Nobody asks which one of the answers it is: the last one counts.
-            popup.reposition(positioner, 0);
+            role.popup.reposition(positioner, 0);
             slot.box = box;
             try slot.tell_input(parent, box.takes_input);
             return true;
@@ -218,17 +231,14 @@ pub const Popups = struct {
 
         /// Takes its role away and leaves the surface empty, ready for the next one.
         fn close(slot: *Slot) void {
-            if (slot.popup) |popup| popup.destroy();
-            if (slot.xdg_surface) |xdg_surface| xdg_surface.destroy();
-            slot.popup = null;
-            slot.xdg_surface = null;
-            slot.serial = null;
-            slot.is_configured = false;
-            if (slot.has_buffer) {
+            const role = slot.role orelse return;
+            role.popup.destroy();
+            role.xdg_surface.destroy();
+            slot.role = null;
+            if (role.has_buffer) {
                 const surface = slot.surface.?;
                 surface.attach(null, 0, 0);
                 surface.commit();
-                slot.has_buffer = false;
             }
         }
 
@@ -242,8 +252,9 @@ pub const Popups = struct {
         fn on_xdg_surface(_: *xdg.Surface, event: xdg.Surface.Event, slot: *Slot) void {
             switch (event) {
                 .configure => |configure| {
-                    slot.serial = configure.serial;
-                    slot.is_configured = true;
+                    const role = &(slot.role orelse return);
+                    role.serial = configure.serial;
+                    if (role.step == .waiting) role.step = .ready;
                     slot.queue.?.push_in(now_ns(), slot.window, .popups_changed);
                 },
             }
@@ -256,8 +267,8 @@ pub const Popups = struct {
                 .configure, .repositioned => {},
                 // Its float is drawn in the window again, until it is asked for somewhere else.
                 .popup_done => {
-                    slot.is_dismissed = true;
-                    slot.is_configured = false;
+                    const role = &(slot.role orelse return);
+                    role.step = .dismissed;
                     slot.queue.?.push_in(now_ns(), slot.window, .popups_changed);
                 },
             }
@@ -276,12 +287,12 @@ pub const Popups = struct {
         assert(boxes.len <= popups_max);
         const same_count = for (boxes, 0..) |box, index| {
             const slot = &popups.slots[index];
-            if (slot.popup == null) break index;
+            const role = slot.role orelse break index;
             if (is_same_place(slot.box, box)) {
                 // A view that floats may change what it answers, and it is drawn again when it
                 // does.
                 try slot.tell_input(parent, box.takes_input);
-            } else if (slot.is_dismissed or !try slot.move(parent, box)) break index;
+            } else if (role.step == .dismissed or !try slot.move(parent, box)) break index;
         } else boxes.len;
         popups.close_from(same_count);
         for (boxes[same_count..], same_count..) |box, index| {
@@ -295,31 +306,34 @@ pub const Popups = struct {
         while (index > first) {
             index -= 1;
             popups.slots[index].close();
-            popups.slots[index].is_dismissed = false;
         }
     }
 
     /// What may be done with a popup now.
     pub fn state(popups: *const Popups, index: u32) State(*wl.Surface) {
         const slot = &popups.slots[index];
-        if (slot.is_dismissed or slot.popup == null) return .none;
-        if (!slot.is_configured) return .waiting;
-        return .{ .ready = slot.surface.? };
+        const role = slot.role orelse return .none;
+        return switch (role.step) {
+            .waiting => .waiting,
+            .ready => .{ .ready = slot.surface.? },
+            .dismissed => .none,
+        };
     }
 
     /// What has to reach the screen with its next image.
     pub fn prepare(popups: *Popups, index: u32, shown: Shown) void {
         const slot = &popups.slots[index];
-        assert(slot.is_configured);
-        if (slot.serial) |serial| slot.xdg_surface.?.ackConfigure(serial);
-        slot.serial = null;
+        const role = &slot.role.?;
+        assert(role.step == .ready);
+        if (role.serial) |serial| role.xdg_surface.ackConfigure(serial);
+        role.serial = null;
         if (slot.viewport) |viewport| {
             viewport.setDestination(@intCast(shown.size.width), @intCast(shown.size.height));
             const width: wl.Fixed = .fromInt(@intCast(shown.drawn.width));
             const height: wl.Fixed = .fromInt(@intCast(shown.drawn.height));
             viewport.setSource(.fromInt(0), .fromInt(0), width, height);
         }
-        slot.has_buffer = true;
+        role.has_buffer = true;
     }
 };
 
@@ -348,7 +362,7 @@ pub const Over = struct {
         for (all.windows, all.popups, 0..) |window, popups, number| {
             if (window == wanted) return .{ .window = .of(number) };
             for (&(popups orelse continue).slots, 0..) |*slot, index| {
-                if (slot.surface != wanted or slot.popup == null) continue;
+                if (slot.surface != wanted or slot.role == null) continue;
                 var over: Over = .{
                     .window = .of(number),
                     .popup = .{ .index = @intCast(index), .opening = slot.opening },
@@ -366,7 +380,7 @@ pub const Over = struct {
         const some = all.popups[over.window.index()] orelse return;
         const popup = over.popup orelse return;
         const slot = &some.slots[popup.index];
-        if (slot.popup == null or slot.opening != popup.opening) return;
+        if (slot.role == null or slot.opening != popup.opening) return;
         const corner = slot.box.corner();
         over.start = .{ .x = @floatFromInt(corner[0]), .y = @floatFromInt(corner[1]) };
     }

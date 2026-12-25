@@ -305,7 +305,10 @@ test "pointer: over a popup it counts from where the popup starts in the window"
     };
     var popups: Popups = .{};
     popups.slots[0].surface = surfaces[0];
-    popups.slots[0].popup = @ptrFromInt(0x4000);
+    popups.slots[0].role = .{
+        .xdg_surface = @ptrFromInt(0x3000),
+        .popup = @ptrFromInt(0x4000),
+    };
     popups.slots[0].box = .{ .x = 10.5, .y = -3, .width = 20, .height = 9 };
     // Closed, and its surface stays for the next one.
     popups.slots[1].surface = surfaces[1];
