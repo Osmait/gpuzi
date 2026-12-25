@@ -1113,6 +1113,7 @@ const Door = struct {
 const Opening = struct {
     failure: ?loop_zig.OpenError = null,
     count: u32 = 0,
+    asked: ?loop_zig.WindowOptions = null,
 
     fn opener(opening: *Opening) loop_zig.Opener {
         return .{
@@ -1128,10 +1129,11 @@ const Opening = struct {
     fn open(
         context: *anyopaque,
         _: WindowIndex,
-        _: loop_zig.WindowOptions,
+        options: loop_zig.WindowOptions,
     ) loop_zig.OpenError!void {
         const opening: *Opening = @ptrCast(@alignCast(context));
         opening.count += 1;
+        opening.asked = options;
         if (opening.failure) |failure| return failure;
     }
 
@@ -1197,6 +1199,64 @@ test "ui: the app hears that a window did not open, and one that is open keeps i
     try expect_equal(lamp.handle, window.frame.root.?);
     try std.testing.expectEqualStrings("Lamp", window.now.title.slice());
     try expect_equal(told_count, ui.store.read(door).?.state.told_count);
+}
+
+/// Opens a panel that has nothing as it is by itself.
+const Tray = struct {
+    const Context = core.Context(Tray);
+
+    state: struct {} = .{},
+
+    const wanted: core.WindowAsked = .{
+        .title = "Panel",
+        .size = .{ .width = 60, .height = 30 },
+        .is_dialog = true,
+        .title_bar = .app,
+        .size_min = .{ .width = 20, .height = 10 },
+        .takes_input = false,
+        .background = .transparent,
+        .backdrop = .clear,
+        .display = 2,
+        .linux = .{ .layer = .{ .size = .{ .width = 0, .height = 40 } } },
+    };
+
+    pub fn open(_: *Tray, context: *Context) void {
+        context.open_window(.of(1), context.entity, wanted);
+    }
+
+    pub fn describe(_: *const Tray, _: *const Context, builder: *core.Builder) !void {
+        try builder.leaf(.{});
+    }
+};
+
+test "ui: all that is asked of a window arrives, also a panel that is clear by itself" {
+    const allocator = std.testing.allocator;
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Tray, 1)},
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = null,
+        .windows = 2,
+    });
+    defer ui.deinit(allocator);
+    const tray = try ui.store.create(Tray, .{});
+    ui.show(tray);
+    const view = ui.view();
+    var opening: Opening = .{};
+    view.windows.?(view.context, opening.opener());
+    const state: platform.InputState = .{};
+    _ = ui.store.dispatch(tray.on(.open));
+    _ = view.input.?(view.context, .{ .time_ns = 0, .input = .pointer_left, .state = &state });
+    const asked = opening.asked.?;
+    const wanted = Tray.wanted;
+    try expect_equal(wanted.size, asked.size);
+    try expect_equal(true, asked.dialog);
+    try expect_equal(.app, asked.title_bar);
+    try expect_equal(wanted.size_min, asked.size_min);
+    try expect_equal(false, asked.takes_input);
+    try std.testing.expectEqualDeep(wanted.linux.layer, asked.layer);
+    try expect_equal(wanted.background, asked.background);
+    try expect_equal(.clear, asked.backdrop.?);
+    try expect_equal(2, asked.display.?);
 }
 
 test "ui: a window of the app before is not on the screen of the next one" {

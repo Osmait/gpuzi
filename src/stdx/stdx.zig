@@ -57,6 +57,7 @@ pub const TabCommand = @import("window.zig").TabCommand;
 pub const WindowCommand = @import("window.zig").WindowCommand;
 pub const WindowIcon = @import("window.zig").WindowIcon;
 pub const Hearing = @import("hearing.zig").Hearing;
+pub const hand_on = @import("hand_on.zig").hand_on;
 pub const byte_at_unit = @import("units.zig").byte_at_unit;
 pub const units_of = @import("units.zig").units_of;
 pub const Display = @import("window.zig").Display;
@@ -103,6 +104,7 @@ test {
     _ = @import("bounded_heap.zig");
     _ = @import("composed.zig");
     _ = @import("free_list.zig");
+    _ = @import("hand_on.zig");
     _ = @import("layer.zig");
     _ = @import("letters.zig");
     _ = @import("desktop.zig");

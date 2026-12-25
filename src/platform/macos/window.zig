@@ -173,16 +173,9 @@ pub const MacWindow = struct {
         window.has_watcher = true;
         send(void, application, "finishLaunching", .{});
         hear_quit(window.delegate);
-        try window.open(.main, .{
-            .title = options.title,
-            .app_id = options.app_id,
-            .size = options.size,
-            .title_bar = options.title_bar,
-            .size_min = options.size_min,
-            .takes_input = options.takes_input,
-            .backdrop = options.backdrop,
-            .display = options.display,
-        });
+        try window.open(.main, stdx.hand_on(WindowOptions, options, .{
+            .dialog = false,
+        }, &.{ "clipboard", "mac" }));
     }
 
     pub fn open(window: *MacWindow, which: WindowIndex, options: WindowOptions) !void {

@@ -23,6 +23,7 @@ const Screens = @import("screens.zig").Screens;
 const Server = @import("server.zig").Server;
 const Size = stdx.Size;
 const Surface = @import("surface.zig").Surface;
+const SurfaceOptions = @import("surface.zig").Options;
 const Surroundings = @import("../surroundings.zig").Surroundings;
 const WaylandWindow = @import("../wayland.zig").WaylandWindow;
 const WindowIndex = stdx.WindowIndex;
@@ -134,16 +135,10 @@ pub const X11Window = struct {
         assert(window.surfaces[which.index()] == null);
         if (options.layer != null) return error.LayerShellMissing;
         errdefer window.close_window(which);
-        window.open_surface(which, .{
-            .title = options.title,
-            .app_id = options.app_id,
-            .size = options.size,
-            .title_bar = options.title_bar,
-            .size_min = options.size_min,
-            .takes_input = options.takes_input,
-            .backdrop = options.backdrop,
-            .display = options.display,
-        }, options.dialog);
+        window.open_surface(which, stdx.hand_on(Options, options, .{
+            .clipboard = null,
+            .mac = @as(stdx.MacOptions, .{}),
+        }, &.{"dialog"}), options.dialog);
         try window.wait_shown(which);
     }
 
@@ -164,17 +159,10 @@ pub const X11Window = struct {
         is_dialog: bool,
     ) void {
         require_size(options.size, null);
-        const surface: Surface = .init(&window.server, which, window.places.scale_120, &.{
-            .title = options.title,
-            .app_id = options.app_id,
-            .size = options.size,
-            .size_min = options.size_min,
-            .title_bar = options.title_bar,
-            .takes_input = options.takes_input,
-            .backdrop = options.backdrop,
-            .display = options.display,
+        const asked = stdx.hand_on(SurfaceOptions, options, .{
             .parent = if (is_dialog) window.places.ids[0] else null,
-        });
+        }, &.{ "clipboard", "layer", "mac" });
+        const surface: Surface = .init(&window.server, which, window.places.scale_120, &asked);
         window.surfaces[which.index()] = surface;
         window.places.ids[which.index()] = surface.id;
         const opened = &window.surfaces[which.index()].?;
