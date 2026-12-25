@@ -203,7 +203,7 @@ each line, its keys first and then the name of the action.
 
 ```text
 // Keys of mine.
-f2 more
+f2 more // And this is why.
 primary+k primary+m more
 primary+down -
 ```
@@ -213,8 +213,10 @@ no field undoes any more. The usual ones that the text does not name stay as the
 away the usual ones of two that begin with it, because it would wait one second for them. Whoever wants both
 writes both.
 
-This is in [keys.zig](../../examples/guide/keys.zig), which reads them each time that the text
-changes:
+A capital letter is the small one: `ctrl+Ñ` is `ctrl+ñ`, and with shift it is `ctrl+shift+ñ`. A sign that needs
+shift is named by what it writes, without the shift: `ctrl++`, `ctrl+?`.
+
+This is in [keys.zig](../../examples/guide/keys.zig), which reads them each time that the text changes:
 
 <!-- from examples/guide/keys.zig -->
 ```zig

@@ -4,7 +4,7 @@
 //!
 //! ```
 //! // The ones of Ana.
-//! ctrl+s save
+//! ctrl+s save // And so is what goes after a space here.
 //! ctrl+k ctrl+w close_all
 //! ctrl+q -
 //! ```
@@ -58,6 +58,8 @@ pub const WrongShortcut = struct {
 /// What a line says in the place of an action to leave its keys without one. No name of Zig can be
 /// this.
 const nothing = "-";
+/// Some editors begin a file with it.
+const byte_order_mark = "\xef\xbb\xbf";
 
 const Line = union(enum) {
     empty,
@@ -76,7 +78,9 @@ pub fn read_shortcuts(
     var result: ReadShortcuts = .{ .list = &.{} };
     var count: usize = 0;
     var number: u32 = 0;
-    var lines = std.mem.splitScalar(u8, text, '\n');
+    const has_mark = std.mem.startsWith(u8, text, byte_order_mark);
+    const written_text = text[if (has_mark) byte_order_mark.len else 0..];
+    var lines = std.mem.splitScalar(u8, written_text, '\n');
     while (lines.next()) |bytes| {
         number +|= 1;
         const line = read_line(Actions, bytes, room[0..count]);
@@ -106,11 +110,12 @@ pub fn read_shortcuts(
 }
 
 fn read_line(comptime Actions: type, bytes: []const u8, before: []const Shortcut) Line {
-    if (std.mem.startsWith(u8, std.mem.trimStart(u8, bytes, blanks), "//")) return .empty;
     var words: [3][]const u8 = undefined;
     var count: usize = 0;
     var rest = std.mem.tokenizeAny(u8, bytes, blanks);
     while (rest.next()) |word| : (count += 1) {
+        // No key has this name, and neither has an action.
+        if (std.mem.startsWith(u8, word, "//")) break;
         if (count == words.len) return .{ .wrong = .{ .word = word, .why = .too_many_keys } };
         words[count] = word;
     }
@@ -230,6 +235,29 @@ test "read shortcuts: a key alone takes the usual ones that begin with it" {
             };
         }
     }
+}
+
+test "read shortcuts: a comment after a shortcut and a mark at the start lose nothing" {
+    var room: [8]Shortcut = undefined;
+    const read = try read_shortcuts(Sample, "\xef\xbb\xbfctrl+s open // mine\r\n" ++
+        "ctrl+/ save\t// the one of others\n" ++
+        "ctrl+k // save //\n" ++
+        "// ctrl+o save // no\n" ++
+        "f2 save//\n" ++
+        "/ close //", samples, &room);
+    // What is cut off leaves a key without what it does, and only the space tells a comment.
+    try std.testing.expectEqual(3, read.wrong.?.line);
+    try std.testing.expectEqual(.no_action, read.wrong.?.why);
+    try std.testing.expectEqual(2, read.wrong_count);
+    const expected = shortcuts_zig.shortcuts(Sample, .{
+        .{ "ctrl+s", .open },
+        .{ "ctrl+/", .save },
+        .{ "/", .close },
+        .{ "ctrl+o", .open },
+        .{ "ctrl+q", .close },
+    });
+    try std.testing.expectEqual(expected.len, read.list.len);
+    for (expected, read.list) |wanted, found| try std.testing.expectEqual(wanted, found);
 }
 
 test "read shortcuts: a wrong line is told and left out" {

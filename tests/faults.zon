@@ -2972,6 +2972,15 @@
         .failure = "error: AnotherKey",
     },
     .{
+        .name = "a_comment_after_a_shortcut_is_a_word",
+        .layer = "core",
+        .file = "read_shortcuts.zig",
+        .find = "if (std.mem.startsWith(u8, word, \"//\")) break;",
+        .replace = "if (count == 0 and std.mem.startsWith(u8, word, \"//\")) break;",
+        .system = "shortcuts",
+        .failure = "error: WrongLinesDiffer",
+    },
+    .{
         .name = "a_name_without_what_is_held",
         .layer = "stdx",
         .file = "stroke.zig",

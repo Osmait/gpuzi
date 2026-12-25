@@ -136,10 +136,32 @@ pub const Stroke = struct {
         if (size != name.len) return error.UnknownKey;
         const code = std.unicode.utf8Decode(name) catch return error.UnknownKey;
         if (code <= ' ') return error.UnknownKey;
-        // Only these have a small letter that everybody agrees on.
-        return .of(if (code < 0x80) std.ascii.toLower(@intCast(code)) else code);
+        return .of(small_of(code));
     }
 };
+
+/// The small letter of a capital one, or the same. Of Latin, Greek, Cyrillic and Armenian, which
+/// are the alphabets with capitals that keyboards have. Not of the I with a dot, whose small one
+/// is another in Turkish.
+pub fn small_of(code: u21) u21 {
+    return switch (code) {
+        'A'...'Z', 0xc0...0xd6, 0xd8...0xde => code + 0x20,
+        0x391...0x3a1, 0x3a3...0x3ab, 0x410...0x42f => code + 0x20,
+        0x400...0x40f => code + 0x50,
+        0x531...0x556 => code + 0x30,
+        // Those of Greek with an accent.
+        0x386 => 0x3ac,
+        0x388...0x38a => code + 0x25,
+        0x38c => 0x3cc,
+        0x38e...0x38f => code + 0x3f,
+        // Pairs, where the capital one is even.
+        0x100...0x12f, 0x132...0x137, 0x14a...0x177, 0x48a...0x4bf, 0x4d0...0x52f => code | 1,
+        // And where it is odd.
+        0x139...0x148, 0x179...0x17e, 0x4c1...0x4ce => code + code % 2,
+        0x178 => 0xff,
+        else => code,
+    };
+}
 
 fn expect_stroke(expected: Stroke, text: []const u8) !void {
     try std.testing.expectEqual(expected, try Stroke.parse(text));
@@ -156,6 +178,39 @@ test "stroke: modifiers in any order, and then one key" {
     try expect_stroke(.{ .symbol = .of('+'), .modifiers = .{ .ctrl = true } }, "ctrl++");
     try expect_stroke(.{ .symbol = .of('-'), .modifiers = .{ .ctrl = true } }, "ctrl+-");
     try expect_stroke(.{ .symbol = .of('ñ'), .modifiers = .{ .ctrl = true } }, "ctrl+ñ");
+}
+
+test "stroke: a capital letter of any alphabet with them is the small one" {
+    const ctrl: Modifiers = .{ .ctrl = true };
+    for ([_][2][]const u8{
+        .{ "ctrl+Ñ", "ñ" },
+        .{ "ctrl+Я", "я" },
+        .{ "ctrl+Ё", "ё" },
+        .{ "ctrl+Ω", "ω" },
+        .{ "ctrl+Ç", "ç" },
+        .{ "ctrl+Ł", "ł" },
+        .{ "ctrl+Ž", "ž" },
+        .{ "ctrl+Ğ", "ğ" },
+        .{ "ctrl+Ÿ", "ÿ" },
+        .{ "ctrl+Ś", "ś" },
+        .{ "ctrl+Ґ", "ґ" },
+        .{ "ctrl+Ա", "ա" },
+        .{ "ctrl+Ά", "ά" },
+        .{ "ctrl+Ό", "ό" },
+        .{ "ctrl+Ώ", "ώ" },
+        .{ "ctrl+Ў", "ў" },
+        // These have no other one.
+        .{ "ctrl+×", "×" },
+        .{ "ctrl+ß", "ß" },
+        .{ "ctrl+中", "中" },
+        .{ "ctrl+ĸ", "ĸ" },
+    }) |pair| {
+        const small = try std.unicode.utf8Decode(pair[1]);
+        try expect_stroke(.{ .symbol = .of(small), .modifiers = ctrl }, pair[0]);
+        var room: [16]u8 = undefined;
+        const again = try std.fmt.bufPrint(&room, "ctrl+{s}", .{pair[1]});
+        try expect_stroke(.{ .symbol = .of(small), .modifiers = ctrl }, again);
+    }
 }
 
 test "stroke: primary is the key that most shortcuts of the system use" {
