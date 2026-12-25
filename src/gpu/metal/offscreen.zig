@@ -103,6 +103,8 @@ pub const Offscreen = struct {
             .background = background,
             .primitives = content,
             .uploads = offscreen.glyphs.uploads(),
+            .videos = offscreen.glyphs.videos,
+            .videos_named = offscreen.glyphs.videos_named,
         });
         offscreen.glyphs.submitted(slot);
         offscreen.slot_next = (slot + 1) % frames_in_flight;
@@ -210,7 +212,7 @@ test "metal: a popup shows its part of the scene from its corner, and what is ar
             .size = offscreen.size,
             .offset = .{ 100, 50 },
             .after = .{ .copy_to = picture.pixels.handle },
-        }, content.items());
+        }, .{ .all = null, .named = 0 }, content.items());
     }
     try renderer.wait_popup(3);
     const size = renderer.frames[0].instances.bytes.len;

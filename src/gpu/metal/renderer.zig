@@ -11,10 +11,17 @@ const Id = objc.Id;
 const Kind = @import("../glyphs.zig").Kind;
 const Size = @import("../frame_schedule.zig").Size;
 const Upload = @import("../glyphs.zig").Upload;
+const Held = @import("video_textures.zig").Held;
+const VideoSet = @import("../videos.zig").VideoSet;
+const VideoTextures = @import("video_textures.zig").VideoTextures;
+const Videos = @import("../videos.zig").Videos;
 const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
 const objc = stdx.objc;
 const popups_max = @import("../popups.zig").popups_max;
+const none_held = @import("video_textures.zig").none_held;
+const release_held = @import("video_textures.zig").release_held;
 const send = objc.send;
+const videos_max = stdx.videos_max;
 const assert = stdx.assert;
 
 comptime {
@@ -23,7 +30,14 @@ comptime {
 }
 
 /// The values of `MTLPixelFormat`. None of them converts from sRGB, as with Vulkan.
-pub const Format = enum(usize) { r8 = 10, rgba8 = 70, bgra8 = 80 };
+pub const Format = enum(usize) {
+    r8 = 10,
+    r16 = 20,
+    rg8 = 30,
+    rg16 = 60,
+    rgba8 = 70,
+    bgra8 = 80,
+};
 
 const Extent = extern struct { width: u64, height: u64, depth: u64 };
 const Origin = extern struct { x: u64, y: u64, z: u64 };
@@ -33,7 +47,7 @@ const load_clear: usize = 2;
 const store_keep: usize = 1;
 const blend_one: usize = 1;
 const blend_one_minus_source_alpha: usize = 5;
-const usage_read: usize = 1;
+pub const usage_read: usize = 1;
 const usage_target: usize = 4;
 const storage_private: usize = 2;
 const triangle_strip: usize = 4;
@@ -65,6 +79,8 @@ const FrameResources = struct {
     staging: Buffer = .{},
     /// The last one that was sent, until somebody sees that it ended.
     command: Id = null,
+    /// What it reads of the videos.
+    held: Held = none_held,
     duration_ns: ?u64 = null,
 };
 
@@ -73,6 +89,8 @@ pub const Renderer = struct {
     primitives_max: u32,
     pipeline: Id = null,
     textures: std.EnumArray(Kind, Id) = .initFill(null),
+    /// Null until the window shows a video.
+    videos: ?VideoTextures = null,
     frames: [frames_in_flight]FrameResources = @splat(.{}),
     /// The same for popups, which upload no glyphs and are not timed. Each one is made when it is
     /// drawn for the first time, because most windows never show that many.
@@ -85,6 +103,9 @@ pub const Renderer = struct {
         background: scene.Color,
         primitives: []const scene.Primitive,
         uploads: []const Upload,
+        videos: ?*const Videos = null,
+        /// The ones that this frame names, and the popups that are drawn after it.
+        videos_named: VideoSet = 0,
     };
 
     pub const Error = Device.Error || error{DeviceLost};
@@ -125,9 +146,11 @@ pub const Renderer = struct {
         inline for (.{ &renderer.frames, &renderer.popup_frames }) |frames| for (frames) |*frame| {
             send(void, frame.command, "waitUntilCompleted", .{});
             objc.release(frame.command);
+            release_held(&frame.held);
             frame.instances.deinit();
             frame.staging.deinit();
         };
+        if (renderer.videos) |*videos| videos.deinit();
         for (renderer.textures.values) |texture| objc.release(texture);
         objc.release(renderer.pipeline);
         renderer.* = undefined;
@@ -141,7 +164,10 @@ pub const Renderer = struct {
 
     /// The slot must be free: its last frame was seen finished by `wait` or `is_finished`.
     pub fn draw(renderer: *Renderer, slot: u32, target: Target, content: Content) Error!void {
-        try renderer.draw_with(&renderer.frames[slot], target, content);
+        if (content.videos) |videos| if (renderer.videos == null) {
+            renderer.videos = try .init(renderer.device, &videos.rooms);
+        };
+        try renderer.draw_with(&renderer.frames[slot], slot, target, content);
     }
 
     /// After the frame of the window, whose glyphs it uses. The slot must be free.
@@ -149,15 +175,18 @@ pub const Renderer = struct {
         renderer: *Renderer,
         slot: u32,
         target: Target,
+        videos: NamedVideos,
         primitives: []const scene.Primitive,
     ) Error!void {
         const frame = &renderer.popup_frames[slot];
         if (frame.instances.handle == null) frame.instances = try renderer.create_instances();
         // Its corners are round, so what is around them has to be seen through.
-        try renderer.draw_with(frame, target, .{
+        try renderer.draw_with(frame, null, target, .{
             .background = .transparent,
             .primitives = primitives,
             .uploads = &.{},
+            .videos = videos.all,
+            .videos_named = videos.named,
         });
     }
 
@@ -167,9 +196,11 @@ pub const Renderer = struct {
         if (frame.command != null) try renderer.wait_frame(frame);
     }
 
+    /// `slot` is null for a popup, which brings nothing new.
     fn draw_with(
         renderer: *Renderer,
         frame: *FrameResources,
+        slot: ?u32,
         target: Target,
         content: Content,
     ) Error!void {
@@ -184,7 +215,11 @@ pub const Renderer = struct {
             return error.DeviceLost;
         // Metal itself makes what is drawn later wait for these copies.
         if (content.uploads.len > 0) renderer.record_uploads(command, frame, content.uploads);
-        renderer.record_shapes(command, frame, target, content);
+        if (slot) |own| if (content.videos) |videos| {
+            renderer.videos.?.record_copies(command, own, videos, content.videos_named);
+        };
+        errdefer release_held(&frame.held);
+        try renderer.record_shapes(command, frame, target, content);
         switch (target.after) {
             .copy_to => |buffer| copy_target(command, target, buffer),
             .present => |drawable| send(void, command, "presentDrawable:", .{drawable}),
@@ -203,19 +238,13 @@ pub const Renderer = struct {
         for (uploads) |upload| {
             const entry = upload.entry;
             assert(!entry.is_empty());
-            const row_bytes = @as(usize, entry.width) * upload.kind.bytes_per_texel();
-            send(void, encoder, "copyFromBuffer:sourceOffset:sourceBytesPerRow:" ++
-                "sourceBytesPerImage:sourceSize:toTexture:destinationSlice:" ++
-                "destinationLevel:destinationOrigin:", .{
-                frame.staging.handle,
-                @as(usize, upload.start),
-                row_bytes,
-                row_bytes * entry.height,
-                @as(Extent, .{ .width = entry.width, .height = entry.height, .depth = 1 }),
-                renderer.textures.get(upload.kind),
-                @as(usize, 0),
-                @as(usize, 0),
-                @as(Origin, .{ .x = entry.x, .y = entry.y, .z = 0 }),
+            copy_to_texture(encoder, .{
+                .buffer = frame.staging.handle,
+                .start = upload.start,
+                .row_bytes = entry.width * upload.kind.bytes_per_texel(),
+                .size = .{ .width = entry.width, .height = entry.height },
+                .texture = renderer.textures.get(upload.kind),
+                .corner = .{ entry.x, entry.y },
             });
         }
         send(void, encoder, "endEncoding", .{});
@@ -224,10 +253,10 @@ pub const Renderer = struct {
     fn record_shapes(
         renderer: *const Renderer,
         command: Id,
-        frame: *const FrameResources,
+        frame: *FrameResources,
         target: Target,
         content: Content,
-    ) void {
+    ) Error!void {
         const pass = send(Id, objc.class("MTLRenderPassDescriptor"), "renderPassDescriptor", .{});
         const attachment = first_attachment(pass);
         send(void, attachment, "setTexture:", .{target.texture});
@@ -254,9 +283,31 @@ pub const Renderer = struct {
         for (renderer.textures.values, 0..) |texture, index| {
             send(void, encoder, "setFragmentTexture:atIndex:", .{ texture, index });
         }
+        try renderer.give_videos(encoder, frame, &content);
         send(void, encoder, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{
             triangle_strip, @as(usize, 0), @as(usize, 4), content.primitives.len,
         });
+    }
+
+    /// The shader may look at everything, so where there is no video it finds the pictures.
+    fn give_videos(
+        renderer: *const Renderer,
+        encoder: Id,
+        frame: *FrameResources,
+        content: *const Content,
+    ) Error!void {
+        const pictures = renderer.textures.get(.picture);
+        for (0..videos_max) |index| for (0..2) |plane| {
+            const is_named = content.videos_named & @as(VideoSet, 1) << @intCast(index) != 0;
+            const own = if (content.videos != null and is_named)
+                try renderer.videos.?.texture_of(content.videos.?, index, plane, &frame.held)
+            else
+                null;
+            send(void, encoder, "setFragmentTexture:atIndex:", .{
+                own orelse pictures,
+                renderer.textures.values.len + plane * videos_max + index,
+            });
+        };
     }
 
     /// Whether the last frame of a slot left the graphics card. Asked once for each frame.
@@ -288,6 +339,7 @@ pub const Renderer = struct {
         frame.duration_ns = @intFromFloat(@max(0, stop - start) * std.time.ns_per_s);
         objc.release(frame.command);
         frame.command = null;
+        release_held(&frame.held);
     }
 
     /// How long the graphics card took for the last frame of a slot that finished.
@@ -295,6 +347,36 @@ pub const Renderer = struct {
         return renderer.frames[slot].duration_ns;
     }
 };
+
+/// What a popup shows of the videos, which its window brought.
+pub const NamedVideos = struct { all: ?*const Videos, named: VideoSet };
+
+const Copy = struct {
+    buffer: Id,
+    start: u32,
+    row_bytes: u32,
+    size: Size,
+    texture: Id,
+    corner: [2]u32 = .{ 0, 0 },
+};
+
+/// With an encoder that is open.
+pub fn copy_to_texture(encoder: Id, copy: Copy) void {
+    const row_bytes: usize = copy.row_bytes;
+    send(void, encoder, "copyFromBuffer:sourceOffset:sourceBytesPerRow:" ++
+        "sourceBytesPerImage:sourceSize:toTexture:destinationSlice:" ++
+        "destinationLevel:destinationOrigin:", .{
+        copy.buffer,
+        @as(usize, copy.start),
+        row_bytes,
+        row_bytes * copy.size.height,
+        @as(Extent, .{ .width = copy.size.width, .height = copy.size.height, .depth = 1 }),
+        copy.texture,
+        @as(usize, 0),
+        @as(usize, 0),
+        @as(Origin, .{ .x = copy.corner[0], .y = copy.corner[1], .z = 0 }),
+    });
+}
 
 fn first_attachment(descriptor: Id) Id {
     const all = send(Id, descriptor, "colorAttachments", .{});
@@ -336,7 +418,7 @@ pub fn create_picture(device: *const Device, size: Size, format: Format) Device.
     return create_texture(device, size, format, usage_target);
 }
 
-fn create_texture(
+pub fn create_texture(
     device: *const Device,
     size: Size,
     format: Format,

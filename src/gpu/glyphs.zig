@@ -11,6 +11,8 @@ const Atlas = @import("atlas.zig").Atlas;
 const AtlasUse = @import("atlas.zig").Use;
 const Entry = @import("atlas.zig").Entry;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
+const Videos = @import("videos.zig").Videos;
+const VideoSet = @import("videos.zig").VideoSet;
 const assert = stdx.assert;
 
 pub const Kind = enum(u1) {
@@ -89,6 +91,11 @@ pub const Glyphs = struct {
     refused: ?[2]u32 = null,
     /// How many times everything was lost.
     loss_count: u32 = 0,
+    /// Set by whoever paints one of them in this frame. They go to the graphics card with the
+    /// glyphs, and there is room for each one apart from what a frame may bring.
+    videos: ?*const Videos = null,
+    /// The ones that this frame names, or the last one that was built.
+    videos_named: VideoSet = 0,
 
     /// The defaults are the ones of docs/budgets/phase-3.md.
     pub const Limits = struct {
@@ -297,6 +304,8 @@ pub const Glyphs = struct {
         glyphs.images_used = 0;
         glyphs.share_last = 0;
         glyphs.refused = null;
+        glyphs.videos = null;
+        glyphs.videos_named = 0;
         glyphs.lacks_staging = false;
         glyphs.has_stand_in = false;
         glyphs.lacks_room = .initFill(false);
@@ -378,6 +387,10 @@ pub const Glyphs = struct {
         for (content) |primitive| {
             const atlas = switch (primitive.kind) {
                 .rectangle, .shadow, .gradient, .frame, .inner_shadow, .pattern => continue,
+                .video => {
+                    try glyphs.check_video(&primitive);
+                    continue;
+                },
                 .letter, .striped_letter => glyphs.atlases.getPtrConst(.letter),
                 .picture => glyphs.atlases.getPtrConst(.picture),
                 .strip => {
@@ -403,6 +416,14 @@ pub const Glyphs = struct {
             if (primitive.bounds[2] * columns != source[2]) return error.GlyphStretched;
             if (primitive.bounds[3] != source[3]) return error.GlyphStretched;
         }
+    }
+
+    /// One that nobody named does not go to the graphics card.
+    fn check_video(glyphs: *const Glyphs, primitive: *const scene.Primitive) !void {
+        const code: u32 = @intFromFloat(primitive.parameters[1]);
+        const bit: u3 = @intCast(code % scene.Video.count_max);
+        if (glyphs.videos == null) return error.VideoNotNamed;
+        if (glyphs.videos_named & @as(VideoSet, 1) << bit == 0) return error.VideoNotNamed;
     }
 
     /// A strip is a piece of a sheet, and all that it reads has to be inside of it.

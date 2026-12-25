@@ -171,6 +171,13 @@ pub const Pixels = core.Pixels;
 pub const PixelsError = core.PixelsError;
 /// How many images an app keeps, and how large: `Ui.Options.images`. None by default.
 pub const ImageLimits = runtime.Images.Limits;
+/// What a video, a camera or a screen shows now: `Context.show_video`, for the elements whose image
+/// is `Image.video`.
+pub const VideoFrame = stdx.VideoFrame;
+/// The largest frame of each one that is copied: `Ui.Options.videos`. None by default.
+pub const VideoRoom = stdx.VideoRoom;
+pub const VideoIndex = stdx.VideoIndex;
+pub const videos_max = stdx.videos_max;
 /// Reads the file of a photo without a window, for an app that does it in a thread of its own.
 pub const photo = scene.photo;
 /// Icons by name and size, from the theme of the desktop.
@@ -395,6 +402,8 @@ pub const low = struct {
     pub const Shadow = scene.Shadow;
     pub const InnerShadow = scene.InnerShadow;
     pub const PatternedBox = scene.PatternedBox;
+    /// What `Scene.add_video_in` draws. An app shows a video with `Context.show_video`.
+    pub const Video = scene.Video;
     pub const Wave = scene.Wave;
     /// The channels, the clock and the desktop.
     pub const Sources = runtime.Sources;

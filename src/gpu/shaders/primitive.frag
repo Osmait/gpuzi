@@ -3,6 +3,9 @@
 // Colors arrive with straight alpha and leave multiplied by it.
 layout(set = 0, binding = 0) uniform texture2D letters;
 layout(set = 0, binding = 1) uniform texture2D pictures;
+// Of each video, its pixels or how light they are, and then their colors.
+layout(set = 0, binding = 2) uniform texture2D video_lights[4];
+layout(set = 0, binding = 3) uniform texture2D video_colors[4];
 // From the center of a shape, or from the corner of a glyph.
 layout(location = 0) in vec2 local;
 layout(location = 1) flat in vec2 half_size;
@@ -15,7 +18,7 @@ layout(location = 6) flat in uint kind;
 layout(location = 7) flat in vec4 radii;
 /// Of a strip: how much its color changes for each pixel. Of an inner shadow: how far it is moved.
 /// Of a pattern: where its stripes go, and which part of the way they are moved. Of a picture: the
-/// bits that say how it is posed.
+/// bits that say how it is posed. Of a video: its width and its height in texels.
 layout(location = 8) flat in vec2 slope;
 #ifdef STRIPES
 layout(location = 0, index = 0) out vec4 result;
@@ -30,10 +33,11 @@ const uint kind_shadow = 1;
 const uint kind_gradient = 2;
 const uint kind_inner_shadow = 4;
 const uint kind_pattern = 5;
-const uint kind_letter = 6;
-const uint kind_picture = 7;
-const uint kind_strip = 8;
-const uint kind_striped_letter = 9;
+const uint kind_video = 6;
+const uint kind_letter = 7;
+const uint kind_picture = 8;
+const uint kind_strip = 9;
+const uint kind_striped_letter = 10;
 
 /// Distance from the edge in pixels, negative inside.
 float rounded_box(float radius) {
@@ -230,12 +234,74 @@ vec3 stripes() {
                 texelFetch(letters, texel + ivec2(2, 0), 0).r);
 }
 
+/// Not with an index that changes, which a graphics card may not know how to do.
+vec4 video_texel(uint which, bool is_color, ivec2 texel) {
+    if (is_color) {
+        if (which == 0) return texelFetch(video_colors[0], texel, 0);
+        if (which == 1) return texelFetch(video_colors[1], texel, 0);
+        if (which == 2) return texelFetch(video_colors[2], texel, 0);
+        return texelFetch(video_colors[3], texel, 0);
+    }
+    if (which == 0) return texelFetch(video_lights[0], texel, 0);
+    if (which == 1) return texelFetch(video_lights[1], texel, 0);
+    if (which == 2) return texelFetch(video_lights[2], texel, 0);
+    return texelFetch(video_lights[3], texel, 0);
+}
+
+/// From each texel to the next in a straight line. It never reads what an earlier and larger frame
+/// left beside this one.
+vec4 smooth_video(uint which, bool is_color, vec2 place, vec2 size) {
+    vec2 at = place - 0.5;
+    vec2 part = at - floor(at);
+    ivec2 last = ivec2(size) - 1;
+    ivec2 low = clamp(ivec2(floor(at)), ivec2(0), last);
+    ivec2 high = clamp(ivec2(floor(at)) + 1, ivec2(0), last);
+    vec4 above = mix(video_texel(which, is_color, low),
+                     video_texel(which, is_color, ivec2(high.x, low.y)), part.x);
+    vec4 below = mix(video_texel(which, is_color, ivec2(low.x, high.y)),
+                     video_texel(which, is_color, high), part.x);
+    return mix(above, below, part.y);
+}
+
+/// `how` is a `Texels` of `src/gpu/videos.zig`.
+vec3 video_color(uint which, uint how, vec2 place) {
+    vec4 first = smooth_video(which, false, place, slope);
+    if (how == 0) return first.rgb;
+    if (how == 1) return first.bgr;
+    // Each color is of two pixels across and two down, from the middle of the left one.
+    vec2 beside = vec2(place.x * 0.5 + 0.25, place.y * 0.5);
+    vec2 colors = smooth_video(which, true, beside, floor((slope + 1.0) * 0.5)).rg - 128.0 / 255.0;
+    float light = first.r;
+    if ((how & 1u) == 0) {
+        light = (light - 16.0 / 255.0) * (255.0 / 219.0);
+        colors *= 255.0 / 224.0;
+    }
+    // How much of the light is red and how much is blue.
+    vec2 share = how < 4 ? vec2(0.299, 0.114) : how < 6 ? vec2(0.2126, 0.0722) : vec2(0.2627, 0.0593);
+    float red = light + 2.0 * (1.0 - share.x) * colors.y;
+    float blue = light + 2.0 * (1.0 - share.y) * colors.x;
+    float green = (light - share.x * red - share.y * blue) / (1.0 - share.x - share.y);
+    return clamp(vec3(red, green, blue), 0.0, 1.0);
+}
+
+vec4 video() {
+    uint code = uint(parameters.y + 0.5);
+    vec2 box = 2.0 * half_size;
+    vec2 seen = slope;
+    // As much of it as has the shape of the box.
+    if (parameters.w > 0.0) seen = box / max(box.x / slope.x, box.y / slope.y);
+    vec2 place = local / box * seen + slope * 0.5;
+    float edge = coverage(rounded_box(of_corner(radii, local)));
+    return vec4(video_color(code & 3u, code >> 2, place), 1.0) * color.a * edge;
+}
+
 vec4 painted() {
     if (kind == kind_rectangle) return rectangle();
     if (kind == kind_shadow) return shadow();
     if (kind == kind_gradient) return gradient();
     if (kind == kind_inner_shadow) return inner_shadow();
     if (kind == kind_pattern) return pattern();
+    if (kind == kind_video) return video();
     if (kind < kind_letter) return frame();
     if (kind == kind_strip) return strip();
     // Where the colors cannot be mixed one by one.

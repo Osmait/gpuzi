@@ -28,7 +28,7 @@ struct Shape {
     float4 radii [[flat]];
     // Of a strip: how much its color changes for each pixel. Of an inner shadow: how far it is moved.
     // Of a pattern: where its stripes go, and which part of the way they are moved. Of a picture: the
-    // bits that say how it is posed.
+    // bits that say how it is posed. Of a video: its width and its height in texels.
     float2 slope [[flat]];
     uint kind [[flat]];
 };
@@ -38,9 +38,10 @@ constant uint kind_shadow = 1;
 constant uint kind_gradient = 2;
 constant uint kind_inner_shadow = 4;
 constant uint kind_pattern = 5;
-constant uint kind_letter = 6;
-constant uint kind_picture = 7;
-constant uint kind_strip = 8;
+constant uint kind_video = 6;
+constant uint kind_letter = 7;
+constant uint kind_picture = 8;
+constant uint kind_strip = 9;
 
 // Of what is drawn to, and where it starts in the scene. A popup shows a part of it.
 struct Viewport {
@@ -102,6 +103,9 @@ vertex Shape primitive_vertex(uint vertex_index [[vertex_id]],
     bool is_in_border = shape.kind == kind_inner_shadow || shape.kind == kind_pattern;
     out.slope = shape.kind == kind_picture ? float2(flags, 0.0) : float2(as_type<half2>(
         is_in_border ? uchar4(shape.border_color) : uchar4(shape.name)));
+    if (shape.kind == kind_video) {
+        out.slope = float2(as_type<ushort2>(uchar4(shape.border_color)));
+    }
     float4 reductions = float4(shape.name) / 255.0;
     out.radii = min(parameters.x * (1.0 - reductions), float4(min(half_size.x, half_size.y)));
     // Up is positive here, and down in Vulkan.
@@ -304,12 +308,82 @@ static float4 posed_picture(Shape in, texture2d<float> pictures) {
     return stretched_picture(in, pictures) * min(min(each.x, each.y), min(each.z, each.w));
 }
 
-static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictures) {
+// Of each video, its pixels or how light they are, and then their colors.
+struct Videos {
+    array<texture2d<float>, 4> lights [[texture(2)]];
+    array<texture2d<float>, 4> colors [[texture(6)]];
+};
+
+// Not with an index that changes, which a graphics card may not know how to do.
+static float4 video_texel(thread const array<texture2d<float>, 4> &all, uint which, uint2 texel) {
+    switch (which) {
+        case 0: return all[0].read(texel);
+        case 1: return all[1].read(texel);
+        case 2: return all[2].read(texel);
+        default: return all[3].read(texel);
+    }
+}
+
+// From each texel to the next in a straight line. It never reads what an earlier and larger frame
+// left beside this one.
+static float4 smooth_video(thread const array<texture2d<float>, 4> &all, uint which, float2 place,
+                           float2 size) {
+    float2 at = place - 0.5;
+    float2 part = at - floor(at);
+    float2 last = size - 1.0;
+    uint2 low = uint2(clamp(floor(at), float2(0.0), last));
+    uint2 high = uint2(clamp(floor(at) + 1.0, float2(0.0), last));
+    float4 above = mix(video_texel(all, which, low),
+                       video_texel(all, which, uint2(high.x, low.y)), part.x);
+    float4 below = mix(video_texel(all, which, uint2(low.x, high.y)),
+                       video_texel(all, which, high), part.x);
+    return mix(above, below, part.y);
+}
+
+// `how` is a `Texels` of `src/gpu/videos.zig`.
+static float3 video_color(thread const Videos &videos, uint which, uint how, float2 place,
+                          float2 size) {
+    float4 first = smooth_video(videos.lights, which, place, size);
+    if (how == 0) return first.rgb;
+    if (how == 1) return first.bgr;
+    // Each color is of two pixels across and two down, from the middle of the left one.
+    float2 beside = float2(place.x * 0.5 + 0.25, place.y * 0.5);
+    float2 colors = smooth_video(videos.colors, which, beside, floor((size + 1.0) * 0.5)).rg -
+                    128.0 / 255.0;
+    float light = first.r;
+    if ((how & 1u) == 0) {
+        light = (light - 16.0 / 255.0) * (255.0 / 219.0);
+        colors *= 255.0 / 224.0;
+    }
+    // How much of the light is red and how much is blue.
+    float2 share = how < 4 ? float2(0.299, 0.114)
+                 : how < 6 ? float2(0.2126, 0.0722) : float2(0.2627, 0.0593);
+    float red = light + 2.0 * (1.0 - share.x) * colors.y;
+    float blue = light + 2.0 * (1.0 - share.y) * colors.x;
+    float green = (light - share.x * red - share.y * blue) / (1.0 - share.x - share.y);
+    return clamp(float3(red, green, blue), 0.0, 1.0);
+}
+
+static float4 video(Shape in, thread const Videos &videos) {
+    uint code = uint(in.parameters.y + 0.5);
+    float2 box = 2.0 * in.half_size;
+    float2 size = in.slope;
+    float2 seen = size;
+    // As much of it as has the shape of the box.
+    if (in.parameters.w > 0.0) seen = box / max(box.x / size.x, box.y / size.y);
+    float2 place = in.local / box * seen + size * 0.5;
+    float edge = coverage(rounded_box(in, of_corner(in.radii, in.local)));
+    return float4(video_color(videos, code & 3u, code >> 2, place, size), 1.0) * in.color.a * edge;
+}
+
+static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictures,
+                      thread const Videos &videos) {
     if (in.kind == kind_rectangle) return rectangle(in);
     if (in.kind == kind_shadow) return shadow(in);
     if (in.kind == kind_gradient) return gradient(in);
     if (in.kind == kind_inner_shadow) return inner_shadow(in);
     if (in.kind == kind_pattern) return pattern(in);
+    if (in.kind == kind_video) return video(in, videos);
     if (in.kind < kind_letter) return frame(in);
     if (in.kind == kind_strip) return strip(in, letters);
     if (in.kind == kind_picture && in.slope.x > 31.0) return posed_picture(in, pictures);
@@ -324,8 +398,9 @@ static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictu
 // Colors arrive with straight alpha and leave multiplied by it.
 fragment float4 primitive_fragment(Shape in [[stage_in]],
                                    texture2d<float> letters [[texture(0)]],
-                                   texture2d<float> pictures [[texture(1)]]) {
+                                   texture2d<float> pictures [[texture(1)]],
+                                   Videos videos) {
     float2 inside = min(in.position.xy - in.clip.xy, in.clip.zw - in.position.xy);
     float visible = coverage(-min(inside.x, inside.y));
-    return painted(in, letters, pictures) * visible;
+    return painted(in, letters, pictures, videos) * visible;
 }

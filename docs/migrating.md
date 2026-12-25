@@ -16,8 +16,8 @@ Everything that 0.7.0 had is there with the same name. What an app may notice:
   another version ([ADR 0129](adr/0129-how-hard-a-trackpad-is-pressed.md)).
 - An app reads BMP, TIFF, ICO, CUR, PBM, PGM, PPM and PAM files too, which were `error.NotAnImage`, and
   `photo.Header.kind` names them ([ADR 0125](adr/0125-more-kinds-of-images.md)).
-- `low.PrimitiveKind` has `.pattern`, which a `switch` without `else` has to name
-  ([ADR 0126](adr/0126-springs-patterns-and-poses.md)).
+- `low.PrimitiveKind` has `.pattern` and `.video`, which a `switch` without `else` has to name
+  ([ADR 0126](adr/0126-springs-patterns-and-poses.md), [ADR 0130](adr/0130-videos.md)).
 - `low.View.changed` returns 16 bits and not 8, because an app may have 16 windows.
 
 ## From 0.6.0 to 0.7.0

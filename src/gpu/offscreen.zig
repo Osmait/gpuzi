@@ -149,6 +149,8 @@ pub const Offscreen = struct {
             .background = background,
             .primitives = content,
             .uploads = offscreen.glyphs.uploads(),
+            .videos = offscreen.glyphs.videos,
+            .videos_named = offscreen.glyphs.videos_named,
         });
         offscreen.glyphs.submitted(slot);
         offscreen.slot_next = (slot + 1) % frames_in_flight;

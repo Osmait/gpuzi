@@ -5,6 +5,7 @@
 const stdx = @import("stdx");
 const Device = @import("device.zig").Device;
 const Id = objc.Id;
+const NamedVideos = @import("renderer.zig").NamedVideos;
 const PopupDraw = @import("../popups.zig").PopupDraw;
 const Renderer = @import("renderer.zig").Renderer;
 const Size = @import("../frame_schedule.zig").Size;
@@ -27,6 +28,7 @@ pub const Popup = struct {
         renderer: *Renderer,
         index: u32,
         content: PopupDraw,
+        videos: NamedVideos,
     ) Renderer.Error!bool {
         assert(!content.size.is_empty());
         const pool: objc.Pool = .start();
@@ -49,7 +51,7 @@ pub const Popup = struct {
             .size = content.size,
             .offset = content.offset,
             .after = .{ .present = drawable },
-        }, content.primitives);
+        }, videos, content.primitives);
         popup.turn = (popup.turn + 1) % frames_in_flight;
         return true;
     }

@@ -11,6 +11,8 @@ gpuzi
   fn list_font_families(mem.Allocator) error{FontsUnavailable,OutOfMemory}![]const [:0]const u8
   ImageError = error{Damaged,ImagesFull,NotAnImage,TooLarge,Unsupported}
   PixelsError = error{ImagesFull,WrongSize}
+  VideoIndex = u2
+  const videos_max
   IconPath = [4096]u8
   fn shortcuts(type, anytype) []const Shortcut
   fn read_shortcuts(type, []const u8, []const Shortcut, []Shortcut) error{ShortcutsFull}!ReadShortcuts
@@ -58,6 +60,7 @@ gpuzi.Context(T): struct, used through its functions
   fn copy_image(*Context(T), Image) bool
   fn load_image(*Context(T), []const u8) error{Damaged,ImagesFull,NotAnImage,TooLarge,Unsupported}!LoadedImage
   fn load_pixels(*Context(T), Pixels) error{ImagesFull,WrongSize}!Image
+  fn show_video(*Context(T), u2, ?VideoFrame) error{NoRoomForVideo,Unsupported,WrongVideoFrame}!void
   fn forget_image(*Context(T), Image) void
   fn color_scheme(*const Context(T)) ColorScheme
   fn reduces_motion(*const Context(T)) bool
@@ -128,7 +131,7 @@ gpuzi.App: struct, used through its functions
 gpuzi.ImageApp: struct, used through its functions
   fn init(*ImageApp, mem.Allocator, ImageApp.Options, low.View) error{CompressionExhaustedEXT,DeviceLost,ExtensionNotPresent,FeatureNotPresent,FragmentationEXT,FragmentedPool,IncompatibleDriver,InitializationFailed,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,LayerNotPresent,MemoryMapFailed,NoSuitableDevice,NoSuitableMemory,OutOfDeviceMemory,OutOfHostMemory,OutOfMemory,OutOfPoolMemory,TooManyObjects,Unknown,VulkanMissing}!void
   fn deinit(*ImageApp, mem.Allocator) void
-  fn draw(*ImageApp, low.View) error{DeviceLost,GpuTimeout,InvalidShaderNV,InvalidVideoStdParametersKHR,OutOfDeviceMemory,OutOfHostMemory,SceneFull,Unknown}!ImageApp.Image
+  fn draw(*ImageApp, low.View) error{CompressionExhaustedEXT,DeviceLost,FragmentedPool,GpuTimeout,InvalidExternalHandle,InvalidOpaqueCaptureAddressKHR,InvalidShaderNV,InvalidVideoStdParametersKHR,MemoryMapFailed,NoSuitableMemory,OutOfDeviceMemory,OutOfHostMemory,OutOfPoolMemory,SceneFull,Unknown}!ImageApp.Image
 
 gpuzi.Ui: struct, used through its functions
   Error = error{ClockUnavailable,FontsUnavailable,NoFont,NoFonts,OutOfMemory}
@@ -143,6 +146,7 @@ gpuzi.Ui: struct, used through its functions
   fn show_in(*Ui, WindowIndex, anytype) void
   fn load_image(*Ui, []const u8) error{Damaged,ImagesFull,NotAnImage,TooLarge,Unsupported}!LoadedImage
   fn load_pixels(*Ui, Pixels) error{ImagesFull,WrongSize}!Image
+  fn show_video(*Ui, u2, ?VideoFrame) error{NoRoomForVideo,Unsupported,WrongVideoFrame}!void
   fn hear_closed(*Ui, WindowIndex, Handler) void
   fn hear_close(*Ui, WindowIndex, Handler) void
   fn listen(*Ui, ChannelIndex, HandlerOf(ChannelNews)) void
@@ -682,6 +686,8 @@ gpuzi.FontFile: struct
 
 gpuzi.Image: enum
   .none
+  fn video(u2) Image
+  fn video_index(Image) ?u2
 
 gpuzi.ImageFit: enum
   .fill
@@ -714,6 +720,24 @@ gpuzi.ImageLimits: struct
   photo_pixels_max: u32
   drawings_bytes_max: u32
   drawn_side_max: u32
+
+gpuzi.VideoFrame: struct
+  width: u32
+  height: u32
+  what: VideoFrame.What
+  colors: VideoFrame.Colors
+  Error = error{NoRoomForVideo,Unsupported,WrongVideoFrame}
+  fn copy(*const VideoFrame, ?VideoRoom, []u8) error{NoRoomForVideo,Unsupported,WrongVideoFrame}!u32
+
+gpuzi.VideoRoom: struct
+  width_max: u32
+  height_max: u32
+  kind: VideoRoom.Kind
+  const side_max
+  fn is_right(VideoRoom) bool
+  fn bytes_max(VideoRoom) u32
+  fn bytes_of(VideoRoom.Kind, u32, u32) u32
+  fn colors_start(u32, u32) u32
 
 gpuzi.photo: struct
   Error = error{Damaged,NoRoom,NotPhoto,TooLarge,Unsupported}
@@ -1493,8 +1517,8 @@ gpuzi.testing.HeadlessApp: struct, used through its functions
   fn deinit(*testing.HeadlessApp, mem.Allocator) void
   fn clipboard(*testing.HeadlessApp) low.Clipboard
   fn copied(*const testing.HeadlessApp) []const u8
-  fn run(*testing.HeadlessApp, low.View, []const testing.Moment) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched}!void
-  fn replay(*testing.HeadlessApp, low.View, testing.Loaded) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched}!void
+  fn run(*testing.HeadlessApp, low.View, []const testing.Moment) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
+  fn replay(*testing.HeadlessApp, low.View, testing.Loaded) error{DeviceLost,GlyphCut,GlyphNotInAtlas,GlyphStretched,VideoNotNamed}!void
   fn shown(*const testing.HeadlessApp) []const testing.Primitive
   fn shown_in(*const testing.HeadlessApp, WindowIndex) []const testing.Primitive
 
@@ -1642,6 +1666,7 @@ gpuzi.testing.PrimitiveKind: enum
   .frame
   .inner_shadow
   .pattern
+  .video
   .letter
   .picture
   .strip
@@ -1781,6 +1806,7 @@ gpuzi.low.Scene: struct, used through its functions
   fn add_shadow(*low.Scene, low.Shadow) error{SceneFull}!void
   fn add_inner_shadow(*low.Scene, low.InnerShadow) error{SceneFull}!void
   fn add_pattern(*low.Scene, low.PatternedBox) error{SceneFull}!void
+  fn add_video_in(*low.Scene, low.Video, low.Clip) error{SceneFull}!void
   fn add_scaled(*low.Scene, []const testing.Primitive, f32) error{SceneFull}!void
 
 gpuzi.low.Rectangle: struct
@@ -1832,6 +1858,17 @@ gpuzi.low.PatternedBox: struct
   radius: f32
   corners: ?Corners
   turn: f32
+
+gpuzi.low.Video: struct
+  bounds: Rect
+  index: u8
+  texels: u8
+  size: [2]u32
+  corners: Corners
+  alpha: u8
+  turn: f32
+  covers: bool
+  const count_max
 
 gpuzi.low.Wave: struct
   bounds: Rect
@@ -1953,6 +1990,7 @@ gpuzi.Ui.Options: struct
   limits: FrameLimits
   fonts: ?FontOptions
   images: ImageLimits
+  videos: [4]?VideoRoom
   drawings: DrawingLimits
   sources: low.Sources.Options
   shortcuts: []const Shortcut
@@ -2045,6 +2083,25 @@ gpuzi.FontSource.Wanted: struct
   family: u8
   code: u21
   is_emoji: bool
+
+gpuzi.VideoFrame.Plane: struct
+  bytes: []const u8
+  row_bytes: u32
+
+gpuzi.VideoFrame.What: union
+  rgba: VideoFrame.Plane
+  bgra: VideoFrame.Plane
+  nv12: VideoFrame.What.nv12
+  i420: VideoFrame.What.i420
+  mac_buffer: *anyopaque
+
+gpuzi.VideoFrame.Colors: struct
+  matrix: VideoFrame.Colors.Matrix
+  is_full_range: bool
+
+gpuzi.VideoRoom.Kind: enum
+  .pixels
+  .planes
 
 gpuzi.photo.Reduction: enum
   .none
@@ -2484,6 +2541,20 @@ gpuzi.low.Writing.Place: struct
 
 gpuzi.Entity(T).Target.state: struct
   count: u32
+
+gpuzi.VideoFrame.What.nv12: struct
+  light: VideoFrame.Plane
+  color: VideoFrame.Plane
+
+gpuzi.VideoFrame.What.i420: struct
+  light: VideoFrame.Plane
+  blue: VideoFrame.Plane
+  red: VideoFrame.Plane
+
+gpuzi.VideoFrame.Colors.Matrix: enum
+  .bt601
+  .bt709
+  .bt2020
 
 gpuzi.TextSelection.Hold.Ends: struct
   anchor: u32

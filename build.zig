@@ -162,6 +162,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open a drawer, a star and a bar that move, of the guide",
     },
     .{
+        .name = "video",
+        .file = "video.zig",
+        .help = "Open a picture that changes as a video does, of the guide",
+    },
+    .{
         .name = "glass",
         .file = "glass.zig",
         .help = "Open a window that lets the desktop through, of the guide",
@@ -633,7 +638,7 @@ fn run_here(b: *std.Build, program: *std.Build.Step.Compile) *std.Build.Step.Run
 fn add_gpu_imports(b: *std.Build, module: *Module, target: std.Build.ResolvedTarget) void {
     // The shader for Metal is a source that the system compiles when the app starts.
     if (is_macos(target)) {
-        return add_frameworks(module, &.{ "CoreGraphics", "Metal", "QuartzCore" });
+        return add_frameworks(module, &.{ "CoreGraphics", "CoreVideo", "Metal", "QuartzCore" });
     }
     module.addImport("vulkan", vulkan_bindings(b));
     for ([_][]const u8{ "primitive.vert", "primitive.frag", "primitive_stripes.frag" }) |name| {

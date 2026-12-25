@@ -80,6 +80,16 @@ pub const Ui = struct {
         return ui.inner.images.load_rgba(pixels.rgba, pixels.width, pixels.height);
     }
 
+    /// What every element with `Image.video(index)` shows from now on, or nothing. A view does it
+    /// with `Context.show_video`.
+    pub fn show_video(
+        ui: *Ui,
+        index: stdx.VideoIndex,
+        frame: ?stdx.VideoFrame,
+    ) stdx.VideoFrame.Error!void {
+        return ui.inner.show_video(index, frame);
+    }
+
     /// `handler` hears that the user closed this window, or that it could not open. It is not the
     /// first one, whose closing ends the app.
     pub fn hear_closed(ui: *Ui, window: WindowIndex, handler: core.Handler) void {

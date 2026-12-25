@@ -554,6 +554,7 @@ test {
     _ = @import("outside_test.zig");
     _ = @import("pinch_test.zig");
     _ = @import("push_test.zig");
+    _ = @import("video_test.zig");
     _ = @import("struck_test.zig");
     _ = @import("surroundings_test.zig");
     _ = @import("reading_test.zig");

@@ -361,6 +361,24 @@ pub const NamedImage = struct {
     const fits_count: u8 = std.enums.values(ImageFit).len;
 };
 
+/// What a video shows. Its pixels are apart from the ones of glyphs and images.
+pub const Video = struct {
+    bounds: Rect,
+    index: u8,
+    /// A `gpu.VideoTexels`. The scene does not look inside.
+    texels: u8,
+    /// In texels.
+    size: [2]u32,
+    corners: Corners = .{},
+    alpha: u8 = 255,
+    turn: f32 = 0,
+    /// It fills the box, and what is left over on two of its sides is not seen.
+    covers: bool = false,
+
+    /// The shaders have as many.
+    pub const count_max = 4;
+};
+
 /// What an image does in a box that has not its shape.
 pub const ImageFit = enum(u8) {
     /// It is stretched to the shape of the box.
@@ -382,22 +400,24 @@ pub const Kind = enum(u32) {
     inner_shadow = 4,
     /// Stripes or squares in a box.
     pattern = 5,
+    /// What a video shows, in a box (ADR 0130).
+    video = 6,
     /// One byte per texel says how much of it is covered. `color` is the ink.
-    letter = 6,
+    letter = 7,
     /// A glyph with its own colors, such as an emoji.
-    picture = 7,
+    picture = 8,
     /// A piece of a drawing, as tall as `strips.rows`. How much of it is covered is among the
     /// letters. Its color goes to the one in `border_color` along the whole drawing.
-    strip = 8,
+    strip = 9,
     /// A letter with three texels for each pixel: how much of its red, its green and its blue
     /// stripe is covered.
-    striped_letter = 9,
+    striped_letter = 10,
     /// Never reaches the graphics card.
-    named_glyph = 10,
+    named_glyph = 11,
     /// Never reaches it either: it becomes a picture at the size of the screen.
-    named_image = 11,
+    named_image = 12,
     /// Nor this one: it becomes strips.
-    named_drawing = 12,
+    named_drawing = 13,
 };
 
 /// The instance that the GPU reads. ADR 0004 fixes its size.
@@ -413,13 +433,16 @@ pub const Primitive = extern struct {
     /// pixel goes ahead. Named drawing: the box inside its padding, from the corner of its bounds.
     /// Pattern: radius, how wide a stripe or a square is, turn and how far each stripe is from the
     /// next one, or zero for squares.
+    /// Video: radius, which one with how its texels become colors, turn, and whether it covers its
+    /// box.
     /// Named image: radius, scale, turn and its `ImageFit`, with one more of each when it is posed.
     parameters: [4]f32,
     color: Color,
     /// Gradient: the other color. Frame: left, top, right and bottom, as a part of the widest one.
     /// Inner shadow: how far it is moved across and down, in 16 bits each, before the box turns.
     /// Pattern: where its stripes go, and which part of the way to the next one they are moved, in
-    /// 16 bits each. Named image: how much smaller than the radius each corner is.
+    /// 16 bits each. Video: its width and its height in texels, in 16 bits each. Named image: how
+    /// much smaller than the radius each corner is.
     border_color: Color,
     kind: Kind,
     /// Of a `NamedGlyph`, a `NamedImage` or a `NamedDrawing`. A picture has a `Glyph.Name`, which
@@ -739,6 +762,30 @@ pub const Scene = struct {
             .border_color = if (glyph.is_picture) glyph.tint else .transparent,
             .kind = glyph.kind(),
             .name = glyph.name(),
+        });
+    }
+
+    /// Whole already in the pixels of the screen, with a clip that was worked out in another scene.
+    pub fn add_video_in(scene: *Scene, video: Video, clip: Clip) error{SceneFull}!void {
+        video.bounds.check();
+        assert(std.math.isFinite(video.turn));
+        assert(video.index < Video.count_max);
+        const rounding: Rounding = .of(0, video.corners);
+        const sides = [2]u16{ @intCast(video.size[0]), @intCast(video.size[1]) };
+        assert(sides[0] > 0 and sides[1] > 0);
+        try scene.add(turned(.from(video.bounds), video.turn), .{
+            .bounds = corner_and_size(video.bounds),
+            .clip = clip,
+            .parameters = .{
+                rounding.radius,
+                @floatFromInt(@as(u32, video.texels) * Video.count_max + video.index),
+                video.turn,
+                if (video.covers) 1 else 0,
+            },
+            .color = .{ .red = 255, .green = 255, .blue = 255, .alpha = video.alpha },
+            .border_color = std.mem.bytesToValue(Color, std.mem.asBytes(&sides)),
+            .kind = .video,
+            .name = rounding.reductions,
         });
     }
 

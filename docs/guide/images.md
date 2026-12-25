@@ -129,6 +129,48 @@ When the box of a photo changes size, all its pieces are other ones. Until they 
 stretched, so the photo is less sharp for some frames and does not go away. Both have to fit in the atlas for a
 moment. One that takes nearly all of it may lose some parts until the new pieces are there.
 
+## Videos
+
+gpuzi shows the frames of a video, a camera or anything else that changes many times each second. It does not
+open or decode them: that is of a library that you choose. Say how large the largest frame is:
+
+<!-- from examples/guide/video.zig -->
+```zig
+const options: gpuzi.Ui.Options = .{
+    .entities = &.{.of(Player, 1)},
+    // The largest frame of each video, which is copied.
+    .videos = .{ .{ .width_max = width, .height_max = height, .kind = .planes }, null, null, null },
+};
+```
+
+An element shows the first one with `.image = .video(0)`, and its corners, its `fit`, its `pose` and its `opacity`
+are as with any other image. A `tint` does nothing. Then give it a frame each time that there is one:
+
+<!-- from examples/guide/video.zig -->
+```zig
+    /// Nothing is described again: only what the video shows is another one.
+    pub fn show_next(player: *Player, context: *Context) void {
+        player.state.number += 1;
+        const frame = player.data.decoder.decode(player.state.number);
+        context.show_video(0, frame) catch {
+            player.state.is_lost = true;
+        };
+    }
+```
+
+- `kind` is `.planes` for NV12 and I420, which is what decoders give, and `.pixels` for RGBA and BGRA.
+- `VideoFrame.colors` says how light and color become red, green and blue. The usual one is the one of a video in
+  HD.
+- The frame is copied before `show_video` returns, so its memory is yours again.
+- `null` instead of a frame shows nothing.
+- Views run in one thread. Decode in another one, and tell the window with a channel that a frame is ready:
+  [outside.md](outside.md) shows how.
+- On a Mac, `.mac_buffer` takes the `CVPixelBuffer` of AVFoundation or VideoToolbox without copying it, and needs
+  no room.
+- There are at most four, and no colors of HDR.
+
+`zig build guide-video` plays one that it draws itself.
+
 ## An app as an image
 
 `ImageApp` paints the view of an app without a window, at the scale that is asked for: for a preview, or for a

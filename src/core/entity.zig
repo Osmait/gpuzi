@@ -386,6 +386,17 @@ pub fn Context(comptime T: type) type {
             return images.load_pixels(images.context, pixels);
         }
 
+        /// Shows a frame in every element with `Image.video(index)`, without describing anything
+        /// again. Null shows nothing. What another thread decoded has to arrive with a channel.
+        pub fn show_video(
+            context: *Self,
+            index: stdx.VideoIndex,
+            frame: ?stdx.VideoFrame,
+        ) stdx.VideoFrame.Error!void {
+            const images = context.inner.images orelse return error.NoRoomForVideo;
+            return images.show_video(images.context, index, frame);
+        }
+
         /// Gives its room to others. An element that still names it draws nothing new.
         pub fn forget_image(context: *Self, image: Image) void {
             const images = context.inner.images orelse return;
@@ -816,8 +827,15 @@ pub const ImagesAccess = struct {
     load: *const fn (*anyopaque, []const u8) ImageError!LoadedImage,
     load_pixels: *const fn (*anyopaque, Pixels) PixelsError!Image,
     forget: *const fn (*anyopaque, Image) void,
+    show_video: *const ShowVideo,
     copy: *const fn (*anyopaque, Image) bool,
 };
+
+const ShowVideo = fn (
+    *anyopaque,
+    stdx.VideoIndex,
+    ?stdx.VideoFrame,
+) stdx.VideoFrame.Error!void;
 
 /// With its own size, to give one to its element.
 pub const LoadedImage = struct { image: Image, width: u32, height: u32 };

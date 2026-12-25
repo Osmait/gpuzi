@@ -23,8 +23,9 @@ layout(location = 8) flat out vec2 slope;
 const uint kind_shadow = 1;
 const uint kind_inner_shadow = 4;
 const uint kind_pattern = 5;
-const uint kind_letter = 6;
-const uint kind_picture = 7;
+const uint kind_video = 6;
+const uint kind_letter = 7;
+const uint kind_picture = 8;
 
 void main() {
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
@@ -75,8 +76,12 @@ void main() {
     // Of a letter it is not one, and nobody reads it. The bytes of a strip are two numbers, and so
     // is the border color of an inner shadow and of a pattern.
     bool is_in_border = kind == kind_inner_shadow || kind == kind_pattern;
-    slope = kind == kind_picture ? vec2(flags, 0.0)
-                                 : unpackHalf2x16(packUnorm4x8(is_in_border ? border_color : reductions));
+    uint halves = packUnorm4x8(is_in_border ? border_color : reductions);
+    slope = kind == kind_picture ? vec2(flags, 0.0) : unpackHalf2x16(halves);
+    if (kind == kind_video) {
+        uint sides = packUnorm4x8(border_color);
+        slope = vec2(sides & 0xffffu, sides >> 16);
+    }
     radii = min(parameters.x * (1.0 - reductions), vec4(min(half_size.x, half_size.y)));
     gl_Position = vec4((position - offset) / viewport * 2.0 - 1.0, 0.0, 1.0);
 }

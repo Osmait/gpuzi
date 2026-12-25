@@ -55,6 +55,9 @@ pub const Ui = struct {
     /// Null in an app that writes nothing.
     fonts: ?*AppFonts,
     images: Images,
+    videos: gpu.Videos,
+    /// The ones that changed since somebody looked which windows show them.
+    videos_changed: gpu.VideoSet = 0,
     /// For who writes the app. Null in a build that did not ask for it.
     inspector: ?*Inspector = null,
     /// The library whose code takes the place of the one that runs. Null without it.
@@ -120,6 +123,8 @@ pub const Ui = struct {
         fonts: ?FontOptions = .{},
         /// How many images, and how large, `load_image` may keep. None by default.
         images: Images.Limits = .{},
+        /// The largest frame of each video that `show_video` copies. None by default.
+        videos: gpu.Videos.Rooms = @splat(null),
         /// For what is drawn with `Builder.open_drawing`.
         drawings: Drawings.Limits = .{},
         /// The time of day and other programs, for an app that asks for them.
@@ -188,6 +193,8 @@ pub const Ui = struct {
         errdefer sources.deinit(allocator);
         var images: Images = try .init(allocator, options.images);
         errdefer images.deinit(allocator);
+        var videos: gpu.Videos = try .init(allocator, options.videos);
+        errdefer videos.deinit(allocator);
         var drawings: Drawings = try .init(allocator, options.drawings);
         errdefer drawings.deinit(allocator);
         var reader: ?ScreenReader = if (sources.voice != null) try .init(allocator) else null;
@@ -211,6 +218,7 @@ pub const Ui = struct {
             .windows = windows,
             .fonts = fonts,
             .images = images,
+            .videos = videos,
             .drawings = drawings,
             .sources = sources,
             .reader = reader,
@@ -257,6 +265,7 @@ pub const Ui = struct {
         for (ui.windows) |*some| some.deinit(allocator);
         allocator.free(ui.windows);
         ui.images.deinit(allocator);
+        ui.videos.deinit(allocator);
         ui.drawings.deinit(allocator);
         if (ui.reader) |*reader| reader.deinit(allocator);
         if (ui.fonts) |fonts| {
@@ -758,6 +767,7 @@ pub const Ui = struct {
         ui.tell_wrong_lists(frame);
         if (core.take_left_over(&frame.update.builder)) |bytes| platform.give_back(bytes);
         defer window.now.images_due_ns = ui.images.take_due();
+        defer window.now.videos_named = drawn.glyphs.videos_named;
         const drew_too_much = window.now.draws_too_much;
         // The app has the room that it asked for, also when the inspector brought its own. If not,
         // a debug build would show what the release build leaves out.
@@ -884,8 +894,8 @@ pub const Ui = struct {
         if (frame.tree.drawings.used_count > 0) return false;
         for (items) |*item| switch (item.kind) {
             .named_glyph, .named_image, .named_drawing => return false,
-            .rectangle, .shadow, .gradient, .frame, .inner_shadow, .pattern, .letter => {},
-            .striped_letter, .picture, .strip => {},
+            .rectangle, .shadow, .gradient, .frame, .inner_shadow, .pattern, .video => {},
+            .letter, .striped_letter, .picture, .strip => {},
         };
         return true;
     }
@@ -957,6 +967,7 @@ pub const Ui = struct {
         return ink.paint(.{
             .fonts = if (ui.fonts) |fonts| &fonts.composer.fonts else null,
             .images = &ui.images,
+            .videos = &ui.videos,
             .drawings = &ui.drawings,
             .drawn = drawn,
             .now_ns = drawn_in.time_ns,
@@ -1004,6 +1015,7 @@ pub const Ui = struct {
             .load = &load_for_view,
             .load_pixels = &load_pixels,
             .forget = &forget_image,
+            .show_video = &show_video_for_view,
             .copy = &copy_image,
         };
         if (ui.sources.desktop != null) ui.store.desktop = .{
@@ -1108,6 +1120,25 @@ pub const Ui = struct {
     fn load_pixels(context: *anyopaque, pixels: core.Pixels) core.PixelsError!core.Image {
         const ui: *Ui = @ptrCast(@alignCast(context));
         return ui.images.load_rgba(pixels.rgba, pixels.width, pixels.height);
+    }
+
+    /// Null shows nothing. The windows that show this one get a frame when the handler ends.
+    pub fn show_video(
+        ui: *Ui,
+        index: stdx.VideoIndex,
+        frame: ?stdx.VideoFrame,
+    ) stdx.VideoFrame.Error!void {
+        try ui.videos.show(index, frame);
+        ui.videos_changed |= gpu.video_bit(index);
+    }
+
+    fn show_video_for_view(
+        context: *anyopaque,
+        index: stdx.VideoIndex,
+        frame: ?stdx.VideoFrame,
+    ) stdx.VideoFrame.Error!void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        try ui.show_video(index, frame);
     }
 
     fn forget_image(context: *anyopaque, image: core.Image) void {
@@ -1396,8 +1427,11 @@ pub const Ui = struct {
         ui.take_marks();
         ui.changed_windows = 0;
         for (ui.windows, 0..) |*some, window| {
-            if (some.frame.has_changed) ui.changed_windows |= loop_zig.bit(.of(window));
+            const shows_new = some.now.videos_named & ui.videos_changed != 0;
+            const has_changed = some.frame.has_changed or shows_new;
+            if (has_changed) ui.changed_windows |= loop_zig.bit(.of(window));
         }
+        ui.videos_changed = 0;
         return if (ui.changed_windows != 0) .changed else .same;
     }
 

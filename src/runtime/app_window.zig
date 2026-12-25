@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const gpu = @import("gpu");
 const platform = @import("platform");
 const stdx = @import("stdx");
 const Float = @import("loop.zig").Float;
@@ -41,6 +42,8 @@ pub const AppWindow = struct {
         on_its_way: ?core.FrameNumber = null,
         /// When an image that is seen in it changes.
         images_due_ns: ?u64 = null,
+        /// The videos that its last frame named, also the ones that show nothing yet.
+        videos_named: gpu.VideoSet = 0,
         /// Whether its last frame was without some image or drawing, for lack of room.
         leaves_out: bool = false,
         /// The same, for a shape of a drawing that has more pixels or strips than are worked out.

@@ -14,6 +14,9 @@ const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
 const Said = @import("kept_commands.zig").Said;
 const Size = @import("frame_schedule.zig").Size;
 const Upload = @import("glyphs.zig").Upload;
+const VideoSet = @import("videos.zig").VideoSet;
+const VideoTextures = @import("video_textures.zig").VideoTextures;
+const Videos = @import("videos.zig").Videos;
 const color_range = @import("device.zig").color_range;
 const create_pipeline = @import("pipeline.zig").create_pipeline;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
@@ -81,6 +84,8 @@ pub const Renderer = struct {
     commands: vk.CommandPool = .null,
     queries: vk.QueryPool = .null,
     textures: ?GlyphTextures = null,
+    /// Null until the window shows a video.
+    videos: ?VideoTextures = null,
     frames: [frames_in_flight]FrameResources = @splat(.{}),
     primitives_max: u32,
     /// The same for popups, which upload no glyphs and are not timed. Each one is made when it is
@@ -100,6 +105,9 @@ pub const Renderer = struct {
         background: scene.Color,
         primitives: []const scene.Primitive,
         uploads: []const Upload,
+        videos: ?*const Videos = null,
+        /// The ones that this frame names, and the popups that are drawn after it.
+        videos_named: VideoSet = 0,
     };
 
     pub fn init(device: *const Device, format: vk.Format, options: Options) !Renderer {
@@ -192,6 +200,7 @@ pub const Renderer = struct {
         handle.destroyCommandPool(renderer.commands, null);
         handle.destroyPipeline(renderer.pipeline, null);
         handle.destroyPipelineLayout(renderer.layout, null);
+        if (renderer.videos) |*videos| videos.deinit(renderer.device);
         if (renderer.textures) |*textures| textures.deinit(renderer.device);
         renderer.* = undefined;
     }
@@ -281,7 +290,8 @@ pub const Renderer = struct {
         @memcpy(frame.instances.bytes[shapes_end..], std.mem.asBytes(&count));
 
         const textures = &renderer.textures.?;
-        const copies = content.uploads.len > 0 or !textures.is_ready;
+        const has_videos = try renderer.has_new_videos(&content);
+        const copies = content.uploads.len > 0 or !textures.is_ready or has_videos;
         // An older layer only hears a mistake with the glyphs when it sees both in one place.
         const is_together = copies and renderer.device.validates_by_buffer;
         const said = said_of(target, content.background);
@@ -294,14 +304,13 @@ pub const Renderer = struct {
             frame.kept.start(choice.index);
             // Not for one time: it is sent again, always after its last frame ended.
             try drawing.beginCommandBuffer(&.{});
-            const staged = frame.staging.handle;
-            if (is_together) textures.record_uploads(drawing, staged, content.uploads);
+            if (is_together) renderer.record_copies(drawing, frame, timed.?, &content);
             renderer.record(drawing, frame, timed, target, content.background);
             try drawing.endCommandBuffer();
             frame.kept.finish(choice.index, said);
         }
         const is_apart = copies and !is_together;
-        if (is_apart) try renderer.record_copies(frame, content.uploads);
+        if (is_apart) try renderer.record_apart(frame, timed.?, &content);
         var commands: [2]vk.CommandBuffer = .{ drawing.handle, drawing.handle };
         if (is_apart) commands[0] = frame.copying.?;
         const first: u32 = if (is_apart) 0 else 1;
@@ -312,15 +321,43 @@ pub const Renderer = struct {
         textures.is_ready = true;
     }
 
+    /// Makes what the videos need when the window shows one for the first time.
+    fn has_new_videos(renderer: *Renderer, content: *const Content) !bool {
+        const videos = content.videos orelse return false;
+        if (content.videos_named == 0) return false;
+        if (renderer.videos == null) {
+            var made = try VideoTextures.init(renderer.device, &videos.rooms) orelse return false;
+            errdefer made.deinit(renderer.device);
+            made.set = try renderer.textures.?.make_set(renderer.device, &made);
+            renderer.videos = made;
+            // All that was recorded names the other set.
+            for (&renderer.frames) |*frame| frame.kept = .{};
+        }
+        return renderer.videos.?.needs_copies(videos, content.videos_named);
+    }
+
     fn record_copies(
-        renderer: *const Renderer,
+        renderer: *Renderer,
+        command: vk.CommandBufferProxy,
         frame: *const FrameResources,
-        uploads: []const Upload,
+        slot: u32,
+        content: *const Content,
+    ) void {
+        renderer.textures.?.record_uploads(command, frame.staging.handle, content.uploads);
+        const videos = &(renderer.videos orelse return);
+        videos.record_copies(command, slot, content.videos orelse return, content.videos_named);
+    }
+
+    fn record_apart(
+        renderer: *Renderer,
+        frame: *const FrameResources,
+        slot: u32,
+        content: *const Content,
     ) !void {
         const wrapper = renderer.device.handle.wrapper;
         const command: vk.CommandBufferProxy = .init(frame.copying.?, wrapper);
         try command.beginCommandBuffer(&.{ .flags = .{ .one_time_submit = true } });
-        renderer.textures.?.record_uploads(command, frame.staging.handle, uploads);
+        renderer.record_copies(command, frame, slot, content);
         try command.endCommandBuffer();
     }
 
@@ -391,7 +428,8 @@ pub const Renderer = struct {
         command.pushConstants(renderer.layout, stage, 0, @sizeOf([4]f32), &constants);
         command.bindVertexBuffers(0, &.{frame.instances.handle}, &.{0});
         command.bindPipeline(.graphics, renderer.pipeline);
-        const sets = [_]vk.DescriptorSet{renderer.textures.?.set};
+        const set = if (renderer.videos) |*videos| videos.set else renderer.textures.?.set;
+        const sets = [_]vk.DescriptorSet{set};
         command.bindDescriptorSets(.graphics, renderer.layout, 0, &sets, null);
         const count_start = frame.instances.bytes.len - @sizeOf(Count);
         command.drawIndirect(frame.instances.handle, count_start, 1, @sizeOf(Count));

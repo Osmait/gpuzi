@@ -9,6 +9,7 @@
 const std = @import("std");
 const gpu = @import("gpu");
 const golden = @import("golden.zig");
+const video_flight = @import("video_flight.zig");
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -21,6 +22,7 @@ pub fn main(init: std.process.Init) !void {
     defer device.deinit();
     std.debug.print("golden: {s}\n", .{std.mem.sliceTo(&device.name, 0)});
     const failures = try golden.draw_all(arena, init.io, &device, arguments);
+    try video_flight.check(arena, &device);
     std.debug.print("golden: {d} images differ\n", .{failures});
     if (failures > 0) return error.ImagesDiffer;
 }

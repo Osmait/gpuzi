@@ -221,6 +221,8 @@ pub const Window = struct {
             .background = background,
             .primitives = content,
             .uploads = window.glyphs.uploads(),
+            .videos = window.glyphs.videos,
+            .videos_named = window.glyphs.videos_named,
         }) catch |failure| {
             if (failure != error.DeviceLost) return failure;
             window.schedule.device_lost();
@@ -236,7 +238,10 @@ pub const Window = struct {
         assert(index < popups_max);
         const renderer = &(window.renderer orelse return false);
         const popup = &window.popups[index];
-        return popup.draw(window.device, renderer, index, content) catch |failure| {
+        return popup.draw(window.device, renderer, index, content, .{
+            .all = window.glyphs.videos,
+            .named = window.glyphs.videos_named,
+        }) catch |failure| {
             if (failure != error.DeviceLost) return failure;
             window.schedule.device_lost();
             return false;

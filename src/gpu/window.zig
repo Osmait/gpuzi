@@ -414,6 +414,8 @@ pub const Window = struct {
             .background = background,
             .primitives = content,
             .uploads = window.glyphs.uploads(),
+            .videos = window.glyphs.videos,
+            .videos_named = window.glyphs.videos_named,
         });
         // Not before, because until the GPU has the new glyphs they can still be lost.
         window.glyphs.submitted(frame.slot);

@@ -82,6 +82,21 @@ pub const Image = enum(u32) {
     /// Without the flag of an optional, an element stays smaller.
     none = std.math.maxInt(u32),
     _,
+
+    /// What `show_video` gives to this one (ADR 0130). An element shows it as any other image, with
+    /// its corners, its fit and its pose, and without a tint.
+    pub fn video(index: stdx.VideoIndex) Image {
+        return @fromBackingInt(first_video - @as(u32, index));
+    }
+
+    /// Null for all the others.
+    pub fn video_index(image: Image) ?stdx.VideoIndex {
+        const number = @backingInt(image);
+        if (number > first_video or number <= first_video - stdx.videos_max) return null;
+        return @intCast(first_video - number);
+    }
+
+    const first_video = std.math.maxInt(u32) - 1;
 };
 
 /// A transparent one is none, which keeps elements small: what nobody sees is not painted.

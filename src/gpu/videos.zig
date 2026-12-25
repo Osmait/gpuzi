@@ -1,0 +1,149 @@
+//! What the videos of an app show now (ADR 0130). Each window copies from here to its own textures
+//! when it paints one that changed, so a window that shows none has nothing of them.
+
+const std = @import("std");
+const stdx = @import("stdx");
+const VideoFrame = stdx.VideoFrame;
+const VideoIndex = stdx.VideoIndex;
+const VideoRoom = stdx.VideoRoom;
+const mac = @import("metal/video_buffer.zig");
+const videos_max = stdx.videos_max;
+const assert = stdx.assert;
+
+/// Which of them, one bit for each.
+pub const VideoSet = u8;
+
+comptime {
+    assert(videos_max <= @bitSizeOf(VideoSet));
+}
+
+pub fn bit(video: VideoIndex) VideoSet {
+    return @as(VideoSet, 1) << video;
+}
+
+/// How the shaders make a color from what a video has. They know these numbers.
+pub const Texels = enum(u8) {
+    rgba = 0,
+    bgra = 1,
+    // The matrix, and whether black is 0.
+    bt601 = 2,
+    bt601_full = 3,
+    bt709 = 4,
+    bt709_full = 5,
+    bt2020 = 6,
+    bt2020_full = 7,
+
+    pub fn of(colors: VideoFrame.Colors) Texels {
+        const matrix: u8 = @backingInt(colors.matrix);
+        return @fromBackingInt(2 + 2 * matrix + @intFromBool(colors.is_full_range));
+    }
+
+    pub fn planes_count(texels: Texels) u32 {
+        return switch (texels) {
+            .rgba, .bgra => 1,
+            else => 2,
+        };
+    }
+};
+
+pub const Videos = struct {
+    rooms: Rooms,
+    all: [videos_max]Video = @splat(.{}),
+
+    pub const Rooms = [videos_max]?VideoRoom;
+
+    pub const Video = struct {
+        bytes: []u8 = &.{},
+        /// Of the frame that is shown now. Zero when there is none.
+        width: u32 = 0,
+        height: u32 = 0,
+        texels: Texels = .rgba,
+        /// Never the same for two frames, and zero before the first one.
+        version: u32 = 0,
+        /// A `CVPixelBuffer`, which has the pixels instead of `bytes`.
+        buffer: stdx.objc.Id = null,
+
+        pub fn is_live(video: *const Video) bool {
+            return video.width > 0;
+        }
+    };
+
+    pub fn init(allocator: std.mem.Allocator, rooms: Rooms) std.mem.Allocator.Error!Videos {
+        var videos: Videos = .{ .rooms = rooms };
+        errdefer videos.deinit(allocator);
+        for (&videos.all, rooms) |*video, maybe| if (maybe) |room| {
+            assert(room.is_right());
+            video.bytes = try allocator.alloc(u8, room.bytes_max());
+        };
+        return videos;
+    }
+
+    pub fn deinit(videos: *Videos, allocator: std.mem.Allocator) void {
+        for (&videos.all) |*video| {
+            mac.release(video.buffer);
+            allocator.free(video.bytes);
+        }
+        videos.* = undefined;
+    }
+
+    /// Null shows nothing. After an error the last frame stays.
+    pub fn show(
+        videos: *Videos,
+        index: VideoIndex,
+        maybe: ?VideoFrame,
+    ) VideoFrame.Error!void {
+        const video = &videos.all[index];
+        var next: Video = .{ .bytes = video.bytes, .version = video.version +% 1 };
+        // Zero is for the ones that never had a frame.
+        if (next.version == 0) next.version = 1;
+        if (maybe) |frame| switch (frame.what) {
+            .mac_buffer => |buffer| try mac.keep(&next, buffer),
+            else => {
+                _ = try frame.copy(videos.rooms[index], video.bytes);
+                next.width = frame.width;
+                next.height = frame.height;
+                next.texels = switch (frame.what) {
+                    .rgba => .rgba,
+                    .bgra => .bgra,
+                    else => .of(frame.colors),
+                };
+            },
+        };
+        mac.release(video.buffer);
+        video.* = next;
+    }
+};
+
+test "videos: a frame stays until another one comes, also when a wrong one was refused" {
+    const allocator = std.testing.allocator;
+    var rooms: Videos.Rooms = @splat(null);
+    rooms[1] = .{ .width_max = 2, .height_max = 1, .kind = .pixels };
+    var videos: Videos = try .init(allocator, rooms);
+    defer videos.deinit(allocator);
+    const video = &videos.all[1];
+    try std.testing.expect(!video.is_live());
+    const plane: VideoFrame.Plane = .{ .bytes = &.{ 1, 2, 3, 4 }, .row_bytes = 4 };
+    const frame: VideoFrame = .{ .width = 1, .height = 1, .what = .{ .bgra = plane } };
+    try videos.show(1, frame);
+    try std.testing.expectEqual(1, video.version);
+    try std.testing.expectEqual(Texels.bgra, video.texels);
+    try std.testing.expectEqualSlices(u8, plane.bytes, video.bytes[0..4]);
+
+    var wrong = frame;
+    wrong.width = 3;
+    try std.testing.expectError(error.NoRoomForVideo, videos.show(1, wrong));
+    try std.testing.expectError(error.NoRoomForVideo, videos.show(0, frame));
+    try std.testing.expect(video.is_live());
+    try std.testing.expectEqual(1, video.version);
+    try videos.show(1, null);
+    try std.testing.expect(!video.is_live());
+    try std.testing.expectEqual(2, video.version);
+}
+
+test "videos: each kind of colors has the number that the shaders know" {
+    const expect_equal = std.testing.expectEqual;
+    try expect_equal(Texels.bt601, Texels.of(.{ .matrix = .bt601 }));
+    try expect_equal(Texels.bt709, Texels.of(.{}));
+    const last: VideoFrame.Colors = .{ .matrix = .bt2020, .is_full_range = true };
+    try expect_equal(Texels.bt2020_full, Texels.of(last));
+}

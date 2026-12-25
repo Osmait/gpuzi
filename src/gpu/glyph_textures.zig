@@ -11,16 +11,32 @@ const Device = @import("device.zig").Device;
 const Glyphs = @import("glyphs.zig").Glyphs;
 const Kind = @import("glyphs.zig").Kind;
 const Upload = @import("glyphs.zig").Upload;
+const VideoTextures = @import("video_textures.zig").VideoTextures;
 const color_range = @import("device.zig").color_range;
 const assert = stdx.assert;
 
 /// How many copies go in one call. They are written on the stack.
 const regions_max = 64;
 
-const Texture = struct {
+/// One for the glyphs alone, and one with the videos of a window that shows some.
+const sets_max = 2;
+const videos_max = stdx.videos_max;
+/// The two atlases, and two for each video. In the order of the bindings.
+const set_views_count = Textures.len + 2 * videos_max;
+
+pub const Texture = struct {
     image: vk.Image = .null,
     memory: vk.DeviceMemory = .null,
     view: vk.ImageView = .null,
+
+    /// Also of one whose `init` stopped half way.
+    pub fn deinit(texture: *Texture, device: *const Device) void {
+        const handle = device.handle;
+        handle.destroyImageView(texture.view, null);
+        handle.destroyImage(texture.image, null);
+        handle.freeMemory(texture.memory, null);
+        texture.* = .{};
+    }
 };
 
 const Textures = std.EnumArray(Kind, Texture);
@@ -37,10 +53,14 @@ pub const GlyphTextures = struct {
         var glyph_textures: GlyphTextures = .{};
         errdefer glyph_textures.deinit(device);
         for (std.enums.values(Kind)) |kind| {
-            const texture = glyph_textures.textures.getPtr(kind);
-            try init_texture(device, texture, kind, limits.side(kind));
+            const side = limits.side(kind);
+            try init_texture(device, glyph_textures.textures.getPtr(kind), switch (kind) {
+                .letter => .r8_unorm,
+                .picture => .r8g8b8a8_unorm,
+            }, .{ .width = side, .height = side, .depth = 1 });
         }
-        try glyph_textures.init_set(device);
+        try glyph_textures.init_sets(device);
+        glyph_textures.set = try glyph_textures.make_set(device, null);
         return glyph_textures;
     }
 
@@ -50,21 +70,17 @@ pub const GlyphTextures = struct {
         // The set ends with its pool.
         handle.destroyDescriptorPool(glyph_textures.pool, null);
         handle.destroyDescriptorSetLayout(glyph_textures.set_layout, null);
-        for (glyph_textures.textures.values) |texture| {
-            handle.destroyImageView(texture.view, null);
-            handle.destroyImage(texture.image, null);
-            handle.freeMemory(texture.memory, null);
-        }
+        for (&glyph_textures.textures.values) |*texture| texture.deinit(device);
         glyph_textures.* = undefined;
     }
 
-    fn init_set(glyph_textures: *GlyphTextures, device: *const Device) !void {
+    fn init_sets(glyph_textures: *GlyphTextures, device: *const Device) !void {
         const handle = device.handle;
-        var bindings: [Textures.len]vk.DescriptorSetLayoutBinding = undefined;
+        var bindings: [Textures.len + 2]vk.DescriptorSetLayoutBinding = undefined;
         for (&bindings, 0..) |*binding, index| binding.* = .{
             .binding = @intCast(index),
             .descriptor_type = .sampled_image,
-            .descriptor_count = 1,
+            .descriptor_count = if (index < Textures.len) 1 else videos_max,
             .stage_flags = .{ .fragment = true },
         };
         glyph_textures.set_layout = try handle.createDescriptorSetLayout(&.{
@@ -72,34 +88,60 @@ pub const GlyphTextures = struct {
             .p_bindings = &bindings,
         }, null);
         glyph_textures.pool = try handle.createDescriptorPool(&.{
-            .max_sets = 1,
+            .max_sets = sets_max,
             .pool_size_count = 1,
-            .p_pool_sizes = &.{.{ .type = .sampled_image, .descriptor_count = Textures.len }},
+            .p_pool_sizes = &.{.{
+                .type = .sampled_image,
+                .descriptor_count = sets_max * set_views_count,
+            }},
         }, null);
+    }
+
+    /// The shader may look at everything, so where there is no video it finds the pictures.
+    pub fn make_set(
+        glyph_textures: *const GlyphTextures,
+        device: *const Device,
+        videos: ?*const VideoTextures,
+    ) !vk.DescriptorSet {
+        const handle = device.handle;
         var sets: [1]vk.DescriptorSet = undefined;
         try handle.allocateDescriptorSets(&.{
             .descriptor_pool = glyph_textures.pool,
             .descriptor_set_count = 1,
             .p_set_layouts = &.{glyph_textures.set_layout},
         }, &sets);
-        glyph_textures.set = sets[0];
-        for (glyph_textures.textures.values, 0..) |texture, index| {
-            const image: vk.DescriptorImageInfo = .{
-                .sampler = .null,
-                .image_view = texture.view,
-                .image_layout = .shader_read_only_optimal,
-            };
+        const pictures = glyph_textures.textures.get(.picture).view;
+        var views: [set_views_count]vk.ImageView = @splat(pictures);
+        views[0] = glyph_textures.textures.get(.letter).view;
+        if (videos) |all| for (0..2) |plane| {
+            for (views[Textures.len + plane * videos_max ..][0..videos_max], 0..) |*view, index| {
+                const own = all.planes[index][plane].view;
+                if (own != .null) view.* = own;
+            }
+        };
+        var images: [set_views_count]vk.DescriptorImageInfo = undefined;
+        for (&images, views) |*image, view| image.* = .{
+            .sampler = .null,
+            .image_view = view,
+            .image_layout = .shader_read_only_optimal,
+        };
+        var first: u32 = 0;
+        for (0..Textures.len + 2) |index| {
+            const count: u32 = if (index < Textures.len) 1 else videos_max;
             handle.updateDescriptorSets(&.{.{
-                .dst_set = glyph_textures.set,
+                .dst_set = sets[0],
                 .dst_binding = @intCast(index),
                 .dst_array_element = 0,
-                .descriptor_count = 1,
+                .descriptor_count = count,
                 .descriptor_type = .sampled_image,
-                .p_image_info = @ptrCast(&image),
+                .p_image_info = images[first..].ptr,
                 .p_buffer_info = undefined,
                 .p_texel_buffer_view = undefined,
             }}, null);
+            first += count;
         }
+        assert(first == set_views_count);
+        return sets[0];
     }
 
     /// Copies the pixels of the new glyphs. Goes before the render pass that reads them.
@@ -143,17 +185,18 @@ pub const GlyphTextures = struct {
     }
 };
 
-fn init_texture(device: *const Device, texture: *Texture, kind: Kind, side: u32) !void {
+pub fn init_texture(
+    device: *const Device,
+    texture: *Texture,
+    format: vk.Format,
+    extent: vk.Extent3D,
+) !void {
     const handle = device.handle;
-    const format: vk.Format = switch (kind) {
-        .letter => .r8_unorm,
-        .picture => .r8g8b8a8_unorm,
-    };
-    assert(side <= device.side_max);
+    assert(@max(extent.width, extent.height) <= device.side_max);
     texture.image = try handle.createImage(&.{
         .image_type = .@"2d",
         .format = format,
-        .extent = .{ .width = side, .height = side, .depth = 1 },
+        .extent = extent,
         .mip_levels = 1,
         .array_layers = 1,
         .samples = .{ .@"1" = true },
@@ -175,7 +218,7 @@ fn init_texture(device: *const Device, texture: *Texture, kind: Kind, side: u32)
     }, null);
 }
 
-const Change = struct {
+pub const Change = struct {
     src_stage_mask: vk.PipelineStageFlags2,
     src_access_mask: vk.AccessFlags2,
     dst_stage_mask: vk.PipelineStageFlags2,
@@ -184,7 +227,7 @@ const Change = struct {
     new_layout: vk.ImageLayout,
 };
 
-fn change(command: vk.CommandBufferProxy, image: vk.Image, wanted: Change) void {
+pub fn change(command: vk.CommandBufferProxy, image: vk.Image, wanted: Change) void {
     command.pipelineBarrier2(&.{
         .image_memory_barrier_count = 1,
         .p_image_memory_barriers = &.{.{

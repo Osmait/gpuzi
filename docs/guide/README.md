@@ -10,7 +10,7 @@ others can be read when you need them.
 | [layout.md](layout.md) | Boxes, rows, columns and grids; colors; texts and their styles |
 | [lists.md](lists.md) | Long lists, with rows of one height or of any height |
 | [controls.md](controls.md) | Text fields and other controls; shortcuts and the focus; menus and popups |
-| [images.md](images.md) | PNG and SVG images, and photos |
+| [images.md](images.md) | PNG and SVG images, photos, and videos |
 | [motion.md](motion.md) | Springs and transitions, images that turn, and stripes that move |
 | [outside.md](outside.md) | Timers, threads, dialogs of files, notices and the clipboard |
 | [tools.md](tools.md) | Tests without a screen, the inspector, and code that loads again in an open window |

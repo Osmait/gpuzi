@@ -18,6 +18,9 @@ pub const PopupDraw = @import("popups.zig").PopupDraw;
 pub const Recorder = @import("recorder.zig").Recorder;
 pub const Renderer = system.Renderer;
 pub const Size = @import("frame_schedule.zig").Size;
+pub const Videos = @import("videos.zig").Videos;
+pub const VideoSet = @import("videos.zig").VideoSet;
+pub const VideoTexels = @import("videos.zig").Texels;
 pub const Window = system.Window;
 pub const SaidCommands = @import("kept_commands.zig").Said;
 pub const atlas_tile_side = @import("atlas.zig").tile_side;
@@ -25,6 +28,7 @@ pub const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
 pub const has_vulkan = system.has_vulkan;
 pub const kept_commands_max = @import("kept_commands.zig").kept_max;
 pub const popups_max = @import("popups.zig").popups_max;
+pub const video_bit = @import("videos.zig").bit;
 pub const recoveries_max = @import("frame_schedule.zig").recoveries_max;
 pub const swapchains_max = @import("frame_schedule.zig").swapchains_max;
 
@@ -35,5 +39,6 @@ test {
     _ = @import("kept_commands.zig");
     _ = @import("popups.zig");
     _ = @import("recorder.zig");
+    _ = @import("videos.zig");
     _ = system;
 }

@@ -53,6 +53,7 @@ pub const Sources = struct {
     drawings: ?*Drawings = null,
     /// What the names of the drawings mean, which each window has its own.
     drawn: ?*const core.Drawings = null,
+    videos: ?*const gpu.Videos = null,
     /// For the images that move.
     now_ns: u64 = 0,
 };
@@ -127,8 +128,9 @@ const Painter = struct {
         primitive: scene.Primitive,
         target: *scene.Scene,
     ) error{SceneFull}!void {
-        const images = painter.sources.images orelse return;
         const id: core.Image = @fromBackingInt(@intCast(primitive.name));
+        if (id.video_index()) |index| return painter.video(&primitive, index, target);
+        const images = painter.sources.images orelse return;
         const own_size = images.size_of(id) orelse return;
         const look = scene.NamedImage.look_of(&primitive);
         const fitted: Fitted = .init(&primitive, look, own_size, painter.scale);
@@ -185,6 +187,50 @@ const Painter = struct {
         const has_progress = painter.glyphs.uploads().len > uploads_before or
             painter.glyphs.lacks_staging;
         old.note_progress(has_progress);
+    }
+
+    /// It is noted also when it shows nothing yet, because its first frame has to be seen.
+    fn video(
+        painter: *Painter,
+        primitive: *const scene.Primitive,
+        index: stdx.VideoIndex,
+        target: *scene.Scene,
+    ) error{SceneFull}!void {
+        const videos = painter.sources.videos orelse return;
+        painter.glyphs.videos = videos;
+        painter.glyphs.videos_named |= gpu.video_bit(index);
+        const shown = &videos.all[index];
+        if (!shown.is_live()) return;
+        const size = [2]u32{ shown.width, shown.height };
+        const scale = painter.scale;
+        const look = scene.NamedImage.look_of(primitive);
+        const bounds = if (look.fit == .contain)
+            scene.contained(primitive.bounds, size, scale)
+        else
+            primitive.bounds;
+        var box = scene.edges_in_pixels(bounds, scale);
+        if (look.is_posed) for (0..2) |axis| {
+            // Around its own middle, and not in whole pixels, so that it does not jump on its way.
+            const length = bounds[axis + 2] * scale * look.scale;
+            box[axis] = (bounds[axis] + bounds[axis + 2] / 2) * scale - length / 2;
+            box[axis + 2] = length;
+        };
+        const larger = scale * look.scale;
+        try target.add_video_in(.{
+            .bounds = .{ .x = box[0], .y = box[1], .width = box[2], .height = box[3] },
+            .index = index,
+            .texels = @backingInt(shown.texels),
+            .size = size,
+            .corners = .{
+                .top_left = look.radii[0] * larger,
+                .top_right = look.radii[1] * larger,
+                .bottom_right = look.radii[2] * larger,
+                .bottom_left = look.radii[3] * larger,
+            },
+            .alpha = primitive.color.alpha,
+            .turn = look.turn,
+            .covers = look.fit == .cover,
+        }, scene.clip_in_pixels(primitive.clip, scale));
     }
 
     /// Where a piece is missing, what the image was the last time that it was whole. Only there, so

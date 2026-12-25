@@ -69,11 +69,17 @@ pub const assert = @import("assert.zig").assert;
 pub const unescape = @import("unescape.zig").unescape;
 pub const shape_of = @import("shape.zig").shape_of;
 pub const objc = @import("objc.zig");
+pub const VideoFrame = @import("video.zig").VideoFrame;
+pub const VideoIndex = @import("video.zig").VideoIndex;
+pub const VideoRoom = @import("video.zig").VideoRoom;
+pub const half_of_video = @import("video.zig").half;
+pub const videos_max = @import("video.zig").videos_max;
 pub const fitting = @import("composed.zig").fitting;
 pub const zlib = @import("zlib.zig");
 
 test {
     _ = @import("units.zig");
+    _ = @import("video.zig");
     _ = @import("action.zig");
     _ = @import("app_menu.zig");
     _ = @import("assert.zig");
