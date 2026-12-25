@@ -16,11 +16,17 @@ pub const FileWatch = struct {
     /// `end` is the one that `Channels.open_pair` gave, and it is closed here. When the channel
     /// closes, the thread ends. `path` is copied.
     pub fn start(path: []const u8, end: ChannelEnd) Error!FileWatch {
-        return start_with(path, end, 40);
+        return start_with(path, end, .{});
     }
 
-    /// `rest_ms` is how long a file does not change once it is whole.
-    fn start_with(path: []const u8, end: ChannelEnd, rest_ms: u31) Error!FileWatch {
+    const Pace = struct {
+        /// How long a file does not change once it is whole.
+        rest_ms: u31 = 40,
+        /// Called once the folder is open and before asking to hear of it, for a test.
+        opened: ?*const fn () void = null,
+    };
+
+    fn start_with(path: []const u8, end: ChannelEnd, pace: Pace) Error!FileWatch {
         errdefer end.close();
         const queue = std.c.kqueue();
         if (queue < 0) return error.FileNotWatched;
@@ -32,7 +38,7 @@ pub const FileWatch = struct {
         const of_end = change(end.socket, std.c.EVFILT.READ, 0);
         if (std.c.kevent(queue, &.{of_end}, 1, &.{}, 0, null) < 0) return error.FileNotWatched;
         wanted.told = Look.at(wanted.file());
-        const thread = std.Thread.spawn(.{}, wait, .{ queue, end, wanted, rest_ms }) catch
+        const thread = std.Thread.spawn(.{}, wait, .{ queue, end, wanted, pace }) catch
             return error.FileNotWatched;
         return .{ .thread = thread, .queue = queue };
     }
@@ -99,7 +105,7 @@ pub const FileWatch = struct {
     /// While the folder is not there, how often to look for it.
     const missing_ms = 250;
 
-    fn wait(queue: std.c.fd_t, end: ChannelEnd, asked: Wanted, rest_ms: u31) void {
+    fn wait(queue: std.c.fd_t, end: ChannelEnd, asked: Wanted, pace: Pace) void {
         defer end.close();
         var wanted = asked;
         while (true) {
@@ -112,17 +118,20 @@ pub const FileWatch = struct {
             defer if (file) |some| {
                 _ = std.c.close(some);
             };
+            if (pace.opened) |tell| tell();
             for ([_]?std.c.fd_t{ folder, file }) |each| {
                 const events = std.c.NOTE.WRITE | std.c.NOTE.EXTEND | std.c.NOTE.DELETE |
                     std.c.NOTE.RENAME;
                 const added = change(each orelse continue, std.c.EVFILT.VNODE, events);
                 _ = std.c.kevent(queue, &.{added}, 1, &.{}, 0, null);
             }
+            // It went away before anybody asked to hear of it, and that is never told.
+            if (folder) |some| if (!is_at(some, wanted.folder())) continue;
             // After asking to hear of them, so nothing is lost in between.
             const now = Look.at(wanted.file());
             const is_news = now != null and !std.meta.eql(now, wanted.told);
             if (is_news) {
-                if (!pause(end, rest_ms)) return;
+                if (!pause(end, pace.rest_ms)) return;
                 // It is still being written.
                 if (!std.meta.eql(now, Look.at(wanted.file()))) continue;
                 wanted.told = now;
@@ -154,6 +163,15 @@ pub const FileWatch = struct {
         return if (file < 0) null else file;
     }
 
+    /// Whether what is open is still what has this name.
+    fn is_at(file: std.c.fd_t, path: [:0]const u8) bool {
+        var opened: std.c.Stat = undefined;
+        var named: std.c.Stat = undefined;
+        if (std.c.fstat(file, &opened) != 0) return false;
+        if (std.c.fstatat(std.c.AT.FDCWD, path, &named, 0) != 0) return false;
+        return opened.ino == named.ino and opened.dev == named.dev;
+    }
+
     /// Closing the file also ends it.
     fn change(file: std.c.fd_t, filter: i16, events: u32) std.c.Kevent {
         return .{
@@ -173,7 +191,7 @@ const Case = struct {
     ends: [2]ChannelEnd,
     watch: FileWatch,
 
-    fn init(case: *Case, comptime name: []const u8, rest_ms: u31) !void {
+    fn init(case: *Case, comptime name: []const u8, pace: FileWatch.Pace) !void {
         const io = std.testing.io;
         case.folder = std.testing.tmpDir(.{});
         errdefer case.folder.cleanup();
@@ -181,7 +199,7 @@ const Case = struct {
         const size = try case.folder.dir.realPath(io, &case.room);
         const path = try std.fmt.bufPrint(case.room[size..], "/{s}", .{name});
         case.ends = ChannelEnd.pair() orelse return error.NoPair;
-        case.watch = try .start_with(case.room[0 .. size + path.len], case.ends[1], rest_ms);
+        case.watch = try .start_with(case.room[0 .. size + path.len], case.ends[1], pace);
     }
 
     fn deinit(case: *Case) void {
@@ -212,7 +230,7 @@ const expect = std.testing.expect;
 
 test "file watch: a file that is put in its place is heard, and another one is not" {
     var case: Case = undefined;
-    try case.init("wanted.dylib", 10);
+    try case.init("wanted.dylib", .{ .rest_ms = 10 });
     defer case.deinit();
     try case.write("other.dylib", "a");
     try case.write("half", "b");
@@ -227,7 +245,7 @@ test "file watch: a file that is put in its place is heard, and another one is n
 test "file watch: what is written little by little is heard once it is whole" {
     var case: Case = undefined;
     // Much longer than a slow computer takes between two parts.
-    try case.init("wanted.dylib", 500);
+    try case.init("wanted.dylib", .{ .rest_ms = 500 });
     defer case.deinit();
     const io = std.testing.io;
     var file = try case.folder.dir.createFile(io, "wanted.dylib", .{});
@@ -245,7 +263,7 @@ test "file watch: what is written little by little is heard once it is whole" {
 
 test "file watch: a folder that was deleted, or got another name, is heard when it is there again" {
     var case: Case = undefined;
-    try case.init("out/wanted.dylib", 10);
+    try case.init("out/wanted.dylib", .{ .rest_ms = 10 });
     defer case.deinit();
     const io = std.testing.io;
     const dir = case.folder.dir;
@@ -261,6 +279,36 @@ test "file watch: a folder that was deleted, or got another name, is heard when 
         try case.write("out/wanted.dylib", "b");
         try expect(case.hears(long_ms));
     }
+}
+
+/// Another folder takes the place of the one that was just opened, once.
+const Gap = struct {
+    var folder: ?*std.testing.TmpDir = null;
+    var is_over: std.atomic.Value(bool) = .init(false);
+
+    fn replace() void {
+        const own = folder orelse return;
+        if (is_over.load(.acquire)) return;
+        const io = std.testing.io;
+        own.dir.deleteTree(io, "out") catch @panic("the folder stays");
+        own.dir.createDirPath(io, "out") catch @panic("no folder");
+        is_over.store(true, .release);
+    }
+};
+
+test "file watch: a folder that is deleted as it is looked at is looked for again" {
+    var case: Case = undefined;
+    Gap.is_over.store(false, .release);
+    // The first time that it looks is while the case is made.
+    Gap.folder = &case.folder;
+    defer Gap.folder = null;
+    try case.init("out/wanted.dylib", .{ .rest_ms = 10, .opened = &Gap.replace });
+    defer case.deinit();
+    // It says nothing of an empty folder, and by then it waits.
+    try expect(!case.hears(short_ms));
+    try expect(Gap.is_over.load(.acquire));
+    try case.write("out/wanted.dylib", "a");
+    try expect(case.hears(long_ms));
 }
 
 test "file watch: without its folder nobody watches, and the channel closes" {
