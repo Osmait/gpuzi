@@ -126,6 +126,9 @@ pub const Driver = struct {
     has_only_fifo: bool = false,
     /// As the one of NVIDIA in X11, which shows an image at once instead.
     has_no_mailbox: bool = false,
+    /// The different colors that were under what was drawn.
+    backgrounds: [4][4]f32 = undefined,
+    backgrounds_count: u32 = 0,
     /// The size that a window of X11 has. In Wayland it has none.
     window_size: vk.Extent2D = .{ .width = std.math.maxInt(u32), .height = std.math.maxInt(u32) },
     /// Of a swapchain, whether its `present` waits, and whether it has one without an answer.
@@ -204,6 +207,15 @@ pub const Driver = struct {
         for (driver.alive, driver.owners) |alive, owner| {
             if (alive and owner == number) blame(name);
         }
+    }
+
+    fn note_background(self: *Driver, color: [4]f32) void {
+        for (self.backgrounds[0..self.backgrounds_count]) |other| {
+            if (std.mem.eql(f32, &other, &color)) return;
+        }
+        if (self.backgrounds_count == self.backgrounds.len) return;
+        self.backgrounds[self.backgrounds_count] = color;
+        self.backgrounds_count += 1;
     }
 
     /// The null handle is not alive either.
@@ -363,7 +375,7 @@ const table = [_]Entry{
     does_nothing("vkCmdResetQueryPool", vk.PfnCmdResetQueryPool),
     does_nothing("vkCmdWriteTimestamp2", vk.PfnCmdWriteTimestamp2),
     .{ "vkCmdPipelineBarrier2", @ptrCast(&change_images) },
-    does_nothing("vkCmdBeginRendering", vk.PfnCmdBeginRendering),
+    .{ "vkCmdBeginRendering", @ptrCast(&begin_rendering) },
     does_nothing("vkCmdEndRendering", vk.PfnCmdEndRendering),
     does_nothing("vkCmdSetViewport", vk.PfnCmdSetViewport),
     does_nothing("vkCmdSetScissor", vk.PfnCmdSetScissor),
@@ -653,6 +665,14 @@ fn copy_to_image(
     const copied = &driver.copied[to_number(image)];
     if (!copied.*) driver.copied_count += 1;
     copied.* = true;
+}
+
+fn begin_rendering(
+    command: vk.CommandBuffer,
+    info: *const vk.RenderingInfo,
+) callconv(vk.vulkan_call_conv) void {
+    Driver.check_alive(command, "vkCmdBeginRendering");
+    driver.note_background(info.p_color_attachments.?[0].clear_value.color.float_32);
 }
 
 /// An atlas that changes from an unknown layout may lose every glyph it has. Real drivers often

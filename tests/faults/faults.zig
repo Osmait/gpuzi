@@ -2364,6 +2364,64 @@ test "faults: a window that hides before its first frame, a dialog and a layer c
     try expect_clean();
 }
 
+/// Opens another window that is not as the first one.
+const Opens = struct {
+    state: struct { note: gpuzi.Entity(Note) },
+
+    const background: scene.Color = .{ .red = 0, .green = 0, .blue = 255, .alpha = 0 };
+
+    pub fn open(opens: *Opens, context: *gpuzi.Context(Opens)) void {
+        context.open_window(.of(1), opens.state.note, .{
+            .title = "another",
+            .size = .{ .width = 90, .height = 90 },
+            .background = background,
+            .backdrop = .blurred,
+        });
+    }
+
+    pub fn describe(_: *const Opens, _: *const gpuzi.Context(Opens), b: *gpuzi.Builder) !void {
+        try b.leaf(.{ .fill = white });
+    }
+};
+
+test "faults: a window that opens later has the background and the backdrop that it asked for" {
+    start_again();
+    const allocator = std.testing.allocator;
+    const compositor = &fake_wayland.compositor;
+    compositor.commits_before_close = 30;
+    {
+        var ui: gpuzi.Ui = try .init(allocator, .{
+            .entities = &.{ .of(Opens, 1), .of(Note, 1) },
+            .limits = .{ .primitives = 16 },
+            .fonts = null,
+            .windows = 2,
+        });
+        defer ui.deinit(allocator);
+        const page = try ui.create(Opens, .{ .state = .{ .note = try ui.create(Note, .{}) } });
+        ui.show(page);
+        _ = try ui.inner.store.timers.after(page.on(.open), std.time.ns_per_ms);
+        var app: gpuzi.App = undefined;
+        try app.init(allocator, .{
+            .title = "opens",
+            .app_id = "dev.gpuzi.opens",
+            .background = .{ .red = 255, .green = 0, .blue = 0, .alpha = 255 },
+            .limits = .{ .glyphs = glyph_limits, .clipboard_bytes_max = 16 },
+            .vulkan = .{ .loader = &fake_driver.loader },
+            .in_threads = false,
+        }, ui.view());
+        defer app.deinit();
+        try app.run();
+    }
+    try expect_clean();
+    // The first one is solid, so only the other one asked for it.
+    try std.testing.expectEqual(true, compositor.is_blurred);
+    // Red under one. The other one is clear all over, so its blue does not count.
+    const driver = &fake_driver.driver;
+    try std.testing.expectEqual(2, driver.backgrounds_count);
+    try std.testing.expectEqual([4]f32{ 1, 0, 0, 1 }, driver.backgrounds[0]);
+    try std.testing.expectEqual([4]f32{ 0, 0, 0, 0 }, driver.backgrounds[1]);
+}
+
 test "faults: a window is blurred while it is open, and takes the screen that it chose" {
     start_again();
     const allocator = std.testing.allocator;
