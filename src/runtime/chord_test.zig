@@ -3,6 +3,7 @@
 const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
+const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
 const expect_equal = std.testing.expectEqual;
@@ -19,10 +20,11 @@ const Action = enum { save, comment, close };
 
 /// Counts what each action ran, and keeps what was written.
 const Page = struct {
-    state: struct { ran: [3]u32 = @splat(0), written: u32 = 0 } = .{},
+    state: struct { ran: [3]u32 = @splat(0), written: u32 = 0, ran_ns: u64 = 0 } = .{},
 
-    pub fn act(page: *Page, _: *core.Context(Page), action: Action) void {
+    pub fn act(page: *Page, context: *core.Context(Page), action: Action) void {
         page.state.ran[@backingInt(action)] += 1;
+        page.state.ran_ns = context.now_ns();
     }
 
     pub fn write(page: *Page, _: *core.Context(Page), _: core.Typed) void {
@@ -122,6 +124,25 @@ test "chords: a first key that waited in vain does what it does alone" {
     try case.expect(.{ 1, 0, 2 }, 4);
 }
 
+test "chords: a first key that waits in vain runs at its time, and holding it is not another" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const ms = std.time.ns_per_ms;
+    const first = key("ctrl+k").key_pressed;
+    try case.app.run(case.ui.view(), &.{
+        .{ .time_ns = 10 * ms, .event = .{ .input = .focus_gained } },
+        .{ .time_ns = 20 * ms, .event = .{ .input = key("tab") } },
+        .{ .time_ns = 30 * ms, .event = .{ .input = .{ .key_released = first.key } } },
+        .{ .time_ns = 100 * ms, .event = .{ .input = .{ .key_pressed = first } } },
+        .{ .time_ns = 700 * ms, .event = .{ .input = .{ .key_repeated = first } } },
+        .{ .time_ns = 740 * ms, .event = .{ .input = .{ .key_repeated = first } } },
+        // Nothing comes from outside until much later.
+        .{ .time_ns = 9_000 * ms },
+    });
+    try case.expect(.{ 0, 0, 1 }, 0);
+    try expect_equal(1_100 * ms, case.ui.store.read(case.page).?.state.ran_ns);
+}
+
 test "chords: a press of the mouse and losing the window forget the first key" {
     var case: Case = try .init();
     defer case.deinit();
@@ -138,9 +159,27 @@ test "chords: a press of the mouse and losing the window forget the first key" {
     try case.expect(.{ 0, 0, 0 }, 0);
 }
 
+/// Another view, which nobody tells that the keys are others.
+const Help = struct {
+    state: struct {} = .{},
+    data: struct { seen: *?stdx.Stroke },
+
+    /// What it points to belongs to the test.
+    pub fn deinit(_: *Help) void {}
+
+    pub fn describe(
+        help: *const Help,
+        context: *const core.Context(Help),
+        builder: *core.Builder,
+    ) !void {
+        help.data.seen.* = context.shortcuts()[0].stroke;
+        try builder.leaf(.{});
+    }
+};
+
 /// Changes its own keys, and shows the ones that it has.
 const Settings = struct {
-    state: struct { refused: u32 = 0 } = .{},
+    state: struct { refused: u32 = 0, help: core.Entity(Help) },
 
     pub fn act(settings: *Settings, context: *core.Context(Settings), action: Action) void {
         var room: [4]core.Shortcut = undefined;
@@ -152,15 +191,17 @@ const Settings = struct {
     }
 
     pub fn describe(
-        _: *const Settings,
+        settings: *const Settings,
         context: *const core.Context(Settings),
         builder: *core.Builder,
     ) !void {
-        try builder.leaf(.{
+        try builder.open(.{
             .key = context.shortcuts().len,
             .style = .{ .grow = 1 },
             .keys = &.{ .answers = context.answers(Action, &.{ .save, .comment }, .act) },
         });
+        try builder.leaf(.{ .view = settings.state.help.view() });
+        builder.close();
     }
 };
 
@@ -169,7 +210,7 @@ const usual = core.shortcuts(Action, .{ .{ "ctrl+s", .save }, .{ "ctrl+w", .clos
 test "shortcuts: an app changes them while it runs, also in the menus" {
     const allocator = std.testing.allocator;
     var ui: Ui = try .init(allocator, .{
-        .entities = &.{.of(Settings, 1)},
+        .entities = &.{ .of(Settings, 1), .of(Help, 1) },
         .limits = .{ .nodes = 16, .glyphs = 16 },
         .fonts = null,
         .shortcuts = usual,
@@ -177,7 +218,9 @@ test "shortcuts: an app changes them while it runs, also in the menus" {
         .sources = .{ .desktop = .{ .name = "Settings" }, .is_scripted = true },
     });
     defer ui.deinit(allocator);
-    const settings = try ui.store.create(Settings, .{});
+    var seen: ?stdx.Stroke = null;
+    const help = try ui.store.create(Help, .{ .data = .{ .seen = &seen } });
+    const settings = try ui.store.create(Settings, .{ .state = .{ .help = help } });
     ui.show(settings);
     ui.set_menus(.{ .bar = &.{.{ .title = "File", .items = &.{.of("Save", Action.save)} }} });
     var app: HeadlessApp = try .init(allocator, .{});
@@ -194,6 +237,7 @@ test "shortcuts: an app changes them while it runs, also in the menus" {
     });
     try expect_equal(core.stroke("f2"), app.menus.?.shortcuts[0].stroke);
     try expect_equal(core.stroke("f2"), ui.store.shortcuts[0].stroke);
+    try expect_equal(core.stroke("f2"), seen.?);
     try expect_equal(2, ui.store.shortcuts.len);
 
     // These are three, and there is room for two: what there was goes on.

@@ -875,6 +875,10 @@ const Harness = struct {
             .draw = &draw,
             .input = &receive,
             .outcome = &hear,
+            .clipboard = &hear_clipboard,
+            .drop = &hear_drop,
+            .composed = &hear_composed,
+            .asked = &hear_asked,
         };
         try loop.run(view);
         const heard = harness.taken_count + harness.lost_count;
@@ -923,8 +927,25 @@ const Harness = struct {
         harness.input_count += 1;
         return switch (event.input) {
             .key_pressed => |press| if (event.state.holds_key(press.key)) .changed else .same,
+            .button_pressed => .changed,
             else => .same,
         };
+    }
+
+    fn hear_clipboard(_: *anyopaque, _: platform.ClipboardAnswer) Reaction {
+        return .changed;
+    }
+
+    fn hear_drop(_: *anyopaque, _: WindowIndex, _: platform.DropNews) Reaction {
+        return .changed;
+    }
+
+    fn hear_composed(_: *anyopaque, _: stdx.Composed) Reaction {
+        return .changed;
+    }
+
+    fn hear_asked(_: *anyopaque, _: platform.Asked) Reaction {
+        return .changed;
     }
 };
 
@@ -975,6 +996,91 @@ test "loop: what moves is drawn less often without the focus, and what a person 
     // again from 150 on. The new size is seen at once, at 170, and the next one waits from there.
     const expected = [_]u64{ 0, 35, 70, 100, 100, 110, 120, 130, 165, 170, 205 };
     try std.testing.expectEqualSlices(u64, &expected, harness.drawn_ms[0..harness.draw_count]);
+}
+
+test "loop: whoever does something sees it at once, also while what moves waits" {
+    const events = [_]platform.Event{
+        .{ .input = .{ .button_pressed = .left } },
+        .{ .clipboard = .{ .from = .clipboard, .result = .nothing } },
+        .{ .drop = .left },
+        .{ .composed = .{} },
+        .{ .asked = .{ .window = .main, .what = .click, .node = 0, .made = 0 } },
+        .{ .geometry = wide(30) },
+        .popups_changed,
+    };
+    for (events) |event| {
+        errdefer std.debug.print("the event was {t}\n", .{event});
+        var script = moments_of(8);
+        // Nobody presses anything without being over the window.
+        script[1].event = .{ .input = .{ .pointer_entered = .{ .x = 1, .y = 1 } } };
+        script[2].event = event;
+        var harness: Harness = .{ .wish = .animate, .pace = .{ .inactive_ns = 45 * ns_per_ms } };
+        try harness.run(&script);
+        const expected = [_]u64{ 0, 30, 75 };
+        try std.testing.expectEqualSlices(u64, &expected, harness.drawn_ms[0..harness.draw_count]);
+    }
+}
+
+test "loop: a frame that waits for its time wakes nobody up before" {
+    const allocator = std.testing.allocator;
+    var harness: Harness = .{};
+    var loop: Harness.TestLoop = .init(.{
+        .window = &harness.window,
+        .queue = &harness.queue,
+        .target = &harness.target,
+        .content = &harness.content,
+        .background = .transparent,
+        .geometry = wide(10),
+        .pace = .{ .inactive_ns = 45 * ns_per_ms },
+    });
+    harness.queue = try .init(allocator, 64);
+    defer harness.queue.deinit(allocator);
+    harness.target = try .init(allocator, to_pixels(wide(10)), 4, .smallest);
+    defer harness.target.deinit(allocator);
+    const part = loop.first();
+    part.is_urgent = false;
+    part.needs_frame = true;
+    part.drawn_ns = 10 * ns_per_ms;
+    loop.now_ns = 20 * ns_per_ms;
+    const view: View = .{ .context = &harness, .draw = &Harness.draw };
+    const patience = loop.patience(view);
+    try std.testing.expectEqual(null, patience.timeout_ms);
+    try std.testing.expectEqual(55 * ns_per_ms, patience.deadline_ns.?);
+    // What a person did is due now.
+    part.is_urgent = true;
+    try std.testing.expectEqual(fence_interval_ms, loop.patience(view).timeout_ms.?);
+}
+
+test "loop: what the computer says of its power and its heat changes the pace" {
+    const allocator = std.testing.allocator;
+    var harness: Harness = .{};
+    var sources: platform.Sources = try .init(allocator, .{
+        .desktop = .{ .name = "Paced", .hears_power = true },
+        .is_scripted = true,
+    });
+    defer sources.deinit(allocator);
+    var loop: Harness.TestLoop = .init(.{
+        .window = &harness.window,
+        .queue = &harness.queue,
+        .target = &harness.target,
+        .content = &harness.content,
+        .background = .transparent,
+        .geometry = wide(10),
+        .pace = .{ .inactive_ns = 5, .saving_ns = 7, .hot_ns = 9 },
+    });
+    const view: View = .{ .context = &harness, .draw = &Harness.draw, .sources = &sources };
+    const told = [_]struct { platform.DesktopNews, u64 }{
+        .{ .{ .saves_power = true }, 7 },
+        .{ .{ .heat = .fair }, 7 },
+        .{ .{ .heat = .serious }, 9 },
+        .{ .{ .saves_power = false }, 9 },
+        .{ .{ .heat = .critical }, 9 },
+        .{ .{ .heat = .usual }, 5 },
+    };
+    for (told) |each| {
+        loop.handle(view, .{ .time_ns = 0, .event = .{ .desktop = each[0] } });
+        try std.testing.expectEqual(each[1], loop.interval_ns(.main));
+    }
 }
 
 test "loop: with a pace, a still app draws no more than without it" {

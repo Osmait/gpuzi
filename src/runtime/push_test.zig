@@ -81,6 +81,8 @@ test "push: a click is still one, and after a deep press letting go is none" {
         .{ .button_pressed = .left },
         .{ .pushed = .{ .depth = .deep, .amount = 0.25 } },
         .{ .pointer_moved = .{ .x = 300, .y = 300 } },
+        // The pointer is over something else, so this step is of nobody.
+        .{ .pushed = .{ .depth = .deep, .amount = 0.5 } },
         .{ .button_released = .left },
         .{ .pushed = .{ .depth = .none } },
         .{ .pushed = .{ .depth = .none } },
