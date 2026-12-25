@@ -6,6 +6,7 @@
 const std = @import("std");
 const c = @import("libraries");
 const kept_glyphs = @import("kept_glyphs.zig");
+const mirrored = @import("mirrored.zig");
 const pictures = @import("pictures.zig");
 const stdx = @import("stdx");
 const KeptGlyphs = kept_glyphs.KeptGlyphs;
@@ -687,25 +688,30 @@ pub const Fonts = struct {
     /// asks libc for the few bytes that say so, which are given back before returning.
     fn read_picture(fonts: *Fonts, font: *const Font, sketch: Sketch) ?Bitmap {
         const reader = fonts.png orelse return null;
-        const blob = c.hb_ot_color_glyph_reference_png(font.shaping, sketch.glyph) orelse
-            return null;
+        const source = mirrored_source(font, sketch.glyph);
+        const glyph = source orelse sketch.glyph;
+        const blob = c.hb_ot_color_glyph_reference_png(font.shaping, glyph) orelse return null;
         defer c.hb_blob_destroy(blob);
-        var file_size: c_uint = 0;
-        const start = c.hb_blob_get_data(blob, &file_size) orelse return null;
-        const file = start[0..file_size];
+        const file = bytes_of(blob);
         const found = reader.measure(file) orelse return null;
         if (found.width > size_max or found.height > size_max) return null;
         var extents: c.hb_glyph_extents_t = undefined;
-        if (c.hb_font_get_glyph_extents(font.shaping, sketch.glyph, &extents) == 0) return null;
+        if (c.hb_font_get_glyph_extents(font.shaping, glyph, &extents) == 0) return null;
         if (extents.width <= 0) return null;
 
         // Both together, so that it is there or is not. FreeType would take it from here too.
-        const pixels_size = @as(usize, found.width) * found.height * 4;
-        const room_size: usize = @intCast(found.room_size);
-        const memory = fonts.heap.take(pixels_size + room_size) orelse return null;
+        const pixels_size = found.width * found.height * 4;
+        const memory = fonts.heap.take(pixels_size + found.room_size) orelse return null;
         defer fonts.heap.give_back(memory.ptr);
         const pixels = memory[0..pixels_size];
-        if (!reader.read(file, memory[pixels_size..][0..room_size], pixels)) return null;
+        const room = memory[pixels_size..][0..@intCast(found.room_size)];
+        if (!reader.read(file, room, pixels)) return null;
+        if (source != null) {
+            const colors: [][4]u8 = @ptrCast(pixels);
+            for (0..found.height) |row| {
+                std.mem.reverse([4]u8, colors[row * found.width ..][0..found.width]);
+            }
+        }
         const units = font.units_per_em;
         const size = @as(f32, @floatFromInt(sketch.size_64)) / 64;
         const width = in_em(extents.width, units) * size;
@@ -719,6 +725,19 @@ pub const Fonts = struct {
             in_em(extents.x_bearing, units) * size,
             -in_em(extents.y_bearing, units) * size,
         });
+    }
+
+    fn mirrored_source(font: *const Font, glyph: u32) ?u32 {
+        const face = c.hb_font_get_face(font.shaping);
+        const table = c.hb_face_reference_table(face, std.mem.readInt(u32, "sbix", .big));
+        defer c.hb_blob_destroy(table);
+        return mirrored.source_of(bytes_of(table.?), glyph);
+    }
+
+    fn bytes_of(blob: *c.hb_blob_t) []const u8 {
+        var size: c_uint = 0;
+        const start = c.hb_blob_get_data(blob, &size) orelse return "";
+        return start[0..size];
     }
 
     /// As large as the letters around it. `corner` is right and down of the place of the glyph.

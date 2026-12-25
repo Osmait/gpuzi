@@ -23,8 +23,9 @@ for Windows ([ADR 0141](0141-windows.md)). An app that is signed for others and 
 the system is refused. Linux keeps using those of its system, because Fontconfig brings FreeType with it.
 
 That FreeType has no reader of PNG, and the emoji of a Mac are PNG files inside of a font. When FreeType cannot give
-the picture of a glyph, HarfBuzz says where it is, and the reader of PNG of `scene` reads it. So `text` gets that
-reader from `runtime`, as it knows no layer but `stdx`.
+the picture of a glyph, HarfBuzz says where it is, and the reader of PNG of `scene` reads it. Some are only another
+one turned around, which HarfBuzz does not say, so `text` looks for that itself. It gets the reader from `runtime`,
+as it knows no layer but `stdx`. With the font of Apple, 866 glyphs were the same as the ones of FreeType.
 
 The build knows the certificate and the profile only by their names in the keychain. It never sees a key or a
 password, so it cannot write them anywhere.

@@ -77,6 +77,7 @@ test {
     _ = @import("kept_glyphs.zig");
     _ = @import("line_break.zig");
     _ = @import("lines.zig");
+    _ = @import("mirrored.zig");
     _ = @import("pictures.zig");
     _ = @import("properties.zig");
     _ = @import("script.zig");
