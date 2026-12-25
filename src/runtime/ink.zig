@@ -153,6 +153,7 @@ const Painter = struct {
             .frame = frames[0],
         }, &fitted, scene.clip_in_pixels(primitive.clip, painter.scale));
         const uploads_before = painter.glyphs.uploads().len;
+        const first = target.count;
         painter.waits = false;
         // One that moves stays in this frame until all that is seen of it has arrived. Otherwise
         // the next one would come before, and its last pieces would never be seen.
@@ -185,10 +186,10 @@ const Painter = struct {
         const frame = painter.glyphs.frame;
         if (seen_count == 0) return;
         if (late_count == 0) return painter.whole_images.remember(&placed.shown, frame);
-        // A photo that turns does not change its size, so nothing has to stand in for it.
-        if (placed.turned != null) return;
         const old = painter.whole_images.find(primitive.name, frame) orelse return;
-        painter.stand_in(&old.shown, &placed, frames[1], primitive.color, target);
+        if (placed.turned == null) {
+            painter.stand_in(&old.shown, &placed, frames[1], primitive.color, target);
+        } else painter.stand_in_turned(&old.shown, &placed, primitive.color, first, target);
         const has_progress = painter.glyphs.uploads().len > uploads_before or
             painter.glyphs.lacks_staging;
         old.note_progress(has_progress);
@@ -280,6 +281,46 @@ const Painter = struct {
             };
         }
         if (target.count > before) painter.glyphs.has_stand_in = true;
+    }
+
+    /// The same for one that is turned or larger, whose holes are not upright boxes that a clip
+    /// could cut. So all of it is what it was, until all of the new size is there. `first` is where
+    /// its new pieces start in `target`.
+    fn stand_in_turned(
+        painter: *Painter,
+        old: *const Shown,
+        placed: *const Placed,
+        tint: scene.Color,
+        first: u32,
+        target: *scene.Scene,
+    ) void {
+        const before = placed.as_large_as(old);
+        var seen_count: u32 = 0;
+        for (0..before.pieces.count()) |index| {
+            const part = before.pieces.at(@intCast(index));
+            if (before.box_of(part) == null) continue;
+            const key = before.key_of(@intCast(index), part);
+            // With a hole of its own it is no better than the new pieces.
+            if (painter.glyphs.find(.picture, @bitCast(key)) == null) return;
+            seen_count += 1;
+        }
+        // The room is for what has to be there.
+        if (seen_count > target.primitives.len - first) return;
+        target.count = first;
+        for (0..before.pieces.count()) |index| {
+            const part = before.pieces.at(@intCast(index));
+            const box = before.box_of(part) orelse continue;
+            const key = before.key_of(@intCast(index), part);
+            target.add_glyph_in(.{
+                .bounds = box,
+                .source = painter.glyphs.find(.picture, @bitCast(key)).?.source(),
+                .color = untinted(tint),
+                .is_picture = true,
+                .posed = before.posed(part),
+                .tint = tint,
+            }, before.clip) catch unreachable;
+        }
+        painter.glyphs.has_stand_in = true;
     }
 
     fn fill_hole(
@@ -602,7 +643,8 @@ const Fitted = struct {
     /// Null for one in whole pixels, whose texels are pixels.
     turned: ?Turned,
 
-    const Turned = struct { center: [2]f32, scale: f32, turn: f32 };
+    /// Of what is stretched too, each side has its own scale.
+    const Turned = struct { center: [2]f32, scale: [2]f32, turn: f32 };
 
     fn init(
         primitive: *const scene.Primitive,
@@ -637,7 +679,7 @@ const Fitted = struct {
                     (bounds[0] + bounds[2] / 2) * scale,
                     (bounds[1] + bounds[3] / 2) * scale,
                 },
-                .scale = look.scale,
+                .scale = @splat(look.scale),
                 .turn = turn,
             },
         };
@@ -670,6 +712,17 @@ const Placed = struct {
         };
     }
 
+    /// What a turned one was at another size, stretched over the same place.
+    fn as_large_as(placed: *const Placed, old: *const Shown) Placed {
+        var result = placed.*;
+        result.shown = old.*;
+        result.pieces = .init(old.size, old.piece_side, old.radii);
+        for (&result.turned.?.scale, old.size, placed.shown.size) |*scale, from, to| {
+            scale.* *= @as(f32, @floatFromInt(to)) / @as(f32, @floatFromInt(from));
+        }
+        return result;
+    }
+
     fn posed(placed: *const Placed, part: Part) ?scene.Glyph.Posed {
         const turned = placed.turned orelse return null;
         const size = placed.shown.size;
@@ -687,10 +740,11 @@ const Placed = struct {
         const sides = [2]u32{ part.width, part.height };
         var away: [2]f32 = undefined;
         var size: [2]f32 = undefined;
-        for (&away, &size, starts, sides, placed.shown.size) |*far, *side, start, length, whole| {
+        for (&away, &size, starts, sides, 0..) |*far, *side, start, length, axis| {
             const twice: f32 = @floatFromInt(2 * start + length);
-            far.* = (twice - @as(f32, @floatFromInt(whole))) / 2 * turned.scale;
-            side.* = @as(f32, @floatFromInt(length)) * turned.scale;
+            const whole: f32 = @floatFromInt(placed.shown.size[axis]);
+            far.* = (twice - whole) / 2 * turned.scale[axis];
+            side.* = @as(f32, @floatFromInt(length)) * turned.scale[axis];
         }
         const cosine = @cos(turned.turn);
         const sine = @sin(turned.turn);
