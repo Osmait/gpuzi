@@ -202,8 +202,10 @@ pub const PackedStyle = struct {
         if (units & 0b11 == 0) return kept.numbers[0];
         if (units & 0b1100 == 0) return kept.numbers[1];
         if (!kept.cell.width_followed) return 0;
-        // The limits may have changed it. Nobody works out a length with it again.
-        return if (kept.numbers[1] > 0) kept.numbers[0] / kept.numbers[1] else 1;
+        if (kept.numbers[1] == 0) return 1;
+        // The limits may have changed it. Nobody works out a length with it again, but it has to be
+        // a number, also when there is almost no height.
+        return @min(kept.numbers[0] / kept.numbers[1], std.math.floatMax(f32));
     }
 
     inline fn length_at(kept: *const PackedStyle, index: u32) Length {
