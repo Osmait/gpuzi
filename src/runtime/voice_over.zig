@@ -122,6 +122,7 @@ pub const VoiceOver = struct {
 
     // The objects.
 
+    /// What a reader holds to ask about this thing, now and later.
     fn object_of(over: *VoiceOver, window: WindowIndex, seen: *const Seen, thing: core.Thing) Id {
         assert(seen.reading.has(thing));
         return over.objects.of(over, window, thing);
@@ -279,7 +280,7 @@ const Objects = struct {
         objects.* = undefined;
     }
 
-    /// It stays the same while the thing is there, because the reader compares them.
+    /// The same one while the thing is there, because the reader compares them.
     fn of(objects: *Objects, over: *VoiceOver, window: WindowIndex, thing: core.Thing) Id {
         const table = objects.part(Object, objects.table, window);
         const index = window.index();
