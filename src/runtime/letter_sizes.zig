@@ -1,5 +1,6 @@
-//! How large the letters are that found no room in the atlas of a window. Otherwise each frame
-//! would draw every one of them again, only to know that there is still no room for it.
+//! How large the letters are that found no room in the atlas of a window, or that no frame may
+//! bring. Otherwise each frame would draw every one of them again, only to know that there is still
+//! no room for it.
 
 const std = @import("std");
 const stdx = @import("stdx");
@@ -12,6 +13,9 @@ pub const LetterSizes = struct {
     is_empty: bool = true,
     /// How many letters were drawn for the atlas, since the start, for measuring.
     drawn_count: u64 = 0,
+    /// The last one that is not seen, because it is too large for a frame and cannot be painted as
+    /// a drawing either.
+    left_out: ?[2]u32 = null,
 
     const buckets_max = 1_024;
     const ways = 8;

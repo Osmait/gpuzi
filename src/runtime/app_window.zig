@@ -54,6 +54,8 @@ pub const AppWindow = struct {
         was_atlas_full: bool = false,
         /// The same for letters.
         was_letters_full: bool = false,
+        /// The same for a letter that is too large to be shown.
+        was_letter_left_out: bool = false,
         /// Where the floats of its last scene are in what it drew, for the popups (ADR 0038).
         floats: [platform.popups_max]Float = undefined,
         float_count: u32 = 0,

@@ -23,7 +23,8 @@ pub const Found = union(enum) {
     letter: Letter,
     /// The same letter for another part of a pixel, until there is room for its own.
     borrowed: scene.Glyph,
-    /// An emoji that goes in several pieces. `large_glyph` paints it.
+    /// An emoji that goes in several pieces, or a letter that is painted as a drawing. It is what
+    /// `large_glyph` paints.
     large,
 };
 

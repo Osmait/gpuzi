@@ -95,6 +95,8 @@ const Painter = struct {
     has_no_share: bool = false,
     /// A piece of the image that is painted now has to wait for another frame.
     waits: bool = false,
+    /// The size of the letter that was just asked for, when no frame may bring it.
+    too_large: ?[2]u32 = null,
 
     /// At whole pixels, so that it only has to be worked out again when its size changes.
     pub fn drawing(
@@ -394,8 +396,8 @@ const Painter = struct {
         return painter.add(.picture, key, bitmap);
     }
 
-    /// One larger than any picture of a letter. When its outline cannot be painted, it is as large
-    /// as the largest of them, which is better than nothing.
+    /// One larger than any picture of a letter, or than what a frame may bring. When its outline
+    /// cannot be painted, it is as large as the largest of them, which is better than nothing.
     fn large_letter(
         painter: *Painter,
         primitive: scene.Primitive,
@@ -405,7 +407,11 @@ const Painter = struct {
         const found = switch (painter.picture_of(primitive)) {
             .letter => |letter| letter.glyph,
             .borrowed => |borrowed| borrowed,
-            .nothing, .missing, .large => return,
+            .nothing, .missing => return,
+            .large => {
+                painter.letter_sizes.left_out = painter.too_large;
+                return;
+            },
         };
         try target.add_glyph_in(found, scene.clip_in_pixels(primitive.clip, painter.scale));
     }
@@ -585,6 +591,7 @@ const Painter = struct {
         };
         const entry = painter.glyphs.find(kind, @bitCast(key)) orelse
             painter.draw(kind, font, name.index, key) orelse {
+            if (painter.too_large != null) return .large;
             // One that only waits for its turn has its own place in the next frame.
             if (is_picture or painter.is_full) return .missing;
             place_letter(&found, painter.beside(key) orelse return .missing);
@@ -627,9 +634,11 @@ const Painter = struct {
         index: u32,
         key: Key,
     ) ?gpu.Glyph {
+        painter.too_large = null;
         if (painter.is_full) return null;
         if (kind == .letter) {
             if (painter.letter_sizes.find(@bitCast(key))) |size| {
+                if (painter.is_too_large(size)) return null;
                 if (painter.glyphs.refuses_letter(size[0], size[1])) return null;
             }
             painter.letter_sizes.drawn_count += 1;
@@ -661,10 +670,18 @@ const Painter = struct {
             error.AtlasFull => {
                 if (kind == .letter) {
                     painter.letter_sizes.remember(@bitCast(key), drawn.width, drawn.height);
+                    _ = painter.is_too_large(.{ drawn.width, drawn.height });
                 }
                 return null;
             },
         };
+    }
+
+    /// Whether no frame may bring this letter, also one with nothing else. It is noted.
+    fn is_too_large(painter: *Painter, size: [2]u32) bool {
+        const fits = painter.glyphs.may_hold(.letter, size[0], size[1]);
+        painter.too_large = if (fits) null else size;
+        return !fits;
     }
 };
 

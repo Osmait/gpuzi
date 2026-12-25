@@ -7,6 +7,7 @@ const gpu = @import("gpu");
 const platform = @import("platform");
 const scene = @import("scene");
 const text = @import("text");
+const Drawings = @import("drawings.zig").Drawings;
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
 const expect = std.testing.expect;
@@ -572,4 +573,135 @@ test "text: a letter without room is seen with the pixels of another part of a p
         next += 1;
     }
     try expect(borrowed_count > 0);
+}
+
+/// One text of any size.
+const Title = struct {
+    const Context = core.Context(Title);
+
+    state: struct { words: Words, size: f32, shade: u8 = 0 },
+
+    const Words = enum {
+        two,
+        /// A single letter that is wider than it is tall.
+        wide,
+        wide_and_small,
+        small,
+
+        fn bytes(words: Words) []const u8 {
+            return switch (words) {
+                .two => "nW",
+                .wide => "\u{1c4}",
+                .wide_and_small => "\u{1c4}n",
+                .small => "n",
+            };
+        }
+    };
+
+    pub fn describe(title: *const Title, _: *const Context, builder: *core.Builder) !void {
+        try builder.open(.{ .fill = .{ .red = title.state.shade, .green = 0, .blue = 0 } });
+        try builder.leaf(.{ .text = .{
+            .bytes = title.state.words.bytes(),
+            .style = .{ .size = title.state.size, .wraps = false },
+        } });
+        builder.close();
+    }
+};
+
+const TitleCase = struct {
+    ui: Ui,
+    app: HeadlessApp,
+    title: core.Entity(Title),
+
+    fn init(
+        words: Title.Words,
+        size: f32,
+        is_striped: bool,
+        drawings: Drawings.Limits,
+    ) !TitleCase {
+        const allocator = std.testing.allocator;
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Title, 1)},
+            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+            .drawings = drawings,
+        });
+        errdefer ui.deinit(allocator);
+        const title = try ui.store.create(Title, .{ .state = .{ .words = words, .size = size } });
+        ui.show(title);
+        var app: HeadlessApp = try .init(allocator, .{
+            .size = .{ .width = 1_800, .height = 900 },
+            .primitives_max = 8_192,
+        });
+        app.target.glyphs.is_striped = is_striped;
+        return .{ .ui = ui, .app = app, .title = title };
+    }
+
+    fn deinit(case: *TitleCase) void {
+        case.app.deinit(std.testing.allocator);
+        case.ui.deinit(std.testing.allocator);
+    }
+
+    /// Until it rests, and then once more. Returns how many letters were drawn for the last frame.
+    fn run(case: *TitleCase) !u64 {
+        try case.app.run(case.ui.view(), &(quiet ++ quiet ++ quiet));
+        const sizes = &case.ui.windows[0].kept_ink.letter_sizes;
+        const before = sizes.drawn_count;
+        {
+            var lease = case.ui.store.lease(case.title).?;
+            defer lease.release();
+            lease.value.state.shade +%= 1;
+            lease.context.notify();
+        }
+        try case.app.run(case.ui.view(), &quiet);
+        return sizes.drawn_count - before;
+    }
+
+    /// From the left of the first letter to the right of the last one, and from top to bottom.
+    fn reach(case: *const TitleCase) [2]f32 {
+        const all = case.app.shown()[1..];
+        var box: scene.Clip = .from(rect_of(all[0]));
+        for (all[1..]) |shape| {
+            const bounds = rect_of(shape);
+            box.left = @min(box.left, bounds.x);
+            box.top = @min(box.top, bounds.y);
+            box.right = @max(box.right, bounds.x + bounds.width);
+            box.bottom = @max(box.bottom, bounds.y + bounds.height);
+        }
+        return .{ box.right - box.left, box.bottom - box.top };
+    }
+};
+
+test "text: a letter that is too large for a frame is painted as a drawing, with stripes or not" {
+    for ([_]Title.Words{ .two, .wide }) |words| for ([_]bool{ false, true }) |is_striped| {
+        var small: TitleCase = try .init(words, 100, is_striped, .{});
+        defer small.deinit();
+        _ = try small.run();
+        for ([_]f32{ 200, 340, 400, 490, 512 }) |size| {
+            var case: TitleCase = try .init(words, size, is_striped, .{});
+            defer case.deinit();
+            // Nobody draws a letter in each frame to know that it is too large.
+            try expect_equal(0, try case.run());
+            for (small.reach(), case.reach()) |one, other| {
+                // The edges are in whole pixels, and the rows of a strip go in fours.
+                try std.testing.expectApproxEqAbs(one * size / 100, other, size / 50 + 5);
+            }
+            try expect(!case.ui.windows[0].now.was_letter_left_out);
+        }
+    };
+}
+
+test "text: a letter that cannot be shown in any way is told" {
+    // Too few for the outline of any letter.
+    var few: Drawings.Limits = .smallest;
+    few.raster.strips_max = 8;
+    var case: TitleCase = try .init(.wide_and_small, 512, false, few);
+    defer case.deinit();
+    try expect_equal(0, try case.run());
+    // The box, and the letter that a frame brings.
+    try expect_equal(2, case.app.shown().len);
+    try expect(case.ui.windows[0].now.was_letter_left_out);
+    var other: TitleCase = try .init(.small, 512, false, few);
+    defer other.deinit();
+    _ = try other.run();
+    try expect(!other.ui.windows[0].now.was_letter_left_out);
 }
