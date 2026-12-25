@@ -790,7 +790,7 @@ test "frame: whatever is passed over, clips inside of clips cut the same" {
 
 /// All the rows of a list, described at once.
 const Whole = struct {
-    kind: enum { plain, clips, scrolls },
+    kind: enum { plain, clips, scrolls, hears },
     is_apart: bool,
 
     const rows = 1000;
@@ -836,6 +836,10 @@ const Whole = struct {
                 row.key = key;
                 row.scroll = &.{ .axes = .horizontal };
             },
+            .hears => {
+                row.key = key;
+                row.keys = &.{ .takes_focus = true };
+            },
         }
         try builder.open(row);
         try builder.leaf(box(100, 10, blue));
@@ -843,10 +847,11 @@ const Whole = struct {
     }
 };
 
-test "frame: rows that clip or scroll are passed over as the others when nobody sees them" {
+test "frame: rows that clip, scroll or hear keys are passed over when nobody sees them" {
     for ([_]bool{ false, true }) |is_apart| {
-        var counts: [3]u32 = undefined;
-        for (&counts, [_]@FieldType(Whole, "kind"){ .plain, .clips, .scrolls }) |*count, kind| {
+        const Kind = @FieldType(Whole, "kind");
+        var counts: [4]u32 = undefined;
+        for (&counts, std.enums.values(Kind)) |*count, kind| {
             var frame: Frame = try .init(testing.allocator, Whole.limits, .{
                 .width = 100,
                 .height = 100,
@@ -858,18 +863,112 @@ test "frame: rows that clip or scroll are passed over as the others when nobody 
             const first = frame.build(source).prepared;
             frame.submit(first);
             try testing.expect(frame.present(first));
+            const stop_count: u32 = if (kind == .hears) Whole.rows else 0;
+            try testing.expectEqual(stop_count, frame.stops_copied_count);
             frame.scroll(50, 50, .{ .y = 10_000 });
-            try testing.expect(frame.build(source) == .prepared);
+            const second = frame.build(source).prepared;
+            // The tab key finds all of them, and nobody had to look at them again.
+            try testing.expectEqual(stop_count, frame.stop_count);
+            for (frame.stops[0..stop_count], 2..) |stop, key| {
+                try testing.expectEqual(if (is_apart) key - 1 else key, stop.id.key);
+            }
             // The list, and five rows with what is in each one.
             try testing.expect(frame.scene.items().len >= 1 + 2 * 5);
             try testing.expect(frame.scene.items().len <= 1 + 2 * 7);
             try testing.expect(frame.unseen_count <= 2 * tree_zig.shapes_per_block);
             count.* = frame.unseen_blocks_count;
+            frame.submit(second);
+            try testing.expect(frame.present(second));
+            for (0..20) |_| {
+                frame.scroll(50, 50, .{ .y = 7 });
+                const next = frame.build(source).prepared;
+                frame.submit(next);
+                try testing.expect(frame.present(next));
+            }
+            // One list for each frame that there may be at the same time, however many come.
+            try testing.expect(frame.stops_copied_count <= frame.shots.len * stop_count);
             const shapes: u32 = if (is_apart) Whole.rows else 2 * Whole.rows;
             try testing.expect(count.* > shapes / tree_zig.shapes_per_block - 6);
         }
         try testing.expectEqual(counts[0], counts[1]);
         try testing.expectEqual(counts[0], counts[2]);
+        try testing.expectEqual(counts[0], counts[3]);
+    }
+}
+
+test "frame: a view may gain, lose and move what hears keys among others that nobody sees" {
+    var frame: Frame = try .init(testing.allocator, Table.limits, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    const Buttons = struct {
+        /// How many each row has.
+        counts: [rows]u32 = @splat(1),
+        argument: u64 = 1,
+
+        const rows = 40;
+
+        fn describe(
+            context: *anyopaque,
+            view: stdx.Handle,
+            builder: *Builder,
+        ) error{DescriptionFull}!void {
+            const buttons: *const @This() = @ptrCast(@alignCast(context));
+            try builder.open(.{ .key = 1, .keys = if (view.index == 0) &.{} else null });
+            if (view.index > 0) {
+                for (0..buttons.counts[view.index - 1]) |index| {
+                    var button = solid(100, 20, red);
+                    button.key = 2 + index;
+                    button.keys = &.{ .takes_focus = true };
+                    try builder.leaf(button);
+                }
+            } else for (1..rows + 1) |row| {
+                const element: Element = .{
+                    .key = 1 + row,
+                    .view = view_of(@intCast(row)),
+                    // What nobody inside answers goes to it.
+                    .on_click = answer(buttons.argument),
+                };
+                try builder.leaf(element);
+            }
+            builder.close();
+        }
+
+        fn check(buttons: *const @This(), stops: []const @import("keys.zig").Stop) !void {
+            var index: u32 = 1;
+            for (buttons.counts, 1..) |count, row| for (0..count) |button| {
+                const stop = stops[index];
+                const id: ElementId = .{ .view = view_of(@intCast(row)), .key = 2 + button };
+                try testing.expectEqual(id, stop.id);
+                try testing.expectEqual(0, stop.outer);
+                try testing.expectEqual(buttons.argument, stop.on_click.?.argument);
+                index += 1;
+            };
+            try testing.expectEqual(index, stops.len);
+        }
+    };
+    var buttons: Buttons = .{};
+    const source: Source = .{ .context = &buttons, .describe = Buttons.describe };
+    frame.set_root(view_of(0));
+    var prng: stdx.Prng = .init(1);
+    for (0..200) |_| {
+        const row = prng.below(Buttons.rows);
+        const before = buttons.counts[row];
+        buttons.counts[row] = prng.below(4);
+        frame.mark(view_of(row + 1));
+        const is_outer = prng.below(10) == 0;
+        if (is_outer) {
+            buttons.argument += 1;
+            frame.mark(view_of(0));
+        }
+        const number = frame.build(source).prepared;
+        frame.submit(number);
+        try testing.expect(frame.present(number));
+        try buttons.check(frame.stops[0..frame.stop_count]);
+        // And so does what is seen, whatever list it had before.
+        for (&frame.shots) |*shot| {
+            if (shot.state == .presented) try buttons.check(shot.stops[0..shot.stop_count]);
+        }
+        const is_alone = frame.painted == .some_views;
+        if (is_alone and before != buttons.counts[row]) return error.PaintedAlone;
     }
 }
 
