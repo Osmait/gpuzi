@@ -225,11 +225,15 @@ pub const Cursor = struct {
         if (cursor.index % shapes_per_block == 0) cursor.block = tree.block_next[cursor.block];
     }
 
+    /// Which shape of the view is the first one of the next block, or how many there are.
+    pub fn block_end(cursor: Cursor, shape_count: u32) u32 {
+        return @min((cursor.index / shapes_per_block + 1) * shapes_per_block, shape_count);
+    }
+
     /// To the first shape of the next block, or to the end.
     pub fn skip_block(cursor: *Cursor, tree: *const Tree, shape_count: u32) void {
-        assert(cursor.index % shapes_per_block == 0);
         assert(cursor.index < shape_count);
-        cursor.index = @min(cursor.index + shapes_per_block, shape_count);
+        cursor.index = cursor.block_end(shape_count);
         cursor.block = tree.block_next[cursor.block];
     }
 };
@@ -302,6 +306,8 @@ pub const View = struct {
     mount: u32 = none,
     /// The shape of that node in `Tree.shapes`.
     mount_shape: u32 = none,
+    /// How many clips of the view around it are open there.
+    mount_clips: u32 = 0,
     depth: u32,
     block_first: u32 = none,
     block_count: u32 = 0,
@@ -338,6 +344,9 @@ pub const View = struct {
 pub const Reach = struct {
     top: f32,
     bottom: f32,
+    /// The most clips that are open at the same time, from the view inwards. Too many are refused
+    /// also where nobody sees them.
+    clips: u32 = 0,
 
     const far = std.math.floatMax(f32);
     pub const nowhere: Reach = .{ .top = far, .bottom = -far };
@@ -349,17 +358,38 @@ pub const Reach = struct {
         reach.bottom = @max(reach.bottom, bottom);
     }
 
+    pub fn include(reach: *Reach, other: Reach) void {
+        reach.add(other.top, other.bottom);
+        reach.clips = @max(reach.clips, other.clips);
+    }
+
     /// The same seen from a corner that is `distance` further up.
     pub fn moved(reach: Reach, distance: f32) Reach {
-        return .{ .top = reach.top + distance, .bottom = reach.bottom + distance };
+        var result = reach;
+        result.top += distance;
+        result.bottom += distance;
+        return result;
+    }
+
+    /// The same with more clips around it.
+    pub fn within(reach: Reach, clips: u32) Reach {
+        var result = reach;
+        result.clips += clips;
+        return result;
     }
 
     pub fn holds(reach: Reach, other: Reach) bool {
+        if (reach.clips < other.clips) return false;
         return reach.top <= other.top and reach.bottom >= other.bottom;
     }
 
+    /// Whether whoever paints may pass over it. `clips` are open where the view starts.
+    pub fn is_unseen(reach: Reach, origin: f32, clip: scene.Clip, clips: u32) bool {
+        return clips + reach.clips <= scene.clip_depth_max and reach.is_outside(origin, clip);
+    }
+
     /// False when there is any doubt. A far corner leaves fewer digits for the rest.
-    pub fn is_outside(reach: Reach, origin: f32, clip: scene.Clip) bool {
+    fn is_outside(reach: Reach, origin: f32, clip: scene.Clip) bool {
         const doubt = 1 + @abs(origin) * 1e-6;
         return origin + reach.bottom + doubt < clip.top or
             origin + reach.top - doubt > clip.bottom;
@@ -490,6 +520,9 @@ pub const Tree = struct {
     block_next: []u32,
     /// Of the shapes that each block holds.
     block_reach: []Reach,
+    /// In each block, which shape of its view is the outermost one that clips, starts there and
+    /// goes on in another block. Or `none`.
+    block_open: []u32,
     block_slots: Slots,
     texts: Texts,
     few: Few,
@@ -528,6 +561,8 @@ pub const Tree = struct {
         errdefer allocator.free(block_next);
         const block_reach = try allocator.alloc(Reach, limits.blocks);
         errdefer allocator.free(block_reach);
+        const block_open = try allocator.alloc(u32, limits.blocks);
+        errdefer allocator.free(block_open);
         var block_slots: Slots = try .init(allocator, limits.blocks);
         errdefer block_slots.deinit(allocator);
         var texts: Texts = try .init(allocator, limits);
@@ -548,6 +583,7 @@ pub const Tree = struct {
             .shapes = shapes,
             .block_next = block_next,
             .block_reach = block_reach,
+            .block_open = block_open,
             .block_slots = block_slots,
             .texts = texts,
             .few = few,
@@ -566,6 +602,7 @@ pub const Tree = struct {
         allocator.free(tree.shapes);
         allocator.free(tree.block_next);
         allocator.free(tree.block_reach);
+        allocator.free(tree.block_open);
         tree.block_slots.deinit(allocator);
         tree.texts.deinit(allocator);
         tree.few.deinit(allocator);
@@ -586,6 +623,16 @@ pub const Tree = struct {
         if (nodes.items(.mounted)[node] == none or !nodes.items(.look)[node].floats) return false;
         // Keys are not part of how it looks, so they are asked here.
         return nodes.items(.keys)[node] == none;
+    }
+
+    /// The closest node around this one that scrolls it, or `none`.
+    pub fn scrolled_by(tree: *const Tree, node: u32) u32 {
+        var at = node;
+        while (!tree.floats(at)) {
+            at = tree.nodes.items(.parent)[at];
+            if (at == none or tree.nodes.items(.scroll)[at] != none) return at;
+        }
+        return none;
     }
 
     /// Whether the mouse is over this node or over what is inside it, or over its group when it

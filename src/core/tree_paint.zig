@@ -64,7 +64,10 @@ const Level = struct {
     handler: u32 = none,
     keyed: u32 = none,
     hovered: u32 = none,
-    clip: ?*Shape = null,
+    /// Its own shape, when it clips.
+    clip: ?Cursor = null,
+    /// How many are open in the view, with its own.
+    clips: u32 = 0,
 };
 
 /// Writes the shapes of a view again. False when all of them were already like that.
@@ -90,16 +93,19 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
             .handler = if (use.has_handler) node else outer.handler,
             .keyed = if (use.has_keys) node else outer.keyed,
             .hovered = if (look.hears_mouse()) node else outer.hovered,
+            .clips = outer.clips + @intFromBool(look.clips),
         };
         if (use.has_keys) tree.keyed_of(node).outer = outer.keyed;
         if (look.needs_shape(use)) {
             const shape = cursor.shape(tree);
-            const reach = reach_of(tree, node, corner.y, rect);
-            if (cursor.index % shapes_per_block == 0) tree.block_reach[cursor.block] = .nowhere;
-            tree.block_reach[cursor.block].add(reach.top, reach.bottom);
-            view.reach.add(reach.top, reach.bottom);
-            if (look.clips) levels[depth].clip = shape;
-            if (use.has_view) tree.views[nodes.items(.mounted)[node]].mount_shape = cursor.place();
+            const clips = levels[depth].clips;
+            note_reach(tree, view, cursor, reach_of(tree, node, corner.y, rect).within(clips));
+            if (look.clips) levels[depth].clip = cursor;
+            if (use.has_view) {
+                const inner = &tree.views[nodes.items(.mounted)[node]];
+                inner.mount_shape = cursor.place();
+                inner.mount_clips = clips;
+            }
             cursor.advance(tree);
             changed = write_shape(shape, .{
                 .bounds = box_at(corner, rect),
@@ -118,10 +124,7 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
             continue;
         }
         while (true) {
-            if (levels[depth].clip) |shape| {
-                changed = changed or shape.end != cursor.index;
-                shape.end = cursor.index;
-            }
+            if (levels[depth].clip) |clip| changed = end_clip(tree, clip, cursor.index) or changed;
             if (node == view.root) {
                 // The description was counted before there were nodes. Both must agree.
                 assert(cursor.index == view.shape_count);
@@ -139,6 +142,25 @@ pub fn repaint(tree: *Tree, rects: []const layout.Rect, slot: u32) bool {
     }
 }
 
+fn note_reach(tree: *Tree, view: *View, at: Cursor, reach: Reach) void {
+    if (at.index % shapes_per_block == 0) {
+        tree.block_reach[at.block] = .nowhere;
+        tree.block_open[at.block] = none;
+    }
+    tree.block_reach[at.block].include(reach);
+    view.reach.include(reach);
+}
+
+/// The shapes from the clip up to `end` are inside of it. True when they were not the same ones.
+fn end_clip(tree: *Tree, clip: Cursor, end: u32) bool {
+    // The ones around it end later, so the outermost one is what stays.
+    const goes_on = (end - 1) / shapes_per_block > clip.index / shapes_per_block;
+    if (goes_on) tree.block_open[clip.block] = clip.index;
+    const shape = clip.shape(tree);
+    defer shape.end = end;
+    return shape.end != end;
+}
+
 /// Tells the ones around a view how far it reaches now. After painting again all that changed,
 /// because the shapes of the ones around it must be the new ones. What reaches less than before is
 /// not told: they correct that when they are painted again themselves.
@@ -147,11 +169,12 @@ pub fn spread_reach(tree: *Tree, slot: u32) void {
     // Every turn goes one view out.
     while (inner.mount != none) {
         const block = inner.mount_shape / shapes_per_block;
-        const reach = inner.reach.moved(tree.shapes[inner.mount_shape].bounds.y);
+        const top = tree.shapes[inner.mount_shape].bounds.y;
+        const reach = inner.reach.moved(top).within(inner.mount_clips);
         if (tree.block_reach[block].holds(reach)) return;
-        tree.block_reach[block].add(reach.top, reach.bottom);
+        tree.block_reach[block].include(reach);
         inner = &tree.views[tree.nodes.items(.owner)[inner.mount]];
-        inner.reach.add(reach.top, reach.bottom);
+        inner.reach.include(reach);
     }
 }
 
@@ -164,10 +187,8 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
     const nodes = tree.nodes;
     const look = nodes.items(.look)[node];
     const use = use_of(tree, node);
-    // The keyboard also goes to what is not seen, and clips are counted there too. What floats
-    // leaves every clip around it.
-    if (use.has_keys or look.clips or look.floats) return .everywhere;
-    if (nodes.items(.scroll)[node] != none) return .everywhere;
+    // The keyboard also goes to what is not seen. What floats leaves every clip around it.
+    if (use.has_keys or look.floats) return .everywhere;
     var highest = top;
     var tall = rect.height;
     if (look.turn != 0) {
@@ -208,7 +229,7 @@ fn reach_of(tree: *const Tree, node: u32, top: f32, rect: layout.Rect) Reach {
     }
     if (use.has_view) {
         const inner = tree.views[nodes.items(.mounted)[node]].reach.moved(top);
-        reach.add(inner.top, inner.bottom);
+        reach.include(inner);
     }
     if (!use.has_text) return reach;
     const slot = nodes.items(.text)[node];
@@ -300,6 +321,7 @@ pub const Painter = struct {
         // Every turn advances one cursor or leaves one view.
         while (true) {
             const view = &tree.views[slot];
+            const clip_count = painter.target.clip_count;
             if (painter.end_clips(tree, view.place.clip_depth, cursor.index)) |refused| {
                 return .{ .view = view.handle, .cause = .{ .full = refused } };
             }
@@ -312,7 +334,8 @@ pub const Painter = struct {
                 if (view.place.holds_float) tree.views[slot].place.holds_float = true;
                 continue;
             }
-            if (painter.skip_unseen(tree, view, &cursor)) continue;
+            const has_left_clip = painter.target.clip_count < clip_count;
+            if (painter.skip_unseen(tree, view, has_left_clip, &cursor)) continue;
             const shape = cursor.shape(tree).*;
             cursor.advance(tree);
             if (painter.put_aside(tree, view, shape)) continue;
@@ -323,7 +346,9 @@ pub const Painter = struct {
             if (mounted == none) continue;
             const inner = &tree.views[mounted];
             if (painter.enter_view(tree, inner, view.place, shape, cursor)) continue;
-            if (inner.reach.is_outside(inner.place.origin.y, inner.place.clip)) {
+            const inner_place = &inner.place;
+            const top = inner_place.origin.y;
+            if (inner.reach.is_unseen(top, inner_place.clip, inner_place.clip_depth)) {
                 painter.leave_view(&inner.place);
                 painter.unseen_count += 1;
                 continue;
@@ -380,23 +405,47 @@ pub const Painter = struct {
         return null;
     }
 
-    /// Goes over the blocks that nobody sees, from the one that starts here. A long list has
-    /// hundreds of them, one after the other. A block counts only when the same clip is for all of
-    /// it. False when there was none.
-    fn skip_unseen(painter: *Painter, tree: *const Tree, view: *const View, at: *Cursor) bool {
-        if (at.index % shapes_per_block != 0) return false;
+    /// Goes over the blocks that nobody sees, from the one that starts here, or from the rest of
+    /// this one where a clip was left: with rows that clip, each block may start inside of one. A
+    /// long list has hundreds of them, one after the other. A block counts only when the same clip
+    /// is for all of it. False when there was none.
+    fn skip_unseen(
+        painter: *Painter,
+        tree: *const Tree,
+        view: *const View,
+        has_left_clip: bool,
+        at: *Cursor,
+    ) bool {
+        if (at.index % shapes_per_block != 0) {
+            if (!has_left_clip) return false;
+            // The block says only the outermost one that goes on. This is inside of it, and there
+            // may be more.
+            if (tree.block_open[at.block] < at.index) return false;
+        }
         const clip_count = painter.target.clip_count;
         const has_own_clip = clip_count > view.place.clip_depth;
         const clip_end = if (has_own_clip) painter.clip_ends[clip_count - 1] else view.shape_count;
         const clip = clip_of(painter.target);
         const origin = view.place.origin.y;
         var cursor = at.*;
+        // The outermost clip that was passed over and goes on. Nobody opened it, so if there is
+        // something to see inside of it, it has to be painted from there.
+        var open: Cursor = .{};
+        var open_end: u32 = at.index;
         while (cursor.index < view.shape_count) {
-            if (@min(cursor.index + shapes_per_block, view.shape_count) > clip_end) break;
-            if (!tree.block_reach[cursor.block].is_outside(origin, clip)) break;
+            if (cursor.block_end(view.shape_count) > clip_end) break;
+            const reach = tree.block_reach[cursor.block];
+            if (!reach.is_unseen(origin, clip, view.place.clip_depth)) break;
+            const opened = tree.block_open[cursor.block];
+            if (opened != none and opened >= open_end) {
+                open = .{ .block = cursor.block, .index = opened };
+                open_end = open.shape(tree).end;
+            }
             cursor.skip_block(tree, view.shape_count);
             painter.unseen_blocks_count += 1;
         }
+        if (cursor.index < open_end) cursor = open;
+        assert(cursor.index >= at.index);
         if (cursor.index == at.index) return false;
         at.* = cursor;
         return true;

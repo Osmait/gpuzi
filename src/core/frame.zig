@@ -683,7 +683,8 @@ pub const Frame = struct {
         const tree = &frame.tree;
         const rects = frame.engine.rects;
         const height = rects[entry.node].height;
-        const outer = if (tree.scrolls.get(entry.outer)) |around| around.node else layout.none;
+        // What nobody has seen was not painted either, so its entry may not know it.
+        const outer = tree.scrolled_by(entry.node);
         const styles = tree.nodes.items(.style);
         const parents = tree.nodes.items(.parent);
         var at = entry.node;
