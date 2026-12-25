@@ -230,12 +230,19 @@ pub fn can_try_again(failure: std.c.E, socket: std.c.fd_t, way: enum { read, wri
     return true;
 }
 
-/// What Linux does with two flags of the call.
+/// What waits in a socket of Linux until the other side reads it, unless somebody changed that. A
+/// Mac has 8 KiB. There only the side that sends counts, so what is on the other one is the same.
+const send_room: c_int = 208 << 10;
+
+/// What Linux does with two flags of the call, and the room that it gives.
 fn prepare(socket: std.c.fd_t) void {
     _ = std.c.fcntl(socket, std.c.F.SETFD, @as(c_int, std.c.FD_CLOEXEC));
     const status = std.c.fcntl(socket, std.c.F.GETFL);
     const no_wait: c_int = @bitCast(std.c.O{ .NONBLOCK = true });
     _ = std.c.fcntl(socket, std.c.F.SETFL, status | no_wait);
+    // With less, what is larger looks as if nobody read. The socket works all the same.
+    const size = @sizeOf(c_int);
+    _ = std.c.setsockopt(socket, std.c.SOL.SOCKET, std.c.SO.SNDBUF, &send_room, size);
 }
 
 test {

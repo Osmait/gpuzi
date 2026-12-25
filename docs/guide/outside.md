@@ -129,6 +129,10 @@ Before `ui.deinit`, tell the thread to stop and wait for it, as `main` does in t
 A channel also talks to another program, through a socket with a path: `channels.open(channel, path, .lines)`
 and `channels.send`. [bar.zig](../../examples/bar.zig) does it with Hyprland.
 
+`send` never waits, to a thread or to another program. Up to 128 KiB always go at once, if the other side has read
+what was sent before. With more than fits the channel closes, so send something longer in parts, each one when the
+other side answers that it has the one before.
+
 ## Asking the desktop
 
 Dialogs of files, links and notices come from the desktop. They need this option:
