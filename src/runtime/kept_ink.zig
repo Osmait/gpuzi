@@ -59,6 +59,8 @@ pub const KeptInk = struct {
     scale: f32 = 0,
     /// Whose letters `uses` are. A window that opens again has others.
     glyphs_id: u64 = 0,
+    /// Whether those letters have stripes.
+    is_striped: bool = false,
     /// `start` saw that the first ones and the last ones did not change.
     head: u32 = 0,
     tail_first: u32 = 0,
@@ -121,6 +123,9 @@ pub const KeptInk = struct {
         kept.scale = scale;
         if (kept.glyphs_id != glyphs.id) kept.forget();
         kept.glyphs_id = glyphs.id;
+        // Its letters are others when what is behind the window is seen, or not any more.
+        if (kept.is_striped != glyphs.is_striped) kept.forget();
+        kept.is_striped = glyphs.is_striped;
         const new: u32 = @intCast(source.len);
         const old = kept.count;
         const most = @min(old, new);

@@ -76,8 +76,9 @@ pub const Glyphs = struct {
     /// What the last piece took of it, until it is added.
     share_last: u32 = 0,
     limits: Limits,
-    /// Its letters have three columns for each pixel. Set by the target, and never changed while
-    /// it has any.
+    /// The letters that are asked for have three columns for each pixel. Set by the target, which
+    /// changes it between two frames when its window becomes clear or solid. The ones that are here
+    /// stay as they are, so who asks for one says which of both it wants.
     is_striped: bool = false,
     /// No other one of this program has it, not even one that takes its place in memory later. A
     /// `Use` is only good for the one that gave it.

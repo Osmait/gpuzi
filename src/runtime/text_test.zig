@@ -118,6 +118,20 @@ test "text: a letter with stripes has three columns for each pixel, and stands i
     try expect(@abs(letters[0].bounds[2] - plain.bounds[2]) <= 2);
 }
 
+test "text: letters that do not change have stripes only while their window is solid" {
+    var case: Case = try .init(120);
+    defer case.deinit();
+    try case.run(&quiet);
+    for ([_]bool{ true, false }) |is_striped| {
+        // As the target does when the desktop is seen behind the window, or not any more.
+        case.app.target.glyphs.is_striped = is_striped;
+        try case.run(&(click(5, 10) ++ quiet));
+        const wanted: scene.Kind = if (is_striped) .striped_letter else .letter;
+        try expect_equal(2, case.app.shown().len);
+        for (case.app.shown()) |shape| try expect_equal(wanted, shape.kind);
+    }
+}
+
 test "text: a click changes one letter, and only that one is drawn again" {
     var case: Case = try .init(120);
     defer case.deinit();
