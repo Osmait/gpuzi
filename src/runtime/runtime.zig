@@ -275,6 +275,7 @@ pub const App = struct {
             .target = &app.target,
             .content = &app.content,
             .background = options.background,
+            .backdrop = options.backdrop,
             .geometry = app.window.geometry(),
             .on_frame = options.on_frame,
             .recording = options.recording,
@@ -444,6 +445,7 @@ pub const App = struct {
             .target = &other.target.?,
             .content = &other.content,
             .background = options.background orelse app.background,
+            .backdrop = backdrop,
             .geometry = geometry,
         });
     }
@@ -461,8 +463,7 @@ pub const App = struct {
         if (command != .backdrop) return;
         const part = &(app.loop.parts[which.index()] orelse return);
         part.target.set_clear(command.backdrop != .solid);
-        part.needs_frame = true;
-        part.is_urgent = true;
+        app.loop.set_backdrop(which, command.backdrop);
     }
 
     fn set_menus(context: *anyopaque, asked: stdx.AppMenusAsked) void {

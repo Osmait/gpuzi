@@ -33,6 +33,8 @@ pub const Recorder = struct {
     staging: []u8,
     count: u32 = 0,
     size: Size = .{ .width = 0, .height = 0 },
+    /// Of the last frame.
+    background: scene.Color = .transparent,
     /// The last thing drawn in each popup.
     popups: [popups_max]PopupShown = @splat(.{}),
     popup_draw_count: u32 = 0,
@@ -163,10 +165,11 @@ pub const Recorder = struct {
     pub fn finish(
         recorder: *Recorder,
         frame: Started,
-        _: scene.Color,
+        background: scene.Color,
         content: []const scene.Primitive,
     ) !bool {
         assert(content.len <= recorder.primitives.len);
+        recorder.background = background;
         try recorder.glyphs.check_drawn(content);
         @memcpy(recorder.primitives[0..content.len], content);
         recorder.count = @intCast(content.len);

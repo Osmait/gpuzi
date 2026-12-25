@@ -270,6 +270,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             target: *Target,
             content: *scene.Scene,
             background: scene.Color,
+            backdrop: stdx.Backdrop = .solid,
             /// The last one taken from the queue, which the window may already have changed again.
             geometry: platform.Geometry,
             /// From showing a frame until the compositor takes it.
@@ -297,6 +298,13 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 part.needs_frame = true;
                 part.is_urgent = true;
             }
+
+            /// Nothing is behind a window that is solid, so what is clear there would be black.
+            fn background_shown(part: *const @This()) scene.Color {
+                var color = part.background;
+                if (part.backdrop == .solid) color.alpha = 255;
+                return color;
+            }
         };
 
         pub const Options = struct {
@@ -305,6 +313,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             target: *Target,
             content: *scene.Scene,
             background: scene.Color,
+            backdrop: stdx.Backdrop = .solid,
             geometry: platform.Geometry,
             on_frame: ?*const fn (Times) void = null,
             events_per_turn: u32 = events_per_turn_max,
@@ -326,6 +335,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 .target = options.target,
                 .content = options.content,
                 .background = options.background,
+                .backdrop = options.backdrop,
                 .geometry = options.geometry,
             };
             return loop;
@@ -351,6 +361,13 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             loop.parts[window.index()] = null;
             loop.closed_counts[window.index()] +%= 1;
             if (loop.closer) |closer| closer.close(closer.context, window);
+        }
+
+        /// What is behind a window changed while it is open. Its next frame does not wait.
+        pub fn set_backdrop(loop: *Self, window: WindowIndex, backdrop: stdx.Backdrop) void {
+            const part = &(loop.parts[window.index()] orelse return);
+            part.backdrop = backdrop;
+            part.ask_now();
         }
 
         pub fn is_open(loop: *const Self, window: WindowIndex) bool {
@@ -638,7 +655,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             var floats: [platform.popups_max]Float = undefined;
             const float_count = try loop.place_floats(view, window, part, &floats);
             const in_window = if (float_count > 0) floats[0].first else items.len;
-            const shown = try part.target.finish(started, part.background, items[0..in_window]);
+            const background = part.background_shown();
+            const shown = try part.target.finish(started, background, items[0..in_window]);
             part.pending_is_lost = !shown;
             if (!shown) loop.window.commit(window);
             if (comptime @hasDecl(Window, "place_native_views")) if (view.native_views) |ask| {
@@ -1206,6 +1224,71 @@ test "loop: what moves goes on after a frame that did not fit, and what is still
         try loop.run(.{ .context = &swell, .draw = &Swell.draw });
         const wanted: u32 = if (wish == .animate) script.len else 1;
         try std.testing.expectEqual(wanted, swell.draw_count);
+    }
+}
+
+/// What is behind it is another one each time that it hears something.
+const Backdrops = struct {
+    loop: *Harness.TestLoop,
+    count: u32 = 0,
+    /// Of each frame, as the target got it.
+    seen: [4]scene.Color = undefined,
+    draw_count: u32 = 0,
+
+    fn draw(context: *anyopaque, _: Frame, _: *scene.Scene) error{SceneFull}!Wish {
+        const backdrops: *Backdrops = @ptrCast(@alignCast(context));
+        const target = backdrops.loop.parts[0].?.target;
+        // The one before this one.
+        if (backdrops.draw_count > 0) backdrops.seen[backdrops.draw_count - 1] = target.background;
+        backdrops.draw_count += 1;
+        return .rest;
+    }
+
+    fn receive(context: *anyopaque, _: InputEvent) Reaction {
+        const backdrops: *Backdrops = @ptrCast(@alignCast(context));
+        const order = [_]stdx.Backdrop{ .blurred, .solid, .clear };
+        backdrops.loop.set_backdrop(.main, order[backdrops.count % order.len]);
+        backdrops.count += 1;
+        return .same;
+    }
+};
+
+test "loop: the alpha of the background counts only while something is seen behind the window" {
+    var harness: Harness = .{};
+    const allocator = std.testing.allocator;
+    harness.queue = try .init(allocator, 64);
+    defer harness.queue.deinit(allocator);
+    harness.content = try .init(allocator, 4);
+    defer harness.content.deinit(allocator);
+    harness.target = try .init(allocator, to_pixels(wide(10)), 4, .smallest);
+    defer harness.target.deinit(allocator);
+    const quiet: [4]platform.Moment = @splat(.{ .time_ns = 5 });
+    const gained: [1]platform.Moment = .{.{ .time_ns = 5, .event = .{ .input = .focus_gained } }};
+    const lost: [1]platform.Moment = .{.{ .time_ns = 5, .event = .{ .input = .focus_lost } }};
+    const script = quiet ++ gained ++ quiet ++ lost ++ quiet ++ gained ++ quiet;
+    try harness.window.init(&harness.queue, .{ .geometry = wide(10), .script = &script });
+    const color: scene.Color = .{ .red = 250, .green = 250, .blue = 240, .alpha = 100 };
+    // Without a backdrop it is a solid one, as in an app.
+    var loop: Harness.TestLoop = .init(.{
+        .window = &harness.window,
+        .queue = &harness.queue,
+        .target = &harness.target,
+        .content = &harness.content,
+        .background = color,
+        .geometry = wide(10),
+    });
+    var backdrops: Backdrops = .{ .loop = &loop };
+    try loop.run(.{
+        .context = &backdrops,
+        .draw = &Backdrops.draw,
+        .input = &Backdrops.receive,
+    });
+    try std.testing.expectEqual(4, backdrops.draw_count);
+    backdrops.seen[3] = harness.target.background;
+    for ([_]u8{ 255, 100, 255, 100 }, backdrops.seen) |alpha, seen| {
+        var wanted = color;
+        wanted.alpha = alpha;
+        try std.testing.expectEqual(wanted, seen);
     }
 }
 
