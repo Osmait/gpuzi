@@ -484,10 +484,15 @@ const Sheet = struct {
     }
 
     const Page = struct {
-        state: struct {} = .{},
+        state: struct { is_later: bool = false } = .{},
+
+        pub fn go_on(page: *Page, context: *gpuzi.Context(Page)) void {
+            page.state.is_later = true;
+            context.notify();
+        }
 
         pub fn describe(
-            _: *const Page,
+            page: *const Page,
             _: *const gpuzi.Context(Page),
             builder: *gpuzi.Builder,
         ) !void {
@@ -509,8 +514,12 @@ const Sheet = struct {
                 .shortcut = "Ctrl+Enter",
                 .id = "send",
             });
-            try builder.leaf(.{ .text = .{ .bytes = "No network" } });
+            const is_later = page.state.is_later;
+            const alert = if (is_later) "The disk is full" else "No network";
+            try builder.leaf(.{ .text = .{ .bytes = alert } });
             try builder.say(.{ .role = .alert });
+            try builder.leaf(.{ .text = .{ .bytes = if (is_later) "Saved" else "Saving" } });
+            try builder.say(.{ .role = .status });
             try builder.leaf(.{});
             try builder.say(.{
                 .role = .number_field,
@@ -581,6 +590,21 @@ fn read_sheet(gpa: std.mem.Allocator) !void {
     try expect(!try case.has_state(heat, .editable), "it is only read");
     const box = try case.find("check box", "All");
     try expect(try case.has_state(box, .indeterminate), "some of them are checked");
+
+    // What is urgent interrupts what is being read, and the rest waits for its turn.
+    try case.settle();
+    case.reader.forget_news();
+    _ = case.stage.ui.inner.store.dispatch(case.stage.root.on(.go_on));
+    try case.settle();
+    const news = try case.told();
+    for ([_][]const u8{
+        "Announcement  2 0 The disk is full\n",
+        "Announcement  1 0 Saved\n",
+    }) |wanted| {
+        if (std.mem.find(u8, news, wanted) != null) continue;
+        std.debug.print("accessibility: \"{s}\" is not in:\n{s}", .{ wanted, news });
+        return error.CheckFailed;
+    }
 }
 
 fn place_of(case: anytype, path: []const u8) ![]const u8 {
