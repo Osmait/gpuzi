@@ -75,6 +75,14 @@ const work_of_shape = 1.0 / 32.0;
 const work_of_group = 0.25;
 /// How many edges, from the top to the bottom, take as much as painting everything once.
 const edges_per_work = 1_600;
+/// The least of the height that a shape takes: drawing goes over all of its edges for each strip
+/// that it is in, and it is in one at least.
+const strip_part: f32 = 4.0 / @as(f32, Outline.counted_side);
+/// In how many edges a side counts that is as long as the whole drawing, and that passes through
+/// each of its pixels.
+const edges_per_side = 16;
+/// Reading the style of a tag again takes as long as passing over this many bytes.
+const bytes_per_style = 64;
 /// Of a line: two sides, and what joins them to the ones before.
 const edges_per_piece = 4;
 
@@ -486,6 +494,8 @@ const Reader = struct {
     }
 
     fn find(reader: *Reader, name: []const u8) Error!?Tag {
+        // It may come from a tag around the one that asks, so it is read for each one.
+        try reader.search(@intCast(name.len));
         // The first one with this hash, which is nearly always the one.
         const first = reader.names.start_of(name) orelse return null;
         var tags: text.Tags = .{ .bytes = reader.tags.bytes, .at = first };
@@ -568,7 +578,8 @@ const Reader = struct {
         const both: f32 = if (style.fill != .none and line.is_seen) 2 else 1;
         try reader.spend(tall * both * (wide + work_of_shape));
         const fill_edges = if (style.fill != .none) outline.edges else 0;
-        try reader.spend(tall * (fill_edges + line.edges) / edges_per_work);
+        const strips = @min(1, tall + strip_part);
+        try reader.spend(strips * (fill_edges + line.edges) / edges_per_work);
     }
 
     fn outline_of(reader: *const Reader, tag: Tag, outline: *Outline) Error!void {
@@ -639,7 +650,7 @@ const Reader = struct {
         const half_turn = arc_edges(radius, Outline.counted_tolerance, std.math.pi);
         const ends: f32 = if (style.cap == .round) 2 * half_turn else 0;
         const edges = edges_per_piece * outline.edges + half_turn * outline.turns +
-            (edges_per_piece + ends) * dashes;
+            (edges_per_piece + ends + edges_per_side * @min(1, 2 * radius)) * dashes;
         const miter = if (style.join == .miter) style.miter else 1;
         const corner = @max(miter, std.math.sqrt2);
         const margin = style.stroke_width / 2 * corner * outline.matrix.stretch();
@@ -652,6 +663,8 @@ const Reader = struct {
         const words = reader.words;
         const count_at = words.used;
         try words.put(0);
+        // It may come from a tag around this one, so it is read for each shape.
+        try reader.search(@intCast(style.dash.len));
         var scanner: text.Scanner = .{ .bytes = style.dash };
         var count: u32 = 0;
         var sum: f32 = 0;
@@ -887,6 +900,7 @@ const Reader = struct {
             if (tag.end == gradient.end) return colors[depth];
             if (tag.is_empty) continue;
             if (depth == depth_max) return error.TooLarge;
+            try reader.search(bytes_per_style);
             const outer: Style = .{ .color = colors[depth] };
             const style: Style = try .of(tag, &outer, &reader.sheet, reader.view);
             depth += 1;

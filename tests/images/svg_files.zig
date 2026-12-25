@@ -241,6 +241,44 @@ const large_files = [_][]const Part{
         .{ start ++ "<clipPath id='a'><rect ", 1 }, .{ "b=''", 15_000 },
         .{ "/></clipPath>", 1 },                    .{ "<g clip-path='url(#a)'/>", 130 },
     },
+    // What a rule says is read again for each tag, with few selectors and with too many to keep.
+    &.{
+        .{ start ++ "<style>g{", 1 }, .{ "fill:red;", 3_333 },
+        .{ "}</style>", 1 },          .{ "<g/>", 1_000 },
+    },
+    &.{
+        .{ start ++ "<style>g", 1 }, .{ ",a", 1_100 }, .{ "{", 1 }, .{ "fill:red;", 3_333 },
+        .{ "}</style>", 1 },         .{ "<g/>", 500 },
+    },
+    // Dashes and the name of a paint, which are long and come from the tag around.
+    &.{
+        .{ start ++ "<g stroke='red' stroke-dasharray='", 1 }, .{ "9", 900_000 },
+        .{ "'>", 1 },                                          .{ "<path d='M0 0h1'/>", 500 },
+        .{ "</g>", 1 },
+    },
+    &.{
+        .{ start ++ "<g fill='url(#", 1 }, .{ "a", 800_000 },
+        .{ ")'>", 1 },                     .{ "<path d='M0 0h1v1'/>", 900 },
+        .{ "</g>", 1 },
+    },
+    // Many edges in a line that is nearly flat, and a few dashes that are as wide as the drawing.
+    &.{
+        .{ start ++ "<g stroke='red' stroke-linecap='round' stroke-width='.001' ", 1 },
+        .{ "stroke-dasharray='.0005'>", 1 },
+        .{ "<path d='M0 4h4'/>", 300 },
+        .{ "</g>", 1 },
+    },
+    &.{
+        .{ start ++ "<g stroke='red' stroke-width='18' stroke-dasharray='.0018'>", 1 },
+        .{ "<path d='M4 0v9'/>", 4 },
+        .{ "</g>", 1 },
+    },
+    // The color around a gradient, after many tags and for many stops.
+    &.{
+        .{ start, 1 },                          .{ "<g></g>", 2_000 },
+        .{ "<linearGradient id='a'>", 1 },      .{ "<stop stop-color='currentColor'/>", 200 },
+        .{ "</linearGradient>" ++ painted, 1 },
+    },
 };
 const painted = "<path d='M0 0h1v1' fill='url(#a)'/>";
 

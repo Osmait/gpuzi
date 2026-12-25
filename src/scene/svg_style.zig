@@ -425,6 +425,9 @@ pub const Sheet = struct {
     const lists_count = 256;
     /// Looking at a selector and at what it says takes as long as reading this many bytes.
     const bytes_per_selector = 64;
+    /// What a rule says is read again for each tag that it speaks of, and each byte of it takes as
+    /// long as passing over this many.
+    const bytes_per_said = 16;
 
     const Selector = struct {
         text: []const u8,
@@ -509,7 +512,8 @@ pub const Sheet = struct {
             next = selector.next;
             try sheet.spend(1);
             if (selector.hash != hash) continue;
-            const cost = selector.text.len * times_of(target.named) + selector.body.len;
+            const cost = selector.text.len * times_of(target.named) +
+                selector.body.len * bytes_per_said;
             try sheet.spend(bytes_per_selector + cost);
             const weight = try weight_of_one(selector.text, target.named) orelse continue;
             try target.set(weight, selector.order, selector.body);
@@ -525,6 +529,7 @@ pub const Sheet = struct {
                 const found = weight_of(rule.selectors, target.named) catch |failure|
                     try leave_out(failure, rule.body);
                 const weight = found orelse continue;
+                try sheet.spend(rule.body.len * bytes_per_said);
                 try target.set(weight, order, rule.body);
             }
         }
@@ -675,6 +680,8 @@ const Named = struct { name: []const u8, id: ?[]const u8, classes: []const u8 };
 const Rules = struct {
     bytes: []const u8,
     at: u32 = 0,
+    /// How many bytes were looked at to find where each rule ends. Only the tests ask for it.
+    looked: u64 = 0,
 
     const Found = struct { selectors: []const u8, body: []const u8 };
 
@@ -682,13 +689,16 @@ const Rules = struct {
         while (try rules.skip()) {
             const rest = rules.bytes[rules.at..];
             const open = try end_of(rest, 0, '{');
+            rules.looked += open;
             if (rest[0] == '@') {
-                const end = try end_of(rest, 0, ';');
-                if (end <= open) {
-                    if (end == rest.len) return error.Damaged;
+                // Only before its block. A sheet may have thousands of these and no semicolon.
+                const end = try end_of(rest[0..open], 0, ';');
+                rules.looked += end;
+                if (end < open) {
                     rules.at += @intCast(end + 1);
                     continue;
                 }
+                if (open == rest.len) return error.Damaged;
                 // What is said for some screens or for letters changes nothing here.
                 try rules.skip_block(rules.at + open);
                 continue;
@@ -1082,6 +1092,38 @@ test "svg_style: with more selectors than are kept, a tag gets the same" {
         const few = try test_style(rules, tag);
         const all = try test_style(many.room[0..many.used], tag);
         try std.testing.expectEqualDeep(few, all);
+    }
+}
+
+/// How many bytes `Rules` looks at to go through all of a sheet.
+fn looked_at(sheet: []const u8) Error!u64 {
+    var rules: Rules = .{ .bytes = sheet };
+    while (try rules.next()) |_| {}
+    return rules.looked;
+}
+
+test "svg_style: a rule with an @ is passed over without looking at all that follows" {
+    const each = "@a{b{}}";
+    const sheets: [1_000][each.len]u8 = @splat(each.*);
+    const some = try looked_at(@ptrCast(sheets[0..10]));
+    try std.testing.expect(some > 0);
+    try std.testing.expectEqual(100 * some, try looked_at(@ptrCast(&sheets)));
+    // One without a block ends where it says, whatever comes after it.
+    for ([_]struct { []const u8, ?[]const u8 }{
+        .{ "@a;b{c}", "b" },       .{ "@a b;c{d}", "c" },
+        .{ "@a{;}b{c}", "b" },     .{ "@a/*{;*/{}b{c}", "b" },
+        .{ "@a/*;{*/;b{c}", "b" }, .{ "@a{}", null },
+        .{ "@a;", null },
+    }) |case| {
+        var rules: Rules = .{ .bytes = case[0] };
+        const found = try rules.next();
+        if (case[1]) |selectors| {
+            try std.testing.expectEqualStrings(selectors, found.?.selectors);
+        } else try std.testing.expect(found == null);
+    }
+    for ([_][]const u8{ "@a", "@a b", "@a/*;*/", "@a{" }) |cut| {
+        var rules: Rules = .{ .bytes = cut };
+        try std.testing.expectError(error.Damaged, rules.next());
     }
 }
 
