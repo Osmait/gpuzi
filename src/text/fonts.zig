@@ -560,7 +560,8 @@ pub const Fonts = struct {
         if (font.has_pictures) return fonts.draw_picture(font, sketch);
         const face = font.drawing;
         if (font.size_64 != sketch.size_64) {
-            const size: c_long = sketch.size_64;
+            // In Windows a `long` has 32 bits, where the largest size fits too.
+            const size: c_long = @intCast(sketch.size_64);
             // At 72 points per inch a point is a pixel.
             if (c.FT_Set_Char_Size(face, 0, size, 72, 72) != 0) return null;
             font.size_64 = sketch.size_64;

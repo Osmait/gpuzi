@@ -6,6 +6,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const manifest = @import("build.zig.zon");
 const registry = @import("tools/registry.zig");
+const windows = @import("tools/windows.zig");
 
 const Scanner = @import("wayland").Scanner;
 
@@ -47,6 +48,7 @@ pub fn build(b: *std.Build) void {
     harness.add_tidy();
     harness.add_tests();
     harness.add_mac_code();
+    harness.add_windows_code();
     harness.add_layers();
     harness.add_panics();
     harness.add_compile_errors();
@@ -663,6 +665,10 @@ fn is_macos(target: std.Build.ResolvedTarget) bool {
     return target.result.os.tag == .macos;
 }
 
+fn is_windows(target: std.Build.ResolvedTarget) bool {
+    return target.result.os.tag == .windows;
+}
+
 /// All that a Mac needs is part of it, so nothing is looked for. Foundation brings the runtime of
 /// Objective-C with it.
 fn add_frameworks(module: *Module, names: []const []const u8) void {
@@ -739,6 +745,19 @@ fn add_platform_imports(
 
 /// The libraries of ADR 0015, as Zig reads them in their own headers.
 fn add_text_imports(b: *std.Build, module: *Module, target: std.Build.ResolvedTarget) void {
+    if (is_windows(target)) {
+        const own = windows.text_libraries(b, target) orelse return;
+        module.linkLibrary(own.library);
+        const headers = b.addTranslateC(.{
+            .root_source_file = b.path("src/text/libraries.h"),
+            .target = target,
+            .optimize = .fast,
+        });
+        for (own.headers) |folder| headers.addIncludePath(folder);
+        module.addImport("libraries", headers.createModule());
+        module.link_libc = true;
+        return;
+    }
     for (text_libraries) |name| module.linkSystemLibrary(name, .{});
     module.addImport("libraries", text_headers(b, target).createModule());
     module.link_libc = true;
@@ -1094,6 +1113,36 @@ const Harness = struct {
             step.dependOn(&program.step);
         }
         harness.record_step(step, "mac_code");
+    }
+
+    /// The tests of the layers for Windows. With `-fwine` they run on Linux too.
+    fn add_windows_code(harness: *Harness) void {
+        const b = harness.b;
+        const step = b.step("windows-code", "Compile the code of Windows and its tests, anywhere");
+        const run_step = b.step("windows-test", "Run the tests of Windows, there or with -fwine");
+        const target = b.resolveTargetQuery(.{
+            .cpu_arch = .x86_64,
+            .os_tag = .windows,
+            .abi = .gnu,
+        });
+        const imports = create_all_layers(b, .{
+            .target = target,
+            .optimize = .debug,
+            .with_tests = true,
+        });
+        for (imports) |layer| {
+            if (harness.module) |only| if (!std.mem.eql(u8, only, layer.name)) continue;
+            const tests = b.addTest(.{
+                .name = b.fmt("windows-{s}", .{layer.name}),
+                .root_module = layer.module,
+                .test_runner = .{ .path = b.path("tools/test_runner.zig"), .mode = .simple },
+            });
+            step.dependOn(&tests.step);
+            const run = run_here(b, tests);
+            run.addArgs(&.{ "--module", layer.name, "--ledger" });
+            _ = run.addOutputFileArg("tests");
+            run_step.dependOn(&run.step);
+        }
     }
 
     fn create_public(
