@@ -1,0 +1,457 @@
+//! No value that an app says may close it (ADR 0144). It describes elements, texts, drawings,
+//! grids, lists and controls with numbers that make no sense, and each one is either shown or
+//! refused. After that it says something right, and it has to look as if nothing had happened.
+//!
+//! What is left out are the uses that the guide says are a mistake of the code and not of a value,
+//! such as what scrolls without a `key`: those stop the program with what is wrong.
+//!
+//! misuse [--seed N] [--seeds M] [--ledger FILE]
+
+const std = @import("std");
+const gpuzi = @import("gpuzi");
+const ledger = @import("ledger");
+const files = @import("test_fonts");
+const Generator = @import("absurd.zig").Generator;
+
+/// Every wrong value is told. Here they are thousands, and all are on purpose.
+pub const std_options: std.Options = .{ .logFn = keep_quiet };
+
+fn keep_quiet(
+    comptime _: std.log.Level,
+    comptime _: @EnumLiteral(),
+    comptime _: []const u8,
+    _: anytype,
+) void {}
+
+var trying: struct { seed: u64 = 0, step: u32 = 0 } = .{};
+
+pub const panic = std.debug.FullPanic(on_panic);
+
+fn on_panic(message: []const u8, address: ?usize) noreturn {
+    @branchHint(.cold);
+    std.debug.print("misuse: to do it again: --seed {d} --seeds 1 (at step {d})\n", .{
+        trying.seed, trying.step,
+    });
+    std.debug.defaultPanic(message, address);
+}
+
+const steps_per_seed = 60;
+const size: gpuzi.Size = .{ .width = 400, .height = 300 };
+const dot =
+    \\<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8H0z"/></svg>
+;
+
+/// Says what its seed says, the same each time that it is asked.
+const Wild = struct {
+    const Context = gpuzi.Context(Wild);
+
+    state: struct {
+        /// Null for the view that is right.
+        seed: ?u64 = null,
+        image: gpuzi.Image,
+        inner: ?gpuzi.Entity(Wild) = null,
+        controls: ?Controls = null,
+        heard: u32 = 0,
+    },
+    data: struct { arena: *std.heap.ArenaAllocator },
+
+    pub fn deinit(wild: *Wild) void {
+        wild.* = undefined;
+    }
+
+    pub fn hear(wild: *Wild, _: *Context) void {
+        wild.state.heard +%= 1;
+    }
+
+    pub fn describe(wild: *const Wild, context: *const Context, builder: *gpuzi.Builder) !void {
+        const seed = wild.state.seed orelse return describe_right(wild, builder);
+        _ = wild.data.arena.reset(.retain_capacity);
+        var source: std.Random.DefaultPrng = .init(seed);
+        const prng = source.random();
+        // Some have a single absurd value, and it is known that the rest is not to blame.
+        const odds = [_]u32{ 200, 60, 20, 4 };
+        const making: Making = .{
+            .wild = wild,
+            .builder = builder,
+            .prng = prng,
+            .absurd = .{
+                .prng = prng,
+                .arena = wild.data.arena.allocator(),
+                .odds = odds[prng.uintLessThan(usize, odds.len)],
+                .handler = context.on(.hear),
+                .image = wild.state.image,
+            },
+        };
+        try builder.open(.{ .key = 1, .style = .{ .direction = .row, .wrap = prng.boolean() } });
+        var key: u64 = 10;
+        for (0..1 + prng.uintLessThan(u32, 5)) |_| try making.add(&key, 0);
+        if (wild.state.controls) |controls| {
+            const views = controls.views();
+            try builder.leaf(.{ .view = views[prng.uintLessThan(usize, views.len)] });
+        }
+        builder.close();
+    }
+
+    fn describe_right(wild: *const Wild, builder: *gpuzi.Builder) !void {
+        try builder.open(.{ .style = .{ .padding = .all(8), .gap = 4 } });
+        try builder.leaf(.{ .text = .{ .bytes = "All is right" }, .fill = .{
+            .red = 10,
+            .green = 20,
+            .blue = 30,
+        } });
+        try builder.leaf(.{
+            .style = .{ .width = .{ .points = 20 }, .height = .{ .points = 20 } },
+            .image = wild.state.image,
+        });
+        if (wild.state.inner) |inner| try builder.leaf(.{ .view = inner.view() });
+        builder.close();
+    }
+};
+
+const Making = struct {
+    wild: *const Wild,
+    builder: *gpuzi.Builder,
+    prng: std.Random,
+    absurd: Generator,
+
+    const depth_max = 4;
+
+    fn element(making: *const Making, key: *u64) gpuzi.Element {
+        var made = making.absurd.any(gpuzi.Element);
+        key.* += 1;
+        // One without a key, or with the one of another, is a mistake of the code.
+        made.key = key.*;
+        made.text = null;
+        made.view = null;
+        made.floats = false;
+        made.scroll = null;
+        // Two that are modal at once are one too many for what is around them.
+        if (made.keys) |keys| {
+            const copy = making.absurd.arena.create(gpuzi.Keys) catch unreachable;
+            copy.* = keys.*;
+            copy.is_modal = keys.is_modal and key.* == 11;
+            copy.answers = null;
+            made.keys = copy;
+        }
+        return made;
+    }
+
+    fn add(making: *const Making, key: *u64, depth: u32) error{DescriptionFull}!void {
+        const prng = making.prng;
+        const absurd = making.absurd;
+        const builder = making.builder;
+        var made = making.element(key);
+        switch (prng.uintLessThan(u32, if (depth < depth_max) 9 else 3)) {
+            0, 1 => {
+                made.text = absurd.any(gpuzi.Text);
+                try builder.leaf(made);
+            },
+            2 => try builder.leaf(made),
+            3 => {
+                try builder.open(made);
+                if (prng.boolean()) try builder.say(absurd.any(gpuzi.Access));
+                try making.add_inside(key, depth);
+            },
+            4 => {
+                made.scroll = &.{ .axes = prng.enumValue(@FieldType(gpuzi.Scroll, "axes")) };
+                try builder.open(made);
+                try making.add_inside(key, depth);
+            },
+            5 => {
+                try builder.open_grid(made, absurd.any(gpuzi.Template));
+                try making.add_inside(key, depth);
+            },
+            6 => if (prng.boolean())
+                try making.draw(made)
+            else
+                try absurd.any(gpuzi.ProgressBar).add(builder),
+            7 => try making.add_rows(key, made),
+            else => if (depth == 0) if (making.wild.state.inner) |inner| {
+                made.view = inner.view();
+                made.keys = null;
+                // It can be in one place only.
+                if (key.* == 11) try builder.leaf(made);
+            },
+        }
+    }
+
+    fn add_inside(making: *const Making, key: *u64, depth: u32) error{DescriptionFull}!void {
+        for (0..making.prng.uintLessThan(u32, 4)) |_| try making.add(key, depth + 1);
+        making.builder.close();
+    }
+
+    fn draw(making: *const Making, made: gpuzi.Element) error{DescriptionFull}!void {
+        const absurd = making.absurd;
+        var pen = try making.builder.open_drawing(made, absurd.any(gpuzi.Drawing));
+        for (0..making.prng.uintLessThan(u32, 4)) |_| {
+            for (0..1 + making.prng.uintLessThan(u32, 5)) |_| {
+                const Place = [2]f32;
+                switch (making.prng.uintLessThan(u32, 8)) {
+                    0 => try pen.move(absurd.any(Place)),
+                    1, 2 => try pen.line(absurd.any(Place)),
+                    3 => try pen.quadratic(absurd.any(Place), absurd.any(Place)),
+                    4 => try pen.cubic(absurd.any(Place), absurd.any(Place), absurd.any(Place)),
+                    5 => try pen.arc(
+                        absurd.any(Place),
+                        absurd.any(Place),
+                        absurd.any(f32),
+                        absurd.any(f32),
+                    ),
+                    6 => try pen.ellipse(absurd.any(Place), absurd.any(Place)),
+                    else => try pen.rectangle(absurd.any(Place), absurd.any(Place)),
+                }
+            }
+            if (making.prng.boolean()) try pen.close();
+            try pen.paint(absurd.any(gpuzi.DrawingLook));
+        }
+        making.builder.close();
+    }
+
+    fn add_rows(
+        making: *const Making,
+        key: *u64,
+        given: gpuzi.Element,
+    ) error{DescriptionFull}!void {
+        const absurd = making.absurd;
+        var made = given;
+        made.style.direction = .column;
+        made.style.wrap = false;
+        made.style.reverse = false;
+        made.style.max_height = .{ .points = 100 };
+        made.scroll = &.{ .thumb = .{ .red = 1, .green = 1, .blue = 1 } };
+        const is_measured = making.prng.boolean();
+        const rows = if (is_measured) many: {
+            var asked = absurd.any(gpuzi.MeasuredRows);
+            asked.least_height = @max(asked.least_height, 10);
+            break :many try making.builder.open_measured_rows(made, asked);
+        } else try making.builder.open_rows(made, .{
+            .count = absurd.any(u32),
+            .row_height = @max(absurd.any(f32), 10),
+        });
+        for (rows.first..rows.end) |index| {
+            _ = index;
+            key.* += 1;
+            try making.builder.leaf(.{ .key = key.*, .text = .{ .bytes = "row" } });
+        }
+        making.builder.close();
+    }
+};
+
+/// One of each. What they are given is changed while they are shown.
+const Controls = struct {
+    button: gpuzi.Entity(gpuzi.Button),
+    check_box: gpuzi.Entity(gpuzi.CheckBox),
+    radio: gpuzi.Entity(gpuzi.RadioGroup),
+    select: gpuzi.Entity(gpuzi.Select),
+    slider: gpuzi.Entity(gpuzi.Slider),
+
+    const names = @typeInfo(Controls).@"struct".field_names;
+
+    fn views(controls: Controls) [names.len]@FieldType(gpuzi.ElementId, "view") {
+        var all: [names.len]@FieldType(gpuzi.ElementId, "view") = undefined;
+        inline for (names, &all) |name, *each| each.* = @field(controls, name).view();
+        return all;
+    }
+
+    fn put_in(ui: *gpuzi.Ui) !Controls {
+        return .{
+            .button = try ui.create(gpuzi.Button, .{ .data = .{ .label = "One" } }),
+            .check_box = try ui.create(gpuzi.CheckBox, .{ .data = .{ .label = "Two" } }),
+            .radio = try ui.create(gpuzi.RadioGroup, .{ .data = .{ .options = &.{"a"} } }),
+            .select = try ui.create(gpuzi.Select, .{ .data = .{ .options = &.{"a"} } }),
+            .slider = try ui.create(gpuzi.Slider, .{}),
+        };
+    }
+
+    /// Everything that an app may write in them, but what they keep for themselves.
+    fn change(controls: Controls, ui: *gpuzi.Ui, absurd: Generator) void {
+        inline for (names) |name| {
+            const entity = @field(controls, name);
+            var lease = ui.lease(entity).?;
+            defer lease.release();
+            const T = @TypeOf(entity).Target;
+            if (@hasField(T, "state")) {
+                const before = lease.value.state;
+                lease.value.state = absurd.any(@FieldType(T, "state"));
+                if (@hasField(@FieldType(T, "state"), "list")) lease.value.state.list = before.list;
+            }
+            lease.value.data = absurd.any(@FieldType(T, "data"));
+            lease.context.notify();
+        }
+    }
+};
+
+const Case = struct {
+    ui: gpuzi.Ui,
+    app: gpuzi.testing.HeadlessApp,
+    root: gpuzi.Entity(Wild),
+    inner: gpuzi.Entity(Wild),
+    controls: Controls,
+    arenas: *[3]std.heap.ArenaAllocator,
+    now_ns: u64 = std.time.ns_per_ms,
+
+    fn init(gpa: std.mem.Allocator) !Case {
+        const arenas = try gpa.create([3]std.heap.ArenaAllocator);
+        for (arenas) |*arena| arena.* = .init(gpa);
+        var ui: gpuzi.Ui = try .init(gpa, .{
+            .entities = &.{
+                .of(Wild, 2),             .of(gpuzi.Button, 1), .of(gpuzi.CheckBox, 1),
+                .of(gpuzi.RadioGroup, 1), .of(gpuzi.Select, 1), .of(gpuzi.SelectList, 1),
+                .of(gpuzi.Slider, 1),
+            },
+            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+            .images = .{ .count_max = 1, .drawings_bytes_max = 4 << 10 },
+        });
+        errdefer ui.deinit(gpa);
+        const image = (try ui.load_image(dot)).image;
+        const inner = try ui.create(Wild, .{
+            .state = .{ .image = image },
+            .data = .{ .arena = &arenas[1] },
+        });
+        const root = try ui.create(Wild, .{
+            .state = .{ .image = image, .inner = inner },
+            .data = .{ .arena = &arenas[0] },
+        });
+        ui.show(root);
+        return .{
+            .controls = try Controls.put_in(&ui),
+            .ui = ui,
+            .app = try .init(gpa, .{ .size = size }),
+            .root = root,
+            .inner = inner,
+            .arenas = arenas,
+        };
+    }
+
+    fn deinit(case: *Case, gpa: std.mem.Allocator) void {
+        case.app.deinit(gpa);
+        case.ui.deinit(gpa);
+        for (case.arenas) |*arena| arena.deinit();
+        gpa.destroy(case.arenas);
+    }
+
+    fn say(case: *Case, entity: gpuzi.Entity(Wild), seed: ?u64) void {
+        var lease = case.ui.lease(entity).?;
+        defer lease.release();
+        lease.value.state.seed = seed;
+        if (lease.value.state.inner != null) {
+            lease.value.state.controls = if (seed == null) null else case.controls;
+        }
+        lease.context.notify();
+    }
+
+    /// Somebody uses it meanwhile, wherever that is.
+    fn use(case: *Case, prng: std.Random) !void {
+        const place: gpuzi.testing.Point = .{
+            .x = prng.float(f32) * size.width,
+            .y = prng.float(f32) * size.height,
+        };
+        const wheel: gpuzi.testing.Point = .{ .x = 0, .y = prng.floatNorm(f32) * 200 };
+        const key: gpuzi.testing.Key = @fromBackingInt(15);
+        const strokes = [_]gpuzi.testing.Stroke{
+            gpuzi.testing.stroke("tab"),  gpuzi.testing.stroke("space"),
+            gpuzi.testing.stroke("down"), gpuzi.testing.stroke("end"),
+        };
+        const stroke = strokes[prng.uintLessThan(usize, strokes.len)];
+        try case.run(&.{
+            .{ .focus_gained = {} },
+            .{ .pointer_entered = place },
+            .{ .button_pressed = .left },
+            .{ .pointer_moved = .{ .x = place.x + 9, .y = place.y } },
+            .{ .button_released = .left },
+            .{ .scrolled = wheel },
+            .{ .key_pressed = .{ .key = key, .stroke = stroke } },
+            .{ .key_released = key },
+        });
+        const reading = case.ui.reading(.main) orelse return;
+        var room: [64 << 10]u8 = undefined;
+        var writer: std.Io.Writer = .fixed(&room);
+        // A long name may not fit, and it was read anyway.
+        gpuzi.testing.write_tree(&reading, &writer, .{ .has_places = true }) catch return;
+        if (!std.unicode.utf8ValidateSlice(writer.buffered())) return error.ReaderGetsNoText;
+    }
+
+    fn run(case: *Case, inputs: []const gpuzi.testing.Input) !void {
+        var moments: [16]gpuzi.testing.Moment = undefined;
+        for (inputs, 0..) |input, index| {
+            case.now_ns += 7 * std.time.ns_per_ms;
+            moments[index] = .{ .time_ns = case.now_ns, .event = .{ .input = input } };
+        }
+        for (moments[inputs.len..][0..3]) |*moment| {
+            case.now_ns += 20 * std.time.ns_per_ms;
+            moment.* = .{ .time_ns = case.now_ns };
+        }
+        try case.app.run(case.ui.view(), moments[0 .. inputs.len + 3]);
+    }
+
+    /// What the right view looks like.
+    fn shows_right(case: *Case) !u64 {
+        case.say(case.root, null);
+        case.say(case.inner, null);
+        try case.run(&.{ .pointer_left, .focus_lost });
+        return std.hash.Wyhash.hash(0, std.mem.sliceAsBytes(case.app.shown()));
+    }
+};
+
+fn run_seed(gpa: std.mem.Allocator, seed: u64) !void {
+    var case: Case = try .init(gpa);
+    defer case.deinit(gpa);
+    var source: std.Random.DefaultPrng = .init(seed);
+    const prng = source.random();
+    const right = try case.shows_right();
+    for (0..steps_per_seed) |step| {
+        trying = .{ .seed = seed, .step = @intCast(step) };
+        case.say(case.root, prng.int(u64));
+        if (prng.boolean()) case.say(case.inner, prng.int(u64));
+        if (prng.boolean()) {
+            _ = case.arenas[2].reset(.retain_capacity);
+            case.controls.change(&case.ui, .{
+                .prng = prng,
+                .arena = case.arenas[2].allocator(),
+                .odds = 3,
+                .handler = case.root.on(.hear),
+                .image = .none,
+            });
+        }
+        try case.use(prng);
+        if (step % 4 > 0) continue;
+        if (try case.shows_right() != right) {
+            std.debug.print("misuse: seed {d}, step {d}: the right view does not look right\n", .{
+                seed, step,
+            });
+            return error.DidNotRecover;
+        }
+    }
+}
+
+pub fn main(init: std.process.Init) !void {
+    const words = try init.minimal.args.toSlice(init.arena.allocator());
+    var ledger_path: ?[]const u8 = null;
+    var seed: u64 = 1;
+    var seeds: u64 = 100;
+    if (words.len % 2 == 0) return error.WrongArguments;
+    var index: usize = 1;
+    while (index < words.len) : (index += 2) {
+        const value = words[index + 1];
+        if (std.mem.eql(u8, words[index], "--ledger")) {
+            ledger_path = value;
+        } else if (std.mem.eql(u8, words[index], "--seed")) {
+            seed = try std.fmt.parseInt(u64, value, 10);
+        } else if (std.mem.eql(u8, words[index], "--seeds")) {
+            seeds = try std.fmt.parseInt(u64, value, 10);
+        } else return error.WrongArguments;
+    }
+    var debug: std.heap.DebugAllocator(.{}) = .init;
+    for (seed..seed + seeds) |each| run_seed(debug.allocator(), each) catch |failure| {
+        // The log says nothing here, so nobody else would tell.
+        std.debug.print("misuse: {s}. To do it again: --seed {d} --seeds 1\n", .{
+            @errorName(failure), each,
+        });
+        return failure;
+    };
+    if (debug.deinit() == .leak) return error.MemoryLeaked;
+    std.debug.print("misuse: {d} apps went on after {d} absurd views each\n", .{
+        seeds, steps_per_seed,
+    });
+    if (ledger_path) |path| try ledger.write(init.io, path, &.{"misuse.goes_on"});
+}

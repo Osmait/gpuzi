@@ -149,6 +149,16 @@ pub fn create_ui(
     gpa: std.mem.Allocator,
     arguments: Arguments,
 ) !*gpuzi.Ui {
+    return create_ui_with(arena, gpa, arguments, .{ .families = &parts.families });
+}
+
+/// With fonts of its own, to be the same on every computer.
+pub fn create_ui_with(
+    arena: std.mem.Allocator,
+    gpa: std.mem.Allocator,
+    arguments: Arguments,
+    fonts: gpuzi.FontOptions,
+) !*gpuzi.Ui {
     const is_app = arguments.scenario == .app;
     const rows = if (is_app) arguments.rows else 0;
     const ui = try arena.create(gpuzi.Ui);
@@ -168,7 +178,7 @@ pub fn create_ui(
             .of(shell_zig.Shell, 1),
         },
         .limits = limits_for(rows),
-        .fonts = .{ .families = &parts.families },
+        .fonts = fonts,
     });
     errdefer ui.deinit(gpa);
     if (is_app) {

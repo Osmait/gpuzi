@@ -240,8 +240,23 @@ pub const Ui = struct {
 
 test "ui: what the inner one offers is offered to apps, or is said here to be of the runtime" {
     const kept_inside = [_][]const u8{
-        "close_floats",          "control",     "frame_of", "handler_at", "here", "lay_out",
-        "press_title_bar_twice", "window_here",
+        "close_floats",
+        "control",
+        "frame_of",
+        "frame_showing",
+        "handler_at",
+        "here",
+        "inspector_hears",
+        "is_inspected",
+        "is_news",
+        "is_stopped",
+        "lay_out",
+        "look",
+        "press_title_bar_twice",
+        "turn_to",
+        "window_at",
+        "window_here",
+        "window_showing",
     };
     inline for (comptime std.meta.declarations(InnerUi)) |name| {
         const is_function = @typeInfo(@TypeOf(@field(InnerUi, name))) == .@"fn";
@@ -251,6 +266,30 @@ test "ui: what the inner one offers is offered to apps, or is said here to be of
         if (is_function and !is_inside and !@hasDecl(Ui, name)) {
             std.debug.print("`Ui.{s}` is not for apps yet\n", .{name});
             return error.NotOffered;
+        }
+    }
+}
+
+test "ui: an app gives the other end of a channel to a thread of its own, but not with a script" {
+    const Page = struct {
+        const Context = core.Context(@This());
+        state: struct {} = .{},
+        pub fn describe(_: *const @This(), _: *const Context, _: *core.Builder) !void {}
+    };
+    for ([_]bool{ false, true }) |is_scripted| {
+        var ui: Ui = try .init(std.testing.allocator, .{
+            .entities = &.{.of(Page, 1)},
+            .fonts = null,
+            .sources = .{ .channels = &.{16}, .is_scripted = is_scripted },
+        });
+        defer ui.deinit(std.testing.allocator);
+        const end = ui.open_channel_pair(.of(0), .lines);
+        try std.testing.expectEqual(!is_scripted, end != null);
+        // The script speaks for the other end.
+        try std.testing.expect(ui.channels().is_open(.of(0)));
+        if (end) |some| {
+            defer some.close();
+            try std.testing.expect(some.send("half\n"));
         }
     }
 }

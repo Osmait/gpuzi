@@ -1,0 +1,404 @@
+//! Whole apps, used at random. The simulator tries each part of the framework against a model. This
+//! tries all of them at once, as an app has them, because most of the errors that people found were
+//! between two parts that were right alone (ADR 0144).
+//!
+//! What has to be true of any app after anything:
+//!
+//! - It goes on: nothing stops it, and `run` gives no error.
+//! - Once nobody touches it, it rests: it draws no more frames.
+//! - What it shows is what it would show if every view were described again.
+//! - A screen reader can read all of it, and each thing has a place.
+//! - Doing the same again shows the same, also in another build mode.
+//!
+//! whole_app [--app NAME] [--seed N] [--seeds M] [--actions N] [--digest FILE] [--ledger FILE]
+
+const std = @import("std");
+const core = @import("core");
+const gpuzi = @import("gpuzi");
+const ledger = @import("ledger");
+const files = @import("test_fonts");
+const chat_view = @import("chat_view");
+const gallery_view = @import("gallery_view");
+const notes_view = @import("notes_view");
+const mixed = @import("mixed.zig");
+const Person = @import("person.zig").Person;
+const Targets = @import("person.zig").Targets;
+
+/// For whoever reads that it stopped.
+var trying: struct { app: []const u8 = "", seed: u64 = 0, actions: u32 = 0 } = .{};
+
+pub const panic = std.debug.FullPanic(on_panic);
+
+fn on_panic(message: []const u8, address: ?usize) noreturn {
+    @branchHint(.cold);
+    say_how_to_repeat();
+    std.debug.defaultPanic(message, address);
+}
+
+fn say_how_to_repeat() void {
+    std.debug.print("whole_app: to do it again: --app {s} --seed {d} --seeds 1 --actions {d}\n", .{
+        trying.app, trying.seed, trying.actions,
+    });
+}
+
+const Primitive = gpuzi.testing.Primitive;
+const latin: gpuzi.FontFamily = .{ .name = "sans", .bytes = files.latin };
+
+const Opened = struct { ui: gpuzi.Ui, size: gpuzi.Size, windows: u8 = 1 };
+
+const Gallery = struct {
+    const name = "gallery";
+    const guessed_thumb: ?gpuzi.Color = null;
+
+    fn open(gpa: std.mem.Allocator) !Opened {
+        var options = gallery_view.options;
+        options.fonts = .{ .families = &.{latin} };
+        var ui: gpuzi.Ui = try .init(gpa, options);
+        errdefer ui.deinit(gpa);
+        ui.show(try gallery_view.create_gallery(&ui, gpa));
+        return .{ .ui = ui, .size = gallery_view.size };
+    }
+};
+
+const Notes = struct {
+    const name = "notes";
+    const guessed_thumb: ?gpuzi.Color = null;
+
+    fn open(gpa: std.mem.Allocator) !Opened {
+        const room: notes_view.Room = .{ .notes_max = 8, .note_bytes_max = 4 << 10 };
+        var options = notes_view.options(room);
+        options.fonts = .{ .families = &.{ latin, latin, latin, latin } };
+        var ui: gpuzi.Ui = try .init(gpa, options);
+        errdefer ui.deinit(gpa);
+        const given: []const []const u8 = &.{ "# One\nsome **bold** words", "Two\n- a\n- b", "" };
+        ui.show(try notes_view.create_notes(&ui, gpa, room, given));
+        return .{ .ui = ui, .size = notes_view.size };
+    }
+};
+
+const Chat = struct {
+    const name = "chat";
+    const guessed_thumb: ?gpuzi.Color = (gpuzi.Theme{}).border;
+    const words = "A message that takes more than one line in a window that is not very wide.";
+    const theirs: chat_view.Message = .{ .is_mine = false, .what = .{ .words = words } };
+    const mine: chat_view.Message = .{ .is_mine = true, .what = .{ .words = "short" } };
+    const photo: chat_view.Message = .{ .is_mine = true, .what = .{ .photo = 1 } };
+
+    fn open(gpa: std.mem.Allocator) !Opened {
+        var options = chat_view.options(.{});
+        options.fonts = .{ .families = &.{latin} };
+        var ui: gpuzi.Ui = try .init(gpa, options);
+        errdefer ui.deinit(gpa);
+        ui.show(try chat_view.create_chat(&ui, gpa, .{}, .{
+            .messages = &.{ theirs, mine, photo, theirs, mine, theirs, photo, mine },
+            .before = &@as([30]chat_view.Message, @splat(theirs)),
+            .chart = &.{ 0.2, 0.9, 0.4, 0.6 },
+        }));
+        return .{ .ui = ui, .size = chat_view.size };
+    }
+};
+
+const Mixed = struct {
+    const name = "mixed";
+    const guessed_thumb: ?gpuzi.Color = mixed.thumb;
+
+    fn open(gpa: std.mem.Allocator) !Opened {
+        var options = mixed.options;
+        options.fonts = .{ .families = &.{latin} };
+        var ui: gpuzi.Ui = try .init(gpa, options);
+        errdefer ui.deinit(gpa);
+        try mixed.open(&ui, gpa);
+        return .{ .ui = ui, .size = mixed.size, .windows = mixed.windows };
+    }
+};
+
+const apps = .{ Gallery, Notes, Chat, Mixed };
+
+const Arguments = struct {
+    app: []const u8 = "",
+    seed: u64 = 1,
+    seeds: u64 = 60,
+    actions: u32 = 240,
+    digest: ?[]const u8 = null,
+    ledger: ?[]const u8 = null,
+};
+
+/// Then it looks again at what there is.
+const actions_per_look = 4;
+const looks_until_it_leaves = 16;
+/// How many times more often it goes to what does something than to what only says something.
+const usable_weight = 8;
+/// More than any animation, tooltip or timer of these apps takes.
+const rest_ms = 4_000;
+const moments_per_action = 24;
+/// With fewer than these it may be luck.
+const seeds_to_reach_all = 200;
+
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const arguments = try read_arguments(try init.minimal.args.toSlice(arena));
+    var debug: std.heap.DebugAllocator(.{}) = .init;
+    const room = moments_per_action * actions_per_look + 512;
+    const moments = try arena.alloc(gpuzi.testing.Moment, room);
+    var hasher: std.hash.Wyhash = .init(0);
+    var checks: std.ArrayList([]const u8) = .empty;
+    inline for (apps) |App| {
+        if (arguments.app.len == 0 or std.mem.eql(u8, arguments.app, App.name)) {
+            for (arguments.seed..arguments.seed + arguments.seeds) |seed| {
+                trying = .{ .app = App.name, .seed = seed, .actions = arguments.actions };
+                errdefer say_how_to_repeat();
+                const digest = try try_seed(App, debug.allocator(), moments, seed);
+                hasher.update(std.mem.asBytes(&digest));
+            }
+            std.debug.print("whole_app: {s} goes on after {d} seeds of {d} actions\n", .{
+                App.name, arguments.seeds, arguments.actions,
+            });
+            try checks.append(arena, "whole_app." ++ App.name);
+        }
+    }
+    if (checks.items.len == 0) return error.NoSuchApp;
+    const is_mixed = arguments.app.len == 0 or std.mem.eql(u8, arguments.app, Mixed.name);
+    if (is_mixed and arguments.seeds >= seeds_to_reach_all) try check_reached();
+    if (debug.deinit() == .leak) return error.MemoryLeaked;
+    if (arguments.digest) |path| {
+        const text = try std.fmt.allocPrint(arena, "{x}\n", .{hasher.final()});
+        try std.Io.Dir.cwd().writeFile(init.io, .{ .sub_path = path, .data = text });
+    }
+    if (arguments.ledger) |path| try ledger.write(init.io, path, checks.items);
+}
+
+/// A person who never opens a menu would find nothing wrong with it.
+fn check_reached() !void {
+    var is_all = true;
+    for (std.enums.values(mixed.Reached)) |what| {
+        const times = mixed.reached.get(what);
+        if (times > 0) continue;
+        is_all = false;
+        std.debug.print("whole_app: nobody ever got to `{t}` of the mixed app\n", .{what});
+    }
+    if (!is_all) return error.NotEverythingWasTried;
+}
+
+fn read_arguments(words: []const []const u8) !Arguments {
+    var arguments: Arguments = .{};
+    if (words.len % 2 == 0) return error.WrongArguments;
+    var index: usize = 1;
+    while (index < words.len) : (index += 2) {
+        const value = words[index + 1];
+        const Name = enum {
+            @"--app",
+            @"--seed",
+            @"--seeds",
+            @"--actions",
+            @"--digest",
+            @"--ledger",
+        };
+        const name = std.meta.stringToEnum(Name, words[index]) orelse return error.WrongArguments;
+        switch (name) {
+            .@"--app" => arguments.app = value,
+            .@"--seed" => arguments.seed = try std.fmt.parseInt(u64, value, 10),
+            .@"--seeds" => arguments.seeds = try std.fmt.parseInt(u64, value, 10),
+            .@"--actions" => arguments.actions = try std.fmt.parseInt(u32, value, 10),
+            .@"--digest" => arguments.digest = value,
+            .@"--ledger" => arguments.ledger = value,
+        }
+    }
+    return arguments;
+}
+
+/// The digest of all that it showed.
+fn try_seed(
+    comptime App: type,
+    gpa: std.mem.Allocator,
+    moments: []gpuzi.testing.Moment,
+    seed: u64,
+) !u64 {
+    const first = try use(App, gpa, moments, seed, rest_ms);
+    const longer = try use(App, gpa, moments, seed, rest_ms * 2);
+    if (first.digest != longer.digest) return error.ShowsSomethingElseTheSecondTime;
+    if (first.frames != longer.frames) return error.NeverRests;
+    return first.digest;
+}
+
+const Used = struct { digest: u64, frames: u32 };
+
+fn use(
+    comptime App: type,
+    gpa: std.mem.Allocator,
+    moments: []gpuzi.testing.Moment,
+    seed: u64,
+    rest_at_end_ms: u32,
+) !Used {
+    var opened = try App.open(gpa);
+    const ui = &opened.ui;
+    defer ui.deinit(gpa);
+    var app: gpuzi.testing.HeadlessApp = try .init(gpa, .{
+        .size = opened.size,
+        .windows = opened.windows,
+        .open_at_start = 0,
+        .has_popups = seed % 2 == 0,
+    });
+    defer app.deinit(gpa);
+    var source: std.Random.DefaultPrng = .init(seed);
+    var hasher: std.hash.Wyhash = .init(seed);
+    var now_ns: u64 = std.time.ns_per_ms;
+    try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 }, .{ .time_ns = now_ns } });
+    const rounds = trying.actions / actions_per_look;
+    for (0..rounds) |round| {
+        // What it did may have opened a menu, and now that is what there is to press.
+        const targets = find_targets(ui, &app);
+        var person: Person = .{
+            .prng = source.random(),
+            .targets = &targets,
+            .size = opened.size,
+            .window_count = opened.windows,
+            .now_ns = now_ns,
+            .moments = moments,
+        };
+        const is_last = round + 1 == rounds;
+        if (round % looks_until_it_leaves == 0) person.comes();
+        person.acts(actions_per_look);
+        if (is_last or round % looks_until_it_leaves == looks_until_it_leaves - 1) person.leaves();
+        person.waits(if (is_last) rest_at_end_ms else 20);
+        now_ns = person.now_ns;
+        try app.run(ui.view(), person.moments[0..person.count]);
+        try check_reading(ui, &app);
+        hasher.update(std.mem.asBytes(&digest_of(&app)));
+    }
+    const frames = app.frame_count;
+    try check_described_again(App, gpa, ui, &app, now_ns);
+    return .{ .digest = hasher.final(), .frames = frames };
+}
+
+fn is_open(app: *const gpuzi.testing.HeadlessApp, window: gpuzi.WindowIndex) bool {
+    if (window == .main) return true;
+    const other = app.others[window.index() - 1] orelse return false;
+    return other.is_open;
+}
+
+fn find_targets(ui: *gpuzi.Ui, app: *const gpuzi.testing.HeadlessApp) Targets {
+    var targets: Targets = .{};
+    for (0..app.others.len + 1) |index| {
+        const window: gpuzi.WindowIndex = .of(index);
+        if (!is_open(app, window)) continue;
+        const reading = ui.reading(window) orelse continue;
+        var things = reading.things();
+        while (things.next()) |thing| {
+            const is_used = reading.click(thing) != null or reading.access(thing).role != .label;
+            const times: u32 = if (is_used) usable_weight else 1;
+            for (0..times) |_| targets.add(window, reading.bounds(thing));
+        }
+    }
+    return targets;
+}
+
+/// What a window shows is read whole, in valid text and with numbers that are numbers.
+fn check_reading(ui: *gpuzi.Ui, app: *const gpuzi.testing.HeadlessApp) !void {
+    for (0..app.others.len + 1) |index| {
+        const window: gpuzi.WindowIndex = .of(index);
+        if (!is_open(app, window)) continue;
+        const reading = ui.reading(window) orelse continue;
+        var things = reading.things();
+        var focused: u32 = 0;
+        while (things.next()) |thing| {
+            const box = reading.bounds(thing);
+            for ([_]f32{ box.x, box.y, box.width, box.height }) |side| {
+                if (!std.math.isFinite(side)) return error.PlaceIsNoNumber;
+            }
+            var room: [1024]u8 = undefined;
+            const name = reading.name(thing, &room);
+            if (!std.unicode.utf8ValidateSlice(name)) return error.NameIsNoText;
+            focused += @intFromBool(reading.access(thing).states.has_focus);
+        }
+        if (focused > 1) return error.FocusIsInTwoPlaces;
+    }
+}
+
+/// Of what each window that is open shows.
+fn digest_of(app: *const gpuzi.testing.HeadlessApp) u64 {
+    var hasher: std.hash.Wyhash = .init(0);
+    for (0..app.others.len + 1) |index| {
+        const window: gpuzi.WindowIndex = .of(index);
+        if (!is_open(app, window)) continue;
+        hasher.update(&.{@intCast(index)});
+        hasher.update(std.mem.sliceAsBytes(app.shown_in(window)));
+    }
+    return hasher.final();
+}
+
+/// What each window that is open shows, kept to compare it with what it shows later.
+const Pictures = struct {
+    windows: [windows_max]?[]const Primitive = @splat(null),
+
+    /// The main one, and the others that a `HeadlessApp` has room for.
+    const others = @FieldType(gpuzi.testing.HeadlessApp, "others");
+    const windows_max = @typeInfo(others).array.len + 1;
+
+    fn take(gpa: std.mem.Allocator, app: *const gpuzi.testing.HeadlessApp) !Pictures {
+        var pictures: Pictures = .{};
+        errdefer pictures.deinit(gpa);
+        for (&pictures.windows, 0..) |*picture, index| {
+            const window: gpuzi.WindowIndex = .of(index);
+            if (is_open(app, window)) picture.* = try gpa.dupe(Primitive, app.shown_in(window));
+        }
+        return pictures;
+    }
+
+    fn deinit(pictures: *Pictures, gpa: std.mem.Allocator) void {
+        for (pictures.windows) |some| if (some) |picture| gpa.free(picture);
+    }
+};
+
+/// The views that nobody marked as changed are described too, and nothing may look different.
+fn check_described_again(
+    comptime App: type,
+    gpa: std.mem.Allocator,
+    ui: *gpuzi.Ui,
+    app: *gpuzi.testing.HeadlessApp,
+    now_ns: u64,
+) !void {
+    const step = 20 * std.time.ns_per_ms;
+    var quiet: [20]gpuzi.testing.Moment = undefined;
+    for (&quiet, 1..) |*moment, index| moment.* = .{ .time_ns = now_ns + index * step };
+    try app.run(ui.view(), &quiet);
+    var before: Pictures = try .take(gpa, app);
+    defer before.deinit(gpa);
+    ui.inner.store.start_again();
+    for (&quiet) |*moment| moment.time_ns += quiet.len * step;
+    try app.run(ui.view(), &quiet);
+    var after: Pictures = try .take(gpa, app);
+    defer after.deinit(gpa);
+    for (before.windows, after.windows, 0..) |old, new, index| {
+        if ((old == null) != (new == null)) return error.WindowsDifferDescribedAgain;
+        if (old != null) try compare(App.guessed_thumb, old.?, new.?, index);
+    }
+}
+
+/// The bar of a list that measures its rows is as long as the rows that it saw say, and described
+/// again it sees more of them (ADR 0059). Nothing else may be another.
+fn compare(
+    guessed_thumb: ?gpuzi.Color,
+    before: []const Primitive,
+    after: []const Primitive,
+    window: usize,
+) !void {
+    const count = @min(before.len, after.len);
+    for (before[0..count], after[0..count], 0..) |old, new, index| {
+        if (std.meta.eql(old, new)) continue;
+        if (guessed_thumb) |color| {
+            const are_bars = old.kind == .rectangle and new.kind == .rectangle and
+                std.meta.eql(old.color, color) and std.meta.eql(new.color, color);
+            if (are_bars and old.bounds[0] == new.bounds[0]) continue;
+        }
+        std.debug.print("whole_app: in window {d}, what is painted at place {d}:\n", .{
+            window, index,
+        });
+        std.debug.print("  {any}\n  {any}\n", .{ old, new });
+        return error.LooksDifferentDescribedAgain;
+    }
+    if (before.len == after.len) return;
+    std.debug.print("whole_app: window {d} paints {d} things, and {d} described again\n", .{
+        window, before.len, after.len,
+    });
+    return error.LooksDifferentDescribedAgain;
+}

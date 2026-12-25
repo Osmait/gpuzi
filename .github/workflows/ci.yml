@@ -15,6 +15,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The verifier reads which commits name an issue.
+          fetch-depth: 0
       - name: Install libraries
         run: |
           sudo apt-get update
@@ -33,3 +35,26 @@ jobs:
           rm zig.tar.xz
           echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
       - run: zig build ci
+  # Eighteen commits once had tests that did not compile on a Mac, and nobody knew. The minutes of a Mac
+  # cost ten times more in a private repository, so there the maintainer runs this on a Mac of their own.
+  mac:
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install libraries
+        run: brew install freetype harfbuzz pkgconf
+      - name: Install Zig 0.17.1
+        run: |
+          curl --fail --silent --show-error --location --output zig.tar.xz \
+            https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz
+          echo "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d  zig.tar.xz" \
+            | shasum --algorithm 256 --check
+          mkdir "$RUNNER_TEMP/zig"
+          tar --extract --file zig.tar.xz --strip-components 1 --directory "$RUNNER_TEMP/zig"
+          rm zig.tar.xz
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - run: zig build test

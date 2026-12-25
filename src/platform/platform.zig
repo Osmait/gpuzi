@@ -88,6 +88,7 @@ test {
     _ = @import("clipboard.zig");
     _ = @import("clock.zig");
     _ = @import("drop.zig");
+    _ = @import("font_lists.zig");
     _ = @import("desktop.zig");
     _ = @import("popups.zig");
     _ = @import("instance.zig");

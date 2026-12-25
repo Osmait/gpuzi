@@ -14,13 +14,14 @@ const WaylandWindow = @import("wayland.zig").WaylandWindow;
 const WindowIndex = stdx.WindowIndex;
 const Writing = @import("writing.zig").Writing;
 const X11Window = @import("x11/window.zig").X11Window;
+const window_options = @import("window_options.zig");
 
 pub const LinuxWindow = union(enum) {
     wayland: WaylandWindow,
     x11: X11Window,
 
-    pub const Options = WaylandWindow.Options;
-    pub const WindowOptions = WaylandWindow.WindowOptions;
+    pub const Options = window_options.Options;
+    pub const WindowOptions = window_options.WindowOptions;
 
     /// In place, because both keep pointers to themselves.
     pub fn init(window: *LinuxWindow, queue: *EventQueue, options: Options) !void {
@@ -70,11 +71,11 @@ pub const LinuxWindow = union(enum) {
         };
     }
 
-    pub fn handles(window: *const LinuxWindow) WaylandWindow.Surface {
+    pub fn handles(window: *const LinuxWindow) window_options.Handles {
         return window.handles_of(.main);
     }
 
-    pub fn handles_of(window: *const LinuxWindow, which: WindowIndex) WaylandWindow.Surface {
+    pub fn handles_of(window: *const LinuxWindow, which: WindowIndex) window_options.Handles {
         return switch (window.*) {
             inline else => |*some| some.handles_of(which),
         };

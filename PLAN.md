@@ -8,7 +8,7 @@ third plan. What nobody has checked yet is in section 12.
 
 **How to read the codes.** Each rule and each criterion has one, such as `T3` or `G1.4`, in brackets at
 the place that defines it. `plan/requirements.zon` says how each one is verified, and `zig build ci`
-checks it. `zig build gate` lists what is missing to close the phase. Details in `docs/TESTING.md`.
+checks it. `zig build release` lists what 1.0 still needs. Details in `docs/TESTING.md`.
 
 ## 1. What we are building
 
@@ -364,17 +364,21 @@ tried with the real framework.
 
 ## 7. Phases and versions
 
-A layer is not started before its phase, according to `plan/layers.zon` [F2].
+The phases are over: what they had to build is there. The table stays because each criterion is still
+checked, or still waits for 1.0. The pages of `docs/phases/` and the estimates of `docs/budgets/` stay as
+history. From here on the checks guard the code, and not the plan (ADR 0144):
 
-No dates: they depend on who writes the code. The alternative plan estimated 19 to 31 weeks for one
-person full time, with no data behind it and a different scope.
+- **An error leaves something behind [F1].** `tests/bugs.zon` has each one that was fixed since 0.8.0, with what
+  would notice it if it came back and where else it was looked for.
+- **Whole apps are used at random [F2],** because most errors were between two parts that were right alone.
+- **Nothing that an app says can end it [F3],** however absurd.
+- **What things cost has a limit [F4]** in instructions and in memory, that any computer can check.
+- **Code that is hard to change is an error [F5]:** a function that nobody uses, the same code twice, a file
+  that is too long.
 
-**Before each phase** a one-page calculation is written in `docs/budgets/` [F1]: memory, bandwidth and
-CPU per frame of what will be built. On closing it, the calculation is compared with the measurements
-and the difference is noted.
-
-**After each phase** a page in `docs/phases/` explains it [F3]: what it is, what it is for, an example to
-play with from start to end, and then the details.
+**What 1.0 still needs** is what no machine can say, and `zig build release` lists it: a bar and an app in use
+every day, a measurement on a quiet computer, somebody who hears the gallery with Orca, two apps, one of them
+by somebody else, two versions in a row that break nothing, and the repository in public.
 
 | Phase | Delivers | Criterion to close it |
 | --- | --- | --- |

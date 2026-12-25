@@ -38,6 +38,9 @@ When two good ideas collide, the one higher up wins.
 | Deterministic layers do not touch the clock, files, threads or addresses | `ambient_nondeterminism` |
 | Every file is used | `dead_file` |
 | Every directory of `src/` is a layer of the table | `unknown_layer` |
+| Every function is used, or at least has a test | `unused_function` |
+| No 120 equal tokens, some fifteen lines, in two places of `src`. Tests may repeat | `repeated_code` |
+| Files of at most 2,000 lines. Tables that a tool writes may be longer | `file_length` |
 | Tools are written in Zig | `script_language` |
 | Only the dependencies on the list, with their hash | `dependency_allowlist` |
 | Decision records are numbered and complete | `decision_record` |

@@ -450,13 +450,7 @@ pub const Window = struct {
                 .wait = window.acquired[frame.slot],
                 .signal = image.rendered,
             } },
-        }, .{
-            .background = background,
-            .primitives = content,
-            .uploads = window.glyphs.uploads(),
-            .videos = window.glyphs.videos,
-            .videos_named = window.glyphs.videos_named,
-        });
+        }, window.glyphs.to_draw(background, content));
         // Not before, because until the GPU has the new glyphs they can still be lost.
         window.glyphs.submitted(frame.slot);
         const is_seen = try swapchain.present(window.device, ready.image);

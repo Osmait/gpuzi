@@ -28,19 +28,17 @@ fn one(comptime id: []const u8, verification: Verification) Input {
     if (id[0] == 'G') requirements.list[0].lock = &requirements.lock;
     return .{
         .plan = plan,
-        .registry = .{ .phase_current = 0, .requirements = &requirements.list },
+        .registry = .{ .requirements = &requirements.list },
         .ledger = &.{},
         .decisions = &.{},
         .evidence = &.{},
-        .layers = &.{},
-        .layers_present = &.{},
-        .budgets = &.{},
-        .explained = &.{ 0, 1 },
+        .bugs = &.{},
+        .subjects = &.{},
         .source_digest = "now",
     };
 }
 
-const Expected = struct { problem: ?[]const u8 = null, outstanding: u32 = 0 };
+const Expected = struct { problem: ?[]const u8 = null, outstanding: u32 = 0, older: u32 = 0 };
 
 fn expect(input: Input, expected: Expected) !void {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
@@ -54,6 +52,7 @@ fn expect(input: Input, expected: Expected) !void {
         try std.testing.expectEqual(0, result.problems.items.len);
     }
     try std.testing.expectEqual(expected.outstanding, result.outstanding.items.len);
+    try std.testing.expectEqual(expected.older, result.older.items.len);
 }
 
 test "plan: a requirement and its registration must match" {
@@ -82,86 +81,85 @@ test "plan: a unit test must pass in both modes" {
     try expect(input, .{});
 }
 
-test "plan: pending work blocks its own phase, and fails the build after it" {
-    var input = one("T1", .{ .pending = .{ .phase = 1, .checks = &.{"gpu.clean"} } });
-    try expect(input, .{});
-    input.budgets = &.{ 1, 2 };
-    input.registry.phase_current = 1;
-    try expect(input, .{ .outstanding = 1 });
-    input.registry.phase_current = 2;
-    try expect(input, .{ .problem = "was due in phase 1" });
-}
-
-test "plan: a pending check that already runs must be promoted" {
-    var input = one("T1", .{ .pending = .{ .phase = 1, .checks = &.{"gpu.clean"} } });
-    input.ledger = &.{"gpu.clean"};
-    try expect(input, .{ .problem = "`gpu.clean` runs now" });
-}
-
 test "plan: an acceptance criterion cannot change quietly" {
-    var input = one("G1", .{ .attested = .{ .phase = 1 } });
-    try expect(input, .{});
+    var input = one("G1", .attested);
+    try expect(input, .{ .outstanding = 1 });
     input.plan = "A **rule** ◐ [G1].";
-    try expect(input, .{});
+    try expect(input, .{ .outstanding = 1 });
     input.plan = "A weaker rule [G1].";
-    try expect(input, .{ .problem = "its criterion changed" });
+    try expect(input, .{ .problem = "its criterion changed", .outstanding = 1 });
 }
 
 test "plan: a tick in the plan needs the work behind it" {
-    var input = one("D1", .{ .recorded = .{ .phase = 1 } });
-    input.plan = "Done ✔ [D1].";
-    try expect(input, .{ .problem = "marked ✔" });
+    var input = one("K1", .attested);
+    input.plan = "Done ✔ [K1].";
+    try expect(input, .{ .problem = "marked ✔", .outstanding = 1 });
 }
 
 test "plan: a decision record and the registry must agree" {
-    var input = one("D1", .{ .recorded = .{ .phase = 0, .adr = "0001" } });
+    var input = one("D1", .{ .recorded = "0001" });
     try expect(input, .{ .problem = "ADR 0001 does not close it" });
     input.decisions = &.{.{ .number = "0001", .text = record }};
     try expect(input, .{});
-    input = one("D1", .{ .recorded = .{ .phase = 0 } });
-    try expect(input, .{ .outstanding = 1 });
+    input = one("D1", .{ .review = "the reviewer reads the names" });
     input.decisions = &.{.{ .number = "0001", .text = record }};
-    try expect(input, .{ .problem = "the registry does not", .outstanding = 1 });
+    try expect(input, .{ .problem = "the registry does not" });
 }
 
-test "plan: a layer cannot start before its phase, nor a phase without its budget" {
-    var input = one("F2", .{ .review = "a reason that is long enough" });
-    input.layers = &.{
-        .{
-            .name = "text",
-            .phase = 1,
-            .implemented = true,
-            .deterministic = true,
-            .imports = &.{},
-        },
-    };
-    input.layers_present = &.{"text"};
-    try expect(input, .{ .problem = "src/text: belongs to phase 1" });
-    input.registry.phase_current = 1;
-    try expect(input, .{ .problem = "docs/budgets/phase-1.md is missing" });
-    input.budgets = &.{1};
-    try expect(input, .{});
-}
-
-test "plan: a closed phase has a page that explains it" {
-    var input = one("T1", .{ .review = "the reviewer reads the names" });
-    input.registry.phase_current = 1;
-    input.budgets = &.{1};
-    input.explained = &.{};
-    try expect(input, .{ .problem = "docs/phases/phase-0.html is missing" });
-    input.explained = &.{0};
-    try expect(input, .{});
-}
-
-test "plan: an attestation must be about the current code" {
-    var input = one("G1", .{ .attested = .{ .phase = 0 } });
+test "plan: evidence of older code stays, and is to be repeated before 1.0" {
+    var input = one("G1", .attested);
     try expect(input, .{ .outstanding = 1 });
     input.evidence = &.{.{ .id = "G1", .value = attestation, .runs = &.{} }};
     try expect(input, .{});
     input.source_digest = "later";
-    try expect(input, .{ .outstanding = 1 });
-    input.registry.phase_current = 1;
-    input.budgets = &.{1};
+    try expect(input, .{ .older = 1 });
+}
+
+const slider_bug: registry.Bug = .{
+    .issue = 7,
+    .what = "a slider without an end closed the app",
+    .class = .misuse,
+    .checks = &.{"misuse.goes_on"},
+    .elsewhere = "in every other control, and none had it",
+};
+
+test "plan: an error that was fixed names what would notice it" {
+    var input = one("T1", .{ .review = "the reviewer reads the names" });
+    input.bugs = &.{slider_bug};
+    try expect(input, .{ .problem = "#7: `misuse.goes_on` did not run" });
+    input.ledger = &.{"misuse.goes_on"};
+    try expect(input, .{});
+    input.bugs = &.{ slider_bug, slider_bug };
+    try expect(input, .{ .problem = "#7: is twice" });
+    var bug = slider_bug;
+    bug.checks = &.{};
+    input.bugs = &.{bug};
+    try expect(input, .{ .problem = "#7: names no check" });
+    bug = slider_bug;
+    bug.elsewhere = "no";
+    bug.issue = null;
+    input.bugs = &.{bug};
+    try expect(input, .{ .problem = "bug 1: say where else" });
+    bug.elsewhere = slider_bug.elsewhere;
+    bug.what = "";
+    input.bugs = &.{bug};
+    try expect(input, .{ .problem = "bug 1: say what was seen" });
+    // Several without an issue are several errors.
+    bug.what = slider_bug.what;
+    input.bugs = &.{ bug, bug };
+    try expect(input, .{});
+}
+
+test "plan: a commit that names an issue says how it was fixed" {
+    var input = one("T1", .{ .review = "the reviewer reads the names" });
+    input.ledger = &.{"misuse.goes_on"};
+    input.bugs = &.{slider_bug};
+    input.subjects = &.{ "A slider rests (#7)", "The color #fff and the sign # alone", "Words" };
+    try expect(input, .{});
+    input.subjects = &.{ "Two at once (#7 #12)", "Again (#12)" };
+    try expect(input, .{ .problem = "#12: \"Two at once (#7 #12)\" names it" });
+    // Without the history nobody can tell.
+    input.subjects = null;
     try expect(input, .{});
 }
 
@@ -197,7 +195,7 @@ test "plan: a measurement is judged from its samples, by its worst run" {
         .runs = &.{ &good, &good, &good, &good, &good },
     };
     const limits: Verification = .{
-        .measured = .{ .phase = 0, .percentile = 99, .limit_ns = 500, .gap_allowed = true },
+        .measured = .{ .percentile = 99, .limit_ns = 500, .gap_allowed = true },
     };
     var input = one("G1", limits);
 

@@ -5,7 +5,7 @@ outside the tree, views are described in code, and the tree is retained: the wor
 on what changed, not on the size of the window.
 
 **Status: 0.8.0, before 1.0.** What the plan builds is there, and what is left is mostly use: apps that people
-have open every day, and one that somebody else wrote. `zig build gate` lists what the current phase lacks. A
+have open every day, and one that somebody else wrote. `zig build release` lists what 1.0 still needs. A
 version may still break something, and then [docs/migrating.md](docs/migrating.md) says how to follow it.
 
 - **Layout and text.** Rows, columns and grids. Text in any direction, with parts of different looks, selected
@@ -19,8 +19,9 @@ version may still break something, and then [docs/migrating.md](docs/migrating.m
   an open window, going back in time, and tests without a screen.
 
 ```sh
-zig build ci      # every check; the same command that CI runs
-zig build gate    # what is missing to close the current phase
+zig build check                            # after each change, in about a minute
+zig build ci                               # every check, before main; the same command that CI runs
+zig build release                          # what 1.0 still needs
 zig build counter                          # open examples/counter.zig, the smallest app with text
 zig build lights                           # open the game of examples/lights.zig
 zig build search                           # open the search tool of examples/search.zig, for the keyboard
@@ -45,10 +46,10 @@ Vulkan 1.3 driver. The images also need the Khronos validation layer and a drive
 | Read | To learn |
 | --- | --- |
 | [docs/guide](docs/guide/README.md) | How to make an app with gpuzi, from an empty folder |
-| [PLAN.md](PLAN.md) | What gets built, in which order, and when a phase is done |
+| [PLAN.md](PLAN.md) | What was built and why, and what 1.0 still needs |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The layers and what each may use |
 | [docs/STYLE.md](docs/STYLE.md) | How the code is written |
-| [docs/TESTING.md](docs/TESTING.md) | How every rule of the plan is verified |
+| [docs/TESTING.md](docs/TESTING.md) | What is checked, and what to do with an error |
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | How gpuzi compares with other frameworks, and who wrote each app |
 | [docs/phases](docs/phases) | A page for each finished phase, with examples to play with |
 | [docs/adr](docs/adr) | Decisions, with their evidence |

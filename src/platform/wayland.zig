@@ -31,6 +31,7 @@ const KeptIcon = @import("window_icon.zig").KeptIcon;
 const WaylandClipboard = @import("wayland_clipboard.zig").WaylandClipboard;
 const Writing = @import("writing.zig").Writing;
 const now_ns = @import("clock.zig").now_ns;
+const window_options = @import("window_options.zig");
 const WindowIndex = stdx.WindowIndex;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
@@ -90,49 +91,9 @@ pub const WaylandWindow = struct {
     /// Set by a callback, which cannot return an error.
     out_of_memory: bool = false,
 
-    pub const Options = struct {
-        title: [*:0]const u8,
-        app_id: [*:0]const u8,
-        /// The compositor may choose another. A layer has its own.
-        size: Size,
-        /// To copy and paste. It must outlive the window.
-        clipboard: ?*ClipboardMemory = null,
-        /// Null for a normal window.
-        layer: ?Layer = null,
-        title_bar: stdx.TitleBarBy = .desktop,
-        /// Zero for no limit.
-        size_min: Size = .{ .width = 0, .height = 0 },
-        /// Whether it hears the pointer.
-        takes_input: bool = true,
-        backdrop: stdx.Backdrop = .solid,
-        /// Where it takes the whole screen, if it does. The desktop places the rest.
-        display: ?stdx.DisplayIndex = null,
-        /// Nothing of it is here.
-        mac: stdx.MacOptions = .{},
-    };
-
-    /// Another window of the same app, which is always a normal one.
-    pub const WindowOptions = struct {
-        title: [*:0]const u8,
-        app_id: [*:0]const u8,
-        size: Size,
-        /// A child of the first window, of a fixed size, which compositors keep over it.
-        dialog: bool = false,
-        title_bar: stdx.TitleBarBy = .desktop,
-        size_min: Size = .{ .width = 0, .height = 0 },
-        takes_input: bool = true,
-        layer: ?Layer = null,
-        backdrop: stdx.Backdrop = .solid,
-        display: ?stdx.DisplayIndex = null,
-    };
-
-    /// For the graphics card. In X11 the display is the connection, the surface is a number, and it
-    /// has to know how the screen shows colors.
-    pub const Surface = struct {
-        display: *anyopaque,
-        surface: *anyopaque,
-        x11_visual: ?u32 = null,
-    };
+    pub const Options = window_options.Options;
+    pub const WindowOptions = window_options.WindowOptions;
+    pub const Handles = window_options.Handles;
 
     /// In place, because Wayland keeps a pointer to the window. `queue` must outlive it.
     pub fn init(window: *WaylandWindow, queue: *EventQueue, options: Options) !void {
@@ -302,11 +263,11 @@ pub const WaylandWindow = struct {
         window.* = undefined;
     }
 
-    pub fn handles(window: *const WaylandWindow) Surface {
+    pub fn handles(window: *const WaylandWindow) Handles {
         return window.handles_of(.main);
     }
 
-    pub fn handles_of(window: *const WaylandWindow, which: WindowIndex) Surface {
+    pub fn handles_of(window: *const WaylandWindow, which: WindowIndex) Handles {
         return .{ .display = window.display, .surface = window.surfaces[which.index()].?.surface };
     }
 

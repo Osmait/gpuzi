@@ -3,7 +3,6 @@
 /// One module under `src/`.
 pub const Layer = struct {
     name: []const u8,
-    phase: u32,
     /// Whether `src/<name>/<name>.zig` exists.
     implemented: bool,
     deterministic: bool,
@@ -14,20 +13,17 @@ pub const Layer = struct {
 pub const Verification = union(enum) {
     /// Every named check ran and passed in this very build.
     automatic: []const []const u8,
-    /// The named checks do not exist yet. They must before `phase` can close.
-    pending: struct { phase: u32, checks: []const []const u8 },
     /// Raw samples in `evidence/`, judged here against the limit.
     measured: struct {
-        phase: u32,
         percentile: u32,
         limit_ns: u64,
         /// The plan accepts missing the limit if the gap is published and explained.
         gap_allowed: bool = false,
     },
     /// A person says so in `evidence/`. The tool checks that they did, not that it is true.
-    attested: struct { phase: u32 },
+    attested,
     /// Settled by a decision record that lists this requirement under `Closes:`.
-    recorded: struct { phase: u32, adr: ?[]const u8 = null },
+    recorded: []const u8,
     /// No tool can judge it. The reason says what the reviewer looks for.
     review: []const u8,
 };
@@ -40,10 +36,42 @@ pub const Requirement = struct {
     verification: Verification,
 };
 
-pub const Registry = struct {
-    /// The phase being worked on. Everything due in an earlier phase must be satisfied.
-    phase_current: u32,
-    requirements: []const Requirement,
+pub const Registry = struct { requirements: []const Requirement };
+
+/// `tests/bugs.zon`: the errors that got out, or almost did, and what would notice each one now.
+pub const Bugs = struct {
+    /// The commits after this one that name an issue need an entry with its number.
+    since: []const u8,
+    fixed: []const Bug,
+};
+
+pub const Bug = struct {
+    /// Null when nobody opened an issue for it.
+    issue: ?u32 = null,
+    /// What the person who used it saw.
+    what: []const u8,
+    class: Class,
+    /// The ones that fail without the fix. As in `Verification.automatic`.
+    checks: []const []const u8,
+    /// Where else the same mistake was looked for, and what was found.
+    elsewhere: []const u8,
+
+    /// Where it came from. The class that grows is where a check of its own is worth writing.
+    pub const Class = enum {
+        /// Two parts that were right alone.
+        combination,
+        /// Something that an app said or did.
+        misuse,
+        /// One system does it otherwise.
+        platform,
+        /// Too much, too large or too many.
+        limit,
+        speed,
+        /// A plain mistake in one place.
+        logic,
+        /// It was never there.
+        missing,
+    };
 };
 
 pub const Evidence = struct {

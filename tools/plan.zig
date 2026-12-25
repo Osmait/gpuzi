@@ -1,5 +1,5 @@
 //! plan verify --ledger FILE...   Fails when the plan, its registry and what ran disagree.
-//! plan gate --ledger FILE...     Also fails while anything is missing to close this phase.
+//! plan release --ledger FILE...  Also says what 1.0 still needs, and fails while there is any.
 //! plan digest                    Identifies the current source, for files in `evidence/`.
 //!
 //! Runs from the root of the repository.
@@ -10,6 +10,7 @@ const registry = @import("registry.zig");
 
 const file_size_max = 1 << 24;
 const requirements_path = "plan/requirements.zon";
+const bugs_path = "tests/bugs.zon";
 
 const Repository = struct {
     arena: std.mem.Allocator,
@@ -61,7 +62,7 @@ pub fn main(init: std.process.Init) !void {
     const repository: Repository = .{ .arena = init.arena.allocator(), .io = init.io };
     const arguments = try init.minimal.args.toSlice(repository.arena);
     if (arguments.len < 2) return error.MissingCommand;
-    const Command = enum { verify, gate, digest };
+    const Command = enum { verify, release, digest };
     const command = std.meta.stringToEnum(Command, arguments[1]) orelse return error.UnknownCommand;
     if (command == .digest) {
         std.debug.print("{s}\n", .{try source_digest(repository)});
@@ -69,24 +70,28 @@ pub fn main(init: std.process.Init) !void {
     }
     const input = try read_input(repository, arguments[2..]);
     const result = try plan_rules.judge_plan(repository.arena, input);
-    report(input, result, command == .gate);
+    report(input, result, command == .release);
     if (result.problems.items.len > 0) std.process.exit(1);
-    if (command == .gate and result.outstanding.items.len > 0) std.process.exit(1);
+    const missing = result.outstanding.items.len + result.older.items.len;
+    if (command == .release and missing > 0) std.process.exit(1);
 }
 
-fn report(input: plan_rules.Input, result: plan_rules.Result, gate: bool) void {
-    const phase = input.registry.phase_current;
+fn report(input: plan_rules.Input, result: plan_rules.Result, is_release: bool) void {
     for (result.problems.items) |text| std.debug.print("plan: {s}\n", .{text});
-    if (gate) {
-        for (result.outstanding.items) |text| std.debug.print("phase {d}: {s}\n", .{ phase, text });
+    if (is_release) {
+        for (result.outstanding.items) |text| std.debug.print("before 1.0: {s}\n", .{text});
+        for (result.older.items) |text| std.debug.print("before 1.0: {s}; repeat it\n", .{text});
     }
-    std.debug.print("plan: phase {d}; {d} proven, {d} waiting ({d} for this phase), " ++
-        "{d} left to review\n", .{
-        phase,
+    if (input.subjects == null) {
+        std.debug.print("plan: without the history of git, nobody looked at which issues the " ++
+            "commits name\n", .{});
+    }
+    std.debug.print("plan: {d} proven, {d} still needed by 1.0, {d} left to review; " ++
+        "{d} errors that something would notice\n", .{
         result.states.get(.satisfied),
         result.states.get(.waiting),
-        result.outstanding.items.len,
         result.states.get(.review),
+        input.bugs.len,
     });
 }
 
@@ -99,16 +104,15 @@ fn read_input(repository: Repository, arguments: []const [:0]const u8) !plan_rul
         var lines = std.mem.tokenizeScalar(u8, text, '\n');
         while (lines.next()) |line| try ledger.append(repository.arena, line);
     }
+    const bugs = try repository.read_zon(registry.Bugs, bugs_path);
     return .{
         .plan = try repository.read("PLAN.md"),
         .registry = try repository.read_zon(registry.Registry, requirements_path),
         .ledger = ledger.items,
         .decisions = try read_decisions(repository),
         .evidence = try read_evidence(repository),
-        .layers = try repository.read_zon([]const registry.Layer, "plan/layers.zon"),
-        .layers_present = try repository.list("src", .directory),
-        .budgets = try read_phases(repository, "docs/budgets", ".md"),
-        .explained = try read_phases(repository, "docs/phases", ".html"),
+        .bugs = bugs.fixed,
+        .subjects = try read_subjects(repository, bugs.since),
         .source_digest = try source_digest(repository),
     };
 }
@@ -155,28 +159,30 @@ fn read_runs(repository: Repository, names: []const []const u8) ![]const []const
     return runs;
 }
 
-/// The numbers of the files called `phase-N`.
-fn read_phases(
-    repository: Repository,
-    directory: []const u8,
-    suffix: []const u8,
-) ![]const u32 {
-    var phases: std.ArrayList(u32) = .empty;
-    for (try repository.list(directory, .file)) |name| {
-        const prefix = "phase-";
-        if (!std.mem.startsWith(u8, name, prefix)) return error.UnknownPhaseFile;
-        if (!std.mem.endsWith(u8, name, suffix)) return error.UnknownPhaseFile;
-        const digits = name[prefix.len .. name.len - suffix.len];
-        try phases.append(repository.arena, try std.fmt.parseInt(u32, digits, 10));
-    }
-    return phases.items;
+/// Null without `git`, or when what was cloned does not go so far back.
+fn read_subjects(repository: Repository, since: []const u8) !?[]const []const u8 {
+    const arena = repository.arena;
+    const range = try std.fmt.allocPrint(arena, "{s}..HEAD", .{since});
+    const result = std.process.run(arena, repository.io, .{
+        .argv = &.{ "git", "log", "--format=%s", range },
+        .stdout_limit = .limited(file_size_max),
+    }) catch |failure| switch (failure) {
+        error.FileNotFound => return null,
+        else => return failure,
+    };
+    if (result.term != .exited or result.term.exited != 0) return null;
+    var subjects: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.tokenizeScalar(u8, result.stdout, '\n');
+    while (lines.next()) |line| try subjects.append(arena, line);
+    return subjects.items;
 }
 
 /// Covers what changes the behavior of the program: the source, the shaders and the build.
 fn source_digest(repository: Repository) ![]const u8 {
     var paths: std.ArrayList([]const u8) = .empty;
     try paths.appendSlice(repository.arena, &.{ "build.zig", "build.zig.zon", "plan/layers.zon" });
-    for ([_][]const u8{ "src", "shaders" }) |root| try append_files(repository, root, &paths);
+    const roots = [_][]const u8{ "build", "src", "shaders" };
+    for (roots) |root| try append_files(repository, root, &paths);
     std.mem.sort([]const u8, paths.items, {}, less_than);
 
     var hasher: std.crypto.hash.sha2.Sha256 = .init(.{});

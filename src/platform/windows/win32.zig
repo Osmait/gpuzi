@@ -165,10 +165,8 @@ pub extern "user32" fn CreateWindowExW(
 pub extern "user32" fn DestroyWindow(Window) callconv(.winapi) i32;
 pub extern "user32" fn DefWindowProcW(Window, u32, usize, isize) callconv(.winapi) Result;
 pub extern "user32" fn ShowWindow(Window, i32) callconv(.winapi) i32;
-pub extern "user32" fn UpdateWindow(Window) callconv(.winapi) i32;
 pub extern "user32" fn IsIconic(Window) callconv(.winapi) i32;
 pub extern "user32" fn IsZoomed(Window) callconv(.winapi) i32;
-pub extern "user32" fn IsWindowVisible(Window) callconv(.winapi) i32;
 pub extern "user32" fn SetForegroundWindow(Window) callconv(.winapi) i32;
 pub extern "user32" fn SetWindowTextW(Window, Text) callconv(.winapi) i32;
 pub extern "user32" fn SetWindowPos(
@@ -191,10 +189,7 @@ pub extern "user32" fn GetDpiForWindow(Window) callconv(.winapi) u32;
 pub extern "user32" fn GetDpiForSystem() callconv(.winapi) u32;
 pub extern "user32" fn SetProcessDpiAwarenessContext(isize) callconv(.winapi) i32;
 pub extern "user32" fn ValidateRect(Window, ?*const Rect) callconv(.winapi) i32;
-pub extern "user32" fn ScreenToClient(Window, *Point) callconv(.winapi) i32;
-pub extern "user32" fn GetCursorPos(*Point) callconv(.winapi) i32;
 pub extern "user32" fn SetCapture(Window) callconv(.winapi) ?Window;
-pub extern "user32" fn GetCapture() callconv(.winapi) ?Window;
 pub extern "user32" fn ReleaseCapture() callconv(.winapi) i32;
 pub extern "user32" fn TrackMouseEvent(*TrackLeave) callconv(.winapi) i32;
 pub extern "user32" fn LoadCursorW(Handle, usize) callconv(.winapi) Handle;
@@ -274,7 +269,6 @@ pub extern "kernel32" fn GetFileTime(Handle, ?*u64, ?*u64, ?*u64) callconv(.wina
 pub extern "kernel32" fn VirtualAlloc(?*anyopaque, usize, u32, u32) callconv(.winapi) ?*anyopaque;
 
 pub extern "kernel32" fn CreateEventW(?*anyopaque, i32, i32, ?Text) callconv(.winapi) Handle;
-pub extern "kernel32" fn ResetEvent(Handle) callconv(.winapi) i32;
 pub extern "kernel32" fn CreateWaitableTimerExW(
     ?*anyopaque,
     ?Text,
@@ -316,7 +310,6 @@ pub extern "dwmapi" fn DwmSetWindowAttribute(
     *const anyopaque,
     u32,
 ) callconv(.winapi) i32;
-pub extern "dwmapi" fn DwmExtendFrameIntoClientArea(Window, *const [4]i32) callconv(.winapi) i32;
 pub extern "imm32" fn ImmGetContext(Window) callconv(.winapi) Handle;
 pub extern "imm32" fn ImmReleaseContext(Window, Handle) callconv(.winapi) i32;
 pub extern "imm32" fn ImmSetCompositionWindow(Handle, *const Composing) callconv(.winapi) i32;

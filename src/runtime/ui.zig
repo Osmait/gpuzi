@@ -12,7 +12,6 @@ const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const platform = @import("platform");
-const elements = @import("elements");
 const AppFonts = @import("app_fonts.zig").AppFonts;
 const FontOptions = @import("app_fonts.zig").Options;
 const ink = @import("ink.zig");
@@ -25,16 +24,17 @@ const Finger = @import("finger.zig").Finger;
 const Gesture = @import("gesture.zig").Gesture;
 const loop_zig = @import("loop.zig");
 const Room = @import("screen_reader.zig").Room;
+const services = @import("ui_services.zig");
 const ScreenReader = @import("screen_reader.zig").ScreenReader;
 const Seen = @import("atspi/answers.zig").Seen;
 const Drawings = @import("drawings.zig").Drawings;
 const Images = @import("images.zig").Images;
 const Inspector = @import("inspector.zig").Inspector;
+const ui_input = @import("ui_input.zig");
 const Reload = @import("reload.zig").Reload;
 const WindowIndex = stdx.WindowIndex;
 const ChannelIndex = platform.ChannelIndex;
 const InputEvent = loop_zig.InputEvent;
-const MaybePointer = @FieldType(core.Frame, "pointer");
 const Reaction = loop_zig.Reaction;
 const View = loop_zig.View;
 const Wish = loop_zig.Wish;
@@ -148,8 +148,8 @@ pub const Ui = struct {
 
     pub const Error = AppFonts.Error || platform.Sources.Error;
 
-    const turn_to = answering.turn_to;
-    const is_stopped = answering.is_stopped;
+    pub const turn_to = answering.turn_to;
+    pub const is_stopped = answering.is_stopped;
 
     /// Reserves everything. Nothing is reserved later.
     pub fn init(allocator: std.mem.Allocator, options: Options) Error!Ui {
@@ -284,7 +284,7 @@ pub const Ui = struct {
     }
 
     /// One that `Options.windows` reserved.
-    fn window_at(ui: *Ui, window: WindowIndex) *AppWindow {
+    pub fn window_at(ui: *Ui, window: WindowIndex) *AppWindow {
         assert(window.index() < ui.windows.len);
         return &ui.windows[window.index()];
     }
@@ -335,7 +335,7 @@ pub const Ui = struct {
         return some.now.is_shown and some.frame.tree.find_shown(view_handle) != null;
     }
 
-    fn frame_showing(ui: *Ui, view_handle: stdx.Handle) *core.Frame {
+    pub fn frame_showing(ui: *Ui, view_handle: stdx.Handle) *core.Frame {
         return ui.frame_of(ui.window_showing(view_handle));
     }
 
@@ -432,7 +432,7 @@ pub const Ui = struct {
         return .{
             .context = ui,
             .draw = &draw,
-            .input = &receive,
+            .input = &ui_input.receive,
             .sources = &ui.sources,
             .message = &hear_message,
             .time_of_day = &tell_time,
@@ -441,7 +441,7 @@ pub const Ui = struct {
             .is_in_window = &is_in_window,
             .timers = .{ .deadline = &deadline, .pass = &pass_time },
             .clipboard = &hear_clipboard,
-            .drop = &hear_drop,
+            .drop = &ui_input.hear_drop,
             .start = &start,
             .outcome = &hear,
             .is_private = &is_private,
@@ -585,7 +585,7 @@ pub const Ui = struct {
     }
 
     /// Somebody who listens has to be told of the windows again.
-    fn is_news(ui: *Ui) void {
+    pub fn is_news(ui: *Ui) void {
         if (ui.reader) |*reader| reader.is_late = true;
     }
 
@@ -987,7 +987,7 @@ pub const Ui = struct {
         return true;
     }
 
-    fn is_inspected(ui: *const Ui, window: WindowIndex) bool {
+    pub fn is_inspected(ui: *const Ui, window: WindowIndex) bool {
         return if (ui.inspector) |inspector| inspector.window == window else false;
     }
 
@@ -1009,7 +1009,7 @@ pub const Ui = struct {
     }
 
     /// Null when the app gets the input.
-    fn inspector_hears(ui: *Ui, event: InputEvent) ?Reaction {
+    pub fn inspector_hears(ui: *Ui, event: InputEvent) ?Reaction {
         const inspector = ui.inspector orelse return null;
         const app = ui.here();
         const input = event.input;
@@ -1018,7 +1018,7 @@ pub const Ui = struct {
         var windows = loop_zig.bit(event.window);
         if (inspector.keeps().is_more_than(before)) {
             // The app will not hear that it goes up. Who hears it now may change any window.
-            ui.let_go(.{});
+            ui_input.let_go(ui, .{});
             if (ui.look() == .changed) windows |= ui.changed_windows;
         }
         switch (heard) {
@@ -1027,7 +1027,7 @@ pub const Ui = struct {
             .open => {
                 const said = inspector.report;
                 if (said.file.len > 0) {
-                    const is_copied = copy(ui, said.place);
+                    const is_copied = services.copy(ui, said.place);
                     if (inspector.on_open) |on_open| on_open(said.file, said.line);
                     if (is_copied) inspector.say_copied(&ui.store);
                 }
@@ -1100,27 +1100,27 @@ pub const Ui = struct {
         ui.clipboard = clipboard;
         ui.store.clipboard = .{
             .context = ui,
-            .copy = &copy,
-            .ask = &ask,
-            .drag = &start_drag,
-            .keep_search = &keep_search,
+            .copy = &services.copy,
+            .ask = &services.ask,
+            .drag = &services.start_drag,
+            .keep_search = &services.keep_search,
         };
         ui.store.images = .{
             .context = ui,
-            .load = &load_for_view,
-            .load_pixels = &load_pixels,
-            .forget = &forget_image,
-            .show_video = &show_video_for_view,
-            .show_native_view = &show_native_view_for_view,
-            .copy = &copy_image,
+            .load = &services.load_for_view,
+            .load_pixels = &services.load_pixels,
+            .forget = &services.forget_image,
+            .show_video = &services.show_video_for_view,
+            .show_native_view = &services.show_native_view_for_view,
+            .copy = &services.copy_image,
         };
         if (ui.sources.desktop != null) ui.store.desktop = AppDesktop.access(ui);
         ui.store.measure = .{
             .context = ui,
-            .size_of = &size_of,
-            .scroll_of = &scroll_of,
-            .row_place = &row_place,
-            .focus = &focus,
+            .size_of = &services.size_of,
+            .scroll_of = &services.scroll_of,
+            .row_place = &services.row_place,
+            .focus = &services.focus,
         };
         // Who hears that what they held is over may ask for any of these.
         if (is_same) ui.chord = null;
@@ -1133,83 +1133,14 @@ pub const Ui = struct {
     fn forget_run(ui: *Ui) void {
         // It says so when it starts to run.
         ui.opener = null;
-        ui.let_go(.{});
+        ui_input.let_go(ui, .{});
         ui.gesture = .{};
-        ui.make_active(null);
+        ui_input.make_active(ui, null);
         ui.focus_window = .main;
         ui.turn_to(.main);
-        ui.aim(null);
+        ui_input.aim(ui, null);
         ui.window_at(.main).leave_screen();
         for (1..ui.windows.len) |window| ui.forget_window(.of(window));
-    }
-
-    fn size_of(context: *anyopaque, id: core.ElementId) ?[2]f32 {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        const bounds = ui.frame_showing(id.view).bounds(id) orelse return null;
-        return .{ bounds.width, bounds.height };
-    }
-
-    /// As it was painted, which is what somebody pressed.
-    fn scroll_of(context: *anyopaque, id: core.ElementId) ?[2]f64 {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        const entry = ui.frame_showing(id.view).tree.scrolls.find(id) orelse return null;
-        return entry.distance();
-    }
-
-    fn row_place(context: *anyopaque, id: core.ElementId) ?core.RowPlace {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        return ui.frame_showing(id.view).tell_place(id);
-    }
-
-    fn focus(context: *anyopaque) ?core.ElementId {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        return ui.here().focus.current;
-    }
-
-    fn copy(context: *anyopaque, bytes: []const u8) bool {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        // It may be a password, so the message says nothing of it.
-        ui.clipboard.?.write(.clipboard, bytes) catch |failure| {
-            stdx.log.warn("nothing was copied: {t}", .{failure});
-            return false;
-        };
-        return true;
-    }
-
-    fn ask(context: *anyopaque, kind: core.PasteKind) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.pasted_in = ui.at;
-        // If another answer is on its way, it is the one that will be pasted.
-        _ = switch (kind) {
-            .text => ui.clipboard.?.read(.clipboard),
-            .picture => ui.clipboard.?.read_picture(),
-            .search => ui.clipboard.?.read(.search),
-        };
-    }
-
-    fn keep_search(context: *anyopaque, bytes: []const u8) bool {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.clipboard.?.write(.search, bytes) catch return false;
-        return true;
-    }
-
-    fn start_drag(context: *anyopaque, what: stdx.Dragging) bool {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.clipboard.?.drag(ui.at, what) catch |failure| {
-            stdx.log.warn("nothing is dragged: {t}", .{failure});
-            return false;
-        };
-        return true;
-    }
-
-    fn load_for_view(context: *anyopaque, bytes: []const u8) core.ImageError!core.LoadedImage {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        return ui.images.load_with_size(bytes);
-    }
-
-    fn load_pixels(context: *anyopaque, pixels: core.Pixels) core.PixelsError!core.Image {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        return ui.images.load_rgba(pixels.rgba, pixels.width, pixels.height);
     }
 
     /// Null shows nothing. The windows that show this one get a frame when the handler ends.
@@ -1226,39 +1157,6 @@ pub const Ui = struct {
     pub fn show_native_view(ui: *Ui, index: stdx.NativeViewIndex, object: ?*anyopaque) void {
         ui.native_views.show(index, object);
         ui.native_views_changed = true;
-    }
-
-    fn show_native_view_for_view(
-        context: *anyopaque,
-        index: stdx.NativeViewIndex,
-        object: ?*anyopaque,
-    ) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.show_native_view(index, object);
-    }
-
-    fn show_video_for_view(
-        context: *anyopaque,
-        index: stdx.VideoIndex,
-        frame: ?stdx.VideoFrame,
-    ) stdx.VideoFrame.Error!void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        try ui.show_video(index, frame);
-    }
-
-    fn forget_image(context: *anyopaque, image: core.Image) void {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        _ = ui.images.forget(image);
-    }
-
-    fn copy_image(context: *anyopaque, image: core.Image) bool {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        const file = ui.images.encode(image) orelse return false;
-        ui.clipboard.?.write_picture(file) catch |failure| {
-            stdx.log.warn("no picture was copied: {t}", .{failure});
-            return false;
-        };
-        return true;
     }
 
     /// Hears every picture of a screen that the app sees, to send it or to keep it. Its bytes are
@@ -1292,60 +1190,6 @@ pub const Ui = struct {
         return ui.look();
     }
 
-    /// Something from another program is over a window, or was let go in it.
-    fn hear_drop(context: *anyopaque, window: WindowIndex, news: platform.DropNews) Reaction {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        if (!ui.window_at(window).now.is_shown or ui.is_stopped()) return .same;
-        ui.turn_to(window);
-        switch (news) {
-            .over => |over| {
-                ui.aim(ui.here().drop_target(over.at.x, over.at.y, over.kinds));
-            },
-            .left => ui.aim(null),
-            .dropped => |dropped| {
-                const kinds: stdx.DropKinds = switch (dropped.kind) {
-                    .files => .{ .files = true },
-                    .text => .{ .text = true },
-                };
-                const target = ui.here().drop_target(dropped.at.x, dropped.at.y, kinds);
-                ui.aim(null);
-                // It took a while to arrive, and there may be something else there now.
-                if (target) |some| _ = ui.store.dispatch_told(some.handler, dropped.bytes);
-            },
-        }
-        return ui.look();
-    }
-
-    /// Who would take what is being dragged. The other program is told only when that changes.
-    fn aim(ui: *Ui, target: ?core.DropTarget) void {
-        const before = ui.aimed;
-        const is_same = if (before) |old|
-            if (target) |new| std.meta.eql(old.id, new.id) and old.kind == new.kind else false
-        else
-            target == null;
-        const window_before = ui.aimed_window;
-        ui.aimed = target;
-        ui.aimed_window = ui.at;
-        if (is_same) return;
-        if (before) |old| if (old.told(false)) |handler| {
-            answering.run_in(ui, window_before, handler, "");
-        };
-        if (target) |new| if (new.told(true)) |handler| {
-            _ = ui.store.dispatch(handler);
-        };
-        ui.control(ui.at, .{ .take_drop = if (target) |new| new.kind else null });
-    }
-
-    /// The window under what is dragged closed. The other program has nobody to hear it from, and
-    /// would say it late or never.
-    fn lose_aim(ui: *Ui) void {
-        if (!ui.is_aim_lost) return;
-        ui.is_aim_lost = false;
-        const old = ui.aimed orelse return;
-        ui.aimed = null;
-        if (old.told(false)) |handler| answering.run_in(ui, .main, handler, "");
-    }
-
     fn hear(context: *anyopaque, window: WindowIndex, outcome: loop_zig.Outcome) Reaction {
         const ui: *Ui = @ptrCast(@alignCast(context));
         // Drawn with nothing new, so what it shows has a number already.
@@ -1363,7 +1207,7 @@ pub const Ui = struct {
     }
 
     /// After something ran. Whether a window has to change, and in `changed_windows` which ones.
-    fn look(ui: *Ui) Reaction {
+    pub fn look(ui: *Ui) Reaction {
         // Who hears that a window did not open may ask for another one, but not for ever.
         for (0..windows_max) |_| {
             ui.do_wishes();
@@ -1434,7 +1278,7 @@ pub const Ui = struct {
             if (ui.finger.is_holding(&ui.gesture)) ui.finger = .{};
             ui.gesture.hold_nothing(ui);
         }
-        ui.lose_aim();
+        ui_input.lose_aim(ui);
         for (ui.windows, 0..) |*some, window| {
             if (some.is_picture_lost) ui.tell_painted(.of(window), .{}, "");
             if (!some.is_unheard) continue;
@@ -1609,217 +1453,6 @@ pub const Ui = struct {
         return ui.look();
     }
 
-    /// The views that read whether their window is the active one are described again.
-    fn make_active(ui: *Ui, active: ?WindowIndex) void {
-        if (ui.active == active) return;
-        ui.active = active;
-        ui.is_news();
-        for (ui.windows, 0..) |*window, index| {
-            window.now.state.is_active = active == WindowIndex.of(index);
-        }
-        ui.store.wake_window_readers();
-    }
-
-    fn hear_caps_lock(ui: *Ui, is_on: bool) void {
-        if (ui.store.has_caps_lock == is_on) return;
-        ui.store.has_caps_lock = is_on;
-        ui.store.wake_desktop_readers();
-    }
-
-    /// Nobody will say how anything that is held goes on: the inspector takes the input, another
-    /// app starts, or something was lost. `modifiers` are held all the same. Who only loses the
-    /// focus lets go of the keys, and not of the mouse.
-    fn let_go(ui: *Ui, modifiers: stdx.Modifiers) void {
-        ui.keyboard.let_go(ui, modifiers);
-        ui.push_nothing(null);
-        ui.gesture.hold_nothing(ui);
-        ui.finger = .{};
-    }
-
-    /// The state says where the pointer is in the whole app, and each window only cares when it is
-    /// in that one: a key goes to where one writes, and the mouse may be over another window.
-    fn place_pointer(ui: *Ui, event: InputEvent) void {
-        const state = event.state;
-        switch (event.input) {
-            .pointer_entered, .pointer_moved, .button_pressed, .button_released => {
-                ui.lost_pointers.unset(event.window.index());
-            },
-            .scrolled, .pinched, .pushed => ui.lost_pointers.unset(event.window.index()),
-            // What was lost may be that it left another window, or that a button went up there.
-            .reset => return for (ui.windows, 0..) |*window, index| {
-                window.frame.hover(ui.pointer_in(.of(index), state));
-                window.frame.hold(false);
-            },
-            else => {},
-        }
-        ui.here().hover(ui.pointer_in(event.window, state));
-    }
-
-    fn pointer_in(
-        ui: *const Ui,
-        window: WindowIndex,
-        state: *const platform.InputState,
-    ) MaybePointer {
-        const at = state.pointer orelse return null;
-        if (state.pointer_window != window) return null;
-        if (ui.lost_pointers.isSet(window.index())) return null;
-        return .{ .x = at.x, .y = at.y };
-    }
-
-    fn receive(context: *anyopaque, event: InputEvent) Reaction {
-        const ui: *Ui = @ptrCast(@alignCast(context));
-        ui.focus_window = event.state.focus_window;
-        ui.make_active(if (event.state.focused) event.state.focus_window else null);
-        ui.hear_caps_lock(event.state.caps_lock);
-        ui.turn_to(event.window);
-        ui.store.modifiers = event.state.modifiers;
-        defer ui.store.modifiers = .{};
-        if (ui.inspector_hears(event)) |reaction| return reaction;
-        ui.place_pointer(event);
-        ui.keyboard.held_keys.hear(ui, event);
-        // The inspector has the keys of the window that it looks at.
-        const has_keys = !ui.is_inspected(ui.focus_window);
-        const modifiers: stdx.Modifiers = if (has_keys) event.state.modifiers else .{};
-        // There is only one thing to hold, and it is of who came first.
-        const is_of_finger = ui.finger.is_holding(&ui.gesture);
-        switch (event.input) {
-            .button_pressed => |button| if (ui.hear_button(button, event, is_of_finger)) {
-                return ui.look();
-            },
-            .button_released => |button| {
-                if (button == .left) ui.here().hold(false);
-                if (button == .left and !is_of_finger) ui.gesture.let_go(ui, event.state);
-            },
-            .pointer_entered => |point| ui.move_over(point),
-            .pointer_moved => |point| {
-                if (!is_of_finger) ui.gesture.move(ui, point, event.time_ns);
-                ui.move_over(point);
-            },
-            .pointer_left => {
-                ui.here().hold(false);
-                if (!is_of_finger) ui.gesture.hold_nothing(ui);
-            },
-            .reset => {
-                ui.let_go(modifiers);
-                ui.here().end_composition();
-            },
-            .finger_pressed, .finger_moved => ui.finger.hear(ui, event),
-            .finger_released, .finger_cancelled => ui.finger.hear(ui, event),
-            .focus_lost => {
-                ui.keyboard.let_go(ui, modifiers);
-                ui.here().end_composition();
-                // As a press in another app: what floats closes.
-                const every = ui.here().every_float();
-                for (every.handlers[0..every.count]) |handler| _ = ui.store.dispatch(handler);
-            },
-            .text_written => |piece| ui.keyboard.write_piece(ui, &piece),
-            .key_pressed => |press| AppKeyboard.press_in_chord(ui, press, event.time_ns),
-            // The first key of a shortcut of two is held while the second one is looked for.
-            .key_repeated => |press| if (ui.chord == null) AppKeyboard.press_key(ui, press, .held),
-            .scrolled => |distance| ui.wheel(distance, event.state),
-            .pinched => |change| if (event.state.pointer) |point| ui.pinch(point, change),
-            .pushed => |force| ui.hear_push(force, event.state.pointer),
-            else => {},
-        }
-        if (ui.hides_pointer) AppKeyboard.hide_pointer(ui, event.input);
-        ui.keyboard.tell_modifiers(ui, modifiers);
-        return ui.look();
-    }
-
-    /// Whether something that floats took it, which a press outside only closes.
-    fn hear_button(
-        ui: *Ui,
-        button: platform.Button,
-        event: InputEvent,
-        is_of_finger: bool,
-    ) bool {
-        AppKeyboard.forget_chord(ui);
-        if (button == .left) ui.here().hold(true);
-        if (ui.here().hush_hover()) |handler| _ = ui.store.dispatch(handler);
-        if (ui.close_floats(event.state)) return true;
-        if (button != .left) {
-            ui.press_other(button, event.state);
-        } else if (!is_of_finger) {
-            // From here on it is of the mouse, whatever the finger was about to do.
-            ui.finger = .{};
-            ui.gesture.press(ui, event);
-        }
-        return false;
-    }
-
-    fn wheel(ui: *Ui, distance: platform.Point, state: *const platform.InputState) void {
-        const point = state.pointer orelse return;
-        const held = state.modifiers;
-        // As everywhere: a wheel that only goes up and down goes sideways with shift.
-        const is_turned = held.shift and distance.x == 0;
-        const handler = ui.here().wheel(point.x, point.y, if (is_turned)
-            .{ .x = distance.y }
-        else
-            .{ .x = distance.x, .y = distance.y }, held) orelse return;
-        _ = ui.store.dispatch(handler);
-    }
-
-    fn move_over(ui: *Ui, point: platform.Point) void {
-        if (ui.here().move_over(point.x, point.y)) |handler| _ = ui.store.dispatch(handler);
-    }
-
-    fn pinch(ui: *Ui, point: platform.Point, pinched: platform.Pinch) void {
-        const what: core.Pinched.What = switch (pinched.what) {
-            inline else => |what| @field(core.Pinched.What, @tagName(what)),
-        };
-        const handler = ui.here().pinch(point.x, point.y, what, pinched.scale) orelse return;
-        _ = ui.store.dispatch(handler);
-    }
-
-    fn hear_push(ui: *Ui, force: platform.Push, pointer: ?platform.Point) void {
-        if (force.depth == .none) return ui.push_nothing(pointer);
-        if (pointer) |point| ui.push(point, force);
-    }
-
-    fn push(ui: *Ui, point: platform.Point, pushed: platform.Push) void {
-        const depth: core.Pushed.Depth = switch (pushed.depth) {
-            inline else => |depth| @field(core.Pushed.Depth, @tagName(depth)),
-        };
-        const under = ui.here().pushed_at(point.x, point.y) orelse return;
-        // It goes on with who heard it start, and only there.
-        const id = ui.pushed orelse under;
-        if (!std.meta.eql(id, under)) return;
-        ui.pushed = id;
-        const at: [2]f32 = .{ point.x, point.y };
-        const handler = ui.here().push(id, at, depth, pushed.amount) orelse return;
-        // It was the second click that somebody heard, so letting go is not also the first one.
-        if (depth == .deep) ui.gesture.pressed = null;
-        _ = ui.store.dispatch(handler);
-    }
-
-    /// Who heard that it is pressed hears that it is not, wherever the pointer is now.
-    fn push_nothing(ui: *Ui, pointer: ?platform.Point) void {
-        const id = ui.pushed orelse return;
-        ui.pushed = null;
-        const point: platform.Point = pointer orelse .{ .x = 0, .y = 0 };
-        const at: [2]f32 = .{ point.x, point.y };
-        const window = ui.window_showing(id.view);
-        const handler = ui.frame_of(window).push(id, at, .none, 0) orelse return;
-        answering.run_in(ui, window, handler, "");
-    }
-
-    fn press_other(ui: *Ui, button: platform.Button, state: *const platform.InputState) void {
-        const point = state.pointer orelse return;
-        // The kernel calls `side` what every desktop uses to go back.
-        const what: core.Pressed.Button = switch (button) {
-            .right => .right,
-            .middle => .middle,
-            .side, .back => .back,
-            .extra, .forward => .forward,
-            else => .other,
-        };
-        const handler = ui.here().press(point.x, point.y, what) orelse {
-            if (what != .right or !ui.here().moves_window(point.x, point.y)) return;
-            return ui.control(ui.at, .{ .show_menu = .{ whole(point.x), whole(point.y) } });
-        };
-        _ = ui.store.dispatch(handler);
-    }
-
     /// Whether the press was outside of the views that float, which were told.
     pub fn close_floats(ui: *Ui, state: *const platform.InputState) bool {
         const point = state.pointer orelse return false;
@@ -1835,7 +1468,7 @@ pub const Ui = struct {
 };
 
 /// Far away is as good as outside of the window.
-fn whole(length: f32) i32 {
+pub fn whole(length: f32) i32 {
     return @intFromFloat(std.math.clamp(length, -platform.coordinate_max, platform.coordinate_max));
 }
 

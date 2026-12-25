@@ -189,6 +189,6 @@ library that was compiled again, if both agree on their memory (ADR 0065).
 
 ## Starting a layer
 
-1. Its phase has to be the current one.
+1. Write its decision record: what it is for, and why no layer of today can do it.
 2. Create `src/<layer>/<layer>.zig` and set `.implemented = true` in the table.
 3. Add a system for it to the simulator, and faults that the system must notice.

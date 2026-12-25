@@ -384,6 +384,14 @@ test "lines: what is read from right to left is turned around inside each line" 
     try number.expect_lines(100, &.{"xDC12BAy"});
 }
 
+/// A line of three glyphs, of which the second one is a mark of the first one.
+fn add_marked(store: *GlyphStore, letter: Glyph) Line {
+    var glyphs: [3]Glyph = @splat(letter);
+    glyphs[1].size = 0;
+    var lines: Lines = .init(store.cursor(store.add(&glyphs)), 100);
+    return lines.next().?;
+}
+
 test "lines: a line is shortened to whole letters, without the spaces after them" {
     var sample: Sample = try .init("one two");
     defer sample.deinit();
@@ -395,12 +403,9 @@ test "lines: a line is shortened to whole letters, without the spaces after them
         try testing.expectEqual(@as(f32, @floatFromInt(expected)), short.width);
     }
     // The second glyph is a mark of the first one, and goes with it.
-    var glyphs: [3]Glyph = @splat(sample.store.blocks[0].glyphs[0]);
-    glyphs[1].size = 0;
     var store: GlyphStore = try .init(testing.allocator, 16);
     defer store.deinit(testing.allocator);
-    lines = .init(store.cursor(store.add(&glyphs)), 100);
-    const marked = lines.next().?;
+    const marked = add_marked(&store, sample.store.blocks[0].glyphs[0]);
     for ([_]u32{ 0, 0, 2, 3 }, 0..) |expected, width| {
         try testing.expectEqual(expected, shortened(marked, @floatFromInt(width)).count);
     }
@@ -418,12 +423,9 @@ test "lines: the start of a line is cut, with the spaces before what stays" {
         try testing.expectEqual(@as(f32, @floatFromInt(expected)), short.width);
     }
     // The second glyph is a mark of the first one, and never starts a line without it.
-    var glyphs: [3]Glyph = @splat(sample.store.blocks[0].glyphs[0]);
-    glyphs[1].size = 0;
     var store: GlyphStore = try .init(testing.allocator, 16);
     defer store.deinit(testing.allocator);
-    lines = .init(store.cursor(store.add(&glyphs)), 100);
-    const marked = lines.next().?;
+    const marked = add_marked(&store, sample.store.blocks[0].glyphs[0]);
     for ([_]u32{ 0, 1, 1, 3 }, 0..) |expected, width| {
         const short = shortened_before(marked, @floatFromInt(width));
         try testing.expectEqual(expected, short.count);

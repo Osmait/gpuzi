@@ -5,14 +5,13 @@
 //! as another width for small letters, is not in the file, so "sans" is a font without that.
 
 const std = @import("std");
-const stdx = @import("stdx");
 const cf = @import("core_foundation.zig");
 const files = @import("../font_files.zig");
 const Candidate = files.Candidate;
 const Family = files.Family;
+const FontLists = @import("../font_lists.zig").FontLists;
 const FoundFile = files.FoundFile;
 const Names = files.Names;
-const assert = stdx.assert;
 
 /// The font itself and those that the system would use for what it lacks, which are some sixty.
 const list_length_max = 256;
@@ -63,13 +62,16 @@ const Font = struct {
     characters: union(enum) { unknown, none, known: cf.Ref } = .unknown,
 };
 
-const List = struct { fonts: []Font, count: u32 = 0 };
+const Lists = FontLists(Font, let_go);
+const List = Lists.List;
+
+fn let_go(font: *Font) void {
+    cf.CFRelease(font.descriptor);
+    if (font.characters == .known) cf.CFRelease(font.characters.known);
+}
 
 pub const FontFinder = struct {
-    lists: []List,
-    /// Of the files that were opened, to close them at the end.
-    maps: []files.Map,
-    maps_count: u32 = 0,
+    inner: Lists,
 
     pub const Options = struct {
         families: []const Family,
@@ -80,36 +82,20 @@ pub const FontFinder = struct {
     pub const Error = error{ OutOfMemory, FontsUnavailable, NoFonts };
 
     pub fn init(allocator: std.mem.Allocator, options: Options) Error!FontFinder {
-        assert(options.families.len > 0);
-        assert(options.files_max > 0);
-        const maps = try allocator.alloc(files.Map, options.files_max);
-        errdefer allocator.free(maps);
-        const lists = try allocator.alloc(List, options.families.len);
-        errdefer allocator.free(lists);
-        var ready: u32 = 0;
-        errdefer for (lists[0..ready]) |*list| free_list(allocator, list);
-        for (options.families, lists) |family, *list| {
-            list.* = .{ .fonts = try allocator.alloc(Font, list_length_max) };
-            ready += 1;
-            try fill(list, family);
-        }
-        return .{ .lists = lists, .maps = maps };
+        var inner: Lists = try .init(
+            allocator,
+            options.families.len,
+            options.files_max,
+            list_length_max,
+        );
+        errdefer inner.deinit(allocator);
+        for (options.families, inner.lists) |family, *list| try fill(list, family);
+        return .{ .inner = inner };
     }
 
     pub fn deinit(finder: *FontFinder, allocator: std.mem.Allocator) void {
-        for (finder.maps[0..finder.maps_count]) |map| files.unmap_file(map);
-        for (finder.lists) |*list| free_list(allocator, list);
-        allocator.free(finder.lists);
-        allocator.free(finder.maps);
+        finder.inner.deinit(allocator);
         finder.* = undefined;
-    }
-
-    fn free_list(allocator: std.mem.Allocator, list: *List) void {
-        for (list.fonts[0..list.count]) |font| {
-            cf.CFRelease(font.descriptor);
-            if (font.characters == .known) cf.CFRelease(font.characters.known);
-        }
-        allocator.free(list.fonts);
     }
 
     /// The first font of the family that has the character, after `previous` if there is one.
@@ -119,12 +105,8 @@ pub const FontFinder = struct {
         code: u21,
         previous: ?Candidate,
     ) ?Candidate {
-        assert(family < finder.lists.len);
-        if (previous) |candidate| assert(candidate.family == family);
-        const first = if (previous) |candidate| candidate.position + 1 else 0;
-        const list = &finder.lists[family];
-        const fonts = list.fonts[0..list.count];
-        for (fonts[@min(first, fonts.len)..], first..) |*font, position| {
+        const rest = finder.inner.after(family, previous);
+        for (rest.fonts, rest.first..) |*font, position| {
             const characters = characters_of(font) orelse continue;
             if (cf.CFCharacterSetIsLongCharacterMember(characters, code) == 0) continue;
             return .{ .family = family, .position = @intCast(position) };
@@ -135,10 +117,8 @@ pub const FontFinder = struct {
     /// Null when the file is gone or cannot be read. Then the next candidate may do. Asking twice
     /// for the same one opens it twice, so whoever asks keeps what it got.
     pub fn open(finder: *FontFinder, candidate: Candidate) ?FoundFile {
-        if (finder.maps_count == finder.maps.len) return null;
-        const list = &finder.lists[candidate.family];
-        assert(candidate.position < list.count);
-        const descriptor = list.fonts[candidate.position].descriptor;
+        if (!finder.inner.has_room()) return null;
+        const descriptor = finder.inner.font_of(candidate).descriptor;
         const place = CTFontDescriptorCopyAttribute(descriptor, kCTFontURLAttribute) orelse
             return null;
         defer cf.CFRelease(place);
@@ -149,8 +129,7 @@ pub const FontFinder = struct {
         const map = files.map_file(@ptrCast(&path)) orelse return null;
         const index = index_in(map, name) orelse return give_up(map);
         if (!can_be_drawn(map, index)) return give_up(map);
-        finder.maps[finder.maps_count] = map;
-        finder.maps_count += 1;
+        finder.inner.keep(map);
         return .{ .bytes = map, .index = index };
     }
 };
@@ -192,7 +171,7 @@ fn fill(list: *List, family: Family) FontFinder.Error!void {
     // Of any size: only its files are used.
     const font = CTFontCreateWithFontDescriptor(wanted, 16, null) orelse return error.NoFonts;
     defer cf.CFRelease(font);
-    append(list, CTFontCopyFontDescriptor(font) orelse return error.NoFonts);
+    append_font(list, CTFontCopyFontDescriptor(font) orelse return error.NoFonts);
     for (family.fallbacks) |name| {
         var other = family;
         other.name = name;
@@ -201,23 +180,22 @@ fn fill(list: *List, family: Family) FontFinder.Error!void {
         const found = CTFontCreateWithFontDescriptor(described, 16, null) orelse continue;
         defer cf.CFRelease(found);
         if (list.count == list_length_max / 2) break;
-        append(list, CTFontCopyFontDescriptor(found) orelse continue);
+        append_font(list, CTFontCopyFontDescriptor(found) orelse continue);
     }
     const others = CTFontCopyDefaultCascadeListForLanguages(font, null) orelse return;
     defer cf.CFRelease(others);
     const count: usize = @intCast(cf.CFArrayGetCount(others));
     for (0..@min(count, list_length_max - list.count)) |index| {
-        append(list, cf.CFRetain(cf.CFArrayGetValueAtIndex(others, @intCast(index))));
+        append_font(list, cf.CFRetain(cf.CFArrayGetValueAtIndex(others, @intCast(index))));
     }
 }
 
 /// The last one of the system has a box for every character, which gpuzi draws by itself.
-fn append(list: *List, descriptor: cf.Ref) void {
+fn append_font(list: *List, descriptor: cf.Ref) void {
     var room: [name_size_max]u8 = undefined;
     const name = name_of(descriptor, &room) orelse "LastResort";
     if (std.mem.eql(u8, name, "LastResort")) return cf.CFRelease(descriptor);
-    list.fonts[list.count] = .{ .descriptor = descriptor };
-    list.count += 1;
+    list.append(.{ .descriptor = descriptor });
 }
 
 fn describe(family: Family) error{OutOfMemory}!cf.Ref {

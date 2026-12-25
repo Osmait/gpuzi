@@ -1,7 +1,6 @@
 // How each requirement of PLAN.md is verified. `tools/registry.zig` describes the fields, and
 // docs/TESTING.md explains how to change this file.
 .{
-    .phase_current = 4,
     .requirements = .{
         // Principles.
         .{ .id = "P1", .verification = .{ .review = "safety before speed, and speed before comfort" } },
@@ -111,16 +110,16 @@
         },
 
         // Decisions, each closed by a record in docs/adr.
-        .{ .id = "D1", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
-        .{ .id = "D2", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
-        .{ .id = "D3", .verification = .{ .recorded = .{ .phase = 0, .adr = "0005" } } },
-        .{ .id = "D4", .verification = .{ .recorded = .{ .phase = 0, .adr = "0004" } } },
-        .{ .id = "D5", .verification = .{ .recorded = .{ .phase = 1, .adr = "0008" } } },
-        .{ .id = "D6", .verification = .{ .recorded = .{ .phase = 1, .adr = "0008" } } },
-        .{ .id = "D7", .verification = .{ .recorded = .{ .phase = 2, .adr = "0012" } } },
-        .{ .id = "D8", .verification = .{ .recorded = .{ .phase = 0, .adr = "0002" } } },
-        .{ .id = "D9", .verification = .{ .recorded = .{ .phase = 2, .adr = "0011" } } },
-        .{ .id = "D10", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
+        .{ .id = "D1", .verification = .{ .recorded = "0001" } },
+        .{ .id = "D2", .verification = .{ .recorded = "0001" } },
+        .{ .id = "D3", .verification = .{ .recorded = "0005" } },
+        .{ .id = "D4", .verification = .{ .recorded = "0004" } },
+        .{ .id = "D5", .verification = .{ .recorded = "0008" } },
+        .{ .id = "D6", .verification = .{ .recorded = "0008" } },
+        .{ .id = "D7", .verification = .{ .recorded = "0012" } },
+        .{ .id = "D8", .verification = .{ .recorded = "0002" } },
+        .{ .id = "D9", .verification = .{ .recorded = "0011" } },
+        .{ .id = "D10", .verification = .{ .recorded = "0001" } },
 
         // Style.
         .{ .id = "T1", .verification = .{ .automatic = .{"fmt"} } },
@@ -215,7 +214,7 @@
         },
         .{ .id = "K6", .verification = .{ .automatic = .{"golden.images"} } },
         .{ .id = "K7", .verification = .{ .automatic = .{"external_consumer"} } },
-        .{ .id = "K8", .verification = .{ .attested = .{ .phase = 4 } } },
+        .{ .id = "K8", .verification = .attested },
         .{
             .id = "K9",
             .verification = .{ .automatic = .{
@@ -248,49 +247,59 @@
         },
 
         // Experiments of phase 0.
-        .{ .id = "S1", .lock = "afe8cb73", .verification = .{ .recorded = .{ .phase = 0, .adr = "0002" } } },
-        .{ .id = "S2", .lock = "74a76c3d", .verification = .{ .recorded = .{ .phase = 0, .adr = "0004" } } },
-        .{ .id = "S3", .lock = "ce0b6cf4", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
+        .{ .id = "S1", .lock = "afe8cb73", .verification = .{ .recorded = "0002" } },
+        .{ .id = "S2", .lock = "74a76c3d", .verification = .{ .recorded = "0004" } },
+        .{ .id = "S3", .lock = "ce0b6cf4", .verification = .{ .recorded = "0001" } },
         // It does not block phase 1, but it must be known before handlers are stored.
-        .{ .id = "S4", .lock = "f0536a01", .verification = .{ .recorded = .{ .phase = 2, .adr = "0012" } } },
-        .{ .id = "S5", .lock = "7ca70974", .verification = .{ .recorded = .{ .phase = 0, .adr = "0002" } } },
+        .{ .id = "S4", .lock = "f0536a01", .verification = .{ .recorded = "0012" } },
+        .{ .id = "S5", .lock = "7ca70974", .verification = .{ .recorded = "0002" } },
         // It only informs, and its numbers are needed when we compare.
-        .{ .id = "S6", .lock = "30c0432c", .verification = .{ .recorded = .{ .phase = 5, .adr = "0071" } } },
-        .{ .id = "S7", .lock = "e42354cd", .verification = .{ .recorded = .{ .phase = 0, .adr = "0005" } } },
-        .{ .id = "S8", .lock = "56bf4fdc", .verification = .{ .recorded = .{ .phase = 0, .adr = "0001" } } },
+        .{ .id = "S6", .lock = "30c0432c", .verification = .{ .recorded = "0071" } },
+        .{ .id = "S7", .lock = "e42354cd", .verification = .{ .recorded = "0005" } },
+        .{ .id = "S8", .lock = "56bf4fdc", .verification = .{ .recorded = "0001" } },
 
-        // Phases.
+        // What guards the code from here on (ADR 0144).
         .{
             .id = "F1",
             .verification = .{ .automatic = .{
-                "test.plan.plan: a layer cannot start before its phase, nor a phase without its budget",
+                "test.plan.plan: an error that was fixed names what would notice it",
+                "test.plan.plan: a commit that names an issue says how it was fixed",
             } },
         },
         .{
             .id = "F2",
             .verification = .{ .automatic = .{
-                "test.plan.plan: a layer cannot start before its phase, nor a phase without its budget",
-                "tidy.unknown_layer",
+                "whole_app.gallery",
+                "whole_app.notes",
+                "whole_app.chat",
+                "whole_app.mixed",
+                "whole_app.same_in_both_modes",
             } },
         },
+        .{ .id = "F3", .verification = .{ .automatic = .{"misuse.goes_on"} } },
+        .{ .id = "F4", .verification = .{ .automatic = .{"limits.memory"} } },
         .{
-            .id = "F3",
+            .id = "F5",
             .verification = .{ .automatic = .{
-                "test.plan.plan: a closed phase has a page that explains it",
+                "tidy.unused_function",
+                "tidy.repeated_code",
+                "tidy.file_length",
             } },
         },
+
+        // What each phase had to do, and what 1.0 still needs.
         .{ .id = "G1.1", .lock = "5f353164", .verification = .{ .automatic = .{"gpu.validation_clean"} } },
-        .{ .id = "G1.2", .lock = "5f353164", .verification = .{ .attested = .{ .phase = 1 } } },
+        .{ .id = "G1.2", .lock = "5f353164", .verification = .attested },
         .{ .id = "G1.3", .lock = "5f353164", .verification = .{ .automatic = .{"gpu.no_leaks"} } },
         .{
             .id = "G1.4",
             .lock = "5f353164",
-            .verification = .{ .measured = .{ .phase = 1, .percentile = 99, .limit_ns = 6060000 } },
+            .verification = .{ .measured = .{ .percentile = 99, .limit_ns = 6060000 } },
         },
         .{
             .id = "G1.5",
             .lock = "5f353164",
-            .verification = .{ .measured = .{ .phase = 1, .percentile = 99, .limit_ns = 6060000 } },
+            .verification = .{ .measured = .{ .percentile = 99, .limit_ns = 6060000 } },
         },
         .{
             .id = "G2.1",
@@ -302,7 +311,7 @@
             .lock = "ab62d940",
             .verification = .{ .automatic = .{"simulation.frame.no_allocation"} },
         },
-        .{ .id = "G3.1", .lock = "4450265f", .verification = .{ .attested = .{ .phase = 3 } } },
+        .{ .id = "G3.1", .lock = "4450265f", .verification = .attested },
         .{
             .id = "G3.2",
             .lock = "4450265f",
@@ -313,12 +322,11 @@
             .lock = "946b4556",
             .verification = .{ .automatic = .{"examples.search.keyboard_only"} },
         },
-        .{ .id = "G4.2", .lock = "946b4556", .verification = .{ .attested = .{ .phase = 4 } } },
+        .{ .id = "G4.2", .lock = "946b4556", .verification = .attested },
         .{
             .id = "G5.1",
             .lock = "61a4b708",
             .verification = .{ .measured = .{
-                .phase = 5,
                 .percentile = 99,
                 .limit_ns = 1000000,
                 .gap_allowed = true,
@@ -333,7 +341,7 @@
                 "golden.gallery",
             } },
         },
-        .{ .id = "G7.1", .lock = "deac79e1", .verification = .{ .attested = .{ .phase = 7 } } },
+        .{ .id = "G7.1", .lock = "deac79e1", .verification = .attested },
         .{
             .id = "G8.1",
             .lock = "7924ea96",
@@ -343,7 +351,7 @@
                 "golden.notes",
             } },
         },
-        .{ .id = "G9.1", .lock = "c0c6843f", .verification = .{ .attested = .{ .phase = 9 } } },
+        .{ .id = "G9.1", .lock = "c0c6843f", .verification = .attested },
         .{
             .id = "G10.1",
             .lock = "7c397849",
@@ -360,9 +368,9 @@
                 "reload.fixes_a_failure_in_the_same_session",
             } },
         },
-        .{ .id = "G12.1", .lock = "524965e5", .verification = .{ .attested = .{ .phase = 12 } } },
-        .{ .id = "G12.2", .lock = "524965e5", .verification = .{ .attested = .{ .phase = 12 } } },
-        .{ .id = "G12.3", .lock = "524965e5", .verification = .{ .attested = .{ .phase = 12 } } },
+        .{ .id = "G12.1", .lock = "524965e5", .verification = .attested },
+        .{ .id = "G12.2", .lock = "524965e5", .verification = .attested },
+        .{ .id = "G12.3", .lock = "524965e5", .verification = .attested },
 
         // What an app needs (ADR 0036). Each name is reserved for the check that proves it.
         .{ .id = "U1", .verification = .{ .automatic = .{
@@ -482,7 +490,7 @@
             "simulation.sections.look_as_one_text",
         } } },
         // The interface is made ready for other systems (ADR 0081).
-        .{ .id = "V5", .verification = .{ .recorded = .{ .phase = 12, .adr = "0082" } } },
+        .{ .id = "V5", .verification = .{ .recorded = "0082" } },
         // What GPUI 0.3.0 has and gpuzi does not (ADR 0122).
         .{ .id = "W1", .verification = .{ .automatic = .{
             "simulation.shortcuts.read_as_written",
@@ -562,14 +570,14 @@
         } } },
 
         // The open-source project.
-        .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },
+        .{ .id = "R1", .verification = .{ .recorded = "0009" } },
         .{ .id = "R2", .verification = .{ .review = "borrowed code is listed in the notices" } },
         .{ .id = "R3", .verification = .{ .review = "code, commits and documents are in English" } },
         .{ .id = "R4", .verification = .{ .review = "the change is small and says why it exists" } },
         .{ .id = "R5", .verification = .{ .automatic = .{"tidy.workflow_pinned"} } },
         .{ .id = "R6", .verification = .{ .automatic = .{"zig_version"} } },
         .{ .id = "R7", .verification = .{ .review = "a breaking change comes with its migration guide" } },
-        .{ .id = "O1", .verification = .{ .recorded = .{ .phase = 0, .adr = "0006" } } },
-        .{ .id = "O2", .verification = .{ .recorded = .{ .phase = 1, .adr = "0010" } } },
+        .{ .id = "O1", .verification = .{ .recorded = "0006" } },
+        .{ .id = "O2", .verification = .{ .recorded = "0010" } },
     },
 }

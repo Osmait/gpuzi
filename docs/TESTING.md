@@ -1,41 +1,53 @@
-# How the plan is verified
+# How gpuzi is tested
 
-`PLAN.md` gives a code to each rule and criterion. `plan/requirements.zon` says how each one is
-verified. `zig build ci` runs every check and then compares three things: the plan, that file, and
-what really ran.
+There are two speeds:
 
-Each check writes the names of what passed to a file, its ledger. The verifier believes only
-ledgers. A requirement whose check did not run fails the build.
+| Command | When | What |
+| --- | --- | --- |
+| `zig build check` | After each change | Format, style, unit tests, the interface, and 300 seeds of the simulator. About a minute |
+| `zig build ci` | Before `main` | Everything on this page. Some twenty minutes with nothing compiled before |
 
-## Ways to verify
+## An error leaves something behind
+
+`tests/bugs.zon` has each error that was fixed since 0.8.0, with what would notice it now (ADR 0144):
+
+```zig
+.{
+    .issue = 12,
+    .what = "What the person who used it saw",
+    .class = .limit,
+    .checks = .{"test.runtime.menus: a submenu deeper than the popups of a window stays closed"},
+    .elsewhere = "Where else the same mistake was looked for, and what was found",
+},
+```
+
+`zig build ci` fails when one of those checks did not run, and when a commit names an issue that has no
+entry. The class says where errors come from: `combination`, `misuse`, `platform`, `limit`, `speed`,
+`logic` or `missing`. The one that grows is where a check of its own is worth writing.
+
+## What nobody may delete
+
+`PLAN.md` gives a code to each rule and criterion. `plan/requirements.zon` says how each one is verified.
+`zig build ci` runs every check and then compares three things: the plan, that file, and what really ran.
+Each check writes the names of what passed to a file, its ledger, and the verifier believes only ledgers.
 
 | Kind | Meaning | Who decides |
 | --- | --- | --- |
 | `automatic` | Named checks that ran in this build | The machine |
-| `pending` | The check does not exist yet. Its name is reserved, with the phase that needs it | The machine, later |
 | `measured` | Raw samples in `evidence/`, compared here with the limit | The machine, about numbers a person recorded |
 | `recorded` | A decision record lists it under `Closes:` | A person |
 | `attested` | Somebody states in `evidence/` what they saw | A person |
 | `review` | Only judgment can tell | A person, in every change |
 
-The last three are not proofs. The tool makes sure that somebody signed, that the signature is about
-the current code, and that nothing was forgotten. It cannot tell whether the text reads well or the
-bar looks right.
+The last three are not proofs. The tool makes sure that somebody signed, and that nothing was forgotten. It
+cannot tell whether the text reads well or the bar looks right.
 
-## What makes the build fail
+The build fails for a code in the plan that nobody verifies, a verification for a code that is not there, a
+check that was named and did not run, a criterion whose words changed without its `.lock`, or a measurement
+outside the protocol or over its limit.
 
-- A code in the plan that nobody verifies, or a verification for a code that is not there.
-- A check that was named and did not run, or a pending one that already runs.
-- Something due in a phase that has ended.
-- An acceptance criterion whose words changed without its `.lock`.
-- A ✔ in the plan without the work behind it.
-- A layer before its phase, a phase without its estimate in `docs/budgets`, or a closed one without its
-  page in `docs/phases`.
-- A measurement outside the protocol or over its limit.
-
-`zig build gate` also fails while the current phase has something missing, and lists it. To close a
-phase: make `gate` pass, write the page that explains it and the estimate of the next one, and raise
-`phase_current`.
+What a person still has to measure or see does not stop the build. `zig build release` lists it, and also
+the evidence that is of older code, and fails until there is none: that is 1.0.
 
 ## The checks
 
@@ -47,7 +59,10 @@ phase: make `gate` pass, write the page that explains it and the estimate of the
 | Panics | Breaking a rule ends the program, also in fast and small modes |
 | Compile errors | Wrong uses that the compiler can see do not compile, and the error names them |
 | Simulation | 10,000 seeds of 1,000 events of each system, in four processes, against an independent model |
-| Same in both modes | Debug and safe builds observe exactly the same |
+| Whole apps | The gallery, the notes, the chat and an app with every kind of control and window, used at random by somebody who presses anything: 400 seeds each. Nothing stops them, they rest when nobody touches them, they look as if every view were described again, and a screen reader can read all of it |
+| Misuse | 300 apps that say absurd values in every part of the interface: numbers that are none, bytes that are no text, lists without anything. A frame may be refused. The app goes on, and the next right view looks right |
+| Limits | The instructions of twelve steps in the app of gui-bench and of changing one row of 3,000, within 10%, and the memory that it asks for, within 2%. Less is also a failure, until the file says so. Where nobody counts instructions, only the memory is compared, and it says so |
+| Same in both modes | Debug and safe builds observe exactly the same, in the simulator and in whole apps |
 | Faults | Broken copies of the code are caught, each in the expected way |
 | Regressions | Every trace that failed once passes now |
 | Failures | A whole app runs against a fake driver and a fake compositor. Each call and each allocation fails once; the error must arrive and no object may stay. A lost device is the exception: the app recovers, and the error arrives only when it keeps happening |
@@ -73,6 +88,25 @@ pool: a test that does not get there proves nothing.
 
 A hang is not detected; it ends with the time limit of CI.
 
+## Whole apps and absurd values
+
+```sh
+zig build whole-app -- --app mixed --seed 1 --seeds 100
+zig build misuse -- --seed 1 --seeds 100
+```
+
+A failure prints the words that repeat it. A new control or a new kind of window goes in
+`tests/whole_app/mixed.zig`, which also demands that somebody got to it. A new part of the interface goes in
+`tests/misuse/misuse.zig`.
+
+## What things cost
+
+`zig build limits` compares, and `zig build limits -- --write tests/limits.zon` keeps the new numbers. They
+are instructions and bytes, and not times, so they are the same on a busy computer. What they cannot tell,
+such as the graphics card and waiting for memory, is measured by hand before a version (`docs/BENCHMARKS.md`).
+
+## A new system for the simulator
+
 To simulate something new, write a system like `src/simulator/pool_system.zig` and add it to
 `systems`. Its model must not share code with what it checks.
 
@@ -83,8 +117,8 @@ each app, and how to measure it again.
 
 ## Evidence
 
-One file per requirement, `evidence/<code>.zon`. `zig build source-digest` gives the digest, which
-ties the evidence to the code: if the code changes before the phase closes, repeat it.
+One file per requirement, `evidence/<code>.zon`. `zig build source-digest` gives the digest, which ties the
+evidence to the code. When the code changes the build goes on, and `zig build release` asks for it again.
 
 ```zig
 .{

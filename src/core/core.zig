@@ -166,6 +166,7 @@ test {
     _ = @import("numbers.zig");
     _ = @import("scroll.zig");
     _ = @import("sections.zig");
+    _ = @import("outside_core_test.zig");
     _ = @import("scroll_test.zig");
     _ = @import("read_shortcuts.zig");
     _ = @import("shortcuts.zig");

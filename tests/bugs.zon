@@ -1,0 +1,82 @@
+// Each error that was fixed, with what would notice it if it came back (ADR 0144). A commit that names
+// an issue, such as #12, needs its entry here. The class that grows is where a new check is worth it.
+.{
+    // The end of version 0.8.0. The ones before are in the history and in the issues.
+    .since = "0bc1e38",
+    .fixed = .{
+        .{
+            .what = "A slider whose ends or step are no numbers, or are too far apart, stopped the app",
+            .class = .misuse,
+            .checks = .{
+                "test.runtime.controls: a slider without a length is drawn, and nothing moves it",
+                "test.runtime.controls: a step that is no number is as if there were none",
+            },
+            .elsewhere = "Every number of every control and element, with the absurd values of tests/misuse",
+        },
+        .{
+            .what = "A name with bytes that are no text came out of the tree of a window as it was",
+            .class = .misuse,
+            .checks = .{
+                "test.runtime.reading_text: bytes that are not text are written as what they are",
+            },
+            .elsewhere = "What Orca and VoiceOver are told: both already took them as other letters",
+        },
+        .{
+            .what = "The last number that a row or a cell may have stopped the app when its tree was written",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.reading_text: the last number that a row or a cell may have is written too",
+            },
+            .elsewhere = "The same sum in atspi/answers.zig and in voice_over.zig, which already had room for it",
+        },
+        .{
+            .what = "A line of one point, or of none, stopped the app, as in a chart that had only started",
+            .class = .misuse,
+            .checks = .{
+                "test.elements.line: one that has nothing to join draws nothing, and a wrong width refuses the frame",
+            },
+            .elsewhere = "The ticks and the arrows of the other controls, which are lines and take their size of the theme",
+        },
+        .{
+            .what = "A select or a group of choices without options stopped the app when a key came to it",
+            .class = .misuse,
+            .checks = .{
+                "test.runtime.controls: without options there is nothing to choose, whoever asks for it",
+            },
+            .elsewhere = "The other controls that have a list: the menus, below",
+        },
+        .{
+            .what = "A menu without entries stopped the app when it was asked to open",
+            .class = .misuse,
+            .checks = .{
+                "misuse.goes_on",
+            },
+            .elsewhere = "A submenu without entries already had its test, and opens",
+        },
+        .{
+            .what = "Menus inside each other, one more than the popups of a window, stopped the app",
+            .class = .limit,
+            .checks = .{
+                "test.runtime.menus: a submenu deeper than the popups of a window stays closed",
+            },
+            .elsewhere = "The other limits of a window that a person can get to: whole apps at random found no more",
+        },
+        .{
+            .what = "With two windows, a view that shows who has the focus said that nobody had it, or did not say it, while the mouse was in the other window",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.ui: a view reads the focus of the window that is drawn, and not of the one that is used",
+                "whole_app.mixed",
+            },
+            .elsewhere = "All that a view asks of its window: the state had been put right alone, and the size, the scroll and the first row of a list were wrong too. So was the state while the inspector looks",
+        },
+        .{
+            .what = "A view that is in two windows read how large it is, or which rows are seen, in the wrong one",
+            .class = .combination,
+            .checks = .{
+                "test.runtime.ui: a view in two windows reads how large it is in the one that is drawn",
+            },
+            .elsewhere = "The three questions about places go through one function, which is what was put right",
+        },
+    },
+}

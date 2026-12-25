@@ -169,10 +169,6 @@ pub const View = struct {
         return view.raw.bytes[0] & 0x7f;
     }
 
-    pub fn is_sent(view: View) bool {
-        return view.raw.bytes[0] & 0x80 != 0;
-    }
-
     pub fn detail(view: View) u8 {
         return view.raw.bytes[1];
     }

@@ -8,10 +8,8 @@ const stdx = @import("stdx");
 const sockets = @import("sockets.zig");
 const win32 = @import("win32.zig");
 const Clipboard = @import("../clipboard.zig").Clipboard;
-const ClipboardMemory = @import("../clipboard.zig").ClipboardMemory;
 const EventQueue = @import("../event.zig").EventQueue;
 const Geometry = @import("../event.zig").Geometry;
-const Layer = stdx.Layer;
 const Patience = @import("../sources.zig").Patience;
 const PollList = @import("../poll_list.zig").PollList;
 const PopupBox = @import("../popups.zig").Box;
@@ -27,6 +25,7 @@ const now_ns = @import("../clock.zig").now_ns;
 const require_size = @import("../event.zig").require_size;
 const scale_of = @import("surface.zig").scale_of;
 const windows_max = @import("../event.zig").windows_max;
+const window_options = @import("../window_options.zig");
 const assert = stdx.assert;
 
 /// More than arrive between two frames. What is left comes in the next wait.
@@ -70,42 +69,9 @@ pub const WinWindow = struct {
     /// passes it on.
     failure: ?anyerror = null,
 
-    pub const Options = struct {
-        title: [*:0]const u8,
-        /// Of the desktop files of Linux.
-        app_id: [*:0]const u8,
-        size: Size,
-        clipboard: ?*ClipboardMemory = null,
-        /// There is none on Windows.
-        layer: ?Layer = null,
-        title_bar: stdx.TitleBarBy = .desktop,
-        size_min: Size = .{ .width = 0, .height = 0 },
-        takes_input: bool = true,
-        backdrop: stdx.Backdrop = .solid,
-        display: ?stdx.DisplayIndex = null,
-        mac: stdx.MacOptions = .{},
-    };
-
-    pub const WindowOptions = struct {
-        title: [*:0]const u8,
-        app_id: [*:0]const u8,
-        size: Size,
-        dialog: bool = false,
-        title_bar: stdx.TitleBarBy = .desktop,
-        size_min: Size = .{ .width = 0, .height = 0 },
-        takes_input: bool = true,
-        /// There is none on Windows.
-        layer: ?Layer = null,
-        backdrop: stdx.Backdrop = .solid,
-        display: ?stdx.DisplayIndex = null,
-    };
-
-    pub const Handles = struct {
-        display: *anyopaque,
-        surface: *anyopaque,
-        /// Never here.
-        x11_visual: ?u32 = null,
-    };
+    pub const Options = window_options.Options;
+    pub const WindowOptions = window_options.WindowOptions;
+    pub const Handles = window_options.Handles;
 
     /// In place, because the system keeps pointers to it. `queue` must outlive it.
     pub fn init(window: *WinWindow, queue: *EventQueue, options: Options) !void {

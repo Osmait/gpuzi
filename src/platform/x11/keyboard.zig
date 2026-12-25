@@ -8,13 +8,12 @@ const wire = @import("wire.zig");
 const EventQueue = @import("../event.zig").EventQueue;
 const Input = @import("../input.zig").Input;
 const Key = @import("../input.zig").Key;
-const KeyText = @import("../input.zig").KeyText;
 const KeyboardLibrary = @import("library.zig").KeyboardLibrary;
 const Keymap = @import("../keymap.zig").Keymap;
-const Meaning = @import("../keymap.zig").Meaning;
 const Server = @import("server.zig").Server;
 const Surroundings = @import("../surroundings.zig").Surroundings;
 const now_ns = @import("../clock.zig").now_ns;
+const tell = @import("../keyboard.zig").tell;
 
 /// X11 left the first ones out.
 const code_first = 8;
@@ -155,10 +154,10 @@ pub const X11Keyboard = struct {
         if (!state.focused) return;
         if (state.holds_key(key)) {
             if (keyboard.repeats != key) return;
-            return keyboard.tell(key, keyboard.keymap.repeat(key), .again);
+            return tell(keyboard.queue, key, keyboard.keymap.repeat(key), .again);
         }
         const meaning = keyboard.keymap.press(key);
-        keyboard.tell(key, meaning, .first);
+        tell(keyboard.queue, key, meaning, .first);
         keyboard.repeats = if (meaning.repeats) key else null;
         // It was lost, and with it whatever was being composed.
         if (!state.holds_key(key)) keyboard.keymap.cancel();
@@ -166,19 +165,6 @@ pub const X11Keyboard = struct {
 
     pub fn release(keyboard: *X11Keyboard, code: u8) void {
         keyboard.push(.{ .key_released = key_of(code) orelse return });
-    }
-
-    /// A long text goes in several events. Only the first one can be a shortcut.
-    fn tell(keyboard: *X11Keyboard, key: Key, meaning: Meaning, time: enum { first, again }) void {
-        var rest = meaning.text;
-        const first = KeyText.take(&rest);
-        keyboard.push(switch (time) {
-            .first => .{ .key_pressed = .{ .key = key, .stroke = meaning.stroke, .text = first } },
-            .again => .{ .key_repeated = .{ .key = key, .stroke = meaning.stroke, .text = first } },
-        });
-        while (rest.len > 0) {
-            keyboard.push(.{ .key_repeated = .{ .key = key, .text = KeyText.take(&rest) } });
-        }
     }
 
     fn push(keyboard: *X11Keyboard, input: Input) void {

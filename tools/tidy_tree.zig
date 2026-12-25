@@ -92,14 +92,18 @@ fn check_layer(
     report.add(.unknown_layer, file.path, 1, note);
 }
 
+/// The program that builds: `build.zig` and the files of `build`.
+fn is_build(path: []const u8) bool {
+    return std.mem.eql(u8, path, "build.zig") or std.mem.startsWith(u8, path, "build/");
+}
+
 /// Roots are named by the build; anything else must be imported by a neighbor.
 fn is_used(files: []const File, file: File) bool {
     const basename = std.fs.path.basename(file.path);
     for (files) |other| {
-        const in_build = std.mem.eql(u8, other.path, "build.zig");
-        if (in_build and std.mem.indexOf(u8, other.text, basename) != null) return true;
+        if (is_build(other.path) and std.mem.indexOf(u8, other.text, basename) != null) return true;
     }
-    if (std.mem.eql(u8, file.path, "build.zig")) return true;
+    if (is_build(file.path)) return true;
     if (is_tool(files, file.path)) return true;
     if (std.mem.startsWith(u8, file.path, "tests/external_consumer/")) return true;
     const directory = std.fs.path.dirname(file.path) orelse "";
@@ -123,7 +127,7 @@ fn is_tool(files: []const File, path: []const u8) bool {
     if (!std.mem.startsWith(u8, path, prefix)) return false;
     const name = path[prefix.len .. path.len - ".zig".len];
     for (files) |file| {
-        if (!std.mem.eql(u8, file.path, "build.zig")) continue;
+        if (!is_build(file.path)) continue;
         var strings = std.mem.splitScalar(u8, file.text, '"');
         while (strings.next()) |string| if (std.mem.eql(u8, string, name)) return true;
     }
@@ -145,7 +149,7 @@ fn imports(text: []const u8, basename: []const u8) bool {
 fn check_libraries(file: File, report: *Report) void {
     const call = "linkSystemLibrary(\"";
     // The samples and this very file spell the call inside strings.
-    if (!std.mem.eql(u8, file.path, "build.zig")) return;
+    if (!is_build(file.path)) return;
     var rest: []const u8 = file.text;
     while (std.mem.indexOf(u8, rest, call)) |at| {
         rest = rest[at + call.len ..];
@@ -159,7 +163,7 @@ fn check_libraries(file: File, report: *Report) void {
 
 /// Looks at the paths and not at the call, because a path may be in a constant.
 fn check_protocols(file: File, report: *Report) void {
-    if (!std.mem.eql(u8, file.path, "build.zig")) return;
+    if (!is_build(file.path)) return;
     var strings = std.mem.splitScalar(u8, file.text, '"');
     while (strings.next()) |string| {
         if (!std.mem.endsWith(u8, string, ".xml")) continue;

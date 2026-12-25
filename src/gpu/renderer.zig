@@ -13,10 +13,7 @@ const KeptCommands = @import("kept_commands.zig").KeptCommands;
 const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
 const Said = @import("kept_commands.zig").Said;
 const Size = @import("frame_schedule.zig").Size;
-const Upload = @import("glyphs.zig").Upload;
-const VideoSet = @import("videos.zig").VideoSet;
 const VideoTextures = @import("video_textures.zig").VideoTextures;
-const Videos = @import("videos.zig").Videos;
 const color_range = @import("device.zig").color_range;
 const create_pipeline = @import("pipeline.zig").create_pipeline;
 const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
@@ -106,15 +103,7 @@ pub const Renderer = struct {
         maker: ?*PipelineMaker = null,
     };
 
-    /// What a frame shows, from back to front, and the new glyphs that it needs for that.
-    pub const Content = struct {
-        background: scene.Color,
-        primitives: []const scene.Primitive,
-        uploads: []const Upload,
-        videos: ?*const Videos = null,
-        /// The ones that this frame names, and the popups that are drawn after it.
-        videos_named: VideoSet = .empty,
-    };
+    pub const Content = Glyphs.Content;
 
     pub fn init(device: *const Device, format: vk.Format, options: Options) !Renderer {
         assert(options.primitives_max > 0);

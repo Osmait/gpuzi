@@ -68,7 +68,7 @@ pub const Keyboard = struct {
         if (keyboard.repeat.waiting == null) return;
         const key = keyboard.repeat.take(&keyboard.queue.state, now_ns()) orelse return;
         const keymap = &(keyboard.keymap orelse return);
-        keyboard.tell(key, keymap.repeat(key), .again);
+        tell(keyboard.queue, key, keymap.repeat(key), .again);
     }
 
     fn on_keyboard(_: *wl.Keyboard, event: wl.Keyboard.Event, keyboard: *Keyboard) void {
@@ -135,24 +135,10 @@ pub const Keyboard = struct {
         // Not for us, or already down. A dead key must not hear it either.
         if (!state.focused or state.holds_key(key)) return;
         const meaning = keyboard.keymap.?.press(key);
-        keyboard.tell(key, meaning, .first);
+        tell(keyboard.queue, key, meaning, .first);
         keyboard.repeat.pressed(key, meaning.repeats, now_ns());
         // It was lost, and with it whatever was being composed.
         if (!state.holds_key(key)) keyboard.keymap.?.cancel();
-    }
-
-    /// A long text goes in several events. Only the first one can be a shortcut.
-    fn tell(keyboard: *Keyboard, key: Key, meaning: Meaning, time: enum { first, again }) void {
-        var rest = meaning.text;
-        const first = KeyText.take(&rest);
-        keyboard.push(switch (time) {
-            .first => .{ .key_pressed = .{ .key = key, .stroke = meaning.stroke, .text = first } },
-            .again => .{ .key_repeated = .{ .key = key, .stroke = meaning.stroke, .text = first } },
-        });
-        // Ends because each piece has at least one letter. After a loss the queue drops them.
-        while (rest.len > 0) {
-            keyboard.push(.{ .key_repeated = .{ .key = key, .text = KeyText.take(&rest) } });
-        }
     }
 
     /// Of the window that has the focus.
@@ -161,6 +147,25 @@ pub const Keyboard = struct {
         queue.push_in(now_ns(), queue.state.focus_window, .{ .input = input });
     }
 };
+
+/// A long text goes in several events. Only the first one can be a shortcut. All of them are of the
+/// window that has the focus.
+pub fn tell(queue: *EventQueue, key: Key, meaning: Meaning, time: enum { first, again }) void {
+    var rest = meaning.text;
+    const first = KeyText.take(&rest);
+    push_focused(queue, switch (time) {
+        .first => .{ .key_pressed = .{ .key = key, .stroke = meaning.stroke, .text = first } },
+        .again => .{ .key_repeated = .{ .key = key, .stroke = meaning.stroke, .text = first } },
+    });
+    // Ends because each piece has at least one letter. After a loss the queue drops them.
+    while (rest.len > 0) {
+        push_focused(queue, .{ .key_repeated = .{ .key = key, .text = KeyText.take(&rest) } });
+    }
+}
+
+pub fn push_focused(queue: *EventQueue, input: Input) void {
+    queue.push_in(now_ns(), queue.state.focus_window, .{ .input = input });
+}
 
 test "keyboard: a text goes in pieces that never cut a letter" {
     const Case = struct { text: []const u8, pieces: []const []const u8 };

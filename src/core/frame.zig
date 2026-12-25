@@ -14,40 +14,29 @@ const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Action = @import("shortcuts.zig").Action;
-const Dragged = @import("keys.zig").Dragged;
 const Hovered = @import("keys.zig").Hovered;
 const insides_max = @import("keys.zig").insides_max;
-const Pinched = @import("keys.zig").Pinched;
-const Pushed = @import("keys.zig").Pushed;
-const Pressed = @import("keys.zig").Pressed;
 const ElementId = @import("keys.zig").ElementId;
 const Focus = @import("keys.zig").Focus;
-const Keys = @import("keys.zig").Keys;
 const Handler = @import("handler.zig").Handler;
 const HandlerOf = @import("handler.zig").HandlerOf;
 const Pointed = @import("keys.zig").Pointed;
 const Fingerprint = @import("texts.zig").Fingerprint;
 const HitArea = paint.HitArea;
+const mouse = @import("frame_mouse.zig");
 const Limits = @import("limits.zig").Limits;
 const Refusal = @import("limits.zig").Refusal;
 const Source = @import("element.zig").Source;
-const goes_along = @import("scroll.zig").goes_along;
-const Block = @import("measured.zig").Block;
-const RowPlace = @import("measured.zig").RowPlace;
-const Extent = @import("scroll.zig").Extent;
 const RepeatedKeys = @import("repeated_key.zig").RepeatedKeys;
-const Rows = @import("scroll.zig").Rows;
-const ScrollEntry = @import("scroll.zig").Entry;
 const ScrollRef = @import("scroll.zig").Ref;
-const Track = @import("scroll.zig").Track;
 const ScrollAxis = @import("scroll.zig").Axis;
+const scrolling = @import("frame_scroll.zig");
 const Stop = @import("keys.zig").Stop;
 const modal_in = @import("keys.zig").modal_in;
 const part_from_modal = @import("keys.zig").part_from_modal;
 const stops_zig = @import("stops.zig");
 const TextMaker = @import("texts.zig").TextMaker;
 const Tree = @import("tree.zig").Tree;
-const Struck = @import("keys.zig").Struck;
 const Typed = @import("keys.zig").Typed;
 const Update = @import("tree_update.zig").Update;
 const Inspection = @import("inspecting.zig").Inspection;
@@ -145,7 +134,7 @@ fn with_over(handler: HandlerOf(Hovered), is_over: bool) Handler {
 }
 
 /// An element that knows that the pointer is inside it.
-const Inside = struct { id: ElementId, handler: HandlerOf(Hovered) };
+pub const Inside = struct { id: ElementId, handler: HandlerOf(Hovered) };
 
 /// Who is told that the pointer left, from the inside out, and then who is told that it came, from
 /// the outside in.
@@ -524,7 +513,7 @@ pub const Frame = struct {
     }
 
     /// The same because of where things are now, and not of something that the app changed.
-    fn mark_again(frame: *Frame, view: stdx.Handle) void {
+    pub fn mark_again(frame: *Frame, view: stdx.Handle) void {
         const is_open = frame.tree.mark(view);
         // It may be a view that did not fit and now does.
         if (is_open or frame.refusal != null) frame.has_changed = true;
@@ -645,188 +634,13 @@ pub const Frame = struct {
                 frame.mark_measured(node);
             }
         }
-        frame.place_rows();
+        scrolling.place_rows(frame);
         frame.follow_caret();
-        frame.settle_scrolls(needs_layout);
+        scrolling.settle_scrolls(frame, needs_layout);
         frame.repaint(described_count);
         if (frame.compose()) |refusal| return refusal;
         tree.drawings.publish();
         return null;
-    }
-
-    /// The rows of a list as the last layout left them.
-    fn block_of(frame: *const Frame, entry: *const ScrollEntry, rows: Rows) Block {
-        const nodes = frame.tree.nodes;
-        return .{
-            .first = rows.first,
-            .end = rows.end,
-            .count = rows.count,
-            .child = nodes.items(.first_child)[entry.node],
-            .padding_top = nodes.items(.style)[entry.node].padding.top,
-            .gap = nodes.items(.style)[entry.node].gap,
-            .next_siblings = nodes.items(.next_sibling),
-            .rects = frame.engine.rects,
-        };
-    }
-
-    /// Where the rows of each list with rows of any height are, now that they have been measured.
-    fn place_rows(frame: *Frame) void {
-        const tree = &frame.tree;
-        if (tree.scrolls.used_count == 0) return;
-        for (tree.scrolls.entries) |*entry| {
-            if (!entry.is_live) continue;
-            const rows = entry.scroll.rows orelse continue;
-            const own = rows.own orelse continue;
-            const padding = tree.nodes.items(.style)[entry.node].padding;
-            const rect = frame.engine.rects[entry.node];
-            const block = frame.block_of(entry, rows);
-            entry.measured.learn(&block, own, rows.height, rect.width);
-            const viewport = @max(0, rect.height - padding.top - padding.bottom);
-            const is_placed = entry.measured.place(&block, own, entry.down.offset, viewport);
-            if (rows.first == 0) entry.straighten(frame.pixels_per_unit);
-            // What it wants to show was asked for after its rows were described.
-            if (!is_placed) frame.mark_again(entry.id.view);
-        }
-    }
-
-    /// Whether a list that grows with its rows will stop, because it or something around it says
-    /// how tall it may be. Inside of something that scrolls nothing else limits it.
-    fn has_limit(frame: *Frame, entry: *const ScrollEntry) bool {
-        const tree = &frame.tree;
-        const rects = frame.engine.rects;
-        const height = rects[entry.node].height;
-        // What nobody has seen was not painted either, so its entry may not know it.
-        const outer = tree.scrolled_by(entry.node);
-        const styles = tree.nodes.items(.style);
-        const parents = tree.nodes.items(.parent);
-        var at = entry.node;
-        while (at != layout.none and at != outer) : (at = parents[at]) {
-            const parent = parents[at];
-            const style = styles[at].unpack();
-            const most: ?f32 = switch (style.max_height) {
-                .auto => null,
-                .points => |points| points,
-                // Of a parent as tall as what is in it there is nothing to take a part of.
-                .percent => |percent| if (parent == layout.none)
-                    frame.window.height * percent / 100
-                else if (styles[parent].unpack().height != .auto)
-                    rects[parent].height * percent / 100
-                else
-                    null,
-            };
-            if (most) |limit| if (height <= limit) return true;
-            if (style.height != .auto) return false;
-        }
-        return false;
-    }
-
-    /// Now that everything has its size, brings each thing that scrolls inside its limits. A list
-    /// may have more rows without any change in those that are described.
-    fn settle_scrolls(frame: *Frame, is_laid_out: bool) void {
-        const tree = &frame.tree;
-        // Everything up to here is in this frame. What a wish moves below needs another one.
-        frame.has_scrolled = false;
-        const focus_to_show = frame.focus_to_show;
-        frame.focus_to_show = null;
-        const placeless = frame.placeless[0..frame.placeless_count];
-        frame.placeless_count = 0;
-        const is_from_outside = frame.is_moved_from_outside;
-        frame.is_moved_from_outside = false;
-        if (tree.scrolls.used_count == 0) return;
-        for (tree.scrolls.entries) |*entry| {
-            if (!entry.is_live) continue;
-            const padding = tree.nodes.items(.style)[entry.node].padding;
-            const rect = frame.engine.rects[entry.node];
-            var down: Extent = .{
-                .viewport = @max(0, rect.height - padding.top - padding.bottom),
-                .start = entry.down.start,
-                .end = entry.down.end,
-            };
-            var across: Extent = .{
-                .viewport = @max(0, rect.width - padding.left - padding.right),
-                .end = entry.across.end,
-            };
-            if (is_laid_out) {
-                const corner = frame.content_corner(entry.node);
-                down.end = corner.y - padding.top;
-                across.end = corner.x - padding.left;
-            }
-            if (entry.scroll.rows) |rows| down = entry.extent_of(rows, down.viewport);
-            var moves = entry.settle(down, across, frame.pixels_per_unit);
-            if (frame.show_wished(entry)) {
-                moves = entry.settle(down, across, frame.pixels_per_unit) or moves;
-            }
-            if (frame.hold_rows(entry)) moves = true;
-            if (moves) frame.add_repaint(tree.nodes.items(.owner)[entry.node]);
-            if (is_laid_out and entry.is_endless() and !frame.has_limit(entry)) {
-                if (!entry.is_told) frame.endless_list = entry.id.view;
-                entry.is_told = true;
-                continue;
-            }
-            if (is_from_outside) entry.told_count = 0;
-            frame.renew_place(entry, .layout);
-            // It is taller than anybody expected. The rest of its rows come in the next frame.
-            switch (entry.ask(frame.window.height)) {
-                .rests => {},
-                .asks => frame.mark_again(entry.id.view),
-                .never_rests => {
-                    if (!entry.is_told) frame.restless_list = entry.id.view;
-                    entry.is_told = true;
-                },
-            }
-        }
-        if (focus_to_show) |id| frame.show_focus(id);
-        for (placeless) |list| {
-            if (frame.row_place(list) != null) frame.mark_again(list.view);
-        }
-        for (frame.reveals.take().items()) |wish| {
-            if (wish.is_whole) {
-                if (frame.node_with_key(wish.list)) |node| frame.reveal_node(node);
-                continue;
-            }
-            // If it is not here by now, it does not exist.
-            if (tree.scrolls.find(wish.list) != null) frame.reveal_row(wish);
-        }
-    }
-
-    /// The row that was asked for before this description, which is here now. True when the list
-    /// moved.
-    fn show_wished(frame: *const Frame, entry: *ScrollEntry) bool {
-        const rows = entry.scroll.rows orelse return false;
-        if (rows.own == null or entry.measured.aim != null) return false;
-        const wished = entry.measured.wished(rows.count) orelse return false;
-        entry.measured.wish = null;
-        const row = frame.block_of(entry, rows).row_at(wished) orelse return false;
-        const top = entry.measured.block_top;
-        return entry.down.reveal(top + row.top, top + row.bottom);
-    }
-
-    /// True when the bar of a list has to be painted again.
-    fn hold_rows(frame: *Frame, entry: *ScrollEntry) bool {
-        const rows = entry.scroll.rows orelse return false;
-        if (rows.own == null or entry.measured.aim != null) return false;
-        const block = frame.block_of(entry, rows);
-        entry.hold(&block, frame.window.height);
-        if (entry.down.is_known()) return false;
-        return entry.measured.tell(&block, .{
-            .offset = entry.down.offset,
-            .height = entry.down.viewport,
-        });
-    }
-
-    /// Where the last element inside ends, on each axis.
-    fn content_corner(frame: *const Frame, node: u32) struct { x: f32, y: f32 } {
-        const nodes = frame.tree.nodes;
-        var right: f32 = 0;
-        var bottom: f32 = 0;
-        var child = nodes.items(.first_child)[node];
-        while (child != none) : (child = nodes.items(.next_sibling)[child]) {
-            const rect = frame.engine.rects[child];
-            const margin = nodes.items(.style)[child].margin;
-            right = @max(right, rect.x + rect.width + margin.right);
-            bottom = @max(bottom, rect.y + rect.height + margin.bottom);
-        }
-        return .{ .x = right, .y = bottom };
     }
 
     /// The views that no longer have anything under the mouse, and the ones that have it now. The
@@ -853,7 +667,7 @@ pub const Frame = struct {
         frame.has_hovered = false;
     }
 
-    fn add_repaint(frame: *Frame, slot: u32) void {
+    pub fn add_repaint(frame: *Frame, slot: u32) void {
         const view = &frame.tree.views[slot];
         if (view.repainted == frame.update.epoch) return;
         view.repainted = frame.update.epoch;
@@ -1212,7 +1026,7 @@ pub const Frame = struct {
     }
 
     /// What the user is looking at, or null before the first frame.
-    fn presented(frame: *const Frame) ?*const Shot {
+    pub fn presented(frame: *const Frame) ?*const Shot {
         return for (&frame.shots) |*shot| {
             if (shot.state == .presented) break shot;
         } else null;
@@ -1232,7 +1046,7 @@ pub const Frame = struct {
     }
 
     /// Null over what is out of what is modal. What is leaving is passed over.
-    fn area_at(frame: *const Frame, x: f32, y: f32) ?*const HitArea {
+    pub fn area_at(frame: *const Frame, x: f32, y: f32) ?*const HitArea {
         const shot = frame.presented() orelse return null;
         // The last one drawn is on top.
         var index = shot.area_count;
@@ -1455,7 +1269,7 @@ pub const Frame = struct {
     fn find_insides(frame: *const Frame, room: *[insides_max]Inside) u32 {
         const pointer = frame.pointer orelse return 0;
         var count: u32 = 0;
-        var around = frame.outwards(pointer.x, pointer.y);
+        var around = mouse.outwards(frame, pointer.x, pointer.y);
         while (around.next()) |found| {
             const handler = found.keys.on_inside orelse continue;
             if (count == room.len) break;
@@ -1476,7 +1290,7 @@ pub const Frame = struct {
 
     fn find_hearing(frame: *const Frame) ?HoverTold {
         const pointer = frame.pointer orelse return null;
-        var around = frame.outwards(pointer.x, pointer.y);
+        var around = mouse.outwards(frame, pointer.x, pointer.y);
         while (around.next()) |found| {
             // It may not hear any more, in a frame that is on its way.
             return .{ .id = found.id, .handler = found.keys.on_hover orelse continue };
@@ -1514,104 +1328,15 @@ pub const Frame = struct {
 
     // Scrolling (ADR 0021).
 
-    /// A wheel that turns at this point, over what the user is looking at. Positive is down and to
-    /// the right. Each axis moves the closest thing that still can that way.
-    pub fn scroll(frame: *Frame, x: f32, y: f32, distance: Distance) void {
-        const area = frame.area_at(x, y) orelse return;
-        _ = frame.scroll_until(area.scroll, frame.scroll_end(area.scroll), distance);
-    }
+    // Scrolling (ADR 0021), in `frame_scroll.zig`.
 
-    /// Where a wheel stops going outwards: at what is modal, or at the window.
-    fn scroll_end(frame: *Frame, innermost: ScrollRef) ScrollRef {
-        const shot = frame.presented() orelse return .nobody;
-        if (shot.modal == none) return .nobody;
-        const node = frame.node_of_stop(&shot.stops[shot.modal]) orelse return .nobody;
-        return frame.scroll_outside(innermost, node);
-    }
-
-    /// Gives back what nobody took.
-    fn scroll_until(frame: *Frame, from: ScrollRef, end: ScrollRef, distance: Distance) Distance {
-        const scrolls = &frame.tree.scrolls;
-        var rest = distance;
-        if (distance.y != 0) if (scrolls.move(from, end, .down, distance.y)) |entry| {
-            frame.scrolled(entry);
-            rest.y = 0;
-        };
-        if (distance.x != 0) if (scrolls.move(from, end, .across, distance.x)) |entry| {
-            frame.scrolled(entry);
-            rest.x = 0;
-        };
-        return rest;
-    }
-
-    /// The wheel over a point: what is closest to it of what can scroll and of what hears the wheel
-    /// takes it. Gives back who hears it, if it is of one of those.
-    pub fn wheel(
-        frame: *Frame,
-        x: f32,
-        y: f32,
-        distance: Distance,
-        held: stdx.Modifiers,
-    ) ?Handler {
-        const area = frame.area_at(x, y) orelse return null;
-        var around = frame.outwards(x, y);
-        const found = while (around.next()) |found| {
-            if (found.keys.on_wheel == null) continue;
-            if (held == found.keys.wheel_modifiers orelse held) break found;
-        } else {
-            _ = frame.scroll_until(area.scroll, frame.scroll_end(area.scroll), distance);
-            return null;
-        };
-        const wanted = found.keys.wheel_modifiers orelse stdx.Modifiers{};
-        const end = if (wanted != stdx.Modifiers{})
-            area.scroll
-        else
-            frame.scroll_outside(area.scroll, found.node);
-        const rest = frame.scroll_until(area.scroll, end, distance);
-        if (rest.x == 0 and rest.y == 0) return null;
-        const box = frame.bounds_of(found.node);
-        return found.keys.on_wheel.?.with(.of(box, x, y, .{ rest.x, rest.y }));
-    }
-
-    /// The innermost one that is around the element, and is not the element itself.
-    fn scroll_outside(frame: *Frame, innermost: ScrollRef, node: u32) ScrollRef {
-        var ref = innermost;
-        while (frame.tree.scrolls.get(ref)) |entry| : (ref = entry.outer) {
-            if (!frame.tree.is_within(entry.node, node)) return ref;
-        }
-        return .nobody;
-    }
-
-    /// The bar that is at this point, if there is one, to move it with `drag_thumb`.
-    pub fn thumb_at(frame: *Frame, x: f32, y: f32) ?GrabbedThumb {
-        const area = frame.area_at(x, y) orelse return null;
-        const axis = area.thumb orelse return null;
-        const entry = frame.tree.scrolls.get(area.scroll) orelse return null;
-        return .{
-            .scroll = area.scroll,
-            .axis = axis,
-            .from = if (axis == .down) y else x,
-            .offset = entry.track(axis).offset,
-            .done = entry.measured.done,
-        };
-    }
-
-    /// The content goes as far as the pointer took the bar since it was grabbed.
-    pub fn drag_thumb(frame: *Frame, grabbed: GrabbedThumb, x: f32, y: f32) void {
-        const entry = frame.tree.scrolls.get(grabbed.scroll) orelse return;
-        const track = entry.track(grabbed.axis);
-        if (track.travel <= 0) return;
-        const moved: f64 = (if (grabbed.axis == .down) y else x) - grabbed.from;
-        if (!track.is_known()) {
-            const part = std.math.clamp(grabbed.done + moved / track.travel, 0, 1);
-            if (entry.measured.aim == null and part == entry.measured.done) return;
-            const block = frame.block_of(entry, entry.scroll.rows.?);
-            entry.aim(&block, .{ .part = part });
-            return frame.scrolled(entry);
-        }
-        const offset = grabbed.offset + moved / track.travel * (track.last() - track.start);
-        if (track.move_to(offset)) frame.scrolled(entry);
-    }
+    pub const scroll = scrolling.scroll;
+    pub const wheel = scrolling.wheel;
+    pub const thumb_at = scrolling.thumb_at;
+    pub const drag_thumb = scrolling.drag_thumb;
+    pub const tell_place = scrolling.tell_place;
+    pub const row_place = scrolling.row_place;
+    pub const reveal_row = scrolling.reveal_row;
 
     /// How many pixels of its screen there are in a unit. With another number, what scrolled goes
     /// to whole pixels again.
@@ -1625,153 +1350,8 @@ pub const Frame = struct {
         };
     }
 
-    fn scrolled(frame: *Frame, entry: *ScrollEntry) void {
-        frame.has_scrolled = true;
-        frame.has_changed = true;
-        _ = frame.hold_rows(entry);
-        entry.asked_count = 0;
-        if (entry.lacks_rows(frame.window.height)) frame.mark_again(entry.id.view);
-        frame.renew_place(entry, .move);
-    }
-
-    /// The view that was told which row is seen is described again when it is another one.
-    fn renew_place(frame: *Frame, entry: *ScrollEntry, cause: enum { layout, move }) void {
-        if (entry.told == null) return;
-        const place = frame.row_place(entry.id);
-        const is_new = switch (cause) {
-            .layout => entry.has_new_place(place, .layout),
-            .move => entry.has_new_place(place, .move),
-        };
-        if (is_new) frame.mark_again(entry.id.view);
-    }
-
-    /// As `row_place`, for a view that says something of it.
-    pub fn tell_place(frame: *Frame, id: ElementId) ?RowPlace {
-        const place = frame.row_place(id) orelse {
-            frame.wait_for_place(id);
-            return null;
-        };
-        frame.tree.scrolls.find(id).?.tell_place(place);
-        return place;
-    }
-
-    fn wait_for_place(frame: *Frame, id: ElementId) void {
-        for (frame.placeless[0..frame.placeless_count]) |other| {
-            if (std.meta.eql(other, id)) return;
-        }
-        // Only somebody who asks for lists that never come gets here.
-        if (frame.placeless_count == frame.placeless.len) return;
-        frame.placeless[frame.placeless_count] = id;
-        frame.placeless_count += 1;
-    }
-
-    /// Which row of a list is the first one that is seen.
-    pub fn row_place(frame: *const Frame, id: ElementId) ?RowPlace {
-        const entry = frame.tree.scrolls.find(id) orelse return null;
-        const rows = entry.scroll.rows orelse return null;
-        return entry.row_place(&frame.block_of(entry, rows));
-    }
-
-    /// Scrolls a list as little as possible to show one of its rows, now or in the first frame that
-    /// has the list. When the list is about to be described again, `row` is one of those that it
-    /// will have then.
-    pub fn reveal_row(frame: *Frame, wish: Reveal) void {
-        if (wish.is_whole) {
-            // It may come or change its size in this same turn, so it waits for the next layout.
-            frame.reveals.add(wish);
-            frame.has_scrolled = true;
-            frame.has_changed = true;
-            return;
-        }
-        const entry = frame.tree.scrolls.find(wish.list) orelse {
-            // It waits for the list, and then these are its rows.
-            var waiting = wish;
-            waiting.is_of_new_rows = false;
-            return frame.reveals.add(waiting);
-        };
-        if (wish.offset) |offset| return frame.scroll_to(entry, offset);
-        const rows = entry.scroll.rows orelse return;
-        if (rows.own) |own| {
-            const slot = frame.tree.find(wish.list.view).?;
-            const is_marked = frame.tree.views[slot].is_marked;
-            // They may come in the same turn, after this. And if they are about to be described,
-            // it is one of those, which may have other numbers and other heights.
-            if (rows.count == 0 or is_marked or wish.is_of_new_rows) {
-                entry.measured.wish = wish.row;
-                if (is_marked) frame.has_changed = true;
-                return;
-            }
-            const block = frame.block_of(entry, rows);
-            const row = block.row_at(wish.row) orelse {
-                const number = own.numbered_from + wish.row;
-                const is_before = wish.row < rows.first;
-                entry.aim(&block, if (is_before) .{ .first = number } else .{ .last = number });
-                return frame.scrolled(entry);
-            };
-            entry.measured.aim = null;
-            const top = entry.measured.block_top;
-            if (entry.down.reveal(top + row.top, top + row.bottom)) frame.scrolled(entry);
-            return;
-        }
-        const top = rows.top_of(wish.row);
-        if (entry.down.reveal(top, top + rows.height)) frame.scrolled(entry);
-    }
-
-    /// What is there may get larger in this same turn, so the next frame brings it inside of the
-    /// limits, and not this.
-    fn scroll_to(frame: *Frame, entry: *ScrollEntry, offset: [2]f64) void {
-        // Nobody knows how far a row of any height is from the first one.
-        if (entry.distance() == null) return;
-        const across = @max(0, offset[0]);
-        const down = @max(0, offset[1]);
-        if (entry.across.offset == across and entry.down.offset == down) return;
-        entry.across.offset = across;
-        entry.down.offset = down;
-        frame.scrolled(entry);
-    }
-
-    /// The same for an element, in everything that scrolls around it.
-    fn reveal_node(frame: *Frame, node: u32) void {
-        const rect = frame.engine.rects[node];
-        const whole: scene.Rect = .{ .x = 0, .y = 0, .width = rect.width, .height = rect.height };
-        frame.reveal_part(node, whole);
-    }
-
-    /// The same for a part of it, from its corner. What is around a view that floats does not
-    /// scroll it.
-    fn reveal_part(frame: *Frame, node: u32, part: scene.Rect) void {
-        const nodes = frame.tree.nodes;
-        var top: f64 = part.y;
-        var left: f64 = part.x;
-        var at = node;
-        while (nodes.items(.parent)[at] != none) {
-            const parent = nodes.items(.parent)[at];
-            top += frame.engine.rects[at].y;
-            left += frame.engine.rects[at].x;
-            const slot = nodes.items(.scroll)[parent];
-            if (slot != none) {
-                const entry = &frame.tree.scrolls.entries[slot];
-                top += entry.block_top();
-                const padding = nodes.items(.style)[parent].padding;
-                const start = top - padding.top;
-                const side = left - padding.left;
-                // Of an axis that does not scroll nobody knows how much is seen.
-                const axes = entry.scroll.axes;
-                const has_down = goes_along(axes, .down) and
-                    entry.down.reveal(start, start + part.height);
-                const has_across = goes_along(axes, .across) and
-                    entry.across.reveal(side, side + part.width);
-                if (has_down or has_across) frame.scrolled(entry);
-                top -= entry.down.offset;
-                left -= entry.across.offset;
-            }
-            if (frame.floats_now(parent)) return;
-            at = parent;
-        }
-    }
-
     /// Whether what this node shows is over the rest. One more than fit there is in its place.
-    fn floats_now(frame: *const Frame, node: u32) bool {
+    pub fn floats_now(frame: *const Frame, node: u32) bool {
         if (!frame.tree.floats(node)) return false;
         if (frame.float_count < frame.floats.len) return true;
         const slot = frame.tree.nodes.items(.mounted)[node];
@@ -1784,7 +1364,7 @@ pub const Frame = struct {
     }
 
     /// The same for one that may hear nothing.
-    fn node_with_key(frame: *const Frame, id: ElementId) ?u32 {
+    pub fn node_with_key(frame: *const Frame, id: ElementId) ?u32 {
         // The key of an element without one.
         if (id.key == 0) return null;
         const slot = frame.tree.find_shown(id.view) orelse return null;
@@ -1800,7 +1380,7 @@ pub const Frame = struct {
     }
 
     /// As `node_of`, without going through the view while the element is where it was painted.
-    fn node_of_stop(frame: *const Frame, stop: *const Stop) ?u32 {
+    pub fn node_of_stop(frame: *const Frame, stop: *const Stop) ?u32 {
         const slot = frame.tree.find_shown(stop.id.view) orelse return null;
         const nodes = frame.tree.nodes;
         const is_there = nodes.items(.made)[stop.node] != std.math.maxInt(u64) and
@@ -1865,7 +1445,7 @@ pub const Frame = struct {
         const row_height = @max(caret.height, entry.style.line_height * entry.style.size);
         const row_top = caret.y - (row_height - caret.height) / 2;
         const outer = frame.bounds_of(node);
-        frame.reveal_part(node, .{
+        scrolling.reveal_part(frame, node, .{
             .x = caret.x - outer.x,
             .y = row_top - outer.y,
             .width = caret.width,
@@ -1873,258 +1453,25 @@ pub const Frame = struct {
         });
     }
 
-    /// The element at this point that wants to know where in its text it is pressed.
-    pub fn pointed_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
-        const area = frame.area_at(x, y) orelse return null;
-        if (area.stop == none) return null;
-        const stop = &frame.stops_shown()[area.stop];
-        const id = stop.id;
-        const node = frame.node_of_stop(stop) orelse return null;
-        const keys = frame.tree.keyed_of(node).keys;
-        return if (keys.on_point == null) null else id;
-    }
+    // What the mouse does over what is seen, in `frame_mouse.zig`.
 
-    /// The closest element that wants to hear the pointer while the button is held, from the one
-    /// under a point outwards. What hears the press by itself keeps it: a text that is pointed at,
-    /// and what takes the focus.
-    pub fn dragged_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
-        var around = frame.outwards(x, y);
-        while (around.next()) |found| {
-            if (found.keys.on_drag != null) return found.id;
-            if (found.keys.on_point != null or found.keys.takes_focus) return null;
-        }
-        return null;
-    }
-
-    /// What has keys under a point, from the closest one outwards. One that is gone already, in a
-    /// frame that is on its way, is passed over.
-    const Outwards = struct {
-        frame: *const Frame,
-        index: u32,
-
-        const Found = struct { id: ElementId, node: u32, keys: *const Keys };
-
-        fn next(around: *Outwards) ?Found {
-            const frame = around.frame;
-            const stops = frame.stops_shown();
-            while (around.index != none) {
-                const stop = &stops[around.index];
-                if (stop.is_behind) return null;
-                // Those around come before in the list, so this ends.
-                assert(stop.outer == none or stop.outer < around.index);
-                around.index = stop.outer;
-                const node = frame.node_of_stop(stop) orelse continue;
-                return .{ .id = stop.id, .node = node, .keys = &frame.tree.keyed_of(node).keys };
-            }
-            return null;
-        }
-    };
-
-    fn outwards(frame: *const Frame, x: f32, y: f32) Outwards {
-        const area = frame.area_at(x, y);
-        return .{ .frame = frame, .index = if (area) |some| some.stop else none };
-    }
-
-    /// Who wants to hear where the pointer is, with where it is in the element now. The element
-    /// may be one frame ahead of what is seen, or gone.
-    pub fn drag(frame: *const Frame, id: ElementId, x: f32, y: f32, what: Dragged.What) ?Handler {
-        const node = frame.node_of(id) orelse return null;
-        const keys = frame.tree.keyed_of(node).keys;
-        const handler = keys.on_drag orelse return null;
-        return handler.with(.of(frame.bounds_of(node), x, y, what));
-    }
-
-    /// The closest element, from the one under the point outwards, that takes one of these.
-    pub fn drop_target(frame: *const Frame, x: f32, y: f32, kinds: stdx.DropKinds) ?DropTarget {
-        var around = frame.outwards(x, y);
-        while (around.next()) |found| {
-            const handler = found.keys.on_drop orelse continue;
-            if (!kinds.has(found.keys.drops)) continue;
-            return .{
-                .id = found.id,
-                .kind = found.keys.drops,
-                .handler = handler,
-                .on_over = found.keys.on_drop_over,
-            };
-        }
-        return null;
-    }
-
-    /// Who hears that something is dragged out from this point: the closest element that asks.
-    pub fn drag_out_at(frame: *const Frame, x: f32, y: f32) ?Handler {
-        var around = frame.outwards(x, y);
-        while (around.next()) |found| if (found.keys.on_drag_out) |handler| return handler;
-        return null;
-    }
-
-    /// Whether the window is pulled from here: the element under the point, or one around it, says
-    /// so.
-    pub fn moves_window(frame: *const Frame, x: f32, y: f32) bool {
-        var around = frame.outwards(x, y);
-        while (around.next()) |found| if (found.keys.moves_window) return true;
-        return false;
-    }
-
-    /// Who hears a button that is not the left one: the closest element that asks, from the one
-    /// under the point outwards.
-    pub fn press(frame: *const Frame, x: f32, y: f32, button: Pressed.Button) ?Handler {
-        var around = frame.outwards(x, y);
-        while (around.next()) |found| {
-            const handler = found.keys.on_other_press orelse continue;
-            if (!found.keys.presses.has(button)) continue;
-            return handler.with(.of(frame.bounds_of(found.node), x, y, button));
-        }
-        return null;
-    }
-
-    /// Who wants to hear of two fingers that open or close here: the closest element that asks
-    /// when they begin. It hears the rest too, because what it does may take it away from the
-    /// pointer.
-    pub fn pinch(frame: *Frame, x: f32, y: f32, what: Pinched.What, scale: f32) ?Handler {
-        if (what == .begin) frame.pinching = frame.pinched_at(x, y);
-        const id = frame.pinching orelse return null;
-        if (what == .end or what == .cancel) frame.pinching = null;
-        // It may be gone, or not hear them any more.
-        const node = frame.node_of(id) orelse return null;
-        const handler = frame.tree.keyed_of(node).keys.on_pinch orelse return null;
-        return handler.with(.of(frame.bounds_of(node), x, y, what, scale));
-    }
-
-    fn pinched_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
-        var around = frame.outwards(x, y);
-        while (around.next()) |found| if (found.keys.on_pinch != null) return found.id;
-        return null;
-    }
-
-    /// Who wants to hear how hard the trackpad is pressed here: the closest element that asks. It
-    /// hears the rest of that press, with `push`.
-    pub fn pushed_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
-        var around = frame.outwards(x, y);
-        while (around.next()) |found| if (found.keys.on_push != null) return found.id;
-        return null;
-    }
-
-    /// Null when the element is gone, or does not hear it any more.
-    pub fn push(
-        frame: *const Frame,
-        id: ElementId,
-        at: [2]f32,
-        depth: Pushed.Depth,
-        amount: f32,
-    ) ?Handler {
-        const node = frame.node_of(id) orelse return null;
-        const handler = frame.tree.keyed_of(node).keys.on_push orelse return null;
-        return handler.with(.of(frame.bounds_of(node), at[0], at[1], depth, amount));
-    }
-
-    /// Who hears that the pointer moves here: the closest element that asks.
-    pub fn move_over(frame: *const Frame, x: f32, y: f32) ?Handler {
-        var around = frame.outwards(x, y);
-        while (around.next()) |found| {
-            const handler = found.keys.on_move orelse continue;
-            return handler.with(.of(frame.bounds_of(found.node), x, y));
-        }
-        return null;
-    }
-
-    /// Who hears a key that goes down: the closest element that asks, from the focus outwards. It
-    /// also hears the rest of that key, with `strike`.
-    pub fn struck_at(frame: *const Frame) ?ElementId {
-        const index = frame.focus.start(frame.stops_shown());
-        var around: Outwards = .{ .frame = frame, .index = index };
-        while (around.next()) |found| if (found.keys.on_key != null) return found.id;
-        return null;
-    }
-
-    /// Null when the element is gone, or does not hear the keys any more.
-    pub fn strike(frame: *const Frame, id: ElementId, struck: Struck) ?Handler {
-        const node = frame.node_of(id) orelse return null;
-        const handler = frame.tree.keyed_of(node).keys.on_key orelse return null;
-        return handler.with(struck);
-    }
-
-    /// Which place of its text is closest to a point, which may be outside of it, and who wants to
-    /// know. The text is the one that the app has now: it may be one frame ahead of what is seen.
-    pub fn point(frame: *Frame, id: ElementId, x: f32, y: f32, near: Near) ?PointedAt {
-        const node = frame.node_of(id) orelse return null;
-        const nodes = frame.tree.nodes;
-        const handler = frame.tree.keyed_of(node).keys.on_point orelse return null;
-        const slot = nodes.items(.text)[node];
-        if (slot == none) return null;
-        const box = frame.text_box_of(node, slot);
-        const texts = &frame.tree.texts;
-        const offset = switch (near) {
-            .caret => texts.offset_at(slot, box, x, y),
-            .letter => texts.letter_at(slot, box, x, y),
-        };
-        return .{ .handler = handler, .offset = offset };
-    }
-
-    /// A point past the edge of what scrolls around a text, where the text goes on.
-    pub const PastText = struct {
-        scroll: ScrollRef,
-        /// How far from the edge the point is, and how much of the text is not seen there. Zero for
-        /// an axis where it is inside, and below zero for one to the left or above.
-        out: Distance,
-        hidden: Distance,
-    };
-
-    /// The closest thing that scrolls around the text of an element and leaves some of it out where
-    /// this point is. Null when moving nothing would show more of that text there.
-    pub fn past_text(frame: *const Frame, id: ElementId, x: f32, y: f32) ?PastText {
-        const nodes = frame.tree.nodes;
-        var at = frame.node_of(id) orelse return null;
-        if (nodes.items(.text)[at] == none) return null;
-        const text = frame.bounds_of(at);
-        while (!frame.floats_now(at) and nodes.items(.parent)[at] != none) {
-            at = nodes.items(.parent)[at];
-            const slot = nodes.items(.scroll)[at];
-            if (slot == none) continue;
-            const entry = &frame.tree.scrolls.entries[slot];
-            const box = frame.bounds_of(at);
-            const across: Past = if (goes_along(entry.scroll.axes, .across))
-                .of(&entry.across, x, .{ box.x, box.width }, .{ text.x, text.width })
-            else
-                .{};
-            const down: Past = if (goes_along(entry.scroll.axes, .down))
-                .of(&entry.down, y, .{ box.y, box.height }, .{ text.y, text.height })
-            else
-                .{};
-            if (across.out == 0 and down.out == 0) continue;
-            return .{
-                .scroll = frame.tree.scrolls.ref_of(slot),
-                .out = .{ .x = across.out, .y = down.out },
-                .hidden = .{ .x = across.hidden, .y = down.hidden },
-            };
-        }
-        return null;
-    }
-
-    /// One axis of `past_text`.
-    const Past = struct {
-        out: f32 = 0,
-        hidden: f32 = 0,
-
-        /// The box and the text say where they start and how long they are.
-        fn of(track: *const Track, at: f32, box: [2]f32, text: [2]f32) Past {
-            // It has scrolled since it was laid out.
-            const text_start = text[0] - @as(f32, @floatCast(track.offset - track.painted));
-            const before = text_start - box[0];
-            const after = text_start + text[1] - (box[0] + box[1]);
-            // Less than this is what a layout rounds.
-            if (at < box[0] and before <= -0.5) return .{ .out = at - box[0], .hidden = before };
-            const end = box[0] + box[1];
-            if (at > end and after >= 0.5) return .{ .out = at - end, .hidden = after };
-            return .{};
-        }
-    };
-
-    /// Moves only what `past_text` found. False when it is at its end.
-    pub fn scroll_text(frame: *Frame, past: *const PastText, distance: Distance) bool {
-        const entry = frame.tree.scrolls.get(past.scroll) orelse return false;
-        const rest = frame.scroll_until(past.scroll, entry.outer, distance);
-        return !std.meta.eql(rest, distance);
-    }
+    pub const pointed_at = mouse.pointed_at;
+    pub const dragged_at = mouse.dragged_at;
+    pub const drag = mouse.drag;
+    pub const drop_target = mouse.drop_target;
+    pub const drag_out_at = mouse.drag_out_at;
+    pub const moves_window = mouse.moves_window;
+    pub const press = mouse.press;
+    pub const pinch = mouse.pinch;
+    pub const pushed_at = mouse.pushed_at;
+    pub const push = mouse.push;
+    pub const move_over = mouse.move_over;
+    pub const struck_at = mouse.struck_at;
+    pub const strike = mouse.strike;
+    pub const point = mouse.point;
+    pub const PastText = mouse.PastText;
+    pub const past_text = mouse.past_text;
+    pub const scroll_text = mouse.scroll_text;
 
     /// The text of an element as it was laid out last: how long it is, and which part of it an
     /// input method is composing.
@@ -2168,15 +1515,7 @@ pub const Frame = struct {
     /// goes next to it, and for checks that click.
     pub fn bounds(frame: *const Frame, id: ElementId) ?scene.Rect {
         assert(id.key != 0);
-        const slot = frame.tree.find_shown(id.view) orelse return null;
-        const nodes = frame.tree.nodes;
-        var walk: Walk = .{ .tree = &frame.tree, .root = frame.tree.views[slot].root };
-        while (walk.next()) |node| {
-            walk.skips = nodes.items(.mounted)[node] != none;
-            assert(nodes.items(.owner)[node] == slot);
-            if (nodes.items(.key)[node] == id.key) return frame.bounds_of(node);
-        }
-        return null;
+        return frame.bounds_of(frame.node_with_key(id) orelse return null);
     }
 
     /// In the window, with everything that has scrolled around it.
@@ -2206,7 +1545,7 @@ pub const Frame = struct {
 
     // The focus, always in what the user is looking at.
 
-    fn stops_shown(frame: *const Frame) []const Stop {
+    pub fn stops_shown(frame: *const Frame) []const Stop {
         const shot = frame.presented() orelse return &.{};
         return shot.stops[0..shot.stop_count];
     }
@@ -2227,7 +1566,7 @@ pub const Frame = struct {
         frame.mark_focus(before);
         const id = frame.focus.current orelse return;
         // It may be gone already, in a frame that is on its way.
-        if (frame.node_of(id)) |node| frame.reveal_node(node);
+        if (frame.node_of(id)) |node| scrolling.reveal_node(frame, node);
     }
 
     /// A press at this point gives the focus to what is there, if it takes it.
@@ -2264,12 +1603,12 @@ pub const Frame = struct {
 
     /// In a text that somebody writes, what has to be seen is the caret. It may be taller than
     /// what is around it, and then its start says nothing.
-    fn show_focus(frame: *Frame, id: ElementId) void {
+    pub fn show_focus(frame: *Frame, id: ElementId) void {
         if (!std.meta.eql(frame.focus.current, id)) return;
         const node = frame.node_of(id) orelse return;
         const slot = frame.tree.nodes.items(.text)[node];
         const has_caret = slot != none and frame.tree.texts.entries[slot].marks.caret != null;
-        if (!has_caret) return frame.reveal_node(node);
+        if (!has_caret) return scrolling.reveal_node(frame, node);
         frame.followed = null;
         frame.follow_caret();
     }

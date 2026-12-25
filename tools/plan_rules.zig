@@ -13,6 +13,8 @@ const capture_seconds_min = 30;
 /// Below this a p99 rests on a single sample.
 const samples_min = 1_000;
 
+/// Less than this says nothing.
+const words_min = 20;
 const lock_size = 8;
 const commit_size = 40;
 
@@ -32,20 +34,16 @@ pub const Input = struct {
     ledger: []const []const u8,
     decisions: []const Decision,
     evidence: []const Evidence,
-    layers: []const registry.Layer,
-    /// Directories that exist under `src`.
-    layers_present: []const []const u8,
-    /// Phases with a file in `docs/budgets`.
-    budgets: []const u32,
-    /// Phases with a page in `docs/phases`.
-    explained: []const u32,
+    bugs: []const registry.Bug,
+    /// The subjects of the commits since the one that `bugs.zon` names, or null when nobody knows.
+    subjects: ?[]const []const u8,
     source_digest: []const u8,
 };
 
 pub const State = enum {
     /// Proven by this build, by evidence or by a decision record.
     satisfied,
-    /// Still to be done, in a phase that has not ended.
+    /// Still to be done before 1.0.
     waiting,
     /// Left to a person in every review.
     review,
@@ -54,8 +52,10 @@ pub const State = enum {
 pub const Result = struct {
     /// Contradictions. Any of them fails the build.
     problems: std.ArrayList([]const u8) = .empty,
-    /// What stands between now and closing the current phase.
+    /// What 1.0 still needs.
     outstanding: std.ArrayList([]const u8) = .empty,
+    /// What was seen or measured with other code, and has to be repeated before 1.0.
+    older: std.ArrayList([]const u8) = .empty,
     states: std.EnumArray(State, u32) = .initFill(0),
 };
 
@@ -69,16 +69,12 @@ const Judge = struct {
         try judge.result.problems.append(judge.arena, text);
     }
 
-    fn settle(judge: *Judge, id: []const u8, state: State, phase: u32, missing: []const u8) !void {
+    fn settle(judge: *Judge, state: State) void {
         judge.result.states.getPtr(state).* += 1;
-        if (state != .waiting) return;
-        const current = judge.input.registry.phase_current;
-        if (phase < current) try judge.problem("{s}: was due in phase {d}: {s}", .{
-            id,
-            phase,
-            missing,
-        });
-        if (phase != current) return;
+    }
+
+    fn wait(judge: *Judge, id: []const u8, missing: []const u8) !void {
+        judge.settle(.waiting);
         const text = try std.fmt.allocPrint(judge.arena, "{s}: {s}", .{ id, missing });
         try judge.result.outstanding.append(judge.arena, text);
     }
@@ -87,9 +83,8 @@ const Judge = struct {
 pub fn judge_plan(arena: std.mem.Allocator, input: Input) !Result {
     var judge: Judge = .{ .arena = arena, .input = input };
     try check_identifiers(&judge);
-    try check_layers(&judge);
-    try check_budgets(&judge);
-    try check_explained(&judge);
+    try check_bugs(&judge);
+    try check_commits(&judge);
     try check_decisions(&judge);
     try check_stray_evidence(&judge);
     for (input.registry.requirements) |requirement| try check_requirement(&judge, requirement);
@@ -172,33 +167,58 @@ pub fn lock_of(line: []const u8) [lock_size]u8 {
     return buffer;
 }
 
-fn check_layers(judge: *Judge) !void {
-    const current = judge.input.registry.phase_current;
-    for (judge.input.layers) |layer| {
-        if (layer.phase <= current) continue;
-        if (!contains(judge.input.layers_present, layer.name)) continue;
-        try judge.problem("src/{s}: belongs to phase {d}, and this is phase {d}", .{
-            layer.name,
-            layer.phase,
-            current,
-        });
+/// An error that nobody would notice again is only fixed for today.
+fn check_bugs(judge: *Judge) !void {
+    for (judge.input.bugs, 0..) |bug, index| {
+        const id = if (bug.issue) |issue|
+            try std.fmt.allocPrint(judge.arena, "#{d}", .{issue})
+        else
+            try std.fmt.allocPrint(judge.arena, "bug {d}", .{index + 1});
+        if (bug.what.len < words_min) try judge.problem("{s}: say what was seen", .{id});
+        if (bug.elsewhere.len < words_min) {
+            try judge.problem("{s}: say where else it was looked for", .{id});
+        }
+        if (bug.checks.len == 0) try judge.problem("{s}: names no check for it", .{id});
+        for (bug.checks) |name| {
+            if (ran(judge.input.ledger, name)) continue;
+            try judge.problem("{s}: `{s}` did not run", .{ id, name });
+        }
+        for (judge.input.bugs[0..index]) |earlier| {
+            if (bug.issue == null or earlier.issue != bug.issue) continue;
+            try judge.problem("{s}: is twice in tests/bugs.zon", .{id});
+        }
     }
 }
 
-/// Each phase starts by writing down what it expects to cost.
-fn check_budgets(judge: *Judge) !void {
-    for (1..judge.input.registry.phase_current + 1) |phase| {
-        const found = std.mem.indexOfScalar(u32, judge.input.budgets, @intCast(phase));
-        if (found == null) try judge.problem("docs/budgets/phase-{d}.md is missing", .{phase});
+fn check_commits(judge: *Judge) !void {
+    const subjects = judge.input.subjects orelse return;
+    var told: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
+    for (subjects) |subject| {
+        var rest = subject;
+        while (next_issue(&rest)) |issue| {
+            if ((try told.getOrPut(judge.arena, issue)).found_existing) continue;
+            const known = for (judge.input.bugs) |bug| {
+                if (bug.issue == issue) break true;
+            } else false;
+            if (!known) try judge.problem("#{d}: \"{s}\" names it and tests/bugs.zon does not", .{
+                issue,
+                subject,
+            });
+        }
     }
 }
 
-/// Each phase ends by explaining what it built.
-fn check_explained(judge: *Judge) !void {
-    for (0..judge.input.registry.phase_current) |phase| {
-        const found = std.mem.indexOfScalar(u32, judge.input.explained, @intCast(phase));
-        if (found == null) try judge.problem("docs/phases/phase-{d}.html is missing", .{phase});
+/// Finds the next `#12` and moves `rest` past it.
+fn next_issue(rest: *[]const u8) ?u32 {
+    while (std.mem.indexOfScalar(u8, rest.*, '#')) |at| {
+        rest.* = rest.*[at + 1 ..];
+        const end = for (rest.*, 0..) |byte, index| {
+            if (!std.ascii.isDigit(byte)) break index;
+        } else rest.len;
+        // Neither a color nor a number that no issue has.
+        return std.fmt.parseInt(u32, rest.*[0..end], 10) catch continue;
     }
+    return null;
 }
 
 /// A record that claims to close something must be the one the registry names.
@@ -214,8 +234,7 @@ fn check_decisions(judge: *Judge) !void {
             const named = for (judge.input.registry.requirements) |requirement| {
                 if (!std.mem.eql(u8, requirement.id, id)) continue;
                 if (requirement.verification != .recorded) break false;
-                const number = requirement.verification.recorded.adr orelse break false;
-                break std.mem.eql(u8, number, decision.number);
+                break std.mem.eql(u8, requirement.verification.recorded, decision.number);
             } else false;
             if (!named) try judge.problem("ADR {s}: says it closes {s}, the registry does not", .{
                 decision.number,
@@ -237,7 +256,7 @@ fn check_stray_evidence(judge: *Judge) !void {
             if (!std.mem.eql(u8, requirement.id, evidence.id)) continue;
             break switch (requirement.verification) {
                 .measured, .attested => true,
-                .automatic, .pending, .recorded, .review => false,
+                .automatic, .recorded, .review => false,
             };
         } else false;
         if (!wanted) try judge.problem("evidence/{s}: no requirement asks for it", .{evidence.id});
@@ -256,26 +275,15 @@ fn check_requirement(judge: *Judge, requirement: Requirement) !void {
                 if (ran(judge.input.ledger, name)) continue;
                 try judge.problem("{s}: `{s}` did not run", .{ id, name });
             }
-            try judge.settle(id, .satisfied, 0, "");
+            judge.settle(.satisfied);
         },
-        .pending => |pending| {
-            if (pending.checks.len == 0) try judge.problem("{s}: names no check to write", .{id});
-            for (pending.checks) |name| {
-                if (!ran(judge.input.ledger, name)) continue;
-                try judge.problem("{s}: `{s}` runs now; split it off or make it automatic", .{
-                    id,
-                    name,
-                });
-            }
-            const missing = try std.mem.join(judge.arena, ", ", pending.checks);
-            const text = try std.fmt.allocPrint(judge.arena, "needs {s}", .{missing});
-            try judge.settle(id, .waiting, pending.phase, text);
-        },
-        .recorded => |recorded| try check_recorded(judge, id, recorded.phase, recorded.adr),
+        .recorded => |number| try check_recorded(judge, id, number),
         .attested, .measured => try check_evidence(judge, requirement),
         .review => |reason| {
-            if (reason.len < 20) try judge.problem("{s}: say what the reviewer looks for", .{id});
-            try judge.settle(id, .review, 0, "");
+            if (reason.len < words_min) {
+                try judge.problem("{s}: say what the reviewer looks for", .{id});
+            }
+            judge.settle(.review);
         },
     }
     const waits = judge.result.states.get(.waiting) > waiting_before;
@@ -299,16 +307,13 @@ fn check_lock(judge: *Judge, requirement: Requirement, line: []const u8) !void {
     });
 }
 
-fn check_recorded(judge: *Judge, id: []const u8, phase: u32, adr: ?[]const u8) !void {
-    const number = adr orelse {
-        return judge.settle(id, .waiting, phase, "needs a decision record that closes it");
-    };
+fn check_recorded(judge: *Judge, id: []const u8, number: []const u8) !void {
     for (judge.input.decisions) |decision| {
         if (!std.mem.eql(u8, decision.number, number)) continue;
         const closes = header(decision.text, "\nCloses: ") orelse "";
         var ids = std.mem.tokenizeAny(u8, closes, ", .");
         while (ids.next()) |closed| {
-            if (std.mem.eql(u8, closed, id)) return judge.settle(id, .satisfied, phase, "");
+            if (std.mem.eql(u8, closed, id)) return judge.settle(.satisfied);
         }
     }
     try judge.problem("{s}: ADR {s} does not close it", .{ id, number });
@@ -316,22 +321,12 @@ fn check_recorded(judge: *Judge, id: []const u8, phase: u32, adr: ?[]const u8) !
 
 fn check_evidence(judge: *Judge, requirement: Requirement) !void {
     const id = requirement.id;
-    const phase = switch (requirement.verification) {
-        .attested => |attested| attested.phase,
-        .measured => |measured| measured.phase,
-        .automatic, .pending, .recorded, .review => unreachable,
-    };
     const evidence = for (judge.input.evidence) |evidence| {
         if (std.mem.eql(u8, evidence.id, id)) break evidence;
-    } else return judge.settle(id, .waiting, phase, "needs a file in evidence/");
+    } else return judge.wait(id, "needs a file in evidence/");
 
     if (evidence.value.commit.len != commit_size) {
         return judge.problem("{s}: its evidence needs a full commit", .{id});
-    }
-    // Evidence from a closed phase stays as history. For the open one it must be about this code.
-    const stale = !std.mem.eql(u8, evidence.value.source_digest, judge.input.source_digest);
-    if (stale and phase >= judge.input.registry.phase_current) {
-        return judge.settle(id, .waiting, phase, "its evidence is about older code; repeat it");
     }
     switch (requirement.verification) {
         .attested => {
@@ -339,7 +334,7 @@ fn check_evidence(judge: *Judge, requirement: Requirement) !void {
                 return judge.problem("{s}: expected an attestation", .{id});
             }
             const claim = evidence.value.claim.attested;
-            if (claim.by.len == 0 or claim.statement.len < 20) {
+            if (claim.by.len == 0 or claim.statement.len < words_min) {
                 return judge.problem("{s}: say who saw what", .{id});
             }
         },
@@ -362,9 +357,14 @@ fn check_evidence(judge: *Judge, requirement: Requirement) !void {
                 });
             }
         },
-        .automatic, .pending, .recorded, .review => unreachable,
+        .automatic, .recorded, .review => unreachable,
     }
-    try judge.settle(id, .satisfied, phase, "");
+    judge.settle(.satisfied);
+    // It stays as what was seen that day. A version for everybody wants it seen again.
+    if (std.mem.eql(u8, evidence.value.source_digest, judge.input.source_digest)) return;
+    const format = "{s}: its evidence is about older code";
+    const text = try std.fmt.allocPrint(judge.arena, format, .{id});
+    try judge.result.older.append(judge.arena, text);
 }
 
 fn protocol_broken(claim: registry.Measurement, runs: []const []const u64) ?[]const u8 {

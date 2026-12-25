@@ -223,13 +223,7 @@ pub const Window = struct {
             .texture = send(Id, drawable, "texture", .{}),
             .size = window.frame_size(),
             .after = .{ .present = drawable },
-        }, .{
-            .background = background,
-            .primitives = content,
-            .uploads = window.glyphs.uploads(),
-            .videos = window.glyphs.videos,
-            .videos_named = window.glyphs.videos_named,
-        }) catch |failure| {
+        }, window.glyphs.to_draw(background, content)) catch |failure| {
             if (failure != error.DeviceLost) return failure;
             window.schedule.device_lost();
             return false;

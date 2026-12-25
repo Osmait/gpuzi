@@ -29,5 +29,5 @@
             .lazy = true,
         },
     },
-    .paths = .{ "LICENSE", "build.zig", "build.zig.zon", "plan/layers.zon", "src", "tests/faults.zon", "tools/bundle.zig", "tools/bundle_deb.zig", "tools/bundle_image.zig", "tools/squashfs.zig", "tools/registry.zig", "tools/text_libraries.zig" },
+    .paths = .{ "LICENSE", "build", "build.zig", "build.zig.zon", "plan/layers.zon", "src", "tests/faults.zon", "tools/bundle.zig", "tools/bundle_deb.zig", "tools/bundle_image.zig", "tools/squashfs.zig", "tools/registry.zig", "tools/text_libraries.zig" },
 }

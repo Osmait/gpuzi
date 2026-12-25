@@ -1,0 +1,21 @@
+// What two apps may cost (`tools/limits.zig`). Written by
+// `zig build limits -- --write tests/limits.zon`: a commit that changes it says why.
+.{
+    .memory = .{ .at_start = 176947641, .at_most = 176947641 },
+    .instructions = .{
+        .{ .step = "hover_row", .count = 1475843 },
+        .{ .step = "hover_nav", .count = 1514416 },
+        .{ .step = "click_sort", .count = 15793460 },
+        .{ .step = "click_filter", .count = 15086974 },
+        .{ .step = "click_compare", .count = 4775480 },
+        .{ .step = "click_menu", .count = 4553378 },
+        .{ .step = "key_search", .count = 12802189 },
+        .{ .step = "page_messages", .count = 29212971 },
+        .{ .step = "page_overview", .count = 19555083 },
+        .{ .step = "key_type", .count = 7907202 },
+        .{ .step = "scroll", .count = 3618453 },
+        .{ .step = "resize", .count = 38838174 },
+        .{ .step = "one_icon_of_all_rows", .count = 16231 },
+        .{ .step = "one_label_of_all_rows", .count = 20242 },
+    },
+}

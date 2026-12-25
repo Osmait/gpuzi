@@ -2,14 +2,13 @@
 //! and in which file it is. Everything else of a font is done by the libraries of ADR 0015.
 
 const std = @import("std");
-const stdx = @import("stdx");
 const files = @import("../font_files.zig");
 const win32 = @import("win32.zig");
 const Candidate = files.Candidate;
 const Family = files.Family;
+const FontLists = @import("../font_lists.zig").FontLists;
 const FoundFile = files.FoundFile;
 const Names = files.Names;
-const assert = stdx.assert;
 
 const list_length_max = 256;
 const name_units_max = 256;
@@ -131,13 +130,15 @@ fn name_of(family: *Object, room: *[name_units_max * 3]u8) ?[]const u8 {
     return room[0 .. std.unicode.utf16LeToUtf8(room, text) catch return null];
 }
 
-const List = struct { fonts: []*Object, count: u32 = 0 };
+const Lists = FontLists(*Object, let_go);
+const List = Lists.List;
+
+fn let_go(font: **Object) void {
+    font.*.release();
+}
 
 pub const FontFinder = struct {
-    lists: []List,
-    /// Of the files that were opened, to close them at the end.
-    maps: []files.Map,
-    maps_count: u32 = 0,
+    inner: Lists,
 
     pub const Options = struct {
         families: []const Family,
@@ -148,36 +149,25 @@ pub const FontFinder = struct {
     pub const Error = error{ OutOfMemory, FontsUnavailable, NoFonts };
 
     pub fn init(allocator: std.mem.Allocator, options: Options) Error!FontFinder {
-        assert(options.families.len > 0);
-        assert(options.files_max > 0);
         const collection = Collection.open() orelse return error.FontsUnavailable;
         defer collection.object.release();
-        const maps = try allocator.alloc(files.Map, options.files_max);
-        errdefer allocator.free(maps);
-        const lists = try allocator.alloc(List, options.families.len);
-        errdefer allocator.free(lists);
-        var ready: u32 = 0;
-        errdefer for (lists[0..ready]) |*list| free_list(allocator, list);
-        for (options.families, lists) |family, *list| {
-            list.* = .{ .fonts = try allocator.alloc(*Object, list_length_max) };
-            ready += 1;
+        var inner: Lists = try .init(
+            allocator,
+            options.families.len,
+            options.files_max,
+            list_length_max,
+        );
+        errdefer inner.deinit(allocator);
+        for (options.families, inner.lists) |family, *list| {
             fill(list, collection, family);
             if (list.count == 0) return error.NoFonts;
         }
-        return .{ .lists = lists, .maps = maps };
+        return .{ .inner = inner };
     }
 
     pub fn deinit(finder: *FontFinder, allocator: std.mem.Allocator) void {
-        for (finder.maps[0..finder.maps_count]) |map| files.unmap_file(map);
-        for (finder.lists) |*list| free_list(allocator, list);
-        allocator.free(finder.lists);
-        allocator.free(finder.maps);
+        finder.inner.deinit(allocator);
         finder.* = undefined;
-    }
-
-    fn free_list(allocator: std.mem.Allocator, list: *List) void {
-        for (list.fonts[0..list.count]) |font| font.release();
-        allocator.free(list.fonts);
     }
 
     /// The first font of the family that has the character, after `previous` if there is one.
@@ -187,12 +177,8 @@ pub const FontFinder = struct {
         code: u21,
         previous: ?Candidate,
     ) ?Candidate {
-        assert(family < finder.lists.len);
-        if (previous) |candidate| assert(candidate.family == family);
-        const first = if (previous) |candidate| candidate.position + 1 else 0;
-        const list = &finder.lists[family];
-        const fonts = list.fonts[0..list.count];
-        for (fonts[@min(first, fonts.len)..], first..) |font, position| {
+        const rest = finder.inner.after(family, previous);
+        for (rest.fonts, rest.first..) |font, position| {
             const Has = fn (*Object, u32, *i32) callconv(.winapi) i32;
             var has: i32 = 0;
             if (font.call(Has, 12)(font, code, &has) < 0 or has == 0) continue;
@@ -204,16 +190,13 @@ pub const FontFinder = struct {
     /// Null when the file is gone or cannot be read. Then the next candidate may do. Asking twice
     /// for the same one opens it twice, so whoever asks keeps what it got.
     pub fn open(finder: *FontFinder, candidate: Candidate) ?FoundFile {
-        if (finder.maps_count == finder.maps.len) return null;
-        const list = &finder.lists[candidate.family];
-        assert(candidate.position < list.count);
-        const face = list.fonts[candidate.position].give(13) orelse return null;
+        if (!finder.inner.has_room()) return null;
+        const face = finder.inner.font_of(candidate).*.give(13) orelse return null;
         defer face.release();
         var room: [path_units_max * 3]u8 = undefined;
         const path = path_of(face, &room) orelse return null;
         const map = files.map_file(path) orelse return null;
-        finder.maps[finder.maps_count] = map;
-        finder.maps_count += 1;
+        finder.inner.keep(map);
         return .{ .bytes = map, .index = face.number(5) };
     }
 };
@@ -281,19 +264,19 @@ fn fill(list: *List, collection: Collection, family: Family) void {
     append_named(list, collection, family, family.name);
     for (family.fallbacks) |name| append_named(list, collection, family, name);
     for (usual_fallbacks) |name| append_named(list, collection, family, name);
-    for (0..collection.count()) |index| append(list, collection, family, @intCast(index));
+    for (0..collection.count()) |index| append_font(list, collection, family, @intCast(index));
 }
 
 fn append_named(list: *List, collection: Collection, family: Family, name: []const u8) void {
-    if (collection.find(name)) |index| return append(list, collection, family, index);
+    if (collection.find(name)) |index| return append_font(list, collection, family, index);
     for (names_on_windows(name)) |other| {
         const index = collection.find(other) orelse continue;
-        return append(list, collection, family, index);
+        return append_font(list, collection, family, index);
     }
 }
 
-fn append(list: *List, collection: Collection, family: Family, index: u32) void {
-    if (list.count == list.fonts.len) return;
+fn append_font(list: *List, collection: Collection, family: Family, index: u32) void {
+    if (list.is_full()) return;
     const found = collection.family(index) orelse return;
     defer found.release();
     const Match = fn (*Object, i32, i32, i32, *?*Object) callconv(.winapi) i32;
@@ -302,8 +285,7 @@ fn append(list: *List, collection: Collection, family: Family, index: u32) void 
     var font: ?*Object = null;
     const slant: i32 = if (family.is_italic) italic else 0;
     if (found.call(Match, 7)(found, family.weight, width_normal, slant, &font) < 0) return;
-    list.fonts[list.count] = font orelse return;
-    list.count += 1;
+    list.append(font orelse return);
 }
 
 test "font finder: Windows gives letters, and opens their files" {

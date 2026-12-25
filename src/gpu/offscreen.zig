@@ -6,6 +6,7 @@ const vk = @import("vulkan");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Device = @import("device.zig").Device;
+const draw_at_once = @import("at_once.zig").draw_at_once;
 const Glyphs = @import("glyphs.zig").Glyphs;
 const Picture = @import("picture.zig").Picture;
 const PipelineMaker = @import("pipeline_maker.zig").PipelineMaker;
@@ -99,13 +100,7 @@ pub const Offscreen = struct {
             .view = picture.view,
             .size = offscreen.size,
             .after = .{ .copy_to = picture.pixels.handle },
-        }, .{
-            .background = background,
-            .primitives = content,
-            .uploads = offscreen.glyphs.uploads(),
-            .videos = offscreen.glyphs.videos,
-            .videos_named = offscreen.glyphs.videos_named,
-        });
+        }, offscreen.glyphs.to_draw(background, content));
         offscreen.glyphs.submitted(slot);
         offscreen.slot_next = (slot + 1) % frames_in_flight;
     }
@@ -123,9 +118,7 @@ pub const Offscreen = struct {
         background: scene.Color,
         content: []const scene.Primitive,
     ) ![]const u8 {
-        const slot = if (offscreen.glyphs.is_building) offscreen.slot_next else offscreen.start();
-        try offscreen.submit(slot, background, content);
-        return offscreen.wait(slot);
+        return draw_at_once(offscreen, background, content);
     }
 
     /// How long the GPU took for the last frame that was waited for in this slot.

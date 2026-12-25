@@ -107,6 +107,16 @@ pub const Glyphs = struct {
     /// The ones that this frame names, or the last one that was built.
     videos_named: VideoSet = .empty,
 
+    /// What a frame shows, from back to front, and the new glyphs that it needs for that.
+    pub const Content = struct {
+        background: scene.Color,
+        primitives: []const scene.Primitive,
+        uploads: []const Upload,
+        videos: ?*const Videos = null,
+        /// The ones that this frame names, and the popups that are drawn after it.
+        videos_named: VideoSet = .empty,
+    };
+
     /// The defaults are the ones of docs/budgets/phase-3.md.
     pub const Limits = struct {
         letters_side: u32 = 2_048,
@@ -368,6 +378,21 @@ pub const Glyphs = struct {
     /// What the target has to copy before it draws this frame.
     pub fn uploads(glyphs: *const Glyphs) []const Upload {
         return glyphs.upload_list[0..glyphs.upload_count];
+    }
+
+    /// The frame, once it is painted, for whoever draws it.
+    pub fn to_draw(
+        glyphs: *const Glyphs,
+        background: scene.Color,
+        primitives: []const scene.Primitive,
+    ) Content {
+        return .{
+            .background = background,
+            .primitives = primitives,
+            .uploads = glyphs.uploads(),
+            .videos = glyphs.videos,
+            .videos_named = glyphs.videos_named,
+        };
     }
 
     /// The GPU has the frame, with its uploads.

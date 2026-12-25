@@ -1,32 +1,29 @@
 // The module diagram of PLAN.md, section 3. `build.zig` creates each module from this table, so an
 // import that is not listed does not compile. `tools/tidy.zig` reads it too.
 //
-// `implemented` says that its directory exists. `phase` is when work on the layer may start. `deterministic` layers may not touch the clock, the
+// `implemented` says that its directory exists. `deterministic` layers may not touch the clock, the
 // file system, threads, the operating system or addresses.
 .{
-    .{ .name = "stdx", .phase = 0, .implemented = true, .deterministic = false, .imports = .{} },
-    .{ .name = "layout", .phase = 2, .implemented = true, .deterministic = true, .imports = .{"stdx"} },
-    .{ .name = "text", .phase = 3, .implemented = true, .deterministic = true, .imports = .{"stdx"} },
-    .{ .name = "scene", .phase = 1, .implemented = true, .deterministic = true, .imports = .{"stdx"} },
+    .{ .name = "stdx", .implemented = true, .deterministic = false, .imports = .{} },
+    .{ .name = "layout", .implemented = true, .deterministic = true, .imports = .{"stdx"} },
+    .{ .name = "text", .implemented = true, .deterministic = true, .imports = .{"stdx"} },
+    .{ .name = "scene", .implemented = true, .deterministic = true, .imports = .{"stdx"} },
     .{
         .name = "core",
-        .phase = 2,
         .implemented = true,
         .deterministic = true,
         .imports = .{ "stdx", "layout", "text", "scene" },
     },
     .{
         .name = "elements",
-        .phase = 2,
         .implemented = true,
         .deterministic = true,
         .imports = .{ "stdx", "layout", "text", "scene", "core" },
     },
-    .{ .name = "platform", .phase = 1, .implemented = true, .deterministic = false, .imports = .{"stdx"} },
-    .{ .name = "gpu", .phase = 1, .implemented = true, .deterministic = false, .imports = .{ "stdx", "scene" } },
+    .{ .name = "platform", .implemented = true, .deterministic = false, .imports = .{"stdx"} },
+    .{ .name = "gpu", .implemented = true, .deterministic = false, .imports = .{ "stdx", "scene" } },
     .{
         .name = "runtime",
-        .phase = 1,
         .implemented = true,
         .deterministic = false,
         .imports = .{

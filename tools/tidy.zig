@@ -11,6 +11,7 @@ const ledger = @import("ledger.zig");
 const registry = @import("registry.zig");
 const source_rules = @import("tidy_source.zig");
 const tree_rules = @import("tidy_tree.zig");
+const upkeep_rules = @import("tidy_upkeep.zig");
 
 pub const Rule = enum {
     // One source file at a time, in `tidy_source.zig`.
@@ -35,6 +36,10 @@ pub const Rule = enum {
     decision_record,
     workflow_pinned,
     nightly_seeds,
+    // How easy it is to change, in `tidy_upkeep.zig`.
+    unused_function,
+    repeated_code,
+    file_length,
 };
 
 pub const File = struct {
@@ -76,6 +81,7 @@ pub fn main(init: std.process.Init) !void {
         try source_rules.check(arena, file, &report);
     }
     try tree_rules.check(arena, files, layers, &report);
+    try upkeep_rules.check(arena, files, &report);
     // The rule looks inside the file, so without this deleting it would pass.
     const has_nightly = for (files) |file| {
         if (std.mem.eql(u8, file.path, tree_rules.nightly)) break true;

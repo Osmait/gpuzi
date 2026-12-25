@@ -6,14 +6,15 @@ const registry = @import("registry.zig");
 const source_rules = @import("tidy_source.zig");
 const tidy = @import("tidy.zig");
 const tree_rules = @import("tidy_tree.zig");
+const upkeep_rules = @import("tidy_upkeep.zig");
 const File = tidy.File;
 const Rule = tidy.Rule;
 
 const Sample = struct { bad: []const File, good: []const File };
 
 const layers = [_]registry.Layer{
-    .{ .name = "core", .phase = 2, .implemented = true, .deterministic = true, .imports = &.{} },
-    .{ .name = "text", .phase = 3, .implemented = false, .deterministic = true, .imports = &.{} },
+    .{ .name = "core", .implemented = true, .deterministic = true, .imports = &.{} },
+    .{ .name = "text", .implemented = false, .deterministic = true, .imports = &.{} },
 };
 
 /// One file in the place where most rules apply: the root of a deterministic layer.
@@ -25,8 +26,9 @@ fn file(comptime path: []const u8, comptime text: [:0]const u8) []const File {
     return &.{.{ .path = path, .text = text }};
 }
 
-fn repeat(comptime text: []const u8, comptime count: u32) []const u8 {
-    comptime var result: []const u8 = "";
+fn repeat(comptime text: []const u8, comptime count: u32) [:0]const u8 {
+    @setEvalBranchQuota(20_000);
+    comptime var result: [:0]const u8 = "";
     inline for (0..count) |_| result = result ++ text;
     return result;
 }
@@ -117,7 +119,33 @@ const samples = std.EnumArray(Rule, Sample).init(.{
         .bad = file(nightly, schedule ++ permissions ++ simulate ++ "\"7\" --seeds 9\n"),
         .good = file(nightly, schedule ++ permissions ++ simulate ++ new_seeds),
     },
+    .unused_function = .{
+        .bad = source("// alone\nfn alone() void {}\n"),
+        .good = source("fn helped() void {}\ntest {\n    helped();\n}\n"),
+    },
+    .repeated_code = .{
+        .bad = twice(upkeep_rules.repeated_tokens / 4 - 1),
+        .good = twice(upkeep_rules.repeated_tokens / 4 - 2),
+    },
+    .file_length = .{
+        .bad = source(repeat("\n", 2_001)),
+        .good = source(repeat("\n", 2_000)),
+    },
 });
+
+/// The same calls, of four tokens each, in two files. Four more around them are also equal.
+fn twice(comptime calls: u32) []const File {
+    @setEvalBranchQuota(20_000);
+    comptime var one: [:0]const u8 = "const a = @import(\"node.zig\");\ncomptime {\n";
+    comptime var other: [:0]const u8 = "var b = 1;\ncomptime {\n";
+    inline for (0..calls) |index| {
+        const call = std.fmt.comptimePrint("work{d}();\n", .{index});
+        one = one ++ call;
+        other = other ++ call;
+    }
+    const last = other ++ "}\n";
+    return source(one ++ "}\n") ++ file("src/core/node.zig", last);
+}
 
 const nightly = tree_rules.nightly;
 const schedule = "on:\n  schedule:\n    - cron: \"17 4 * * *\"\n";
@@ -128,13 +156,26 @@ const new_seeds = "\"${GITHUB_RUN_ID}000000\" --seeds 9 --processes 4\n";
 const decision = "# Title\nStatus: proposed\nCloses: S3\n## Decision\n## Why\n";
 const permissions = "on: push\npermissions:\n  contents: read\n";
 
-fn violations(arena: std.mem.Allocator, files: []const File) !std.EnumArray(Rule, u32) {
+/// The samples of the other rules have functions that nobody calls.
+fn is_of_upkeep(rule: Rule) bool {
+    return switch (rule) {
+        .unused_function, .repeated_code, .file_length => true,
+        else => false,
+    };
+}
+
+fn violations(
+    arena: std.mem.Allocator,
+    rule: Rule,
+    files: []const File,
+) !std.EnumArray(Rule, u32) {
     var report: tidy.Report = .{ .quiet = true };
     for (files) |item| {
         if (!std.mem.endsWith(u8, item.path, ".zig")) continue;
         try source_rules.check(arena, item, &report);
     }
     try tree_rules.check(arena, files, &layers, &report);
+    if (is_of_upkeep(rule)) try upkeep_rules.check(arena, files, &report);
     return report.counts;
 }
 
@@ -144,8 +185,8 @@ test "tidy: every rule rejects its bad sample and accepts its good one" {
     for (std.enums.values(Rule)) |rule| {
         errdefer std.debug.print("rule {t}\n", .{rule});
         const sample = samples.get(rule);
-        const bad = try violations(arena.allocator(), sample.bad);
-        const good = try violations(arena.allocator(), sample.good);
+        const bad = try violations(arena.allocator(), rule, sample.bad);
+        const good = try violations(arena.allocator(), rule, sample.good);
         for (std.enums.values(Rule)) |other| {
             try std.testing.expectEqual(0, good.get(other));
             try std.testing.expectEqual(other == rule, bad.get(other) > 0);
@@ -203,7 +244,7 @@ test "tidy: other ways to break a rule" {
     };
     for (cases) |case| {
         errdefer std.debug.print("rule {t}: {s}\n", .{ case.rule, case.files[0].text });
-        const found = try violations(arena.allocator(), case.files);
+        const found = try violations(arena.allocator(), case.rule, case.files);
         try std.testing.expect(found.get(case.rule) > 0);
     }
 }

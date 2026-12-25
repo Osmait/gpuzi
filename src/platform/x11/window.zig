@@ -17,7 +17,6 @@ const Patience = @import("../sources.zig").Patience;
 const Places = @import("places.zig").Places;
 const PollList = @import("../poll_list.zig").PollList;
 const PopupBox = @import("../popups.zig").Box;
-const PopupShown = @import("../popups.zig").Shown;
 const PopupState = @import("../popups.zig").State(*anyopaque);
 const Screens = @import("screens.zig").Screens;
 const Server = @import("server.zig").Server;
@@ -25,9 +24,7 @@ const Size = stdx.Size;
 const Surface = @import("surface.zig").Surface;
 const SurfaceOptions = @import("surface.zig").Options;
 const Surroundings = @import("../surroundings.zig").Surroundings;
-const WaylandWindow = @import("../wayland.zig").WaylandWindow;
 const WindowIndex = stdx.WindowIndex;
-const Writing = @import("../writing.zig").Writing;
 const X11Clipboard = @import("clipboard.zig").X11Clipboard;
 const X11Keyboard = @import("keyboard.zig").X11Keyboard;
 const X11Pointer = @import("pointer.zig").X11Pointer;
@@ -36,6 +33,7 @@ const known = @import("server.zig").known;
 const now_ns = @import("../clock.zig").now_ns;
 const require_size = @import("../event.zig").require_size;
 const windows_max = @import("../event.zig").windows_max;
+const window_options = @import("../window_options.zig");
 const assert = stdx.assert;
 
 /// A desktop shows a window at once. After this long the app goes on with the size that it wanted.
@@ -63,15 +61,15 @@ pub const X11Window = struct {
     /// What this desktop does. It may start after the app.
     desktop: struct { is_there: bool = false, tells_frame: bool = false } = .{},
 
-    pub const Options = WaylandWindow.Options;
-    pub const WindowOptions = WaylandWindow.WindowOptions;
+    pub const Options = window_options.Options;
+    pub const WindowOptions = window_options.WindowOptions;
     pub const Libraries = struct {
         server: Library,
         /// Without it no key is heard, which only a test wants.
         keyboard: ?KeyboardLibrary = null,
         cursors: ?CursorLibrary = null,
     };
-    pub const Handles = WaylandWindow.Surface;
+    pub const Handles = window_options.Handles;
 
     /// In place, because its parts point to each other. `queue` must outlive it.
     pub fn init(window: *X11Window, queue: *EventQueue, options: Options) !void {

@@ -93,15 +93,7 @@ pub const Renderer = struct {
 
     pub const Options = struct { primitives_max: u32, glyphs: Glyphs.Limits };
 
-    /// What a frame shows, from back to front, and the new glyphs that it needs for that.
-    pub const Content = struct {
-        background: scene.Color,
-        primitives: []const scene.Primitive,
-        uploads: []const Upload,
-        videos: ?*const Videos = null,
-        /// The ones that this frame names, and the popups that are drawn after it.
-        videos_named: VideoSet = .empty,
-    };
+    pub const Content = Glyphs.Content;
 
     pub const Error = Device.Error || error{DeviceLost};
 
