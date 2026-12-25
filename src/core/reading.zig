@@ -51,6 +51,8 @@ pub const Reading = struct {
     /// Of the builder, when this was described. Whoever describes after it takes its memory.
     clear_count: u64,
 
+    pub const RowRanges = Texts.RowRanges;
+
     /// What it takes to have the same one again, while nobody described anything after it.
     pub const Known = struct { is_whole: bool, clear_count: u64 };
 
@@ -413,6 +415,12 @@ pub const Reading = struct {
     pub fn row_at(reading: *const Reading, named: Thing, offset: u32) Texts.Range {
         const place = reading.text_place(named);
         return reading.frame.tree.texts.row_at(place.slot, place.box, offset);
+    }
+
+    /// All of them from the first one, for who counts them.
+    pub fn rows(reading: *const Reading, named: Thing) RowRanges {
+        const place = reading.text_place(named);
+        return reading.frame.tree.texts.row_ranges(place.slot, place.box);
     }
 
     /// Where a caret before this byte of a field would be, in the window.

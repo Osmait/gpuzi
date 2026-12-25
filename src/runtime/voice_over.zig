@@ -890,29 +890,25 @@ fn string_for_range(object: Id, _: Selector, range: Range) callconv(.c) Id {
 
 /// The rows of a field, from the first one.
 const Rows = struct {
-    reading: *const core.Reading,
-    thing: core.Thing,
+    seen: core.Reading.RowRanges,
     size: u32,
-    at: u32 = 0,
+    /// What is past the rows that are seen, in a text that is cut, is in the last one.
+    last: field_text.Range = .{ .start = 0, .end = 0 },
     is_over: bool = false,
 
     fn next(lines: *Rows) ?field_text.Range {
         if (lines.is_over) return null;
         // An empty field shows a hint, and that is not written in it.
-        const row: field_text.Range = if (lines.size == 0) .{ .start = 0, .end = 0 } else found: {
-            const seen = lines.reading.row_at(lines.thing, lines.at);
-            break :found .{ .start = seen.start, .end = seen.end };
-        };
-        lines.is_over = row.end <= lines.at or row.end >= lines.size;
-        lines.at = row.end;
-        return .{ .start = row.start, .end = @min(row.end, lines.size) };
+        const row = if (lines.size == 0) null else lines.seen.next();
+        lines.is_over = if (row) |some| some.end >= lines.size else true;
+        if (row) |some| lines.last = .{ .start = some.start, .end = @min(some.end, lines.size) };
+        return lines.last;
     }
 };
 
 fn rows_of(of: *const Of, written: *const core.Written) Rows {
     return .{
-        .reading = &of.seen.reading,
-        .thing = of.thing,
+        .seen = of.seen.reading.rows(of.thing),
         .size = @intCast(written.bytes.len),
     };
 }

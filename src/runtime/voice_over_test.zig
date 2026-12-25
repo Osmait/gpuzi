@@ -292,82 +292,195 @@ const Cells = struct {
     }
 };
 
-/// Two windows with more things than there was room for in all of them.
-const Wide = struct {
-    ui: Ui,
-    app: HeadlessApp,
-    letters: core.PlainText = .{},
-    over: VoiceOver,
-    view: Id,
+/// Windows with one of these pages in each.
+fn Shown(comptime Page: type, comptime windows: u8) type {
+    return struct {
+        const Self = @This();
 
-    const windows = 2;
-    const nodes = 2_048;
+        ui: Ui,
+        app: HeadlessApp,
+        letters: core.PlainText = .{},
+        over: VoiceOver,
+        view: Id,
 
-    fn init(wide: *Wide) !void {
-        const allocator = std.testing.allocator;
-        wide.* = .{
-            .ui = undefined,
-            .app = undefined,
-            .over = try .init(allocator, .{ .windows = windows, .nodes = nodes }),
-            .view = objc.new("NSObject"),
-        };
-        errdefer objc.release(wide.view);
-        errdefer wide.over.deinit(allocator);
-        wide.ui = try .init(allocator, .{
-            .entities = &.{.of(Cells, windows)},
-            .limits = .{ .nodes = nodes, .text_size = 4_096, .glyphs = 32_768, .keys = 4 },
-            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
-            .windows = windows,
-        });
-        errdefer wide.ui.deinit(allocator);
-        const size: platform.Size = .{ .width = 400, .height = 700 };
-        wide.app = try .init(allocator, .{ .size = size, .other_size = size, .windows = windows });
-        errdefer wide.app.deinit(allocator);
-        for (0..windows) |window| {
-            wide.ui.frame_of(.of(window)).text_maker = wide.letters.maker();
-            wide.ui.show_in(.of(window), try wide.ui.store.create(Cells, .{}));
+        const nodes = 2_048;
+
+        fn init(shown: *Self, page: Page) !void {
+            const allocator = std.testing.allocator;
+            shown.* = .{
+                .ui = undefined,
+                .app = undefined,
+                .over = try .init(allocator, .{ .windows = windows, .nodes = nodes }),
+                .view = objc.new("NSObject"),
+            };
+            errdefer objc.release(shown.view);
+            errdefer shown.over.deinit(allocator);
+            const ui = &shown.ui;
+            ui.* = try .init(allocator, .{
+                .entities = &.{.of(Page, windows)},
+                .limits = .{ .nodes = nodes, .text_size = 4_096, .glyphs = 32_768, .keys = 4 },
+                .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+                .windows = windows,
+            });
+            errdefer ui.deinit(allocator);
+            const size: platform.Size = .{ .width = 400, .height = 700 };
+            const app = &shown.app;
+            app.* = try .init(allocator, .{ .size = size, .other_size = size, .windows = windows });
+            errdefer app.deinit(allocator);
+            for (0..windows) |window| {
+                ui.frame_of(.of(window)).text_maker = shown.letters.maker();
+                ui.show_in(.of(window), try ui.store.create(Page, page));
+            }
+            try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 } });
+            shown.over.start(.{ .context = shown, .see = &see, .desktop = shown, .ask = &ask });
         }
-        try wide.app.run(wide.ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 } });
-        wide.over.start(.{ .context = wide, .see = &see, .desktop = wide, .ask = &ask });
-    }
 
-    fn deinit(wide: *Wide) void {
-        const allocator = std.testing.allocator;
-        wide.over.deinit(allocator);
-        objc.release(wide.view);
-        wide.app.deinit(allocator);
-        wide.ui.deinit(allocator);
-    }
+        fn deinit(shown: *Self) void {
+            const allocator = std.testing.allocator;
+            shown.over.deinit(allocator);
+            objc.release(shown.view);
+            shown.app.deinit(allocator);
+            shown.ui.deinit(allocator);
+        }
 
-    fn see(context: *anyopaque, window: stdx.WindowIndex) ?Seen {
-        const wide: *Wide = @ptrCast(@alignCast(context));
-        if (window.index() >= windows) return null;
-        return .{ .reading = wide.ui.read(window) orelse return null, .title = "Cells" };
-    }
+        fn inside(shown: *Self, window: stdx.WindowIndex) Id {
+            const hearing = shown.over.hearing();
+            return hearing.children(hearing.context, window, shown.view);
+        }
 
-    fn ask(_: *anyopaque, _: platform.Asked) void {}
-};
+        fn see(context: *anyopaque, window: stdx.WindowIndex) ?Seen {
+            const shown: *Self = @ptrCast(@alignCast(context));
+            if (window.index() >= windows) return null;
+            return .{ .reading = shown.ui.read(window) orelse return null, .title = "Page" };
+        }
+
+        fn ask(_: *anyopaque, _: platform.Asked) void {}
+    };
+}
 
 test "voice over: every child of a window with a lot in it says something" {
     const pool: objc.Pool = .start();
     defer pool.end();
-    var wide: Wide = undefined;
-    try wide.init();
-    defer wide.deinit();
-    const hearing = wide.over.hearing();
-    var lists: [Wide.windows]Id = undefined;
+    const windows = 2;
+    var shown: Shown(Cells, windows) = undefined;
+    try shown.init(.{});
+    defer shown.deinit();
+    var lists: [windows]Id = undefined;
     for (&lists, 0..) |*list, window| {
-        list.* = hearing.children(hearing.context, .of(window), wide.view);
+        list.* = shown.inside(.of(window));
         try expect_equal(Cells.rows * Cells.columns, send(usize, list.*, "count", .{}));
     }
     // Also those of the first window, after the second one was asked.
     for (lists, 0..) |list, window| {
-        const again = hearing.children(hearing.context, .of(window), wide.view);
+        const again = shown.inside(.of(window));
         for (0..send(usize, list, "count", .{})) |index| {
             const child = send(Id, list, "objectAtIndex:", .{index});
             try expect_text("x", text_in(child, "accessibilityValue"));
             try expect_equal(child, send(Id, again, "objectAtIndex:", .{index}));
         }
+    }
+}
+
+/// A field of 20 letters in each row.
+const Note = struct {
+    state: struct {} = .{},
+    data: struct { bytes: []const u8 },
+
+    /// The bytes are of the test.
+    pub fn deinit(note: *Note) void {
+        note.* = undefined;
+    }
+
+    pub fn describe(note: *const Note, _: *const core.Context(Note), builder: *core.Builder) !void {
+        const bytes = note.data.bytes;
+        const is_empty = bytes.len == 0;
+        try builder.open(.{ .style = .{ .align_items = .start } });
+        try builder.leaf(.{
+            .key = 1,
+            .style = .{ .width = .{ .points = 100 } },
+            .text = .{
+                .bytes = if (is_empty) "Write" else bytes,
+                .style = Cells.text.style,
+                .marks = &.{ .caret = .{
+                    .offset = @intCast(bytes.len),
+                    .color = .{ .red = 0, .green = 0, .blue = 0 },
+                } },
+            },
+        });
+        try builder.say(.{ .role = .text_area, .states = .{ .is_empty = is_empty } });
+        builder.close();
+    }
+};
+
+fn repeated(comptime words: []const u8, comptime times: usize) []const u8 {
+    var all: []const u8 = "";
+    for (0..times) |_| all = all ++ words;
+    return all;
+}
+
+/// The rows of a field as they were told when each one was looked for from the first.
+const RowsAsked = struct {
+    rows: [128]Row = undefined,
+    count: u32 = 0,
+
+    const Row = struct { start: u32, end: u32 };
+
+    fn init(reading: *const core.Reading, field: core.Thing, size: u32) RowsAsked {
+        var asked: RowsAsked = .{};
+        var at: u32 = 0;
+        while (true) {
+            const row = reading.row_at(field, at);
+            const is_empty = size == 0;
+            asked.rows[asked.count] = .{
+                .start = if (is_empty) 0 else row.start,
+                .end = if (is_empty) 0 else @min(row.end, size),
+            };
+            asked.count += 1;
+            if (is_empty or row.end <= at or row.end >= size) return asked;
+            at = row.end;
+        }
+    }
+
+    fn line_of(asked: *const RowsAsked, offset: u32) isize {
+        for (asked.rows[0..asked.count], 0..) |row, number| {
+            if (offset < row.end) return @intCast(number);
+        }
+        return asked.count - 1;
+    }
+};
+
+test "voice over: the rows of a field are gone through once, and are the ones of before" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const paragraph = comptime repeated("some words of a note ", 48);
+    for ([_][]const u8{ "", "a", "ab\n", "a\n\nbc\n\n", paragraph, paragraph ++ "\n" }) |bytes| {
+        var shown: Shown(Note, 1) = undefined;
+        try shown.init(.{ .data = .{ .bytes = bytes } });
+        defer shown.deinit();
+        const field = send(Id, shown.inside(.main), "objectAtIndex:", .{@as(usize, 0)});
+        const reading = shown.ui.read(.main).?;
+        var children = reading.children(reading.window());
+        const size: u32 = @intCast(bytes.len);
+        const asked: RowsAsked = .init(&reading, children.next().?, size);
+        try expect(bytes.len < 900 or asked.count > 40);
+        const walked = &shown.ui.frame_of(.main).tree.texts.rows_walked;
+        for (0..size + 1) |offset| {
+            const before = walked.*;
+            const line = send(isize, field, "accessibilityLineForIndex:", .{offset});
+            try expect_equal(asked.line_of(@intCast(offset)), line);
+            try expect(walked.* - before <= asked.count);
+        }
+        const last = send(isize, field, "accessibilityInsertionPointLineNumber", .{});
+        try expect_equal(asked.line_of(size), last);
+        for (asked.rows[0..asked.count], 0..) |row, number| {
+            const before = walked.*;
+            const range = send(Range, field, "accessibilityRangeForLine:", .{number});
+            try expect_equal(Range{ .location = row.start, .length = row.end - row.start }, range);
+            try expect(walked.* - before <= asked.count);
+        }
+        const none: Range = .{ .location = 0, .length = 0 };
+        const after = send(Range, field, "accessibilityRangeForLine:", .{asked.count});
+        try expect_equal(none, after);
     }
 }
 
