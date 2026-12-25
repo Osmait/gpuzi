@@ -187,6 +187,7 @@ gpuzi.WindowAsked: struct
   title_bar: TitleBarBy
   size_min: Size
   takes_input: bool
+  background: ?Color
   backdrop: ?Backdrop
   display: ?u8
   linux: WindowAsked.Linux
