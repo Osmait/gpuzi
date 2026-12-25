@@ -90,6 +90,8 @@ pub const Ui = struct {
     aimed_window: WindowIndex = .main,
     /// That window closed, and who is aimed at has to hear that nothing is over it.
     is_aim_lost: bool = false,
+    /// From where somebody asked for what was copied. The answer comes later.
+    pasted_in: WindowIndex = .main,
     /// The windows that closed since the pointer was in them. Nobody says that it left those.
     lost_pointers: std.StaticBitSet(windows_max) = .empty,
     /// The one on the screen, and what it is doing.
@@ -344,6 +346,7 @@ pub const Ui = struct {
         ui.window_at(window).close();
         ui.lost_pointers.set(window.index());
         if (ui.aimed != null and ui.aimed_window == window) ui.is_aim_lost = true;
+        if (ui.pasted_in == window) ui.pasted_in = .main;
         ui.desktop.forget_window(window);
         if (ui.inspector) |inspector| inspector.forget_window(window, &ui.store);
         if (ui.sources.desktop) |*desktop| desktop.forget(window);
@@ -1129,6 +1132,7 @@ pub const Ui = struct {
 
     fn ask(context: *anyopaque, kind: core.PasteKind) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.pasted_in = ui.at;
         // If another answer is on its way, it is the one that will be pasted.
         _ = switch (kind) {
             .text => ui.clipboard.?.read(.clipboard),
@@ -1234,6 +1238,7 @@ pub const Ui = struct {
             .too_long => .too_long,
             .too_slow, .failed => .failed,
         };
+        ui.turn_to(answering.still_open(ui, ui.pasted_in));
         ui.store.paste(kind, said, switch (answer.result) {
             .text, .picture => |bytes| bytes,
             else => "",
@@ -1272,11 +1277,12 @@ pub const Ui = struct {
             if (target) |new| std.meta.eql(old.id, new.id) and old.kind == new.kind else false
         else
             target == null;
+        const window_before = ui.aimed_window;
         ui.aimed = target;
         ui.aimed_window = ui.at;
         if (is_same) return;
         if (before) |old| if (old.told(false)) |handler| {
-            _ = ui.store.dispatch(handler);
+            answering.run_in(ui, window_before, handler, "");
         };
         if (target) |new| if (new.told(true)) |handler| {
             _ = ui.store.dispatch(handler);
@@ -1291,7 +1297,7 @@ pub const Ui = struct {
         ui.is_aim_lost = false;
         const old = ui.aimed orelse return;
         ui.aimed = null;
-        if (old.told(false)) |handler| _ = ui.store.dispatch(handler);
+        if (old.told(false)) |handler| answering.run_in(ui, .main, handler, "");
     }
 
     fn hear(context: *anyopaque, window: WindowIndex, outcome: loop_zig.Outcome) Reaction {
@@ -1337,7 +1343,7 @@ pub const Ui = struct {
             stdx.log.warn(format, .{name});
         }
         if (ui.inspector) |inspector| inspector.remember(&ui.store);
-        for (ui.windows) |*some| ui.tell_hover(&some.frame);
+        for (0..ui.windows.len) |window| ui.tell_hover(.of(window));
         if (ui.desktop.shortcuts_shown != ui.store.shortcuts_change) ui.desktop.show_menus(ui);
         if (ui.store.take_row_move()) |wish| ui.move_rows(wish);
         // The rest may be about something in a window that opens now.
@@ -1385,16 +1391,18 @@ pub const Ui = struct {
         for (ui.windows) |*some| {
             if (!some.is_unheard) continue;
             some.is_unheard = false;
-            _ = ui.store.dispatch(some.on_closed orelse continue);
+            // It is not there any more, so who hears it is in the first one.
+            answering.run_in(ui, .main, some.on_closed orelse continue, "");
         }
     }
 
-    fn tell_hover(ui: *Ui, frame: *core.Frame) void {
+    fn tell_hover(ui: *Ui, window: WindowIndex) void {
+        const frame = ui.frame_of(window);
         const news = frame.take_hover_news();
-        if (news.gone) |handler| _ = ui.store.dispatch(handler);
-        if (news.come) |handler| _ = ui.store.dispatch(handler);
+        if (news.gone) |handler| answering.run_in(ui, window, handler, "");
+        if (news.come) |handler| answering.run_in(ui, window, handler, "");
         const insides = frame.take_inside_news();
-        for (insides.items()) |handler| _ = ui.store.dispatch(handler);
+        for (insides.items()) |handler| answering.run_in(ui, window, handler, "");
     }
 
     /// Keys may come faster than frames. Then what the app has now is laid out first, in a frame
@@ -1407,7 +1415,7 @@ pub const Ui = struct {
             // Not even now: it shows something else, such as what an input method composes.
             break :laid_out frame.move_rows(wish) catch null;
         };
-        if (handler) |found| _ = ui.store.dispatch(found);
+        if (handler) |found| answering.run_in(ui, window, found, "");
     }
 
     /// Lays out what the app has now, in a frame that nobody sees. False when it is refused.
@@ -1442,6 +1450,9 @@ pub const Ui = struct {
         // Nobody waits less because somebody looked at the past.
         if (is_stopped_now) ui.store.timers.move_to(time_ns);
         var has_run = false;
+        // A timer, as what comes from a channel, is of no window. What it asks of "the window" is
+        // for the one where the person writes.
+        ui.turn_to(answering.window_of_keys(ui));
         while (!is_stopped_now) switch (ui.store.pass_time_until_asked(time_ns)) {
             .nothing => break,
             .ran => {
@@ -1486,6 +1497,7 @@ pub const Ui = struct {
         };
         if (ui.is_stopped()) return .same;
         const listener = ui.listeners[message.channel.index()] orelse return .same;
+        ui.turn_to(answering.window_of_keys(ui));
         // What cannot run is counted there.
         _ = ui.store.dispatch_told(listener.with(message.what), message.bytes);
         return ui.look();
@@ -1495,6 +1507,7 @@ pub const Ui = struct {
         const ui: *Ui = @ptrCast(@alignCast(context));
         if (ui.is_stopped()) return .same;
         const listener = ui.time_listener orelse return .same;
+        ui.turn_to(answering.window_of_keys(ui));
         _ = ui.store.dispatch(listener.with(seconds));
         return ui.look();
     }
