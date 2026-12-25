@@ -3,6 +3,7 @@
 pub const Button = @import("controls.zig").Button;
 pub const CheckBox = @import("controls.zig").CheckBox;
 pub const ControlAction = @import("controls.zig").ControlAction;
+pub const Dialog = @import("dialog.zig").Dialog;
 pub const Editor = @import("editor.zig").Editor;
 pub const Line = @import("line.zig").Line;
 pub const ContextMenu = @import("menus.zig").ContextMenu;
@@ -43,6 +44,7 @@ const usual_keys = if (@import("builtin").os.tag.isDarwin()) mac_keys else struc
 
 test {
     _ = @import("controls.zig");
+    _ = @import("dialog.zig");
     _ = @import("editor.zig");
     _ = @import("line.zig");
     _ = @import("mac_keys.zig");

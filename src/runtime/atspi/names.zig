@@ -162,6 +162,7 @@ pub fn states_of(access: *const core.Access, is_attended: bool) States {
     states.set(.visible, true);
     states.set(.showing, is.is_seen);
     states.set(.transient, true);
+    states.set(.modal, is.is_modal);
     states.set(.focusable, is.takes_focus or is_attended);
     states.set(.focused, is_attended);
     states.set(.checked, is.is_checked);

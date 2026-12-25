@@ -24,6 +24,8 @@ pub const ControlAction = enum {
     close,
 
     pub const all = std.enums.values(ControlAction);
+    /// Of a control that is not open, so that what is around it hears `close`, such as a dialog.
+    const moving = all[0..@backingInt(ControlAction.close)];
 };
 
 pub const shortcuts = core.shortcuts(ControlAction, .{
@@ -288,7 +290,7 @@ pub const RadioGroup = struct {
             .style = .{ .gap = theme.gap, .align_items = .start },
             .keys = if (enabled) &.{
                 .takes_focus = true,
-                .answers = context.answers(ControlAction, ControlAction.all, .act),
+                .answers = context.answers(ControlAction, ControlAction.moving, .act),
             } else null,
         });
         try builder.say(.{ .role = .radio_group, .states = .{ .is_disabled = !enabled } });
@@ -549,7 +551,10 @@ pub const Select = struct {
             .on_click = if (enabled) context.on(.toggle) else null,
             .keys = if (enabled) &.{
                 .takes_focus = true,
-                .answers = context.answers(ControlAction, ControlAction.all, .act),
+                .answers = if (select.state.list != null)
+                    context.answers(ControlAction, ControlAction.all, .act)
+                else
+                    context.answers(ControlAction, ControlAction.moving, .act),
             } else null,
         });
         try builder.say(.{
@@ -579,20 +584,28 @@ pub const Select = struct {
             .color = theme.text_of(enabled).color,
         }).add(builder);
         builder.close();
-        if (select.state.list) |list| {
-            const padding = theme.padding;
-            const tall = padding.top + padding.bottom + theme.text.size * theme.text.line_height;
-            try builder.leaf(.{
-                .view = list.view(),
-                .floats = true,
-                .on_click = context.on(.dismiss),
-                .style = .{
-                    .position = .absolute,
-                    .inset = .{ .left = .{ .points = 0 }, .top = .{ .points = tall } },
-                },
-            });
-        }
+        if (select.state.list) |list| try select.describe_list(context, builder, list);
         builder.close();
+    }
+
+    fn describe_list(
+        select: *const Select,
+        context: *const Context,
+        builder: *core.Builder,
+        list: core.Entity(SelectList),
+    ) !void {
+        const theme = &select.data.theme;
+        const padding = theme.padding;
+        const tall = padding.top + padding.bottom + theme.text.size * theme.text.line_height;
+        try builder.leaf(.{
+            .view = list.view(),
+            .floats = true,
+            .on_click = context.on(.dismiss),
+            .style = .{
+                .position = .absolute,
+                .inset = .{ .left = .{ .points = 0 }, .top = .{ .points = tall } },
+            },
+        });
     }
 };
 
@@ -810,7 +823,7 @@ pub const Slider = struct {
             .pointer = if (state.is_enabled) .pointer else .default,
             .keys = if (state.is_enabled) &.{
                 .takes_focus = true,
-                .answers = context.answers(ControlAction, ControlAction.all, .act),
+                .answers = context.answers(ControlAction, ControlAction.moving, .act),
                 .on_drag = context.on(.dragged),
             } else null,
         });

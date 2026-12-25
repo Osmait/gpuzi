@@ -1,14 +1,15 @@
 # Controls, keyboard and menus
 
 The programs of this page are [form.zig](../../examples/guide/form.zig),
-[menus.zig](../../examples/guide/menus.zig) and [stage.zig](../../examples/guide/stage.zig).
+[menus.zig](../../examples/guide/menus.zig), [dialog.zig](../../examples/guide/dialog.zig) and
+[stage.zig](../../examples/guide/stage.zig).
 
 ## The controls that there are
 
 `Button`, `CheckBox`, `Switch`, `RadioGroup`, `Slider`, `Select`, `TextField`, `TextArea`, `MenuButton`,
-`ContextMenu`, `Tooltip` and `TitleBar`. Each one is an entity with its own view, so you create it, keep its
-`Entity` and show it with `.view`. `ProgressBar` and `Line` are not entities: `(gpuzi.ProgressBar{ .done = 0.5
-}).add(builder)` puts one where you are.
+`ContextMenu`, `Tooltip`, `Dialog` and `TitleBar`. Each one is an entity with its own view, so you create it,
+keep its `Entity` and show it with `.view`. `ProgressBar` and `Line` are not entities: `(gpuzi.ProgressBar{ .done
+= 0.5 }).add(builder)` puts one where you are.
 
 Each type goes in the list of entities. Some of them open something that is an entity too, and it has to be
 in the list as well:
@@ -442,9 +443,55 @@ pub fn dismiss(page: *Page, context: *Context) void {
 }
 ```
 
-There is no dialog that stops the rest of the window. A second window is another way:
-[windows.zig](../../examples/windows.zig) opens one with `context.open_window(.of(1), …)`. A `gpuzi.WindowIndex`
-says which one it is, and `.main` is the first.
+## A dialog
+
+A `Dialog` is a question or a small form that has to be answered before anything else in the window. It shows a
+view of yours under a title, and you create it to open it:
+
+<!-- from examples/guide/dialog.zig -->
+```zig
+pub fn ask(page: *Page, context: *Context) void {
+    if (page.state.dialog != null) return;
+    // The list has room for one, and there is none now.
+    page.state.dialog = context.create(gpuzi.Dialog, .{
+        .state = .{ .on_close = context.on(.close) },
+        .data = .{ .title = "Delete it?", .content = page.state.question.view() },
+    }) catch unreachable;
+    context.notify();
+}
+
+/// Escape, or the button that says no.
+pub fn close(page: *Page, context: *Context) void {
+    const dialog = page.state.dialog orelse return;
+    page.state.dialog = null;
+    _ = context.destroy(dialog);
+    context.notify();
+}
+```
+
+It goes last in the view of the window, in an element that covers all of it:
+
+<!-- from examples/guide/dialog.zig -->
+```zig
+if (page.state.dialog) |dialog| try builder.leaf(.{
+    .view = dialog.view(),
+    .style = gpuzi.Dialog.over,
+});
+```
+
+While it is there the pointer, the wheel, the keys and the shortcuts do nothing in the rest of the window, not
+even the ones of the whole app, such as the one that quits. Tab goes around inside, and a screen reader does not
+come to what is behind. The first control inside has the focus when it opens, or the one that you ask for with
+`context.ask_focus_of`. When it closes, the focus goes back to where it was.
+
+`on_close` hears escape, and with `.closes_outside = true` a click out of the dialog too. Closing it is up to you:
+without `on_close` it stays until something inside closes it. A `Select`, a menu or a tooltip works inside, and
+one dialog may open over another, up to four.
+
+For one of your own, `Keys.is_modal` is what does this, in any element with a key.
+
+A second window is another way: [windows.zig](../../examples/windows.zig) opens one with
+`context.open_window(.of(1), …)`. A `gpuzi.WindowIndex` says which one it is, and `.main` is the first.
 
 A window closes when the person says so, and the first one ends the app. An app with something that is not
 saved hears it first with `ui.hear_close(.main, view.on(.decide))`. Then the window stays, and the app may ask,

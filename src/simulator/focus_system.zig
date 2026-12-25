@@ -23,6 +23,7 @@ const Part = struct {
     groups_tabs: bool,
     tab_index: i16,
     writes: bool,
+    is_modal: bool,
     /// One bit for each action.
     answers: u8,
 };
@@ -73,9 +74,48 @@ const Picture = struct {
 
     fn find(picture: *const Picture, id: Id) ?u32 {
         for (picture.slice(), 0..) |shown, index| {
+            if (picture.is_behind(@intCast(index))) continue;
             if (shown.part.takes_focus and std.meta.eql(shown.id, id)) return @intCast(index);
         }
         return null;
+    }
+
+    /// The last one is over the others.
+    fn modal(picture: *const Picture) ?u32 {
+        var found: ?u32 = null;
+        for (picture.slice(), 0..) |*shown, index| if (shown.part.is_modal) {
+            found = @intCast(index);
+        };
+        return found;
+    }
+
+    fn is_behind(picture: *const Picture, index: u32) bool {
+        const over = picture.modal() orelse return false;
+        const shown = &picture.list[index];
+        const is_inside = std.mem.findScalar(u32, shown.path[0..shown.path_count], over) != null;
+        return index != over and !is_inside;
+    }
+
+    /// The one that is fewest places away in that direction, going around the end.
+    fn next_to(picture: *const Picture, start: ?u32, is_forward: bool) ?u32 {
+        var best: ?u32 = null;
+        var best_distance: u32 = std.math.maxInt(u32);
+        for (picture.slice(), 0..) |shown, position| {
+            const index: u32 = @intCast(position);
+            if (!shown.part.takes_focus or shown.part.skips_tab) continue;
+            if (picture.is_behind(index)) continue;
+            const from = if (start) |one|
+                picture.turn_of(one)
+            else if (is_forward) picture.count - 1 else 0;
+            const turn = picture.turn_of(index);
+            const ahead = if (is_forward) turn + 2 * picture.count - from else from +
+                2 * picture.count - turn;
+            const distance = (ahead - 1) % picture.count;
+            if (distance >= best_distance) continue;
+            best_distance = distance;
+            best = index;
+        }
+        return best;
     }
 
     /// How many go before it with Tab.
@@ -130,7 +170,12 @@ const Focused = struct {
 pub const FocusSystem = struct {
     pub const name = "focus";
     /// What a passing run proves. Each one has a fault in `tests/faults.zon` that breaks it.
-    pub const checks = [_][]const u8{ "valid", "follows_its_element", "keys_go_outwards" };
+    pub const checks = [_][]const u8{
+        "valid",
+        "follows_its_element",
+        "keys_go_outwards",
+        "stays_in_what_is_modal",
+    };
     pub const Event = union(enum) {
         insert: struct { view: u32, at: u32, value: u32 },
         remove: struct { view: u32, at: u32 },
@@ -162,6 +207,10 @@ pub const FocusSystem = struct {
         answered_outside,
         answered_by_nobody,
         presented_late,
+        kept_inside,
+        one_over_another,
+        went_back,
+        pressed_behind,
     };
 
     frame: core.Frame,
@@ -174,6 +223,9 @@ pub const FocusSystem = struct {
     shown: ?u64 = null,
     focused: ?Focused = null,
     wanted: ?struct { id: Id, after: u64 } = null,
+    /// Who had the focus before each one that is modal, the last one over the others.
+    modals: [core.modals_max]struct { id: Id, before: ?Id } = undefined,
+    modals_count: u32 = 0,
     situations: *std.EnumArray(Situation, u64),
 
     pub fn random_options(prng: *stdx.Prng) Options {
@@ -226,6 +278,7 @@ pub const FocusSystem = struct {
             .key = system.key_last,
             .takes_focus = prng.chance(55),
             .writes = prng.chance(50),
+            .is_modal = prng.chance(8),
             .answers = @truncate(prng.next() & prng.next()),
             .skips_tab = prng.chance(15),
             .groups_tabs = prng.chance(25),
@@ -361,6 +414,7 @@ pub const FocusSystem = struct {
             .skips_tab = part.skips_tab,
             .groups_tabs = part.groups_tabs,
             .tab_index = part.tab_index,
+            .is_modal = part.is_modal,
             .on_text = if (part.writes) .{
                 .function = handler_of(view, part, 1).function,
                 .entity = handle_of(view),
@@ -428,35 +482,70 @@ pub const FocusSystem = struct {
 
     /// After the window changed, from the rules.
     fn settle(system: *FocusSystem, picture: *const Picture, number: u64) !void {
+        const returns_to = system.settle_modals(picture);
+        system.settle_wanted(picture, number);
+        if (system.wanted != null or system.focused != null) return system.check();
+        const back = if (returns_to) |id| picture.find(id) else null;
+        if (back) |index| {
+            system.note(.went_back);
+            system.give(picture, index);
+        } else if (picture.modal() != null) {
+            if (picture.next_to(null, true)) |index| system.give(picture, index);
+        }
+        return system.check();
+    }
+
+    /// Who had the focus before those that are gone.
+    fn settle_modals(system: *FocusSystem, picture: *const Picture) ?Id {
+        var returns_to: ?Id = null;
+        while (system.modals_count > 0) : (system.modals_count -= 1) {
+            const last = system.modals[system.modals_count - 1];
+            const is_there = for (picture.slice()) |*shown| {
+                if (shown.part.is_modal and std.meta.eql(shown.id, last.id)) break true;
+            } else false;
+            if (is_there) break;
+            returns_to = last.before;
+        }
+        const over = picture.modal() orelse return returns_to;
+        const id = picture.list[over].id;
+        for (system.modals[0..system.modals_count]) |known| {
+            if (std.meta.eql(known.id, id)) return returns_to;
+        }
+        if (system.modals_count == system.modals.len) return returns_to;
+        if (system.modals_count > 0) system.note(.one_over_another);
+        const now = if (system.focused) |focused| focused.id else null;
+        system.modals[system.modals_count] = .{ .id = id, .before = returns_to orelse now };
+        system.modals_count += 1;
+        return null;
+    }
+
+    fn settle_wanted(system: *FocusSystem, picture: *const Picture, number: u64) void {
         if (system.wanted) |wanted| {
             const found = picture.find(wanted.id);
             if (found) |index| system.give(picture, index);
             if (found == null and number > wanted.after) system.note(.asked_for_nobody);
             if (found != null or number > wanted.after) system.wanted = null;
-            if (found != null) return system.check();
+            if (found != null) return;
         }
-        const before = system.focused orelse return system.check();
+        const before = system.focused orelse return;
         if (picture.find(before.id)) |index| {
             system.note(.followed);
-            system.give(picture, index);
-            return system.check();
+            return system.give(picture, index);
         }
         for (before.around[0..before.around_count]) |id| {
             const index = picture.find(id) orelse continue;
             system.note(.went_to_one_around);
-            system.give(picture, index);
-            return system.check();
+            return system.give(picture, index);
         }
         system.note(.nobody_left);
         system.focused = null;
-        return system.check();
     }
 
     fn give(system: *FocusSystem, picture: *const Picture, index: u32) void {
         const shown = &picture.list[index];
         var focused: Focused = .{ .id = shown.id };
         for (shown.path[0..shown.path_count]) |around| {
-            if (!picture.list[around].part.takes_focus) continue;
+            if (!picture.list[around].part.takes_focus or picture.is_behind(around)) continue;
             focused.around[focused.around_count] = picture.list[around].id;
             focused.around_count += 1;
         }
@@ -500,25 +589,9 @@ pub const FocusSystem = struct {
         system.frame.move_focus(if (is_forward) .forward else .backward);
         const picture = system.current() orelse return system.check();
         const start = if (system.focused) |focused| picture.find(focused.id) else null;
-        var best: ?u32 = null;
-        // The one that is fewest places away in that direction, going around the end.
-        var best_distance: u32 = std.math.maxInt(u32);
-        for (picture.slice(), 0..) |shown, position| {
-            if (!shown.part.takes_focus or shown.part.skips_tab) continue;
-            const index: u32 = @intCast(position);
-            const from = if (start) |one|
-                picture.turn_of(one)
-            else if (is_forward) picture.count - 1 else 0;
-            const turn = picture.turn_of(index);
-            if (turn != index) system.note(.out_of_order);
-            const ahead = if (is_forward) turn + 2 * picture.count - from else from +
-                2 * picture.count - turn;
-            const distance = (ahead - 1) % picture.count;
-            if (distance >= best_distance) continue;
-            best_distance = distance;
-            best = index;
-        }
-        const index = best orelse return system.check();
+        const index = picture.next_to(start, is_forward) orelse return system.check();
+        if (picture.turn_of(index) != index) system.note(.out_of_order);
+        if (picture.modal() != null) system.note(.kept_inside);
         if (start) |from| {
             const turns = [2]u32{ picture.turn_of(from), picture.turn_of(index) };
             if (is_forward and turns[1] <= turns[0]) system.note(.went_around);
@@ -541,11 +614,16 @@ pub const FocusSystem = struct {
             const y = @as(f32, @floatFromInt(row)) * 5 + 2;
             const found = system.frame.resolve(50, y) orelse continue;
             if (std.meta.eql(found, handler)) break y;
-        } else return;
+        } else {
+            if (picture.is_behind(index)) system.note(.pressed_behind);
+            return;
+        };
+        if (picture.is_behind(index)) return error.PressedBehind;
         system.frame.press_focus(50, point);
         var target: ?u32 = if (shown.part.takes_focus) index else null;
         for (shown.path[0..shown.path_count]) |around| {
-            if (target == null and picture.list[around].part.takes_focus) target = around;
+            if (target != null or picture.is_behind(around)) continue;
+            if (picture.list[around].part.takes_focus) target = around;
         }
         if (target) |found| {
             system.wanted = null;
@@ -589,11 +667,15 @@ pub const FocusSystem = struct {
         const found = system.frame.answer(.{ .group = 7, .value = @intCast(value) });
         const expected = expected: {
             const picture = system.current() orelse break :expected null;
-            // Without a focus the window is asked, which is the first element.
-            const start = if (system.focused) |focused| picture.find(focused.id).? else 0;
+            // Without a focus what is modal is asked, or the window, which is the first element.
+            const start = if (system.focused) |focused|
+                picture.find(focused.id).?
+            else
+                picture.modal() orelse 0;
             const shown = &picture.list[start];
             if (answer_of(shown, value)) |handler| break :expected handler;
             for (shown.path[0..shown.path_count]) |around| {
+                if (picture.is_behind(around)) break;
                 const handler = answer_of(&picture.list[around], value) orelse continue;
                 system.note(.answered_outside);
                 break :expected handler;

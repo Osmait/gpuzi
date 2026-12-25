@@ -50,6 +50,8 @@ pub const Reading = struct {
     is_whole: bool,
     /// Of the builder, when this was described. Whoever describes after it takes its memory.
     clear_count: u64,
+    /// The node of what is modal, or `none`. What is out of it is not there for who reads.
+    modal: u32,
 
     /// What it takes to have the same one again, while nobody described anything after it.
     pub const Known = struct { is_whole: bool, clear_count: u64 };
@@ -87,7 +89,12 @@ pub const Reading = struct {
             assert(builder.depth == 0);
             is_whole = pair(frame, slot, builder.first, builder.count) and is_whole;
         }
-        return .{ .frame = frame, .is_whole = is_whole, .clear_count = builder.clear_count };
+        return .{
+            .frame = frame,
+            .is_whole = is_whole,
+            .clear_count = builder.clear_count,
+            .modal = frame.modal_node(),
+        };
     }
 
     /// Both are in the same order, from the outside in. False when they are not the same.
@@ -178,6 +185,7 @@ pub const Reading = struct {
     /// Whether it is one by itself, and not a part of the name of another.
     fn is_thing(reading: *const Reading, node: u32) bool {
         if (reading.is_window(node)) return true;
+        if (reading.is_behind(node)) return false;
         const told_of = reading.told(node) orelse return false;
         if (told_of.role != .label) return true;
         // Only a text. In a button or a row it is a part of what that is called.
@@ -190,6 +198,14 @@ pub const Reading = struct {
         }
     }
 
+    fn is_behind(reading: *const Reading, node: u32) bool {
+        if (reading.modal == none) return false;
+        const parents = reading.frame.tree.nodes.items(.parent);
+        var at = node;
+        while (at != none) : (at = parents[at]) if (at == reading.modal) return false;
+        return true;
+    }
+
     /// Its role, its states, its value and its place. The name is in `name`.
     pub fn access(reading: *const Reading, named: Thing) Access {
         assert(reading.has(named));
@@ -200,6 +216,7 @@ pub const Reading = struct {
         result.states.is_seen = reading.is_seen(node);
         const what = reading.kept(node) orelse return result;
         result.states.takes_focus = if (what.keys) |keys| keys.takes_focus else false;
+        result.states.is_modal = if (what.keys) |keys| keys.is_modal else false;
         const focus = frame.focus.current orelse return result;
         const own = reading.id(named) orelse return result;
         result.states.has_focus = std.meta.eql(focus, own);
@@ -362,6 +379,7 @@ pub const Reading = struct {
         var walk: Walk = .{ .tree = &reading.frame.tree, .root = reading.window().node };
         while (walk.next()) |node| {
             const told_of = reading.told(node) orelse continue;
+            if (reading.is_behind(node)) continue;
             if (told_of.role == role and reading.is_seen(node)) found = node;
         }
         return if (found) |node| reading.thing(node) else null;
