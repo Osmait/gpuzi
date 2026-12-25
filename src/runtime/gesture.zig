@@ -7,7 +7,7 @@ const platform = @import("platform");
 const InputEvent = @import("loop.zig").InputEvent;
 const Ui = @import("ui.zig").Ui;
 
-/// How far a title bar is pulled before the window moves with it.
+/// How far something is pulled before it is no click, and before a window moves with its title bar.
 const pull_min = 4;
 
 pub const Gesture = struct {
@@ -17,6 +17,7 @@ pub const Gesture = struct {
     pointing: ?core.ElementId = null,
     /// What hears the pointer while the button is held, such as a slider.
     dragging: ?core.ElementId = null,
+    dragged_from: platform.Point = .{ .x = 0, .y = 0 },
     /// Where it was told last that the pointer is.
     dragged_to: platform.Point = .{ .x = 0, .y = 0 },
     /// The bar of something that scrolls, while the button holds it.
@@ -51,6 +52,7 @@ pub const Gesture = struct {
         // Text that is pointed at is not dragged as well.
         gesture.dragging = null;
         if (gesture.pointing == null) gesture.dragging = ui.here().dragged_at(point.x, point.y);
+        gesture.dragged_from = point;
         gesture.drag(ui, point, .press);
         gesture.pulling = null;
         if (gesture.pointing == null and gesture.dragging == null) {
@@ -117,24 +119,29 @@ pub const Gesture = struct {
     pub fn move(gesture: *Gesture, ui: *Ui, point: platform.Point) void {
         if (gesture.thumb) |thumb| ui.here().drag_thumb(thumb, point.x, point.y);
         if (gesture.grip) |grip| {
-            const is_pull = @abs(point.x - grip.x) > pull_min or
-                @abs(point.y - grip.y) > pull_min;
-            if (is_pull) {
+            if (is_pulled(grip, point)) {
                 gesture.grip = null;
                 ui.control(ui.at, .move);
             }
         }
         if (gesture.pointing) |id| gesture.drag_text(ui, id, point);
         if (gesture.pulling) |pulling| {
-            const is_out = @abs(point.x - pulling.from.x) > pull_min or
-                @abs(point.y - pulling.from.y) > pull_min;
-            if (is_out) {
+            if (is_pulled(pulling.from, point)) {
                 gesture.pulling = null;
                 gesture.pressed = null;
                 _ = ui.store.dispatch(pulling.handler);
             }
         }
         gesture.drag(ui, point, .drag);
+        // As with what is dragged out: from here on it is no click of what is around.
+        if (gesture.dragging != null and is_pulled(gesture.dragged_from, point)) {
+            gesture.pressed = null;
+        }
+    }
+
+    /// A hand that clicks is never quite still.
+    fn is_pulled(from: platform.Point, to: platform.Point) bool {
+        return @abs(to.x - from.x) > pull_min or @abs(to.y - from.y) > pull_min;
     }
 
     pub fn let_go(gesture: *Gesture, ui: *Ui, state: *const platform.InputState) void {

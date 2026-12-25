@@ -23,10 +23,15 @@ const Page = struct {
         /// What the bar of the bottom heard.
         dragged: [8]core.Dragged = undefined,
         dragged_count: u32 = 0,
+        opened: u32 = 0,
     },
 
     pub fn click(page: *Page, _: *Context) void {
         page.state.clicks += 1;
+    }
+
+    pub fn open(page: *Page, _: *Context) void {
+        page.state.opened += 1;
     }
 
     pub fn drag(page: *Page, _: *Context, dragged: core.Dragged) void {
@@ -51,12 +56,15 @@ const Page = struct {
             .on_click = context.on(.click),
         });
         builder.close();
+        // As a slider in a row of a list that opens something.
+        try builder.open(.{ .style = .{ .shrink = 0 }, .on_click = context.on(.open) });
         try builder.leaf(.{
             .key = bar_key,
-            .style = .{ .height = .{ .points = 20 }, .shrink = 0 },
+            .style = .{ .height = .{ .points = 20 } },
             .fill = .{ .red = 0, .green = 0, .blue = 255 },
             .keys = &.{ .on_drag = context.on(.drag) },
         });
+        builder.close();
         builder.close();
     }
 };
@@ -446,4 +454,30 @@ test "touch: a slider stays where it was when its finger is taken away" {
     // On the knob, and a press alone does not move it.
     try case.run(&.{ pressed(62, 9), .finger_cancelled });
     try expect_equal(before, case.ui.store.read(slider).?.state.value);
+}
+
+test "touch: what was dragged does not click what is around it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // What is pressed has to be on the screen.
+    try case.run(&.{});
+    const enter: platform.Input = .{ .pointer_entered = .{ .x = 10, .y = 110 } };
+    const down: platform.Input = .{ .button_pressed = .left };
+    const up: platform.Input = .{ .button_released = .left };
+    const near: platform.Input = .{ .pointer_moved = .{ .x = 13, .y = 107 } };
+    const far: platform.Input = .{ .pointer_moved = .{ .x = 50, .y = 110 } };
+    for ([_]struct { u32, []const platform.Input }{
+        .{ 0, &.{ enter, down, far, up } },
+        // Coming back does not make it a click again.
+        .{ 0, &.{ enter, down, far, near, up } },
+        .{ 0, &.{ pressed(10, 110), moved(50, 110), .finger_released } },
+        // A hand that clicks is not still.
+        .{ 1, &.{ enter, down, near, up } },
+        .{ 2, &.{ enter, down, up } },
+        .{ 3, &.{ pressed(10, 110), moved(13, 107), .finger_released } },
+    }) |each| {
+        try case.run(each[1]);
+        _ = try heard_by_bar(&case);
+        try expect_equal(each[0], case.ui.store.read(case.page).?.state.opened);
+    }
 }

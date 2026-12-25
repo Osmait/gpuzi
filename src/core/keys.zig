@@ -51,9 +51,10 @@ pub const Keys = struct {
     /// Gets the press of the left button over the element, each move while it is held, also far
     /// from it, and letting it go: a function that takes a `Dragged`. For a slider. When nobody
     /// will say that the button went up, as when the desktop takes a finger for something of its
-    /// own, it hears a `cancel` instead. It also hears what happens over something inside it,
-    /// unless that hears a drag too, takes the focus or is a text that is pointed at. The element
-    /// needs a `key` of its own.
+    /// own, it hears a `cancel` instead. Once it moved away it is no click, neither of the element
+    /// nor of what is around it, but a press that stays where it was still is one. It also hears
+    /// what happens over something inside it, unless that hears a drag too, takes the focus or is
+    /// a text that is pointed at. The element needs a `key` of its own.
     on_drag: ?HandlerOf(Dragged) = null,
     /// Gets the press of any button but the left one over the element, or over something inside it
     /// that does not hear them: a function that takes a `Pressed`. For a menu that opens where the
