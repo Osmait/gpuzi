@@ -175,8 +175,8 @@ pub const Ui = struct {
         errdefer allocator.free(windows);
         var windows_ready: usize = 0;
         errdefer for (windows[0..windows_ready]) |*window| window.deinit(allocator);
-        for (windows) |*window| {
-            window.* = try .init(small, limits);
+        for (windows, 0..) |*window, index| {
+            window.* = try .init(small, .of(index), limits);
             windows_ready += 1;
         }
         const reload = wanted_reload(&options);
@@ -316,9 +316,13 @@ pub const Ui = struct {
         return ui.frame_of(ui.at);
     }
 
-    /// The window that shows a view: the one that is being handled, when several do. That one too
-    /// when none does yet, as for a list that just opened there: it keeps the wish until it does.
-    fn window_showing(ui: *Ui, view_handle: stdx.Handle) WindowIndex {
+    /// The window that shows a view: when several do, the one whose views are described, or else
+    /// the one that is being handled. That one too when none does yet, as for a list that just
+    /// opened there: it keeps the wish until it does.
+    pub fn window_showing(ui: *Ui, view_handle: stdx.Handle) WindowIndex {
+        if (ui.store.described_window) |described| {
+            if (ui.shows(described.index, view_handle)) return described.index;
+        }
         if (ui.shows(ui.at, view_handle)) return ui.at;
         for (0..ui.windows.len) |window| {
             if (ui.shows(.of(window), view_handle)) return .of(window);
@@ -995,6 +999,9 @@ pub const Ui = struct {
         target: *scene.Scene,
     ) error{SceneFull}!bool {
         const inspector = ui.inspector.?;
+        // It describes the views of the app again, to look at them.
+        const turned = ui.window_at(drawn.window).turn(&ui.store);
+        defer turned.back();
         const items = inspector.build(ui.frame_of(drawn.window), &ui.store);
         inspector.kept_ink.start(drawn.glyphs, items, scale);
         inspector.kept_ink.has_only_boxes = ui.has_only_boxes(&inspector.frame, items);

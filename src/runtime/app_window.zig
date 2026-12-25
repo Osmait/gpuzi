@@ -11,6 +11,7 @@ const KeptInk = @import("kept_ink.zig").KeptInk;
 const assert = stdx.assert;
 
 pub const AppWindow = struct {
+    index: stdx.WindowIndex,
     /// Reserved with the app, for whichever opens here (ADR 0041).
     frame: core.Frame,
     /// What it painted last.
@@ -66,11 +67,16 @@ pub const AppWindow = struct {
     /// The window says its size before its first frame.
     pub fn init(
         allocator: std.mem.Allocator,
+        index: stdx.WindowIndex,
         limits: core.FrameLimits,
     ) std.mem.Allocator.Error!AppWindow {
         var frame: core.Frame = try .init(allocator, limits, .{ .width = 0, .height = 0 });
         errdefer frame.deinit(allocator);
-        return .{ .frame = frame, .kept_ink = try .init(allocator, limits.primitives) };
+        return .{
+            .index = index,
+            .frame = frame,
+            .kept_ink = try .init(allocator, limits.primitives),
+        };
     }
 
     pub fn deinit(window: *AppWindow, allocator: std.mem.Allocator) void {
@@ -110,11 +116,39 @@ pub const AppWindow = struct {
         assert(was_known);
     }
 
-    /// Its views read how the desktop shows this window, and not the one that is being handled.
+    /// What the store said of "the window" until `turn`.
+    pub const Turned = struct {
+        store: *core.Store,
+        state: stdx.WindowState,
+        described: @FieldType(core.Store, "described_window"),
+
+        pub fn back(turned: Turned) void {
+            turned.store.window_state = turned.state;
+            turned.store.described_window = turned.described;
+        }
+    };
+
+    /// Whoever describes its views calls this first: they read how the desktop shows this
+    /// window, who has the focus in it and where things are in it, and not in the one that is being
+    /// handled.
+    pub fn turn(window: *const AppWindow, store: *core.Store) Turned {
+        defer {
+            store.window_state = window.now.state;
+            store.described_window = .{
+                .index = window.index,
+                .focus = window.frame.focus.current,
+            };
+        }
+        return .{
+            .store = store,
+            .state = store.window_state,
+            .described = store.described_window,
+        };
+    }
+
     pub fn build(window: *AppWindow, store: *core.Store) core.FrameResult {
-        const before = store.window_state;
-        defer store.window_state = before;
-        store.window_state = window.now.state;
+        const turned = window.turn(store);
+        defer turned.back();
         const result = window.frame.build(store.source());
         if (window.frame.take_repeated_key()) |id| {
             const format = "two elements of {s} have the key {d}, so the focus or the pointer " ++
@@ -125,9 +159,8 @@ pub const AppWindow = struct {
     }
 
     pub fn read(window: *AppWindow, store: *core.Store) ?core.Reading {
-        const before = store.window_state;
-        defer store.window_state = before;
-        store.window_state = window.now.state;
+        const turned = window.turn(store);
+        defer turned.back();
         // A screen reader asks one thing in each turn, and nothing changes between most of them.
         if (window.last_reading) |last| if (last.change_count == store.change_count) {
             if (window.frame.read_again(last.known)) |reading| return reading;

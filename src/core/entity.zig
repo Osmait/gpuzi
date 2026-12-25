@@ -239,6 +239,7 @@ pub fn Context(comptime T: type) type {
         pub fn focus(context: *const Self) ?ElementId {
             const store = context.inner;
             store.focus_readers.add(store.live(context.entity.handle) orelse return null);
+            if (store.described_window) |window| return window.focus;
             const measure = context.inner.measure orelse return null;
             return measure.focus(measure.context);
         }
@@ -1071,6 +1072,8 @@ pub const Store = struct {
     focus_readers: ViewSet,
     /// Of the window that is described or answered now, from whoever has the windows.
     window_state: stdx.WindowState = .{},
+    /// Only while the views of a window are described, which may not be the one that is answered.
+    described_window: ?struct { index: WindowIndex, focus: ?ElementId } = null,
     /// Grows whenever the code of the app may have changed something, also when it told no view.
     change_count: u64 = 0,
     color_scheme: stdx.ColorScheme = .unknown,

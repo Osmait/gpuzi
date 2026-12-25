@@ -625,6 +625,95 @@ test "ui: a view that reads the focus is described again when it moves inside of
     }
 }
 
+test "ui: a view reads the focus of the window that is drawn, and not of the one that is used" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{ .of(Lamp, 2), .of(Shade, 1) },
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = null,
+        .windows = 2,
+    });
+    defer ui.deinit(allocator);
+    const lamp = try ui.store.create(Lamp, .{});
+    const shade = try ui.store.create(Shade, .{ .state = .{ .lamp = lamp } });
+    ui.show(shade);
+    ui.show_in(.of(1), try ui.store.create(Lamp, .{}));
+    const view = ui.view();
+    view.start.?(view.context, app.clipboard());
+    for ([_]WindowIndex{ .main, .of(1) }) |window| {
+        try draw_as(&ui, &app, window, .{});
+        _ = view.outcome.?(view.context, window, .taken);
+    }
+    ui.store.ask_focus(lamp, 1);
+    // The mouse goes to the other window, where nobody has the focus.
+    const state: platform.InputState = .{};
+    for ([_]WindowIndex{ .main, .of(1) }) |window| _ = view.input.?(view.context, .{
+        .time_ns = 0,
+        .input = .{ .pointer_entered = .{ .x = 30, .y = 20 } },
+        .state = &state,
+        .window = window,
+    });
+    try expect(ui.frame_of(.main).focus.current != null);
+    ui.store.notify(shade);
+    try draw_as(&ui, &app, .main, .{});
+    try expect_equal(on, app.content.items()[0].color);
+}
+
+/// Lit when it is wide, as it was laid out the last time.
+const Wide = struct {
+    const Context = core.Context(Wide);
+
+    state: struct {} = .{},
+
+    pub fn describe(_: *const Wide, context: *const Context, builder: *core.Builder) !void {
+        const size = context.size_of(1) orelse [2]f32{ 0, 0 };
+        try builder.leaf(.{
+            .key = 1,
+            .style = .{ .grow = 1, .height = .{ .points = 10 } },
+            .on_click = context.on(.press),
+            .fill = if (size[0] > 80) on else off,
+        });
+    }
+
+    pub fn press(_: *Wide, _: *Context) void {}
+};
+
+test "ui: a view in two windows reads how large it is in the one that is drawn" {
+    const allocator = std.testing.allocator;
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    var ui: Ui = try .init(allocator, .{
+        .entities = &.{.of(Wide, 1)},
+        .limits = .{ .nodes = 16, .keys = 4 },
+        .fonts = null,
+        .windows = 2,
+    });
+    defer ui.deinit(allocator);
+    const wide = try ui.store.create(Wide, .{});
+    ui.show(wide);
+    ui.show_in(.of(1), wide);
+    const view = ui.view();
+    view.start.?(view.context, app.clipboard());
+    // The first one is the one that is handled all the time.
+    for ([_]bool{ false, true }) |was_seen| {
+        ui.store.notify(wide);
+        for ([_]WindowIndex{ .main, .of(1) }, [_]u32{ 60, 120 }) |window, width| {
+            app.content.clear();
+            _ = try view.draw(view.context, .{
+                .time_ns = 0,
+                .geometry = .{ .size = .{ .width = width, .height = 30 }, .scale_120 = 120 },
+                .glyphs = &app.target.glyphs,
+                .window = window,
+            }, &app.content);
+            _ = view.outcome.?(view.context, window, .taken);
+            const is_lit = was_seen and width > 80;
+            try expect_equal(if (is_lit) on else off, app.content.items()[0].color);
+        }
+    }
+}
+
 test "ui: a window that closes leaves nothing for the next one, apart from who hears of it" {
     const allocator = std.testing.allocator;
     var app: HeadlessApp = try .init(allocator, .{});
