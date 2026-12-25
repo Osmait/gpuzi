@@ -377,6 +377,9 @@ pub fn choose_entries(page: *Page, context: *Context) void {
 }
 ```
 
+A menu has up to 64 entries, counting the lines between them, and what comes after is left out with a warning. One
+that is taller than its `height_max`, which is 640 without saying it, scrolls.
+
 Around a list, `state.y` of the menu says how far down from its top the press was, and so which row it was. The key
 for the menu does not tell `on_open`: write the entries too when another row is chosen.
 

@@ -110,7 +110,7 @@ const Case = struct {
                 .of(elements.Tooltip, 1),
                 .of(elements.TooltipText, 1),
             },
-            .limits = .{ .nodes = 128, .text_size = 512, .glyphs = 512, .keys = 32 },
+            .limits = .{ .nodes = 256, .text_size = 2_048, .glyphs = 2_048, .keys = 160 },
             .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
         });
         errdefer ui.deinit(allocator);
@@ -464,4 +464,83 @@ test "menus: the app says what a press opens, right before it opens" {
         try case.run(&.{ key("down"), key("escape") }, 0);
         try case.expect(0, .none, 0);
     }
+}
+
+/// The menu of the button with so many entries, each one with its place as its choice. The last
+/// one opens another.
+fn give_many(case: *Case, storage: []elements.MenuEntry) !void {
+    for (storage) |*entry| entry.* = .{ .item = .{ .label = "Entry", .choice = 1 } };
+    storage[storage.len - 1] = .{ .submenu = .{ .label = "More", .entries = &.{
+        .{ .item = .{ .label = "Copy", .choice = @backingInt(Choice.copy) } },
+    } } };
+    var lease = case.ui.store.lease(case.ui.store.read(case.page).?.state.file).?;
+    defer lease.release();
+    lease.value.data.menu.entries = storage;
+    lease.value.data.menu.height_max = 120;
+}
+
+/// The menu that is open, and where it is scrolled to.
+fn open_menu(case: *Case) core.Entity(elements.Menu) {
+    const page = case.ui.store.read(case.page).?.state;
+    return case.ui.store.read(page.file).?.state.opened.?.menu;
+}
+
+fn scrolled(case: *Case) f64 {
+    const id: core.ElementId = .{ .view = open_menu(case).handle, .key = 1 };
+    return case.ui.frame_of(.main).tree.scrolls.find(id).?.down.offset;
+}
+
+/// Which entry has the focus.
+fn lit(case: *Case) !u64 {
+    try case.expect_focus(open_menu(case));
+    return case.ui.frame_of(.main).focus.current.?.key - 2;
+}
+
+test "menus: a menu taller than it may be scrolls, with the keys and with the wheel" {
+    var case: Case = try .init();
+    defer case.deinit();
+    var many: [elements.menu_entries_max]elements.MenuEntry = undefined;
+    try give_many(&case, &many);
+    const height = 64 * 22 + 2 * 4;
+    try case.run(&.{ key("tab"), key("enter") }, 0);
+    const box = case.ui.frame_of(.main).floats_in_scene()[0].box;
+    try expect_equal(120, box.height);
+    try expect_equal(0, scrolled(&case));
+    // The pointer is over the second one, and what the keys bring under it does not count.
+    const point: platform.Point = .{ .x = 60, .y = 22 + 35 };
+    const keys = .{ key("end"), key("up"), key("up"), key("up"), key("up"), key("up") };
+    try case.run(&(.{platform.Input{ .pointer_entered = point }} ++ keys), 0);
+    try expect_equal(58, try lit(&case));
+    try expect_equal(58 * 22, scrolled(&case));
+    // Until it moves.
+    const moved: platform.Input = .{ .pointer_moved = .{ .x = 61, .y = 22 + 35 } };
+    try case.run(&(.{platform.Input{ .pointer_entered = point }} ++ keys ++ .{moved}), 0);
+    try expect_equal(59, try lit(&case));
+    // The wheel gets to both ends, a bit at a time.
+    for ([_]f32{ -9, 9 }, [_]f64{ 0, height - 120 }) |distance, end| {
+        for (0..8) |_| {
+            var steps: [31]platform.Input = @splat(.{ .scrolled = .{ .x = 0, .y = distance } });
+            steps[0] = .{ .pointer_entered = point };
+            try case.run(&steps, 0);
+        }
+        try expect_equal(end, scrolled(&case));
+    }
+    // The menu of the last one is seen and used.
+    try case.move(60, 22 + 120 - 4 - 11, 200);
+    try case.expect(2, .none, 0);
+    const child = case.ui.frame_of(.main).floats_in_scene()[1].box;
+    try expect_equal(22 + 120 - 4 - 22 - 4, child.y);
+    try case.press(.left, child.x + 20, child.y + 15);
+    try case.expect(0, .copy, 1);
+}
+
+test "menus: one entry too many is left out, and the menu goes on" {
+    var case: Case = try .init();
+    defer case.deinit();
+    var many: [elements.menu_entries_max + 1]elements.MenuEntry = undefined;
+    try give_many(&case, &many);
+    try case.run(&.{ key("tab"), key("enter"), key("end") }, 0);
+    try expect_equal(63, try lit(&case));
+    try case.run(&.{key("enter")}, 0);
+    try case.expect(0, .new, 1);
 }
