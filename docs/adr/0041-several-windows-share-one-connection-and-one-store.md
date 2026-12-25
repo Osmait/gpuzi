@@ -48,7 +48,7 @@ Closes: nothing.
 - **A lost device ends an app with more than one window open.** A window that recovers opens the
   device again, and the other windows would be left with objects of the device that is gone. With one
   window open it recovers as before; with more, `run` returns `error.DeviceLost`.
-- **Only the first window has popups.** The other windows show what floats inside them.
+- Only the first window had popups. Since ADR 0124 each one has its own.
 - **A window opens from a handler.** `Context.open_window` asks, and the window opens after the
   handler, with a few round trips to the compositor.
 

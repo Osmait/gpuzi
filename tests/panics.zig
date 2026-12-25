@@ -51,23 +51,11 @@ pub fn main(init: std.process.Init) !void {
             var store: core.Store = try .init(arena, &.{.of(Counter, 1)});
             _ = try store.create(Unfinished, .{});
         },
-        .unfinished_view => {
-            var store: core.Store = try .init(arena, &.{.of(Unfinished, 1)});
-            var builder: core.Builder = try .init(arena, .{ .elements = 4 });
-            const view = (try store.create(Unfinished, .{})).view();
-            const source = store.source();
-            try source.describe(source.context, view, &builder);
-        },
+        .unfinished_view => try describe(arena, Unfinished),
         .endless_telling => try tell(arena, true),
         .telling_from_outside => try tell(arena, false),
         .window_without_size => try open_a_window_without_size(arena),
-        .change_while_describing => {
-            var store: core.Store = try .init(arena, &.{.of(Meddler, 1)});
-            var builder: core.Builder = try .init(arena, .{ .elements = 4 });
-            const view = (try store.create(Meddler, .{})).view();
-            const source = store.source();
-            try source.describe(source.context, view, &builder);
-        },
+        .change_while_describing => try describe(arena, Meddler),
         .reversed_list => try open_reversed_list(arena),
         .drag_without_key => {
             var store: core.Store = try .init(arena, &.{.of(Dragged, 1)});
@@ -77,6 +65,14 @@ pub fn main(init: std.process.Init) !void {
             _ = frame.build(store.source());
         },
     }
+}
+
+fn describe(arena: std.mem.Allocator, comptime Kind: type) !void {
+    var store: core.Store = try .init(arena, &.{.of(Kind, 1)});
+    var builder: core.Builder = try .init(arena, .{ .elements = 4 });
+    const view = (try store.create(Kind, .{})).view();
+    const source = store.source();
+    try source.describe(source.context, view, &builder);
 }
 
 fn draw_nothing(_: *anyopaque, _: runtime.Frame, _: *scene.Scene) error{SceneFull}!runtime.Wish {

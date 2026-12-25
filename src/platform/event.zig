@@ -154,8 +154,24 @@ const Single = enum {
         assert(channel.index() < channels_max);
         return @fromBackingInt(@intCast(@backingInt(Single.end_0) + channel.index()));
     }
+
+    /// Whether it has its room in every app. A new one has to say it here.
+    fn is_always_kept(single: Single) bool {
+        return switch (single) {
+            .clipboard, .composed, .reset, .asked, .drop => true,
+            .time_of_day, .desktop, .end_0, .end_1, .end_2, .end_3 => false,
+        };
+    }
 };
-const single_count = 8;
+
+/// Those of a window.
+const window_single_count: u32 = @typeInfo(WindowSingle).@"enum".field_names.len;
+/// Those that an app with one window always has room for.
+const single_count = count: {
+    var count = window_single_count;
+    for (std.enums.values(Single)) |single| count += @intFromBool(single.is_always_kept());
+    break :count count;
+};
 
 /// What an app wants to hear besides its first window. Anything else is dropped.
 pub const Wanted = struct {
@@ -191,8 +207,7 @@ pub const EventQueue = struct {
     pub fn events_min_for(windows: u8) u32 {
         assert(windows >= 1);
         assert(windows <= windows_max);
-        const per_window: u32 = @typeInfo(WindowSingle).@"enum".field_names.len;
-        return events_min + (windows - 1) * per_window;
+        return events_min + (windows - 1) * window_single_count;
     }
 
     pub fn init(allocator: std.mem.Allocator, events_max: u32) std.mem.Allocator.Error!EventQueue {
@@ -484,8 +499,8 @@ pub const EventQueue = struct {
     }
 
     fn keeps_room(queue: *const EventQueue, single: Single) bool {
+        if (single.is_always_kept()) return true;
         return switch (single) {
-            .clipboard, .composed, .reset, .asked, .drop => true,
             .time_of_day => queue.wanted.time_of_day,
             .desktop => queue.wanted.desktop,
             else => @backingInt(single) - @backingInt(Single.end_0) < queue.wanted.channels,
@@ -630,6 +645,18 @@ test "event queue: exactly full, one too many, and the room that was kept" {
     try std.testing.expectEqual(null, queue.pop());
 }
 
+test "event queue: the smallest one has room for a click after nothing else" {
+    var queue: EventQueue = try .init(std.testing.allocator, EventQueue.events_min);
+    defer queue.deinit(std.testing.allocator);
+    queue.push(1, .{ .input = .{ .pointer_entered = .{ .x = 0, .y = 0 } } });
+    queue.push(2, .{ .input = .{ .button_pressed = .left } });
+    queue.push(3, .{ .input = .{ .button_released = .left } });
+    try std.testing.expectEqual(null, queue.singles.get(.reset));
+    // Nothing more than that is kept.
+    var nothing: EventQueue = .{ .entries = &.{} };
+    try std.testing.expectEqual(EventQueue.events_min, nothing.room_reserved() + 3);
+}
+
 test "event queue: a release always fits" {
     var queue: EventQueue = try .init(std.testing.allocator, single_count + 10);
     defer queue.deinit(std.testing.allocator);
@@ -713,7 +740,7 @@ test "event queue: lines have a share, and one too many is told once" {
 }
 
 test "event queue: the end of a channel always fits, and nothing undoes it" {
-    var queue: EventQueue = try .init(std.testing.allocator, single_count + 11);
+    var queue: EventQueue = try .init(std.testing.allocator, single_count + 10);
     defer queue.deinit(std.testing.allocator);
     queue.want(.{ .channels = 1 });
     queue.push(0, .{ .input = .focus_gained });

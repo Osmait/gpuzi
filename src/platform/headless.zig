@@ -52,6 +52,8 @@ pub const HeadlessWindow = struct {
     popups: [windows_max]Popups = @splat(.{}),
     /// How many were opened in all.
     popups_opened: u32 = 0,
+    /// How much later than it was asked a wait ends, as real ones do.
+    late_ns: u64 = 0,
     /// Of the first window. Nobody looks inside of them.
     native_views: stdx.NativeViewsShown = @splat(null),
 
@@ -112,7 +114,8 @@ pub const HeadlessWindow = struct {
             window.queue.push_in(window.now_ns, .of(index), .popups_changed);
         }
         if (window.ends_before_the_next(patience)) |deadline_ns| {
-            window.now_ns = @max(window.now_ns, deadline_ns);
+            const next_ns = window.script[window.position].time_ns;
+            window.now_ns = @max(window.now_ns, @min(deadline_ns +| window.late_ns, next_ns));
             return window.queue.push(window.now_ns, .time_passed);
         }
         if (window.position == window.script.len) {

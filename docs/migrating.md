@@ -48,6 +48,15 @@ Everything that 0.7.0 had is there with the same name. What an app may notice:
   line.
 - The log has new warnings: letters that do not fit in the atlas, a letter that is too large, and a frame of a
   video that is larger than the images of the graphics card.
+- A list with `reverse` in its style stops the app with a message. Before, it showed a hole. For a chat there is
+  `.stays = .at_its_end` ([guide](guide/lists.md)).
+- A window whose side is zero stops the app in `HeadlessApp` too, as it already did on a desktop.
+- Every window has popups on Wayland and on X11, and not only the first one. They close with it
+  ([ADR 0041](adr/0041-several-windows-share-one-connection-and-one-store.md)).
+- A debug build says in the log when two elements of a view have the same `key` and the focus, or a list, may find
+  the wrong one.
+- `Ui.hear_links` is told on Linux too, in an app that calls `Ui.give_to_first`
+  ([ADR 0138](adr/0138-one-process-of-an-app.md)).
 - `low.View.changed` returns 16 bits and not 8, because an app may have 16 windows.
 
 ## From 0.6.0 to 0.7.0
