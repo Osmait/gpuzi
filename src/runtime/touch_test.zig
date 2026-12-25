@@ -167,7 +167,7 @@ test "touch: the mouse changes nothing of what a finger holds" {
     var case: Case = try .init();
     defer case.deinit();
     try case.run(&.{
-        pressed(50, 9), .finger_released, .{ .pointer_entered = .{ .x = 99, .y = 9 } }, press,
+        pressed(50, 9), .finger_released, .{ .pointer_entered = .{ .x = 90, .y = 9 } }, press,
         release,
     });
     try case.expect(0, 0, 99);

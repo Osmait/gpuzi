@@ -330,7 +330,8 @@ test "controls: a slider moves by steps with keys, and follows the mouse while i
         .{ .button_pressed = .left },
         .{ .button_released = .left },
     });
-    try expect_equal(30, case.ui.store.read(slider).?.state.value);
+    // The middle of the knob goes from 9 to 91, so 31 is a bit more than a quarter of its way.
+    try expect_equal(25, case.ui.store.read(slider).?.state.value);
     try case.run(&.{
         .{ .pointer_entered = .{ .x = 31, .y = y } },
         .{ .button_pressed = .left },
@@ -339,6 +340,56 @@ test "controls: a slider moves by steps with keys, and follows the mouse while i
         .{ .pointer_moved = .{ .x = 10, .y = y } },
     });
     try expect_equal(100, case.ui.store.read(slider).?.state.value);
+}
+
+test "controls: taking the knob of a slider does not move it, and each edge is an end" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const slider = case.page_state().slider;
+    const y = 134 + 9;
+    try case.run(&.{.{ .pointer_entered = .{ .x = 110, .y = 150 } }});
+    // As wide as 82 steps of 1 and its knob of 18.
+    for ([_]f32{ 0, 10, 50, 82 }) |value| {
+        for ([_]f32{ 1, 9, 17 }) |inside| {
+            {
+                var lease = case.ui.store.lease(slider).?;
+                defer lease.release();
+                lease.value.state.max = 82;
+                lease.value.state.step = 0;
+                lease.value.state.value = value;
+                lease.context.notify();
+            }
+            const x = value + inside;
+            try case.click(x, y);
+            try expect_equal(value, case.ui.store.read(slider).?.state.value);
+            // From there it goes as far as the pointer.
+            const towards: f32 = if (value > 40) -20 else 20;
+            try case.run(&.{
+                .{ .pointer_entered = .{ .x = x, .y = y } },
+                .{ .button_pressed = .left },
+                .{ .pointer_moved = .{ .x = x + towards, .y = y } },
+                .{ .button_released = .left },
+            });
+            const moved = case.ui.store.read(slider).?.state.value;
+            try std.testing.expectApproxEqAbs(value + towards, moved, 0.01);
+            // To the edge, wherever it was taken from.
+            for ([_]f32{ 0, 100 }, [_]f32{ 0, 82 }) |edge, end| {
+                const now = case.ui.store.read(slider).?.state.value;
+                try case.run(&.{
+                    .{ .pointer_entered = .{ .x = now + inside, .y = y } },
+                    .{ .button_pressed = .left },
+                    .{ .pointer_moved = .{ .x = edge, .y = y } },
+                    .{ .button_released = .left },
+                });
+                try expect_equal(end, case.ui.store.read(slider).?.state.value);
+            }
+        }
+    }
+    // A press at an edge, far from the knob.
+    try case.click(0, y);
+    try expect_equal(0, case.ui.store.read(slider).?.state.value);
+    try case.click(99.99, y);
+    try expect_equal(82, case.ui.store.read(slider).?.state.value);
 }
 
 test "controls: a key that is held presses once, and goes on moving" {

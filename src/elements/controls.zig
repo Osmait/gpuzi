@@ -603,8 +603,8 @@ pub const SelectList = struct {
 };
 
 /// A number between two others, in steps. The arrows move it one step, page up and page down ten,
-/// and home and end to the ends. A press on it puts the value there, and it follows the pointer
-/// while the button is held.
+/// and home and end to the ends. A press beside its knob puts the value there, one on the knob only
+/// takes it, and it follows the pointer while the button is held.
 pub const Slider = struct {
     pub const Context = core.Context(Slider);
 
@@ -617,6 +617,8 @@ pub const Slider = struct {
         /// Run after the value changed, with the new one.
         on_change: ?core.HandlerOf(f32) = null,
         is_enabled: bool = true,
+        /// How far from the middle of the knob the pointer took it.
+        grip: f32 = 0,
     } = .{},
     data: struct {
         /// What it changes, for who does not see what is around it. It has to stay.
@@ -676,8 +678,29 @@ pub const Slider = struct {
     }
 
     pub fn dragged(slider: *Slider, context: *Context, where: core.Dragged) void {
-        const state = slider.state;
-        slider.put(context, state.min + where.fraction_x() * (state.max - state.min));
+        // The last move said where it is already.
+        if (where.what == .release) return;
+        const state = &slider.state;
+        const width = slider.data.width;
+        const knob = slider.data.theme.mark;
+        const x = where.fraction_x() * width;
+        // The knob goes from edge to edge, so its middle never gets to them.
+        const way = width - knob;
+        if (where.what == .press) {
+            const from_middle = x - (way * slider.done() + knob / 2);
+            const is_on_knob = @abs(from_middle) <= knob / 2;
+            state.grip = if (is_on_knob) from_middle else 0;
+            // Whoever takes the knob does not move it yet.
+            if (is_on_knob) return;
+        }
+        const part = if (way > 0) (x - state.grip - knob / 2) / way else where.fraction_x();
+        slider.put(context, state.min + part * (state.max - state.min));
+    }
+
+    /// How much of the way there is up to what is shown, from 0 to 1.
+    fn done(slider: *const Slider) f32 {
+        const length = slider.state.max - slider.state.min;
+        return if (length > 0) (slider.shown() - slider.state.min) / length else 0;
     }
 
     pub fn describe(slider: *const Slider, context: *const Context, builder: *core.Builder) !void {
@@ -685,9 +708,8 @@ pub const Slider = struct {
         const state = slider.state;
         const width = slider.data.width;
         const knob = theme.mark;
-        const length = state.max - state.min;
         const value = slider.shown();
-        const done = if (length > 0) (value - state.min) / length else 0;
+        const part = slider.done();
         try builder.open(.{
             .key = key,
             .style = .{ .width = .{ .points = width }, .height = .{ .points = knob } },
@@ -719,12 +741,12 @@ pub const Slider = struct {
             .radius = track / 2,
         });
         try builder.leaf(.{
-            .style = absolute(0, middle, width * done, track),
+            .style = absolute(0, middle, width * part, track),
             .fill = if (state.is_enabled) theme.accent else theme.disabled,
             .radius = track / 2,
         });
         try builder.leaf(.{
-            .style = absolute((width - knob) * done, 0, knob, knob),
+            .style = absolute((width - knob) * part, 0, knob, knob),
             .fill = theme.text.color,
             .radius = knob / 2,
             .border_width = 2,
