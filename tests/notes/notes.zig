@@ -157,7 +157,7 @@ fn mouse_only(gpa: std.mem.Allocator) !void {
     const outer = (stage.read(s.view).state.opened orelse return error.MenuNotOpen).menu;
     try stage.rest_at(try stage.place(outer.view(), gpuzi.controls_key + 1, 0.5));
     const inner = stage.read(outer).state.child orelse return error.SubmenuNotOpen;
-    try stage.click(inner.view(), gpuzi.controls_key + 1);
+    try stage.click(inner.menu.view(), gpuzi.controls_key + 1);
     try expect(stage.state().chosen_size == 0, "the menu inside the menu changes the size");
     // The bar of the window: the keys of its buttons are 2, 3 and 4.
     try stage.click(s.title_bar.view(), 3);
