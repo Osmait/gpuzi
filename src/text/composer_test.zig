@@ -402,6 +402,45 @@ test "composer: a plain text gives the same glyphs by the short path and by the 
     }
 }
 
+test "composer: a long paragraph takes the short path in every piece that is plain" {
+    var fonts: TestFonts = .{};
+    var composers: [2]Composer = undefined;
+    const options: Composer.Options = .{ .families = 1, .limits = .{ .characters = 1_024 } };
+    try composers[0].init(std.testing.allocator, fonts.source(), options);
+    defer composers[0].deinit(std.testing.allocator);
+    try composers[1].init(std.testing.allocator, fonts.source(), options);
+    defer composers[1].deinit(std.testing.allocator);
+    composers[1].avoids_plain = true;
+    const rare = [_][]const u8{ "\n", "é", "م", "\u{301}", "\u{2029}", "\t" };
+    for (0..200) |seed| {
+        var prng: stdx.Prng = .init(seed);
+        var bytes: [3_500]u8 = undefined;
+        // Some have no place for a line to end, as what is written in base64.
+        const has_spaces = prng.below(3) > 0;
+        for (&bytes) |*byte| {
+            const is_space = has_spaces and prng.below(7) == 0;
+            byte.* = if (is_space) ' ' else @intCast('a' + prng.below(26));
+        }
+        // After the first piece, around the place where it is cut, or nowhere.
+        const place = ([_]u32{ 1_015 + prng.below(20), 1_030 + prng.below(2_400), 0 })[seed % 3];
+        const part = rare[prng.below(rare.len)];
+        if (place > 0) @memcpy(bytes[place..][0..part.len], part);
+        var storage: [2][3_600]Glyph = undefined;
+        var counts: [2]u32 = undefined;
+        for (&composers, &storage, &counts) |*composer, *glyphs, *count| {
+            composer.plain_count = 0;
+            count.* = try composer.compose(.{ .bytes = &bytes }, glyphs);
+        }
+        try expect_equal(counts[1], counts[0]);
+        const long = storage[1][0..counts[1]];
+        for (long, storage[0][0..counts[0]]) |expected, found| try expect_equal(expected, found);
+        try expect_equal(0, composers[1].plain_count);
+        // All of it, or at least the first piece, which is longer when it can be cut anywhere.
+        const least: u32 = if (place == 0) bytes.len else if (has_spaces) 950 else 1_000;
+        try expect(composers[0].plain_count >= least);
+    }
+}
+
 test "composer: a text with many lines does not ask for the space of each one" {
     var case: Case = .{};
     try case.init();

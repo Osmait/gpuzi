@@ -114,6 +114,8 @@ pub const Composer = struct {
     has_plain: []bool,
     /// For tests, which compare both paths.
     avoids_plain: bool = false,
+    /// And how many bytes took the short one.
+    plain_count: u64 = 0,
     opened: []Opened,
     opened_count: u32 = 0,
     answers: *[answers_count]Answer,
@@ -134,6 +136,7 @@ pub const Composer = struct {
         composer.source = source;
         composer.opened_count = 0;
         composer.avoids_plain = false;
+        composer.plain_count = 0;
         try composer.fonts.init(allocator, limits.fonts);
         errdefer composer.fonts.deinit(allocator);
         composer.bidi = try .init(allocator, limits.characters);
@@ -261,8 +264,9 @@ pub const Composer = struct {
             if (byte == '\n') return bytes[0..end];
             if (byte < plain_first or byte > plain_last) return null;
         }
-        // One that is too long is cut as any other.
-        return if (most.len == bytes.len) bytes else null;
+        if (most.len == bytes.len) return bytes;
+        // One that is too long is cut where any other is.
+        return bytes[0..piece_of(bytes, @intCast(most.len))];
     }
 
     /// Gives the same as `compose_paragraph`.
@@ -272,6 +276,7 @@ pub const Composer = struct {
         look: Look,
         writer: *Writer,
     ) error{GlyphsFull}!void {
+        composer.plain_count += paragraph.len;
         writer.start(paragraph, 0);
         const ends_line = paragraph[paragraph.len - 1] == '\n';
         const size: u32 = @intCast(paragraph.len - @intFromBool(ends_line));
