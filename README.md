@@ -4,7 +4,7 @@ A native UI framework for Linux, written in Zig and drawn with Vulkan. State liv
 outside the tree, views are described in code, and the tree is retained: the work of a frame depends
 on what changed, not on the size of the window.
 
-**Status: 0.7.0, before 1.0.** What the plan builds is there, and what is left is mostly use: apps that people
+**Status: 0.8.0, before 1.0.** What the plan builds is there, and what is left is mostly use: apps that people
 have open every day, and one that somebody else wrote. `zig build gate` lists what the current phase lacks. A
 version may still break something, and then [docs/migrating.md](docs/migrating.md) says how to follow it.
 

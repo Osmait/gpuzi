@@ -2,9 +2,9 @@
 
 Each version that breaks something has its part here [R7]. Compile, and look for the name that is missing.
 
-## After 0.7.0
+## From 0.7.0 to 0.8.0
 
-Everything that 0.7.0 had is there with the same name. What an app may notice:
+Everything that 0.7.0 had is there with the same name, except `Menu.state.child_at`. What an app may notice:
 
 - `Ui.shortcuts` is in the store now. It was never for apps: they have `ui.set_shortcuts` and
   `context.set_shortcuts` ([ADR 0123](adr/0123-shortcuts-that-a-person-writes.md)).
@@ -69,6 +69,10 @@ Everything that 0.7.0 had is there with the same name. What an app may notice:
 - `low.Wish` has `.incomplete`, for a frame whose letters or images did not arrive yet. The next one does not wait
   for the pace. A `switch` without `else` has to name it.
 - `low.View.changed` returns 16 bits and not 8, because an app may have 16 windows.
+- An app compiles for Windows too, where before it did not. It is being tried, and was only run in wine
+  ([ADR 0141](adr/0141-windows.md)).
+
+What is new has its place in the [guide](guide/README.md), and its reasons in the ADRs from 0122 to 0141.
 
 ## From 0.6.0 to 0.7.0
 

@@ -23,7 +23,7 @@ others can be read when you need them.
 - Three more are being tried. For macOS, [the report](../macos/REPORT.md) says what works there and what does not.
   For X11, [its ADR](../adr/0134-x11.md) does: an app opens there by itself when there is no Wayland.
   For Windows, [its ADR](../adr/0141-windows.md) does. It was only run in wine.
-- The version is 0.7.0. The API may still change, and [migrating.md](../migrating.md) says how to follow it.
+- The version is 0.8.0. The API may still change, and [migrating.md](../migrating.md) says how to follow it.
 - It needs Zig 0.17.1 and no other version.
 
 ## The code in these pages
