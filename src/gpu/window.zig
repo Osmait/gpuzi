@@ -57,12 +57,41 @@ pub const Window = struct {
     /// The last time that an image was asked for, none came.
     is_image_late: bool = false,
 
+    /// Why the device, or what a window needs of it, did not open. Most of them are what Vulkan
+    /// may answer. They have names so that a thread can leave one here, and the compiler says when
+    /// one is missing.
+    pub const OpenError = error{
+        CompressionExhaustedEXT,
+        DeviceLost,
+        ExtensionNotPresent,
+        FeatureNotPresent,
+        FragmentationEXT,
+        FragmentedPool,
+        IncompatibleDriver,
+        InitializationFailed,
+        InvalidExternalHandle,
+        InvalidOpaqueCaptureAddressKHR,
+        InvalidShaderNV,
+        LayerNotPresent,
+        MemoryMapFailed,
+        NoSuitableDevice,
+        NoSuitableFormat,
+        NoSuitableMemory,
+        OutOfDeviceMemory,
+        OutOfHostMemory,
+        OutOfPoolMemory,
+        SurfaceLostKHR,
+        TooManyObjects,
+        Unknown,
+        VulkanMissing,
+    };
+
     /// The first frame is drawn while a thread opens the device (ADR 0083).
     const Opening = struct {
         /// Null when there is none to have, and then the first frame does the work.
         thread: ?std.Thread = null,
         /// Written by the thread, and read when it ended.
-        failure: ?anyerror = null,
+        failure: ?OpenError = null,
     };
 
     pub const Options = struct {
@@ -135,7 +164,7 @@ pub const Window = struct {
         };
     }
 
-    fn open(window: *Window) !void {
+    fn open(window: *Window) OpenError!void {
         // It is open after an attempt that failed later than that.
         if (!window.device.is_open) try window.device.open();
         try window.create_objects();
@@ -150,7 +179,7 @@ pub const Window = struct {
             opening.thread = null;
             const failure = opening.failure;
             opening.failure = null;
-            if (failure) |some| return @as(ErrorOf(open), @errorCast(some));
+            if (failure) |some| return some;
         } else try window.open();
         window.opening = null;
         window.allow_room();
@@ -611,9 +640,4 @@ fn choose_present_modes(device: *const Device, surface: vk.SurfaceKHR) !PresentM
     const has_now = std.mem.findScalar(vk.PresentModeKHR, listed, .immediate_khr) != null;
     // For the window, the only one that every driver has.
     return .{ .window = .fifo_khr, .popup = if (is_x11 and has_now) .immediate_khr else null };
-}
-
-fn ErrorOf(comptime function: anytype) type {
-    const Result = @typeInfo(@TypeOf(function)).@"fn".return_type.?;
-    return @typeInfo(Result).error_union.error_set;
 }
