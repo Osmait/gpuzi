@@ -31,6 +31,7 @@ zig build shelf                            # open the place to leave files and p
 zig build windows                          # open an app with two windows, examples/windows.zig
 zig build bar                              # open the bar for Hyprland of examples/bar.zig
 zig build measure-rows                     # time a list of 3,000 rows
+zig build measure-layout                   # time the layout alone while a window changes its width
 zig build measure-text                     # time a window full of text
 zig build measure-typing                   # time the answer to a key and to the wheel
 zig build measure-frames -- scroll          # time whole frames on the screen; also cursor and row

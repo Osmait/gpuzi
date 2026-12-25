@@ -63,13 +63,15 @@ const Places = packed struct(u16) {
     justify_items: style_zig.Align,
 };
 
-/// Only inside a grid, but for the last one.
+/// Only inside a grid, but for the last two.
 const Cell = packed struct(u32) {
     column: PackedColumns,
     row: PackedRows,
     /// `aspect` gave the width from the height.
     width_followed: bool,
-    _: u9 = 0,
+    /// Almost no box has one, and all of them are asked.
+    has_aspect: bool,
+    _: u8 = 0,
 };
 
 pub const PackedStyle = struct {
@@ -134,6 +136,7 @@ pub const PackedStyle = struct {
                 .column = .from(style.column),
                 .row = .from(style.row),
                 .width_followed = width_followed,
+                .has_aspect = style.aspect != 0,
             },
             .places = .{
                 .has_align_self = style.align_self != null,
@@ -198,6 +201,7 @@ pub const PackedStyle = struct {
     }
 
     inline fn aspect(kept: *const PackedStyle) f32 {
+        if (!kept.cell.has_aspect) return 0;
         const units = kept.choices.units;
         if (units & 0b11 == 0) return kept.numbers[0];
         if (units & 0b1100 == 0) return kept.numbers[1];

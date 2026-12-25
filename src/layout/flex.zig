@@ -74,7 +74,8 @@ pub const Line = struct {
         return child;
     }
 
-    fn length(line: Line) f32 {
+    /// Of all its items before anything grows or shrinks, with the gaps.
+    pub fn length(line: Line) f32 {
         var sum: f32 = 0;
         var child = line.first;
         while (child != none) : (child = line.next(child)) {
@@ -82,10 +83,6 @@ pub const Line = struct {
             sum += line.items[child].hypothetical() + line.items[child].margins;
         }
         return sum;
-    }
-
-    pub fn overflows(line: Line) bool {
-        return !style.fits(line.length(), line.space);
     }
 
     fn factor_of(line: Line, child: u32, grows: bool) f32 {
@@ -100,9 +97,9 @@ pub const Line = struct {
         return if (weights > 0) item.base + free * (weight / weights) else item.base;
     }
 
-    /// Writes the `target` of every item.
-    pub fn share(line: Line) void {
-        const used = line.length();
+    /// Writes the `target` of every item. `used` is the `length` of the line, which whoever calls
+    /// has just measured. Of one that does not fit, it may be too short.
+    pub fn share(line: Line, used: f32) void {
         const grows = used < line.space;
         const still = !grows and style.fits(used, line.space);
         var unfrozen: u32 = 0;
@@ -114,6 +111,7 @@ pub const Line = struct {
                 (if (grows) item.base > item.target else item.base < item.target);
             if (!item.rest.frozen) unfrozen += 1;
         }
+        if (unfrozen == 0) return;
         const free_at_first = line.measure(grows).free;
         while (unfrozen > 0) {
             const frozen = line.share_once(grows, free_at_first);
@@ -193,7 +191,7 @@ test "layout: a line shares again what a limited item could not take" {
         .{ .base = 0, .limits = free },
     };
     const line: Line = .{ .tree = tree, .items = &items, .first = 0, .space = 220, .gap = 10 };
-    line.share();
+    line.share(line.length());
     // 200 are free: 40, 40 and 120 at first. The first one takes 20, and the rest share 180.
     try std.testing.expectEqual(20, items[0].target);
     try std.testing.expectEqual(45, items[1].target);

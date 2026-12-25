@@ -69,6 +69,10 @@ const Flags = packed struct(u16) {
 
 const Node = struct {
     flags: Flags = .{},
+    /// Of a row with a single line: some item goes where its letters meet the ones of the others.
+    /// As old as `height`.
+    /// There is room for it beside the flags.
+    has_letters: bool = false,
     first_dirty: u32 = none,
     next_dirty: u32 = none,
     /// Of the content, without its padding.
@@ -529,7 +533,7 @@ pub const Engine = struct {
             const node = &engine.nodes[queued];
             const stretched = index == 0 and pass == .stretched;
             // The one that its height gave it is still right, or its parent gives it another.
-            const is_late = takes_late_width(tree, queued) and node.width_arranged != width_unknown;
+            const is_late = node.width_arranged != width_unknown and takes_late_width(tree, queued);
             const width = if (stretched or is_late) node.width_arranged else node.width;
             if (stretched or node.flags.touched or node.width_arranged != width) {
                 node.width_arranged = width;
@@ -611,11 +615,10 @@ pub const Engine = struct {
             assert(std.math.isFinite(child_width));
             assert(child_width >= 0);
             // A column that wraps stretches its items later, when it places them.
-            const settled = wraps_column or given.width_arranged == child_width or
-                takes_late_width(tree, child);
-            if (given.flags.dirty or given.width != child_width or !settled) {
-                engine.sizing.push(child);
-            }
+            const is_outdated = given.flags.dirty or given.width != child_width or
+                !(wraps_column or given.width_arranged == child_width or
+                    takes_late_width(tree, child));
+            if (is_outdated) engine.sizing.push(child);
             if (given.width != child_width) {
                 given.width = child_width;
                 // `height` belongs to the old width, also when its children were already stretched
@@ -650,7 +653,8 @@ pub const Engine = struct {
                 .space = space,
                 .gap = gap,
             };
-            if (line.overflows()) {
+            const used = line.length();
+            if (!style_rules.fits(used, space)) {
                 engine.nodes[node].flags.shrunk = true;
                 var child = first;
                 while (child != none) : (child = line.next(child)) {
@@ -659,8 +663,9 @@ pub const Engine = struct {
                     item.limits.min = engine.automatic_minimum(tree, child, axis, reference);
                 }
             }
-            line.share();
-            first = line.end();
+            // Those minimums only make it longer, and it was too long already.
+            line.share(used);
+            first = if (style.wrap) line.end() else none;
         }
     }
 
@@ -799,7 +804,8 @@ pub const Engine = struct {
         return std.math.clamp(sum, 0, style_rules.extent_max);
     }
 
-    /// Also leaves in `ascent` where the letters of the first line stand.
+    /// Also leaves in `ascent` where the letters of the first line stand, and in `has_letters`
+    /// whether some item of the last one goes by them.
     fn row_height(engine: *Engine, tree: Tree, node: u32) f32 {
         const style = &tree.style_of(node);
         const gap = style_rules.gap_along(style, .vertical);
@@ -818,6 +824,7 @@ pub const Engine = struct {
             }
             engine.add_to_line(tree, node, child, null, &line);
         }
+        engine.nodes[node].has_letters = line.has_letters;
         if (is_top_line) engine.nodes[node].ascent = line.ascent;
         // There the last line is the one at the top, and what is left over goes above the letters.
         if (style.wrap and style.wrap_reverse and line.ascent > 0) {
@@ -832,6 +839,7 @@ pub const Engine = struct {
         /// Above and below where the letters stand, only for the items that align by it.
         ascent: f32 = 0,
         descent: f32 = 0,
+        has_letters: bool = false,
 
         fn height(extent: Extent) f32 {
             return @max(extent.whole, extent.ascent + extent.descent);
@@ -849,10 +857,11 @@ pub const Engine = struct {
         const style = &tree.style_of(child);
         const side: Side = .of(style, .vertical);
         const height = engine.own_height(tree, child, reference);
-        if (!stands_on_line(&tree.style_of(row), style)) {
+        if (!stands_on_line(tree, row, child)) {
             line.whole = @max(line.whole, height + side.margins());
             return;
         }
+        line.has_letters = true;
         const baseline = engine.baseline_of(tree, child, height);
         line.ascent = @max(line.ascent, side.margin_before + baseline);
         line.descent = @max(line.descent, height - baseline + side.margin_after);
@@ -1094,12 +1103,14 @@ pub const Engine = struct {
         const side = Side.of(style, inside.axis.other()).turned(is_turned);
         var at = side.padding_before + spacing.before;
         line.first = first;
-        while (line.first != none) : (line.first = line.end()) {
+        // The only line of a box ends where its items do.
+        while (line.first != none) : (line.first = if (style.wrap) line.end() else none) {
             const extent = engine.line_extent(line, node, inside);
             const cross = if (style.wrap) extent.height() + extra else inside.cross;
             engine.place_line(node, line, inside, .{
                 .cross_at = at,
                 .cross = cross,
+                .is_plain = !is_turned and !extent.has_letters,
                 .letters = if (is_turned) extent.descent else extent.ascent,
             });
             at += cross + gap + spacing.between;
@@ -1116,7 +1127,8 @@ pub const Engine = struct {
         const style = &line.tree.style_of(node);
         var extent: Extent = .{};
         // The only line of a box takes all of it.
-        if (!style.wrap and !engine.has_letters(line, node)) return extent;
+        const has_letters = style.direction == .row and engine.nodes[node].has_letters;
+        if (!style.wrap and !has_letters) return extent;
         var child = line.first;
         while (child != none) : (child = line.next(child)) {
             engine.visited_count += 1;
@@ -1130,21 +1142,14 @@ pub const Engine = struct {
         return extent;
     }
 
-    /// Whether some item of the line goes where its letters meet the ones of the others.
-    fn has_letters(engine: *Engine, line: flex.Line, node: u32) bool {
-        const style = &line.tree.style_of(node);
-        if (style.direction == .column) return false;
-        if (style.align_items == .baseline) return true;
-        var child = line.first;
-        while (child != none) : (child = line.next(child)) {
-            engine.visited_count += 1;
-            if (line.tree.style[child].places.align_self == .baseline) return true;
-        }
-        return false;
-    }
-
     /// Where a line is across its box, seen from where its lines start.
-    const Band = struct { cross_at: f32, cross: f32, letters: f32 };
+    const Band = struct {
+        cross_at: f32,
+        cross: f32,
+        /// Its items only have to be aligned: no letters meet, and it does not go the other way.
+        is_plain: bool,
+        letters: f32,
+    };
 
     fn place_line(
         engine: *Engine,
@@ -1215,7 +1220,12 @@ pub const Engine = struct {
             engine.own_height(tree, child, reference)
         else
             engine.nodes[child].width;
-        const cross_at = engine.cross_of(tree, parent, child, inside, slot.band, size);
+        const cross_at = if (slot.band.is_plain) at: {
+            const left = slot.band.cross - size - side.margins();
+            const free = engine.free_in(parent, inside.axis.other(), left);
+            const mode = style_rules.align_of(parent_style, style);
+            break :at slot.band.cross_at + side.margin_before + cross_offset(mode, side, free);
+        } else engine.cross_of(tree, parent, child, inside, slot.band, size);
         if (inside.axis == .horizontal) {
             const definite = stretched or style.aspect > 0 or
                 is_definite(style.height, inside.reference);
@@ -1234,7 +1244,7 @@ pub const Engine = struct {
         engine.write_rect(child, rect, definite);
     }
 
-    /// Where an item starts across its line, from the edge of the box.
+    /// Where an item starts across its line, from the edge of the box, when the line is not plain.
     fn cross_of(
         engine: *Engine,
         tree: Tree,
@@ -1249,7 +1259,7 @@ pub const Engine = struct {
         const is_turned = parent_style.wrap and parent_style.wrap_reverse;
         const side = Side.of(style, inside.axis.other()).turned(is_turned);
         var at = band.cross_at;
-        if (inside.axis == .horizontal and stands_on_line(parent_style, style)) {
+        if (inside.axis == .horizontal and stands_on_line(tree, parent, child)) {
             const baseline = engine.baseline_of(tree, child, size);
             at += band.letters - if (is_turned) size - baseline else baseline;
         } else {
@@ -1296,9 +1306,9 @@ pub const Engine = struct {
         }, fills or style.height != .auto or style.aspect > 0);
     }
 
-    /// The position of an absolute box along one axis. Both axes read nearly every field, so the
-    /// styles are unpacked once, by the caller.
-    fn absolute_at(
+    /// The position of an absolute box along one axis. Inline, so that nothing is unpacked again,
+    /// nor what no axis reads.
+    inline fn absolute_at(
         engine: *const Engine,
         parent_node: u32,
         parent: *const Style,
@@ -1664,10 +1674,17 @@ fn align_offset(mode: style_rules.Align, free: f32) f32 {
     };
 }
 
-/// Whether an item of a row goes where its letters meet the ones of the others.
-inline fn stands_on_line(row: *const Style, child: *const Style) bool {
-    if (style_rules.align_of(row, child) != .baseline) return false;
-    return !child.margin_auto.top and !child.margin_auto.bottom;
+/// Whether an item of a row goes where its letters meet the ones of the others. Almost none does,
+/// and every item of a row is asked, so no style is unpacked for it.
+fn stands_on_line(tree: Tree, row: u32, child: u32) bool {
+    const places = tree.style[child].places;
+    const mode = if (places.has_align_self)
+        places.align_self
+    else
+        tree.style[row].places.align_items;
+    if (mode != .baseline) return false;
+    const autos = tree.style[child].choices.margin_auto;
+    return !autos.top and !autos.bottom;
 }
 
 /// Between two insets, automatic margins center the box or push it to one side. One that does not

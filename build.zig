@@ -391,6 +391,11 @@ const measurements_all = [_]struct { name: []const u8, root: []const u8, help: [
         .help = "Time the core with a list of 3,000 rows",
     },
     .{
+        .name = "measure-layout",
+        .root = "tools/measure_layout.zig",
+        .help = "Time the layout alone when a window changes its width: -- ROWS STEPS",
+    },
+    .{
         .name = "measure-text",
         .root = "tools/measure_text.zig",
         .help = "Time a window full of text",
