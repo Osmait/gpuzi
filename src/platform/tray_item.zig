@@ -6,6 +6,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const Bus = @import("bus/bus.zig").Bus;
 const Message = @import("bus/envelope.zig").Message;
+const Serial = @import("bus/envelope.zig").Serial;
 const Owner = @import("bus/owner.zig").Owner;
 const Reader = @import("bus/reader.zig").Reader;
 const TrayBooks = @import("tray.zig").TrayBooks;
@@ -60,7 +61,7 @@ pub fn answer_size(options: stdx.TrayOptions) u32 {
 pub const TrayItem = struct {
     step: Step = .off,
     /// Of the question that waits for an answer.
-    serial: u32 = 0,
+    serial: ?Serial = null,
     watcher_owner: Owner = .{},
     /// The app has a name on the bus only for its icon. To give it back is the one way to take
     /// the icon away.
@@ -145,10 +146,10 @@ pub const TrayItem = struct {
             var room: [name_max]u8 = undefined;
             draft.values.string(own_name(&room));
             // Without room for it the icon goes when the app ends.
-            _ = draft.send() catch 0;
+            _ = draft.send() catch null;
             item.has_name = false;
             item.step = .off;
-            item.serial = 0;
+            item.serial = null;
         } else if (item.step == .listed) {
             item.say(bus, "NewStatus", "Passive");
         }
@@ -230,8 +231,8 @@ pub const TrayItem = struct {
         books: *TrayBooks,
         message: *const Message,
     ) bool {
-        if (item.serial == 0 or message.head.reply_to != item.serial) return false;
-        item.serial = 0;
+        if (!message.head.answers(item.serial)) return false;
+        item.serial = null;
         item.go_on(bus, books, message) catch item.miss(books);
         return true;
     }
@@ -278,7 +279,7 @@ pub const TrayItem = struct {
         if (books.shown == null) {
             item.* = .{ .revision = item.revision };
         } else if (owner.len == 0) {
-            item.serial = 0;
+            item.serial = null;
             item.miss(books);
         } else item.register(bus, books) catch item.miss(books);
     }

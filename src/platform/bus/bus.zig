@@ -8,6 +8,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const Head = @import("envelope.zig").Head;
 const Message = @import("envelope.zig").Message;
+const Serial = @import("envelope.zig").Serial;
 const PollList = @import("../poll_list.zig").PollList;
 const Writer = @import("writer.zig").Writer;
 const address_zig = @import("address.zig");
@@ -112,7 +113,7 @@ pub const Bus = struct {
             .member = "Hello",
         });
         const serial = hello.send() catch unreachable;
-        assert(serial == hello_serial);
+        assert(@backingInt(serial) == hello_serial);
     }
 
     const greeting_text = "\x00AUTH EXTERNAL {x}\r\nNEGOTIATE_UNIX_FD\r\nBEGIN\r\n";
@@ -146,7 +147,7 @@ pub const Bus = struct {
 
         /// Its serial, which the answer will name. An error when there was no room or nobody to
         /// send it to, and then nothing of it leaves.
-        pub fn send(draft: *Draft) error{NotSent}!u32 {
+        pub fn send(draft: *Draft) error{NotSent}!Serial {
             const bus = draft.bus;
             assert(bus.is_writing);
             bus.is_writing = false;
@@ -163,7 +164,7 @@ pub const Bus = struct {
             }
             bus.out_end += @intCast(written.len);
             bus.serial_last = draft.serial;
-            return draft.serial;
+            return @fromBackingInt(draft.serial);
         }
 
         pub fn leave(draft: *Draft) void {

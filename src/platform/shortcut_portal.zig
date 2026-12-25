@@ -9,6 +9,7 @@ const stdx = @import("stdx");
 const Bus = @import("bus/bus.zig").Bus;
 const KeptPath = @import("bus/kept_path.zig").KeptPath;
 const Message = @import("bus/envelope.zig").Message;
+const Serial = @import("bus/envelope.zig").Serial;
 const Reader = @import("bus/reader.zig").Reader;
 const ShortcutBooks = @import("global_shortcuts.zig").ShortcutBooks;
 const assert = stdx.assert;
@@ -42,8 +43,8 @@ pub fn introduce(bus: *Bus, id: []const u8) void {
 
 pub const ShortcutPortal = struct {
     step: Step = .idle,
-    /// Of the call that waits for its first answer. Zero when it came.
-    serial: u32 = 0,
+    /// Of the call that waits for its first answer. Null when it came.
+    serial: ?Serial = null,
     /// How the portal calls the question that waits for the second one.
     question: KeptPath = .{},
     session: KeptPath = .{},
@@ -171,8 +172,8 @@ pub const ShortcutPortal = struct {
         books: *ShortcutBooks,
         message: *const Message,
     ) bool {
-        if (shortcuts.serial == 0 or message.head.reply_to != shortcuts.serial) return false;
-        shortcuts.serial = 0;
+        if (!message.head.answers(shortcuts.serial)) return false;
+        shortcuts.serial = null;
         var body = message.body;
         const is_good = message.head.kind == .reply and !message.is_cut;
         const path = if (is_good) body.string() catch "" else "";

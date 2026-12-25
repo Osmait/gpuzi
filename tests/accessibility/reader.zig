@@ -125,7 +125,7 @@ pub const Reader = struct {
         });
         const serial = try draft.send();
         reader.session.flush();
-        return serial;
+        return @backingInt(serial);
     }
 
     /// Somebody starts a reader, or ends the last one.
@@ -238,7 +238,7 @@ pub const Reader = struct {
     }
 
     pub fn send(reader: *Reader, draft: *platform.Bus.Draft) !void {
-        reader.reply_serial = try draft.send();
+        reader.reply_serial = @backingInt(try draft.send());
         reader.readers.flush();
     }
 

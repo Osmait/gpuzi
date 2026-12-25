@@ -160,7 +160,7 @@ const Case = struct {
         case.word = (called orelse return null).word;
         const answer = try case.ends.heard();
         try expect_equal(.reply, answer.head.kind);
-        try expect_equal(serial, answer.head.reply_to);
+        try expect(answer.head.answers(serial));
         try expect_text(tray, answer.head.destination);
         return answer;
     }

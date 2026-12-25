@@ -4,6 +4,7 @@
 const std = @import("std");
 const Bus = @import("bus/bus.zig").Bus;
 const Message = @import("bus/envelope.zig").Message;
+const Serial = @import("bus/envelope.zig").Serial;
 const Owner = @import("bus/owner.zig").Owner;
 const PollList = @import("poll_list.zig").PollList;
 const Reader = @import("bus/reader.zig").Reader;
@@ -48,9 +49,9 @@ const profiles = [_]Profiles{
 
 pub const Power = struct {
     bus: Bus,
-    sleeper_asked: u32 = 0,
+    sleeper_asked: ?Serial = null,
     sleeper_owner: Owner = .{},
-    profile_asked: u32 = 0,
+    profile_asked: ?Serial = null,
     /// Which of the two names is asked, or answered.
     profile_name: u8 = 0,
     profile_owner: Owner = .{},
@@ -100,7 +101,7 @@ pub const Power = struct {
         whom: Profiles,
         interface: []const u8,
         property: []const u8,
-    ) error{NotSent}!u32 {
+    ) error{NotSent}!Serial {
         var draft = power.bus.start(.{
             .kind = .call,
             .destination = whom.name,
@@ -162,11 +163,11 @@ pub const Power = struct {
     fn hear_answer(power: *Power, message: *const Message, news: *PowerNews) Reader.Error!void {
         const is_good = message.head.kind == .reply;
         var body = message.body;
-        if (message.head.reply_to == power.sleeper_asked) {
-            power.sleeper_asked = 0;
+        if (message.head.answers(power.sleeper_asked)) {
+            power.sleeper_asked = null;
             if (is_good) power.sleeper_owner.keep(message.head.sender);
-        } else if (message.head.reply_to == power.profile_asked) {
-            power.profile_asked = 0;
+        } else if (message.head.answers(power.profile_asked)) {
+            power.profile_asked = null;
             if (is_good) {
                 power.profile_owner.keep(message.head.sender);
                 return hear_profile(&body, news);

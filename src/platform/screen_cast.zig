@@ -10,6 +10,7 @@ const Bus = @import("bus/bus.zig").Bus;
 const KeptPath = @import("bus/kept_path.zig").KeptPath;
 const Library = @import("pipewire/library.zig").Library;
 const Message = @import("bus/envelope.zig").Message;
+const Serial = @import("bus/envelope.zig").Serial;
 const PollList = @import("poll_list.zig").PollList;
 const Reader = @import("bus/reader.zig").Reader;
 const Stream = @import("pipewire/stream.zig").Stream;
@@ -28,8 +29,8 @@ const pointer_in_picture = 2;
 pub const ScreenCast = struct {
     step: Step = .idle,
     asked: stdx.ScreenAsked = .{},
-    /// Of the call that waits for its first answer. Zero when it came.
-    serial: u32 = 0,
+    /// Of the call that waits for its first answer. Null when it came.
+    serial: ?Serial = null,
     /// How the portal calls the question that waits for the second one.
     question: KeptPath = .{},
     session: KeptPath = .{},
@@ -242,7 +243,7 @@ pub const ScreenCast = struct {
         if (cast.session.size > 0) hang_up(bus, cast.session.slice(), session_interface);
         cast.question.size = 0;
         cast.session.size = 0;
-        cast.serial = 0;
+        cast.serial = null;
         cast.picture = null;
     }
 
@@ -261,8 +262,8 @@ pub const ScreenCast = struct {
 
     /// The first answer. False when it is of something else.
     pub fn hear_answer(cast: *ScreenCast, bus: *Bus, message: *const Message) bool {
-        if (cast.serial == 0 or message.head.reply_to != cast.serial) return false;
-        cast.serial = 0;
+        if (!message.head.answers(cast.serial)) return false;
+        cast.serial = null;
         const is_good = message.head.kind == .reply and !message.is_cut;
         if (is_good) {
             // Whatever the reason, there is nothing to see.

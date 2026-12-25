@@ -15,6 +15,7 @@ const tray_item = @import("tray_item.zig");
 const Head = @import("bus/envelope.zig").Head;
 const Instance = @import("instance.zig").Instance;
 const Message = @import("bus/envelope.zig").Message;
+const Serial = @import("bus/envelope.zig").Serial;
 const Owner = @import("bus/owner.zig").Owner;
 const PollList = @import("poll_list.zig").PollList;
 const Power = @import("power.zig").Power;
@@ -98,26 +99,51 @@ const text_scale_max = 4;
 /// a window of its own.
 const first_wait_ns = 2 * std.time.ns_per_s;
 
+/// What the desktop says of something that the person chose.
+fn Setting(comptime Value: type) type {
+    return struct {
+        value: Value,
+        /// The question. Null when it has its answer.
+        asked: ?Serial = null,
+        /// The app did not hear of it yet.
+        is_news: bool = false,
+
+        const Self = @This();
+
+        pub fn hear(setting: *Self, value: Value) void {
+            if (std.meta.eql(setting.value, value)) return;
+            setting.value = value;
+            setting.is_news = true;
+        }
+
+        /// Whether an answer is the one to its question, which no other one is then.
+        fn takes(setting: *Self, head: *const Head) bool {
+            if (!head.answers(setting.asked)) return false;
+            setting.asked = null;
+            return true;
+        }
+
+        /// The app is about to hear this. A script says it in place of the desktop.
+        fn told(setting: *Self, value: Value, is_scripted: bool) void {
+            if (is_scripted) setting.value = value;
+            // It may have changed again since.
+            if (std.meta.eql(setting.value, value)) setting.is_news = false;
+        }
+    };
+}
+
 pub const Desktop = struct {
     bus: Bus,
     /// What the desktop calls the app, and the name of its `.desktop` file.
     name: []const u8,
     id: []const u8,
     is_scripted: bool,
-    scheme_asked: u32 = 0,
+    scheme: Setting(stdx.ColorScheme) = .{ .value = .unknown },
     /// How it was asked for the last time.
     scheme_asked_with: SchemeCall = .ReadOne,
-    scheme: stdx.ColorScheme = .unknown,
-    scheme_is_news: bool = false,
-    motion_asked: u32 = 0,
-    reduces_motion: bool = false,
-    motion_is_news: bool = false,
-    text_scale_asked: u32 = 0,
-    text_scale: f32 = 1,
-    text_scale_is_news: bool = false,
-    buttons_asked: u32 = 0,
-    title_buttons: stdx.TitleButtons = .{},
-    buttons_are_news: bool = false,
+    reduces_motion: Setting(bool) = .{ .value = false },
+    text_scale: Setting(f32) = .{ .value = 1 },
+    title_buttons: Setting(stdx.TitleButtons) = .{ .value = .{} },
     /// Null when the app does not want to hear of it. On a Mac `MacDesktop` hears it.
     power: ?Power = null,
     power_news: PowerNews = .{},
@@ -131,9 +157,9 @@ pub const Desktop = struct {
     portal_owner: Owner = .{},
     notifier_owner: Owner = .{},
     dialogs: [windows_max]Dialog,
-    /// The calls of those that nobody wants any more, whose handles did not come yet. Zero for
-    /// none. There is room for the ones that are asked for now too.
-    dialogs_unwanted: [2 * windows_max]u32 = @splat(0),
+    /// The calls of those that nobody wants any more, whose handles did not come yet. There is room
+    /// for the ones that are asked for now too.
+    dialogs_unwanted: [2 * windows_max]?Serial = @splat(null),
     notices: [notices_max]Shown = @splat(.{}),
     ticket_last: u32 = 0,
     /// What the compositor wants to hear to raise a window for the notice that was pressed last.
@@ -176,21 +202,46 @@ pub const Desktop = struct {
         state: enum { idle, asked, open, answered } = .idle,
         answer: stdx.FilesAnswer = .cancelled,
         /// Of the call, until the portal says how it calls the dialog.
-        serial: u32 = 0,
+        serial: ?Serial = null,
         handle: [256]u8 = undefined,
         handle_size: u16 = 0,
     };
 
     const Shown = struct {
-        /// Zero when nobody uses this one.
+        /// Zero when nobody uses this one. The oldest one gives its place, and these go first.
         ticket: u32 = 0,
-        serial: u32 = 0,
-        /// What the desktop calls it, once it said so.
-        id: ?u32 = null,
-        /// The app does not want it any more, and the desktop did not say yet how it calls it.
-        is_unwanted: bool = false,
+        state: State = .{ .closed = null },
+        /// The app hears it before it hears that the notice closed, so it outlives what is shown.
         pressed: ?struct { is_button: bool, button: u8 = 0 } = null,
-        is_closed: bool = false,
+
+        const State = union(enum) {
+            /// The call, until the desktop says how it calls the notice.
+            asked: Serial,
+            /// The same, and the app does not want it any more.
+            unwanted: Serial,
+            shown: Id,
+            /// A script shows it, or a Mac, which knows it by its ticket.
+            elsewhere,
+            /// What the desktop called it, if it said so.
+            closed: ?Id,
+        };
+
+        /// What the desktop calls it. The app has a ticket, which is another number.
+        const Id = enum(u32) { _ };
+
+        fn desktop_id(shown: *const Shown) ?Id {
+            return switch (shown.state) {
+                .asked, .unwanted, .elsewhere => null,
+                .shown => |id| id,
+                .closed => |id| id,
+            };
+        }
+
+        pub fn close(shown: *Shown) void {
+            // Read before, because writing a union changes first which one it is.
+            const id = shown.desktop_id();
+            shown.state = .{ .closed = id };
+        }
     };
 
     pub fn init(allocator: std.mem.Allocator, options: Options) error{OutOfMemory}!Desktop {
@@ -278,16 +329,16 @@ pub const Desktop = struct {
         };
         desktop.ask_scheme(.ReadOne) catch unreachable;
         // The portals that know of these have `ReadOne`.
-        desktop.motion_asked = desktop.ask_setting(appearance, "reduced-motion");
-        desktop.text_scale_asked = desktop.ask_setting(texts_of_gnome, text_scale_key);
-        desktop.buttons_asked = desktop.ask_setting(windows_of_gnome, buttons_key);
+        desktop.reduces_motion.asked = desktop.ask_setting(appearance, "reduced-motion");
+        desktop.text_scale.asked = desktop.ask_setting(texts_of_gnome, text_scale_key);
+        desktop.title_buttons.asked = desktop.ask_setting(windows_of_gnome, buttons_key);
     }
 
     const setting_changed = "type='signal',sender='" ++ portal ++ "',interface='" ++ settings ++
         "',member='SettingChanged',arg0='";
 
     /// Only at the start, when there is room for all.
-    fn ask_setting(desktop: *Desktop, space: []const u8, key: []const u8) u32 {
+    fn ask_setting(desktop: *Desktop, space: []const u8, key: []const u8) Serial {
         var draft = desktop.call_portal(settings, "ReadOne", "ss");
         draft.values.string(space);
         draft.values.string(key);
@@ -298,7 +349,7 @@ pub const Desktop = struct {
         var draft = desktop.call_portal(settings, @tagName(with), "ss");
         draft.values.string(appearance);
         draft.values.string("color-scheme");
-        desktop.scheme_asked = try draft.send();
+        desktop.scheme.asked = try draft.send();
         desktop.scheme_asked_with = with;
     }
 
@@ -387,8 +438,10 @@ pub const Desktop = struct {
         switch (dialog.state) {
             .idle, .answered => {},
             .asked => if (!desktop.is_scripted) {
-                const place = std.mem.findScalar(u32, &desktop.dialogs_unwanted, 0).?;
-                desktop.dialogs_unwanted[place] = dialog.serial;
+                const place = for (&desktop.dialogs_unwanted) |*unwanted| {
+                    if (unwanted.* == null) break unwanted;
+                } else unreachable;
+                place.* = dialog.serial;
             },
             .open => desktop.close_dialog(dialog.handle[0..dialog.handle_size]),
         }
@@ -398,8 +451,9 @@ pub const Desktop = struct {
     }
 
     fn unwanted_count(desktop: *const Desktop) usize {
-        const all = &desktop.dialogs_unwanted;
-        return all.len - std.mem.countScalar(u32, all, 0);
+        var result: usize = 0;
+        for (desktop.dialogs_unwanted) |unwanted| result += @intFromBool(unwanted != null);
+        return result;
     }
 
     fn close_dialog(desktop: *Desktop, handle: []const u8) void {
@@ -526,7 +580,10 @@ pub const Desktop = struct {
             shown = one;
         };
         shown.* = .{ .ticket = ticket };
-        if (desktop.is_scripted) return ticket;
+        if (desktop.is_scripted) {
+            shown.state = .elsewhere;
+            return ticket;
+        }
         var draft = desktop.bus.start(.{
             .kind = .call,
             .destination = notifier,
@@ -536,10 +593,8 @@ pub const Desktop = struct {
             .signature = "susssasa{sv}i",
         });
         write_notice(&draft.values, desktop.name, desktop.id, notice);
-        shown.serial = draft.send() catch {
-            shown.is_closed = true;
-            return ticket;
-        };
+        const serial = draft.send() catch return ticket;
+        shown.state = .{ .asked = serial };
         return ticket;
     }
 
@@ -574,10 +629,11 @@ pub const Desktop = struct {
     /// Takes it away. It is still told that it closed.
     pub fn close_notice(desktop: *Desktop, ticket: u32) void {
         const shown = desktop.find_notice(ticket) orelse return;
-        const id = shown.id orelse {
-            shown.is_unwanted = true;
-            return;
-        };
+        if (shown.state == .asked) {
+            const serial = shown.state.asked;
+            shown.state = .{ .unwanted = serial };
+        }
+        const id = shown.desktop_id() orelse return;
         var draft = desktop.bus.start(.{
             .kind = .call,
             .wants_no_reply = true,
@@ -587,7 +643,7 @@ pub const Desktop = struct {
             .member = "CloseNotification",
             .signature = "u",
         });
-        draft.values.number(u32, id);
+        draft.values.number(u32, @backingInt(id));
         _ = draft.send() catch return;
     }
 
@@ -716,7 +772,7 @@ pub const Desktop = struct {
     fn hear_notifier(desktop: *Desktop, message: *const Message) Reader.Error!void {
         var body = message.body;
         if (message.is_signal(notifier, "ActionInvoked")) {
-            const shown = desktop.find_shown(try body.number(u32)) orelse return;
+            const shown = desktop.find_shown(@fromBackingInt(try body.number(u32))) orelse return;
             const key = try body.string();
             if (std.mem.eql(u8, key, "default")) {
                 shown.pressed = .{ .is_button = false };
@@ -724,11 +780,11 @@ pub const Desktop = struct {
                 shown.pressed = .{ .is_button = true, .button = key[0] - '0' };
             }
         } else if (message.is_signal(notifier, "ActivationToken")) {
-            if (desktop.find_shown(try body.number(u32)) == null) return;
+            if (desktop.find_shown(@fromBackingInt(try body.number(u32))) == null) return;
             desktop.keep_token(try body.string());
         } else if (message.is_signal(notifier, "NotificationClosed")) {
-            const shown = desktop.find_shown(try body.number(u32)) orelse return;
-            shown.is_closed = true;
+            const shown = desktop.find_shown(@fromBackingInt(try body.number(u32))) orelse return;
+            shown.close();
         }
     }
 
@@ -739,9 +795,9 @@ pub const Desktop = struct {
     }
 
     /// One that is on the screen. After its end nothing more is heard of it.
-    fn find_shown(desktop: *Desktop, id: u32) ?*Shown {
+    fn find_shown(desktop: *Desktop, id: Shown.Id) ?*Shown {
         for (&desktop.notices) |*shown| {
-            if (shown.ticket != 0 and shown.id == id and !shown.is_closed) return shown;
+            if (shown.state == .shown and shown.state.shown == id) return shown;
         }
         return null;
     }
@@ -756,12 +812,10 @@ pub const Desktop = struct {
     }
 
     fn hear_answer(desktop: *Desktop, message: *const Message) Reader.Error!void {
-        const serial = message.head.reply_to;
         const is_good = message.head.kind == .reply;
         var body = message.body;
-        if (serial == desktop.scheme_asked) {
+        if (desktop.scheme.takes(&message.head)) {
             desktop.portal_owner.keep(message.head.sender);
-            desktop.scheme_asked = 0;
             switch (desktop.scheme_asked_with) {
                 .ReadOne => if (is_good) try desktop.hear_scheme(&body) else {
                     // Without room it stays unknown until the person changes it.
@@ -774,20 +828,17 @@ pub const Desktop = struct {
             }
             return;
         }
-        if (serial == desktop.motion_asked) {
-            desktop.motion_asked = 0;
+        if (desktop.reduces_motion.takes(&message.head)) {
             if (!is_good) return;
             desktop.portal_owner.keep(message.head.sender);
             return desktop.hear_motion(&body);
         }
-        if (serial == desktop.text_scale_asked) {
-            desktop.text_scale_asked = 0;
+        if (desktop.text_scale.takes(&message.head)) {
             if (!is_good) return;
             desktop.portal_owner.keep(message.head.sender);
             return desktop.hear_text_scale(&body);
         }
-        if (serial == desktop.buttons_asked) {
-            desktop.buttons_asked = 0;
+        if (desktop.title_buttons.takes(&message.head)) {
             if (!is_good) return;
             desktop.portal_owner.keep(message.head.sender);
             return desktop.hear_buttons(&body);
@@ -807,17 +858,16 @@ pub const Desktop = struct {
 
     /// What became of a dialog or a notice.
     fn hear_shown(desktop: *Desktop, message: *const Message) Reader.Error!void {
-        const serial = message.head.reply_to;
         const is_good = message.head.kind == .reply;
         var body = message.body;
         for (&desktop.dialogs_unwanted) |*unwanted| {
-            if (serial == 0 or unwanted.* != serial) continue;
-            unwanted.* = 0;
+            if (!message.head.answers(unwanted.*)) continue;
+            unwanted.* = null;
             if (is_good) desktop.close_dialog(try body.string());
             return;
         }
         for (&desktop.dialogs) |*dialog| {
-            if (dialog.state != .asked or dialog.serial != serial) continue;
+            if (dialog.state != .asked or !message.head.answers(dialog.serial)) continue;
             dialog.state = .answered;
             dialog.answer = .failed;
             if (!is_good) return;
@@ -830,56 +880,48 @@ pub const Desktop = struct {
             return;
         }
         for (&desktop.notices) |*shown| {
-            if (shown.ticket == 0 or shown.id != null or shown.serial != serial) continue;
-            // Given up already, and whoever showed it is about to hear so.
-            if (shown.is_closed) return;
+            // One that was given up already is closed, and waits for no answer.
+            const asked, const is_unwanted = switch (shown.state) {
+                .asked => |asked| .{ asked, false },
+                .unwanted => |asked| .{ asked, true },
+                .shown, .elsewhere, .closed => continue,
+            };
+            if (!message.head.answers(asked)) continue;
             // Unless it is a good answer, it was never there.
-            shown.is_closed = true;
+            shown.close();
             if (!is_good) return;
-            shown.id = try body.number(u32);
+            const id: Shown.Id = @fromBackingInt(try body.number(u32));
+            shown.state = .{ .shown = id };
             desktop.notifier_owner.keep(message.head.sender);
-            shown.is_closed = false;
-            if (shown.is_unwanted) desktop.close_notice(shown.ticket);
+            if (is_unwanted) desktop.close_notice(shown.ticket);
             return;
         }
     }
 
     fn hear_scheme(desktop: *Desktop, body: *Reader) Reader.Error!void {
         var held = try body.open(.variant);
-        const scheme: stdx.ColorScheme = switch (try held.number(u32)) {
+        desktop.scheme.hear(switch (try held.number(u32)) {
             1 => .dark,
             2 => .light,
             else => .unknown,
-        };
-        if (scheme == desktop.scheme) return;
-        desktop.scheme = scheme;
-        desktop.scheme_is_news = true;
+        });
     }
 
     fn hear_motion(desktop: *Desktop, body: *Reader) Reader.Error!void {
         var held = try body.open(.variant);
-        const reduces = try held.number(u32) == 1;
-        if (reduces == desktop.reduces_motion) return;
-        desktop.reduces_motion = reduces;
-        desktop.motion_is_news = true;
+        desktop.reduces_motion.hear(try held.number(u32) == 1);
     }
 
     fn hear_text_scale(desktop: *Desktop, body: *Reader) Reader.Error!void {
         var held = try body.open(.variant);
         const said = try held.number(f64);
         if (!std.math.isFinite(said)) return;
-        const scale: f32 = @floatCast(std.math.clamp(said, text_scale_min, text_scale_max));
-        if (scale == desktop.text_scale) return;
-        desktop.text_scale = scale;
-        desktop.text_scale_is_news = true;
+        desktop.text_scale.hear(@floatCast(std.math.clamp(said, text_scale_min, text_scale_max)));
     }
 
     fn hear_buttons(desktop: *Desktop, body: *Reader) Reader.Error!void {
         var held = try body.open(.variant);
-        const buttons: stdx.TitleButtons = .parse(try held.string());
-        if (std.meta.eql(buttons, desktop.title_buttons)) return;
-        desktop.title_buttons = buttons;
-        desktop.buttons_are_news = true;
+        desktop.title_buttons.hear(.parse(try held.string()));
     }
 
     fn read_paths(dialog: *Dialog, body: *Reader) !stdx.FilesAnswer {
@@ -988,7 +1030,7 @@ pub const Desktop = struct {
     }
 
     fn give_up_dialogs(desktop: *Desktop) void {
-        desktop.dialogs_unwanted = @splat(0);
+        desktop.dialogs_unwanted = @splat(null);
         for (&desktop.dialogs) |*dialog| {
             if (dialog.state != .asked and dialog.state != .open) continue;
             dialog.state = .answered;
@@ -998,7 +1040,7 @@ pub const Desktop = struct {
 
     fn give_up_notices(desktop: *Desktop) void {
         for (&desktop.notices) |*shown| {
-            if (shown.ticket != 0) shown.is_closed = true;
+            if (shown.ticket != 0) shown.close();
         }
     }
 
@@ -1052,10 +1094,14 @@ pub const Desktop = struct {
     }
 
     fn next_news(desktop: *const Desktop) ?DesktopNews {
-        if (desktop.scheme_is_news) return .{ .color_scheme = desktop.scheme };
-        if (desktop.motion_is_news) return .{ .reduces_motion = desktop.reduces_motion };
-        if (desktop.text_scale_is_news) return .{ .text_scale = desktop.text_scale };
-        if (desktop.buttons_are_news) return .{ .title_buttons = desktop.title_buttons };
+        if (desktop.scheme.is_news) return .{ .color_scheme = desktop.scheme.value };
+        if (desktop.reduces_motion.is_news) {
+            return .{ .reduces_motion = desktop.reduces_motion.value };
+        }
+        if (desktop.text_scale.is_news) return .{ .text_scale = desktop.text_scale.value };
+        if (desktop.title_buttons.is_news) {
+            return .{ .title_buttons = desktop.title_buttons.value };
+        }
         const power = &desktop.power_news;
         if (power.fell_asleep) return .{ .sleeps = true };
         if (power.woke) return .{ .sleeps = false };
@@ -1084,7 +1130,7 @@ pub const Desktop = struct {
                 .what = if (pressed.is_button) .pressed else .opened,
                 .button = pressed.button,
             } };
-            if (shown.is_closed) return .{
+            if (shown.state == .closed) return .{
                 .notice = .{ .ticket = shown.ticket, .what = .closed },
             };
         }
@@ -1114,22 +1160,13 @@ pub const Desktop = struct {
     /// a script: it answers what nobody asked.
     pub fn hears(desktop: *Desktop, news: DesktopNews) bool {
         switch (news) {
-            .color_scheme => |scheme| {
-                if (desktop.is_scripted) desktop.scheme = scheme;
-                // It may have changed again since.
-                if (desktop.scheme == scheme) desktop.scheme_is_news = false;
-            },
+            .color_scheme => |scheme| desktop.scheme.told(scheme, desktop.is_scripted),
             .reduces_motion => |reduces| {
-                if (desktop.is_scripted) desktop.reduces_motion = reduces;
-                if (desktop.reduces_motion == reduces) desktop.motion_is_news = false;
+                desktop.reduces_motion.told(reduces, desktop.is_scripted);
             },
-            .text_scale => |scale| {
-                if (desktop.is_scripted) desktop.text_scale = scale;
-                if (desktop.text_scale == scale) desktop.text_scale_is_news = false;
-            },
+            .text_scale => |scale| desktop.text_scale.told(scale, desktop.is_scripted),
             .title_buttons => |buttons| {
-                if (desktop.is_scripted) desktop.title_buttons = buttons;
-                if (std.meta.eql(desktop.title_buttons, buttons)) desktop.buttons_are_news = false;
+                desktop.title_buttons.told(buttons, desktop.is_scripted);
             },
             .sleeps => |sleeps| {
                 const power = &desktop.power_news;
@@ -1254,6 +1291,17 @@ test "desktop: one that has no tray nor shortcuts says so, once for each thing" 
     }
     try std.testing.expectEqual(1, tray_count);
     try std.testing.expectEqual(2, shortcut_count);
+}
+
+test "desktop: a notice that nobody can show closes at once" {
+    const allocator = std.testing.allocator;
+    var desktop: Desktop = try .init(allocator, .{ .name = "a", .address = "" });
+    defer desktop.deinit(allocator);
+    const ticket = desktop.show_notice(.{ .title = "a" });
+    desktop.close_notice(ticket);
+    const news = desktop.next_news().?.notice;
+    try std.testing.expectEqual(ticket, news.ticket);
+    try std.testing.expectEqual(.closed, news.what);
 }
 
 test "desktop: a text that is none, and one that is too long" {

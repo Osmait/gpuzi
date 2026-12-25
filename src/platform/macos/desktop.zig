@@ -431,10 +431,7 @@ pub const MacDesktop = struct {
     fn read_motion(desktop: *MacDesktop) void {
         const workspace = send(Id, objc.class("NSWorkspace"), "sharedWorkspace", .{});
         const said = send(objc.Bool, workspace, "accessibilityDisplayShouldReduceMotion", .{});
-        const reduces = objc.is_yes(said);
-        if (reduces == desktop.books.reduces_motion) return;
-        desktop.books.reduces_motion = reduces;
-        desktop.books.motion_is_news = true;
+        desktop.books.reduces_motion.hear(objc.is_yes(said));
     }
 
     fn read_scheme(desktop: *MacDesktop) void {
@@ -446,10 +443,7 @@ pub const MacDesktop = struct {
         });
         const best = send(Id, now, "bestMatchFromAppearancesWithNames:", .{names});
         const is_dark = objc.is_yes(send(objc.Bool, NSAppearanceNameDarkAqua, "isEqual:", .{best}));
-        const scheme: stdx.ColorScheme = if (is_dark) .dark else .light;
-        if (scheme == desktop.books.scheme) return;
-        desktop.books.scheme = scheme;
-        desktop.books.scheme_is_news = true;
+        desktop.books.scheme.hear(if (is_dark) .dark else .light);
     }
 };
 

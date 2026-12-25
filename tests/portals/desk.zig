@@ -367,7 +367,7 @@ pub const Desk = struct {
             .member = member,
             .sender = ":1.5",
         });
-        return draft.send() catch unreachable;
+        return @backingInt(draft.send() catch unreachable);
     }
 
     fn note_name(desk: *Desk, serial: u32, body: *platform.BusReader) !void {
@@ -427,7 +427,7 @@ pub const Desk = struct {
         draft.values.option("desktop-startup-id", .{ .string = "old" });
         if (token.len > 0) draft.values.option("activation-token", .{ .string = token });
         draft.values.close_array(said);
-        return draft.send() catch unreachable;
+        return @backingInt(draft.send() catch unreachable);
     }
 
     /// Null when nothing came, and empty for an answer without a failure.

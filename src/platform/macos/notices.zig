@@ -81,7 +81,7 @@ pub const MacNotices = struct {
             .request = objc.retain(request_for(ticket, notice)),
             .category = objc.retain(category_for(ticket, notice)),
         };
-        books.notices[index].is_closed = false;
+        books.notices[index].state = .elsewhere;
         notices.tell_categories(books);
         if (!notices.is_asking) {
             notices.is_asking = true;
@@ -126,7 +126,7 @@ pub const MacNotices = struct {
             send(void, center, "removePendingNotificationRequestsWithIdentifiers:", .{ids});
             send(void, center, "removeDeliveredNotificationsWithIdentifiers:", .{ids});
         }
-        books.notices[index].is_closed = true;
+        books.notices[index].close();
         slot.forget();
     }
 
@@ -141,7 +141,7 @@ pub const MacNotices = struct {
             slot.request = null;
             defer objc.release(request);
             if (!is_given) {
-                shown.is_closed = true;
+                shown.close();
                 continue;
             }
             const handler: Handler = .{
@@ -156,15 +156,15 @@ pub const MacNotices = struct {
 
     pub fn hear_failure(_: *MacNotices, books: *Books, ticket: u32) void {
         const index = index_of(books, ticket) orelse return;
-        books.notices[index].is_closed = true;
+        books.notices[index].close();
     }
 
     /// The person did something with it, and then it is not there any more.
     pub fn hear_response(notices: *MacNotices, books: *Books, name: []const u8, what: Id) void {
         const index = index_of(books, ticket_of(name) orelse return) orelse return;
         const shown = &books.notices[index];
-        if (shown.is_closed) return;
-        shown.is_closed = true;
+        if (shown.state == .closed) return;
+        shown.close();
         const key = objc.bytes_of(what);
         const default = UNNotificationDefaultActionIdentifier;
         if (objc.is_yes(send(objc.Bool, what, "isEqual:", .{default}))) {

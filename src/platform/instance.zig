@@ -7,6 +7,7 @@ const stdx = @import("stdx");
 const Bus = @import("bus/bus.zig").Bus;
 const Head = @import("bus/envelope.zig").Head;
 const Message = @import("bus/envelope.zig").Message;
+const Serial = @import("bus/envelope.zig").Serial;
 const Reader = @import("bus/reader.zig").Reader;
 const Writer = @import("bus/writer.zig").Writer;
 const pack = @import("drop.zig").pack;
@@ -35,7 +36,7 @@ pub const Instance = struct {
     is_news: bool = false,
     state: State = .idle,
     /// Of the question that waits for an answer.
-    serial: u32 = 0,
+    serial: ?Serial = null,
     name: [name_size_max]u8 = undefined,
     name_size: u8 = 0,
 
@@ -150,7 +151,7 @@ pub const Instance = struct {
         bus: *Bus,
         message: *const Message,
     ) Reader.Error!bool {
-        if (!instance.is_waiting() or message.head.reply_to != instance.serial) return false;
+        if (!instance.is_waiting() or !message.head.answers(instance.serial)) return false;
         const was = instance.state;
         instance.state = .alone;
         if (message.head.kind != .reply) return true;
