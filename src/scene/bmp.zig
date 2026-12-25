@@ -275,7 +275,7 @@ fn read_runs(
             1 => return,
             2 => {
                 if (data.len - at < 2) return error.Damaged;
-                painter.x += data[at];
+                painter.pass(data[at]);
                 painter.row += data[at + 1];
                 at += 2;
             },
@@ -290,7 +290,7 @@ fn read_runs(
     }
     // Some files leave out the end after the last pixel.
     const is_done = painter.row >= header.height or
-        (painter.row + 1 == header.height and painter.x >= header.width);
+        (painter.row + 1 == header.height and painter.x == header.width);
     if (!is_done) return error.Damaged;
 }
 
@@ -298,6 +298,7 @@ const Painter = struct {
     header: *const Header,
     target: *const photo_target.Target,
     palette: *const Palette,
+    /// Never more than the width.
     x: u32 = 0,
     row: u32 = 0,
 
@@ -314,20 +315,24 @@ const Painter = struct {
         }
     }
 
+    /// No further than the end of the row, which a file may never say.
+    fn pass(painter: *Painter, count: u8) void {
+        painter.x = @min(painter.x + count, painter.header.width);
+    }
+
     /// The colors of `line` again and again. What goes out of its row is not seen.
     fn put(painter: *Painter, line: []const u8, count: u8) void {
         const header = painter.header;
+        const seen = @min(count, header.width - painter.x);
+        if (seen == 0) return;
         const in_line = line.len * 8 / header.bits;
         var piece: [255][4]u8 = undefined;
-        for (piece[0..count], 0..) |*pixel, index| {
+        for (piece[0..seen], 0..) |*pixel, index| {
             pixel.* = painter.palette[samples.packed_at(line, index % in_line, header.bits)];
         }
-        const seen = @min(count, header.width -| painter.x);
-        if (seen > 0) {
-            const y = row_seen(header, painter.row);
-            painter.target.put(painter.x, y, std.mem.sliceAsBytes(piece[0..seen]));
-        }
-        painter.x += count;
+        const y = row_seen(header, painter.row);
+        painter.target.put(painter.x, y, std.mem.sliceAsBytes(piece[0..seen]));
+        painter.pass(count);
     }
 };
 
@@ -336,4 +341,45 @@ test "bmp: the bits of a mask have to be together" {
         try std.testing.expect(is_one_piece(mask));
     }
     for ([_]u32{ 5, 0x8000_0001 }) |mask| try std.testing.expect(!is_one_piece(mask));
+}
+
+/// Three pixels in one row, of two colors.
+fn test_runs(data: []const u8) Header {
+    return .{
+        .width = 3,
+        .height = 1,
+        .is_from_top = true,
+        .bits = 8,
+        .coding = .runs,
+        .masks = @splat(0),
+        .colors = &.{ 1, 2, 3, 0, 4, 5, 6, 0 },
+        .color_size = 4,
+        .data = data,
+        .is_icon = false,
+    };
+}
+
+test "bmp: a row that never ends goes no further than its last pixel" {
+    var pixels: [12]u8 = undefined;
+    const target: photo_target.Target = .{ .pixels = &pixels, .width = 3, .height = 1 };
+    const header = test_runs(&.{});
+    const palette = palette_of(&header);
+    var painter: Painter = .{ .header = &header, .target = &target, .palette = &palette };
+    painter.clear();
+    painter.pass(1);
+    // Seventeen million of these are a file of 34 MB, and more than fits in 32 bits.
+    for (0..3) |_| {
+        painter.put(&.{1}, 255);
+        try std.testing.expectEqual(3, painter.x);
+        painter.pass(255);
+        try std.testing.expectEqual(3, painter.x);
+    }
+    const first = [4]u8{ 3, 2, 1, 255 };
+    const second = [4]u8{ 6, 5, 4, 255 };
+    try std.testing.expectEqualSlices(u8, &(first ++ second ++ second), &pixels);
+    // The same from a file: a jump, and then more pixels than the row has, one by one.
+    @memset(&pixels, 0);
+    const some = test_runs(&.{ 0, 2, 1, 0, 0, 4, 1, 1, 0, 0, 0, 2, 255, 0, 9, 0, 0, 1 });
+    try decode(&some, &target);
+    try std.testing.expectEqualSlices(u8, &(first ++ second ++ second), &pixels);
 }
