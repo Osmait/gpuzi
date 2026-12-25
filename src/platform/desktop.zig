@@ -81,26 +81,51 @@ pub const DesktopNews = union(enum(u8)) {
 const text_scale_min = 0.5;
 const text_scale_max = 4;
 
+/// What the desktop says of something that the person chose.
+fn Setting(comptime Value: type) type {
+    return struct {
+        value: Value,
+        /// The serial of the question. Zero when it has its answer.
+        asked: u32 = 0,
+        /// The app did not hear of it yet.
+        is_news: bool = false,
+
+        const Self = @This();
+
+        pub fn hear(setting: *Self, value: Value) void {
+            if (std.meta.eql(setting.value, value)) return;
+            setting.value = value;
+            setting.is_news = true;
+        }
+
+        /// Whether an answer is the one to its question, which no other one is then.
+        fn takes(setting: *Self, serial: u32) bool {
+            if (setting.asked != serial) return false;
+            setting.asked = 0;
+            return true;
+        }
+
+        /// The app is about to hear this. A script says it in place of the desktop.
+        fn told(setting: *Self, value: Value, is_scripted: bool) void {
+            if (is_scripted) setting.value = value;
+            // It may have changed again since.
+            if (std.meta.eql(setting.value, value)) setting.is_news = false;
+        }
+    };
+}
+
 pub const Desktop = struct {
     bus: Bus,
     /// What the desktop calls the app, and the name of its `.desktop` file.
     name: []const u8,
     id: []const u8,
     is_scripted: bool,
-    scheme_asked: u32 = 0,
+    scheme: Setting(stdx.ColorScheme) = .{ .value = .unknown },
     /// How it was asked for the last time.
     scheme_asked_with: SchemeCall = .ReadOne,
-    scheme: stdx.ColorScheme = .unknown,
-    scheme_is_news: bool = false,
-    motion_asked: u32 = 0,
-    reduces_motion: bool = false,
-    motion_is_news: bool = false,
-    text_scale_asked: u32 = 0,
-    text_scale: f32 = 1,
-    text_scale_is_news: bool = false,
-    buttons_asked: u32 = 0,
-    title_buttons: stdx.TitleButtons = .{},
-    buttons_are_news: bool = false,
+    reduces_motion: Setting(bool) = .{ .value = false },
+    text_scale: Setting(f32) = .{ .value = 1 },
+    title_buttons: Setting(stdx.TitleButtons) = .{ .value = .{} },
     /// Null when the app does not want to hear of it. On a Mac `MacDesktop` hears it.
     power: ?Power = null,
     power_news: PowerNews = .{},
@@ -252,9 +277,9 @@ pub const Desktop = struct {
         }) |rule| bus.listen(rule) catch unreachable;
         desktop.ask_scheme(.ReadOne) catch unreachable;
         // The portals that know of these have `ReadOne`.
-        desktop.motion_asked = desktop.ask_setting(appearance, "reduced-motion");
-        desktop.text_scale_asked = desktop.ask_setting(texts_of_gnome, text_scale_key);
-        desktop.buttons_asked = desktop.ask_setting(windows_of_gnome, buttons_key);
+        desktop.reduces_motion.asked = desktop.ask_setting(appearance, "reduced-motion");
+        desktop.text_scale.asked = desktop.ask_setting(texts_of_gnome, text_scale_key);
+        desktop.title_buttons.asked = desktop.ask_setting(windows_of_gnome, buttons_key);
     }
 
     const setting_changed = "type='signal',sender='" ++ portal ++ "',interface='" ++ settings ++
@@ -272,7 +297,7 @@ pub const Desktop = struct {
         var draft = desktop.call_portal(settings, @tagName(with), "ss");
         draft.values.string(appearance);
         draft.values.string("color-scheme");
-        desktop.scheme_asked = try draft.send();
+        desktop.scheme.asked = try draft.send();
         desktop.scheme_asked_with = with;
     }
 
@@ -661,9 +686,8 @@ pub const Desktop = struct {
         const serial = message.head.reply_to;
         const is_good = message.head.kind == .reply;
         var body = message.body;
-        if (serial == desktop.scheme_asked) {
+        if (desktop.scheme.takes(serial)) {
             desktop.portal_owner.keep(message.head.sender);
-            desktop.scheme_asked = 0;
             switch (desktop.scheme_asked_with) {
                 .ReadOne => if (is_good) try desktop.hear_scheme(&body) else {
                     // Without room it stays unknown until the person changes it.
@@ -676,20 +700,17 @@ pub const Desktop = struct {
             }
             return;
         }
-        if (serial == desktop.motion_asked) {
-            desktop.motion_asked = 0;
+        if (desktop.reduces_motion.takes(serial)) {
             if (!is_good) return;
             desktop.portal_owner.keep(message.head.sender);
             return desktop.hear_motion(&body);
         }
-        if (serial == desktop.text_scale_asked) {
-            desktop.text_scale_asked = 0;
+        if (desktop.text_scale.takes(serial)) {
             if (!is_good) return;
             desktop.portal_owner.keep(message.head.sender);
             return desktop.hear_text_scale(&body);
         }
-        if (serial == desktop.buttons_asked) {
-            desktop.buttons_asked = 0;
+        if (desktop.title_buttons.takes(serial)) {
             if (!is_good) return;
             desktop.portal_owner.keep(message.head.sender);
             return desktop.hear_buttons(&body);
@@ -747,40 +768,28 @@ pub const Desktop = struct {
 
     fn hear_scheme(desktop: *Desktop, body: *Reader) Reader.Error!void {
         var held = try body.open(.variant);
-        const scheme: stdx.ColorScheme = switch (try held.number(u32)) {
+        desktop.scheme.hear(switch (try held.number(u32)) {
             1 => .dark,
             2 => .light,
             else => .unknown,
-        };
-        if (scheme == desktop.scheme) return;
-        desktop.scheme = scheme;
-        desktop.scheme_is_news = true;
+        });
     }
 
     fn hear_motion(desktop: *Desktop, body: *Reader) Reader.Error!void {
         var held = try body.open(.variant);
-        const reduces = try held.number(u32) == 1;
-        if (reduces == desktop.reduces_motion) return;
-        desktop.reduces_motion = reduces;
-        desktop.motion_is_news = true;
+        desktop.reduces_motion.hear(try held.number(u32) == 1);
     }
 
     fn hear_text_scale(desktop: *Desktop, body: *Reader) Reader.Error!void {
         var held = try body.open(.variant);
         const said = try held.number(f64);
         if (!std.math.isFinite(said)) return;
-        const scale: f32 = @floatCast(std.math.clamp(said, text_scale_min, text_scale_max));
-        if (scale == desktop.text_scale) return;
-        desktop.text_scale = scale;
-        desktop.text_scale_is_news = true;
+        desktop.text_scale.hear(@floatCast(std.math.clamp(said, text_scale_min, text_scale_max)));
     }
 
     fn hear_buttons(desktop: *Desktop, body: *Reader) Reader.Error!void {
         var held = try body.open(.variant);
-        const buttons: stdx.TitleButtons = .parse(try held.string());
-        if (std.meta.eql(buttons, desktop.title_buttons)) return;
-        desktop.title_buttons = buttons;
-        desktop.buttons_are_news = true;
+        desktop.title_buttons.hear(.parse(try held.string()));
     }
 
     fn read_paths(dialog: *Dialog, body: *Reader) !stdx.FilesAnswer {
@@ -902,10 +911,14 @@ pub const Desktop = struct {
     }
 
     fn next_news(desktop: *const Desktop) ?DesktopNews {
-        if (desktop.scheme_is_news) return .{ .color_scheme = desktop.scheme };
-        if (desktop.motion_is_news) return .{ .reduces_motion = desktop.reduces_motion };
-        if (desktop.text_scale_is_news) return .{ .text_scale = desktop.text_scale };
-        if (desktop.buttons_are_news) return .{ .title_buttons = desktop.title_buttons };
+        if (desktop.scheme.is_news) return .{ .color_scheme = desktop.scheme.value };
+        if (desktop.reduces_motion.is_news) {
+            return .{ .reduces_motion = desktop.reduces_motion.value };
+        }
+        if (desktop.text_scale.is_news) return .{ .text_scale = desktop.text_scale.value };
+        if (desktop.title_buttons.is_news) {
+            return .{ .title_buttons = desktop.title_buttons.value };
+        }
         const power = &desktop.power_news;
         if (power.fell_asleep) return .{ .sleeps = true };
         if (power.woke) return .{ .sleeps = false };
@@ -958,22 +971,13 @@ pub const Desktop = struct {
     /// a script: it answers what nobody asked.
     pub fn hears(desktop: *Desktop, news: DesktopNews) bool {
         switch (news) {
-            .color_scheme => |scheme| {
-                if (desktop.is_scripted) desktop.scheme = scheme;
-                // It may have changed again since.
-                if (desktop.scheme == scheme) desktop.scheme_is_news = false;
-            },
+            .color_scheme => |scheme| desktop.scheme.told(scheme, desktop.is_scripted),
             .reduces_motion => |reduces| {
-                if (desktop.is_scripted) desktop.reduces_motion = reduces;
-                if (desktop.reduces_motion == reduces) desktop.motion_is_news = false;
+                desktop.reduces_motion.told(reduces, desktop.is_scripted);
             },
-            .text_scale => |scale| {
-                if (desktop.is_scripted) desktop.text_scale = scale;
-                if (desktop.text_scale == scale) desktop.text_scale_is_news = false;
-            },
+            .text_scale => |scale| desktop.text_scale.told(scale, desktop.is_scripted),
             .title_buttons => |buttons| {
-                if (desktop.is_scripted) desktop.title_buttons = buttons;
-                if (std.meta.eql(desktop.title_buttons, buttons)) desktop.buttons_are_news = false;
+                desktop.title_buttons.told(buttons, desktop.is_scripted);
             },
             .sleeps => |sleeps| {
                 const power = &desktop.power_news;
