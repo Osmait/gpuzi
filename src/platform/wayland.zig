@@ -495,7 +495,7 @@ pub const WaylandWindow = struct {
     fn on_registry(registry: *wl.Registry, event: wl.Registry.Event, window: *WaylandWindow) void {
         const global = switch (event) {
             .global => |global| global,
-            .global_remove => |gone| return window.outputs.remove(gone.name),
+            .global_remove => |gone| return window.forget_global(gone.name),
         };
         window.bind_global(registry, global, wl.Compositor, 4, &window.compositor);
         window.bind_global(registry, global, wl.Seat, 5, &window.seat);
@@ -527,6 +527,12 @@ pub const WaylandWindow = struct {
         window.bind_outputs(registry, global) catch {
             window.out_of_memory = true;
         };
+    }
+
+    /// A window that was in a screen that is gone is only in the others.
+    fn forget_global(window: *WaylandWindow, name: u32) void {
+        const index = window.outputs.remove(name) orelse return;
+        for (&window.surfaces) |*slot| if (slot.*) |*surface| surface.leave_display(index);
     }
 
     /// The only globals that there are several of, and that come and go.
@@ -605,6 +611,8 @@ const WindowSurface = struct {
     /// What the app said last. Zero is no limit.
     size_min: Size = .{ .width = 0, .height = 0 },
     state: stdx.WindowState = .{},
+    /// The screens that some of it is in.
+    displays: std.bit_set.IntegerBitSet(stdx.displays_max) = .empty,
     /// A dialog, which has one size.
     is_fixed: bool = false,
     /// Every edge is against something, so none is pulled.
@@ -906,19 +914,32 @@ const WindowSurface = struct {
         }
     }
 
-    /// It may be in several screens at the same time. The one that it came to last counts, until it
-    /// leaves that one.
+    /// It may be in several screens at the same time. The one that it came to last counts, and when
+    /// it leaves that one, another that it is still in.
     fn on_surface(_: *wl.Surface, event: wl.Surface.Event, surface: *WindowSurface) void {
         const outputs = &surface.owner.outputs;
         switch (event) {
-            .enter => |entered| surface.state.display = outputs.index_of(entered.output),
+            .enter => |entered| {
+                const index = outputs.index_of(entered.output) orelse return;
+                surface.displays.set(index);
+                surface.state.display = index;
+            },
+            // One that is gone has no number any more, and was left when it went.
             .leave => |left| {
-                const index = outputs.index_of(left.output);
-                if (index != surface.state.display) return;
-                surface.state.display = null;
+                return surface.leave_display(outputs.index_of(left.output) orelse return);
             },
         }
         // Before the first configuration there is no size to tell.
+        if (surface.told != null) _ = surface.tell_geometry();
+    }
+
+    fn leave_display(surface: *WindowSurface, index: u8) void {
+        surface.displays.unset(index);
+        if (surface.state.display != index) return;
+        surface.state.display = if (surface.displays.findFirstSet()) |other|
+            @intCast(other)
+        else
+            null;
         if (surface.told != null) _ = surface.tell_geometry();
     }
 

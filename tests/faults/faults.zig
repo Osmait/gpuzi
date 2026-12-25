@@ -2005,6 +2005,60 @@ test "faults: an app gives its window another size, and lets the clicks through"
     try expect_clean();
 }
 
+test "faults: a window knows the screen that it is in, also after touching another one" {
+    start_again();
+    fake_wayland.compositor.has_second_screen = true;
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 128);
+    defer queue.deinit(allocator);
+    queue.want(.{ .windows = platform.windows_max });
+    var window: platform.Window = undefined;
+    try open_panel(&window, &queue);
+    {
+        defer window.deinit();
+        const Step = struct { screen: u32, is_in: bool, display: ?u8 };
+        for ([_]gpuzi.WindowIndex{ .main, last_window }) |which| {
+            const surface = window.handles_of(which).surface;
+            for ([_]Step{
+                .{ .screen = 0, .is_in = true, .display = 0 },
+                // A corner of it goes to the other one, and comes back.
+                .{ .screen = 1, .is_in = true, .display = 1 },
+                .{ .screen = 1, .is_in = false, .display = 0 },
+                // All of it goes there, and then to nowhere.
+                .{ .screen = 1, .is_in = true, .display = 1 },
+                .{ .screen = 0, .is_in = false, .display = 1 },
+                .{ .screen = 1, .is_in = false, .display = null },
+                .{ .screen = 0, .is_in = true, .display = 0 },
+                .{ .screen = 1, .is_in = true, .display = 1 },
+            }) |step| {
+                while (queue.pop()) |_| {}
+                fake_wayland.say_in_screen(surface, step.screen, step.is_in);
+                const told = while (queue.pop()) |entry| {
+                    if (entry.event == .geometry and entry.window == which) {
+                        break entry.event.geometry.state.display;
+                    }
+                } else window.geometry_of(which).state.display;
+                try std.testing.expectEqual(step.display, told);
+                const now = window.geometry_of(which).state.display;
+                try std.testing.expectEqual(step.display, now);
+            }
+        }
+        // Both windows are in both.
+        while (queue.pop()) |_| {}
+        fake_wayland.unplug_second_screen();
+        var told_count: u32 = 0;
+        while (queue.pop()) |entry| {
+            if (entry.event != .geometry) continue;
+            try std.testing.expectEqual(0, entry.event.geometry.state.display);
+            told_count += 1;
+        }
+        try std.testing.expectEqual(2, told_count);
+        fake_wayland.say_in_screen(window.handles_of(.main).surface, 1, false);
+        try std.testing.expectEqual(0, window.geometry_of(.main).state.display);
+    }
+    try expect_clean();
+}
+
 const icon_pixels = [_]u8{ 255, 128, 0, 255 } ++ @as([12]u8, @splat(90));
 const icons_given = [_]@FieldType(fake_wayland.IconAsked, "given"){
     .pixels, .name, .of_the_app,

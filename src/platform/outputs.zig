@@ -92,14 +92,17 @@ pub const Outputs = struct {
         output.logical.?.setListener(*Output, on_logical, output);
     }
 
-    pub fn remove(outputs: *Outputs, global: u32) void {
+    /// Which one it was. Null for what is no screen.
+    pub fn remove(outputs: *Outputs, global: u32) ?u8 {
         for (&outputs.list, 0..) |*slot, index| {
             const output = if (slot.*) |*some| some else continue;
             if (output.global != global) continue;
             close(output);
             slot.* = null;
             outputs.around.set_display(index, null);
+            return @intCast(index);
         }
+        return null;
     }
 
     pub fn find(outputs: *const Outputs, name: []const u8) ?*wl.Output {

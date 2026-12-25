@@ -113,6 +113,8 @@ pub const Compositor = struct {
     whole_screen: enum { never, any, chosen } = .never,
     /// Of every object. Since 3 what is dragged is agreed on, and a popup may move.
     version: u32 = 3,
+    /// A second screen is there, which may be unplugged.
+    has_second_screen: bool = false,
     /// The socket takes nothing more for now.
     is_full: bool = false,
 
@@ -189,6 +191,33 @@ pub fn say_whole_screen(width: u32, height: u32) void {
     const told: Argument = .{ .pointer = &list };
     send(find("xdg_toplevel").?, 0, &.{ .{ .number = width }, .{ .number = height }, told });
     send(find("xdg_surface").?, 0, &.{.{ .number = 9 }});
+}
+
+/// The number of the second screen in the registry.
+const second_screen = 90;
+
+/// Whether some of the window of `surface` is in one of the two screens.
+pub fn say_in_screen(surface: *anyopaque, screen: usize, is_in: bool) void {
+    const proxy: *Proxy = @ptrCast(@alignCast(surface));
+    // One that the app let go of has no object any more.
+    const output = screens()[screen];
+    send(proxy, if (is_in) 0 else 1, &.{.{ .pointer = output }});
+}
+
+/// The second screen goes, and the registry says it before the windows leave it.
+pub fn unplug_second_screen() void {
+    send(find("wl_registry").?, 1, &.{.{ .number = second_screen }});
+}
+
+fn screens() [2]?*Proxy {
+    var found: [2]?*Proxy = @splat(null);
+    var count: usize = 0;
+    for (&compositor.proxies) |*proxy| {
+        if (count == found.len or !std.mem.eql(u8, proxy.name, "wl_output")) continue;
+        if (proxy.alive) found[count] = proxy;
+        count += 1;
+    }
+    return found;
 }
 
 pub const LayerAsked = struct {
@@ -399,6 +428,9 @@ fn announce(registry: *Proxy) void {
             .{ .number = 9 },
         });
     }
+    if (compositor.has_second_screen) send(registry, 0, &.{
+        .{ .number = second_screen }, .{ .pointer = "wl_output" }, .{ .number = 9 },
+    });
 }
 
 fn configure_layers() void {
