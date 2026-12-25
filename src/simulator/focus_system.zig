@@ -24,6 +24,7 @@ const Part = struct {
     tab_index: i16,
     writes: bool,
     is_modal: bool,
+    is_leaving: bool,
     /// One bit for each action.
     answers: u8,
 };
@@ -83,13 +84,24 @@ const Picture = struct {
     /// The last one is over the others.
     fn modal(picture: *const Picture) ?u32 {
         var found: ?u32 = null;
-        for (picture.slice(), 0..) |*shown, index| if (shown.part.is_modal) {
-            found = @intCast(index);
-        };
+        for (picture.slice(), 0..) |*shown, position| {
+            const index: u32 = @intCast(position);
+            if (shown.part.is_modal and !picture.is_gone(index)) found = index;
+        }
         return found;
     }
 
+    /// It is leaving, or something around it is.
+    fn is_gone(picture: *const Picture, index: u32) bool {
+        const shown = &picture.list[index];
+        for (shown.path[0..shown.path_count]) |around| {
+            if (picture.list[around].part.is_leaving) return true;
+        }
+        return shown.part.is_leaving;
+    }
+
     fn is_behind(picture: *const Picture, index: u32) bool {
+        if (picture.is_gone(index)) return true;
         const over = picture.modal() orelse return false;
         const shown = &picture.list[index];
         const is_inside = std.mem.findScalar(u32, shown.path[0..shown.path_count], over) != null;
@@ -175,12 +187,15 @@ pub const FocusSystem = struct {
         "follows_its_element",
         "keys_go_outwards",
         "stays_in_what_is_modal",
+        "passes_what_is_leaving",
     };
     pub const Event = union(enum) {
         insert: struct { view: u32, at: u32, value: u32 },
         remove: struct { view: u32, at: u32 },
         /// An element goes to the start of its view.
         to_front: struct { view: u32, at: u32 },
+        /// An element starts to leave, or comes back halfway.
+        leave: struct { view: u32, at: u32 },
         build,
         submit,
         present: u32,
@@ -211,6 +226,8 @@ pub const FocusSystem = struct {
         one_over_another,
         went_back,
         pressed_behind,
+        pressed_leaving,
+        came_back,
     };
 
     frame: core.Frame,
@@ -279,6 +296,7 @@ pub const FocusSystem = struct {
             .takes_focus = prng.chance(55),
             .writes = prng.chance(50),
             .is_modal = prng.chance(8),
+            .is_leaving = false,
             .answers = @truncate(prng.next() & prng.next()),
             .skips_tab = prng.chance(15),
             .groups_tabs = prng.chance(25),
@@ -300,8 +318,9 @@ pub const FocusSystem = struct {
         const view = prng.below(views_count);
         const at = prng.below(parts_max);
         return switch (prng.below(100)) {
-            0...13 => .{ .insert = .{ .view = view, .at = at, .value = @truncate(prng.next()) } },
-            14...21 => .{ .remove = .{ .view = view, .at = at } },
+            0...11 => .{ .insert = .{ .view = view, .at = at, .value = @truncate(prng.next()) } },
+            12...17 => .{ .remove = .{ .view = view, .at = at } },
+            18...21 => .{ .leave = .{ .view = view, .at = at } },
             22...25 => .{ .to_front = .{ .view = view, .at = at } },
             26...42 => .build,
             43...55 => .submit,
@@ -338,6 +357,7 @@ pub const FocusSystem = struct {
             },
             .remove => |at| system.remove(at.view, at.at),
             .to_front => |at| system.to_front(at.view, at.at),
+            .leave => |at| system.leave(at.view, at.at),
             .build => try system.build(),
             .submit => system.submit(),
             .present => |age| try system.present(age),
@@ -359,6 +379,17 @@ pub const FocusSystem = struct {
         // A view has one element at least.
         if (index == 0) return;
         content.remove(index);
+        system.frame.mark(handle_of(view));
+    }
+
+    fn leave(system: *FocusSystem, view: u32, at: u32) void {
+        const content = &system.contents[view];
+        const index = at % content.count;
+        // A window never leaves in this way.
+        if (view == 0 and index == 0) return;
+        const part = &content.parts[index];
+        if (part.is_leaving) system.note(.came_back);
+        part.is_leaving = !part.is_leaving;
         system.frame.mark(handle_of(view));
     }
 
@@ -415,6 +446,7 @@ pub const FocusSystem = struct {
             .groups_tabs = part.groups_tabs,
             .tab_index = part.tab_index,
             .is_modal = part.is_modal,
+            .is_leaving = part.is_leaving,
             .on_text = if (part.writes) .{
                 .function = handler_of(view, part, 1).function,
                 .entity = handle_of(view),
@@ -500,8 +532,9 @@ pub const FocusSystem = struct {
         var returns_to: ?Id = null;
         while (system.modals_count > 0) : (system.modals_count -= 1) {
             const last = system.modals[system.modals_count - 1];
-            const is_there = for (picture.slice()) |*shown| {
-                if (shown.part.is_modal and std.meta.eql(shown.id, last.id)) break true;
+            const is_there = for (picture.slice(), 0..) |*shown, index| {
+                if (!shown.part.is_modal or picture.is_gone(@intCast(index))) continue;
+                if (std.meta.eql(shown.id, last.id)) break true;
             } else false;
             if (is_there) break;
             returns_to = last.before;
@@ -615,9 +648,11 @@ pub const FocusSystem = struct {
             const found = system.frame.resolve(50, y) orelse continue;
             if (std.meta.eql(found, handler)) break y;
         } else {
+            if (picture.is_gone(index)) system.note(.pressed_leaving);
             if (picture.is_behind(index)) system.note(.pressed_behind);
             return;
         };
+        if (picture.is_gone(index)) return error.PressedLeaving;
         if (picture.is_behind(index)) return error.PressedBehind;
         system.frame.press_focus(50, point);
         var target: ?u32 = if (shown.part.takes_focus) index else null;

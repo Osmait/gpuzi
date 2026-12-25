@@ -250,6 +250,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open a drawer, a star and a bar that move, of the guide",
     },
     .{
+        .name = "leaving",
+        .file = "leaving.zig",
+        .help = "Open files whose rows close when they are deleted, of the guide",
+    },
+    .{
         .name = "video",
         .file = "video.zig",
         .help = "Open a picture that changes as a video does, of the guide",

@@ -35,6 +35,12 @@ pub const Keys = struct {
     is_modal: bool = false,
     /// Of what is modal: hears a click anywhere out of it, which does nothing else.
     on_click_outside: ?Handler = null,
+    /// The app does not want it any more and only shows how it goes away, with an `opacity` or a
+    /// height that a `Transition` gives. From this moment on, neither the element nor what is in it
+    /// is there for the pointer, the focus or a screen reader, and what is behind it is. Who holds
+    /// a key or a drag that began before still hears its end. The app takes the element out when it
+    /// is done. The element needs a `key` of its own.
+    is_leaving: bool = false,
     /// Its view is described again when the layout gives it another size, and reads that size
     /// with `Context.size_of`. For what lays itself out by its size, such as a chart. That size
     /// must not depend on what the view describes inside it, or it would never rest.
@@ -122,8 +128,8 @@ pub const Keys = struct {
 
     /// What the pointer does over an element is looked for by its key when it happens.
     pub fn needs_key(keys: *const Keys) bool {
-        return keys.takes_focus or keys.hears_pointer() or keys.on_drag != null or
-            keys.on_point != null or keys.on_key != null;
+        return keys.takes_focus or keys.hears_pointer() or keys.is_leaving or
+            keys.on_drag != null or keys.on_point != null or keys.on_key != null;
     }
 
     /// Whether it has to be found under the pointer, also when it paints nothing.
@@ -453,7 +459,10 @@ pub const Stop = struct {
     skips_tab: bool,
     groups_tabs: bool,
     is_modal: bool,
-    /// Out of what is modal, so nothing comes to it. `part_from_modal` writes it.
+    is_leaving: bool,
+    /// It is leaving, or something around it is. `part_from_modal` writes it.
+    is_gone: bool = false,
+    /// Gone, or out of what is modal, so nothing comes to it. `part_from_modal` writes it.
     is_behind: bool = false,
     tab_index: i16,
     is_private: bool,
@@ -500,6 +509,7 @@ pub const Stop = struct {
             .skips_tab = keys.skips_tab,
             .groups_tabs = keys.groups_tabs,
             .is_modal = keys.is_modal,
+            .is_leaving = keys.is_leaving,
             .tab_index = keys.tab_index,
             .is_private = keys.is_private,
             .on_text = keys.on_text,
@@ -522,19 +532,27 @@ pub fn modal_in(stops: []const Stop) u32 {
     var index = stops.len;
     while (index > 0) {
         index -= 1;
-        if (stops[index].is_modal) return @intCast(index);
+        if (stops[index].is_modal and !leaves(stops, @intCast(index))) return @intCast(index);
     }
     return none;
 }
 
-/// Says which ones are out of what is modal.
+/// Whether it or something around it is leaving.
+fn leaves(stops: []const Stop, index: u32) bool {
+    var at = index;
+    while (at != none) : (at = stops[at].outer) if (stops[at].is_leaving) return true;
+    return false;
+}
+
+/// Says which ones are out of what is modal, and which ones are leaving.
 pub fn part_from_modal(stops: []Stop) void {
     const modal = modal_in(stops);
     for (stops, 0..) |*stop, index| {
         // Those around come before in the list, so they are known already.
         assert(stop.outer == none or stop.outer < index);
         const is_out = stop.outer == none or stops[stop.outer].is_behind;
-        stop.is_behind = modal != none and index != modal and is_out;
+        stop.is_gone = stop.is_leaving or (stop.outer != none and stops[stop.outer].is_gone);
+        stop.is_behind = stop.is_gone or (modal != none and index != modal and is_out);
     }
 }
 
@@ -575,7 +593,8 @@ pub const Focus = struct {
         while (focus.modals_count > 0) {
             const last = focus.modals[focus.modals_count - 1];
             const is_there = for (stops) |stop| {
-                if (stop.is_modal and std.meta.eql(stop.id, last.modal)) break true;
+                if (!stop.is_modal or stop.is_gone) continue;
+                if (std.meta.eql(stop.id, last.modal)) break true;
             } else false;
             if (is_there) break;
             returns_to = last.before;

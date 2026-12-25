@@ -62,6 +62,8 @@ pub const Reading = struct {
     clear_count: u64,
     /// The node of what is modal, or `none`. What is out of it is not there for who reads.
     modal: u32,
+    /// Something in the window is leaving, and is not there for who reads either.
+    has_leaving: bool,
 
     pub const RowRanges = Texts.RowRanges;
 
@@ -106,6 +108,7 @@ pub const Reading = struct {
             .is_whole = is_whole,
             .clear_count = builder.clear_count,
             .modal = frame.modal_node(),
+            .has_leaving = frame.has_leaving(),
         };
     }
 
@@ -217,11 +220,16 @@ pub const Reading = struct {
     }
 
     fn is_behind(reading: *const Reading, node: u32) bool {
-        if (reading.modal == none) return false;
-        const parents = reading.frame.tree.nodes.items(.parent);
+        if (reading.modal == none and !reading.has_leaving) return false;
+        const tree = &reading.frame.tree;
+        var is_inside = reading.modal == none;
         var at = node;
-        while (at != none) : (at = parents[at]) if (at == reading.modal) return false;
-        return true;
+        while (at != none) : (at = tree.nodes.items(.parent)[at]) {
+            if (at == reading.modal) is_inside = true;
+            const has_keys = tree.nodes.items(.keys)[at] != none;
+            if (has_keys and tree.keyed_of(at).keys.is_leaving) return true;
+        }
+        return !is_inside;
     }
 
     /// Its role, its states, its value and its place. The name is in `name`.

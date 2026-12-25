@@ -779,6 +779,7 @@ gpuzi.Keys: struct
   groups_tabs: bool
   is_modal: bool
   on_click_outside: ?Handler
+  is_leaving: bool
   measures_size: bool
   on_text: ?HandlerOf(Typed)
   takes_whole: bool

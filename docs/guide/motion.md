@@ -86,6 +86,92 @@ fn add_bar(builder: *gpuzi.Builder, now_ns: u64, is_working: bool) !void {
 
 They look as if they never ended when `shift` goes from 0 to `width` and `gap` together, and starts again.
 
+## What goes away
+
+What a view does not describe any more is gone in the next frame. For a row that closes, a notice that fades or a
+panel that slides away, the app describes it a moment longer. The program is
+[leaving.zig](../../examples/guide/leaving.zig), and it does four things:
+
+1. **It keeps what is leaving**, and marks it with `is_leaving`. From that moment on neither the element nor what
+   is inside it takes a click, a key or the focus, and a screen reader does not find it. What is behind it does.
+
+<!-- from examples/guide/leaving.zig -->
+```zig
+try builder.open(.{
+    // Of the file and not of its place, so each row keeps its own when another one closes.
+    .key = 1 + index,
+    .style = .{
+        .direction = .row,
+        .gap = 16,
+        .height = .{ .points = file.height.value(now_ns) },
+        .shrink = 0,
+    },
+    .clips = true,
+    // From here on it is only a picture: no clicks, no focus and no screen reader.
+    .keys = &.{ .is_leaving = file.where == .leaving },
+});
+```
+
+2. **It moves it.** Its height closes the room that it had, and `opacity` fades it in its place. With
+   `reduces_motion` the time is 0.
+
+<!-- from examples/guide/leaving.zig -->
+```zig
+pub fn delete(page: *Page, context: *Context, index: u32) void {
+    const state = &page.state;
+    const now = context.now_ns();
+    state.files[index].where = .leaving;
+    state.files[index].height.go(0, now, page.time_to_leave(context));
+    state.deleted = index;
+    state.is_told = true;
+    state.opacity.go(1, now, page.time_to_leave(context));
+    page.finish(context);
+}
+```
+
+3. **It takes it out** when the movement ended, with a timer:
+
+<!-- from examples/guide/leaving.zig -->
+```zig
+/// Takes out what is done leaving, and comes back for the rest.
+pub fn finish(page: *Page, context: *Context) void {
+    const state = &page.state;
+    const now = context.now_ns();
+    var is_waiting = false;
+    for (&state.files) |*file| {
+        if (file.where != .leaving) continue;
+        if (file.height.is_moving(now)) is_waiting = true else file.where = .gone;
+    }
+    if (!state.is_told and state.deleted != null) {
+        if (state.opacity.is_moving(now)) is_waiting = true else state.deleted = null;
+    }
+    context.notify();
+    if (!is_waiting) return;
+    // Without room for a timer they stay closed and transparent until the next change.
+    _ = context.timers().after(context.on(.finish), leaving_ns) catch {};
+}
+```
+
+4. **If it comes back halfway**, it goes on from where it is:
+
+<!-- from examples/guide/leaving.zig -->
+```zig
+/// It may be halfway: it comes back from where it is.
+pub fn undo(page: *Page, context: *Context) void {
+    const state = &page.state;
+    const now = context.now_ns();
+    const file = &state.files[state.deleted orelse return];
+    file.where = .here;
+    file.height.go(row_height, now, page.time_to_leave(context));
+    state.is_told = false;
+    state.opacity.go(0, now, page.time_to_leave(context));
+    page.finish(context);
+}
+```
+
+An entity that such an element shows has to live until step 3, so destroy it there. A dialog that leaves is not
+modal any more, and the focus goes back at once.
+
 ## Less often, when nobody would notice
 
 What moves is drawn as often as the screen shows a frame. An app that moves all day, such as a chart or a bar,

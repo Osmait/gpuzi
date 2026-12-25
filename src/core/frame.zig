@@ -525,6 +525,7 @@ pub const Frame = struct {
             .is_whole = known.is_whole,
             .clear_count = known.clear_count,
             .modal = frame.modal_node(),
+            .has_leaving = frame.has_leaving(),
         };
     }
 
@@ -1122,6 +1123,12 @@ pub const Frame = struct {
         } else null;
     }
 
+    /// Whether something is leaving in the last frame that was put together.
+    pub fn has_leaving(frame: *const Frame) bool {
+        for (frame.stops[0..frame.stop_count]) |*stop| if (stop.is_leaving) return true;
+        return false;
+    }
+
     /// What is modal in the last frame that was put together, or `none`.
     pub fn modal_node(frame: *const Frame) u32 {
         const index = modal_in(frame.stops[0..frame.stop_count]);
@@ -1129,7 +1136,7 @@ pub const Frame = struct {
         return frame.node_of_stop(&frame.stops[index]) orelse none;
     }
 
-    /// Null over what is out of what is modal.
+    /// Null over what is out of what is modal. What is leaving is passed over.
     fn area_at(frame: *const Frame, x: f32, y: f32) ?*const HitArea {
         const shot = frame.presented() orelse return null;
         // The last one drawn is on top.
@@ -1138,6 +1145,7 @@ pub const Frame = struct {
             index -= 1;
             const area = &shot.areas[index];
             if (!area.contains(x, y)) continue;
+            if (area.stop != none and shot.stops[area.stop].is_gone) continue;
             if (shot.modal == none) return area;
             return if (area.stop == none or shot.stops[area.stop].is_behind) null else area;
         }
