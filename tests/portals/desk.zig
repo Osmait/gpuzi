@@ -536,6 +536,15 @@ pub const Desk = struct {
         _ = draft.send() catch unreachable;
     }
 
+    pub fn change_number(desk: *Desk, space: []const u8, key: []const u8, value: f64) void {
+        var draft = desk.signal("/a", portal ++ "Settings", "SettingChanged", "ssv");
+        draft.values.string(space);
+        draft.values.string(key);
+        draft.values.variant("d");
+        draft.values.number(f64, value);
+        _ = draft.send() catch unreachable;
+    }
+
     pub fn open_session(desk: *Desk) void {
         var draft = desk.answer(desk.secret_serial, "vo");
         draft.values.variant("s");

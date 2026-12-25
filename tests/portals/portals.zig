@@ -387,6 +387,12 @@ fn preferences(gpa: std.mem.Allocator) !void {
     try case.hear();
     try std.testing.expectEqual(own, seen.buttons);
     try std.testing.expectEqual(1.25, seen.text_scale);
+    // No letter is as large as a setting may say by mistake.
+    for ([_]f64{ 1_000, 0 }, [_]f32{ 4, 0.5 }) |said, read| {
+        desk.change_number("org.gnome.desktop.interface", "text-scaling-factor", said);
+        try case.hear();
+        try std.testing.expectEqual(read, seen.text_scale);
+    }
     const layout = ":minimize,maximize,close";
     desk.change_text("org.gnome.desktop.wm.preferences", "button-layout", layout);
     try case.hear();

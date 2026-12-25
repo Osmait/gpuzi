@@ -563,6 +563,7 @@ test {
     _ = @import("outside_test.zig");
     _ = @import("person_test.zig");
     _ = @import("pinch_test.zig");
+    _ = @import("promises_test.zig");
     _ = @import("push_test.zig");
     _ = @import("video_test.zig");
     _ = @import("struck_test.zig");

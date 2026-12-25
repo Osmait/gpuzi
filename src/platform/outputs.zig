@@ -152,3 +152,28 @@ pub const Outputs = struct {
         }
     }
 };
+
+test "outputs: a screen that is turned is as tall as it was wide, and nonsense is no screen" {
+    var outputs: Outputs = .{ .around = undefined };
+    var output: Outputs.Output = .{
+        .outputs = &outputs,
+        .index = 0,
+        .global = 1,
+        .proxy = undefined,
+        .pixels = .{ 1920, 1080 },
+        .scale = 2,
+        .rate_millihertz = 60_000,
+    };
+    const flat = output.display().?;
+    try std.testing.expectEqual(stdx.Size{ .width = 960, .height = 540 }, flat.size);
+    try std.testing.expectEqual(2, flat.scale);
+    output.is_turned = true;
+    const turned = output.display().?;
+    try std.testing.expectEqual(stdx.Size{ .width = 540, .height = 960 }, turned.size);
+    try std.testing.expectEqual(2, turned.scale);
+    // Its size with fractions is already the one that is seen.
+    output.size = .{ 720, 1280 };
+    try std.testing.expectEqual(1.5, output.display().?.scale);
+    output.pixels = .{ 0, 1080 };
+    try std.testing.expectEqual(null, output.display());
+}

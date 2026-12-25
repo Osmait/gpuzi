@@ -104,6 +104,25 @@ test "surroundings: only what changed is told, one at a time" {
     try std.testing.expectEqualStrings("", around.take().?.display.told);
 }
 
+test "surroundings: the next news waits until the app heard the one before" {
+    const allocator = std.testing.allocator;
+    var queue: EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    queue.want(.{ .desktop = true });
+    var around: Surroundings = .{};
+    for ([_]u32{ 100, 200 }, 0..) |side, index| {
+        around.set_display(index, .{ .size = .{ .width = side, .height = side } });
+    }
+    for ([_]u32{ 100, 200 }, 0..) |side, index| {
+        // The second time in the same turn, the bytes of the first one are still to be read.
+        for (0..2) |_| around.deliver(1, &queue);
+        const news = queue.pop().?.event.desktop.display;
+        try std.testing.expectEqual(index, news.number);
+        try std.testing.expectEqual(side, stdx.Display.parse(news.told).?.size.width);
+        try std.testing.expectEqual(null, queue.pop());
+    }
+}
+
 test "surroundings: links that arrive together are told together, and a menu first" {
     const Sample = enum { open };
     var around: Surroundings = .{};
