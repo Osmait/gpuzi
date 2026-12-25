@@ -75,8 +75,6 @@ fn check_small_images(arena: std.mem.Allocator, device: *const gpu.Device) !void
     defer offscreen.deinit(arena);
     // The graphics card has to be done before closing, also after a failure.
     defer small.handle.deviceWaitIdle() catch {};
-    offscreen.glyphs.videos = &videos;
-    offscreen.glyphs.videos_named = gpu.video_bit(0);
     var content: scene.Scene = try .init(arena, 1);
     const bytes = try arena.alloc(u8, wide * side * 4);
     @memset(bytes, 200);
@@ -86,6 +84,8 @@ fn check_small_images(arena: std.mem.Allocator, device: *const gpu.Device) !void
             .rgba = .{ .bytes = bytes, .row_bytes = wide * 4 },
         } });
         const slot = offscreen.start();
+        offscreen.glyphs.videos = &videos;
+        offscreen.glyphs.videos_named = gpu.video_bit(0);
         content.clear();
         try draw(&content, &videos, 0, 0);
         try offscreen.submit(slot, black, content.items());
