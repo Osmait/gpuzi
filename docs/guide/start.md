@@ -4,8 +4,8 @@
 
 You need Zig 0.17.1. With another version the build stops and says so.
 
-You also need the `glslc` compiler, and the development files of Vulkan, Wayland, wayland-protocols,
-xkbcommon, HarfBuzz, FreeType and Fontconfig. In Ubuntu 24.04 they are:
+You also need the `glslc` compiler, and the development files of Vulkan, Wayland, wayland-protocols 1.32 or
+newer, xkbcommon, HarfBuzz, FreeType and Fontconfig. In Ubuntu 24.04 they are:
 
 ```sh
 sudo apt-get install glslc libvulkan-dev libwayland-dev wayland-protocols \

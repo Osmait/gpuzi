@@ -176,6 +176,14 @@ test "tidy: other ways to break a rule" {
             .files = file("build.zig", "const a = b.linkSystemLibrary(\"glfw\");\n"),
         },
         .{
+            // The package of Debian 13 does not have it.
+            .rule = .dependency_allowlist,
+            .files = file(
+                "build.zig",
+                "const a = \"staging/ext-background-effect/ext-background-effect-v1.xml\";\n",
+            ),
+        },
+        .{
             .rule = .decision_record,
             .files = file("docs/adr/0001-x.md", "# Title\nStatus: proposed\n## Decision\n## Why\n"),
         },

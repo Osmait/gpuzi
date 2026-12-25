@@ -13,6 +13,23 @@ const libraries = [_][]const u8{
     "fontconfig",     "freetype",       "harfbuzz",  "vulkan",
     "wayland-client", "wayland-cursor", "xkbcommon",
 };
+/// What wayland-protocols 1.32 has, the oldest one that `docs/guide/start.md` promises. A newer one
+/// goes to `src/platform/protocols`, or gpuzi does not build where the package is older.
+const protocols = [_][]const u8{
+    "stable/viewporter/viewporter.xml",
+    "stable/xdg-shell/xdg-shell.xml",
+    "staging/cursor-shape/cursor-shape-v1.xml",
+    "staging/fractional-scale/fractional-scale-v1.xml",
+    "staging/xdg-activation/xdg-activation-v1.xml",
+    "unstable/idle-inhibit/idle-inhibit-unstable-v1.xml",
+    "unstable/pointer-gestures/pointer-gestures-unstable-v1.xml",
+    "unstable/primary-selection/primary-selection-unstable-v1.xml",
+    "unstable/tablet/tablet-unstable-v2.xml",
+    "unstable/text-input/text-input-unstable-v3.xml",
+    "unstable/xdg-decoration/xdg-decoration-unstable-v1.xml",
+    "unstable/xdg-foreign/xdg-foreign-unstable-v2.xml",
+    "unstable/xdg-output/xdg-output-unstable-v1.xml",
+};
 const script_extensions = [_][]const u8{ ".bash", ".fish", ".js", ".pl", ".py", ".sh", ".ts" };
 pub const nightly = ".github/workflows/nightly.yml";
 const commit_size = 40;
@@ -39,6 +56,7 @@ pub fn check(
                 report.add(.dead_file, file.path, 1, "nothing imports it, so nothing checks it");
             }
             check_libraries(file, report);
+            check_protocols(file, report);
         }
         if (layer_of(file.path)) |name| check_layer(file, name, layers, report);
         if (std.mem.startsWith(u8, file.path, "docs/adr/")) {
@@ -136,6 +154,20 @@ fn check_libraries(file: File, report: *Report) void {
             report.add(.dependency_allowlist, file.path, 1, rest[0..end]);
         }
         rest = rest[end..];
+    }
+}
+
+/// Looks at the paths and not at the call, because a path may be in a constant.
+fn check_protocols(file: File, report: *Report) void {
+    if (!std.mem.eql(u8, file.path, "build.zig")) return;
+    var strings = std.mem.splitScalar(u8, file.text, '"');
+    while (strings.next()) |string| {
+        if (!std.mem.endsWith(u8, string, ".xml")) continue;
+        const is_of_system = for ([_][]const u8{ "stable/", "staging/", "unstable/" }) |folder| {
+            if (std.mem.startsWith(u8, string, folder)) break true;
+        } else false;
+        if (!is_of_system or contains(&protocols, string)) continue;
+        report.add(.dependency_allowlist, file.path, 1, string);
     }
 }
 
