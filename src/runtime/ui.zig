@@ -831,8 +831,10 @@ pub const Ui = struct {
         if (window.now.draws_too_much and !drew_too_much) {
             ui.tell_full(window, .drawing_sheet, ui.drawings.raster.sheet.len);
         }
-        // Soon, the letters that did not arrive will be there. What moves wants the next frame.
-        const wants_more = is_late or frame.has_changed or ui.store.moving.count > 0;
+        // Soon, the letters that did not arrive will be there.
+        if (is_late) return .incomplete;
+        // What moves wants the next frame.
+        const wants_more = frame.has_changed or ui.store.moving.count > 0;
         return if (wants_more) .animate else .rest;
     }
 

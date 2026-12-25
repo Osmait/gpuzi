@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const core = @import("core");
+const platform = @import("platform");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
@@ -393,6 +394,40 @@ test "images: a large one goes in pieces, and only those that are seen" {
         try expect_equal(128, piece.bounds[3]);
         try expect_equal(0, @mod(piece.bounds[1], 128));
     }
+}
+
+test "images: the pieces that are late do not wait for the pace" {
+    const allocator = std.testing.allocator;
+    // Without the focus, a frame of the screen each 16 ms.
+    var script: [12]platform.Moment = undefined;
+    for (&script, 1..) |*moment, number| {
+        moment.* = .{ .time_ns = number * 16 * std.time.ns_per_ms };
+    }
+    var counts: [2][script.len]usize = undefined;
+    for (&counts, [_]u64{ 0, 250 * std.time.ns_per_ms }) |*seen, inactive_ns| {
+        for (seen, 1..) |*count, taken| {
+            var ui: Ui = try .init(allocator, .{
+                .entities = &.{.of(Photo, 1)},
+                .fonts = null,
+                .images = .{ .count_max = 1, .pixels_bytes_max = 64, .file_bytes_max = 1_024 },
+            });
+            defer ui.deinit(allocator);
+            const image = try ui.images.load_rgba(&@as([16]u8, @splat(255)), 2, 2);
+            ui.show(try ui.store.create(Photo, .{ .state = .{ .image = image } }));
+            var app: HeadlessApp = try .init(allocator, .{
+                .size = .{ .width = 300, .height = 900 },
+                .primitives_max = 64,
+                .pace = .{ .inactive_ns = inactive_ns },
+            });
+            defer app.deinit(allocator);
+            try app.run(ui.view(), script[0..taken]);
+            count.* = app.shown().len;
+        }
+    }
+    try std.testing.expectEqualSlices(usize, &counts[0], &counts[1]);
+    // All of them: three columns and eight rows, which did not come in one frame.
+    try expect_equal(24, counts[0][script.len - 1]);
+    try std.testing.expect(counts[0][0] < 24);
 }
 
 /// A red pixel for 50 ms and a blue one for 200 ms, again and again.
