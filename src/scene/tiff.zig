@@ -5,6 +5,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const exif = @import("exif.zig");
 const photo_target = @import("photo_target.zig");
+const lzw = @import("lzw.zig");
 const samples = @import("samples.zig");
 const assert = stdx.assert;
 
@@ -433,78 +434,52 @@ fn unpack_runs(data: []const u8, out: []u8) Error!void {
     }
 }
 
-const codes_max = 4_096;
-const code_clear = 256;
-const code_end = 257;
-
 /// As in a GIF, but with the bits in the other order, and codes that grow one before.
 fn unpack_lzw(data: []const u8, out: []u8) Error!void {
     // How the first programs did it, before the format said how.
     if (data.len >= 2 and data[0] == 0 and data[1] & 1 == 1) return error.Unsupported;
-    // Each code is another one and a byte after it, and it remembers its first byte.
-    var before: [codes_max]u16 = undefined;
-    var lasts: [codes_max]u8 = undefined;
-    var firsts: [codes_max]u8 = undefined;
-    var lengths: [codes_max]u16 = undefined;
-    for (0..256) |code| {
-        lasts[code] = @intCast(code);
-        firsts[code] = @intCast(code);
-        lengths[code] = 1;
-    }
+    var table: lzw.Table = undefined;
+    table.start(256);
     var bits: Bits = .{ .bytes = data };
-    var next: u16 = code_end + 1;
     var size: u4 = 9;
-    var old: ?u16 = null;
     var done: usize = 0;
     while (done < out.len) {
         const code = bits.take(size) orelse return error.Damaged;
-        if (code == code_clear) {
-            next = code_end + 1;
-            size = 9;
-            old = null;
-            continue;
+        switch (try table.follow(code)) {
+            .cleared => {
+                size = 9;
+                continue;
+            },
+            .said => {},
+            .made => if (table.next + 1 == @as(u16, 1) << size and size < 12) {
+                size += 1;
+            },
         }
-        if (code == code_end) return error.Damaged;
-        if (old) |of| {
-            // The one that is about to be made is allowed: it starts and ends with the same byte.
-            if (code > next or (code == next and next == codes_max)) return error.Damaged;
-            if (next < codes_max) {
-                before[next] = of;
-                firsts[next] = firsts[of];
-                lasts[next] = if (code == next) firsts[of] else firsts[code];
-                lengths[next] = lengths[of] + 1;
-                next += 1;
-                if (next + 1 == @as(u16, 1) << size and size < 12) size += 1;
-            }
-        } else if (code > 255) return error.Damaged;
-        old = code;
-        var place: usize = lengths[code];
-        const end = done + place;
-        var from = code;
-        while (place > 0) {
-            place -= 1;
-            if (done + place < out.len) out[done + place] = lasts[from];
-            if (place > 0) from = before[from];
-        }
-        done = @min(end, out.len);
+        done += table.write(code, out[done..]);
     }
 }
 
 const Bits = struct {
     bytes: []const u8,
     at: u64 = 0,
-    held: u32 = 0,
-    count: u5 = 0,
+    held: u64 = 0,
+    count: u6 = 0,
 
     fn take(bits: *Bits, size: u4) ?u16 {
-        while (bits.count < size) {
+        const rest = bits.bytes[bits.at..];
+        // Four bytes at once, but for the last ones.
+        if (bits.count < size and rest.len >= 4) {
+            bits.held = bits.held << 32 | std.mem.readInt(u32, rest[0..4], .big);
+            bits.at += 4;
+            bits.count += 32;
+        } else while (bits.count < size) {
             if (bits.at == bits.bytes.len) return null;
             bits.held = bits.held << 8 | bits.bytes[bits.at];
             bits.at += 1;
             bits.count += 8;
         }
         bits.count -= size;
-        const mask = (@as(u32, 1) << size) - 1;
+        const mask = (@as(u64, 1) << size) - 1;
         return @intCast(bits.held >> bits.count & mask);
     }
 };
@@ -760,7 +735,7 @@ fn test_piece(compression: Compression, nothings: u32) TestBytes {
             var count: u5 = 0;
             // Some more pixels, so that the last byte is whole.
             for (0..nothings + 9) |index| {
-                const code: u16 = if (index <= nothings) code_clear else 7;
+                const code: u16 = if (index <= nothings) 256 else 7;
                 held = held << 9 | code;
                 count += 9;
                 while (count >= 8) {
@@ -776,6 +751,32 @@ fn test_piece(compression: Compression, nothings: u32) TestBytes {
         },
     }
     return piece;
+}
+
+test "tiff: the bits of a code are the next ones, up to the last one that there is" {
+    var prng: stdx.Prng = .init(276);
+    for (0..500) |_| {
+        var bytes: [40]u8 = undefined;
+        for (&bytes) |*byte| byte.* = @truncate(prng.next());
+        const said = bytes[0..prng.below(bytes.len + 1)];
+        var bits: Bits = .{ .bytes = said };
+        var at: usize = 0;
+        while (true) {
+            const size: u4 = @intCast(prng.between(9, 12));
+            const found = bits.take(size);
+            if (at + size > said.len * 8) {
+                try std.testing.expectEqual(null, found);
+                break;
+            }
+            var expected: u16 = 0;
+            for (at..at + size) |index| {
+                const bit = said[index / 8] >> @intCast(7 - index % 8) & 1;
+                expected = expected << 1 | bit;
+            }
+            try std.testing.expectEqual(expected, found);
+            at += size;
+        }
+    }
 }
 
 test "tiff: pieces may be the same bytes, and not when those say nothing for long" {

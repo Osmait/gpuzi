@@ -1311,6 +1311,7 @@ test {
     _ = Movie;
     _ = @import("exif.zig");
     _ = @import("gif.zig");
+    _ = @import("lzw.zig");
     _ = @import("bmp.zig");
     _ = @import("ico.zig");
     _ = @import("pnm.zig");
