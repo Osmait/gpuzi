@@ -16,11 +16,11 @@ const MacScreens = @import("screens.zig").MacScreens;
 const PollList = @import("../poll_list.zig").PollList;
 const SecretJob = @import("secrets.zig").Job;
 const ask_keychain = @import("secrets.zig").ask_keychain;
-const clean = @import("../desktop.zig").clean;
 const objc = stdx.objc;
 const post_wake = @import("window.zig").post_wake;
 const shared_application = @import("window.zig").shared_application;
 const send = objc.send;
+const text_of = objc.text_of;
 const windows_max = @import("../event.zig").windows_max;
 const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
@@ -35,7 +35,6 @@ const any_case: c_int = 0x10;
 /// Of one answer, as on Linux.
 const paths_max = 256;
 const response_ok: isize = 1;
-const encoding_utf8: usize = 4;
 const observed = "effectiveAppearance";
 
 /// What the system is asked for. A test puts its own, so that nothing is opened.
@@ -644,19 +643,6 @@ fn is_link(link: []const u8) bool {
         else => return false,
     };
     return !std.ascii.eqlIgnoreCase(scheme, "file");
-}
-
-/// Until the pool of the moment ends. What is no text becomes the sign for that, as on Linux.
-pub fn text_of(bytes: []const u8) Id {
-    var room: [1 << 10]u8 = undefined;
-    // A link or a path that is cut would be another one, and those that get here are good.
-    const is_good = std.unicode.utf8ValidateSlice(bytes);
-    const good = if (is_good) bytes else clean(&room, bytes, .as_it_is);
-    const text = send(Id, objc.class("NSString"), "alloc", .{});
-    const made = send(Id, text, "initWithBytes:length:encoding:", .{
-        good.ptr, good.len, encoding_utf8,
-    });
-    return send(Id, made, "autorelease", .{});
 }
 
 /// Null when there is no such file, or its name is none that a Mac may have.

@@ -98,8 +98,8 @@ const Case = struct {
         return objc.is_yes(send(objc.Bool, Asked.panel, name, .{}));
     }
 
-    fn enables(_: *Case, path: [*:0]const u8) bool {
-        const url = send(Id, objc.class("NSURL"), "fileURLWithPath:", .{objc.string(path)});
+    fn enables(_: *Case, path: []const u8) bool {
+        const url = send(Id, objc.class("NSURL"), "fileURLWithPath:", .{objc.text_of(path)});
         const delegate = send(Id, Asked.panel, "delegate", .{});
         return objc.is_yes(send(objc.Bool, delegate, "panel:shouldEnableURL:", .{
             Asked.panel, url,
@@ -205,9 +205,9 @@ fn urls_of(paths: []const [:0]const u8) Id {
     const list = send(Id, objc.class("NSMutableArray"), "array", .{});
     for (paths) |path| {
         const url = if (path[0] == '/')
-            send(Id, objc.class("NSURL"), "fileURLWithPath:", .{objc.string(path)})
+            send(Id, objc.class("NSURL"), "fileURLWithPath:", .{objc.text_of(path)})
         else
-            send(Id, objc.class("NSURL"), "URLWithString:", .{objc.string(path)});
+            send(Id, objc.class("NSURL"), "URLWithString:", .{objc.text_of(path)});
         send(void, list, "addObject:", .{url});
     }
     return list;
@@ -293,7 +293,7 @@ test "mac desktop: light or dark at the start, and each time that it changes" {
         .{ "NSAppearanceNameDarkAqua", .dark },
     }, 0..) |step, index| {
         const appearance = send(Id, objc.class("NSAppearance"), "appearanceNamed:", .{
-            objc.string(step[0]),
+            objc.text_of(step[0]),
         });
         send(void, application, "setAppearance:", .{appearance});
         const news = case.news();

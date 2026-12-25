@@ -8,6 +8,7 @@ const shared_application = @import("window.zig").shared_application;
 const Room = @import("../secrets.zig").Room;
 const objc = stdx.objc;
 const send = objc.send;
+const text_of = objc.text_of;
 const Id = objc.Id;
 
 extern fn SecItemCopyMatching(query: Id, result: ?*Id) callconv(.c) i32;
@@ -129,14 +130,4 @@ fn answer_of(said: i32) stdx.SecretAnswer {
 
 fn put(dictionary: Id, key: Id, value: Id) void {
     send(void, dictionary, "setObject:forKey:", .{ value, key });
-}
-
-/// Of bytes that are text, as `SecretAsked.is_good` says.
-fn text_of(bytes: []const u8) Id {
-    const encoding_utf8: usize = 4;
-    const text = send(Id, objc.class("NSString"), "alloc", .{});
-    const made = send(Id, text, "initWithBytes:length:encoding:", .{
-        bytes.ptr, bytes.len, encoding_utf8,
-    });
-    return send(Id, made, "autorelease", .{});
 }

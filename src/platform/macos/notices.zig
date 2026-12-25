@@ -16,7 +16,7 @@ const notices_max = @import("../desktop.zig").notices_max;
 const objc = stdx.objc;
 const post_wake = @import("window.zig").post_wake;
 const send = objc.send;
-const text_of = @import("desktop.zig").text_of;
+const text_of = objc.text_of;
 const assert = stdx.assert;
 
 extern const UNNotificationDefaultActionIdentifier: Id;

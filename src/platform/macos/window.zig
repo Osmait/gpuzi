@@ -598,7 +598,8 @@ fn add_menu(application: Id, title: [*:0]const u8) void {
     defer objc.release(first);
     const menu = objc.new("NSMenu");
     defer objc.release(menu);
-    const said = send(Id, objc.string("Quit "), "stringByAppendingString:", .{objc.string(title)});
+    const name = objc.text_of(std.mem.span(title));
+    const said = send(Id, objc.string("Quit "), "stringByAppendingString:", .{name});
     _ = send(Id, menu, "addItemWithTitle:action:keyEquivalent:", .{
         said, objc.selector("terminate:"), objc.string("q"),
     });

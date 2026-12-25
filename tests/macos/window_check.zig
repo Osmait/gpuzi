@@ -233,8 +233,8 @@ fn click(check: *Check, at: gpuzi.Rect) void {
     }
 }
 
-fn press(check: *Check, code: c_ushort, characters: [*:0]const u8, flags: usize) void {
-    const text = objc.string(characters);
+fn press(check: *Check, code: c_ushort, characters: []const u8, flags: usize) void {
+    const text = objc.text_of(characters);
     const down: usize = 10;
     const up: usize = 11;
     for ([_]usize{ down, up }) |kind| {

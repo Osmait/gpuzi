@@ -29,6 +29,7 @@ const now_ns = @import("../clock.zig").now_ns;
 const WindowIndex = stdx.WindowIndex;
 const objc = stdx.objc;
 const send = objc.send;
+const text_of = objc.text_of;
 const assert = stdx.assert;
 
 /// Plays the sound that the person chose for warnings.
@@ -131,10 +132,10 @@ pub const Surface = struct {
         send(void, surface.object, "setAnimationBehavior:", .{no_animation});
         if (owner.options.tabs) {
             // Windows with the same name may be together.
-            const group = objc.string(options.app_id);
+            const group = text_of(std.mem.span(options.app_id));
             send(void, surface.object, "setTabbingIdentifier:", .{group});
         } else send(void, surface.object, "setTabbingMode:", .{no_tabs});
-        send(void, surface.object, "setTitle:", .{objc.string(options.title)});
+        send(void, surface.object, "setTitle:", .{text_of(std.mem.span(options.title))});
         if (options.title_bar == .app) {
             send(void, surface.object, "setTitlebarAppearsTransparent:", .{objc.bool_of(true)});
             // The system still knows it, for the list of windows.
@@ -304,7 +305,7 @@ pub const Surface = struct {
         const state = surface.geometry().state;
         switch (command) {
             .close => surface.push(.close_requested),
-            .title => |title| send(void, object, "setTitle:", .{objc.string(title)}),
+            .title => |title| send(void, object, "setTitle:", .{text_of(title)}),
             .size_min => |size| send(void, object, "setContentMinSize:", .{size_of(size)}),
             .size => |size| if (!state.is_full_screen) surface.resize(size),
             .takes_input => |is_on| surface.take_input(is_on),

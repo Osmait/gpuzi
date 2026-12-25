@@ -173,8 +173,8 @@ const Case = struct {
     }
 };
 
-fn file(path: [*:0]const u8) Id {
-    return send(Id, objc.class("NSURL"), "fileURLWithPath:", .{objc.string(path)});
+fn file(path: []const u8) Id {
+    return send(Id, objc.class("NSURL"), "fileURLWithPath:", .{objc.text_of(path)});
 }
 
 test "mac drag: files from another program, which hears at once whether they are taken" {

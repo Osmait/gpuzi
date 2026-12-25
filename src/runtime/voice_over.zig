@@ -14,6 +14,7 @@ const WindowIndex = stdx.WindowIndex;
 const field_text = @import("atspi/field_text.zig");
 const objc = stdx.objc;
 const send = objc.send;
+const text_of = objc.text_of;
 const Id = objc.Id;
 const Selector = objc.Selector;
 const Range = extern struct { location: u64, length: u64 };
@@ -373,30 +374,6 @@ fn name_of(comptime name: [:0]const u8) Id {
     return objc.string(name);
 }
 
-/// Until the pool of the moment ends. A byte that is no letter becomes the sign for that.
-fn text_of(bytes: []const u8) Id {
-    var room: [4 * text_max]u8 = undefined;
-    const encoding_utf8: usize = 4;
-    const is_good = std.unicode.utf8ValidateSlice(bytes);
-    const good = if (is_good) bytes else clean(&room, bytes);
-    const text = send(Id, objc.class("NSString"), "alloc", .{});
-    const made = send(Id, text, "initWithBytes:length:encoding:", .{
-        good.ptr, good.len, encoding_utf8,
-    });
-    return send(Id, made, "autorelease", .{});
-}
-
-fn clean(room: []u8, bytes: []const u8) []const u8 {
-    var letters: stdx.Letters = .{ .bytes = bytes };
-    var size: usize = 0;
-    while (letters.next()) |letter| {
-        if (letter.bytes.len > room.len - size) break;
-        @memcpy(room[size..][0..letter.bytes.len], letter.bytes);
-        size += letter.bytes.len;
-    }
-    return room[0..size];
-}
-
 /// Null for an empty one, which says nothing.
 fn text_or_nothing(bytes: []const u8) Id {
     return if (bytes.len > 0) text_of(bytes) else null;
@@ -571,13 +548,13 @@ fn is_allowed(object: Id, _: Selector, asked: Selector) callconv(.c) objc.Bool {
 
 fn says_role(object: Id, _: Selector) callconv(.c) Id {
     const of = VoiceOver.of(object) orelse return name_of("AXUnknown");
-    return objc.string(kind_of(of.access().role, of.seen.reading.is_private(of.thing)).role);
+    return text_of(kind_of(of.access().role, of.seen.reading.is_private(of.thing)).role);
 }
 
 fn says_subrole(object: Id, _: Selector) callconv(.c) Id {
     const of = VoiceOver.of(object) orelse return null;
     const kind = kind_of(of.access().role, of.seen.reading.is_private(of.thing));
-    return if (kind.subrole.len > 0) objc.string(kind.subrole) else null;
+    return if (kind.subrole.len > 0) text_of(kind.subrole) else null;
 }
 
 /// What only is a text says it as its value.

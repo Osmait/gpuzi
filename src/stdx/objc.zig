@@ -6,7 +6,9 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const Letters = @import("letters.zig").Letters;
 const assert = @import("assert.zig").assert;
+const unknown = @import("letters.zig").unknown;
 
 /// Any object. Null is one too, and answers zero to everything.
 pub const Id = ?*opaque {};
@@ -113,9 +115,39 @@ pub fn release(object: Id) void {
     send(void, object, "release", .{});
 }
 
-/// Until the pool of the moment ends. Null when it is not UTF-8.
-pub fn string(text: [*:0]const u8) Id {
-    return send(Id, class("NSString"), "stringWithUTF8String:", .{text});
+/// One that is written in the program. What is only known while it runs goes through `text_of`.
+/// Until the pool of the moment ends.
+pub fn string(comptime text: [:0]const u8) Id {
+    return send(Id, class("NSString"), "stringWithUTF8String:", .{@as([*:0]const u8, text)});
+}
+
+/// Of bytes that may be anything, such as the name of a file: what is no letter becomes the sign
+/// for that. Never null, which many places of the system end the app for. Until the pool of the
+/// moment ends.
+pub fn text_of(bytes: []const u8) Id {
+    if (std.unicode.utf8ValidateSlice(bytes)) return good_text(bytes);
+    const whole = send(Id, class("NSMutableString"), "string", .{});
+    var letters: Letters = .{ .bytes = bytes };
+    var good_start: u32 = 0;
+    while (letters.next()) |letter| {
+        if (!std.mem.eql(u8, letter.bytes, unknown)) continue;
+        const good = bytes[good_start..letter.offset];
+        if (good.len > 0) send(void, whole, "appendString:", .{good_text(good)});
+        send(void, whole, "appendString:", .{string(unknown)});
+        good_start = letters.at;
+    }
+    send(void, whole, "appendString:", .{good_text(bytes[good_start..])});
+    return whole;
+}
+
+/// With its size, because a zero may be in the middle.
+fn good_text(bytes: []const u8) Id {
+    const encoding_utf8: usize = 4;
+    const text = send(Id, class("NSString"), "alloc", .{});
+    const made = send(Id, text, "initWithBytes:length:encoding:", .{
+        bytes.ptr, bytes.len, encoding_utf8,
+    }) orelse return string("");
+    return send(Id, made, "autorelease", .{});
 }
 
 /// Until the pool of the moment ends. Empty for an object that is not there.
@@ -193,6 +225,27 @@ test "objc: a text goes to an object of the system and comes back" {
     try std.testing.expectEqualStrings("año", bytes_of(text));
     try std.testing.expectEqual(3, send(usize, text, "length", .{}));
     try std.testing.expectEqualStrings("", bytes_of(null));
+}
+
+test "objc: any bytes are a text, whole, with the sign for what is no letter" {
+    if (comptime !builtin.os.tag.isDarwin()) return;
+    const pool: Pool = .start();
+    defer pool.end();
+    for ([_][2][]const u8{
+        .{ "", "" },
+        .{ "año 👍", "año 👍" },
+        .{ "\xff", "\u{FFFD}" },
+        .{ "a\xf1o\x00 \xe3\x81", "a\u{FFFD}o\u{FFFD} \u{FFFD}\u{FFFD}" },
+        .{ "\u{FFFD}ñ\xc3b", "\u{FFFD}ñ\u{FFFD}b" },
+    }) |pair| try std.testing.expectEqualStrings(pair[1], bytes_of(text_of(pair[0])));
+    // Nothing is cut, however long it is.
+    var long: [5_000]u8 = @splat('a');
+    long[2_500] = 0xff;
+    const said = bytes_of(text_of(&long));
+    try std.testing.expectEqual(long.len - 1 + unknown.len, said.len);
+    try std.testing.expectEqual(2_500, std.mem.find(u8, said, unknown));
+    // A zero in what is text stays.
+    try std.testing.expectEqual(3, send(usize, text_of("a\x00b"), "length", .{}));
 }
 
 test "objc: a class of ours hears what it is told, until its owner goes" {

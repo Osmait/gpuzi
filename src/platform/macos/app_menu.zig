@@ -7,6 +7,7 @@ const stdx = @import("stdx");
 const shared_application = @import("window.zig").shared_application;
 const objc = stdx.objc;
 const send = objc.send;
+const text_of = objc.text_of;
 const Id = objc.Id;
 const Item = stdx.AppMenuItem;
 const assert = stdx.assert;
@@ -142,15 +143,15 @@ pub fn action_of(item: Id) ?stdx.Action {
 /// It belongs to the menu.
 fn add_item(menu: Id, title: [:0]const u8, action: ?objc.Selector) Id {
     return send(Id, menu, "addItemWithTitle:action:keyEquivalent:", .{
-        objc.string(title), action, objc.string(""),
+        text_of(title), action, objc.string(""),
     });
 }
 
 /// Another one inside, which belongs to it.
-fn add_menu(menu: Id, title: [:0]const u8) Id {
+pub fn add_menu(menu: Id, title: [:0]const u8) Id {
     const item = add_item(menu, title, null);
     const named = send(Id, objc.class("NSMenu"), "alloc", .{});
-    const inside = send(Id, named, "initWithTitle:", .{objc.string(title)});
+    const inside = send(Id, named, "initWithTitle:", .{text_of(title)});
     defer objc.release(inside);
     send(void, item, "setSubmenu:", .{inside});
     return inside;
@@ -212,9 +213,9 @@ fn write_keys(item: Id, stroke: stdx.Stroke) void {
     const held = stroke.modifiers;
     if (!held.super and !held.ctrl) return;
     const code = code_of(stroke.symbol) orelse return;
-    var room: [5]u8 = @splat(0);
-    _ = std.unicode.utf8Encode(code, room[0..4]) catch return;
-    send(void, item, "setKeyEquivalent:", .{objc.string(room[0..4 :0])});
+    var room: [4]u8 = undefined;
+    const size = std.unicode.utf8Encode(code, &room) catch return;
+    send(void, item, "setKeyEquivalent:", .{text_of(room[0..size])});
     var mask: usize = 0;
     if (held.shift) mask |= held_shift;
     if (held.ctrl) mask |= held_control;
