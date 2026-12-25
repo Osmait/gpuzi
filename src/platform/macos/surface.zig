@@ -233,9 +233,7 @@ pub const Surface = struct {
             .has_title_bar = surface.title_bar == .desktop,
             .is_hidden = send(usize, surface.object, "occlusionState", .{}) & state_seen == 0,
             .display = MacSurroundings.index_of(surface.object),
-            .system_buttons = if (is_full_screen) .{ .width = 0, .height = 0 } else buttons: {
-                break :buttons surface.system_buttons();
-            },
+            .system_buttons = surface.system_buttons(),
         });
     }
 
@@ -244,6 +242,8 @@ pub const Surface = struct {
     fn system_buttons(surface: *const Surface) stdx.Size {
         const nothing: stdx.Size = .{ .width = 0, .height = 0 };
         if (surface.title_bar == .desktop) return nothing;
+        const style = send(usize, surface.object, "styleMask", .{});
+        if (style & style_full_screen != 0) return nothing;
         const first = surface.frame_of_button(button_close) orelse return nothing;
         const last = surface.frame_of_button(button_zoom) orelse return nothing;
         const whole = send(objc.Rect, surface.view, "bounds", .{}).size;
@@ -520,7 +520,7 @@ pub const Surface = struct {
     /// Whether only the system hears a press there, at a point of the view.
     pub fn is_of_system(surface: *const Surface, point: objc.Point) bool {
         if (point.y < 0) return true;
-        const taken = surface.geometry().state.system_buttons;
+        const taken = surface.system_buttons();
         return point.x < @as(f64, @floatFromInt(taken.width)) and
             point.y < @as(f64, @floatFromInt(taken.height));
     }
@@ -541,12 +541,13 @@ pub const Surface = struct {
         return std.fmt.bufPrint(&surface.name_bytes, "{d}", .{number}) catch unreachable;
     }
 
-    /// What the popups are placed against.
+    /// What the popups are placed against. Each frame asks for it, so not for all of `geometry`:
+    /// AppKit works out again each time whether a window is zoomed.
     pub fn popup_parent(surface: *Surface) Parent {
         return .{
             .window = surface.object,
             .view = surface.view,
-            .scale = @as(f64, @floatFromInt(surface.geometry().scale_120)) / scale_unit,
+            .scale = send(f64, surface.object, "backingScaleFactor", .{}),
             .make_view = &make_popup_view,
             .context = surface,
         };
