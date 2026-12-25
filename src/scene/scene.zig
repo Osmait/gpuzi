@@ -373,6 +373,8 @@ const wide_video = 8 * Video.count_max;
 /// What a video shows. Its pixels are apart from the ones of glyphs and images.
 pub const Video = struct {
     bounds: Rect,
+    /// A `stdx.VideoIndex`. Both of these are plain numbers because apps write them (`gpuzi.low`),
+    /// and what they have may be a `u8`, which neither that type nor an enum takes.
     index: u8,
     /// A `gpu.VideoTexels`. The scene does not look inside.
     texels: u8,
