@@ -593,7 +593,7 @@
         .find = "if (!std.math.isFinite(pinch.scale) or pinch.scale <= 0) return null;",
         .replace = "",
         .system = "queue",
-        .failure = "error: QueueCountDiffers",
+        .failure = "error: ToldWrong",
     },
     .{
         .name = "quit_forgotten_for_a_close",
@@ -611,7 +611,7 @@
         .find = "                state.caps_lock = false;",
         .replace = "",
         .system = "queue",
-        .failure = "error: ModifiersDiffer",
+        .failure = "error: ToldWrong",
     },
     .{
         .name = "unknown_key_accepted",
@@ -629,7 +629,7 @@
         .find = "if (!std.math.isFinite(point.x)) return null;",
         .replace = "",
         .system = "queue",
-        .failure = "error: ToldWrong",
+        .failure = "error: QueueCountDiffers",
     },
     .{
         .name = "clock_goes_back",
@@ -2303,7 +2303,7 @@
         .find = "if (lines >= queue.entries.len / messages_share) return false;",
         .replace = "_ = &lines;",
         .system = "queue",
-        .failure = "error: ToldWrong",
+        .failure = "error: QueueCountDiffers",
     },
     .{
         .name = "end_of_a_channel_undone",
