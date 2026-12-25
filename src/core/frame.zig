@@ -35,6 +35,7 @@ const goes_along = @import("scroll.zig").goes_along;
 const Block = @import("measured.zig").Block;
 const RowPlace = @import("measured.zig").RowPlace;
 const Extent = @import("scroll.zig").Extent;
+const RepeatedKeys = @import("repeated_keys.zig").RepeatedKeys;
 const Rows = @import("scroll.zig").Rows;
 const ScrollEntry = @import("scroll.zig").Entry;
 const ScrollRef = @import("scroll.zig").Ref;
@@ -379,6 +380,8 @@ pub const Frame = struct {
     endless_list: ?stdx.Handle = null,
     /// The same for one that never has enough rows.
     restless_list: ?stdx.Handle = null,
+    /// Elements of a view that are taken for each other, for a debug build to say it.
+    repeated_keys: RepeatedKeys,
     /// How the last frame was painted, for tests and measurements.
     painted: enum { nothing, some_views, everything } = .nothing,
 
@@ -406,6 +409,8 @@ pub const Frame = struct {
         // Each list that may come has room, so none of those that wait for one is forgotten.
         const placeless = try allocator.alloc(ElementId, limits.scrolls);
         errdefer allocator.free(placeless);
+        var repeated_keys: RepeatedKeys = try .init(allocator, limits);
+        errdefer repeated_keys.deinit(allocator);
         const areas = try allocator.alloc(HitArea, lists_count * limits.hit_areas);
         errdefer allocator.free(areas);
         const stops = try allocator.alloc(Stop, lists_count * limits.keys);
@@ -435,6 +440,7 @@ pub const Frame = struct {
             .repaints = repaints,
             .lit = lit,
             .placeless = placeless,
+            .repeated_keys = repeated_keys,
             .window = window,
         };
     }
@@ -450,6 +456,7 @@ pub const Frame = struct {
         allocator.free(frame.repaints);
         allocator.free(frame.lit);
         allocator.free(frame.placeless);
+        frame.repeated_keys.deinit(allocator);
         frame.* = undefined;
     }
 
@@ -485,6 +492,13 @@ pub const Frame = struct {
     pub fn take_restless_list(frame: *Frame) ?stdx.Handle {
         defer frame.restless_list = null;
         return frame.restless_list;
+    }
+
+    /// A key that two elements of a view have, although one of them is looked for by it. Each one
+    /// is told once, and only in a debug build.
+    pub fn take_repeated_key(frame: *Frame) ?ElementId {
+        defer frame.repeated_keys.found = null;
+        return frame.repeated_keys.found;
     }
 
     /// The content of `view` changed. A view that is not open needs no frame.
@@ -594,7 +608,10 @@ pub const Frame = struct {
         frame.window_laid_out = frame.window;
 
         frame.repaints_count = 0;
-        for (update.described()) |view| frame.add_repaint(view.slot);
+        for (update.described()) |view| {
+            frame.add_repaint(view.slot);
+            frame.repeated_keys.look(tree, view.slot);
+        }
         frame.light();
         const described_count = frame.repaints_count;
         if (needs_layout) {

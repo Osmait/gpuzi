@@ -28,7 +28,9 @@ pub const depth_max = 64;
 pub const none = layout.none;
 
 pub const Element = struct {
-    /// Tells an element from its siblings when they move. Zero means that its position does.
+    /// The name of the element in its view. It tells it from its siblings when they move, and zero
+    /// means that its position does. One with `keys` or a `scroll` is looked for by it in the
+    /// whole view, so there no other element of the view may have the same, wherever it is.
     key: u64 = 0,
     style: layout.Style = .{},
     fill: scene.Color = .transparent,

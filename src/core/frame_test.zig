@@ -1,11 +1,13 @@
 //! Cases with a name. The simulator looks for the ones nobody thought of.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Builder = @import("element.zig").Builder;
 const Element = @import("element.zig").Element;
+const ElementId = @import("keys.zig").ElementId;
 const Frame = @import("frame.zig").Frame;
 const Function = @import("handler.zig").Function;
 const Handler = @import("handler.zig").Handler;
@@ -95,6 +97,44 @@ test "frame: nothing to draw without a root, nor without a change" {
     frame.set_root(view_of(0));
     try testing.expectEqual(.nothing, frame.build(content.source()));
     try testing.expectEqual(1, content.asked);
+}
+
+test "frame: a debug build says once which view repeats a key that is looked for" {
+    var limits = small;
+    limits.keys = 4;
+    var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    const plain: Element = .{ .key = 7 };
+    const asks: Element = .{ .key = 7, .keys = &.{ .takes_focus = true } };
+    const other: Element = .{ .key = 8, .keys = &.{ .takes_focus = true } };
+    const nameless: Element = .{ .keys = &.{} };
+    var content: Content = .{};
+    frame.set_root(view_of(0));
+    // Without anything to find, or found first, nobody is in the way. Another view is apart.
+    content.views[1] = &.{asks};
+    for ([_][]const Element{
+        &.{ .{}, plain, plain },
+        &.{ .{}, asks, plain, other, nameless, nameless },
+        &.{ .{}, asks, .{ .view = view_of(1) } },
+    }) |elements| {
+        content.views[0] = elements;
+        frame.mark(view_of(0));
+        try show(&frame, &content);
+        try testing.expectEqual(null, frame.take_repeated_key());
+    }
+    for ([_]Element{ asks, plain }, 2..) |first, index| {
+        const view = view_of(@intCast(index));
+        content.views[index] = &.{ .{}, other, first, asks };
+        content.views[0] = &.{ .{}, .{ .view = view } };
+        frame.mark(view_of(0));
+        try show(&frame, &content);
+        const said: ?ElementId = .{ .view = view, .key = 7 };
+        const wanted = if (builtin.mode == .debug) said else null;
+        try testing.expectEqual(wanted, frame.take_repeated_key());
+        frame.mark(view);
+        try show(&frame, &content);
+        try testing.expectEqual(null, frame.take_repeated_key());
+    }
 }
 
 test "frame: exactly full and one too many" {
