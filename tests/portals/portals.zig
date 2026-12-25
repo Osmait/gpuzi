@@ -56,7 +56,19 @@ const Asker = struct {
         secret_answer: gpuzi.SecretAnswer = .failed,
         secret: [64]u8 = undefined,
         secret_size: u32 = 0,
+        links_count: u32 = 0,
+        links: [256]u8 = undefined,
+        links_size: u32 = 0,
     };
+
+    pub fn take_links(asker: *Asker, context: *Context) void {
+        const state = &asker.state;
+        state.links_count += 1;
+        var links = context.told_links();
+        var writer: std.Io.Writer = .fixed(&state.links);
+        while (links.next()) |link| writer.print("{s}|", .{link}) catch unreachable;
+        state.links_size = @intCast(writer.end);
+    }
 
     pub fn hear_secret(asker: *Asker, context: *Context, answer: gpuzi.SecretAnswer) void {
         const state = &asker.state;
@@ -184,6 +196,7 @@ const Case = struct {
         errdefer ui.deinit(gpa);
         const root = try ui.create(Asker, .{});
         if (system != null) ui.hear_sleep(root.on(.sleep));
+        ui.hear_links(root.on(.take_links));
         ui.show(root);
         const app: gpuzi.testing.HeadlessApp = try .init(gpa, .{
             .size = .{ .width = 100, .height = 100 },
@@ -284,6 +297,12 @@ const Case = struct {
         try std.testing.expectEqual(count, state.secret_count);
         try std.testing.expectEqual(answer, state.secret_answer);
         try std.testing.expectEqualStrings(both, state.secret[0..state.secret_size]);
+    }
+
+    fn expect_links(case: *const Case, count: u32, links: []const u8) !void {
+        const state = case.stage.state();
+        try std.testing.expectEqual(count, state.links_count);
+        try std.testing.expectEqualStrings(links, state.links[0..state.links_size]);
     }
 
     fn expect_files(
@@ -941,6 +960,118 @@ fn expect_ends(news: []const gpuzi.NoticeNews, shown: u32) !void {
     }
 }
 
+/// The process that starts waits for the bus, so the bus is in a thread meanwhile.
+const Bystander = struct {
+    desk: *Desk,
+    is_over: std.atomic.Value(bool) = .init(false),
+    failure: ?anyerror = null,
+
+    fn run(bystander: *Bystander) void {
+        while (!bystander.is_over.load(.acquire)) {
+            bystander.desk.listen() catch |failure| {
+                bystander.failure = failure;
+                return;
+            };
+            var nobody: [0]std.c.pollfd = .{};
+            _ = std.c.poll(&nobody, 0, 1);
+        }
+    }
+};
+
+fn give(case: *Case, arguments: []const [:0]const u8) !bool {
+    var bystander: Bystander = .{ .desk = &case.desk };
+    const thread: std.Thread = try .spawn(.{}, Bystander.run, .{&bystander});
+    const given = case.stage.ui.give_to_first(arguments);
+    bystander.is_over.store(true, .release);
+    thread.join();
+    if (bystander.failure) |failure| return failure;
+    return given;
+}
+
+extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+
+/// An app that runs only once: the second process gives what it has to the first, and ends.
+fn instances(gpa: std.mem.Allocator) !void {
+    try first_instance(gpa);
+    try expect(setenv("XDG_ACTIVATION_TOKEN", "word", 1) == 0, "a token");
+    // Somebody has the name: with links, and only to be seen.
+    inline for (.{
+        .{ &[_][:0]const u8{ "notes://one", "/tmp/a b" }, "Open |notes://one|file:///tmp/a%20b|" },
+        .{ &[_][:0]const u8{}, "Activate |" },
+    }) |kind| {
+        var case: Case = undefined;
+        try case.init(gpa);
+        defer case.deinit(gpa);
+        case.desk.name_answer = 3;
+        try expect(try give(&case, kind[0]), "the first one has them");
+        try case.expect_call("org.example.Asker /org/example/Asker " ++ kind[1] ++
+            " desktop-startup-id=word activation-token=word");
+        try case.hear();
+        try expect(case.stage.state().links_count == 0, "and this one does not hear them");
+    }
+    // Nobody answers, the bus or the first one: the person sees a window anyway.
+    for ([_]?u32{ null, 3 }) |answer| {
+        var case: Case = undefined;
+        try case.init(gpa);
+        defer case.deinit(gpa);
+        case.desk.name_answer = answer;
+        case.desk.first_answers = false;
+        try expect(!try give(&case, &.{"notes://one"}), "it goes on alone");
+        try case.hear();
+        try case.expect_links(1, "notes://one|");
+        // And another one does not come to it.
+        const serial = case.desk.start_again("/org/example/Asker", &.{"a:1"}, "");
+        try case.hear();
+        try case.hear();
+        try std.testing.expectEqualStrings(unknown_method, case.desk.failure_of(serial).?);
+        try case.expect_links(1, "notes://one|");
+    }
+}
+
+fn first_instance(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa);
+    defer case.deinit(gpa);
+    try expect(!try give(&case, &.{"notes://one"}), "it is the first one");
+    try case.expect_call("RequestName org.example.Asker");
+    try case.hear();
+    try case.expect_links(1, "notes://one|");
+    try expect(case.stage.app.raised == null, "nobody gave a word to raise it");
+
+    // Two others before the app hears of the first of them.
+    const desk = &case.desk;
+    const path = "/org/example/Asker";
+    _ = desk.start_again(path, &.{ "a:1", "a:2" }, "new");
+    const second = desk.start_again(path, &.{"a:3"}, "newer");
+    try case.hear();
+    try case.hear();
+    try case.expect_links(2, "a:1|a:2|a:3|");
+    try std.testing.expectEqualStrings("", desk.failure_of(second).?);
+    try expect_raised(&case.stage.app, "newer");
+    const seen_only = desk.start_again(path, &.{}, "");
+    try case.hear();
+    try case.hear();
+    try case.expect_links(3, "");
+    try std.testing.expectEqualStrings("", desk.failure_of(seen_only).?);
+    try expect_raised(&case.stage.app, "old");
+
+    // Another object, and what does not fit, are refused, and nothing of them is heard.
+    const long: [9 << 10]u8 = @splat('a');
+    for ([_][]const u8{ "/org/example/Other", path }, 0..) |to, is_long| {
+        const links = [_][]const u8{ "a:1", &long, &long };
+        const refused = desk.start_again(to, links[0..if (is_long == 1) 3 else 1], "");
+        try case.hear();
+        try case.hear();
+        try std.testing.expectEqualStrings(unknown_method, desk.failure_of(refused).?);
+        try case.expect_links(3, "");
+    }
+    const last = desk.start_again(path, &.{ "a:1", "a:4" }, "");
+    try case.hear();
+    try case.hear();
+    try std.testing.expectEqualStrings("", desk.failure_of(last).?);
+    try case.expect_links(4, "a:1|a:4|");
+}
+
 fn expect_raised(app: *const gpuzi.testing.HeadlessApp, word: []const u8) !void {
     const raised = app.raised orelse return error.NotRaised;
     try std.testing.expectEqualStrings(word, raised.word);
@@ -969,6 +1100,8 @@ pub fn main(init: std.process.Init) !void {
     if (@import("builtin").os.tag == .linux) try energy(gpa);
     try old_portals(gpa);
     try calls(gpa);
+    try instances(gpa);
+    std.debug.print("portals: one process of an app, which gets what the others are given\n", .{});
     try dialogs(gpa);
     try dialogs_given_up(gpa);
     std.debug.print("portals: light and dark, dialogs of files, and a link\n", .{});
@@ -984,6 +1117,7 @@ pub fn main(init: std.process.Init) !void {
     if (debug.deinit() == .leak) return error.MemoryLeaked;
     const checks = [_][]const u8{
         "portals.dialogs",
+        "portals.instances",
         "portals.notifications",
         "portals.screens",
     };

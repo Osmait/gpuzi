@@ -322,7 +322,7 @@ fn start(ui: *gpuzi.Ui) !void {
 
 `Ui.hear_links` is for what the system gives the app to open: its own links, and files that are opened with it.
 Which links are its own is said where it is packed: see [packing.md](packing.md). On Linux they come with the
-arguments.
+arguments, and [one process](#only-one-process) gives them to the same handler.
 
 A file is a link too, which starts with `file://` and has some bytes written as `%XX`: `my notes.txt` is
 `file:///Users/ana/my%20notes.txt`. Undo that before you use it as a path. What `told_paths` gives, after a dialog
@@ -362,6 +362,29 @@ What a person looks for goes from app to app there: `context.keep_search(bytes)`
 `context.ask_search(handler)` when the app comes to the front. On Linux only the app itself hears it.
 
 An app that wants to start again, after an update, starts its own program in `main` when `App.run` returns.
+
+## Only one process
+
+On Linux each link and each file that is opened starts the program again. For an app that wants all of them in the
+same process, `give_to_first` is the first thing after `Ui.init`:
+
+<!-- from examples/guide/once.zig -->
+```zig
+    const arguments = try init.minimal.args.toSlice(init.arena.allocator());
+    var ui: gpuzi.Ui = try .init(init.gpa, options);
+    defer ui.deinit(init.gpa);
+    // Before anything is opened. The other process has them, and its window comes to the front.
+    if (try ui.give_to_first(arguments[1..])) return;
+```
+
+When another process of the app is there it gets the arguments, its first window comes to the front, and this one
+ends. Otherwise this is the first one, and `Ui.hear_links` tells it its own arguments and later those of the others.
+A path arrives as a `file://` link. There are no links when somebody started the app again only to see it.
+
+- `id` in `sources.desktop` is the name by which they find each other: the one of the `.desktop` file, with a dot in
+  it, as `org.example.notes`.
+- Without a session bus, or when the other process does not answer in two seconds, the app opens as always.
+- A Mac starts an app only once by itself, and the same code works there.
 
 ## The clipboard
 

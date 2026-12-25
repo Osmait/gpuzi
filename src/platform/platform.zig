@@ -87,6 +87,7 @@ test {
     _ = @import("desktop.zig");
     _ = @import("popups.zig");
     _ = @import("icons.zig");
+    _ = @import("instance.zig");
     _ = @import("event.zig");
     _ = @import("headless.zig");
     _ = @import("input.zig");

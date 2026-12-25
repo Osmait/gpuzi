@@ -7,6 +7,7 @@ const stdx = @import("stdx");
 const Bus = @import("bus/bus.zig").Bus;
 const EventQueue = @import("event.zig").EventQueue;
 const Head = @import("bus/envelope.zig").Head;
+const Instance = @import("instance.zig").Instance;
 const Message = @import("bus/envelope.zig").Message;
 const Owner = @import("bus/owner.zig").Owner;
 const PollList = @import("poll_list.zig").PollList;
@@ -21,6 +22,7 @@ const session_address = @import("bus/address.zig").session_address;
 const windows_max = @import("event.zig").windows_max;
 const WindowIndex = stdx.WindowIndex;
 const system = @import("system.zig");
+const now_ns = @import("clock.zig").now_ns;
 const assert = stdx.assert;
 
 pub const notices_max = 16;
@@ -81,6 +83,10 @@ pub const DesktopNews = union(enum(u8)) {
 const text_scale_min = 0.5;
 const text_scale_max = 4;
 
+/// How long the person waits for a process of the app that does not answer, before this one opens
+/// a window of its own.
+const first_wait_ns = 2 * std.time.ns_per_s;
+
 pub const Desktop = struct {
     bus: Bus,
     /// What the desktop calls the app, and the name of its `.desktop` file.
@@ -107,6 +113,8 @@ pub const Desktop = struct {
     heat: stdx.Heat = .usual,
     heat_is_news: bool = false,
     secrets: Secrets = .{},
+    /// Whether another process of the app was here before, and what others give this one to open.
+    instance: Instance,
     /// One for each video that may show one.
     screens: [stdx.videos_max]ScreenCast = @splat(.{}),
     portal_owner: Owner = .{},
@@ -176,6 +184,8 @@ pub const Desktop = struct {
         for (dialogs[0..options.windows]) |*dialog| {
             dialog.paths = try allocator.alloc(u8, if (is_real) paths_size_max else 16);
         }
+        var instance: Instance = try .init(allocator, is_real);
+        errdefer instance.deinit(allocator);
         const power: ?Power = if (is_real and options.hears_power)
             try .init(allocator, options.system_address)
         else
@@ -186,6 +196,7 @@ pub const Desktop = struct {
             .id = options.id,
             .is_scripted = options.is_scripted,
             .dialogs = dialogs,
+            .instance = instance,
             .power = power,
         };
         if (!options.is_scripted) desktop.connect(options.address);
@@ -196,6 +207,7 @@ pub const Desktop = struct {
         for (desktop.dialogs) |dialog| allocator.free(dialog.paths);
         for (&desktop.screens) |*screen| screen.deinit();
         if (desktop.power) |*power| power.deinit(allocator);
+        desktop.instance.deinit(allocator);
         desktop.bus.deinit(allocator);
         desktop.* = undefined;
     }
@@ -267,6 +279,35 @@ pub const Desktop = struct {
             .member = member,
             .signature = signature,
         });
+    }
+
+    /// Gives `arguments` to the process of the app that started first, and waits until it has them.
+    /// False when this one is the first, or the only one that answers: then it hears them itself.
+    /// Once, before the app opens a window.
+    pub fn give_to_first(
+        desktop: *Desktop,
+        arguments: []const [:0]const u8,
+    ) error{LinksRefused}!bool {
+        // A script says what the app is given, and knows no other process.
+        if (desktop.is_scripted) return false;
+        const instance = &desktop.instance;
+        if (!instance.open(arguments)) return error.LinksRefused;
+        instance.ask(&desktop.bus, desktop.id);
+        const end_ns = now_ns() + first_wait_ns;
+        while (instance.is_waiting()) {
+            const now = now_ns();
+            if (now >= end_ns) {
+                instance.give_up();
+                break;
+            }
+            var list: PollList = .{};
+            desktop.prepare_wait(&list);
+            list.wait(@intCast((end_ns - now) / std.time.ns_per_ms + 1));
+            desktop.after_wait(&list);
+        }
+        if (instance.state == .given) return true;
+        instance.start();
+        return false;
     }
 
     // What the app asks for.
@@ -525,7 +566,13 @@ pub const Desktop = struct {
     fn hear(desktop: *Desktop, message: *const Message) Reader.Error!void {
         const head = &message.head;
         var body = message.body;
-        if (head.kind == .call) return desktop.bus.decline(message);
+        if (head.kind == .call) {
+            // One that cannot be read is refused as any other.
+            const called = desktop.instance.hear_call(&desktop.bus, message) catch null;
+            if (called) |some| return desktop.keep_token(some.word);
+            return desktop.bus.decline(message);
+        }
+        if (try desktop.instance.hear_answer(&desktop.bus, message)) return;
         if (desktop.secrets.hear(&desktop.bus, message)) return;
         if (head.reply_to != 0) return desktop.hear_answer(message);
         if (message.is_signal(settings, "SettingChanged")) {
@@ -605,14 +652,17 @@ pub const Desktop = struct {
             }
         } else if (message.is_signal(notifier, "ActivationToken")) {
             if (desktop.find_shown(try body.number(u32)) == null) return;
-            const token = try body.string();
-            if (token.len >= desktop.token_bytes.len) return;
-            @memcpy(desktop.token_bytes[0..token.len], token);
-            desktop.token_size = @intCast(token.len);
+            desktop.keep_token(try body.string());
         } else if (message.is_signal(notifier, "NotificationClosed")) {
             const shown = desktop.find_shown(try body.number(u32)) orelse return;
             shown.is_closed = true;
         }
+    }
+
+    fn keep_token(desktop: *Desktop, token: []const u8) void {
+        if (token.len >= desktop.token_bytes.len) return;
+        @memcpy(desktop.token_bytes[0..token.len], token);
+        desktop.token_size = @intCast(token.len);
     }
 
     /// One that is on the screen. After its end nothing more is heard of it.
@@ -784,6 +834,7 @@ pub const Desktop = struct {
         desktop.give_up_dialogs();
         desktop.give_up_notices();
         desktop.secrets.give_up();
+        desktop.instance.give_up();
         for (&desktop.screens) |*screen| screen.give_up();
     }
 
@@ -909,6 +960,7 @@ pub const Desktop = struct {
                 .notice = .{ .ticket = shown.ticket, .what = .closed },
             };
         }
+        if (desktop.instance.news()) |links| return .{ .links = links };
         // The last ones, because they never end.
         for (&desktop.screens, 0..) |*screen, index| {
             const video: u8 = @intCast(index);
@@ -960,7 +1012,9 @@ pub const Desktop = struct {
                 if (desktop.heat == heat) desktop.heat_is_news = false;
             },
             // Nothing of them is kept here.
-            .keyboard_layout, .menu, .links => {},
+            .keyboard_layout, .menu => {},
+            // On a Mac they come from the window, and then there are none here.
+            .links => |links| desktop.instance.hears(links),
             .display => |display| return display.number < stdx.displays_max,
             .screen => |screen_news| {
                 if (screen_news.video >= stdx.videos_max) return false;

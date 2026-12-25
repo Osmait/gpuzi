@@ -268,6 +268,14 @@ pub const MacDesktop = struct {
         desktop.notices.close(&desktop.books, ticket);
     }
 
+    /// The system already starts an app only once, and gives the links to that one.
+    pub fn give_to_first(
+        desktop: *MacDesktop,
+        arguments: []const [:0]const u8,
+    ) error{LinksRefused}!bool {
+        return desktop.books.give_to_first(arguments);
+    }
+
     pub fn take_token(desktop: *MacDesktop) ?[:0]const u8 {
         if (!desktop.is_own) return desktop.books.take_token();
         defer desktop.notices.raises = false;

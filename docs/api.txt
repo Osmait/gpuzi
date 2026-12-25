@@ -164,6 +164,7 @@ gpuzi.Ui: struct, used through its functions
   fn open_channel_pair(*Ui, ChannelIndex, Framing) ?ChannelEnd
   fn hear_sleep(*Ui, HandlerOf(bool)) void
   fn hear_links(*Ui, Handler) void
+  fn give_to_first(*Ui, []const [:0]const u8) error{LinksRefused}!bool
   fn hear_screens(*Ui, ?ScreenHearer) void
   fn set_shortcuts(*Ui, []const Shortcut) error{ShortcutsFull}!void
   fn set_menus(*Ui, AppMenus) void

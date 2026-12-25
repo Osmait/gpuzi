@@ -38,6 +38,10 @@ pub const Desk = struct {
     sender: []const u8 = portal_sender,
     /// What the app answered to the last call that it got.
     answered: struct { serial: u32 = 0, failure: [64]u8 = undefined, failure_size: u8 = 0 } = .{},
+    /// What it says when the app asks for its name. Null for a bus that never answers.
+    name_answer: ?u32 = 1,
+    /// Whether the first process of the app answers the one that started later.
+    first_answers: bool = true,
     line: [512]u8 = undefined,
     line_size: u32 = 0,
 
@@ -122,6 +126,10 @@ pub const Desk = struct {
             _ = try draft.send();
         } else if (message.is_call("org.freedesktop.DBus", "AddMatch")) {
             return;
+        } else if (message.is_call("org.freedesktop.DBus", "RequestName")) {
+            try desk.note_name(head.serial, &body);
+        } else if (std.mem.eql(u8, head.interface, "org.freedesktop.Application")) {
+            try desk.note_application(head, &body);
         } else if (message.is_call(portal ++ "Settings", "ReadOne")) {
             try desk.note_setting(head.serial, &body);
         } else if (message.is_call("org.freedesktop.DBus.Properties", "Get") and
@@ -359,6 +367,66 @@ pub const Desk = struct {
             .member = member,
             .sender = ":1.5",
         });
+        return draft.send() catch unreachable;
+    }
+
+    fn note_name(desk: *Desk, serial: u32, body: *platform.BusReader) !void {
+        desk.line_size = 0;
+        try desk.note("RequestName {s}", .{try body.string()});
+        const said = desk.name_answer orelse return;
+        var draft = desk.answer(serial, "u");
+        draft.values.number(u32, said);
+        _ = try draft.send();
+    }
+
+    /// What one process of the app gives to another.
+    fn note_application(
+        desk: *Desk,
+        head: *const platform.BusHead,
+        body: *platform.BusReader,
+    ) !void {
+        desk.line_size = 0;
+        try desk.note("{s} {s} {s} |", .{ head.destination, head.path, head.member });
+        if (std.mem.eql(u8, head.member, "Open")) {
+            var links = try body.open(.array);
+            while (links.has_more()) try desk.note("{s}|", .{try links.string()});
+        }
+        var said = try body.open(.array);
+        while (said.has_more()) {
+            var pair = try said.open(.entry);
+            const key = try pair.string();
+            var held = try pair.open(.variant);
+            try desk.note(" {s}={s}", .{ key, try held.string() });
+        }
+        if (!desk.first_answers) return;
+        var draft = desk.answer(head.serial, "");
+        _ = try draft.send();
+    }
+
+    /// Another process of the app started. Without links it only wants to be seen.
+    pub fn start_again(
+        desk: *Desk,
+        path: []const u8,
+        links: []const []const u8,
+        token: []const u8,
+    ) u32 {
+        var draft = desk.bus.start(.{
+            .kind = .call,
+            .path = path,
+            .interface = "org.freedesktop.Application",
+            .member = if (links.len > 0) "Open" else "Activate",
+            .sender = ":1.9",
+            .signature = if (links.len > 0) "asa{sv}" else "a{sv}",
+        });
+        if (links.len > 0) {
+            const list = draft.values.open_array("s");
+            for (links) |link| draft.values.string(link);
+            draft.values.close_array(list);
+        }
+        const said = draft.values.open_array("{sv}");
+        draft.values.option("desktop-startup-id", .{ .string = "old" });
+        if (token.len > 0) draft.values.option("activation-token", .{ .string = token });
+        draft.values.close_array(said);
         return draft.send() catch unreachable;
     }
 

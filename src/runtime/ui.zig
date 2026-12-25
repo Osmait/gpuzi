@@ -445,11 +445,19 @@ pub const Ui = struct {
         ui.sleep_listener = handler;
     }
 
-    /// `handler` is told when the system gives the app something to open, and then
-    /// `Context.told_links` has it. Only a Mac does: elsewhere they come with the arguments.
+    /// `handler` is told when the app is given something to open, and then `Context.told_links` has
+    /// it. A Mac does it by itself, and on Linux what `give_to_first` was called with comes so.
     pub fn hear_links(ui: *Ui, handler: core.Handler) void {
         if (ui.sources.desktop == null) @panic("`Ui.Options.sources.desktop` is null");
         ui.links_listener = handler;
+    }
+
+    pub fn give_to_first(
+        ui: *Ui,
+        arguments: []const [:0]const u8,
+    ) error{LinksRefused}!bool {
+        if (ui.sources.desktop) |*desktop| return desktop.give_to_first(arguments);
+        @panic("`Ui.Options.sources.desktop` is null");
     }
 
     /// As `Context.set_shortcuts`, for the ones that were read before the app opens.
@@ -1442,10 +1450,7 @@ pub const Ui = struct {
                 // Whoever answered when the menu opened may be gone.
                 _ = ui.store.dispatch(ui.here().answer(action) orelse return .same);
             },
-            .links => |links| {
-                if (ui.is_stopped()) return .same;
-                _ = ui.store.dispatch_told(ui.links_listener orelse return .same, links);
-            },
+            .links => |links| ui.hear_given(links),
             .keyboard_layout => |name| {
                 ui.store.keyboard_layout = .of(name);
                 ui.store.wake_desktop_readers();
@@ -1516,6 +1521,15 @@ pub const Ui = struct {
         if (ui.screen_hearer) |hearer| hearer.hear(hearer.context, video, &frame);
         ui.show_video(video, frame) catch return false;
         return true;
+    }
+
+    /// Also when nothing was given: then the person only wants to see the app.
+    fn hear_given(ui: *Ui, links: []const u8) void {
+        if (ui.sources.desktop) |*desktop| if (desktop.take_token()) |token| {
+            if (ui.opener) |opener| opener.raise(opener.context, .main, token);
+        };
+        if (ui.is_stopped()) return;
+        _ = ui.store.dispatch_told(ui.links_listener orelse return, links);
     }
 
     fn hear_notice(ui: *Ui, news: stdx.NoticeNews) void {

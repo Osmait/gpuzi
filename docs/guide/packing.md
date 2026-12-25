@@ -43,7 +43,8 @@ Compile it with `-Doptimize=safe`. A debug build is many times larger and slower
 
 With `links`, the system opens the app for `counter:anything`. With `files`, it is one of those that can open
 a file of that kind. How they come to the app is in [outside.md](outside.md): on a Mac with `Ui.hear_links`,
-and on Linux in the arguments of the program.
+and on Linux in the arguments of the program,
+which `Ui.give_to_first` gives to the process that is open already.
 
 On Linux, after copying the folder by hand, this tells the desktop about them:
 

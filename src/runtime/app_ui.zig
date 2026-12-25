@@ -156,10 +156,25 @@ pub const Ui = struct {
         ui.inner.hear_sleep(handler);
     }
 
-    /// `handler` is told when the system gives the app links or files to open, and then
-    /// `Context.told_links` has them. Only a Mac does: elsewhere they come with the arguments.
+    /// `handler` is told when the app is given links or files to open, and then
+    /// `Context.told_links` has them. A Mac gives them by itself. On Linux they are the ones of
+    /// `give_to_first`, here or in a process that started later. There are none when somebody only
+    /// wanted to see the app, whose first window comes to the front.
     pub fn hear_links(ui: *Ui, handler: core.Handler) void {
         ui.inner.hear_links(handler);
+    }
+
+    /// For an app that runs only once. `arguments` are the links and the files that this process
+    /// was asked to open. True when another process of the app was there before: it has them now,
+    /// so this one has to end. Otherwise it goes on, and hears them itself. Call it once, before
+    /// `App.init`, with the `id` of the app in `sources.desktop`.
+    ///
+    /// It takes 16 KB of links, and an app where they do not fit gets `LinksRefused`.
+    pub fn give_to_first(
+        ui: *Ui,
+        arguments: []const [:0]const u8,
+    ) error{LinksRefused}!bool {
+        return ui.inner.give_to_first(arguments);
     }
 
     /// Hears every picture of the screens that the app sees with `Context.show_screen`, to send
