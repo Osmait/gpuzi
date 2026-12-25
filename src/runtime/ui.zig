@@ -806,7 +806,8 @@ pub const Ui = struct {
             },
             // The window needs its content again, for example after losing the graphics device.
             .nothing => {},
-            .refused => unreachable,
+            // The layout of the first try asked for this one, which does not fit either.
+            .refused => {},
         }
         ui.tell_wrong_lists(frame);
         if (core.take_left_over(&frame.update.builder)) |bytes| platform.give_back(bytes);
@@ -831,9 +832,13 @@ pub const Ui = struct {
         if (window.now.draws_too_much and !drew_too_much) {
             ui.tell_full(window, .drawing_sheet, ui.drawings.raster.sheet.len);
         }
-        // Soon, the letters that did not arrive will be there. What moves wants the next frame.
-        const wants_more = is_late or frame.has_changed or ui.store.moving.count > 0;
-        return if (wants_more) .animate else .rest;
+        // Soon, the letters that did not arrive will be there.
+        return if (is_late or ui.wants_frame(frame)) .animate else .rest;
+    }
+
+    fn wants_frame(ui: *const Ui, frame: *const core.Frame) bool {
+        // After two refusals, one that was lost before is still owed.
+        return frame.has_changed or frame.is_owed or ui.store.moving.count > 0;
     }
 
     /// Mistakes of the app that its own limits cannot say.
