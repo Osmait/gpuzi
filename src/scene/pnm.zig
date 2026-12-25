@@ -108,7 +108,7 @@ const Words = struct {
         }
     }
 
-    fn next(words: *Words) Error![]const u8 {
+    fn next(words: *Words) error{Damaged}![]const u8 {
         words.skip();
         const start = words.at;
         while (words.at < words.bytes.len) : (words.at += 1) {
@@ -119,7 +119,7 @@ const Words = struct {
         return words.bytes[start..words.at];
     }
 
-    fn number(words: *Words) Error!u32 {
+    fn number(words: *Words) error{Damaged}!u32 {
         const word = try words.next();
         var value: u32 = 0;
         for (word) |byte| {
@@ -130,7 +130,7 @@ const Words = struct {
     }
 
     /// One digit, which may touch the next one.
-    fn bit(words: *Words) Error!u32 {
+    fn bit(words: *Words) error{Damaged}!u32 {
         words.skip();
         if (words.at == words.bytes.len) return error.Damaged;
         defer words.at += 1;
@@ -167,20 +167,27 @@ pub fn decode(header: *const Header, target: *const photo_target.Target) Error!v
             &.{}
         else
             header.data[y * row_size(header) ..][0..row_size(header)];
-        var piece: [64][4]u8 = undefined;
-        var x: u32 = 0;
-        while (x < header.width) {
-            const count = @min(piece.len, header.width - x);
-            if (!fill_usual(header, line, x, piece[0..count])) {
-                for (piece[0..count], x..) |*pixel, column| {
-                    pixel.* = try pixel_of(header, line, column, &words);
-                }
-            }
-            target.put(x, @intCast(y), std.mem.sliceAsBytes(piece[0..count]));
-            x += count;
-        }
+        try target.put_line(0, @intCast(y), header.width, &Line{
+            .header = header,
+            .bytes = line,
+            .words = &words,
+        });
     }
 }
+
+const Line = struct {
+    header: *const Header,
+    bytes: []const u8,
+    /// Where the next number of a file of text is.
+    words: *Words,
+
+    pub fn fill(line: *const Line, start: usize, piece: [][4]u8) error{Damaged}!void {
+        if (fill_usual(line.header, line.bytes, start, piece)) return;
+        for (piece, start..) |*pixel, x| {
+            pixel.* = try pixel_of(line.header, line.bytes, x, line.words);
+        }
+    }
+};
 
 /// When its numbers are bytes, and the most is what a byte can say, as in nearly every file. False
 /// for any other, and then nothing was done.
@@ -196,7 +203,7 @@ fn fill_usual(header: *const Header, line: []const u8, start: usize, piece: [][4
 }
 
 /// The numbers of a file of text come from `words`, one after the other.
-fn pixel_of(header: *const Header, line: []const u8, x: usize, words: *Words) Error![4]u8 {
+fn pixel_of(header: *const Header, line: []const u8, x: usize, words: *Words) error{Damaged}![4]u8 {
     var values: [4]u8 = undefined;
     for (values[0..header.count], 0..) |*value, index| {
         const said = if (header.written != .as_text)

@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const stdx = @import("stdx");
+const lzw = @import("lzw.zig");
 const assert = stdx.assert;
 
 const side_max = @import("png.zig").side_max;
@@ -179,7 +180,6 @@ pub fn next_frame(bytes: []const u8, at: *u64, header: *const Header) Error!?Fra
     return null;
 }
 
-const codes_max = 4_096;
 /// A frame may go out of the canvas, as in some real files. But each of its pixels takes time, also
 /// those that nobody sees.
 const pixels_out_max = 1 << 16;
@@ -201,60 +201,26 @@ pub fn check(frame: *const Frame) Error!void {
 fn read_codes(frame: *const Frame, painter: ?*Painter) Error!void {
     const count = @as(usize, frame.width) * frame.height;
     var done: u64 = 0;
-    // Each code is another one and a byte after it, and it remembers its first byte.
-    var before: [codes_max]u16 = undefined;
-    var bytes: [codes_max]u8 = undefined;
-    var firsts: [codes_max]u8 = undefined;
-    var lengths: [codes_max]u16 = undefined;
-    const clear = @as(u16, 1) << @intCast(frame.code_size);
-    for (0..clear) |code| {
-        bytes[code] = @intCast(code);
-        firsts[code] = @intCast(code);
-        lengths[code] = 1;
-    }
+    var table: lzw.Table = undefined;
+    table.start(@as(u16, 1) << @intCast(frame.code_size));
     var bits: Bits = .{ .blocks = frame.data };
-    var next = clear + 2;
     var size = frame.code_size + 1;
-    var last: ?u16 = null;
-    var row: [codes_max]u8 = undefined;
+    var row: [lzw.codes_max]u8 = undefined;
     while (done < count) {
         const code = try bits.take(size) orelse return error.Damaged;
-        if (code == clear) {
-            next = clear + 2;
-            size = frame.code_size + 1;
-            last = null;
-            continue;
+        switch (try table.follow(code)) {
+            .cleared => {
+                size = frame.code_size + 1;
+                continue;
+            },
+            .said => {},
+            .made => if (table.next == @as(u16, 1) << @intCast(size) and size < 12) {
+                size += 1;
+            },
         }
-        if (code == clear + 1) return error.Damaged;
-        const old = last orelse {
-            if (code >= clear) return error.Damaged;
-            if (painter) |one| one.put(&.{@intCast(code)});
-            done += 1;
-            last = code;
-            continue;
-        };
-        // The one that is about to be made is allowed: it starts and ends with the same byte.
-        if (code > next or (code == next and next == codes_max)) return error.Damaged;
-        if (next < codes_max) {
-            before[next] = old;
-            firsts[next] = firsts[old];
-            bytes[next] = if (code == next) firsts[old] else firsts[code];
-            lengths[next] = lengths[old] + 1;
-            next += 1;
-            if (next == @as(u16, 1) << @intCast(size) and size < 12) size += 1;
-        }
-        const length = lengths[code];
-        done += length;
-        last = code;
+        done += table.length_of(code);
         const one = painter orelse continue;
-        var from = code;
-        var place = length;
-        while (place > 0) {
-            place -= 1;
-            row[place] = bytes[from];
-            if (place > 0) from = before[from];
-        }
-        one.put(row[0..length]);
+        one.put(row[0..table.write(code, &row)]);
     }
 }
 

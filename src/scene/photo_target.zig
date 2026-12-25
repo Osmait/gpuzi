@@ -47,6 +47,26 @@ pub const Target = struct {
             target.pixels[at..][0..4].* = piece[index * 4 ..][0..4].*;
         }
     }
+
+    /// The pixels of a row of the file from `left` on, `width` of them. They are asked for a few at
+    /// a time and in order, so that nothing as wide as the picture is needed:
+    /// `line.fill(start, pixels)` says those from `start` on, or that the file is damaged.
+    pub fn put_line(
+        target: *const Target,
+        left: u32,
+        y: u32,
+        width: u32,
+        line: anytype,
+    ) error{Damaged}!void {
+        var piece: [64][4]u8 = undefined;
+        var start: u32 = 0;
+        while (start < width) {
+            const count = @min(piece.len, width - start);
+            try line.fill(start, piece[0..count]);
+            target.put(left + start, y, std.mem.sliceAsBytes(piece[0..count]));
+            start += count;
+        }
+    }
 };
 
 /// The mean of each square of a plane, at the start of the same plane. Returns the new stride.
@@ -103,6 +123,54 @@ pub fn shrink(whole: *const Target, target: *const Target, reduction: Reduction)
         mean[3] = @intCast((alphas + count / 2) / count);
         target.put(@intCast(x), @intCast(y), &mean);
     };
+}
+
+/// Says its place in the row, and how many were asked for. There are only so many.
+const TestLine = struct {
+    asked: *u32,
+    count: u32,
+
+    pub fn fill(line: TestLine, start: u32, pixels: [][4]u8) error{Damaged}!void {
+        // In order, and each of them once.
+        assert(start == line.asked.*);
+        if (start + pixels.len > line.count) return error.Damaged;
+        for (pixels, start..) |*pixel, x| pixel.* = .{ @truncate(x), @intCast(x >> 8), 5, 255 };
+        line.asked.* += @intCast(pixels.len);
+    }
+};
+
+test "photo target: a line of any width is asked for in order, and nothing beside it changes" {
+    const wide = 300;
+    for ([_]Orientation{ .upright, .upside_down }) |orientation| {
+        for ([_]u32{ 0, 1, 63, 64, 65, 128, 290 }) |width| for ([_]u32{ 0, 10 }) |left| {
+            var pixels: [2 * wide][4]u8 = @splat(@splat(9));
+            const target: Target = .{
+                .pixels = std.mem.sliceAsBytes(&pixels),
+                .width = wide,
+                .height = 2,
+                .orientation = orientation,
+            };
+            var asked: u32 = 0;
+            try target.put_line(left, 1, width, TestLine{ .asked = &asked, .count = width });
+            try std.testing.expectEqual(width, asked);
+            for (0..2) |y| for (0..wide) |x| {
+                const at = y * wide + x;
+                const found = pixels[if (orientation == .upright) at else pixels.len - 1 - at];
+                const is_there = y == 1 and x >= left and x < left + width;
+                const place = x -| left;
+                const expected: [4]u8 = if (is_there)
+                    .{ @truncate(place), @intCast(place >> 8), 5, 255 }
+                else
+                    @splat(9);
+                try std.testing.expectEqual(expected, found);
+            };
+        };
+    }
+    var pixels: [wide * 4]u8 = undefined;
+    const target: Target = .{ .pixels = &pixels, .width = wide, .height = 1 };
+    var asked: u32 = 0;
+    const line: TestLine = .{ .asked = &asked, .count = 100 };
+    try std.testing.expectError(error.Damaged, target.put_line(0, 0, wide, line));
 }
 
 test "photo target: what is clear does not stain the pixel that it is a part of" {

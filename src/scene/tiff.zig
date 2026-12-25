@@ -372,12 +372,16 @@ pub fn decode(
             plane.* = try unpack(bytes, header, room, which, index, seen * header.row_size());
         }
         const left: u32 = @intCast(column * header.piece_width);
-        for (0..seen) |y| put_row(&.{
-            .header = header,
-            .planes = planes[0..header.planes()],
-            .palette = &palette,
-            .y = @intCast(y),
-        }, left, top, target);
+        const width = @min(header.piece_width, header.width - left);
+        for (0..seen) |index| {
+            const y: u32 = @intCast(index);
+            try target.put_line(left, top + y, width, &Row{
+                .header = header,
+                .planes = planes[0..header.planes()],
+                .palette = &palette,
+                .y = y,
+            });
+        }
     };
 }
 
@@ -536,7 +540,7 @@ const Row = struct {
         return samples.scaled(row.value(x, which), most);
     }
 
-    fn fill(row: *const Row, start: usize, piece: [][4]u8) void {
+    pub fn fill(row: *const Row, start: usize, piece: [][4]u8) error{Damaged}!void {
         if (row.fill_usual(start, piece)) return;
         for (piece, start..) |*color, x| color.* = row.pixel(x);
     }
@@ -601,19 +605,6 @@ const Row = struct {
     }
 };
 
-fn put_row(row: *const Row, left: u32, top: u32, target: *const photo_target.Target) void {
-    const header = row.header;
-    const width = @min(header.piece_width, header.width - left);
-    var piece: [64][4]u8 = undefined;
-    var x: u32 = 0;
-    while (x < width) {
-        const count = @min(piece.len, width - x);
-        row.fill(x, piece[0..count]);
-        target.put(left + x, top + row.y, std.mem.sliceAsBytes(piece[0..count]));
-        x += count;
-    }
-}
-
 test "tiff: runs of the same byte and bytes one by one, and no more than fit" {
     var out: [8]u8 = undefined;
     // Three the same, one that says nothing, and two different.
@@ -656,7 +647,7 @@ test "tiff: a row of the usual kind is what each of its pixels is" {
             for ([_]usize{ 0, 7 }) |start| {
                 var piece: [64][4]u8 = undefined;
                 usual_count += @intFromBool(row.fill_usual(start, &piece));
-                row.fill(start, &piece);
+                try row.fill(start, &piece);
                 for (piece, start..) |found, x| try std.testing.expectEqual(row.pixel(x), found);
             }
         }
