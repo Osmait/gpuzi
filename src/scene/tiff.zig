@@ -11,6 +11,11 @@ const assert = stdx.assert;
 const side_max = @import("png.zig").side_max;
 /// Of each pixel. The colors, an alpha and some that nobody reads.
 const samples_max = 16;
+/// How many times all of the file may be unpacked, because several pieces may be the same bytes.
+const passes_max = 4;
+/// Besides that, a byte may be unpacked for so many that come out. Pieces that are worth sharing
+/// are of one color, and take much less.
+const shared_ratio = 32;
 
 pub const Error = error{ NotTiff, Damaged, TooLarge, Unsupported };
 
@@ -307,6 +312,20 @@ fn take_pieces(header: *Header, list: *const List) Error!void {
     // Some old files leave them out, and only what is compressed needs them.
     const needs_sizes = header.compression != .none or header.sizes.count() > 0;
     if (needs_sizes and header.sizes.count() < count) return error.Damaged;
+    if (header.compression != .none) try check_sizes(header, count, list.file.len);
+}
+
+/// Some programs write once the pieces that are the same. But compressed bytes may also give
+/// nothing for long, such as a table of codes that nobody uses, and thousands of pieces that are
+/// those same bytes would take minutes. So this is looked at before any of them is unpacked.
+fn check_sizes(header: *const Header, count: usize, file_size: usize) Error!void {
+    const out = count * header.row_size() * header.piece_height;
+    var left = passes_max * file_size + out / shared_ratio;
+    for (0..count) |which| {
+        const size = try header.sizes.at(which);
+        if (size > left) return error.Damaged;
+        left -= size;
+    }
 }
 
 /// Room for a piece of each plane, and for what Deflate looks back at.
@@ -579,4 +598,132 @@ test "tiff: runs of the same byte and bytes one by one, and no more than fit" {
     try std.testing.expectEqualSlices(u8, &@as([8]u8, @splat(3)), &out);
     try std.testing.expectError(error.Damaged, unpack_runs(&.{ 254, 7 }, &out));
     try std.testing.expectError(error.Damaged, unpack_runs(&.{ 7, 1, 2 }, &out));
+}
+
+/// Bytes that a test writes one after the other.
+const TestBytes = struct {
+    room: [40_000]u8 = undefined,
+    size: u32 = 0,
+
+    fn add(bytes: *TestBytes, more: []const u8) void {
+        @memcpy(bytes.room[bytes.size..][0..more.len], more);
+        bytes.size += @intCast(more.len);
+    }
+
+    fn add_number(bytes: *TestBytes, comptime T: type, value: T) void {
+        std.mem.writeInt(T, bytes.room[bytes.size..][0..@sizeOf(T)], value, .little);
+        bytes.size += @sizeOf(T);
+    }
+
+    fn written(bytes: *const TestBytes) []const u8 {
+        return bytes.room[0..bytes.size];
+    }
+};
+
+/// A file with these names, whose numbers are all of 32 bits. Where the pieces start is counted
+/// from the start of `data`, which comes last.
+fn test_file(entries: []const struct { Tag, []const u32 }, data: []const u8) TestBytes {
+    const numbers_at: u32 = @intCast(8 + 2 + 12 * entries.len + 4);
+    var data_at = numbers_at;
+    for (entries) |entry| {
+        if (entry[1].len > 1) data_at += @intCast(4 * entry[1].len);
+    }
+    var file: TestBytes = .{};
+    file.add("II*\x00\x08\x00\x00\x00");
+    file.add_number(u16, @intCast(entries.len));
+    var many_at = numbers_at;
+    for (entries) |entry| {
+        const tag, const values = entry;
+        file.add_number(u16, @backingInt(tag));
+        file.add_number(u16, 4);
+        file.add_number(u32, @intCast(values.len));
+        const from = if (is_start(tag)) data_at else 0;
+        file.add_number(u32, if (values.len == 1) from + values[0] else many_at);
+        if (values.len > 1) many_at += @intCast(4 * values.len);
+    }
+    file.add_number(u32, 0);
+    for (entries) |entry| {
+        if (entry[1].len == 1) continue;
+        const from = if (is_start(entry[0])) data_at else 0;
+        for (entry[1]) |value| file.add_number(u32, from + value);
+    }
+    assert(file.size == data_at);
+    file.add(data);
+    return file;
+}
+
+fn is_start(tag: Tag) bool {
+    return tag == .strip_starts or tag == .tile_starts;
+}
+
+/// One gray pixel with the number 7, after so many codes that give nothing.
+fn test_piece(compression: Compression, nothings: u32) TestBytes {
+    var piece: TestBytes = .{};
+    switch (compression) {
+        .none => unreachable,
+        .runs => {
+            for (0..nothings) |_| piece.add("\x80");
+            piece.add("\x00\x07");
+        },
+        .lzw => {
+            var held: u32 = 0;
+            var count: u5 = 0;
+            // Some more pixels, so that the last byte is whole.
+            for (0..nothings + 9) |index| {
+                const code: u16 = if (index <= nothings) code_clear else 7;
+                held = held << 9 | code;
+                count += 9;
+                while (count >= 8) {
+                    count -= 8;
+                    piece.add_number(u8, @truncate(held >> count));
+                }
+            }
+        },
+        .deflate => {
+            piece.add("\x78\x9c");
+            for (0..nothings) |_| piece.add("\x00\x00\x00\xff\xff");
+            piece.add("\x01\x01\x00\xfe\xff\x07" ++ "\x00\x08\x00\x08");
+        },
+    }
+    return piece;
+}
+
+test "tiff: pieces may be the same bytes, and not when those say nothing for long" {
+    const allocator = std.testing.allocator;
+    const height = 1_000;
+    const starts: [height]u32 = @splat(0);
+    for ([_]Compression{ .runs, .lzw, .deflate }, [_]u32{ 32_773, 5, 8 }) |kind, number| {
+        // How many rows, how many codes that give nothing before each pixel, and if it is read.
+        for ([_]struct { u32, u32, bool }{
+            .{ height, 0, true },      .{ height, 1, true }, .{ 1, 2_000, true },
+            .{ height, 2_000, false }, .{ 9, 2_000, false },
+        }) |case| {
+            const rows, const nothings, const is_read = case;
+            const piece = test_piece(kind, nothings);
+            const sizes: [height]u32 = @splat(piece.size);
+            const file = test_file(&.{
+                .{ .width, &.{1} },          .{ .height, &.{rows} },
+                .{ .depths, &.{8} },         .{ .compression, &.{number} },
+                .{ .color, &.{1} },          .{ .strip_starts, starts[0..rows] },
+                .{ .rows_per_strip, &.{1} }, .{ .strip_sizes, sizes[0..rows] },
+            }, piece.written());
+            if (!is_read) {
+                try std.testing.expect(read_header(file.written()) == error.Damaged);
+                continue;
+            }
+            const header = try read_header(file.written());
+            const room = try allocator.alloc(u8, room_size(&header));
+            defer allocator.free(room);
+            var pixels: [height][4]u8 = undefined;
+            const target: photo_target.Target = .{
+                .pixels = std.mem.sliceAsBytes(pixels[0..rows]),
+                .width = 1,
+                .height = rows,
+            };
+            try decode(file.written(), &header, room, &target);
+            for (pixels[0..rows]) |pixel| {
+                try std.testing.expectEqual([4]u8{ 7, 7, 7, 255 }, pixel);
+            }
+        }
+    }
 }
