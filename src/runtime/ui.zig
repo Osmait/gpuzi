@@ -19,9 +19,9 @@ const ink = @import("ink.zig");
 const KeptInk = @import("kept_ink.zig").KeptInk;
 const answering = @import("answering.zig");
 const AppDesktop = @import("app_desktop.zig").AppDesktop;
+const AppKeyboard = @import("app_keyboard.zig").AppKeyboard;
 const AppWindow = @import("app_window.zig").AppWindow;
 const Finger = @import("finger.zig").Finger;
-const HeldKeys = @import("held_keys.zig").HeldKeys;
 const Gesture = @import("gesture.zig").Gesture;
 const loop_zig = @import("loop.zig");
 const Room = @import("screen_reader.zig").Room;
@@ -31,7 +31,6 @@ const Drawings = @import("drawings.zig").Drawings;
 const Images = @import("images.zig").Images;
 const Inspector = @import("inspector.zig").Inspector;
 const Reload = @import("reload.zig").Reload;
-const Written = @import("written.zig").Written;
 const WindowIndex = stdx.WindowIndex;
 const ChannelIndex = platform.ChannelIndex;
 const InputEvent = loop_zig.InputEvent;
@@ -42,16 +41,6 @@ const Wish = loop_zig.Wish;
 const assert = stdx.assert;
 
 const windows_max = platform.windows_max;
-
-const Chord = struct {
-    press: platform.KeyPress,
-    /// Where it was pressed.
-    window: WindowIndex,
-    due_ns: u64,
-
-    /// Long enough for whoever looks for the second key, and as other editors wait.
-    const wait_ns = std.time.ns_per_s;
-};
 
 pub const ScreenHearer = @import("app_desktop.zig").ScreenHearer;
 
@@ -91,13 +80,10 @@ pub const Ui = struct {
     /// Somebody wrote since the pointer moved, and the app wants it out of the way.
     hides_pointer: bool,
     is_pointer_hidden: bool = false,
-    modifiers_listener: ?core.HandlerOf(stdx.Modifiers) = null,
-    /// What it heard last.
-    modifiers_told: stdx.Modifiers = .{},
+    keyboard: AppKeyboard = .{},
     gesture: Gesture = .{},
     /// The first key of a shortcut of two, while the second one is waited for.
-    chord: ?Chord = null,
-    held_keys: HeldKeys = .{},
+    chord: ?AppKeyboard.Chord = null,
     clipboard: ?platform.Clipboard = null,
     /// Who would take what is dragged from another program now, and in which window.
     aimed: ?core.DropTarget = null,
@@ -111,8 +97,6 @@ pub const Ui = struct {
     /// Who hears how hard the trackpad is pressed, until it is not.
     is_running: bool = false,
     pushed: ?core.ElementId = null,
-    /// What an input method is writing, until all of it came.
-    written: Written = .{},
     /// Null when no screen reader may read the app.
     reader: ?ScreenReader,
     /// The window that has the focus now, if one of them has it.
@@ -352,11 +336,11 @@ pub const Ui = struct {
     /// Whoever closed it, another one may open in its place.
     fn forget_window(ui: *Ui, window: WindowIndex) void {
         assert(window != .main);
-        // Who is dragged there hears it while it is still there.
-        if (ui.at == window) {
-            ui.gesture.hold_nothing(ui);
-            ui.turn_to(.main);
-        }
+        // Who holds something there hears that it is over from `look`: this may be inside of a
+        // handler, and what it asked is not done yet.
+        if (ui.focus_window == window) ui.keyboard.lose(ui);
+        if ((ui.gesture.window orelse ui.at) == window) ui.gesture.lose();
+        if (ui.at == window) ui.turn_to(.main);
         ui.window_at(window).close();
         ui.lost_pointers.set(window.index());
         if (ui.aimed != null and ui.aimed_window == window) ui.is_aim_lost = true;
@@ -424,7 +408,7 @@ pub const Ui = struct {
     /// or up while a window of the app has the focus, and that none is when it loses it. For what
     /// shows something else while a key is held. A click reads `Context.modifiers` instead.
     pub fn hear_modifiers(ui: *Ui, handler: core.HandlerOf(stdx.Modifiers)) void {
-        ui.modifiers_listener = handler;
+        ui.keyboard.modifiers_listener = handler;
     }
 
     /// For `App.run`. The interface must not move meanwhile.
@@ -629,6 +613,8 @@ pub const Ui = struct {
     /// While a function of the app runs. The window that it answers for has to stay until it ends.
     fn open_and_close_now(context: *anyopaque) bool {
         const ui: *Ui = @ptrCast(@alignCast(context));
+        // Between two apps, what was asked waits for the next one.
+        if (ui.opener == null) return false;
         for (ui.store.window_wishes[0..ui.store.window_wish_count]) |wish| {
             if (wish == .close and wish.close == ui.at) return false;
         }
@@ -980,11 +966,11 @@ pub const Ui = struct {
         const input = event.input;
         const before = inspector.keeps();
         const heard = inspector.hear(event.window, input, event.state, app, &ui.store);
+        var windows = loop_zig.bit(event.window);
         if (inspector.keeps().is_more_than(before)) {
-            // The app will not hear that they are let go.
-            ui.held_keys.let_all_go(ui);
-            ui.gesture.hold_nothing(ui);
-            ui.finger = .{};
+            // The app will not hear that it goes up. Who hears it now may change any window.
+            ui.let_go(.{});
+            if (ui.look() == .changed) windows |= ui.changed_windows;
         }
         switch (heard) {
             .not_mine => return null,
@@ -998,7 +984,7 @@ pub const Ui = struct {
                 }
             },
         }
-        ui.changed_windows = loop_zig.bit(event.window);
+        ui.changed_windows = windows;
         return .changed;
     }
 
@@ -1059,6 +1045,9 @@ pub const Ui = struct {
     fn start(context: *anyopaque, clipboard: platform.Clipboard) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         if (ui.reload) |*reload| reload.start(&ui.sources.channels);
+        // The same app may run again, with the clock of before. Then the second key may still come.
+        const is_same = if (ui.clipboard) |before| before.context == clipboard.context else false;
+        const chord = if (is_same) ui.chord else null;
         ui.clipboard = clipboard;
         ui.store.clipboard = .{
             .context = ui,
@@ -1085,7 +1074,9 @@ pub const Ui = struct {
             .focus = &focus,
         };
         // Who hears that what they held is over may ask for any of these.
+        if (is_same) ui.chord = null;
         ui.forget_run();
+        ui.chord = chord;
     }
 
     /// What was of another app that showed the same and ended: its windows, what was held in them
@@ -1093,11 +1084,8 @@ pub const Ui = struct {
     fn forget_run(ui: *Ui) void {
         // It says so when it starts to run.
         ui.opener = null;
-        ui.held_keys.let_all_go(ui);
-        ui.gesture.hold_nothing(ui);
+        ui.let_go(.{});
         ui.gesture = .{};
-        ui.finger = .{};
-        ui.written.forget();
         ui.make_active(null);
         ui.focus_window = .main;
         ui.turn_to(.main);
@@ -1378,7 +1366,7 @@ pub const Ui = struct {
 
     fn has_unheard(ui: *const Ui) bool {
         if (ui.is_stopped()) return false;
-        if (ui.is_aim_lost) return true;
+        if (ui.is_aim_lost or ui.keyboard.is_lost or ui.gesture.is_lost) return true;
         for (ui.windows) |*some| {
             if (some.is_unheard) return true;
         }
@@ -1388,6 +1376,11 @@ pub const Ui = struct {
     /// An app that is stopped hears of its windows when it goes on.
     fn tell_closed(ui: *Ui) void {
         if (ui.is_stopped()) return;
+        if (ui.keyboard.is_lost) ui.keyboard.let_go(ui, .{});
+        if (ui.gesture.is_lost) {
+            if (ui.finger.is_holding(&ui.gesture)) ui.finger = .{};
+            ui.gesture.hold_nothing(ui);
+        }
         ui.lose_aim();
         for (ui.windows) |*some| {
             if (!some.is_unheard) continue;
@@ -1461,7 +1454,7 @@ pub const Ui = struct {
             },
         };
         if (ui.chord) |chord| if (chord.due_ns <= time_ns) {
-            ui.end_chord();
+            AppKeyboard.end_chord(ui);
             has_run = true;
         };
         if (ui.gesture.turning) |turning| {
@@ -1523,11 +1516,14 @@ pub const Ui = struct {
         ui.store.wake_desktop_readers();
     }
 
-    /// What was being written, or half of a shortcut.
-    fn forget_keys(ui: *Ui) void {
-        ui.forget_chord();
-        ui.here().end_composition();
-        ui.written.forget();
+    /// Nobody will say how anything that is held goes on: the inspector takes the input, another
+    /// app starts, or something was lost. `modifiers` are held all the same. Who only loses the
+    /// focus lets go of the keys, and not of the mouse.
+    fn let_go(ui: *Ui, modifiers: stdx.Modifiers) void {
+        ui.keyboard.let_go(ui, modifiers);
+        ui.push_nothing(null);
+        ui.gesture.hold_nothing(ui);
+        ui.finger = .{};
     }
 
     /// The state says where the pointer is in the whole app, and each window only cares when it is
@@ -1570,7 +1566,10 @@ pub const Ui = struct {
         defer ui.store.modifiers = .{};
         if (ui.inspector_hears(event)) |reaction| return reaction;
         ui.place_pointer(event);
-        ui.held_keys.hear(ui, event);
+        ui.keyboard.held_keys.hear(ui, event);
+        // The inspector has the keys of the window that it looks at.
+        const has_keys = !ui.is_inspected(ui.focus_window);
+        const modifiers: stdx.Modifiers = if (has_keys) event.state.modifiers else .{};
         // There is only one thing to hold, and it is of who came first.
         const is_of_finger = ui.finger.is_holding(&ui.gesture);
         switch (event.input) {
@@ -1591,33 +1590,29 @@ pub const Ui = struct {
                 if (!is_of_finger) ui.gesture.hold_nothing(ui);
             },
             .reset => {
-                ui.push_nothing(null);
-                ui.gesture.hold_nothing(ui);
-                ui.forget_keys();
+                ui.let_go(modifiers);
+                ui.here().end_composition();
             },
             .finger_pressed, .finger_moved => ui.finger.hear(ui, event),
             .finger_released, .finger_cancelled => ui.finger.hear(ui, event),
             .focus_lost => {
-                ui.forget_keys();
+                ui.keyboard.let_go(ui, modifiers);
+                ui.here().end_composition();
                 // As a press in another app: what floats closes.
                 const every = ui.here().every_float();
                 for (every.handlers[0..every.count]) |handler| _ = ui.store.dispatch(handler);
             },
-            .text_written => |piece| {
-                // That letter was written before.
-                ui.end_chord();
-                if (ui.written.add(&piece)) |text| _ = ui.write(text, .input_method);
-            },
-            .key_pressed => |press| ui.press_in_chord(press, event.time_ns),
+            .text_written => |piece| ui.keyboard.write_piece(ui, &piece),
+            .key_pressed => |press| AppKeyboard.press_in_chord(ui, press, event.time_ns),
             // The first key of a shortcut of two is held while the second one is looked for.
-            .key_repeated => |press| if (ui.chord == null) ui.press_key(press, .held),
+            .key_repeated => |press| if (ui.chord == null) AppKeyboard.press_key(ui, press, .held),
             .scrolled => |distance| ui.wheel(distance, event.state),
             .pinched => |change| if (event.state.pointer) |point| ui.pinch(point, change),
             .pushed => |force| ui.hear_push(force, event.state.pointer),
             else => {},
         }
-        if (ui.hides_pointer) ui.hide_pointer(event.input);
-        ui.tell_modifiers(event.state.modifiers);
+        if (ui.hides_pointer) AppKeyboard.hide_pointer(ui, event.input);
+        ui.keyboard.tell_modifiers(ui, modifiers);
         return ui.look();
     }
 
@@ -1628,7 +1623,7 @@ pub const Ui = struct {
         event: InputEvent,
         is_of_finger: bool,
     ) bool {
-        ui.forget_chord();
+        AppKeyboard.forget_chord(ui);
         if (button == .left) ui.here().hold(true);
         if (ui.here().hush_hover()) |handler| _ = ui.store.dispatch(handler);
         if (ui.close_floats(event.state)) return true;
@@ -1640,26 +1635,6 @@ pub const Ui = struct {
             ui.gesture.press(ui, event);
         }
         return false;
-    }
-
-    fn hide_pointer(ui: *Ui, input: platform.Input) void {
-        switch (input) {
-            .text_written => ui.is_pointer_hidden = ui.here().is_writing(),
-            .key_pressed => |press| if (press.text.size > 0 and ui.here().is_writing()) {
-                ui.is_pointer_hidden = true;
-            },
-            .pointer_moved, .pointer_entered, .pointer_left => ui.is_pointer_hidden = false,
-            .button_pressed, .scrolled, .focus_lost, .reset => ui.is_pointer_hidden = false,
-            else => {},
-        }
-    }
-
-    /// Only when they are others. A reset and the end of the focus change them too.
-    fn tell_modifiers(ui: *Ui, held: stdx.Modifiers) void {
-        const listener = ui.modifiers_listener orelse return;
-        if (ui.modifiers_told == held) return;
-        ui.modifiers_told = held;
-        _ = ui.store.dispatch(listener.with(held));
     }
 
     fn wheel(ui: *Ui, distance: platform.Point, state: *const platform.InputState) void {
@@ -1713,8 +1688,9 @@ pub const Ui = struct {
         ui.pushed = null;
         const point: platform.Point = pointer orelse .{ .x = 0, .y = 0 };
         const at: [2]f32 = .{ point.x, point.y };
-        const handler = ui.frame_showing(id.view).push(id, at, .none, 0) orelse return;
-        _ = ui.store.dispatch(handler);
+        const window = ui.window_showing(id.view);
+        const handler = ui.frame_of(window).push(id, at, .none, 0) orelse return;
+        answering.run_in(ui, window, handler, "");
     }
 
     fn press_other(ui: *Ui, button: platform.Button, state: *const platform.InputState) void {
@@ -1732,146 +1708,6 @@ pub const Ui = struct {
             return ui.control(ui.at, .{ .show_menu = .{ whole(point.x), whole(point.y) } });
         };
         _ = ui.store.dispatch(handler);
-    }
-
-    /// The first key of a shortcut of two only waits. If the second one is none that goes with it,
-    /// or takes too long, it does what it does alone (ADR 0109).
-    fn press_in_chord(ui: *Ui, press: platform.KeyPress, time_ns: u64) void {
-        // A modifier alone, which the second key may need.
-        const stroke = press.stroke orelse {
-            if (press.text.size > 0) ui.end_chord();
-            return ui.press_key(press, .first);
-        };
-        if (ui.chord) |chord| {
-            if (ui.try_shortcuts(ui.store.shortcuts, chord.press.stroke.?, stroke)) {
-                ui.chord = null;
-                return;
-            }
-            ui.end_chord();
-        }
-        const starts = for (ui.store.shortcuts) |shortcut| {
-            if (shortcut.then == null or !std.meta.eql(shortcut.stroke, stroke)) continue;
-            if (ui.here().answer(shortcut.action) != null) break true;
-        } else false;
-        if (!starts) return ui.press_key(press, .first);
-        ui.chord = .{
-            .press = press,
-            .window = ui.at,
-            .due_ns = time_ns + Chord.wait_ns,
-        };
-    }
-
-    fn end_chord(ui: *Ui) void {
-        const chord = ui.chord orelse return;
-        ui.chord = null;
-        const before = ui.at;
-        ui.turn_to(chord.window);
-        defer ui.turn_to(before);
-        ui.press_key(chord.press, .first);
-    }
-
-    /// Nobody waits for the second key any more, and the first one does nothing. But a letter that
-    /// somebody wrote is still written.
-    fn forget_chord(ui: *Ui) void {
-        const chord = ui.chord orelse return;
-        ui.chord = null;
-        const before = ui.at;
-        ui.turn_to(chord.window);
-        defer ui.turn_to(before);
-        _ = ui.write(chord.press.text.slice(), .key);
-    }
-
-    /// Shortcuts go first, then what every window does, and what is left is writing (ADR 0020).
-    fn press_key(ui: *Ui, press: platform.KeyPress, time: enum { first, held }) void {
-        if (press.stroke) |stroke| {
-            // The app may give other keys to the fields, or use theirs for something else.
-            if (ui.try_shortcuts(ui.store.shortcuts, stroke, null)) return;
-            // Or the person left it without anything to do, and then it only writes.
-            if (ui.does_nothing(stroke)) {
-                _ = ui.write(press.text.slice(), .key);
-                return;
-            }
-            const lists = [_][]const core.Shortcut{
-                elements.menu_shortcuts,
-                elements.text_shortcuts,
-                elements.area_shortcuts,
-                elements.control_shortcuts,
-            };
-            for (lists) |list| {
-                if (ui.try_shortcuts(list, stroke, null)) return;
-            }
-            if (stroke.symbol == .tab) {
-                const modifiers = stroke.modifiers;
-                const is_back = std.meta.eql(modifiers, .{ .shift = true });
-                if (is_back or std.meta.eql(modifiers, .{})) return ui.move_focus(is_back);
-            }
-        }
-        if (ui.write(press.text.slice(), .key)) return;
-        // Holding it is one click, or what it runs would run again and again.
-        if (time == .held) return;
-        const stroke = press.stroke orelse return;
-        // As a click on what has the focus. If it writes, these are letters like any other.
-        const space: stdx.Symbol = .of(' ');
-        const is_press = stroke.symbol == .enter or stroke.symbol == space;
-        if (!is_press or !std.meta.eql(stroke.modifiers, .{})) return;
-        if (ui.here().click_focus()) |handler| _ = ui.store.dispatch(handler);
-    }
-
-    fn does_nothing(ui: *const Ui, stroke: stdx.Stroke) bool {
-        for (ui.store.shortcuts) |shortcut| {
-            if (shortcut.then != null or !std.meta.eql(shortcut.stroke, stroke)) continue;
-            if (std.meta.eql(shortcut.action, .nothing)) return true;
-        }
-        return false;
-    }
-
-    /// What an element floats closes when the focus leaves it.
-    fn move_focus(ui: *Ui, is_back: bool) void {
-        const frame = ui.here();
-        // It may have opened after the last frame. A refused one is told, and the focus moves.
-        if (frame.has_changed) _ = ui.lay_out(ui.at);
-        const before = frame.focus.current;
-        frame.move_focus(if (is_back) .backward else .forward);
-        const left = frame.left_floats(before orelse return);
-        for (left.handlers[0..left.count]) |handler| _ = ui.store.dispatch(handler);
-    }
-
-    /// False when nobody answers.
-    fn try_shortcuts(
-        ui: *Ui,
-        list: []const core.Shortcut,
-        stroke: stdx.Stroke,
-        then: ?stdx.Stroke,
-    ) bool {
-        for (list) |shortcut| {
-            if (!std.meta.eql(shortcut.stroke, stroke)) continue;
-            if (!std.meta.eql(shortcut.then, then)) continue;
-            const handler = ui.here().answer(shortcut.action) orelse continue;
-            _ = ui.store.dispatch(handler);
-            return true;
-        }
-        return false;
-    }
-
-    /// False when nobody writes.
-    fn write(ui: *Ui, text: []const u8, by: enum { key, input_method }) bool {
-        if (text.len > 0 and ui.here().takes_whole()) {
-            const typed: core.Typed = switch (by) {
-                .key => .of(text[0..core.Typed.fitting(text)]),
-                .input_method => .by_input_method,
-            };
-            const handler = ui.here().write(typed) orelse return false;
-            _ = ui.store.dispatch_told(handler, text);
-            return true;
-        }
-        var rest = text;
-        while (rest.len > 0) {
-            const size = core.Typed.fitting(rest);
-            const handler = ui.here().write(.of(rest[0..size])) orelse return false;
-            _ = ui.store.dispatch(handler);
-            rest = rest[size..];
-        }
-        return text.len > 0;
     }
 
     /// Whether the press was outside of the views that float, which were told.

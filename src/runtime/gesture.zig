@@ -7,12 +7,17 @@ const platform = @import("platform");
 const stdx = @import("stdx");
 const InputEvent = @import("loop.zig").InputEvent;
 const Ui = @import("ui.zig").Ui;
+const answering = @import("answering.zig");
 const WindowIndex = stdx.WindowIndex;
 
 /// How far something is pulled before it is no click, and before a window moves with its title bar.
 const pull_min = 4;
 
 pub const Gesture = struct {
+    /// Where the button went down last. Null before that, and when nothing is held any more.
+    window: ?WindowIndex = null,
+    /// That window closed, and who holds something there has not heard of it yet.
+    is_lost: bool = false,
     /// What the button went down on. Letting it go somewhere else is not a click.
     pressed: ?core.Handler = null,
     /// The text where the button went down, while it is held.
@@ -62,6 +67,7 @@ pub const Gesture = struct {
     };
 
     pub fn press(gesture: *Gesture, ui: *Ui, event: InputEvent) void {
+        gesture.window = ui.at;
         gesture.pressed = null;
         const point = event.state.pointer orelse return;
         // Over whatever is painted there, or the window could not be pulled from that side.
@@ -203,10 +209,24 @@ pub const Gesture = struct {
         gesture.release(ui, state);
     }
 
-    /// What was held is cancelled, not finished.
+    /// What was held is cancelled, not finished. It is not held any more when somebody hears it.
     pub fn hold_nothing(gesture: *Gesture, ui: *Ui) void {
-        gesture.drag(ui, gesture.dragged_to, .cancel);
-        gesture.* = .{ .last_press = gesture.last_press };
+        const held = gesture.*;
+        gesture.* = .{ .last_press = held.last_press };
+        const to = held.dragged_to;
+        const window = held.window orelse ui.at;
+        const frame = ui.frame_of(window);
+        const handler = frame.drag(held.dragging orelse return, to.x, to.y, .cancel) orelse return;
+        answering.run_in(ui, window, handler, "");
+    }
+
+    /// Its window closed. Who holds something there hears it when no handler runs.
+    pub fn lose(gesture: *Gesture) void {
+        if (gesture.is_holding()) {
+            gesture.is_lost = true;
+        } else {
+            gesture.* = .{ .last_press = gesture.last_press };
+        }
     }
 
     /// Whether something waits for the button, or the finger, to move or to go up.
