@@ -111,3 +111,45 @@ pub fn decode(
         },
     }
 }
+
+/// As many entries as a list may have, all of them the same picture.
+const TestList = struct {
+    bytes: [6 + 16 * count + picture_max]u8 = @splat(0),
+    size: u32 = 6 + 16 * count,
+
+    const count = std.math.maxInt(u16);
+    const picture_max = 1_000;
+
+    fn write(list: *TestList, picture: []const u8) void {
+        list.bytes[0..6].* = "\x00\x00\x01\x00\xff\xff".*;
+        const start = 6 + 16 * count;
+        for (0..count) |index| {
+            const entry = list.bytes[6 + index * 16 ..][0..16];
+            std.mem.writeInt(u32, entry[8..12], @intCast(picture.len), .little);
+            std.mem.writeInt(u32, entry[12..16], start, .little);
+        }
+        @memcpy(list.bytes[start..][0..picture.len], picture);
+        list.size = @intCast(start + picture.len);
+    }
+};
+
+test "ico: a list may say the same picture as many times as it has entries" {
+    const list = try std.testing.allocator.create(TestList);
+    defer std.testing.allocator.destroy(list);
+    list.* = .{};
+    // A PNG of 3 by 2, of which only the start is looked at.
+    const start = "\x89PNG\r\n\x1a\n";
+    const name_and_header = "IHDR\x00\x00\x00\x03\x00\x00\x00\x02\x08\x06\x00\x00\x00";
+    var sum: [4]u8 = undefined;
+    std.mem.writeInt(u32, &sum, std.hash.Crc32.hash(name_and_header), .big);
+    list.write(start ++ "\x00\x00\x00\x0d" ++ name_and_header ++ sum);
+    const header = try read_header(list.bytes[0..list.size]);
+    try std.testing.expectEqual([2]u32{ 3, 2 }, .{ header.width, header.height });
+    // One whose first chunk is as long as all of the rest.
+    var long: [TestList.picture_max]u8 = @splat(0);
+    long[0..start.len].* = start.*;
+    std.mem.writeInt(u32, long[start.len..][0..4], long.len - start.len - 12, .big);
+    long[start.len + 4 ..][0..4].* = "IHDR".*;
+    list.write(&long);
+    try std.testing.expectError(error.Damaged, read_header(list.bytes[0..list.size]));
+}
