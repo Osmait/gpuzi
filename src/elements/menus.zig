@@ -77,7 +77,8 @@ pub const MenuEntry = union(enum) {
     }
 };
 
-/// The entries belong to the app and have to stay, as the options of a `Select`.
+/// The entries belong to the app and have to stay, as the options of a `Select`. Without any the
+/// menu does not open.
 pub const MenuContent = struct {
     entries: []const MenuEntry,
     width_min: f32 = 160,
@@ -468,6 +469,8 @@ pub const MenuButton = struct {
         if (!button.state.is_enabled or button.state.opened != null) return;
         const choose = button.state.on_choose orelse return;
         const content = button.data.menu;
+        // As a `Select` without options.
+        if (content.entries.len == 0) return;
         const opened = Opened.open(context, content, choose, context.on(.close)) orelse return;
         button.state.opened = opened;
         focus_first(context, opened.menu, content.entries);
@@ -587,6 +590,7 @@ pub const ContextMenu = struct {
         if (around.state.opened != null) return false;
         const choose = around.state.on_choose orelse return false;
         const content = around.data.menu;
+        if (content.entries.len == 0) return false;
         around.state.opened = Opened.open(context, content, choose, context.on(.close));
         around.state.x = x;
         around.state.y = y;

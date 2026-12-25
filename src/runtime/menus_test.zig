@@ -403,3 +403,26 @@ test "menus: a submenu without entries opens, and its arrows do nothing" {
     try case.run(&.{ key("escape"), key("escape") }, 0);
     try case.expect(0, .none, 0);
 }
+
+test "menus: a menu without entries stays closed" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const store = &case.ui.store;
+    const page = store.read(case.page).?.state;
+    inline for (.{ page.file, page.around }) |opener| {
+        var lease = store.lease(opener).?;
+        defer lease.release();
+        lease.value.data.menu.entries = &.{};
+    }
+    try case.press(.left, 20, 10);
+    try case.press(.right, 30, 40);
+    try case.expect(0, .none, 0);
+    // The click gave the button the focus, which stays there.
+    try case.run(&.{ key("enter"), key("menu") }, 0);
+    try case.expect(0, .none, 0);
+    try case.expect_focus(page.file);
+    try case.run(&.{ key("tab"), key("menu"), key("shift+f10") }, 0);
+    try case.expect(0, .none, 0);
+    try case.expect_focus(case.pad);
+    try expect_equal(0, count_of(store, elements.Menu));
+}
