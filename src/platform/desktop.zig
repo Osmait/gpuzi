@@ -153,15 +153,38 @@ pub const Desktop = struct {
     };
 
     const Shown = struct {
-        /// Zero when nobody uses this one.
+        /// Zero when nobody uses this one. The oldest one gives its place, and these go first.
         ticket: u32 = 0,
-        serial: u32 = 0,
-        /// What the desktop calls it, once it said so.
-        id: ?u32 = null,
-        /// The app does not want it any more, and the desktop did not say yet how it calls it.
-        is_unwanted: bool = false,
+        state: State = .{ .closed = null },
+        /// The app hears it before it hears that the notice closed, so it outlives what is shown.
         pressed: ?struct { is_button: bool, button: u8 = 0 } = null,
-        is_closed: bool = false,
+
+        const State = union(enum) {
+            /// The serial of the call, until the desktop says how it calls the notice.
+            asked: u32,
+            /// The same, and the app does not want it any more.
+            unwanted: u32,
+            /// What the desktop calls it.
+            shown: u32,
+            /// A script shows it, or a Mac, which knows it by its ticket.
+            elsewhere,
+            /// What the desktop called it, if it said so.
+            closed: ?u32,
+        };
+
+        fn desktop_id(shown: *const Shown) ?u32 {
+            return switch (shown.state) {
+                .asked, .unwanted, .elsewhere => null,
+                .shown => |id| id,
+                .closed => |id| id,
+            };
+        }
+
+        pub fn close(shown: *Shown) void {
+            // Read before, because writing a union changes first which one it is.
+            const id = shown.desktop_id();
+            shown.state = .{ .closed = id };
+        }
     };
 
     pub fn init(allocator: std.mem.Allocator, options: Options) error{OutOfMemory}!Desktop {
@@ -448,7 +471,10 @@ pub const Desktop = struct {
             shown = one;
         };
         shown.* = .{ .ticket = ticket };
-        if (desktop.is_scripted) return ticket;
+        if (desktop.is_scripted) {
+            shown.state = .elsewhere;
+            return ticket;
+        }
         var draft = desktop.bus.start(.{
             .kind = .call,
             .destination = notifier,
@@ -458,10 +484,8 @@ pub const Desktop = struct {
             .signature = "susssasa{sv}i",
         });
         write_notice(&draft.values, desktop.name, desktop.id, notice);
-        shown.serial = draft.send() catch {
-            shown.is_closed = true;
-            return ticket;
-        };
+        const serial = draft.send() catch return ticket;
+        shown.state = .{ .asked = serial };
         return ticket;
     }
 
@@ -496,10 +520,11 @@ pub const Desktop = struct {
     /// Takes it away. It is still told that it closed.
     pub fn close_notice(desktop: *Desktop, ticket: u32) void {
         const shown = desktop.find_notice(ticket) orelse return;
-        const id = shown.id orelse {
-            shown.is_unwanted = true;
-            return;
-        };
+        if (shown.state == .asked) {
+            const serial = shown.state.asked;
+            shown.state = .{ .unwanted = serial };
+        }
+        const id = shown.desktop_id() orelse return;
         var draft = desktop.bus.start(.{
             .kind = .call,
             .wants_no_reply = true,
@@ -611,14 +636,14 @@ pub const Desktop = struct {
             desktop.token_size = @intCast(token.len);
         } else if (message.is_signal(notifier, "NotificationClosed")) {
             const shown = desktop.find_shown(try body.number(u32)) orelse return;
-            shown.is_closed = true;
+            shown.close();
         }
     }
 
     /// One that is on the screen. After its end nothing more is heard of it.
     fn find_shown(desktop: *Desktop, id: u32) ?*Shown {
         for (&desktop.notices) |*shown| {
-            if (shown.ticket != 0 and shown.id == id and !shown.is_closed) return shown;
+            if (shown.state == .shown and shown.state.shown == id) return shown;
         }
         return null;
     }
@@ -702,16 +727,20 @@ pub const Desktop = struct {
             return;
         }
         for (&desktop.notices) |*shown| {
-            if (shown.ticket == 0 or shown.id != null or shown.serial != serial) continue;
-            // Given up already, and whoever showed it is about to hear so.
-            if (shown.is_closed) return;
+            // One that was given up already is closed, and waits for no answer.
+            const asked, const is_unwanted = switch (shown.state) {
+                .asked => |asked| .{ asked, false },
+                .unwanted => |asked| .{ asked, true },
+                .shown, .elsewhere, .closed => continue,
+            };
+            if (asked != serial) continue;
             // Unless it is a good answer, it was never there.
-            shown.is_closed = true;
+            shown.close();
             if (!is_good) return;
-            shown.id = try body.number(u32);
+            const id = try body.number(u32);
+            shown.state = .{ .shown = id };
             desktop.notifier_owner.keep(message.head.sender);
-            shown.is_closed = false;
-            if (shown.is_unwanted) desktop.close_notice(shown.ticket);
+            if (is_unwanted) desktop.close_notice(shown.ticket);
             return;
         }
     }
@@ -831,7 +860,7 @@ pub const Desktop = struct {
 
     fn give_up_notices(desktop: *Desktop) void {
         for (&desktop.notices) |*shown| {
-            if (shown.ticket != 0) shown.is_closed = true;
+            if (shown.ticket != 0) shown.close();
         }
     }
 
@@ -905,7 +934,7 @@ pub const Desktop = struct {
                 .what = if (pressed.is_button) .pressed else .opened,
                 .button = pressed.button,
             } };
-            if (shown.is_closed) return .{
+            if (shown.state == .closed) return .{
                 .notice = .{ .ticket = shown.ticket, .what = .closed },
             };
         }
@@ -1018,6 +1047,17 @@ pub fn clean(
         size += @intCast(written.len);
     }
     return room[0..size];
+}
+
+test "desktop: a notice that nobody can show closes at once" {
+    const allocator = std.testing.allocator;
+    var desktop: Desktop = try .init(allocator, .{ .name = "a", .address = "" });
+    defer desktop.deinit(allocator);
+    const ticket = desktop.show_notice(.{ .title = "a" });
+    desktop.close_notice(ticket);
+    const news = desktop.next_news().?.notice;
+    try std.testing.expectEqual(ticket, news.ticket);
+    try std.testing.expectEqual(.closed, news.what);
 }
 
 test "desktop: a text that is none, and one that is too long" {
