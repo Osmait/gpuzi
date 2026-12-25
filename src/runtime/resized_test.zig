@@ -121,6 +121,8 @@ const Stage = struct {
     target: scene.Scene,
     turn: u32 = 0,
     image: core.Image,
+    /// What the window would warn about, in the last frame.
+    has_too_many: bool = false,
 
     fn init(arena: std.mem.Allocator, primitives_max: u32) !Stage {
         var images: Images = try .init(arena, .{ .count_max = 1, .pixels_bytes_max = 64 });
@@ -167,6 +169,7 @@ const Stage = struct {
             &stage.target,
         );
         try stage.glyphs.check_drawn(stage.target.items());
+        stage.has_too_many = stage.glyphs.has_too_many_pictures();
         stage.glyphs.submitted(slot);
         stage.source.clear();
         return wants;
@@ -267,4 +270,34 @@ test "resized: a small one beside it does not take the place of what the large o
             if (item.name != 0) try std.testing.expect(item.parameters[3] > 60);
         }
     }
+}
+
+test "resized: a small one beside a large one that finds no room lets the window rest" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    for ([_]bool{ true, false }) |is_small_first| for ([_]f32{ 1_000, 1_400 }) |side| {
+        var stage: Stage = try .init(arena_state.allocator(), 1_024);
+        // The small ones are whole in each frame. Alone, the one of 1,000 would just fit.
+        for (0..40) |turn| {
+            if (is_small_first) try stage.add(side, 100, 100, plain);
+            try stage.add(0, side, side, plain);
+            try stage.add(side, 80, 80, plain);
+            if (!is_small_first) try stage.add(side, 100, 100, plain);
+            const wants = try stage.draw();
+            if (turn < 30) continue;
+            try std.testing.expect(!wants);
+            try std.testing.expect(stage.has_too_many);
+            // Nothing takes the place of what will not come.
+            try std.testing.expect(is_sharp(stage.target.items()));
+        }
+        // Once the large one is gone, a new one that has room starts with the small one stretched.
+        for (0..3) |_| {
+            try stage.add(side, 100, 100, plain);
+            _ = try stage.draw();
+        }
+        try stage.add(side, 100, 100, plain);
+        try stage.add(0, 600, 600, plain);
+        try std.testing.expect(try stage.draw());
+        try expect_equal(600 * 600, try covered(stage.target.items(), 600, 600));
+    };
 }
