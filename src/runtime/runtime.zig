@@ -58,6 +58,7 @@ pub const Message = platform.Message;
 pub const Moment = platform.Moment;
 pub const Outcome = @import("loop.zig").Outcome;
 pub const Pinch = platform.Pinch;
+pub const Push = platform.Push;
 pub const Point = platform.Point;
 pub const Opener = @import("loop.zig").Opener;
 pub const Pace = @import("loop.zig").Pace;
@@ -552,6 +553,7 @@ test {
     _ = @import("keys_test.zig");
     _ = @import("outside_test.zig");
     _ = @import("pinch_test.zig");
+    _ = @import("push_test.zig");
     _ = @import("struck_test.zig");
     _ = @import("surroundings_test.zig");
     _ = @import("reading_test.zig");

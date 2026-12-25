@@ -54,6 +54,7 @@ pub const Message = @import("message.zig").Message;
 pub const Moment = @import("headless.zig").Moment;
 pub const Patience = @import("sources.zig").Patience;
 pub const Pinch = @import("input.zig").Pinch;
+pub const Push = @import("input.zig").Push;
 pub const Point = @import("input.zig").Point;
 pub const PopupBox = @import("popups.zig").Box;
 pub const PopupShown = @import("popups.zig").Shown;

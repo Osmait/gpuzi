@@ -7,6 +7,7 @@ const EventQueue = @import("../event.zig").EventQueue;
 const Id = objc.Id;
 const MacWindow = @import("window.zig").MacWindow;
 const Surface = @import("surface.zig").Surface;
+const platform_input = @import("../input.zig");
 const objc = stdx.objc;
 const send = objc.send;
 const expect = std.testing.expect;
@@ -188,4 +189,68 @@ test "mac only: a window goes to the middle of the screen that the app says" {
     // With no such screen it stays.
     case.window.control(.main, .{ .display = stdx.displays_max - 1 });
     try expect_equal(frame, send(objc.Rect, object, "frame", .{}));
+}
+
+/// A press of a trackpad, as AppKit gives it. Nobody can make a real one of them.
+const FakePress = struct {
+    stage: isize,
+    pressure: f32,
+
+    fn create(press: *const FakePress) Id {
+        const made = objc.define("GpuziFakePress", "NSObject", &.{
+            .{ .name = "stage", .types = "q@:", .function = @ptrCast(&stage_of) },
+            .{ .name = "pressure", .types = "f@:", .function = @ptrCast(&pressure_of) },
+            .{ .name = "window", .types = "@@:", .function = @ptrCast(&window_of) },
+            .{
+                .name = "locationInWindow",
+                .types = "{CGPoint=dd}@:",
+                .function = @ptrCast(&place_of),
+            },
+        });
+        const object = send(Id, send(Id, made, "alloc", .{}), "init", .{});
+        objc.set_owner(object, @constCast(press));
+        return object;
+    }
+
+    fn stage_of(event: Id, _: objc.Selector) callconv(.c) isize {
+        return objc.owner_of(FakePress, event).?.stage;
+    }
+
+    fn pressure_of(event: Id, _: objc.Selector) callconv(.c) f32 {
+        return objc.owner_of(FakePress, event).?.pressure;
+    }
+
+    fn window_of(_: Id, _: objc.Selector) callconv(.c) Id {
+        return null;
+    }
+
+    fn place_of(_: Id, _: objc.Selector) callconv(.c) objc.Point {
+        return .{ .x = 30, .y = 40 };
+    }
+};
+
+test "mac only: how hard the trackpad is pressed" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    const surface = case.surface();
+    const presses = [_]FakePress{
+        .{ .stage = 1, .pressure = 0.5 },
+        .{ .stage = 2, .pressure = 1 },
+        .{ .stage = 0, .pressure = 0 },
+    };
+    for (&presses, [_]platform_input.Push{
+        .{ .depth = .click, .amount = 0.5 },
+        .{ .depth = .deep, .amount = 1 },
+        .{ .depth = .none, .amount = 0 },
+    }) |*press, wanted| {
+        const event = press.create();
+        defer objc.release(event);
+        send(void, surface.view, "pressureChangeWithEvent:", .{event});
+        // The pointer is where the press is, which comes first.
+        const told = while (case.queue.pop()) |news| {
+            if (news.event == .input and news.event.input == .pushed) break news.event.input.pushed;
+        } else return error.NothingTold;
+        try expect_equal(wanted, told);
+    }
 }

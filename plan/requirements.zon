@@ -514,6 +514,9 @@
             "test.faults.faults: a window is blurred while it is open, and takes the screen that it chose",
             "simulation.gpu.new_images_when_the_kind_changes",
         } } },
+        .{ .id = "W7", .verification = .{ .automatic = .{
+            "test.runtime.push: a click is still one, and after a deep press letting go is none",
+        } } },
 
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },

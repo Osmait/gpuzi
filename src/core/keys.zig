@@ -63,6 +63,11 @@ pub const Keys = struct {
     /// element, or over something inside it that does not hear them: a function that takes a
     /// `Pinched`. To make something larger. The element needs a `key` of its own.
     on_pinch: ?HandlerOf(Pinched) = null,
+    /// Gets how hard the trackpad is pressed while the pointer is over the element, or over
+    /// something inside it that does not hear it: a function that takes a `Pushed`. Only a Mac says
+    /// it, so what it does needs another way too. After a press that got to `deep`, letting go is
+    /// no click. The element needs a `key` of its own.
+    on_push: ?HandlerOf(Pushed) = null,
     /// Gets the wheel, and two fingers that slide on a touchpad, over the element or over something
     /// inside it that does not take them: a function that takes a `Wheeled`. What scrolls inside
     /// the element goes first while it can move, and nothing around the element does. For a map.
@@ -114,7 +119,8 @@ pub const Keys = struct {
     pub fn hears_pointer(keys: *const Keys) bool {
         return keys.on_other_press != null or keys.on_hover != null or keys.on_inside != null or
             keys.moves_window or keys.on_drop != null or keys.on_drag_out != null or
-            keys.on_pinch != null or keys.on_wheel != null or keys.on_move != null;
+            keys.on_pinch != null or keys.on_wheel != null or keys.on_move != null or
+            keys.on_push != null;
     }
 };
 
@@ -187,15 +193,15 @@ pub const Pinched = packed struct(u64) {
     y: u15,
     what: What,
 
-    const whole = std.math.maxInt(u15);
+    const whole = part_max;
 
     pub const What = enum(u2) { begin, change, end, cancel };
 
     pub fn of(box: scene.Rect, x: f32, y: f32, what: What, scale: f32) Pinched {
         return .{
             .scale = scale,
-            .x = part(x - box.x, box.width),
-            .y = part(y - box.y, box.height),
+            .x = part_inside(x - box.x, box.width),
+            .y = part_inside(y - box.y, box.height),
             .what = what,
         };
     }
@@ -207,12 +213,44 @@ pub const Pinched = packed struct(u64) {
     pub fn fraction_y(pinched: Pinched) f32 {
         return @as(f32, @floatFromInt(pinched.y)) / whole;
     }
+};
 
-    fn part(distance: f32, length: f32) u15 {
-        if (!(length > 0)) return 0;
-        return @intFromFloat(@round(std.math.clamp(distance / length, 0, 1) * whole));
+/// How hard a trackpad is pressed, and where the pointer is, as a part of the width and of the
+/// height of the element.
+pub const Pushed = packed struct(u64) {
+    /// Inside of that depth, from 0 to 1.
+    amount: f32,
+    x: u15,
+    y: u15,
+    depth: Depth,
+
+    /// `click` is what a normal press gets to, and `deep` is the second click below it.
+    pub const Depth = enum(u2) { none, click, deep };
+
+    pub fn of(box: scene.Rect, x: f32, y: f32, depth: Depth, amount: f32) Pushed {
+        return .{
+            .amount = amount,
+            .x = part_inside(x - box.x, box.width),
+            .y = part_inside(y - box.y, box.height),
+            .depth = depth,
+        };
+    }
+
+    pub fn fraction_x(pushed: Pushed) f32 {
+        return @as(f32, @floatFromInt(pushed.x)) / part_max;
+    }
+
+    pub fn fraction_y(pushed: Pushed) f32 {
+        return @as(f32, @floatFromInt(pushed.y)) / part_max;
     }
 };
+
+const part_max = std.math.maxInt(u15);
+
+fn part_inside(distance: f32, length: f32) u15 {
+    if (!(length > 0)) return 0;
+    return @intFromFloat(@round(std.math.clamp(distance / length, 0, 1) * part_max));
+}
 
 /// A key that went down, that is held or that went up. Who hears it go down hears the rest of it
 /// too, wherever the focus goes, and hears it go up when the window loses the focus.

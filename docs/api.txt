@@ -745,6 +745,7 @@ gpuzi.Keys: struct
   on_other_press: ?HandlerOf(Pressed)
   presses: Presses
   on_pinch: ?HandlerOf(Pinched)
+  on_push: ?HandlerOf(Pushed)
   on_wheel: ?HandlerOf(Wheeled)
   wheel_modifiers: ?Modifiers
   on_move: ?HandlerOf(Moved)
@@ -874,6 +875,15 @@ gpuzi.Pinched: struct
   fn of(Rect, f32, f32, Pinched.What, f32) Pinched
   fn fraction_x(Pinched) f32
   fn fraction_y(Pinched) f32
+
+gpuzi.Pushed: struct
+  amount: f32
+  x: u15
+  y: u15
+  depth: Pushed.Depth
+  fn of(Rect, f32, f32, Pushed.Depth, f32) Pushed
+  fn fraction_x(Pushed) f32
+  fn fraction_y(Pushed) f32
 
 gpuzi.Struck: struct
   symbol: Symbol
@@ -1517,6 +1527,7 @@ gpuzi.testing.Input: union
   button_released: testing.MouseButton
   scrolled: testing.Point
   pinched: testing.Pinch
+  pushed: testing.Push
   finger_pressed: testing.Point
   finger_moved: testing.Point
   finger_released: void
@@ -1576,6 +1587,10 @@ gpuzi.testing.Pinch: struct
   what: testing.Pinch.What
   scale: f32
   const scale_max
+
+gpuzi.testing.Push: struct
+  depth: testing.Push.Depth
+  amount: f32
 
 gpuzi.testing.Geometry: struct
   size: Size
@@ -2085,6 +2100,11 @@ gpuzi.Pinched.What: enum
   .end
   .cancel
 
+gpuzi.Pushed.Depth: enum
+  .none
+  .click
+  .deep
+
 gpuzi.Struck.What: enum
   .press
   .repeat
@@ -2377,6 +2397,11 @@ gpuzi.testing.Pinch.What: enum
   .change
   .end
   .cancel
+
+gpuzi.testing.Push.Depth: enum
+  .none
+  .click
+  .deep
 
 gpuzi.testing.DesktopNews.files: struct
   window: WindowIndex

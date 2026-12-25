@@ -12,6 +12,8 @@ Everything that 0.7.0 had is there with the same name. What an app may notice:
   `switch` without `else` has to name ([ADR 0124](adr/0124-windows-of-any-kind.md),
   [ADR 0127](adr/0127-the-icon-and-the-pace-of-a-window.md),
   [ADR 0128](adr/0128-the-screen-and-the-backdrop-of-a-window.md)).
+- `testing.Input` has `.pushed` too. A recording made with 0.7.0 is not read any more, because the format has
+  another version ([ADR 0129](adr/0129-how-hard-a-trackpad-is-pressed.md)).
 - An app reads BMP, TIFF, ICO, CUR, PBM, PGM, PPM and PAM files too, which were `error.NotAnImage`, and
   `photo.Header.kind` names them ([ADR 0125](adr/0125-more-kinds-of-images.md)).
 - `low.PrimitiveKind` has `.pattern`, which a `switch` without `else` has to name

@@ -292,6 +292,8 @@ For a game, a map or a chart, an element can hear more than clicks and shortcuts
   Without saying it, it takes the wheel with no key held, and with `null` it takes both.
 - `on_move` hears each move of the pointer. `on_inside` says when it left.
 - `on_pinch` hears two fingers that open or close on a touchpad.
+- `on_push` hears how hard the trackpad of a Mac is pressed, and when it gets to the second click, which is
+  `.deep`. After that, letting go is no click. Nothing else says it, so give what it does another way too.
 
 ## Menus
 

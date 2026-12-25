@@ -18,6 +18,7 @@ const Dragged = @import("keys.zig").Dragged;
 const Hovered = @import("keys.zig").Hovered;
 const insides_max = @import("keys.zig").insides_max;
 const Pinched = @import("keys.zig").Pinched;
+const Pushed = @import("keys.zig").Pushed;
 const Pressed = @import("keys.zig").Pressed;
 const ElementId = @import("keys.zig").ElementId;
 const Focus = @import("keys.zig").Focus;
@@ -1831,6 +1832,16 @@ pub const Frame = struct {
         while (around.next()) |found| {
             const handler = found.keys.on_pinch orelse continue;
             return handler.with(.of(frame.bounds_of(found.node), x, y, what, scale));
+        }
+        return null;
+    }
+
+    /// Who wants to hear how hard the trackpad is pressed here: the closest element that asks.
+    pub fn push(frame: *const Frame, x: f32, y: f32, depth: Pushed.Depth, amount: f32) ?Handler {
+        var around = frame.outwards(x, y);
+        while (around.next()) |found| {
+            const handler = found.keys.on_push orelse continue;
+            return handler.with(.of(frame.bounds_of(found.node), x, y, depth, amount));
         }
         return null;
     }

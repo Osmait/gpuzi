@@ -127,6 +127,23 @@ pub const Pinch = struct {
     }
 };
 
+/// How hard a finger presses a trackpad that knows it, which only a Mac tells. It comes while a
+/// button is held, after the press of it.
+pub const Push = struct {
+    depth: Depth,
+    /// Inside of that depth, from 0 to 1.
+    amount: f32 = 0,
+
+    /// `click` is what a normal press gets to, and `deep` is the second click below it.
+    pub const Depth = enum(u2) { none, click, deep };
+
+    /// Null for what is no force at all.
+    fn bounded_amount(push: Push) ?Push {
+        if (!std.math.isFinite(push.amount)) return null;
+        return .{ .depth = push.depth, .amount = std.math.clamp(push.amount, 0, 1) };
+    }
+};
+
 /// Some input was lost. Nothing is held any more, and a drag or a composition in progress is
 /// cancelled, not finished. The rest says what is true now, since the events that said it may be
 /// among the lost ones.
@@ -152,6 +169,8 @@ pub const Input = union(enum) {
     scrolled: Point,
     /// Where the pointer is, which stays there meanwhile.
     pinched: Pinch,
+    /// Where the pointer is.
+    pushed: Push,
     /// A finger on the screen. It is no pointer: before it comes down nobody knows where it is, and
     /// after it goes up it is nowhere.
     finger_pressed: Point,
@@ -226,6 +245,10 @@ pub const InputState = struct {
                 if (state.pointer == null) return null;
                 return .{ .pinched = pinch.bounded_scale() orelse return null };
             },
+            .pushed => |push| {
+                if (state.pointer == null) return null;
+                return .{ .pushed = push.bounded_amount() orelse return null };
+            },
             .button_pressed => |button| {
                 if (state.pointer == null) return null;
                 const index = button_index(button) orelse return null;
@@ -297,7 +320,7 @@ pub const InputState = struct {
                 state.buttons.unset(button_index(button).?);
                 state.held_count -= 1;
             },
-            .scrolled, .pinched => assert(state.pointer != null),
+            .scrolled, .pinched, .pushed => assert(state.pointer != null),
             .finger_pressed => |point| {
                 assert(state.finger == null);
                 state.finger = point;

@@ -11,7 +11,7 @@ const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 9;
+pub const version = 10;
 /// Of the byte that says who has the edges of a window.
 const buttons_shift = 1;
 const magic = "gpuzi recording\n";
@@ -52,6 +52,7 @@ const Kind = enum(u8) {
     finger_cancelled = 33,
     pinched = 34,
     caps_lock_changed = 35,
+    pushed = 36,
 };
 
 /// What is being recorded. All its room is reserved before the app starts.
@@ -308,6 +309,10 @@ pub const Recording = struct {
             .pinched => |pinch| {
                 recording.put(u8, @backingInt(pinch.what));
                 recording.put(u32, @bitCast(pinch.scale));
+            },
+            .pushed => |push| {
+                recording.put(u8, @backingInt(push.depth));
+                recording.put(u32, @bitCast(push.amount));
             },
             .reset => |reset| {
                 recording.put(u32, reset.lost_count);
@@ -621,6 +626,10 @@ pub const Reader = struct {
             .pinched => .{ .pinched = .{
                 .what = try reader.option(platform.Pinch.What),
                 .scale = @bitCast(try reader.int(u32)),
+            } },
+            .pushed => .{ .pushed = .{
+                .depth = try reader.option(platform.Push.Depth),
+                .amount = @bitCast(try reader.int(u32)),
             } },
             .reset => .{ .reset = .{
                 .lost_count = try reader.int(u32),

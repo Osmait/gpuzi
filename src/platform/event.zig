@@ -501,6 +501,7 @@ pub const EventQueue = struct {
             .input => |input| switch (input) {
                 .pointer_entered, .pointer_moved, .pointer_left => state.pointer_window,
                 .button_pressed, .button_released, .scrolled, .pinched => state.pointer_window,
+                .pushed => state.pointer_window,
                 .finger_pressed, .finger_moved => state.finger_window,
                 .finger_released, .finger_cancelled => state.finger_window,
                 .reset => |reset| reset.focus_window,

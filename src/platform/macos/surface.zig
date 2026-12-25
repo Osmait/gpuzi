@@ -747,6 +747,13 @@ pub const Surface = struct {
         surface.push_input(.{ .pinched = .{ .what = what, .scale = scale } });
     }
 
+    fn pushed(surface: *Surface, view: Id, event: Id) void {
+        const depth = keys.depth_of(send(isize, event, "stage", .{}));
+        const amount: f32 = @floatCast(send(f32, event, "pressure", .{}));
+        surface.pointer_at(surface.point_of(view, event));
+        surface.push_input(.{ .pushed = .{ .depth = depth, .amount = amount } });
+    }
+
     fn ticked(surface: *Surface) void {
         if (!surface.expects_frame) {
             // Nobody draws, so the screen does not wake up the app.
@@ -886,6 +893,7 @@ const of_pointer = [_]objc.Added{
     .{ .name = "cursorUpdate:", .types = on_event, .function = @ptrCast(&on_cursor) },
     .{ .name = "scrollWheel:", .types = on_event, .function = @ptrCast(&on_scroll) },
     .{ .name = "magnifyWithEvent:", .types = on_event, .function = @ptrCast(&on_magnify) },
+    .{ .name = "pressureChangeWithEvent:", .types = on_event, .function = @ptrCast(&on_push) },
     .{ .name = "draggingEntered:", .types = "Q@:@", .function = @ptrCast(&on_drag_enter) },
     .{ .name = "draggingUpdated:", .types = "Q@:@", .function = @ptrCast(&on_drag_move) },
     .{ .name = "draggingExited:", .types = on_event, .function = @ptrCast(&on_drag_end) },
@@ -1103,6 +1111,10 @@ fn on_cursor(view: Id, _: Selector, _: Id) callconv(.c) void {
 
 fn on_scroll(view: Id, _: Selector, event: Id) callconv(.c) void {
     if (surface_of(view)) |surface| surface.scrolled(view, event);
+}
+
+fn on_push(view: Id, _: Selector, event: Id) callconv(.c) void {
+    if (surface_of(view)) |surface| surface.pushed(view, event);
 }
 
 fn on_magnify(view: Id, _: Selector, event: Id) callconv(.c) void {

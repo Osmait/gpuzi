@@ -208,7 +208,7 @@ pub const Inspector = struct {
             .key_pressed, .key_repeated => |press| return inspector.press_key(press, app, store),
             .key_released, .text_written => {},
             // The wheel is of the app, to get to what is out of sight.
-            .scrolled, .pinched => return .not_mine,
+            .scrolled, .pinched, .pushed => return .not_mine,
             // At another moment nothing of now is for the app.
             else => if (!inspector.is_in_the_past()) return .not_mine,
         }

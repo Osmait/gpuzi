@@ -1562,7 +1562,7 @@ pub const Ui = struct {
             .pointer_entered, .pointer_moved, .button_pressed, .button_released => {
                 ui.lost_pointers.unset(event.window.index());
             },
-            .scrolled, .pinched => ui.lost_pointers.unset(event.window.index()),
+            .scrolled, .pinched, .pushed => ui.lost_pointers.unset(event.window.index()),
             // What was lost may be that it left another window, or that a button went up there.
             .reset => return for (ui.windows, 0..) |*window, index| {
                 window.frame.hover(ui.pointer_in(.of(index), state));
@@ -1645,6 +1645,7 @@ pub const Ui = struct {
             .key_repeated => |press| if (ui.chord == null) ui.press_key(press, .held),
             .scrolled => |distance| ui.wheel(distance, event.state),
             .pinched => |change| if (event.state.pointer) |point| ui.pinch(point, change),
+            .pushed => |force| if (event.state.pointer) |point| ui.push(point, force),
             else => {},
         }
         if (ui.hides_pointer) ui.hide_pointer(event.input);
@@ -1693,6 +1694,16 @@ pub const Ui = struct {
             inline else => |what| @field(core.Pinched.What, @tagName(what)),
         };
         const handler = ui.here().pinch(point.x, point.y, what, pinched.scale) orelse return;
+        _ = ui.store.dispatch(handler);
+    }
+
+    fn push(ui: *Ui, point: platform.Point, pushed: platform.Push) void {
+        const depth: core.Pushed.Depth = switch (pushed.depth) {
+            inline else => |depth| @field(core.Pushed.Depth, @tagName(depth)),
+        };
+        const handler = ui.here().push(point.x, point.y, depth, pushed.amount) orelse return;
+        // It was the second click that somebody heard, so letting go is not also the first one.
+        if (depth == .deep) ui.gesture.pressed = null;
         _ = ui.store.dispatch(handler);
     }
 

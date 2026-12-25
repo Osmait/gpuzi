@@ -512,6 +512,7 @@ And what an app with GPUI 0.3.0 can do and one with gpuzi cannot, on Linux and o
   computer saves power, if the app wants so.
 - **The screen of a window [W6]**, where the system lets an app choose it, and changing whether a window lets
   the desktop through while it is open (ADR 0128).
+- **How hard a trackpad is pressed [W7]**, where the system says it, which is a Mac (ADR 0129).
 
 ### After 1.0
 
@@ -520,8 +521,7 @@ They have no code because nothing waits for them (ADR 0122):
 - **Windows and X11** (ADR 0081), and macOS as a system that 1.0 promises.
 - **Seeing the screen of others.** On Linux it needs PipeWire, which is a new dependency.
 - **Colors of P3**, which need another format from the atlas to the screen.
-- **What only a Mac has:** video straight from the GPU, views of AppKit inside of a window, and how hard a
-  trackpad is pressed.
+- **What only a Mac has:** video straight from the GPU, and views of AppKit inside of a window.
 
 ## 8. Open source project
 

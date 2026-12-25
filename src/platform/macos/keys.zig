@@ -8,6 +8,7 @@ const stdx = @import("stdx");
 const Key = @import("../input.zig").Key;
 const KeyText = @import("../input.zig").KeyText;
 const Pinch = @import("../input.zig").Pinch;
+const Push = @import("../input.zig").Push;
 const assert = stdx.assert;
 
 /// The bits of `NSEventModifierFlags`.
@@ -51,6 +52,19 @@ pub fn pinch_of(phase: usize) ?Pinch.What {
         1 << 4 => .cancel,
         else => null,
     };
+}
+
+/// What the system calls the stage of a press. It may have more of them one day.
+pub fn depth_of(stage: isize) Push.Depth {
+    if (stage <= 0) return .none;
+    return if (stage == 1) .click else .deep;
+}
+
+test "keys: how deep a press is" {
+    const depths = [_]Push.Depth{ .none, .none, .click, .deep, .deep };
+    for (depths, 0..) |depth, index| {
+        try std.testing.expectEqual(depth, depth_of(@as(isize, @intCast(index)) - 1));
+    }
 }
 
 test "keys: the phases of a pinch" {

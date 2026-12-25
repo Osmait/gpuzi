@@ -86,6 +86,7 @@ pub const Hovered = @import("keys.zig").Hovered;
 pub const Presses = @import("keys.zig").Presses;
 pub const Pressed = @import("keys.zig").Pressed;
 pub const Pinched = @import("keys.zig").Pinched;
+pub const Pushed = @import("keys.zig").Pushed;
 pub const Struck = @import("keys.zig").Struck;
 pub const Wheeled = @import("keys.zig").Wheeled;
 pub const Moved = @import("keys.zig").Moved;

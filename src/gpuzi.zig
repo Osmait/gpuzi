@@ -203,6 +203,7 @@ pub const Pointed = core.Pointed;
 pub const Dragged = core.Dragged;
 pub const Pressed = core.Pressed;
 pub const Pinched = core.Pinched;
+pub const Pushed = core.Pushed;
 pub const Struck = core.Struck;
 pub const Wheeled = core.Wheeled;
 pub const Moved = core.Moved;
@@ -340,6 +341,7 @@ pub const testing = struct {
     pub const KeyText = runtime.KeyText;
     pub const Reset = runtime.Reset;
     pub const Pinch = runtime.Pinch;
+    pub const Push = runtime.Push;
     /// The size of a window and its scale.
     pub const Geometry = runtime.Geometry;
     pub const DesktopNews = runtime.DesktopNews;
