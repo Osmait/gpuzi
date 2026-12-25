@@ -907,7 +907,8 @@ const Rows = struct {
         if (lines.is_over) return null;
         // An empty field shows a hint, and that is not written in it.
         const row = if (lines.size == 0) null else lines.seen.next();
-        lines.is_over = if (row) |some| some.end >= lines.size else true;
+        const is_last = if (row) |some| some.end >= lines.size else true;
+        lines.is_over = is_last and !lines.seen.has_empty;
         if (row) |some| lines.last = .{ .start = some.start, .end = @min(some.end, lines.size) };
         return lines.last;
     }

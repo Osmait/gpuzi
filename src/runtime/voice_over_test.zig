@@ -436,9 +436,14 @@ const RowsAsked = struct {
                 .end = if (is_empty) 0 else @min(row.end, size),
             };
             asked.count += 1;
-            if (is_empty or row.end <= at or row.end >= size) return asked;
+            if (is_empty or row.end <= at or row.end >= size) break;
             at = row.end;
         }
+        const below = reading.row_at(field, size);
+        if (size == 0 or below.start < size) return asked;
+        asked.rows[asked.count] = .{ .start = size, .end = size };
+        asked.count += 1;
+        return asked;
     }
 
     fn line_of(asked: *const RowsAsked, offset: u32) isize {
@@ -481,6 +486,32 @@ test "voice over: the rows of a field are gone through once, and are the ones of
         const none: Range = .{ .location = 0, .length = 0 };
         const after = send(Range, field, "accessibilityRangeForLine:", .{asked.count});
         try expect_equal(none, after);
+    }
+}
+
+test "voice over: the caret below the last break is in a line of its own, with nothing in it" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const Line = struct { []const u8, isize, Range };
+    for ([_]Line{
+        .{ "ab", 0, .{ .location = 0, .length = 2 } },
+        .{ "ab\n", 1, .{ .location = 3, .length = 0 } },
+        .{ "a\n\n", 2, .{ .location = 3, .length = 0 } },
+        .{ "\n", 1, .{ .location = 1, .length = 0 } },
+        .{ "", 0, .{ .location = 0, .length = 0 } },
+    }) |case| {
+        const bytes, const line, const range = case;
+        var shown: Shown(Note, 1) = undefined;
+        try shown.init(.{ .data = .{ .bytes = bytes } });
+        defer shown.deinit();
+        const field = send(Id, shown.inside(.main), "objectAtIndex:", .{@as(usize, 0)});
+        try expect_equal(line, send(isize, field, "accessibilityInsertionPointLineNumber", .{}));
+        try expect_equal(line, send(isize, field, "accessibilityLineForIndex:", .{bytes.len}));
+        try expect_equal(range, send(Range, field, "accessibilityRangeForLine:", .{line}));
+        // The one before ends with its break, as always.
+        if (line == 0) continue;
+        const before = send(Range, field, "accessibilityRangeForLine:", .{line - 1});
+        try expect_equal(range.location, before.location + before.length);
     }
 }
 
