@@ -72,6 +72,9 @@ pub const Theme = struct {
 /// The key of the element that takes the focus in each control, for `ask_focus`.
 pub const key = 1;
 
+/// It is past the end of any list.
+const none_chosen = std.math.maxInt(u32);
+
 /// What a control shows besides its state. It is not saved with the state, so it has to stay.
 pub const Labeled = struct {
     label: []const u8,
@@ -230,8 +233,11 @@ fn add_switch(builder: *core.Builder, theme: *const Theme, on: bool, focused: bo
 /// the choice, as in every desktop.
 pub const RadioGroup = struct {
     pub const Context = core.Context(RadioGroup);
+    /// For `chosen`, when nothing is.
+    pub const none = none_chosen;
 
     state: struct {
+        /// Or `none`, for a question that nobody has answered.
         chosen: u32 = 0,
         /// Run after the choice changed, with its index.
         on_change: ?core.HandlerOf(u32) = null,
@@ -262,8 +268,8 @@ pub const RadioGroup = struct {
         const last: u32 = @intCast(group.data.options.len - 1);
         const chosen = group.state.chosen;
         group.choose(context, switch (action) {
-            .previous => if (chosen == 0) last else chosen - 1,
-            .next => if (chosen == last) 0 else chosen + 1,
+            .previous => if (chosen == 0 or chosen > last) last else chosen - 1,
+            .next => if (chosen >= last) 0 else chosen + 1,
             .first, .page_previous => 0,
             .last, .page_next => last,
             .close => return,
@@ -326,15 +332,19 @@ pub const RadioGroup = struct {
 
 /// One choice among many, shown as the one chosen, with a list that opens under it over everything
 /// else. Closed, the arrows change the choice at once. Open, they move the one that enter or space
-/// chooses, and escape closes it as it was. A click on it opens the list, a click on an option
-/// chooses it, and a click anywhere else closes it as it was.
+/// chooses, and escape closes it as it was. Page up and page down go as far as the list shows at
+/// once. A click on it opens the list, a click on an option chooses it, and a click anywhere else
+/// closes it as it was.
 ///
 /// The open list is a `SelectList` of its own, made when it opens and destroyed when it closes, so
 /// an app gives room for as many lists as selects may be open at once. Destroy a select closed.
 pub const Select = struct {
     pub const Context = core.Context(Select);
+    /// For `chosen`, when nothing is.
+    pub const none = none_chosen;
 
     state: struct {
+        /// Or `none`, and then it shows no option.
         chosen: u32 = 0,
         /// The one that enter chooses while it is open.
         highlighted: u32 = 0,
@@ -344,7 +354,7 @@ pub const Select = struct {
         is_enabled: bool = true,
     } = .{},
     data: struct {
-        /// They have to stay. Without any it does not open.
+        /// They have to stay. Without any it does not open. `set_options` changes them.
         options: []const []const u8,
         /// What it chooses, for who does not see what is around it. It has to stay.
         name: []const u8 = "",
@@ -357,19 +367,81 @@ pub const Select = struct {
         select.* = undefined;
     }
 
+    /// Other options, and which of them is chosen, without telling `on_change`. An open list shows
+    /// them at once, with the same one highlighted if it is still there. Nothing looks at the
+    /// ones before any more.
+    pub fn set_options(
+        select: *Select,
+        context: *Context,
+        options: []const []const u8,
+        chosen: u32,
+    ) void {
+        select.data.options = options;
+        select.state.chosen = chosen;
+        context.notify();
+        if (options.len == 0) return select.close(context);
+        {
+            var lease = context.lease(select.state.list orelse return) orelse return;
+            defer lease.release();
+            const list = lease.value;
+            const before = list.data.options;
+            const highlighted = place_of(options, before, list.state.highlighted) orelse
+                first_lit(chosen, options);
+            select.state.highlighted = highlighted;
+            list.data.options = options;
+            list.state = .{
+                .highlighted = highlighted,
+                .chosen = chosen,
+                .pick = list.state.pick,
+                .change = list.state.change +% 1,
+            };
+            lease.context.notify();
+        }
+        select.show_highlighted(context);
+    }
+
+    /// Where an option of another list is in this one. The same place wins over another with the
+    /// same name.
+    fn place_of(options: []const []const u8, others: []const []const u8, index: u32) ?u32 {
+        if (index >= others.len) return null;
+        const name = others[index];
+        if (index < options.len and std.mem.eql(u8, options[index], name)) return index;
+        for (options, 0..) |option, place| {
+            if (std.mem.eql(u8, option, name)) return @intCast(place);
+        }
+        return null;
+    }
+
+    /// Whether the open list has other options, because the app wrote `data.options` by itself.
+    /// What a row says there is not what its number means here, and the old ones may be gone.
+    fn is_list_old(select: *const Select, context: *const Context) bool {
+        const list = context.read(select.state.list orelse return false) orelse return false;
+        const ours = select.data.options;
+        const theirs = list.data.options;
+        return ours.ptr != theirs.ptr or ours.len != theirs.len;
+    }
+
+    /// A click on an option of the open list.
+    pub fn pick(select: *Select, context: *Context, index: u32) void {
+        if (select.is_list_old(context)) return select.close(context);
+        select.choose(context, index);
+    }
+
     /// A click, enter or space: opens it, or chooses what is highlighted.
     pub fn toggle(select: *Select, context: *Context) void {
+        if (select.is_list_old(context)) return select.close(context);
         if (!select.state.is_enabled or select.data.options.len == 0) return;
         if (select.state.list != null) {
             select.choose(context, select.state.highlighted);
             return;
         }
+        const highlighted = first_lit(select.state.chosen, select.data.options);
         // Without room for its list it stays closed, and the arrows still change the choice.
         const list = context.create(SelectList, .{
             .state = .{
-                .highlighted = select.state.chosen,
+                .highlighted = highlighted,
                 .chosen = select.state.chosen,
-                .pick = context.on(.choose),
+                .pick = context.on(.pick),
             },
             .data = .{
                 .options = select.data.options,
@@ -378,7 +450,7 @@ pub const Select = struct {
             },
         }) catch return;
         select.state.list = list;
-        select.state.highlighted = select.state.chosen;
+        select.state.highlighted = highlighted;
         select.show_highlighted(context);
         context.notify();
     }
@@ -395,30 +467,14 @@ pub const Select = struct {
     }
 
     pub fn act(select: *Select, context: *Context, action: ControlAction) void {
+        if (select.is_list_old(context)) return select.close(context);
         if (select.data.options.len == 0) return;
         const last: u32 = @intCast(select.data.options.len - 1);
         const list = select.state.list orelse {
-            const chosen = select.state.chosen;
-            select.choose(context, switch (action) {
-                .previous => chosen -| 1,
-                .next => chosen +| 1,
-                .first, .page_previous => 0,
-                .last, .page_next => last,
-                .close => return,
-            });
-            return;
+            return select.choose(context, moved(select.state.chosen, action, last) orelse return);
         };
-        const at = select.state.highlighted;
-        select.state.highlighted = switch (action) {
-            .previous => @min(at -| 1, last),
-            .next => @min(at +| 1, last),
-            .first, .page_previous => 0,
-            .last, .page_next => last,
-            .close => {
-                select.close(context);
-                return;
-            },
-        };
+        select.state.highlighted = moved(select.state.highlighted, action, last) orelse
+            return select.close(context);
         if (context.lease(list)) |leased| {
             var lease = leased;
             defer lease.release();
@@ -426,6 +482,26 @@ pub const Select = struct {
             lease.context.notify();
         }
         select.show_highlighted(context);
+    }
+
+    /// Where an action goes from an option, or from none. Null for the one that closes.
+    fn moved(from: u32, action: ControlAction, last: u32) ?u32 {
+        const page = SelectList.rows_shown_max - 1;
+        const is_none = from > last;
+        return switch (action) {
+            .previous => if (is_none) last else from -| 1,
+            .next => if (is_none) 0 else @min(from + 1, last),
+            .page_previous => if (is_none) 0 else from -| page,
+            .page_next => @min(if (is_none) page else from + page, last),
+            .first => 0,
+            .last => last,
+            .close => null,
+        };
+    }
+
+    /// The one that is lit when the list opens.
+    fn first_lit(chosen: u32, options: []const []const u8) u32 {
+        return if (chosen < options.len) chosen else 0;
     }
 
     /// A long list scrolls to it.
@@ -535,6 +611,8 @@ pub const SelectList = struct {
         chosen: u32,
         /// What a click on an option tells, with the index of the option.
         pick: core.HandlerOf(u32),
+        /// Grows when the options are others.
+        change: u32 = 0,
     },
     data: struct {
         options: []const []const u8,
@@ -547,7 +625,20 @@ pub const SelectList = struct {
         list.* = undefined;
     }
 
-    pub fn describe(list: *const SelectList, _: *const Context, builder: *core.Builder) !void {
+    /// A row, and of which options.
+    pub const Pressed = packed struct(u64) { index: u32, change: u32 };
+
+    /// Nothing when the row that was on the screen is not there any more.
+    pub fn press(list: *SelectList, context: *Context, pressed: Pressed) void {
+        if (pressed.change != list.state.change) return;
+        context.tell(list.state.pick.with(pressed.index));
+    }
+
+    pub fn describe(
+        list: *const SelectList,
+        context: *const Context,
+        builder: *core.Builder,
+    ) !void {
         const theme = &list.data.theme;
         const count: u32 = @intCast(list.data.options.len);
         const around = theme.padding;
@@ -589,7 +680,10 @@ pub const SelectList = struct {
                 .hovered_fill = theme.hovered,
                 .radius = theme.radius / 2,
                 .pointer = .pointer,
-                .on_click = list.state.pick.with(@intCast(index)),
+                .on_click = context.on_with(.press, .{
+                    .index = @intCast(index),
+                    .change = list.state.change,
+                }),
                 .text = .{ .bytes = option, .style = style },
             });
             try builder.say(.{
@@ -603,8 +697,8 @@ pub const SelectList = struct {
 };
 
 /// A number between two others, in steps. The arrows move it one step, page up and page down ten,
-/// and home and end to the ends. A press on it puts the value there, and it follows the pointer
-/// while the button is held.
+/// and home and end to the ends. A press beside its knob puts the value there, one on the knob only
+/// takes it, and it follows the pointer while the button is held.
 pub const Slider = struct {
     pub const Context = core.Context(Slider);
 
@@ -617,6 +711,8 @@ pub const Slider = struct {
         /// Run after the value changed, with the new one.
         on_change: ?core.HandlerOf(f32) = null,
         is_enabled: bool = true,
+        /// How far from the middle of the knob the pointer took it.
+        grip: f32 = 0,
     } = .{},
     data: struct {
         /// What it changes, for who does not see what is around it. It has to stay.
@@ -676,8 +772,29 @@ pub const Slider = struct {
     }
 
     pub fn dragged(slider: *Slider, context: *Context, where: core.Dragged) void {
-        const state = slider.state;
-        slider.put(context, state.min + where.fraction_x() * (state.max - state.min));
+        // The last move said where it is already.
+        if (where.what == .release) return;
+        const state = &slider.state;
+        const width = slider.data.width;
+        const knob = slider.data.theme.mark;
+        const x = where.fraction_x() * width;
+        // The knob goes from edge to edge, so its middle never gets to them.
+        const way = width - knob;
+        if (where.what == .press) {
+            const from_middle = x - (way * slider.done() + knob / 2);
+            const is_on_knob = @abs(from_middle) <= knob / 2;
+            state.grip = if (is_on_knob) from_middle else 0;
+            // Whoever takes the knob does not move it yet.
+            if (is_on_knob) return;
+        }
+        const part = if (way > 0) (x - state.grip - knob / 2) / way else where.fraction_x();
+        slider.put(context, state.min + part * (state.max - state.min));
+    }
+
+    /// How much of the way there is up to what is shown, from 0 to 1.
+    fn done(slider: *const Slider) f32 {
+        const length = slider.state.max - slider.state.min;
+        return if (length > 0) (slider.shown() - slider.state.min) / length else 0;
     }
 
     pub fn describe(slider: *const Slider, context: *const Context, builder: *core.Builder) !void {
@@ -685,9 +802,8 @@ pub const Slider = struct {
         const state = slider.state;
         const width = slider.data.width;
         const knob = theme.mark;
-        const length = state.max - state.min;
         const value = slider.shown();
-        const done = if (length > 0) (value - state.min) / length else 0;
+        const part = slider.done();
         try builder.open(.{
             .key = key,
             .style = .{ .width = .{ .points = width }, .height = .{ .points = knob } },
@@ -719,12 +835,12 @@ pub const Slider = struct {
             .radius = track / 2,
         });
         try builder.leaf(.{
-            .style = absolute(0, middle, width * done, track),
+            .style = absolute(0, middle, width * part, track),
             .fill = if (state.is_enabled) theme.accent else theme.disabled,
             .radius = track / 2,
         });
         try builder.leaf(.{
-            .style = absolute((width - knob) * done, 0, knob, knob),
+            .style = absolute((width - knob) * part, 0, knob, knob),
             .fill = theme.text.color,
             .radius = knob / 2,
             .border_width = 2,

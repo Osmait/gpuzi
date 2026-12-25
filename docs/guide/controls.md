@@ -24,6 +24,15 @@ in the list as well:
 A `Select` with more than twelve options shows twelve of them and scrolls. Then each one takes one line, and
 what does not fit ends in "…".
 
+A form may have a question that nobody has answered yet. `chosen` is 0 without saying it, which is the first
+option. With `.chosen = gpuzi.RadioGroup.none`, or `gpuzi.Select.none`, there is none until the person chooses one.
+
+The options of a `Select` may change, also while its list is open, as when an answer of the network arrives. Lease
+it and call `select.value.set_options(&select.context, options, chosen)`, where `chosen` is the number that the
+chosen one has in the new ones. The list shows them at once, and the old ones may be freed when it returns. If you
+write `data.options` yourself, an open list closes with the next click or key without choosing anything, and the
+old ones have to stay until then.
+
 <!-- from examples/guide/form.zig -->
 ```zig
 const options: gpuzi.Ui.Options = .{
@@ -185,7 +194,7 @@ the first element of the view that fills it. That one is asked too when nothing 
 A shortcut may have two keys, with a space between them: `"primary+k primary+s"`. The first one waits one second
 for the second one. If that one does not come, or is another, the first one does what it does alone.
 
-Copying, pasting, undo, the arrows in a control and the keys of a menu work without doing anything.
+Copying, pasting, undo, the arrows and the pages in a control and the keys of a menu work without doing anything.
 
 ### Shortcuts of the person
 
@@ -302,7 +311,7 @@ to have them:
 
 <!-- from examples/guide/menus.zig -->
 ```zig
-const Choice = enum(u32) { open, rename, delete, copy_name, copy_path };
+const Choice = enum(u32) { open, rename, delete, copy_name, copy_path, restore };
 
 const entries = [_]gpuzi.MenuEntry{
     item("Open", .open),
@@ -342,6 +351,7 @@ fn show_page(ui: *gpuzi.Ui) !void {
     var around_lease = ui.lease(around).?;
     defer around_lease.release();
     around_lease.value.state.on_choose = on_choose;
+    around_lease.value.state.on_open = page.on(.choose_entries);
     ui.show(page);
 }
 ```
@@ -352,9 +362,29 @@ fn show_page(ui: *gpuzi.Ui) !void {
 pub fn choose(page: *Page, context: *Context, choice: Choice) void {
     page.state.last = choice;
     if (choice == .delete) page.ask(context);
+    if (choice == .restore) page.state.is_deleted = false;
     context.notify();
 }
 ```
+
+The entries may be others each time. A `ContextMenu` tells its `on_open` that the right button was pressed, right
+before it opens, and shows the entries that it has after that. A menu without entries does not open:
+
+<!-- from examples/guide/menus.zig -->
+```zig
+/// The right button was pressed, and the menu of the file is about to open.
+pub fn choose_entries(page: *Page, context: *Context) void {
+    var file = context.lease(page.state.file).?;
+    defer file.release();
+    file.value.data.menu.entries = if (page.state.is_deleted) &entries_gone else &entries;
+}
+```
+
+A menu has up to 64 entries, counting the lines between them, and what comes after is left out with a warning. One
+that is taller than its `height_max`, which is 640 without saying it, scrolls.
+
+Around a list, `state.y` of the menu says how far down from its top the press was, and so which row it was. The key
+for the menu does not tell `on_open`: write the entries too when another row is chosen.
 
 A `Tooltip` goes away when the pointer leaves what it is about. With `.stays = true` the pointer can go to it,
 and it stays while it is there. With `.view` it shows that view and not a text, such as one with a link.

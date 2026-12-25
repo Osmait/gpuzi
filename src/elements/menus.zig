@@ -77,13 +77,29 @@ pub const MenuEntry = union(enum) {
     }
 };
 
-/// The entries belong to the app and have to stay, as the options of a `Select`.
+/// The entries belong to the app and have to stay, as the options of a `Select`. Without any the
+/// menu does not open.
 pub const MenuContent = struct {
+    /// Up to `menu_entries_max`, counting the lines between them. The rest is left out.
     entries: []const MenuEntry,
     width_min: f32 = 160,
+    /// A taller one scrolls.
+    height_max: f32 = 640,
     theme: Theme = .{},
+
+    fn cut(content: MenuContent) MenuContent {
+        const count = content.entries.len;
+        if (count <= menu_entries_max) return content;
+        stdx.log.warn("a menu has {d} entries, and only the first {d} are in it", .{
+            count, menu_entries_max,
+        });
+        var result = content;
+        result.entries = content.entries[0..menu_entries_max];
+        return result;
+    }
 };
 
+/// More than these in one menu are for a list where one can search.
 pub const menu_entries_max = 64;
 
 /// A menu while it is open. Only a `MenuButton`, a `ContextMenu` or another menu makes one.
@@ -107,6 +123,9 @@ pub const Menu = struct {
         /// The pointer was here for the last time.
         pointed: u32 = 0,
         timer: ?core.Timer = null,
+        /// The keys moved a menu that scrolls, so what comes under a pointer that is still does
+        /// not count.
+        keys_lead: bool = false,
     },
     data: MenuContent,
 
@@ -116,6 +135,10 @@ pub const Menu = struct {
     const key_first = key + 1;
     /// The menu itself hears the pointer too, so that who is behind it does not.
     const nowhere = std.math.maxInt(u32);
+    /// Around the entries.
+    const padding = 4;
+    /// Above and below the line between two entries.
+    const beside = 4;
 
     /// The entries belong to the app, so there is nothing to free.
     pub fn deinit(menu: *Menu) void {
@@ -152,7 +175,18 @@ pub const Menu = struct {
         } else return;
         menu.stop_waiting(context);
         menu.close_child(context);
+        menu.state.keys_lead = menu.is_tall();
         context.ask_focus(key_first + index);
+    }
+
+    /// Whether it does not fit in the height that it may have, so it scrolls.
+    fn is_tall(menu: *const Menu) bool {
+        const theme = &menu.data.theme;
+        const row = theme.padding.top + theme.padding.bottom +
+            theme.text.size * theme.text.line_height;
+        var height: f32 = 2 * padding;
+        for (menu.data.entries) |entry| height += if (entry == .separator) 1 + 2 * beside else row;
+        return height > menu.data.height_max;
     }
 
     fn focused(menu: *const Menu, context: *const Context) ?u32 {
@@ -166,7 +200,7 @@ pub const Menu = struct {
     pub fn point(menu: *Menu, context: *Context, hovered: core.Hovered) void {
         if (!hovered.is_over) return;
         if (menu.state.reached) |reached| context.tell(reached);
-        if (hovered.tag >= menu.data.entries.len) return;
+        if (hovered.tag >= menu.data.entries.len or menu.state.keys_lead) return;
         context.ask_focus(key_first + hovered.tag);
         menu.state.pointed = hovered.tag;
         menu.stop_waiting(context);
@@ -175,6 +209,13 @@ pub const Menu = struct {
         if (!has_child and menu.data.entries[hovered.tag] != .submenu) return;
         menu.state.timer = context.timers().after(context.on(.settle), wait_ns) catch null;
         if (menu.state.timer == null) menu.settle(context);
+    }
+
+    /// The pointer moved over an entry, and leads again.
+    pub fn lead(menu: *Menu, context: *Context, index: u32) void {
+        if (!menu.state.keys_lead) return;
+        menu.state.keys_lead = false;
+        menu.point(context, .{ .tag = index, .is_over = true });
     }
 
     /// The pointer rested on an entry.
@@ -221,6 +262,8 @@ pub const Menu = struct {
         menu.stop_waiting(context);
         if (menu.state.child == null or menu.state.child_at != index) {
             menu.close_child(context);
+            var content = menu.data;
+            content.entries = submenu.entries;
             // Without room for it, it stays closed.
             menu.state.child = context.create(Menu, .{
                 .state = .{
@@ -230,11 +273,7 @@ pub const Menu = struct {
                     .back = context.on(.close_submenu),
                     .reached = context.on(.keep),
                 },
-                .data = .{
-                    .entries = submenu.entries,
-                    .width_min = menu.data.width_min,
-                    .theme = menu.data.theme,
-                },
+                .data = content.cut(),
             }) catch return;
             menu.state.child_at = index;
             context.notify();
@@ -262,7 +301,12 @@ pub const Menu = struct {
         assert(entries.len <= menu_entries_max);
         try builder.open(.{
             .key = key,
-            .style = .{ .padding = .all(4), .min_width = .{ .points = menu.data.width_min } },
+            .style = .{
+                .padding = .all(padding),
+                .min_width = .{ .points = menu.data.width_min },
+                .max_height = .{ .points = menu.data.height_max },
+            },
+            .scroll = if (menu.is_tall()) &.{ .thumb = theme.border } else null,
             .fill = theme.surface,
             .radius = theme.radius,
             .border_width = 1,
@@ -284,12 +328,12 @@ pub const Menu = struct {
         } else false;
         for (entries, 0..) |entry, index| {
             if (entry == .separator) {
-                const beside = theme.padding.left;
+                const side = theme.padding.left;
                 try builder.leaf(.{
                     .style = .{
                         .height = .{ .points = 1 },
                         .shrink = 0,
-                        .margin = .{ .left = beside, .top = 4, .right = beside, .bottom = 4 },
+                        .margin = .{ .left = side, .top = beside, .right = side, .bottom = beside },
                     },
                     .fill = theme.border,
                 });
@@ -313,6 +357,10 @@ pub const Menu = struct {
         const enabled = entry.is_enabled();
         const child = if (menu.state.child_at == index) menu.state.child else null;
         const is_lit = child != null or builder.has_focus(key_first + index);
+        const on_move = if (menu.state.keys_lead)
+            context.on_with(.lead, index).ignoring(core.Moved)
+        else
+            null;
         try builder.open(.{
             .key = key_first + index,
             .style = .{
@@ -329,6 +377,7 @@ pub const Menu = struct {
             .keys = if (enabled) &.{
                 .takes_focus = true,
                 .on_hover = context.on_hover(.point, index),
+                .on_move = on_move,
             } else null,
         });
         const style = theme.text_of(enabled);
@@ -360,16 +409,20 @@ pub const Menu = struct {
             .submenu => try sign(builder, style, arrow),
             .separator => unreachable,
         }
-        // It has no `on_click`: a press outside of every menu is told to who opened the first one.
-        if (child) |open| try builder.leaf(.{
-            .view = open.view(),
+        if (child) |open| try describe_child(builder, open);
+        builder.close();
+    }
+
+    /// It has no `on_click`: a press outside of every menu is told to who opened the first one.
+    fn describe_child(builder: *core.Builder, child: core.Entity(Menu)) !void {
+        try builder.leaf(.{
+            .view = child.view(),
             .floats = true,
             .style = .{
                 .position = .absolute,
                 .inset = .{ .left = .{ .percent = 100 }, .top = .{ .points = -4 } },
             },
         });
-        builder.close();
     }
 
     /// A small drawing as wide as it is tall. The points are parts of its side.
@@ -426,7 +479,7 @@ const Opened = struct {
         assert(content.entries.len > 0);
         const menu = context.create(Menu, .{
             .state = .{ .choose = choose, .done = done, .back = done },
-            .data = content,
+            .data = content.cut(),
         }) catch return null;
         context.notify();
         return .{ .menu = menu, .focus = context.focus() };
@@ -468,6 +521,8 @@ pub const MenuButton = struct {
         if (!button.state.is_enabled or button.state.opened != null) return;
         const choose = button.state.on_choose orelse return;
         const content = button.data.menu;
+        // As a `Select` without options.
+        if (content.entries.len == 0) return;
         const opened = Opened.open(context, content, choose, context.on(.close)) orelse return;
         button.state.opened = opened;
         focus_first(context, opened.menu, content.entries);
@@ -543,11 +598,11 @@ pub const ContextMenu = struct {
     state: struct {
         /// Gets the choice. For a function that takes an enum there is `by_number`.
         on_choose: ?core.HandlerOf(u32) = null,
-        /// Told when a press opens it, and not when a key does, so that the app first chooses
-        /// what was pressed.
+        /// Told right before a press opens it, and not when a key does, so that the app first
+        /// chooses what was pressed, which `x` and `y` say, and writes the entries that it has.
         on_open: ?core.Handler = null,
         opened: ?Opened = null,
-        /// Where it was opened, from the corner of what it is around.
+        /// Where it was pressed, from the corner of what it is around.
         x: f32 = 0,
         y: f32 = 0,
     } = .{},
@@ -570,9 +625,18 @@ pub const ContextMenu = struct {
 
     pub fn press(around: *ContextMenu, context: *Context, pressed: core.Pressed) void {
         assert(pressed.button == .right);
-        // Nothing is lit until the pointer comes over an entry, and the arrows work already.
-        if (!around.open(context, pressed.x_points(), pressed.y_points())) return;
+        if (around.state.opened != null or around.state.on_choose == null) return;
+        around.state.x = pressed.x_points();
+        around.state.y = pressed.y_points();
+        // What is told runs in order, so the app changes the entries before they are taken.
         if (around.state.on_open) |handler| context.tell(handler);
+        context.tell(context.on(.open_pressed));
+    }
+
+    /// Where it was pressed, once the app knows.
+    pub fn open_pressed(around: *ContextMenu, context: *Context) void {
+        // Nothing is lit until the pointer comes over an entry, and the arrows work already.
+        if (!around.open(context, around.state.x, around.state.y)) return;
         context.ask_focus_of(around.state.opened.?.menu, key);
     }
 
@@ -587,6 +651,7 @@ pub const ContextMenu = struct {
         if (around.state.opened != null) return false;
         const choose = around.state.on_choose orelse return false;
         const content = around.data.menu;
+        if (content.entries.len == 0) return false;
         around.state.opened = Opened.open(context, content, choose, context.on(.close));
         around.state.x = x;
         around.state.y = y;

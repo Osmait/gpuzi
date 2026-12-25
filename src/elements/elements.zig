@@ -14,6 +14,7 @@ pub const MenuEntry = @import("menus.zig").MenuEntry;
 pub const Tooltip = @import("menus.zig").Tooltip;
 pub const TooltipText = @import("menus.zig").TooltipText;
 pub const menu_shortcuts = @import("menus.zig").shortcuts;
+pub const menu_entries_max = @import("menus.zig").menu_entries_max;
 pub const ProgressBar = @import("controls.zig").ProgressBar;
 pub const RadioGroup = @import("controls.zig").RadioGroup;
 pub const Select = @import("controls.zig").Select;

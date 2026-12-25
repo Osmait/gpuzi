@@ -64,8 +64,21 @@ pub const AreaAction = enum {
     select_text_end,
     new_line,
     submit,
+    /// As many rows as are seen, but for one, so that whoever reads knows where they were.
+    page_up,
+    page_down,
+    select_page_up,
+    select_page_down,
 
     const all = std.enums.values(AreaAction);
+
+    /// Whether what is selected grows up to there.
+    fn extends(action: AreaAction) bool {
+        return switch (action) {
+            .select_up, .select_down, .select_page_up, .select_page_down => true,
+            else => false,
+        };
+    }
 };
 
 pub const shortcuts = core.shortcuts(TextAction, .{
@@ -106,6 +119,10 @@ pub const area_shortcuts = core.shortcuts(AreaAction, .{
     .{ "down", .down },
     .{ "shift+up", .select_up },
     .{ "shift+down", .select_down },
+    .{ "page_up", .page_up },
+    .{ "page_down", .page_down },
+    .{ "shift+page_up", .select_page_up },
+    .{ "shift+page_down", .select_page_down },
     .{ "ctrl+home", .text_start },
     .{ "ctrl+end", .text_end },
     .{ "ctrl+shift+home", .select_text_start },
@@ -416,17 +433,13 @@ fn Writable(comptime has_lines: bool) type {
                 .text_end => editor.move(.end, false),
                 .select_text_start => editor.move(.start, true),
                 .select_text_end => editor.move(.end, true),
-                // Where the rows are is known to the frame, which answers through `point`.
-                .up, .down, .select_up, .select_down => {
-                    const rows: i32 = if (action == .up or action == .select_up) -1 else 1;
-                    const extends = action == .select_up or action == .select_down;
-                    editor.history.close();
-                    return context.move_rows(key, .{
-                        .rows = rows,
-                        .extends = extends,
-                        .from = editor.cursor,
-                        .bytes = editor.bytes(),
-                    });
+                .up, .select_up => return field.move_rows(context, action, -1),
+                .down, .select_down => return field.move_rows(context, action, 1),
+                .page_up, .select_page_up => {
+                    return field.move_rows(context, action, -field.page_rows(context));
+                },
+                .page_down, .select_page_down => {
+                    return field.move_rows(context, action, field.page_rows(context));
                 },
                 // A full field stays as it is, as when a letter does not fit.
                 .new_line => return field.insert(context, "\n") catch {},
@@ -436,6 +449,31 @@ fn Writable(comptime has_lines: bool) type {
                 },
             }
             context.notify();
+        }
+
+        /// Where the rows are is known to the frame, which answers through `point`.
+        fn move_rows(field: *Self, context: *Context, action: AreaAction, rows: i32) void {
+            const editor = &field.data.editor;
+            editor.history.close();
+            context.move_rows(key, .{
+                .rows = rows,
+                .extends = action.extends(),
+                .from = editor.cursor,
+                .bytes = editor.bytes(),
+            });
+        }
+
+        /// One less than the box shows, and at least one.
+        fn page_rows(field: *const Self, context: *const Context) i32 {
+            const options = &field.data.options;
+            const row_height = options.text.size * options.text.line_height;
+            const size = context.size_of(box_key) orelse return 1;
+            const around = options.box.style.padding;
+            // More than any screen has.
+            const rows_max = 10_000;
+            const rows = (size[1] - around.top - around.bottom) / row_height;
+            if (!(rows > 2)) return 1;
+            return @intFromFloat(@min(rows, rows_max) - 1);
         }
 
         fn delete(field: *Self, context: *Context, motion: Motion) void {

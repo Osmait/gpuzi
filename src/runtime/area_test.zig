@@ -193,6 +193,31 @@ test "area: up and down keep the column, also many before a frame" {
     try expect_equal(0, case.editor().cursor);
 }
 
+test "area: page up and page down go by what is seen, and with shift they select" {
+    var case: Case = try .init();
+    defer case.deinit();
+    // Two bytes in each line, and three lines are seen.
+    try case.type_text("a\nb\nc\nd\ne\nf\ng\nh\ni\nj");
+    try case.run(&.{ text_start, key("page_down") });
+    try expect_equal(2 * 2, case.editor().cursor);
+    // Two in one turn, before the text is described again.
+    try case.run(&.{ key("page_down"), key("page_down") });
+    try expect_equal(6 * 2, case.editor().cursor);
+    try expect_equal(4 * 10, case.scrolled());
+    _ = try case.caret();
+    try case.run(&.{key("page_up")});
+    try expect_equal(4 * 2, case.editor().cursor);
+    try case.run(&.{key("shift+page_down")});
+    try expect_text("e\nf\n", case.editor().selected());
+    try case.run(&.{ key("shift+page_up"), key("shift+page_up") });
+    try expect_text("c\nd\n", case.editor().selected());
+    // Past the ends they stop there.
+    try case.run(&.{ key("page_up"), key("page_up"), key("page_up") });
+    try expect_equal(0, case.editor().cursor);
+    try case.run(&@as([6]platform.Input, @splat(key("page_down"))));
+    try expect_equal(19, case.editor().cursor);
+}
+
 test "area: rows that wrap scroll to show the caret, and the wheel may take it away" {
     var case: Case = try .init();
     defer case.deinit();

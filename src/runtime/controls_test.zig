@@ -330,7 +330,8 @@ test "controls: a slider moves by steps with keys, and follows the mouse while i
         .{ .button_pressed = .left },
         .{ .button_released = .left },
     });
-    try expect_equal(30, case.ui.store.read(slider).?.state.value);
+    // The middle of the knob goes from 9 to 91, so 31 is a bit more than a quarter of its way.
+    try expect_equal(25, case.ui.store.read(slider).?.state.value);
     try case.run(&.{
         .{ .pointer_entered = .{ .x = 31, .y = y } },
         .{ .button_pressed = .left },
@@ -339,6 +340,56 @@ test "controls: a slider moves by steps with keys, and follows the mouse while i
         .{ .pointer_moved = .{ .x = 10, .y = y } },
     });
     try expect_equal(100, case.ui.store.read(slider).?.state.value);
+}
+
+test "controls: taking the knob of a slider does not move it, and each edge is an end" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const slider = case.page_state().slider;
+    const y = 134 + 9;
+    try case.run(&.{.{ .pointer_entered = .{ .x = 110, .y = 150 } }});
+    // As wide as 82 steps of 1 and its knob of 18.
+    for ([_]f32{ 0, 10, 50, 82 }) |value| {
+        for ([_]f32{ 1, 9, 17 }) |inside| {
+            {
+                var lease = case.ui.store.lease(slider).?;
+                defer lease.release();
+                lease.value.state.max = 82;
+                lease.value.state.step = 0;
+                lease.value.state.value = value;
+                lease.context.notify();
+            }
+            const x = value + inside;
+            try case.click(x, y);
+            try expect_equal(value, case.ui.store.read(slider).?.state.value);
+            // From there it goes as far as the pointer.
+            const towards: f32 = if (value > 40) -20 else 20;
+            try case.run(&.{
+                .{ .pointer_entered = .{ .x = x, .y = y } },
+                .{ .button_pressed = .left },
+                .{ .pointer_moved = .{ .x = x + towards, .y = y } },
+                .{ .button_released = .left },
+            });
+            const moved = case.ui.store.read(slider).?.state.value;
+            try std.testing.expectApproxEqAbs(value + towards, moved, 0.01);
+            // To the edge, wherever it was taken from.
+            for ([_]f32{ 0, 100 }, [_]f32{ 0, 82 }) |edge, end| {
+                const now = case.ui.store.read(slider).?.state.value;
+                try case.run(&.{
+                    .{ .pointer_entered = .{ .x = now + inside, .y = y } },
+                    .{ .button_pressed = .left },
+                    .{ .pointer_moved = .{ .x = edge, .y = y } },
+                    .{ .button_released = .left },
+                });
+                try expect_equal(end, case.ui.store.read(slider).?.state.value);
+            }
+        }
+    }
+    // A press at an edge, far from the knob.
+    try case.click(0, y);
+    try expect_equal(0, case.ui.store.read(slider).?.state.value);
+    try case.click(99.99, y);
+    try expect_equal(82, case.ui.store.read(slider).?.state.value);
 }
 
 test "controls: a key that is held presses once, and goes on moving" {
@@ -472,6 +523,96 @@ test "controls: a select opens its list with the mouse, over the rest, and a cli
     try expect_equal(1, case.page_state().pressed);
 }
 
+const By = enum { call, field };
+
+/// The options of the select from now on, as an app says them or as it writes them by itself.
+fn give_options(case: *Case, options: []const []const u8, by: By) void {
+    var lease = case.ui.store.lease(case.page_state().select).?;
+    defer lease.release();
+    switch (by) {
+        .call => lease.value.set_options(&lease.context, options, 1),
+        .field => {
+            lease.value.data.options = options;
+            lease.context.notify();
+        },
+    }
+}
+
+test "controls: the options of an open select change, and a click is what its row says" {
+    var case: Case = try .init();
+    defer case.deinit();
+    try case.run(&.{.{ .pointer_entered = .{ .x = 110, .y = 250 } }});
+    // What was given first is gone, as when the app frees it.
+    var letters = "RedGreenBlue".*;
+    var names: [3][]const u8 = .{ letters[0..3], letters[3..8], letters[8..12] };
+    give_options(&case, &names, .call);
+    try expect_equal(1, select_state(&case).chosen);
+    // The last one is lit, and stays so wherever it goes.
+    try case.click(20, select_y);
+    try case.run(&.{key("end")});
+    const select = case.page_state().select;
+    give_options(&case, &.{ "Grey", "Red", "Green", "Blue", "White" }, .call);
+    @memset(&letters, 'x');
+    @memset(&names, "");
+    try expect_equal(3, select_state(&case).highlighted);
+    try case.run(&.{.{ .pointer_moved = .{ .x = 110, .y = 250 } }});
+    const popup = case.ui.frame_of(.main).floats_in_scene()[0].box;
+    try expect_equal(4 + 5 * 22 + 4, popup.height);
+    try case.click(20, option_y(2));
+    try expect_equal(2, select_state(&case).chosen);
+    try expect_equal(null, select_state(&case).list);
+    // Enter chooses what is lit.
+    try case.run(&.{ key("space"), key("up") });
+    give_options(&case, &.{ "Blue", "Red" }, .call);
+    try case.run(&.{key("enter")});
+    try expect_equal(1, select_state(&case).chosen);
+    // Without any there is nothing to choose.
+    try case.run(&.{key("space")});
+    give_options(&case, &.{}, .call);
+    try expect_equal(null, select_state(&case).list);
+    try expect_equal(0, case.ui.store.read(select).?.data.options.len);
+}
+
+test "controls: a click on a row of a select that nobody painted yet chooses nothing" {
+    for ([_]By{ .call, .field }) |by| {
+        const by_field = by == .field;
+        var case: Case = try .init();
+        defer case.deinit();
+        try case.run(&.{.{ .pointer_entered = .{ .x = 110, .y = 250 } }});
+        try case.click(20, select_y);
+        try case.run(&.{.{ .pointer_moved = .{ .x = 20, .y = option_y(1) } }});
+        // The list on the screen says "Green" there, and the click comes before another frame.
+        const view = case.ui.view();
+        const input = view.input.?;
+        const held: platform.InputState = .{
+            .focused = true,
+            .pointer = .{ .x = 20, .y = option_y(1) },
+        };
+        for ([_]platform.Input{
+            .{ .button_pressed = .left },
+            .{ .button_released = .left },
+        }) |each| {
+            const options = &.{ "Grey", "Red", "Green" };
+            if (each == .button_released) give_options(&case, options, by);
+            _ = input(view.context, .{ .time_ns = 0, .input = each, .state = &held });
+        }
+        // The one that was chosen before, whatever its name is now.
+        try expect_equal(@as(u32, if (by_field) 0 else 1), select_state(&case).chosen);
+        try expect_equal(0, case.page_state().changed);
+        // Who only writes the field finds it closed, also with a key.
+        try expect_equal(!by_field, select_state(&case).list != null);
+        if (!by_field) continue;
+        for ([_]platform.Input{ key("down"), key("enter") }) |press| {
+            try case.click(20, select_y);
+            give_options(&case, &.{ "Black", "Grey", "Red" }, .field);
+            try case.run(&.{press});
+            try expect_equal(null, select_state(&case).list);
+            try expect_equal(0, select_state(&case).chosen);
+            give_options(&case, &.{ "Grey", "Red" }, .field);
+        }
+    }
+}
+
 test "controls: a select with a thousand options scrolls, and stays as tall as twelve" {
     var case: Case = try .init();
     defer case.deinit();
@@ -499,6 +640,32 @@ test "controls: a select with a thousand options scrolls, and stays as tall as t
     try expect_equal(988 * 22, case.ui.frame_of(.main).tree.scrolls.find(id).?.down.offset);
     try case.run(&.{key("enter")});
     try expect_equal(999, select_state(&case).chosen);
+}
+
+test "controls: page up and page down go by what the list of a select shows" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const options: [200][]const u8 = @splat("Option");
+    give_options(&case, &options, .call);
+    {
+        var lease = case.ui.store.lease(case.page_state().select).?;
+        defer lease.release();
+        lease.value.state.chosen = 0;
+    }
+    const tab = key("tab");
+    const down = key("page_down");
+    const up = key("page_up");
+    try case.run(&.{ tab, tab, tab, tab, tab, tab, down });
+    try expect_equal(11, select_state(&case).chosen);
+    try case.run(&.{ down, up, up, up });
+    try expect_equal(0, select_state(&case).chosen);
+    // Open, it is only what is lit.
+    try case.run(&.{ key("enter"), down, down });
+    try expect_equal(22, select_state(&case).highlighted);
+    try case.run(&.{ up, key("enter") });
+    try expect_equal(11, select_state(&case).chosen);
+    try case.run(&.{ key("end"), down, up });
+    try expect_equal(188, select_state(&case).chosen);
 }
 
 test "controls: with popups, the list of a select is drawn in one and not in the window" {
@@ -591,6 +758,42 @@ test "controls: space and enter keep what a group has chosen" {
     try std.testing.expect(chosen > 0);
     try case.run(&.{ key("space"), key("enter") });
     try expect_equal(chosen, case.ui.store.read(group).?.state.chosen);
+}
+
+/// The key moves the choice from nothing, with a group and with a closed or open select.
+fn chosen_from_nothing(press: platform.Input, control: enum { group, select, open }) !u32 {
+    var case: Case = try .init();
+    defer case.deinit();
+    const page = case.page_state();
+    inline for (.{ page.radio, page.select }) |entity| {
+        var lease = case.ui.store.lease(entity).?;
+        defer lease.release();
+        lease.value.state.chosen = @TypeOf(entity).Target.none;
+        lease.context.notify();
+    }
+    const tab = key("tab");
+    try case.run(&.{ tab, tab, tab, tab });
+    if (control != .group) try case.run(&.{ tab, tab });
+    if (control != .open) {
+        try case.run(&.{press});
+    } else try case.run(&.{ key("enter"), press, key("enter") });
+    // The other one is as it was.
+    const now = .{ case.ui.store.read(page.radio).?, case.ui.store.read(page.select).? };
+    const other = if (control == .group) now[1].state.chosen else now[0].state.chosen;
+    try expect_equal(elements.Select.none, other);
+    try expect_equal(1, case.page_state().changed);
+    return if (control == .group) now[0].state.chosen else now[1].state.chosen;
+}
+
+test "controls: with nothing chosen, the arrows start at an end" {
+    try expect_equal(elements.RadioGroup.none, elements.Select.none);
+    try expect_equal(0, try chosen_from_nothing(key("down"), .group));
+    try expect_equal(2, try chosen_from_nothing(key("up"), .group));
+    try expect_equal(0, try chosen_from_nothing(key("down"), .select));
+    try expect_equal(2, try chosen_from_nothing(key("up"), .select));
+    // The list opens with the first one lit.
+    try expect_equal(0, try chosen_from_nothing(key("up"), .open));
+    try expect_equal(1, try chosen_from_nothing(key("down"), .open));
 }
 
 /// A box that takes the focus, shows nothing and has a button inside, and far below it another
