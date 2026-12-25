@@ -59,6 +59,8 @@ pub fn Transition(comptime T: type) type {
 
         /// While it moves, whoever shows it asks for the next frame.
         pub fn is_moving(transition: Self, now_ns: u64) bool {
+            // It was sent to where it already was.
+            if (std.meta.eql(transition.from, transition.to)) return false;
             return transition.part(now_ns) < 1;
         }
 
@@ -120,6 +122,16 @@ test "transition: a change halfway goes on from where it was" {
     try std.testing.expectEqual([2]f32{ 50, 20 }, place.value(50 * ms));
     try std.testing.expectEqual([2]f32{ 25, 10 }, place.value(100 * ms));
     try std.testing.expectEqual([2]f32{ 0, 0 }, place.value(150 * ms));
+}
+
+test "transition: sent to where it is, it does not move" {
+    var place: Transition([2]f32) = .at_rest(.{ 7, 40.1 });
+    place.go(.{ 7, 40.1 }, 10 * ms, 100 * ms);
+    try std.testing.expect(!place.is_moving(10 * ms));
+    try std.testing.expect(!place.is_moving(50 * ms));
+    try std.testing.expectEqual([2]f32{ 7, 40.1 }, place.value(50 * ms));
+    place.go(.{ 7, 41 }, 60 * ms, 100 * ms);
+    try std.testing.expect(place.is_moving(60 * ms));
 }
 
 test "transition: colors mix channel by channel, and no time is no transition" {
