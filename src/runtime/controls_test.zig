@@ -703,18 +703,54 @@ test "controls: a slider without a length is drawn, and nothing moves it" {
     var case: Case = try .init();
     defer case.deinit();
     const slider = case.page_state().slider;
-    {
-        var lease = case.ui.store.lease(slider).?;
-        defer lease.release();
-        lease.value.state.value = 0;
-        lease.value.state.max = 0;
-    }
     // Down to the slider, which is after four others.
     for (0..5) |_| try case.run(&.{key("tab")});
-    try case.run(&.{ key("right"), key("page_up"), key("end"), key("home") });
     try expect_equal(slider.handle, case.ui.frame_of(.main).focus.current.?.view);
-    try expect_equal(0, case.ui.store.read(slider).?.state.value);
-    try std.testing.expect(case.ui.frame_of(.main).scene.items().len > 0);
+    // The same ends, and the ones of a video whose length is not known.
+    const nan = std.math.nan(f32);
+    const infinity = std.math.inf(f32);
+    const ends = [_][2]f32{
+        .{ 0, 0 },
+        .{ 0, nan },
+        .{ nan, 1 },
+        .{ nan, nan },
+        .{ 0, infinity },
+        .{ -infinity, 1 },
+        .{ -std.math.floatMax(f32), std.math.floatMax(f32) },
+    };
+    for (ends) |each| {
+        {
+            var lease = case.ui.store.lease(slider).?;
+            defer lease.release();
+            lease.value.state.value = 0;
+            lease.value.state.min = each[0];
+            lease.value.state.max = each[1];
+            lease.context.notify();
+        }
+        try case.run(&.{ key("right"), key("page_up"), key("end"), key("home") });
+        try expect_equal(0, case.ui.store.read(slider).?.state.value);
+        // Refused, it would stay without a frame.
+        try expect_equal(null, case.ui.frame_of(.main).refusal);
+    }
+}
+
+test "controls: a step that is no number is as if there were none" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const slider = case.page_state().slider;
+    for (0..5) |_| try case.run(&.{key("tab")});
+    const nan = std.math.nan(f32);
+    for ([_]f32{ nan, -1, std.math.inf(f32), std.math.floatMin(f32) }) |step| {
+        {
+            var lease = case.ui.store.lease(slider).?;
+            defer lease.release();
+            lease.value.state = .{ .value = 50, .max = 100, .step = step };
+            lease.context.notify();
+        }
+        // A hundredth of the way.
+        try case.run(&.{key("right")});
+        try expect_equal(51, case.ui.store.read(slider).?.state.value);
+    }
 }
 
 test "controls: a slider whose first value is out of its ends starts at the closest one" {
@@ -794,6 +830,35 @@ test "controls: with nothing chosen, the arrows start at an end" {
     // The list opens with the first one lit.
     try expect_equal(0, try chosen_from_nothing(key("up"), .open));
     try expect_equal(1, try chosen_from_nothing(key("down"), .open));
+}
+
+test "controls: without options there is nothing to choose, whoever asks for it" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const page = case.page_state();
+    inline for (.{ page.radio, page.select }) |entity| {
+        const before = case.ui.store.read(entity).?.state.chosen;
+        {
+            var lease = case.ui.store.lease(entity).?;
+            defer lease.release();
+            lease.value.data.options = &.{};
+            lease.value.choose(&lease.context, 0);
+            for (std.enums.values(elements.ControlAction)) |action| {
+                lease.value.act(&lease.context, action);
+            }
+            lease.context.notify();
+        }
+        try case.run(&.{ key("tab"), key("down"), key("up"), key("home"), key("end") });
+        try expect_equal(before, case.ui.store.read(entity).?.state.chosen);
+    }
+    // Its keys, once it has the focus.
+    for (0..6) |_| {
+        const focus = case.ui.frame_of(.main).focus.current;
+        if (focus != null and std.meta.eql(focus.?.view, page.select.handle)) break;
+        try case.run(&.{key("tab")});
+    } else return error.SelectWithoutFocus;
+    try case.run(&.{ key("down"), key("enter"), key("enter"), key("escape") });
+    try expect_equal(page.changed, case.page_state().changed);
 }
 
 /// A box that takes the focus, shows nothing and has a button inside, and far below it another

@@ -5,9 +5,7 @@ const std = @import("std");
 const core = @import("core");
 const elements = @import("elements");
 const platform = @import("platform");
-const gpu = @import("gpu");
 const files = @import("test_fonts");
-const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
 const key = @import("field_test.zig").key;
@@ -106,7 +104,7 @@ const Case = struct {
                 .of(elements.Button, 1),
                 .of(elements.MenuButton, 1),
                 .of(elements.ContextMenu, 1),
-                .of(elements.Menu, 2),
+                .of(elements.Menu, core.floats_max + 2),
                 .of(elements.Tooltip, 1),
                 .of(elements.TooltipText, 1),
             },
@@ -418,6 +416,31 @@ test "menus: a submenu without entries opens, and its arrows do nothing" {
     try case.expect(2, .none, 0);
     try case.run(&.{ key("down"), key("up"), key("home"), key("end"), key("enter") }, 0);
     try case.run(&.{ key("escape"), key("escape") }, 0);
+    try case.expect(0, .none, 0);
+}
+
+test "menus: a submenu deeper than the popups of a window stays closed" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const nested = comptime made: {
+        var inner: []const elements.MenuEntry = &.{.{ .item = .{ .label = "End", .choice = 9 } }};
+        for (0..core.floats_max + 2) |_| {
+            const outer = inner;
+            inner = &.{.{ .submenu = .{ .label = "More", .entries = outer } }};
+        }
+        break :made inner;
+    };
+    {
+        var lease = case.ui.store.lease(case.ui.store.read(case.page).?.state.file).?;
+        defer lease.release();
+        lease.value.data.menu.entries = nested;
+    }
+    try case.run(&.{ key("tab"), key("enter") }, 0);
+    for (0..core.floats_max + 2) |_| try case.run(&.{key("right")}, 0);
+    try case.expect(core.floats_max, .none, 0);
+    try case.run(&.{key("enter")}, 0);
+    try case.expect(core.floats_max, .none, 0);
+    for (0..core.floats_max) |_| try case.run(&.{key("escape")}, 0);
     try case.expect(0, .none, 0);
 }
 

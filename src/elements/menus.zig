@@ -262,8 +262,8 @@ pub const Menu = struct {
     fn open_child(menu: *Menu, context: *Context, index: u32, takes_focus: bool) void {
         const submenu = menu.data.entries[index].submenu;
         assert(submenu.is_enabled);
-        // More menus inside each other than the popups that a window has.
-        assert(menu.state.depth + 1 < core.floats_max);
+        // A window has no popup for more menus inside each other, so this one stays closed.
+        if (menu.state.depth + 1 >= core.floats_max) return;
         menu.stop_waiting(context);
         if (menu.child_of(index) == null) {
             menu.close_child(context);
@@ -480,14 +480,14 @@ const Opened = struct {
     menu: core.Entity(Menu),
     focus: ?core.ElementId,
 
-    /// Null without room for it. `done` is what closes it.
+    /// Null without room for it, or when there is nothing in it. `done` is what closes it.
     fn open(
         context: anytype,
         content: MenuContent,
         choose: core.HandlerOf(u32),
         done: core.Handler,
     ) ?Opened {
-        assert(content.entries.len > 0);
+        if (content.entries.len == 0) return null;
         const menu = context.create(Menu, .{
             .state = .{ .choose = choose, .done = done, .back = done },
             .data = content.cut(),

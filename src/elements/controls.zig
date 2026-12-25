@@ -12,7 +12,6 @@ const layout = @import("layout");
 const scene = @import("scene");
 const stdx = @import("stdx");
 const Line = @import("line.zig").Line;
-const assert = stdx.assert;
 
 pub const ControlAction = enum {
     previous,
@@ -246,7 +245,7 @@ pub const RadioGroup = struct {
         is_enabled: bool = true,
     } = .{},
     data: struct {
-        /// They have to stay. At least one.
+        /// They have to stay. Without any there is nothing to choose.
         options: []const []const u8,
         theme: Theme = .{},
     },
@@ -257,8 +256,7 @@ pub const RadioGroup = struct {
     }
 
     pub fn choose(group: *RadioGroup, context: *Context, index: u32) void {
-        assert(group.data.options.len > 0);
-        if (!group.state.is_enabled) return;
+        if (!group.state.is_enabled or group.data.options.len == 0) return;
         const chosen = @min(index, group.data.options.len - 1);
         if (chosen == group.state.chosen) return;
         group.state.chosen = @intCast(chosen);
@@ -267,7 +265,7 @@ pub const RadioGroup = struct {
     }
 
     pub fn act(group: *RadioGroup, context: *Context, action: ControlAction) void {
-        const last: u32 = @intCast(group.data.options.len - 1);
+        const last: u32 = @intCast(group.data.options.len -| 1);
         const chosen = group.state.chosen;
         group.choose(context, switch (action) {
             .previous => if (chosen == 0 or chosen > last) last else chosen - 1,
@@ -458,9 +456,8 @@ pub const Select = struct {
     }
 
     pub fn choose(select: *Select, context: *Context, index: u32) void {
-        assert(select.data.options.len > 0);
         select.close(context);
-        if (!select.state.is_enabled) return;
+        if (!select.state.is_enabled or select.data.options.len == 0) return;
         const chosen: u32 = @intCast(@min(index, select.data.options.len - 1));
         if (chosen == select.state.chosen) return;
         select.state.chosen = chosen;
@@ -738,10 +735,18 @@ pub const Slider = struct {
         slider.* = undefined;
     }
 
+    /// From one end to the other. Null when there is nowhere to go, as in a video that is still
+    /// loading: its ends are the same one, or are not numbers yet.
+    fn length(slider: *const Slider) ?f32 {
+        const state = &slider.state;
+        const way = state.max - state.min;
+        return if (std.math.isFinite(way) and way > 0) way else null;
+    }
+
     /// What is shown. The app may say a first value that is not between the ends, or none.
     fn shown(slider: *const Slider) f32 {
         const state = &slider.state;
-        if (state.min >= state.max) return state.value;
+        if (slider.length() == null) return if (std.math.isFinite(state.value)) state.value else 0;
         if (!std.math.isFinite(state.value)) return state.min;
         return std.math.clamp(state.value, state.min, state.max);
     }
@@ -749,12 +754,10 @@ pub const Slider = struct {
     /// Kept between the ends and on a step.
     fn put(slider: *Slider, context: *Context, wanted: f32) void {
         const state = &slider.state;
-        // Without a length there is nowhere to go, as in a video that is still loading.
-        if (state.min >= state.max) return;
-        assert(state.step >= 0);
+        if (slider.length() == null) return;
         if (!state.is_enabled or !std.math.isFinite(wanted)) return;
         var value = std.math.clamp(wanted, state.min, state.max);
-        if (state.step > 0) {
+        if (slider.has_steps()) {
             const steps = @round((value - state.min) / state.step);
             value = @min(state.max, state.min + steps * state.step);
         }
@@ -764,6 +767,13 @@ pub const Slider = struct {
         if (state.on_change) |handler| context.tell(handler.with(value));
     }
 
+    /// One that is no number, or so small that nobody could count them, is as if there were none.
+    fn has_steps(slider: *const Slider) bool {
+        const way = slider.length() orelse return false;
+        const step = slider.state.step;
+        return step > 0 and std.math.isFinite(step) and std.math.isFinite(way / step);
+    }
+
     /// For who does it by voice.
     pub fn set(slider: *Slider, context: *Context, value: f32) void {
         slider.put(context, value);
@@ -771,7 +781,8 @@ pub const Slider = struct {
 
     pub fn act(slider: *Slider, context: *Context, action: ControlAction) void {
         const state = slider.state;
-        const step = if (state.step > 0) state.step else (state.max - state.min) / 100;
+        const way = slider.length() orelse return;
+        const step = if (slider.has_steps()) state.step else way / 100;
         const value = slider.shown();
         slider.put(context, switch (action) {
             .previous => value - step,
@@ -806,8 +817,8 @@ pub const Slider = struct {
 
     /// How much of the way there is up to what is shown, from 0 to 1.
     fn done(slider: *const Slider) f32 {
-        const length = slider.state.max - slider.state.min;
-        return if (length > 0) (slider.shown() - slider.state.min) / length else 0;
+        const way = slider.length() orelse return 0;
+        return (slider.shown() - slider.state.min) / way;
     }
 
     pub fn describe(slider: *const Slider, context: *const Context, builder: *core.Builder) !void {
@@ -817,6 +828,7 @@ pub const Slider = struct {
         const knob = theme.mark;
         const value = slider.shown();
         const part = slider.done();
+        const has_length = slider.length() != null;
         try builder.open(.{
             .key = key,
             .style = .{ .width = .{ .points = width }, .height = .{ .points = knob } },
@@ -833,9 +845,9 @@ pub const Slider = struct {
             .states = .{ .is_disabled = !state.is_enabled },
             .value = .{
                 .now = value,
-                .min = state.min,
-                .max = state.max,
-                .step = state.step,
+                .min = if (has_length) state.min else value,
+                .max = if (has_length) state.max else value,
+                .step = if (slider.has_steps()) state.step else 0,
                 .on_set = if (state.is_enabled) context.on(.set) else null,
             },
             .orientation = .horizontal,

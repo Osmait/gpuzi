@@ -4,11 +4,10 @@
 const std = @import("std");
 const core = @import("core");
 const scene = @import("scene");
-const stdx = @import("stdx");
-const assert = stdx.assert;
 
 pub const Line = struct {
-    /// In units, from the top left corner of the element that is open. At least two.
+    /// In units, from the top left corner of the element that is open. With less than two there is
+    /// nothing to draw, as in a chart that has only started.
     points: []const [2]f32,
     width: f32 = 1.5,
     color: scene.Color,
@@ -16,8 +15,9 @@ pub const Line = struct {
     /// Inside the element that is open, which the pieces do not make larger: one element for
     /// each piece.
     pub fn add(line: Line, builder: *core.Builder) error{DescriptionFull}!void {
-        assert(line.points.len >= 2);
-        assert(line.width > 0);
+        if (line.points.len < 2 or line.width == 0) return;
+        // Said as it is, so that the frame is refused for it as for any other wrong number.
+        if (!(line.width > 0)) return builder.leaf(.{ .border_width = line.width });
         for (line.points[0 .. line.points.len - 1], line.points[1..]) |from, to| {
             const piece = scene.segment(from, to, line.width, line.color);
             try builder.leaf(.{
@@ -57,4 +57,24 @@ test "line: one turned piece with round ends between each two points" {
     const second = described[2].element;
     try std.testing.expectEqual(0, second.turn);
     try std.testing.expectEqual(39, second.style.unpack().inset.top.points);
+}
+
+test "line: one that has nothing to join draws nothing, and a wrong width refuses the frame" {
+    var builder: core.Builder = try .init(std.testing.allocator, .{ .elements = 8 });
+    defer builder.deinit(std.testing.allocator);
+    const white: scene.Color = .{ .red = 255, .green = 255, .blue = 255 };
+    const points = [_][2]f32{ .{ 0, 0 }, .{ 30, 40 } };
+    try builder.open(.{});
+    for (0..points.len) |count| {
+        try (Line{ .points = points[0..count], .color = white }).add(&builder);
+    }
+    try (Line{ .points = &points, .width = 0, .color = white }).add(&builder);
+    try std.testing.expectEqual(1, builder.count);
+    for ([_]f32{ std.math.nan(f32), -1, -std.math.inf(f32) }, 2..) |width, count| {
+        try (Line{ .points = &points, .width = width, .color = white }).add(&builder);
+        try std.testing.expectEqual(count, builder.count);
+        const told = builder.described[count - 1].element.border_width;
+        try std.testing.expect(!(told >= 0));
+    }
+    builder.close();
 }
