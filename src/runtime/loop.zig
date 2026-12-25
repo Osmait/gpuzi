@@ -281,15 +281,10 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             backdrop: stdx.Backdrop = .solid,
             /// The last one taken from the queue, which the window may already have changed again.
             geometry: platform.Geometry,
-            /// From showing a frame until the compositor takes it.
-            frame_pending: bool = false,
-            /// The compositor also answers for a frame that was lost, and that is not news.
-            pending_is_lost: bool = false,
+            pending: Pending = .none,
             /// The compositor closed a popup by itself. Until nothing floats, floats stay in the
             /// window, instead of opening and closing again at each change (ADR 0038).
             popups_refused: bool = false,
-            /// The pending one took the place of another, so it stays until it is shown (ADR 0032).
-            pending_replaced: bool = false,
             /// A key or a button changed something that no frame shows yet.
             owes_answer: bool = false,
             needs_frame: bool = true,
@@ -301,6 +296,16 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             is_overfull: bool = false,
             /// What the view asked for when all of it fitted.
             last_wish: Wish = .rest,
+
+            /// The frame on its way, from showing it until the compositor takes it.
+            const Pending = enum {
+                none,
+                shown,
+                /// It took the place of another, so it stays until it is shown (ADR 0032).
+                replacing,
+                /// The compositor also answers for a frame that was lost, and that is not news.
+                lost,
+            };
 
             fn ask_now(part: *@This()) void {
                 part.needs_frame = true;
@@ -451,7 +456,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         }
 
         fn turn_window(loop: *Self, view: View, window: WindowIndex, part: *Part) !Shown {
-            if (part.frame_pending and !loop.may_replace(part)) return .nothing;
+            if (part.pending != .none and !loop.may_replace(part)) return .nothing;
             const waits = loop.due_ns(window, part) != null;
             if (part.needs_frame and !waits) return loop.draw(view, window, part);
             // Nobody else would notice that the last frame of a still window never got there.
@@ -479,10 +484,10 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         /// not have it is already waiting for that refresh. Once for each refresh, so that no
         /// input makes the app draw more than twice what the screen shows.
         fn may_replace(loop: *const Self, part: *const Part) bool {
-            assert(part.frame_pending);
-            if (!part.owes_answer or part.pending_replaced) return false;
+            assert(part.pending != .none);
+            if (!part.owes_answer or part.pending != .shown) return false;
             // What is left in the queue may say that the screen took the pending one.
-            if (part.pending_is_lost or loop.queue.count > 0) return false;
+            if (loop.queue.count > 0) return false;
             return part.target.can_replace();
         }
 
@@ -490,7 +495,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             var deadline = if (view.timers) |timers| timers.deadline(view.context) else null;
             for (&loop.parts, 0..) |*slot, index| {
                 const part = &(slot.* orelse continue);
-                if (part.frame_pending) continue;
+                if (part.pending != .none) continue;
                 const due = loop.due_ns(.of(index), part) orelse continue;
                 deadline = @min(deadline orelse due, due);
             }
@@ -507,7 +512,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             var result: ?u31 = null;
             for (&loop.parts, 0..) |*slot, index| {
                 const part = &(slot.* orelse continue);
-                if (part.frame_pending) continue;
+                if (part.pending != .none) continue;
                 const is_due = part.needs_frame and loop.due_ns(.of(index), part) == null;
                 if (is_due or part.target.is_rendering()) result = fence_interval_ms;
             }
@@ -526,11 +531,11 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 .frame_taken => {
                     const part = loop.part_of(window) orelse return;
                     // Nobody asked, so it is not about a frame of ours.
-                    if (!part.frame_pending) return;
-                    part.frame_pending = false;
-                    part.pending_replaced = false;
+                    const taken = part.pending;
+                    if (taken == .none) return;
+                    part.pending = .none;
                     part.target.taken();
-                    if (!part.pending_is_lost) _ = loop.tell(view, window, .taken);
+                    if (taken != .lost) _ = loop.tell(view, window, .taken);
                 },
                 .close_requested => {
                     if (loop.part_of(window) == null) return;
@@ -641,8 +646,8 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
         fn draw(loop: *Self, view: View, window: WindowIndex, part: *Part) !Shown {
             var started = try part.target.start() orelse return .nothing;
             const begin_ns = loop.clock();
-            part.pending_replaced = part.frame_pending;
-            if (part.frame_pending) {
+            if (part.pending != .none) {
+                part.pending = .replacing;
                 if (!loop.give_up_pending(view, window, part)) return .nothing;
             }
             part.owes_answer = false;
@@ -660,15 +665,17 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             const drawn = part.target.frame_size();
             const size: platform.Size = .{ .width = drawn.width, .height = drawn.height };
             try loop.window.prepare_commit(window, size);
-            part.frame_pending = true;
+            if (part.pending == .none) part.pending = .shown;
             const items = part.content.items();
             var floats: [platform.popups_max]Float = undefined;
             const float_count = try loop.place_floats(view, window, part, &floats);
             const in_window = if (float_count > 0) floats[0].first else items.len;
             const background = part.background_shown();
             const shown = try part.target.finish(started, background, items[0..in_window]);
-            part.pending_is_lost = !shown;
-            if (!shown) loop.window.commit(window);
+            if (!shown) {
+                part.pending = .lost;
+                loop.window.commit(window);
+            }
             if (comptime @hasDecl(Window, "place_native_views")) if (view.native_views) |ask| {
                 loop.window.place_native_views(window, &ask(view.context, window));
             };
@@ -1257,7 +1264,7 @@ test "loop: a window that closes when it hears of its last frame is not drawn" {
     const view: View = .{ .context = &hasty, .draw = &Hasty.draw, .outcome = &Hasty.hear };
     const part = &loop.parts[1].?;
     try std.testing.expectEqual(.shown, try loop.draw(view, .of(1), part));
-    try std.testing.expect(part.frame_pending);
+    try std.testing.expectEqual(.shown, part.pending);
     // Its last frame still waits, and a newer one would take its place.
     try std.testing.expectEqual(.nothing, try loop.draw(view, .of(1), part));
     try std.testing.expect(!loop.is_open(.of(1)));
