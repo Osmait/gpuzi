@@ -210,6 +210,14 @@ test "menus: a menu is used with the keyboard alone, and with the mouse alone" {
     try case.expect(1, .none, 0);
     try case.run(&.{key("right")}, 0);
     try case.expect(2, .none, 0);
+    // Each one has what is in it, and the button has neither.
+    const reading = case.ui.read(.main) orelse return error.NotRead;
+    for (case.ui.frame_of(.main).floats_in_scene(), 0..) |float, index| {
+        const box = float.box;
+        const thing = reading.thing_at(box.x + box.width / 2, box.y + 10).?;
+        try expect_equal(@as(?u32, @intCast(index)), reading.float_of(thing));
+    }
+    try expect_equal(null, reading.float_of(reading.thing_at(5, 5).?));
     try case.run(&.{ key("down"), key("enter") }, 0);
     try case.expect(0, .paste, 1);
     try case.expect_focus(page.file);

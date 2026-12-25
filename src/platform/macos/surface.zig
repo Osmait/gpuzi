@@ -877,6 +877,7 @@ fn corner_cursor(position: usize) Id {
 }
 
 const on_event = "v@:@";
+const rect_type = "{CGRect={CGPoint=dd}{CGSize=dd}}";
 
 /// What the view of a window and the one of a popup hear.
 const of_pointer = [_]objc.Added{
@@ -911,8 +912,38 @@ fn popup_view_class() objc.Class {
     return objc.define("GpuziPopupView", "NSView", &(of_pointer ++ [_]objc.Added{
         // Its window never has the focus, and a press in it counts all the same.
         .{ .name = "acceptsFirstMouse:", .types = "B@:@", .function = @ptrCast(&says_yes_to) },
+        .{
+            .name = "accessibilityHitTest:",
+            .types = "@@:{CGPoint=dd}",
+            .function = @ptrCast(&heard_over),
+        },
     }));
 }
+
+/// What a screen reader asks the view of a window, and what `voice_over.zig` does.
+const of_reader = [_]objc.Added{
+    .{ .name = "accessibilityChildren", .types = "@@:", .function = @ptrCast(&heard_inside) },
+    .{
+        .name = "accessibilityFocusedUIElement",
+        .types = "@@:",
+        .function = @ptrCast(&heard_focus),
+    },
+    .{
+        .name = "accessibilityHitTest:",
+        .types = "@@:{CGPoint=dd}",
+        .function = @ptrCast(&heard_at),
+    },
+    .{
+        .name = "gpuziOnScreen:inPopup:",
+        .types = rect_type ++ "@:" ++ rect_type ++ "q",
+        .function = @ptrCast(&seen_at),
+    },
+    .{
+        .name = "gpuziInWindow:ofPopup:",
+        .types = "{CGPoint=dd}@:{CGPoint=dd}q",
+        .function = @ptrCast(&place_of),
+    },
+};
 
 /// The view, which is also who hears about the window.
 fn view_class() objc.Class {
@@ -921,17 +952,6 @@ fn view_class() objc.Class {
         .{ .name = "keyDown:", .types = on_event, .function = @ptrCast(&on_key_down) },
         .{ .name = "keyUp:", .types = on_event, .function = @ptrCast(&on_key_up) },
         .{ .name = "flagsChanged:", .types = on_event, .function = @ptrCast(&on_flags) },
-        .{ .name = "accessibilityChildren", .types = "@@:", .function = @ptrCast(&heard_inside) },
-        .{
-            .name = "accessibilityFocusedUIElement",
-            .types = "@@:",
-            .function = @ptrCast(&heard_focus),
-        },
-        .{
-            .name = "accessibilityHitTest:",
-            .types = "@@:{CGPoint=dd}",
-            .function = @ptrCast(&heard_at),
-        },
         .{ .name = "gpuziPreview:", .types = on_event, .function = @ptrCast(&on_preview) },
         .{
             .name = "acceptsPreviewPanelControl:",
@@ -976,7 +996,7 @@ fn view_class() objc.Class {
         .{ .name = "windowDidBecomeKey:", .types = on_event, .function = @ptrCast(&on_focus) },
         .{ .name = "windowDidResignKey:", .types = on_event, .function = @ptrCast(&on_blur) },
     };
-    const all = of_pointer ++ own ++ input_method.MethodsOf(method_of).list;
+    const all = of_pointer ++ of_reader ++ own ++ input_method.MethodsOf(method_of).list;
     const made = objc.define("GpuziView", "NSView", &all);
     // Without it there is no input method for the view.
     objc.conform(made, "NSTextInputClient");
@@ -1024,6 +1044,39 @@ fn heard_at(view: Id, _: Selector, place: objc.Point) callconv(.c) Id {
     const nobody: Id = null;
     const inside = send(objc.Point, view, "convertPoint:fromView:", .{ in_window, nobody });
     return hearing.at(hearing.context, surface.index, view, inside);
+}
+
+/// The same over a popup, which shows a part of the window that may be somewhere else.
+fn heard_over(view: Id, _: Selector, place: objc.Point) callconv(.c) Id {
+    const surface = surface_of(view) orelse return null;
+    const hearing = surface.owner.hearing orelse return null;
+    const inside = surface.point_from(place);
+    const point: objc.Point = .{ .x = inside.x, .y = inside.y };
+    return hearing.at(hearing.context, surface.index, surface.view, point);
+}
+
+/// For `voice_over.zig`, which knows what is in the window and not where that is seen. What does
+/// not float is in the popup -1, and what has no popup is painted in the window.
+fn seen_at(view: Id, _: Selector, place: objc.Rect, popup: isize) callconv(.c) objc.Rect {
+    if (surface_of(view)) |surface| if (std.math.cast(usize, popup)) |index| {
+        if (surface.popups.on_screen(index, place)) |found| return found;
+    };
+    const nobody: Id = null;
+    const placed = send(objc.Rect, view, "convertRect:toView:", .{ place, nobody });
+    return send(objc.Rect, send(Id, view, "window", .{}), "convertRectToScreen:", .{placed});
+}
+
+/// The way back, for a point of the screens.
+fn place_of(view: Id, _: Selector, place: objc.Point, popup: isize) callconv(.c) objc.Point {
+    if (surface_of(view)) |surface| if (std.math.cast(u8, popup)) |index| {
+        if (index < surface.popups.slots.len) if (surface.popups.point_in(index, place)) |found| {
+            return .{ .x = found.x, .y = found.y };
+        };
+    };
+    const window = send(Id, view, "window", .{});
+    const nobody: Id = null;
+    const placed = send(objc.Point, window, "convertPointFromScreen:", .{place});
+    return send(objc.Point, view, "convertPoint:fromView:", .{ placed, nobody });
 }
 
 /// From `MacDesktop`, which knows the window and not who has it.

@@ -356,6 +356,20 @@ pub const Reading = struct {
         return false;
     }
 
+    /// Which of the views that float has it, as `Frame.floats_in_scene` counts them, and the inner
+    /// one when one floats out of another. Null for what is in the window itself.
+    pub fn float_of(reading: *const Reading, named: Thing) ?u32 {
+        const frame = reading.frame;
+        const parents = frame.tree.nodes.items(.parent);
+        var above = named.node;
+        while (above != none) : (above = parents[above]) {
+            for (frame.floats[0..frame.float_count], 0..) |slot, index| {
+                if (frame.tree.views[slot].mount == above) return @intCast(index);
+            }
+        }
+        return null;
+    }
+
     /// The last one that says to be this, among what is seen.
     pub fn last_of(reading: *const Reading, role: Role) ?Thing {
         var found: ?u32 = null;

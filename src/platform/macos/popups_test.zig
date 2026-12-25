@@ -137,6 +137,8 @@ test "mac popups: a window of its own that leaves the first one and never takes 
         try expect_equal(parent, send(Id, popup, "parentWindow", .{}));
         try expect(!is(popup, "canBecomeKeyWindow") and !is(popup, "canBecomeMainWindow"));
         try expect(is(popup, "isExcludedFromWindowsMenu") and !is(popup, "isOpaque"));
+        // A reader finds what is in it in the window that it belongs to.
+        try expect(!is(popup, "isAccessibilityElement"));
         const layer = send(Id, send(Id, popup, "contentView", .{}), "layer", .{});
         const ready = case.window.popup_state(.main, @intCast(index)).ready;
         try expect_equal(@as(*anyopaque, @ptrCast(layer.?)), ready);

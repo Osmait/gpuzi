@@ -331,12 +331,20 @@ const Of = struct {
             .size = .{ .width = box.width, .height = box.height },
         };
         const from = of.view();
-        const window = send(Id, from, "window", .{});
-        // Nobody sees a window without one, and then it is as if it was the screen.
-        if (window == null) return inside;
-        const nobody: Id = null;
-        const in_window = send(objc.Rect, from, "convertRect:toView:", .{ inside, nobody });
-        return send(objc.Rect, window, "convertRectToScreen:", .{in_window});
+        // Nobody sees a view without a window, and then it is as if it was the screen.
+        if (send(Id, from, "window", .{}) == null) return inside;
+        return send(objc.Rect, from, "gpuziOnScreen:inPopup:", .{ inside, of.popup() });
+    }
+
+    fn in_window(of: *const Of, on_screens: objc.Point) objc.Point {
+        const from = of.view();
+        if (send(Id, from, "window", .{}) == null) return on_screens;
+        return send(objc.Point, from, "gpuziInWindow:ofPopup:", .{ on_screens, of.popup() });
+    }
+
+    /// What floats has the popup with its number, if there are any. None is -1.
+    fn popup(of: *const Of) isize {
+        return of.seen.reading.float_of(of.thing) orelse -1;
     }
 };
 
@@ -891,16 +899,10 @@ fn range_for_index(object: Id, _: Selector, index: isize) callconv(.c) Range {
     return letter_at(bytes, @intCast(byte_at_unit(bytes, @intCast(@max(0, index)))));
 }
 
-fn range_at(object: Id, _: Selector, on_screen: objc.Point) callconv(.c) Range {
+fn range_at(object: Id, _: Selector, place: objc.Point) callconv(.c) Range {
     const of = VoiceOver.of(object) orelse return no_range;
     const written = of.written() orelse return no_range;
-    const nobody: Id = null;
-    const window = send(Id, of.view(), "window", .{});
-    var point = on_screen;
-    if (window != null) {
-        point = send(objc.Point, window, "convertPointFromScreen:", .{point});
-        point = send(objc.Point, of.view(), "convertPoint:fromView:", .{ point, nobody });
-    }
+    const point = of.in_window(place);
     const reading = &of.seen.reading;
     const offset = reading.offset_at(of.thing, @floatCast(point.x), @floatCast(point.y));
     return letter_at(written.bytes, @min(offset, @as(u32, @intCast(written.bytes.len))));

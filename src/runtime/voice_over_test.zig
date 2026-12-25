@@ -74,6 +74,17 @@ const Desk = struct {
         return error.NotFound;
     }
 
+    /// Where a control of the window is in it.
+    fn place_of(desk: *Desk, name: []const u8) !@import("scene").Rect {
+        const reading = &(see(desk, .main) orelse return error.NotSeen).reading;
+        var children = reading.children(reading.window());
+        var room: [64]u8 = undefined;
+        while (children.next()) |child| {
+            if (std.mem.eql(u8, reading.name(child, &room), name)) return reading.bounds(child);
+        }
+        return error.NotFound;
+    }
+
     /// What was asked for is done, as the loop does it.
     fn do(desk: *Desk) !void {
         const asked = desk.asked.?;
@@ -251,4 +262,108 @@ test "voice over: an object whose thing is gone answers nothing" {
     try expect_text("AXUnknown", text_in(copies, "accessibilityRole"));
     try expect(!says(copies, "accessibilityPerformPress"));
     try expect_equal(null, send(Id, copies, "accessibilityParent", .{}));
+}
+
+/// The window of the system for a `Desk`. It is never on the screen.
+const Window = struct {
+    queue: platform.EventQueue,
+    window: platform.Window,
+
+    fn init(own: *Window, desk: *Desk) !void {
+        const allocator = std.testing.allocator;
+        own.queue = try .init(allocator, platform.EventQueue.events_min);
+        errdefer own.queue.deinit(allocator);
+        own.window = .{
+            .application = send(Id, objc.class("NSApplication"), "sharedApplication", .{}),
+            .queue = &own.queue,
+            .input_method = .{ .queue = &own.queue },
+        };
+        const size: stdx.Size = .{ .width = 200, .height = 400 };
+        try own.window.open(.main, .{ .title = "test", .app_id = "test", .size = size });
+        own.window.hearing = desk.over.hearing();
+        objc.release(desk.view);
+        desk.view = objc.retain(own.window.surfaces[0].?.view);
+    }
+
+    fn deinit(own: *Window) void {
+        own.window.surfaces[0].?.deinit();
+        own.queue.deinit(std.testing.allocator);
+    }
+
+    /// As the loop does it after each frame. Returns the box of the only one.
+    fn show_popup(own: *Window, desk: *Desk) !platform.PopupBox {
+        const view = desk.case.ui.view();
+        var floats: [platform.popups_max]@import("loop.zig").Float = undefined;
+        try expect_equal(1, view.floats.?(view.context, .main, &floats));
+        try own.window.show_popups(.main, &.{floats[0].box});
+        return floats[0].box;
+    }
+};
+
+test "voice over: what is in a popup is found there, and is where the popup went" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var desk: Desk = undefined;
+    try desk.init();
+    defer desk.deinit();
+    try expect(says(try desk.find("AXPopUpButton", "Color"), "accessibilityPerformPress"));
+    try desk.do();
+    var own: Window = undefined;
+    try own.init(&desk);
+    defer own.deinit();
+    const surface = &own.window.surfaces[0].?;
+    const screens = send(Id, objc.class("NSScreen"), "screens", .{});
+    if (send(usize, screens, "count", .{}) == 0) return error.SkipZigTest;
+    const first = send(Id, screens, "firstObject", .{});
+    const free = send(objc.Rect, first, "visibleFrame", .{});
+    const high = free.origin.y + free.size.height;
+    // Where the list has its room, and so low that it would end below the screen.
+    for ([_]f64{ high, free.origin.y + 60 }, [_]bool{ false, true }) |top, is_moved| {
+        const corner: objc.Point = .{ .x = free.origin.x + 100, .y = top };
+        send(void, surface.object, "setFrameTopLeftPoint:", .{corner});
+        send(void, surface.view, "windowDidMove:", .{@as(Id, null)});
+        const box = try own.show_popup(&desk);
+        // The last one of its two options.
+        const reading = &(Desk.see(&desk, .main) orelse return error.NotSeen).reading;
+        const x = box.x + box.width / 2;
+        const thing = reading.thing_at(x, box.y + 0.75 * box.height).?;
+        const bounds = reading.bounds(thing);
+        const popup = surface.popups.slots[0].window;
+        const frame = send(objc.Rect, popup, "frame", .{});
+        const start = box.corner();
+        const seen: objc.Rect = .{
+            .origin = .{
+                .x = frame.origin.x + bounds.x - @as(f64, @floatFromInt(start[0])),
+                .y = frame.origin.y + frame.size.height - bounds.height -
+                    (bounds.y - @as(f64, @floatFromInt(start[1]))),
+            },
+            .size = .{ .width = bounds.width, .height = bounds.height },
+        };
+        const content = send(objc.Rect, surface.object, "contentRectForFrameRect:", .{
+            send(objc.Rect, surface.object, "frame", .{}),
+        });
+        const in_window = content.origin.y + content.size.height - bounds.y - bounds.height;
+        try expect_equal(is_moved, @abs(in_window - seen.origin.y) > 1);
+        const middle: objc.Point = .{
+            .x = seen.origin.x + seen.size.width / 2,
+            .y = seen.origin.y + seen.size.height / 2,
+        };
+        const found = send(Id, popup, "accessibilityHitTest:", .{middle});
+        try expect_text("Blue", text_in(found, "accessibilityLabel"));
+        const told = send(objc.Rect, found, "accessibilityFrame", .{});
+        try std.testing.expectApproxEqAbs(seen.origin.x, told.origin.x, 0.01);
+        try std.testing.expectApproxEqAbs(seen.origin.y, told.origin.y, 0.01);
+        try expect_equal(seen.size, told.size);
+        // And back, for who asks which letter is at a point.
+        const in_popup = "gpuziInWindow:ofPopup:";
+        const back = send(objc.Point, desk.view, in_popup, .{ middle, @as(isize, 0) });
+        try std.testing.expectApproxEqAbs(bounds.x + bounds.width / 2, back.x, 0.01);
+        try std.testing.expectApproxEqAbs(bounds.y + bounds.height / 2, back.y, 0.01);
+        // What does not float is of the window, also with a popup open.
+        const button = try desk.find("AXPopUpButton", "Color");
+        const place = send(objc.Rect, button, "accessibilityFrame", .{});
+        const right_there = try desk.place_of("Color");
+        const below = content.origin.y + content.size.height - right_there.y - right_there.height;
+        try std.testing.expectApproxEqAbs(below, place.origin.y, 0.01);
+    }
 }
