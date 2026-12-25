@@ -4,7 +4,10 @@ const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
 const stdx = @import("stdx");
+const files = @import("test_fonts");
 const Case = @import("reading_test.zig").Case;
+const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+const Ui = @import("ui.zig").Ui;
 const key = @import("field_test.zig").key;
 const Seen = @import("atspi/answers.zig").Seen;
 const VoiceOver = @import("voice_over.zig").VoiceOver;
@@ -20,12 +23,16 @@ const Range = extern struct { location: u64, length: u64 };
 /// The window and the queue in one.
 const Desk = struct {
     case: Case,
-    over: VoiceOver = .{},
+    over: VoiceOver,
     asked: ?platform.Asked = null,
     view: Id,
 
     fn init(desk: *Desk) !void {
-        desk.* = .{ .case = try .init(), .view = objc.new("NSObject") };
+        desk.* = .{
+            .case = try .init(),
+            .over = try .init(std.testing.allocator, .{ .windows = 1, .nodes = 128 }),
+            .view = objc.new("NSObject"),
+        };
         try desk.case.run(&.{});
         desk.over.start(.{
             .context = desk,
@@ -36,7 +43,7 @@ const Desk = struct {
     }
 
     fn deinit(desk: *Desk) void {
-        desk.over.deinit();
+        desk.over.deinit(std.testing.allocator);
         objc.release(desk.view);
         desk.case.deinit();
     }
@@ -235,7 +242,7 @@ test "voice over: it is told what changes where the person is, once somebody ask
     try desk.case.run(&.{key("tab")});
     over.tell(.main);
     try expect_equal(0, over.told.focus);
-    try expect_equal(0, over.count);
+    try expect_equal(0, over.objects.count_all());
     const copies = try desk.find("AXCheckBox", "Copies");
     over.tell(.main);
     over.tell(.main);
@@ -254,14 +261,114 @@ test "voice over: an object whose thing is gone answers nothing" {
     try desk.init();
     const copies = objc.retain(try desk.find("AXCheckBox", "Copies"));
     defer objc.release(copies);
-    const count = desk.over.count;
+    const count = desk.over.objects.count_all();
     // Every object that can be is asked for again and again, and there are no more of them.
     for (0..50) |_| _ = desk.inside();
-    try expect_equal(count, desk.over.count);
+    try expect_equal(count, desk.over.objects.count_all());
     desk.deinit();
     try expect_text("AXUnknown", text_in(copies, "accessibilityRole"));
     try expect(!says(copies, "accessibilityPerformPress"));
     try expect_equal(null, send(Id, copies, "accessibilityParent", .{}));
+}
+
+/// Rows of short texts, each of them a thing of its own.
+const Cells = struct {
+    state: struct {} = .{},
+
+    const rows = 60;
+    const columns = 25;
+    const text: core.Text = .{ .bytes = "x", .style = .{ .size = 10, .line_height = 1 } };
+
+    pub fn describe(_: *const Cells, _: *const core.Context(Cells), builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .direction = .column } });
+        for (0..rows) |_| {
+            try builder.open(.{ .style = .{ .direction = .row } });
+            for (0..columns) |_| {
+                try builder.leaf(.{ .text = text });
+            }
+            builder.close();
+        }
+        builder.close();
+    }
+};
+
+/// Two windows with more things than there was room for in all of them.
+const Wide = struct {
+    ui: Ui,
+    app: HeadlessApp,
+    letters: core.PlainText = .{},
+    over: VoiceOver,
+    view: Id,
+
+    const windows = 2;
+    const nodes = 2_048;
+
+    fn init(wide: *Wide) !void {
+        const allocator = std.testing.allocator;
+        wide.* = .{
+            .ui = undefined,
+            .app = undefined,
+            .over = try .init(allocator, .{ .windows = windows, .nodes = nodes }),
+            .view = objc.new("NSObject"),
+        };
+        errdefer objc.release(wide.view);
+        errdefer wide.over.deinit(allocator);
+        wide.ui = try .init(allocator, .{
+            .entities = &.{.of(Cells, windows)},
+            .limits = .{ .nodes = nodes, .text_size = 4_096, .glyphs = 32_768, .keys = 4 },
+            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+            .windows = windows,
+        });
+        errdefer wide.ui.deinit(allocator);
+        const size: platform.Size = .{ .width = 400, .height = 700 };
+        wide.app = try .init(allocator, .{ .size = size, .other_size = size, .windows = windows });
+        errdefer wide.app.deinit(allocator);
+        for (0..windows) |window| {
+            wide.ui.frame_of(.of(window)).text_maker = wide.letters.maker();
+            wide.ui.show_in(.of(window), try wide.ui.store.create(Cells, .{}));
+        }
+        try wide.app.run(wide.ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 } });
+        wide.over.start(.{ .context = wide, .see = &see, .desktop = wide, .ask = &ask });
+    }
+
+    fn deinit(wide: *Wide) void {
+        const allocator = std.testing.allocator;
+        wide.over.deinit(allocator);
+        objc.release(wide.view);
+        wide.app.deinit(allocator);
+        wide.ui.deinit(allocator);
+    }
+
+    fn see(context: *anyopaque, window: stdx.WindowIndex) ?Seen {
+        const wide: *Wide = @ptrCast(@alignCast(context));
+        if (window.index() >= windows) return null;
+        return .{ .reading = wide.ui.read(window) orelse return null, .title = "Cells" };
+    }
+
+    fn ask(_: *anyopaque, _: platform.Asked) void {}
+};
+
+test "voice over: every child of a window with a lot in it says something" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var wide: Wide = undefined;
+    try wide.init();
+    defer wide.deinit();
+    const hearing = wide.over.hearing();
+    var lists: [Wide.windows]Id = undefined;
+    for (&lists, 0..) |*list, window| {
+        list.* = hearing.children(hearing.context, .of(window), wide.view);
+        try expect_equal(Cells.rows * Cells.columns, send(usize, list.*, "count", .{}));
+    }
+    // Also those of the first window, after the second one was asked.
+    for (lists, 0..) |list, window| {
+        const again = hearing.children(hearing.context, .of(window), wide.view);
+        for (0..send(usize, list, "count", .{})) |index| {
+            const child = send(Id, list, "objectAtIndex:", .{index});
+            try expect_text("x", text_in(child, "accessibilityValue"));
+            try expect_equal(child, send(Id, again, "objectAtIndex:", .{index}));
+        }
+    }
 }
 
 /// The window of the system for a `Desk`. It is never on the screen.

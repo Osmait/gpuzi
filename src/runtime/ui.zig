@@ -22,6 +22,7 @@ const Finger = @import("finger.zig").Finger;
 const HeldKeys = @import("held_keys.zig").HeldKeys;
 const Gesture = @import("gesture.zig").Gesture;
 const loop_zig = @import("loop.zig");
+const Room = @import("screen_reader.zig").Room;
 const ScreenReader = @import("screen_reader.zig").ScreenReader;
 const Seen = @import("atspi/answers.zig").Seen;
 const Drawings = @import("drawings.zig").Drawings;
@@ -221,7 +222,8 @@ pub const Ui = struct {
         errdefer videos.deinit(allocator);
         var drawings: Drawings = try .init(allocator, options.drawings);
         errdefer drawings.deinit(allocator);
-        var reader: ?ScreenReader = if (sources.voice != null) try .init(allocator) else null;
+        const room: Room = .{ .windows = options.windows, .nodes = limits.nodes };
+        var reader = if (sources.voice != null) try ScreenReader.init(allocator, room) else null;
         errdefer if (reader) |*some| some.deinit(allocator);
         const fonts = if (options.fonts) |wanted| try create_fonts(allocator, wanted) else null;
         if (fonts) |some| some.composer.fonts.colors = options.colors;
