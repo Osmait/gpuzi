@@ -460,6 +460,14 @@ pub const MacWindow = struct {
         surface.control(command);
     }
 
+    /// Only the app knows where its title bar is. What a double press there does, the person chose.
+    pub fn press_title_bar_twice(window: *MacWindow, which: WindowIndex) void {
+        const surface = if (window.surfaces[which.index()]) |*some| some else return;
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        surface.do_double_press();
+    }
+
     /// For the dialogs of `MacDesktop`, which open over it.
     pub fn name_of(window: *MacWindow, which: WindowIndex) []const u8 {
         const surface = if (window.surfaces[which.index()]) |*some| some else return "";

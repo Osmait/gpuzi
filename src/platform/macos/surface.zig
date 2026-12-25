@@ -105,8 +105,6 @@ pub const Surface = struct {
     press_view: Id = null,
     /// Where the app wants the first of the three buttons, from the corner of the window.
     buttons_at: ?[2]f64 = null,
-    /// The last press was the second one of a double press, and nobody used it yet.
-    is_double: bool = false,
 
     /// In place, because the view keeps a pointer to it.
     pub fn init(
@@ -318,9 +316,8 @@ pub const Surface = struct {
                 surface.show_icon(icon);
             },
             .minimize => send(void, object, "miniaturize:", .{nobody}),
-            .maximize => |is_on| {
-                if (surface.is_double) return surface.do_double_press();
-                if (is_on != state.is_maximized) send(void, object, "zoom:", .{nobody});
+            .maximize => |is_on| if (is_on != state.is_maximized) {
+                send(void, object, "zoom:", .{nobody});
             },
             .full_screen => |is_on| if (is_on != state.is_full_screen) {
                 send(void, object, "toggleFullScreen:", .{nobody});
@@ -506,10 +503,8 @@ pub const Surface = struct {
         surface.awake = if (is_on) begin_awake() else null;
     }
 
-    /// What the person chose for the title bar of every window. The second press may have gone up
-    /// already when the app asks: a touch of the trackpad is that short.
-    fn do_double_press(surface: *Surface) void {
-        surface.is_double = false;
+    /// What the person chose for the title bar of every window.
+    pub fn do_double_press(surface: *Surface) void {
         const nobody: Id = null;
         switch (surface.owner.title_bar.double_press()) {
             .zoom => send(void, surface.object, "zoom:", .{nobody}),
@@ -608,7 +603,6 @@ pub const Surface = struct {
         if (button == .left) {
             surface.forget_press();
             surface.press_event = objc.retain(event);
-            surface.is_double = send(isize, event, "clickCount", .{}) == 2;
             surface.press_view = objc.retain(view);
         }
         surface.push_input(.{ .button_pressed = button });

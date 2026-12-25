@@ -683,6 +683,14 @@ pub const Ui = struct {
         opener.control(opener.context, window, command);
     }
 
+    /// What it does is of the desktop, where it says so.
+    pub fn press_title_bar_twice(ui: *Ui, window: WindowIndex) void {
+        if (ui.opener) |opener| if (opener.press_title_bar_twice) |press| {
+            return press(opener.context, window);
+        };
+        ui.control(window, .{ .maximize = !ui.window_at(window).now.state.is_maximized });
+    }
+
     fn changed(context: *anyopaque) loop_zig.WindowSet {
         const ui: *const Ui = @ptrCast(@alignCast(context));
         return ui.changed_windows;

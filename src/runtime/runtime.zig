@@ -378,6 +378,7 @@ pub const App = struct {
             .raise = &raise_window,
             .name = &name_window,
             .set_menus = if (comptime @hasDecl(platform.Window, "set_menus")) &set_menus else null,
+            .press_title_bar_twice = if (has_title_bars) &press_title_bar_twice else null,
             .hear = if (comptime @hasField(platform.Window, "hearing")) &hear else null,
             .ask = if (comptime @hasField(platform.Window, "hearing")) &ask else null,
             .title = std.mem.span(app.title),
@@ -468,6 +469,13 @@ pub const App = struct {
         const app: *App = @ptrCast(@alignCast(context));
         if (comptime @hasDecl(platform.Window, "set_menus")) app.window.set_menus(asked);
     }
+
+    fn press_title_bar_twice(context: *anyopaque, which: WindowIndex) void {
+        const app: *App = @ptrCast(@alignCast(context));
+        if (comptime has_title_bars) app.window.press_title_bar_twice(which);
+    }
+
+    const has_title_bars = @hasDecl(platform.Window, "press_title_bar_twice");
 
     fn hear(context: *anyopaque, hearing: stdx.Hearing) void {
         const app: *App = @ptrCast(@alignCast(context));
