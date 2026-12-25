@@ -16,6 +16,10 @@ const passes_max = 4;
 /// Besides that, a byte may be unpacked for so many that come out. Pieces that are worth sharing
 /// are of one color, and take much less.
 const shared_ratio = 32;
+/// A tile may be much wider than the picture, and what is beside it has to be unpacked too. So many
+/// bytes of that are read for any picture: a tile of 2,048 pixels on each side, in color and with
+/// alpha.
+const beside_max = 1 << 24;
 
 pub const Error = error{ NotTiff, Damaged, TooLarge, Unsupported };
 
@@ -123,6 +127,16 @@ pub const Header = struct {
 
     fn planes(header: *const Header) usize {
         return if (header.is_apart) header.samples else 1;
+    }
+
+    /// Of a piece, in bytes, without the rows of a tile that are below the picture.
+    fn plane_size(header: *const Header) usize {
+        return header.row_size() * @min(header.piece_height, header.height);
+    }
+
+    /// Of all the pieces, without those rows either.
+    fn unpacked_size(header: *const Header) usize {
+        return header.row_size() * header.across() * header.height * header.planes();
     }
 
     pub fn is_gray(header: *const Header) bool {
@@ -319,8 +333,10 @@ fn take_pieces(header: *Header, list: *const List) Error!void {
 /// nothing for long, such as a table of codes that nobody uses, and thousands of pieces that are
 /// those same bytes would take minutes. So this is looked at before any of them is unpacked.
 fn check_sizes(header: *const Header, count: usize, file_size: usize) Error!void {
-    const out = count * header.row_size() * header.piece_height;
-    var left = passes_max * file_size + out / shared_ratio;
+    const unpacked_size = header.unpacked_size();
+    const own_size = @as(usize, header.width) * header.samples * header.depth / 8 * header.height;
+    if (unpacked_size > 4 * own_size + beside_max) return error.TooLarge;
+    var left = passes_max * file_size + unpacked_size / shared_ratio;
     for (0..count) |which| {
         const size = try header.sizes.at(which);
         if (size > left) return error.Damaged;
@@ -328,11 +344,11 @@ fn check_sizes(header: *const Header, count: usize, file_size: usize) Error!void
     }
 }
 
-/// Room for a piece of each plane, and for what Deflate looks back at.
+/// Room for what is seen of a piece of each plane, and for what Deflate looks back at.
 pub fn room_size(header: *const Header) usize {
     if (header.compression == .none) return 0;
     const window: usize = if (header.compression == .deflate) stdx.zlib.window_size else 0;
-    return window + header.row_size() * header.piece_height * header.planes();
+    return window + header.plane_size() * header.planes();
 }
 
 /// `target` measures as the header, and `room` as `room_size`.
@@ -349,12 +365,10 @@ pub fn decode(
     for (0..header.down()) |row| for (0..across) |column| {
         const top: u32 = @intCast(row * header.piece_height);
         const seen = @min(header.piece_height, header.height - top);
-        // The last strip has only the rows that are left, and a tile has all of them.
-        const rows = if (header.is_tiled) header.piece_height else seen;
         var planes: [samples_max][]const u8 = undefined;
         for (planes[0..header.planes()], 0..) |*plane, index| {
             const which = (index * header.down() + row) * across + column;
-            plane.* = try unpack(bytes, header, room, which, index, rows * header.row_size());
+            plane.* = try unpack(bytes, header, room, which, index, seen * header.row_size());
         }
         const left: u32 = @intCast(column * header.piece_width);
         for (0..seen) |y| put_row(&.{
@@ -387,7 +401,7 @@ fn unpack(
     }
     const window_size: usize = if (header.compression == .deflate) stdx.zlib.window_size else 0;
     const pieces = room[window_size..];
-    const out = pieces[plane * header.row_size() * header.piece_height ..][0..size];
+    const out = pieces[plane * header.plane_size() ..][0..size];
     switch (header.compression) {
         .none => unreachable,
         .lzw => try unpack_lzw(data, out),
@@ -724,6 +738,53 @@ test "tiff: pieces may be the same bytes, and not when those say nothing for lon
             for (pixels[0..rows]) |pixel| {
                 try std.testing.expectEqual([4]u8{ 7, 7, 7, 255 }, pixel);
             }
+        }
+    }
+}
+
+test "tiff: a tile takes no more than what is seen of it, whatever it measures" {
+    const zeros: [samples_max]u32 = @splat(0);
+    for ([_]Compression{ .runs, .lzw, .deflate }, [_]u32{ 32_773, 5, 8 }) |kind, number| {
+        const piece = test_piece(kind, 0);
+        const sizes: [samples_max]u32 = @splat(piece.size);
+        // The sides of the picture and of its tiles, how many samples, and how many bytes one row
+        // of a tile has. Null when a tile is too large for so little.
+        for ([_]struct { [2]u32, [2]u32, u32, ?u32 }{
+            .{ .{ 1, 1 }, .{ 1, side_max }, 1, 1 },
+            .{ .{ 1, 1 }, .{ side_max, side_max }, 1, side_max },
+            .{ .{ 1, 1 }, .{ side_max, side_max }, samples_max, side_max },
+            .{ .{ 1, 1_024 }, .{ side_max, side_max }, 1, side_max },
+            .{ .{ 1, 1_025 }, .{ side_max, side_max }, 1, null },
+            .{ .{ 1, 1_024 }, .{ side_max, side_max }, samples_max, null },
+            .{ .{ 1, side_max }, .{ side_max, side_max }, samples_max, null },
+        }) |case| {
+            const picture, const tile, const count, const row_size = case;
+            const file = test_file(&.{
+                .{ .width, &.{picture[0]} },       .{ .height, &.{picture[1]} },
+                .{ .depths, &.{8} },               .{ .compression, &.{number} },
+                .{ .color, &.{1} },                .{ .samples, &.{count} },
+                .{ .planes, &.{2} },               .{ .tile_width, &.{tile[0]} },
+                .{ .tile_height, &.{tile[1]} },    .{ .tile_starts, zeros[0..count] },
+                .{ .tile_sizes, sizes[0..count] },
+            }, piece.written());
+            const header = read_header(file.written()) catch |failure| {
+                try std.testing.expectEqual(error.TooLarge, failure);
+                try std.testing.expectEqual(null, row_size);
+                continue;
+            };
+            const window: usize = if (kind == .deflate) stdx.zlib.window_size else 0;
+            const most = @as(usize, row_size.?) * picture[1] * count;
+            try std.testing.expectEqual(window + most, room_size(&header));
+            if (tile[0] > 1) continue;
+            var room: [stdx.zlib.window_size + 1]u8 = undefined;
+            var pixel: [4]u8 = undefined;
+            // The piece has one row, and the tile says that it has thousands.
+            try decode(file.written(), &header, room[0..room_size(&header)], &.{
+                .pixels = &pixel,
+                .width = 1,
+                .height = 1,
+            });
+            try std.testing.expectEqual([4]u8{ 7, 7, 7, 255 }, pixel);
         }
     }
 }
