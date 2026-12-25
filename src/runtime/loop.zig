@@ -286,7 +286,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             needs_frame: bool = true,
             /// It does not wait for the pace.
             is_urgent: bool = true,
-            /// When its last frame was drawn.
+            /// When its last frame was drawn, or when it was due if it came on time.
             drawn_ns: u64 = 0,
             /// The app wanted to show more than its scene holds, and somebody was told.
             is_overfull: bool = false,
@@ -437,6 +437,16 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             if (!part.needs_frame or part.is_urgent) return null;
             const due = part.drawn_ns +| loop.interval_ns(window);
             return if (loop.now_ns < due) due else null;
+        }
+
+        /// When a frame that is drawn now counts from. One that comes on time counts from when it
+        /// was due. Else what each wait is late adds up, and now and then a frame of the screen is
+        /// lost.
+        fn drawn_at(loop: *const Self, window: WindowIndex, part: *const Part) u64 {
+            const interval = loop.interval_ns(window);
+            const due = part.drawn_ns +| interval;
+            const is_on_time = loop.now_ns >= due and loop.now_ns - due < interval;
+            return if (is_on_time) due else loop.now_ns;
         }
 
         fn interval_ns(loop: *const Self, window: WindowIndex) u64 {
@@ -619,7 +629,7 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
                 if (!loop.give_up_pending(view, window, part)) return .nothing;
             }
             part.owes_answer = false;
-            part.drawn_ns = loop.now_ns;
+            part.drawn_ns = loop.drawn_at(window, part);
             part.content.clear();
             const wish = loop.ask_draw(view, window, part);
             // The first frame does not wait for the GPU until here (ADR 0083).
@@ -834,8 +844,9 @@ const Harness = struct {
     /// How many events the app had seen when it drew each of its first frames.
     seen: [8]u32 = @splat(0),
     pace: Pace = .{},
+    late_ns: u64 = 0,
     /// When each of the first frames was drawn, in milliseconds.
-    drawn_ms: [32]u64 = @splat(0),
+    drawn_ms: [256]u64 = @splat(0),
 
     const TestLoop = Loop(platform.HeadlessWindow, gpu.Recorder);
 
@@ -851,6 +862,7 @@ const Harness = struct {
         harness.target.trouble = harness.trouble;
         harness.target.trouble_count = harness.trouble_count;
         try harness.window.init(&harness.queue, .{ .geometry = start, .script = script });
+        harness.window.late_ns = harness.late_ns;
         var loop: TestLoop = .init(.{
             .window = &harness.window,
             .queue = &harness.queue,
@@ -968,6 +980,24 @@ test "loop: what moves is drawn less often without the focus, and what a person 
     // again from 150 on. The new size is seen at once, at 170, and the next one waits from there.
     const expected = [_]u64{ 0, 35, 70, 100, 100, 110, 120, 130, 165, 170, 205 };
     try std.testing.expectEqualSlices(u64, &expected, harness.drawn_ms[0..harness.draw_count]);
+}
+
+test "loop: with a pace, waits that end late never add up to a frame of the screen" {
+    // Each moment is heard a little late, but not all of them alike.
+    var script = moments_of(200);
+    for (&script, 0..) |*moment, index| moment.time_ns += (index % 3) * 100 * std.time.ns_per_us;
+    for ([_]u64{ 10, 20, 30, 50 }) |pace_ms| {
+        var harness: Harness = .{
+            .wish = .animate,
+            .pace = .{ .inactive_ns = pace_ms * ns_per_ms },
+            .late_ns = 900 * std.time.ns_per_us,
+        };
+        try harness.run(&script);
+        try std.testing.expect(harness.draw_count >= 2_000 / pace_ms);
+        for (harness.drawn_ms[0..harness.draw_count], 0..) |drawn_ms, index| {
+            try std.testing.expectEqual(index * pace_ms, drawn_ms);
+        }
+    }
 }
 
 test "loop: with a pace, a still app draws no more than without it" {
