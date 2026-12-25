@@ -543,3 +543,30 @@ test "windows: an item of a menu is of the window with the focus, wherever the m
     try std.testing.expect(case.choose(.save));
     try expect_equal(2, case.state_of(0).saved);
 }
+
+test "windows: a link is for the window with the focus, wherever the mouse went" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const view = case.ui.view();
+    const links: platform.DesktopNews = .{ .links = "notes://one\x00" };
+    // What it asks of its window says in which one it was told.
+    case.ui.hear_links(case.spots[0].on(.answer).with(.save));
+    case.send(.of(1), .{ .pointer_entered = middle }, apart);
+    _ = view.desktop.?(view.context, links);
+    try expect_equal(1, case.state_of(0).saved);
+    try expect_equal(WindowIndex.main, case.desktop.maximized.?);
+    // The other way round.
+    var turned = apart;
+    turned.pointer_window = .main;
+    turned.focus_window = .of(1);
+    case.send(.of(1), .pointer_left, .{ .focused = true, .focus_window = .of(1) });
+    case.send(.main, .{ .pointer_entered = middle }, turned);
+    _ = view.desktop.?(view.context, links);
+    try expect_equal(WindowIndex.of(1), case.desktop.maximized.?);
+    // It closed, and nobody said yet who has the focus.
+    case.close();
+    _ = view.desktop.?(view.context, links);
+    try expect_equal(WindowIndex.main, case.desktop.maximized.?);
+    try expect_equal(3, case.state_of(0).saved);
+}

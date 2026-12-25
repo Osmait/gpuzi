@@ -1442,10 +1442,7 @@ pub const Ui = struct {
                 // Whoever answered when the menu opened may be gone.
                 _ = ui.store.dispatch(ui.here().answer(action) orelse return .same);
             },
-            .links => |links| {
-                if (ui.is_stopped()) return .same;
-                _ = ui.store.dispatch_told(ui.links_listener orelse return .same, links);
-            },
+            .links => |links| return ui.take_links(links),
             .keyboard_layout => |name| {
                 ui.store.keyboard_layout = .of(name);
                 ui.store.wake_desktop_readers();
@@ -1467,6 +1464,15 @@ pub const Ui = struct {
             },
             .notice => |notice| if (!ui.is_stopped()) ui.hear_notice(notice),
         }
+        return ui.look();
+    }
+
+    fn take_links(ui: *Ui, links: []const u8) Reaction {
+        if (ui.is_stopped()) return .same;
+        const listener = ui.links_listener orelse return .same;
+        // As for a menu: the mouse may be over any window.
+        ui.turn_to(ui.window_of_keys());
+        _ = ui.store.dispatch_told(listener, links);
         return ui.look();
     }
 
