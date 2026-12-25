@@ -5,7 +5,7 @@ const gpuzi = @import("gpuzi");
 
 const theme: gpuzi.Theme = .{};
 
-const Choice = enum(u32) { open, rename, delete, copy_name, copy_path };
+const Choice = enum(u32) { open, rename, delete, copy_name, copy_path, restore };
 
 const entries = [_]gpuzi.MenuEntry{
     item("Open", .open),
@@ -17,6 +17,9 @@ const entries = [_]gpuzi.MenuEntry{
     .separator,
     item("Delete", .delete),
 };
+
+/// Of a file that is gone.
+const entries_gone = [_]gpuzi.MenuEntry{item("Restore", .restore)};
 
 fn item(label: []const u8, choice: Choice) gpuzi.MenuEntry {
     return .{ .item = .{ .label = label, .choice = @backingInt(choice) } };
@@ -88,7 +91,15 @@ const Page = struct {
     pub fn choose(page: *Page, context: *Context, choice: Choice) void {
         page.state.last = choice;
         if (choice == .delete) page.ask(context);
+        if (choice == .restore) page.state.is_deleted = false;
         context.notify();
+    }
+
+    /// The right button was pressed, and the menu of the file is about to open.
+    pub fn choose_entries(page: *Page, context: *Context) void {
+        var file = context.lease(page.state.file).?;
+        defer file.release();
+        file.value.data.menu.entries = if (page.state.is_deleted) &entries_gone else &entries;
     }
 
     fn ask(page: *Page, context: *Context) void {
@@ -169,6 +180,7 @@ fn show_page(ui: *gpuzi.Ui) !void {
     var around_lease = ui.lease(around).?;
     defer around_lease.release();
     around_lease.value.state.on_choose = on_choose;
+    around_lease.value.state.on_open = page.on(.choose_entries);
     ui.show(page);
 }
 
@@ -240,4 +252,22 @@ test "menus: the question closes with a press outside of it, or does what it say
     try person.clicks("Delete");
     try person.clicks("Yes, delete it");
     try expect(person.sees("chosen: delete, and it is gone"));
+}
+
+test "menus: what can be done with the file depends on what became of it" {
+    const gpa = std.testing.allocator;
+    var ui: gpuzi.Ui = try .init(gpa, options);
+    defer ui.deinit(gpa);
+    try show_page(&ui);
+    var person: Person = try .init(gpa, &ui);
+    defer person.deinit();
+
+    try person.clicks("File");
+    try person.clicks("Delete");
+    try person.clicks("Yes, delete it");
+    try person.clicks_with(.right, "report.pdf");
+    try expect(!person.sees("Rename"));
+    try person.clicks("Restore");
+    try person.clicks_with(.right, "report.pdf");
+    try expect(person.sees("Rename"));
 }

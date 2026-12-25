@@ -546,11 +546,11 @@ pub const ContextMenu = struct {
     state: struct {
         /// Gets the choice. For a function that takes an enum there is `by_number`.
         on_choose: ?core.HandlerOf(u32) = null,
-        /// Told when a press opens it, and not when a key does, so that the app first chooses
-        /// what was pressed.
+        /// Told right before a press opens it, and not when a key does, so that the app first
+        /// chooses what was pressed, which `x` and `y` say, and writes the entries that it has.
         on_open: ?core.Handler = null,
         opened: ?Opened = null,
-        /// Where it was opened, from the corner of what it is around.
+        /// Where it was pressed, from the corner of what it is around.
         x: f32 = 0,
         y: f32 = 0,
     } = .{},
@@ -573,9 +573,18 @@ pub const ContextMenu = struct {
 
     pub fn press(around: *ContextMenu, context: *Context, pressed: core.Pressed) void {
         assert(pressed.button == .right);
-        // Nothing is lit until the pointer comes over an entry, and the arrows work already.
-        if (!around.open(context, pressed.x_points(), pressed.y_points())) return;
+        if (around.state.opened != null or around.state.on_choose == null) return;
+        around.state.x = pressed.x_points();
+        around.state.y = pressed.y_points();
+        // What is told runs in order, so the app changes the entries before they are taken.
         if (around.state.on_open) |handler| context.tell(handler);
+        context.tell(context.on(.open_pressed));
+    }
+
+    /// Where it was pressed, once the app knows.
+    pub fn open_pressed(around: *ContextMenu, context: *Context) void {
+        // Nothing is lit until the pointer comes over an entry, and the arrows work already.
+        if (!around.open(context, around.state.x, around.state.y)) return;
         context.ask_focus_of(around.state.opened.?.menu, key);
     }
 

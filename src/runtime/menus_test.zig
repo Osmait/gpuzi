@@ -52,7 +52,16 @@ const Page = struct {
         count: u32 = 0,
         /// Where the menu was opened by a press.
         pressed_at: ?[2]f32 = null,
+        /// How many entries `trim` leaves.
+        kept: u32 = 0,
     },
+
+    /// What may be done depends on what was pressed.
+    pub fn trim(page: *Page, context: *Context) void {
+        var around = context.lease(page.state.around).?;
+        defer around.release();
+        around.value.data.menu.entries = entries[0..page.state.kept];
+    }
 
     pub fn pressed(page: *Page, context: *Context) void {
         const around = context.read(page.state.around).?.state;
@@ -425,4 +434,34 @@ test "menus: a menu without entries stays closed" {
     try case.expect(0, .none, 0);
     try case.expect_focus(case.pad);
     try expect_equal(0, count_of(store, elements.Menu));
+}
+
+test "menus: the app says what a press opens, right before it opens" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const store = &case.ui.store;
+    const around = store.read(case.page).?.state.around;
+    {
+        var lease = store.lease(around).?;
+        defer lease.release();
+        lease.value.state.on_open = case.page.on(.trim);
+    }
+    // One more each time, and none is no menu.
+    for (0..4) |kept| {
+        {
+            var page = store.lease(case.page).?;
+            defer page.release();
+            page.value.state.kept = @intCast(kept);
+        }
+        try case.press(.right, 30, 40);
+        try case.expect(@intFromBool(kept > 0), .none, 0);
+        const opened = store.read(around).?.state.opened orelse {
+            try expect_equal(0, kept);
+            continue;
+        };
+        try expect_equal(kept, store.read(opened.menu).?.data.entries.len);
+        // The arrows work already.
+        try case.run(&.{ key("down"), key("escape") }, 0);
+        try case.expect(0, .none, 0);
+    }
 }
