@@ -92,6 +92,11 @@ pub const area_shortcuts = core.shortcuts(AreaAction, .{
     .{ "shift+down", .select_down },
     .{ "ctrl+shift+p", .select_up },
     .{ "ctrl+shift+n", .select_down },
+    // As with home and end: Apple only scrolls with them.
+    .{ "page_up", .page_up },
+    .{ "page_down", .page_down },
+    .{ "shift+page_up", .select_page_up },
+    .{ "shift+page_down", .select_page_down },
     .{ "enter", .new_line },
     .{ "shift+enter", .new_line },
     .{ "alt+enter", .new_line },

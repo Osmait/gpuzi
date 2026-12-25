@@ -332,8 +332,9 @@ pub const RadioGroup = struct {
 
 /// One choice among many, shown as the one chosen, with a list that opens under it over everything
 /// else. Closed, the arrows change the choice at once. Open, they move the one that enter or space
-/// chooses, and escape closes it as it was. A click on it opens the list, a click on an option
-/// chooses it, and a click anywhere else closes it as it was.
+/// chooses, and escape closes it as it was. Page up and page down go as far as the list shows at
+/// once. A click on it opens the list, a click on an option chooses it, and a click anywhere else
+/// closes it as it was.
 ///
 /// The open list is a `SelectList` of its own, made when it opens and destroyed when it closes, so
 /// an app gives room for as many lists as selects may be open at once. Destroy a select closed.
@@ -485,12 +486,15 @@ pub const Select = struct {
 
     /// Where an action goes from an option, or from none. Null for the one that closes.
     fn moved(from: u32, action: ControlAction, last: u32) ?u32 {
+        const page = SelectList.rows_shown_max - 1;
         const is_none = from > last;
         return switch (action) {
             .previous => if (is_none) last else from -| 1,
             .next => if (is_none) 0 else @min(from + 1, last),
-            .first, .page_previous => 0,
-            .last, .page_next => last,
+            .page_previous => if (is_none) 0 else from -| page,
+            .page_next => @min(if (is_none) page else from + page, last),
+            .first => 0,
+            .last => last,
             .close => null,
         };
     }

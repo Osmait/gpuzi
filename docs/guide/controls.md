@@ -194,7 +194,7 @@ the first element of the view that fills it. That one is asked too when nothing 
 A shortcut may have two keys, with a space between them: `"primary+k primary+s"`. The first one waits one second
 for the second one. If that one does not come, or is another, the first one does what it does alone.
 
-Copying, pasting, undo, the arrows in a control and the keys of a menu work without doing anything.
+Copying, pasting, undo, the arrows and the pages in a control and the keys of a menu work without doing anything.
 
 ### Shortcuts of the person
 

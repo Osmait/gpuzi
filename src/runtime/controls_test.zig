@@ -642,6 +642,32 @@ test "controls: a select with a thousand options scrolls, and stays as tall as t
     try expect_equal(999, select_state(&case).chosen);
 }
 
+test "controls: page up and page down go by what the list of a select shows" {
+    var case: Case = try .init();
+    defer case.deinit();
+    const options: [200][]const u8 = @splat("Option");
+    give_options(&case, &options, .call);
+    {
+        var lease = case.ui.store.lease(case.page_state().select).?;
+        defer lease.release();
+        lease.value.state.chosen = 0;
+    }
+    const tab = key("tab");
+    const down = key("page_down");
+    const up = key("page_up");
+    try case.run(&.{ tab, tab, tab, tab, tab, tab, down });
+    try expect_equal(11, select_state(&case).chosen);
+    try case.run(&.{ down, up, up, up });
+    try expect_equal(0, select_state(&case).chosen);
+    // Open, it is only what is lit.
+    try case.run(&.{ key("enter"), down, down });
+    try expect_equal(22, select_state(&case).highlighted);
+    try case.run(&.{ up, key("enter") });
+    try expect_equal(11, select_state(&case).chosen);
+    try case.run(&.{ key("end"), down, up });
+    try expect_equal(188, select_state(&case).chosen);
+}
+
 test "controls: with popups, the list of a select is drawn in one and not in the window" {
     var case: Case = try .init();
     defer case.deinit();
