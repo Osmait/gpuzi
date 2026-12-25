@@ -205,6 +205,12 @@ pub const Swapchain = struct {
         return count;
     }
 
+    /// The compositor still needs one of its images.
+    pub fn is_held(swapchain: *const Swapchain) bool {
+        for (swapchain.images[0..swapchain.image_count]) |image| if (image.held) return true;
+        return false;
+    }
+
     pub fn wait_released(swapchain: *Swapchain, device: *const Device) !void {
         for (swapchain.images[0..swapchain.image_count]) |*image| {
             if (image.held) try wait_image(device, image);

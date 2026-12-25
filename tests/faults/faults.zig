@@ -611,6 +611,47 @@ fn draw_popups(allocator: std.mem.Allocator) anyerror!void {
     calls.closing = true;
 }
 
+/// A popup with another size in each frame, while its last image is still on the screen.
+fn draw_changing_popup(allocator: std.mem.Allocator) anyerror!void {
+    var display: u32 = 0;
+    var surfaces: [2]u32 = @splat(0);
+    var device: gpu.Device = undefined;
+    device.prepare(.{
+        .loader = &fake_driver.loader,
+        .display = &display,
+        .in_threads = false,
+    });
+    defer device.deinit();
+    var window: gpu.Window = try .init(allocator, &device, .{
+        .surface = &surfaces[0],
+        .size = .{ .width = 8, .height = 8 },
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    defer window.deinit(allocator);
+    var started = (try window.start()).?;
+    if (!try window.end_opening(&started)) return error.DeviceLost;
+    _ = try window.finish(started, white, &.{});
+    for (0..9) |step| {
+        const is_drawn = try window.draw_popup(0, .{
+            .surface = &surfaces[1],
+            .size = .{ .width = 8, .height = @intCast(8 + step / 2) },
+            .offset = .{ 0, 0 },
+            .primitives = &.{},
+        });
+        if (!is_drawn and calls.failed == null) return error.PopupNotDrawn;
+    }
+    calls.closing = true;
+}
+
+test "faults: the images of a popup that changes its size are not waited for" {
+    start_again();
+    fake_driver.driver.keeps_shown = true;
+    try draw_changing_popup(std.testing.allocator);
+    try std.testing.expectEqual(1 + 9, fake_driver.driver.present_count);
+    try expect_clean();
+}
+
 test "faults: every call of a popup may fail" {
     try fail_each_call(&draw_popups, 150);
 }
@@ -1324,6 +1365,73 @@ test "faults: a popup lets the pointer through only while its box says so" {
         try std.testing.expectEqual(2, desk.popup_count);
     }
     try std.testing.expectEqual(null, calls.misuse);
+}
+
+/// Shows an image in each popup that may have one, as the loop does.
+fn show_in_popups(window: *platform.Window, boxes: []const platform.PopupBox) !void {
+    try window.show_popups(.main, boxes);
+    for (boxes, 0..) |box, index| {
+        const surface = switch (window.popup_state(.main, @intCast(index))) {
+            .ready => |surface| surface,
+            .waiting => continue,
+            .none => return error.PopupGone,
+        };
+        const size = box.size();
+        window.prepare_popup(.main, @intCast(index), .{ .drawn = size, .size = size });
+        fake_wayland.show(surface, .{ size.width, size.height });
+    }
+    try window.wait(.{});
+}
+
+test "faults: a popup that changes its box moves there, and is seen all the time" {
+    // The second one is too old for that, and opens them again.
+    for ([_]u32{ 3, 2 }) |version| {
+        start_again();
+        const desk = &fake_popups.desk;
+        fake_wayland.compositor.version = version;
+        desk.pointer = .{ 10, 20 };
+        const allocator = std.testing.allocator;
+        var queue: platform.EventQueue = try .init(allocator, 64);
+        defer queue.deinit(allocator);
+        var window: platform.Window = undefined;
+        try window.init(&queue, .{
+            .title = "menus",
+            .app_id = "dev.gpuzi.menus",
+            .size = .{ .width = 90, .height = 90 },
+        });
+        {
+            defer window.deinit();
+            try std.testing.expect(try is_told_size(&window));
+            const menu: platform.PopupBox = .{ .x = 5, .y = 5, .width = 30, .height = 30 };
+            const submenu: platform.PopupBox = .{ .x = 35, .y = 9, .width = 20, .height = 9 };
+            for (0..2) |_| try show_in_popups(&window, &.{ menu, submenu });
+            try std.testing.expectEqual(2, desk.popup_count);
+            // Lower, shorter, and both. The menu under the submenu goes first.
+            for ([_][2]f32{ .{ 9, 30 }, .{ 9, 14 }, .{ 11, 40 } }) |change| {
+                var moved = menu;
+                moved.y = change[0];
+                moved.height = change[1];
+                for (0..2) |_| {
+                    try show_in_popups(&window, &.{ moved, submenu });
+                    if (version < 3) continue;
+                    for (0..2) |number| {
+                        try std.testing.expect(desk.open_one(@intCast(number)).?.is_seen);
+                    }
+                }
+                const popup = desk.open_one(0).?;
+                const top: i32 = @intFromFloat(change[0]);
+                try std.testing.expectEqual([2]i32{ 5, top }, popup.place);
+                try std.testing.expectEqual(moved.size().height, @as(u32, @intCast(popup.size[1])));
+                // The pointer rests, so the app must not hear that it moved.
+                const point = queue.state.pointer.?;
+                try std.testing.expectEqual(platform.Point{ .x = 10, .y = 20 }, point);
+                while (queue.pop()) |_| {}
+            }
+            const opened: u32 = if (version < 3) 2 * 4 else 2;
+            try std.testing.expectEqual(opened, desk.popup_count);
+        }
+        try std.testing.expectEqual(null, calls.misuse);
+    }
 }
 
 test "faults: what does not fit in the socket leaves as soon as there is room" {

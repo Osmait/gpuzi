@@ -19,6 +19,8 @@ const zwlr = wayland.client.zwlr;
 const assert = stdx.assert;
 
 pub const popups_max = 4;
+/// Of `xdg_popup`: since this version one that is open may move.
+const repositions_since = 3;
 
 pub fn State(comptime Surface: type) type {
     return union(enum) {
@@ -126,6 +128,8 @@ pub const Popups = struct {
         /// What was said of the surface, which stays from one popup to the next.
         takes_input: bool = true,
         queue: ?*EventQueue = null,
+        /// How many times it was opened.
+        opening: u32 = 0,
 
         fn open(slot: *Slot, parent: Parent, box: Box) !void {
             assert(slot.popup == null);
@@ -139,8 +143,38 @@ pub const Popups = struct {
             const xdg_surface = try parent.wm_base.getXdgSurface(slot.surface.?);
             slot.xdg_surface = xdg_surface;
             xdg_surface.setListener(*Slot, on_xdg_surface, slot);
-            const positioner = try parent.wm_base.createPositioner();
+            const positioner = try positioner_of(parent, box);
             defer positioner.destroy();
+            const popup = try xdg_surface.getPopup(parent.xdg_surface, positioner);
+            slot.popup = popup;
+            slot.opening +%= 1;
+            popup.setListener(*Slot, on_popup, slot);
+            if (parent.layer_surface) |layer_surface| layer_surface.getPopup(popup);
+            slot.box = box;
+            slot.is_configured = false;
+            slot.is_dismissed = false;
+            try slot.tell_input(parent, box.takes_input);
+            slot.surface.?.commit();
+        }
+
+        /// The same popup in another box, so it is seen all the time. Its next image may come at
+        /// once. It goes to its new place with the first one after the compositor answered.
+        /// Returns false when it has to be opened again: nothing was seen in it yet, or the
+        /// compositor is too old.
+        fn move(slot: *Slot, parent: Parent, box: Box) !bool {
+            const popup = slot.popup orelse return false;
+            if (!slot.has_buffer or popup.getVersion() < repositions_since) return false;
+            const positioner = try positioner_of(parent, box);
+            defer positioner.destroy();
+            // Nobody asks which one of the answers it is: the last one counts.
+            popup.reposition(positioner, 0);
+            slot.box = box;
+            try slot.tell_input(parent, box.takes_input);
+            return true;
+        }
+
+        fn positioner_of(parent: Parent, box: Box) !*xdg.Positioner {
+            const positioner = try parent.wm_base.createPositioner();
             const size = box.size();
             const corner = box.touching(parent.window);
             positioner.setSize(@intCast(size.width), @intCast(size.height));
@@ -157,15 +191,7 @@ pub const Popups = struct {
             positioner.setGravity(.bottom_right);
             // Moved, never cut, when the screen ends.
             positioner.setConstraintAdjustment(.{ .slide_x = true, .slide_y = true });
-            const popup = try xdg_surface.getPopup(parent.xdg_surface, positioner);
-            slot.popup = popup;
-            popup.setListener(*Slot, on_popup, slot);
-            if (parent.layer_surface) |layer_surface| layer_surface.getPopup(popup);
-            slot.box = box;
-            slot.is_configured = false;
-            slot.is_dismissed = false;
-            try slot.tell_input(parent, box.takes_input);
-            slot.surface.?.commit();
+            return positioner;
         }
 
         /// It counts from the next commit on.
@@ -238,16 +264,18 @@ pub const Popups = struct {
     }
 
     /// Opens, moves and closes popups so that there is one in each box, in order. A new one goes
-    /// over those that are open, and only the last one may be closed, so those after one that
-    /// changes are opened again too.
+    /// over those that are open, and only the last one may be closed, so those after one that has
+    /// to be opened again are too.
     pub fn show(popups: *Popups, parent: Parent, boxes: []const Box) !void {
         assert(boxes.len <= popups_max);
         const same_count = for (boxes, 0..) |box, index| {
             const slot = &popups.slots[index];
-            const is_there = slot.popup != null or slot.is_dismissed;
-            if (!is_there or !is_same_place(slot.box, box)) break index;
-            // A view that floats may change what it answers, and it is drawn again when it does.
-            try slot.tell_input(parent, box.takes_input);
+            if (slot.popup == null) break index;
+            if (is_same_place(slot.box, box)) {
+                // A view that floats may change what it answers, and it is drawn again when it
+                // does.
+                try slot.tell_input(parent, box.takes_input);
+            } else if (slot.is_dismissed or !try slot.move(parent, box)) break index;
         } else boxes.len;
         popups.close_from(same_count);
         for (boxes[same_count..], same_count..) |box, index| {
@@ -287,20 +315,38 @@ pub const Popups = struct {
         }
         slot.has_buffer = true;
     }
+};
 
-    /// Where a surface starts in the window. Only the one of a popup starts somewhere else than
-    /// in its corner. `popups` is null while the window has not said which ones it has, and
-    /// `surface` when it is gone.
-    pub fn offset_of(popups: ?*const Popups, surface: ?*wl.Surface) Point {
-        const start: Point = .{ .x = 0, .y = 0 };
-        const some = popups orelse return start;
-        const wanted = surface orelse return start;
-        for (&some.slots) |*slot| {
+/// Where the surface that somebody points at starts in the window. Only the one of a popup starts
+/// somewhere else than in its corner, and it may move meanwhile.
+pub const Over = struct {
+    start: Point = .{ .x = 0, .y = 0 },
+    /// Which one, and which of the popups that it was. When that one closes, what is still on the
+    /// way counts from where it was.
+    popup: ?struct { index: u32, opening: u32 } = null,
+
+    /// `popups` is null while the window has not said which ones it has, and `surface` when it is
+    /// gone.
+    pub fn of(popups: ?*const Popups, surface: ?*wl.Surface) Over {
+        const some = popups orelse return .{};
+        const wanted = surface orelse return .{};
+        for (&some.slots, 0..) |*slot, index| {
             if (slot.surface != wanted or slot.popup == null) continue;
-            const corner = slot.box.corner();
-            return .{ .x = @floatFromInt(corner[0]), .y = @floatFromInt(corner[1]) };
+            var over: Over = .{ .popup = .{ .index = @intCast(index), .opening = slot.opening } };
+            over.follow(some);
+            return over;
         }
-        return start;
+        return .{};
+    }
+
+    /// Before each thing that is told from there.
+    pub fn follow(over: *Over, popups: ?*const Popups) void {
+        const some = popups orelse return;
+        const popup = over.popup orelse return;
+        const slot = &some.slots[popup.index];
+        if (slot.popup == null or slot.opening != popup.opening) return;
+        const corner = slot.box.corner();
+        over.start = .{ .x = @floatFromInt(corner[0]), .y = @floatFromInt(corner[1]) };
     }
 };
 

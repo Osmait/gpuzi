@@ -12,7 +12,6 @@ const Patience = @import("sources.zig").Patience;
 const PopupBox = @import("popups.zig").Box;
 const PopupShown = @import("popups.zig").Shown;
 const PopupState = @import("popups.zig").State(*anyopaque);
-const is_same_place = @import("popups.zig").is_same_place;
 const popups_max = @import("popups.zig").popups_max;
 const Writing = @import("writing.zig").Writing;
 const WindowIndex = stdx.WindowIndex;
@@ -141,16 +140,14 @@ pub const HeadlessWindow = struct {
         window.writing = writing;
     }
 
-    /// Opens one popup for each box, and closes the rest, as `WaylandWindow.show_popups` does.
+    /// Opens or moves one popup for each box, and closes the rest, as `WaylandWindow.show_popups`.
     /// Only the first window has them here: the others show their floats inside.
     pub fn show_popups(window: *HeadlessWindow, which: WindowIndex, boxes: []const PopupBox) !void {
         assert(boxes.len <= popups_max);
         if (!window.has_popups or which != .main) return;
         for (boxes, 0..) |box, index| {
-            const is_open = index < window.popup_count and
-                is_same_place(window.popups[index], box);
             window.popups[index] = box;
-            if (is_open) continue;
+            if (index < window.popup_count) continue;
             window.popups_placed[index] = false;
             window.popups_opened += 1;
         }

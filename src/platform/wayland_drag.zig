@@ -8,7 +8,7 @@ const Clipboard = @import("clipboard.zig").Clipboard;
 const DropNews = @import("drop.zig").DropNews;
 const Point = @import("input.zig").Point;
 const PollList = @import("poll_list.zig").PollList;
-const Popups = @import("popups.zig").Popups;
+const Over = @import("popups.zig").Over;
 const Reading = @import("text_transfer.zig").Reading;
 const WaylandClipboard = @import("wayland_clipboard.zig").WaylandClipboard;
 const files_name = @import("drop.zig").files_name;
@@ -43,7 +43,7 @@ pub const WaylandDrag = struct {
         offer: Offered,
         serial: u32,
         window: WindowIndex,
-        offset: Point,
+        over: Over,
         at: Point,
         /// What the app takes where it is now.
         accepted: ?stdx.DropKind = null,
@@ -81,7 +81,7 @@ pub const WaylandDrag = struct {
                     .offer = offer,
                     .serial = enter.serial,
                     .window = window_of(pointer.windows, enter.surface),
-                    .offset = Popups.offset_of(pointer.popups, enter.surface),
+                    .over = .of(pointer.popups, enter.surface),
                     .at = undefined,
                 };
                 // When it left and came back in one turn, the app hears nothing of it, and each
@@ -106,9 +106,10 @@ pub const WaylandDrag = struct {
 
     fn move(drag: *WaylandDrag, x: wl.Fixed, y: wl.Fixed) void {
         const coming = &(drag.coming orelse return);
+        coming.over.follow(drag.clipboard.seat.pointer.popups);
         coming.at = .{
-            .x = coming.offset.x + @as(f32, @floatCast(x.toDouble())),
-            .y = coming.offset.y + @as(f32, @floatCast(y.toDouble())),
+            .x = coming.over.start.x + @as(f32, @floatCast(x.toDouble())),
+            .y = coming.over.start.y + @as(f32, @floatCast(y.toDouble())),
         };
         const kinds: stdx.DropKinds = .{
             .files = coming.offer.files != null,

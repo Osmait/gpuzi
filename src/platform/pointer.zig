@@ -8,6 +8,7 @@ const Button = @import("input.zig").Button;
 const EventQueue = @import("event.zig").EventQueue;
 const Input = @import("input.zig").Input;
 const Point = @import("input.zig").Point;
+const Over = @import("popups.zig").Over;
 const Popups = @import("popups.zig").Popups;
 const now_ns = @import("clock.zig").now_ns;
 const windows_max = @import("event.zig").windows_max;
@@ -47,8 +48,8 @@ pub const Pointer = struct {
     popups: ?*const Popups = null,
     /// The surface of each window of the app, to tell which one the pointer enters (ADR 0041).
     windows: ?*const [windows_max]?*wl.Surface = null,
-    /// Where the surface under the pointer starts in the window.
-    offset: Point = .{ .x = 0, .y = 0 },
+    /// The surface under it.
+    over: Over = .{},
     /// What the wheel moved since the last `frame`. The two axes arrive one after the other.
     scrolled: Point = .{ .x = 0, .y = 0 },
     /// Whether that was a wheel with steps, and not fingers over a surface.
@@ -91,7 +92,7 @@ pub const Pointer = struct {
                 if (chosen) |some| {
                     if (pointer.shape) |shape| shape.setShape(enter.serial, some);
                 } else pointer.hide(enter.serial);
-                pointer.offset = Popups.offset_of(pointer.popups, enter.surface);
+                pointer.over = .of(pointer.popups, enter.surface);
                 const point = pointer.point_of(enter.surface_x, enter.surface_y);
                 const window = window_of(pointer.windows, enter.surface);
                 const entered: Input = .{ .pointer_entered = point };
@@ -204,8 +205,10 @@ pub const Pointer = struct {
 
     /// In the coordinates of the window, also over a popup. Wayland speaks in units of the app
     /// already, so the scale does not matter here.
-    fn point_of(pointer: *const Pointer, x: wl.Fixed, y: wl.Fixed) Point {
-        return .{ .x = pointer.offset.x + length_of(x), .y = pointer.offset.y + length_of(y) };
+    fn point_of(pointer: *Pointer, x: wl.Fixed, y: wl.Fixed) Point {
+        pointer.over.follow(pointer.popups);
+        const start = pointer.over.start;
+        return .{ .x = start.x + length_of(x), .y = start.y + length_of(y) };
     }
 };
 
@@ -324,10 +327,20 @@ test "pointer: over a popup it counts from where the popup starts in the window"
     popups.slots[1].surface = surfaces[1];
     popups.slots[1].box = popups.slots[0].box;
     const start: Point = .{ .x = 0, .y = 0 };
-    const over_popup = Popups.offset_of(&popups, surfaces[0]);
-    try std.testing.expectEqual(Point{ .x = 10, .y = -3 }, over_popup);
-    try std.testing.expectEqual(start, Popups.offset_of(&popups, surfaces[1]));
-    try std.testing.expectEqual(start, Popups.offset_of(&popups, surfaces[2]));
-    try std.testing.expectEqual(start, Popups.offset_of(&popups, null));
-    try std.testing.expectEqual(start, Popups.offset_of(null, surfaces[0]));
+    popups.slots[0].opening = 7;
+    var over: Over = .of(&popups, surfaces[0]);
+    try std.testing.expectEqual(Point{ .x = 10, .y = -3 }, over.start);
+    // It moves with the pointer over it.
+    popups.slots[0].box.y = 40;
+    over.follow(&popups);
+    try std.testing.expectEqual(Point{ .x = 10, .y = 40 }, over.start);
+    // Another one opens in its surface, and what is still on the way is of the first one.
+    popups.slots[0].box.y = 90;
+    popups.slots[0].opening += 1;
+    over.follow(&popups);
+    try std.testing.expectEqual(Point{ .x = 10, .y = 40 }, over.start);
+    try std.testing.expectEqual(start, Over.of(&popups, surfaces[1]).start);
+    try std.testing.expectEqual(start, Over.of(&popups, surfaces[2]).start);
+    try std.testing.expectEqual(start, Over.of(&popups, null).start);
+    try std.testing.expectEqual(start, Over.of(null, surfaces[0]).start);
 }

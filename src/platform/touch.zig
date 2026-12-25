@@ -6,6 +6,7 @@ const wayland = @import("wayland");
 const EventQueue = @import("event.zig").EventQueue;
 const Input = @import("input.zig").Input;
 const Point = @import("input.zig").Point;
+const Over = @import("popups.zig").Over;
 const Popups = @import("popups.zig").Popups;
 const now_ns = @import("clock.zig").now_ns;
 const window_of = @import("pointer.zig").window_of;
@@ -23,9 +24,8 @@ pub const Touch = struct {
     /// Null until the window says so, as in `Pointer`.
     popups: ?*const Popups = null,
     windows: ?*const [windows_max]?*wl.Surface = null,
-    /// Where the surface under the finger starts in the window. It is of that surface until the
-    /// finger goes up, wherever it moves.
-    offset: Point = .{ .x = 0, .y = 0 },
+    /// The surface under the finger. It is of that surface until it goes up, wherever it moves.
+    over: Over = .{},
     /// Set by a callback, which cannot return an error.
     out_of_memory: bool = false,
 
@@ -49,7 +49,7 @@ pub const Touch = struct {
                 if (touch.followed != null) return;
                 touch.followed = down.id;
                 touch.held.* = down.serial;
-                touch.offset = Popups.offset_of(touch.popups, down.surface);
+                touch.over = .of(touch.popups, down.surface);
                 const window = window_of(touch.windows, down.surface);
                 const pressed: Input = .{ .finger_pressed = touch.point_of(down.x, down.y) };
                 touch.queue.push_in(now_ns(), window, .{ .input = pressed });
@@ -80,10 +80,11 @@ pub const Touch = struct {
         queue.push_in(now_ns(), queue.state.finger_window, .{ .input = input });
     }
 
-    fn point_of(touch: *const Touch, x: wl.Fixed, y: wl.Fixed) Point {
+    fn point_of(touch: *Touch, x: wl.Fixed, y: wl.Fixed) Point {
+        touch.over.follow(touch.popups);
         return .{
-            .x = touch.offset.x + @as(f32, @floatCast(x.toDouble())),
-            .y = touch.offset.y + @as(f32, @floatCast(y.toDouble())),
+            .x = touch.over.start.x + @as(f32, @floatCast(x.toDouble())),
+            .y = touch.over.start.y + @as(f32, @floatCast(y.toDouble())),
         };
     }
 };

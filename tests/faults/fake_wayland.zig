@@ -107,6 +107,8 @@ pub const Compositor = struct {
     is_blurred: ?bool = null,
     /// The last time that the window asked for the whole screen, and whether it said which one.
     whole_screen: enum { never, any, chosen } = .never,
+    /// Of every object. Since 3 what is dragged is agreed on, and a popup may move.
+    version: u32 = 3,
     /// The socket takes nothing more for now.
     is_full: bool = false,
 
@@ -505,9 +507,8 @@ export fn wl_proxy_get_user_data(proxy: *Proxy) ?*anyopaque {
     return proxy.data;
 }
 
-/// The one since which what is dragged is agreed on.
 export fn wl_proxy_get_version(_: *Proxy) u32 {
-    return 3;
+    return compositor.version;
 }
 
 export fn wl_proxy_destroy(proxy: *Proxy) void {
