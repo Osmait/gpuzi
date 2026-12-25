@@ -4,8 +4,10 @@
 const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
+const stdx = @import("stdx");
 const InputEvent = @import("loop.zig").InputEvent;
 const Ui = @import("ui.zig").Ui;
+const WindowIndex = stdx.WindowIndex;
 
 /// How far something is pulled before it is no click, and before a window moves with its title bar.
 const pull_min = 4;
@@ -15,6 +17,8 @@ pub const Gesture = struct {
     pressed: ?core.Handler = null,
     /// The text where the button went down, while it is held.
     pointing: ?core.ElementId = null,
+    /// While the pointer is where that text goes on, out of what shows it.
+    turning: ?Turning = null,
     /// What hears the pointer while the button is held, such as a slider.
     dragging: ?core.ElementId = null,
     dragged_from: platform.Point = .{ .x = 0, .y = 0 },
@@ -27,6 +31,27 @@ pub const Gesture = struct {
     /// Where it went down over something that can be dragged out, and who hears it.
     pulling: ?struct { from: platform.Point, handler: core.Handler } = null,
     last_press: LastPress = .{},
+
+    /// The text scrolls by itself, also when the pointer is still.
+    const Turning = struct {
+        due_ns: u64,
+        window: WindowIndex,
+        point: platform.Point,
+
+        const every_ns = 50 * std.time.ns_per_ms;
+
+        /// Faster the further it is, and no more than there is.
+        fn step(out: f32, hidden: f32) f32 {
+            if (out == 0) return 0;
+            const size = @min(@max(@abs(out) / 2, 2), @abs(hidden));
+            return std.math.copysign(size, out);
+        }
+
+        /// The last place that is seen, where what is selected ends meanwhile.
+        fn edge(at: f32, out: f32) f32 {
+            return if (out == 0) at else at - out - std.math.copysign(@as(f32, 0.5), out);
+        }
+    };
 
     /// To tell two presses that are one gesture.
     const LastPress = struct {
@@ -80,6 +105,7 @@ pub const Gesture = struct {
             @abs(point.x - last.x) <= 4 and @abs(point.y - last.y) <= 4;
         const count = if (is_same) last.count % 3 + 1 else 1;
         last.* = .{ .time_ns = event.time_ns, .x = point.x, .y = point.y, .count = count };
+        gesture.turning = null;
         gesture.pointing = ui.here().pointed_at(point.x, point.y);
         const id = gesture.pointing orelse return;
         const near: core.Near = if (count == 1) .caret else .letter;
@@ -116,7 +142,7 @@ pub const Gesture = struct {
     }
 
     /// The left button, or a finger, moved while it is down.
-    pub fn move(gesture: *Gesture, ui: *Ui, point: platform.Point) void {
+    pub fn move(gesture: *Gesture, ui: *Ui, point: platform.Point, time_ns: u64) void {
         if (gesture.thumb) |thumb| ui.here().drag_thumb(thumb, point.x, point.y);
         if (gesture.grip) |grip| {
             if (is_pulled(grip, point)) {
@@ -124,7 +150,7 @@ pub const Gesture = struct {
                 ui.control(ui.at, .move);
             }
         }
-        if (gesture.pointing) |id| gesture.drag_text(ui, id, point);
+        if (gesture.pointing) |id| gesture.drag_text(ui, id, point, time_ns);
         if (gesture.pulling) |pulling| {
             if (is_pulled(pulling.from, point)) {
                 gesture.pulling = null;
@@ -144,8 +170,31 @@ pub const Gesture = struct {
         return @abs(to.x - from.x) > pull_min or @abs(to.y - from.y) > pull_min;
     }
 
+    /// Whether it did something. The window is the one of `turning`.
+    pub fn pass_time(gesture: *Gesture, ui: *Ui, time_ns: u64) bool {
+        const turning = gesture.turning orelse return false;
+        if (turning.due_ns > time_ns) return false;
+        gesture.turning = null;
+        const id = gesture.pointing orelse return false;
+        const point = turning.point;
+        const past = ui.here().past_text(id, point.x, point.y);
+        const has_moved = if (past) |some| ui.here().scroll_text(&some, .{
+            .x = Turning.step(some.out.x, some.hidden.x),
+            .y = Turning.step(some.out.y, some.hidden.y),
+        }) else false;
+        gesture.drag_text(ui, id, point, time_ns);
+        // Where the text is now is only known after the next frame, also at its end.
+        gesture.turning = if (has_moved) .{
+            .due_ns = time_ns + Turning.every_ns,
+            .window = turning.window,
+            .point = point,
+        } else null;
+        return true;
+    }
+
     pub fn let_go(gesture: *Gesture, ui: *Ui, state: *const platform.InputState) void {
         gesture.pointing = null;
+        gesture.turning = null;
         gesture.thumb = null;
         gesture.grip = null;
         gesture.pulling = null;
@@ -175,11 +224,24 @@ pub const Gesture = struct {
     }
 
     fn drag_text(
-        gesture: *const Gesture,
+        gesture: *Gesture,
         ui: *Ui,
         id: core.ElementId,
-        point: platform.Point,
+        pointer: platform.Point,
+        time_ns: u64,
     ) void {
+        var point = pointer;
+        if (ui.here().past_text(id, point.x, point.y)) |past| {
+            point.x = Turning.edge(point.x, past.out.x);
+            point.y = Turning.edge(point.y, past.out.y);
+            // A hand that moves makes it neither wait nor hurry.
+            const due_ns = if (gesture.turning) |turning| turning.due_ns else null;
+            gesture.turning = .{
+                .due_ns = due_ns orelse time_ns + Turning.every_ns,
+                .window = ui.at,
+                .point = pointer,
+            };
+        } else gesture.turning = null;
         // After a double press it goes by words, and then what counts is the letter.
         const near: core.Near = if (gesture.last_press.count > 1) .letter else .caret;
         const found = ui.here().point(id, point.x, point.y, near) orelse return;

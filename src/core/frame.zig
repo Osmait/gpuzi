@@ -38,6 +38,7 @@ const Extent = @import("scroll.zig").Extent;
 const Rows = @import("scroll.zig").Rows;
 const ScrollEntry = @import("scroll.zig").Entry;
 const ScrollRef = @import("scroll.zig").Ref;
+const Track = @import("scroll.zig").Track;
 const ScrollAxis = @import("scroll.zig").Axis;
 const Stop = @import("keys.zig").Stop;
 const TextMaker = @import("texts.zig").TextMaker;
@@ -1887,6 +1888,72 @@ pub const Frame = struct {
             .letter => texts.letter_at(slot, box, x, y),
         };
         return .{ .handler = handler, .offset = offset };
+    }
+
+    /// A point past the edge of what scrolls around a text, where the text goes on.
+    pub const PastText = struct {
+        scroll: ScrollRef,
+        /// How far from the edge the point is, and how much of the text is not seen there. Zero for
+        /// an axis where it is inside, and below zero for one to the left or above.
+        out: Distance,
+        hidden: Distance,
+    };
+
+    /// The closest thing that scrolls around the text of an element and leaves some of it out where
+    /// this point is. Null when moving nothing would show more of that text there.
+    pub fn past_text(frame: *const Frame, id: ElementId, x: f32, y: f32) ?PastText {
+        const nodes = frame.tree.nodes;
+        var at = frame.node_of(id) orelse return null;
+        if (nodes.items(.text)[at] == none) return null;
+        const text = frame.bounds_of(at);
+        while (!frame.floats_now(at) and nodes.items(.parent)[at] != none) {
+            at = nodes.items(.parent)[at];
+            const slot = nodes.items(.scroll)[at];
+            if (slot == none) continue;
+            const entry = &frame.tree.scrolls.entries[slot];
+            const box = frame.bounds_of(at);
+            const across: Past = if (goes_along(entry.scroll.axes, .across))
+                .of(&entry.across, x, .{ box.x, box.width }, .{ text.x, text.width })
+            else
+                .{};
+            const down: Past = if (goes_along(entry.scroll.axes, .down))
+                .of(&entry.down, y, .{ box.y, box.height }, .{ text.y, text.height })
+            else
+                .{};
+            if (across.out == 0 and down.out == 0) continue;
+            return .{
+                .scroll = frame.tree.scrolls.ref_of(slot),
+                .out = .{ .x = across.out, .y = down.out },
+                .hidden = .{ .x = across.hidden, .y = down.hidden },
+            };
+        }
+        return null;
+    }
+
+    /// One axis of `past_text`.
+    const Past = struct {
+        out: f32 = 0,
+        hidden: f32 = 0,
+
+        /// The box and the text say where they start and how long they are.
+        fn of(track: *const Track, at: f32, box: [2]f32, text: [2]f32) Past {
+            // It has scrolled since it was laid out.
+            const text_start = text[0] - @as(f32, @floatCast(track.offset - track.painted));
+            const before = text_start - box[0];
+            const after = text_start + text[1] - (box[0] + box[1]);
+            // Less than this is what a layout rounds.
+            if (at < box[0] and before <= -0.5) return .{ .out = at - box[0], .hidden = before };
+            const end = box[0] + box[1];
+            if (at > end and after >= 0.5) return .{ .out = at - end, .hidden = after };
+            return .{};
+        }
+    };
+
+    /// Moves only what `past_text` found. False when it is at its end.
+    pub fn scroll_text(frame: *Frame, past: *const PastText, distance: Distance) bool {
+        const entry = frame.tree.scrolls.get(past.scroll) orelse return false;
+        const rest = frame.scroll_until(past.scroll, entry.outer, distance);
+        return !std.meta.eql(rest, distance);
     }
 
     /// The text of an element as it was laid out last: how long it is, and which part of it an

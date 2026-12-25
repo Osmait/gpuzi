@@ -1647,6 +1647,7 @@ pub const Ui = struct {
         const ui: *const Ui = @ptrCast(@alignCast(context));
         var first = if (ui.is_stopped()) null else ui.store.timers.deadline();
         if (ui.chord) |chord| first = @min(first orelse chord.due_ns, chord.due_ns);
+        if (ui.gesture.turning) |turning| first = @min(first orelse turning.due_ns, turning.due_ns);
         for (ui.windows) |*some| {
             const due_ns = some.now.images_due_ns orelse continue;
             first = @min(first orelse due_ns, due_ns);
@@ -1664,6 +1665,12 @@ pub const Ui = struct {
             ui.end_chord();
             has_run = true;
         };
+        if (ui.gesture.turning) |turning| {
+            const before = ui.at;
+            ui.turn_to(turning.window);
+            defer ui.turn_to(before);
+            if (ui.gesture.pass_time(ui, time_ns)) has_run = true;
+        }
         var reaction: Reaction = if (has_run) ui.look() else .same;
         if (reaction == .same) ui.changed_windows = 0;
         for (ui.windows, 0..) |*some, window| {
@@ -1788,7 +1795,7 @@ pub const Ui = struct {
             },
             .pointer_entered => |point| ui.move_over(point),
             .pointer_moved => |point| {
-                if (!is_of_finger) ui.gesture.move(ui, point);
+                if (!is_of_finger) ui.gesture.move(ui, point, event.time_ns);
                 ui.move_over(point);
             },
             .pointer_left => {

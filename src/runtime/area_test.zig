@@ -157,7 +157,7 @@ pub const Case = struct {
         return error.NoCaret;
     }
 
-    fn scrolled(case: *Case) f64 {
+    pub fn scrolled(case: *Case) f64 {
         const id: core.ElementId = .{ .view = case.area.handle, .key = TextArea.box_key };
         return case.ui.frame_of(.main).tree.scrolls.find(id).?.down.offset;
     }
