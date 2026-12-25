@@ -93,6 +93,8 @@ pub const View = struct {
     /// The floats of the last `draw` of a window, which a window with popups shows in them.
     /// Returns how many it wrote. Null when nothing floats.
     floats: ?*const fn (*anyopaque, WindowIndex, *[platform.popups_max]Float) u32 = null,
+    /// Where the last `draw` of a window left place for views of the system. Null when it has none.
+    native_views: ?*const fn (*anyopaque, WindowIndex) stdx.NativeViewsShown = null,
     /// The shape of the pointer over what is under it now, in the window that it is in. Null for
     /// the arrow everywhere.
     pointer_shape: ?*const fn (*anyopaque, WindowIndex) stdx.PointerShape = null,
@@ -637,6 +639,9 @@ pub fn Loop(comptime Window: type, comptime Target: type) type {
             const shown = try part.target.finish(started, part.background, items[0..in_window]);
             part.pending_is_lost = !shown;
             if (!shown) loop.window.commit(window);
+            if (comptime @hasDecl(Window, "place_native_views")) if (view.native_views) |ask| {
+                loop.window.place_native_views(window, &ask(view.context, window));
+            };
             // One that found no free image shows what it had, and nobody else would notice.
             const is_whole = shown and
                 try loop.draw_popups(window, part, floats[0..float_count], items);

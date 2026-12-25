@@ -54,6 +54,8 @@ pub const Sources = struct {
     /// What the names of the drawings mean, which each window has its own.
     drawn: ?*const core.Drawings = null,
     videos: ?*const gpu.Videos = null,
+    /// Where to write the place of each view of the system that is in this frame.
+    native_places: ?*[stdx.native_views_max]?stdx.NativePlace = null,
     /// For the images that move.
     now_ns: u64 = 0,
 };
@@ -130,6 +132,7 @@ const Painter = struct {
     ) error{SceneFull}!void {
         const id: core.Image = @fromBackingInt(@intCast(primitive.name));
         if (id.video_index()) |index| return painter.video(&primitive, index, target);
+        if (id.native_view_index()) |index| return painter.native_view(&primitive, index);
         const images = painter.sources.images orelse return;
         const own_size = images.size_of(id) orelse return;
         const look = scene.NamedImage.look_of(&primitive);
@@ -187,6 +190,20 @@ const Painter = struct {
         const has_progress = painter.glyphs.uploads().len > uploads_before or
             painter.glyphs.lacks_staging;
         old.note_progress(has_progress);
+    }
+
+    /// Nothing is painted there: the window puts the view over it.
+    fn native_view(
+        painter: *Painter,
+        primitive: *const scene.Primitive,
+        index: stdx.NativeViewIndex,
+    ) void {
+        const places = painter.sources.native_places orelse return;
+        const clip = primitive.clip;
+        places[index] = .{
+            .bounds = primitive.bounds,
+            .clip = .{ clip.left, clip.top, clip.right, clip.bottom },
+        };
     }
 
     /// It is noted also when it shows nothing yet, because its first frame has to be seen.

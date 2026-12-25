@@ -68,6 +68,12 @@ pub const WindowTitle = @import("window.zig").WindowTitle;
 pub const assert = @import("assert.zig").assert;
 pub const unescape = @import("unescape.zig").unescape;
 pub const shape_of = @import("shape.zig").shape_of;
+pub const NativePlace = @import("native_view.zig").NativePlace;
+pub const NativeViewIndex = @import("native_view.zig").NativeViewIndex;
+pub const NativeViewShown = @import("native_view.zig").NativeViewShown;
+pub const NativeViews = @import("native_view.zig").NativeViews;
+pub const NativeViewsShown = @import("native_view.zig").NativeViewsShown;
+pub const native_views_max = @import("native_view.zig").native_views_max;
 pub const objc = @import("objc.zig");
 pub const VideoFrame = @import("video.zig").VideoFrame;
 pub const VideoIndex = @import("video.zig").VideoIndex;
@@ -79,6 +85,7 @@ pub const zlib = @import("zlib.zig");
 
 test {
     _ = @import("units.zig");
+    _ = @import("native_view.zig");
     _ = @import("video.zig");
     _ = @import("action.zig");
     _ = @import("app_menu.zig");

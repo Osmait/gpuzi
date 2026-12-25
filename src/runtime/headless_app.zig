@@ -36,6 +36,8 @@ pub const HeadlessApp = struct {
     pace: Pace,
     /// How many popups the last run opened.
     popups_opened: u32 = 0,
+    /// Where the views of the system are in the first window, at the end of the last run.
+    native_views: stdx.NativeViewsShown = @splat(null),
     clipboard_memory: platform.ClipboardMemory,
     /// Nobody else has it, and it stays from one run to the next.
     kept: platform.MemoryClipboard = .{ .queue = undefined, .memory = undefined },
@@ -343,6 +345,7 @@ pub const HeadlessApp = struct {
         try app.drive(view, &window);
         app.writing = window.writing;
         app.popups_opened = window.popups_opened;
+        app.native_views = window.native_views;
     }
 
     /// Does again what was recorded, in an app that is as that one was when it started. The time

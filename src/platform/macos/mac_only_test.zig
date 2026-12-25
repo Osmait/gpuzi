@@ -191,6 +191,58 @@ test "mac only: a window goes to the middle of the screen that the app says" {
     try expect_equal(frame, send(objc.Rect, object, "frame", .{}));
 }
 
+test "mac only: a view of the system is where its element is, and cut where the element is" {
+    var case: Case = undefined;
+    try case.init(.{});
+    defer case.deinit();
+    const parent = case.surface().view;
+    const view = objc.new("NSTextField");
+    defer objc.release(view);
+    var shown: stdx.NativeViewsShown = @splat(null);
+    shown[2] = .{ .object = @ptrCast(view.?), .place = .{
+        .bounds = .{ 20, 30, 100, 60 },
+        .clip = .{ 0, 50, 300, 200 },
+    } };
+    for (0..2) |_| {
+        case.window.place_native_views(.main, &shown);
+        try expect_equal(case.surface().object, send(Id, view, "window", .{}));
+        // From the top of the window, though the system counts from below.
+        const no_view: Id = null;
+        const bounds = send(objc.Rect, view, "bounds", .{});
+        const whole = send(objc.Rect, view, "convertRect:toView:", .{ bounds, parent });
+        try expect_equal(objc.Point{ .x = 20, .y = 30 }, whole.origin);
+        try expect_equal(objc.Size{ .width = 100, .height = 60 }, whole.size);
+        const holder = send(Id, view, "superview", .{});
+        const seen = send(objc.Rect, holder, "frame", .{});
+        try expect_equal(objc.Point{ .x = 20, .y = 50 }, seen.origin);
+        try expect_equal(objc.Size{ .width = 100, .height = 40 }, seen.size);
+        // A click there is of the view, and one beside it is of the app.
+        const inside: objc.Point = .{ .x = 60, .y = 70 };
+        const in_window = send(objc.Point, parent, "convertPoint:toView:", .{ inside, no_view });
+        const outer = send(Id, parent, "superview", .{});
+        const there = send(objc.Point, outer, "convertPoint:fromView:", .{ in_window, no_view });
+        const hit = send(Id, parent, "hitTest:", .{there});
+        try expect(hit != null and hit != parent);
+        const inside_children = send(Id, parent, "accessibilityChildren", .{});
+        try expect(send(usize, inside_children, "count", .{}) > 0);
+        shown[2].?.place.clip = .{ 0, 50, 300, 500 };
+    }
+    // Scrolled away it is hidden, and then it is not there.
+    shown[2].?.place.clip = .{ 0, 150, 300, 200 };
+    case.window.place_native_views(.main, &shown);
+    try expect(objc.is_yes(send(objc.Bool, view, "isHiddenOrHasHiddenAncestor", .{})));
+    // With the keyboard in it, the app has it again when it goes.
+    shown[2].?.place.clip = .{ 0, 0, 300, 200 };
+    case.window.place_native_views(.main, &shown);
+    const object = case.surface().object;
+    try expect(objc.is_yes(send(objc.Bool, object, "makeFirstResponder:", .{view})));
+    try expect(send(Id, object, "firstResponder", .{}) != parent);
+    shown[2] = null;
+    case.window.place_native_views(.main, &shown);
+    try expect_equal(null, send(Id, view, "superview", .{}));
+    try expect_equal(parent, send(Id, object, "firstResponder", .{}));
+}
+
 /// A press of a trackpad, as AppKit gives it. Nobody can make a real one of them.
 const FakePress = struct {
     stage: isize,

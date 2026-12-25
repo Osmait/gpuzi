@@ -171,6 +171,15 @@ are as with any other image. A `tint` does nothing. Then give it a frame each ti
 
 `zig build guide-video` plays one that it draws itself.
 
+## Views of a Mac
+
+On a Mac an element may keep the place of a view of AppKit, such as a page of the web or a map. Give it the image
+`.native_view(0)` and a size, and give the view once with `context.show_native_view(0, view)`, where `view` is a
+pointer to an `NSView` that you made. It follows its element, also in a list that scrolls.
+
+It is over everything else in the window, and corners, opacity and poses do nothing to it. The system draws it and
+gives it its clicks and keys. There are at most four. On Linux nothing is seen there.
+
 ## An app as an image
 
 `ImageApp` paints the view of an app without a window, at the scale that is asked for: for a preview, or for a

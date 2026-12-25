@@ -58,6 +58,8 @@ pub const Ui = struct {
     videos: gpu.Videos,
     /// The ones that changed since somebody looked which windows show them.
     videos_changed: gpu.VideoSet = 0,
+    native_views: stdx.NativeViews = .{},
+    native_views_changed: bool = false,
     /// For who writes the app. Null in a build that did not ask for it.
     inspector: ?*Inspector = null,
     /// The library whose code takes the place of the one that runs. Null without it.
@@ -266,6 +268,7 @@ pub const Ui = struct {
         allocator.free(ui.windows);
         ui.images.deinit(allocator);
         ui.videos.deinit(allocator);
+        ui.native_views.deinit();
         ui.drawings.deinit(allocator);
         if (ui.reader) |*reader| reader.deinit(allocator);
         if (ui.fonts) |fonts| {
@@ -467,6 +470,7 @@ pub const Ui = struct {
             .writing = &writing,
             .pointer_shape = &pointer_shape,
             .floats = &floats,
+            .native_views = &native_views_in,
             .changed = &changed,
             .closed = &closed,
             .asks_to_close = &asks_to_close,
@@ -682,6 +686,19 @@ pub const Ui = struct {
         return now.float_count;
     }
 
+    fn native_views_in(context: *anyopaque, window: WindowIndex) stdx.NativeViewsShown {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        var result: stdx.NativeViewsShown = @splat(null);
+        const places = &ui.window_at(window).now.native_places;
+        for (&result, places, ui.native_views.objects) |*shown, maybe, object| {
+            const place = maybe orelse continue;
+            // Before the place is written, which would make it one that is there.
+            const given = object orelse continue;
+            shown.* = .{ .object = given, .place = place };
+        }
+        return result;
+    }
+
     fn pointer_shape(context: *anyopaque, window: WindowIndex) stdx.PointerShape {
         const ui: *Ui = @ptrCast(@alignCast(context));
         if (ui.is_pointer_hidden) return .none;
@@ -768,6 +785,7 @@ pub const Ui = struct {
         if (core.take_left_over(&frame.update.builder)) |bytes| platform.give_back(bytes);
         defer window.now.images_due_ns = ui.images.take_due();
         defer window.now.videos_named = drawn.glyphs.videos_named;
+        window.now.native_places = @splat(null);
         const drew_too_much = window.now.draws_too_much;
         // The app has the room that it asked for, also when the inspector brought its own. If not,
         // a debug build would show what the release build leaves out.
@@ -968,6 +986,7 @@ pub const Ui = struct {
             .fonts = if (ui.fonts) |fonts| &fonts.composer.fonts else null,
             .images = &ui.images,
             .videos = &ui.videos,
+            .native_places = &ui.window_at(drawn_in.window).now.native_places,
             .drawings = &ui.drawings,
             .drawn = drawn,
             .now_ns = drawn_in.time_ns,
@@ -1016,6 +1035,7 @@ pub const Ui = struct {
             .load_pixels = &load_pixels,
             .forget = &forget_image,
             .show_video = &show_video_for_view,
+            .show_native_view = &show_native_view_for_view,
             .copy = &copy_image,
         };
         if (ui.sources.desktop != null) ui.store.desktop = .{
@@ -1130,6 +1150,21 @@ pub const Ui = struct {
     ) stdx.VideoFrame.Error!void {
         try ui.videos.show(index, frame);
         ui.videos_changed |= gpu.video_bit(index);
+    }
+
+    /// Null takes it away. It is kept until then.
+    pub fn show_native_view(ui: *Ui, index: stdx.NativeViewIndex, object: ?*anyopaque) void {
+        ui.native_views.show(index, object);
+        ui.native_views_changed = true;
+    }
+
+    fn show_native_view_for_view(
+        context: *anyopaque,
+        index: stdx.NativeViewIndex,
+        object: ?*anyopaque,
+    ) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        ui.show_native_view(index, object);
     }
 
     fn show_video_for_view(
@@ -1428,10 +1463,12 @@ pub const Ui = struct {
         ui.changed_windows = 0;
         for (ui.windows, 0..) |*some, window| {
             const shows_new = some.now.videos_named & ui.videos_changed != 0;
-            const has_changed = some.frame.has_changed or shows_new;
+            // They are placed after a frame, and changing one is rare.
+            const has_changed = some.frame.has_changed or shows_new or ui.native_views_changed;
             if (has_changed) ui.changed_windows |= loop_zig.bit(.of(window));
         }
         ui.videos_changed = 0;
+        ui.native_views_changed = false;
         return if (ui.changed_windows != 0) .changed else .same;
     }
 

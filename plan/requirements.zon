@@ -523,6 +523,10 @@
             "test.runtime.video: a frame is seen without describing anything again, and nothing after the last one",
             "test.runtime.video: a window that does not show the one that changed draws nothing",
         } } },
+        .{ .id = "W9", .verification = .{ .automatic = .{
+            "test.runtime.video: a view of the system gets the place of its element once the app gives it",
+            "test.stdx.native view: what is seen of one is inside of its box and of its clip",
+        } } },
 
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },

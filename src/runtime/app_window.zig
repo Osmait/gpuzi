@@ -44,6 +44,8 @@ pub const AppWindow = struct {
         images_due_ns: ?u64 = null,
         /// The videos that its last frame named, also the ones that show nothing yet.
         videos_named: gpu.VideoSet = 0,
+        /// Where its last frame wants the views of the system.
+        native_places: [stdx.native_views_max]?stdx.NativePlace = @splat(null),
         /// Whether its last frame was without some image or drawing, for lack of room.
         leaves_out: bool = false,
         /// The same, for a shape of a drawing that has more pixels or strips than are worked out.

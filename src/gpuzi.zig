@@ -178,6 +178,9 @@ pub const VideoFrame = stdx.VideoFrame;
 pub const VideoRoom = stdx.VideoRoom;
 pub const VideoIndex = stdx.VideoIndex;
 pub const videos_max = stdx.videos_max;
+/// Which view of AppKit `Context.show_native_view` puts in a window of a Mac.
+pub const NativeViewIndex = stdx.NativeViewIndex;
+pub const native_views_max = stdx.native_views_max;
 /// Reads the file of a photo without a window, for an app that does it in a thread of its own.
 pub const photo = scene.photo;
 /// Icons by name and size, from the theme of the desktop.
@@ -404,6 +407,9 @@ pub const low = struct {
     pub const PatternedBox = scene.PatternedBox;
     /// What `Scene.add_video_in` draws. An app shows a video with `Context.show_video`.
     pub const Video = scene.Video;
+    /// What `View.native_views` answers for each one.
+    pub const NativeViewShown = stdx.NativeViewShown;
+    pub const NativePlace = stdx.NativePlace;
     pub const Wave = scene.Wave;
     /// The channels, the clock and the desktop.
     pub const Sources = runtime.Sources;

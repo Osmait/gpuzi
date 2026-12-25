@@ -1,6 +1,7 @@
 //! What an app shows that changes many times each second, as the app sees it (ADR 0130).
 
 const std = @import("std");
+const builtin = @import("builtin");
 const core = @import("core");
 const scene = @import("scene");
 const stdx = @import("stdx");
@@ -111,6 +112,71 @@ test "video: a window that does not show the one that changed draws nothing" {
         count.* = app.frame_count;
     }
     try expect_equal(counts[1] + 1, counts[0]);
+}
+
+/// A list that is lower than what is in it, with the place of a view of the system.
+const Holder = struct {
+    state: struct {} = .{},
+
+    pub fn show(_: *Holder, context: *core.Context(Holder)) void {
+        // Nobody looks inside, and on a Mac this test is not for an object that is not one.
+        context.show_native_view(3, some_view());
+    }
+
+    pub fn describe(
+        _: *const Holder,
+        context: *const core.Context(Holder),
+        builder: *core.Builder,
+    ) !void {
+        try builder.open(.{ .style = .{ .padding = .all(10) }, .on_click = context.on(.show) });
+        try builder.open(.{
+            .style = .{ .width = .{ .points = 200 }, .height = .{ .points = 30 } },
+            .clips = true,
+        });
+        try builder.leaf(.{
+            .style = .{
+                .width = .{ .points = 100 },
+                .height = .{ .points = 50 },
+                .shrink = 0,
+            },
+            .image = .native_view(3),
+        });
+        builder.close();
+        builder.close();
+    }
+};
+
+fn some_view() *anyopaque {
+    if (builtin.os.tag == .macos) {
+        const view = stdx.objc.new("NSObject");
+        // Who shows it keeps it.
+        _ = stdx.objc.send(stdx.objc.Id, view, "autorelease", .{});
+        return @ptrCast(view.?);
+    }
+    const Nothing = struct {
+        var byte: u8 = 0;
+    };
+    return &Nothing.byte;
+}
+
+test "video: a view of the system gets the place of its element once the app gives it" {
+    const allocator = std.testing.allocator;
+    const pool = if (builtin.os.tag == .macos) stdx.objc.Pool.start() else {};
+    defer if (builtin.os.tag == .macos) pool.end();
+    var ui: Ui = try .init(allocator, .{ .entities = &.{.of(Holder, 1)}, .fonts = null });
+    defer ui.deinit(allocator);
+    ui.show(try ui.store.create(Holder, .{}));
+    var app: HeadlessApp = try .init(allocator, .{});
+    defer app.deinit(allocator);
+    try app.run(ui.view(), &.{.{ .time_ns = 50_000_000 }});
+    try expect(app.native_views[3] == null);
+    try click(&app, &ui, 25);
+    const shown = app.native_views[3].?;
+    try expect_equal([4]f32{ 10, 10, 100, 50 }, shown.place.bounds);
+    try expect_equal([4]f32{ 10, 10, 100, 30 }, shown.place.seen().?);
+    ui.show_native_view(3, null);
+    try app.run(ui.view(), &.{.{ .time_ns = 500_000_000 }});
+    try expect(app.native_views[3] == null);
 }
 
 test "video: the names of the videos are of no image" {

@@ -14,6 +14,7 @@ const InputMethod = @import("input_method.zig").InputMethod;
 const KeyPress = @import("../input.zig").KeyPress;
 const KeyText = @import("../input.zig").KeyText;
 const MacDrag = @import("drag.zig").MacDrag;
+const MacNativeViews = @import("native_views.zig").MacNativeViews;
 const MacPopups = @import("popups.zig").MacPopups;
 const MacSurroundings = @import("surroundings.zig").MacSurroundings;
 const MacWindow = @import("window.zig").MacWindow;
@@ -91,6 +92,7 @@ pub const Surface = struct {
     /// A click with control is one of the right button, until it goes up.
     left_is_right: bool = false,
     popups: MacPopups = .{},
+    native_views: MacNativeViews = .{},
     name_bytes: [20]u8 = undefined,
     /// Where the first of the buttons that are down was pressed, until all of them are up: the
     /// popup, or null for the window itself.
@@ -205,6 +207,7 @@ pub const Surface = struct {
         surface.stay_awake(false);
         surface.forget_press();
         surface.popups.deinit(surface.object);
+        surface.native_views.deinit();
         if (send(Id, surface.object, "attachedSheet", .{})) |sheet| {
             send(void, surface.object, "endSheet:", .{sheet});
         }
@@ -1001,8 +1004,9 @@ fn says_yes_to(_: Id, _: Selector, _: Id) callconv(.c) objc.Bool {
 
 fn heard_inside(view: Id, _: Selector) callconv(.c) Id {
     const surface = surface_of(view) orelse return null;
-    const hearing = surface.owner.hearing orelse return null;
-    return hearing.children(hearing.context, surface.index, view);
+    const hearing = surface.owner.hearing orelse return surface.native_views.heard(null);
+    const own = hearing.children(hearing.context, surface.index, view);
+    return surface.native_views.heard(own);
 }
 
 fn heard_focus(view: Id, _: Selector) callconv(.c) Id {

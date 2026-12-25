@@ -55,6 +55,8 @@ pub const HeadlessWindow = struct {
     popup_count: u32 = 0,
     /// How many were opened in all.
     popups_opened: u32 = 0,
+    /// Of the first window. Nobody looks inside of them.
+    native_views: stdx.NativeViewsShown = @splat(null),
 
     pub const Options = struct {
         geometry: Geometry,
@@ -153,6 +155,14 @@ pub const HeadlessWindow = struct {
             window.popups_opened += 1;
         }
         window.popup_count = @intCast(boxes.len);
+    }
+
+    pub fn place_native_views(
+        window: *HeadlessWindow,
+        which: WindowIndex,
+        shown: *const stdx.NativeViewsShown,
+    ) void {
+        if (which == .main) window.native_views = shown.*;
     }
 
     pub fn popup_state(window: *HeadlessWindow, which: WindowIndex, index: u32) PopupState {

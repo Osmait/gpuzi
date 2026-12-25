@@ -90,6 +90,12 @@ pub const Ui = struct {
         return ui.inner.show_video(index, frame);
     }
 
+    /// Puts an `NSView` of a Mac where the element with `Image.native_view(index)` is. A view does
+    /// it with `Context.show_native_view`.
+    pub fn show_native_view(ui: *Ui, index: stdx.NativeViewIndex, object: ?*anyopaque) void {
+        ui.inner.show_native_view(index, object);
+    }
+
     /// `handler` hears that the user closed this window, or that it could not open. It is not the
     /// first one, whose closing ends the app.
     pub fn hear_closed(ui: *Ui, window: WindowIndex, handler: core.Handler) void {

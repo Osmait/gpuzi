@@ -96,7 +96,20 @@ pub const Image = enum(u32) {
         return @intCast(first_video - number);
     }
 
+    /// The place of the view that `show_native_view` gives to this one (ADR 0131). It is over all
+    /// that the window paints, without corners or a pose.
+    pub fn native_view(index: stdx.NativeViewIndex) Image {
+        return @fromBackingInt(first_native - @as(u32, index));
+    }
+
+    pub fn native_view_index(image: Image) ?stdx.NativeViewIndex {
+        const number = @backingInt(image);
+        if (number > first_native or number <= first_native - stdx.native_views_max) return null;
+        return @intCast(first_native - number);
+    }
+
     const first_video = std.math.maxInt(u32) - 1;
+    const first_native = first_video - stdx.videos_max;
 };
 
 /// A transparent one is none, which keeps elements small: what nobody sees is not painted.

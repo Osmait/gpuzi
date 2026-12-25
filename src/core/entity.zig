@@ -397,6 +397,18 @@ pub fn Context(comptime T: type) type {
             return images.show_video(images.context, index, frame);
         }
 
+        /// Puts an `NSView` of a Mac where the element with `Image.native_view(index)` is, over all
+        /// that this window paints. It is kept until another one comes, or null. The system draws
+        /// it and gives it its input. On Linux there is no such thing, and nothing is seen.
+        pub fn show_native_view(
+            context: *Self,
+            index: stdx.NativeViewIndex,
+            object: ?*anyopaque,
+        ) void {
+            const images = context.inner.images orelse return;
+            images.show_native_view(images.context, index, object);
+        }
+
         /// Gives its room to others. An element that still names it draws nothing new.
         pub fn forget_image(context: *Self, image: Image) void {
             const images = context.inner.images orelse return;
@@ -828,6 +840,7 @@ pub const ImagesAccess = struct {
     load_pixels: *const fn (*anyopaque, Pixels) PixelsError!Image,
     forget: *const fn (*anyopaque, Image) void,
     show_video: *const ShowVideo,
+    show_native_view: *const fn (*anyopaque, stdx.NativeViewIndex, ?*anyopaque) void,
     copy: *const fn (*anyopaque, Image) bool,
 };
 

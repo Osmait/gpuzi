@@ -13,6 +13,8 @@ gpuzi
   PixelsError = error{ImagesFull,WrongSize}
   VideoIndex = u2
   const videos_max
+  NativeViewIndex = u2
+  const native_views_max
   IconPath = [4096]u8
   fn shortcuts(type, anytype) []const Shortcut
   fn read_shortcuts(type, []const u8, []const Shortcut, []Shortcut) error{ShortcutsFull}!ReadShortcuts
@@ -61,6 +63,7 @@ gpuzi.Context(T): struct, used through its functions
   fn load_image(*Context(T), []const u8) error{Damaged,ImagesFull,NotAnImage,TooLarge,Unsupported}!LoadedImage
   fn load_pixels(*Context(T), Pixels) error{ImagesFull,WrongSize}!Image
   fn show_video(*Context(T), u2, ?VideoFrame) error{NoRoomForVideo,Unsupported,WrongVideoFrame}!void
+  fn show_native_view(*Context(T), u2, ?*anyopaque) void
   fn forget_image(*Context(T), Image) void
   fn color_scheme(*const Context(T)) ColorScheme
   fn reduces_motion(*const Context(T)) bool
@@ -147,6 +150,7 @@ gpuzi.Ui: struct, used through its functions
   fn load_image(*Ui, []const u8) error{Damaged,ImagesFull,NotAnImage,TooLarge,Unsupported}!LoadedImage
   fn load_pixels(*Ui, Pixels) error{ImagesFull,WrongSize}!Image
   fn show_video(*Ui, u2, ?VideoFrame) error{NoRoomForVideo,Unsupported,WrongVideoFrame}!void
+  fn show_native_view(*Ui, u2, ?*anyopaque) void
   fn hear_closed(*Ui, WindowIndex, Handler) void
   fn hear_close(*Ui, WindowIndex, Handler) void
   fn listen(*Ui, ChannelIndex, HandlerOf(ChannelNews)) void
@@ -688,6 +692,8 @@ gpuzi.Image: enum
   .none
   fn video(u2) Image
   fn video_index(Image) ?u2
+  fn native_view(u2) Image
+  fn native_view_index(Image) ?u2
 
 gpuzi.ImageFit: enum
   .fill
@@ -1710,6 +1716,7 @@ gpuzi.low.View: struct
   composed: ?*const fn (*anyopaque, low.Composed) low.Reaction
   writing: ?*const fn (*anyopaque, WindowIndex) ?low.Writing
   floats: ?*const fn (*anyopaque, WindowIndex, *[4]low.Float) u32
+  native_views: ?*const fn (*anyopaque, WindowIndex) [4]?low.NativeViewShown
   pointer_shape: ?*const fn (*anyopaque, WindowIndex) PointerShape
   start: ?*const fn (*anyopaque, low.Clipboard) void
   outcome: ?*const fn (*anyopaque, WindowIndex, low.Outcome) low.Reaction
@@ -1869,6 +1876,15 @@ gpuzi.low.Video: struct
   turn: f32
   covers: bool
   const count_max
+
+gpuzi.low.NativeViewShown: struct
+  object: *anyopaque
+  place: low.NativePlace
+
+gpuzi.low.NativePlace: struct
+  bounds: [4]f32
+  clip: [4]f32
+  fn seen(low.NativePlace) ?[4]f32
 
 gpuzi.low.Wave: struct
   bounds: Rect

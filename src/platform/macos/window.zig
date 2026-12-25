@@ -392,6 +392,18 @@ pub const MacWindow = struct {
         window.surfaces[which.index()].?.show_popups(boxes);
     }
 
+    /// After the frame that left them their place.
+    pub fn place_native_views(
+        window: *MacWindow,
+        which: WindowIndex,
+        shown: *const stdx.NativeViewsShown,
+    ) void {
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        const surface = &window.surfaces[which.index()].?;
+        surface.native_views.place(surface.view, shown);
+    }
+
     pub fn popup_state(window: *const MacWindow, which: WindowIndex, index: u32) PopupState {
         return window.surfaces[which.index()].?.popups.state(index);
     }
