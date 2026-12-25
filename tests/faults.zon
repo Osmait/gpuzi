@@ -1466,7 +1466,7 @@
         .find = "if (has_wanted) focus.wanted = null;",
         .replace = "_ = has_wanted;",
         .system = "focus",
-        .failure = "error: FocusFromNowhere",
+        .failure = "error: FocusLost",
     },
     .{
         .name = "group_left_before_its_end",
