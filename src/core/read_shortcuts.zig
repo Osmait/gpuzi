@@ -9,7 +9,9 @@
 //! ctrl+q -
 //! ```
 //!
-//! The last one leaves those keys without what they usually do, also in the controls.
+//! The last one leaves those keys without what they usually do, also in the controls. A key alone
+//! takes away the usual ones of two that begin with it, or it would wait for the second key of
+//! something that whoever wrote it may not know of.
 
 const std = @import("std");
 const stdx = @import("stdx");
@@ -94,7 +96,7 @@ pub fn read_shortcuts(
     }
     const written = count;
     for (usual) |shortcut| {
-        if (has_keys(room[0..written], shortcut)) continue;
+        if (is_named(room[0..written], shortcut)) continue;
         if (count == room.len) return error.ShortcutsFull;
         room[count] = shortcut;
         count += 1;
@@ -147,6 +149,13 @@ fn has_keys(list: []const Shortcut, wanted: Shortcut) bool {
     return false;
 }
 
+/// Whether the text says what the keys of a usual one do.
+fn is_named(written: []const Shortcut, usual: Shortcut) bool {
+    if (has_keys(written, usual)) return true;
+    if (usual.then == null) return false;
+    return has_keys(written, .{ .stroke = usual.stroke, .action = usual.action });
+}
+
 /// Two keys that do nothing are only not there. One stays, so that no control answers it.
 fn without_empty(list: []Shortcut) []const Shortcut {
     var kept: usize = 0;
@@ -196,6 +205,31 @@ test "read shortcuts: those of the person go first, and the usual ones keep the 
         try std.testing.expectEqual(wanted, found);
     }
     try std.testing.expectEqual(expected[3], read.list[4]);
+}
+
+test "read shortcuts: a key alone takes the usual ones that begin with it" {
+    const usual = shortcuts_zig.shortcuts(Sample, .{
+        .{ "ctrl+k ctrl+w", .close },
+        .{ "ctrl+k ctrl+s", .save },
+        .{ "ctrl+w ctrl+k", .open },
+    });
+    var room: [8]Shortcut = undefined;
+    for ([_]struct { []const u8, []const usize }{
+        .{ "ctrl+k open", &.{2} },
+        .{ "ctrl+k -", &.{2} },
+        .{ "ctrl+k ctrl+w open", &.{ 1, 2 } },
+        .{ "ctrl+k open\nctrl+k ctrl+s save", &.{2} },
+        .{ "f2 open", &.{ 0, 1, 2 } },
+    }) |case| {
+        const read = try read_shortcuts(Sample, case[0], usual, &room);
+        const kept = read.list[read.list.len - case[1].len ..];
+        for (case[1], kept) |place, found| try std.testing.expectEqual(usual[place], found);
+        for (read.list[0 .. read.list.len - kept.len]) |found| {
+            for (usual) |other| if (std.meta.eql(other, found)) {
+                try std.testing.expectEqual(usual[1], found);
+            };
+        }
+    }
 }
 
 test "read shortcuts: a wrong line is told and left out" {

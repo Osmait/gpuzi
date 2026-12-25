@@ -223,3 +223,22 @@ test "shortcuts: a key without anything to do neither moves the focus nor presse
     try case.run(&.{key("shift+tab")}, 0);
     try std.testing.expect(case.ui.frame_of(.main).focus.current != null);
 }
+
+test "shortcuts: a key alone that the person writes does not wait for the usual ones of two" {
+    var case: Case = try .init();
+    defer case.deinit();
+    var room: [8]core.Shortcut = undefined;
+    const usual_ones = case.ui.store.shortcuts;
+    for ([_]struct { []const u8, [3]u32 }{
+        .{ "ctrl+k comment", .{ 0, 1, 0 } },
+        .{ "ctrl+k comment\nctrl+k ctrl+s -", .{ 0, 2, 0 } },
+        // Whoever wants both writes both, and then it waits.
+        .{ "ctrl+k comment\nctrl+k ctrl+s save", .{ 0, 2, 0 } },
+    }) |line| {
+        const read = try core.read_shortcuts(Action, line[0], usual_ones, &room);
+        case.ui.store.shortcuts = read.list;
+        try case.run(&.{ key("tab"), key("ctrl+k") }, 100);
+        try case.expect(line[1], 0);
+        case.ui.chord = null;
+    }
+}

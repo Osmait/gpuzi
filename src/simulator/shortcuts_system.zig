@@ -253,6 +253,8 @@ pub const ShortcutsSystem = struct {
         for (usual) |shortcut| {
             const is_replaced = for (expected.lines[0..expected.count]) |line| {
                 if (line.is_same(shortcut.stroke, shortcut.then)) break true;
+                // It would wait for a second key that whoever wrote this one did not ask for.
+                if (line.is_same(shortcut.stroke, null)) break true;
             } else false;
             const situation: Situation = if (is_replaced) .usual_replaced else .usual_kept;
             system.situations.getPtr(situation).* += 1;
