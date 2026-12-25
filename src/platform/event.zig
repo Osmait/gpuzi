@@ -101,6 +101,18 @@ pub const Asked = struct {
     pub const What = enum(u8) { click, focus, caret, select, value };
 };
 
+/// Says what is wrong when a window is asked for with a size that none can have. Every kind of
+/// window asks here, so that the tests of an app see it too. A layer says its own size, where a
+/// side of zero is from edge to edge.
+pub fn require_size(size: Size, layer: ?stdx.Layer) void {
+    if (layer != null) return;
+    const least = @min(size.width, size.height);
+    if (least > 0 and @max(size.width, size.height) <= Geometry.side_max) return;
+    std.debug.panic("a window cannot open as {d} by {d}: each side is from 1 to {d}", .{
+        size.width, size.height, Geometry.side_max,
+    });
+}
+
 /// How many windows an app may have (ADR 0124).
 pub const windows_max = 16;
 

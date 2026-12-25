@@ -21,6 +21,7 @@ const PopupShown = @import("popups.zig").Shown;
 const PopupState = @import("popups.zig").State(*anyopaque);
 const Seat = @import("seat.zig").Seat;
 const Size = @import("event.zig").Size;
+const require_size = @import("event.zig").require_size;
 const windows_max = @import("event.zig").windows_max;
 const create_layer_surface = @import("layer.zig").create_surface;
 const InputMethod = @import("input_method.zig").InputMethod;
@@ -191,10 +192,7 @@ pub const WaylandWindow = struct {
     }
 
     fn open_surface(window: *WaylandWindow, which: WindowIndex, options: Options) !void {
-        assert(options.size.width > 0);
-        assert(options.size.width <= Geometry.side_max);
-        assert(options.size.height > 0);
-        assert(options.size.height <= Geometry.side_max);
+        require_size(options.size, options.layer);
         const compositor = window.compositor orelse return error.CompositorMissing;
         // Made before, because a failure in the middle would leave half a surface in its place.
         const created = try compositor.createSurface();

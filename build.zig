@@ -988,6 +988,7 @@ const Harness = struct {
             },
             .{ .name = "endless_telling", .message = "handlers tell each other without end" },
             .{ .name = "telling_from_outside", .message = "was told to panics.Echo while" },
+            .{ .name = "window_without_size", .message = "a window cannot open as 0 by 32" },
         };
         for (std.enums.values(Optimize)) |optimize| {
             const imports = harness.create_layers(optimize, null);

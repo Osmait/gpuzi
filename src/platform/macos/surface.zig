@@ -8,6 +8,7 @@ const Button = @import("../input.zig").Button;
 const Event = @import("../event.zig").Event;
 const Flags = keys.Flags;
 const Geometry = @import("../event.zig").Geometry;
+const require_size = @import("../event.zig").require_size;
 const Id = objc.Id;
 const Input = @import("../input.zig").Input;
 const InputMethod = @import("input_method.zig").InputMethod;
@@ -114,8 +115,7 @@ pub const Surface = struct {
         index: WindowIndex,
         options: MacWindow.WindowOptions,
     ) error{WindowRefused}!void {
-        assert(options.size.width > 0 and options.size.width <= Geometry.side_max);
-        assert(options.size.height > 0 and options.size.height <= Geometry.side_max);
+        require_size(options.size, null);
         surface.* = .{ .owner = owner, .index = index, .title_bar = options.title_bar };
         errdefer surface.deinit();
         const area: objc.Rect = .{ .origin = .{ .x = 0, .y = 0 }, .size = size_of(options.size) };

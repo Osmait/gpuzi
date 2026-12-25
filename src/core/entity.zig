@@ -39,7 +39,8 @@ pub const RowsAsked = struct { rows: i32, extends: bool, from: u32, bytes: []con
 pub const WindowAsked = struct {
     /// It is copied, and cut after 255 bytes.
     title: [:0]const u8,
-    /// In units of the app. The desktop may choose another.
+    /// In units of the app, and no side is zero. The desktop may choose another. Nobody looks at it
+    /// when `linux.layer` is there, which has its own.
     size: stdx.Size,
     /// It asks something of the first window, which is its parent: the desktop keeps it over it
     /// and of this size, instead of placing it as another window.

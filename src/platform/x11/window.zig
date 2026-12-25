@@ -33,6 +33,7 @@ const X11Pointer = @import("pointer.zig").X11Pointer;
 const X11Popups = @import("popups.zig").X11Popups;
 const known = @import("server.zig").known;
 const now_ns = @import("../clock.zig").now_ns;
+const require_size = @import("../event.zig").require_size;
 const windows_max = @import("../event.zig").windows_max;
 const assert = stdx.assert;
 
@@ -161,8 +162,7 @@ pub const X11Window = struct {
         options: Options,
         is_dialog: bool,
     ) void {
-        assert(options.size.width > 0 and options.size.width <= Geometry.side_max);
-        assert(options.size.height > 0 and options.size.height <= Geometry.side_max);
+        require_size(options.size, null);
         const surface: Surface = .init(&window.server, which, window.places.scale_120, &.{
             .title = options.title,
             .app_id = options.app_id,

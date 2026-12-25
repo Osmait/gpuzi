@@ -1696,6 +1696,37 @@ test "faults: any window may be a panel, which changes its place while it is ope
     try expect_clean();
 }
 
+test "faults: a panel opens with the size of its layer, also from edge to edge" {
+    start_again();
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    const size: platform.Size = .{ .width = 0, .height = 32 };
+    // The first window and another one.
+    try window.init(&queue, .{
+        .title = "bar",
+        .app_id = "dev.gpuzi.bar",
+        .size = size,
+        .layer = .{ .size = size },
+    });
+    {
+        defer window.deinit();
+        const asked = &fake_wayland.compositor.layer;
+        try std.testing.expectEqual(.{ 0, 32 }, .{ asked.width, asked.height });
+        asked.* = .{};
+        fake_wayland.compositor.configures = true;
+        try window.open(last_window, .{
+            .title = "bar",
+            .app_id = "dev.gpuzi.bar",
+            .size = size,
+            .layer = .{ .size = size },
+        });
+        try std.testing.expectEqual(.{ 0, 32 }, .{ asked.width, asked.height });
+    }
+    try expect_clean();
+}
+
 test "faults: an app gives its window another size, and lets the clicks through" {
     start_again();
     const allocator = std.testing.allocator;
