@@ -1,0 +1,494 @@
+//! bundle SYSTEM PROGRAM FOLDER [KEY=VALUE]... Makes of a program what a person can install. For
+//! Linux it is a folder with the program, its `.desktop` file and its icon, each one where they go
+//! under `~/.local` or `/usr`, and the same in a `.tar.gz`. For a Mac it is a bundle, signed only
+//! for this Mac: no account, no certificate and no keychain take part.
+//!
+//! `add_bundle` of `build.zig` runs it. The same files give the same bytes.
+
+const std = @import("std");
+const builtin = @import("builtin");
+
+const program_size_max = 1 << 30;
+const icon_size_max = 16 << 20;
+const several_max = 32;
+/// What the display link of `src/platform/macos` needs.
+const system_min = "14.0";
+
+/// A kind of file that the app opens.
+const File = struct { extension: []const u8, mime: []const u8, name: []const u8 };
+
+pub const About = struct {
+    /// Also the name of the `.desktop` file, which has to be the `app_id` of the window.
+    id: []const u8 = "",
+    name: []const u8 = "",
+    version: []const u8 = "",
+    /// One line that says what it is for.
+    comment: []const u8 = "",
+    /// Of the menu of the desktop, such as `Utility`.
+    category: []const u8 = "",
+    /// The path of a PNG.
+    icon: []const u8 = "",
+    /// Where the `.tar.gz` goes.
+    archive: []const u8 = "",
+    links: std.ArrayList([]const u8) = .empty,
+    files: std.ArrayList(File) = .empty,
+
+    fn of(arena: std.mem.Allocator, words: []const []const u8) !About {
+        var about: About = .{};
+        for (words) |word| {
+            const key, const value = std.mem.cutScalar(u8, word, '=') orelse
+                return refuse("\"{s}\" is not a KEY=VALUE", .{word});
+            const known = inline for (.{
+                "id", "name", "version", "comment", "category", "icon", "archive",
+            }) |name| {
+                if (std.mem.eql(u8, key, name)) {
+                    @field(about, name) = value;
+                    break true;
+                }
+            } else false;
+            if (known) continue;
+            if (std.mem.eql(u8, key, "link")) {
+                try about.links.append(arena, value);
+            } else if (std.mem.eql(u8, key, "file")) {
+                var parts = std.mem.splitScalar(u8, value, ':');
+                try about.files.append(arena, .{
+                    .extension = parts.first(),
+                    .mime = parts.next() orelse "",
+                    .name = parts.rest(),
+                });
+            } else return refuse("nothing is called \"{s}\"", .{key});
+        }
+        return about;
+    }
+
+    /// These go in the names of files, and in files that the system reads.
+    fn check(about: *const About) !void {
+        if (!is_made_of(about.id, "-."))
+            return refuse("\"{s}\" cannot name an app: letters, digits, - and .", .{about.id});
+        if (!is_made_of(about.version, "-.+"))
+            return refuse("\"{s}\" cannot be a version", .{about.version});
+        if (about.name.len == 0) return refuse("the app has no name", .{});
+        for ([_][]const u8{ about.name, about.comment, about.category }) |text| {
+            if (!is_line(text)) return refuse("\"{s}\" is not one line of text", .{text});
+        }
+        if (about.links.items.len > several_max or about.files.items.len > several_max)
+            return refuse("more than {d} links or kinds of files", .{several_max});
+        for (about.links.items) |link| {
+            const starts_well = link.len > 0 and std.ascii.isAlphabetic(link[0]);
+            if (!starts_well or !is_made_of(link, "-.+"))
+                return refuse("\"{s}\" cannot start a link: only what goes before the :", .{link});
+        }
+        for (about.files.items) |file| {
+            const slash = std.mem.indexOfScalar(u8, file.mime, '/');
+            if (!is_made_of(file.extension, "-_+") or !is_made_of(file.mime, "-.+/") or
+                slash == null or file.name.len == 0 or !is_line(file.name))
+                return refuse("a kind of file is wrong: \"{s}\"", .{file.extension});
+        }
+    }
+};
+
+fn refuse(comptime format: []const u8, values: anytype) error{Refused} {
+    if (!builtin.is_test) std.debug.print("bundle: " ++ format ++ "\n", values);
+    return error.Refused;
+}
+
+pub fn is_made_of(text: []const u8, marks: []const u8) bool {
+    for (text) |letter| {
+        if (std.ascii.isAlphanumeric(letter)) continue;
+        if (std.mem.indexOfScalar(u8, marks, letter) == null) return false;
+    }
+    return text.len > 0 and text[0] != '.' and text[0] != '-';
+}
+
+fn is_line(text: []const u8) bool {
+    for (text) |letter| if (std.ascii.isControl(letter)) return false;
+    return std.unicode.utf8ValidateSlice(text);
+}
+
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const words = try init.minimal.args.toSlice(arena);
+    if (words.len < 4) return error.WrongArguments;
+    const about: About = try .of(arena, words[4..]);
+    try about.check();
+    const io = init.io;
+    const program_name = std.fs.path.basename(words[2]);
+    if (!is_made_of(program_name, "-._"))
+        return refuse("\"{s}\" cannot name a program", .{program_name});
+    const cwd = std.Io.Dir.cwd();
+    const icon = cwd.readFileAlloc(io, about.icon, arena, .limited(icon_size_max)) catch
+        return refuse("the icon \"{s}\" cannot be read", .{about.icon});
+    const side = icon_side(icon) orelse
+        return refuse("the icon has to be a PNG of 128, 256 or 512 pixels on each side", .{});
+    if (std.mem.eql(u8, words[1], "macos")) {
+        return make_mac(io, arena, words[2], words[3], &about, try icns_of(arena, icon, side));
+    }
+    if (!std.mem.eql(u8, words[1], "linux")) return error.WrongArguments;
+    const program = try cwd.readFileAlloc(io, words[2], arena, .limited(program_size_max));
+    const pieces = [_]Piece{
+        .{
+            .path = try std.fmt.allocPrint(arena, "bin/{s}", .{program_name}),
+            .bytes = program,
+            .runs = true,
+        },
+        .{
+            .path = try std.fmt.allocPrint(arena, "share/applications/{s}.desktop", .{about.id}),
+            .bytes = try desktop_entry(arena, &about, program_name),
+        },
+        .{
+            .path = try std.fmt.allocPrint(
+                arena,
+                "share/icons/hicolor/{d}x{d}/apps/{s}.png",
+                .{ side, side, about.id },
+            ),
+            .bytes = icon,
+        },
+    };
+    try write_folder(io, words[3], &pieces);
+    const root = try std.fmt.allocPrint(arena, "{s}-{s}", .{ program_name, about.version });
+    const packed_bytes = try archive_of(arena, root, &pieces);
+    try cwd.writeFile(io, .{ .sub_path = about.archive, .data = packed_bytes });
+}
+
+const Piece = struct { path: []const u8, bytes: []const u8, runs: bool = false };
+
+fn write_folder(io: std.Io, path: []const u8, pieces: []const Piece) !void {
+    var folder = try std.Io.Dir.cwd().createDirPathOpen(io, path, .{});
+    defer folder.close(io);
+    for (pieces) |piece| {
+        try folder.createDirPath(io, std.fs.path.dirname(piece.path).?);
+        try folder.writeFile(io, .{
+            .sub_path = piece.path,
+            .data = piece.bytes,
+            .flags = .{ .permissions = if (piece.runs) .executable_file else .default_file },
+        });
+    }
+}
+
+/// Without the time or the person that made it, so that the same app is the same file.
+fn archive_of(arena: std.mem.Allocator, root: []const u8, pieces: []const Piece) ![]const u8 {
+    var file: std.Io.Writer.Allocating = try .initCapacity(arena, 1 << 16);
+    const room = try arena.alloc(u8, std.compress.flate.max_window_len);
+    var compress: std.compress.flate.Compress = try .init(&file.writer, room, .gzip, .default);
+    var tar: std.tar.Writer = .{ .underlying_writer = &compress.writer };
+    try tar.setRoot(root);
+    for (pieces) |piece| {
+        try tar.writeFileBytes(piece.path, piece.bytes, .{
+            .mode = if (piece.runs) 0o755 else 0o644,
+            .mtime = 0,
+        });
+    }
+    try tar.finishPedantically();
+    try compress.finish();
+    return file.written();
+}
+
+/// What a desktop of Linux reads. The program is found by its name, so it works wherever the
+/// folder was unpacked, as long as its `bin` is in `PATH`.
+fn desktop_entry(arena: std.mem.Allocator, about: *const About, program: []const u8) ![]const u8 {
+    var file: std.Io.Writer.Allocating = .init(arena);
+    const writer = &file.writer;
+    try writer.writeAll("[Desktop Entry]\nType=Application\nName=");
+    try write_escaped(writer, about.name);
+    if (about.comment.len > 0) {
+        try writer.writeAll("\nComment=");
+        try write_escaped(writer, about.comment);
+    }
+    const opens = about.links.items.len + about.files.items.len > 0;
+    try writer.print("\nExec={s}{s}\nIcon={s}\nTerminal=false\nStartupWMClass={s}\n", .{
+        program,
+        if (opens) " %U" else "",
+        about.id,
+        about.id,
+    });
+    if (about.category.len > 0) {
+        try writer.writeAll("Categories=");
+        try write_escaped(writer, about.category);
+        try writer.writeAll(";\n");
+    }
+    if (opens) {
+        try writer.writeAll("MimeType=");
+        for (about.links.items) |link| try writer.print("x-scheme-handler/{s};", .{link});
+        for (about.files.items) |kind| try writer.print("{s};", .{kind.mime});
+        try writer.writeByte('\n');
+    }
+    return file.written();
+}
+
+fn write_escaped(writer: *std.Io.Writer, text: []const u8) !void {
+    for (text) |letter| switch (letter) {
+        '\\' => try writer.writeAll("\\\\"),
+        ';' => try writer.writeAll("\\;"),
+        else => try writer.writeByte(letter),
+    };
+}
+
+/// Null when it is not a PNG, or not of a size that both systems look for.
+fn icon_side(bytes: []const u8) ?u32 {
+    const mark = "\x89PNG\r\n\x1a\n";
+    if (bytes.len < 24 or !std.mem.startsWith(u8, bytes, mark)) return null;
+    if (!std.mem.eql(u8, bytes[12..16], "IHDR")) return null;
+    const width = std.mem.readInt(u32, bytes[16..20], .big);
+    if (width != std.mem.readInt(u32, bytes[20..24], .big)) return null;
+    return switch (width) {
+        128, 256, 512 => width,
+        else => null,
+    };
+}
+
+/// The picture as it is, under the name that a Mac has for its size.
+fn icns_of(arena: std.mem.Allocator, icon: []const u8, side: u32) ![]const u8 {
+    const name = switch (side) {
+        128 => "ic07",
+        256 => "ic08",
+        512 => "ic09",
+        else => unreachable,
+    };
+    var file: std.Io.Writer.Allocating = .init(arena);
+    try file.writer.writeAll("icns");
+    try file.writer.writeInt(u32, @intCast(icon.len + 16), .big);
+    try file.writer.writeAll(name);
+    try file.writer.writeInt(u32, @intCast(icon.len + 8), .big);
+    try file.writer.writeAll(icon);
+    return file.written();
+}
+
+/// `about` is checked already. Only a Mac can sign what comes out.
+pub fn make_mac(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    program_path: []const u8,
+    folder_path: []const u8,
+    about: *const About,
+    icon: []const u8,
+) !void {
+    const program = std.fs.path.basename(program_path);
+    const cwd = std.Io.Dir.cwd();
+    var folder = try cwd.createDirPathOpen(io, folder_path, .{});
+    defer folder.close(io);
+    try folder.createDirPath(io, "Contents/MacOS");
+    try folder.createDirPath(io, "Contents/Resources");
+    const inside = try std.fmt.allocPrint(arena, "Contents/MacOS/{s}", .{program});
+    try cwd.copyFile(program_path, folder, inside, io, .{});
+    const list = try property_list(arena, about, program);
+    try folder.writeFile(io, .{ .sub_path = "Contents/Info.plist", .data = list });
+    try folder.writeFile(io, .{ .sub_path = "Contents/Resources/icon.icns", .data = icon });
+    const written = try std.fmt.allocPrint(arena, "{s}/Contents/Info.plist", .{folder_path});
+    try run(io, &.{ "/usr/bin/plutil", "-lint", "-s", written });
+    // The dash is a signature of nobody.
+    try run(io, &.{ "/usr/bin/codesign", "--force", "--sign", "-", folder_path });
+    try run(io, &.{ "/usr/bin/codesign", "--verify", "--strict", folder_path });
+}
+
+fn run(io: std.Io, words: []const []const u8) !void {
+    var child = try std.process.spawn(io, .{ .argv = words });
+    const end = try child.wait(io);
+    if (end != .exited or end.exited != 0) return error.NotAccepted;
+}
+
+/// What a Mac reads about the program.
+fn property_list(arena: std.mem.Allocator, about: *const About, program: []const u8) ![]const u8 {
+    var file: std.Io.Writer.Allocating = .init(arena);
+    const writer = &file.writer;
+    try writer.writeAll(
+        \\<?xml version="1.0" encoding="UTF-8"?>
+        \\<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+        \\ "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        \\<plist version="1.0">
+        \\<dict>
+        \\
+    );
+    for ([_][2][]const u8{
+        .{ "CFBundleIdentifier", about.id },
+        .{ "CFBundleName", about.name },
+        .{ "CFBundleDisplayName", about.name },
+        .{ "CFBundleExecutable", program },
+        .{ "CFBundleIconFile", "icon" },
+        .{ "CFBundlePackageType", "APPL" },
+        .{ "CFBundleInfoDictionaryVersion", "6.0" },
+        .{ "CFBundleShortVersionString", about.version },
+        .{ "CFBundleVersion", about.version },
+        .{ "LSMinimumSystemVersion", system_min },
+        .{ "NSPrincipalClass", "NSApplication" },
+    }) |pair| try write_pair(writer, pair[0], pair[1]);
+    if (about.links.items.len > 0) {
+        try writer.writeAll("\t<key>CFBundleURLTypes</key>\n\t<array><dict>\n");
+        try write_pair(writer, "CFBundleURLName", about.id);
+        try writer.writeAll("\t<key>CFBundleURLSchemes</key>\n\t<array>\n");
+        for (about.links.items) |link| try write_text(writer, link);
+        try writer.writeAll("\t</array>\n\t</dict></array>\n");
+    }
+    if (about.files.items.len > 0) {
+        try writer.writeAll("\t<key>CFBundleDocumentTypes</key>\n\t<array>\n");
+        for (about.files.items) |kind| {
+            try writer.writeAll("\t<dict>\n");
+            try write_pair(writer, "CFBundleTypeName", kind.name);
+            try write_pair(writer, "CFBundleTypeRole", "Editor");
+            try writer.writeAll("\t<key>CFBundleTypeExtensions</key>\n\t<array>\n");
+            try write_text(writer, kind.extension);
+            try writer.writeAll("\t</array>\n\t</dict>\n");
+        }
+        try writer.writeAll("\t</array>\n");
+    }
+    try writer.writeAll("\t<key>NSHighResolutionCapable</key>\n\t<true/>\n</dict>\n</plist>\n");
+    return file.written();
+}
+
+fn write_pair(writer: *std.Io.Writer, key: []const u8, value: []const u8) !void {
+    try writer.print("\t<key>{s}</key>\n", .{key});
+    try write_text(writer, value);
+}
+
+fn write_text(writer: *std.Io.Writer, text: []const u8) !void {
+    try writer.writeAll("\t<string>");
+    for (text) |letter| switch (letter) {
+        '&' => try writer.writeAll("&amp;"),
+        '<' => try writer.writeAll("&lt;"),
+        '>' => try writer.writeAll("&gt;"),
+        else => try writer.writeByte(letter),
+    };
+    try writer.writeAll("</string>\n");
+}
+
+const expect = std.testing.expect;
+const expect_text = std.testing.expectEqualStrings;
+
+const notes = [_][]const u8{
+    "id=org.example.notes", "name=Notes & <more>",              "version=1.2.0",
+    "comment=Write; here",  "category=Utility",                 "link=notes",
+    "link=notes-dev",       "file=md:text/markdown:Mark: down",
+};
+
+test "bundle: what a desktop of Linux reads" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const about: About = try .of(arena.allocator(), &notes);
+    try about.check();
+    try expect_text(
+        \\[Desktop Entry]
+        \\Type=Application
+        \\Name=Notes & <more>
+        \\Comment=Write\; here
+        \\Exec=notes %U
+        \\Icon=org.example.notes
+        \\Terminal=false
+        \\StartupWMClass=org.example.notes
+        \\Categories=Utility;
+        \\MimeType=x-scheme-handler/notes;x-scheme-handler/notes-dev;text/markdown;
+        \\
+    , try desktop_entry(arena.allocator(), &about, "notes"));
+    // One that opens nothing says nothing about it.
+    const plain: About = .{ .id = "a.b", .name = "A", .version = "1" };
+    try expect_text(
+        \\[Desktop Entry]
+        \\Type=Application
+        \\Name=A
+        \\Exec=a
+        \\Icon=a.b
+        \\Terminal=false
+        \\StartupWMClass=a.b
+        \\
+    , try desktop_entry(arena.allocator(), &plain, "a"));
+}
+
+test "bundle: what a Mac reads, where a name with the marks of XML stays a name" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const about: About = try .of(arena.allocator(), &notes);
+    const list = try property_list(arena.allocator(), &about, "run");
+    for ([_][]const u8{
+        "<key>CFBundleIdentifier</key>\n\t<string>org.example.notes</string>",
+        "<key>CFBundleName</key>\n\t<string>Notes &amp; &lt;more&gt;</string>",
+        "<key>CFBundleExecutable</key>\n\t<string>run</string>",
+        "<key>CFBundleShortVersionString</key>\n\t<string>1.2.0</string>",
+        "<string>notes</string>\n\t<string>notes-dev</string>\n\t</array>",
+        "<key>CFBundleTypeName</key>\n\t<string>Mark: down</string>",
+        "<key>CFBundleTypeExtensions</key>\n\t<array>\n\t<string>md</string>",
+    }) |part| try expect(std.mem.indexOf(u8, list, part) != null);
+}
+
+test "bundle: what could break a file that the system reads is refused" {
+    const Wrong = std.meta.FieldEnum(About);
+    const good: About = .{ .id = "a.b", .name = "A", .version = "1" };
+    try good.check();
+    inline for ([_]struct { Wrong, []const u8 }{
+        .{ .id, "" },
+        .{ .id, "../a" },
+        .{ .id, "a b" },
+        .{ .id, "a_b" },
+        .{ .name, "" },
+        .{ .name, "A\nExec=evil" },
+        .{ .name, "\xff" },
+        .{ .version, "1/2" },
+        .{ .version, "" },
+        .{ .comment, "a\r" },
+        .{ .category, "a\n" },
+    }) |wrong| {
+        var about = good;
+        @field(about, @tagName(wrong[0])) = wrong[1];
+        try std.testing.expectError(error.Refused, about.check());
+    }
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_][]const u8{
+        "link=",         "link=1a",        "link=a:b",       "link=a;b",
+        "file=md",       "file=md:a:A",    "file=:a/b:A",    "file=md:a/b:",
+        "file=m;:a/b:A", "file=md:a;/b:A", "file=md:a/b:\n",
+    }) |word| {
+        var about: About = try .of(arena.allocator(), &.{word});
+        about.id = good.id;
+        about.name = good.name;
+        about.version = good.version;
+        try std.testing.expectError(error.Refused, about.check());
+    }
+    try std.testing.expectError(error.Refused, About.of(arena.allocator(), &.{"colour=red"}));
+    try std.testing.expectError(error.Refused, About.of(arena.allocator(), &.{"id"}));
+}
+
+test "bundle: only a square PNG of a known size is an icon" {
+    var bytes = ("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" ++ "\x00\x00\x01\x00\x00\x00\x01\x00").*;
+    try std.testing.expectEqual(256, icon_side(&bytes));
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const icns = try icns_of(arena.allocator(), &bytes, 256);
+    try std.testing.expectEqual(icns.len, std.mem.readInt(u32, icns[4..8], .big));
+    try expect_text("ic08", icns[8..12]);
+    try std.testing.expectEqual(null, icon_side(bytes[0..23]));
+    bytes[23] = 1;
+    try std.testing.expectEqual(null, icon_side(&bytes));
+    bytes[19] = 1;
+    try std.testing.expectEqual(null, icon_side(&bytes));
+    bytes[0] = 0;
+    try std.testing.expectEqual(null, icon_side(&bytes));
+}
+
+test "bundle: the archive has every file, and the same app is the same archive" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const letters: [2_000]u8 = @splat('a');
+    const pieces = [_]Piece{
+        .{ .path = "bin/a", .bytes = &letters, .runs = true },
+        .{ .path = "share/applications/a.b.desktop", .bytes = "text" },
+    };
+    const bytes = try archive_of(arena.allocator(), "a-1", &pieces);
+    const again = try archive_of(arena.allocator(), "a-1", &pieces);
+    try std.testing.expectEqualSlices(u8, bytes, again);
+    var input: std.Io.Reader = .fixed(bytes);
+    var room: [std.compress.flate.max_window_len]u8 = undefined;
+    var plain: std.compress.flate.Decompress = .init(&input, .gzip, &room);
+    var names: [2][256]u8 = undefined;
+    var iterator: std.tar.Iterator = .init(&plain.reader, .{
+        .file_name_buffer = &names[0],
+        .link_name_buffer = &names[1],
+    });
+    // The folder around them.
+    try expect_text("a-1", (try iterator.next()).?.name);
+    for (pieces) |piece| {
+        const file = (try iterator.next()).?;
+        try expect_text("a-1/", file.name[0..4]);
+        try expect_text(piece.path, file.name[4..]);
+        try std.testing.expectEqual(piece.bytes.len, file.size);
+        try std.testing.expectEqual(piece.runs, file.mode & 0o111 != 0);
+    }
+    try std.testing.expectEqual(null, try iterator.next());
+}

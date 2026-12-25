@@ -17,5 +17,5 @@
             .hash = "N-V-__8AAGluhwIkfWs_S_i5ctSYH58cXuq_SYTNZ0nVUUlN",
         },
     },
-    .paths = .{ "LICENSE", "build.zig", "build.zig.zon", "plan/layers.zon", "src", "tests/faults.zon", "tools/registry.zig" },
+    .paths = .{ "LICENSE", "build.zig", "build.zig.zon", "plan/layers.zon", "src", "tests/faults.zon", "tools/bundle.zig", "tools/registry.zig" },
 }

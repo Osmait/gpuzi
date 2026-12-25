@@ -84,6 +84,93 @@ pub fn build(b: *std.Build) void {
     harness.add_plan();
 }
 
+/// What a person sees of an app that they install, for `add_bundle`.
+pub const Bundle = struct {
+    /// Compiled for the system that the package is for.
+    program: *Step.Compile,
+    /// The `app_id` of its window, such as `org.example.notes`: letters, digits, `-` and `.`.
+    id: []const u8,
+    name: []const u8,
+    version: []const u8,
+    /// A square PNG of 128, 256 or 512 pixels on each side.
+    icon: LazyPath,
+    /// One line that says what it is for. Only Linux shows it.
+    comment: []const u8 = "",
+    /// Where the menu of Linux puts it: one of the main categories of freedesktop.org.
+    category: []const u8 = "Utility",
+    /// The links that it opens, only with what goes before the `:`.
+    links: []const []const u8 = &.{},
+    files: []const FileKind = &.{},
+
+    /// Files that it can open.
+    pub const FileKind = struct {
+        /// What a person calls them, such as `Markdown`.
+        name: []const u8,
+        /// Without the dot.
+        extension: []const u8,
+        /// For Linux, which knows files by it.
+        mime: []const u8,
+    };
+};
+
+/// Called from the `build.zig` of an app, with the dependency of gpuzi. `step` then makes in
+/// `zig-out` what a person installs: on a Mac `NAME.app`, signed only for this Mac, and for Linux
+/// the folder `NAME-VERSION`, with what goes in `~/.local` or `/usr`, and its `.tar.gz`. `NAME` is
+/// the one of the program.
+pub fn add_bundle(
+    b: *std.Build,
+    gpuzi: *std.Build.Dependency,
+    step: *Step,
+    bundle: Bundle,
+) void {
+    const system = bundle.program.rootModuleTarget().os.tag;
+    if (system != .linux and system != .macos) {
+        return step.dependOn(&b.addFail("only programs for Linux and a Mac are packed").step);
+    }
+    if (system == .macos and b.graph.host.result.os.tag != .macos) {
+        return step.dependOn(&b.addFail("only a Mac can sign a program for a Mac").step);
+    }
+    const tool = b.addExecutable(.{
+        .name = "bundle",
+        .root_module = b.createModule(.{
+            .root_source_file = gpuzi.path("tools/bundle.zig"),
+            .target = b.graph.host,
+            .optimize = .safe,
+        }),
+    });
+    const run = b.addRunArtifact(tool);
+    run.setCwd(gpuzi.path("."));
+    run.addArg(@tagName(system));
+    run.addArtifactArg(bundle.program);
+    const name = if (system == .macos)
+        b.fmt("{s}.app", .{bundle.program.name})
+    else
+        b.fmt("{s}-{s}", .{ bundle.program.name, bundle.version });
+    const folder = run.addOutputDirectoryArg(name);
+    run.addPrefixedFileArg("icon=", bundle.icon);
+    run.addArgs(&.{
+        b.fmt("id={s}", .{bundle.id}),
+        b.fmt("name={s}", .{bundle.name}),
+        b.fmt("version={s}", .{bundle.version}),
+        b.fmt("comment={s}", .{bundle.comment}),
+        b.fmt("category={s}", .{bundle.category}),
+    });
+    for (bundle.links) |link| run.addArg(b.fmt("link={s}", .{link}));
+    for (bundle.files) |kind| {
+        run.addArg(b.fmt("file={s}:{s}:{s}", .{ kind.extension, kind.mime, kind.name }));
+    }
+    step.dependOn(&b.addInstallDirectory(.{
+        .source_dir = folder,
+        .install_dir = .prefix,
+        .install_subdir = name,
+    }).step);
+    if (system == .linux) {
+        const file_name = b.fmt("{s}.tar.gz", .{name});
+        const archive = run.addPrefixedOutputFileArg("archive=", file_name);
+        step.dependOn(&b.addInstallFile(archive, file_name).step);
+    }
+}
+
 const Example = struct { name: []const u8, root: []const u8, help: []const u8 };
 
 const examples_all = [_]Example{
@@ -869,7 +956,7 @@ const Harness = struct {
             }
             harness.add_test(step, "simulator", harness.create_simulator(optimize, null, ""));
             for ([_][]const u8{
-                "tidy", "comments", "plan", "mutate", "guide", "taffy_cases",
+                "tidy", "comments", "plan", "mutate", "guide", "taffy_cases", "bundle",
             }) |name| {
                 const root = b.path(b.fmt("tools/{s}.zig", .{name}));
                 harness.add_test(step, name, harness.create_module(root, optimize, &.{}));

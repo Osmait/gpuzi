@@ -317,7 +317,8 @@ fn start(ui: *gpuzi.Ui) !void {
 ```
 
 `Ui.hear_links` is for what the system gives the app to open: its own links, and files that are opened with it.
-Which links are its own is said in the `Info.plist` of the bundle. On Linux they come with the arguments.
+Which links are its own is said where it is packed: see [packing.md](packing.md). On Linux they come with the
+arguments.
 
 <!-- from examples/guide/mac.zig -->
 ```zig

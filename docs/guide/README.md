@@ -14,6 +14,7 @@ others can be read when you need them.
 | [motion.md](motion.md) | Springs and transitions, images that turn, and stripes that move |
 | [outside.md](outside.md) | Timers, threads, dialogs of files, notices and the clipboard |
 | [tools.md](tools.md) | Tests without a screen, the inspector, and code that loads again in an open window |
+| [packing.md](packing.md) | What a person installs: a folder and a `.tar.gz` for Linux, and a bundle for a Mac |
 | [limits.md](limits.md) | What limits are, and the errors that you will meet first |
 
 ## What to expect
