@@ -14,8 +14,6 @@ pub const Colors = enum {
     pub fn convert_srgb(colors: Colors, pixels: []u8) void {
         assert(pixels.len % 4 == 0);
         if (colors == .srgb) return;
-        const numbers: Numbers = .init();
-        const lights = light_of_all();
         var at: usize = 0;
         while (at < pixels.len) : (at += 4) {
             const pixel = pixels[at..][0..4];
@@ -25,8 +23,8 @@ pub const Colors = enum {
             for (&straight, pixel[0..3]) |*each, value| {
                 each.* = @intCast(@min(255, (@as(u32, value) * 255 + alpha / 2) / @max(alpha, 1)));
             }
-            const shown = numbers.of(times(p3_from_srgb, .{
-                lights[straight[0]], lights[straight[1]], lights[straight[2]], 0,
+            const shown = known_numbers.of(times(p3_from_srgb, .{
+                known_lights[straight[0]], known_lights[straight[1]], known_lights[straight[2]], 0,
             }));
             for (pixel[0..3], shown) |*value, each| {
                 value.* = @intCast((@as(u32, each) * alpha + 127) / 255);
@@ -43,6 +41,9 @@ pub const Colors = enum {
 };
 
 pub const Light = @Vector(4, f32);
+
+/// Darker numbers are on a straight line.
+const curve_start = 0.04045;
 
 /// Of light and not of numbers. One row for each of red, green and blue.
 pub const p3_from_srgb = [3][3]f32{
@@ -67,17 +68,35 @@ fn times(rows: [3][3]f32, light: Light) Light {
     return result;
 }
 
-fn light_of_all() [256]f32 {
-    var lights: [256]f32 = undefined;
-    for (&lights, 0..) |*light, number| {
-        light.* = light_of(@as(f32, @floatFromInt(number)) / 255);
+/// How much light each number is. The compiler makes both tables, because they are always the same
+/// and take longer to make than what most of who ask for them have to turn.
+const known_lights: [256]f32 = made: {
+    @setEvalBranchQuota(1_000_000);
+    var all: [256]f32 = undefined;
+    for (&all, 0..) |*light, number| {
+        const value = @as(f32, @floatFromInt(number)) / 255;
+        light.* = if (value <= curve_start) light_of(value) else power((value + 0.055) / 1.055);
     }
-    return lights;
+    break :made all;
+};
+
+/// As `std.math.pow` with 2.4 does it while the app runs. The compiler rounds the logarithm and the
+/// exponential in another way, and some colors would be another number.
+fn power(value: f32) f32 {
+    const part = std.math.modf(@as(f32, 2.4)).fpart;
+    const log: f32 = @floatCast(@log(@as(f64, value)));
+    const rest: f32 = @floatCast(@exp(@as(f64, part * log)));
+    return rest * (value * value);
 }
+
+const known_numbers: Numbers = made: {
+    @setEvalBranchQuota(1_000_000);
+    break :made .init();
+};
 
 /// How much light a number is, both from zero to one.
 pub fn light_of(value: f32) f32 {
-    if (value <= 0.04045) return value / 12.92;
+    if (value <= curve_start) return value / 12.92;
     return std.math.pow(f32, (value + 0.055) / 1.055, 2.4);
 }
 
@@ -121,6 +140,18 @@ pub const Numbers = struct {
         };
     }
 };
+
+test "colors: one that is turned by the compiler is as one that is turned while the app runs" {
+    // At the top of a file, as an app has the color of its brand.
+    const Brand = struct {
+        const srgb: [3]u8 = .{ 200, 30, 90 };
+        const wide = Colors.display_p3.from_srgb(srgb);
+    };
+    comptime assert(!std.mem.eql(u8, &Brand.srgb, &Brand.wide));
+    var color = Brand.srgb;
+    std.mem.doNotOptimizeAway(&color);
+    try std.testing.expectEqual(Colors.display_p3.from_srgb(color), Brand.wide);
+}
 
 test "colors: what is seen is the same in both, and grays do not change" {
     const expect_equal = std.testing.expectEqual;
