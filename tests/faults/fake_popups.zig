@@ -160,8 +160,8 @@ fn hear_positioner(opcode: u32, arguments: [*]const Argument) void {
     }
 }
 
-/// The app always asks for the first corner of the anchor, and for a popup that goes down and to
-/// the right from there. It may be moved up.
+/// Down and to the right from the first corner of the anchor, as the app always asks. It is moved
+/// up when it does not fit.
 fn place_asked() [2]i32 {
     const asked = &desk.asked;
     if (desk.window) |window| for (0..2) |axis| {
