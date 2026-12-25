@@ -122,8 +122,8 @@ pub fn describe(
 closer it is to the truth, the fewer rows are described for nothing.
 
 `.stays = .at_its_end` is for a chat: it starts at the last row and stays there while others arrive, unless
-the user scrolls up. If you add rows before the first one, take as many from `numbered_from`, and what is seen
-does not move.
+the user scrolls up. `reverse` in the style is not for that, and a list with it stops the app. If you add rows
+before the first one, take as many from `numbered_from`, and what is seen does not move.
 
 The space between two rows is part of a row. Use padding for it, and not a margin or a gap.
 
