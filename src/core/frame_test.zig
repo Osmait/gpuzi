@@ -275,6 +275,25 @@ test "frame: what is covered is not clicked, and the content of a button is the 
     try testing.expectEqual(null, frame.resolve(5, 12));
 }
 
+test "frame: what follows a group knows nothing of one in the view around" {
+    var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    var content: Content = .{};
+    var follower = box(10, 10, red);
+    follower.hovered_fill = blue;
+    follower.paint = &.{ .follows_group = true };
+    content.views[0] = &.{ .{ .paint = &.{ .is_group = true } }, .{ .view = view_of(1) } };
+    content.views[1] = &.{ .{}, follower };
+    frame.set_root(view_of(0));
+    // Over the group and not over the box, and then over both.
+    for ([_]f32{ 50, 5 }, [_]scene.Color{ red, blue }) |x, color| {
+        frame.hover(.{ .x = x, .y = 5 });
+        frame.mark(view_of(1));
+        try show(&frame, &content);
+        try testing.expectEqual(color, frame.scene.items()[0].color);
+    }
+}
+
 test "frame: only the view that changes is asked and painted" {
     var frame: Frame = try .init(testing.allocator, small, .{ .width = 100, .height = 100 });
     defer frame.deinit(testing.allocator);

@@ -193,6 +193,15 @@ pub fn say_whole_screen(width: u32, height: u32) void {
     send(find("xdg_surface").?, 0, &.{.{ .number = 9 }});
 }
 
+/// Nobody sees any of the window, or somebody does again.
+pub fn say_hidden(is_hidden: bool) void {
+    const states = [_]u32{9};
+    const list: [3]u64 = .{ @sizeOf(@TypeOf(states)), 0, @intFromPtr(&states) };
+    const told: Argument = .{ .pointer = if (is_hidden) &list else &no_states };
+    send(find("xdg_toplevel").?, 0, &.{ .{ .number = 0 }, .{ .number = 0 }, told });
+    send(find("xdg_surface").?, 0, &.{.{ .number = 9 }});
+}
+
 /// The number of the second screen in the registry.
 const second_screen = 90;
 

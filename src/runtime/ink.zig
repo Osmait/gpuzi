@@ -936,6 +936,26 @@ const Cut = struct {
     }
 };
 
+test "ink: the same image, whole and cut to cover, has a name for each" {
+    const whole: Shown = .{
+        .name = 7,
+        .size = .{ 40, 20 },
+        .whole = .{ 40, 20 },
+        .covers = false,
+        .radii = @splat(0),
+        .piece_side = 512,
+        .frame = 0,
+    };
+    var cut = whole;
+    cut.covers = true;
+    cut.whole = .{ 40, 40 };
+    const pieces: Pieces = .init(whole.size, whole.piece_side, whole.radii);
+    const part = pieces.at(0);
+    const key = piece_key(&whole, &pieces, 0, part);
+    try std.testing.expectEqual(key, piece_key(&whole, &pieces, 0, part));
+    try std.testing.expect(!std.meta.eql(key, piece_key(&cut, &pieces, 0, part)));
+}
+
 fn to_pixels(length: f32) u32 {
     return @intFromFloat(std.math.clamp(@round(length), 0, 1 << 24));
 }

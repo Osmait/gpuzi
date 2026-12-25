@@ -1108,6 +1108,12 @@ test "faults: every call of a bar may fail, and another program never stops it" 
             calls.fails_at = @intCast(call);
             const result = run_bar(std.testing.allocator);
             try expect_clean();
+            // The minute changed in one of the two and not in the other, which is a read more.
+            if (calls.failed == null) {
+                try result;
+                try std.testing.expect(call + 8 >= count);
+                continue;
+            }
             if (is_heard_instead()) {
                 heard_count += 1;
                 try result;
@@ -2034,6 +2040,10 @@ test "faults: an app gives its window another size, and lets the clicks through"
         for ([_]bool{ false, true }) |takes_input| {
             window.control(.main, .{ .takes_input = takes_input });
             try std.testing.expectEqual(takes_input, hears_pointer(&window, .main));
+        }
+        for ([_]bool{ true, false }) |is_hidden| {
+            fake_wayland.say_hidden(is_hidden);
+            try std.testing.expectEqual(is_hidden, window.geometry().state.is_hidden);
         }
     }
     try expect_clean();

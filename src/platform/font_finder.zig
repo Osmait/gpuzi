@@ -217,6 +217,30 @@ test "font finder: it finds letters, skips the previous one and opens the file" 
     try std.testing.expectEqual(null, finder.open(again));
 }
 
+test "font finder: the families that the app chose come before those of the system" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const names = try list_families(arena.allocator());
+    // Without two of them there is nothing to choose.
+    if (names.len < 2) return;
+    const missing = "gpuzi: a family that nobody has";
+    for ([_][:0]const u8{ names[0], names[names.len - 1] }) |chosen| {
+        var finder: FontFinder = try .init(std.testing.allocator, .{
+            .families = &.{ .{ .name = chosen }, .{ .name = missing, .fallbacks = &.{chosen} } },
+            .files_max = 1,
+        });
+        defer finder.deinit(std.testing.allocator);
+        var paths: [2][*:0]const u8 = undefined;
+        for (&paths, finder.lists) |*path, list| {
+            var found: [*c]u8 = null;
+            const result = c.FcPatternGetString(list.fonts()[0], c.FC_FILE, 0, &found);
+            try std.testing.expect(result == c.FcResultMatch);
+            path.* = found;
+        }
+        try std.testing.expectEqualStrings(std.mem.span(paths[0]), std.mem.span(paths[1]));
+    }
+}
+
 test "font finder: an older Fontconfig, without the function that is looked for, also works" {
     try std.testing.expectEqual(null, find_set_defaults("FcThereIsNoFunctionOfThisName"));
     const config = c.FcInitLoadConfigAndFonts() orelse return error.FontsUnavailable;

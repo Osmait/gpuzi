@@ -144,7 +144,7 @@ const Bench = struct {
         if (!is_shown) return error.FrameLost;
         _ = view.outcome.?(view.context, .main, .taken);
         target.taken();
-        return wish == .animate;
+        return wish != .rest;
     }
 
     fn change(bench: *Bench, index: usize, seed: u32) void {

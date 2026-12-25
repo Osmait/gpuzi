@@ -263,6 +263,29 @@ test "texts: what follows a group lights up with it, and what does not stays" {
     try window.expect_colors(&.{ red, red });
 }
 
+test "texts: a line under a part, or through it, is as thick as the part says" {
+    var window: Window = .{};
+    try window.init(100);
+    defer window.deinit();
+    var element = written("abcd");
+    for ([_]f32{ 1, 3 }) |thickness| {
+        const line: Text.Line = .{ .thickness = thickness, .color = green };
+        element.text.?.parts = &.{
+            .{ .start = 0, .end = 2, .is_underlined = true, .under = line },
+            .{ .start = 2, .end = 4, .is_struck = true, .through = line },
+        };
+        try expect_equal(null, window.build(&.{element}));
+        var count: u32 = 0;
+        for (window.frame.scene.items()) |primitive| {
+            if (primitive.kind == .named_glyph) continue;
+            try expect_equal(green, primitive.color);
+            try expect_equal(thickness, primitive.bounds[3]);
+            count += 1;
+        }
+        try expect_equal(2, count);
+    }
+}
+
 test "texts: a text with a caret has all its lines" {
     var window: Window = .{};
     try window.init(12);

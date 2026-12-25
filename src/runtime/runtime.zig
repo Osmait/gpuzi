@@ -568,6 +568,7 @@ test {
     _ = @import("field_test.zig");
     _ = @import("image_app.zig");
     _ = @import("images_test.zig");
+    _ = @import("ink.zig");
     _ = @import("resized_test.zig");
     _ = @import("source_lines.zig");
     _ = @import("measure_test.zig");

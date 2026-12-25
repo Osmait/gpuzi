@@ -77,6 +77,16 @@ pub const Room = struct {
     }
 };
 
+test "secrets: nothing of what was told stays" {
+    var secrets: Secrets = .{ .state = .answered };
+    try std.testing.expect(secrets.room.put("ana", "between us"));
+    try std.testing.expectEqualStrings("ana\x00between us", secrets.room.told());
+    secrets.close();
+    try std.testing.expect(std.mem.allEqual(u8, &secrets.room.bytes, 0));
+    try std.testing.expectEqualStrings("", secrets.room.account_of());
+    try std.testing.expectEqualStrings("", secrets.room.secret_of());
+}
+
 pub const Secrets = struct {
     state: State = .idle,
     kind: SecretAsked.Kind = .find,
