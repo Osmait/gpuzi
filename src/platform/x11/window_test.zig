@@ -117,6 +117,9 @@ test "x11: a window that is hidden leaves the desktop, and comes back as it was"
     }
     try std.testing.expectEqual(.{ 1, 1 }, .{ hidden, said });
     window.control(.main, .{ .full_screen = true });
+    // The desktop takes away what it said of the window. That is not about the one that comes back.
+    pretended.say_numbers(28, &.{ .{ 4, id }, .{ 8, fixture.atom(._NET_WM_STATE) } });
+    try fixture.hear();
     const before = pretended.heard_count();
     window.raise(.main, "");
     try std.testing.expect(window.takes_frames(.main));

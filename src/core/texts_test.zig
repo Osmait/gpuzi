@@ -43,7 +43,11 @@ const Window = struct {
     elements: []const Element = &.{},
 
     fn init(window: *Window, width: f32) !void {
-        window.frame = try .init(std.testing.allocator, limits, .{ .width = width, .height = 100 });
+        return window.init_with(width, limits);
+    }
+
+    fn init_with(window: *Window, width: f32, room: Limits) !void {
+        window.frame = try .init(std.testing.allocator, room, .{ .width = width, .height = 100 });
         window.frame.text_maker = window.plain.maker();
         window.frame.set_root(view);
     }
@@ -502,6 +506,48 @@ test "texts: what is selected has a box behind its letters" {
     marks.selection.?.start = 4;
     try expect_equal(null, window.build(&.{field("abcdef", &marks)}));
     try expect_equal(null, box_of(&window, green));
+}
+
+test "texts: only the lines that are seen work out where what is selected goes" {
+    const lines = 400;
+    var room = limits;
+    room.text_size = 3 * lines;
+    room.glyphs = 16 * 3 * lines;
+    var bytes: [3 * lines]u8 = undefined;
+    for (0..lines) |line| bytes[3 * line ..][0..3].* = "ab\n".*;
+    const all: Text.Selection = .{ .start = 1, .end = bytes.len - 2, .color = green };
+    // One as many times as there are lines, and one with all of them.
+    for ([_]u32{ 8, bytes.len + 1 }) |section_size| for ([_]f32{ 0, -1_000, -3_950 }) |top| {
+        var window: Window = .{};
+        try window.init_with(100, room);
+        defer window.deinit();
+        const texts = &window.frame.tree.texts;
+        texts.section_size_min = section_size;
+        const marks: Text.Marks = .{ .selection = all, .underline = all };
+        var element = written(&bytes);
+        element.text.?.marks = &marks;
+        element.style.shrink = 0;
+        element.style.margin.top = top;
+        try expect_equal(null, window.build(&.{element}));
+        // Ten are seen, and some more because letters may leave their line. Each one twice.
+        try expect(texts.rows_measured_count <= 2 * 14);
+        // The sections above are passed over without looking at their lines.
+        if (section_size == 8) try expect(texts.rows_searched_count <= 2 * 20);
+        // Of the boxes of all of it, every one that is in the window is painted.
+        const nodes = window.frame.tree.nodes;
+        const node = nodes.items(.first_child)[window.frame.tree.views[0].root];
+        const slot = nodes.items(.text)[node];
+        var pieces = texts.pieces_in(slot, window.frame.text_box_of(node, slot), all);
+        const items = window.frame.scene.items();
+        var seen: u32 = 0;
+        while (pieces.next()) |piece| {
+            if (piece.y + piece.height <= 0 or piece.y >= 100) continue;
+            while (!std.meta.eql(items[seen].bounds[0..2].*, [2]f32{ piece.x, piece.y })) seen += 1;
+            try expect_equal(.rectangle, items[seen].kind);
+            try expect_equal(piece.width, items[seen].bounds[2]);
+        }
+        try expect(seen > 0);
+    };
 }
 
 test "texts: a point gives the closest place between two letters" {

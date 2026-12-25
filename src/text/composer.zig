@@ -556,8 +556,46 @@ fn is_empty(bytes: []const u8) bool {
     if (bytes[0] < 0x80 and (bytes.len == 1 or bytes[1] < 0x80)) return is_space(bytes[0]);
     var reader: Utf8 = .init(bytes);
     if (!is_space(reader.next().?.code)) return false;
-    var graphemes: Graphemes = .init(bytes);
+    const near = near_space(bytes);
+    var graphemes: Graphemes = .init(near);
     return graphemes.next().?.size == reader.offset;
+}
+
+/// The space and whatever says if something is on it.
+fn near_space(bytes: []const u8) []const u8 {
+    var reader: Utf8 = .init(bytes);
+    // The one after it says if they go together. There may be thousands more.
+    for (0..2) |_| _ = reader.next();
+    return bytes[0..reader.offset];
+}
+
+test "composer: what comes right after a space says whether something is on it" {
+    const expect_equal = std.testing.expectEqual;
+    var marks: [1 + 2 * 1_000]u8 = undefined;
+    marks[0] = ' ';
+    for (0..1_000) |index| marks[1 + 2 * index ..][0..2].* = "\u{301}".*;
+    try std.testing.expect(!is_empty(&marks));
+    // The others may be thousands, and each of their glyphs asks.
+    try expect_equal(3, near_space(&marks).len);
+    try expect_equal(1, near_space(" ").len);
+    // Whatever goes after it, the answer is the one of the whole character.
+    for ([_][]const u8{ " ", "\u{2003}", "\u{3000}" }) |space| {
+        var code: u21 = 0;
+        while (code < 0xe1000) : (code += 1) {
+            if (code >= 0xd800 and code < 0xe000) continue;
+            // There are only ideographs between these two.
+            if (code == 0x20000) code = 0xe0000;
+            var room: [16]u8 = undefined;
+            @memcpy(room[0..space.len], space);
+            var size = space.len;
+            size += std.unicode.utf8Encode(code, room[size..]) catch unreachable;
+            @memcpy(room[size..][0..2], "\u{301}");
+            const bytes = room[0 .. size + 2];
+            var graphemes: Graphemes = .init(bytes);
+            const is_alone = graphemes.next().?.size == space.len;
+            try expect_equal(is_alone, is_empty(bytes));
+        }
+    }
 }
 
 /// At the end of a line they take no room.

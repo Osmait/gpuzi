@@ -2284,6 +2284,15 @@ test "faults: a window that was hidden comes back as another one, with all that 
         try case.place(0);
         const later: platform.Size = .{ .width = 60, .height = 40 };
         try std.testing.expectEqual(later, window.geometry().size);
+
+        // One that comes back just as it was has to be drawn too, so the app hears of it.
+        try case.show(.main);
+        window.hide_window(.main);
+        _ = case.count(.geometry);
+        window.raise(.main, "");
+        try case.place(0);
+        try std.testing.expectEqual(later, window.geometry().size);
+        try std.testing.expect(case.count(.geometry) > 0);
     }
     try expect_clean();
 }

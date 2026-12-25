@@ -93,6 +93,8 @@ pub const SectionsSystem = struct {
         several_sizes,
         scrolled_past_a_section,
         asked_in_a_late_section,
+        selection_seen,
+        selection_seen_late,
         without_text,
     };
 
@@ -378,7 +380,35 @@ pub const SectionsSystem = struct {
             if (!std.meta.eql(one.box, other.box)) return error.OtherAreas;
             if (!std.meta.eql(one.handler, other.handler)) return error.OtherAreas;
         }
+        try system.check_selection();
         try system.check_sections();
+    }
+
+    /// Of the boxes behind all that is selected, every one that is in the window is painted.
+    fn check_selection(system: *SectionsSystem) !void {
+        for (&system.frames, 0..) |*frame, index| {
+            if (frame.window.width <= 0) continue;
+            const texts = &frame.tree.texts;
+            const at = system.place_in(@intCast(index));
+            const selection = texts.entries[at.slot].marks.selection.?;
+            var boxes = texts.pieces_in(at.slot, at.box, selection);
+            const items = frame.scene.items();
+            var seen: u32 = 0;
+            while (boxes.next()) |piece| {
+                const is_seen = piece.y + piece.height > 0 and piece.y < window_height and
+                    piece.x + piece.width > 0 and piece.x < frame.window.width and
+                    piece.width > 0 and piece.height > 0;
+                if (!is_seen) continue;
+                const wanted = [4]f32{ piece.x, piece.y, piece.width, piece.height };
+                while (seen < items.len) : (seen += 1) {
+                    const is_same = std.meta.eql(items[seen].bounds, wanted);
+                    if (is_same and items[seen].color.red == selection.color.red) break;
+                } else return error.SelectionNotPainted;
+                system.note(.selection_seen);
+                if (boxes.rows.lines.offset < system.content.size / 2) continue;
+                system.note(.selection_seen_late);
+            }
+        }
     }
 
     /// Whether the last change was in the first section.

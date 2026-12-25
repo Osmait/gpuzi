@@ -90,8 +90,7 @@ fn menus(target: *scene.Scene, glyphs: *gpu.Glyphs) !void {
             .choose = file.on(.open).ignoring(u32),
             .done = file.on(.close),
             .back = file.on(.close),
-            .child = inner,
-            .child_at = 3,
+            .child = .{ .menu = inner, .at = 3 },
         },
         .data = .{ .entries = entries, .width_min = 70, .theme = theme },
     });

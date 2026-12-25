@@ -347,18 +347,18 @@ pub fn as_content(mode: Justify) AlignContent {
     };
 }
 
-pub fn align_of(parent: *const Style, child: *const Style) Align {
+pub inline fn align_of(parent: *const Style, child: *const Style) Align {
     return child.align_self orelse parent.align_items;
 }
 
 /// Between two neighbours along an axis.
-pub fn gap_along(style: *const Style, axis: Axis) f32 {
+pub inline fn gap_along(style: *const Style, axis: Axis) f32 {
     const gap = if (axis == .vertical) style.row_gap orelse style.gap else style.gap;
     return @min(gap, extent_max);
 }
 
 /// Whether the height is the one that `aspect` gives to the width.
-pub fn follows_width(style: *const Style) bool {
+pub inline fn follows_width(style: *const Style) bool {
     return style.aspect > 0 and style.height == .auto;
 }
 
@@ -398,7 +398,7 @@ pub fn width_in(parent: *const Style, child: *const Style) Length {
 }
 
 /// Whether the child fills its line across the direction of the parent.
-pub fn stretches(parent: *const Style, child: *const Style) bool {
+pub inline fn stretches(parent: *const Style, child: *const Style) bool {
     const cross: Side = .of(child, Axis.main(parent.direction).other());
     const is_open = cross.size == .auto or
         (parent.direction == .column and child.aspect > 0 and child.height == .points);

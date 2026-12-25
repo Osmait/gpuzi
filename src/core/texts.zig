@@ -339,6 +339,10 @@ pub const Texts = struct {
     letters: *text.LettersStorage,
     /// How many rows were gone through to say where they are, for tests and measurements.
     rows_walked: u64 = 0,
+    /// Of how many rows the places of the letters were worked out, for tests.
+    rows_measured_count: u64 = 0,
+    /// And how many were looked at to find where a part of a text is.
+    rows_searched_count: u64 = 0,
 
     pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Texts {
         // Otherwise the last block would have room that nobody counts.
@@ -712,6 +716,7 @@ pub const Texts = struct {
     /// The letters of a row from left to right, from where its first ones start. Between the two
     /// halves of one that is cut in the middle there is the room of the "…".
     fn letters_in(texts: *Texts, row: *const Row, size: f32) []const text.Letters {
+        texts.rows_measured_count += 1;
         const first = text.letters_of(row.line, texts.letters);
         const rest = row.rest orelse return first;
         const count = first.len;
@@ -803,6 +808,19 @@ pub const Texts = struct {
     /// Where a part of the text is, piece by piece. Letters that go in two directions make several.
     pub fn pieces_in(texts: *Texts, slot: u32, box: scene.Rect, range: Text.Selection) Pieces {
         return .{ .texts = texts, .rows = texts.rows_of(slot, box), .range = range };
+    }
+
+    /// The same, only of the lines that may be seen.
+    pub fn pieces_seen(
+        texts: *Texts,
+        slot: u32,
+        box: scene.Rect,
+        range: Text.Selection,
+        clip: scene.Clip,
+    ) Pieces {
+        var pieces = texts.pieces_in(slot, box, range);
+        pieces.clip = clip;
+        return pieces;
     }
 
     /// The parts of a text in the sections that may be seen, and the byte where those end.
@@ -1109,6 +1127,8 @@ pub const Pieces = struct {
     texts: *Texts,
     rows: Rows,
     range: Text.Selection,
+    /// The lines outside of it have no pieces.
+    clip: scene.Clip = .everywhere,
     has_last_spaces: bool = true,
     row: Row = undefined,
     /// Of the whole line, and the ones that are left of it.
@@ -1131,14 +1151,19 @@ pub const Pieces = struct {
             if (pieces.letters.len == 0) {
                 // The next line starts there, and a later part may be in this one.
                 if (pieces.rows.lines.offset >= range.end) return null;
+                const reach = entry.reach();
+                if (pieces.rows.top - reach >= pieces.clip.bottom) return null;
                 while (pieces.rows.ahead()) |section| {
-                    if (section.end > range.start) break;
+                    const is_above = section.bottom + reach <= pieces.clip.top;
+                    if (section.end > range.start and !is_above) break;
                     pieces.rows.pass(section);
                 }
                 pieces.row = pieces.rows.next() orelse return null;
+                pieces.texts.rows_searched_count += 1;
                 pieces.row_letters = &.{};
                 // Its letters are only worked out if some are in the range.
                 if (pieces.rows.lines.offset <= range.start) continue;
+                if (pieces.rows.top + reach <= pieces.clip.top) continue;
                 if (!pieces.has_last_spaces) {
                     const row = &pieces.row;
                     row.line.count_whole = row.line.count;
