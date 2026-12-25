@@ -54,11 +54,19 @@ pub const Writer = struct {
 
     /// Bytes of the app, which may be no text: what is none is written as the sign for that.
     pub fn text(writer: *Writer, bytes: []const u8) void {
+        writer.text_with(bytes, "");
+    }
+
+    /// The same, for who reads one of these letters as a sign when it is alone.
+    pub fn text_with(writer: *Writer, bytes: []const u8, doubled: []const u8) void {
         writer.number(u32, 0);
         const start = writer.size;
         var letters: stdx.Letters = .{ .bytes = bytes };
         while (letters.next()) |letter| {
-            @memcpy(writer.add(@intCast(letter.bytes.len)) orelse return, letter.bytes);
+            const is_sign = std.mem.find(u8, doubled, letter.bytes) != null;
+            for (0..if (is_sign) 2 else 1) |_| {
+                @memcpy(writer.add(@intCast(letter.bytes.len)) orelse return, letter.bytes);
+            }
         }
         std.mem.writeInt(u32, writer.room[start - 4 ..][0..4], writer.size - start, .little);
         writer.number(u8, 0);

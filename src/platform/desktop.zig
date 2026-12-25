@@ -7,7 +7,11 @@ const stdx = @import("stdx");
 const Bus = @import("bus/bus.zig").Bus;
 const EventQueue = @import("event.zig").EventQueue;
 const ShortcutBooks = @import("global_shortcuts.zig").ShortcutBooks;
+const ShortcutPortal = @import("shortcut_portal.zig").ShortcutPortal;
+const shortcut_portal = @import("shortcut_portal.zig");
 const TrayBooks = @import("tray.zig").TrayBooks;
+const TrayItem = @import("tray_item.zig").TrayItem;
+const tray_item = @import("tray_item.zig");
 const Head = @import("bus/envelope.zig").Head;
 const Instance = @import("instance.zig").Instance;
 const Message = @import("bus/envelope.zig").Message;
@@ -83,7 +87,7 @@ pub const DesktopNews = union(enum(u8)) {
     tray: stdx.TrayNews,
     /// What became of a shortcut that the app wants to hear in any app, or that somebody pressed
     /// it. The keys are as the desktop writes them, and only when it is ready.
-    global_shortcut: ShortcutBooks.News,
+    global_shortcut: struct { news: stdx.GlobalShortcutNews, keys: []const u8 = "" },
 };
 
 /// Nobody reads letters of other sizes than these, and a desktop that says one is wrong.
@@ -137,7 +141,11 @@ pub const Desktop = struct {
     token_size: u16 = 0,
     /// Null when the app said at the start that it has none.
     tray: ?TrayBooks = null,
+    tray_item: TrayItem = .{},
+    /// A call waits in here for room for its answer.
+    has_unheard: bool = false,
     shortcuts: ShortcutBooks,
+    shortcut_portal: ShortcutPortal = .{},
 
     pub const Options = struct {
         /// For people.
@@ -190,7 +198,10 @@ pub const Desktop = struct {
         // With a script nobody sends nor chooses anything.
         const is_real = !options.is_scripted;
         const unused: Bus.Options = .{ .in_size = 1 << 10, .out_size = 1 << 10 };
-        var bus: Bus = try .init(allocator, if (is_real) .{} else unused);
+        const answer_size = if (options.tray) |room| tray_item.answer_size(room) else 0;
+        // Twice, because a call is only heard while half of it is free.
+        const used: Bus.Options = .{ .out_size = @max(64 << 10, 2 * answer_size) };
+        var bus: Bus = try .init(allocator, if (is_real) used else unused);
         errdefer bus.deinit(allocator);
         var dialogs: [windows_max]Dialog = @splat(.{});
         errdefer for (dialogs) |dialog| allocator.free(dialog.paths);
@@ -241,6 +252,9 @@ pub const Desktop = struct {
     /// The first questions, once there is somebody to ask.
     pub fn greet(desktop: *Desktop) void {
         const bus = &desktop.bus;
+        const has_shortcuts = desktop.shortcuts.all.len > 0;
+        if (has_shortcuts and desktop.id.len > 0) shortcut_portal.introduce(bus, desktop.id);
+        if (has_shortcuts) bus.listen(shortcut_portal.rule) catch unreachable;
         for ([_][]const u8{
             "type='signal',sender='" ++ portal ++ "',interface='" ++ settings ++
                 "',member='SettingChanged',arg0='" ++ appearance ++ "'",
@@ -259,6 +273,9 @@ pub const Desktop = struct {
             owner_changed ++ notifier ++ "'",
             // All of it has room: nothing was sent before.
         }) |rule| bus.listen(rule) catch unreachable;
+        if (desktop.tray != null) for (tray_item.rules) |rule| {
+            bus.listen(rule) catch unreachable;
+        };
         desktop.ask_scheme(.ReadOne) catch unreachable;
         // The portals that know of these have `ReadOne`.
         desktop.motion_asked = desktop.ask_setting(appearance, "reduced-motion");
@@ -587,13 +604,13 @@ pub const Desktop = struct {
         const head = &message.head;
         var body = message.body;
         if (head.kind == .call) {
-            // One that cannot be read is refused as any other.
-            const called = desktop.instance.hear_call(&desktop.bus, message) catch null;
-            if (called) |some| return desktop.keep_token(some.word);
-            return desktop.bus.decline(message);
+            return desktop.hear_call(message);
         }
         if (try desktop.instance.hear_answer(&desktop.bus, message)) return;
         if (desktop.secrets.hear(&desktop.bus, message)) return;
+        if (desktop.tray) |*tray| {
+            if (desktop.tray_item.hear_answer(&desktop.bus, tray, message)) return;
+        }
         if (head.reply_to != 0) return desktop.hear_answer(message);
         if (message.is_signal(settings, "SettingChanged")) {
             const space = try body.string();
@@ -603,9 +620,11 @@ pub const Desktop = struct {
         } else if (message.is_signal(portal_session, "Closed")) {
             if (!desktop.portal_owner.said(head)) return;
             for (&desktop.screens) |*screen| screen.hear_signal(&desktop.bus, message);
+            try desktop.hear_shortcuts(message);
         } else if (message.is_signal(request, "Response")) {
             if (desktop.portal_owner.said(head)) {
                 for (&desktop.screens) |*screen| screen.hear_signal(&desktop.bus, message);
+                try desktop.hear_shortcuts(message);
             }
             for (&desktop.dialogs) |*dialog| {
                 if (dialog.state != .open) continue;
@@ -616,27 +635,61 @@ pub const Desktop = struct {
                     .failed;
             }
         } else if (message.is_signal(bus_name, "NameOwnerChanged")) {
-            if (!std.mem.eql(u8, head.sender, bus_name)) return;
-            const name = try body.string();
-            // When nobody had it, the bus started this one for what it was asked.
-            const had_owner = (try body.string()).len > 0;
-            const owner = try body.string();
-            // Somebody else may have it now, who knows nothing of what the last one was asked.
-            if (std.mem.eql(u8, name, portal)) {
-                if (had_owner) {
-                    desktop.give_up_dialogs();
-                    for (&desktop.screens) |*screen| screen.give_up();
-                }
-                desktop.portal_owner.keep(owner);
-            }
-            if (std.mem.eql(u8, name, secret_service) and had_owner) desktop.secrets.give_up();
-            if (std.mem.eql(u8, name, notifier)) {
-                if (had_owner) desktop.give_up_notices();
-                desktop.notifier_owner.keep(owner);
-            }
+            if (std.mem.eql(u8, head.sender, bus_name)) try desktop.hear_owner(&body);
+        } else if (std.mem.eql(u8, head.interface, shortcut_portal.interface)) {
+            if (desktop.portal_owner.said(head)) try desktop.hear_shortcuts(message);
+        } else if (std.mem.eql(u8, head.interface, tray_item.watcher)) {
+            desktop.tray_item.hear_signal(&desktop.bus, message);
         } else if (std.mem.eql(u8, head.interface, notifier)) {
             if (desktop.notifier_owner.said(head)) try desktop.hear_notifier(message);
         }
+    }
+
+    fn hear_call(desktop: *Desktop, message: *const Message) void {
+        // One that cannot be read is refused as any other.
+        const called = desktop.instance.hear_call(&desktop.bus, message) catch null;
+        if (called) |some| return desktop.keep_token(some.word);
+        if (desktop.tray) |*tray| {
+            const id = if (desktop.id.len > 0) desktop.id else desktop.name;
+            const item = &desktop.tray_item;
+            const heard = item.hear_call(&desktop.bus, tray, id, message) catch null;
+            if (heard) |some| return if (some.word) |word| desktop.keep_token(word);
+        }
+        desktop.bus.decline(message);
+    }
+
+    /// Another program has a name of the bus, or nobody has it now.
+    fn hear_owner(desktop: *Desktop, body: *Reader) Reader.Error!void {
+        const name = try body.string();
+        // When nobody had it, the bus started this one for what it was asked.
+        const had_owner = (try body.string()).len > 0;
+        const owner = try body.string();
+        const bus = &desktop.bus;
+        // Somebody else may have it now, who knows nothing of what the last one was asked.
+        if (std.mem.eql(u8, name, portal)) {
+            const shortcuts = &desktop.shortcut_portal;
+            if (had_owner) {
+                desktop.give_up_dialogs();
+                for (&desktop.screens) |*screen| screen.give_up();
+                shortcuts.give_up(&desktop.shortcuts);
+            }
+            desktop.portal_owner.keep(owner);
+            if (owner.len > 0) shortcuts.hear_owner(bus, &desktop.shortcuts);
+        }
+        if (std.mem.eql(u8, name, secret_service) and had_owner) desktop.secrets.give_up();
+        if (std.mem.eql(u8, name, tray_item.watcher)) if (desktop.tray) |*tray| {
+            desktop.tray_item.hear_owner(bus, tray, owner);
+        };
+        if (std.mem.eql(u8, name, notifier)) {
+            if (had_owner) desktop.give_up_notices();
+            desktop.notifier_owner.keep(owner);
+        }
+    }
+
+    fn hear_shortcuts(desktop: *Desktop, message: *const Message) Reader.Error!void {
+        const shortcuts = &desktop.shortcut_portal;
+        const word = try shortcuts.hear_signal(&desktop.bus, &desktop.shortcuts, message);
+        if (word) |some| desktop.keep_token(some);
     }
 
     fn hear_setting(
@@ -738,6 +791,11 @@ pub const Desktop = struct {
             if (!is_good) return;
             desktop.portal_owner.keep(message.head.sender);
             return desktop.hear_buttons(&body);
+        }
+        const bus = &desktop.bus;
+        if (desktop.shortcut_portal.hear_answer(bus, &desktop.shortcuts, message)) {
+            if (is_good) desktop.portal_owner.keep(message.head.sender);
+            return;
         }
         for (&desktop.screens) |*screen| {
             if (!screen.hear_answer(&desktop.bus, message)) continue;
@@ -855,6 +913,8 @@ pub const Desktop = struct {
         desktop.give_up_notices();
         desktop.secrets.give_up();
         desktop.instance.give_up();
+        if (desktop.tray) |*tray| desktop.tray_item.give_up(tray);
+        desktop.shortcut_portal.give_up(&desktop.shortcuts);
         for (&desktop.screens) |*screen| screen.give_up();
     }
 
@@ -907,8 +967,9 @@ pub const Desktop = struct {
     pub fn show_tray(desktop: *Desktop, tray: ?stdx.Tray) error{TrayFull}!void {
         const books = &desktop.tray.?;
         try books.fill(tray);
-        // Nobody asks this desktop yet, so it is as one that has none.
-        if (tray != null and !desktop.is_scripted) books.say_place(false);
+        if (desktop.is_scripted) return;
+        const bus = &desktop.bus;
+        if (tray != null) desktop.tray_item.show(bus, books) else desktop.tray_item.hide(bus);
     }
 
     pub fn asked_shortcuts(desktop: *const Desktop) []const stdx.GlobalShortcut {
@@ -922,8 +983,8 @@ pub const Desktop = struct {
         asked: []const stdx.GlobalShortcut,
     ) error{ShortcutsFull}!void {
         try desktop.shortcuts.fill(asked);
-        // The same as with the tray.
-        if (!desktop.is_scripted) desktop.shortcuts.answer_all(.missing);
+        if (desktop.is_scripted) return;
+        desktop.shortcut_portal.ask(&desktop.bus, &desktop.shortcuts);
     }
 
     fn give_up_dialogs(desktop: *Desktop) void {
@@ -945,11 +1006,14 @@ pub const Desktop = struct {
 
     /// Whether there is something to tell without waiting.
     pub fn is_behind(desktop: *const Desktop) bool {
-        return desktop.next_news() != null;
+        return desktop.has_unheard or desktop.next_news() != null;
     }
 
     pub fn prepare_wait(desktop: *Desktop, list: *PollList) void {
+        const was_crowded = desktop.bus.is_crowded();
         desktop.bus.prepare_wait(list);
+        // What waited for this room is here already, so nothing else would wake the app for it.
+        if (was_crowded and !desktop.bus.is_crowded()) desktop.has_unheard = true;
         if (desktop.power) |*power| power.prepare_wait(list);
         for (&desktop.screens) |*screen| screen.prepare_wait(list);
         if (desktop.bus.state == .closed) desktop.give_up();
@@ -958,8 +1022,17 @@ pub const Desktop = struct {
     pub fn after_wait(desktop: *Desktop, list: *const PollList) void {
         if (desktop.power) |*power| power.after_wait(list, &desktop.power_news);
         for (&desktop.screens) |*screen| screen.after_wait(&desktop.bus, list);
-        if (!desktop.bus.after_wait(list)) return;
-        while (desktop.bus.next()) |message| desktop.hear(&message) catch continue;
+        const bus = &desktop.bus;
+        const was_crowded = bus.is_crowded();
+        const has_more = bus.after_wait(list) or desktop.has_unheard;
+        if (!has_more and !(was_crowded and !bus.is_crowded())) return;
+        desktop.has_unheard = false;
+        // An answer needs room, so while the other side does not take what was said, nothing else
+        // is heard.
+        while (!bus.is_crowded()) {
+            const message = bus.next() orelse break;
+            desktop.hear(&message) catch continue;
+        }
         if (desktop.bus.state == .closed) desktop.give_up();
     }
 
@@ -1017,7 +1090,10 @@ pub const Desktop = struct {
         }
         if (desktop.instance.news()) |links| return .{ .links = links };
         if (desktop.tray) |*tray| if (tray.next()) |news| return .{ .tray = news };
-        if (desktop.shortcuts.next()) |news| return .{ .global_shortcut = news };
+        if (desktop.shortcuts.next()) |said| return .{ .global_shortcut = .{
+            .news = said.news,
+            .keys = said.keys,
+        } };
         // The last ones, because they never end.
         for (&desktop.screens, 0..) |*screen, index| {
             const video: u8 = @intCast(index);
@@ -1076,18 +1152,12 @@ pub const Desktop = struct {
                 const books = if (desktop.tray) |*some| some else return false;
                 return books.hears(tray, desktop.is_scripted);
             },
-            .global_shortcut => |said| return desktop.shortcuts.hears(said, desktop.is_scripted),
+            .global_shortcut => |said| return desktop.shortcuts.hears(.{
+                .news = said.news,
+                .keys = said.keys,
+            }, desktop.is_scripted),
             .display => |display| return display.number < stdx.displays_max,
-            .screen => |screen_news| {
-                if (screen_news.video >= stdx.videos_max) return false;
-                const screen = &desktop.screens[screen_news.video];
-                const is_known = screen.step == .elsewhere or !desktop.is_scripted;
-                screen.has_frame = false;
-                if (screen_news.what == .shown) return is_known;
-                screen.news = null;
-                if (desktop.is_scripted) screen.step = .idle;
-                return is_known;
-            },
+            .screen => |screen_news| return desktop.hears_screen(screen_news),
             // It is over with `close_secret`.
             .secret => return desktop.secrets.state != .idle,
             .files => |files| {
@@ -1103,6 +1173,17 @@ pub const Desktop = struct {
             },
         }
         return true;
+    }
+
+    fn hears_screen(desktop: *Desktop, news: stdx.ScreenNews) bool {
+        if (news.video >= stdx.videos_max) return false;
+        const screen = &desktop.screens[news.video];
+        const is_known = screen.step == .elsewhere or !desktop.is_scripted;
+        screen.has_frame = false;
+        if (news.what == .shown) return is_known;
+        screen.news = null;
+        if (desktop.is_scripted) screen.step = .idle;
+        return is_known;
     }
 
     /// Whether this window waits for files.
@@ -1139,6 +1220,8 @@ pub fn clean(
 test "desktop: one that has no tray nor shortcuts says so, once for each thing" {
     const allocator = std.testing.allocator;
     var desktop: Desktop = try .init(allocator, .{
+        // Never the one of the person.
+        .address = "unix:path=/nowhere",
         .name = "test",
         .tray = .{},
         .global_shortcuts = 2,

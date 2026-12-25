@@ -16,6 +16,8 @@ const done_max = 8;
 
 pub const TrayBooks = struct {
     entries: []Item,
+    /// How many of them are in what is shown, whatever menu they are in.
+    entry_count: u32 = 0,
     texts: []u8,
     pixels: []u8,
     /// What the app wants there, all of it in the room above. Null while it wants nothing.
@@ -55,6 +57,7 @@ pub const TrayBooks = struct {
     pub fn fill(books: *TrayBooks, wanted: ?stdx.Tray) error{TrayFull}!void {
         const tray = wanted orelse {
             books.shown = null;
+            books.entry_count = 0;
             books.has_place = null;
             books.place_is_news = false;
             books.done_count = 0;
@@ -93,6 +96,7 @@ pub const TrayBooks = struct {
                 count += inside;
             },
         };
+        books.entry_count = @intCast(count);
         return copied;
     }
 
@@ -150,7 +154,7 @@ pub const TrayBooks = struct {
     /// The app is about to hear this. False for what is old, and for what makes no sense in a
     /// script: a choice that the menu does not offer, or anything without an icon.
     pub fn hears(books: *TrayBooks, news: TrayNews, is_scripted: bool) bool {
-        const shown = books.shown orelse return false;
+        if (books.shown == null) return false;
         switch (news.what) {
             .shown, .missing => {
                 const has_place = news.what == .shown;
@@ -163,7 +167,7 @@ pub const TrayBooks = struct {
         }
         if (is_scripted) {
             if (books.has_place != true) return false;
-            return news.what == .pressed or books.offers(shown, news);
+            return news.what == .pressed or books.offers(news);
         }
         if (books.done_count == 0) return false;
         books.done_count -= 1;
@@ -171,13 +175,14 @@ pub const TrayBooks = struct {
         return true;
     }
 
-    /// All of them are one after another, whatever menu they are in.
-    fn offers(books: *const TrayBooks, shown: stdx.Tray, news: TrayNews) bool {
-        var count = shown.menu.len;
-        var index: usize = 0;
-        while (index < count) : (index += 1) switch (books.entries[index]) {
-            .line, .system => {},
-            .menu => |menu| count += menu.items.len,
+    /// What is shown, the entries of a menu after the menu itself.
+    pub fn shown_entries(books: *const TrayBooks) []const Item {
+        return books.entries[0..books.entry_count];
+    }
+
+    fn offers(books: *const TrayBooks, news: TrayNews) bool {
+        for (books.shown_entries()) |entry| switch (entry) {
+            .line, .system, .menu => {},
             .action => |action| {
                 if (!action.is_disabled and news == TrayNews.choice(action.action)) return true;
             },

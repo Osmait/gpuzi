@@ -8,6 +8,7 @@ const DesktopNews = @import("../desktop.zig").DesktopNews;
 const EventQueue = @import("../event.zig").EventQueue;
 const Id = objc.Id;
 const MacDesktop = @import("desktop.zig").MacDesktop;
+const MacWindow = @import("window.zig").MacWindow;
 const Place = @import("global_shortcuts.zig").Place;
 const Taken = @import("global_shortcuts.zig").Taken;
 const objc = stdx.objc;
@@ -67,6 +68,8 @@ extern fn SetEventParameter(*anyopaque, u32, u32, usize, *const anyopaque) callc
 extern fn SendEventToEventTarget(*anyopaque, *anyopaque) callconv(.c) i32;
 extern fn ReleaseEvent(*anyopaque) callconv(.c) void;
 extern fn GetEventDispatcherTarget() callconv(.c) *anyopaque;
+extern fn GetMainEventQueue() callconv(.c) *anyopaque;
+extern fn PostEventToQueue(*anyopaque, *anyopaque, i16) callconv(.c) i32;
 
 fn code_of(comptime name: *const [4]u8) u32 {
     return std.mem.readInt(u32, name, .big);
@@ -74,17 +77,23 @@ fn code_of(comptime name: *const [4]u8) u32 {
 
 /// As the system does when the keys of this number go down. Whether somebody heard it.
 fn press(number: u32) !bool {
+    const event = try make_press(number);
+    defer ReleaseEvent(event);
+    return SendEventToEventTarget(event, GetEventDispatcherTarget()) == 0;
+}
+
+fn make_press(number: u32) !*anyopaque {
     var made: ?*anyopaque = null;
     try expect_equal(0, CreateEvent(null, code_of("keyb"), 5, 0, 0, &made));
     const event = made.?;
-    defer ReleaseEvent(event);
+    errdefer ReleaseEvent(event);
     const id = extern struct { signature: u32, number: u32 }{
         .signature = code_of("gpzi"),
         .number = number,
     };
     const size = @sizeOf(@TypeOf(id));
     try expect_equal(0, SetEventParameter(event, code_of("----"), code_of("hkid"), size, &id));
-    return SendEventToEventTarget(event, GetEventDispatcherTarget()) == 0;
+    return event;
 }
 
 const Case = struct {
@@ -159,6 +168,26 @@ test "mac global shortcuts: each one is taken or refused, and then heard" {
     // Of the one that was refused, and of another program that does the same.
     try expect(!try press(Keyboard.keys[0].number + 1));
     try expect_equal(null, case.next());
+}
+
+test "mac global shortcuts: a press that waits for the program is heard in the wait of its window" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    try case.desktop.ask_global_shortcuts(sample[0..1]);
+    try case.expect_news(.ready, .show, "⌃⌥N");
+    var window: MacWindow = .{
+        .application = send(Id, objc.class("NSApplication"), "sharedApplication", .{}),
+        .queue = &case.queue,
+        .input_method = .{ .queue = &case.queue },
+        .options = .{},
+    };
+    const event = try make_press(Keyboard.keys[0].number);
+    defer ReleaseEvent(event);
+    const usual: i16 = 1;
+    try expect_equal(0, PostEventToQueue(GetMainEventQueue(), event, usual));
+    try window.wait(.{ .timeout_ms = 2_000 });
+    try case.expect_news(.pressed, .show, "");
 }
 
 test "mac global shortcuts: others take the place of the ones of before" {

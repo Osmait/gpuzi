@@ -108,7 +108,10 @@ test {
     _ = @import("memory.zig");
     _ = @import("message.zig");
     _ = @import("sources.zig");
+    _ = @import("shortcut_portal.zig");
+    _ = @import("shortcut_portal_test.zig");
     _ = @import("tray.zig");
+    _ = @import("tray_item_test.zig");
     _ = @import("voice.zig");
     _ = system;
 }

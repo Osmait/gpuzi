@@ -1781,7 +1781,7 @@ gpuzi.testing.DesktopNews: union
   menu: Action
   links: []const u8
   tray: TrayNews
-  global_shortcut: UNNAMED global_shortcuts.ShortcutBooks.News
+  global_shortcut: testing.DesktopNews.global_shortcut
 
 gpuzi.testing.Asked: struct
   window: WindowIndex
@@ -2683,6 +2683,10 @@ gpuzi.testing.DesktopNews.secret: struct
 gpuzi.testing.DesktopNews.display: struct
   number: u8
   told: []const u8
+
+gpuzi.testing.DesktopNews.global_shortcut: struct
+  news: GlobalShortcutNews
+  keys: []const u8
 
 gpuzi.testing.Asked.What: enum
   .click

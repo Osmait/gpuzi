@@ -98,6 +98,10 @@ pub const ShortcutBooks = struct {
         for (0..books.count) |index| books.answer(index, state, "");
     }
 
+    pub fn is_ready(books: *const ShortcutBooks, index: usize) bool {
+        return books.kept[0..books.count][index].state == .ready;
+    }
+
     /// Somebody pressed it, whatever app has the focus.
     pub fn press(books: *ShortcutBooks, index: usize) void {
         const kept = &books.kept[0..books.count][index];
