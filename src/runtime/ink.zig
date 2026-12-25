@@ -643,6 +643,9 @@ const Fitted = struct {
     /// Null for one in whole pixels, whose texels are pixels.
     turned: ?Turned,
 
+    /// How far a turned one is from its place. Otherwise the edge between two of its pieces would
+    /// often go just through the middle of the pixels, which are then of both pieces or of neither.
+    const off_middles = 0.0037;
     /// Of what is stretched too, each side has its own scale.
     const Turned = struct { center: [2]f32, scale: [2]f32, turn: f32 };
 
@@ -676,8 +679,8 @@ const Fitted = struct {
             .covers = covers,
             .turned = if (!is_turned) null else .{
                 .center = .{
-                    (bounds[0] + bounds[2] / 2) * scale,
-                    (bounds[1] + bounds[3] / 2) * scale,
+                    (bounds[0] + bounds[2] / 2) * scale + off_middles,
+                    (bounds[1] + bounds[3] / 2) * scale + off_middles,
                 },
                 .scale = @splat(look.scale),
                 .turn = turn,
