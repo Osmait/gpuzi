@@ -2954,6 +2954,15 @@
         .failure = "error: UsualOnesDiffer",
     },
     .{
+        .name = "a_key_left_without_action_is_forgotten",
+        .layer = "core",
+        .file = "read_shortcuts.zig",
+        .find = "if (shortcut.then != null and std.meta.eql(shortcut.action, .nothing)) continue;",
+        .replace = "if (std.meta.eql(shortcut.action, .nothing)) continue;",
+        .system = "shortcuts",
+        .failure = "error: AnotherKey",
+    },
+    .{
         .name = "a_name_without_what_is_held",
         .layer = "stdx",
         .file = "stroke.zig",

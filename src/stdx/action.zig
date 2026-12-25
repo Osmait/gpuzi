@@ -11,6 +11,10 @@ pub const Action = struct {
     group: u64,
     value: u16,
 
+    /// Of the keys that a person left without anything to do. No enum has this group, so `as` is
+    /// always null.
+    pub const nothing: Action = .{ .group = 0, .value = std.math.maxInt(u16) };
+
     pub fn of(action: anytype) Action {
         return .{ .group = group_of(@TypeOf(action)), .value = @intCast(@backingInt(action)) };
     }

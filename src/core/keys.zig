@@ -589,6 +589,7 @@ pub const Focus = struct {
     /// Who answers, from the focus outwards. Without a focus it is the window that is asked, which
     /// is the first one of the list.
     pub fn answer(focus: *const Focus, stops: []const Stop, action: Action) ?Handler {
+        if (std.meta.eql(action, .nothing)) return null;
         assert(action.value < 64);
         var index = focus.start(stops);
         while (index != none) : (index = stops[index].outer) {

@@ -208,8 +208,10 @@ primary+k primary+m more
 primary+down -
 ```
 
-The last line leaves those keys without what they usually do. The usual ones that the text does not name stay
-as they were. This is in [keys.zig](../../examples/guide/keys.zig), which reads them each time that the text
+The last line leaves those keys without what they usually do, in the app and in its controls: with `primary+z -`
+no field undoes any more. The usual ones that the text does not name stay as they were.
+
+This is in [keys.zig](../../examples/guide/keys.zig), which reads them each time that the text
 changes:
 
 <!-- from examples/guide/keys.zig -->

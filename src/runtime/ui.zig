@@ -156,7 +156,8 @@ pub const Ui = struct {
         /// answers.
         shortcuts: []const core.Shortcut = &.{},
         /// How many of them the app may have when it changes them with `Context.set_shortcuts`.
-        /// Zero for one that never does.
+        /// Zero for one that never does. A key that a person leaves without anything to do counts
+        /// too.
         shortcuts_max: u32 = 0,
         /// The pointer goes away while somebody writes, until it moves.
         hides_pointer: bool = false,
@@ -1920,8 +1921,13 @@ pub const Ui = struct {
     fn press_key(ui: *Ui, press: platform.KeyPress, time: enum { first, held }) void {
         if (press.stroke) |stroke| {
             // The app may give other keys to the fields, or use theirs for something else.
+            if (ui.try_shortcuts(ui.store.shortcuts, stroke, null)) return;
+            // Or the person left it without anything to do, and then it only writes.
+            if (ui.does_nothing(stroke)) {
+                _ = ui.write(press.text.slice(), .key);
+                return;
+            }
             const lists = [_][]const core.Shortcut{
-                ui.store.shortcuts,
                 elements.menu_shortcuts,
                 elements.text_shortcuts,
                 elements.area_shortcuts,
@@ -1945,6 +1951,14 @@ pub const Ui = struct {
         const is_press = stroke.symbol == .enter or stroke.symbol == space;
         if (!is_press or !std.meta.eql(stroke.modifiers, .{})) return;
         if (ui.here().click_focus()) |handler| _ = ui.store.dispatch(handler);
+    }
+
+    fn does_nothing(ui: *const Ui, stroke: stdx.Stroke) bool {
+        for (ui.store.shortcuts) |shortcut| {
+            if (shortcut.then != null or !std.meta.eql(shortcut.stroke, stroke)) continue;
+            if (std.meta.eql(shortcut.action, .nothing)) return true;
+        }
+        return false;
     }
 
     /// What an element floats closes when the focus leaves it.

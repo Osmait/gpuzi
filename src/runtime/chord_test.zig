@@ -144,7 +144,7 @@ const Settings = struct {
 
     pub fn act(settings: *Settings, context: *core.Context(Settings), action: Action) void {
         var room: [4]core.Shortcut = undefined;
-        const text = if (action == .save) "f2 comment\nctrl+s -" else "f2 save";
+        const text = if (action == .save) "f2 comment\nctrl+s -" else "f2 save\nf3 close";
         const read = core.read_shortcuts(Action, text, usual, &room) catch unreachable;
         context.set_shortcuts(read.list) catch {
             settings.state.refused += 1;
@@ -173,7 +173,7 @@ test "shortcuts: an app changes them while it runs, also in the menus" {
         .limits = .{ .nodes = 16, .glyphs = 16 },
         .fonts = null,
         .shortcuts = usual,
-        .shortcuts_max = 2,
+        .shortcuts_max = 3,
         .sources = .{ .desktop = .{ .name = "Settings" }, .is_scripted = true },
     });
     defer ui.deinit(allocator);
@@ -194,9 +194,10 @@ test "shortcuts: an app changes them while it runs, also in the menus" {
     });
     try expect_equal(core.stroke("f2"), app.menus.?.shortcuts[0].stroke);
     try expect_equal(core.stroke("f2"), ui.store.shortcuts[0].stroke);
-    try expect_equal(2, ui.store.shortcuts.len);
+    // The one that does nothing now has a place too.
+    try expect_equal(3, ui.store.shortcuts.len);
 
-    // These are three, and there is room for two: what there was goes on.
+    // These are four, and there is room for three: what there was goes on.
     try app.run(ui.view(), &.{
         .{ .time_ns = 70_000_000, .event = .{ .input = .focus_gained } },
         .{ .time_ns = 80_000_000, .event = .{ .input = key("ctrl+s") } },
@@ -205,5 +206,20 @@ test "shortcuts: an app changes them while it runs, also in the menus" {
         .{ .time_ns = 100_000_000 },
     });
     try expect_equal(1, ui.store.read(settings).?.state.refused);
-    try expect_equal(2, ui.store.shortcuts.len);
+    try expect_equal(3, ui.store.shortcuts.len);
+    try expect_equal(core.stroke("ctrl+s"), ui.store.shortcuts[1].stroke);
+}
+
+test "shortcuts: a key without anything to do neither moves the focus nor presses" {
+    var case: Case = try .init();
+    defer case.deinit();
+    var room: [8]core.Shortcut = undefined;
+    const read = try core.read_shortcuts(Action, "tab -\nctrl+k -", case.ui.store.shortcuts, &room);
+    case.ui.store.shortcuts = read.list;
+    try case.run(&.{ key("tab"), key("ctrl+k") }, 0);
+    try expect_equal(null, case.ui.frame_of(.main).focus.current);
+    try case.expect(.{ 0, 0, 0 }, 0);
+    // The other way round is another key.
+    try case.run(&.{key("shift+tab")}, 0);
+    try std.testing.expect(case.ui.frame_of(.main).focus.current != null);
 }

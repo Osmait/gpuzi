@@ -298,16 +298,17 @@ pub const ShortcutsSystem = struct {
         var digest: u64 = expected.wrong_count;
         var at: usize = 0;
         for (expected.lines[0..expected.count]) |line| {
-            const verb = line.verb orelse {
-                system.situations.getPtr(.removed).* += 1;
-                continue;
-            };
+            if (line.verb == null) system.situations.getPtr(.removed).* += 1;
+            // One key is there to say that it does nothing. Two are only not there.
+            if (line.verb == null and line.then != null) continue;
             if (at == list.len) return error.ShortcutLost;
             const found = list[at];
             if (!line.is_same(found.stroke, found.then)) return error.AnotherKey;
-            if (found.action.as(Verb) != verb) return error.AnotherAction;
+            if (found.action.as(Verb) != line.verb) return error.AnotherAction;
+            const does_nothing = std.meta.eql(found.action, .nothing);
+            if (does_nothing != (line.verb == null)) return error.AnotherAction;
             try check_text(found.stroke);
-            digest = digest *% 31 +% @backingInt(found.stroke.symbol) +% @backingInt(verb);
+            digest = digest *% 31 +% @backingInt(found.stroke.symbol) +% found.action.value;
             at += 1;
         }
         if (list.len - at != usual.len) return error.UsualOnesDiffer;

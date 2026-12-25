@@ -9,7 +9,7 @@
 //! ctrl+q -
 //! ```
 //!
-//! The last one leaves those keys without what they usually do.
+//! The last one leaves those keys without what they usually do, also in the controls.
 
 const std = @import("std");
 const stdx = @import("stdx");
@@ -21,7 +21,8 @@ const Stroke = stdx.Stroke;
 /// What came out of a text.
 pub const ReadShortcuts = struct {
     /// The ones of the text in its order, and then the usual ones whose keys it does not name. They
-    /// are in the room that was given.
+    /// are in the room that was given. A key that was left without an action is there with
+    /// `Action.nothing`.
     list: []const Shortcut,
     /// The first line that is not one. It was left out, and the others were read.
     wrong: ?WrongShortcut = null,
@@ -55,8 +56,6 @@ pub const WrongShortcut = struct {
 /// What a line says in the place of an action to leave its keys without one. No name of Zig can be
 /// this.
 const nothing = "-";
-/// Of the lines that say it, until the usual ones are in the list. No enum has this group.
-const no_action: Action = .{ .group = 0, .value = std.math.maxInt(u16) };
 
 const Line = union(enum) {
     empty,
@@ -128,7 +127,7 @@ fn read_line(comptime Actions: type, bytes: []const u8, before: []const Shortcut
     }
     const name = words[count - 1];
     const action: Action = if (std.mem.eql(u8, name, nothing))
-        no_action
+        .nothing
     else if (std.meta.stringToEnum(Actions, name)) |known|
         .of(known)
     else
@@ -148,10 +147,11 @@ fn has_keys(list: []const Shortcut, wanted: Shortcut) bool {
     return false;
 }
 
+/// Two keys that do nothing are only not there. One stays, so that no control answers it.
 fn without_empty(list: []Shortcut) []const Shortcut {
     var kept: usize = 0;
     for (list) |shortcut| {
-        if (std.meta.eql(shortcut.action, no_action)) continue;
+        if (shortcut.then != null and std.meta.eql(shortcut.action, .nothing)) continue;
         list[kept] = shortcut;
         kept += 1;
     }
@@ -174,6 +174,7 @@ test "read shortcuts: those of the person go first, and the usual ones keep the 
         \\
         \\ctrl+o save
         \\ctrl+q -
+        \\ctrl+x ctrl+q -
     , samples, &room);
     try std.testing.expectEqual(null, read.wrong);
     const expected = shortcuts_zig.shortcuts(Sample, .{
@@ -182,8 +183,19 @@ test "read shortcuts: those of the person go first, and the usual ones keep the 
         .{ "ctrl+o", .save },
         .{ "ctrl+s", .save },
     });
-    try std.testing.expectEqual(expected.len, read.list.len);
-    for (expected, read.list) |wanted, found| try std.testing.expectEqual(wanted, found);
+    // The one without an action is still there, so that nobody else answers those keys. One of two
+    // keys has nobody else.
+    try std.testing.expectEqual(expected.len + 1, read.list.len);
+    const left: Shortcut = .{ .stroke = .{
+        .symbol = .of('q'),
+        .modifiers = .{ .ctrl = true },
+    }, .action = .nothing };
+    try std.testing.expectEqual(left, read.list[3]);
+    try std.testing.expectEqual(null, read.list[3].action.as(Sample));
+    for (expected[0..3], read.list[0..3]) |wanted, found| {
+        try std.testing.expectEqual(wanted, found);
+    }
+    try std.testing.expectEqual(expected[3], read.list[4]);
 }
 
 test "read shortcuts: a wrong line is told and left out" {
