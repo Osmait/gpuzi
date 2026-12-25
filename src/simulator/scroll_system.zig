@@ -16,6 +16,8 @@ const header_key = 2;
 const footer_key = 3;
 const list_key = 2;
 const rows_seen_max = 256;
+/// Where `go` goes with this one is as far as a number can say.
+const furthest = std.math.maxInt(u32);
 
 const bar_color: scene.Color = .{ .red = 9, .green = 9, .blue = 9, .alpha = 99 };
 
@@ -164,6 +166,7 @@ pub const ScrollSystem = struct {
         cut_at_the_end,
         revealed,
         went_to_a_place,
+        went_as_far_as_it_can,
         brought_whole,
         empty_list,
         far_away,
@@ -206,6 +209,9 @@ pub const ScrollSystem = struct {
     /// The app or the window changed since the last frame, or the list went where it had no rows,
     /// even if it came back.
     needs_rows: bool = true,
+    /// The view of the list said which row is seen, so it is described again when that is another
+    /// one: now, or after the layout that brings the list to its end.
+    is_told: bool = false,
     situations: *std.EnumArray(Situation, u64),
 
     pub fn random_options(prng: *stdx.Prng) Options {
@@ -305,11 +311,16 @@ pub const ScrollSystem = struct {
             64...66 => .open_or_close,
             67...72 => .{ .go = .{
                 .across = prng.below(400),
-                .down = prng.below(if (prng.chance(50)) 600 else 4_000_000),
+                .down = random_place(prng),
             } },
             73...75 => .{ .whole = if (prng.chance(50)) .header else .footer },
             else => .show,
         };
+    }
+
+    fn random_place(prng: *stdx.Prng) u32 {
+        const down = prng.below(if (prng.chance(50)) 600 else 4_000_000);
+        return if (down < 3_200_000) down else furthest;
     }
 
     fn random_distance(prng: *stdx.Prng) i32 {
@@ -343,7 +354,7 @@ pub const ScrollSystem = struct {
             } } else null,
             .breadth => |breadth| if (breadth > 1) .{ .breadth = breadth / 2 } else null,
             .reveal => |row| if (row > 0) .{ .reveal = row / 2 } else null,
-            .go => |to| if (to.across + to.down > 0) .{ .go = .{
+            .go => |to| if (to.across > 0 or to.down > 0) .{ .go = .{
                 .across = to.across / 2,
                 .down = to.down / 2,
             } } else null,
@@ -368,7 +379,10 @@ pub const ScrollSystem = struct {
                 system.edit(1);
             },
             .reveal => |row| system.reveal(row),
-            .go => |to| system.scroll_to(@floatFromInt(to.across), @floatFromInt(to.down)),
+            .go => |to| system.scroll_to(
+                @floatFromInt(to.across),
+                if (to.down == furthest) std.math.floatMax(f64) else @floatFromInt(to.down),
+            ),
             .whole => |which| system.bring(if (which == .header) header_key else footer_key),
             .count => |count| {
                 system.page.count = count;
@@ -390,7 +404,8 @@ pub const ScrollSystem = struct {
             .show => try system.show(),
         }
         if (system.window_shown > 0) try system.check_place();
-        return @intFromFloat(system.list.offset * 8 + system.list_across.offset * 3);
+        const down = @min(system.list.offset, furthest);
+        return @intFromFloat(down * 8 + system.list_across.offset * 3);
     }
 
     fn edit(system: *ScrollSystem, view: u32) void {
@@ -486,6 +501,12 @@ pub const ScrollSystem = struct {
     fn scroll_to(system: *ScrollSystem, across: f64, down: f64) void {
         if (system.window_shown == 0 or !system.has_list) return;
         const list: core.ElementId = .{ .view = handle_of(1), .key = list_key };
+        if (down == std.math.floatMax(f64)) {
+            // As a view that says which row is seen.
+            _ = system.frame.tell_place(list);
+            system.is_told = true;
+            system.note(.went_as_far_as_it_can);
+        }
         system.frame.reveal_row(.{ .list = list, .offset = .{ across, down } });
         system.list.offset = down;
         system.list_across.offset = across;
@@ -591,7 +612,7 @@ pub const ScrollSystem = struct {
         const source: core.Source = .{ .context = system, .describe = &describe };
         // A row that was asked for before is looked for once the list is there.
         const wishes = @as(u32, @intFromBool(system.asked != null)) +
-            @intFromBool(system.asked_whole_count > 0);
+            @intFromBool(system.asked_whole_count > 0) + @intFromBool(system.is_told);
         const frames_max = system.page.frames_max() + wishes;
         var is_settled = false;
         for (0..frames_max + 1) |_| switch (system.frame.build(source)) {
@@ -626,8 +647,12 @@ pub const ScrollSystem = struct {
         if (system.described_lists == lists_before) system.note(.described_nothing);
         if (system.described_lists > lists_before + frames_max) return error.DescribedTwice;
         const is_described = system.described_lists > lists_before;
-        if (is_described and !system.needs_rows) return error.DescribedInVain;
+        const is_wanted = system.needs_rows or system.is_told;
+        if (is_described and !is_wanted) return error.DescribedInVain;
         system.needs_rows = false;
+        const id: core.ElementId = .{ .view = handle_of(1), .key = list_key };
+        const entry = system.frame.tree.scrolls.find(id);
+        system.is_told = if (entry) |some| some.told != null else false;
     }
 
     /// After frames that were laid out, if there was any.

@@ -51,6 +51,27 @@ test "layout: a column of two rows" {
     }, &sample, .{ .width = 100, .height = 50 });
 }
 
+test "layout: a box with an aspect and padding may be of any height, however small" {
+    var sample: Sample(2) = .{};
+    const root = sample.add(none, .{ .align_items = .start });
+    var style: Style = .{ .aspect = 1, .padding = .all(8), .shrink = 0 };
+    style.height = .{ .points = 100 };
+    const box = sample.add(root, style);
+    var engine: Engine = try .init(allocator, sample.parent.len);
+    defer engine.deinit(allocator);
+    var height: f32 = 100;
+    while (true) : (height *= 0.5) {
+        style.height = .{ .points = height };
+        restyle(&engine, &sample, box, style);
+        engine.compute(sample.tree(), root, .{ .width = 200, .height = 200 });
+        // The padding always has its place.
+        const side = @max(16, height);
+        const expected: Rect = .{ .width = side, .height = side };
+        try expectEqual(expected, engine.rects[box]);
+        if (height == 0) break;
+    }
+}
+
 test "layout: growing shares the free space by factor" {
     var sample: Sample(3) = .{};
     const root = sample.add(none, .{ .direction = .row, .gap = 10 });

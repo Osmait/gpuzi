@@ -100,7 +100,7 @@ pub fn rows_for(
     const first: u32 = @intFromFloat(@floor(@max(0, top - padding.top - more) / height));
     const end: u32 = @intFromFloat(@min(@ceil(bottom / height), @as(f64, @floatFromInt(count))));
     rows.first = @min(first, count - 1) / group * group;
-    rows.end = @min(std.mem.alignForward(u32, @max(end, rows.first + 1), group), count);
+    rows.end = @min(std.mem.alignForward(u64, @max(end, rows.first + 1), group), count);
     return rows;
 }
 
@@ -250,8 +250,10 @@ pub const Entry = struct {
         if (rows.own) |own| return entry.measured.place_seen(block, own, entry.down.offset);
         if (rows.count == 0) return null;
         const offset = entry.down.offset;
-        const row: u32 = @intFromFloat(@floor((offset + 0.5) / rows.height));
-        const number = @min(row, rows.count - 1);
+        const row = @floor((offset + 0.5) / rows.height);
+        // Until the next frame it may be past the end, by more rows than a list can have.
+        const last: f64 = @floatFromInt(rows.count - 1);
+        const number: u32 = @intFromFloat(@min(row, last));
         return .{
             .number = number,
             .hidden = @max(0, offset - rows.top_of(number)),

@@ -15,6 +15,7 @@ const HandlerOf = @import("handler.zig").HandlerOf;
 const PlainText = @import("plain_text.zig").PlainText;
 const Reveals = @import("frame.zig").Reveals;
 const reveals_max = @import("frame.zig").reveals_max;
+const RowPlace = @import("measured.zig").RowPlace;
 const Source = @import("element.zig").Source;
 const Stays = @import("measured.zig").Stays;
 const Typed = @import("keys.zig").Typed;
@@ -49,6 +50,9 @@ const Window = struct {
     row_height: f32 = 10,
     height: ?f32 = null,
     justify: layout.Justify = .start,
+    /// What the view says of its first row that is seen.
+    says_place: bool = false,
+    said: ?RowPlace = null,
 
     fn init(count: u32) !Window {
         return init_with(count, 100);
@@ -84,6 +88,9 @@ const Window = struct {
     ) error{DescriptionFull}!void {
         const window: *Window = @ptrCast(@alignCast(context));
         window.described_count += 1;
+        if (window.says_place) {
+            window.said = window.frame.tell_place(.{ .view = view, .key = list_key });
+        }
         try builder.open(.{});
         try builder.leaf(.{ .style = .{ .height = .{ .points = 20 }, .shrink = 0 } });
         const rows = try builder.open_rows(.{
@@ -220,6 +227,31 @@ test "scroll: a shorter list comes back, and a taller window shows more" {
     try window.expect_rows(0, 0, 20);
 }
 
+test "scroll: the last row of the longest list that there may be is shown" {
+    const last = std.math.maxInt(u32) - 1;
+    const list: ElementId = .{ .view = view, .key = list_key };
+    var window: Window = try .init(last + 1);
+    defer window.deinit();
+    try window.show();
+    window.frame.reveal_row(.{ .list = list, .row = last });
+    try window.show();
+    try window.expect_rows(last - 7, last + 1, 20);
+
+    var measured: Window = try .init(0);
+    defer measured.deinit();
+    var chat: Chat = .{ .frame = measured.frame, .count = last + 1, .height = 10 };
+    defer measured.frame = chat.frame;
+    // It opens at its end, and that row has a number with a color of its own.
+    chat.first = 5_000 - @as(i64, last);
+    try chat.show();
+    try expect_equal(90, chat.place_of(5_000).?);
+    chat.frame.scroll(50, 50, .{ .y = -200 });
+    try chat.show();
+    chat.frame.reveal_row(.{ .list = list, .row = last });
+    try chat.show();
+    try expect_equal(90, chat.place_of(5_000).?);
+}
+
 test "scroll: a row is shown when it is asked for, also before the list exists" {
     var window: Window = try .init(1_000);
     defer window.deinit();
@@ -257,6 +289,29 @@ test "scroll: it goes to a place, also before the list exists, and never past th
     window.frame.reveal_row(.{ .list = list, .offset = .{ 0, -1 } });
     try window.show();
     try expect_equal([2]f64{ 0, 0 }, entry.distance().?);
+}
+
+test "scroll: it goes to the end with the greatest number, also when its view says its place" {
+    var window: Window = try .init(1_000);
+    defer window.deinit();
+    window.says_place = true;
+    const list: ElementId = .{ .view = view, .key = list_key };
+    try window.show_within(4);
+    try expect_equal(0, window.said.?.number);
+    const furthest = std.math.floatMax(f64);
+    for ([_]f64{ 1e12, furthest, furthest }) |offset| {
+        window.frame.reveal_row(.{ .list = list, .offset = .{ 0, offset } });
+        // A handler may ask before the next frame.
+        try expect_equal(999, window.frame.row_place(list).?.number);
+        try window.show_within(4);
+        const entry = window.frame.tree.scrolls.find(list).?;
+        try expect_equal([2]f64{ 0, 1_000 * 10 - 80 }, entry.distance().?);
+        try expect_equal(992, window.said.?.number);
+        try expect(window.said.?.is_at_end);
+        window.frame.reveal_row(.{ .list = list, .offset = .{ 0, 0 } });
+        try window.show_within(4);
+        try expect_equal(0, window.said.?.number);
+    }
 }
 
 test "scroll: an element is brought whole, also if it comes in the same turn" {
@@ -477,6 +532,10 @@ const Chat = struct {
     stays: Stays = .at_its_end,
     /// Of every row. Null when each one has its own.
     height: ?f32 = null,
+    opens_at: ?RowPlace = null,
+    /// What the view says of its first row that is seen.
+    says_place: bool = false,
+    said: ?RowPlace = null,
 
     fn describe(
         context: *anyopaque,
@@ -484,6 +543,9 @@ const Chat = struct {
         builder: *Builder,
     ) error{DescriptionFull}!void {
         const chat: *Chat = @ptrCast(@alignCast(context));
+        if (chat.says_place) {
+            chat.said = chat.frame.tell_place(.{ .view = view, .key = list_key });
+        }
         const rows = try builder.open_measured_rows(.{
             .key = list_key,
             .style = .{ .height = .{ .percent = 100 }, .justify_content = chat.justify },
@@ -493,6 +555,7 @@ const Chat = struct {
             .least_height = 10,
             .numbered_from = chat.first,
             .stays = chat.stays,
+            .opens_at = chat.opens_at,
         });
         for (rows.first..rows.end) |index| {
             const number = chat.first + @as(i64, @intCast(index));
@@ -511,15 +574,21 @@ const Chat = struct {
     }
 
     fn show(chat: *Chat) !void {
-        for (0..3) |_| switch (chat.frame.build(.{ .context = chat, .describe = &describe })) {
+        for (0..3) |_| if (!try chat.show_one()) return;
+        return error.NeverRests;
+    }
+
+    /// False when there was nothing to show.
+    fn show_one(chat: *Chat) !bool {
+        switch (chat.frame.build(.{ .context = chat, .describe = &describe })) {
             .prepared => |number| {
                 chat.frame.submit(number);
                 _ = chat.frame.present(number);
+                return true;
             },
-            .nothing => return,
+            .nothing => return false,
             .refused => return error.Refused,
-        };
-        return error.NeverRests;
+        }
     }
 
     /// Where a message is seen, or null.
@@ -555,6 +624,58 @@ test "scroll: a chat opens at its end, and what is read stays when older message
     chat.frame.mark(view);
     try chat.show();
     try expect_equal(place, chat.place_of(36).?);
+}
+
+test "scroll: a list opens at the row that a file says, whatever it says is hidden of it" {
+    const infinity = std.math.inf(f64);
+    const nan = std.math.nan(f64);
+    const wrong = [_]f64{ -infinity, infinity, nan, -nan, -1e17, 1e17, -std.math.floatMax(f64) };
+    for (wrong ++ [_]f64{ 0, 4, -4 }, 0..) |hidden, index| {
+        var window: Window = try .init(0);
+        defer window.deinit();
+        var chat: Chat = .{
+            .frame = window.frame,
+            .stays = .at_its_start,
+            .height = 20,
+            .opens_at = .{ .number = 3, .hidden = hidden },
+        };
+        defer window.frame = chat.frame;
+        try chat.show();
+        const place: f32 = if (index < wrong.len) 0 else @floatCast(-hidden);
+        try expect_equal(place, chat.place_of(3).?);
+    }
+}
+
+test "scroll: a view knows its place however many frames in a row move its list" {
+    for ([_]enum { row_comes, window_shrinks }{ .row_comes, .window_shrinks }) |step| {
+        var window: Window = try .init(0);
+        defer window.deinit();
+        var chat: Chat = .{ .frame = window.frame, .says_place = true, .height = 10 };
+        defer window.frame = chat.frame;
+        chat.frame.resize(.{ .width = 100, .height = 250 });
+        try chat.show();
+        const list: ElementId = .{ .view = view, .key = list_key };
+        const before = chat.frame.row_place(list).?.number;
+        for (1..21) |turn| {
+            switch (step) {
+                .row_comes => {
+                    chat.count += 1;
+                    chat.frame.mark(view);
+                },
+                .window_shrinks => chat.frame.resize(.{
+                    .width = 100,
+                    .height = 250 - 10 * @as(f32, @floatFromInt(turn)),
+                }),
+            }
+            // Only one frame each time, so the view is always one behind.
+            try expect(try chat.show_one());
+        }
+        try chat.show();
+        const place = chat.frame.row_place(list).?;
+        try expect_equal(before + 20, place.number);
+        try expect_equal(place.number, chat.said.?.number);
+        try expect_equal(place.is_at_end, chat.said.?.is_at_end);
+    }
 }
 
 test "scroll: the focus goes over messages of any height, and each one is seen" {
@@ -1272,5 +1393,92 @@ test "scroll: in a list with padding, some row touches the top of the box from a
             const distance: f32 = if (step < 120) 5 else -5;
             frame.scroll(50, 50, .{ .x = 0, .y = distance });
         }
+    }
+}
+
+/// Columns side by side, each one a view with a list of 6 rows of 25 in a box of 100, that says
+/// where its list is.
+const Board = struct {
+    frame: Frame,
+    said: [count]?RowPlace = @splat(null),
+
+    const count = 12;
+
+    fn column(index: u32) stdx.Handle {
+        return .{ .index = 1 + index, .generation = 1 };
+    }
+
+    fn describe(
+        context: *anyopaque,
+        described: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const board: *Board = @ptrCast(@alignCast(context));
+        if (described.index == 0) {
+            try builder.open(.{ .style = .{ .direction = .row } });
+            for (0..count) |index| try builder.leaf(.{
+                .style = .{ .width = .{ .points = 10 } },
+                .view = column(@intCast(index)),
+            });
+            return builder.close();
+        }
+        const id: ElementId = .{ .view = described, .key = list_key };
+        board.said[described.index - 1] = board.frame.tell_place(id);
+        // It never comes, and nobody waits for it for ever.
+        try expect_nothing(board.frame.tell_place(.{ .view = described, .key = 99 }));
+        const rows = try builder.open_rows(.{
+            .key = list_key,
+            .style = .{ .height = .{ .points = 100 } },
+            .scroll = &.{},
+        }, .{ .count = 6, .row_height = 25 });
+        for (rows.first..rows.end) |row| try builder.leaf(.{
+            .key = 1 + row,
+            .style = .{ .height = .{ .points = 25 } },
+            .fill = color_of(@intCast(row)),
+        });
+        builder.close();
+    }
+
+    fn expect_nothing(place: ?RowPlace) error{DescriptionFull}!void {
+        if (place != null) return error.DescriptionFull;
+    }
+
+    fn show(board: *Board) !void {
+        for (0..3) |_| switch (board.frame.build(.{ .context = board, .describe = &describe })) {
+            .prepared => |number| {
+                board.frame.submit(number);
+                _ = board.frame.present(number);
+            },
+            .nothing => return,
+            .refused => return error.Refused,
+        };
+        return error.NeverRests;
+    }
+};
+
+test "scroll: each view of a window with many lists knows the place of its own" {
+    var board: Board = .{ .frame = try .init(std.testing.allocator, .{
+        .nodes = 128,
+        .views = 1 + Board.count,
+        .entities = 1 + Board.count,
+        .descriptions = 128,
+        .text_size = 0,
+        .texts = 1,
+        .glyphs = 16,
+        .keys = 1,
+        .scrolls = 2 * Board.count,
+        .blocks = 64,
+        .primitives = 128,
+        .hit_areas = 128,
+    }, .{ .width = 10 * Board.count, .height = 100 }) };
+    defer board.frame.deinit(std.testing.allocator);
+    board.frame.set_root(view);
+    try board.show();
+    for (board.said) |said| try expect_equal(false, said.?.is_at_end);
+    for (0..Board.count) |index| {
+        const x: f32 = @floatFromInt(10 * index + 5);
+        board.frame.scroll(x, 50, .{ .y = 1_000 });
+        try board.show();
+        try expect(board.said[index].?.is_at_end);
     }
 }

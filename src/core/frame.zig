@@ -35,6 +35,7 @@ const goes_along = @import("scroll.zig").goes_along;
 const Block = @import("measured.zig").Block;
 const RowPlace = @import("measured.zig").RowPlace;
 const Extent = @import("scroll.zig").Extent;
+const RepeatedKeys = @import("repeated_keys.zig").RepeatedKeys;
 const Rows = @import("scroll.zig").Rows;
 const ScrollEntry = @import("scroll.zig").Entry;
 const ScrollRef = @import("scroll.zig").Ref;
@@ -338,6 +339,8 @@ pub const Frame = struct {
     /// Something else is under the mouse since the last attempt.
     has_hovered: bool = false,
     hover_told: ?HoverTold = null,
+    /// Who heard two fingers begin, until they end.
+    pinching: ?ElementId = null,
     /// Who knows that the pointer is inside, from the inside out.
     insides: [insides_max]Inside = undefined,
     insides_count: u32 = 0,
@@ -366,7 +369,11 @@ pub const Frame = struct {
     /// It has the focus because somebody asked, and the next layout brings it to where it is seen.
     focus_to_show: ?ElementId = null,
     /// Lists that a view asked the place of when they had none.
-    placeless: Reveals = .{},
+    placeless: []ElementId,
+    placeless_count: u32 = 0,
+    /// The app or the window changed something since the last layout. A list that is at another
+    /// place then is not there because of what its view said of the one before.
+    is_moved_from_outside: bool = false,
     /// Where a caret that goes up and down wants to be, so that after a short line it comes back
     /// to its column. It counts while the caret is where the last move left it.
     row_goal: ?RowGoal = null,
@@ -378,6 +385,8 @@ pub const Frame = struct {
     endless_list: ?stdx.Handle = null,
     /// The same for one that never has enough rows.
     restless_list: ?stdx.Handle = null,
+    /// Elements of a view that are taken for each other, for a debug build to say it.
+    repeated_keys: RepeatedKeys,
     /// How the last frame was painted, for tests and measurements.
     painted: enum { nothing, some_views, everything } = .nothing,
 
@@ -402,6 +411,11 @@ pub const Frame = struct {
         // One inside the other, so there is at most one for each depth.
         const lit = try allocator.alloc(stdx.Handle, limits.view_depth);
         errdefer allocator.free(lit);
+        // Each list that may come has room, so none of those that wait for one is forgotten.
+        const placeless = try allocator.alloc(ElementId, limits.scrolls);
+        errdefer allocator.free(placeless);
+        var repeated_keys: RepeatedKeys = try .init(allocator, limits);
+        errdefer repeated_keys.deinit(allocator);
         const areas = try allocator.alloc(HitArea, lists_count * limits.hit_areas);
         errdefer allocator.free(areas);
         const stops = try allocator.alloc(Stop, lists_count * limits.keys);
@@ -430,6 +444,8 @@ pub const Frame = struct {
             .shots = shots,
             .repaints = repaints,
             .lit = lit,
+            .placeless = placeless,
+            .repeated_keys = repeated_keys,
             .window = window,
         };
     }
@@ -444,6 +460,8 @@ pub const Frame = struct {
         allocator.free(frame.stops_all);
         allocator.free(frame.repaints);
         allocator.free(frame.lit);
+        allocator.free(frame.placeless);
+        frame.repeated_keys.deinit(allocator);
         frame.* = undefined;
     }
 
@@ -461,8 +479,9 @@ pub const Frame = struct {
         if (std.meta.eql(frame.window, window)) return;
         frame.window = window;
         frame.has_changed = true;
+        frame.is_moved_from_outside = true;
         for (frame.tree.scrolls.entries) |*entry| {
-            if (entry.is_live and entry.lacks_rows(window.height)) frame.mark(entry.id.view);
+            if (entry.is_live and entry.lacks_rows(window.height)) frame.mark_again(entry.id.view);
         }
     }
 
@@ -480,8 +499,21 @@ pub const Frame = struct {
         return frame.restless_list;
     }
 
+    /// A key that two elements of a view have, although one of them is looked for by it. Each one
+    /// is told once, and only in a debug build.
+    pub fn take_repeated_key(frame: *Frame) ?ElementId {
+        defer frame.repeated_keys.found = null;
+        return frame.repeated_keys.found;
+    }
+
     /// The content of `view` changed. A view that is not open needs no frame.
     pub fn mark(frame: *Frame, view: stdx.Handle) void {
+        frame.is_moved_from_outside = true;
+        frame.mark_again(view);
+    }
+
+    /// The same because of where things are now, and not of something that the app changed.
+    fn mark_again(frame: *Frame, view: stdx.Handle) void {
         const is_open = frame.tree.mark(view);
         // It may be a view that did not fit and now does.
         if (is_open or frame.refusal != null) frame.has_changed = true;
@@ -587,7 +619,10 @@ pub const Frame = struct {
         frame.window_laid_out = frame.window;
 
         frame.repaints_count = 0;
-        for (update.described()) |view| frame.add_repaint(view.slot);
+        for (update.described()) |view| {
+            frame.add_repaint(view.slot);
+            frame.repeated_keys.look(tree, view.slot);
+        }
         frame.light();
         const described_count = frame.repaints_count;
         if (needs_layout) {
@@ -638,7 +673,7 @@ pub const Frame = struct {
             const is_placed = entry.measured.place(&block, own, entry.down.offset, viewport);
             if (rows.first == 0) entry.straighten(frame.pixels_per_unit);
             // What it wants to show was asked for after its rows were described.
-            if (!is_placed) frame.mark(entry.id.view);
+            if (!is_placed) frame.mark_again(entry.id.view);
         }
     }
 
@@ -680,6 +715,10 @@ pub const Frame = struct {
         frame.has_scrolled = false;
         const focus_to_show = frame.focus_to_show;
         frame.focus_to_show = null;
+        const placeless = frame.placeless[0..frame.placeless_count];
+        frame.placeless_count = 0;
+        const is_from_outside = frame.is_moved_from_outside;
+        frame.is_moved_from_outside = false;
         if (tree.scrolls.used_count == 0) return;
         for (tree.scrolls.entries) |*entry| {
             if (!entry.is_live) continue;
@@ -711,11 +750,12 @@ pub const Frame = struct {
                 entry.is_told = true;
                 continue;
             }
+            if (is_from_outside) entry.told_count = 0;
             frame.renew_place(entry, .layout);
             // It is taller than anybody expected. The rest of its rows come in the next frame.
             switch (entry.ask(frame.window.height)) {
                 .rests => {},
-                .asks => frame.mark(entry.id.view),
+                .asks => frame.mark_again(entry.id.view),
                 .never_rests => {
                     if (!entry.is_told) frame.restless_list = entry.id.view;
                     entry.is_told = true;
@@ -723,8 +763,8 @@ pub const Frame = struct {
             }
         }
         if (focus_to_show) |id| frame.show_focus(id);
-        for (frame.placeless.take().items()) |wish| {
-            if (frame.row_place(wish.list) != null) frame.mark(wish.list.view);
+        for (placeless) |list| {
+            if (frame.row_place(list) != null) frame.mark_again(list.view);
         }
         for (frame.reveals.take().items()) |wish| {
             if (wish.is_whole) {
@@ -1281,6 +1321,7 @@ pub const Frame = struct {
     /// Its window closed. What it has stays, for when it opens again.
     pub fn leave(frame: *Frame) void {
         frame.end_composition();
+        frame.pinching = null;
         frame.hold(false);
         frame.hover(null);
     }
@@ -1534,7 +1575,7 @@ pub const Frame = struct {
         frame.has_changed = true;
         _ = frame.hold_rows(entry);
         entry.asked_count = 0;
-        if (entry.lacks_rows(frame.window.height)) frame.mark(entry.id.view);
+        if (entry.lacks_rows(frame.window.height)) frame.mark_again(entry.id.view);
         frame.renew_place(entry, .move);
     }
 
@@ -1546,17 +1587,27 @@ pub const Frame = struct {
             .layout => entry.has_new_place(place, .layout),
             .move => entry.has_new_place(place, .move),
         };
-        if (is_new) frame.mark(entry.id.view);
+        if (is_new) frame.mark_again(entry.id.view);
     }
 
     /// As `row_place`, for a view that says something of it.
     pub fn tell_place(frame: *Frame, id: ElementId) ?RowPlace {
         const place = frame.row_place(id) orelse {
-            frame.placeless.add(.{ .list = id });
+            frame.wait_for_place(id);
             return null;
         };
         frame.tree.scrolls.find(id).?.tell_place(place);
         return place;
+    }
+
+    fn wait_for_place(frame: *Frame, id: ElementId) void {
+        for (frame.placeless[0..frame.placeless_count]) |other| {
+            if (std.meta.eql(other, id)) return;
+        }
+        // Only somebody who asks for lists that never come gets here.
+        if (frame.placeless_count == frame.placeless.len) return;
+        frame.placeless[frame.placeless_count] = id;
+        frame.placeless_count += 1;
     }
 
     /// Which row of a list is the first one that is seen.
@@ -1871,13 +1922,22 @@ pub const Frame = struct {
         return null;
     }
 
-    /// Who wants to hear of two fingers that open or close here: the closest element that asks.
-    pub fn pinch(frame: *const Frame, x: f32, y: f32, what: Pinched.What, scale: f32) ?Handler {
+    /// Who wants to hear of two fingers that open or close here: the closest element that asks
+    /// when they begin. It hears the rest too, because what it does may take it away from the
+    /// pointer.
+    pub fn pinch(frame: *Frame, x: f32, y: f32, what: Pinched.What, scale: f32) ?Handler {
+        if (what == .begin) frame.pinching = frame.pinched_at(x, y);
+        const id = frame.pinching orelse return null;
+        if (what == .end or what == .cancel) frame.pinching = null;
+        // It may be gone, or not hear them any more.
+        const node = frame.node_of(id) orelse return null;
+        const handler = frame.tree.keyed_of(node).keys.on_pinch orelse return null;
+        return handler.with(.of(frame.bounds_of(node), x, y, what, scale));
+    }
+
+    fn pinched_at(frame: *const Frame, x: f32, y: f32) ?ElementId {
         var around = frame.outwards(x, y);
-        while (around.next()) |found| {
-            const handler = found.keys.on_pinch orelse continue;
-            return handler.with(.of(frame.bounds_of(found.node), x, y, what, scale));
-        }
+        while (around.next()) |found| if (found.keys.on_pinch != null) return found.id;
         return null;
     }
 
@@ -2045,7 +2105,7 @@ pub const Frame = struct {
         if (keyed == none) return;
         if (!tree.few.keys.items[keyed].keys.measures_size) return;
         const owner = tree.nodes.items(.owner)[node];
-        frame.mark(tree.views[owner].handle);
+        frame.mark_again(tree.views[owner].handle);
     }
 
     /// Where an element is in the window as it was laid out last, with everything that scrolled
@@ -2102,8 +2162,8 @@ pub const Frame = struct {
         // It was about the other one.
         frame.composition.size = 0;
         frame.composition.session +%= 1;
-        if (before) |id| frame.mark(id.view);
-        if (frame.focus.current) |id| frame.mark(id.view);
+        if (before) |id| frame.mark_again(id.view);
+        if (frame.focus.current) |id| frame.mark_again(id.view);
     }
 
     pub fn move_focus(frame: *Frame, direction: Focus.Direction) void {

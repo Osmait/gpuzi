@@ -3,6 +3,7 @@
 const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
+const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
 const expect_equal = std.testing.expectEqual;
@@ -339,4 +340,97 @@ test "measure: a list opens where it was left, also when its rows come after it"
             } else if (turn == 3) try std.testing.expect(place.?.number != 300);
         }
     };
+}
+
+/// Rows with a color each, as many as the window shows, in a view that wants another frame when the
+/// window grows.
+const Crowd = struct {
+    const Context = core.Context(Crowd);
+
+    state: struct { why: Why },
+
+    const Why = enum { measures_box, wants_rows };
+
+    pub fn describe(crowd: *const Crowd, context: *const Context, builder: *core.Builder) !void {
+        const measures = crowd.state.why == .measures_box;
+        if (measures) _ = context.size_of(9);
+        try builder.open(.{ .style = .{ .direction = .column, .grow = 1 } });
+        try builder.leaf(.{
+            .key = 9,
+            .style = .{ .height = .{ .points = 1 } },
+            .keys = &.{ .measures_size = measures },
+        });
+        const rows = try builder.open_rows(.{
+            .key = 1,
+            // Only the layout says how tall it is now, and then it lacks rows.
+            .style = .{ .shrink = 0, .height = .{ .percent = if (measures) 100 else 300 } },
+            .scroll = &.{},
+        }, .{ .count = 500, .row_height = 10 });
+        for (rows.first..rows.end) |row| try builder.leaf(.{
+            .key = 10 + row,
+            .style = .{ .height = .{ .points = 10 } },
+            .fill = .{ .red = 200, .green = 0, .blue = 0 },
+        });
+        builder.close();
+        builder.close();
+    }
+};
+
+var refused_count: u32 = 0;
+
+fn count_refusal(refusal: core.FrameRefusal) void {
+    stdx.assert(refusal.cause.full.pool == .primitives);
+    refused_count += 1;
+}
+
+test "measure: a window that grows too much for its limits goes on, whoever wants another frame" {
+    const allocator = std.testing.allocator;
+    const small: platform.Size = .{ .width = 100, .height = 60 };
+    const tall: platform.Size = .{ .width = 200, .height = 400 };
+    for (std.enums.values(Crowd.Why)) |why| {
+        refused_count = 0;
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{.of(Crowd, 1)},
+            .fonts = null,
+            .limits = .{ .primitives = 20 },
+            .on_refusal = &count_refusal,
+        });
+        defer ui.deinit(allocator);
+        ui.show(try ui.store.create(Crowd, .{ .state = .{ .why = why } }));
+        var app: HeadlessApp = try .init(allocator, .{ .size = small });
+        defer app.deinit(allocator);
+        try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 } });
+        const before = app.shown().len;
+        try std.testing.expect(before > 0);
+        try expect_equal(0, refused_count);
+        // One that fits is lost just before.
+        app.target.trouble_count = 1;
+        try resize(&ui, &app, 10, .{ .width = 200, .height = 60 }, tall);
+        try std.testing.expect(refused_count > 0);
+        try expect_equal(before, app.shown().len);
+        try expect_equal(false, ui.frame_of(.main).is_owed);
+        // It does not try for ever.
+        const told = refused_count;
+        try resize(&ui, &app, 20, tall, tall);
+        try expect_equal(told, refused_count);
+        // As soon as it fits, it is right again.
+        try resize(&ui, &app, 30, small, small);
+        try expect_equal(told, refused_count);
+        try expect_equal(before, app.shown().len);
+        try expect_equal(100, app.shown()[0].bounds[2]);
+    }
+}
+
+fn resize(
+    ui: *Ui,
+    app: *HeadlessApp,
+    time_ns: u64,
+    first: platform.Size,
+    then: platform.Size,
+) !void {
+    var script: [9]platform.Moment = undefined;
+    for (&script, time_ns..) |*moment, at| moment.* = .{ .time_ns = at };
+    script[0].event = .{ .geometry = .{ .size = first, .scale_120 = 120 } };
+    script[1].event = .{ .geometry = .{ .size = then, .scale_120 = 120 } };
+    try app.run(ui.view(), &script);
 }

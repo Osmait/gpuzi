@@ -59,7 +59,9 @@ fn add_sidebar(page: *const Page, context: *const Context, builder: *gpuzi.Build
   `follows_group` in the icon inside it, the icon looks as if the pointer were over it while it is anywhere over
   the row. `is_dashed` makes the border of dashes.
 - `key` is the name of the element in its view. An element needs one when something is asked of it later: the
-  focus, scrolling, its size, or the keyboard. Zero means that it has none. Give each row or button its own.
+  focus, scrolling, its size, or the keyboard. Zero means that it has none. Give each row or button its own:
+  in the whole view, and not only among the ones next to it, an element with `keys` or a `scroll` is the only
+  one with its key. If not, tab and the pointer may find the other one, and a debug build says so in the log.
 
 The first view of a window takes all of it.
 

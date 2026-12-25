@@ -108,7 +108,13 @@ pub const AppWindow = struct {
         const before = store.window_state;
         defer store.window_state = before;
         store.window_state = window.now.state;
-        return window.frame.build(store.source());
+        const result = window.frame.build(store.source());
+        if (window.frame.take_repeated_key()) |id| {
+            const format = "two elements of {s} have the key {d}, so the focus or the pointer " ++
+                "may find the wrong one";
+            stdx.log.warn(format, .{ store.name_of(id.view), id.key });
+        }
+        return result;
     }
 
     pub fn read(window: *AppWindow, store: *core.Store) ?core.Reading {

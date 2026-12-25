@@ -46,6 +46,14 @@ pub const RowPlace = struct {
     /// Nothing is below what is seen. A list that stays at its end opens there again, with what
     /// came since.
     is_at_end: bool = false,
+
+    /// An app may read it from a file. What could not be is as if nothing of the row was hidden.
+    fn as_it_can_be(place: RowPlace) RowPlace {
+        var result = place;
+        // Also when it is not a number.
+        if (!(@abs(place.hidden) <= layout.extent_max)) result.hidden = 0;
+        return result;
+    }
 };
 
 /// Where the list should be, when that is a place that was not measured.
@@ -283,7 +291,7 @@ pub const Measured = struct {
         if (first == 0) end = @max(end, window);
         first = first / group * group;
         end = @min(end, asked.count);
-        end = @min(std.mem.alignForward(u32, end, group), asked.count);
+        end = @min(std.mem.alignForward(u64, end, group), asked.count);
         assert(first <= wanted.row and wanted.row < end);
         return .{ .first = first, .end = end, .own = own };
     }
@@ -323,7 +331,9 @@ pub const Measured = struct {
     fn own_aim(measured: *const Measured, own: *const Own) ?Aim {
         const is_for_end = own.stays == .at_its_end;
         if (!measured.has_opened) if (own.opens_at) |place_left| {
-            return if (is_for_end and place_left.is_at_end) .end else .{ .at = place_left };
+            return if (is_for_end and place_left.is_at_end) .end else .{
+                .at = place_left.as_it_can_be(),
+            };
         };
         return if (is_for_end and measured.is_at_end) .end else null;
     }

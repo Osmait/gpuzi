@@ -122,6 +122,8 @@ After an error of `run` the entities are still there, so an app can save before 
 - **The window does not change.** The handler did not call `context.notify()`, or it changed an entity that
   another view reads. See [model.md](model.md).
 - **A text cannot be seen.** It has no color, so it is black.
+- **Tab, a drag or a click goes to another element.** Two of the same view have the same `key`, also when they
+  are in different boxes. A debug build says `two elements of T have the key…` in the log.
 - **A list does not scroll.** Its height comes from its rows. See [lists.md](lists.md).
 - **An image cannot be seen.** Its box has no width or no height.
 - **A dialog of files does not open.** `sources.desktop` is missing.

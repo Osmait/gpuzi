@@ -87,6 +87,10 @@ pub fn Spring(comptime T: type) type {
         /// While it moves, whoever shows it asks for the next frame.
         pub fn is_moving(spring: Self, now_ns: u64) bool {
             if (spring.feel.duration_ns == 0) return false;
+            // It was sent to where it already was, and nothing pushes it away from there.
+            const is_still = std.mem.allEqual(f32, &spring.speed, 0);
+            const is_there = std.meta.eql(spring.from, narrow(parts_of(spring.to)));
+            if (is_still and is_there) return false;
             return spring.swung(now_ns) < rest_after(spring.feel.damping());
         }
 
@@ -180,6 +184,29 @@ test "spring: it starts where it was, and ends exactly in its place" {
     try std.testing.expect(last > 109.8);
     try std.testing.expect(time < 200 * ms);
     try std.testing.expectEqual(110, width.value(time));
+}
+
+test "spring: sent to where it is, it moves only if it was passing by" {
+    const Point = Spring([2]f32);
+    for ([_]f32{ 0, 0.15, SpringFeel.bounce_max }) |bounce| {
+        const feel: SpringFeel = .{ .bounce = bounce };
+        // A tenth is not the same in 32 bits and in 64.
+        var place: Point = .at_rest(.{ 40.1, 0 });
+        place.go(.{ 40.1, 0 }, 5 * ms, feel);
+        try std.testing.expect(!place.is_moving(5 * ms));
+        try std.testing.expectEqual([2]f32{ 40.1, 0 }, place.value(6 * ms));
+        // One part of two has somewhere to go.
+        place.go(.{ 40.1, 1 }, 10 * ms, feel);
+        try std.testing.expect(place.is_moving(10 * ms));
+        const now = place.value(60 * ms);
+        place.go(now, 60 * ms, feel);
+        try std.testing.expect(place.is_moving(60 * ms));
+        try std.testing.expect(place.value(80 * ms)[1] > now[1]);
+        try std.testing.expect(!place.is_moving(60_000 * ms));
+    }
+    var fill: Spring(scene.Color) = .at_rest(.{ .red = 1, .green = 2, .blue = 3 });
+    fill.go(fill.to, 0, .{});
+    try std.testing.expect(!fill.is_moving(0));
 }
 
 test "spring: with bounce it goes over its place and comes back" {
