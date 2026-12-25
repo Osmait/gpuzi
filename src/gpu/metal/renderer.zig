@@ -472,7 +472,7 @@ fn create_pipeline(device: *const Device, format: Format) Device.Error!Id {
     return error.ShaderRefused;
 }
 
-fn function_of(device: *const Device, name: [:0]const u8) Id {
+fn function_of(device: *const Device, comptime name: [:0]const u8) Id {
     const function = send(Id, device.library, "newFunctionWithName:", .{objc.string(name)});
     // The source is ours, and it has both.
     assert(function != null);

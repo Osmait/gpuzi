@@ -411,9 +411,9 @@ test "mac notices: one that the system could not show closes, and those of befor
     const content = objc.new("UNMutableNotificationContent");
     defer objc.release(content);
     const kind = objc.class("UNNotificationRequest");
-    for ([_][*:0]const u8{ "gpuzi.0.2", "gpuzi.2", "", "gpuzi.x", "other.2" }) |name| {
+    for ([_][]const u8{ "gpuzi.0.2", "gpuzi.2", "", "gpuzi.x", "other.2" }) |name| {
         const old = send(Id, kind, "requestWithIdentifier:content:trigger:", .{
-            objc.string(name), content, @as(Id, null),
+            objc.text_of(name), content, @as(Id, null),
         });
         Response.give(old, UNNotificationDefaultActionIdentifier);
         try expect_equal(null, case.news());

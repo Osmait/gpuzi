@@ -22,20 +22,29 @@ const windows_max = platform.windows_max;
 /// app. The rest wait for the next one.
 pub const answers_per_turn_max = 64;
 
+/// What the windows of the app may have. Each thing has an object on a Mac.
+pub const Room = struct { windows: u32, nodes: u32 };
+
 pub const ScreenReader = struct {
     news: News,
     /// How the desktop counts the app.
     id: i32 = 0,
     /// Something can be seen, or has the focus, that was not told.
     is_late: bool = true,
-    over: VoiceOver = .{},
+    over: VoiceOver,
 
-    pub fn init(allocator: std.mem.Allocator) error{OutOfMemory}!ScreenReader {
-        return .{ .news = try .init(allocator) };
+    pub fn init(allocator: std.mem.Allocator, room: Room) error{OutOfMemory}!ScreenReader {
+        var news: News = try .init(allocator);
+        errdefer news.deinit(allocator);
+        const over: VoiceOver = if (comptime builtin.os.tag.isDarwin())
+            try .init(allocator, room)
+        else
+            .{};
+        return .{ .news = news, .over = over };
     }
 
     pub fn deinit(reader: *ScreenReader, allocator: std.mem.Allocator) void {
-        if (comptime builtin.os.tag.isDarwin()) reader.over.deinit();
+        if (comptime builtin.os.tag.isDarwin()) reader.over.deinit(allocator);
         reader.news.deinit(allocator);
         reader.* = undefined;
     }

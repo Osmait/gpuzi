@@ -11,7 +11,9 @@ const loop_zig = @import("loop.zig");
 const WindowIndex = stdx.WindowIndex;
 const expect_equal = std.testing.expectEqual;
 
-/// A box as large as its window that hears what is over it and shows a notice.
+const Verb = enum { save, print };
+
+/// A box as large as its window that hears what is over it, shows a notice and answers a menu.
 const Spot = struct {
     const Context = core.Context(Spot);
 
@@ -20,7 +22,14 @@ const Spot = struct {
         went: u32 = 0,
         is_dropping: bool = false,
         ticket: u32 = 0,
+        prints: bool = false,
+        saved: u32 = 0,
     } = .{},
+
+    pub fn answer(spot: *Spot, context: *Context, verb: Verb) void {
+        if (verb == .save) spot.state.saved += 1;
+        context.ask_window(.{ .maximize = true });
+    }
 
     pub fn hover(spot: *Spot, _: *Context, hovered: core.Hovered) void {
         if (hovered.is_over) spot.state.came += 1 else spot.state.went += 1;
@@ -40,7 +49,7 @@ const Spot = struct {
         context.ask_window(.{ .maximize = true });
     }
 
-    pub fn describe(_: *const Spot, context: *const Context, builder: *core.Builder) !void {
+    pub fn describe(spot: *const Spot, context: *const Context, builder: *core.Builder) !void {
         try builder.leaf(.{
             .key = 1,
             .style = .{ .width = .{ .points = 100 }, .height = .{ .points = 100 } },
@@ -49,6 +58,10 @@ const Spot = struct {
                 .on_hover = context.on_hover(.hover, 0),
                 .on_drop = context.on(.dropped),
                 .on_drop_over = context.on_hover(.drop_over, 0),
+                .answers = if (spot.state.prints)
+                    context.answers(Verb, &.{ .save, .print }, .answer)
+                else
+                    context.answers(Verb, &.{.save}, .answer),
             },
         });
     }
@@ -58,6 +71,7 @@ const Spot = struct {
 const Desktop = struct {
     raised: ?WindowIndex = null,
     maximized: ?WindowIndex = null,
+    menus: ?stdx.AppMenusAsked = null,
 
     fn opener(desktop: *Desktop) loop_zig.Opener {
         return .{
@@ -67,6 +81,7 @@ const Desktop = struct {
             .control = &control,
             .raise = &raise,
             .name = &name,
+            .set_menus = &set_menus,
         };
     }
 
@@ -85,6 +100,11 @@ const Desktop = struct {
 
     fn name(_: *anyopaque, _: WindowIndex) []const u8 {
         return "";
+    }
+
+    fn set_menus(context: *anyopaque, asked: stdx.AppMenusAsked) void {
+        const desktop: *Desktop = @ptrCast(@alignCast(context));
+        desktop.menus = asked;
     }
 };
 
@@ -110,7 +130,9 @@ const Case = struct {
             .sources = .{ .desktop = .{ .name = "Spots" }, .is_scripted = true },
         });
         errdefer case.ui.deinit(allocator);
-        for (&case.spots) |*spot| spot.* = try case.ui.store.create(Spot, .{});
+        for (&case.spots, 0..) |*spot, index| {
+            spot.* = try case.ui.store.create(Spot, .{ .state = .{ .prints = index == 0 } });
+        }
         const view = case.ui.view();
         view.start.?(view.context, case.app.clipboard());
         view.windows.?(view.context, case.desktop.opener());
@@ -161,6 +183,15 @@ const Case = struct {
     fn close(case: *Case) void {
         const view = case.ui.view();
         _ = view.closed.?(view.context, .of(1));
+    }
+
+    /// As a menu does it: it asks whether the item is gray, and tells what was chosen.
+    fn choose(case: *Case, verb: Verb) bool {
+        const asked = case.desktop.menus.?;
+        if (!asked.can_do(asked.context, .of(verb))) return false;
+        const view = case.ui.view();
+        _ = view.desktop.?(view.context, .{ .menu = .of(verb) });
+        return true;
     }
 
     fn drag(case: *Case, news: platform.DropNews) void {
@@ -379,4 +410,35 @@ test "windows: an app opens sixteen, and any of them may be a panel" {
         const seen = ui.windows[window.index()].now.state.size;
         try expect_equal([2]f32{ @floatFromInt(size.width), @floatFromInt(size.height) }, seen);
     }
+}
+
+test "windows: an item of a menu is of the window with the focus, wherever the mouse went" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    case.ui.set_menus(.{});
+    // On its way to the top of the screen the mouse crosses the other window.
+    case.send(.of(1), .{ .pointer_entered = middle }, apart);
+    case.send(.of(1), .pointer_left, .{ .focused = true });
+    try std.testing.expect(case.choose(.save));
+    try expect_equal(1, case.state_of(0).saved);
+    try expect_equal(0, case.state_of(1).saved);
+    // What it asks of its window goes there too.
+    try expect_equal(WindowIndex.main, case.desktop.maximized.?);
+    // Only the first one prints, and the second one only once it has the focus.
+    try std.testing.expect(case.choose(.print));
+    case.send(.of(1), .focus_gained, .{ .focused = true, .focus_window = .of(1) });
+    case.send(.main, .{ .pointer_entered = middle }, .{
+        .pointer = middle,
+        .focused = true,
+        .focus_window = .of(1),
+    });
+    try std.testing.expect(!case.choose(.print));
+    try std.testing.expect(case.choose(.save));
+    try expect_equal(1, case.state_of(1).saved);
+    try expect_equal(WindowIndex.of(1), case.desktop.maximized.?);
+    // It closed, and nobody said yet who has the focus.
+    case.close();
+    try std.testing.expect(case.choose(.save));
+    try expect_equal(2, case.state_of(0).saved);
 }

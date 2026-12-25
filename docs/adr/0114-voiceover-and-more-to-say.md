@@ -9,8 +9,10 @@ Closes: nothing.
 
 1. **A Mac is answered from the same `Reading`** as AT-SPI (ADR 0054). There is an object of `NSAccessibility`
    for each thing that was asked for, and it keeps only which one it is.
-2. **There are at most 1,024 objects.** Those whose thing is gone answer nothing. When there is no more room
-   the oldest one goes, and the reader asks for it again.
+2. **There is room for an object of each node of each window**, so none takes the place of another one that is
+   there. Those whose thing is gone answer nothing. The room is reserved with the app, 28 bytes for each node, and
+   nobody writes in it before a reader asks. There were at most 1,024 before, and in a window with more texts than
+   that the reader got elements that said nothing.
 3. **While nobody asks nothing is made**, and nothing is told.
 4. **What a reader does goes through the event queue**, as on Linux, so a recording has it.
 5. **`Access` says more**: a description, the keys, an id, a level, a place in a table, an orientation, and the

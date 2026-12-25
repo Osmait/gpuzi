@@ -61,7 +61,7 @@ pub const Gesture = struct {
         gesture.grip = null;
         if (is_taken or !ui.here().moves_window(point.x, point.y)) return;
         if (gesture.last_press.count == 2) {
-            ui.control(ui.at, .{ .maximize = !ui.window_here().now.state.is_maximized });
+            ui.press_title_bar_twice(ui.at);
         } else {
             // Not yet: a window that starts to move takes the second press of a double one.
             gesture.grip = point;

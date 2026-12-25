@@ -97,7 +97,8 @@ when the focus goes. An accent that waits is not shown, and only the letter that
 It was asked for `should_terminate` to answer later. With `NSTerminateLater` AppKit stays inside of `terminate:`,
 and ends the program as soon as it hears yes, so nothing after `App.run` would happen, such as saving. Instead, the
 event of the system is suspended with `NSAppleEventManager` and goes on when the window ends. For whoever asked it is
-the same: no answer until the app closed.
+the same: no answer until the app closed. Up to four wait. With `hear_close` an app may stay open, and nothing says so
+yet, so with a fifth one the first hears that it was cancelled (-128). Nobody hears a yes from an app that is open.
 
 ## 17. What floats is a panel without a border, child of its window
 
@@ -171,7 +172,7 @@ screen it is zero, because the system hides them. In a recording it takes a bit 
 has the same version and the old recordings are read as before.
 
 The system moves the window, from the event of the press. A double press does what the person chose in the settings:
-to zoom, to minimize, or nothing. To fill the screen is newer and has no public name, so it zooms. If the second press
-of a double one is on a button of the app that maximizes, it counts as one of the bar.
+to zoom, to minimize, or nothing. To fill the screen is newer and has no public name, so it zooms. Only the app knows
+where its title bar is, so it says when it was pressed twice, and `.maximize` never means anything else.
 
 A window with only one size said that it was maximized, because `isZoomed` says so. Not any more.

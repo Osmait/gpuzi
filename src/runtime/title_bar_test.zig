@@ -8,6 +8,7 @@ const platform = @import("platform");
 const stdx = @import("stdx");
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
 const Ui = @import("ui.zig").Ui;
+const loop_zig = @import("loop.zig");
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
 
@@ -109,4 +110,87 @@ test "title bar: its buttons are where the person has them in other windows" {
     try expect_equal(null, place_of(frame, bar.view(), 2));
     try expect_equal(400, place_of(frame, bar.view(), 3).?[1]);
     try expect_equal(0, place_of(frame, bar.view(), 4).?[0]);
+}
+
+/// What was asked for the first window.
+const Asked = struct {
+    maximized: ?bool = null,
+    presses: u32 = 0,
+
+    fn opener(asked: *Asked, is_chosen_by_person: bool) loop_zig.Opener {
+        return .{
+            .context = asked,
+            .open = &open,
+            .close = &close,
+            .control = &control,
+            .raise = &raise,
+            .name = &name,
+            .press_title_bar_twice = if (is_chosen_by_person) &press_twice else null,
+        };
+    }
+
+    const Options = loop_zig.WindowOptions;
+
+    fn open(_: *anyopaque, _: stdx.WindowIndex, _: Options) loop_zig.OpenError!void {}
+    fn close(_: *anyopaque, _: stdx.WindowIndex) void {}
+    fn raise(_: *anyopaque, _: stdx.WindowIndex, _: [:0]const u8) void {}
+
+    fn name(_: *anyopaque, _: stdx.WindowIndex) []const u8 {
+        return "";
+    }
+
+    fn control(context: *anyopaque, _: stdx.WindowIndex, command: stdx.WindowCommand) void {
+        const asked: *Asked = @ptrCast(@alignCast(context));
+        if (command == .maximize) asked.maximized = command.maximize;
+    }
+
+    fn press_twice(context: *anyopaque, _: stdx.WindowIndex) void {
+        const asked: *Asked = @ptrCast(@alignCast(context));
+        asked.presses += 1;
+    }
+};
+
+test "title bar: a double press is of the person where they choose what it does" {
+    const allocator = std.testing.allocator;
+    for ([_]bool{ false, true }) |is_chosen_by_person| {
+        var app: HeadlessApp = try .init(allocator, .{});
+        defer app.deinit(allocator);
+        var ui: Ui = try .init(allocator, .{
+            .entities = &.{ .of(Page, 1), .of(TitleBar, 1) },
+            .limits = .{ .nodes = 32, .keys = 8 },
+            .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+        });
+        defer ui.deinit(allocator);
+        const bar = try ui.store.create(TitleBar, .{ .data = .{ .title = "Notes" } });
+        ui.show(try ui.store.create(Page, .{ .state = .{ .bar = bar } }));
+        try app.run(ui.view(), &.{
+            .{ .time_ns = 1, .event = .{ .geometry = .{
+                .size = .{ .width = 400, .height = 100 },
+                .scale_120 = 120,
+                .state = .{ .has_title_bar = false },
+            } } },
+            .{ .time_ns = 2 },
+            .{ .time_ns = 3 },
+        });
+        var asked: Asked = .{};
+        const view = ui.view();
+        view.windows.?(view.context, asked.opener(is_chosen_by_person));
+        var state: platform.InputState = .{};
+        for ([_]platform.Input{
+            .{ .pointer_entered = .{ .x = 200, .y = 10 } },
+            .{ .button_pressed = .left },
+            .{ .button_released = .left },
+            .{ .button_pressed = .left },
+            .{ .button_released = .left },
+        }, 1..) |input, index| {
+            state.apply(input);
+            _ = view.input.?(view.context, .{
+                .time_ns = index * 20 * std.time.ns_per_ms,
+                .input = input,
+                .state = &state,
+            });
+        }
+        try expect_equal(@as(u32, @intFromBool(is_chosen_by_person)), asked.presses);
+        try expect_equal(if (is_chosen_by_person) null else true, asked.maximized);
+    }
 }

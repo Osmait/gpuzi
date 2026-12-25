@@ -167,7 +167,7 @@ fn on_frame(_: gpuzi.Times) void {
 
 /// Goes through the window as a screen reader does.
 fn note_places(ui: *gpuzi.Ui, seen: *Seen) void {
-    const reading = ui.reading(0) orelse return;
+    const reading = ui.reading(.main) orelse return;
     var waiting: [1_024]@TypeOf(reading.window()) = undefined;
     waiting[0] = reading.window();
     var count: u32 = 1;
@@ -233,8 +233,8 @@ fn click(check: *Check, at: gpuzi.Rect) void {
     }
 }
 
-fn press(check: *Check, code: c_ushort, characters: [*:0]const u8, flags: usize) void {
-    const text = objc.string(characters);
+fn press(check: *Check, code: c_ushort, characters: []const u8, flags: usize) void {
+    const text = objc.text_of(characters);
     const down: usize = 10;
     const up: usize = 11;
     for ([_]usize{ down, up }) |kind| {

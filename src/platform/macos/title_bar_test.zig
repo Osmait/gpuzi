@@ -154,35 +154,52 @@ test "mac title bar: the system moves the window with the press, and then nothin
     try expect_equal(null, Asked.moved);
 }
 
-test "mac title bar: a double press does what the person chose, once, and other presses do not" {
+test "mac title bar: a double press in it does what the person chose, each time" {
     var case: Case = undefined;
     try case.init(.app, false);
     defer case.deinit();
     const object = case.surface().object;
     const before = send(objc.Rect, object, "frame", .{});
-    // As short as a touch of the trackpad: it is up when the app asks.
-    for ([_]isize{ 1, 2 }) |count| {
-        case.mouse("mouseDown:", 1, count);
-        case.mouse("mouseUp:", 2, count);
-    }
-    case.window.control(.main, .{ .maximize = true });
+    defer Asked.chosen = .nothing;
+    Asked.chosen = .nothing;
+    case.window.press_title_bar_twice(.main);
     try expect_equal(1, Asked.chosen_count);
     try expect_equal(before, send(objc.Rect, object, "frame", .{}));
-    // Asked again for another reason, with nothing pressed since.
-    case.window.control(.main, .{ .maximize = false });
-    try expect_equal(1, Asked.chosen_count);
-    // Longer, and with another choice.
     Asked.chosen = .zoom;
-    defer Asked.chosen = .nothing;
-    case.mouse("mouseDown:", 1, 2);
-    case.window.control(.main, .{ .maximize = true });
+    case.window.press_title_bar_twice(.main);
     try expect_equal(2, Asked.chosen_count);
     const large = send(objc.Rect, object, "frame", .{});
     try expect(!std.meta.eql(before, large));
-    // From a button of the app.
-    case.mouse("mouseDown:", 1, 1);
-    case.mouse("mouseUp:", 2, 1);
-    case.window.control(.main, .{ .maximize = !case.window.geometry().state.is_maximized });
+    // A window that is not open is not asked for.
+    case.window.press_title_bar_twice(.of(1));
     try expect_equal(2, Asked.chosen_count);
-    try expect(!std.meta.eql(large, send(objc.Rect, object, "frame", .{})));
+}
+
+test "mac title bar: maximize only does what it says, whatever was pressed before" {
+    defer Asked.chosen = .nothing;
+    for ([_]DoublePress{ .zoom, .minimize, .nothing }) |chosen| {
+        var case: Case = undefined;
+        try case.init(.app, false);
+        defer case.deinit();
+        Asked.chosen = chosen;
+        const object = case.surface().object;
+        const before = send(objc.Rect, object, "frame", .{});
+        // On a word, which selects it.
+        for ([_]isize{ 1, 2 }) |count| {
+            case.mouse("mouseDown:", 1, count);
+            case.mouse("mouseUp:", 2, count);
+        }
+        case.window.control(.main, .{ .maximize = true });
+        try expect_equal(0, Asked.chosen_count);
+        const large = send(objc.Rect, object, "frame", .{});
+        try expect(!std.meta.eql(before, large));
+        try expect(case.window.geometry().state.is_maximized);
+        // It is already so.
+        case.mouse("mouseDown:", 1, 2);
+        case.window.control(.main, .{ .maximize = true });
+        try expect_equal(large, send(objc.Rect, object, "frame", .{}));
+        case.window.control(.main, .{ .maximize = false });
+        try expect(!std.meta.eql(large, send(objc.Rect, object, "frame", .{})));
+        try expect_equal(0, Asked.chosen_count);
+    }
 }

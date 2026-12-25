@@ -137,6 +137,8 @@ test "mac popups: a window of its own that leaves the first one and never takes 
         try expect_equal(parent, send(Id, popup, "parentWindow", .{}));
         try expect(!is(popup, "canBecomeKeyWindow") and !is(popup, "canBecomeMainWindow"));
         try expect(is(popup, "isExcludedFromWindowsMenu") and !is(popup, "isOpaque"));
+        // A reader finds what is in it in the window that it belongs to.
+        try expect(!is(popup, "isAccessibilityElement"));
         const layer = send(Id, send(Id, popup, "contentView", .{}), "layer", .{});
         const ready = case.window.popup_state(.main, @intCast(index)).ready;
         try expect_equal(@as(*anyopaque, @ptrCast(layer.?)), ready);
@@ -267,4 +269,63 @@ test "mac popups: when the system gives no window the loop is told, until it is 
     try expect(case.window.popup_state(.main, 0) == .none);
     try case.window.show_popups(.main, &.{second});
     try expect(case.window.popup_state(.main, 0) == .ready);
+}
+
+/// Windows that say what a test wants, and count what costs AppKit a lot. AppKit changes the class
+/// of a window by itself, so what changes here is what the class does.
+const Told = struct {
+    var scale: f64 = 1;
+    var zoomed_count: u32 = 0;
+    var before: [2]Function = undefined;
+
+    const Function = *const anyopaque;
+    const names = [_][:0]const u8{ "isZoomed", "backingScaleFactor" };
+    extern fn class_getInstanceMethod(objc.Class, objc.Selector) callconv(.c) ?*anyopaque;
+    extern fn method_setImplementation(?*anyopaque, Function) callconv(.c) Function;
+
+    fn is_zoomed(_: Id, _: objc.Selector) callconv(.c) objc.Bool {
+        zoomed_count += 1;
+        return objc.bool_of(false);
+    }
+
+    fn scale_of(_: Id, _: objc.Selector) callconv(.c) f64 {
+        return scale;
+    }
+
+    fn start(wanted: f64) void {
+        scale = wanted;
+        zoomed_count = 0;
+        const own = [_]Function{ @ptrCast(&is_zoomed), @ptrCast(&scale_of) };
+        inline for (names, own, &before) |name, function, *old| old.* = change(name, function);
+    }
+
+    fn end() void {
+        inline for (names, before) |name, function| _ = change(name, function);
+    }
+
+    fn change(comptime name: [:0]const u8, function: Function) Function {
+        const method = class_getInstanceMethod(objc.class("NSWindow"), objc.selector(name));
+        return method_setImplementation(method, function);
+    }
+};
+
+test "mac popups: neither a frame nor a press asks whether the window is zoomed" {
+    for ([_]f64{ 1, 2 }) |scale| {
+        var case: Case = undefined;
+        try case.init();
+        defer case.deinit();
+        Told.start(scale);
+        defer Told.end();
+        // Who asks for all of it does count, so the test sees when somebody asks.
+        try expect_equal(scale * 120, @as(f64, @floatFromInt(case.window.geometry().scale_120)));
+        const count = Told.zoomed_count;
+        try expect(count > 0);
+        for (0..3) |_| try case.window.show_popups(.main, &.{});
+        try case.window.show_popups(.main, &.{menu});
+        const layer = send(Id, case.surface().popups.slots[0].view, "layer", .{});
+        try expect_equal(scale, send(f64, layer, "contentsScale", .{}));
+        try expect(!case.surface().is_of_system(.{ .x = 15, .y = 15 }));
+        try expect(case.surface().is_of_system(.{ .x = 15, .y = -1 }));
+        try expect_equal(count, Told.zoomed_count);
+    }
 }

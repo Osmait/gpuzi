@@ -129,6 +129,10 @@ Before `ui.deinit`, tell the thread to stop and wait for it, as `main` does in t
 A channel also talks to another program, through a socket with a path: `channels.open(channel, path, .lines)`
 and `channels.send`. [bar.zig](../../examples/bar.zig) does it with Hyprland.
 
+`send` never waits, to a thread or to another program. Up to 128 KiB always go at once, if the other side has read
+what was sent before. With more than fits the channel closes, so send something longer in parts, each one when the
+other side answers that it has the one before.
+
 ## Asking the desktop
 
 Dialogs of files, links and notices come from the desktop. They need this option:
@@ -320,14 +324,21 @@ fn start(ui: *gpuzi.Ui) !void {
 Which links are its own is said where it is packed: see [packing.md](packing.md). On Linux they come with the
 arguments.
 
+A file is a link too, which starts with `file://` and has some bytes written as `%XX`: `my notes.txt` is
+`file:///Users/ana/my%20notes.txt`. Undo that before you use it as a path. What `told_paths` gives, after a dialog
+or a drop, is a path already.
+
 <!-- from examples/guide/mac.zig -->
 ```zig
     /// A link of the app, or a file that was let go over its icon, as `file://`.
     pub fn take_links(page: *Page, context: *Context) void {
         var links = context.told_links();
         while (links.next()) |link| {
-            const path = std.mem.cutPrefix(u8, link, "file://") orelse continue;
-            page.show(context, path);
+            const written = std.mem.cutPrefix(u8, link, "file://") orelse continue;
+            // A link writes a space as `%20`, and an ñ as `%C3%B1`.
+            var room: [3 * 512]u8 = undefined;
+            if (written.len > room.len) continue;
+            page.show(context, std.Uri.percentDecodeBackwards(&room, written));
         }
     }
 ```

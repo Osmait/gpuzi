@@ -199,19 +199,34 @@ pub const Answers = struct {
         return count;
     }
 
+    fn child_at(answers: *const Answers, found: Found, wanted: i32) ?names.Object {
+        const index = std.math.cast(u32, wanted) orelse return null;
+        switch (found) {
+            .app => {
+                var windows: Inside = .of(answers, found);
+                for (0..index) |_| _ = windows.next() orelse return null;
+                return windows.next();
+            },
+            .thing => |of| {
+                const thing = of.seen.reading.child_at(of.thing, index) orelse return null;
+                return object_of(of, thing);
+            },
+        }
+    }
+
     fn index_in_parent(answers: *const Answers, found: Found) i32 {
         const of = switch (found) {
             .app => return -1,
             .thing => |of| of,
         };
+        const reading = &of.seen.reading;
+        if (reading.parent(of.thing)) |outer| {
+            return @intCast(reading.index_in(outer, of.thing) orelse return -1);
+        }
         const own = object_of(of, of.thing);
-        const outer: Found = if (of.seen.reading.parent(of.thing)) |thing|
-            .{ .thing = .{ .window = of.window, .seen = of.seen, .thing = thing } }
-        else
-            .app;
-        var inside: Inside = .of(answers, outer);
+        var windows: Inside = .of(answers, .app);
         var index: i32 = 0;
-        while (inside.next()) |object| : (index += 1) {
+        while (windows.next()) |object| : (index += 1) {
             if (std.meta.eql(object, own)) return index;
         }
         return -1;
@@ -257,14 +272,7 @@ pub const Answers = struct {
         switch (method) {
             .GetApplication => answers.put_reference(values, .app),
             .GetAttributes => put_attributes(values, found),
-            .GetChildAtIndex => {
-                var inside: Inside = .of(answers, found);
-                var index: i32 = 0;
-                const child = while (inside.next()) |object| : (index += 1) {
-                    if (index == wanted) break object;
-                } else null;
-                answers.put_reference(values, child);
-            },
+            .GetChildAtIndex => answers.put_reference(values, answers.child_at(found, wanted)),
             .GetChildren => {
                 const list = values.open_array("(so)");
                 var inside: Inside = .of(answers, found);

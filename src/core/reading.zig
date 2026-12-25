@@ -41,6 +41,16 @@ pub const Written = struct {
     selection: ?struct { start: u32, end: u32 },
 };
 
+/// What was found last. A reader asks each row of a list for its state and for its place, and
+/// without this every answer goes through the list from its first row. It counts while nobody
+/// describes anything else.
+pub const Remembered = struct {
+    /// Of the builder, which is never zero once something was described.
+    clear_count: u64 = 0,
+    attention: ?struct { focus: ElementId, thing: ?Thing } = null,
+    child: ?struct { outer: Thing, index: u32, thing: Thing } = null,
+};
+
 /// Only `Frame.read` makes one.
 pub const Reading = struct {
     /// Only its memory for the letters of one line is written, which nobody keeps.
@@ -50,6 +60,8 @@ pub const Reading = struct {
     is_whole: bool,
     /// Of the builder, when this was described. Whoever describes after it takes its memory.
     clear_count: u64,
+
+    pub const RowRanges = Texts.RowRanges;
 
     /// What it takes to have the same one again, while nobody described anything after it.
     pub const Known = struct { is_whole: bool, clear_count: u64 };
@@ -282,6 +294,68 @@ pub const Reading = struct {
         return .{ .reading = reading, .walk = walk };
     }
 
+    /// The child with this number, or null after the last one. Whoever asks for one after another
+    /// goes through them once.
+    pub fn child_at(reading: *const Reading, outer: Thing, index: u32) ?Thing {
+        const last = reading.remembered();
+        var at: u32 = 0;
+        var inside = reading.children(outer);
+        if (last.child) |before| if (std.meta.eql(before.outer, outer) and before.index <= index) {
+            if (before.index == index) return before.thing;
+            inside = reading.children_after(outer, before.thing);
+            at = before.index + 1;
+        };
+        while (inside.next()) |child| : (at += 1) {
+            if (at < index) continue;
+            last.child = .{ .outer = outer, .index = at, .thing = child };
+            return child;
+        }
+        return null;
+    }
+
+    /// The opposite: which one it is among the children of the thing around it. It is looked for
+    /// from the last one that was found on, and then from the first one.
+    pub fn index_in(reading: *const Reading, outer: Thing, wanted: Thing) ?u32 {
+        const last = reading.remembered();
+        if (last.child) |before| if (std.meta.eql(before.outer, outer)) {
+            if (std.meta.eql(before.thing, wanted)) return before.index;
+            const after = reading.children_after(outer, before.thing);
+            if (reading.find_child(outer, after, before.index + 1, wanted)) |index| return index;
+        };
+        return reading.find_child(outer, reading.children(outer), 0, wanted);
+    }
+
+    fn find_child(
+        reading: *const Reading,
+        outer: Thing,
+        from: Children,
+        first: u32,
+        wanted: Thing,
+    ) ?u32 {
+        var inside = from;
+        var at = first;
+        while (inside.next()) |child| : (at += 1) {
+            if (!std.meta.eql(child, wanted)) continue;
+            reading.remembered().child = .{ .outer = outer, .index = at, .thing = child };
+            return at;
+        }
+        return null;
+    }
+
+    fn children_after(reading: *const Reading, outer: Thing, child: Thing) Children {
+        assert(reading.has(outer) and reading.has(child));
+        return .{
+            .reading = reading,
+            .walk = .{
+                .tree = &reading.frame.tree,
+                .root = outer.node,
+                .at = child.node,
+                // What is in it is not a child of the one around it.
+                .skips = true,
+            },
+        };
+    }
+
     /// What is said of it first: what its view says, or the texts inside, with a space between
     /// them. As much as fits in `room`, in whole letters.
     pub fn name(reading: *const Reading, named: Thing, room: []u8) []const u8 {
@@ -314,11 +388,29 @@ pub const Reading = struct {
         return line.written();
     }
 
+    fn remembered(reading: *const Reading) *Remembered {
+        const update = &reading.frame.update;
+        assert(reading.clear_count == update.builder.clear_count);
+        const last = &update.remembered;
+        if (last.clear_count != reading.clear_count) {
+            last.* = .{ .clear_count = reading.clear_count };
+        }
+        return last;
+    }
+
     /// What the person is at: the thing with the focus, or the one that is chosen inside of it when
     /// that is what the keys move. Null when nothing has the focus.
     pub fn attention(reading: *const Reading) ?Thing {
-        const frame = reading.frame;
-        const node = frame.node_of(frame.focus.current orelse return null) orelse return null;
+        const focus = reading.frame.focus.current orelse return null;
+        const last = reading.remembered();
+        if (last.attention) |before| if (std.meta.eql(before.focus, focus)) return before.thing;
+        const found = reading.find_attention(focus);
+        last.attention = .{ .focus = focus, .thing = found };
+        return found;
+    }
+
+    fn find_attention(reading: *const Reading, focus: ElementId) ?Thing {
+        const node = reading.frame.node_of(focus) orelse return null;
         var focused = reading.thing(node);
         if (!reading.is_thing(node)) focused = reading.parent(focused) orelse return null;
         const role = (reading.told(focused.node) orelse return focused).role;
@@ -333,6 +425,7 @@ pub const Reading = struct {
         var walk: Walk = .{ .tree = &reading.frame.tree, .root = named.node };
         assert(walk.next() == named.node);
         while (walk.next()) |node| {
+            reading.frame.update.nodes_walked += 1;
             const told_of = reading.told(node) orelse continue;
             const is_chosen = switch (told_of.role) {
                 .radio_button => told_of.states.is_checked,
@@ -370,6 +463,20 @@ pub const Reading = struct {
             if (what.floats) return true;
         }
         return false;
+    }
+
+    /// Which of the views that float has it, as `Frame.floats_in_scene` counts them, and the inner
+    /// one when one floats out of another. Null for what is in the window itself.
+    pub fn float_of(reading: *const Reading, named: Thing) ?u32 {
+        const frame = reading.frame;
+        const parents = frame.tree.nodes.items(.parent);
+        var above = named.node;
+        while (above != none) : (above = parents[above]) {
+            for (frame.floats[0..frame.float_count], 0..) |slot, index| {
+                if (frame.tree.views[slot].mount == above) return @intCast(index);
+            }
+        }
+        return null;
     }
 
     /// The last one that says to be this, among what is seen.
@@ -415,6 +522,12 @@ pub const Reading = struct {
     pub fn row_at(reading: *const Reading, named: Thing, offset: u32) Texts.Range {
         const place = reading.text_place(named);
         return reading.frame.tree.texts.row_at(place.slot, place.box, offset);
+    }
+
+    /// All of them from the first one, for who counts them.
+    pub fn rows(reading: *const Reading, named: Thing) RowRanges {
+        const place = reading.text_place(named);
+        return reading.frame.tree.texts.row_ranges(place.slot, place.box);
     }
 
     /// Where a caret before this byte of a field would be, in the window.
@@ -467,6 +580,7 @@ pub const Children = struct {
 
     pub fn next(children: *Children) ?Thing {
         while (children.walk.next()) |node| {
+            children.reading.frame.update.nodes_walked += 1;
             if (!children.reading.is_thing(node)) continue;
             children.walk.skips = true;
             return children.reading.thing(node);

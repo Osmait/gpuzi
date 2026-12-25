@@ -154,6 +154,25 @@ pub const MacPopups = struct {
         };
     }
 
+    /// The opposite of `point_in`: where what is at this place of the window is seen on the
+    /// screens. Null when there is no such popup.
+    pub fn on_screen(popups: *const MacPopups, index: usize, box: objc.Rect) ?objc.Rect {
+        if (index >= popups_max) return null;
+        const slot = &popups.slots[index];
+        if (slot.window == null) return null;
+        const frame = slot.frame_now();
+        const corner = slot.box.corner();
+        const x = box.origin.x - @as(f64, @floatFromInt(corner[0]));
+        const y = box.origin.y - @as(f64, @floatFromInt(corner[1]));
+        return .{
+            .origin = .{
+                .x = frame.origin.x + x,
+                .y = frame.origin.y + frame.size.height - y - box.size.height,
+            },
+            .size = box.size,
+        };
+    }
+
     /// Whether the system calls one of them by this number.
     pub fn has_number(popups: *const MacPopups, number: isize) bool {
         for (&popups.slots) |*slot| {
@@ -188,6 +207,8 @@ fn create_window(frame: objc.Rect) Id {
     send(void, window, "setBackgroundColor:", .{clear});
     // A panel hides by itself when the app is not in use, and then nobody would hear of it.
     send(void, window, "setHidesOnDeactivate:", .{no});
+    // A reader would find an empty window. What is in it is told in the window of the app.
+    send(void, window, "setAccessibilityElement:", .{no});
     return window;
 }
 

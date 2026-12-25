@@ -61,7 +61,7 @@ test "mac only: links that arrive before the first wait are told in it" {
     const urls = objc.new("NSMutableArray");
     defer objc.release(urls);
     for ([_][:0]const u8{ "notes://one", "file:///tmp/a%20b" }) |link| {
-        const url = send(Id, objc.class("NSURL"), "URLWithString:", .{objc.string(link)});
+        const url = send(Id, objc.class("NSURL"), "URLWithString:", .{objc.text_of(link)});
         send(void, urls, "addObject:", .{url});
     }
     send(void, delegate, "application:openURLs:", .{ case.window.application, urls });
@@ -305,4 +305,34 @@ test "mac only: how hard the trackpad is pressed" {
         } else return error.NothingTold;
         try expect_equal(wanted, told);
     }
+}
+
+/// "informe" and an ñ as an old file has it, and a letter that somebody cut by its middle.
+const no_text = "informe\xf1.txt \xf0\x9f";
+const as_shown = "informe\u{FFFD}.txt \u{FFFD}\u{FFFD}";
+
+test "mac only: a title that is no text is shown, with the sign for what is no letter" {
+    var case: Case = undefined;
+    try case.init(.{ .tabs = true });
+    defer case.deinit();
+    const object = case.surface().object;
+    case.window.control(.main, .{ .title = no_text });
+    try std.testing.expectEqualStrings(as_shown, objc.bytes_of(send(Id, object, "title", .{})));
+    try case.window.open(.of(1), .{
+        .title = no_text,
+        .app_id = no_text,
+        .size = .{ .width = 300, .height = 200 },
+    });
+    defer case.window.close_window(.of(1));
+    const other = case.window.surfaces[1].?.object;
+    try std.testing.expectEqualStrings(as_shown, objc.bytes_of(send(Id, other, "title", .{})));
+}
+
+test "mac only: a menu whose name is no text is shown" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const bar = objc.new("NSMenu");
+    defer objc.release(bar);
+    const inside = @import("app_menu.zig").add_menu(bar, no_text);
+    try std.testing.expectEqualStrings(as_shown, objc.bytes_of(send(Id, inside, "title", .{})));
 }

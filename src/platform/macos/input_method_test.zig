@@ -59,9 +59,9 @@ const Case = struct {
         return &case.window.input_method;
     }
 
-    fn compose(case: *Case, text: [*:0]const u8, start: usize, size: usize) void {
+    fn compose(case: *Case, text: []const u8, start: usize, size: usize) void {
         send(void, case.view(), "setMarkedText:selectedRange:replacementRange:", .{
-            objc.string(text), Range{ .location = start, .length = size }, Range.none,
+            objc.text_of(text), Range{ .location = start, .length = size }, Range.none,
         });
     }
 
@@ -232,7 +232,7 @@ test "input method: a long text is one text, and one that is too long is left ou
     const longest: [written_max:0]u8 = @splat('a');
     const too_long: [written_max + 1:0]u8 = @splat('a');
     for ([_][:0]const u8{ family, "漢字漢字漢字漢字", "日本語を書いています", "é", &longest }) |text| {
-        case.insert(objc.string(text));
+        case.insert(objc.text_of(text));
         try case.expect_whole(text);
         try case.expect_nothing();
     }
@@ -240,7 +240,7 @@ test "input method: a long text is one text, and one that is too long is left ou
     // ends all the same.
     case.compose("か", 1, 0);
     try case.expect_composed("か", 3, 3);
-    case.insert(objc.string(&too_long));
+    case.insert(objc.text_of(&too_long));
     try case.expect_composed("", 0, 0);
     try case.expect_nothing();
 }
@@ -334,7 +334,7 @@ const Panel = struct {
     fn write(object: Id, _: objc.Selector, _: Id) callconv(.c) void {
         const panel = objc.owner_of(Panel, object) orelse return;
         panel.was_woken = panel.case.window.is_woken;
-        panel.case.insert(objc.string(panel.text));
+        panel.case.insert(objc.text_of(panel.text));
         panel.is_woken = panel.case.window.is_woken;
     }
 

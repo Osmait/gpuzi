@@ -154,6 +154,9 @@ pub const Opener = struct {
     name: *const fn (*anyopaque, WindowIndex) []const u8,
     /// The menus of the system, instead of the ones that were there. Null where it shows none.
     set_menus: ?*const fn (*anyopaque, stdx.AppMenusAsked) void = null,
+    /// A double press in the title bar of a window, where the person chooses what it does. Null
+    /// where it maximizes the window, or gives it its size back.
+    press_title_bar_twice: ?*const fn (*anyopaque, WindowIndex) void = null,
     /// Where a screen reader asks the windows and not a bus. Null elsewhere.
     hear: ?*const fn (*anyopaque, stdx.Hearing) void = null,
     /// What one asked for goes in the queue, as if it came from the desktop.

@@ -22,6 +22,7 @@ const Finger = @import("finger.zig").Finger;
 const HeldKeys = @import("held_keys.zig").HeldKeys;
 const Gesture = @import("gesture.zig").Gesture;
 const loop_zig = @import("loop.zig");
+const Room = @import("screen_reader.zig").Room;
 const ScreenReader = @import("screen_reader.zig").ScreenReader;
 const Seen = @import("atspi/answers.zig").Seen;
 const Drawings = @import("drawings.zig").Drawings;
@@ -224,7 +225,8 @@ pub const Ui = struct {
         errdefer videos.deinit(allocator);
         var drawings: Drawings = try .init(allocator, options.drawings);
         errdefer drawings.deinit(allocator);
-        var reader: ?ScreenReader = if (sources.voice != null) try .init(allocator) else null;
+        const room: Room = .{ .windows = options.windows, .nodes = limits.nodes };
+        var reader = if (sources.voice != null) try ScreenReader.init(allocator, room) else null;
         errdefer if (reader) |*some| some.deinit(allocator);
         const fonts = if (options.fonts) |wanted| try create_fonts(allocator, wanted) else null;
         if (fonts) |some| some.composer.fonts.colors = options.colors;
@@ -350,6 +352,12 @@ pub const Ui = struct {
         return ui.frame_of(ui.at);
     }
 
+    /// The one where the person writes, wherever the mouse is. The first one when it closed.
+    fn window_of_keys(ui: *Ui) WindowIndex {
+        const window = ui.focus_window;
+        return if (ui.window_at(window).now.is_shown) window else .main;
+    }
+
     /// Input, and what is described, is of this window from here on.
     fn turn_to(ui: *Ui, window: WindowIndex) void {
         ui.at = window;
@@ -469,7 +477,7 @@ pub const Ui = struct {
 
     fn can_do(context: *anyopaque, action: core.Action) bool {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        return !ui.is_stopped() and ui.here().answer(action) != null;
+        return !ui.is_stopped() and ui.frame_of(ui.window_of_keys()).answer(action) != null;
     }
 
     /// `handler` is told which of ctrl, shift, alt and super are held, each time that one goes down
@@ -701,6 +709,14 @@ pub const Ui = struct {
         }
         const opener = ui.opener orelse return;
         opener.control(opener.context, window, command);
+    }
+
+    /// What it does is of the desktop, where it says so.
+    pub fn press_title_bar_twice(ui: *Ui, window: WindowIndex) void {
+        if (ui.opener) |opener| if (opener.press_title_bar_twice) |press| {
+            return press(opener.context, window);
+        };
+        ui.control(window, .{ .maximize = !ui.window_at(window).now.state.is_maximized });
     }
 
     fn changed(context: *anyopaque) loop_zig.WindowSet {
@@ -1385,6 +1401,8 @@ pub const Ui = struct {
             },
             .menu => |action| {
                 if (ui.is_stopped()) return .same;
+                // The mouse crosses other windows on its way to the menu.
+                ui.turn_to(ui.window_of_keys());
                 // Whoever answered when the menu opened may be gone.
                 _ = ui.store.dispatch(ui.here().answer(action) orelse return .same);
             },

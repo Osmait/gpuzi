@@ -53,8 +53,11 @@ const Page = struct {
     pub fn take_links(page: *Page, context: *Context) void {
         var links = context.told_links();
         while (links.next()) |link| {
-            const path = std.mem.cutPrefix(u8, link, "file://") orelse continue;
-            page.show(context, path);
+            const written = std.mem.cutPrefix(u8, link, "file://") orelse continue;
+            // A link writes a space as `%20`, and an ñ as `%C3%B1`.
+            var room: [3 * 512]u8 = undefined;
+            if (written.len > room.len) continue;
+            page.show(context, std.Uri.percentDecodeBackwards(&room, written));
         }
     }
 
@@ -136,5 +139,13 @@ test "a file that the system gives is shown, and saved with the menu" {
     try std.testing.expect(person.sees("Nothing open"));
     try person.hears(.{ .desktop = .{ .links = "file:///tmp/one\x00" } });
     try std.testing.expect(person.sees("/tmp/one"));
+    // As the system writes a space and an accent in a link.
+    try person.hears(.{ .desktop = .{ .links = "file:///tmp/my%20notes.txt\x00" } });
+    try std.testing.expect(person.sees("/tmp/my notes.txt"));
+    try person.hears(.{ .desktop = .{ .links = "file:///tmp/a%C3%B1o.txt\x00" } });
+    try std.testing.expect(person.sees("/tmp/año.txt"));
+    // A name may have the sign itself.
+    try person.hears(.{ .desktop = .{ .links = "file:///tmp/100%25.txt\x00" } });
+    try std.testing.expect(person.sees("/tmp/100%.txt"));
     try person.hears(.{ .desktop = .{ .menu = .of(Action.save) } });
 }

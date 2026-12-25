@@ -29,6 +29,7 @@ const now_ns = @import("../clock.zig").now_ns;
 const WindowIndex = stdx.WindowIndex;
 const objc = stdx.objc;
 const send = objc.send;
+const text_of = objc.text_of;
 const assert = stdx.assert;
 
 /// Plays the sound that the person chose for warnings.
@@ -104,8 +105,6 @@ pub const Surface = struct {
     press_view: Id = null,
     /// Where the app wants the first of the three buttons, from the corner of the window.
     buttons_at: ?[2]f64 = null,
-    /// The last press was the second one of a double press, and nobody used it yet.
-    is_double: bool = false,
 
     /// In place, because the view keeps a pointer to it.
     pub fn init(
@@ -131,10 +130,10 @@ pub const Surface = struct {
         send(void, surface.object, "setAnimationBehavior:", .{no_animation});
         if (owner.options.tabs) {
             // Windows with the same name may be together.
-            const group = objc.string(options.app_id);
+            const group = text_of(std.mem.span(options.app_id));
             send(void, surface.object, "setTabbingIdentifier:", .{group});
         } else send(void, surface.object, "setTabbingMode:", .{no_tabs});
-        send(void, surface.object, "setTitle:", .{objc.string(options.title)});
+        send(void, surface.object, "setTitle:", .{text_of(std.mem.span(options.title))});
         if (options.title_bar == .app) {
             send(void, surface.object, "setTitlebarAppearsTransparent:", .{objc.bool_of(true)});
             // The system still knows it, for the list of windows.
@@ -233,9 +232,7 @@ pub const Surface = struct {
             .has_title_bar = surface.title_bar == .desktop,
             .is_hidden = send(usize, surface.object, "occlusionState", .{}) & state_seen == 0,
             .display = MacSurroundings.index_of(surface.object),
-            .system_buttons = if (is_full_screen) .{ .width = 0, .height = 0 } else buttons: {
-                break :buttons surface.system_buttons();
-            },
+            .system_buttons = surface.system_buttons(),
         });
     }
 
@@ -244,6 +241,8 @@ pub const Surface = struct {
     fn system_buttons(surface: *const Surface) stdx.Size {
         const nothing: stdx.Size = .{ .width = 0, .height = 0 };
         if (surface.title_bar == .desktop) return nothing;
+        const style = send(usize, surface.object, "styleMask", .{});
+        if (style & style_full_screen != 0) return nothing;
         const first = surface.frame_of_button(button_close) orelse return nothing;
         const last = surface.frame_of_button(button_zoom) orelse return nothing;
         const whole = send(objc.Rect, surface.view, "bounds", .{}).size;
@@ -304,7 +303,7 @@ pub const Surface = struct {
         const state = surface.geometry().state;
         switch (command) {
             .close => surface.push(.close_requested),
-            .title => |title| send(void, object, "setTitle:", .{objc.string(title)}),
+            .title => |title| send(void, object, "setTitle:", .{text_of(title)}),
             .size_min => |size| send(void, object, "setContentMinSize:", .{size_of(size)}),
             .size => |size| if (!state.is_full_screen) surface.resize(size),
             .takes_input => |is_on| surface.take_input(is_on),
@@ -317,9 +316,8 @@ pub const Surface = struct {
                 surface.show_icon(icon);
             },
             .minimize => send(void, object, "miniaturize:", .{nobody}),
-            .maximize => |is_on| {
-                if (surface.is_double) return surface.do_double_press();
-                if (is_on != state.is_maximized) send(void, object, "zoom:", .{nobody});
+            .maximize => |is_on| if (is_on != state.is_maximized) {
+                send(void, object, "zoom:", .{nobody});
             },
             .full_screen => |is_on| if (is_on != state.is_full_screen) {
                 send(void, object, "toggleFullScreen:", .{nobody});
@@ -505,10 +503,8 @@ pub const Surface = struct {
         surface.awake = if (is_on) begin_awake() else null;
     }
 
-    /// What the person chose for the title bar of every window. The second press may have gone up
-    /// already when the app asks: a touch of the trackpad is that short.
-    fn do_double_press(surface: *Surface) void {
-        surface.is_double = false;
+    /// What the person chose for the title bar of every window.
+    pub fn do_double_press(surface: *Surface) void {
         const nobody: Id = null;
         switch (surface.owner.title_bar.double_press()) {
             .zoom => send(void, surface.object, "zoom:", .{nobody}),
@@ -520,7 +516,7 @@ pub const Surface = struct {
     /// Whether only the system hears a press there, at a point of the view.
     pub fn is_of_system(surface: *const Surface, point: objc.Point) bool {
         if (point.y < 0) return true;
-        const taken = surface.geometry().state.system_buttons;
+        const taken = surface.system_buttons();
         return point.x < @as(f64, @floatFromInt(taken.width)) and
             point.y < @as(f64, @floatFromInt(taken.height));
     }
@@ -541,12 +537,13 @@ pub const Surface = struct {
         return std.fmt.bufPrint(&surface.name_bytes, "{d}", .{number}) catch unreachable;
     }
 
-    /// What the popups are placed against.
+    /// What the popups are placed against. Each frame asks for it, so not for all of `geometry`:
+    /// AppKit works out again each time whether a window is zoomed.
     pub fn popup_parent(surface: *Surface) Parent {
         return .{
             .window = surface.object,
             .view = surface.view,
-            .scale = @as(f64, @floatFromInt(surface.geometry().scale_120)) / scale_unit,
+            .scale = send(f64, surface.object, "backingScaleFactor", .{}),
             .make_view = &make_popup_view,
             .context = surface,
         };
@@ -606,7 +603,6 @@ pub const Surface = struct {
         if (button == .left) {
             surface.forget_press();
             surface.press_event = objc.retain(event);
-            surface.is_double = send(isize, event, "clickCount", .{}) == 2;
             surface.press_view = objc.retain(view);
         }
         surface.push_input(.{ .button_pressed = button });
@@ -875,6 +871,7 @@ fn corner_cursor(position: usize) Id {
 }
 
 const on_event = "v@:@";
+const rect_type = "{CGRect={CGPoint=dd}{CGSize=dd}}";
 
 /// What the view of a window and the one of a popup hear.
 const of_pointer = [_]objc.Added{
@@ -909,8 +906,38 @@ fn popup_view_class() objc.Class {
     return objc.define("GpuziPopupView", "NSView", &(of_pointer ++ [_]objc.Added{
         // Its window never has the focus, and a press in it counts all the same.
         .{ .name = "acceptsFirstMouse:", .types = "B@:@", .function = @ptrCast(&says_yes_to) },
+        .{
+            .name = "accessibilityHitTest:",
+            .types = "@@:{CGPoint=dd}",
+            .function = @ptrCast(&heard_over),
+        },
     }));
 }
+
+/// What a screen reader asks the view of a window, and what `voice_over.zig` does.
+const of_reader = [_]objc.Added{
+    .{ .name = "accessibilityChildren", .types = "@@:", .function = @ptrCast(&heard_inside) },
+    .{
+        .name = "accessibilityFocusedUIElement",
+        .types = "@@:",
+        .function = @ptrCast(&heard_focus),
+    },
+    .{
+        .name = "accessibilityHitTest:",
+        .types = "@@:{CGPoint=dd}",
+        .function = @ptrCast(&heard_at),
+    },
+    .{
+        .name = "gpuziOnScreen:inPopup:",
+        .types = rect_type ++ "@:" ++ rect_type ++ "q",
+        .function = @ptrCast(&seen_at),
+    },
+    .{
+        .name = "gpuziInWindow:ofPopup:",
+        .types = "{CGPoint=dd}@:{CGPoint=dd}q",
+        .function = @ptrCast(&place_of),
+    },
+};
 
 /// The view, which is also who hears about the window.
 fn view_class() objc.Class {
@@ -919,17 +946,6 @@ fn view_class() objc.Class {
         .{ .name = "keyDown:", .types = on_event, .function = @ptrCast(&on_key_down) },
         .{ .name = "keyUp:", .types = on_event, .function = @ptrCast(&on_key_up) },
         .{ .name = "flagsChanged:", .types = on_event, .function = @ptrCast(&on_flags) },
-        .{ .name = "accessibilityChildren", .types = "@@:", .function = @ptrCast(&heard_inside) },
-        .{
-            .name = "accessibilityFocusedUIElement",
-            .types = "@@:",
-            .function = @ptrCast(&heard_focus),
-        },
-        .{
-            .name = "accessibilityHitTest:",
-            .types = "@@:{CGPoint=dd}",
-            .function = @ptrCast(&heard_at),
-        },
         .{ .name = "gpuziPreview:", .types = on_event, .function = @ptrCast(&on_preview) },
         .{
             .name = "acceptsPreviewPanelControl:",
@@ -974,7 +990,7 @@ fn view_class() objc.Class {
         .{ .name = "windowDidBecomeKey:", .types = on_event, .function = @ptrCast(&on_focus) },
         .{ .name = "windowDidResignKey:", .types = on_event, .function = @ptrCast(&on_blur) },
     };
-    const all = of_pointer ++ own ++ input_method.MethodsOf(method_of).list;
+    const all = of_pointer ++ of_reader ++ own ++ input_method.MethodsOf(method_of).list;
     const made = objc.define("GpuziView", "NSView", &all);
     // Without it there is no input method for the view.
     objc.conform(made, "NSTextInputClient");
@@ -1022,6 +1038,39 @@ fn heard_at(view: Id, _: Selector, place: objc.Point) callconv(.c) Id {
     const nobody: Id = null;
     const inside = send(objc.Point, view, "convertPoint:fromView:", .{ in_window, nobody });
     return hearing.at(hearing.context, surface.index, view, inside);
+}
+
+/// The same over a popup, which shows a part of the window that may be somewhere else.
+fn heard_over(view: Id, _: Selector, place: objc.Point) callconv(.c) Id {
+    const surface = surface_of(view) orelse return null;
+    const hearing = surface.owner.hearing orelse return null;
+    const inside = surface.point_from(place);
+    const point: objc.Point = .{ .x = inside.x, .y = inside.y };
+    return hearing.at(hearing.context, surface.index, surface.view, point);
+}
+
+/// For `voice_over.zig`, which knows what is in the window and not where that is seen. What does
+/// not float is in the popup -1, and what has no popup is painted in the window.
+fn seen_at(view: Id, _: Selector, place: objc.Rect, popup: isize) callconv(.c) objc.Rect {
+    if (surface_of(view)) |surface| if (std.math.cast(usize, popup)) |index| {
+        if (surface.popups.on_screen(index, place)) |found| return found;
+    };
+    const nobody: Id = null;
+    const placed = send(objc.Rect, view, "convertRect:toView:", .{ place, nobody });
+    return send(objc.Rect, send(Id, view, "window", .{}), "convertRectToScreen:", .{placed});
+}
+
+/// The way back, for a point of the screens.
+fn place_of(view: Id, _: Selector, place: objc.Point, popup: isize) callconv(.c) objc.Point {
+    if (surface_of(view)) |surface| if (std.math.cast(u8, popup)) |index| {
+        if (index < surface.popups.slots.len) if (surface.popups.point_in(index, place)) |found| {
+            return .{ .x = found.x, .y = found.y };
+        };
+    };
+    const window = send(Id, view, "window", .{});
+    const nobody: Id = null;
+    const placed = send(objc.Point, window, "convertPointFromScreen:", .{place});
+    return send(objc.Point, view, "convertPoint:fromView:", .{ placed, nobody });
 }
 
 /// From `MacDesktop`, which knows the window and not who has it.

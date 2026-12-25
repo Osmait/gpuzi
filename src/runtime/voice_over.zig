@@ -9,11 +9,13 @@ const core = @import("core");
 const platform = @import("platform");
 const stdx = @import("stdx");
 const Alerts = @import("alerts.zig").Alerts;
+const Room = @import("screen_reader.zig").Room;
 const Seen = @import("atspi/answers.zig").Seen;
 const WindowIndex = stdx.WindowIndex;
 const field_text = @import("atspi/field_text.zig");
 const objc = stdx.objc;
 const send = objc.send;
+const text_of = objc.text_of;
 const Id = objc.Id;
 const Selector = objc.Selector;
 const Range = extern struct { location: u64, length: u64 };
@@ -29,18 +31,13 @@ extern fn NSAccessibilityUnignoredAncestor(Id) callconv(.c) Id;
 
 /// Of a name or a value. More than that nobody wants to hear at once.
 const text_max = 1 << 10;
-/// How many objects there may be. They are a few of each window, those that were asked for.
-const objects_max = 1 << 10;
 /// Of a slider without steps, as with its keys.
 const steps_of_all = 100;
 
 pub const VoiceOver = struct {
     /// Null until the app is on a desktop.
     app: ?App = null,
-    objects: [objects_max]Object = undefined,
-    count: u32 = 0,
-    /// The one that goes when there is no more room.
-    oldest: u32 = 0,
+    objects: Objects,
     views: [windows_max]Id = @splat(null),
     at: ?At = null,
     alerts: Alerts = .{},
@@ -54,8 +51,6 @@ pub const VoiceOver = struct {
         ask: *const fn (*anyopaque, platform.Asked) void,
     };
 
-    const Object = struct { window: WindowIndex, thing: core.Thing, id: Id };
-
     /// What the person is at, as it was told last.
     const At = struct {
         window: WindowIndex,
@@ -67,13 +62,18 @@ pub const VoiceOver = struct {
 
     const Told = struct { focus: u32 = 0, value: u32 = 0, alerts: u32 = 0 };
 
-    pub fn start(over: *VoiceOver, app: App) void {
-        over.app = app;
+    pub fn init(allocator: std.mem.Allocator, room: Room) error{OutOfMemory}!VoiceOver {
+        return .{ .objects = try .init(allocator, room) };
     }
 
-    pub fn deinit(over: *VoiceOver) void {
-        for (over.objects[0..over.count]) |*object| drop(object);
+    pub fn deinit(over: *VoiceOver, allocator: std.mem.Allocator) void {
+        over.objects.deinit(allocator);
         over.* = undefined;
+    }
+
+    /// It stays where it is from here on.
+    pub fn start(over: *VoiceOver, app: App) void {
+        over.app = app;
     }
 
     pub fn hearing(over: *VoiceOver) stdx.Hearing {
@@ -122,47 +122,9 @@ pub const VoiceOver = struct {
 
     // The objects.
 
-    /// It stays the same while the thing is there, because the reader compares them.
     fn object_of(over: *VoiceOver, window: WindowIndex, seen: *const Seen, thing: core.Thing) Id {
         assert(seen.reading.has(thing));
-        for (over.objects[0..over.count]) |*object| {
-            if (object.window == window and std.meta.eql(object.thing, thing)) return object.id;
-        }
-        if (over.count == objects_max) over.sweep(window, seen);
-        const made = send(Id, send(Id, thing_class(), "alloc", .{}), "init", .{});
-        objc.set_owner(made, over);
-        const object: Object = .{ .window = window, .thing = thing, .id = made };
-        if (over.count < objects_max) {
-            over.objects[over.count] = object;
-            over.count += 1;
-            return made;
-        }
-        drop(&over.objects[over.oldest]);
-        over.objects[over.oldest] = object;
-        over.oldest = (over.oldest + 1) % objects_max;
-        return made;
-    }
-
-    /// Forgets those of a window that are not there any more.
-    fn sweep(over: *VoiceOver, window: WindowIndex, seen: ?*const Seen) void {
-        var kept: u32 = 0;
-        for (over.objects[0..over.count]) |*object| {
-            const is_there = object.window != window or
-                (if (seen) |some| some.reading.has(object.thing) else false);
-            if (is_there) {
-                over.objects[kept] = object.*;
-                kept += 1;
-            } else drop(object);
-        }
-        over.count = kept;
-        over.oldest = 0;
-    }
-
-    /// The reader may keep it for longer, and then it answers nothing.
-    fn drop(object: *const Object) void {
-        objc.set_owner(object.id, null);
-        post(object.id, "AXUIElementDestroyed");
-        objc.release(object.id);
+        return over.objects.of(over, window, thing);
     }
 
     /// An array, which goes with the pool of the moment.
@@ -202,7 +164,7 @@ pub const VoiceOver = struct {
         for (&over.views, 0..) |*view, index| {
             if (view.* == null) continue;
             const seen = over.see(.of(index));
-            over.sweep(.of(index), if (seen) |*some| some else null);
+            over.objects.sweep(.of(index), if (seen) |*some| some else null);
             if (seen == null) view.* = null;
         }
         const window = active orelse return;
@@ -275,22 +237,119 @@ pub const VoiceOver = struct {
         }
     }
 
-    fn post(object: Id, comptime name: [:0]const u8) void {
-        NSAccessibilityPostNotification(object, name_of(name));
-    }
-
     /// Which one an object is, while it is there.
     fn of(object: Id) ?Of {
-        const over = objc.owner_of(VoiceOver, object) orelse return null;
-        for (over.objects[0..over.count]) |*known| {
-            if (known.id != object) continue;
-            const seen = over.see(known.window) orelse return null;
-            if (!seen.reading.has(known.thing)) return null;
-            return .{ .over = over, .window = known.window, .thing = known.thing, .seen = seen };
-        }
-        return null;
+        const known = objc.owner_of(Objects.Object, object) orelse return null;
+        assert(known.id == object);
+        const over = known.over;
+        const window, const node = over.objects.place_of(known);
+        const thing: core.Thing = .{ .node = node, .made = known.made };
+        const seen = over.see(window) orelse return null;
+        if (!seen.reading.has(thing)) return null;
+        return .{ .over = over, .window = window, .thing = thing, .seen = seen };
     }
 };
+
+/// The objects that were asked for. The one of a thing is found by its node, and not by looking at
+/// all of them. The memory is reserved with the app, and nobody writes in it before a reader asks.
+const Objects = struct {
+    room: Room,
+    /// The nodes of the first window, then those of the second one. Those of a window say nothing
+    /// until it was asked.
+    table: []Object,
+    /// Of each window, the nodes that have one, in the same places.
+    used: []u32,
+    counts: [windows_max]u32 = @splat(0),
+    was_asked: [windows_max]bool = @splat(false),
+
+    const Object = struct { id: Id, made: u64, over: *VoiceOver };
+
+    fn init(allocator: std.mem.Allocator, room: Room) error{OutOfMemory}!Objects {
+        assert(room.windows <= windows_max);
+        const table = try allocator.alloc(Object, room.windows * room.nodes);
+        errdefer allocator.free(table);
+        const used = try allocator.alloc(u32, table.len);
+        return .{ .room = room, .table = table, .used = used };
+    }
+
+    fn deinit(objects: *Objects, allocator: std.mem.Allocator) void {
+        for (0..objects.room.windows) |window| objects.sweep(.of(window), null);
+        allocator.free(objects.used);
+        allocator.free(objects.table);
+        objects.* = undefined;
+    }
+
+    /// It stays the same while the thing is there, because the reader compares them.
+    fn of(objects: *Objects, over: *VoiceOver, window: WindowIndex, thing: core.Thing) Id {
+        const table = objects.part(Object, objects.table, window);
+        const index = window.index();
+        if (!objects.was_asked[index]) {
+            for (table) |*object| object.id = null;
+            objects.was_asked[index] = true;
+        }
+        const object = &table[thing.node];
+        if (object.id != null) {
+            if (object.made == thing.made) return object.id;
+            // What had this node before is gone.
+            drop(object);
+        } else {
+            objects.part(u32, objects.used, window)[objects.counts[index]] = thing.node;
+            objects.counts[index] += 1;
+        }
+        const made = send(Id, send(Id, thing_class(), "alloc", .{}), "init", .{});
+        object.* = .{ .id = made, .made = thing.made, .over = over };
+        objc.set_owner(made, object);
+        return made;
+    }
+
+    /// Forgets those of a window that are not there any more, or all of them without a window.
+    fn sweep(objects: *Objects, window: WindowIndex, seen: ?*const Seen) void {
+        const table = objects.part(Object, objects.table, window);
+        const used = objects.part(u32, objects.used, window);
+        const count = &objects.counts[window.index()];
+        var kept: u32 = 0;
+        for (used[0..count.*]) |node| {
+            const thing: core.Thing = .{ .node = node, .made = table[node].made };
+            if (seen) |some| if (some.reading.has(thing)) {
+                used[kept] = node;
+                kept += 1;
+                continue;
+            };
+            drop(&table[node]);
+        }
+        count.* = kept;
+    }
+
+    /// The reader may keep it for longer, and then it answers nothing.
+    fn drop(object: *Object) void {
+        objc.set_owner(object.id, null);
+        post(object.id, "AXUIElementDestroyed");
+        objc.release(object.id);
+        object.id = null;
+    }
+
+    fn place_of(objects: *const Objects, object: *const Object) struct { WindowIndex, u32 } {
+        const index = object - objects.table.ptr;
+        const nodes = objects.room.nodes;
+        return .{ .of(index / nodes), @intCast(index % nodes) };
+    }
+
+    fn part(objects: *const Objects, comptime T: type, all: []T, window: WindowIndex) []T {
+        assert(window.index() < objects.room.windows);
+        const nodes = objects.room.nodes;
+        return all[window.index() * nodes ..][0..nodes];
+    }
+
+    pub fn count_all(objects: *const Objects) u32 {
+        var count: u32 = 0;
+        for (objects.counts) |one| count += one;
+        return count;
+    }
+};
+
+fn post(object: Id, comptime name: [:0]const u8) void {
+    NSAccessibilityPostNotification(object, name_of(name));
+}
 
 /// A thing, while it is asked about.
 const Of = struct {
@@ -330,12 +389,20 @@ const Of = struct {
             .size = .{ .width = box.width, .height = box.height },
         };
         const from = of.view();
-        const window = send(Id, from, "window", .{});
-        // Nobody sees a window without one, and then it is as if it was the screen.
-        if (window == null) return inside;
-        const nobody: Id = null;
-        const in_window = send(objc.Rect, from, "convertRect:toView:", .{ inside, nobody });
-        return send(objc.Rect, window, "convertRectToScreen:", .{in_window});
+        // Nobody sees a view without a window, and then it is as if it was the screen.
+        if (send(Id, from, "window", .{}) == null) return inside;
+        return send(objc.Rect, from, "gpuziOnScreen:inPopup:", .{ inside, of.popup() });
+    }
+
+    fn in_window(of: *const Of, on_screens: objc.Point) objc.Point {
+        const from = of.view();
+        if (send(Id, from, "window", .{}) == null) return on_screens;
+        return send(objc.Point, from, "gpuziInWindow:ofPopup:", .{ on_screens, of.popup() });
+    }
+
+    /// What floats has the popup with its number, if there are any. None is -1.
+    fn popup(of: *const Of) isize {
+        return of.seen.reading.float_of(of.thing) orelse -1;
     }
 };
 
@@ -371,30 +438,6 @@ fn selection_of(written: *const core.Written) ?[2]u32 {
 /// Names of the system never change, so they are written here and not linked.
 fn name_of(comptime name: [:0]const u8) Id {
     return objc.string(name);
-}
-
-/// Until the pool of the moment ends. A byte that is no letter becomes the sign for that.
-fn text_of(bytes: []const u8) Id {
-    var room: [4 * text_max]u8 = undefined;
-    const encoding_utf8: usize = 4;
-    const is_good = std.unicode.utf8ValidateSlice(bytes);
-    const good = if (is_good) bytes else clean(&room, bytes);
-    const text = send(Id, objc.class("NSString"), "alloc", .{});
-    const made = send(Id, text, "initWithBytes:length:encoding:", .{
-        good.ptr, good.len, encoding_utf8,
-    });
-    return send(Id, made, "autorelease", .{});
-}
-
-fn clean(room: []u8, bytes: []const u8) []const u8 {
-    var letters: stdx.Letters = .{ .bytes = bytes };
-    var size: usize = 0;
-    while (letters.next()) |letter| {
-        if (letter.bytes.len > room.len - size) break;
-        @memcpy(room[size..][0..letter.bytes.len], letter.bytes);
-        size += letter.bytes.len;
-    }
-    return room[0..size];
 }
 
 /// Null for an empty one, which says nothing.
@@ -571,13 +614,13 @@ fn is_allowed(object: Id, _: Selector, asked: Selector) callconv(.c) objc.Bool {
 
 fn says_role(object: Id, _: Selector) callconv(.c) Id {
     const of = VoiceOver.of(object) orelse return name_of("AXUnknown");
-    return objc.string(kind_of(of.access().role, of.seen.reading.is_private(of.thing)).role);
+    return text_of(kind_of(of.access().role, of.seen.reading.is_private(of.thing)).role);
 }
 
 fn says_subrole(object: Id, _: Selector) callconv(.c) Id {
     const of = VoiceOver.of(object) orelse return null;
     const kind = kind_of(of.access().role, of.seen.reading.is_private(of.thing));
-    return if (kind.subrole.len > 0) objc.string(kind.subrole) else null;
+    return if (kind.subrole.len > 0) text_of(kind.subrole) else null;
 }
 
 /// What only is a text says it as its value.
@@ -847,29 +890,25 @@ fn string_for_range(object: Id, _: Selector, range: Range) callconv(.c) Id {
 
 /// The rows of a field, from the first one.
 const Rows = struct {
-    reading: *const core.Reading,
-    thing: core.Thing,
+    seen: core.Reading.RowRanges,
     size: u32,
-    at: u32 = 0,
+    /// What is past the rows that are seen, in a text that is cut, is in the last one.
+    last: field_text.Range = .{ .start = 0, .end = 0 },
     is_over: bool = false,
 
     fn next(lines: *Rows) ?field_text.Range {
         if (lines.is_over) return null;
         // An empty field shows a hint, and that is not written in it.
-        const row: field_text.Range = if (lines.size == 0) .{ .start = 0, .end = 0 } else found: {
-            const seen = lines.reading.row_at(lines.thing, lines.at);
-            break :found .{ .start = seen.start, .end = seen.end };
-        };
-        lines.is_over = row.end <= lines.at or row.end >= lines.size;
-        lines.at = row.end;
-        return .{ .start = row.start, .end = @min(row.end, lines.size) };
+        const row = if (lines.size == 0) null else lines.seen.next();
+        lines.is_over = if (row) |some| some.end >= lines.size else true;
+        if (row) |some| lines.last = .{ .start = some.start, .end = @min(some.end, lines.size) };
+        return lines.last;
     }
 };
 
 fn rows_of(of: *const Of, written: *const core.Written) Rows {
     return .{
-        .reading = &of.seen.reading,
-        .thing = of.thing,
+        .seen = of.seen.reading.rows(of.thing),
         .size = @intCast(written.bytes.len),
     };
 }
@@ -914,16 +953,10 @@ fn range_for_index(object: Id, _: Selector, index: isize) callconv(.c) Range {
     return letter_at(bytes, @intCast(byte_at_unit(bytes, @intCast(@max(0, index)))));
 }
 
-fn range_at(object: Id, _: Selector, on_screen: objc.Point) callconv(.c) Range {
+fn range_at(object: Id, _: Selector, place: objc.Point) callconv(.c) Range {
     const of = VoiceOver.of(object) orelse return no_range;
     const written = of.written() orelse return no_range;
-    const nobody: Id = null;
-    const window = send(Id, of.view(), "window", .{});
-    var point = on_screen;
-    if (window != null) {
-        point = send(objc.Point, window, "convertPointFromScreen:", .{point});
-        point = send(objc.Point, of.view(), "convertPoint:fromView:", .{ point, nobody });
-    }
+    const point = of.in_window(place);
     const reading = &of.seen.reading;
     const offset = reading.offset_at(of.thing, @floatCast(point.x), @floatCast(point.y));
     return letter_at(written.bytes, @min(offset, @as(u32, @intCast(written.bytes.len))));

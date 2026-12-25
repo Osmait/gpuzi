@@ -4,7 +4,10 @@ const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
 const stdx = @import("stdx");
+const files = @import("test_fonts");
 const Case = @import("reading_test.zig").Case;
+const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+const Ui = @import("ui.zig").Ui;
 const key = @import("field_test.zig").key;
 const Seen = @import("atspi/answers.zig").Seen;
 const VoiceOver = @import("voice_over.zig").VoiceOver;
@@ -20,12 +23,16 @@ const Range = extern struct { location: u64, length: u64 };
 /// The window and the queue in one.
 const Desk = struct {
     case: Case,
-    over: VoiceOver = .{},
+    over: VoiceOver,
     asked: ?platform.Asked = null,
     view: Id,
 
     fn init(desk: *Desk) !void {
-        desk.* = .{ .case = try .init(), .view = objc.new("NSObject") };
+        desk.* = .{
+            .case = try .init(),
+            .over = try .init(std.testing.allocator, .{ .windows = 1, .nodes = 128 }),
+            .view = objc.new("NSObject"),
+        };
         try desk.case.run(&.{});
         desk.over.start(.{
             .context = desk,
@@ -36,7 +43,7 @@ const Desk = struct {
     }
 
     fn deinit(desk: *Desk) void {
-        desk.over.deinit();
+        desk.over.deinit(std.testing.allocator);
         objc.release(desk.view);
         desk.case.deinit();
     }
@@ -71,6 +78,17 @@ const Desk = struct {
             if (std.mem.eql(u8, text_in(object, "accessibilityLabel"), name)) return object;
         }
         std.debug.print("voice over: no {s} \"{s}\"\n", .{ role, name });
+        return error.NotFound;
+    }
+
+    /// Where a control of the window is in it.
+    fn place_of(desk: *Desk, name: []const u8) !@import("scene").Rect {
+        const reading = &(see(desk, .main) orelse return error.NotSeen).reading;
+        var children = reading.children(reading.window());
+        var room: [64]u8 = undefined;
+        while (children.next()) |child| {
+            if (std.mem.eql(u8, reading.name(child, &room), name)) return reading.bounds(child);
+        }
         return error.NotFound;
     }
 
@@ -224,7 +242,7 @@ test "voice over: it is told what changes where the person is, once somebody ask
     try desk.case.run(&.{key("tab")});
     over.tell(.main);
     try expect_equal(0, over.told.focus);
-    try expect_equal(0, over.count);
+    try expect_equal(0, over.objects.count_all());
     const copies = try desk.find("AXCheckBox", "Copies");
     over.tell(.main);
     over.tell(.main);
@@ -243,12 +261,329 @@ test "voice over: an object whose thing is gone answers nothing" {
     try desk.init();
     const copies = objc.retain(try desk.find("AXCheckBox", "Copies"));
     defer objc.release(copies);
-    const count = desk.over.count;
+    const count = desk.over.objects.count_all();
     // Every object that can be is asked for again and again, and there are no more of them.
     for (0..50) |_| _ = desk.inside();
-    try expect_equal(count, desk.over.count);
+    try expect_equal(count, desk.over.objects.count_all());
     desk.deinit();
     try expect_text("AXUnknown", text_in(copies, "accessibilityRole"));
     try expect(!says(copies, "accessibilityPerformPress"));
     try expect_equal(null, send(Id, copies, "accessibilityParent", .{}));
+}
+
+/// Rows of short texts, each of them a thing of its own.
+const Cells = struct {
+    state: struct {} = .{},
+
+    const rows = 60;
+    const columns = 25;
+    const text: core.Text = .{ .bytes = "x", .style = .{ .size = 10, .line_height = 1 } };
+
+    pub fn describe(_: *const Cells, _: *const core.Context(Cells), builder: *core.Builder) !void {
+        try builder.open(.{ .style = .{ .direction = .column } });
+        for (0..rows) |_| {
+            try builder.open(.{ .style = .{ .direction = .row } });
+            for (0..columns) |_| {
+                try builder.leaf(.{ .text = text });
+            }
+            builder.close();
+        }
+        builder.close();
+    }
+};
+
+/// Windows with one of these pages in each.
+fn Shown(comptime Page: type, comptime windows: u8) type {
+    return struct {
+        const Self = @This();
+
+        ui: Ui,
+        app: HeadlessApp,
+        letters: core.PlainText = .{},
+        over: VoiceOver,
+        view: Id,
+
+        const nodes = 2_048;
+
+        fn init(shown: *Self, page: Page) !void {
+            const allocator = std.testing.allocator;
+            shown.* = .{
+                .ui = undefined,
+                .app = undefined,
+                .over = try .init(allocator, .{ .windows = windows, .nodes = nodes }),
+                .view = objc.new("NSObject"),
+            };
+            errdefer objc.release(shown.view);
+            errdefer shown.over.deinit(allocator);
+            const ui = &shown.ui;
+            ui.* = try .init(allocator, .{
+                .entities = &.{.of(Page, windows)},
+                .limits = .{ .nodes = nodes, .text_size = 4_096, .glyphs = 32_768, .keys = 4 },
+                .fonts = .{ .families = &.{.{ .name = "sans", .bytes = files.latin }} },
+                .windows = windows,
+            });
+            errdefer ui.deinit(allocator);
+            const size: platform.Size = .{ .width = 400, .height = 700 };
+            const app = &shown.app;
+            app.* = try .init(allocator, .{ .size = size, .other_size = size, .windows = windows });
+            errdefer app.deinit(allocator);
+            for (0..windows) |window| {
+                ui.frame_of(.of(window)).text_maker = shown.letters.maker();
+                ui.show_in(.of(window), try ui.store.create(Page, page));
+            }
+            try app.run(ui.view(), &.{ .{ .time_ns = 1 }, .{ .time_ns = 2 } });
+            shown.over.start(.{ .context = shown, .see = &see, .desktop = shown, .ask = &ask });
+        }
+
+        fn deinit(shown: *Self) void {
+            const allocator = std.testing.allocator;
+            shown.over.deinit(allocator);
+            objc.release(shown.view);
+            shown.app.deinit(allocator);
+            shown.ui.deinit(allocator);
+        }
+
+        fn inside(shown: *Self, window: stdx.WindowIndex) Id {
+            const hearing = shown.over.hearing();
+            return hearing.children(hearing.context, window, shown.view);
+        }
+
+        fn see(context: *anyopaque, window: stdx.WindowIndex) ?Seen {
+            const shown: *Self = @ptrCast(@alignCast(context));
+            if (window.index() >= windows) return null;
+            return .{ .reading = shown.ui.read(window) orelse return null, .title = "Page" };
+        }
+
+        fn ask(_: *anyopaque, _: platform.Asked) void {}
+    };
+}
+
+test "voice over: every child of a window with a lot in it says something" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const windows = 2;
+    var shown: Shown(Cells, windows) = undefined;
+    try shown.init(.{});
+    defer shown.deinit();
+    var lists: [windows]Id = undefined;
+    for (&lists, 0..) |*list, window| {
+        list.* = shown.inside(.of(window));
+        try expect_equal(Cells.rows * Cells.columns, send(usize, list.*, "count", .{}));
+    }
+    // Also those of the first window, after the second one was asked.
+    for (lists, 0..) |list, window| {
+        const again = shown.inside(.of(window));
+        for (0..send(usize, list, "count", .{})) |index| {
+            const child = send(Id, list, "objectAtIndex:", .{index});
+            try expect_text("x", text_in(child, "accessibilityValue"));
+            try expect_equal(child, send(Id, again, "objectAtIndex:", .{index}));
+        }
+    }
+}
+
+/// A field of 20 letters in each row.
+const Note = struct {
+    state: struct {} = .{},
+    data: struct { bytes: []const u8 },
+
+    /// The bytes are of the test.
+    pub fn deinit(note: *Note) void {
+        note.* = undefined;
+    }
+
+    pub fn describe(note: *const Note, _: *const core.Context(Note), builder: *core.Builder) !void {
+        const bytes = note.data.bytes;
+        const is_empty = bytes.len == 0;
+        try builder.open(.{ .style = .{ .align_items = .start } });
+        try builder.leaf(.{
+            .key = 1,
+            .style = .{ .width = .{ .points = 100 } },
+            .text = .{
+                .bytes = if (is_empty) "Write" else bytes,
+                .style = Cells.text.style,
+                .marks = &.{ .caret = .{
+                    .offset = @intCast(bytes.len),
+                    .color = .{ .red = 0, .green = 0, .blue = 0 },
+                } },
+            },
+        });
+        try builder.say(.{ .role = .text_area, .states = .{ .is_empty = is_empty } });
+        builder.close();
+    }
+};
+
+fn repeated(comptime words: []const u8, comptime times: usize) []const u8 {
+    var all: []const u8 = "";
+    for (0..times) |_| all = all ++ words;
+    return all;
+}
+
+/// The rows of a field as they were told when each one was looked for from the first.
+const RowsAsked = struct {
+    rows: [128]Row = undefined,
+    count: u32 = 0,
+
+    const Row = struct { start: u32, end: u32 };
+
+    fn init(reading: *const core.Reading, field: core.Thing, size: u32) RowsAsked {
+        var asked: RowsAsked = .{};
+        var at: u32 = 0;
+        while (true) {
+            const row = reading.row_at(field, at);
+            const is_empty = size == 0;
+            asked.rows[asked.count] = .{
+                .start = if (is_empty) 0 else row.start,
+                .end = if (is_empty) 0 else @min(row.end, size),
+            };
+            asked.count += 1;
+            if (is_empty or row.end <= at or row.end >= size) return asked;
+            at = row.end;
+        }
+    }
+
+    fn line_of(asked: *const RowsAsked, offset: u32) isize {
+        for (asked.rows[0..asked.count], 0..) |row, number| {
+            if (offset < row.end) return @intCast(number);
+        }
+        return asked.count - 1;
+    }
+};
+
+test "voice over: the rows of a field are gone through once, and are the ones of before" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    const paragraph = comptime repeated("some words of a note ", 48);
+    for ([_][]const u8{ "", "a", "ab\n", "a\n\nbc\n\n", paragraph, paragraph ++ "\n" }) |bytes| {
+        var shown: Shown(Note, 1) = undefined;
+        try shown.init(.{ .data = .{ .bytes = bytes } });
+        defer shown.deinit();
+        const field = send(Id, shown.inside(.main), "objectAtIndex:", .{@as(usize, 0)});
+        const reading = shown.ui.read(.main).?;
+        var children = reading.children(reading.window());
+        const size: u32 = @intCast(bytes.len);
+        const asked: RowsAsked = .init(&reading, children.next().?, size);
+        try expect(bytes.len < 900 or asked.count > 40);
+        const walked = &shown.ui.frame_of(.main).tree.texts.rows_walked;
+        for (0..size + 1) |offset| {
+            const before = walked.*;
+            const line = send(isize, field, "accessibilityLineForIndex:", .{offset});
+            try expect_equal(asked.line_of(@intCast(offset)), line);
+            try expect(walked.* - before <= asked.count);
+        }
+        const last = send(isize, field, "accessibilityInsertionPointLineNumber", .{});
+        try expect_equal(asked.line_of(size), last);
+        for (asked.rows[0..asked.count], 0..) |row, number| {
+            const before = walked.*;
+            const range = send(Range, field, "accessibilityRangeForLine:", .{number});
+            try expect_equal(Range{ .location = row.start, .length = row.end - row.start }, range);
+            try expect(walked.* - before <= asked.count);
+        }
+        const none: Range = .{ .location = 0, .length = 0 };
+        const after = send(Range, field, "accessibilityRangeForLine:", .{asked.count});
+        try expect_equal(none, after);
+    }
+}
+
+/// The window of the system for a `Desk`. It is never on the screen.
+const Window = struct {
+    queue: platform.EventQueue,
+    window: platform.Window,
+
+    fn init(own: *Window, desk: *Desk) !void {
+        const allocator = std.testing.allocator;
+        own.queue = try .init(allocator, platform.EventQueue.events_min);
+        errdefer own.queue.deinit(allocator);
+        own.window = .{
+            .application = send(Id, objc.class("NSApplication"), "sharedApplication", .{}),
+            .queue = &own.queue,
+            .input_method = .{ .queue = &own.queue },
+        };
+        const size: stdx.Size = .{ .width = 200, .height = 400 };
+        try own.window.open(.main, .{ .title = "test", .app_id = "test", .size = size });
+        own.window.hearing = desk.over.hearing();
+        objc.release(desk.view);
+        desk.view = objc.retain(own.window.surfaces[0].?.view);
+    }
+
+    fn deinit(own: *Window) void {
+        own.window.surfaces[0].?.deinit();
+        own.queue.deinit(std.testing.allocator);
+    }
+
+    /// As the loop does it after each frame. Returns the box of the only one.
+    fn show_popup(own: *Window, desk: *Desk) !platform.PopupBox {
+        const view = desk.case.ui.view();
+        var floats: [platform.popups_max]@import("loop.zig").Float = undefined;
+        try expect_equal(1, view.floats.?(view.context, .main, &floats));
+        try own.window.show_popups(.main, &.{floats[0].box});
+        return floats[0].box;
+    }
+};
+
+test "voice over: what is in a popup is found there, and is where the popup went" {
+    const pool: objc.Pool = .start();
+    defer pool.end();
+    var desk: Desk = undefined;
+    try desk.init();
+    defer desk.deinit();
+    try expect(says(try desk.find("AXPopUpButton", "Color"), "accessibilityPerformPress"));
+    try desk.do();
+    var own: Window = undefined;
+    try own.init(&desk);
+    defer own.deinit();
+    const surface = &own.window.surfaces[0].?;
+    const screens = send(Id, objc.class("NSScreen"), "screens", .{});
+    if (send(usize, screens, "count", .{}) == 0) return error.SkipZigTest;
+    const first = send(Id, screens, "firstObject", .{});
+    const free = send(objc.Rect, first, "visibleFrame", .{});
+    const high = free.origin.y + free.size.height;
+    // Where the list has its room, and so low that it would end below the screen.
+    for ([_]f64{ high, free.origin.y + 60 }, [_]bool{ false, true }) |top, is_moved| {
+        const corner: objc.Point = .{ .x = free.origin.x + 100, .y = top };
+        send(void, surface.object, "setFrameTopLeftPoint:", .{corner});
+        send(void, surface.view, "windowDidMove:", .{@as(Id, null)});
+        const box = try own.show_popup(&desk);
+        // The last one of its two options.
+        const reading = &(Desk.see(&desk, .main) orelse return error.NotSeen).reading;
+        const x = box.x + box.width / 2;
+        const thing = reading.thing_at(x, box.y + 0.75 * box.height).?;
+        const bounds = reading.bounds(thing);
+        const popup = surface.popups.slots[0].window;
+        const frame = send(objc.Rect, popup, "frame", .{});
+        const start = box.corner();
+        const seen: objc.Rect = .{
+            .origin = .{
+                .x = frame.origin.x + bounds.x - @as(f64, @floatFromInt(start[0])),
+                .y = frame.origin.y + frame.size.height - bounds.height -
+                    (bounds.y - @as(f64, @floatFromInt(start[1]))),
+            },
+            .size = .{ .width = bounds.width, .height = bounds.height },
+        };
+        const content = send(objc.Rect, surface.object, "contentRectForFrameRect:", .{
+            send(objc.Rect, surface.object, "frame", .{}),
+        });
+        const in_window = content.origin.y + content.size.height - bounds.y - bounds.height;
+        try expect_equal(is_moved, @abs(in_window - seen.origin.y) > 1);
+        const middle: objc.Point = .{
+            .x = seen.origin.x + seen.size.width / 2,
+            .y = seen.origin.y + seen.size.height / 2,
+        };
+        const found = send(Id, popup, "accessibilityHitTest:", .{middle});
+        try expect_text("Blue", text_in(found, "accessibilityLabel"));
+        const told = send(objc.Rect, found, "accessibilityFrame", .{});
+        try std.testing.expectApproxEqAbs(seen.origin.x, told.origin.x, 0.01);
+        try std.testing.expectApproxEqAbs(seen.origin.y, told.origin.y, 0.01);
+        try expect_equal(seen.size, told.size);
+        // And back, for who asks which letter is at a point.
+        const in_popup = "gpuziInWindow:ofPopup:";
+        const back = send(objc.Point, desk.view, in_popup, .{ middle, @as(isize, 0) });
+        try std.testing.expectApproxEqAbs(bounds.x + bounds.width / 2, back.x, 0.01);
+        try std.testing.expectApproxEqAbs(bounds.y + bounds.height / 2, back.y, 0.01);
+        // What does not float is of the window, also with a popup open.
+        const button = try desk.find("AXPopUpButton", "Color");
+        const place = send(objc.Rect, button, "accessibilityFrame", .{});
+        const right_there = try desk.place_of("Color");
+        const below = content.origin.y + content.size.height - right_there.y - right_there.height;
+        try std.testing.expectApproxEqAbs(below, place.origin.y, 0.01);
+    }
 }

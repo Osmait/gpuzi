@@ -18,6 +18,7 @@ const now_ns = @import("../clock.zig").now_ns;
 const WindowIndex = stdx.WindowIndex;
 const objc = stdx.objc;
 const send = objc.send;
+const text_of = objc.text_of;
 const assert = stdx.assert;
 
 extern const NSPasteboardTypeString: Id;
@@ -103,15 +104,6 @@ pub const MacClipboard = struct {
         if (!objc.is_yes(is_there)) return error.NotAvailable;
     }
 
-    /// With its size, because a zero may be in the middle.
-    fn text_of(bytes: []const u8) Id {
-        const text = send(Id, objc.class("NSString"), "alloc", .{});
-        const made = send(Id, text, "initWithBytes:length:encoding:", .{
-            bytes.ptr, bytes.len, encoding_utf8,
-        });
-        return send(Id, made, "autorelease", .{});
-    }
-
     fn read(context: *anyopaque, from: Selection, kind: Kind) bool {
         const clipboard: *MacClipboard = @ptrCast(@alignCast(context));
         // Its text is in the memory that this one would need.
@@ -167,7 +159,7 @@ pub fn pasteboard_of_test() Id {
     const name = std.fmt.bufPrintSentinel(&room, "dev.gpuzi.test.{d}.{d}", .{
         std.c.getpid(), count.made,
     }, 0) catch unreachable;
-    return send(Id, objc.class("NSPasteboard"), "pasteboardWithName:", .{objc.string(name)});
+    return send(Id, objc.class("NSPasteboard"), "pasteboardWithName:", .{text_of(name)});
 }
 
 /// Until the pool of the moment ends. Null for halves of letters, which are no UTF-8.

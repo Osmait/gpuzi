@@ -19,6 +19,7 @@ const pack = @import("../drop.zig").pack;
 const paths_of_list = @import("../drop.zig").paths_of_list;
 const WindowIndex = stdx.WindowIndex;
 const send = objc.send;
+const text_of = objc.text_of;
 const assert = stdx.assert;
 
 extern const NSPasteboardTypeString: Id;
@@ -190,12 +191,12 @@ pub const MacDrag = struct {
         const bytes = try pack(what, drag.memory.dragged);
         const items = send(Id, objc.class("NSMutableArray"), "array", .{});
         switch (what) {
-            .text => add_item(items, try text_of(bytes), null, from.at),
+            .text => add_item(items, text_of(bytes), null, from.at),
             .files => {
                 var links = std.mem.tokenizeSequence(u8, bytes, "\r\n");
                 while (links.next()) |link| {
                     const url = send(Id, objc.class("NSURL"), "URLWithString:", .{
-                        try text_of(link),
+                        text_of(link),
                     }) orelse return error.NotText;
                     add_item(items, url, icon_of(url), from.at);
                 }
@@ -280,15 +281,6 @@ fn array_of(objects: []const Id) Id {
     return send(Id, objc.class("NSArray"), "arrayWithObjects:count:", .{
         objects.ptr, objects.len,
     });
-}
-
-fn text_of(bytes: []const u8) error{OutOfMemory}!Id {
-    const encoding_utf8: usize = 4;
-    const text = send(Id, objc.class("NSString"), "alloc", .{});
-    const made = send(Id, text, "initWithBytes:length:encoding:", .{
-        bytes.ptr, bytes.len, encoding_utf8,
-    }) orelse return error.OutOfMemory;
-    return send(Id, made, "autorelease", .{});
 }
 
 test {

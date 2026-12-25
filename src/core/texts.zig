@@ -337,6 +337,8 @@ pub const Texts = struct {
     line: *[text.line_glyphs_max]text.Glyph,
     /// And its letters, while their places are looked at.
     letters: *text.LettersStorage,
+    /// How many rows were gone through to say where they are, for tests and measurements.
+    rows_walked: u64 = 0,
 
     pub fn init(allocator: std.mem.Allocator, limits: Limits) std.mem.Allocator.Error!Texts {
         // Otherwise the last block would have room that nobody counts.
@@ -604,12 +606,13 @@ pub const Texts = struct {
     pub const Range = struct { start: u32, end: u32 };
 
     /// The row that a letter is in, in bytes, with the break or the spaces that end it.
-    pub fn row_at(texts: *const Texts, slot: u32, box: scene.Rect, offset: u32) Range {
+    pub fn row_at(texts: *Texts, slot: u32, box: scene.Rect, offset: u32) Range {
         const size = texts.entries[slot].fingerprint.size;
         var found: Range = .{ .start = 0, .end = 0 };
         var rows = texts.rows_of(slot, box);
         rows.pass_before(offset);
         while (rows.next()) |row| {
+            texts.rows_walked += 1;
             found = .{ .start = row.line.offset, .end = rows.lines.offset };
             if (offset < found.end) return found;
             // Below a break at the very end is a row with nothing yet.
@@ -618,6 +621,23 @@ pub const Texts = struct {
             }
         }
         return found;
+    }
+
+    /// The rows from the first one, for who wants several of them: `row_at` goes through those
+    /// before it each time. The empty one below a break at the very end is not here.
+    pub const RowRanges = struct {
+        texts: *Texts,
+        rows: Rows,
+
+        pub fn next(ranges: *RowRanges) ?Range {
+            const row = ranges.rows.next() orelse return null;
+            ranges.texts.rows_walked += 1;
+            return .{ .start = row.line.offset, .end = ranges.rows.lines.offset };
+        }
+    };
+
+    pub fn row_ranges(texts: *Texts, slot: u32, box: scene.Rect) RowRanges {
+        return .{ .texts = texts, .rows = texts.rows_of(slot, box) };
     }
 
     fn rows_of(texts: *const Texts, slot: u32, box: scene.Rect) Rows {
