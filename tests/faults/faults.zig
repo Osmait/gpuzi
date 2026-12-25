@@ -2108,6 +2108,20 @@ test "faults: a window is blurred while it is open, and takes the screen that it
         fake_wayland.say_whole_screen(500, 400);
         window.control(.main, .{ .display = 0 });
         try std.testing.expectEqual(.chosen, compositor.whole_screen);
+        // Another window says it when it opens.
+        for ([_]?u8{ null, 0 }) |display| {
+            compositor.configures = true;
+            try window.open(last_window, .{
+                .title = "notes",
+                .app_id = "dev.gpuzi.slides",
+                .size = .{ .width = 90, .height = 90 },
+                .display = display,
+            });
+            window.control(last_window, .{ .full_screen = true });
+            const wanted: @TypeOf(compositor.whole_screen) = if (display == null) .any else .chosen;
+            try std.testing.expectEqual(wanted, compositor.whole_screen);
+            window.close_window(last_window);
+        }
     }
     try expect_clean();
 }

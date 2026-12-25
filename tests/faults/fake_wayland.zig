@@ -452,6 +452,12 @@ fn configure(surface: *Proxy) void {
         send(toplevel, 0, &.{ width, width, states });
     }
     send(surface, 0, &.{.{ .number = 7 }});
+    // The other windows choose their size. A popup is told where it is in another way.
+    for (compositor.proxies[0..compositor.used]) |*other| {
+        if (other == surface or !other.alive or other.dispatcher == null) continue;
+        if (!std.mem.eql(u8, other.name, "xdg_surface") or other.surface.?.is_of_popup) continue;
+        send(other, 0, &.{.{ .number = 7 }});
+    }
 }
 
 export fn wl_display_connect(_: ?[*:0]const u8) ?*Proxy {

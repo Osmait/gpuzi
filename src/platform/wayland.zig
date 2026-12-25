@@ -168,6 +168,7 @@ pub const WaylandWindow = struct {
             .takes_input = options.takes_input,
             .layer = options.layer,
             .backdrop = options.backdrop,
+            .display = options.display,
         });
         if (options.dialog) window.make_dialog(which, options.size);
         try window.wait_configured(which);
