@@ -209,7 +209,6 @@ Sizes: *small* is one file and its test, *medium* is a few files, *large* is a s
 
 | What | Today | What it would take | Size |
 | --- | --- | --- | --- |
-| An app to give to others | The bundle is only for the Mac that made it | FreeType and HarfBuzz inside of it, the account of a developer, and the approval of Apple | Medium |
 | VoiceOver | Its objects answer, as the tests on a Mac ask them (ADR 0114). Nobody has heard an app with it yet | A person who uses the example `heard` and the gallery with VoiceOver | Small |
 | System fonts | "sans" is Helvetica Neue. San Francisco is not used, and Chinese gets another font, because PingFang has only outlines that FreeType cannot read (`hvgl`) | To draw those two, the letters have to come from CoreText instead of FreeType, for these fonts only | Medium |
 

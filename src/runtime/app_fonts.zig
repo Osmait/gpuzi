@@ -3,6 +3,7 @@
 const std = @import("std");
 const core = @import("core");
 const platform = @import("platform");
+const scene = @import("scene");
 const stdx = @import("stdx");
 const text = @import("text");
 const assert = stdx.assert;
@@ -31,6 +32,24 @@ pub const Options = struct {
     source: ?text.FontSource = null,
     limits: text.ComposerLimits = .{},
 };
+
+pub const png_reader: text.PngReader = .{ .measure = &measure_png, .read = &read_png };
+
+fn measure_png(file: []const u8) ?text.PngReader.Measured {
+    const header = scene.png.read_header(file) catch return null;
+    return .{
+        .width = header.width,
+        .height = header.height,
+        .room_size = scene.png.room_size(header, file.len),
+    };
+}
+
+fn read_png(file: []const u8, room: []u8, pixels: []u8) bool {
+    // One that is damaged is only missing, as with the reader of FreeType.
+    _ = scene.png.decode(file, room, pixels) catch return false;
+    scene.png.premultiply(pixels);
+    return true;
+}
 
 pub const AppFonts = struct {
     composer: text.Composer,
@@ -84,6 +103,7 @@ pub const AppFonts = struct {
             .families = @intCast(count),
             .limits = options.limits,
         });
+        fonts.composer.fonts.png = png_reader;
     }
 
     fn init_finder(

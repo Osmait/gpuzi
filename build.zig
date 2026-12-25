@@ -6,7 +6,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const manifest = @import("build.zig.zon");
 const registry = @import("tools/registry.zig");
-const windows = @import("tools/windows.zig");
+const text_libraries = @import("tools/text_libraries.zig");
 
 const Scanner = @import("wayland").Scanner;
 
@@ -28,7 +28,14 @@ comptime {
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const gpuzi = create_public_module(b, target, optimize);
+    // An app writes it as `b.dependency("gpuzi", .{ .own_libraries = true })`.
+    const own_help = "On a Mac, compile FreeType and HarfBuzz into the app, for Macs without them";
+    const has_own_text = b.option(bool, "own_libraries", own_help) orelse false;
+    const gpuzi = create_public_module(b, .{
+        .target = target,
+        .optimize = optimize,
+        .has_own_text = has_own_text,
+    });
     // What follows is for whoever works on gpuzi. An app that depends on it can use none of that,
     // and would wait for it each time that one of its options changes.
     if (b.dep_prefix.len > 0) return;
@@ -43,6 +50,7 @@ pub fn build(b: *std.Build) void {
         .module = b.option([]const u8, "module", help),
         .fault = b.option([]const u8, "fault", "With `zig build faults`, only the ones named so"),
         .examples = examples,
+        .has_own_text = has_own_text,
     };
     harness.add_format();
     harness.add_tidy();
@@ -56,18 +64,7 @@ pub fn build(b: *std.Build) void {
     harness.add_simulation();
     harness.add_faults();
     harness.add_golden();
-    if (is_macos(target)) harness.add_window_check();
-    if (is_macos(target)) harness.add_text_check();
-    if (is_macos(target)) {
-        const popup = b.path("tests/macos/popup_check.zig");
-        harness.add_mac_check("popup", popup, "a menu that leaves its window");
-        const dialog = b.path("tests/macos/dialog_check.zig");
-        harness.add_mac_check("dialog", dialog, "two dialogs that close by themselves");
-        const title_bar = b.path("tests/macos/title_bar_check.zig");
-        harness.add_mac_check("title-bar", title_bar, "a title bar of the app");
-        const tray = b.path("tests/macos/tray_check.zig");
-        harness.add_mac_check("tray", tray, "an icon in the bar and a shortcut of any app");
-    }
+    if (is_macos(target)) harness.add_mac_checks();
     harness.add_images();
     harness.add_animation();
     harness.add_text_area();
@@ -107,6 +104,39 @@ pub const Bundle = struct {
     /// The links that it opens, only with what goes before the `:`.
     links: []const []const u8 = &.{},
     files: []const FileKind = &.{},
+    /// Also a `.deb`, when the program is for Linux.
+    deb: ?Deb = null,
+    /// Also an AppImage, when the program is for Linux.
+    app_image: ?AppImage = null,
+    /// So that it opens in any Mac, when the program is for one. Without it, only in this one.
+    mac_signature: ?MacSignature = null,
+
+    /// What a package of Debian and Ubuntu says besides.
+    pub const Deb = struct {
+        /// Who keeps it, as `NAME <MAIL>`. Everybody who gets the package can read it.
+        maintainer: []const u8,
+        /// Other packages that the app needs, besides those of gpuzi.
+        depends: []const []const u8 = &.{},
+    };
+
+    /// One file that opens without being installed.
+    pub const AppImage = struct {
+        /// What the file starts with, of the project AppImage and for the same processor:
+        /// `runtime-x86_64` or `runtime-aarch64` of github.com/AppImage/type2-runtime.
+        runtime: LazyPath,
+    };
+
+    /// It needs an account of a developer of Apple. Its certificate and its password stay in the
+    /// keychain, where the tools of Apple look for them by these names.
+    pub const MacSignature = struct {
+        /// The name of the certificate, or how it starts when there is only one so.
+        identity: []const u8 = "Developer ID Application",
+        /// What the app asks to be allowed, such as the microphone.
+        entitlements: ?LazyPath = null,
+        /// Who `xcrun notarytool store-credentials NAME` kept. With it the app is sent to Apple,
+        /// which looks at it, and without it a Mac says that nobody did.
+        notary_profile: ?[]const u8 = null,
+    };
 
     /// Files that it can open.
     pub const FileKind = struct {
@@ -120,9 +150,9 @@ pub const Bundle = struct {
 };
 
 /// Called from the `build.zig` of an app, with the dependency of gpuzi. `step` then makes in
-/// `zig-out` what a person installs: on a Mac `NAME.app`, signed only for this Mac, and for Linux
-/// the folder `NAME-VERSION`, with what goes in `~/.local` or `/usr`, and its `.tar.gz`. `NAME` is
-/// the one of the program.
+/// `zig-out` what a person installs: on a Mac `NAME.app`, and for Linux the folder `NAME-VERSION`,
+/// with what goes in `~/.local` or `/usr`, and its `.tar.gz`. `NAME` is the one of the program. The
+/// rest of what `Bundle` asks for goes beside them.
 pub fn add_bundle(
     b: *std.Build,
     gpuzi: *std.Build.Dependency,
@@ -170,11 +200,58 @@ pub fn add_bundle(
         .install_dir = .prefix,
         .install_subdir = name,
     }).step);
-    if (system == .linux) {
-        const file_name = b.fmt("{s}.tar.gz", .{name});
-        const archive = run.addPrefixedOutputFileArg("archive=", file_name);
-        step.dependOn(&b.addInstallFile(archive, file_name).step);
+    if (system == .linux) return add_linux_files(b, step, run, bundle);
+    const oldest = bundle.program.rootModuleTarget().os.version_range.semver.min;
+    run.addArg(b.fmt("system={d}.{d}", .{ oldest.major, oldest.minor }));
+    const signature = bundle.mac_signature orelse return;
+    run.addArg(b.fmt("identity={s}", .{signature.identity}));
+    if (signature.entitlements) |file| run.addPrefixedFileArg("entitlements=", file);
+    if (signature.notary_profile) |profile| run.addArg(b.fmt("profile={s}", .{profile}));
+    add_bundle_file(b, step, run, "zip=", b.fmt("{s}-{s}.zip", .{
+        bundle.program.name,
+        bundle.version,
+    }));
+}
+
+fn add_linux_files(b: *std.Build, step: *Step, run: *Step.Run, bundle: Bundle) void {
+    const target = bundle.program.rootModuleTarget();
+    const processor = @tagName(target.cpu.arch);
+    const name = bundle.program.name;
+    const version = bundle.version;
+    add_bundle_file(b, step, run, "archive=", b.fmt("{s}-{s}.tar.gz", .{ name, version }));
+    if (bundle.deb) |deb| {
+        run.addArg(b.fmt("maintainer={s}", .{deb.maintainer}));
+        run.addArg(b.fmt("processor={s}", .{processor}));
+        if (target.isGnuLibC()) {
+            const libc = target.os.version_range.linux.glibc;
+            run.addArg(b.fmt("libc={d}.{d}", .{ libc.major, libc.minor }));
+        }
+        for (deb.depends) |package| run.addArg(b.fmt("depend={s}", .{package}));
+        const debian = switch (target.cpu.arch) {
+            .x86_64 => "amd64",
+            .aarch64 => "arm64",
+            else => processor,
+        };
+        const file_name = b.fmt("{s}_{s}_{s}.deb", .{ name, version, debian });
+        add_bundle_file(b, step, run, "deb=", file_name);
     }
+    if (bundle.app_image) |image| {
+        run.addPrefixedFileArg("runtime=", image.runtime);
+        const file_name = b.fmt("{s}-{s}-{s}.AppImage", .{ name, version, processor });
+        add_bundle_file(b, step, run, "app_image=", file_name);
+    }
+}
+
+/// One more file that `bundle` writes where `key` says.
+fn add_bundle_file(
+    b: *std.Build,
+    step: *Step,
+    run: *Step.Run,
+    key: []const u8,
+    name: []const u8,
+) void {
+    const file = run.addPrefixedOutputFileArg(key, name);
+    step.dependOn(&b.addInstallFile(file, name).step);
 }
 
 const Example = struct { name: []const u8, root: []const u8, help: []const u8 };
@@ -564,18 +641,14 @@ fn create_mac_app_tool(
     });
 }
 
-fn create_public_module(
-    b: *std.Build,
-    target: std.Build.ResolvedTarget,
-    optimize: Optimize,
-) *Module {
+fn create_public_module(b: *std.Build, layer_options: LayerOptions) *Module {
     const options = b.addOptions();
     options.addOption([]const u8, "version", manifest.version);
     const module = b.addModule("gpuzi", .{
         .root_source_file = b.path("src/gpuzi.zig"),
-        .target = target,
-        .optimize = optimize,
-        .imports = create_all_layers(b, .{ .target = target, .optimize = optimize }),
+        .target = layer_options.target,
+        .optimize = layer_options.optimize,
+        .imports = create_all_layers(b, layer_options),
     });
     module.addImport("options", options.createModule());
     return module;
@@ -597,6 +670,8 @@ const LayerOptions = struct {
     with_tests: bool = false,
     /// Not when it is only compiled, for a system whose libraries are not on this computer.
     is_linked: bool = true,
+    /// FreeType and HarfBuzz are compiled too, instead of asking the system for them.
+    has_own_text: bool = false,
 };
 
 /// The modules of every layer that exists, each one seeing only what the table allows.
@@ -629,7 +704,7 @@ fn create_all_layers(b: *std.Build, options: LayerOptions) []const Module.Import
         if (std.mem.eql(u8, layer.name, "text") and options.with_tests) {
             module.addImport("test_fonts", test_fonts);
         }
-        if (options.is_linked) add_libraries(b, module, layer.name, target);
+        if (options.is_linked) add_libraries(b, module, layer.name, options);
         if (std.mem.eql(u8, layer.name, "text") and !options.is_linked) {
             // The same functions as here. Only their code would be of the other system.
             const headers = text_headers(b, b.graph.host);
@@ -652,14 +727,15 @@ fn add_libraries(
     b: *std.Build,
     module: *Module,
     layer: []const u8,
-    target: std.Build.ResolvedTarget,
+    options: LayerOptions,
 ) void {
+    const target = options.target;
     if (std.mem.eql(u8, layer, "stdx") and is_macos(target)) {
-        add_frameworks(module, &.{"Foundation"});
+        add_frameworks(b, module, target, &.{"Foundation"});
     }
     if (std.mem.eql(u8, layer, "gpu")) add_gpu_imports(b, module, target);
     if (std.mem.eql(u8, layer, "platform")) add_platform_imports(b, module, target);
-    if (std.mem.eql(u8, layer, "text")) add_text_imports(b, module, target);
+    if (std.mem.eql(u8, layer, "text")) add_text_imports(b, module, options);
     // On Windows it is looked for while the app runs.
     const has_system_vulkan = !is_macos(target) and !is_windows(target);
     if (std.mem.eql(u8, layer, "gpu") and has_system_vulkan) {
@@ -679,8 +755,21 @@ fn is_windows(target: std.Build.ResolvedTarget) bool {
 
 /// All that a Mac needs is part of it, so nothing is looked for. Foundation brings the runtime of
 /// Objective-C with it.
-fn add_frameworks(module: *Module, names: []const []const u8) void {
+fn add_frameworks(
+    b: *std.Build,
+    module: *Module,
+    target: std.Build.ResolvedTarget,
+    names: []const []const u8,
+) void {
     module.link_libc = true;
+    // Zig only looks for them when the program is for this same version of the system.
+    if (!target.query.isNativeOs() and is_macos(b.graph.host)) {
+        const kit = std.zig.system.darwin.getSdk(b.graph.arena, b.graph.io, &target.result) orelse
+            std.process.fatal("the tools of Apple are not here: xcode-select --install", .{});
+        const folder = b.pathJoin(&.{ kit, "System/Library/Frameworks" });
+        module.addSystemFrameworkPath(.{ .cwd_relative = folder });
+        module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ kit, "usr/lib" }) });
+    }
     for (names) |name| module.linkFramework(name, .{});
 }
 
@@ -694,7 +783,7 @@ fn add_platform_imports(
         const names = [_][]const u8{
             "AppKit", "Carbon", "CoreText", "QuartzCore", "Security", "UserNotifications",
         };
-        return add_frameworks(module, &names);
+        return add_frameworks(b, module, target, &names);
     }
     // What is asked of Windows says by itself where it is.
     if (is_windows(target)) {
@@ -765,9 +854,11 @@ fn add_wayland_imports(
 }
 
 /// The libraries of ADR 0015, as Zig reads them in their own headers.
-fn add_text_imports(b: *std.Build, module: *Module, target: std.Build.ResolvedTarget) void {
-    if (is_windows(target)) {
-        const own = windows.text_libraries(b, target) orelse return;
+fn add_text_imports(b: *std.Build, module: *Module, options: LayerOptions) void {
+    const target = options.target;
+    // On Linux Fontconfig brings FreeType with it, and an app cannot have two.
+    if (is_windows(target) or (options.has_own_text and is_macos(target))) {
+        const own = text_libraries.create(b, target) orelse return;
         module.linkLibrary(own.library);
         const headers = b.addTranslateC(.{
             .root_source_file = b.path("src/text/libraries.h"),
@@ -779,15 +870,15 @@ fn add_text_imports(b: *std.Build, module: *Module, target: std.Build.ResolvedTa
         module.link_libc = true;
         return;
     }
-    for (text_libraries) |name| module.linkSystemLibrary(name, .{});
+    for (text_names) |name| module.linkSystemLibrary(name, .{});
     module.addImport("libraries", text_headers(b, target).createModule());
     module.link_libc = true;
 }
 
-const text_libraries = [_][]const u8{ "harfbuzz", "freetype2" };
+const text_names = [_][]const u8{ "harfbuzz", "freetype2" };
 
 fn text_headers(b: *std.Build, target: std.Build.ResolvedTarget) *Step.TranslateC {
-    return translate_headers(b, target, "src/text/libraries.h", &text_libraries);
+    return translate_headers(b, target, "src/text/libraries.h", &text_names);
 }
 
 /// The same module that the tests of the layers read, because a file may be only in one.
@@ -836,7 +927,8 @@ fn run_here(b: *std.Build, program: *std.Build.Step.Compile) *std.Build.Step.Run
 fn add_gpu_imports(b: *std.Build, module: *Module, target: std.Build.ResolvedTarget) void {
     // The shader for Metal is a source that the system compiles when the app starts.
     if (is_macos(target)) {
-        return add_frameworks(module, &.{ "CoreGraphics", "CoreVideo", "Metal", "QuartzCore" });
+        const names = [_][]const u8{ "CoreGraphics", "CoreVideo", "Metal", "QuartzCore" };
+        return add_frameworks(b, module, target, &names);
     }
     module.addImport("vulkan", vulkan_bindings(b));
     for ([_][]const u8{ "primitive.vert", "primitive.frag", "primitive_stripes.frag" }) |name| {
@@ -938,6 +1030,8 @@ const Harness = struct {
     fault: ?[]const u8,
     /// Every example, compiled, and every tool to measure. ci depends on it.
     examples: *std.Build.Step,
+    /// The tests of a Mac also run with what an app takes to other ones.
+    has_own_text: bool,
 
     fn record(harness: *Harness, ledger: LazyPath) void {
         harness.checks.append(harness.b.graph.arena, ledger) catch @panic("OOM");
@@ -985,6 +1079,7 @@ const Harness = struct {
             .optimize = optimize,
             .replacement = replacement,
             .with_tests = true,
+            .has_own_text = harness.has_own_text,
         });
     }
 
@@ -1134,6 +1229,21 @@ const Harness = struct {
             step.dependOn(&program.step);
         }
         harness.record_step(step, "mac_code");
+    }
+
+    /// The ones that open windows, so they need a Mac with somebody in it.
+    fn add_mac_checks(harness: *Harness) void {
+        const b = harness.b;
+        harness.add_window_check();
+        harness.add_text_check();
+        const popup = b.path("tests/macos/popup_check.zig");
+        harness.add_mac_check("popup", popup, "a menu that leaves its window");
+        const dialog = b.path("tests/macos/dialog_check.zig");
+        harness.add_mac_check("dialog", dialog, "two dialogs that close by themselves");
+        const title_bar = b.path("tests/macos/title_bar_check.zig");
+        harness.add_mac_check("title-bar", title_bar, "a title bar of the app");
+        const tray = b.path("tests/macos/tray_check.zig");
+        harness.add_mac_check("tray", tray, "an icon in the bar and a shortcut of any app");
     }
 
     /// The tests of the layers for Windows. With `-fwine` they run on Linux too.

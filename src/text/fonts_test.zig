@@ -386,8 +386,9 @@ test "fonts: a space has no picture, and an emoji has its own colors at any size
     const smile = case.shape(case.emoji, "Zsye", "😀").glyph(0).index;
     for ([_]u32{ 8, 16, 48, 200 }) |size| {
         const drawn = case.fonts.draw(case.emoji, .{ .glyph = smile, .size_64 = size * 64 });
-        // Without libpng there (ADR 0141), so it is missing and nothing else happens.
-        if (!fonts_zig.has_pictures) {
+        // The FreeType of Windows has no reader of PNG and this test gives none, so it is missing
+        // and nothing else happens.
+        if (@import("builtin").os.tag == .windows) {
             try expect_equal(null, drawn);
             continue;
         }

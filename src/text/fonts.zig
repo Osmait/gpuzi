@@ -11,10 +11,6 @@ const stdx = @import("stdx");
 const KeptGlyphs = kept_glyphs.KeptGlyphs;
 const assert = stdx.assert;
 
-/// Whether the emoji that are pictures inside of their font are drawn. The libraries of Windows are
-/// built without a reader of PNG (ADR 0141).
-pub const has_pictures = @import("builtin").os.tag != .windows;
-
 /// Bytes of one piece. Longer ones are cut by whoever calls, where a word ends if possible.
 pub const piece_size_max = 1_024;
 /// In pixels, of a picture. Larger ones would not fit in the atlas anyway: `Fonts.trace` gives the
@@ -41,6 +37,17 @@ pub const FontFile = struct {
 };
 
 pub const FontId = enum(u8) { _ };
+
+/// Reads the pictures of a font, which are PNG files inside of it. This layer has no reader, and a
+/// FreeType may have been built without one, as the one that gpuzi compiles is (ADR 0143).
+pub const PngReader = struct {
+    /// Null when it is not a file that it can read.
+    measure: *const fn (file: []const u8) ?Measured,
+    /// Red, green, blue and alpha, with the colors multiplied by it. False when it is damaged.
+    read: *const fn (file: []const u8, room: []u8, pixels: []u8) bool,
+
+    pub const Measured = struct { width: u32, height: u32, room_size: u64 };
+};
 
 pub const Direction = enum { left_to_right, right_to_left };
 
@@ -311,6 +318,10 @@ pub const Fonts = struct {
     pixels: []u8,
     /// What the numbers of those pictures have to be. In a font they are those of sRGB.
     colors: stdx.Colors = .srgb,
+    /// For what FreeType cannot read.
+    png: ?PngReader = null,
+    /// For tests, which compare it with what FreeType reads.
+    avoids_pictures_of_freetype: bool = false,
 
     /// In place, because FreeType keeps pointers to it.
     pub fn init(
@@ -646,10 +657,13 @@ pub const Fonts = struct {
     /// Asks libpng for memory behind our back, and gives it back before returning: the other
     /// written exception of ADR 0015.
     fn draw_picture(fonts: *Fonts, font: *Font, sketch: Sketch) ?Bitmap {
+        if (fonts.avoids_pictures_of_freetype) return fonts.read_picture(font, sketch);
         const face = font.drawing;
         const strike = best_strike(face, sketch.size_64);
         if (c.FT_Select_Size(face, @intCast(strike)) != 0) return null;
-        if (c.FT_Load_Glyph(face, sketch.glyph, c.FT_LOAD_COLOR) != 0) return null;
+        // It does not say whether it lacks the reader or the glyph.
+        const is_loaded = c.FT_Load_Glyph(face, sketch.glyph, c.FT_LOAD_COLOR) == 0;
+        if (!is_loaded) return fonts.read_picture(font, sketch);
         const slot = face.*.glyph;
         const bitmap = slot.*.bitmap;
         if (bitmap.pixel_mode != c.FT_PIXEL_MODE_BGRA) return null;
@@ -658,23 +672,71 @@ pub const Fonts = struct {
         if (strike_64 <= 0) return null;
         const size: f32 = @floatFromInt(sketch.size_64);
         const scale = size / @as(f32, @floatFromInt(strike_64));
-        const width = scaled(bitmap.width, scale);
-        const height = scaled(bitmap.rows, scale);
-        if (width > picture_side_max or height > picture_side_max) return null;
-        pictures.resize(.{
+        return fonts.fit_picture(.{
             .bytes = bitmap.buffer[0 .. @as(usize, @intCast(bitmap.pitch)) * bitmap.rows],
             .pitch = @intCast(bitmap.pitch),
             .width = bitmap.width,
             .height = bitmap.rows,
-        }, .{ .pixels = fonts.pixels, .width = width, .height = height });
-        fonts.colors.convert_srgb(fonts.pixels[0 .. width * height * 4]);
+        }, scale, .{
+            @as(f32, @floatFromInt(slot.*.bitmap_left)) * scale,
+            -@as(f32, @floatFromInt(slot.*.bitmap_top)) * scale,
+        });
+    }
+
+    /// HarfBuzz knows where the picture is in the font. It gives the largest one that there is, and
+    /// asks libc for the few bytes that say so, which are given back before returning.
+    fn read_picture(fonts: *Fonts, font: *const Font, sketch: Sketch) ?Bitmap {
+        const reader = fonts.png orelse return null;
+        const blob = c.hb_ot_color_glyph_reference_png(font.shaping, sketch.glyph) orelse
+            return null;
+        defer c.hb_blob_destroy(blob);
+        var file_size: c_uint = 0;
+        const start = c.hb_blob_get_data(blob, &file_size) orelse return null;
+        const file = start[0..file_size];
+        const found = reader.measure(file) orelse return null;
+        if (found.width > size_max or found.height > size_max) return null;
+        var extents: c.hb_glyph_extents_t = undefined;
+        if (c.hb_font_get_glyph_extents(font.shaping, sketch.glyph, &extents) == 0) return null;
+        if (extents.width <= 0) return null;
+
+        // Both together, so that it is there or is not. FreeType would take it from here too.
+        const pixels_size = @as(usize, found.width) * found.height * 4;
+        const room_size: usize = @intCast(found.room_size);
+        const memory = fonts.heap.take(pixels_size + room_size) orelse return null;
+        defer fonts.heap.give_back(memory.ptr);
+        const pixels = memory[0..pixels_size];
+        if (!reader.read(file, memory[pixels_size..][0..room_size], pixels)) return null;
+        const units = font.units_per_em;
+        const size = @as(f32, @floatFromInt(sketch.size_64)) / 64;
+        const width = in_em(extents.width, units) * size;
+        return fonts.fit_picture(.{
+            .bytes = pixels,
+            .pitch = found.width * 4,
+            .width = found.width,
+            .height = found.height,
+            .order = .rgba,
+        }, width / @as(f32, @floatFromInt(found.width)), .{
+            in_em(extents.x_bearing, units) * size,
+            -in_em(extents.y_bearing, units) * size,
+        });
+    }
+
+    /// As large as the letters around it. `corner` is right and down of the place of the glyph.
+    fn fit_picture(fonts: *Fonts, source: pictures.Source, scale: f32, corner: [2]f32) ?Bitmap {
+        const width = scaled(source.width, scale);
+        const height = scaled(source.height, scale);
+        if (width > picture_side_max or height > picture_side_max) return null;
+        for (corner) |side| if (@abs(side) > 2 * picture_side_max) return null;
+        const pixels = fonts.pixels[0 .. width * height * 4];
+        pictures.resize(source, .{ .pixels = pixels, .width = width, .height = height });
+        fonts.colors.convert_srgb(pixels);
         return .{
             .width = width,
             .height = height,
-            .left = @intFromFloat(@round(@as(f32, @floatFromInt(slot.*.bitmap_left)) * scale)),
-            .top = @intFromFloat(@round(-@as(f32, @floatFromInt(slot.*.bitmap_top)) * scale)),
+            .left = @intFromFloat(@round(corner[0])),
+            .top = @intFromFloat(@round(corner[1])),
             .is_picture = true,
-            .pixels = fonts.pixels[0 .. width * height * 4],
+            .pixels = pixels,
         };
     }
 };

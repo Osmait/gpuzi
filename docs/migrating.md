@@ -71,6 +71,10 @@ What an app may notice:
   the wrong one.
 - `Ui.hear_links` is told on Linux too, in an app that calls `Ui.give_to_first`
   ([ADR 0138](adr/0138-one-process-of-an-app.md)).
+- `add_bundle` also makes a `.deb`, an AppImage and an app that opens in every Mac, for whoever asks for them in
+  `Bundle`. What it made before is the same, but for the oldest macOS, which is now the one that the program was
+  compiled for. For other Macs, the dependency of gpuzi takes `.own_libraries = true`
+  ([guide](guide/packing.md), [ADR 0143](adr/0143-an-app-goes-to-any-mac-and-any-linux.md)).
 - `context.paint_window` makes a picture of an open window. An app that kept another `Ui` with a copy of its state
   for that may leave it out ([ADR 0142](adr/0142-a-window-paints-itself-into-a-picture.md)).
 - `low.Wish` has `.incomplete`, for a frame whose letters or images did not arrive yet. The next one does not wait
@@ -79,7 +83,7 @@ What an app may notice:
 - An app compiles for Windows too, where before it did not. It is being tried, and was only run in wine
   ([ADR 0141](adr/0141-windows.md)).
 
-What is new has its place in the [guide](guide/README.md), and its reasons in the ADRs from 0122 to 0142.
+What is new has its place in the [guide](guide/README.md), and its reasons in the ADRs from 0122 to 0143.
 
 ## From 0.6.0 to 0.7.0
 

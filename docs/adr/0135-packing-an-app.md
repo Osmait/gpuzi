@@ -4,6 +4,8 @@ Status: accepted, 2026-12-25.
 
 Closes: nothing.
 
+[ADR 0143](0143-an-app-goes-to-any-mac-and-any-linux.md) adds the signature, `.deb` and AppImage later.
+
 ## Decision
 
 `build.zig` has a public function, `add_bundle`, that an app calls from its own `build.zig`. gpuzi is already

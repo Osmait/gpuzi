@@ -1,5 +1,5 @@
-//! What `build.zig` needs to compile for Windows, where no system brings the libraries of ADR 0015.
-//! Zig compiles them from their own source, which is only downloaded for that.
+//! Compiles the libraries of ADR 0015 from their own source, which is only downloaded for that: for
+//! Windows, which does not bring them, and for an app that goes to Macs without Homebrew.
 
 const std = @import("std");
 
@@ -14,7 +14,7 @@ pub const TextLibraries = struct {
 };
 
 /// Null while their source is on its way: the build starts again when it is here.
-pub fn text_libraries(b: *std.Build, target: std.Build.ResolvedTarget) ?TextLibraries {
+pub fn create(b: *std.Build, target: std.Build.ResolvedTarget) ?TextLibraries {
     const freetype = b.lazyDependency("freetype", .{});
     const harfbuzz = b.lazyDependency("harfbuzz", .{});
     const drawing = freetype orelse return null;

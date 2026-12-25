@@ -16,7 +16,8 @@
             .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/6802bb4733b63ed5efd3adb308a6c885ef180ea1.tar.gz",
             .hash = "N-V-__8AAGluhwIkfWs_S_i5ctSYH58cXuq_SYTNZ0nVUUlN",
         },
-        // Only for Windows, where no system brings them (ADR 0141).
+        // Only for Windows, where no system brings them (ADR 0141), and for an app that goes to
+        // other Macs (ADR 0143).
         .freetype = .{
             .url = "https://github.com/freetype/freetype/archive/refs/tags/VER-2-14-3.tar.gz",
             .hash = "N-V-__8AAGJsqgDtM-7hGxs3GiSanZStnUfFiuHmioYRK3hN",
@@ -28,5 +29,5 @@
             .lazy = true,
         },
     },
-    .paths = .{ "LICENSE", "build.zig", "build.zig.zon", "plan/layers.zon", "src", "tests/faults.zon", "tools/bundle.zig", "tools/registry.zig", "tools/windows.zig" },
+    .paths = .{ "LICENSE", "build.zig", "build.zig.zon", "plan/layers.zon", "src", "tests/faults.zon", "tools/bundle.zig", "tools/bundle_deb.zig", "tools/bundle_image.zig", "tools/squashfs.zig", "tools/registry.zig", "tools/text_libraries.zig" },
 }

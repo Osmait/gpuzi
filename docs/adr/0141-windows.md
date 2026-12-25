@@ -20,7 +20,8 @@ macOS and X11 are: 1.0 does not promise it (ADR 0081).
 
 What is missing, and an app is told so in the same way as on a desktop without it:
 
-- Color emoji. Our FreeType has no reader of PNG, and the layers of colors of the Windows font are not drawn.
+- The color emoji of Windows, which are layers of colors. Those that are pictures are read since
+  [ADR 0143](0143-an-app-goes-to-any-mac-and-any-linux.md).
 - What comes from the bus of a Linux desktop: dialogs of files, notices, the tray, shortcuts in any app, secrets,
   being one process, the screen of others and the screen reader.
 - Menus stay inside their window. Nothing is dragged to or from another program, nothing is seen through a

@@ -1,18 +1,22 @@
 //! bundle SYSTEM PROGRAM FOLDER [KEY=VALUE]... Makes of a program what a person can install. For
 //! Linux it is a folder with the program, its `.desktop` file and its icon, each one where they go
-//! under `~/.local` or `/usr`, and the same in a `.tar.gz`. For a Mac it is a bundle, signed only
-//! for this Mac: no account, no certificate and no keychain take part.
+//! under `~/.local` or `/usr`, and the same in a `.tar.gz`. If it is asked for, also a `.deb` and
+//! an AppImage. For a Mac it is a bundle, signed only for this Mac, or for every Mac with a
+//! certificate that is in the keychain of whoever builds: this program sees neither it nor a
+//! password.
 //!
 //! `add_bundle` of `build.zig` runs it. The same files give the same bytes.
 
 const std = @import("std");
 const builtin = @import("builtin");
+const bundle_deb = @import("bundle_deb.zig");
+const bundle_image = @import("bundle_image.zig");
 
 const program_size_max = 1 << 30;
 const icon_size_max = 16 << 20;
 const several_max = 32;
 /// What the display link of `src/platform/macos` needs.
-const system_min = "14.0";
+const system_min: [2]u16 = .{ 14, 0 };
 
 /// A kind of file that the app opens.
 const File = struct { extension: []const u8, mime: []const u8, name: []const u8 };
@@ -30,6 +34,30 @@ pub const About = struct {
     icon: []const u8 = "",
     /// Where the `.tar.gz` goes.
     archive: []const u8 = "",
+    /// Where the `.deb` goes. Without a path there is none. The five after it are only for it.
+    deb: []const u8 = "",
+    maintainer: []const u8 = "",
+    /// As Zig calls it.
+    processor: []const u8 = "",
+    /// The oldest version of the C library that the program runs with.
+    libc: []const u8 = "",
+    /// Other packages that it needs.
+    depends: std.ArrayList([]const u8) = .empty,
+    /// Where the AppImage goes. Without a path there is none.
+    app_image: []const u8 = "",
+    /// The path of what an AppImage starts with.
+    runtime: []const u8 = "",
+    /// The oldest macOS that the program was compiled for.
+    system: []const u8 = "",
+    /// What the certificate is called in the keychain, or how its name starts. Without one, what
+    /// comes out is only for this Mac.
+    identity: []const u8 = "",
+    /// The path of a file with what the app may do, for `codesign`.
+    entitlements: []const u8 = "",
+    /// How the keychain calls what `notarytool` needs to ask Apple.
+    profile: []const u8 = "",
+    /// Where the archive of a Mac goes, for whoever gives the app to others.
+    zip: []const u8 = "",
     links: std.ArrayList([]const u8) = .empty,
     files: std.ArrayList(File) = .empty,
 
@@ -39,7 +67,9 @@ pub const About = struct {
             const key, const value = std.mem.cutScalar(u8, word, '=') orelse
                 return refuse("\"{s}\" is not a KEY=VALUE", .{word});
             const known = inline for (.{
-                "id", "name", "version", "comment", "category", "icon", "archive",
+                "id",        "name",     "version",      "comment", "category", "icon",
+                "archive",   "deb",      "maintainer",   "libc",    "runtime",  "app_image",
+                "processor", "identity", "entitlements", "profile", "zip",      "system",
             }) |name| {
                 if (std.mem.eql(u8, key, name)) {
                     @field(about, name) = value;
@@ -49,6 +79,8 @@ pub const About = struct {
             if (known) continue;
             if (std.mem.eql(u8, key, "link")) {
                 try about.links.append(arena, value);
+            } else if (std.mem.eql(u8, key, "depend")) {
+                try about.depends.append(arena, value);
             } else if (std.mem.eql(u8, key, "file")) {
                 var parts = std.mem.splitScalar(u8, value, ':');
                 try about.files.append(arena, .{
@@ -62,7 +94,7 @@ pub const About = struct {
     }
 
     /// These go in the names of files, and in files that the system reads.
-    fn check(about: *const About) !void {
+    pub fn check(about: *const About) !void {
         if (!is_made_of(about.id, "-."))
             return refuse("\"{s}\" cannot name an app: letters, digits, - and .", .{about.id});
         if (!is_made_of(about.version, "-.+"))
@@ -73,6 +105,16 @@ pub const About = struct {
         }
         if (about.links.items.len > several_max or about.files.items.len > several_max)
             return refuse("more than {d} links or kinds of files", .{several_max});
+        if (about.depends.items.len > several_max)
+            return refuse("a .deb that needs more than {d} others", .{several_max});
+        if (about.deb.len > 0) try bundle_deb.check(about);
+        if (about.profile.len > 0 and about.identity.len == 0)
+            return refuse("Apple only looks at what is signed with a certificate", .{});
+        for ([_][]const u8{ about.identity, about.profile }) |name| {
+            // It would be another option of the tool.
+            if (!is_line(name) or std.mem.startsWith(u8, name, "-"))
+                return refuse("what is in the keychain has another kind of name", .{});
+        }
         for (about.links.items) |link| {
             const starts_well = link.len > 0 and std.ascii.isAlphabetic(link[0]);
             if (!starts_well or !is_made_of(link, "-.+"))
@@ -87,7 +129,7 @@ pub const About = struct {
     }
 };
 
-fn refuse(comptime format: []const u8, values: anytype) error{Refused} {
+pub fn refuse(comptime format: []const u8, values: anytype) error{Refused} {
     if (!builtin.is_test) std.debug.print("bundle: " ++ format ++ "\n", values);
     return error.Refused;
 }
@@ -100,7 +142,7 @@ pub fn is_made_of(text: []const u8, marks: []const u8) bool {
     return text.len > 0 and text[0] != '.' and text[0] != '-';
 }
 
-fn is_line(text: []const u8) bool {
+pub fn is_line(text: []const u8) bool {
     for (text) |letter| if (std.ascii.isControl(letter)) return false;
     return std.unicode.utf8ValidateSlice(text);
 }
@@ -148,9 +190,24 @@ pub fn main(init: std.process.Init) !void {
     const root = try std.fmt.allocPrint(arena, "{s}-{s}", .{ program_name, about.version });
     const packed_bytes = try archive_of(arena, root, &pieces);
     try cwd.writeFile(io, .{ .sub_path = about.archive, .data = packed_bytes });
+    if (about.deb.len > 0) {
+        const bytes = try bundle_deb.write(arena, &about, program_name, &pieces);
+        try cwd.writeFile(io, .{ .sub_path = about.deb, .data = bytes });
+    }
+    if (about.app_image.len > 0) {
+        const runtime = cwd.readFileAlloc(io, about.runtime, arena, .limited(icon_size_max)) catch
+            return refuse("the runtime \"{s}\" cannot be read", .{about.runtime});
+        try bundle_image.check(runtime, program);
+        const bytes = try bundle_image.write(arena, &about, runtime, program_name, &pieces);
+        try cwd.writeFile(io, .{
+            .sub_path = about.app_image,
+            .data = bytes,
+            .flags = .{ .permissions = .executable_file },
+        });
+    }
 }
 
-const Piece = struct { path: []const u8, bytes: []const u8, runs: bool = false };
+pub const Piece = struct { path: []const u8, bytes: []const u8, runs: bool = false };
 
 fn write_folder(io: std.Io, path: []const u8, pieces: []const Piece) !void {
     var folder = try std.Io.Dir.cwd().createDirPathOpen(io, path, .{});
@@ -166,13 +223,22 @@ fn write_folder(io: std.Io, path: []const u8, pieces: []const Piece) !void {
 }
 
 /// Without the time or the person that made it, so that the same app is the same file.
-fn archive_of(arena: std.mem.Allocator, root: []const u8, pieces: []const Piece) ![]const u8 {
+pub fn archive_of(arena: std.mem.Allocator, root: []const u8, pieces: []const Piece) ![]const u8 {
     var file: std.Io.Writer.Allocating = try .initCapacity(arena, 1 << 16);
     const room = try arena.alloc(u8, std.compress.flate.max_window_len);
     var compress: std.compress.flate.Compress = try .init(&file.writer, room, .gzip, .default);
     var tar: std.tar.Writer = .{ .underlying_writer = &compress.writer };
-    try tar.setRoot(root);
-    for (pieces) |piece| {
+    try tar.writeDir(root, .{ .mode = 0o755 });
+    tar.prefix = root;
+    for (pieces, 0..) |piece, index| {
+        for (piece.path, 0..) |letter, end| {
+            if (letter != '/') continue;
+            const folder = piece.path[0 .. end + 1];
+            const is_there = for (pieces[0..index]) |before| {
+                if (std.mem.startsWith(u8, before.path, folder)) break true;
+            } else false;
+            if (!is_there) try tar.writeDir(folder[0..end], .{ .mode = 0o755 });
+        }
         try tar.writeFileBytes(piece.path, piece.bytes, .{
             .mode = if (piece.runs) 0o755 else 0o644,
             .mtime = 0,
@@ -262,6 +328,7 @@ pub fn make_mac(
     about: *const About,
     icon: []const u8,
 ) !void {
+    if (about.identity.len > 0) try check_libraries(io, arena, program_path);
     const program = std.fs.path.basename(program_path);
     const cwd = std.Io.Dir.cwd();
     var folder = try cwd.createDirPathOpen(io, folder_path, .{});
@@ -275,9 +342,51 @@ pub fn make_mac(
     try folder.writeFile(io, .{ .sub_path = "Contents/Resources/icon.icns", .data = icon });
     const written = try std.fmt.allocPrint(arena, "{s}/Contents/Info.plist", .{folder_path});
     try run(io, &.{ "/usr/bin/plutil", "-lint", "-s", written });
-    // The dash is a signature of nobody.
-    try run(io, &.{ "/usr/bin/codesign", "--force", "--sign", "-", folder_path });
+    try run(io, try signing_words(arena, folder_path, about));
     try run(io, &.{ "/usr/bin/codesign", "--verify", "--strict", folder_path });
+    if (about.profile.len > 0) try notarize(io, arena, folder_path, about);
+    // The one of the system, because it keeps what the signature says of each file.
+    if (about.zip.len > 0) try run(io, &.{
+        "/usr/bin/ditto", "-c", "-k", "--keepParent", folder_path, about.zip,
+    });
+}
+
+fn signing_words(
+    arena: std.mem.Allocator,
+    folder: []const u8,
+    about: *const About,
+) ![]const []const u8 {
+    var words: std.ArrayList([]const u8) = .empty;
+    try words.appendSlice(arena, &.{ "/usr/bin/codesign", "--force", "--sign" });
+    if (about.identity.len == 0) {
+        // The dash is a signature of nobody.
+        try words.append(arena, "-");
+    } else {
+        // Apple only takes one whose program cannot be changed while it runs, with the time that
+        // its own clock gives.
+        try words.appendSlice(arena, &.{ about.identity, "--options", "runtime", "--timestamp" });
+        if (about.entitlements.len > 0) {
+            try words.appendSlice(arena, &.{ "--entitlements", about.entitlements });
+        }
+    }
+    try words.append(arena, folder);
+    return words.items;
+}
+
+/// Apple looks at a copy of the app, which may take some minutes, and its answer is put in the app.
+/// So a Mac that is not on the network knows it too.
+fn notarize(io: std.Io, arena: std.mem.Allocator, folder: []const u8, about: *const About) !void {
+    const copy = try std.fmt.allocPrint(arena, "{s}.zip", .{folder});
+    // It is beside the app in the cache of the build, where one that stays does no harm.
+    defer std.Io.Dir.cwd().deleteFile(io, copy) catch {};
+    try run(io, &.{ "/usr/bin/ditto", "-c", "-k", "--keepParent", folder, copy });
+    try run(io, &.{
+        "/usr/bin/xcrun",     "notarytool",  "submit", copy,
+        "--keychain-profile", about.profile, "--wait",
+    });
+    // It fails when Apple said no.
+    try run(io, &.{ "/usr/bin/xcrun", "stapler", "staple", folder });
+    try run(io, &.{ "/usr/sbin/spctl", "--assess", "--type", "execute", folder });
 }
 
 fn run(io: std.Io, words: []const []const u8) !void {
@@ -308,7 +417,7 @@ fn property_list(arena: std.mem.Allocator, about: *const About, program: []const
         .{ "CFBundleInfoDictionaryVersion", "6.0" },
         .{ "CFBundleShortVersionString", about.version },
         .{ "CFBundleVersion", about.version },
-        .{ "LSMinimumSystemVersion", system_min },
+        .{ "LSMinimumSystemVersion", try oldest_system(arena, about.system) },
         .{ "NSPrincipalClass", "NSApplication" },
     }) |pair| try write_pair(writer, pair[0], pair[1]);
     if (about.links.items.len > 0) {
@@ -332,6 +441,41 @@ fn property_list(arena: std.mem.Allocator, about: *const About, program: []const
     }
     try writer.writeAll("\t<key>NSHighResolutionCapable</key>\n\t<true/>\n</dict>\n</plist>\n");
     return file.written();
+}
+
+/// The largest of what the program was compiled for and what gpuzi needs.
+fn oldest_system(arena: std.mem.Allocator, compiled_for: []const u8) ![]const u8 {
+    var parts = std.mem.splitScalar(u8, compiled_for, '.');
+    const major = std.fmt.parseInt(u16, parts.first(), 10) catch 0;
+    const minor = std.fmt.parseInt(u16, parts.rest(), 10) catch 0;
+    const own, const small = if (major < system_min[0]) system_min else .{ major, minor };
+    return std.fmt.allocPrint(arena, "{d}.{d}", .{ own, small });
+}
+
+/// What `otool -L` says: the program, and below it each library with its version between brackets.
+/// Returns the first one that another Mac may not have.
+fn foreign_library(said: []const u8) ?[]const u8 {
+    var lines = std.mem.splitScalar(u8, said, '\n');
+    _ = lines.first();
+    while (lines.next()) |line| {
+        const path, _ = std.mem.cut(u8, std.mem.trim(u8, line, " \t"), " (") orelse continue;
+        const is_of_system = std.mem.startsWith(u8, path, "/usr/lib/") or
+            std.mem.startsWith(u8, path, "/System/Library/");
+        if (!is_of_system) return path;
+    }
+    return null;
+}
+
+/// A signed app cannot load a library that somebody else signed, and another Mac may not have it.
+fn check_libraries(io: std.Io, arena: std.mem.Allocator, program: []const u8) !void {
+    const said = try std.process.run(arena, io, .{ .argv = &.{ "/usr/bin/otool", "-L", program } });
+    if (said.term != .exited or said.term.exited != 0) return error.NotAccepted;
+    const path = foreign_library(said.stdout) orelse return;
+    return refuse(
+        "other Macs do not have {s}. For the ones of gpuzi, its dependency takes " ++
+            ".own_libraries = true",
+        .{path},
+    );
 }
 
 fn write_pair(writer: *std.Io.Writer, key: []const u8, value: []const u8) !void {
@@ -445,6 +589,57 @@ test "bundle: what could break a file that the system reads is refused" {
     try std.testing.expectError(error.Refused, About.of(arena.allocator(), &.{"id"}));
 }
 
+test "bundle: a signature for other Macs asks for what Apple wants, and one for this Mac does not" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var about: About = .{ .id = "a.b", .name = "A", .version = "1" };
+    const own = try signing_words(arena.allocator(), "a.app", &about);
+    try expect_text(
+        "/usr/bin/codesign --force --sign - a.app",
+        try std.mem.join(arena.allocator(), " ", own),
+    );
+    about.identity = "Developer ID Application";
+    about.entitlements = "a.plist";
+    try about.check();
+    const others = try signing_words(arena.allocator(), "a.app", &about);
+    // The name of the certificate is one word, with its spaces.
+    try expect_text(
+        "/usr/bin/codesign|--force|--sign|Developer ID Application|--options|runtime|" ++
+            "--timestamp|--entitlements|a.plist|a.app",
+        try std.mem.join(arena.allocator(), "|", others),
+    );
+    about.profile = "notary";
+    try about.check();
+    for ([_][2][]const u8{
+        .{ "", "notary" },
+        .{ "-", "" },
+        .{ "A", "--x" },
+        .{ "A\n", "" },
+    }) |wrong| {
+        about.identity = wrong[0];
+        about.profile = wrong[1];
+        try std.testing.expectError(error.Refused, about.check());
+    }
+}
+
+test "bundle: a library that other Macs do not have is found, and the oldest system is said" {
+    const own = "a:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n" ++
+        "\t/System/Library/Frameworks/AppKit.framework/AppKit (compatibility version 45.0.0)\n";
+    try std.testing.expectEqual(null, foreign_library(own));
+    const foreign = own ++ "\t/opt/homebrew/lib/libfreetype.6.dylib (version 27.0.0)\n";
+    try expect_text("/opt/homebrew/lib/libfreetype.6.dylib", foreign_library(foreign).?);
+    try expect_text("@rpath/a.dylib", foreign_library("a:\n\t@rpath/a.dylib (x)\n").?);
+
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    for ([_][2][]const u8{
+        .{ "", "14.0" },
+        .{ "13.5", "14.0" },
+        .{ "14.2", "14.2" },
+        .{ "27.2", "27.2" },
+    }) |pair| try expect_text(pair[1], try oldest_system(arena.allocator(), pair[0]));
+}
+
 test "bundle: only a square PNG of a known size is an icon" {
     var bytes = ("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" ++ "\x00\x00\x01\x00\x00\x00\x01\x00").*;
     try std.testing.expectEqual(256, icon_side(&bytes));
@@ -481,9 +676,15 @@ test "bundle: the archive has every file, and the same app is the same archive" 
         .file_name_buffer = &names[0],
         .link_name_buffer = &names[1],
     });
-    // The folder around them.
+    // The folder around them, and then each one after its folders.
     try expect_text("a-1", (try iterator.next()).?.name);
-    for (pieces) |piece| {
+    const folders_all = [_][]const []const u8{ &.{"bin"}, &.{ "share", "share/applications" } };
+    for (pieces, folders_all) |piece, folders| {
+        for (folders) |folder| {
+            const made = (try iterator.next()).?;
+            try expect_text(folder, std.mem.trimEnd(u8, made.name[4..], "/"));
+            try std.testing.expectEqual(.directory, made.kind);
+        }
         const file = (try iterator.next()).?;
         try expect_text("a-1/", file.name[0..4]);
         try expect_text(piece.path, file.name[4..]);
@@ -491,4 +692,9 @@ test "bundle: the archive has every file, and the same app is the same archive" 
         try std.testing.expectEqual(piece.runs, file.mode & 0o111 != 0);
     }
     try std.testing.expectEqual(null, try iterator.next());
+}
+
+test {
+    _ = bundle_deb;
+    _ = bundle_image;
 }

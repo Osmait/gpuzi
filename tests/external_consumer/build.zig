@@ -8,14 +8,22 @@ const gpuzi_build = @import("gpuzi");
 const module_steps_max = 8;
 
 pub fn build(b: *std.Build) void {
-    const dependency = b.dependency("gpuzi", .{});
+    // Only for whoever has a certificate of Apple: `zig build bundle -Dnotary=NAME`, or with an
+    // empty name to sign without sending it.
+    const notary = b.option([]const u8, "notary", "Sign it for other Macs");
+    const target = b.standardTargetOptions(.{});
+    const dependency = b.dependency("gpuzi", .{
+        .target = target,
+        // Other Macs have neither FreeType nor HarfBuzz.
+        .own_libraries = notary != null,
+    });
     check_only_module(dependency.builder);
     const gpuzi = dependency.module("gpuzi");
     const consumer = b.addExecutable(.{
         .name = "counter",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
-            .target = b.graph.host,
+            .target = target,
             .imports = &.{.{ .name = "gpuzi", .module = gpuzi }},
         }),
     });
@@ -24,7 +32,7 @@ pub fn build(b: *std.Build) void {
     run.addArg("--check");
     run.expectExitCode(0);
     b.getInstallStep().dependOn(&run.step);
-    add_package(b, dependency, consumer);
+    add_package(b, dependency, consumer, notary);
 }
 
 /// Packs the program, and looks at what came out as a person who unpacks it would find it.
@@ -32,7 +40,14 @@ fn add_package(
     b: *std.Build,
     gpuzi: *std.Build.Dependency,
     consumer: *std.Build.Step.Compile,
+    notary: ?[]const u8,
 ) void {
+    const runtime = stand_in_runtime(b);
+    const mac_signature: ?gpuzi_build.Bundle.MacSignature =
+        if (notary) |profile|
+            .{ .notary_profile = if (profile.len > 0) profile else null }
+        else
+            null;
     const step = b.step("bundle", "Make what a person installs");
     gpuzi_build.add_bundle(b, gpuzi, step, .{
         .program = consumer,
@@ -42,6 +57,9 @@ fn add_package(
         .icon = b.path("src/icon.png"),
         .links = &.{"counter"},
         .files = &.{.{ .name = "Count", .extension = "count", .mime = "text/plain" }},
+        .deb = .{ .maintainer = "Somebody <somebody@example.org>" },
+        .app_image = .{ .runtime = runtime },
+        .mac_signature = mac_signature,
     });
     b.getInstallStep().dependOn(step);
     if (b.graph.host.result.os.tag != .linux) return;
@@ -49,19 +67,35 @@ fn add_package(
     const run = b.addSystemCommand(&.{
         "sh", "-ec",
         \\tar -xzf zig-out/counter-1.2.0.tar.gz -C "$1"
-        \\cd "$1/counter-1.2.0"
+        \\(cd "$1/counter-1.2.0"
         \\test -f share/icons/hicolor/128x128/apps/org.example.counter.png
         \\grep -qx 'Exec=counter %U' share/applications/org.example.counter.desktop
-        \\exec bin/counter --check
+        \\bin/counter --check)
+        \\"$2" ar p zig-out/counter_1.2.0_*.deb data.tar.gz | tar -xz -C "$1"
+        \\"$1/usr/bin/counter" --check
+        \\test -x zig-out/counter-1.2.0-*.AppImage
         ,
         "sh",
     });
     run.setCwd(b.path("."));
     _ = run.addOutputDirectoryArg("unpacked");
+    run.addArg(b.graph.zig_exe);
     run.step.dependOn(step);
     run.has_side_effects = true;
     run.expectExitCode(0);
     b.getInstallStep().dependOn(&run.step);
+}
+
+/// An app takes the one of the project AppImage. This one has only the bytes that `bundle` looks
+/// at, so that the check needs nothing of the network, and what comes out does not open.
+fn stand_in_runtime(b: *std.Build) std.Build.LazyPath {
+    var bytes: [64]u8 = @splat(0);
+    @memcpy(bytes[0..11], "\x7fELF\x02\x01\x01\x00AI\x02");
+    const processor: u16 = if (b.graph.host.result.cpu.arch == .aarch64) 183 else 62;
+    std.mem.writeInt(u16, bytes[18..20], processor, .little);
+    // Where it ends.
+    std.mem.writeInt(u64, bytes[40..48], bytes.len, .little);
+    return b.addWriteFiles().add("runtime", &bytes);
 }
 
 /// Not something that an app does. Whoever writes one waits for all that gpuzi prepares each time

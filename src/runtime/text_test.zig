@@ -9,6 +9,7 @@ const scene = @import("scene");
 const text = @import("text");
 const Drawings = @import("drawings.zig").Drawings;
 const HeadlessApp = @import("headless_app.zig").HeadlessApp;
+const png_reader = @import("app_fonts.zig").png_reader;
 const Ui = @import("ui.zig").Ui;
 const expect = std.testing.expect;
 const expect_equal = std.testing.expectEqual;
@@ -233,10 +234,6 @@ test "text: an emoji of any size is seen, in pieces when one frame does not brin
         try app.run(ui.view(), &moments);
         // The pieces are one beside the other, and together as large as the emoji.
         const pieces = app.shown();
-        if (!text.has_pictures) {
-            try expect_equal(0, pieces.len);
-            continue;
-        }
         try expect_equal(is_cut, pieces.len > 1);
         var box: scene.Clip = .from(rect_of(pieces[0]));
         var covered: f32 = 0;
@@ -316,6 +313,37 @@ test "text: letters larger than any picture of them are as large as they are ask
     const large = try reach_at(240, .strip);
     // The rows of a strip go in fours.
     for (small, large) |one, other| try std.testing.expectApproxEqAbs(one * 2, other, 5);
+}
+
+test "text: an emoji is the same with the reader of PNG of FreeType and with ours" {
+    const allocator = std.testing.allocator;
+    var fonts: text.Fonts = undefined;
+    try fonts.init(allocator, .{});
+    defer fonts.deinit(allocator);
+    fonts.png = png_reader;
+    const font = try fonts.open(.{ .bytes = files.emoji });
+    const kept = try allocator.alloc(u8, 4 << 20);
+    defer allocator.free(kept);
+    var seen_count: u32 = 0;
+    for (0..64) |glyph| for ([_]u32{ 16, 53, 200 }) |size| {
+        fonts.avoids_pictures_of_freetype = false;
+        const theirs = fonts.draw(font, .{ .glyph = @intCast(glyph), .size_64 = size * 64 });
+        if (theirs) |picture| @memcpy(kept[0..picture.pixels.len], picture.pixels);
+        fonts.avoids_pictures_of_freetype = true;
+        const ours = fonts.draw(font, .{ .glyph = @intCast(glyph), .size_64 = size * 64 });
+        try expect_equal(theirs == null, ours == null);
+        const one = theirs orelse continue;
+        const other = ours.?;
+        seen_count += 1;
+        try expect_equal(one.width, other.width);
+        try expect_equal(one.height, other.height);
+        // The font has one size, so it is the same picture and only the rounding may change.
+        try expect(@abs(one.left - other.left) <= 1 and @abs(one.top - other.top) <= 1);
+        for (kept[0..one.pixels.len], other.pixels) |left, right| {
+            try expect(@max(left, right) - @min(left, right) <= 2);
+        }
+    };
+    try expect(seen_count > 0);
 }
 
 test "text: the outline of a letter covers what its picture does" {
