@@ -1008,6 +1008,7 @@ gpuzi.Switch: struct
 gpuzi.RadioGroup: struct
   state: RadioGroup.state
   data: RadioGroup.data
+  const none
   fn choose(*RadioGroup, *Context(RadioGroup), u32) void
   fn act(*RadioGroup, *Context(RadioGroup), ControlAction) void
 
@@ -1021,6 +1022,9 @@ gpuzi.Slider: struct
 gpuzi.Select: struct
   state: Select.state
   data: Select.data
+  const none
+  fn set_options(*Select, *Context(Select), []const []const u8, u32) void
+  fn pick(*Select, *Context(Select), u32) void
   fn toggle(*Select, *Context(Select)) void
   fn choose(*Select, *Context(Select), u32) void
   fn act(*Select, *Context(Select), ControlAction) void
@@ -1029,6 +1033,7 @@ gpuzi.Select: struct
 gpuzi.SelectList: struct
   state: SelectList.state
   data: SelectList.data
+  fn press(*SelectList, *Context(SelectList), SelectList.Pressed) void
 
 gpuzi.TextField: struct
   state: TextField.state
@@ -1093,6 +1098,7 @@ gpuzi.ContextMenu: struct
   data: ContextMenu.data
   fn before_destroy(*ContextMenu, *Context(ContextMenu)) void
   fn press(*ContextMenu, *Context(ContextMenu), Pressed) void
+  fn open_pressed(*ContextMenu, *Context(ContextMenu)) void
   fn act(*ContextMenu, *Context(ContextMenu), MenuAction) void
   fn close(*ContextMenu, *Context(ContextMenu)) void
 
@@ -1101,6 +1107,7 @@ gpuzi.Menu: struct
   data: MenuContent
   fn act(*Menu, *Context(Menu), MenuAction) void
   fn point(*Menu, *Context(Menu), Hovered) void
+  fn lead(*Menu, *Context(Menu), u32) void
   fn settle(*Menu, *Context(Menu)) void
   fn keep(*Menu, *Context(Menu)) void
   fn choose(*Menu, *Context(Menu), u32) void
@@ -1109,6 +1116,7 @@ gpuzi.Menu: struct
 gpuzi.MenuContent: struct
   entries: []const MenuEntry
   width_min: f32
+  height_max: f32
   theme: Theme
 
 gpuzi.MenuEntry: union
@@ -1224,6 +1232,10 @@ gpuzi.AreaAction: enum
   .select_text_end
   .new_line
   .submit
+  .page_up
+  .page_down
+  .select_page_up
+  .select_page_down
 
 gpuzi.ColorScheme: enum
   .unknown
@@ -2277,6 +2289,7 @@ gpuzi.Slider.state: struct
   step: f32
   on_change: ?HandlerOf(f32)
   is_enabled: bool
+  grip: f32
 
 gpuzi.Slider.data: struct
   name: []const u8
@@ -2296,10 +2309,15 @@ gpuzi.Select.data: struct
   width: f32
   theme: Theme
 
+gpuzi.SelectList.Pressed: struct
+  index: u32
+  change: u32
+
 gpuzi.SelectList.state: struct
   highlighted: u32
   chosen: u32
   pick: HandlerOf(T)
+  change: u32
 
 gpuzi.SelectList.data: struct
   options: []const []const u8
@@ -2388,6 +2406,7 @@ gpuzi.Menu.state: struct
   child_at: u32
   pointed: u32
   timer: ?Timer
+  keys_lead: bool
 
 gpuzi.MenuEntry.Item: struct
   label: []const u8

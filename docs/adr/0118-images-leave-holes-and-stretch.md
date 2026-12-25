@@ -13,6 +13,10 @@ Closes: nothing.
    stretched. Only where a piece is missing, so nothing is painted twice.
 3. A picture may have another size than in the atlas, only if it says so with `scene.Glyph.is_stretched`. For
    every other one that is still a mistake, and the check refuses it.
+4. **A quarter more than `pixels_bytes_max` is reserved**, and the same for the copies, so that a full store
+   of images of many sizes finds a hole for the next one. The limit is still `pixels_bytes_max`. Images of
+   one size never write in it, so it takes addresses and no memory (ADR 0072). A load still moves the others
+   when no hole is enough, and in 3,000 loads of photos of random sizes none did (#180).
 
 ## Why
 

@@ -16,6 +16,10 @@ Closes: nothing.
    Without saying it, none may be held, so ctrl and the wheel still belong to a page around. Null is any.
 4. **`Keys.on_move`** hears each move of the pointer over the element.
 5. **`list_font_families`** gives the names of the families of the computer.
+6. **A drag ends once**, with a release or with a `cancel`, which says where it was last. One that moved
+   more than 4 units is no click of what is around it (#252, #256).
+7. **What is held goes up** also when the inspector takes the keys, and when another app goes on with the
+   same `Ui` (#188).
 
 ## Why
 

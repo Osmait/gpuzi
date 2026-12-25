@@ -29,6 +29,25 @@ Everything that 0.7.0 had is there with the same name. What an app may notice:
 - `gpuzi.testing.Person` is what `person.zig` of the examples was. A copy of it goes on working.
 - A handler that asks for more things of the windows than there is room for ends the app with a message that
   says so. The pixels of an icon count as given when `ask_window` returns.
+- `Dragged.What` has `.cancel`, for a drag that the system took away, which a `switch` without `else` has to name.
+  Do there what `.release` does, or put back what the drag changed. After a drag, what is around it is not
+  clicked any more ([ADR 0116](adr/0116-every-key-the-wheel-and-the-pointer.md)).
+- `Action.nothing` is in `context.shortcuts()` for each line of the person such as `ctrl+z -`, and takes a place
+  of `shortcuts_max` ([ADR 0123](adr/0123-shortcuts-that-a-person-writes.md)).
+- A `Slider` does not move when its knob is taken. A `Slider`, a `RadioGroup` and a closed `Select` let escape go
+  to what is around them. A menu without entries does not open, and one taller than 640 scrolls.
+- `ContextMenu.on_open` is told before the menu opens, also when it has no entries. `Select.set_options` changes
+  the options of one that may be open.
+- The other windows have as much room for letters as the first one, which is 3 MiB more of the graphics card for
+  each. `App.Options.other_glyphs` says how much ([ADR 0016](adr/0016-glyph-atlases.md)).
+- The alpha of `background` does not count in a window that is solid, as its documentation said.
+- On a Mac, `show_video` gives `Unsupported` for a `CVPixelBuffer` whose rows the graphics card cannot read.
+  Before, the app ended or another picture was seen.
+- Some files that are small and take long are refused now: a TIFF that repeats its pieces many times or has very
+  large tiles, and a drawing with a long sheet of styles, very thin dashes or tens of thousands of points in one
+  line.
+- The log has new warnings: letters that do not fit in the atlas, a letter that is too large, and a frame of a
+  video that is larger than the images of the graphics card.
 - `low.View.changed` returns 16 bits and not 8, because an app may have 16 windows.
 
 ## From 0.6.0 to 0.7.0

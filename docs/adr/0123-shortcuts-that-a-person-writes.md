@@ -15,6 +15,11 @@ Closes: nothing.
 4. **The list lives in the store**, in room of `Ui.Options.shortcuts_max`, which is 0 by default.
    `Context.set_shortcuts` copies it, and `Context.shortcuts` reads it.
 5. **`Stroke.write` is the name of a key**, which `parse` reads as the same key.
+6. **A key alone also takes away the usual ones of two keys that begin with it.** Whoever wrote it does not
+   know them, and would wait one second each time (#246).
+7. **A key alone that is left with `-` goes no further than the list of the app**: not to the controls, and
+   not to Tab. It is `Action.nothing` there, it takes a place in the room, and a letter still writes (#245).
+8. **After a blank, `//` ends the line** (#247).
 
 ## Why
 

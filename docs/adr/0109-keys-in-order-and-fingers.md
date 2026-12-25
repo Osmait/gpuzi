@@ -18,6 +18,8 @@ Closes: nothing.
 5. **`Keys.on_pinch`** gets two fingers that open or close over a touchpad. Each step says how much larger than
    the step before it is.
 6. **`Ui.hear_modifiers`** and **`Context.has_caps_lock`** tell what is held when nobody pressed anything else.
+7. **A letter that waits is written when the wait is forgotten**, in the window where it was pressed, and
+   before what an input method writes (#187).
 
 ## Why
 

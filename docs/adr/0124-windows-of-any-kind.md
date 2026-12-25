@@ -18,6 +18,9 @@ It replaces the limit of four windows of
 4. **An app changes the size of a window**, with `.size`. Nothing happens while it is maximized, in full screen
    or beside another one, where the desktop decides.
 5. **A window may let the pointer through**, with `takes_input = false` or with `.takes_input` later.
+6. **Every window has popups**, up to the same number, and they close with it. ADR 0041 gave them only to
+   the first one. The menus and the notices of each bar are popups of its own window, on every platform
+   (#238).
 
 ## Why
 
