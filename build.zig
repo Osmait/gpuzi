@@ -46,6 +46,7 @@ pub fn build(b: *std.Build) void {
     harness.add_format();
     harness.add_tidy();
     harness.add_tests();
+    harness.add_mac_code();
     harness.add_layers();
     harness.add_panics();
     harness.add_compile_errors();
@@ -477,6 +478,8 @@ const LayerOptions = struct {
     replacement: ?Replacement = null,
     /// The package does not bring what only the tests read.
     with_tests: bool = false,
+    /// Not when it is only compiled, for a system whose libraries are not on this computer.
+    is_linked: bool = true,
 };
 
 /// The modules of every layer that exists, each one seeing only what the table allows.
@@ -506,23 +509,43 @@ fn create_all_layers(b: *std.Build, options: LayerOptions) []const Module.Import
                 if (std.mem.eql(u8, below.name, name)) module.addImport(name, below.module);
             }
         }
-        if (std.mem.eql(u8, layer.name, "stdx") and is_macos(target)) {
-            add_frameworks(module, &.{"Foundation"});
+        if (std.mem.eql(u8, layer.name, "text") and options.with_tests) {
+            module.addImport("test_fonts", test_fonts);
         }
-        if (std.mem.eql(u8, layer.name, "gpu")) add_gpu_imports(b, module, target);
-        if (std.mem.eql(u8, layer.name, "platform")) add_platform_imports(b, module, target);
-        if (std.mem.eql(u8, layer.name, "text")) {
-            add_text_imports(b, module, target);
-            if (options.with_tests) module.addImport("test_fonts", test_fonts);
+        if (options.is_linked) add_libraries(b, module, layer.name, target);
+        if (std.mem.eql(u8, layer.name, "text") and !options.is_linked) {
+            // The same functions as here. Only their code would be of the other system.
+            const headers = text_headers(b, b.graph.host);
+            const root_of_headers = headers.getOutput();
+            const bindings = b.createModule(.{ .root_source_file = root_of_headers });
+            module.addImport("libraries", bindings);
         }
+        if (!options.is_linked) module.link_libc = true;
         if (std.mem.eql(u8, layer.name, "runtime")) {
-            if (!is_macos(target)) module.linkSystemLibrary("vulkan", .{});
             if (options.with_tests) module.addImport("test_fonts", test_fonts);
         }
         modules.append(b.graph.arena, .{ .name = layer.name, .module = module }) catch
             @panic("OOM");
     }
     return modules.items;
+}
+
+/// What each layer needs of the system.
+fn add_libraries(
+    b: *std.Build,
+    module: *Module,
+    layer: []const u8,
+    target: std.Build.ResolvedTarget,
+) void {
+    if (std.mem.eql(u8, layer, "stdx") and is_macos(target)) {
+        add_frameworks(module, &.{"Foundation"});
+    }
+    if (std.mem.eql(u8, layer, "gpu")) add_gpu_imports(b, module, target);
+    if (std.mem.eql(u8, layer, "platform")) add_platform_imports(b, module, target);
+    if (std.mem.eql(u8, layer, "text")) add_text_imports(b, module, target);
+    if (std.mem.eql(u8, layer, "runtime") and !is_macos(target)) {
+        module.linkSystemLibrary("vulkan", .{});
+    }
 }
 
 /// The only question that this file asks about the system. The one of the sources is in
@@ -605,8 +628,15 @@ fn add_platform_imports(
 
 /// The libraries of ADR 0015, as Zig reads them in their own headers.
 fn add_text_imports(b: *std.Build, module: *Module, target: std.Build.ResolvedTarget) void {
-    add_headers(b, module, target, "src/text/libraries.h", &.{ "harfbuzz", "freetype2" });
+    for (text_libraries) |name| module.linkSystemLibrary(name, .{});
+    module.addImport("libraries", text_headers(b, target).createModule());
     module.link_libc = true;
+}
+
+const text_libraries = [_][]const u8{ "harfbuzz", "freetype2" };
+
+fn text_headers(b: *std.Build, target: std.Build.ResolvedTarget) *Step.TranslateC {
+    return translate_headers(b, target, "src/text/libraries.h", &text_libraries);
 }
 
 /// The same module that the tests of the layers read, because a file may be only in one.
@@ -625,16 +655,23 @@ fn add_headers(
     path: []const u8,
     libraries: []const []const u8,
 ) void {
+    for (libraries) |name| module.linkSystemLibrary(name, .{});
+    module.addImport("libraries", translate_headers(b, target, path, libraries).createModule());
+}
+
+fn translate_headers(
+    b: *std.Build,
+    target: std.Build.ResolvedTarget,
+    path: []const u8,
+    libraries: []const []const u8,
+) *Step.TranslateC {
     const headers = b.addTranslateC(.{
         .root_source_file = b.path(path),
         .target = target,
         .optimize = .fast,
     });
-    for (libraries) |name| {
-        headers.linkSystemLibrary(name, .{});
-        module.linkSystemLibrary(name, .{});
-    }
-    module.addImport("libraries", headers.createModule());
+    for (libraries) |name| headers.linkSystemLibrary(name, .{});
+    return headers;
 }
 
 /// In this repository, also when `zig build --build-file` is called from another one.
@@ -878,6 +915,59 @@ const Harness = struct {
         if (step.dependencies.items.len > 0) return;
         const wanted = harness.module orelse unreachable;
         step.dependOn(&b.addFail(b.fmt("there is no module called {s}", .{wanted})).step);
+    }
+
+    /// The code of a Mac, its tests and the programs that use its windows, compiled for a Mac on
+    /// any computer. Nobody asks for the programs, so nothing is linked and nothing of Apple is
+    /// needed. A wrong selector, or a wrong type in `send`, is only found on a Mac.
+    fn add_mac_code(harness: *Harness) void {
+        const b = harness.b;
+        const step = b.step("mac-code", "Compile the code of the Mac and its tests, anywhere");
+        const target = b.resolveTargetQuery(.{ .cpu_arch = .aarch64, .os_tag = .macos });
+        const imports = create_all_layers(b, .{
+            .target = target,
+            .optimize = .debug,
+            .with_tests = true,
+            .is_linked = false,
+        });
+        for (imports) |layer| {
+            const tests = b.addTest(.{
+                .name = b.fmt("mac-{s}", .{layer.name}),
+                .root_module = layer.module,
+                .test_runner = .{ .path = b.path("tools/test_runner.zig"), .mode = .simple },
+            });
+            step.dependOn(&tests.step);
+        }
+        const version = b.addOptions();
+        version.addOption([]const u8, "version", manifest.version);
+        const gpuzi = b.createModule(.{
+            .root_source_file = b.path("src/gpuzi.zig"),
+            .target = target,
+            .optimize = .debug,
+            .imports = imports,
+        });
+        gpuzi.addImport("options", version.createModule());
+        const basket = b.createModule(.{
+            .root_source_file = b.path("examples/basket_view.zig"),
+            .target = target,
+            .optimize = .debug,
+            .imports = &.{.{ .name = "gpuzi", .module = gpuzi }},
+        });
+        for ([_][]const u8{ "dialog", "popup", "text", "title_bar", "window" }) |name| {
+            const program = b.addExecutable(.{
+                .name = b.fmt("mac-{s}-check", .{name}),
+                .root_module = b.createModule(.{
+                    .root_source_file = b.path(b.fmt("tests/macos/{s}_check.zig", .{name})),
+                    .target = target,
+                    .optimize = .debug,
+                    .imports = imports,
+                }),
+            });
+            program.root_module.addImport("gpuzi", gpuzi);
+            program.root_module.addImport("basket_view", basket);
+            step.dependOn(&program.step);
+        }
+        harness.record_step(step, "mac_code");
     }
 
     fn create_public(

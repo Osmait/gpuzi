@@ -167,7 +167,7 @@ fn on_frame(_: gpuzi.Times) void {
 
 /// Goes through the window as a screen reader does.
 fn note_places(ui: *gpuzi.Ui, seen: *Seen) void {
-    const reading = ui.reading(0) orelse return;
+    const reading = ui.reading(.main) orelse return;
     var waiting: [1_024]@TypeOf(reading.window()) = undefined;
     waiting[0] = reading.window();
     var count: u32 = 1;

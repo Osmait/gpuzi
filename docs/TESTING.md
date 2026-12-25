@@ -43,6 +43,7 @@ phase: make `gate` pass, write the page that explains it and the estimate of the
 | --- | --- |
 | Unit tests, in debug and safe modes | Limits: empty, exactly full, one too many. A leak is a failure |
 | Layers | 15 forbidden imports do not compile, and the allowed ones do |
+| Code of the Mac | It compiles for a Mac on any computer, with its tests and the programs that use its windows. Nothing is linked, so it needs nothing of Apple. It does not see a wrong selector, nor a wrong type in `send`: only a Mac does |
 | Panics | Breaking a rule ends the program, also in fast and small modes |
 | Compile errors | Wrong uses that the compiler can see do not compile, and the error names them |
 | Simulation | 10,000 seeds of 1,000 events of each system, in four processes, against an independent model |
