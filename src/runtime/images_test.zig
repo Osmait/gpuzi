@@ -881,6 +881,9 @@ test "images: each one keeps its pixels while others come and go in any order" {
         .pixels_bytes_max = pixels_max,
     });
     defer images.deinit(allocator);
+    // Without room to spare, so that they have to move.
+    images.pixels_room.capacity = pixels_max;
+    images.copies_room.capacity = pixels_max / smaller.share;
     const Kept = struct { image: core.Image, seed: u32, width: u32, height: u32 };
     var kept: [count_max]Kept = undefined;
     var count: u32 = 0;
@@ -923,6 +926,85 @@ test "images: each one keeps its pixels while others come and go in any order" {
         }
     }
     try std.testing.expect(full_count > 10);
+}
+
+/// Of an app that shows more photos than it keeps, and forgets the oldest one when there is no
+/// room for the next one.
+const Gallery = struct {
+    images: Images,
+    shown: std.ArrayList(core.Image) = .empty,
+    load_count: u32 = 0,
+    /// How many loads moved the pixels of others, and how many moved their copies.
+    moves: [2]u32 = @splat(0),
+
+    fn load(gallery: *Gallery, pixels: []const u8, width: u32, height: u32) !void {
+        const images = &gallery.images;
+        const size = width * height * 4;
+        const image = while (true) {
+            const places = gallery.last_places();
+            const most = images.pixels_max;
+            const is_full = size > most - images.pixels_room.used;
+            const image = images.load_rgba(pixels[0..size], width, height) catch |failure| {
+                // Only when it is not free, however many pieces it is in.
+                try expect_equal(error.ImagesFull, failure);
+                try std.testing.expect(is_full);
+                try std.testing.expect(images.forget(gallery.shown.orderedRemove(0)));
+                continue;
+            };
+            try std.testing.expect(!is_full);
+            gallery.load_count += 1;
+            for (&gallery.moves, places, gallery.last_places()) |*count, before, after| {
+                count.* += @intFromBool(before != after);
+            }
+            break image;
+        };
+        gallery.shown.appendAssumeCapacity(image);
+        try std.testing.expect(images.pixels_room.used <= images.pixels_max);
+    }
+
+    /// Of the pixels and of the copies: the sum of where all of them start, which is less once some
+    /// of them moved.
+    fn last_places(gallery: *const Gallery) [2]u64 {
+        var sums: [2]u64 = @splat(0);
+        for (gallery.shown.items) |image| {
+            const entry = gallery.images.find(image).?;
+            sums[0] += entry.offset;
+            sums[1] += entry.copies_offset;
+        }
+        return sums;
+    }
+};
+
+test "images: a full store of photos of any size moves the others once in a hundred at most" {
+    const allocator = std.testing.allocator;
+    const Case = struct { seed: u64, loads: u32, wide: [2]u32, tall: [2]u32 };
+    // The shapes are those of photos of 800 to 1,800 by 600 to 1,250. The first ones are too small
+    // to have copies.
+    for ([_]Case{
+        .{ .seed = 180, .loads = 3_000, .wide = .{ 40, 90 }, .tall = .{ 30, 63 } },
+        .{ .seed = 181, .loads = 3_000, .wide = .{ 256, 460 }, .tall = .{ 256, 320 } },
+    }) |case| {
+        const size_max = case.wide[1] * case.tall[1] * 4;
+        const pixels = try allocator.alloc(u8, size_max);
+        defer allocator.free(pixels);
+        @memset(pixels, 255);
+        var gallery: Gallery = .{ .images = try .init(allocator, .{
+            .count_max = 200,
+            .pixels_bytes_max = 30 * size_max,
+        }) };
+        defer gallery.images.deinit(allocator);
+        try gallery.shown.ensureTotalCapacity(allocator, 200);
+        defer gallery.shown.deinit(allocator);
+        var prng: stdx.Prng = .init(case.seed);
+        for (0..case.loads) |_| try gallery.load(
+            pixels,
+            prng.between(case.wide[0], case.wide[1]),
+            prng.between(case.tall[0], case.tall[1]),
+        );
+        // Many had to go, so it was full.
+        try std.testing.expect(gallery.shown.items.len < case.loads / 2);
+        for (gallery.moves) |count| try std.testing.expect(count * 100 <= gallery.load_count);
+    }
 }
 
 test "images: an SVG gets the room of several that are gone, and the others stay sharp" {

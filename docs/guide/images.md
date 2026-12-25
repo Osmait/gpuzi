@@ -31,6 +31,10 @@ const options: gpuzi.Ui.Options = .{
 An image takes four bytes for each pixel that is kept. An SVG takes none of those: it has a limit of its own,
 `drawings_bytes_max`.
 
+A quarter more than `pixels_bytes_max` is reserved, so that a full store has a place for the next image without
+moving the others. Images of one size never use it, and then it takes no memory. With photos of many sizes it may
+all be used.
+
 ## Loading and showing
 
 <!-- from examples/guide/pictures.zig -->
