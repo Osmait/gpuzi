@@ -14,6 +14,8 @@ const frames_in_flight = @import("frame_schedule.zig").frames_in_flight;
 const tile_side = @import("atlas.zig").tile_side;
 const Videos = @import("videos.zig").Videos;
 const VideoSet = @import("videos.zig").VideoSet;
+const bit = @import("videos.zig").bit;
+const shown_in = @import("videos.zig").shown_in;
 const assert = stdx.assert;
 
 pub const Kind = enum(u1) {
@@ -453,10 +455,8 @@ pub const Glyphs = struct {
 
     /// One that nobody named does not go to the graphics card.
     fn check_video(glyphs: *const Glyphs, primitive: *const scene.Primitive) !void {
-        const code: u32 = @intFromFloat(primitive.parameters[1]);
-        const bit: u3 = @intCast(code % scene.Video.count_max);
         if (glyphs.videos == null) return error.VideoNotNamed;
-        if (glyphs.videos_named & @as(VideoSet, 1) << bit == 0) return error.VideoNotNamed;
+        if (glyphs.videos_named & bit(shown_in(primitive)) == 0) return error.VideoNotNamed;
     }
 
     /// A strip is a piece of a sheet, and all that it reads has to be inside of it.

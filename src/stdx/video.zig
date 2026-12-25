@@ -72,8 +72,9 @@ pub const VideoFrame = struct {
         i420: struct { light: Plane, blue: Plane, red: Plane },
         /// A `CVPixelBuffer` of a Mac, which is not copied and needs no room. It is kept until
         /// another frame comes. It has to have an `IOSurface`, as the ones of the system do, and be
-        /// of the kinds `BGRA`, `420v`, `420f`, `x420` or `xf20`. It says
-        /// itself what its colors are.
+        /// of the kinds `BGRA`, `420v`, `420f`, `x420` or `xf20`. When a program made it with rows
+        /// that the graphics card cannot read, it is `Unsupported`. It says itself what its colors
+        /// are.
         mac_buffer: *anyopaque,
     };
 
@@ -92,7 +93,7 @@ pub const VideoFrame = struct {
         WrongVideoFrame,
         /// The app reserved no room for it, a smaller one, or one of the other kind.
         NoRoomForVideo,
-        /// This system has no such frames.
+        /// This system has no such frames, or its graphics card cannot read this one where it is.
         Unsupported,
     };
 

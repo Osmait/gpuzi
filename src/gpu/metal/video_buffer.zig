@@ -2,7 +2,9 @@
 //! other system there are none.
 
 const builtin = @import("builtin");
+const std = @import("std");
 const stdx = @import("stdx");
+const Format = @import("format.zig").Format;
 const Id = objc.Id;
 const Texels = videos.Texels;
 const Video = videos.Videos.Video;
@@ -16,6 +18,9 @@ extern fn CVPixelBufferGetPixelFormatType(buffer: Id) callconv(.c) u32;
 extern fn CVPixelBufferGetWidth(buffer: Id) callconv(.c) usize;
 extern fn CVPixelBufferGetHeight(buffer: Id) callconv(.c) usize;
 extern fn CVPixelBufferGetIOSurface(buffer: Id) callconv(.c) Id;
+extern fn CVPixelBufferGetBytesPerRow(buffer: Id) callconv(.c) usize;
+extern fn CVPixelBufferGetBytesPerRowOfPlane(buffer: Id, plane: usize) callconv(.c) usize;
+extern fn MTLCreateSystemDefaultDevice() callconv(.c) Id;
 extern fn CVBufferCopyAttachment(buffer: Id, key: Id, mode: ?*u32) callconv(.c) Id;
 extern fn CFEqual(one: Id, other: Id) callconv(.c) u8;
 extern const kCVImageBufferYCbCrMatrixKey: Id;
@@ -35,6 +40,50 @@ pub const Kind = enum(u32) {
         return @as(u32, letters[0]) << 24 | @as(u32, letters[1]) << 16 |
             @as(u32, letters[2]) << 8 | letters[3];
     }
+
+    /// What each of its planes is for Metal. Null for one that nobody keeps.
+    pub fn formats(kind: Kind) ?[]const Format {
+        return switch (kind) {
+            .bgra => &.{.bgra8},
+            .planes_8, .planes_8_full => &.{ .r8, .rg8 },
+            .planes_10, .planes_10_full => &.{ .r16, .rg16 },
+            _ => null,
+        };
+    }
+};
+
+/// How many bytes the rows of a buffer have to be a multiple of, for each format. The graphics card
+/// says it, and it is asked once.
+pub const RowSteps = struct {
+    all: std.EnumArray(Format, usize) = .initFill(1),
+    is_known: bool = false,
+
+    fn learn(steps: *RowSteps) void {
+        steps.is_known = true;
+        // Without one nothing is drawn, and nothing is refused.
+        const device = MTLCreateSystemDefaultDevice() orelse return;
+        defer objc.release(device);
+        for (std.enums.values(Format)) |format| {
+            const step = objc.send(usize, device, "minimumLinearTextureAlignmentForPixelFormat:", .{
+                @as(usize, @backingInt(format)),
+            });
+            steps.all.set(format, @max(step, 1));
+        }
+    }
+
+    /// Whether the graphics card can read a buffer where it is. The system makes all of them
+    /// right, but a program may give it memory with rows of its own.
+    fn take(steps: *RowSteps, buffer: Id, formats: []const Format) bool {
+        if (!steps.is_known) steps.learn();
+        for (formats, 0..) |format, plane| {
+            const row_bytes = if (formats.len == 1)
+                CVPixelBufferGetBytesPerRow(buffer)
+            else
+                CVPixelBufferGetBytesPerRowOfPlane(buffer, plane);
+            if (row_bytes % steps.all.get(format) != 0) return false;
+        }
+        return true;
+    }
 };
 
 pub fn kind_of(buffer: Id) Kind {
@@ -42,14 +91,11 @@ pub fn kind_of(buffer: Id) Kind {
 }
 
 /// Keeps it, and says in `video` what it is.
-pub fn keep(video: *Video, given: *anyopaque) stdx.VideoFrame.Error!void {
+pub fn keep(video: *Video, given: *anyopaque, steps: *RowSteps) stdx.VideoFrame.Error!void {
     if (!is_mac) return error.Unsupported;
     const buffer: Id = @ptrCast(given);
-    const is_full_range = switch (kind_of(buffer)) {
-        .bgra, .planes_8, .planes_10 => false,
-        .planes_8_full, .planes_10_full => true,
-        _ => return error.Unsupported,
-    };
+    const kind = kind_of(buffer);
+    const formats = kind.formats() orelse return error.Unsupported;
     // Only the ones that have it can be read by the graphics card.
     if (CVPixelBufferGetIOSurface(buffer) == null) return error.Unsupported;
     const width = CVPixelBufferGetWidth(buffer);
@@ -57,12 +103,13 @@ pub fn keep(video: *Video, given: *anyopaque) stdx.VideoFrame.Error!void {
     if (width == 0 or height == 0) return error.WrongVideoFrame;
     const side_max = stdx.VideoRoom.side_max;
     if (width > side_max or height > side_max) return error.NoRoomForVideo;
+    if (!steps.take(buffer, formats)) return error.Unsupported;
     video.width = @intCast(width);
     video.height = @intCast(height);
     // Its texture knows that the blue one is first.
-    video.texels = if (kind_of(buffer) == .bgra) .rgba else .of(.{
+    video.texels = if (kind == .bgra) .rgba else .of(.{
         .matrix = matrix_of(buffer),
-        .is_full_range = is_full_range,
+        .is_full_range = kind == .planes_8_full or kind == .planes_10_full,
     });
     video.buffer = objc.retain(buffer);
 }

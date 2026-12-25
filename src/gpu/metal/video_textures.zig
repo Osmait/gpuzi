@@ -168,13 +168,8 @@ pub const VideoTextures = struct {
         if (plane >= video.texels.planes_count()) return null;
         const place = &held[index][plane];
         assert(place.* == null);
-        const format: Format = switch (kind_of(video.buffer)) {
-            .bgra => .bgra8,
-            .planes_8, .planes_8_full => if (plane == 0) .r8 else .rg8,
-            .planes_10, .planes_10_full => if (plane == 0) .r16 else .rg16,
-            // Nobody kept one of another kind.
-            _ => unreachable,
-        };
+        // Nobody kept one of another kind.
+        const format = kind_of(video.buffer).formats().?[plane];
         const made = CVMetalTextureCacheCreateTextureFromImage(
             null,
             textures.cache,

@@ -2,6 +2,7 @@
 //! when it paints one that changed, so a window that shows none has nothing of them.
 
 const std = @import("std");
+const scene = @import("scene");
 const stdx = @import("stdx");
 const VideoFrame = stdx.VideoFrame;
 const VideoIndex = stdx.VideoIndex;
@@ -19,6 +20,26 @@ comptime {
 
 pub fn bit(video: VideoIndex) VideoSet {
     return @as(VideoSet, 1) << video;
+}
+
+/// The one that a shape shows.
+pub fn shown_in(primitive: *const scene.Primitive) VideoIndex {
+    assert(primitive.kind == .video);
+    const code: u32 = @intFromFloat(primitive.parameters[1]);
+    return @intCast(code % scene.Video.count_max);
+}
+
+/// Makes the boxes of these videos clear, in what goes to the graphics card. It cannot read them,
+/// which is not a reason to end the app.
+pub fn leave_out(primitives: []scene.Primitive, videos: VideoSet) void {
+    for (primitives) |*primitive| {
+        if (primitive.kind != .video) continue;
+        if (videos & bit(shown_in(primitive)) == 0) continue;
+        primitive.color.alpha = 0;
+        // The shader reads it anyway, and then only a pixel that every image has.
+        const sides: [2]u16 = .{ 1, 1 };
+        primitive.border_color = std.mem.bytesToValue(scene.Color, std.mem.asBytes(&sides));
+    }
 }
 
 /// How the shaders make a color from what a video has. They know these numbers.
@@ -49,6 +70,8 @@ pub const Texels = enum(u8) {
 pub const Videos = struct {
     rooms: Rooms,
     all: [videos_max]Video = @splat(.{}),
+    /// Of the graphics card of a Mac.
+    row_steps: mac.RowSteps = .{},
 
     pub const Rooms = [videos_max]?VideoRoom;
 
@@ -104,7 +127,7 @@ pub const Videos = struct {
         // Zero is for the ones that never had a frame.
         if (next.version == 0) next.version = 1;
         if (maybe) |frame| switch (frame.what) {
-            .mac_buffer => |buffer| try mac.keep(&next, buffer),
+            .mac_buffer => |buffer| try mac.keep(&next, buffer, &videos.row_steps),
             else => {
                 _ = try frame.copy(videos.rooms[index], video.bytes);
                 next.width = frame.width;

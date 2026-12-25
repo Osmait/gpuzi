@@ -6,6 +6,7 @@ const scene = @import("scene");
 const stdx = @import("stdx");
 const Buffer = @import("device.zig").Buffer;
 const Device = @import("device.zig").Device;
+pub const Format = @import("format.zig").Format;
 const Glyphs = @import("../glyphs.zig").Glyphs;
 const Id = objc.Id;
 const Kind = @import("../glyphs.zig").Kind;
@@ -15,9 +16,11 @@ const Held = @import("video_textures.zig").Held;
 const VideoSet = @import("../videos.zig").VideoSet;
 const VideoTextures = @import("video_textures.zig").VideoTextures;
 const Videos = @import("../videos.zig").Videos;
+const bit = @import("../videos.zig").bit;
 const frames_in_flight = @import("../frame_schedule.zig").frames_in_flight;
 const objc = stdx.objc;
 const popups_max = @import("../popups.zig").popups_max;
+const leave_out = @import("../videos.zig").leave_out;
 const none_held = @import("video_textures.zig").none_held;
 const release_held = @import("video_textures.zig").release_held;
 const send = objc.send;
@@ -28,16 +31,6 @@ comptime {
     // The numbers of Metal are as large as a pointer, and every Mac that runs it has 64 bits.
     assert(@sizeOf(usize) == @sizeOf(u64));
 }
-
-/// The values of `MTLPixelFormat`. None of them converts from sRGB, as with Vulkan.
-pub const Format = enum(usize) {
-    r8 = 10,
-    r16 = 20,
-    rg8 = 30,
-    rg16 = 60,
-    rgba8 = 70,
-    bgra8 = 80,
-};
 
 const Extent = extern struct { width: u64, height: u64, depth: u64 };
 const Origin = extern struct { x: u64, y: u64, z: u64 };
@@ -219,7 +212,7 @@ pub const Renderer = struct {
             renderer.videos.?.record_copies(command, own, videos, content.videos_named);
         };
         errdefer release_held(&frame.held);
-        try renderer.record_shapes(command, frame, target, content);
+        renderer.record_shapes(command, frame, target, content);
         switch (target.after) {
             .copy_to => |buffer| copy_target(command, target, buffer),
             .present => |drawable| send(void, command, "presentDrawable:", .{drawable}),
@@ -256,7 +249,7 @@ pub const Renderer = struct {
         frame: *FrameResources,
         target: Target,
         content: Content,
-    ) Error!void {
+    ) void {
         const pass = send(Id, objc.class("MTLRenderPassDescriptor"), "renderPassDescriptor", .{});
         const attachment = first_attachment(pass);
         send(void, attachment, "setTexture:", .{target.texture});
@@ -283,7 +276,7 @@ pub const Renderer = struct {
         for (renderer.textures.values, 0..) |texture, index| {
             send(void, encoder, "setFragmentTexture:atIndex:", .{ texture, index });
         }
-        try renderer.give_videos(encoder, frame, &content);
+        renderer.give_videos(encoder, frame, &content);
         send(void, encoder, "drawPrimitives:vertexStart:vertexCount:instanceCount:", .{
             triangle_strip, @as(usize, 0), @as(usize, 4), content.primitives.len,
         });
@@ -295,19 +288,27 @@ pub const Renderer = struct {
         encoder: Id,
         frame: *FrameResources,
         content: *const Content,
-    ) Error!void {
+    ) void {
         const pictures = renderer.textures.get(.picture);
+        var left_out: VideoSet = 0;
         for (0..videos_max) |index| for (0..2) |plane| {
-            const is_named = content.videos_named & @as(VideoSet, 1) << @intCast(index) != 0;
-            const own = if (content.videos != null and is_named)
-                try renderer.videos.?.texture_of(content.videos.?, index, plane, &frame.held)
-            else
-                null;
+            const is_named = content.videos_named & bit(@intCast(index)) != 0;
+            const own = if (content.videos != null and is_named) own: {
+                const textures = &renderer.videos.?;
+                break :own textures.texture_of(content.videos.?, index, plane, &frame.held) catch {
+                    left_out |= bit(@intCast(index));
+                    break :own null;
+                };
+            } else null;
             send(void, encoder, "setFragmentTexture:atIndex:", .{
                 own orelse pictures,
                 renderer.textures.values.len + plane * videos_max + index,
             });
         };
+        if (left_out == 0) return;
+        // The next frame tries again.
+        const all: [*]scene.Primitive = @ptrCast(@alignCast(frame.instances.bytes.ptr));
+        leave_out(all[0..content.primitives.len], left_out);
     }
 
     /// Whether the last frame of a slot left the graphics card. Asked once for each frame.
