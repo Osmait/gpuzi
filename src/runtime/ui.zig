@@ -347,6 +347,12 @@ pub const Ui = struct {
         return ui.frame_of(ui.at);
     }
 
+    /// The one where the person writes, wherever the mouse is. The first one when it closed.
+    fn window_of_keys(ui: *Ui) WindowIndex {
+        const window = ui.focus_window;
+        return if (ui.window_at(window).now.is_shown) window else .main;
+    }
+
     /// Input, and what is described, is of this window from here on.
     fn turn_to(ui: *Ui, window: WindowIndex) void {
         ui.at = window;
@@ -466,7 +472,7 @@ pub const Ui = struct {
 
     fn can_do(context: *anyopaque, action: core.Action) bool {
         const ui: *Ui = @ptrCast(@alignCast(context));
-        return !ui.is_stopped() and ui.here().answer(action) != null;
+        return !ui.is_stopped() and ui.frame_of(ui.window_of_keys()).answer(action) != null;
     }
 
     /// `handler` is told which of ctrl, shift, alt and super are held, each time that one goes down
@@ -1359,6 +1365,8 @@ pub const Ui = struct {
             },
             .menu => |action| {
                 if (ui.is_stopped()) return .same;
+                // The mouse crosses other windows on its way to the menu.
+                ui.turn_to(ui.window_of_keys());
                 // Whoever answered when the menu opened may be gone.
                 _ = ui.store.dispatch(ui.here().answer(action) orelse return .same);
             },
