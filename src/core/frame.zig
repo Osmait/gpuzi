@@ -44,6 +44,7 @@ const ScrollAxis = @import("scroll.zig").Axis;
 const Stop = @import("keys.zig").Stop;
 const modal_in = @import("keys.zig").modal_in;
 const part_from_modal = @import("keys.zig").part_from_modal;
+const stops_zig = @import("stops.zig");
 const TextMaker = @import("texts.zig").TextMaker;
 const Tree = @import("tree.zig").Tree;
 const Struck = @import("keys.zig").Struck;
@@ -104,6 +105,8 @@ const Shot = struct {
     stop_count: u32 = 0,
     /// Which of them is modal, or `none`.
     modal: u32 = none,
+    /// Which list of the frame it has.
+    stops_version: u64 = 0,
     /// When what it shows was prepared. The nodes that were made later are not in it.
     epoch: u64 = 0,
 };
@@ -305,6 +308,12 @@ pub const Frame = struct {
     area_count: u32 = 0,
     stops: []Stop,
     stop_count: u32 = 0,
+    /// Grows each time that the list is written.
+    stops_version: u64 = 1,
+    /// Some view was described since then.
+    stops_are_due: bool = true,
+    /// What each view says about its stops is about that list, and not about one that was refused.
+    stops_are_known: bool = false,
     next: Next,
     /// Where all the lists of areas and stops are.
     areas_all: []HitArea,
@@ -387,6 +396,8 @@ pub const Frame = struct {
     restless_list: ?stdx.Handle = null,
     /// Elements of a view that are taken for each other, for a debug build to say it.
     repeated_keys: RepeatedKeys,
+    /// How many stops were given to the frames that were submitted, for tests.
+    stops_copied_count: u64 = 0,
     /// How the last frame was painted, for tests and measurements.
     painted: enum { nothing, some_views, everything } = .nothing,
 
@@ -615,6 +626,7 @@ pub const Frame = struct {
         var needs_layout = update.commit(tree, &frame.engine);
         const is_resized = !std.meta.eql(frame.window, frame.window_laid_out);
         if (root_changes or is_resized) frame.is_composed = false;
+        if (root_changes or update.described().len > 0) frame.stops_are_due = true;
         if (is_resized) needs_layout = true;
         frame.window_laid_out = frame.window;
 
@@ -898,16 +910,18 @@ pub const Frame = struct {
         var writer = frame.painter(&next.scene, .write);
         writer.last = last;
         writer.areas = next.areas;
-        writer.stops = next.stops;
+        const has_new_stops = frame.stops_are_due;
+        const stop_count = if (has_new_stops) frame.gather_stops() else frame.stop_count;
         if (writer.compose(&frame.tree, root)) |refusal| return refusal;
         if (writer.compose_floats(&frame.tree)) |refusal| return refusal;
         assert(writer.primitive_count == next.scene.count);
         next.scene.pop_clip();
         std.mem.swap(scene.Scene, &frame.scene, &next.scene);
         std.mem.swap([]HitArea, &frame.areas, &next.areas);
-        std.mem.swap([]Stop, &frame.stops, &next.stops);
+        if (has_new_stops) std.mem.swap([]Stop, &frame.stops, &next.stops);
         frame.area_count = writer.area_count;
-        frame.stop_count = writer.stop_count;
+        frame.stop_count = stop_count;
+        if (has_new_stops) frame.settle_stops();
         frame.float_count = writer.float_count;
         for (writer.floats[0..writer.float_count], 0..) |float, index| {
             frame.floats[index] = float.slot;
@@ -929,8 +943,46 @@ pub const Frame = struct {
         return .{
             .primitives = frame.scene.items(),
             .areas = frame.areas[0..frame.area_count],
-            .stops = frame.stops[0..frame.stop_count],
         };
+    }
+
+    /// The stops of the whole window, for the next frame. Returns how many there are.
+    fn gather_stops(frame: *Frame) u32 {
+        var gathering: stops_zig.Gathering = .{
+            .tree = &frame.tree,
+            .list = frame.next.stops,
+            .last = if (frame.stops_are_known) frame.stops else null,
+            .touched = frame.wholes_count,
+        };
+        // Until what is painted with them fits.
+        frame.stops_are_known = false;
+        gathering.everything();
+        return gathering.count;
+    }
+
+    /// Writes the ones of some views where they were.
+    fn renew_stops(frame: *Frame, slots: []const u32) void {
+        assert(frame.stops_are_known);
+        for (slots) |slot| {
+            const place = frame.tree.views[slot].stops;
+            var gathering: stops_zig.Gathering = .{
+                .tree = &frame.tree,
+                .list = frame.stops,
+                .count = place.first,
+                .last = frame.stops,
+                // The ones inside that changed are in `slots` too, and later.
+                .touched = std.math.maxInt(u64),
+            };
+            gathering.inside(slot);
+            assert(gathering.count == place.first + place.count);
+        }
+        frame.settle_stops();
+    }
+
+    fn settle_stops(frame: *Frame) void {
+        frame.stops_version += 1;
+        frame.stops_are_due = false;
+        frame.stops_are_known = true;
     }
 
     /// Marks the views that changed and the ones around them.
@@ -979,7 +1031,6 @@ pub const Frame = struct {
         return .{
             .target = target,
             .areas = if (pass == .write) frame.areas else null,
-            .stops = if (pass == .write) frame.stops else null,
             .clip_scrolls = @splat(.nobody),
             .whole = frame.wholes_count,
         };
@@ -1013,8 +1064,9 @@ pub const Frame = struct {
             const place = frame.tree.views[slot].place;
             if (counter.primitive_count != place.primitive_count) return false;
             if (counter.area_count != place.area_count) return false;
-            if (counter.stop_count != place.stop_count) return false;
+            if (frame.stops_are_due and !stops_zig.has_as_many(&frame.tree, slot)) return false;
         }
+        if (frame.stops_are_due) frame.renew_stops(slots);
         for (slots) |slot| {
             // The one around it was just painted, and it is not seen any more.
             if (!frame.has_place(slot)) continue;
@@ -1029,7 +1081,6 @@ pub const Frame = struct {
             writer.whole = alone_mark | frame.alones_count;
             writer.primitive_first = first;
             writer.area_first = place.area_first;
-            writer.stop_first = place.stop_first;
             // While it is painted, its place is where it is now, and not where it was then.
             const painted = &frame.tree.views[slot].place;
             painted.primitive_first = first;
@@ -1041,7 +1092,6 @@ pub const Frame = struct {
             painted.shift = -shift;
             assert(writer.primitive_count == place.primitive_count);
             assert(writer.area_count == place.area_count);
-            assert(writer.stop_count == place.stop_count);
         }
         return true;
     }
@@ -1094,10 +1144,14 @@ pub const Frame = struct {
         @memcpy(shot.floats[0..shot.float_count], frame.float_places[0..frame.float_count]);
         shot.area_count = frame.area_count;
         @memcpy(shot.areas[0..shot.area_count], frame.areas[0..frame.area_count]);
-        shot.stop_count = frame.stop_count;
-        @memcpy(shot.stops[0..shot.stop_count], frame.stops[0..frame.stop_count]);
-        part_from_modal(shot.stops[0..shot.stop_count]);
-        shot.modal = modal_in(shot.stops[0..shot.stop_count]);
+        if (shot.stops_version != frame.stops_version) {
+            shot.stops_version = frame.stops_version;
+            shot.stop_count = frame.stop_count;
+            @memcpy(shot.stops[0..shot.stop_count], frame.stops[0..frame.stop_count]);
+            part_from_modal(shot.stops[0..shot.stop_count]);
+            shot.modal = modal_in(shot.stops[0..shot.stop_count]);
+            frame.stops_copied_count += shot.stop_count;
+        }
         frame.prepared = null;
     }
 
@@ -1282,7 +1336,7 @@ pub const Frame = struct {
         const view = &tree.views[slot];
         // A press inside does not close it, so it must not go to what is behind either.
         if (tree.nodes.items(.on_click)[view.mount] != null) return true;
-        if (view.place.stop_count > 0) return true;
+        if (view.stops.count > 0) return true;
         const areas = frame.areas[view.place.area_first..][0..view.place.area_count];
         for (areas) |*area| {
             if (area.handler != null or area.hovered != none) return true;

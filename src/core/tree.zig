@@ -180,7 +180,7 @@ pub const Node = struct {
     drawing: u32 = none,
 };
 
-/// What an element says about keys, and where it is in the last list that was painted.
+/// What an element says about keys, and where it is in the last list of stops.
 pub const Keyed = struct {
     keys: Keys,
     /// The closest node around it, in the same view, that also says something, or `none`.
@@ -262,8 +262,8 @@ pub const Place = struct {
     primitive_count: u32 = 0,
     area_first: u32 = 0,
     area_count: u32 = 0,
+    /// Of the view, in the list of stops. Zero when it has none.
     stop_first: u32 = 0,
-    stop_count: u32 = 0,
     /// The last time that the whole window was put together and somebody came by here. The rest of
     /// the place is from then. Zero when it was not there yet.
     whole: u64 = 0,
@@ -299,6 +299,31 @@ pub const Place = struct {
     }
 };
 
+/// Where the stops of a view are in the list of the frame, with those of the views inside it, and
+/// what they take from what is around it.
+pub const StopPlace = struct {
+    /// Somebody has looked for them since the view is shown.
+    is_known: bool = false,
+    /// Something inside of it floats, and its stops are after all the others.
+    holds_float: bool = false,
+    first: u32 = 0,
+    count: u32 = 0,
+    /// As in `Place`.
+    keyed: u32 = none,
+    keyed_index: u32 = none,
+    handler: u32 = none,
+    answer: ?Handler = null,
+    /// Where the view around it goes on.
+    back: Cursor = .{},
+
+    /// Whether the stops of a view where nothing changed are the same ones from both places.
+    pub fn is_like(place: *const StopPlace, other: *const StopPlace) bool {
+        if (!place.is_known or place.holds_float or place.first != other.first) return false;
+        if (place.keyed != other.keyed or place.keyed_index != other.keyed_index) return false;
+        return place.handler == other.handler and std.meta.eql(place.answer, other.answer);
+    }
+};
+
 pub const View = struct {
     handle: stdx.Handle,
     root: u32 = none,
@@ -313,6 +338,9 @@ pub const View = struct {
     block_count: u32 = 0,
     shape_count: u32 = 0,
     is_marked: bool = false,
+    /// How many of its own elements say something about keys.
+    keyed_count: u32 = 0,
+    stops: StopPlace = .{},
     /// How many views it shows.
     inner_count: u32 = 0,
     /// It scrolls or hears the keyboard, so it is not kept when nobody shows it (ADR 0031).
