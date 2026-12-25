@@ -89,6 +89,8 @@ pub const Compositor = struct {
     closes_at_once: bool = false,
     /// What the app asked for its layer: the four numbers of the requests that matter.
     layer: LayerAsked = .{},
+    /// Its size or its edges are not committed yet.
+    layer_is_new: bool = false,
     /// The smallest and the largest size that the window asked for, and what they were at the first
     /// commit since a test took that away.
     least: [2]u32 = .{ 0, 0 },
@@ -199,6 +201,13 @@ pub const LayerAsked = struct {
     margin_top: u32 = 0,
     keyboard: u32 = 0,
     acknowledged: u32 = 0,
+
+    /// A side of zero is from edge to edge, so it has to be held at both of them. The numbers are
+    /// top, bottom, left and right.
+    fn is_right(asked: *const LayerAsked) bool {
+        if (asked.width == 0 and asked.anchor & 12 != 12) return false;
+        return asked.height > 0 or asked.anchor & 3 == 3;
+    }
 };
 
 pub var compositor: Compositor = .{};
@@ -221,6 +230,8 @@ pub fn show(surface: ?*anyopaque, size: [2]u32) void {
 /// Of the window.
 fn commit() void {
     check_part();
+    if (compositor.layer_is_new and !compositor.layer.is_right()) blame("zwlr_layer_surface_v1");
+    compositor.layer_is_new = false;
     if (compositor.seen_limits == null) {
         compositor.seen_limits = .{ compositor.least, compositor.most };
     }
@@ -407,6 +418,7 @@ fn configure_layer(surface: *Proxy) void {
 
 fn note_layer(opcode: u32, arguments: [*]const Argument) void {
     const asked = &compositor.layer;
+    if (opcode <= 1) compositor.layer_is_new = true;
     switch (opcode) {
         0 => {
             asked.width = arguments[0].number;

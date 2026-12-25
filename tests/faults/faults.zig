@@ -1866,6 +1866,57 @@ test "faults: any window may be a panel, which changes its place while it is ope
     try expect_clean();
 }
 
+test "faults: a panel that changes its size to one from edge to edge is held at both" {
+    start_again();
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "dock",
+        .app_id = "dev.gpuzi.dock",
+        .size = .{ .width = 40, .height = 200 },
+        .layer = .{ .edge = .left, .size = .{ .width = 40, .height = 200 } },
+    });
+    {
+        defer window.deinit();
+        const asked = &fake_wayland.compositor.layer;
+        const top = 1;
+        const bottom = 2;
+        const left = 4;
+        const right = 8;
+        try std.testing.expectEqual(left, asked.anchor);
+        // What is asked for counts at once only after the first frame.
+        try window.prepare_commit(.main, .{ .width = 40, .height = 200 });
+        window.commit(.main);
+        const Step = struct { platform.Size, u32 };
+        for ([_]Step{
+            .{ .{ .width = 40, .height = 0 }, left | top | bottom },
+            .{ .{ .width = 0, .height = 200 }, left | right },
+            .{ .{ .width = 0, .height = 0 }, left | right | top | bottom },
+            .{ .{ .width = 40, .height = 200 }, left },
+        }) |step| {
+            window.control(.main, .{ .size = step[0] });
+            try std.testing.expectEqual(null, calls.misuse);
+            const size: platform.Size = .{ .width = asked.width, .height = asked.height };
+            try std.testing.expectEqual(step[0], size);
+            try std.testing.expectEqual(step[1], asked.anchor);
+        }
+        // It keeps the rest of what it was told last.
+        window.control(.main, .{ .layer = .{
+            .edge = .bottom,
+            .size = .{ .width = 0, .height = 30 },
+            .margin = .{ .top = 5 },
+            .reserved = 30,
+        } });
+        window.control(.main, .{ .size = .{ .width = 90, .height = 1 << 30 } });
+        try std.testing.expectEqual(.{ 90, side_max }, .{ asked.width, asked.height });
+        try std.testing.expectEqual(bottom, asked.anchor);
+        try std.testing.expectEqual(.{ 30, 5 }, .{ asked.reserved, asked.margin_top });
+    }
+    try expect_clean();
+}
+
 test "faults: a panel opens with the size of its layer, also from edge to edge" {
     start_again();
     const allocator = std.testing.allocator;

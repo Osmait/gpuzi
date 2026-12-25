@@ -591,6 +591,8 @@ const WindowSurface = struct {
     name_size: u8 = 0,
     /// Instead of the two of a window.
     layer_surface: ?*zwlr.LayerSurfaceV1 = null,
+    /// What the app asked for last of it, but its screen, which never changes.
+    layer: ?Layer = null,
     frame: ?*wl.Callback = null,
     /// What floats, in surfaces of its own (ADR 0038).
     popups: Popups = .{},
@@ -665,10 +667,7 @@ const WindowSurface = struct {
             .size => |size| surface.resize(size),
             // It is seen with the next frame, which has other images. Without the blur, clear.
             .backdrop => |backdrop| surface.blur_behind(backdrop == .blurred) catch {},
-            .layer => |change| {
-                change_layer(surface.layer_surface orelse return true, change);
-                surface.commit_at_rest();
-            },
+            .layer => |change| surface.place_layer(change),
             .ring_bell => if (owner.bell) |bell| bell.ring(surface.surface),
             else => return false,
         }
@@ -703,9 +702,14 @@ const WindowSurface = struct {
             .width = std.math.clamp(wanted.width, 1, Geometry.side_max),
             .height = std.math.clamp(wanted.height, 1, Geometry.side_max),
         };
-        if (surface.layer_surface) |layer_surface| {
-            layer_surface.setSize(wanted.width, wanted.height);
-            return surface.commit_at_rest();
+        if (surface.layer) |now| {
+            // Its edges depend on its size, and a side of zero is from edge to edge.
+            var layer = now;
+            layer.size = .{
+                .width = @min(wanted.width, Geometry.side_max),
+                .height = @min(wanted.height, Geometry.side_max),
+            };
+            return surface.place_layer(layer);
         }
         surface.size_free = size;
         const state = surface.state_now();
@@ -721,6 +725,18 @@ const WindowSurface = struct {
         }
         surface.size = size;
         _ = surface.tell_geometry();
+    }
+
+    fn place_layer(surface: *WindowSurface, layer: Layer) void {
+        change_layer(surface.layer_surface orelse return, layer);
+        surface.keep_layer(layer);
+        surface.commit_at_rest();
+    }
+
+    /// Nobody keeps the name of the screen once the app returns.
+    fn keep_layer(surface: *WindowSurface, layer: Layer) void {
+        surface.layer = layer;
+        surface.layer.?.output = null;
     }
 
     /// A length of zero is no limit.
@@ -792,6 +808,7 @@ const WindowSurface = struct {
             .layer = layer,
             .name = name,
         });
+        surface.keep_layer(layer);
         surface.layer_surface.?.setListener(*WindowSurface, on_layer_surface, surface);
     }
 
