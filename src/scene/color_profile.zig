@@ -14,15 +14,29 @@ const assert = stdx.assert;
 /// What the numbers of a file are.
 pub const Space = enum { gray, rgb };
 
-const Vector = @Vector(4, f32);
+const Colors = stdx.Colors;
+const Numbers = stdx.Numbers;
+const Vector = stdx.Light;
 
-/// What the screen is taken for, sRGB, from light measured as profiles do it. One row for each of
-/// red, green and blue.
-const screen_from_light = [3][3]f32{
+/// The light of sRGB from the one that profiles measure. One row for each of red, green and blue.
+const srgb_from_light = [3][3]f32{
     .{ 3.1338561, -1.6168667, -0.4906146 },
     .{ -0.9787684, 1.9161415, 0.0334540 },
     .{ 0.0719453, -0.2289914, 1.4052427 },
 };
+
+/// The same for the screen that the app is for.
+fn screen_from_light(colors: Colors) [3][3]f32 {
+    if (colors == .srgb) return srgb_from_light;
+    var result: [3][3]f32 = undefined;
+    for (&result, stdx.p3_from_srgb) |*row, factors| {
+        const parts: @Vector(3, f32) = factors;
+        for (row, 0..) |*sum, column| sum.* = @reduce(.Add, parts * @Vector(3, f32){
+            srgb_from_light[0][column], srgb_from_light[1][column], srgb_from_light[2][column],
+        });
+    }
+    return result;
+}
 
 pub const Profile = struct {
     /// How much light each number of each channel is, from zero to one.
@@ -33,12 +47,46 @@ pub const Profile = struct {
     /// Null when it is damaged, or of a kind that is not read, or not about this space, or when
     /// it says what everybody supposes, so that there is nothing to change.
     pub fn read(bytes: []const u8, space: Space) ?Profile {
-        const file = File.init(bytes) orelse return null;
-        const profile = switch (space) {
-            .gray => file.read_gray() orelse return null,
-            .rgb => file.read_rgb() orelse return null,
-        };
+        const profile = read_for(bytes, space, .srgb) orelse return null;
         return if (profile.changes_something()) profile else null;
+    }
+
+    /// For a screen with these colors, also when there is nothing to change.
+    fn read_for(bytes: []const u8, space: Space, colors: Colors) ?Profile {
+        const file = File.init(bytes) orelse return null;
+        return switch (space) {
+            .gray => file.read_gray(),
+            .rgb => file.read_rgb(colors),
+        };
+    }
+
+    /// From the numbers of one of the two kinds of screen to those of the other one, as light.
+    fn between(rows: [3][3]f32) Profile {
+        var profile: Profile = undefined;
+        for (&profile.curves[0], 0..) |*light, number| {
+            light.* = stdx.light_of(@as(f32, @floatFromInt(number)) / 255);
+        }
+        profile.curves[1] = profile.curves[0];
+        profile.curves[2] = profile.curves[0];
+        for (&profile.columns, 0..) |*column, index| {
+            column.* = .{ rows[0][index], rows[1][index], rows[2][index], 0 };
+        }
+        return profile;
+    }
+
+    /// Changes the pixels of a file, whose colors do not multiply their alpha, into the numbers of
+    /// this screen. `bytes` are the ones of its profile. Without one they are those of sRGB.
+    pub fn show(bytes: ?[]const u8, space: Space, colors: Colors, pixels: []u8) void {
+        const said = if (bytes) |some| read_for(some, space, colors) else null;
+        const profile = said orelse return show_from(.srgb, colors, pixels);
+        if (profile.changes_something()) profile.convert(pixels);
+    }
+
+    /// The same for a file that says only the name of its colors.
+    pub fn show_from(from: Colors, colors: Colors, pixels: []u8) void {
+        if (from == colors) return;
+        const rows = if (colors == .srgb) stdx.srgb_from_p3 else stdx.p3_from_srgb;
+        between(rows).convert(pixels);
     }
 
     /// Red, green, blue and alpha, which does not multiply the others.
@@ -72,52 +120,6 @@ pub const Profile = struct {
             }
         };
         return false;
-    }
-};
-
-/// From light to the number that a screen shows it with.
-const Numbers = struct {
-    /// Close enough in the darkest part, where a little light is another number.
-    const steps = 8_192;
-
-    table: [steps + 1]u8,
-
-    fn init() Numbers {
-        var numbers: Numbers = undefined;
-        var number: u8 = 0;
-        var end = end_of(0);
-        for (&numbers.table, 0..) |*place, index| {
-            const step: f32 = @floatFromInt(index);
-            while (number < 255 and step >= end) {
-                number += 1;
-                end = end_of(number);
-            }
-            place.* = number;
-        }
-        return numbers;
-    }
-
-    /// The step where the next number begins to be closer.
-    fn end_of(number: u8) f32 {
-        const value = (@as(f32, @floatFromInt(number)) + 0.5) / 255;
-        const light = if (value <= 0.04045)
-            value / 12.92
-        else
-            std.math.pow(f32, (value + 0.055) / 1.055, 2.4);
-        return light * steps;
-    }
-
-    fn of(numbers: *const Numbers, light: Vector) [3]u8 {
-        const zero: Vector = @splat(0);
-        const one: Vector = @splat(1);
-        const half: Vector = @splat(0.5);
-        const scaled = @min(@max(light, zero), one) * @as(Vector, @splat(steps)) + half;
-        const places: [4]u32 = @as(@Vector(4, u32), @intFromFloat(scaled));
-        return .{
-            numbers.table[places[0]],
-            numbers.table[places[1]],
-            numbers.table[places[2]],
-        };
     }
 };
 
@@ -155,7 +157,7 @@ const File = struct {
         return .{ .curves = @splat(curve), .columns = columns };
     }
 
-    fn read_rgb(file: *const File) ?Profile {
+    fn read_rgb(file: *const File, colors: Colors) ?Profile {
         if (!file.is_from("RGB ")) return null;
         var profile: Profile = undefined;
         for (&profile.curves, [_]*const [4]u8{ "rTRC", "gTRC", "bTRC" }) |*curve, name| {
@@ -164,7 +166,7 @@ const File = struct {
         for (&profile.columns, [_]*const [4]u8{ "rXYZ", "gXYZ", "bXYZ" }) |*column, name| {
             const light = file.read_light(name) orelse return null;
             var shown: [4]f32 = @splat(0);
-            for (shown[0..3], screen_from_light) |*sum, row| {
+            for (shown[0..3], screen_from_light(colors)) |*sum, row| {
                 for (row, light) |factor, part| sum.* += factor * part;
             }
             column.* = shown;

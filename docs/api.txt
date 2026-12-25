@@ -515,6 +515,7 @@ gpuzi.Color: struct
   blue: u8
   alpha: u8
   const transparent
+  fn from_srgb(Color, Colors) Color
   fn faded(Color, f32) Color
 
 gpuzi.Text: struct
@@ -745,11 +746,18 @@ gpuzi.VideoRoom: struct
   fn bytes_of(VideoRoom.Kind, u32, u32) u32
   fn colors_start(u32, u32) u32
 
+gpuzi.Colors: enum
+  .srgb
+  .display_p3
+  fn convert_srgb(Colors, []u8) void
+  fn from_srgb(Colors, [3]u8) [3]u8
+
 gpuzi.photo: struct
   Error = error{Damaged,NoRoom,NotPhoto,TooLarge,Unsupported}
   fn is_likely([]const u8) bool
   fn read_header([]const u8) error{Damaged,NoRoom,NotPhoto,TooLarge,Unsupported}!photo.Header
   fn decode([]const u8, *const photo.Header, []u8, []u8, photo.Reduction) error{Damaged,NoRoom,NotPhoto,TooLarge,Unsupported}!void
+  fn decode_for([]const u8, *const photo.Header, []u8, []u8, photo.Reduction, Colors) error{Damaged,NoRoom,NotPhoto,TooLarge,Unsupported}!void
 
 gpuzi.IconFinder: struct, used through its functions
   Error = error{OutOfMemory,ThemeTooLarge}
@@ -1727,6 +1735,7 @@ gpuzi.low.View: struct
   windows: ?*const fn (*anyopaque, low.Opener) void
   asked: ?*const fn (*anyopaque, testing.Asked) low.Reaction
   window_count: u8
+  colors: Colors
   primitives_max: u32
 
 gpuzi.low.Frame: struct
@@ -1875,6 +1884,7 @@ gpuzi.low.Video: struct
   alpha: u8
   turn: f32
   covers: bool
+  is_wide: bool
   const count_max
 
 gpuzi.low.NativeViewShown: struct
@@ -2007,6 +2017,7 @@ gpuzi.Ui.Options: struct
   fonts: ?FontOptions
   images: ImageLimits
   videos: [4]?VideoRoom
+  colors: Colors
   drawings: DrawingLimits
   sources: low.Sources.Options
   shortcuts: []const Shortcut

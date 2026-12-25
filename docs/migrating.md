@@ -18,6 +18,8 @@ Everything that 0.7.0 had is there with the same name. What an app may notice:
   `photo.Header.kind` names them ([ADR 0125](adr/0125-more-kinds-of-images.md)).
 - `low.PrimitiveKind` has `.pattern` and `.video`, which a `switch` without `else` has to name
   ([ADR 0126](adr/0126-springs-patterns-and-poses.md), [ADR 0130](adr/0130-videos.md)).
+- `Ui.Options` and `low.View` have `colors`. An app that says nothing about them is painted as before
+  ([ADR 0132](adr/0132-colors-of-display-p3.md)).
 - `low.View.changed` returns 16 bits and not 8, because an app may have 16 windows.
 
 ## From 0.6.0 to 0.7.0

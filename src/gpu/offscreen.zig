@@ -46,6 +46,8 @@ pub const Offscreen = struct {
         primitives_max: u32,
         glyphs: Glyphs.Limits = .{},
         smoothing: stdx.Smoothing = .gray,
+        /// Turns the numbers of Display P3 into those of sRGB, for a desktop that takes no others.
+        narrows: bool = false,
         /// As in a window.
         maker: ?*PipelineMaker = null,
     };
@@ -70,6 +72,7 @@ pub const Offscreen = struct {
             .primitives_max = options.primitives_max,
             .glyphs = options.glyphs,
             .smoothing = options.smoothing,
+            .narrows = options.narrows,
             .maker = options.maker,
         });
         for (&offscreen.pictures) |*picture| try offscreen.init_picture(picture);

@@ -23,9 +23,12 @@ pub const PipelineMaker = struct {
         layout: vk.PipelineLayout,
         format: vk.Format,
         smoothing: stdx.Smoothing,
+        narrows: bool,
 
         fn work(task: Task) Made {
-            return create_pipeline(task.device, task.layout, task.format, task.smoothing);
+            const device = task.device;
+            const smoothing = task.smoothing;
+            return create_pipeline(device, task.layout, task.format, smoothing, task.narrows);
         }
     };
 
@@ -37,6 +40,7 @@ pub const PipelineMaker = struct {
         layout: vk.PipelineLayout,
         format: vk.Format,
         smoothing: stdx.Smoothing,
+        narrows: bool,
     ) bool {
         assert(layout != .null);
         if (maker.task != null) return false;
@@ -46,6 +50,7 @@ pub const PipelineMaker = struct {
             .layout = layout,
             .format = format,
             .smoothing = smoothing,
+            .narrows = narrows,
         };
         maker.task = task;
         if (device.options.in_threads) {

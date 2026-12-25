@@ -178,6 +178,8 @@ pub const VideoFrame = stdx.VideoFrame;
 pub const VideoRoom = stdx.VideoRoom;
 pub const VideoIndex = stdx.VideoIndex;
 pub const videos_max = stdx.videos_max;
+/// What the numbers of the colors of an app are, for `Ui.Options.colors`.
+pub const Colors = stdx.Colors;
 /// Which view of AppKit `Context.show_native_view` puts in a window of a Mac.
 pub const NativeViewIndex = stdx.NativeViewIndex;
 pub const native_views_max = stdx.native_views_max;

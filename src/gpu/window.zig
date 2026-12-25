@@ -74,6 +74,9 @@ pub const Window = struct {
         primitives_max: u32,
         glyphs: Glyphs.Limits = .{},
         smoothing: stdx.Smoothing = .gray,
+        /// What the numbers of what is drawn are. The driver tells the desktop, and where that is
+        /// not possible the last shader turns them into those of sRGB.
+        colors: stdx.Colors = .srgb,
         /// Without it, `take_duration_ns` is always null, and nothing is asked of the driver.
         times_frames: bool = false,
 
@@ -211,12 +214,14 @@ pub const Window = struct {
             .display = @ptrCast(device.options.display.?),
             .surface = @ptrCast(window.options.surface),
         }, null);
-        window.format = try choose_format(device, window.surface);
+        window.format = try choose_format(device, window.surface, window.options.colors);
         window.present_mode = try choose_present_mode(device, window.surface);
         window.renderer = try .init(device, window.format.format, .{
             .primitives_max = window.options.primitives_max,
             .glyphs = window.options.glyphs,
             .smoothing = window.options.smoothing,
+            .narrows = window.options.colors == .display_p3 and
+                window.format.color_space == .srgb_nonlinear_khr,
             .maker = &device.maker,
         });
         for (&window.acquired) |*semaphore| {
@@ -532,19 +537,49 @@ pub const Window = struct {
 };
 
 /// Colors are blended as they are written, like browsers do, so the format must not convert them.
-fn choose_format(device: *const Device, surface: vk.SurfaceKHR) !vk.SurfaceFormatKHR {
+fn choose_format(
+    device: *const Device,
+    surface: vk.SurfaceKHR,
+    colors: stdx.Colors,
+) !vk.SurfaceFormatKHR {
     var formats: [formats_max]vk.SurfaceFormatKHR = undefined;
     var count: u32 = formats.len;
     const instance = device.instance;
     _ = try instance.getPhysicalDeviceSurfaceFormatsKHR(device.physical, surface, &count, &formats);
-    for (formats[0..count]) |format| {
-        if (format.color_space != .srgb_nonlinear_khr) continue;
+    if (colors == .display_p3) {
+        if (find_format(formats[0..count], .display_p3_nonlinear_ext)) |format| return format;
+    }
+    return find_format(formats[0..count], .srgb_nonlinear_khr) orelse error.NoSuitableFormat;
+}
+
+fn find_format(formats: []const vk.SurfaceFormatKHR, space: vk.ColorSpaceKHR) ?vk.SurfaceFormatKHR {
+    for (formats) |format| {
+        if (format.color_space != space) continue;
         switch (format.format) {
             .b8g8r8a8_unorm, .r8g8b8a8_unorm => return format,
             else => {},
         }
     }
-    return error.NoSuitableFormat;
+    return null;
+}
+
+test "window: colors of P3 are only asked for where the desktop takes them" {
+    const narrow: vk.SurfaceFormatKHR = .{
+        .format = .b8g8r8a8_unorm,
+        .color_space = .srgb_nonlinear_khr,
+    };
+    const converted: vk.SurfaceFormatKHR = .{
+        .format = .b8g8r8a8_srgb,
+        .color_space = .display_p3_nonlinear_ext,
+    };
+    const wide: vk.SurfaceFormatKHR = .{
+        .format = .r8g8b8a8_unorm,
+        .color_space = .display_p3_nonlinear_ext,
+    };
+    const all = [_]vk.SurfaceFormatKHR{ converted, narrow, wide };
+    const space: vk.ColorSpaceKHR = .display_p3_nonlinear_ext;
+    try std.testing.expectEqual(wide, find_format(&all, space).?);
+    try std.testing.expectEqual(null, find_format(all[0..2], space));
 }
 
 /// The frame callback paces the frames in both (ADR 0002), so neither draws more than the other.

@@ -89,6 +89,7 @@ pub fn create_pipeline(
     layout: vk.PipelineLayout,
     format: vk.Format,
     smoothing: stdx.Smoothing,
+    narrows: bool,
 ) !vk.Pipeline {
     const vertex = try create_shader(device, "primitive.vert");
     defer device.handle.destroyShaderModule(vertex, null);
@@ -99,9 +100,21 @@ pub fn create_pipeline(
     else
         try create_shader(device, "primitive.frag");
     defer device.handle.destroyShaderModule(fragment, null);
+    const constants: vk.Bool32 = if (narrows) .true else .false;
+    const specialized: vk.SpecializationInfo = .{
+        .map_entry_count = 1,
+        .p_map_entries = &.{.{ .constant_id = 0, .offset = 0, .size = @sizeOf(vk.Bool32) }},
+        .data_size = @sizeOf(vk.Bool32),
+        .p_data = &constants,
+    };
     const stages = [_]vk.PipelineShaderStageCreateInfo{
         .{ .stage = .{ .vertex = true }, .module = vertex, .p_name = "main" },
-        .{ .stage = .{ .fragment = true }, .module = fragment, .p_name = "main" },
+        .{
+            .stage = .{ .fragment = true },
+            .module = fragment,
+            .p_name = "main",
+            .p_specialization_info = &specialized,
+        },
     };
     const dynamic = [_]vk.DynamicState{ .viewport, .scissor };
     const rendering: vk.PipelineRenderingCreateInfo = .{

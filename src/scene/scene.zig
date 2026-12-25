@@ -53,6 +53,12 @@ pub const Color = extern struct {
 
     pub const transparent: Color = .{ .red = 0, .green = 0, .blue = 0, .alpha = 0 };
 
+    /// The one that looks as this one of sRGB does, for an app whose colors are others.
+    pub fn from_srgb(color: Color, colors: stdx.Colors) Color {
+        const shown = colors.from_srgb(.{ color.red, color.green, color.blue });
+        return .{ .red = shown[0], .green = shown[1], .blue = shown[2], .alpha = color.alpha };
+    }
+
     /// With this part of its alpha, from 0 to 1.
     pub fn faded(color: Color, opacity: f32) Color {
         if (opacity == 1) return color;
@@ -361,6 +367,9 @@ pub const NamedImage = struct {
     const fits_count: u8 = std.enums.values(ImageFit).len;
 };
 
+/// Added to what a shader knows of a video. It has eight kinds of texels.
+const wide_video = 8 * Video.count_max;
+
 /// What a video shows. Its pixels are apart from the ones of glyphs and images.
 pub const Video = struct {
     bounds: Rect,
@@ -374,6 +383,8 @@ pub const Video = struct {
     turn: f32 = 0,
     /// It fills the box, and what is left over on two of its sides is not seen.
     covers: bool = false,
+    /// The window has the numbers of Display P3, and a video those of sRGB.
+    is_wide: bool = false,
 
     /// The shaders have as many.
     pub const count_max = 4;
@@ -778,7 +789,8 @@ pub const Scene = struct {
             .clip = clip,
             .parameters = .{
                 rounding.radius,
-                @floatFromInt(@as(u32, video.texels) * Video.count_max + video.index),
+                @floatFromInt(@as(u32, video.texels) * Video.count_max + video.index +
+                    if (video.is_wide) wide_video else @as(u32, 0)),
                 video.turn,
                 if (video.covers) 1 else 0,
             },

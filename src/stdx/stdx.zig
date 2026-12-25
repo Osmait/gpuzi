@@ -68,6 +68,12 @@ pub const WindowTitle = @import("window.zig").WindowTitle;
 pub const assert = @import("assert.zig").assert;
 pub const unescape = @import("unescape.zig").unescape;
 pub const shape_of = @import("shape.zig").shape_of;
+pub const Colors = @import("colors.zig").Colors;
+pub const Light = @import("colors.zig").Light;
+pub const Numbers = @import("colors.zig").Numbers;
+pub const light_of = @import("colors.zig").light_of;
+pub const p3_from_srgb = @import("colors.zig").p3_from_srgb;
+pub const srgb_from_p3 = @import("colors.zig").srgb_from_p3;
 pub const NativePlace = @import("native_view.zig").NativePlace;
 pub const NativeViewIndex = @import("native_view.zig").NativeViewIndex;
 pub const NativeViewShown = @import("native_view.zig").NativeViewShown;
@@ -85,6 +91,7 @@ pub const zlib = @import("zlib.zig");
 
 test {
     _ = @import("units.zig");
+    _ = @import("colors.zig");
     _ = @import("native_view.zig");
     _ = @import("video.zig");
     _ = @import("action.zig");

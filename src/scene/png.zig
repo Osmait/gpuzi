@@ -129,6 +129,16 @@ pub fn read_header(bytes: []const u8) Error!Header {
 
 /// `room` holds at least `room_size`, and `pixels` exactly `pixels_size`.
 pub fn decode(bytes: []const u8, room: []u8, pixels: []u8) Error!Image {
+    return decode_for(bytes, room, pixels, .srgb);
+}
+
+/// The same with the numbers of another kind of screen.
+pub fn decode_for(
+    bytes: []const u8,
+    room: []u8,
+    pixels: []u8,
+    colors: stdx.Colors,
+) Error!Image {
     const header = try read_header(bytes);
     if (room.len < room_size(header, bytes.len)) return error.NoRoom;
     if (pixels.len != pixels_size(header)) return error.NoRoom;
@@ -140,26 +150,53 @@ pub fn decode(bytes: []const u8, room: []u8, pixels: []u8) Error!Image {
     try zlib.inflate(joined[0..found.joined_size], window, filtered);
     try unpack(header, filtered, &found.palette, found.key, pixels);
     // The rows are not needed any more.
-    if (found.profile) |data| correct(header, data, window, room[window.len..], pixels);
+    if (found.colors) |named| {
+        color_profile.Profile.show_from(named, colors, pixels);
+    } else {
+        const profile = if (found.profile) |data|
+            unpack_profile(data, window, room[window.len..])
+        else
+            null;
+        const space: color_profile.Space = switch (header.color) {
+            .gray, .gray_alpha => .gray,
+            else => .rgb,
+        };
+        color_profile.Profile.show(profile, space, colors, pixels);
+    }
     return .{ .width = header.width, .height = header.height, .pixels = pixels };
 }
 
-/// To the colors of the screen. A profile that is damaged is as none: the picture is still right.
-fn correct(header: Header, data: []const u8, window: []u8, room: []u8, pixels: []u8) void {
+/// A profile that is damaged is as none: the picture is still right.
+fn unpack_profile(data: []const u8, window: []u8, room: []u8) ?[]const u8 {
     // Its name, which ends in a zero, and the only way of packing that there is.
-    const name_size = std.mem.indexOfScalar(u8, data, 0) orelse return;
-    if (data.len < name_size + 2 or data[name_size + 1] != 0) return;
+    const name_size = std.mem.indexOfScalar(u8, data, 0) orelse return null;
+    if (data.len < name_size + 2 or data[name_size + 1] != 0) return null;
     const packed_bytes = data[name_size + 2 ..];
-    const bytes = zlib.inflate_into(packed_bytes, window, room[0..profile_size_max]) catch return;
-    const space: color_profile.Space = switch (header.color) {
-        .gray, .gray_alpha => .gray,
-        else => .rgb,
-    };
-    const profile = color_profile.Profile.read(bytes, space) orelse return;
-    profile.convert(pixels);
+    return zlib.inflate_into(packed_bytes, window, room[0..profile_size_max]) catch null;
 }
 
-const Found = struct { palette: Palette, key: ?[3]u16, joined_size: u32, profile: ?[]const u8 };
+/// The four numbers of a `cICP` chunk: which colors, which curve, that they are not light and
+/// color apart, and that they use all of the range (ITU-T H.273).
+fn code_of(colors: stdx.Colors) [4]u8 {
+    return .{ if (colors == .srgb) 1 else 12, 13, 0, 1 };
+}
+
+/// Null for the other kinds, which are read as if nothing was said.
+fn colors_of(code: []const u8) ?stdx.Colors {
+    for ([_]stdx.Colors{ .srgb, .display_p3 }) |colors| {
+        if (std.mem.eql(u8, code, &code_of(colors))) return colors;
+    }
+    return null;
+}
+
+const Found = struct {
+    palette: Palette,
+    key: ?[3]u16,
+    joined_size: u32,
+    profile: ?[]const u8,
+    /// Counts more than the profile.
+    colors: ?stdx.Colors,
+};
 
 /// Joins the data of every `IDAT`, and keeps the colors that the pixels may need.
 fn read_chunks(bytes: []const u8, header: Header, joined: []u8) Error!Found {
@@ -167,6 +204,7 @@ fn read_chunks(bytes: []const u8, header: Header, joined: []u8) Error!Found {
     var key: ?[3]u16 = null;
     var joined_size: u32 = 0;
     var profile: ?[]const u8 = null;
+    var colors: ?stdx.Colors = null;
     var chunks: Chunks = .{ .bytes = bytes, .at = signature.len };
     _ = try chunks.next();
     var stage: enum { before_data, data, after_data } = .before_data;
@@ -183,6 +221,8 @@ fn read_chunks(bytes: []const u8, header: Header, joined: []u8) Error!Found {
         if (stage == .data) stage = .after_data;
         if (std.mem.eql(u8, &name, "iCCP")) {
             profile = chunk.data;
+        } else if (std.mem.eql(u8, &name, "cICP")) {
+            colors = colors_of(chunk.data);
         } else if (std.mem.eql(u8, &name, "PLTE")) {
             if (stage != .before_data or palette.count > 0) return error.Damaged;
             try palette.read_colors(chunk.data);
@@ -213,7 +253,13 @@ fn read_chunks(bytes: []const u8, header: Header, joined: []u8) Error!Found {
     // Some files end without saying so, and nothing is missing in them if the data came.
     if (stage == .before_data) return error.Damaged;
     if (header.color == .palette and palette.count == 0) return error.Damaged;
-    return .{ .palette = palette, .key = key, .joined_size = joined_size, .profile = profile };
+    return .{
+        .palette = palette,
+        .key = key,
+        .joined_size = joined_size,
+        .profile = profile,
+        .colors = colors,
+    };
 }
 
 /// Undoes the filters of every pass, and puts each pixel in its place.
@@ -290,6 +336,17 @@ pub fn encode(
     height: u32,
     room: []u8,
 ) error{NoRoom}![]const u8 {
+    return encode_for(pixels, width, height, room, .srgb);
+}
+
+/// The same of pixels with the numbers of another kind of screen, which the file says.
+pub fn encode_for(
+    pixels: []const u8,
+    width: u32,
+    height: u32,
+    room: []u8,
+    colors: stdx.Colors,
+) error{NoRoom}![]const u8 {
     assert(width > 0 and height > 0);
     assert(width <= side_max and height <= side_max);
     const stride = @as(usize, width) * 4;
@@ -314,6 +371,8 @@ pub fn encode(
     header[8..13].* = .{ 8, @backingInt(ColorType.rgba), 0, 0, 0 };
     var size: usize = signature.len;
     size += put_chunk(file[size..], "IHDR", &header);
+    // Without it they are taken for those of sRGB.
+    if (colors != .srgb) size += put_chunk(file[size..], "cICP", &code_of(colors));
     // Room for its name, its size and its sum, and for the last chunk.
     const data_room = file[size + 8 .. file.len - 16];
     const data = try zlib.deflate_into(rows, room[0..zlib.window_size], data_room);
@@ -323,7 +382,7 @@ pub fn encode(
 }
 
 /// The signature, the header, a little data and the end.
-const file_size_min = 8 + 25 + 12 + 9 + 12 + 4;
+const file_size_min = 8 + 25 + 16 + 12 + 9 + 12 + 4;
 
 fn put_chunk(room: []u8, name: *const [4]u8, data: []const u8) usize {
     @memcpy(room[8..][0..data.len], data);
@@ -760,6 +819,26 @@ test "png: what is encoded is read again, and is the same where it is not clear"
             try std.testing.expectError(error.NoRoom, result);
         }
     }
+}
+
+test "png: a file says which numbers it has, and each kind of screen gets its own" {
+    const expect_equal = std.testing.expectEqual;
+    const red = [4]u8{ 255, 0, 0, 255 };
+    const red_in_p3 = [4]u8{ 234, 51, 35, 255 };
+    var room: [zlib.window_size + profile_size_max + 1_024]u8 = undefined;
+    var decoding: [zlib.window_size + profile_size_max + 1_024]u8 = undefined;
+    var pixel: [4]u8 = undefined;
+    const narrow = try encode(&red, 1, 1, &room);
+    _ = try decode(narrow, &decoding, &pixel);
+    try expect_equal(red, pixel);
+    _ = try decode_for(narrow, &decoding, &pixel, .display_p3);
+    try expect_equal(red_in_p3, pixel);
+    const wide = try encode_for(&red_in_p3, 1, 1, &room, .display_p3);
+    _ = try decode_for(wide, &decoding, &pixel, .display_p3);
+    try expect_equal(red_in_p3, pixel);
+    _ = try decode(wide, &decoding, &pixel);
+    for (red, pixel) |expected, shown| try std.testing.expect(@max(expected, shown) -
+        @min(expected, shown) <= 2);
 }
 
 /// A picture of two pixels by one with a palette of two colors, or with the chunks that are said.

@@ -4,6 +4,7 @@
 const std = @import("std");
 const bmp = @import("bmp.zig");
 const color_profile = @import("color_profile.zig");
+const stdx = @import("stdx");
 const exif = @import("exif.zig");
 const gif = @import("gif.zig");
 const ico = @import("ico.zig");
@@ -46,24 +47,26 @@ pub const Header = struct {
         return header.kind == .png or header.kind == .gif;
     }
 
-    fn profile(header: *const Header) ?color_profile.Profile {
-        return switch (header.kind) {
+    /// Changes what was read into the numbers of this screen.
+    fn show_colors(header: *const Header, colors: stdx.Colors, pixels: []u8) void {
+        const profile: ?[]const u8, const space: color_profile.Space = switch (header.kind) {
             .jpeg => |*of| switch (of.count) {
-                1 => .read(of.profile orelse return null, .gray),
-                3 => .read(of.profile orelse return null, .rgb),
+                1 => .{ of.profile, .gray },
+                3 => .{ of.profile, .rgb },
                 // Of inks, which only have profiles with large tables.
-                else => null,
+                else => .{ null, .rgb },
             },
-            .webp => |*of| .read(of.profile orelse return null, .rgb),
+            .webp => |*of| .{ of.profile, .rgb },
             .tiff => |*of| switch (of.color) {
-                .inks => null,
-                .gray, .gray_inverted => .read(of.profile orelse return null, .gray),
-                .rgb, .palette => .read(of.profile orelse return null, .rgb),
+                .inks => .{ null, .rgb },
+                .gray, .gray_inverted => .{ of.profile, .gray },
+                .rgb, .palette => .{ of.profile, .rgb },
             },
-            .gif, .bmp, .pnm => null,
-            // The reader of a PNG does it, because it is also used alone.
-            .png, .ico => null,
+            .gif, .bmp, .pnm, .ico => .{ null, .rgb },
+            // Its reader does it, because it is also used alone.
+            .png => return,
         };
+        color_profile.Profile.show(profile, space, colors, pixels);
     }
 
     /// How much smaller it has to be kept for its longest side not to be more than this. Null when
@@ -159,6 +162,18 @@ pub fn decode(
     pixels: []u8,
     reduction: Reduction,
 ) Error!void {
+    return decode_for(bytes, header, room, pixels, reduction, .srgb);
+}
+
+/// The same for an app with other colors, as `Ui.Options.colors`.
+pub fn decode_for(
+    bytes: []const u8,
+    header: *const Header,
+    room: []u8,
+    pixels: []u8,
+    reduction: Reduction,
+    colors: stdx.Colors,
+) Error!void {
     if (pixels.len != header.pixels_size(reduction)) return error.NoRoom;
     const is_turned = header.orientation().swaps_sides();
     const target: photo_target.Target = .{
@@ -170,7 +185,8 @@ pub fn decode(
     if (header.is_whole() and reduction != .none) return error.TooLarge;
     switch (header.kind) {
         .png => {
-            _ = png.decode(bytes, room, pixels) catch |failure| return common(failure);
+            _ = png.decode_for(bytes, room, pixels, colors) catch |failure|
+                return common(failure);
         },
         .jpeg => jpeg.decode(bytes, room, &target, reduction) catch |failure|
             return common(failure),
@@ -200,7 +216,7 @@ pub fn decode(
                 return common(failure);
         },
     }
-    if (header.profile()) |*profile| profile.convert(pixels);
+    header.show_colors(colors, pixels);
 }
 
 /// Of the kinds whose readers only give all of it.

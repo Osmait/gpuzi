@@ -9,11 +9,12 @@ const assert = stdx.assert;
 
 const devices_max = 16;
 const families_max = 32;
-const extensions_max = 8;
+const extensions_max = 2 + window_instance_extensions.len + 1;
 const messages_printed_max = 5;
 
 const validation_layer = "VK_LAYER_KHRONOS_validation";
-const layer_extensions_max = 32;
+/// Of a layer, or of all the drivers together.
+const listed_extensions_max = 64;
 const yes: vk.Bool32 = .true;
 /// Also look for commands that use the same memory without waiting for each other. Without the
 /// second one, what a shader reads does not count.
@@ -95,6 +96,8 @@ pub const Device = struct {
         prints_messages: bool = true,
         /// The `wl_display` of the windows. Without it, only offscreen drawing works.
         display: ?*anyopaque = null,
+        /// The windows want colors that are not of sRGB, if there is a way to tell the desktop.
+        is_wide: bool = false,
         prefer: enum { fastest, software } = .fastest,
         /// Without them the calls to the driver come always in the same order, for tests.
         in_threads: bool = true,
@@ -166,7 +169,10 @@ pub const Device = struct {
         const layers = [_][*:0]const u8{validation_layer};
         var extensions: [extensions_max][*:0]const u8 = undefined;
         var extension_count: u32 = 0;
-        const takes_settings = options.validation and try layer_takes_settings(&base);
+        // The layer of some distributions is from before it.
+        const settings_name = vk.instance_extensions.ext_layer_settings.name;
+        const takes_settings = options.validation and
+            try has_extension(&base, validation_layer, settings_name);
         device.validates_by_buffer = options.validation and !takes_settings;
         if (options.validation) {
             extensions[0] = vk.instance_extensions.ext_debug_utils.name;
@@ -179,6 +185,12 @@ pub const Device = struct {
         if (options.display != null) {
             for (window_instance_extensions) |extension| {
                 extensions[extension_count] = extension;
+                extension_count += 1;
+            }
+            // Without it no surface has other colors, and the windows do without them.
+            const name = vk.instance_extensions.ext_swapchain_colorspace.name;
+            if (options.is_wide and try has_extension(&base, null, name)) {
+                extensions[extension_count] = name;
                 extension_count += 1;
             }
         }
@@ -213,12 +225,15 @@ pub const Device = struct {
         }
     }
 
-    /// The layer of some distributions is from before `VK_EXT_layer_settings`.
-    fn layer_takes_settings(base: *const vk.BaseWrapper) !bool {
-        var list: [layer_extensions_max]vk.ExtensionProperties = undefined;
+    /// Of a layer, or of the drivers.
+    fn has_extension(
+        base: *const vk.BaseWrapper,
+        layer: ?[*:0]const u8,
+        wanted: [:0]const u8,
+    ) !bool {
+        var list: [listed_extensions_max]vk.ExtensionProperties = undefined;
         var count: u32 = list.len;
-        _ = try base.enumerateInstanceExtensionProperties(validation_layer, &count, &list);
-        const wanted = vk.instance_extensions.ext_layer_settings.name;
+        _ = try base.enumerateInstanceExtensionProperties(layer, &count, &list);
         for (list[0..count]) |extension| {
             if (std.mem.eql(u8, std.mem.sliceTo(&extension.extension_name, 0), wanted)) return true;
         }

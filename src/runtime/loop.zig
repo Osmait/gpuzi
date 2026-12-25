@@ -126,6 +126,8 @@ pub const View = struct {
     /// How many windows it may have open at once, with the first one. The room of each one is
     /// reserved at the start (ADR 0041).
     window_count: u8 = 1,
+    /// What the numbers of the colors that `draw` gives are.
+    colors: stdx.Colors = .srgb,
     /// The most shapes that `draw` puts in a scene. 64 bytes each, three times: one in the scene
     /// and one for each frame in flight.
     primitives_max: u32 = 32_768,

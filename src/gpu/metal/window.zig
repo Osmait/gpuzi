@@ -22,6 +22,7 @@ const assert = stdx.assert;
 
 const ColorSpace = *const opaque {};
 extern const kCGColorSpaceSRGB: *const opaque {};
+extern const kCGColorSpaceDisplayP3: *const opaque {};
 extern fn CGColorSpaceCreateWithName(*const anyopaque) callconv(.c) ?ColorSpace;
 extern fn CGColorSpaceRelease(?ColorSpace) callconv(.c) void;
 
@@ -52,6 +53,8 @@ pub const Window = struct {
         glyphs: Glyphs.Limits = .{},
         /// Always grays here, as in the rest of the system.
         smoothing: stdx.Smoothing = .gray,
+        /// What the numbers of what is drawn are.
+        colors: stdx.Colors = .srgb,
     };
 
     /// A frame that only needs its content.
@@ -117,7 +120,7 @@ pub const Window = struct {
             .primitives_max = window.options.primitives_max,
             .glyphs = window.options.glyphs,
         });
-        prepare_layer(window.layer_of(), window.device);
+        prepare_layer(window.layer_of(), window.device, window.options.colors);
     }
 
     fn destroy_objects(window: *Window) void {
@@ -238,7 +241,7 @@ pub const Window = struct {
         assert(index < popups_max);
         const renderer = &(window.renderer orelse return false);
         const popup = &window.popups[index];
-        return popup.draw(window.device, renderer, index, content, .{
+        return popup.draw(window.device, renderer, index, window.options.colors, content, .{
             .all = window.glyphs.videos,
             .named = window.glyphs.videos_named,
         }) catch |failure| {
@@ -288,11 +291,14 @@ pub const Window = struct {
 };
 
 /// Before anything is drawn in a layer, which has no device until then.
-pub fn prepare_layer(layer: Id, device: *const Device) void {
+pub fn prepare_layer(layer: Id, device: *const Device, colors: stdx.Colors) void {
     send(void, layer, "setDevice:", .{device.handle});
     send(void, layer, "setPixelFormat:", .{@as(usize, @backingInt(Format.bgra8))});
     // Without one the numbers would be the ones of each screen, whose red is another red.
-    const space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    const space = CGColorSpaceCreateWithName(switch (colors) {
+        .srgb => kCGColorSpaceSRGB,
+        .display_p3 => kCGColorSpaceDisplayP3,
+    });
     defer CGColorSpaceRelease(space);
     send(void, layer, "setColorspace:", .{space});
 }

@@ -80,6 +80,9 @@ pub const Images = struct {
     /// Where an SVG is drawn.
     drawing_room: []u32,
     file_size_max: u32,
+    /// What the numbers of the pixels are, except those of one that moves, which are of sRGB until
+    /// it goes to the atlas.
+    colors: stdx.Colors = .srgb,
     /// Where an SVG is drawn for the atlas, or a piece of another image.
     drawn: []u8,
     /// Which SVG is in `drawn` as it was drawn, for the next piece of it.
@@ -335,7 +338,8 @@ pub const Images = struct {
             },
         };
         if (@max(entry.width, entry.height) > png.side_max) return null;
-        return png.encode(pixels, entry.width, entry.height, images.room) catch null;
+        const colors = if (entry.kind == .moving) .srgb else images.colors;
+        return png.encode_for(pixels, entry.width, entry.height, images.room, colors) catch null;
     }
 
     /// Keeps the image of a file of any kind that the guide names until it is forgotten.
@@ -364,7 +368,7 @@ pub const Images = struct {
         const offset = try images.find_pixels(size);
         const pixels = images.pixels[offset..][0..size];
         const room = images.room[0..room_size];
-        photo.decode(bytes, &header, room, pixels, reduction) catch |failure|
+        photo.decode_for(bytes, &header, room, pixels, reduction, images.colors) catch |failure|
             return known(failure);
         // A JPEG says nothing of being clear.
         if (header.kind != .jpeg) png.premultiply(pixels);
@@ -605,6 +609,8 @@ pub const Images = struct {
             .height = size[1],
             .part = part,
         });
+        // Not before, because the next frame is painted over this one.
+        if (entry.kind == .moving) images.colors.convert_srgb(drawn);
         return .{
             .width = part.width,
             .height = part.height,
@@ -686,6 +692,7 @@ pub const Images = struct {
         const drawn = images.drawn[0 .. width * height * 4];
         const words = images.drawings[entry.offset..];
         svg.draw(words, images.drawing_room, drawn, width, height);
+        images.colors.convert_srgb(drawn);
         return .{ .width = width, .height = height, .pixels = drawn, .stride = width * 4 };
     }
 };

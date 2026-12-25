@@ -364,6 +364,27 @@ static float3 video_color(thread const Videos &videos, uint which, uint how, flo
     return clamp(float3(red, green, blue), 0.0, 1.0);
 }
 
+// Light from the numbers of a color, both from zero to one. The curve is the same in both kinds.
+static float3 light_of(float3 numbers) {
+    float3 bright = pow((numbers + 0.055) / 1.055, float3(2.4));
+    return mix(numbers / 12.92, bright, step(float3(0.04045), numbers));
+}
+
+static float3 numbers_of(float3 light) {
+    float3 seen = saturate(light);
+    float3 bright = 1.055 * pow(seen, float3(1.0 / 2.4)) - 0.055;
+    return mix(seen * 12.92, bright, step(float3(0.0031308), seen));
+}
+
+// The numbers of Display P3 that look as these of sRGB.
+static float3 widened(float3 numbers) {
+    const float3x3 p3_from_srgb = float3x3(
+        float3(0.8224620, 0.0331942, 0.0170826),
+        float3(0.1775380, 0.9668058, 0.0723974),
+        float3(0.0, 0.0, 0.9105199));
+    return numbers_of(p3_from_srgb * light_of(numbers));
+}
+
 static float4 video(Shape in, thread const Videos &videos) {
     uint code = uint(in.parameters.y + 0.5);
     float2 box = 2.0 * in.half_size;
@@ -373,7 +394,9 @@ static float4 video(Shape in, thread const Videos &videos) {
     if (in.parameters.w > 0.0) seen = box / max(box.x / size.x, box.y / size.y);
     float2 place = in.local / box * seen + size * 0.5;
     float edge = coverage(rounded_box(in, of_corner(in.radii, in.local)));
-    return float4(video_color(videos, code & 3u, code >> 2, place, size), 1.0) * in.color.a * edge;
+    float3 seen_color = video_color(videos, code & 3u, (code >> 2) & 7u, place, size);
+    if (code >= 32u) seen_color = widened(seen_color);
+    return float4(seen_color, 1.0) * in.color.a * edge;
 }
 
 static float4 painted(Shape in, texture2d<float> letters, texture2d<float> pictures,

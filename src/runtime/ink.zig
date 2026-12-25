@@ -54,6 +54,8 @@ pub const Sources = struct {
     /// What the names of the drawings mean, which each window has its own.
     drawn: ?*const core.Drawings = null,
     videos: ?*const gpu.Videos = null,
+    /// What the numbers of the window are.
+    colors: stdx.Colors = .srgb,
     /// Where to write the place of each view of the system that is in this frame.
     native_places: ?*[stdx.native_views_max]?stdx.NativePlace = null,
     /// For the images that move.
@@ -247,6 +249,7 @@ const Painter = struct {
             .alpha = primitive.color.alpha,
             .turn = look.turn,
             .covers = look.fit == .cover,
+            .is_wide = painter.sources.colors == .display_p3,
         }, scene.clip_in_pixels(primitive.clip, scale));
     }
 

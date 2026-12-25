@@ -291,6 +291,7 @@ pub const App = struct {
             .in_threads = options.in_threads,
             .validation = options.vulkan.validation,
             .display = handles.display,
+            .is_wide = app.view.colors != .srgb,
         });
         app.target = try .init(app.memory.allocator(), &app.device, .{
             .surface = handles.surface,
@@ -300,6 +301,7 @@ pub const App = struct {
             .primitives_max = app.view.primitives_max,
             .glyphs = options.limits.glyphs,
             .smoothing = app.smoothing,
+            .colors = app.view.colors,
             .times_frames = options.on_frame != null,
         });
     }
@@ -427,6 +429,7 @@ pub const App = struct {
             .primitives_max = app.view.primitives_max,
             .glyphs = app.other_glyphs,
             .smoothing = app.smoothing,
+            .colors = app.view.colors,
             .times_frames = app.loop.on_frame != null,
         }, other.glyphs.?) catch |failure| {
             stdx.log.warn("the GPU did not take window {d}: {t}", .{ which, failure });

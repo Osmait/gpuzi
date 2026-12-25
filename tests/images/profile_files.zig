@@ -12,6 +12,8 @@ const Profile = scene.color_profile.Profile;
 pub const Counts = struct { files: u32 = 0, refused: u32 = 0, read: u32 = 0 };
 
 const file_size_max = 1 << 16;
+/// A step of a color near white is this much light. It is rounded twice on its way.
+const wide_light_max = 0.009;
 const changes_per_profile = 4_000;
 const ending = ".expected";
 
@@ -33,9 +35,35 @@ pub fn every_file(arena: std.mem.Allocator, io: std.Io, path: []const u8) !Count
         else |_|
             try decode_photo(arena, bytes, &counts);
         try compare(pixels, expected.pixels, difference_max(bytes, entry.name));
+        try check_wide(arena, bytes, pixels);
         counts.files += 1;
     }
     return counts;
+}
+
+/// Read for a screen of Display P3 and then turned into sRGB, it is what was read for sRGB. Not
+/// where sRGB cut what it cannot show, because P3 cut less of it.
+fn check_wide(arena: std.mem.Allocator, bytes: []const u8, expected: []const u8) !void {
+    const header = try photo.read_header(bytes);
+    const pixels = try arena.alloc(u8, header.pixels_size(.none));
+    const room = try arena.alloc(u8, header.room_size(.none));
+    try photo.decode_for(bytes, &header, room, pixels, .none, .display_p3);
+    Profile.show_from(.display_p3, .srgb, pixels);
+    for (0..pixels.len / 4) |index| {
+        const wanted = expected[index * 4 ..][0..3];
+        if (std.mem.indexOfAny(u8, wanted, &.{ 0, 255 }) != null) continue;
+        for (pixels[index * 4 ..][0..3], wanted) |shown, value| {
+            // As light: near black, several numbers are as far as one is near white.
+            if (@abs(light_of(shown) - light_of(value)) > wide_light_max) {
+                std.debug.print("images: {d} and not {d}\n", .{ shown, value });
+                return error.WideColorsDiffer;
+            }
+        }
+    }
+}
+
+fn light_of(number: u8) f32 {
+    return stdx.light_of(@as(f32, @floatFromInt(number)) / 255);
 }
 
 fn decode_png(arena: std.mem.Allocator, bytes: []const u8) !png.Image {

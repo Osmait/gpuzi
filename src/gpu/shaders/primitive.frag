@@ -28,6 +28,9 @@ layout(location = 0, index = 1) out vec4 covered;
 layout(location = 0) out vec4 result;
 #endif
 
+// The app has the numbers of Display P3, and the desktop only knows those of sRGB.
+layout(constant_id = 0) const bool narrows = false;
+
 const uint kind_rectangle = 0;
 const uint kind_shadow = 1;
 const uint kind_gradient = 2;
@@ -284,6 +287,34 @@ vec3 video_color(uint which, uint how, vec2 place) {
     return clamp(vec3(red, green, blue), 0.0, 1.0);
 }
 
+/// Light from the numbers of a color, both from zero to one. The curve is the same in both kinds.
+vec3 light_of(vec3 numbers) {
+    vec3 bright = pow((numbers + 0.055) / 1.055, vec3(2.4));
+    return mix(numbers / 12.92, bright, step(vec3(0.04045), numbers));
+}
+
+vec3 numbers_of(vec3 light) {
+    vec3 seen = clamp(light, 0.0, 1.0);
+    vec3 bright = 1.055 * pow(seen, vec3(1.0 / 2.4)) - 0.055;
+    return mix(seen * 12.92, bright, step(vec3(0.0031308), seen));
+}
+
+/// The numbers of Display P3 that look as these of sRGB.
+vec3 widened(vec3 numbers) {
+    const mat3 p3_from_srgb = mat3(0.8224620, 0.0331942, 0.0170826,
+                                   0.1775380, 0.9668058, 0.0723974,
+                                   0.0, 0.0, 0.9105199);
+    return numbers_of(p3_from_srgb * light_of(numbers));
+}
+
+/// The other way. What a screen of sRGB cannot show becomes the closest that it can.
+vec3 narrowed(vec3 numbers) {
+    const mat3 srgb_from_p3 = mat3(1.2249402, -0.0420570, -0.0196376,
+                                   -0.2249402, 1.0420570, -0.0786361,
+                                   0.0, 0.0, 1.0982736);
+    return numbers_of(srgb_from_p3 * light_of(numbers));
+}
+
 vec4 video() {
     uint code = uint(parameters.y + 0.5);
     vec2 box = 2.0 * half_size;
@@ -292,7 +323,9 @@ vec4 video() {
     if (parameters.w > 0.0) seen = box / max(box.x / slope.x, box.y / slope.y);
     vec2 place = local / box * seen + slope * 0.5;
     float edge = coverage(rounded_box(of_corner(radii, local)));
-    return vec4(video_color(code & 3u, code >> 2, place), 1.0) * color.a * edge;
+    vec3 seen_color = video_color(code & 3u, (code >> 2) & 7u, place);
+    if (code >= 32u) seen_color = widened(seen_color);
+    return vec4(seen_color, 1.0) * color.a * edge;
 }
 
 vec4 painted() {
@@ -320,11 +353,13 @@ void main() {
     if (kind == kind_striped_letter) {
         vec3 ink = stripes();
         covered = vec4(ink, max(ink.r, max(ink.g, ink.b))) * color.a * visible;
-        result = vec4(color.rgb, 1.0) * covered;
+        result = vec4(narrows ? narrowed(color.rgb) : color.rgb, 1.0) * covered;
         return;
     }
 #endif
-    result = painted() * visible;
+    result = painted();
+    if (narrows && result.a > 0.0) result.rgb = narrowed(min(result.rgb / result.a, 1.0)) * result.a;
+    result *= visible;
 #ifdef STRIPES
     covered = vec4(result.a);
 #endif

@@ -127,6 +127,11 @@ pub const Ui = struct {
         images: Images.Limits = .{},
         /// The largest frame of each video that `show_video` copies. None by default.
         videos: gpu.Videos.Rooms = @splat(null),
+        /// What the numbers of the colors of the app are. With `.display_p3` they are purer than
+        /// those of sRGB. Files, emoji and videos are shown as they are, and a color that is known
+        /// in sRGB is `Color.from_srgb`. Where the desktop knows nothing of it, all is turned into
+        /// sRGB.
+        colors: stdx.Colors = .srgb,
         /// For what is drawn with `Builder.open_drawing`.
         drawings: Drawings.Limits = .{},
         /// The time of day and other programs, for an app that asks for them.
@@ -194,6 +199,7 @@ pub const Ui = struct {
         var sources = try create_sources(allocator, &options, reload != null);
         errdefer sources.deinit(allocator);
         var images: Images = try .init(allocator, options.images);
+        images.colors = options.colors;
         errdefer images.deinit(allocator);
         var videos: gpu.Videos = try .init(allocator, options.videos);
         errdefer videos.deinit(allocator);
@@ -202,6 +208,7 @@ pub const Ui = struct {
         var reader: ?ScreenReader = if (sources.voice != null) try .init(allocator) else null;
         errdefer if (reader) |*some| some.deinit(allocator);
         const fonts = if (options.fonts) |wanted| try create_fonts(allocator, wanted) else null;
+        if (fonts) |some| some.composer.fonts.colors = options.colors;
         if (fonts) |some| for (windows) |*window| {
             window.frame.text_maker = some.text_maker();
         };
@@ -478,6 +485,7 @@ pub const Ui = struct {
             .speak = &speak,
             .asked = &do_asked,
             .window_count = ui.window_count(),
+            .colors = ui.images.colors,
             .primitives_max = ui.primitives_max(),
         };
     }
@@ -986,6 +994,7 @@ pub const Ui = struct {
             .fonts = if (ui.fonts) |fonts| &fonts.composer.fonts else null,
             .images = &ui.images,
             .videos = &ui.videos,
+            .colors = ui.images.colors,
             .native_places = &ui.window_at(drawn_in.window).now.native_places,
             .drawings = &ui.drawings,
             .drawn = drawn,

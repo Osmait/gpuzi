@@ -171,6 +171,25 @@ are as with any other image. A `tint` does nothing. Then give it a frame each ti
 
 `zig build guide-video` plays one that it draws itself.
 
+## Colors that only some screens have
+
+Most phones, and the screens of a Mac, have a purer red, green and blue than sRGB. An app that wants them says
+so, and then its numbers are those of Display P3:
+
+<!-- from examples/guide/wide.zig -->
+```zig
+const options: gpuzi.Ui.Options = .{ .entities = &.{.of(Page, 1)}, .colors = .display_p3 };
+```
+
+- Every color that the app writes changes, and so do the pixels that it gives to `load_rgba` and what it draws.
+  `color.from_srgb(.display_p3)` gives the numbers of a color that you know in sRGB, such as the one of a brand.
+- Photos, SVG drawings, emoji and videos look as they did. A photo that has more colors than sRGB shows them.
+- The colors of `gpuzi.Theme` are numbers too, so the controls are a little stronger.
+- On a desktop that does not know these colors, everything is turned into sRGB, and what sRGB does not have
+  becomes the closest color that it has.
+
+`zig build guide-wide` shows both kinds side by side. On a screen of sRGB the halves look the same.
+
 ## Views of a Mac
 
 On a Mac an element may keep the place of a view of AppKit, such as a page of the web or a map. Give it the image

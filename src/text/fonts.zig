@@ -305,6 +305,8 @@ pub const Fonts = struct {
     wanted_count: u64 = 0,
     /// Where pictures are made smaller.
     pixels: []u8,
+    /// What the numbers of those pictures have to be. In a font they are those of sRGB.
+    colors: stdx.Colors = .srgb,
 
     /// In place, because FreeType keeps pointers to it.
     pub fn init(
@@ -660,6 +662,7 @@ pub const Fonts = struct {
             .width = bitmap.width,
             .height = bitmap.rows,
         }, .{ .pixels = fonts.pixels, .width = width, .height = height });
+        fonts.colors.convert_srgb(fonts.pixels[0 .. width * height * 4]);
         return .{
             .width = width,
             .height = height,

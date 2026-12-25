@@ -27,6 +27,7 @@ pub const Popup = struct {
         device: *const Device,
         renderer: *Renderer,
         index: u32,
+        colors: stdx.Colors,
         content: PopupDraw,
         videos: NamedVideos,
     ) Renderer.Error!bool {
@@ -36,7 +37,7 @@ pub const Popup = struct {
         const layer: Id = @ptrCast(content.surface);
         // Each popup that opens brings a new layer, perhaps where the last one was in memory.
         const is_new = send(Id, layer, "device", .{}) == null;
-        if (is_new) prepare_layer(layer, device);
+        if (is_new) prepare_layer(layer, device, colors);
         if (is_new or popup.size.width != content.size.width or
             popup.size.height != content.size.height)
         {

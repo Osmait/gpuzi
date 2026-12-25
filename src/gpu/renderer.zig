@@ -76,6 +76,7 @@ pub const Renderer = struct {
     device: *const Device,
     format: vk.Format,
     smoothing: stdx.Smoothing,
+    narrows: bool,
     layout: vk.PipelineLayout = .null,
     /// Null until the first frame, when somebody else makes it.
     pipeline: vk.Pipeline = .null,
@@ -96,6 +97,8 @@ pub const Renderer = struct {
         primitives_max: u32,
         glyphs: Glyphs.Limits,
         smoothing: stdx.Smoothing = .gray,
+        /// Turns the numbers of Display P3 into those of sRGB, for who cannot show them.
+        narrows: bool = false,
         /// With one, `init` does not wait for the pipeline. It must not move.
         maker: ?*PipelineMaker = null,
     };
@@ -116,6 +119,7 @@ pub const Renderer = struct {
             .device = device,
             .format = format,
             .smoothing = options.smoothing,
+            .narrows = options.narrows,
             .primitives_max = options.primitives_max,
         };
         errdefer renderer.deinit();
@@ -132,7 +136,9 @@ pub const Renderer = struct {
             }},
         }, null);
         if (options.maker) |maker| {
-            const has_started = maker.start(device, renderer.layout, format, options.smoothing);
+            const smoothing = options.smoothing;
+            const narrows = options.narrows;
+            const has_started = maker.start(device, renderer.layout, format, smoothing, narrows);
             if (has_started) renderer.maker = maker;
         }
         if (renderer.maker == null) try renderer.need_pipeline();
@@ -218,6 +224,7 @@ pub const Renderer = struct {
                 renderer.layout,
                 renderer.format,
                 renderer.smoothing,
+                renderer.narrows,
             );
     }
 
