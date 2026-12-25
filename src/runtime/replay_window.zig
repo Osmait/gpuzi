@@ -32,7 +32,7 @@ pub const ReplayWindow = struct {
                 return;
             },
         };
-        window.queue.push(window.turns.time_last_ns, .close_requested);
+        window.queue.push(window.turns.time_last_ns, .quit_requested);
     }
 
     pub fn prepare_commit(window: *ReplayWindow, _: stdx.WindowIndex, _: platform.Size) !void {

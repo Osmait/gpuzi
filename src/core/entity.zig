@@ -74,6 +74,10 @@ pub const WindowWish = union(enum) {
     close: WindowIndex,
     /// It was asked to close, and stays.
     keep: WindowIndex,
+    /// Off the screen, and open.
+    hide: WindowIndex,
+    /// On the screen again, in front of the others and with the focus.
+    raise: WindowIndex,
     /// Null for the window whose input is being answered.
     command: struct { window: ?WindowIndex, what: stdx.WindowCommand },
 };
@@ -260,6 +264,30 @@ pub fn Context(comptime T: type) type {
         /// app that is still asking says nothing yet. On Linux nobody waits, and it does nothing.
         pub fn keep_window(context: *Self, window: WindowIndex) void {
             context.inner.wish_window(.{ .keep = window });
+        }
+
+        /// Whether who asks wants all of the app to end, and not only its first window closed. Only
+        /// for who hears `Ui.hear_close`, while it runs. An app that goes on without a window ends
+        /// then, or its person could never end their session. On a Mac it is the Quit of the Dock
+        /// and of the menus, and the end of the session. On Linux nobody says it, and there the
+        /// app offers a way to end, such as in the menu of its tray.
+        pub fn is_quit_asked(context: *const Self) bool {
+            return context.inner.is_quit_asked;
+        }
+
+        /// Takes a window off the screen without closing it, also the first one, which is how an
+        /// app goes on without any: the rest of it does not notice. `raise_window` brings it back.
+        /// The person needs another way to find the app, such as `show_tray`. Where a window cannot
+        /// be put away it is minimized. `Ui.hide_window` is for an app that starts without one.
+        pub fn hide_window(context: *Self, window: WindowIndex) void {
+            context.inner.wish_window(.{ .hide = window });
+        }
+
+        /// Brings a window to the front and gives it the focus, also one that was hidden or
+        /// minimized. For the answer to what the person did in the tray, or to a global shortcut:
+        /// a desktop may refuse it to who asks without a reason.
+        pub fn raise_window(context: *Self, window: WindowIndex) void {
+            context.inner.wish_window(.{ .raise = window });
         }
 
         /// How the desktop shows the window that is described or answered now. A view that reads it
@@ -636,6 +664,38 @@ pub fn Context(comptime T: type) type {
             return desktop.show_notice(desktop.context, notice, handler);
         }
 
+        /// Shows the icon of the app in the tray of the desktop, or changes the one that is there.
+        /// `handler` hears whether there is a tray, what the person chooses in its menu, and the
+        /// clicks. Nothing of `tray` has to stay. It needs `Ui.Options.sources.desktop.tray`, whose
+        /// room it may not fit in: then what was there stays.
+        pub fn show_tray(
+            context: *Self,
+            tray: stdx.Tray,
+            handler: HandlerOf(stdx.TrayNews),
+        ) error{TrayFull}!void {
+            const desktop = context.desktop_for("tray");
+            return desktop.show_tray(desktop.context, tray, handler);
+        }
+
+        /// Takes the icon away. Nothing else is heard of it.
+        pub fn hide_tray(context: *Self) void {
+            const desktop = context.inner.desktop orelse return;
+            desktop.hide_tray(desktop.context);
+        }
+
+        /// Asks for shortcuts that are heard while any app has the focus, instead of the ones that
+        /// were asked for before. `handler` hears what became of each one, which may be another
+        /// day, and each press. With none in the list they are let go. There are as many as
+        /// `Ui.Options.sources.desktop.global_shortcuts` says.
+        pub fn ask_global_shortcuts(
+            context: *Self,
+            asked: []const stdx.GlobalShortcut,
+            handler: HandlerOf(stdx.GlobalShortcutNews),
+        ) error{ShortcutsFull}!void {
+            const desktop = context.desktop_for("global shortcut");
+            return desktop.ask_global_shortcuts(desktop.context, asked, handler);
+        }
+
         /// Asking the desktop for something without saying that the app uses it is a mistake, and
         /// the first try finds it.
         fn desktop_for(context: *Self, comptime what: []const u8) DesktopAccess {
@@ -919,6 +979,17 @@ pub const DesktopAccess = struct {
     tell_file: *const fn (*anyopaque, stdx.FileWish, []const u8) void,
     show_notice: *const fn (*anyopaque, stdx.Notice, HandlerOf(stdx.NoticeNews)) u32,
     close_notice: *const fn (*anyopaque, u32) void,
+    show_tray: *const fn (
+        *anyopaque,
+        stdx.Tray,
+        HandlerOf(stdx.TrayNews),
+    ) error{TrayFull}!void,
+    hide_tray: *const fn (*anyopaque) void,
+    ask_global_shortcuts: *const fn (
+        *anyopaque,
+        []const stdx.GlobalShortcut,
+        HandlerOf(stdx.GlobalShortcutNews),
+    ) error{ShortcutsFull}!void,
 };
 
 /// Does what was asked of the windows without waiting for the end of the turn. False when it cannot
@@ -996,6 +1067,8 @@ pub const Store = struct {
     desktop: ?DesktopAccess = null,
     /// Null where nobody has windows, and then what is asked of them waits to be taken.
     windows: ?WindowsAccess = null,
+    /// While who hears that the first window was asked to close runs.
+    is_quit_asked: bool = false,
     focus_wish: ?ElementId = null,
     /// What the keys do, from the options of the app or in `shortcuts_room`.
     shortcuts: []const stdx.Shortcut = &.{},
@@ -1275,7 +1348,7 @@ pub const Store = struct {
     }
 
     /// More than fit in one function is a mistake of the app.
-    fn wish_window(store: *Store, wish: WindowWish) void {
+    pub fn wish_window(store: *Store, wish: WindowWish) void {
         if (store.window_wish_count == window_wishes_max) std.debug.panic(
             "a function asked more than {d} things of the windows",
             .{window_wishes_max},
@@ -1308,7 +1381,7 @@ pub const Store = struct {
                 },
                 else => {},
             },
-            .close, .keep => {},
+            .close, .keep, .hide, .raise => {},
         }
     }
 

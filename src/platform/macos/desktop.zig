@@ -11,8 +11,10 @@ const Books = @import("../desktop.zig").Desktop;
 const DesktopNews = @import("../desktop.zig").DesktopNews;
 const EventQueue = @import("../event.zig").EventQueue;
 const Id = objc.Id;
+const MacGlobalShortcuts = @import("global_shortcuts.zig").MacGlobalShortcuts;
 const MacNotices = @import("notices.zig").MacNotices;
 const MacScreens = @import("screens.zig").MacScreens;
+const MacTray = @import("tray.zig").MacTray;
 const PollList = @import("../poll_list.zig").PollList;
 const SecretJob = @import("secrets.zig").Job;
 const ask_keychain = @import("secrets.zig").ask_keychain;
@@ -58,6 +60,8 @@ pub const MacDesktop = struct {
     calls: Calls = .{},
     notices: MacNotices = .{},
     screens: MacScreens = .{},
+    tray: MacTray = .{},
+    shortcuts: MacGlobalShortcuts = .{},
     asked: [windows_max]Asked = @splat(.{}),
     /// Hears that the person changed what they prefer. Null until the first wait.
     listener: Id = null,
@@ -102,6 +106,8 @@ pub const MacDesktop = struct {
         }
         desktop.notices.deinit();
         desktop.screens.deinit();
+        desktop.tray.deinit();
+        desktop.shortcuts.deinit();
         desktop.books.deinit(allocator);
         desktop.* = undefined;
     }
@@ -256,9 +262,42 @@ pub const MacDesktop = struct {
 
     /// It was moved to its place after `init`.
     fn own_hearers(desktop: *MacDesktop) void {
-        for ([_]Id{ desktop.notices.hearer, desktop.screens.hearer }) |hearer| {
-            if (hearer != null) objc.set_owner(hearer, desktop);
-        }
+        for ([_]Id{
+            desktop.notices.hearer,
+            desktop.screens.hearer,
+            desktop.tray.hearer,
+            desktop.shortcuts.hearer,
+        }) |hearer| if (hearer != null) objc.set_owner(hearer, desktop);
+    }
+
+    pub fn has_tray(desktop: *const MacDesktop) bool {
+        return desktop.books.has_tray();
+    }
+
+    pub fn shown_tray(desktop: *const MacDesktop) ?stdx.Tray {
+        return desktop.books.shown_tray();
+    }
+
+    pub fn asked_shortcuts(desktop: *const MacDesktop) []const stdx.GlobalShortcut {
+        return desktop.books.asked_shortcuts();
+    }
+
+    /// As the one of `Desktop`, at the end of the bar of menus. It is there in the next wait: an
+    /// app may ask before it runs, when there is no bar for it yet.
+    pub fn show_tray(desktop: *MacDesktop, tray: ?stdx.Tray) error{TrayFull}!void {
+        if (!desktop.is_own) return desktop.books.show_tray(tray);
+        try desktop.books.tray.?.fill(tray);
+        desktop.tray.is_late = true;
+    }
+
+    /// As the one of `Desktop`. The keys are taken in the next wait too.
+    pub fn ask_global_shortcuts(
+        desktop: *MacDesktop,
+        asked: []const stdx.GlobalShortcut,
+    ) error{ShortcutsFull}!void {
+        if (!desktop.is_own) return desktop.books.ask_global_shortcuts(asked);
+        try desktop.books.shortcuts.fill(asked);
+        desktop.shortcuts.is_late = true;
     }
 
     pub fn close_notice(desktop: *MacDesktop, ticket: u32) void {
@@ -288,6 +327,8 @@ pub const MacDesktop = struct {
         if (desktop.listener == null) desktop.listen();
         // It was moved to its place after `init`.
         objc.set_owner(desktop.listener, desktop);
+        if (desktop.books.tray) |*books| desktop.tray.show(books);
+        desktop.shortcuts.take(&desktop.books.shortcuts);
         desktop.own_hearers();
         desktop.hear_keychain();
     }
@@ -719,4 +760,8 @@ fn show_as_sheet(panel: Id, window: Id, handler: *const Handler) void {
 
 test {
     _ = @import("desktop_test.zig");
+    _ = @import("global_shortcuts.zig");
+    _ = @import("global_shortcuts_test.zig");
+    _ = @import("picture.zig");
+    _ = @import("tray_test.zig");
 }

@@ -501,6 +501,8 @@ not the first one.
 When the person decides to stay, say `context.keep_window(.main)`. On a Mac the end of the session, or the Quit of
 the Dock, waits until the app answers, and this tells it that the person cancelled. On Linux nobody waits.
 
+An app that goes on without a window hides it instead, with an icon to find it again: see [outside.md](outside.md).
+
 `context.ask_window(.ask_attention)` shows that something waits in a window that the person is not in. How, the
 desktop says: a color in its bar, or an icon that jumps.
 

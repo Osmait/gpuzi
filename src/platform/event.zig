@@ -61,6 +61,8 @@ pub const Event = union(enum) {
     /// The compositor took the last frame and it is a good moment for another.
     frame_taken,
     close_requested,
+    /// The same for the first window, when who asks wants all of the app to end.
+    quit_requested,
     /// The compositor placed or closed a popup, so the next frame draws it, or draws its float in
     /// the window again.
     popups_changed,
@@ -244,7 +246,12 @@ pub const EventQueue = struct {
             },
             .frame_taken => queue.push_window_single(window, .frame_taken, .frame_taken),
             .close_requested => {
+                // Who wants more than that is not forgotten for it.
+                if (queue.has_quit(window)) return;
                 queue.push_window_single(window, .close_requested, .close_requested);
+            },
+            .quit_requested => {
+                queue.push_window_single(.main, .close_requested, .quit_requested);
             },
             .popups_changed => queue.push_window_single(window, .popups_changed, .popups_changed),
             // With a place of its own: whoever asked waits for it, also after an overload.
@@ -301,6 +308,12 @@ pub const EventQueue = struct {
     /// Whether news of the desktop wait in here. Others would take their place.
     pub fn has_desktop(queue: *const EventQueue) bool {
         return queue.singles.get(.desktop) != null;
+    }
+
+    fn has_quit(queue: *const EventQueue, window: WindowIndex) bool {
+        const singles = &queue.window_singles[window.index()];
+        const index = singles.get(.close_requested) orelse return false;
+        return queue.entries[index].event == .quit_requested;
     }
 
     /// Whether something that was let go waits in here. Until the app takes it, it must not change.
@@ -566,6 +579,18 @@ test "event queue: keeps the order and only the last geometry" {
     try std.testing.expectEqual(.frame_taken, std.meta.activeTag(queue.pop().?.event));
     try std.testing.expectEqual(.close_requested, std.meta.activeTag(queue.pop().?.event));
     try std.testing.expectEqual(null, queue.pop());
+}
+
+test "event queue: who wants the app to end is heard, whoever closes its window too" {
+    var queue: EventQueue = try .init(std.testing.allocator, EventQueue.events_min);
+    defer queue.deinit(std.testing.allocator);
+    queue.push(1, .close_requested);
+    queue.push(2, .quit_requested);
+    queue.push(3, .close_requested);
+    try std.testing.expectEqual(.quit_requested, std.meta.activeTag(queue.pop().?.event));
+    try std.testing.expectEqual(null, queue.pop());
+    queue.push(4, .close_requested);
+    try std.testing.expectEqual(.close_requested, std.meta.activeTag(queue.pop().?.event));
 }
 
 test "event queue: a long resize never fills it" {

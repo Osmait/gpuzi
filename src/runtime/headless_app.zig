@@ -63,6 +63,10 @@ pub const HeadlessApp = struct {
     kept_windows: [windows_max]u32 = @splat(0),
     /// The last window that was brought to the front, with the word of the desktop.
     raised: ?Raised = null,
+    /// The windows that the app put away and has not brought back, at the end of the last run.
+    hidden_windows: [windows_max]bool = @splat(false),
+    /// Of the app that ran last.
+    sources: ?*platform.Sources = null,
 
     pub const Asked = struct { window: WindowIndex, what: stdx.WindowCommand };
     pub const Raised = struct { window: WindowIndex, word: [:0]const u8 };
@@ -195,6 +199,24 @@ pub const HeadlessApp = struct {
             fn raise(context: *anyopaque, which: WindowIndex, word: [:0]const u8) void {
                 const driver: *Self = @ptrCast(@alignCast(context));
                 driver.app.raised = .{ .window = which, .word = word };
+                driver.show(which, true);
+            }
+
+            fn hide(context: *anyopaque, which: WindowIndex) void {
+                const driver: *Self = @ptrCast(@alignCast(context));
+                driver.show(which, false);
+            }
+
+            fn show(driver: *Self, which: WindowIndex, is_shown: bool) void {
+                const app = driver.app;
+                const part = &(driver.loop.parts[which.index()] orelse return);
+                if (app.hidden_windows[which.index()] == !is_shown) return;
+                app.hidden_windows[which.index()] = !is_shown;
+                // What the desktop did is in the recording.
+                if (Window == ReplayWindow) return;
+                var geometry = part.geometry;
+                geometry.state.is_hidden = !is_shown;
+                app.queue.push_in(driver.loop.now_ns, which, .{ .geometry = geometry });
             }
 
             fn keep(context: *anyopaque, which: WindowIndex) void {
@@ -373,6 +395,22 @@ pub const HeadlessApp = struct {
         while (app.queue.pop()) |_| {}
         app.queue.state = .{};
         app.command_count = 0;
+        app.hidden_windows = @splat(false);
+        app.sources = view.sources;
+    }
+
+    /// What the app shows in the tray now. Null when it shows nothing, and before the first run.
+    pub fn tray(app: *const HeadlessApp) ?stdx.Tray {
+        const sources = app.sources orelse return null;
+        const desktop = if (sources.desktop) |*some| some else return null;
+        return desktop.shown_tray();
+    }
+
+    /// The shortcuts that the app asked to hear in any app the last time.
+    pub fn global_shortcuts(app: *const HeadlessApp) []const stdx.GlobalShortcut {
+        const sources = app.sources orelse return &.{};
+        const desktop = if (sources.desktop) |*some| some else return &.{};
+        return desktop.asked_shortcuts();
     }
 
     fn drive(app: *HeadlessApp, view: View, window: anytype) !void {
@@ -403,6 +441,7 @@ pub const HeadlessApp = struct {
             .name = &Driver(Window).name,
             .set_menus = &Driver(Window).set_menus,
             .keep = &Driver(Window).keep,
+            .hide = &Driver(Window).hide,
         });
         try loop.run(view);
         for (&app.others, loop.parts[1..]) |*other, part| if (other.*) |*some| {

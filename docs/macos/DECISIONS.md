@@ -178,3 +178,25 @@ to zoom, to minimize, or nothing. To fill the screen is newer and has no public 
 where its title bar is, so it says when it was pressed twice, and `.maximize` never means anything else.
 
 A window with only one size said that it was maximized, because `isZoomed` says so. Not any more.
+
+## 27. A shortcut of any app is taken for this app alone
+
+`RegisterEventHotKey` is the only way that asks the person for no permission. By default it says yes also when another
+app has the same keys, and then who hears them is a matter of luck. Measured on macOS 27.2.1, with keys that nobody
+uses: asked for alone (`kEventHotKeyExclusive`), it fails when another app has them alone too, and a `.ready` is true.
+It does not fail when the other app shares them, and nothing of the system says that somebody does.
+
+It also says yes to the keys of the system itself, such as those of Spotlight, and the app never hears them. So the list
+of those is read first, with `CopySymbolicHotKeys`.
+
+It takes a place on the keyboard and not a letter. The place is looked for by asking the layout what each key writes, as
+a window does with a key that is pressed, and again when the person changes the layout.
+
+## 28. A window that is put away is ordered out, and stays
+
+It is not minimized, because it would stay in the Dock, and it is not closed, because its surface and its link with the
+screen would have to be made again. One in full screen leaves it first: otherwise its space stays, black. Opening the
+app again in the Dock or in the Finder brings back the first window, when no other one is on the screen.
+
+Bringing it back uses `activateIgnoringOtherApps:`. The newer `activate` waits for the app in front to give way, which
+only happens when that app knows of it, and here the person pressed keys in an app that knows nothing.
