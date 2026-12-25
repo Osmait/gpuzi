@@ -32,5 +32,6 @@ a time, and their memory is not read.
 ## Consequences
 
 - A row with something for the keyboard, something that scrolls, a clip or a caret is still never skipped,
-  and now neither are the ones around it.
+  and now neither are the ones around it. Since [ADR 0140](0140-rows-that-hear-keys-are-passed-over.md) only
+  what floats and a caret or something selected are.
 - The memory of a view grows by twelve bytes.

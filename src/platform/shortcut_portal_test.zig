@@ -293,6 +293,9 @@ test "shortcut portal: another portal takes the place of the one that ended" {
     try case.agree(&.{ .{ .name = "show", .keys = "F1" }, .{ .name = "pause", .keys = "F2" } });
     try case.expect_news(.ready, .show, "F1");
     try case.expect_news(.ready, .pause, "F2");
+    // Nor when it is told late that the portal is there.
+    case.portal.hear_owner(&case.ends.near, &case.books);
+    try case.ends.expect_quiet();
     case.portal.give_up(&case.books);
     try case.expect_all(.missing);
     case.portal.hear_owner(&case.ends.near, &case.books);
