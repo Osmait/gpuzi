@@ -19,13 +19,18 @@ const Action = enum { save, comment, close };
 
 /// Counts what each action ran, and keeps what was written.
 const Page = struct {
-    state: struct { ran: [3]u32 = @splat(0), written: u32 = 0 } = .{},
+    state: struct {
+        ran: [3]u32 = @splat(0),
+        written: u32 = 0,
+        text: [8]core.Typed = undefined,
+    } = .{},
 
     pub fn act(page: *Page, _: *core.Context(Page), action: Action) void {
         page.state.ran[@backingInt(action)] += 1;
     }
 
-    pub fn write(page: *Page, _: *core.Context(Page), _: core.Typed) void {
+    pub fn write(page: *Page, _: *core.Context(Page), typed: core.Typed) void {
+        page.state.text[page.state.written] = typed;
         page.state.written += 1;
     }
 
@@ -240,5 +245,31 @@ test "shortcuts: a key alone that the person writes does not wait for the usual 
         try case.run(&.{ key("tab"), key("ctrl+k") }, 100);
         try case.expect(line[1], 0);
         case.ui.chord = null;
+    }
+}
+
+test "chords: a letter that waited is written, whatever comes after it" {
+    const click = [_]platform.Input{
+        .{ .pointer_entered = .{ .x = 5, .y = 5 } },
+        .{ .button_pressed = .left },
+        .{ .button_released = .left },
+    };
+    const composed: platform.Input = .{ .text_written = platform.KeyText.of("é").? };
+    for ([_]struct { []const platform.Input, []const []const u8 }{
+        .{ &(.{ key("tab"), letter("g") } ++ click), &.{"g"} },
+        .{ &.{ key("tab"), letter("g"), .focus_lost }, &.{"g"} },
+        .{ &.{ key("tab"), letter("g"), .{ .reset = .{} } }, &.{"g"} },
+        .{ &.{ key("tab"), letter("g"), composed }, &.{ "g", "é" } },
+        // This one writes nothing.
+        .{ &.{ key("tab"), key("ctrl+k"), .focus_lost }, &.{} },
+    }) |each| {
+        var case: Case = try .init();
+        defer case.deinit();
+        try case.run(each[0], 1_500);
+        try case.expect(.{ 0, 0, 0 }, @intCast(each[1].len));
+        for (each[1], case.ui.store.read(case.page).?.state.text[0..each[1].len]) |text, typed| {
+            var room: [core.Typed.size_max]u8 = undefined;
+            try std.testing.expectEqualStrings(text, typed.slice(&room));
+        }
     }
 }

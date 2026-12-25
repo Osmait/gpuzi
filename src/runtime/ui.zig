@@ -42,6 +42,8 @@ const windows_max = platform.windows_max;
 
 const Chord = struct {
     press: platform.KeyPress,
+    /// Where it was pressed.
+    window: WindowIndex,
     due_ns: u64,
 
     /// Long enough for whoever looks for the second key, and as other editors wait.
@@ -1657,7 +1659,6 @@ pub const Ui = struct {
         if (is_stopped_now) ui.store.timers.move_to(time_ns);
         var has_run = if (is_stopped_now) false else ui.store.pass_time(time_ns);
         if (ui.chord) |chord| if (chord.due_ns <= time_ns) {
-            ui.turn_to(ui.focus_window);
             ui.end_chord();
             has_run = true;
         };
@@ -1716,7 +1717,7 @@ pub const Ui = struct {
 
     /// What was being written, or half of a shortcut.
     fn forget_keys(ui: *Ui) void {
-        ui.chord = null;
+        ui.forget_chord();
         ui.here().end_composition();
         ui.written.forget();
     }
@@ -1766,7 +1767,7 @@ pub const Ui = struct {
         const is_of_finger = ui.finger.is_holding(&ui.gesture);
         switch (event.input) {
             .button_pressed => |button| {
-                ui.chord = null;
+                ui.forget_chord();
                 if (button == .left) ui.here().hold(true);
                 if (ui.here().hush_hover()) |handler| _ = ui.store.dispatch(handler);
                 // A press outside of what floats only closes it, with any button.
@@ -1804,8 +1805,10 @@ pub const Ui = struct {
                 const every = ui.here().every_float();
                 for (every.handlers[0..every.count]) |handler| _ = ui.store.dispatch(handler);
             },
-            .text_written => |piece| if (ui.written.add(&piece)) |text| {
-                _ = ui.write(text, .input_method);
+            .text_written => |piece| {
+                // That letter was written before.
+                ui.end_chord();
+                if (ui.written.add(&piece)) |text| _ = ui.write(text, .input_method);
             },
             .key_pressed => |press| ui.press_in_chord(press, event.time_ns),
             // The first key of a shortcut of two is held while the second one is looked for.
@@ -1911,13 +1914,31 @@ pub const Ui = struct {
             if (ui.here().answer(shortcut.action) != null) break true;
         } else false;
         if (!starts) return ui.press_key(press, .first);
-        ui.chord = .{ .press = press, .due_ns = time_ns + Chord.wait_ns };
+        ui.chord = .{
+            .press = press,
+            .window = ui.at,
+            .due_ns = time_ns + Chord.wait_ns,
+        };
     }
 
     fn end_chord(ui: *Ui) void {
         const chord = ui.chord orelse return;
         ui.chord = null;
+        const before = ui.at;
+        ui.turn_to(chord.window);
+        defer ui.turn_to(before);
         ui.press_key(chord.press, .first);
+    }
+
+    /// Nobody waits for the second key any more, and the first one does nothing. But a letter that
+    /// somebody wrote is still written.
+    fn forget_chord(ui: *Ui) void {
+        const chord = ui.chord orelse return;
+        ui.chord = null;
+        const before = ui.at;
+        ui.turn_to(chord.window);
+        defer ui.turn_to(before);
+        _ = ui.write(chord.press.text.slice(), .key);
     }
 
     /// Shortcuts go first, then what every window does, and what is left is writing (ADR 0020).
