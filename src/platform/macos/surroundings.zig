@@ -84,7 +84,7 @@ pub const MacSurroundings = struct {
     }
 
     /// Without the bar of menus and the Dock. Null when there is no such screen.
-    pub fn free_area(index: u8) ?objc.Rect {
+    pub fn free_area(index: stdx.DisplayIndex) ?objc.Rect {
         const screens = send(Id, objc.class("NSScreen"), "screens", .{});
         if (index >= send(usize, screens, "count", .{})) return null;
         const which: usize = index;
@@ -93,7 +93,7 @@ pub const MacSurroundings = struct {
     }
 
     /// The number of the screen that the window is in, as `displays` counts them.
-    pub fn index_of(window: Id) ?u8 {
+    pub fn index_of(window: Id) ?stdx.DisplayIndex {
         const screen = send(Id, window, "screen", .{}) orelse return null;
         const screens = send(Id, objc.class("NSScreen"), "screens", .{});
         const index = send(usize, screens, "indexOfObject:", .{screen});

@@ -61,6 +61,7 @@ pub const byte_at_unit = @import("units.zig").byte_at_unit;
 pub const units_of = @import("units.zig").units_of;
 pub const Display = @import("window.zig").Display;
 pub const ShortName = @import("window.zig").ShortName;
+pub const DisplayIndex = @import("window.zig").DisplayIndex;
 pub const displays_max = @import("window.zig").displays_max;
 pub const WindowIndex = @import("window.zig").WindowIndex;
 pub const WindowEdge = @import("window.zig").WindowEdge;

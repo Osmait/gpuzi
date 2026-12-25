@@ -280,6 +280,7 @@ pub const ScreenHearer = runtime.ScreenHearer;
 /// The screens of the computer: `Context.display`.
 pub const Display = core.Display;
 pub const ShortName = core.ShortName;
+pub const DisplayIndex = stdx.DisplayIndex;
 pub const displays_max = core.displays_max;
 /// The dialogs of files: `Context.choose_files`.
 pub const FilesAsked = core.FilesAsked;

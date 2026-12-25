@@ -25,7 +25,7 @@ pub const Options = struct {
     title_bar: stdx.TitleBarBy,
     takes_input: bool,
     backdrop: stdx.Backdrop,
-    display: ?u8,
+    display: ?stdx.DisplayIndex,
     /// The window that this one is a dialog of.
     parent: ?u32,
 };
@@ -43,7 +43,7 @@ pub const Surface = struct {
     title_bar: stdx.TitleBarBy,
     state: stdx.WindowState = .{},
     /// The screen that the app asked for, for when the window takes all of it.
-    display: ?u8,
+    display: ?stdx.DisplayIndex,
     is_fixed: bool,
     is_shown: bool = false,
     /// What the app knows about its size.

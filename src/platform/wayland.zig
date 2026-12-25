@@ -105,7 +105,7 @@ pub const WaylandWindow = struct {
         takes_input: bool = true,
         backdrop: stdx.Backdrop = .solid,
         /// Where it takes the whole screen, if it does. The desktop places the rest.
-        display: ?u8 = null,
+        display: ?stdx.DisplayIndex = null,
         /// Nothing of it is here.
         mac: stdx.MacOptions = .{},
     };
@@ -122,7 +122,7 @@ pub const WaylandWindow = struct {
         takes_input: bool = true,
         layer: ?Layer = null,
         backdrop: stdx.Backdrop = .solid,
-        display: ?u8 = null,
+        display: ?stdx.DisplayIndex = null,
     };
 
     /// For the graphics card. In X11 the display is the connection, the surface is a number, and it
@@ -620,7 +620,7 @@ const WindowSurface = struct {
     /// What the app asked for last.
     wants_maximized: bool = false,
     /// The screen that the app asked for, for when the window takes all of it.
-    display: ?u8 = null,
+    display: ?stdx.DisplayIndex = null,
     /// The part of its image that the last frame uses, in pixels.
     part: ?Size = null,
     /// The same for the one before, which is what is seen if the last one gets lost.
@@ -933,7 +933,7 @@ const WindowSurface = struct {
         if (surface.told != null) _ = surface.tell_geometry();
     }
 
-    fn leave_display(surface: *WindowSurface, index: u8) void {
+    fn leave_display(surface: *WindowSurface, index: stdx.DisplayIndex) void {
         surface.displays.unset(index);
         if (surface.state.display != index) return;
         surface.state.display = if (surface.displays.findFirstSet()) |other|

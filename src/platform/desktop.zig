@@ -67,7 +67,7 @@ pub const DesktopNews = union(enum(u8)) {
     keyboard_layout: []const u8,
     /// A screen that is there, as `stdx.Display.parse` reads it. Empty when it is not there any
     /// more.
-    display: struct { number: u8, told: []const u8 = "" },
+    display: struct { number: stdx.DisplayIndex, told: []const u8 = "" },
     /// What became of a screen that the app wanted to see, or its next picture, which is in
     /// `screen_frame`.
     screen: stdx.ScreenNews,
