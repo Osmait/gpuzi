@@ -24,6 +24,9 @@ in the list as well:
 A `Select` with more than twelve options shows twelve of them and scrolls. Then each one takes one line, and
 what does not fit ends in "…".
 
+A form may have a question that nobody has answered yet. `chosen` is 0 without saying it, which is the first
+option. With `.chosen = gpuzi.RadioGroup.none`, or `gpuzi.Select.none`, there is none until the person chooses one.
+
 The options of a `Select` may change, also while its list is open, as when an answer of the network arrives. Lease
 it and call `select.value.set_options(&select.context, options, chosen)`, where `chosen` is the number that the
 chosen one has in the new ones. The list shows them at once, and the old ones may be freed when it returns. If you

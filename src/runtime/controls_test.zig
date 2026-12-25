@@ -734,6 +734,42 @@ test "controls: space and enter keep what a group has chosen" {
     try expect_equal(chosen, case.ui.store.read(group).?.state.chosen);
 }
 
+/// The key moves the choice from nothing, with a group and with a closed or open select.
+fn chosen_from_nothing(press: platform.Input, control: enum { group, select, open }) !u32 {
+    var case: Case = try .init();
+    defer case.deinit();
+    const page = case.page_state();
+    inline for (.{ page.radio, page.select }) |entity| {
+        var lease = case.ui.store.lease(entity).?;
+        defer lease.release();
+        lease.value.state.chosen = @TypeOf(entity).Target.none;
+        lease.context.notify();
+    }
+    const tab = key("tab");
+    try case.run(&.{ tab, tab, tab, tab });
+    if (control != .group) try case.run(&.{ tab, tab });
+    if (control != .open) {
+        try case.run(&.{press});
+    } else try case.run(&.{ key("enter"), press, key("enter") });
+    // The other one is as it was.
+    const now = .{ case.ui.store.read(page.radio).?, case.ui.store.read(page.select).? };
+    const other = if (control == .group) now[1].state.chosen else now[0].state.chosen;
+    try expect_equal(elements.Select.none, other);
+    try expect_equal(1, case.page_state().changed);
+    return if (control == .group) now[0].state.chosen else now[1].state.chosen;
+}
+
+test "controls: with nothing chosen, the arrows start at an end" {
+    try expect_equal(elements.RadioGroup.none, elements.Select.none);
+    try expect_equal(0, try chosen_from_nothing(key("down"), .group));
+    try expect_equal(2, try chosen_from_nothing(key("up"), .group));
+    try expect_equal(0, try chosen_from_nothing(key("down"), .select));
+    try expect_equal(2, try chosen_from_nothing(key("up"), .select));
+    // The list opens with the first one lit.
+    try expect_equal(0, try chosen_from_nothing(key("up"), .open));
+    try expect_equal(1, try chosen_from_nothing(key("down"), .open));
+}
+
 /// A box that takes the focus, shows nothing and has a button inside, and far below it another
 /// button with the focus.
 const Tall = struct {

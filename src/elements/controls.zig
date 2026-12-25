@@ -72,6 +72,9 @@ pub const Theme = struct {
 /// The key of the element that takes the focus in each control, for `ask_focus`.
 pub const key = 1;
 
+/// It is past the end of any list.
+const none_chosen = std.math.maxInt(u32);
+
 /// What a control shows besides its state. It is not saved with the state, so it has to stay.
 pub const Labeled = struct {
     label: []const u8,
@@ -230,8 +233,11 @@ fn add_switch(builder: *core.Builder, theme: *const Theme, on: bool, focused: bo
 /// the choice, as in every desktop.
 pub const RadioGroup = struct {
     pub const Context = core.Context(RadioGroup);
+    /// For `chosen`, when nothing is.
+    pub const none = none_chosen;
 
     state: struct {
+        /// Or `none`, for a question that nobody has answered.
         chosen: u32 = 0,
         /// Run after the choice changed, with its index.
         on_change: ?core.HandlerOf(u32) = null,
@@ -262,8 +268,8 @@ pub const RadioGroup = struct {
         const last: u32 = @intCast(group.data.options.len - 1);
         const chosen = group.state.chosen;
         group.choose(context, switch (action) {
-            .previous => if (chosen == 0) last else chosen - 1,
-            .next => if (chosen == last) 0 else chosen + 1,
+            .previous => if (chosen == 0 or chosen > last) last else chosen - 1,
+            .next => if (chosen >= last) 0 else chosen + 1,
             .first, .page_previous => 0,
             .last, .page_next => last,
             .close => return,
@@ -333,8 +339,11 @@ pub const RadioGroup = struct {
 /// an app gives room for as many lists as selects may be open at once. Destroy a select closed.
 pub const Select = struct {
     pub const Context = core.Context(Select);
+    /// For `chosen`, when nothing is.
+    pub const none = none_chosen;
 
     state: struct {
+        /// Or `none`, and then it shows no option.
         chosen: u32 = 0,
         /// The one that enter chooses while it is open.
         highlighted: u32 = 0,
@@ -375,9 +384,8 @@ pub const Select = struct {
             defer lease.release();
             const list = lease.value;
             const before = list.data.options;
-            const last: u32 = @intCast(options.len - 1);
             const highlighted = place_of(options, before, list.state.highlighted) orelse
-                @min(chosen, last);
+                first_lit(chosen, options);
             select.state.highlighted = highlighted;
             list.data.options = options;
             list.state = .{
@@ -426,10 +434,11 @@ pub const Select = struct {
             select.choose(context, select.state.highlighted);
             return;
         }
+        const highlighted = first_lit(select.state.chosen, select.data.options);
         // Without room for its list it stays closed, and the arrows still change the choice.
         const list = context.create(SelectList, .{
             .state = .{
-                .highlighted = select.state.chosen,
+                .highlighted = highlighted,
                 .chosen = select.state.chosen,
                 .pick = context.on(.pick),
             },
@@ -440,7 +449,7 @@ pub const Select = struct {
             },
         }) catch return;
         select.state.list = list;
-        select.state.highlighted = select.state.chosen;
+        select.state.highlighted = highlighted;
         select.show_highlighted(context);
         context.notify();
     }
@@ -461,27 +470,10 @@ pub const Select = struct {
         if (select.data.options.len == 0) return;
         const last: u32 = @intCast(select.data.options.len - 1);
         const list = select.state.list orelse {
-            const chosen = select.state.chosen;
-            select.choose(context, switch (action) {
-                .previous => chosen -| 1,
-                .next => chosen +| 1,
-                .first, .page_previous => 0,
-                .last, .page_next => last,
-                .close => return,
-            });
-            return;
+            return select.choose(context, moved(select.state.chosen, action, last) orelse return);
         };
-        const at = select.state.highlighted;
-        select.state.highlighted = switch (action) {
-            .previous => @min(at -| 1, last),
-            .next => @min(at +| 1, last),
-            .first, .page_previous => 0,
-            .last, .page_next => last,
-            .close => {
-                select.close(context);
-                return;
-            },
-        };
+        select.state.highlighted = moved(select.state.highlighted, action, last) orelse
+            return select.close(context);
         if (context.lease(list)) |leased| {
             var lease = leased;
             defer lease.release();
@@ -489,6 +481,23 @@ pub const Select = struct {
             lease.context.notify();
         }
         select.show_highlighted(context);
+    }
+
+    /// Where an action goes from an option, or from none. Null for the one that closes.
+    fn moved(from: u32, action: ControlAction, last: u32) ?u32 {
+        const is_none = from > last;
+        return switch (action) {
+            .previous => if (is_none) last else from -| 1,
+            .next => if (is_none) 0 else @min(from + 1, last),
+            .first, .page_previous => 0,
+            .last, .page_next => last,
+            .close => null,
+        };
+    }
+
+    /// The one that is lit when the list opens.
+    fn first_lit(chosen: u32, options: []const []const u8) u32 {
+        return if (chosen < options.len) chosen else 0;
     }
 
     /// A long list scrolls to it.
