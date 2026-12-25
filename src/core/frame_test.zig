@@ -574,14 +574,16 @@ test "frame: clips inside clips have a limit, and passing it is a refusal" {
     try testing.expectEqual(.clips, frame.build(source).refused.cause.full.pool);
 }
 
-test "frame: clips that are too deep are refused also where nobody sees them" {
+fn refuse_deep_clips(has_more: bool) !void {
     var limits = small;
-    limits.nodes = 64;
-    limits.descriptions = 64;
+    limits.nodes = 128;
+    limits.blocks = 32;
+    limits.descriptions = 128;
     var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 100 });
     defer frame.deinit(testing.allocator);
     const Below = struct {
         depth: u32,
+        has_more: bool,
 
         fn describe(
             context: *anyopaque,
@@ -595,12 +597,18 @@ test "frame: clips that are too deep are refused also where nobody sees them" {
                 try builder.leaf(.{ .view = view_of(1) });
                 return builder.close();
             }
-            for (0..below.depth) |_| try builder.open(.{ .clips = true });
+            for (0..below.depth) |_| {
+                try builder.open(.{ .clips = true });
+                // Another one that ends before the next one starts.
+                if (below.has_more) try builder.leaf(.{ .clips = true });
+            }
             try builder.leaf(box(10, 10, blue));
             for (0..below.depth) |_| builder.close();
         }
     };
-    var below: Below = .{ .depth = scene.clip_depth_max - 1 };
+    // The window is the first one.
+    const most = scene.clip_depth_max - 1 - @as(u32, @intFromBool(has_more));
+    var below: Below = .{ .depth = most, .has_more = has_more };
     const source: Source = .{ .context = &below, .describe = Below.describe };
     frame.set_root(view_of(0));
     try testing.expect(frame.build(source) == .prepared);
@@ -609,6 +617,10 @@ test "frame: clips that are too deep are refused also where nobody sees them" {
     below.depth += 1;
     frame.mark(view_of(1));
     try testing.expectEqual(.clips, frame.build(source).refused.cause.full.pool);
+}
+
+test "frame: clips that are too deep are refused also where nobody sees them" {
+    for ([_]bool{ false, true }) |has_more| try refuse_deep_clips(has_more);
 }
 
 test "frame: what comes after a clip is seen although what the clip cuts is not" {
@@ -635,6 +647,230 @@ test "frame: what comes after a clip is seen although what the clip cuts is not"
     try testing.expect(frame.build(source) == .prepared);
     const seen = frame.scene.items();
     try testing.expectEqual(blue, seen[seen.len - 1].color);
+}
+
+/// Where everything is said, whatever is around it.
+fn placed(top: f32, height: f32, fill: scene.Color) Element {
+    var element = box(10, height, fill);
+    element.style.position = .absolute;
+    element.style.inset = .{ .left = .{ .points = 0 }, .top = .{ .points = top } };
+    return element;
+}
+
+test "frame: a clip that nobody sees cuts what would be seen, wherever it starts" {
+    const Clips = struct {
+        /// How many shapes go before the clip, and how many are in the one that ends just before.
+        before: u32,
+        in_first: u32,
+
+        fn describe(
+            context: *anyopaque,
+            _: stdx.Handle,
+            builder: *Builder,
+        ) error{DescriptionFull}!void {
+            const clips: *const @This() = @ptrCast(@alignCast(context));
+            try builder.open(.{});
+            for (0..clips.before) |_| try builder.leaf(placed(-500, 10, red));
+            for ([_]u32{ clips.in_first, 20 }) |count| {
+                var clip = placed(-500, 10, red);
+                clip.clips = true;
+                try builder.open(clip);
+                // The last ones would be in the window.
+                for (0..count) |index| {
+                    try builder.leaf(placed(if (index < 12) 0 else 500, 10, red));
+                }
+                builder.close();
+            }
+            try builder.leaf(placed(20, 10, blue));
+            builder.close();
+        }
+    };
+    const limits: Limits = .{ .views = 2, .nodes = 128, .blocks = 16, .descriptions = 128 };
+    for (0..2 * tree_zig.shapes_per_block) |before| for (0..20) |in_first| {
+        var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 100 });
+        defer frame.deinit(testing.allocator);
+        var clips: Clips = .{ .before = @intCast(before), .in_first = @intCast(in_first) };
+        frame.set_root(view_of(0));
+        const source: Source = .{ .context = &clips, .describe = Clips.describe };
+        try testing.expect(frame.build(source) == .prepared);
+        try testing.expectEqual(1, frame.scene.items().len);
+        try testing.expectEqual(blue, frame.scene.items()[0].color);
+        try testing.expect(frame.unseen_blocks_count > 0);
+    };
+}
+
+/// Boxes inside of boxes, some of which clip. A box may be far from the one around it.
+const Boxes = struct {
+    all: [count]Box = undefined,
+
+    const count = 90;
+    const Box = struct { depth: u32, top: f32, height: f32, clips: bool };
+
+    fn init(prng: *stdx.Prng) Boxes {
+        var boxes: Boxes = .{};
+        var depth_max: u32 = 0;
+        for (&boxes.all) |*each| {
+            // It goes in the one before it, next to it, or next to one of those around it.
+            const depth = prng.below(depth_max + 1);
+            depth_max = @min(depth + 1, 6);
+            each.* = .{
+                .depth = depth,
+                // Two of them touch in more than a line, or in nothing.
+                .top = 20 * (@as(f32, @floatFromInt(prng.below(9))) - 4),
+                .height = if (prng.chance(50)) 10 else 50,
+                .clips = prng.chance(40),
+            };
+            // Most of what is on the outside is far away.
+            if (depth == 0 and prng.chance(80)) each.top -= 1_000;
+        }
+        return boxes;
+    }
+
+    fn color(index: usize) scene.Color {
+        return .{ .red = @intCast(index), .green = 1, .blue = 0 };
+    }
+
+    fn describe(
+        context: *anyopaque,
+        _: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const boxes: *const Boxes = @ptrCast(@alignCast(context));
+        try builder.open(.{});
+        var open: u32 = 0;
+        for (&boxes.all, 0..) |*each, index| {
+            while (open > each.depth) : (open -= 1) builder.close();
+            var element = placed(each.top, each.height, color(index));
+            element.clips = each.clips;
+            try builder.open(element);
+            open += 1;
+        }
+        while (open > 0) : (open -= 1) builder.close();
+        builder.close();
+    }
+
+    /// One after the other, without passing over anything.
+    fn check(boxes: *const Boxes, shapes: []const scene.Primitive) !void {
+        const Around = struct { top: f32, clip: [2]f32 };
+        var around: [8]Around = undefined;
+        around[0] = .{ .top = 0, .clip = .{ 0, 100 } };
+        var seen: u32 = 0;
+        for (&boxes.all, 0..) |*each, index| {
+            const outer = around[each.depth];
+            const top = outer.top + each.top;
+            const cut = [2]f32{ @max(outer.clip[0], top), @min(outer.clip[1], top + each.height) };
+            around[each.depth + 1] = .{ .top = top, .clip = if (each.clips) cut else outer.clip };
+            if (cut[0] >= cut[1]) continue;
+            try testing.expect(seen < shapes.len);
+            try testing.expectEqual(color(index), shapes[seen].color);
+            seen += 1;
+        }
+        try testing.expectEqual(seen, shapes.len);
+    }
+};
+
+test "frame: whatever is passed over, clips inside of clips cut the same" {
+    const limits: Limits = .{ .views = 2, .nodes = 128, .blocks = 16, .descriptions = 128 };
+    var frame: Frame = try .init(testing.allocator, limits, .{ .width = 100, .height = 100 });
+    defer frame.deinit(testing.allocator);
+    frame.set_root(view_of(0));
+    var unseen_blocks_count: u32 = 0;
+    for (0..3_000) |seed| {
+        var prng: stdx.Prng = .init(seed);
+        var boxes: Boxes = .init(&prng);
+        frame.mark(view_of(0));
+        const result = frame.build(.{ .context = &boxes, .describe = Boxes.describe });
+        try testing.expect(result == .prepared);
+        errdefer std.debug.print("seed {}\n", .{seed});
+        try boxes.check(frame.scene.items());
+        unseen_blocks_count += frame.unseen_blocks_count;
+    }
+    try testing.expect(unseen_blocks_count > 3_000);
+}
+
+/// All the rows of a list, described at once.
+const Whole = struct {
+    kind: enum { plain, clips, scrolls },
+    is_apart: bool,
+
+    const rows = 1000;
+    const limits: Limits = .{
+        .views = rows + 2,
+        .entities = rows + 2,
+        .nodes = 4 * rows,
+        .descriptions = 4 * rows,
+        .blocks = 2 * rows,
+        .scrolls = rows + 1,
+        .keys = rows,
+    };
+
+    fn describe(
+        context: *anyopaque,
+        view: stdx.Handle,
+        builder: *Builder,
+    ) error{DescriptionFull}!void {
+        const whole: *const Whole = @ptrCast(@alignCast(context));
+        if (view.index > 0) return whole.add_row(builder, view.index);
+        var list = box(100, 100, blue);
+        list.key = 1;
+        list.scroll = &.{};
+        try builder.open(list);
+        for (0..rows) |row| {
+            if (!whole.is_apart) {
+                try whole.add_row(builder, row + 2);
+                continue;
+            }
+            const element: Element = .{ .key = row + 2, .view = view_of(@intCast(row + 1)) };
+            try builder.leaf(element);
+        }
+        builder.close();
+    }
+
+    fn add_row(whole: *const Whole, builder: *Builder, key: u64) error{DescriptionFull}!void {
+        var row = box(100, 20, red);
+        row.style.shrink = 0;
+        switch (whole.kind) {
+            .plain => {},
+            .clips => row.clips = true,
+            .scrolls => {
+                row.key = key;
+                row.scroll = &.{ .axes = .horizontal };
+            },
+        }
+        try builder.open(row);
+        try builder.leaf(box(100, 10, blue));
+        builder.close();
+    }
+};
+
+test "frame: rows that clip or scroll are passed over as the others when nobody sees them" {
+    for ([_]bool{ false, true }) |is_apart| {
+        var counts: [3]u32 = undefined;
+        for (&counts, [_]@FieldType(Whole, "kind"){ .plain, .clips, .scrolls }) |*count, kind| {
+            var frame: Frame = try .init(testing.allocator, Whole.limits, .{
+                .width = 100,
+                .height = 100,
+            });
+            defer frame.deinit(testing.allocator);
+            var whole: Whole = .{ .kind = kind, .is_apart = is_apart };
+            frame.set_root(view_of(0));
+            const source: Source = .{ .context = &whole, .describe = Whole.describe };
+            const first = frame.build(source).prepared;
+            frame.submit(first);
+            try testing.expect(frame.present(first));
+            frame.scroll(50, 50, .{ .y = 10_000 });
+            try testing.expect(frame.build(source) == .prepared);
+            // The list, and five rows with what is in each one.
+            try testing.expect(frame.scene.items().len >= 1 + 2 * 5);
+            try testing.expect(frame.scene.items().len <= 1 + 2 * 7);
+            try testing.expect(frame.unseen_count <= 2 * tree_zig.shapes_per_block);
+            count.* = frame.unseen_blocks_count;
+            const shapes: u32 = if (is_apart) Whole.rows else 2 * Whole.rows;
+            try testing.expect(count.* > shapes / tree_zig.shapes_per_block - 6);
+        }
+        try testing.expectEqual(counts[0], counts[1]);
+        try testing.expectEqual(counts[0], counts[2]);
+    }
 }
 
 /// Rows that are views, in a window where only the first five are seen.
