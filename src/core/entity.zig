@@ -1327,7 +1327,6 @@ pub const Store = struct {
         store.wake(&store.moving);
     }
 
-    /// The window that is about to be described is shown in another way than the last time.
     /// Room for so many, for an app that changes them. Without it the ones that it starts with are
     /// all that it has.
     pub fn reserve_shortcuts(
@@ -1352,6 +1351,7 @@ pub const Store = struct {
         store.wake_window_readers();
     }
 
+    /// The window that is about to be described is shown in another way than the last time.
     pub fn wake_window_readers(store: *Store) void {
         store.wake(&store.window_readers);
     }

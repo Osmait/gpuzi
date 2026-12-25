@@ -139,10 +139,6 @@ pub const Header = struct {
     fn unpacked_size(header: *const Header) usize {
         return header.row_size() * header.across() * header.height * header.planes();
     }
-
-    pub fn is_gray(header: *const Header) bool {
-        return header.color == .gray or header.color == .gray_inverted;
-    }
 };
 
 pub fn is_likely(bytes: []const u8) bool {
