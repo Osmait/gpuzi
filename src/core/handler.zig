@@ -120,6 +120,14 @@ pub fn is_handler(comptime T: type, comptime name: []const u8) bool {
     return parameters[0] == *T and parameters[1] == *Context(T);
 }
 
+/// Whether a handler can stand for it. The others with that shape are called as any function, and
+/// only who names one in `on` is told that it cannot be.
+pub fn can_be_told(comptime T: type, comptime name: []const u8) bool {
+    if (!is_handler(T, name)) return false;
+    const parameters = @typeInfo(@TypeOf(@field(T, name))).@"fn".param_types;
+    return parameters.len == 2 or fits(parameters[2].?);
+}
+
 fn fits(comptime Argument: type) bool {
     return switch (@typeInfo(Argument)) {
         .bool => true,

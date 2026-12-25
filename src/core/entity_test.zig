@@ -347,6 +347,46 @@ test "entity: a function is named by its type, its name and the type of its argu
     try expect_equal(24, @sizeOf(core.Handler));
 }
 
+/// Others change it with its functions, and none of them could be told with a number.
+const Named = struct {
+    const Context = core.Context(Named);
+    const Size = struct { width: f32, height: f32 };
+
+    state: struct { letters: u32 = 0, width: f32 = 0 } = .{},
+
+    pub fn rename(named: *Named, _: *Context, name: []const u8) void {
+        named.state.letters = @intCast(name.len);
+    }
+
+    pub fn resize(named: *Named, _: *Context, size: Size) void {
+        named.state.width = size.width;
+    }
+
+    pub fn clear(named: *Named, context: *Context) void {
+        named.rename(context, "");
+    }
+};
+
+test "entity: its public functions may take what no handler can" {
+    const kind: core.Kind = .of(Named, 1);
+    // Only the one that may be told is in the table.
+    try expect_equal(1, kind.methods.len);
+    try expect(kind.find(.of(Named, "clear")) != null);
+    var store: core.Store = try .init(std.testing.allocator, &.{kind});
+    defer store.deinit(std.testing.allocator);
+    const named = try store.create(Named, .{});
+    {
+        var lease = store.lease(named).?;
+        defer lease.release();
+        lease.value.rename(&lease.context, "four");
+        lease.value.resize(&lease.context, .{ .width = 3, .height = 1 });
+    }
+    try expect_equal(4, store.read(named).?.state.letters);
+    try expect_equal(3, store.read(named).?.state.width);
+    _ = store.dispatch(named.on(.clear));
+    try expect_equal(0, store.read(named).?.state.letters);
+}
+
 /// Closes itself, which is what the button of a dialog does.
 const Dialog = struct {
     const Context = core.Context(Dialog);
