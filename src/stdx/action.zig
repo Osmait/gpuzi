@@ -54,6 +54,20 @@ pub const Shortcut = struct {
     /// The key that goes after it, in a shortcut of two.
     then: ?Stroke = null,
     action: Action,
+
+    /// What `write` needs at most.
+    pub const text_max = 2 * Stroke.text_max + 1;
+
+    /// Its keys as `Stroke.write` says them, with a space between the two of a shortcut that has
+    /// them. Null when one of them has no name.
+    pub fn write(shortcut: Shortcut, room: *[text_max]u8) ?[]const u8 {
+        const first = shortcut.stroke.write(room[0..Stroke.text_max]) orelse return null;
+        const then = shortcut.then orelse return first;
+        room[first.len] = ' ';
+        const start = first.len + 1;
+        const second = then.write(room[start..][0..Stroke.text_max]) orelse return null;
+        return room[0 .. start + second.len];
+    }
 };
 
 /// FNV-1a, whose results no update of the standard library can change.
@@ -61,4 +75,26 @@ pub fn hash_of_name(comptime text: []const u8) u64 {
     comptime assert(text.len > 0);
     @setEvalBranchQuota(1_000 + 20 * text.len);
     return comptime std.hash.Fnv1a_64.hash(text);
+}
+
+test "shortcut: its name has both of its keys" {
+    const action: Action = .nothing;
+    var room: [Shortcut.text_max]u8 = undefined;
+    const one: Shortcut = .{ .stroke = try .parse("f5"), .action = action };
+    try std.testing.expectEqualStrings("f5", one.write(&room).?);
+    const longest = "ctrl+shift+alt+super+page_down";
+    const two: Shortcut = .{
+        .stroke = try .parse(longest),
+        .then = try .parse(longest),
+        .action = action,
+    };
+    try std.testing.expectEqualStrings(longest ++ " " ++ longest, two.write(&room).?);
+    // One of a keyboard with music.
+    const nameless: Stroke = .{ .symbol = @fromBackingInt(0x1008ff14) };
+    var other = one;
+    other.then = nameless;
+    try std.testing.expectEqual(null, other.write(&room));
+    other = one;
+    other.stroke = nameless;
+    try std.testing.expectEqual(null, other.write(&room));
 }

@@ -237,8 +237,8 @@ pub fn read_keys(counter: *Counter, context: *Context) void {
 - `read.wrong` has the first line that is not a shortcut, the word that is wrong and why. `read.wrong_count`
   says how many there are. The other lines work.
 - `ui.set_shortcuts` does the same before the app opens.
-- `context.shortcuts()` has the ones of now, for a page of help, and `shortcut.stroke.write(&room)` the name
-  of a key. The menus at the top of a Mac show the new ones by themselves.
+- `context.shortcuts()` has the ones of now, for a page of help. `shortcut.write(&room)` says its keys, which may
+  be two: `ctrl+k ctrl+m`. The menus at the top of a Mac show the new ones by themselves.
 - For an app with several enums, read one text for each and join the lists. `gpuzi.TextAction` and the others
   of the controls can also be read so.
 
