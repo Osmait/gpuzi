@@ -132,6 +132,87 @@ pub fn send_with(socket: std.c.fd_t, bytes: []const u8, file: ?std.c.fd_t) isize
     }, flags);
 }
 
+/// The open files that came from the other side, in their order.
+pub const FilesCame = struct {
+    list: [kept_max]std.c.fd_t = undefined,
+    count: u32 = 0,
+    /// Those after them that had no place, which are closed already.
+    lost: u32 = 0,
+
+    pub const kept_max = 8;
+
+    fn add(files: *FilesCame, file: std.c.fd_t) void {
+        // One that comes after a lost one is not the next one any more.
+        if (files.lost > 0 or files.count == kept_max) {
+            _ = std.c.close(file);
+            files.lost += 1;
+            return;
+        }
+        files.list[files.count] = file;
+        files.count += 1;
+    }
+
+    /// The first one of a message that has this many, and closes the others of it.
+    pub fn take(files: *FilesCame, wanted: u32) ?std.c.fd_t {
+        const kept = @min(wanted, files.count);
+        files.lost -|= wanted - kept;
+        if (kept == 0) return null;
+        const first = files.list[0];
+        for (files.list[1..kept]) |file| _ = std.c.close(file);
+        files.count -= kept;
+        @memmove(files.list[0..files.count], files.list[kept..][0..files.count]);
+        return first;
+    }
+
+    pub fn clear(files: *FilesCame) void {
+        for (files.list[0..files.count]) |file| _ = std.c.close(file);
+        files.* = .{};
+    }
+};
+
+/// As `recv`, and the open files that come with the bytes go to `files`. No program that the app
+/// starts gets them.
+pub fn receive_with(socket: std.c.fd_t, room: []u8, files: *FilesCame) isize {
+    const Head = extern struct {
+        size: if (builtin.os.tag == .linux) usize else u32,
+        level: c_int,
+        kind: c_int,
+    };
+    const rights = 1;
+    // As many as one message of a socket may bring, so that none is lost without a word.
+    const file_size = @sizeOf(std.c.fd_t);
+    var control: [@sizeOf(Head) + 256 * file_size]u8 align(@alignOf(Head)) = undefined;
+    var parts = [1]std.posix.iovec{.{ .base = room.ptr, .len = room.len }};
+    var message: std.c.msghdr = .{
+        .name = null,
+        .namelen = 0,
+        .iov = &parts,
+        .iovlen = parts.len,
+        .control = &control,
+        .controllen = control.len,
+        .flags = 0,
+    };
+    const private = if (is_macos) 0 else std.c.MSG.CMSG_CLOEXEC;
+    const size = std.c.recvmsg(socket, &message, private);
+    if (size < 0) return size;
+    var at: usize = 0;
+    while (at + @sizeOf(Head) <= message.controllen) {
+        const head: *const Head = @ptrCast(@alignCast(&control[at]));
+        if (head.size < @sizeOf(Head) or head.size > message.controllen - at) break;
+        if (head.level == std.c.SOL.SOCKET and head.kind == rights) {
+            const bytes = control[at..][@sizeOf(Head)..head.size];
+            var file_at: usize = 0;
+            while (file_at + file_size <= bytes.len) : (file_at += file_size) {
+                const file: std.c.fd_t = @bitCast(bytes[file_at..][0..file_size].*);
+                if (is_macos) _ = std.c.fcntl(file, std.c.F.SETFD, @as(c_int, std.c.FD_CLOEXEC));
+                files.add(file);
+            }
+        }
+        at += std.mem.alignForward(usize, head.size, @alignOf(Head));
+    }
+    return size;
+}
+
 /// After reading or writing failed in one of those two: whether to do it again. Waits before when
 /// the other side is behind.
 ///

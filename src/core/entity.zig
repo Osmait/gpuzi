@@ -550,6 +550,25 @@ pub fn Context(comptime T: type) type {
             desktop.ask_secret(desktop.context, asked, handler);
         }
 
+        /// Lets the person choose a screen or a window of another program, in a dialog of the
+        /// desktop, and shows it in the elements with `Image.video(asked.video)` for as long as it
+        /// is there. `handler` hears what becomes of it, and each time that its size changes. With
+        /// one there already, `stop_screen` comes first.
+        pub fn show_screen(
+            context: *Self,
+            asked: stdx.ScreenAsked,
+            handler: HandlerOf(stdx.ScreenNews),
+        ) void {
+            const desktop = context.desktop_for("screen of another program");
+            desktop.show_screen(desktop.context, asked, handler);
+        }
+
+        /// Nothing is seen or heard of it any more. It may be one that is not there.
+        pub fn stop_screen(context: *Self, video: stdx.VideoIndex) void {
+            const desktop = context.desktop_for("screen of another program");
+            desktop.stop_screen(desktop.context, video);
+        }
+
         /// What was found, in the function of `find_secret`. It is wiped when that returns.
         pub fn told_secret(context: *const Self) stdx.Secret {
             return .parse(context.inner.told);
@@ -881,6 +900,8 @@ pub const DesktopAccess = struct {
     context: *anyopaque,
     choose_files: *const fn (*anyopaque, stdx.FilesAsked, HandlerOf(stdx.FilesAnswer)) void,
     ask_secret: *const fn (*anyopaque, stdx.SecretAsked, HandlerOf(stdx.SecretAnswer)) void,
+    show_screen: *const fn (*anyopaque, stdx.ScreenAsked, HandlerOf(stdx.ScreenNews)) void,
+    stop_screen: *const fn (*anyopaque, stdx.VideoIndex) void,
     open_link: *const fn (*anyopaque, []const u8) void,
     open_file: *const fn (*anyopaque, []const u8) void,
     show_in_folder: *const fn (*anyopaque, []const u8) void,

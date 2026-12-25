@@ -12,6 +12,7 @@ const Owner = @import("bus/owner.zig").Owner;
 const PollList = @import("poll_list.zig").PollList;
 const Power = @import("power.zig").Power;
 const PowerNews = @import("power.zig").PowerNews;
+const ScreenCast = @import("screen_cast.zig").ScreenCast;
 const Secrets = @import("secrets.zig").Secrets;
 const secret_service = @import("secrets.zig").service;
 const Reader = @import("bus/reader.zig").Reader;
@@ -31,6 +32,7 @@ const portal = "org.freedesktop.portal.Desktop";
 const portal_path = "/org/freedesktop/portal/desktop";
 const settings = "org.freedesktop.portal.Settings";
 const request = "org.freedesktop.portal.Request";
+const portal_session = "org.freedesktop.portal.Session";
 const appearance = "org.freedesktop.appearance";
 /// Not of the portal, which only passes them on. A desktop without them does not answer.
 const texts_of_gnome = "org.gnome.desktop.interface";
@@ -66,6 +68,9 @@ pub const DesktopNews = union(enum(u8)) {
     /// A screen that is there, as `stdx.Display.parse` reads it. Empty when it is not there any
     /// more.
     display: struct { number: u8, told: []const u8 = "" },
+    /// What became of a screen that the app wanted to see, or its next picture, which is in
+    /// `screen_frame`.
+    screen: stdx.ScreenNews,
     /// The person chose an item in a menu of the app that the system shows.
     menu: stdx.Action,
     /// Links and files that the system gives the app to open. Each one ends with a zero.
@@ -102,6 +107,8 @@ pub const Desktop = struct {
     heat: stdx.Heat = .usual,
     heat_is_news: bool = false,
     secrets: Secrets = .{},
+    /// One for each video that may show one.
+    screens: [stdx.videos_max]ScreenCast = @splat(.{}),
     portal_owner: Owner = .{},
     notifier_owner: Owner = .{},
     dialogs: [windows_max]Dialog,
@@ -186,6 +193,7 @@ pub const Desktop = struct {
 
     pub fn deinit(desktop: *Desktop, allocator: std.mem.Allocator) void {
         for (desktop.dialogs) |dialog| allocator.free(dialog.paths);
+        for (&desktop.screens) |*screen| screen.deinit();
         if (desktop.power) |*power| power.deinit(allocator);
         desktop.bus.deinit(allocator);
         desktop.* = undefined;
@@ -211,6 +219,8 @@ pub const Desktop = struct {
             setting_changed ++ windows_of_gnome ++ "',arg1='" ++ buttons_key ++ "'",
             "type='signal',sender='" ++ portal ++ "',interface='" ++ request ++
                 "',member='Response'",
+            "type='signal',sender='" ++ portal ++ "',interface='" ++ portal_session ++
+                "',member='Closed'",
             "type='signal',sender='" ++ notifier ++ "',interface='" ++ notifier ++ "'",
             owner_changed ++ portal ++ "'",
             owner_changed ++ notifier ++ "'",
@@ -508,7 +518,13 @@ pub const Desktop = struct {
             const key = try body.string();
             if (!desktop.portal_owner.said(head)) return;
             try desktop.hear_setting(space, key, &body);
+        } else if (message.is_signal(portal_session, "Closed")) {
+            if (!desktop.portal_owner.said(head)) return;
+            for (&desktop.screens) |*screen| screen.hear_signal(&desktop.bus, message);
         } else if (message.is_signal(request, "Response")) {
+            if (desktop.portal_owner.said(head)) {
+                for (&desktop.screens) |*screen| screen.hear_signal(&desktop.bus, message);
+            }
             for (&desktop.dialogs) |*dialog| {
                 if (dialog.state != .open) continue;
                 if (!std.mem.eql(u8, dialog.handle[0..dialog.handle_size], head.path)) continue;
@@ -525,7 +541,10 @@ pub const Desktop = struct {
             const owner = try body.string();
             // Somebody else may have it now, who knows nothing of what the last one was asked.
             if (std.mem.eql(u8, name, portal)) {
-                if (had_owner) desktop.give_up_dialogs();
+                if (had_owner) {
+                    desktop.give_up_dialogs();
+                    for (&desktop.screens) |*screen| screen.give_up();
+                }
                 desktop.portal_owner.keep(owner);
             }
             if (std.mem.eql(u8, name, secret_service) and had_owner) desktop.secrets.give_up();
@@ -635,6 +654,19 @@ pub const Desktop = struct {
             desktop.portal_owner.keep(message.head.sender);
             return desktop.hear_buttons(&body);
         }
+        for (&desktop.screens) |*screen| {
+            if (!screen.hear_answer(&desktop.bus, message)) continue;
+            if (is_good) desktop.portal_owner.keep(message.head.sender);
+            return;
+        }
+        return desktop.hear_shown(message);
+    }
+
+    /// What became of a dialog or a notice.
+    fn hear_shown(desktop: *Desktop, message: *const Message) Reader.Error!void {
+        const serial = message.head.reply_to;
+        const is_good = message.head.kind == .reply;
+        var body = message.body;
         for (&desktop.dialogs) |*dialog| {
             if (serial != 0 and dialog.serial_unwanted == serial) {
                 dialog.serial_unwanted = 0;
@@ -736,6 +768,26 @@ pub const Desktop = struct {
         desktop.give_up_dialogs();
         desktop.give_up_notices();
         desktop.secrets.give_up();
+        for (&desktop.screens) |*screen| screen.give_up();
+    }
+
+    /// Asks the person for a screen or a window to see. False when the last one that this video
+    /// showed is still there, and then nothing happens.
+    pub fn show_screen(desktop: *Desktop, parent: []const u8, asked: stdx.ScreenAsked) bool {
+        const screen = &desktop.screens[asked.video];
+        if (!screen.is_idle()) return false;
+        if (desktop.is_scripted) screen.pretend() else screen.ask(&desktop.bus, parent, asked);
+        return true;
+    }
+
+    /// Nothing else is heard of it.
+    pub fn stop_screen(desktop: *Desktop, video: stdx.VideoIndex) void {
+        desktop.screens[video].stop(&desktop.bus);
+    }
+
+    /// The newest picture of it, until the next wait. A script has none.
+    pub fn screen_frame(desktop: *const Desktop, video: stdx.VideoIndex) ?stdx.VideoFrame {
+        return desktop.screens[video].frame();
     }
 
     /// Asks for a password that the desktop keeps, or to keep one. False when another question
@@ -777,11 +829,13 @@ pub const Desktop = struct {
     pub fn prepare_wait(desktop: *Desktop, list: *PollList) void {
         desktop.bus.prepare_wait(list);
         if (desktop.power) |*power| power.prepare_wait(list);
+        for (&desktop.screens) |*screen| screen.prepare_wait(list);
         if (desktop.bus.state == .closed) desktop.give_up();
     }
 
     pub fn after_wait(desktop: *Desktop, list: *const PollList) void {
         if (desktop.power) |*power| power.after_wait(list, &desktop.power_news);
+        for (&desktop.screens) |*screen| screen.after_wait(&desktop.bus, list);
         if (!desktop.bus.after_wait(list)) return;
         while (desktop.bus.next()) |message| desktop.hear(&message) catch continue;
         if (desktop.bus.state == .closed) desktop.give_up();
@@ -839,6 +893,19 @@ pub const Desktop = struct {
                 .notice = .{ .ticket = shown.ticket, .what = .closed },
             };
         }
+        // The last ones, because they never end.
+        for (&desktop.screens, 0..) |*screen, index| {
+            const video: u8 = @intCast(index);
+            if (screen.news) |what| return .{ .screen = .{ .what = what, .video = video } };
+            if (!screen.has_frame) continue;
+            const frame = screen.frame() orelse continue;
+            return .{ .screen = .{
+                .what = .shown,
+                .video = video,
+                .width = @intCast(frame.width),
+                .height = @intCast(frame.height),
+            } };
+        }
         return null;
     }
 
@@ -879,6 +946,16 @@ pub const Desktop = struct {
             // Nothing of them is kept here.
             .keyboard_layout, .menu, .links => {},
             .display => |display| return display.number < stdx.displays_max,
+            .screen => |screen_news| {
+                if (screen_news.video >= stdx.videos_max) return false;
+                const screen = &desktop.screens[screen_news.video];
+                const is_known = screen.step == .elsewhere or !desktop.is_scripted;
+                screen.has_frame = false;
+                if (screen_news.what == .shown) return is_known;
+                screen.news = null;
+                if (desktop.is_scripted) screen.step = .idle;
+                return is_known;
+            },
             // It is over with `close_secret`.
             .secret => return desktop.secrets.state != .idle,
             .files => |files| {

@@ -9,6 +9,7 @@ const core = @import("core");
 const platform = @import("platform");
 const Images = @import("images.zig").Images;
 const InnerUi = @import("ui.zig").Ui;
+const ScreenHearer = @import("ui.zig").ScreenHearer;
 const View = @import("loop.zig").View;
 const WindowIndex = stdx.WindowIndex;
 const ChannelIndex = platform.ChannelIndex;
@@ -159,6 +160,13 @@ pub const Ui = struct {
     /// `Context.told_links` has them. Only a Mac does: elsewhere they come with the arguments.
     pub fn hear_links(ui: *Ui, handler: core.Handler) void {
         ui.inner.hear_links(handler);
+    }
+
+    /// Hears every picture of the screens that the app sees with `Context.show_screen`, to send
+    /// them or to keep them. The bytes are gone when `hear` returns. It runs in the thread of the
+    /// app, so it should be short.
+    pub fn hear_screens(ui: *Ui, hearer: ?ScreenHearer) void {
+        ui.inner.hear_screens(hearer);
     }
 
     /// As `Context.set_shortcuts`, for the ones that were read before the app opens.

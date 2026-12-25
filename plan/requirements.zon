@@ -533,6 +533,11 @@
             "test.scene.png: a file says which numbers it has, and each kind of screen gets its own",
             "test.stdx.colors: what is seen is the same in both, and grays do not change",
         } } },
+        .{ .id = "W11", .verification = .{ .automatic = .{
+            "portals.screens",
+            "test.platform.bus: a file that comes is of who takes it, and is closed when nobody does",
+            "test.platform.pipewire: a picture is inside of its memory, and a window is a part of it",
+        } } },
 
         // The open-source project.
         .{ .id = "R1", .verification = .{ .recorded = .{ .phase = 1, .adr = "0009" } } },

@@ -47,6 +47,11 @@ pub fn class(name: [:0]const u8) Class {
     return found;
 }
 
+/// One that an older Mac may not have.
+pub fn class_or_null(name: [:0]const u8) Class {
+    return objc_getClass(name);
+}
+
 pub fn selector(comptime name: [:0]const u8) Selector {
     const Cached = struct {
         const said = name;

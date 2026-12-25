@@ -24,6 +24,11 @@ pub const Desk = struct {
     dialog_serial: u32 = 0,
     dialog_count: u32 = 0,
     notice_serial: u32 = 0,
+    /// The last call about a screen.
+    screen_serial: u32 = 0,
+    /// The name that the app gave to its last question about one.
+    token: [64]u8 = undefined,
+    token_size: u32 = 0,
     /// The dialog that the app closed last.
     closed_dialog: [64]u8 = undefined,
     closed_dialog_size: u32 = 0,
@@ -140,6 +145,12 @@ pub const Desk = struct {
             // Which one it is only its number, and the files come apart from the bytes.
             try std.testing.expectEqualStrings("h", body.next_type().?);
             try desk.note("{s} |{s}| {d} |", .{ head.member, parent, head.files });
+        } else if (std.mem.eql(u8, head.interface, portal ++ "ScreenCast")) {
+            desk.screen_serial = head.serial;
+            try desk.note_screen(head.member, &body);
+        } else if (message.is_call(portal ++ "Session", "Close")) {
+            desk.line_size = 0;
+            try desk.note("Close {s}", .{head.path});
         } else if (message.is_call(portal ++ "Request", "Close")) {
             desk.closed_dialog_size = @intCast(head.path.len);
             @memcpy(desk.closed_dialog[0..head.path.len], head.path);
@@ -181,6 +192,7 @@ pub const Desk = struct {
             .{ sleeper, "PreparingForSleep", &desk.sleeper_asked },
             .{ profiles[0], "ActiveProfile", &desk.profile_asked[0] },
             .{ profiles[1], "ActiveProfile", &desk.profile_asked[1] },
+            .{ portal ++ "ScreenCast", "AvailableSourceTypes", &desk.screen_serial },
         }) |known| {
             if (!std.mem.eql(u8, interface, known[0])) continue;
             if (!std.mem.eql(u8, name, known[1])) continue;
@@ -239,6 +251,35 @@ pub const Desk = struct {
                 if (patterns.has_more()) "," else ")",
             });
         }
+    }
+
+    /// The call, its session, its window, and the options that are numbers.
+    fn note_screen(desk: *Desk, member: []const u8, body: *platform.BusReader) !void {
+        desk.line_size = 0;
+        try desk.note("{s}", .{member});
+        while (!std.mem.eql(u8, body.next_type().?, "a{sv}")) {
+            try desk.note(" {s}", .{try body.string()});
+        }
+        var options = try body.open(.array);
+        var is_named = std.mem.eql(u8, member, "OpenPipeWireRemote");
+        while (options.has_more()) {
+            var pair = try options.open(.entry);
+            const name = try pair.string();
+            var held = try pair.open(.variant);
+            if (std.mem.endsWith(u8, name, "handle_token")) {
+                // A portal may refuse the same name twice.
+                const token = try held.string();
+                if (std.mem.eql(u8, name, "session_handle_token")) continue;
+                const last = desk.token[0..desk.token_size];
+                if (std.mem.eql(u8, token, last)) return error.SameName;
+                desk.token_size = @intCast(token.len);
+                @memcpy(desk.token[0..token.len], token);
+                is_named = true;
+                continue;
+            }
+            try desk.note(" {s}={d}", .{ name, try held.number(u32) });
+        }
+        if (!is_named) return error.WithoutName;
     }
 
     /// The call, the last part of its path, and what it says.
@@ -357,6 +398,66 @@ pub const Desk = struct {
             .sender = portal_sender,
             .failure = "org.freedesktop.DBus.Error.ServiceUnknown",
         });
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn say_kinds(desk: *Desk, kinds: u32) void {
+        desk.answer_setting(desk.screen_serial, kinds);
+    }
+
+    pub fn refuse_screen(desk: *Desk) void {
+        desk.refuse(desk.screen_serial);
+    }
+
+    /// How it calls what was asked last.
+    pub fn name_question(desk: *Desk, handle: []const u8) void {
+        var draft = desk.answer(desk.screen_serial, "o");
+        draft.values.path(handle);
+        _ = draft.send() catch unreachable;
+    }
+
+    pub const Told = union(enum) { nothing, session: []const u8, node: u32 };
+
+    pub fn answer_question(desk: *Desk, handle: []const u8, code: u32, told: Told) void {
+        var draft = desk.signal(handle, portal ++ "Request", "Response", "ua{sv}");
+        const values = &draft.values;
+        values.number(u32, code);
+        const results = values.open_array("{sv}");
+        switch (told) {
+            .nothing => {},
+            .session => |session| values.option("session_handle", .{ .string = session }),
+            .node => |node| {
+                values.structure();
+                values.string("streams");
+                values.variant("a(ua{sv})");
+                const streams = values.open_array("(ua{sv})");
+                values.structure();
+                values.number(u32, node);
+                values.close_array(values.open_array("{sv}"));
+                values.close_array(streams);
+            },
+        }
+        values.close_array(results);
+        _ = draft.send() catch unreachable;
+    }
+
+    /// `file` is of the bus from here on.
+    pub fn give_pipewire(desk: *Desk, file: std.c.fd_t) void {
+        var draft = desk.bus.start(.{
+            .kind = .reply,
+            .reply_to = desk.screen_serial,
+            .sender = portal_sender,
+            .signature = "h",
+            .files = 1,
+        });
+        draft.file = file;
+        draft.values.file();
+        _ = draft.send() catch unreachable;
+    }
+
+    pub fn end_session(desk: *Desk, session: []const u8) void {
+        var draft = desk.signal(session, portal ++ "Session", "Closed", "a{sv}");
+        draft.values.close_array(draft.values.open_array("{sv}"));
         _ = draft.send() catch unreachable;
     }
 

@@ -79,6 +79,8 @@ gpuzi.Context(T): struct, used through its functions
   fn find_secret(*Context(T), []const u8, HandlerOf(SecretAnswer)) void
   fn keep_secret(*Context(T), []const u8, Secret, HandlerOf(SecretAnswer)) void
   fn forget_secret(*Context(T), []const u8, HandlerOf(SecretAnswer)) void
+  fn show_screen(*Context(T), ScreenAsked, HandlerOf(ScreenNews)) void
+  fn stop_screen(*Context(T), u2) void
   fn told_secret(*const Context(T)) Secret
   fn open_link(*Context(T), []const u8) void
   fn open_file(*Context(T), []const u8) void
@@ -160,6 +162,7 @@ gpuzi.Ui: struct, used through its functions
   fn open_channel_pair(*Ui, ChannelIndex, Framing) ?ChannelEnd
   fn hear_sleep(*Ui, HandlerOf(bool)) void
   fn hear_links(*Ui, Handler) void
+  fn hear_screens(*Ui, ?ScreenHearer) void
   fn set_shortcuts(*Ui, []const Shortcut) error{ShortcutsFull}!void
   fn set_menus(*Ui, AppMenus) void
   fn hear_modifiers(*Ui, HandlerOf(Modifiers)) void
@@ -1248,6 +1251,22 @@ gpuzi.SecretAnswer: enum
   .refused
   .failed
 
+gpuzi.ScreenAsked: struct
+  video: u2
+  kinds: ScreenAsked.Kinds
+  shows_pointer: bool
+
+gpuzi.ScreenNews: struct
+  what: ScreenNews.What
+  video: u8
+  width: u16
+  height: u16
+  unused: u16
+
+gpuzi.ScreenHearer: struct
+  context: *anyopaque
+  hear: *const fn (*anyopaque, u2, *const VideoFrame) void
+
 gpuzi.Display: struct
   name: ShortName
   place: [2]i32
@@ -1652,6 +1671,7 @@ gpuzi.testing.DesktopNews: union
   secret: testing.DesktopNews.secret
   keyboard_layout: []const u8
   display: testing.DesktopNews.display
+  screen: ScreenNews
   menu: Action
   links: []const u8
 
@@ -2380,6 +2400,18 @@ gpuzi.TitleButtons.Button: enum
   .minimize
   .maximize
   .close
+
+gpuzi.ScreenAsked.Kinds: enum
+  .any
+  .screens
+  .windows
+
+gpuzi.ScreenNews.What: enum
+  .shown
+  .cancelled
+  .too_large
+  .failed
+  .ended
 
 gpuzi.FilesAsked.Kind: enum
   .open

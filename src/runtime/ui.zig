@@ -48,6 +48,19 @@ const Chord = struct {
     const wait_ns = std.time.ns_per_s;
 };
 
+const ScreenListener = struct {
+    handler: core.HandlerOf(stdx.ScreenNews),
+    window: WindowIndex,
+    /// That it was told last.
+    size: [2]u16 = @splat(0),
+};
+
+/// Who hears the pictures of the screens: `Ui.hear_screens`.
+pub const ScreenHearer = struct {
+    context: *anyopaque,
+    hear: *const fn (*anyopaque, stdx.VideoIndex, *const stdx.VideoFrame) void,
+};
+
 pub const Ui = struct {
     store: core.Store,
     /// Those that `Options.windows` reserved. The first one is the app.
@@ -91,6 +104,9 @@ pub const Ui = struct {
     is_pointer_hidden: bool = false,
     /// Who asked about a secret, and from which window.
     on_secret: ?struct { handler: core.HandlerOf(stdx.SecretAnswer), window: WindowIndex } = null,
+    /// Who asked for a screen of another program, for each video.
+    on_screens: [stdx.videos_max]?ScreenListener = @splat(null),
+    screen_hearer: ?ScreenHearer = null,
     modifiers_listener: ?core.HandlerOf(stdx.Modifiers) = null,
     /// What it heard last.
     modifiers_told: stdx.Modifiers = .{},
@@ -367,6 +383,9 @@ pub const Ui = struct {
             one.window = .main;
         };
         if (ui.on_secret) |*asked| if (asked.window == window) {
+            asked.window = .main;
+        };
+        for (&ui.on_screens) |*one| if (one.*) |*asked| if (asked.window == window) {
             asked.window = .main;
         };
         if (ui.inspector) |inspector| inspector.forget_window(window, &ui.store);
@@ -1051,6 +1070,8 @@ pub const Ui = struct {
             .context = ui,
             .choose_files = &choose_files,
             .ask_secret = &ask_secret,
+            .show_screen = &show_screen,
+            .stop_screen = &stop_screen,
             .open_link = &open_link,
             .open_file = &open_file,
             .show_in_folder = &show_in_folder,
@@ -1233,6 +1254,33 @@ pub const Ui = struct {
         ui.on_secret = .{ .handler = listener, .window = ui.at };
     }
 
+    fn show_screen(
+        context: *anyopaque,
+        asked: stdx.ScreenAsked,
+        listener: core.HandlerOf(stdx.ScreenNews),
+    ) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        if (!ui.sources.desktop.?.show_screen(ui.name_here(), asked)) {
+            stdx.log.warn("video {d} shows a screen already", .{asked.video});
+            return;
+        }
+        ui.on_screens[asked.video] = .{ .handler = listener, .window = ui.at };
+    }
+
+    fn stop_screen(context: *anyopaque, video: stdx.VideoIndex) void {
+        const ui: *Ui = @ptrCast(@alignCast(context));
+        if (ui.on_screens[video] == null) return;
+        ui.on_screens[video] = null;
+        ui.sources.desktop.?.stop_screen(video);
+        ui.show_video(video, null) catch unreachable;
+    }
+
+    /// Hears every picture of a screen that the app sees, to send it or to keep it. Its bytes are
+    /// gone when `hear` returns. It runs in the thread of the app, so it should be short.
+    pub fn hear_screens(ui: *Ui, hearer: ?ScreenHearer) void {
+        ui.screen_hearer = hearer;
+    }
+
     fn open_link(context: *anyopaque, link: []const u8) void {
         const ui: *Ui = @ptrCast(@alignCast(context));
         ui.sources.desktop.?.open_link(ui.name_here(), link);
@@ -1327,6 +1375,7 @@ pub const Ui = struct {
                 ui.store.wake_window_readers();
             },
             .secret => |secret| ui.hear_secret(secret.answer, secret.told),
+            .screen => |screen| ui.hear_screen(screen),
             .files => |files| {
                 if (ui.is_stopped()) return .same;
                 const window = ui.window_at(files.window);
@@ -1353,6 +1402,40 @@ pub const Ui = struct {
         // It may have closed meanwhile.
         ui.turn_to(if (ui.window_at(listener.window).now.is_shown) listener.window else .main);
         _ = ui.store.dispatch_told(listener.handler.with(answer), room[0..told.len]);
+    }
+
+    fn hear_screen(ui: *Ui, news: stdx.ScreenNews) void {
+        const video: stdx.VideoIndex = @intCast(news.video);
+        const listener = if (ui.on_screens[video]) |*one| one else return;
+        var told = news;
+        if (news.what == .shown) {
+            const size = [2]u16{ news.width, news.height };
+            if (ui.show_picture(video, size)) {
+                if (std.meta.eql(listener.size, size)) return;
+                listener.size = size;
+            } else {
+                ui.sources.desktop.?.stop_screen(video);
+                told = .{ .what = .too_large, .video = video };
+            }
+        }
+        const heard = listener.*;
+        if (told.what != .shown) {
+            ui.show_video(video, null) catch unreachable;
+            ui.on_screens[video] = null;
+        }
+        if (ui.is_stopped()) return;
+        // It may have closed meanwhile.
+        ui.turn_to(if (ui.window_at(heard.window).now.is_shown) heard.window else .main);
+        _ = ui.store.dispatch(heard.handler.with(told));
+    }
+
+    /// False when it does not fit. A recording only has its size.
+    fn show_picture(ui: *Ui, video: stdx.VideoIndex, size: [2]u16) bool {
+        if (!ui.videos.fits_screen(video, size[0], size[1])) return false;
+        const frame = ui.sources.desktop.?.screen_frame(video) orelse return true;
+        if (ui.screen_hearer) |hearer| hearer.hear(hearer.context, video, &frame);
+        ui.show_video(video, frame) catch return false;
+        return true;
     }
 
     fn hear_notice(ui: *Ui, news: stdx.NoticeNews) void {

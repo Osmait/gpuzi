@@ -41,6 +41,10 @@ pub const Bus = struct {
     /// The ones that wait, in the order of the messages that they go with.
     files: [files_max]File = undefined,
     files_count: u32 = 0,
+    /// The ones that arrived, of messages that nobody read yet.
+    came: system.FilesCame = .{},
+    /// Of the message that `next` gave last.
+    file: ?std.c.fd_t = null,
     name_bytes: [name_max]u8 = undefined,
     name_size: u8 = 0,
     read_place: ?PollList.Place = null,
@@ -117,6 +121,8 @@ pub const Bus = struct {
     pub fn close(bus: *Bus) void {
         for (bus.files[0..bus.files_count]) |file| _ = std.c.close(file.descriptor);
         if (bus.descriptor >= 0) _ = std.c.close(bus.descriptor);
+        bus.came.clear();
+        bus.drop_file();
         bus.* = .{ .in = bus.in, .out = bus.out };
     }
 
@@ -296,7 +302,7 @@ pub const Bus = struct {
         while (bus.state != .closed) {
             const room = bus.room_for_more();
             if (room.len == 0) return;
-            const size = std.c.recv(bus.descriptor, room.ptr, room.len, 0);
+            const size = system.receive_with(bus.descriptor, room, &bus.came);
             if (size == 0) return bus.close();
             if (size < 0) switch (std.c.errno(size)) {
                 .INTR => continue,
@@ -329,9 +335,22 @@ pub const Bus = struct {
         bus.in_end += count - skipped;
     }
 
+    /// The open file that came with the message that `next` gave last, or null. Whoever takes it
+    /// closes it.
+    pub fn take_file(bus: *Bus) ?std.c.fd_t {
+        defer bus.file = null;
+        return bus.file;
+    }
+
+    /// Nobody wanted it.
+    fn drop_file(bus: *Bus) void {
+        if (bus.take_file()) |file| _ = std.c.close(file);
+    }
+
     /// The next message that is for the app, or null until more arrives. Its bytes are valid
     /// until `receive`.
     pub fn next(bus: *Bus) ?Message {
+        bus.drop_file();
         while (bus.state == .greeting or bus.state == .greeted) {
             const line = bus.take_line() orelse return null;
             bus.hear_greeting(line);
@@ -339,12 +358,20 @@ pub const Bus = struct {
         while (bus.state == .open) {
             const message = switch (bus.take() orelse return null) {
                 .message => |message| message,
-                .unknown => continue,
+                .unknown => {
+                    // Nobody knows how many were of that one.
+                    bus.came.clear();
+                    continue;
+                },
                 .broken => {
                     bus.close();
                     return null;
                 },
             };
+            if (message.head.files > 0) {
+                bus.drop_file();
+                bus.file = bus.came.take(message.head.files);
+            }
             // Only the first answer to the greeting is one.
             if (message.head.reply_to != hello_serial or bus.name_size > 0) return message;
             bus.take_name(message) catch bus.close();

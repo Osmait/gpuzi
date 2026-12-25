@@ -271,6 +271,10 @@ pub const Heat = core.Heat;
 /// The passwords that the desktop keeps: `Context.find_secret`.
 pub const Secret = core.Secret;
 pub const SecretAnswer = core.SecretAnswer;
+/// Seeing the screen or a window of another program: `Context.show_screen`.
+pub const ScreenAsked = core.ScreenAsked;
+pub const ScreenNews = core.ScreenNews;
+pub const ScreenHearer = runtime.ScreenHearer;
 /// The screens of the computer: `Context.display`.
 pub const Display = core.Display;
 pub const ShortName = core.ShortName;

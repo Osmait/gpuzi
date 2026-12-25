@@ -78,6 +78,7 @@ pub const Times = @import("loop.zig").Times;
 pub const Ui = @import("app_ui.zig").Ui;
 /// What a `Ui` is made of, for the checks of the framework.
 pub const InnerUi = @import("ui.zig").Ui;
+pub const ScreenHearer = @import("ui.zig").ScreenHearer;
 pub const KeptInk = @import("kept_ink.zig").KeptInk;
 pub const FoundLetter = @import("kept_ink.zig").Found;
 pub const View = @import("loop.zig").View;

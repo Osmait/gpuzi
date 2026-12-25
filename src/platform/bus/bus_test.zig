@@ -199,6 +199,55 @@ test "bus: exactly as many files as may wait, and one too many" {
     try send_file(&case.bus, 'c');
 }
 
+/// Says a signal that has a file, with it or without. Gives the end that stays here.
+fn say_file(case: *Case, member: []const u8, is_there: bool) !std.c.fd_t {
+    var ends: [2]std.c.fd_t = undefined;
+    if (!system.open_socket_pair(&ends, .fail)) return error.NoFile;
+    // The other side has one of its own.
+    defer _ = std.c.close(ends[0]);
+    var head = signal;
+    head.member = member;
+    head.files = 1;
+    var room: [256]u8 = undefined;
+    const bytes = write(&room, head, "text");
+    const sent = system.send_with(case.other, bytes, if (is_there) ends[0] else null);
+    try expect_equal(@as(isize, @intCast(bytes.len)), sent);
+    return ends[1];
+}
+
+/// Whether nobody has the other end any more.
+fn is_left(end: std.c.fd_t) bool {
+    var byte: [1]u8 = undefined;
+    return std.c.recv(end, &byte, 1, 0) == 0;
+}
+
+test "bus: a file that comes is of who takes it, and is closed when nobody does" {
+    var case: Case = try .init_open(.{});
+    defer case.deinit();
+    var ends: [4]std.c.fd_t = undefined;
+    for (&ends, [_][]const u8{ "Taken", "Left", "Missing", "Waiting" }) |*end, member| {
+        end.* = try say_file(&case, member, !std.mem.eql(u8, member, "Missing"));
+        case.bus.receive();
+    }
+    defer for (ends) |end| {
+        _ = std.c.close(end);
+    };
+    try expect_text("Taken", case.bus.next().?.head.member);
+    const file = case.bus.take_file().?;
+    try expect_equal(null, case.bus.take_file());
+    try expect_text("Left", case.bus.next().?.head.member);
+    try expect(!is_left(ends[1]));
+    // It says that it has one, and gets the one of nobody else.
+    try expect_text("Missing", case.bus.next().?.head.member);
+    try expect(is_left(ends[1]));
+    try expect(!is_left(ends[0]));
+    _ = std.c.close(file);
+    try expect(is_left(ends[0]));
+    try expect(!is_left(ends[3]));
+    case.bus.close();
+    try expect(is_left(ends[3]));
+}
+
 test "bus: one that takes no files gets everything else" {
     var case: Case = try .init(.{});
     defer case.deinit();

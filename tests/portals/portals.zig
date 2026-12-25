@@ -8,6 +8,7 @@ const gpuzi = @import("gpuzi");
 const ledger = @import("ledger");
 const Desk = @import("desk.zig").Desk;
 const Stage = @import("stage").Stage(Asker);
+const screens = @import("screens.zig");
 
 const Wish = enum(u8) {
     open,
@@ -858,12 +859,18 @@ pub fn main(init: std.process.Init) !void {
     std.debug.print("portals: light and dark, dialogs of files, and a link\n", .{});
     try notices(gpa);
     std.debug.print("portals: notices are shown, pressed, taken away and closed\n", .{});
+    try screens.check(gpa);
+    std.debug.print("portals: a screen is chosen, seen, refused and ended\n", .{});
     for (0..seeds) |seed| anything(gpa, seed) catch |failure| {
         std.debug.print("portals: with seed {d}\n", .{seed});
         return failure;
     };
     std.debug.print("portals: {d} desktops that say anything\n", .{seeds});
     if (debug.deinit() == .leak) return error.MemoryLeaked;
-    const checks = [_][]const u8{ "portals.dialogs", "portals.notifications" };
+    const checks = [_][]const u8{
+        "portals.dialogs",
+        "portals.notifications",
+        "portals.screens",
+    };
     if (ledger_path) |path| try ledger.write(init.io, path, &checks);
 }

@@ -22,6 +22,8 @@ pub const ClipboardKind = @import("clipboard.zig").Kind;
 pub const ClipboardMemory = @import("clipboard.zig").ClipboardMemory;
 pub const CodeCopies = system.CodeCopies;
 pub const Desktop = @import("desktop.zig").Desktop;
+/// What of PipeWire a test pretends to be.
+pub const pipewire = @import("pipewire/library.zig");
 pub const DropNews = @import("drop.zig").DropNews;
 pub const paths_of_list = @import("drop.zig").paths_of_list;
 pub const DesktopNews = @import("desktop.zig").DesktopNews;
@@ -94,6 +96,10 @@ test {
     _ = @import("bus/owner.zig");
     _ = @import("power.zig");
     _ = @import("surroundings.zig");
+    _ = @import("pipewire/library.zig");
+    _ = @import("pipewire/pod.zig");
+    _ = @import("pipewire/stream.zig");
+    _ = @import("screen_cast.zig");
     _ = @import("secrets.zig");
     _ = @import("poll_list.zig");
     _ = @import("memory.zig");

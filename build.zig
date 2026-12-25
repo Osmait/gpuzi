@@ -167,6 +167,11 @@ const guide_all = [_]struct { name: []const u8, file: []const u8, help: []const 
         .help = "Open a picture that changes as a video does, of the guide",
     },
     .{
+        .name = "screen",
+        .file = "screen.zig",
+        .help = "Show a screen or a window of another program, of the guide",
+    },
+    .{
         .name = "wide",
         .file = "wide.zig",
         .help = "Show colors that only some screens have, of the guide",

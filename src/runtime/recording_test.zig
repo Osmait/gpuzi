@@ -55,6 +55,8 @@ const everything = [_]platform.Event{
     .{ .desktop = .{ .display = .{ .number = 3, .told = a_display } } },
     .{ .desktop = .{ .files = .{ .window = .of(1), .answer = .chosen, .paths = "/a\x00/b\x00" } } },
     .{ .desktop = .{ .files = .{ .window = .main, .answer = .cancelled } } },
+    .{ .desktop = .{ .screen = .{ .what = .shown, .video = 3, .width = 1920, .height = 1080 } } },
+    .{ .desktop = .{ .screen = .{ .what = .ended, .video = 1 } } },
     .{ .desktop = .{ .notice = .{ .ticket = 7, .what = .pressed, .button = 2 } } },
     .{ .asked = .{
         .window = .of(1),
@@ -169,9 +171,9 @@ test "recording: the format does not change without its version" {
     defer recording.deinit(allocator);
     record_everything(&recording);
     // If this fails, what people recorded cannot be read any more: change `version` too.
-    try expect_equal(10, version);
+    try expect_equal(11, version);
     const digest = std.hash.Wyhash.hash(0, recording.contents());
-    try expect_equal(9603167323109805410, digest);
+    try expect_equal(14335508625333621405, digest);
 }
 
 test "recording: the clipboard is left out" {

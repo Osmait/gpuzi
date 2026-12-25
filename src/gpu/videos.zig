@@ -86,6 +86,13 @@ pub const Videos = struct {
         videos.* = undefined;
     }
 
+    /// Whether a picture of a screen of this size may be shown. A Mac keeps it where it is.
+    pub fn fits_screen(videos: *const Videos, index: VideoIndex, width: u32, height: u32) bool {
+        if (@import("builtin").os.tag == .macos) return true;
+        const room = videos.rooms[index] orelse return false;
+        return room.kind == .pixels and width <= room.width_max and height <= room.height_max;
+    }
+
     /// Null shows nothing. After an error the last frame stays.
     pub fn show(
         videos: *Videos,

@@ -12,6 +12,7 @@ const DesktopNews = @import("../desktop.zig").DesktopNews;
 const EventQueue = @import("../event.zig").EventQueue;
 const Id = objc.Id;
 const MacNotices = @import("notices.zig").MacNotices;
+const MacScreens = @import("screens.zig").MacScreens;
 const PollList = @import("../poll_list.zig").PollList;
 const SecretJob = @import("secrets.zig").Job;
 const ask_keychain = @import("secrets.zig").ask_keychain;
@@ -57,6 +58,7 @@ pub const MacDesktop = struct {
     is_scripted: bool,
     calls: Calls = .{},
     notices: MacNotices = .{},
+    screens: MacScreens = .{},
     asked: [windows_max]Asked = @splat(.{}),
     /// Hears that the person changed what they prefer. Null until the first wait.
     listener: Id = null,
@@ -100,6 +102,7 @@ pub const MacDesktop = struct {
             objc.release(listener);
         }
         desktop.notices.deinit();
+        desktop.screens.deinit();
         desktop.books.deinit(allocator);
         desktop.* = undefined;
     }
@@ -157,6 +160,31 @@ pub const MacDesktop = struct {
         }
         if (desktop.secret_job == null) secrets.end(.failed);
         return true;
+    }
+
+    /// As the one of `Desktop`.
+    pub fn show_screen(desktop: *MacDesktop, parent: []const u8, asked: stdx.ScreenAsked) bool {
+        if (!desktop.is_own) return desktop.books.show_screen(parent, asked);
+        const screen = &desktop.books.screens[asked.video];
+        if (!screen.is_idle()) return false;
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        screen.pretend();
+        desktop.screens.ask(&desktop.books, asked);
+        desktop.own_hearers();
+        return true;
+    }
+
+    pub fn stop_screen(desktop: *MacDesktop, video: stdx.VideoIndex) void {
+        desktop.books.stop_screen(video);
+        if (!desktop.is_own) return;
+        const pool: objc.Pool = .start();
+        defer pool.end();
+        desktop.screens.stop(video);
+    }
+
+    pub fn screen_frame(desktop: *const MacDesktop, video: stdx.VideoIndex) ?stdx.VideoFrame {
+        return desktop.books.screen_frame(video);
     }
 
     pub fn close_secret(desktop: *MacDesktop) void {
@@ -223,13 +251,15 @@ pub const MacDesktop = struct {
         if (!desktop.is_own) return ticket;
         const pool: objc.Pool = .start();
         defer pool.end();
-        if (desktop.notices.show(&desktop.books, ticket, notice)) desktop.own_notices();
+        if (desktop.notices.show(&desktop.books, ticket, notice)) desktop.own_hearers();
         return ticket;
     }
 
     /// It was moved to its place after `init`.
-    fn own_notices(desktop: *MacDesktop) void {
-        if (desktop.notices.hearer) |hearer| objc.set_owner(hearer, desktop);
+    fn own_hearers(desktop: *MacDesktop) void {
+        for ([_]Id{ desktop.notices.hearer, desktop.screens.hearer }) |hearer| {
+            if (hearer != null) objc.set_owner(hearer, desktop);
+        }
     }
 
     pub fn close_notice(desktop: *MacDesktop, ticket: u32) void {
@@ -259,7 +289,7 @@ pub const MacDesktop = struct {
         if (desktop.listener == null) desktop.listen();
         // It was moved to its place after `init`.
         objc.set_owner(desktop.listener, desktop);
-        desktop.own_notices();
+        desktop.own_hearers();
         desktop.hear_keychain();
     }
 

@@ -257,7 +257,8 @@ No external input may cause a panic by itself. The simulator checks it. [T20]
   FreeType receives an allocator of ours. HarfBuzz, the driver and recreating the swapchain are written
   exceptions, with an owner, a limit and a test.
 - **Dependencies.** Closed list [T22]: libwayland-client, xkbcommon, Vulkan, HarfBuzz, FreeType and
-  Fontconfig from the system, plus the binding generators pinned by hash. Segmentation and bidirectional
+  Fontconfig from the system, plus the binding generators pinned by hash. PipeWire is opened only by an app
+  that shows the screen of others, and nothing needs it to build (ADR 0133). Segmentation and bidirectional
   text: an ADR in phase 3, between a library and our own tables.
 - **Tools in Zig**, with no Bash or Python scripts in the repository [T23].
 
@@ -518,13 +519,14 @@ And what an app with GPUI 0.3.0 can do and one with gpuzi cannot, on Linux and o
 - **Views of AppKit [W9]** where an element keeps their place, on a Mac (ADR 0131).
 - **The colors of Display P3 [W10]**, for an app that asks for them. Its files, emoji and videos look as they did
   (ADR 0132).
+- **The screen of others [W11].** The person chooses a screen or a window of another program in the dialog of the
+  desktop, and an element shows it as a video (ADR 0133).
 
 ### After 1.0
 
 They have no code because nothing waits for them (ADR 0122):
 
 - **Windows and X11** (ADR 0081), and macOS as a system that 1.0 promises.
-- **Seeing the screen of others.** On Linux it needs PipeWire, which is a new dependency.
 
 ## 8. Open source project
 

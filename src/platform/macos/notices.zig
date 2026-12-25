@@ -281,7 +281,7 @@ fn on_added(handler: *const Handler, failure: Id) callconv(.c) void {
 }
 
 /// To the first thread, without waiting for it.
-fn pass(hearer: Id, name: objc.Selector, what: Id) void {
+pub fn pass(hearer: Id, name: objc.Selector, what: Id) void {
     send(void, hearer, "performSelectorOnMainThread:withObject:waitUntilDone:", .{
         name, what, objc.bool_of(false),
     });
@@ -369,7 +369,7 @@ fn told_response(hearer: Id, _: objc.Selector, said: Id) callconv(.c) void {
 }
 
 /// The wait does not end by itself after a call like these.
-fn wake() void {
+pub fn wake() void {
     post_wake(send(Id, objc.class("NSApplication"), "sharedApplication", .{}));
 }
 

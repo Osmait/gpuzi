@@ -171,6 +171,40 @@ are as with any other image. A `tint` does nothing. Then give it a frame each ti
 
 `zig build guide-video` plays one that it draws itself.
 
+## The screen of others
+
+An app that shares or records shows what the person chooses, a screen or a window of another program, as one of
+its videos:
+
+<!-- from examples/guide/screen.zig -->
+```zig
+    pub fn choose(_: *Page, context: *Context) void {
+        context.show_screen(.{ .video = 0 }, context.on(.heard));
+    }
+
+    /// The first time that it is seen, when its size changes, and when it ends.
+    pub fn heard(page: *Page, context: *Context, news: gpuzi.ScreenNews) void {
+        page.state.what = news.what;
+        page.state.size = .{ news.width, news.height };
+        context.notify();
+    }
+```
+
+- The desktop asks the person each time, with its own dialog. The app never sees which screens or windows there
+  are.
+- `kinds` leaves only screens or only windows to choose, and `shows_pointer` says whether the pointer is in the
+  picture.
+- Give the video room for the largest screen in `Ui.Options.videos`, with `.kind = .pixels`. For a larger one the
+  news is `.too_large`. A Mac needs no room.
+- `context.stop_screen(0)` ends it. The person may end it too, from the desktop, and then the news is `.ended`.
+- `ui.hear_screens` gives every picture to a function of the app, which may send it or keep it. Encoding it is of
+  a library that you choose.
+- A recording of the inspector has the size of what was seen, and never its pictures.
+- It needs `.sources.desktop`, as files and notices do. On Linux it also needs the portal of the desktop and
+  PipeWire, and on a Mac macOS 14 or newer. Without them the news is `.failed`.
+
+`zig build guide-screen` shows the one that you choose.
+
 ## Colors that only some screens have
 
 Most phones, and the screens of a Mac, have a purer red, green and blue than sRGB. An app that wants them says

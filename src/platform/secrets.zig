@@ -8,6 +8,7 @@
 const std = @import("std");
 const stdx = @import("stdx");
 const Bus = @import("bus/bus.zig").Bus;
+const KeptPath = @import("bus/kept_path.zig").KeptPath;
 const Message = @import("bus/envelope.zig").Message;
 const Owner = @import("bus/owner.zig").Owner;
 const Reader = @import("bus/reader.zig").Reader;
@@ -69,21 +70,6 @@ pub const Room = struct {
     }
 };
 
-const Path = struct {
-    bytes: [256]u8 = undefined,
-    size: u16 = 0,
-
-    fn keep(path: *Path, text: []const u8) error{NotSent}!void {
-        if (text.len > path.bytes.len) return error.NotSent;
-        @memcpy(path.bytes[0..text.len], text);
-        path.size = @intCast(text.len);
-    }
-
-    fn slice(path: *const Path) []const u8 {
-        return path.bytes[0..path.size];
-    }
-};
-
 pub const Secrets = struct {
     state: State = .idle,
     kind: SecretAsked.Kind = .find,
@@ -94,10 +80,10 @@ pub const Secrets = struct {
     /// Of the call that waits for its answer.
     serial: u32 = 0,
     /// With whom the secrets are passed. It lasts as long as the connection.
-    session: Path = .{},
-    found: Path = .{},
+    session: KeptPath = .{},
+    found: KeptPath = .{},
     /// What the desktop asks the person.
-    asking: Path = .{},
+    asking: KeptPath = .{},
     /// The program that answers, so that no other one says that the person agreed.
     owner: Owner = .{},
 

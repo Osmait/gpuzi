@@ -11,7 +11,7 @@ const WindowIndex = stdx.WindowIndex;
 const assert = stdx.assert;
 
 /// Another one is refused. It goes up with any change of what is written here.
-pub const version = 10;
+pub const version = 11;
 /// Of the byte that says who has the edges of a window.
 const buttons_shift = 1;
 const magic = "gpuzi recording\n";
@@ -358,6 +358,13 @@ pub const Recording = struct {
                 // How long it was, and not what it said: a recording is sent to other people.
                 for (secret.told) |byte| recording.put(u8, if (byte == 0) 0 else '*');
             },
+            // Not the picture, which may show anything.
+            .screen => |screen| {
+                recording.put(u8, @backingInt(screen.what));
+                recording.put(u8, screen.video);
+                recording.put(u16, screen.width);
+                recording.put(u16, screen.height);
+            },
             .files => |files| {
                 recording.put(u8, files.window.index());
                 recording.put(u8, @backingInt(files.answer));
@@ -571,6 +578,12 @@ pub const Reader = struct {
                 if (told.len > stdx.secret_told_max) return error.Broken;
                 return .{ .secret = .{ .answer = answer, .told = told } };
             },
+            .screen => .{ .screen = .{
+                .what = try reader.option(stdx.ScreenNews.What),
+                .video = try reader.int(u8),
+                .width = try reader.int(u16),
+                .height = try reader.int(u16),
+            } },
             .files => {
                 const which = try reader.window();
                 const answer = try reader.option(stdx.FilesAnswer);
