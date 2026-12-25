@@ -36,6 +36,8 @@ Closes: nothing.
   what lets the app use its memory again at once, and a window that lost its device show the video again.
 - A `CVPixelBuffer` whose rows the graphics card cannot read is refused by `show_video`. Metal draws some of them
   wrong without saying anything. If one cannot be drawn later, its box is empty in that frame, and the app goes on.
+- A room may be larger than the largest image of the graphics card, which nobody knows until the first frame. Its
+  texture is then as large as it can be, and only a frame that is larger than that is left out.
 - An app without videos reserves nothing, and its frames do no work for them.
 - What is between two texels is a straight line in both ways, also when the video is much smaller than it is. A
   frame of 4K in a small box may shimmer.

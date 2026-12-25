@@ -116,6 +116,15 @@ pub const Videos = struct {
         return room.kind == .pixels and width <= room.width_max and height <= room.height_max;
     }
 
+    /// The ones whose frame of now is larger than this. A graphics card has no image for them.
+    pub fn larger_than(videos: *const Videos, side_max: u32) VideoSet {
+        var result: VideoSet = 0;
+        for (&videos.all, 0..) |*video, index| {
+            if (@max(video.width, video.height) > side_max) result |= bit(@intCast(index));
+        }
+        return result;
+    }
+
     /// Null shows nothing. After an error the last frame stays.
     pub fn show(
         videos: *Videos,
@@ -143,6 +152,43 @@ pub const Videos = struct {
         video.* = next;
     }
 };
+
+test "videos: one with a frame that is too large for an image is left out, and no other one" {
+    const allocator = std.testing.allocator;
+    const room: VideoRoom = .{ .width_max = 8, .height_max = 8, .kind = .pixels };
+    var videos: Videos = try .init(allocator, .{ room, null, room, room });
+    defer videos.deinit(allocator);
+    const bytes: [8 * 8 * 4]u8 = @splat(7);
+    const plane: VideoFrame.Plane = .{ .bytes = &bytes, .row_bytes = 8 * 4 };
+    // All the rooms are larger than the limit, and only what is shown counts.
+    const limit = 4;
+    const sizes = [_][2]u32{ .{ 4, 4 }, .{ 0, 0 }, .{ 2, 5 }, .{ 5, 2 } };
+    for (sizes, 0..) |size, index| if (size[0] > 0) try videos.show(@intCast(index), .{
+        .width = size[0],
+        .height = size[1],
+        .what = .{ .rgba = plane },
+    });
+    const too_large = videos.larger_than(limit);
+    try std.testing.expectEqual(bit(2) | bit(3), too_large);
+    var content: scene.Scene = try .init(allocator, 4);
+    defer content.deinit(allocator);
+    const box: scene.Rect = .{ .x = 0, .y = 0, .width = 9, .height = 9 };
+    try content.add_rectangle(.{ .bounds = box, .color = .{ .red = 1, .green = 2, .blue = 3 } });
+    // The number of a kind of texels is beside the one of the video.
+    for ([_]u8{ 0, 2, 3 }) |index| try content.add_video_in(.{
+        .bounds = box,
+        .index = index,
+        .texels = @backingInt(Texels.bgra),
+        .size = sizes[index],
+        .is_wide = index == 3,
+    }, .everywhere);
+    var sent: [4]scene.Primitive = content.items()[0..4].*;
+    leave_out(&sent, too_large);
+    const alphas = [_]u8{ 255, 255, 0, 0 };
+    for (sent, alphas) |primitive, alpha| try std.testing.expectEqual(alpha, primitive.color.alpha);
+    try videos.show(2, null);
+    try std.testing.expectEqual(bit(3), videos.larger_than(limit));
+}
 
 test "videos: a frame stays until another one comes, also when a wrong one was refused" {
     const allocator = std.testing.allocator;

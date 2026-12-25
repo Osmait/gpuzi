@@ -9,7 +9,9 @@ const assert = @import("assert.zig").assert;
 pub const videos_max = 4;
 pub const VideoIndex = std.math.IntFittingRange(0, videos_max - 1);
 
-/// What is kept for one of them, for as long as the app runs.
+/// What is kept for one of them, for as long as the app runs. It may be larger than the largest
+/// image of a graphics card, which is of 4,096 pixels on each side at least, and of 16,384 in most
+/// of them. Then a frame that is larger than that image is not shown, and the log says it once.
 pub const VideoRoom = struct {
     /// Of the largest frame. A larger one is refused.
     width_max: u32,
