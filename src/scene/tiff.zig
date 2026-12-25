@@ -561,6 +561,46 @@ const Row = struct {
         return samples.scaled(row.value(x, which), most);
     }
 
+    fn fill(row: *const Row, start: usize, piece: [][4]u8) void {
+        if (row.fill_usual(start, piece)) return;
+        for (piece, start..) |*color, x| color.* = row.pixel(x);
+    }
+
+    /// When its numbers are bytes, and the ones of a pixel are together, as in nearly every file.
+    /// False for any other, and then nothing was done.
+    fn fill_usual(row: *const Row, start: usize, piece: [][4]u8) bool {
+        const header = row.header;
+        if (header.depth != 8 or header.is_apart or header.color == .inks) return false;
+        const each = header.samples;
+        const bytes = row.planes[0][row.y * header.row_size() + start * each ..];
+        switch (header.color) {
+            .inks => unreachable,
+            .rgb => samples.put_colors(piece, bytes, each, false),
+            .gray => samples.put_colors(piece, bytes, each, true),
+            .gray_inverted => {
+                samples.put_colors(piece, bytes, each, true);
+                for (piece) |*color| color[0..3].* = @splat(255 - color[0]);
+            },
+            .palette => for (piece, 0..) |*color, index| {
+                color.* = row.palette[bytes[index * each]] ++ [1]u8{255};
+            },
+        }
+        if (header.alpha) |alpha| for (piece, 0..) |*color, index| {
+            color[3] = bytes[index * each + alpha.index];
+            if (alpha.is_multiplied) color.* = divided(color.*);
+        };
+        return true;
+    }
+
+    /// One that was multiplied by its alpha, as it was before.
+    fn divided(color: [4]u8) [4]u8 {
+        var result = color;
+        for (result[0..3]) |*channel| {
+            channel.* = if (color[3] == 0) 0 else samples.scaled(channel.*, color[3]);
+        }
+        return result;
+    }
+
     fn pixel(row: *const Row, x: usize) [4]u8 {
         var color: [4]u8 = undefined;
         switch (row.header.color) {
@@ -582,11 +622,7 @@ const Row = struct {
         color[3] = 255;
         const alpha = row.header.alpha orelse return color;
         color[3] = row.sample(x, alpha.index);
-        if (!alpha.is_multiplied) return color;
-        for (color[0..3]) |*channel| {
-            channel.* = if (color[3] == 0) 0 else samples.scaled(channel.*, color[3]);
-        }
-        return color;
+        return if (alpha.is_multiplied) divided(color) else color;
     }
 };
 
@@ -597,7 +633,7 @@ fn put_row(row: *const Row, left: u32, top: u32, target: *const photo_target.Tar
     var x: u32 = 0;
     while (x < width) {
         const count = @min(piece.len, width - x);
-        for (piece[0..count], x..) |*pixel, column| pixel.* = row.pixel(column);
+        row.fill(x, piece[0..count]);
         target.put(left + x, top + row.y, std.mem.sliceAsBytes(piece[0..count]));
         x += count;
     }
@@ -612,6 +648,46 @@ test "tiff: runs of the same byte and bytes one by one, and no more than fit" {
     try std.testing.expectEqualSlices(u8, &@as([8]u8, @splat(3)), &out);
     try std.testing.expectError(error.Damaged, unpack_runs(&.{ 254, 7 }, &out));
     try std.testing.expectError(error.Damaged, unpack_runs(&.{ 7, 1, 2 }, &out));
+}
+
+test "tiff: a row of the usual kind is what each of its pixels is" {
+    var prng: stdx.Prng = .init(244);
+    var line: [6 * 100]u8 = undefined;
+    for (&line) |*byte| byte.* = @truncate(prng.next());
+    var palette: Palette = undefined;
+    for (&palette) |*color| for (color) |*channel| {
+        channel.* = @truncate(prng.next());
+    };
+    const Alpha = @FieldType(Header, "alpha");
+    var usual_count: u32 = 0;
+    for (std.enums.values(@FieldType(Header, "color"))) |color| for (1..7) |each| {
+        for ([_]?bool{ null, false, true }) |is_multiplied| {
+            var header: Header = undefined;
+            header.width = 90;
+            header.piece_width = 90;
+            header.color = color;
+            header.samples = @intCast(each);
+            header.depth = 8;
+            header.is_apart = false;
+            header.alpha = null;
+            const count = header.colors() + @intFromBool(is_multiplied != null);
+            if (each < count) continue;
+            if (is_multiplied) |is| header.alpha = @as(@typeInfo(Alpha).optional.child, .{
+                .index = header.colors(),
+                .is_multiplied = is,
+            });
+            const planes = [_][]const u8{&line};
+            const row: Row = .{ .header = &header, .planes = &planes, .palette = &palette, .y = 0 };
+            for ([_]usize{ 0, 7 }) |start| {
+                var piece: [64][4]u8 = undefined;
+                usual_count += @intFromBool(row.fill_usual(start, &piece));
+                row.fill(start, &piece);
+                for (piece, start..) |found, x| try std.testing.expectEqual(row.pixel(x), found);
+            }
+        }
+    };
+    // All of them but those of inks.
+    try std.testing.expectEqual(2 * (3 * (6 + 2 * 5) + 4 + 2 * 3), usual_count);
 }
 
 /// Bytes that a test writes one after the other.

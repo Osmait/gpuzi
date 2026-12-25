@@ -198,12 +198,11 @@ pub fn decode(header: *const Header, target: *const photo_target.Target) Error!v
         var x: u32 = 0;
         while (x < header.width) {
             const count = @min(piece.len, header.width - x);
-            for (piece[0..count], x..) |*pixel, column| {
-                pixel.* = pixel_of(header, line, column, &palette);
-                const mask = icon_mask orelse continue;
+            fill(header, line, x, piece[0..count], &palette);
+            if (icon_mask) |mask| for (piece[0..count], x..) |*pixel, column| {
                 const row = mask[index * row_size(header.width, 1) ..];
                 pixel[3] = if (samples.packed_at(row, column, 1) == 1) 0 else 255;
-            }
+            };
             target.put(x, row_seen(header, y), std.mem.sliceAsBytes(piece[0..count]));
             x += count;
         }
@@ -226,6 +225,31 @@ fn mask_of(header: *const Header) Error!?[]const u8 {
     const mask = header.data[colors_size..];
     if (mask.len < row_size(header.width, 1) * header.height) return error.Damaged;
     return mask;
+}
+
+fn fill(
+    header: *const Header,
+    line: []const u8,
+    start: usize,
+    piece: [][4]u8,
+    palette: *const Palette,
+) void {
+    if (fill_usual(header, line, start, piece)) return;
+    for (piece, start..) |*pixel, x| pixel.* = pixel_of(header, line, x, palette);
+}
+
+/// When it has 32 bits as nearly every program writes them: blue, green, red, and an alpha or
+/// nothing. False for any other, and then nothing was done.
+fn fill_usual(header: *const Header, line: []const u8, start: usize, piece: [][4]u8) bool {
+    const has_alpha = header.masks[3] != 0;
+    if (header.bits != 32) return false;
+    if (!std.mem.eql(u32, &header.masks, &usual_masks(32, has_alpha))) return false;
+    const opaque_alpha: u8 = if (has_alpha) 0 else 255;
+    for (piece, 0..) |*pixel, index| {
+        const of = line[(start + index) * 4 ..][0..4];
+        pixel.* = .{ of[2], of[1], of[0], of[3] | opaque_alpha };
+    }
+    return true;
 }
 
 fn pixel_of(header: *const Header, line: []const u8, x: usize, palette: *const Palette) [4]u8 {
@@ -341,6 +365,31 @@ test "bmp: the bits of a mask have to be together" {
         try std.testing.expect(is_one_piece(mask));
     }
     for ([_]u32{ 5, 0x8000_0001 }) |mask| try std.testing.expect(!is_one_piece(mask));
+}
+
+test "bmp: a row of the usual kind is what each of its pixels is" {
+    var prng: stdx.Prng = .init(244);
+    var line: [4 * 100]u8 = undefined;
+    for (&line) |*byte| byte.* = @truncate(prng.next());
+    const palette: Palette = @splat(.{ 1, 2, 3, 255 });
+    for ([_]struct { [4]u32, bool }{
+        .{ .{ 0xff_0000, 0xff00, 0xff, 0 }, true },
+        .{ .{ 0xff_0000, 0xff00, 0xff, 0xff00_0000 }, true },
+        .{ .{ 0xff, 0xff00, 0xff_0000, 0 }, false },
+        .{ .{ 0xff_0000, 0xff00, 0xff, 0x7f00_0000 }, false },
+        .{ .{ 0x3ff0_0000, 0xf_fc00, 0x3ff, 0 }, false },
+    }) |case| {
+        var header = test_runs(&.{});
+        header.bits, header.masks = .{ 32, case[0] };
+        for ([_]usize{ 0, 9 }) |start| {
+            var piece: [64][4]u8 = undefined;
+            try std.testing.expectEqual(case[1], fill_usual(&header, &line, start, &piece));
+            fill(&header, &line, start, &piece, &palette);
+            for (piece, start..) |found, x| {
+                try std.testing.expectEqual(pixel_of(&header, &line, x, &palette), found);
+            }
+        }
+    }
 }
 
 /// Three pixels in one row, of two colors.
