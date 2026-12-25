@@ -74,14 +74,15 @@ void main() {
     border_color_out = border_color;
     kind_out = kind;
     // Of a letter it is not one, and nobody reads it. The bytes of a strip are two numbers, and so
-    // is the border color of an inner shadow and of a pattern.
-    bool is_in_border = kind == kind_inner_shadow || kind == kind_pattern;
-    uint halves = packUnorm4x8(is_in_border ? border_color : reductions);
+    // is the border color of an inner shadow.
+    uint halves = packUnorm4x8(kind == kind_inner_shadow ? border_color : reductions);
     slope = kind == kind_picture ? vec2(flags, 0.0) : unpackHalf2x16(halves);
-    if (kind == kind_video) {
-        uint sides = packUnorm4x8(border_color);
-        slope = vec2(sides & 0xffffu, sides >> 16);
+    if (kind == kind_video || kind == kind_pattern) {
+        uint numbers = packUnorm4x8(border_color);
+        slope = vec2(numbers & 0xffffu, numbers >> 16);
     }
+    // Parts of a turn, and of the way to the next stripe.
+    if (kind == kind_pattern) slope *= vec2(6.28318531 / 65536.0, 1.0 / 65536.0);
     radii = min(parameters.x * (1.0 - reductions), vec4(min(half_size.x, half_size.y)));
     gl_Position = vec4((position - offset) / viewport * 2.0 - 1.0, 0.0, 1.0);
 }

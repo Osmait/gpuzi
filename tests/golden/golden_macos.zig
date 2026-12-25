@@ -11,6 +11,7 @@ const gpu = @import("gpu");
 const golden = @import("golden.zig");
 const video_flight = @import("video_flight.zig");
 const wide_colors = @import("wide_colors.zig");
+const straight_lines = @import("straight_lines.zig");
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
@@ -22,9 +23,11 @@ pub fn main(init: std.process.Init) !void {
     try device.init(.{ .loader = &nobody });
     defer device.deinit();
     std.debug.print("golden: {s}\n", .{std.mem.sliceTo(&device.name, 0)});
+    const straight = straight_lines.check(arena, &device);
     const failures = try golden.draw_all(arena, init.io, &device, arguments);
     try video_flight.check(arena, &device);
     try wide_colors.check(arena, &device);
+    try straight;
     std.debug.print("golden: {d} images differ\n", .{failures});
     if (failures > 0) return error.ImagesDiffer;
 }

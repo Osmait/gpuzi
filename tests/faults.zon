@@ -2998,4 +2998,13 @@
         .system = "frame",
         .failure = "error: WrongPrimitive",
     },
+    .{
+        .name = "stripes_go_the_other_way",
+        .layer = "scene",
+        .file = "scene.zig",
+        .find = "way = .{ turn_steps(stripes.angle),",
+        .replace = "way = .{ turn_steps(-stripes.angle),",
+        .system = "frame",
+        .failure = "error: WrongPrimitive",
+    },
 }

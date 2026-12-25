@@ -451,9 +451,9 @@ pub const Primitive = extern struct {
     color: Color,
     /// Gradient: the other color. Frame: left, top, right and bottom, as a part of the widest one.
     /// Inner shadow: how far it is moved across and down, in 16 bits each, before the box turns.
-    /// Pattern: where its stripes go, and which part of the way to the next one they are moved, in
-    /// 16 bits each. Video: its width and its height in texels, in 16 bits each. Named image: how
-    /// much smaller than the radius each corner is.
+    /// Pattern: where its stripes go, and how far they are moved, in 16 bits each: which part of a
+    /// turn, and of the way to the next one. Video: its width and its height in texels, in 16 bits
+    /// each. Named image: how much smaller than the radius each corner is.
     border_color: Color,
     kind: Kind,
     /// Of a `NamedGlyph`, a `NamedImage` or a `NamedDrawing`. A picture has a `Glyph.Name`, which
@@ -730,14 +730,15 @@ pub const Scene = struct {
         assert(std.math.isFinite(box.turn));
         var width: f32 = undefined;
         var period: f32 = 0;
-        var way: [2]f32 = .{ 0, 0 };
+        var way: [2]u16 = .{ 0, 0 };
         switch (box.pattern) {
             .stripes => |stripes| {
                 assert(stripes.gap > 0);
                 assert(std.math.isFinite(stripes.angle) and std.math.isFinite(stripes.shift));
                 width = stripes.width;
                 period = stripes.width + stripes.gap;
-                way = .{ @rem(stripes.angle, std.math.tau), @mod(stripes.shift / period, 1) };
+                // Stripes that go straight down are only straight when their angle is exact.
+                way = .{ turn_steps(stripes.angle), steps_of(stripes.shift / period) };
             },
             .squares => |squares| width = squares.side,
         }
@@ -748,7 +749,7 @@ pub const Scene = struct {
             .clip = scene.current_clip(),
             .parameters = .{ rounding.radius, width, box.turn, period },
             .color = box.pattern.color(),
-            .border_color = halves(way),
+            .border_color = std.mem.bytesToValue(Color, std.mem.asBytes(&way)),
             .kind = .pattern,
             .name = rounding.reductions,
         });
@@ -938,8 +939,14 @@ fn halves(pair: [2]f32) Color {
 
 const turns_count = 1 << 16;
 
+/// Every quarter of a turn is exact.
 fn turn_steps(turn: f32) u16 {
-    const part = @mod(@as(f64, turn) / std.math.tau, 1);
+    return steps_of(@as(f64, turn) / std.math.tau);
+}
+
+/// What is left after the whole ones, in 65,536 parts of one.
+fn steps_of(count: f64) u16 {
+    const part = @mod(count, 1);
     return @truncate(@as(u32, @intFromFloat(@round(part * turns_count))));
 }
 
@@ -1241,6 +1248,42 @@ test "scene: a dashed border is a shape apart, and what is inside is not hidden 
     try pixels.add_scaled(scene.items(), 2);
     try std.testing.expectEqual(20, pixels.items()[1].parameters[3]);
     try std.testing.expectEqual(2, pixels.items()[2].parameters[3]);
+}
+
+test "scene: stripes that go straight down, or straight across, have an exact angle" {
+    var scene: Scene = try .init(std.testing.allocator, 1);
+    defer scene.deinit(std.testing.allocator);
+    const quarter = std.math.pi / 2.0;
+    // Where they go, how far they are moved with twenty pixels from one to the next, and both in
+    // parts of 65,536.
+    for ([_]struct { f32, f32, [2]u16 }{
+        .{ 0, 0, .{ 0, 0 } },
+        .{ quarter, 5, .{ 1 << 14, 1 << 14 } },
+        .{ 2 * quarter, 10, .{ 1 << 15, 1 << 15 } },
+        .{ -quarter, -5, .{ 3 << 14, 3 << 14 } },
+        .{ 5 * quarter, 45, .{ 1 << 14, 1 << 14 } },
+        // So close to a whole one that it is none.
+        .{ -1e-6, -1e-6, .{ 0, 0 } },
+        .{ std.math.pi / 4.0, 20, .{ 1 << 13, 0 } },
+    }) |case| {
+        const angle, const shift, const expected = case;
+        scene.clear();
+        try scene.add_pattern(.{
+            .bounds = .{ .x = 0, .y = 0, .width = 9, .height = 9 },
+            .pattern = .{ .stripes = .{
+                .color = .{ .red = 1, .green = 2, .blue = 3 },
+                .width = 1,
+                .gap = 19,
+                .angle = angle,
+                .shift = shift,
+            } },
+        });
+        const way = std.mem.bytesToValue(
+            [2]u16,
+            std.mem.asBytes(&scene.items()[0].border_color),
+        );
+        try std.testing.expectEqual(expected, way);
+    }
 }
 
 test "scene: what cannot be seen takes no place" {
