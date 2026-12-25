@@ -3,6 +3,8 @@
 
 const std = @import("std");
 const core = @import("core");
+const runtime = @import("runtime");
+const scene = @import("scene");
 const stdx = @import("stdx");
 
 pub fn main(init: std.process.Init) !void {
@@ -21,6 +23,7 @@ pub fn main(init: std.process.Init) !void {
         change_while_describing,
         endless_telling,
         telling_from_outside,
+        window_without_size,
     };
     switch (std.meta.stringToEnum(Case, arguments[1]).?) {
         .assert => stdx.assert(arguments.len == 0),
@@ -56,6 +59,7 @@ pub fn main(init: std.process.Init) !void {
         },
         .endless_telling => try tell(arena, true),
         .telling_from_outside => try tell(arena, false),
+        .window_without_size => try open_a_window_without_size(arena),
         .change_while_describing => {
             var store: core.Store = try .init(arena, &.{.of(Meddler, 1)});
             var builder: core.Builder = try .init(arena, .{ .elements = 4 });
@@ -71,6 +75,32 @@ pub fn main(init: std.process.Init) !void {
             _ = frame.build(store.source());
         },
     }
+}
+
+fn draw_nothing(_: *anyopaque, _: runtime.Frame, _: *scene.Scene) error{SceneFull}!runtime.Wish {
+    return .rest;
+}
+
+fn open_a_window_without_size(arena: std.mem.Allocator) !void {
+    var app: runtime.HeadlessApp = try .init(arena, .{ .windows = 2, .open_at_start = 0 });
+    const view: runtime.View = .{
+        .context = &app,
+        .draw = &draw_nothing,
+        .windows = &open_without_size,
+    };
+    try app.run(view, &.{});
+}
+
+/// The tests of an app have to see what would end it on the desktop. A panel may have such a side.
+fn open_without_size(_: *anyopaque, opener: runtime.Opener) void {
+    const size: stdx.Size = .{ .width = 0, .height = 32 };
+    opener.open(opener.context, .of(1), .{
+        .title = "bar",
+        .size = size,
+        .layer = .{ .size = size },
+    }) catch unreachable;
+    opener.close(opener.context, .of(1));
+    opener.open(opener.context, .of(1), .{ .title = "window", .size = size }) catch unreachable;
 }
 
 const Counter = struct {

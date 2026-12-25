@@ -163,6 +163,7 @@ pub const HeadlessApp = struct {
                 if (which == .main or which.index() >= windows_max) return error.OpenFailed;
                 const other = &(app.others[which.index() - 1] orelse return error.OpenFailed);
                 if (other.is_open) return error.WindowOpen;
+                platform.require_size(options.size, options.layer);
                 other.is_open = true;
                 other.geometry = app.geometry;
                 other.geometry.size = options.size;

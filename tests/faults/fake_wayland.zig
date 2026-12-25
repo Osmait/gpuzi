@@ -51,6 +51,8 @@ pub const Proxy = struct {
     data: ?*anyopaque = null,
     /// The `wl_surface` of one that gives it a role, and of a viewport.
     surface: ?*Proxy = null,
+    /// Of a popup: what it is of.
+    parent: ?*Proxy = null,
     /// Of a surface: whether it ever was the one of a popup, and whether the pointer can be in it.
     is_of_popup: bool = false,
     takes_input: bool = true,
@@ -73,6 +75,8 @@ pub const Compositor = struct {
     configures: bool = false,
     commit_count: u32 = 0,
     width: u32 = 0,
+    /// What it is after some frames.
+    width_later: u32 = 300,
     /// Since the last commit.
     rounds: u32 = 0,
     /// How many of the turns of the mouse have passed.
@@ -85,6 +89,8 @@ pub const Compositor = struct {
     closes_at_once: bool = false,
     /// What the app asked for its layer: the four numbers of the requests that matter.
     layer: LayerAsked = .{},
+    /// Its size or its edges are not committed yet.
+    layer_is_new: bool = false,
     /// The smallest and the largest size that the window asked for, and what they were at the first
     /// commit since a test took that away.
     least: [2]u32 = .{ 0, 0 },
@@ -105,6 +111,10 @@ pub const Compositor = struct {
     is_blurred: ?bool = null,
     /// The last time that the window asked for the whole screen, and whether it said which one.
     whole_screen: enum { never, any, chosen } = .never,
+    /// Of every object. Since 3 what is dragged is agreed on, and a popup may move.
+    version: u32 = 3,
+    /// A second screen is there, which may be unplugged.
+    has_second_screen: bool = false,
     /// The socket takes nothing more for now.
     is_full: bool = false,
 
@@ -183,6 +193,33 @@ pub fn say_whole_screen(width: u32, height: u32) void {
     send(find("xdg_surface").?, 0, &.{.{ .number = 9 }});
 }
 
+/// The number of the second screen in the registry.
+const second_screen = 90;
+
+/// Whether some of the window of `surface` is in one of the two screens.
+pub fn say_in_screen(surface: *anyopaque, screen: usize, is_in: bool) void {
+    const proxy: *Proxy = @ptrCast(@alignCast(surface));
+    // One that the app let go of has no object any more.
+    const output = screens()[screen];
+    send(proxy, if (is_in) 0 else 1, &.{.{ .pointer = output }});
+}
+
+/// The second screen goes, and the registry says it before the windows leave it.
+pub fn unplug_second_screen() void {
+    send(find("wl_registry").?, 1, &.{.{ .number = second_screen }});
+}
+
+fn screens() [2]?*Proxy {
+    var found: [2]?*Proxy = @splat(null);
+    var count: usize = 0;
+    for (&compositor.proxies) |*proxy| {
+        if (count == found.len or !std.mem.eql(u8, proxy.name, "wl_output")) continue;
+        if (proxy.alive) found[count] = proxy;
+        count += 1;
+    }
+    return found;
+}
+
 pub const LayerAsked = struct {
     depth: u32 = 0,
     has_output: bool = false,
@@ -193,6 +230,13 @@ pub const LayerAsked = struct {
     margin_top: u32 = 0,
     keyboard: u32 = 0,
     acknowledged: u32 = 0,
+
+    /// A side of zero is from edge to edge, so it has to be held at both of them. The numbers are
+    /// top, bottom, left and right.
+    fn is_right(asked: *const LayerAsked) bool {
+        if (asked.width == 0 and asked.anchor & 12 != 12) return false;
+        return asked.height > 0 or asked.anchor & 3 == 3;
+    }
 };
 
 pub var compositor: Compositor = .{};
@@ -215,6 +259,8 @@ pub fn show(surface: ?*anyopaque, size: [2]u32) void {
 /// Of the window.
 fn commit() void {
     check_part();
+    if (compositor.layer_is_new and !compositor.layer.is_right()) blame("zwlr_layer_surface_v1");
+    compositor.layer_is_new = false;
     if (compositor.seen_limits == null) {
         compositor.seen_limits = .{ compositor.least, compositor.most };
     }
@@ -222,7 +268,7 @@ fn commit() void {
     compositor.commit_count += 1;
     compositor.rounds = 0;
     if (compositor.commit_count == commits_before_resize) {
-        compositor.width = 300;
+        compositor.width = compositor.width_later;
         compositor.configures = true;
     }
 }
@@ -235,13 +281,15 @@ fn check_part() void {
     if (part[0] < image[0] or part[1] < image[1]) compositor.part_count += 1;
 }
 
-/// A real compositor may end the connection when a popup goes before one that opened later.
+/// A real compositor may end the connection when a popup goes before one of the same window that
+/// opened later.
 fn check_topmost(proxy: *const Proxy) void {
     const name = "xdg_popup";
     if (!std.mem.eql(u8, proxy.name, name)) return;
     const index = proxy - &compositor.proxies[0];
     for (compositor.proxies[index + 1 ..]) |later| {
-        if (later.alive and std.mem.eql(u8, later.name, name)) blame(name);
+        if (!later.alive or !std.mem.eql(u8, later.name, name)) continue;
+        if (later.parent == proxy.parent) blame(name);
     }
 }
 
@@ -380,6 +428,9 @@ fn announce(registry: *Proxy) void {
             .{ .number = 9 },
         });
     }
+    if (compositor.has_second_screen) send(registry, 0, &.{
+        .{ .number = second_screen }, .{ .pointer = "wl_output" }, .{ .number = 9 },
+    });
 }
 
 fn configure_layers() void {
@@ -399,6 +450,7 @@ fn configure_layer(surface: *Proxy) void {
 
 fn note_layer(opcode: u32, arguments: [*]const Argument) void {
     const asked = &compositor.layer;
+    if (opcode <= 1) compositor.layer_is_new = true;
     switch (opcode) {
         0 => {
             asked.width = arguments[0].number;
@@ -432,6 +484,12 @@ fn configure(surface: *Proxy) void {
         send(toplevel, 0, &.{ width, width, states });
     }
     send(surface, 0, &.{.{ .number = 7 }});
+    // The other windows choose their size. A popup is told where it is in another way.
+    for (compositor.proxies[0..compositor.used]) |*other| {
+        if (other == surface or !other.alive or other.dispatcher == null) continue;
+        if (!std.mem.eql(u8, other.name, "xdg_surface") or other.surface.?.is_of_popup) continue;
+        send(other, 0, &.{.{ .number = 7 }});
+    }
 }
 
 export fn wl_display_connect(_: ?[*:0]const u8) ?*Proxy {
@@ -503,9 +561,8 @@ export fn wl_proxy_get_user_data(proxy: *Proxy) ?*anyopaque {
     return proxy.data;
 }
 
-/// The one since which what is dragged is agreed on.
 export fn wl_proxy_get_version(_: *Proxy) u32 {
-    return 3;
+    return compositor.version;
 }
 
 export fn wl_proxy_destroy(proxy: *Proxy) void {

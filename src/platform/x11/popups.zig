@@ -1,4 +1,4 @@
-//! What floats over the first window and may leave it (ADR 0038), as windows that the desktop does
+//! What floats over a window and may leave it (ADR 0038), as windows that the desktop does
 //! not manage.
 
 const std = @import("std");
@@ -73,12 +73,17 @@ pub const X11Popups = struct {
         } else false;
     }
 
-    /// Nothing draws on them any more.
+    /// Nothing draws on them any more. Another window may take its place.
     pub fn deinit(popups: *X11Popups, server: *const Server) void {
         for (popups.slots) |slot| if (slot.id) |id| {
             server.send(&wire.One{ .head = .{ .major = 4 }, .id = id }, "");
         };
-        popups.* = undefined;
+        const free_colormap = 79;
+        if (popups.colormap != 0) {
+            const freed: wire.One = .{ .head = .{ .major = free_colormap }, .id = popups.colormap };
+            server.send(&freed, "");
+        }
+        popups.* = .{};
     }
 
     /// The window moved, and nobody else takes them along.

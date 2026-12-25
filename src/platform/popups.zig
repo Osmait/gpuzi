@@ -9,9 +9,11 @@ const std = @import("std");
 const stdx = @import("stdx");
 const wayland = @import("wayland");
 const EventQueue = @import("event.zig").EventQueue;
+const WindowIndex = stdx.WindowIndex;
 const Point = @import("input.zig").Point;
 const Size = @import("event.zig").Size;
 const now_ns = @import("clock.zig").now_ns;
+const windows_max = @import("event.zig").windows_max;
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
 const xdg = wayland.client.xdg;
@@ -19,6 +21,8 @@ const zwlr = wayland.client.zwlr;
 const assert = stdx.assert;
 
 pub const popups_max = 4;
+/// Of `xdg_popup`: since this version one that is open may move.
+const repositions_since = 3;
 
 pub fn State(comptime Surface: type) type {
     return union(enum) {
@@ -57,6 +61,21 @@ pub const Box = struct {
         };
     }
 
+    /// Its first corner, or the nearest one from where it still touches the window. The protocol
+    /// wants no less, and some desktops close at once a popup that is apart from its window.
+    pub fn touching(box: Box, window: Size) [2]i32 {
+        const own = box.size();
+        const width: i32 = @intCast(own.width);
+        const height: i32 = @intCast(own.height);
+        const right: i32 = @intCast(window.width);
+        const bottom: i32 = @intCast(window.height);
+        const start = box.corner();
+        const y = std.math.clamp(start[1], -height, bottom);
+        // With only a corner in common they are not side by side.
+        const is_beside: i32 = @intFromBool(y == -height or y == bottom);
+        return .{ std.math.clamp(start[0], is_beside - width, right - is_beside), y };
+    }
+
     fn whole(length: f32) i32 {
         const far: f32 = 1 << 20;
         return @intFromFloat(std.math.clamp(length, -far, far));
@@ -79,6 +98,7 @@ pub const Shown = struct {
 
 /// What a popup is placed against, which is the window.
 pub const Parent = struct {
+    index: WindowIndex,
     compositor: *wl.Compositor,
     wm_base: *xdg.WmBase,
     viewporter: ?*wp.Viewporter,
@@ -111,10 +131,15 @@ pub const Popups = struct {
         /// What was said of the surface, which stays from one popup to the next.
         takes_input: bool = true,
         queue: ?*EventQueue = null,
+        /// The window that it is of.
+        window: WindowIndex = .main,
+        /// How many times it was opened.
+        opening: u32 = 0,
 
         fn open(slot: *Slot, parent: Parent, box: Box) !void {
             assert(slot.popup == null);
             slot.queue = parent.queue;
+            slot.window = parent.index;
             if (slot.surface == null) {
                 slot.surface = try parent.compositor.createSurface();
                 if (parent.viewporter) |viewporter| {
@@ -124,25 +149,11 @@ pub const Popups = struct {
             const xdg_surface = try parent.wm_base.getXdgSurface(slot.surface.?);
             slot.xdg_surface = xdg_surface;
             xdg_surface.setListener(*Slot, on_xdg_surface, slot);
-            const positioner = try parent.wm_base.createPositioner();
+            const positioner = try positioner_of(parent, box);
             defer positioner.destroy();
-            const size = box.size();
-            const corner = box.corner();
-            positioner.setSize(@intCast(size.width), @intCast(size.height));
-            // The anchor has to be inside of the window, and the popup may go beyond it.
-            const right: i32 = @intCast(parent.window.width - 1);
-            const bottom: i32 = @intCast(parent.window.height - 1);
-            const x = std.math.clamp(corner[0], 0, right);
-            const y = std.math.clamp(corner[1], 0, bottom);
-            positioner.setAnchorRect(x, y, 1, 1);
-            // Under a bar, its place is past the last row where the anchor may be.
-            positioner.setOffset(corner[0] - x, corner[1] - y);
-            positioner.setAnchor(.top_left);
-            positioner.setGravity(.bottom_right);
-            // Moved, never cut, when the screen ends.
-            positioner.setConstraintAdjustment(.{ .slide_x = true, .slide_y = true });
             const popup = try xdg_surface.getPopup(parent.xdg_surface, positioner);
             slot.popup = popup;
+            slot.opening +%= 1;
             popup.setListener(*Slot, on_popup, slot);
             if (parent.layer_surface) |layer_surface| layer_surface.getPopup(popup);
             slot.box = box;
@@ -150,6 +161,43 @@ pub const Popups = struct {
             slot.is_dismissed = false;
             try slot.tell_input(parent, box.takes_input);
             slot.surface.?.commit();
+        }
+
+        /// The same popup in another box, so it is seen all the time. Its next image may come at
+        /// once. It goes to its new place with the first one after the compositor answered.
+        /// Returns false when it has to be opened again: nothing was seen in it yet, or the
+        /// compositor is too old.
+        fn move(slot: *Slot, parent: Parent, box: Box) !bool {
+            const popup = slot.popup orelse return false;
+            if (!slot.has_buffer or popup.getVersion() < repositions_since) return false;
+            const positioner = try positioner_of(parent, box);
+            defer positioner.destroy();
+            // Nobody asks which one of the answers it is: the last one counts.
+            popup.reposition(positioner, 0);
+            slot.box = box;
+            try slot.tell_input(parent, box.takes_input);
+            return true;
+        }
+
+        fn positioner_of(parent: Parent, box: Box) !*xdg.Positioner {
+            const positioner = try parent.wm_base.createPositioner();
+            const size = box.size();
+            const corner = box.touching(parent.window);
+            positioner.setSize(@intCast(size.width), @intCast(size.height));
+            // The anchor has to be inside of the window, and the popup may go beyond it.
+            const right: i32 = @intCast(parent.window.width - 1);
+            const bottom: i32 = @intCast(parent.window.height - 1);
+            const x = std.math.clamp(corner[0], 0, right);
+            const y = std.math.clamp(corner[1], 0, bottom);
+            positioner.setAnchorRect(x, y, 1, 1);
+            // Under a bar, its place is past the last row where the anchor may be. A gap between
+            // them gets as short as the protocol wants it.
+            positioner.setOffset(corner[0] - x, corner[1] - y);
+            positioner.setAnchor(.top_left);
+            positioner.setGravity(.bottom_right);
+            // Moved, never cut, when the screen ends.
+            positioner.setConstraintAdjustment(.{ .slide_x = true, .slide_y = true });
+            return positioner;
         }
 
         /// It counts from the next commit on.
@@ -196,7 +244,7 @@ pub const Popups = struct {
                 .configure => |configure| {
                     slot.serial = configure.serial;
                     slot.is_configured = true;
-                    slot.queue.?.push(now_ns(), .popups_changed);
+                    slot.queue.?.push_in(now_ns(), slot.window, .popups_changed);
                 },
             }
         }
@@ -210,7 +258,7 @@ pub const Popups = struct {
                 .popup_done => {
                     slot.is_dismissed = true;
                     slot.is_configured = false;
-                    slot.queue.?.push(now_ns(), .popups_changed);
+                    slot.queue.?.push_in(now_ns(), slot.window, .popups_changed);
                 },
             }
         }
@@ -222,16 +270,18 @@ pub const Popups = struct {
     }
 
     /// Opens, moves and closes popups so that there is one in each box, in order. A new one goes
-    /// over those that are open, and only the last one may be closed, so those after one that
-    /// changes are opened again too.
+    /// over those that are open, and only the last one may be closed, so those after one that has
+    /// to be opened again are too.
     pub fn show(popups: *Popups, parent: Parent, boxes: []const Box) !void {
         assert(boxes.len <= popups_max);
         const same_count = for (boxes, 0..) |box, index| {
             const slot = &popups.slots[index];
-            const is_there = slot.popup != null or slot.is_dismissed;
-            if (!is_there or !is_same_place(slot.box, box)) break index;
-            // A view that floats may change what it answers, and it is drawn again when it does.
-            try slot.tell_input(parent, box.takes_input);
+            if (slot.popup == null) break index;
+            if (is_same_place(slot.box, box)) {
+                // A view that floats may change what it answers, and it is drawn again when it
+                // does.
+                try slot.tell_input(parent, box.takes_input);
+            } else if (slot.is_dismissed or !try slot.move(parent, box)) break index;
         } else boxes.len;
         popups.close_from(same_count);
         for (boxes[same_count..], same_count..) |box, index| {
@@ -271,20 +321,54 @@ pub const Popups = struct {
         }
         slot.has_buffer = true;
     }
+};
 
-    /// Where a surface starts in the window. Only the one of a popup starts somewhere else than
-    /// in its corner. `popups` is null while the window has not said which ones it has, and
-    /// `surface` when it is gone.
-    pub fn offset_of(popups: ?*const Popups, surface: ?*wl.Surface) Point {
-        const start: Point = .{ .x = 0, .y = 0 };
-        const some = popups orelse return start;
-        const wanted = surface orelse return start;
-        for (&some.slots) |*slot| {
-            if (slot.surface != wanted or slot.popup == null) continue;
-            const corner = slot.box.corner();
-            return .{ .x = @floatFromInt(corner[0]), .y = @floatFromInt(corner[1]) };
+/// The surfaces of an app, to tell which one somebody points at (ADR 0041). Null for each window
+/// that is not open.
+pub const Shows = struct {
+    windows: [windows_max]?*wl.Surface = @splat(null),
+    popups: [windows_max]?*const Popups = @splat(null),
+};
+
+/// The surface that somebody points at. The one of a popup starts somewhere else than in the
+/// corner of its window, and it may move meanwhile.
+pub const Over = struct {
+    /// One that is gone counts as the first window.
+    window: WindowIndex = .main,
+    /// Where it starts in the window.
+    start: Point = .{ .x = 0, .y = 0 },
+    /// Which one, and which of the popups that it was. When that one closes, what is still on the
+    /// way counts from where it was.
+    popup: ?struct { index: u32, opening: u32 } = null,
+
+    /// `shows` is null while the app has not said what it shows, and `surface` when it is gone.
+    pub fn of(shows: ?*const Shows, surface: ?*wl.Surface) Over {
+        const all = shows orelse return .{};
+        const wanted = surface orelse return .{};
+        for (all.windows, all.popups, 0..) |window, popups, number| {
+            if (window == wanted) return .{ .window = .of(number) };
+            for (&(popups orelse continue).slots, 0..) |*slot, index| {
+                if (slot.surface != wanted or slot.popup == null) continue;
+                var over: Over = .{
+                    .window = .of(number),
+                    .popup = .{ .index = @intCast(index), .opening = slot.opening },
+                };
+                over.follow(shows);
+                return over;
+            }
         }
-        return start;
+        return .{};
+    }
+
+    /// Before each thing that is told from there.
+    pub fn follow(over: *Over, shows: ?*const Shows) void {
+        const all = shows orelse return;
+        const some = all.popups[over.window.index()] orelse return;
+        const popup = over.popup orelse return;
+        const slot = &some.slots[popup.index];
+        if (slot.popup == null or slot.opening != popup.opening) return;
+        const corner = slot.box.corner();
+        over.start = .{ .x = @floatFromInt(corner[0]), .y = @floatFromInt(corner[1]) };
     }
 };
 

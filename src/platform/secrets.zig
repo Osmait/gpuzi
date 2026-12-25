@@ -9,6 +9,7 @@ const std = @import("std");
 const stdx = @import("stdx");
 const Bus = @import("bus/bus.zig").Bus;
 const KeptPath = @import("bus/kept_path.zig").KeptPath;
+const Head = @import("bus/envelope.zig").Head;
 const Message = @import("bus/envelope.zig").Message;
 const Owner = @import("bus/owner.zig").Owner;
 const Reader = @import("bus/reader.zig").Reader;
@@ -26,6 +27,12 @@ const prompt = "org.freedesktop.Secret.Prompt";
 const properties = "org.freedesktop.DBus.Properties";
 /// Where whatever the person uses for this keeps what is new.
 const collection_path = "/org/freedesktop/secrets/aliases/default";
+/// What says that nothing is there, in the words of each service.
+const missing_names = [_][]const u8{
+    "org.freedesktop.Secret.Error.NoSuchObject",
+    "org.freedesktop.DBus.Error.UnknownObject",
+    "org.freedesktop.DBus.Error.UnknownMethod",
+};
 /// The path that says that there is none.
 const no_path = "/";
 /// The names of what is searched. Those of GPUI, so that an app finds what it kept before.
@@ -84,6 +91,8 @@ pub const Secrets = struct {
     found: KeptPath = .{},
     /// What the desktop asks the person.
     asking: KeptPath = .{},
+    /// `collection_path` was missing, and it was made for this question already.
+    has_made_collection: bool = false,
     /// The program that answers, so that no other one says that the person agreed.
     owner: Owner = .{},
 
@@ -95,10 +104,12 @@ pub const Secrets = struct {
         reads_account,
         reads_secret,
         keeps,
+        makes_collection,
         forgets,
         /// The person is asked, and then what waited goes on.
         asks_to_unlock,
         asks_to_keep,
+        asks_to_make_collection,
         asks_to_forget,
         answered,
         /// Something else than this bus looks for it: a Mac, or a script.
@@ -130,6 +141,7 @@ pub const Secrets = struct {
 
     fn start(secrets: *Secrets, bus: *Bus) error{NotSent}!void {
         secrets.found.size = 0;
+        secrets.has_made_collection = false;
         var draft = call(bus, service_path, interface, "SearchItems", "a{ss}");
         const wanted = draft.values.open_array("{ss}");
         write_pair(&draft.values, place_key, secrets.place[0..secrets.place_size]);
@@ -194,6 +206,26 @@ pub const Secrets = struct {
         try secrets.wait(.keeps, &draft);
     }
 
+    /// Whether this failure says that a new user has no `collection_path` yet.
+    fn lacks_collection(secrets: *const Secrets, head: *const Head) bool {
+        if (secrets.has_made_collection or secrets.kind != .keep) return false;
+        if (secrets.state != .unlocks and secrets.state != .keeps) return false;
+        return for (missing_names) |name| {
+            if (std.mem.eql(u8, head.failure, name)) break true;
+        } else false;
+    }
+
+    /// The person chooses a password for it, and then the one of the app is kept there.
+    fn make_collection(secrets: *Secrets, bus: *Bus) error{NotSent}!void {
+        secrets.has_made_collection = true;
+        var draft = call(bus, service_path, interface, "CreateCollection", "a{sv}s");
+        const fields = draft.values.open_array("{sv}");
+        draft.values.option(collection ++ ".Label", .{ .string = "Default keyring" });
+        draft.values.close_array(fields);
+        draft.values.string("default");
+        try secrets.wait(.makes_collection, &draft);
+    }
+
     fn read_secret(secrets: *Secrets, bus: *Bus) error{NotSent}!void {
         var draft = call(bus, secrets.found.slice(), item, "GetSecret", "o");
         draft.values.path(secrets.session.slice());
@@ -252,6 +284,10 @@ pub const Secrets = struct {
         if (head.reply_to != 0) {
             if (head.reply_to != secrets.serial) return false;
             secrets.owner.keep(head.sender);
+            if (head.kind != .reply and secrets.lacks_collection(head)) {
+                secrets.make_collection(bus) catch secrets.end(.failed);
+                return true;
+            }
             if (head.kind != .reply) {
                 // One that forgot who we are is asked from the start the next time.
                 secrets.session.size = 0;
@@ -305,15 +341,21 @@ pub const Secrets = struct {
                 if (try secrets.asks_person(bus, .asks_to_keep, &body)) return;
                 try secrets.forget_other(bus, kept);
             },
+            .makes_collection => {
+                try body.skip();
+                if (try secrets.asks_person(bus, .asks_to_make_collection, &body)) return;
+                try secrets.keep(bus);
+            },
             .forgets => {
                 if (!try secrets.asks_person(bus, .asks_to_forget, &body)) secrets.end(.done);
             },
-            .asks_to_unlock, .asks_to_keep, .asks_to_forget => {
+            .asks_to_unlock, .asks_to_keep, .asks_to_make_collection, .asks_to_forget => {
                 // It says that it is asking. What the person did comes later.
                 if (is_answer) return;
                 if (try body.boolean()) return secrets.end(.refused);
                 switch (secrets.state) {
                     .asks_to_unlock => try secrets.go_on(bus),
+                    .asks_to_make_collection => try secrets.keep(bus),
                     .asks_to_keep => {
                         var kept = try body.open(.variant);
                         try secrets.forget_other(bus, try kept.string());

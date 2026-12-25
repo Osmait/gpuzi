@@ -18,9 +18,11 @@ const PollList = @import("poll_list.zig").PollList;
 const Popups = @import("popups.zig").Popups;
 const PopupBox = @import("popups.zig").Box;
 const PopupShown = @import("popups.zig").Shown;
+const Shows = @import("popups.zig").Shows;
 const PopupState = @import("popups.zig").State(*anyopaque);
 const Seat = @import("seat.zig").Seat;
 const Size = @import("event.zig").Size;
+const require_size = @import("event.zig").require_size;
 const windows_max = @import("event.zig").windows_max;
 const create_layer_surface = @import("layer.zig").create_surface;
 const InputMethod = @import("input_method.zig").InputMethod;
@@ -80,8 +82,9 @@ pub const WaylandWindow = struct {
     effects: ?*ext.BackgroundEffectManagerV1 = null,
     /// One for each window that is open. The first one is the app.
     surfaces: [windows_max]?WindowSurface = @splat(null),
-    /// The same, for the pointer and the keyboard, which find their window by its surface.
-    wl_surfaces: [windows_max]?*wl.Surface = @splat(null),
+    /// The same and their popups, for the pointer and the keyboard, which find their window by its
+    /// surface.
+    shows: Shows = .{},
     queue: *EventQueue,
     /// Set by a callback, which cannot return an error.
     out_of_memory: bool = false,
@@ -165,6 +168,7 @@ pub const WaylandWindow = struct {
             .takes_input = options.takes_input,
             .layer = options.layer,
             .backdrop = options.backdrop,
+            .display = options.display,
         });
         if (options.dialog) window.make_dialog(which, options.size);
         try window.wait_configured(which);
@@ -175,7 +179,8 @@ pub const WaylandWindow = struct {
         assert(which != .main);
         if (window.surfaces[which.index()]) |*surface| surface.deinit();
         window.surfaces[which.index()] = null;
-        window.wl_surfaces[which.index()] = null;
+        window.shows.windows[which.index()] = null;
+        window.shows.popups[which.index()] = null;
     }
 
     /// Before its first commit, so that the compositor places it as one.
@@ -191,10 +196,7 @@ pub const WaylandWindow = struct {
     }
 
     fn open_surface(window: *WaylandWindow, which: WindowIndex, options: Options) !void {
-        assert(options.size.width > 0);
-        assert(options.size.width <= Geometry.side_max);
-        assert(options.size.height > 0);
-        assert(options.size.height <= Geometry.side_max);
+        require_size(options.size, options.layer);
         const compositor = window.compositor orelse return error.CompositorMissing;
         // Made before, because a failure in the middle would leave half a surface in its place.
         const created = try compositor.createSurface();
@@ -206,7 +208,8 @@ pub const WaylandWindow = struct {
         };
         const surface = &window.surfaces[which.index()].?;
         created.setListener(*WindowSurface, WindowSurface.on_surface, surface);
-        window.wl_surfaces[which.index()] = surface.surface;
+        window.shows.windows[which.index()] = surface.surface;
+        window.shows.popups[which.index()] = &surface.popups;
         try surface.init(options);
     }
 
@@ -229,11 +232,9 @@ pub const WaylandWindow = struct {
         window.person = @as(Seat, undefined);
         const person = &window.person.?;
         person.init(window.queue, seat, window.shapes, window.gestures);
-        person.pointer.popups = &window.surfaces[0].?.popups;
-        person.pointer.windows = &window.wl_surfaces;
-        person.touch.popups = person.pointer.popups;
-        person.touch.windows = &window.wl_surfaces;
-        person.keyboard.windows = &window.wl_surfaces;
+        person.pointer.shows = &window.shows;
+        person.touch.shows = &window.shows;
+        person.keyboard.shows = &window.shows;
         person.keyboard.around = &window.around;
         if (window.text_inputs) |manager| {
             const object = try manager.getTextInput(seat);
@@ -369,15 +370,14 @@ pub const WaylandWindow = struct {
     }
 
     /// One popup in each box, in order, and none after them. A popup the compositor refused or
-    /// closed is not ready, and what it would show is drawn in the window. Only the first window
-    /// has popups: the others show their floats inside.
+    /// closed is not ready, and what it would show is drawn in the window.
     pub fn show_popups(window: *WaylandWindow, which: WindowIndex, boxes: []const PopupBox) !void {
-        if (which != .main) return;
-        const surface = &window.surfaces[0].?;
+        const surface = &window.surfaces[which.index()].?;
         if (boxes.len == 0 and surface.popups.slots[0].popup == null) return;
         // A bar may be there without the protocol of the windows. Its floats are drawn inside.
         const wm_base = window.wm_base orelse return;
         try surface.popups.show(.{
+            .index = which,
             .compositor = window.compositor.?,
             .wm_base = wm_base,
             // A scale is useless without a way to say the real size, as for the window.
@@ -390,8 +390,7 @@ pub const WaylandWindow = struct {
     }
 
     pub fn popup_state(window: *const WaylandWindow, which: WindowIndex, index: u32) PopupState {
-        if (which != .main) return .none;
-        return switch (window.surfaces[0].?.popups.state(index)) {
+        return switch (window.surfaces[which.index()].?.popups.state(index)) {
             .ready => |surface| .{ .ready = surface },
             .waiting => .waiting,
             .none => .none,
@@ -405,8 +404,7 @@ pub const WaylandWindow = struct {
         index: u32,
         shown: PopupShown,
     ) void {
-        assert(which == .main);
-        window.surfaces[0].?.popups.prepare(index, shown);
+        window.surfaces[which.index()].?.popups.prepare(index, shown);
     }
 
     /// Where somebody writes, for the input method. Null when nobody does.
@@ -440,6 +438,7 @@ pub const WaylandWindow = struct {
             .size_min => |size| {
                 // A dialog has the size that it opened with.
                 if (surface.is_fixed) return;
+                surface.size_min = size;
                 toplevel.setMinSize(whole(size.width), whole(size.height));
                 surface.commit_at_rest();
             },
@@ -496,7 +495,7 @@ pub const WaylandWindow = struct {
     fn on_registry(registry: *wl.Registry, event: wl.Registry.Event, window: *WaylandWindow) void {
         const global = switch (event) {
             .global => |global| global,
-            .global_remove => |gone| return window.outputs.remove(gone.name),
+            .global_remove => |gone| return window.forget_global(gone.name),
         };
         window.bind_global(registry, global, wl.Compositor, 4, &window.compositor);
         window.bind_global(registry, global, wl.Seat, 5, &window.seat);
@@ -528,6 +527,12 @@ pub const WaylandWindow = struct {
         window.bind_outputs(registry, global) catch {
             window.out_of_memory = true;
         };
+    }
+
+    /// A window that was in a screen that is gone is only in the others.
+    fn forget_global(window: *WaylandWindow, name: u32) void {
+        const index = window.outputs.remove(name) orelse return;
+        for (&window.surfaces) |*slot| if (slot.*) |*surface| surface.leave_display(index);
     }
 
     /// The only globals that there are several of, and that come and go.
@@ -594,6 +599,8 @@ const WindowSurface = struct {
     name_size: u8 = 0,
     /// Instead of the two of a window.
     layer_surface: ?*zwlr.LayerSurfaceV1 = null,
+    /// What the app asked for last of it, but its screen, which never changes.
+    layer: ?Layer = null,
     frame: ?*wl.Callback = null,
     /// What floats, in surfaces of its own (ADR 0038).
     popups: Popups = .{},
@@ -601,9 +608,11 @@ const WindowSurface = struct {
     size: Size,
     /// The one that it had before it was maximized or took the whole screen.
     size_free: Size = .{ .width = 0, .height = 0 },
-    /// What the app said when it opened. Zero is no limit.
+    /// What the app said last. Zero is no limit.
     size_min: Size = .{ .width = 0, .height = 0 },
     state: stdx.WindowState = .{},
+    /// The screens that some of it is in.
+    displays: std.bit_set.IntegerBitSet(stdx.displays_max) = .empty,
     /// A dialog, which has one size.
     is_fixed: bool = false,
     /// Every edge is against something, so none is pulled.
@@ -668,10 +677,7 @@ const WindowSurface = struct {
             .size => |size| surface.resize(size),
             // It is seen with the next frame, which has other images. Without the blur, clear.
             .backdrop => |backdrop| surface.blur_behind(backdrop == .blurred) catch {},
-            .layer => |change| {
-                change_layer(surface.layer_surface orelse return true, change);
-                surface.commit_at_rest();
-            },
+            .layer => |change| surface.place_layer(change),
             .ring_bell => if (owner.bell) |bell| bell.ring(surface.surface),
             else => return false,
         }
@@ -706,9 +712,14 @@ const WindowSurface = struct {
             .width = std.math.clamp(wanted.width, 1, Geometry.side_max),
             .height = std.math.clamp(wanted.height, 1, Geometry.side_max),
         };
-        if (surface.layer_surface) |layer_surface| {
-            layer_surface.setSize(wanted.width, wanted.height);
-            return surface.commit_at_rest();
+        if (surface.layer) |now| {
+            // Its edges depend on its size, and a side of zero is from edge to edge.
+            var layer = now;
+            layer.size = .{
+                .width = @min(wanted.width, Geometry.side_max),
+                .height = @min(wanted.height, Geometry.side_max),
+            };
+            return surface.place_layer(layer);
         }
         surface.size_free = size;
         const state = surface.state_now();
@@ -724,6 +735,18 @@ const WindowSurface = struct {
         }
         surface.size = size;
         _ = surface.tell_geometry();
+    }
+
+    fn place_layer(surface: *WindowSurface, layer: Layer) void {
+        change_layer(surface.layer_surface orelse return, layer);
+        surface.keep_layer(layer);
+        surface.commit_at_rest();
+    }
+
+    /// Nobody keeps the name of the screen once the app returns.
+    fn keep_layer(surface: *WindowSurface, layer: Layer) void {
+        surface.layer = layer;
+        surface.layer.?.output = null;
     }
 
     /// A length of zero is no limit.
@@ -795,6 +818,7 @@ const WindowSurface = struct {
             .layer = layer,
             .name = name,
         });
+        surface.keep_layer(layer);
         surface.layer_surface.?.setListener(*WindowSurface, on_layer_surface, surface);
     }
 
@@ -890,19 +914,32 @@ const WindowSurface = struct {
         }
     }
 
-    /// It may be in several screens at the same time. The one that it came to last counts, until it
-    /// leaves that one.
+    /// It may be in several screens at the same time. The one that it came to last counts, and when
+    /// it leaves that one, another that it is still in.
     fn on_surface(_: *wl.Surface, event: wl.Surface.Event, surface: *WindowSurface) void {
         const outputs = &surface.owner.outputs;
         switch (event) {
-            .enter => |entered| surface.state.display = outputs.index_of(entered.output),
+            .enter => |entered| {
+                const index = outputs.index_of(entered.output) orelse return;
+                surface.displays.set(index);
+                surface.state.display = index;
+            },
+            // One that is gone has no number any more, and was left when it went.
             .leave => |left| {
-                const index = outputs.index_of(left.output);
-                if (index != surface.state.display) return;
-                surface.state.display = null;
+                return surface.leave_display(outputs.index_of(left.output) orelse return);
             },
         }
         // Before the first configuration there is no size to tell.
+        if (surface.told != null) _ = surface.tell_geometry();
+    }
+
+    fn leave_display(surface: *WindowSurface, index: u8) void {
+        surface.displays.unset(index);
+        if (surface.state.display != index) return;
+        surface.state.display = if (surface.displays.findFirstSet()) |other|
+            @intCast(other)
+        else
+            null;
         if (surface.told != null) _ = surface.tell_geometry();
     }
 

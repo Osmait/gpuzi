@@ -21,6 +21,13 @@ pub const Popup = struct {
     place: [2]i32,
     size: [2]i32,
     is_configured: bool = false,
+    /// It was asked to be somewhere else. It goes there with the first image after the app took
+    /// the answer.
+    next: ?struct {
+        place: [2]i32,
+        size: [2]i32,
+        state: enum { asked, answered, taken } = .asked,
+    } = null,
     /// It has an image, so it is on the screen.
     is_seen: bool = false,
 
@@ -29,6 +36,17 @@ pub const Popup = struct {
             if (at < start or at >= start + length) return false;
         }
         return true;
+    }
+
+    /// Whether it neither covers a part of the window nor is beside it. With only a corner in
+    /// common it is not beside it.
+    fn is_apart(popup: *const Popup, window: [2]i32) bool {
+        var touch_count: u32 = 0;
+        for (popup.place, popup.size, window) |start, length, side| {
+            if (start > side or start + length < 0) return true;
+            touch_count += @intFromBool(start == side or start + length == 0);
+        }
+        return touch_count == 2;
     }
 };
 
@@ -47,8 +65,9 @@ pub const Desk = struct {
     bottom: ?i32 = null,
     /// Where the pointer rests, from the corner of the window. Null for the mouse that moves.
     pointer: ?[2]i32 = null,
-    /// The surface that the pointer is in.
+    /// The surface that the pointer is in, and where in it.
     over: ?*Proxy = null,
+    at: [2]i32 = .{ 0, 0 },
     asked: Asked = .{},
     popups: [popups_max]Popup = undefined,
     /// How many were opened in all.
@@ -75,6 +94,8 @@ pub fn hear(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument, created: ?*Prox
         xdg_wm_base,
         xdg_positioner,
         xdg_surface,
+        xdg_popup,
+        zwlr_layer_surface_v1,
         wl_region,
         wl_surface,
         wp_viewporter,
@@ -95,7 +116,27 @@ pub fn hear(proxy: *Proxy, opcode: u32, arguments: ?[*]Argument, created: ?*Prox
             else => {},
         },
         .xdg_positioner => hear_positioner(opcode, some),
-        .xdg_surface => if (opcode == 2) open(proxy, created orelse return),
+        .xdg_surface => switch (opcode) {
+            2 => {
+                const popup = created orelse return;
+                popup.parent = proxy_of(some[1]);
+                open(proxy, popup);
+            },
+            4 => if (popup_of(proxy.surface.?)) |popup| if (popup.next) |*next| {
+                if (next.state == .answered) next.state = .taken;
+            },
+            else => {},
+        },
+        // The other way to say what a popup is of.
+        .zwlr_layer_surface_v1 => if (opcode == 5) {
+            proxy_of(some[0]).?.parent = proxy;
+        },
+        .xdg_popup => if (opcode == 2) {
+            const popup = popup_of_object(proxy).?;
+            // Only one that is shown may move.
+            if (!popup.is_seen) blame("xdg_popup");
+            popup.next = .{ .place = place_asked(), .size = desk.asked.size };
+        },
         .wl_region => if (opcode == 1) {
             proxy.is_empty = false;
         },
@@ -121,7 +162,7 @@ fn hear_positioner(opcode: u32, arguments: [*]const Argument) void {
 
 /// The app always asks for the first corner of the anchor, and for a popup that goes down and to
 /// the right from there. It may be moved up.
-fn open(xdg_surface: *Proxy, object: *Proxy) void {
+fn place_asked() [2]i32 {
     const asked = &desk.asked;
     if (desk.window) |window| for (0..2) |axis| {
         // A real compositor may end the connection.
@@ -133,12 +174,16 @@ fn open(xdg_surface: *Proxy, object: *Proxy) void {
         asked.anchor[1] + asked.offset[1],
     };
     if (desk.bottom) |bottom| place[1] = @min(place[1], bottom - asked.size[1]);
+    return place;
+}
+
+fn open(xdg_surface: *Proxy, object: *Proxy) void {
     xdg_surface.surface.?.is_of_popup = true;
     desk.popups[desk.popup_count] = .{
         .object = object,
         .xdg_surface = xdg_surface,
-        .place = place,
-        .size = asked.size,
+        .place = place_asked(),
+        .size = desk.asked.size,
     };
     desk.popup_count += 1;
 }
@@ -155,6 +200,16 @@ pub fn commit(surface: *Proxy, image: ?[2]u32) void {
     const popup = popup_of(surface) orelse return blame("wl_surface");
     if (!popup.is_configured) blame("xdg_surface");
     popup.is_seen = true;
+    const next = popup.next orelse return;
+    if (next.state != .taken) return;
+    popup.place = next.place;
+    popup.size = next.size;
+    popup.next = null;
+}
+
+fn popup_of_object(object: *const Proxy) ?*Popup {
+    for (desk.popups[0..desk.popup_count]) |*popup| if (popup.object == object) return popup;
+    return null;
 }
 
 fn popup_of(surface: *const Proxy) ?*Popup {
@@ -167,8 +222,22 @@ fn popup_of(surface: *const Proxy) ?*Popup {
 /// Answers the popups that wait, and tells who has the pointer now.
 pub fn act() void {
     for (desk.popups[0..desk.popup_count]) |*popup| {
-        if (popup.is_configured or !popup.object.alive) continue;
+        if (!popup.object.alive) continue;
+        if (popup.next) |*next| if (next.state == .asked) {
+            next.state = .answered;
+            send(popup.object, 2, &.{.{ .number = 0 }});
+            send(popup.object, 0, &.{
+                of(next.place[0]), of(next.place[1]), of(next.size[0]), of(next.size[1]),
+            });
+            send(popup.xdg_surface, 0, &.{.{ .number = 9 }});
+        };
+        if (popup.is_configured) continue;
         popup.is_configured = true;
+        // The protocol wants every popup to touch its window, and the desktop of GNOME looks.
+        if (desk.window) |window| if (popup.is_apart(window)) {
+            send(popup.object, 1, &.{});
+            continue;
+        };
         send(popup.object, 0, &.{
             of(popup.place[0]), of(popup.place[1]), of(popup.size[0]), of(popup.size[1]),
         });
@@ -196,17 +265,20 @@ fn rest(point: [2]i32) void {
         surface = own;
         corner = popup.place;
     }
-    if (desk.over == surface) return;
+    const at: [2]i32 = .{ point[0] - corner[0], point[1] - corner[1] };
+    defer desk.at = at;
+    // Numbers with 8 bits after the point.
+    const x = of(at[0] * 256);
+    const y = of(at[1] * 256);
+    if (desk.over == surface) {
+        // It is somewhere else in what moved under it.
+        if (!std.meta.eql(desk.at, at)) send(pointer, 2, &.{ .{ .number = 1 }, x, y });
+        return;
+    }
     const serial: Argument = .{ .number = 1 };
     if (desk.over) |before| send(pointer, 1, &.{ serial, .{ .pointer = before } });
     desk.over = surface;
-    // Numbers with 8 bits after the point.
-    send(pointer, 0, &.{
-        serial,
-        .{ .pointer = surface },
-        of((point[0] - corner[0]) * 256),
-        of((point[1] - corner[1]) * 256),
-    });
+    send(pointer, 0, &.{ serial, .{ .pointer = surface }, x, y });
 }
 
 fn proxy_of(argument: Argument) ?*Proxy {

@@ -101,6 +101,12 @@ pub const Driver = struct {
     /// The compositor says late that it does not need an image any more, so only waiting tells.
     presents_end_late: bool = false,
     is_presenting: [objects_max]bool = @splat(false),
+    /// The compositor keeps the image that a surface shows until it gets another one.
+    keeps_shown: bool = false,
+    /// Of the fence of a presentation, the surface that still shows it.
+    shown_in: [objects_max]?*anyopaque = @splat(null),
+    /// Of a swapchain, its last image that was shown.
+    shown_image: [objects_max]?u32 = @splat(null),
     /// Null when nothing gets lost.
     loss: ?Loss = null,
     /// Counting the calls that may report it: the ones where it happens, first and again.
@@ -897,6 +903,9 @@ fn acquire(
     }
     // The same one each time, so that it comes back while its presentation has not ended.
     out.* = if (driver.presents_end_late) 0 else driver.window_calls % swapchain_images;
+    if (driver.keeps_shown and driver.shown_image[to_number(swapchain)] == out.*) {
+        out.* = (out.* + 1) % swapchain_images;
+    }
     return Driver.may_be_outdated("vkAcquireNextImageKHR");
 }
 
@@ -915,6 +924,12 @@ fn present(
     driver.present_count += 1;
     driver.is_presenting[to_number(fences.p_fences[0])] = true;
     const swapchain = to_number(info.p_swapchains[0]);
+    const surface = driver.surfaces[swapchain];
+    for (&driver.shown_in) |*shown| if (shown.* == surface) {
+        shown.* = null;
+    };
+    driver.shown_in[to_number(fences.p_fences[0])] = surface;
+    driver.shown_image[swapchain] = info.p_image_indices[0];
     if (driver.waits[swapchain] and driver.is_unanswered[swapchain]) driver.waits_count += 1;
     driver.is_unanswered[swapchain] = true;
     const extent = driver.extents[swapchain];
@@ -950,6 +965,7 @@ fn fence_status(device: vk.Device, fence: vk.Fence) callconv(vk.vulkan_call_conv
     Driver.check_alive(device, "vkGetFenceStatus");
     Driver.check_alive(fence, "vkGetFenceStatus");
     if (driver.presents_end_late and driver.is_presenting[to_number(fence)]) return .not_ready;
+    if (driver.keeps_shown and driver.shown_in[to_number(fence)] != null) return .not_ready;
     return Driver.may_fail("vkGetFenceStatus");
 }
 
@@ -961,7 +977,10 @@ fn wait_for_fences(
     _: u64,
 ) callconv(vk.vulkan_call_conv) vk.Result {
     Driver.check_alive(device, "vkWaitForFences");
-    for (fences[0..count]) |fence| Driver.check_alive(fence, "vkWaitForFences");
+    for (fences[0..count]) |fence| {
+        Driver.check_alive(fence, "vkWaitForFences");
+        if (driver.keeps_shown and driver.shown_in[to_number(fence)] != null) return .timeout;
+    }
     defer driver.stuck_calls += 1;
     if (driver.stuck_calls == driver.stuck_at) return .timeout;
     return Driver.may_fail("vkWaitForFences");

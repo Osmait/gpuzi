@@ -677,9 +677,15 @@ fn add_platform_imports(
     // only this path is in all of them.
     scanner.addSystemProtocol("unstable/tablet/tablet-unstable-v2.xml");
     scanner.addSystemProtocol("staging/cursor-shape/cursor-shape-v1.xml");
-    // The system does not bring this one (src/platform/protocols/README.md).
-    const layer_shell = "src/platform/protocols/wlr-layer-shell-unstable-v1.xml";
-    scanner.addCustomProtocol(b.path(layer_shell));
+    // Not every system brings these (src/platform/protocols/README.md).
+    for ([_][]const u8{
+        "wlr-layer-shell-unstable-v1",
+        "xdg-system-bell-v1",
+        "xdg-toplevel-icon-v1",
+        "ext-background-effect-v1",
+    }) |name| {
+        scanner.addCustomProtocol(b.path(b.fmt("src/platform/protocols/{s}.xml", .{name})));
+    }
     scanner.addSystemProtocol("unstable/primary-selection/primary-selection-unstable-v1.xml");
     scanner.addSystemProtocol("unstable/text-input/text-input-unstable-v3.xml");
     scanner.addSystemProtocol("unstable/xdg-decoration/xdg-decoration-unstable-v1.xml");
@@ -689,11 +695,6 @@ fn add_platform_imports(
     const gestures = "unstable/pointer-gestures/pointer-gestures-unstable-v1.xml";
     scanner.addSystemProtocol(gestures);
     scanner.addSystemProtocol("unstable/xdg-output/xdg-output-unstable-v1.xml");
-    scanner.addSystemProtocol("staging/xdg-system-bell/xdg-system-bell-v1.xml");
-    const icons = "staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml";
-    scanner.addSystemProtocol(icons);
-    const effects = "staging/ext-background-effect/ext-background-effect-v1.xml";
-    scanner.addSystemProtocol(effects);
     scanner.generate("wl_compositor", 4);
     scanner.generate("wl_seat", 5);
     scanner.generate("xdg_wm_base", 6);
@@ -1189,6 +1190,7 @@ const Harness = struct {
             },
             .{ .name = "endless_telling", .message = "handlers tell each other without end" },
             .{ .name = "telling_from_outside", .message = "was told to panics.Echo while" },
+            .{ .name = "window_without_size", .message = "a window cannot open as 0 by 32" },
         };
         for (std.enums.values(Optimize)) |optimize| {
             const imports = harness.create_layers(optimize, null);

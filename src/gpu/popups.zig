@@ -24,6 +24,10 @@ pub const popups_max = 4;
 /// Its images are small: one shown, one leaving, one that waits and the one that replaces it.
 const images_wanted = 4;
 
+/// Swapchains that were replaced and still have an image on the screen: the one before this one,
+/// and the one before that while the compositor has not heard of it.
+const retired_max = 2;
+
 /// What one popup shows now.
 pub const PopupDraw = struct {
     /// Its `wl_surface`, or its number in X11, which must outlive the window.
@@ -40,6 +44,7 @@ pub const Popup = struct {
     owner: ?*anyopaque = null,
     surface: vk.SurfaceKHR = .null,
     swapchain: Swapchain = .{},
+    retired: [retired_max]Swapchain = @splat(.{}),
     acquired: [frames_in_flight]vk.Semaphore = @splat(.null),
     /// Each turn uses the next slot. A slot is busy until its fence is waited.
     turn: u32 = 0,
@@ -59,11 +64,14 @@ pub const Popup = struct {
         assert(!size.is_empty());
         assert(std.meta.eql(size, device.limited(size)));
         if (popup.owner != content.surface) try popup.take(device, content.surface);
+        try popup.reclaim(device);
         const swapchain = &popup.swapchain;
         if (!std.meta.eql(swapchain.size, size)) {
+            const place = popup.retired_place() orelse return false;
             try popup.wait_busy(renderer, index);
-            try swapchain.wait_released(device);
-            swapchain.deinit(device);
+            place.* = swapchain.*;
+            // Also when there is no new one, the old one is of no more use.
+            swapchain.* = .{};
             swapchain.* = try .init(device, .{
                 .surface = popup.surface,
                 .format = format,
@@ -72,6 +80,7 @@ pub const Popup = struct {
                 .mode = mode,
                 // Its corners are round, so what is around them has to be seen through.
                 .is_clear = true,
+                .old = place.handle,
             });
         }
         const turn = popup.turn;
@@ -102,6 +111,26 @@ pub const Popup = struct {
         return is_seen;
     }
 
+    /// Destroys what was replaced and is no longer seen. The compositor may keep the image that it
+    /// shows until it gets another one, so nobody waits for that.
+    fn reclaim(popup: *Popup, device: *Device) !void {
+        for (&popup.retired) |*retired| {
+            if (retired.handle == .null) continue;
+            _ = try retired.collect_released(device);
+            if (!retired.is_held()) retired.deinit(device);
+        }
+    }
+
+    fn retired_place(popup: *Popup) ?*Swapchain {
+        for (&popup.retired) |*retired| if (retired.handle == .null) return retired;
+        return null;
+    }
+
+    fn wait_released(popup: *Popup, device: *Device) !void {
+        for (&popup.retired) |*retired| try retired.wait_released(device);
+        try popup.swapchain.wait_released(device);
+    }
+
     /// Its swapchain is replaced with the next frame.
     fn make_again(popup: *Popup) void {
         popup.swapchain.size = .{ .width = 0, .height = 0 };
@@ -111,7 +140,7 @@ pub const Popup = struct {
     fn take(popup: *Popup, device: *Device, surface: *anyopaque) !void {
         if (popup.owner != null) {
             try device.handle.deviceWaitIdle();
-            try popup.swapchain.wait_released(device);
+            try popup.wait_released(device);
         }
         popup.destroy(device);
         popup.surface = try device.create_surface(surface);
@@ -133,8 +162,9 @@ pub const Popup = struct {
     /// The GPU must be idle. Also when there is nothing to destroy.
     pub fn destroy(popup: *Popup, device: *Device) void {
         // Destroying waits for the device to be idle, which also ends every present.
-        popup.swapchain.wait_released(device) catch {};
+        popup.wait_released(device) catch {};
         popup.busy = @splat(false);
+        for (&popup.retired) |*retired| retired.deinit(device);
         popup.swapchain.deinit(device);
         for (&popup.acquired) |*semaphore| {
             device.handle.destroySemaphore(semaphore.*, null);

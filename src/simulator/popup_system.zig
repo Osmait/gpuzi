@@ -78,7 +78,8 @@ const Compositor = struct {
 
     pub fn tell_pointer(_: *Compositor, _: stdx.PointerShape) void {}
 
-    /// As `Popups.show`: the same box keeps its popup, and also what became of it.
+    /// As `Popups.show`: the same box keeps its popup, and also what became of it. One that is
+    /// open moves to another box.
     pub fn show_popups(
         window: *Compositor,
         _: stdx.WindowIndex,
@@ -115,6 +116,10 @@ fn show(slots: *[popups_max]Slot, boxes: []const platform.PopupBox, opened: *u32
             continue;
         }
         if (slot.state != .closed and std.meta.eql(slot.box, boxes[index])) continue;
+        if (slot.state == .placed) {
+            slot.box = boxes[index];
+            continue;
+        }
         slot.* = .{ .box = boxes[index], .state = .waiting };
         opened.* += 1;
     }

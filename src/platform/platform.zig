@@ -67,6 +67,7 @@ pub const Size = @import("event.zig").Size;
 pub const SmallPages = @import("memory.zig").SmallPages;
 pub const Sources = @import("sources.zig").Sources;
 pub const Wanted = @import("event.zig").Wanted;
+pub const require_size = @import("event.zig").require_size;
 pub const Voice = @import("voice.zig").Voice;
 /// The one of the system that this is compiled for.
 pub const Window = system.Window;

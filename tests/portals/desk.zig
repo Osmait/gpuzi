@@ -293,6 +293,10 @@ pub const Desk = struct {
         const start = std.mem.findScalarLast(u8, path, '/').? + 1;
         try desk.note("{s} {s}", .{ member, path[start..] });
         if (std.mem.eql(u8, member, "SearchItems")) return desk.note_pairs(body);
+        if (std.mem.eql(u8, member, "CreateCollection")) {
+            try body.skip();
+            return desk.note(" {s}", .{try body.string()});
+        }
         if (!std.mem.eql(u8, member, "CreateItem")) return;
         var fields = try body.open(.array);
         while (fields.has_more()) {
@@ -392,11 +396,15 @@ pub const Desk = struct {
     }
 
     fn refuse(desk: *Desk, serial: u32) void {
+        desk.refuse_with(serial, "org.freedesktop.DBus.Error.ServiceUnknown");
+    }
+
+    fn refuse_with(desk: *Desk, serial: u32, failure: []const u8) void {
         var draft = desk.bus.start(.{
             .kind = .failure,
             .reply_to = @max(1, serial),
             .sender = portal_sender,
-            .failure = "org.freedesktop.DBus.Error.ServiceUnknown",
+            .failure = failure,
         });
         _ = draft.send() catch unreachable;
     }
@@ -634,6 +642,20 @@ pub const Desk = struct {
 
     pub fn refuse_secret(desk: *Desk) void {
         desk.refuse(desk.secret_serial);
+    }
+
+    /// The keyring of somebody who never kept anything has no collection for what is new.
+    pub fn miss_collection(desk: *Desk, failure: []const u8) void {
+        desk.refuse_with(desk.secret_serial, failure);
+    }
+
+    /// There is a collection now, or the person has to choose a password for it in `prompt`.
+    pub fn tell_collection(desk: *Desk, prompt: []const u8) void {
+        var draft = desk.answer(desk.secret_serial, "oo");
+        const is_asked = prompt.len > 0;
+        draft.values.path(if (is_asked) "/" else "/org/freedesktop/secrets/collection/new");
+        draft.values.path(if (is_asked) prompt else "/");
+        _ = draft.send() catch unreachable;
     }
 
     pub fn refuse_scheme(desk: *Desk) void {

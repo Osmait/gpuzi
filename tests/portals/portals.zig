@@ -6,6 +6,7 @@
 const std = @import("std");
 const gpuzi = @import("gpuzi");
 const ledger = @import("ledger");
+const platform = @import("platform");
 const Desk = @import("desk.zig").Desk;
 const Stage = @import("stage").Stage(Asker);
 const screens = @import("screens.zig");
@@ -527,6 +528,76 @@ fn secrets_refused(case: *Case) !void {
     try case.expect_secret(7, .failed, ":");
 }
 
+const created_secret = "CreateItem default url=" ++ secret_place ++
+    " username=ana | /org/freedesktop/secrets/session/1 new";
+const no_object = "org.freedesktop.Secret.Error.NoSuchObject";
+
+/// Up to where the keyring says whether it has a place for what is new.
+fn keep_first(case: *Case, is_first: bool) !void {
+    const desk = &case.desk;
+    try case.click(.keep_secret);
+    if (is_first) {
+        desk.open_session();
+        try case.hear();
+    }
+    desk.find_items("", "");
+    try case.hear();
+    try case.expect_call("Unlock secrets");
+}
+
+/// A new user has no keyring until some program asks for one.
+fn first_secret(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa);
+    defer case.deinit(gpa);
+    const desk = &case.desk;
+    const prompt = "/org/freedesktop/secrets/prompt/1";
+    // The person chooses a password for it, and then the one of the app is kept.
+    try keep_first(&case, true);
+    desk.unlock("");
+    try case.hear();
+    try case.expect_call(created_secret);
+    desk.miss_collection(no_object);
+    try case.hear();
+    try case.expect_call("CreateCollection secrets default");
+    desk.tell_collection(prompt);
+    try case.hear();
+    try case.expect_call("Prompt 1");
+    desk.agree();
+    desk.end_prompt(prompt, false);
+    try case.hear();
+    try case.expect_call(created_secret);
+    desk.tell_kept("8");
+    try case.hear();
+    try case.expect_secret(1, .done, ":");
+
+    // They close the question.
+    try keep_first(&case, false);
+    desk.unlock("");
+    try case.hear();
+    desk.miss_collection("org.freedesktop.DBus.Error.UnknownMethod");
+    try case.hear();
+    try case.expect_call("CreateCollection secrets default");
+    desk.tell_collection(prompt);
+    try case.hear();
+    desk.agree();
+    desk.end_prompt(prompt, true);
+    try case.hear();
+    try case.expect_secret(2, .refused, ":");
+
+    // One that says it before, asks nobody, and does not have it afterwards either.
+    try keep_first(&case, false);
+    desk.miss_collection(no_object);
+    try case.hear();
+    try case.expect_call("CreateCollection secrets default");
+    desk.tell_collection("");
+    try case.hear();
+    try case.expect_call(created_secret);
+    desk.miss_collection(no_object);
+    try case.hear();
+    try case.expect_secret(3, .failed, ":");
+}
+
 fn hear_system(case: *Case, system: *Desk) !void {
     system.speak();
     // One thing is told in each turn.
@@ -641,6 +712,40 @@ fn dialogs(gpa: std.mem.Allocator) !void {
     try case.expect_files(12, .failed, "");
     try case.click(.open);
     try case.expect_files(13, .failed, "");
+}
+
+/// Windows that close before the portal said how it calls their dialogs, one after another.
+fn dialogs_given_up(gpa: std.mem.Allocator) !void {
+    var case: Case = undefined;
+    try case.init(gpa);
+    defer case.deinit(gpa);
+    const desk = &case.desk;
+    const desktop = &case.stage.ui.inner.sources.desktop.?;
+    // Of all the windows of an app there are no more on their way.
+    var serials: [platform.windows_max]u32 = undefined;
+    for (&serials, 1..) |*serial, count| {
+        try case.click(.open);
+        serial.* = desk.dialog_serial;
+        desktop.forget(.main);
+        try case.hear();
+        try case.expect_files(@intCast(count), .cancelled, "");
+    }
+    // From a portal that never answers nobody waits for one more.
+    try case.click(.open);
+    try case.hear();
+    try expect(desk.dialog_count == serials.len, "nothing more is asked");
+    try case.expect_files(serials.len + 1, .failed, "");
+    // Each one goes as soon as it has a name.
+    for (serials, 0..) |serial, index| {
+        var room: [32]u8 = undefined;
+        const name = try std.fmt.bufPrint(&room, "/request/{d}", .{index});
+        desk.dialog_serial = serial;
+        desk.show_dialog(name);
+        try case.hear();
+        try std.testing.expectEqualStrings(name, desk.closed());
+    }
+    try case.click(.open);
+    try expect(desk.dialog_count == serials.len + 1, "there is room again");
 }
 
 /// A link, and files that are given open.
@@ -801,7 +906,7 @@ fn say_anything(desk: *Desk, random: std.Random) void {
     const handle = handles[random.uintLessThan(usize, handles.len)];
     const uris: []const []const u8 = &.{ "file:///a%20b", "file:///c", "http://no" };
     const id = random.uintLessThan(u32, 6);
-    switch (random.uintLessThan(u32, 17)) {
+    switch (random.uintLessThan(u32, 19)) {
         0, 1 => desk.show_dialog(handle),
         2 => desk.choose(handle, random.uintLessThan(u32, 4), uris[0..random.uintAtMost(usize, 3)]),
         3 => desk.refuse_dialog(),
@@ -817,6 +922,8 @@ fn say_anything(desk: *Desk, random: std.Random) void {
         14 => desk.end_prompt(handle, random.boolean()),
         15 => desk.tell_secret("a"),
         16 => desk.refuse_secret(),
+        17 => desk.miss_collection(no_object),
+        18 => desk.tell_collection(if (random.boolean()) "" else handle),
         else => unreachable,
     }
 }
@@ -857,11 +964,13 @@ pub fn main(init: std.process.Init) !void {
     try reduced_motion(gpa);
     try preferences(gpa);
     try secrets(gpa);
+    try first_secret(gpa);
     // On a Mac the system says it, and not a bus.
     if (@import("builtin").os.tag == .linux) try energy(gpa);
     try old_portals(gpa);
     try calls(gpa);
     try dialogs(gpa);
+    try dialogs_given_up(gpa);
     std.debug.print("portals: light and dark, dialogs of files, and a link\n", .{});
     try notices(gpa);
     std.debug.print("portals: notices are shown, pressed, taken away and closed\n", .{});

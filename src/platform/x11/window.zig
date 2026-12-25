@@ -33,6 +33,7 @@ const X11Pointer = @import("pointer.zig").X11Pointer;
 const X11Popups = @import("popups.zig").X11Popups;
 const known = @import("server.zig").known;
 const now_ns = @import("../clock.zig").now_ns;
+const require_size = @import("../event.zig").require_size;
 const windows_max = @import("../event.zig").windows_max;
 const assert = stdx.assert;
 
@@ -51,7 +52,7 @@ pub const X11Window = struct {
     around: Surroundings = .{},
     places: Places = .{},
     surfaces: [windows_max]?Surface = @splat(null),
-    popups: X11Popups = .{},
+    popups: [windows_max]X11Popups = @splat(.{}),
     keyboard: ?X11Keyboard = null,
     pointer: X11Pointer,
     cursors: Cursors,
@@ -149,6 +150,7 @@ pub const X11Window = struct {
     /// Its frames on the GPU ended before.
     pub fn close_window(window: *X11Window, which: WindowIndex) void {
         assert(which != .main);
+        window.popups[which.index()].deinit(&window.server);
         if (window.surfaces[which.index()]) |*surface| surface.deinit();
         window.surfaces[which.index()] = null;
         window.places.ids[which.index()] = null;
@@ -161,8 +163,7 @@ pub const X11Window = struct {
         options: Options,
         is_dialog: bool,
     ) void {
-        assert(options.size.width > 0 and options.size.width <= Geometry.side_max);
-        assert(options.size.height > 0 and options.size.height <= Geometry.side_max);
+        require_size(options.size, null);
         const surface: Surface = .init(&window.server, which, window.places.scale_120, &.{
             .title = options.title,
             .app_id = options.app_id,
@@ -229,7 +230,7 @@ pub const X11Window = struct {
     }
 
     pub fn deinit(window: *X11Window) void {
-        window.popups.deinit(&window.server);
+        for (&window.popups) |*popups| popups.deinit(&window.server);
         var index: usize = windows_max;
         while (index > 0) {
             index -= 1;
@@ -305,7 +306,8 @@ pub const X11Window = struct {
             if (!surface.is_shown) continue;
             const has_moved = surface.origin_is_old;
             surface.learn_place(&window.screens);
-            if (has_moved and surface.index == .main) window.popups.follow(window.parent());
+            const popups = &window.popups[surface.index.index()];
+            if (has_moved) popups.follow(window.parent(surface.index));
             window.tell_geometry(surface);
         }
     }
@@ -478,8 +480,10 @@ pub const X11Window = struct {
         if (window.places.index_of(id)) |which| {
             return pointer.hear(event, which, scale, .{ .x = 0, .y = 0 });
         }
-        const offset = window.popups.offset_of(id) orelse return;
-        pointer.hear(event, .main, scale, offset);
+        for (&window.popups, 0..) |*popups, index| {
+            const offset = popups.offset_of(id) orelse continue;
+            return pointer.hear(event, .of(index), scale, offset);
+        }
     }
 
     /// Asks when the screen takes the frame that is about to be shown.
@@ -509,8 +513,8 @@ pub const X11Window = struct {
         }
     }
 
-    fn parent(window: *const X11Window) X11Popups.Parent {
-        const surface = &window.surfaces[0].?;
+    fn parent(window: *const X11Window, which: WindowIndex) X11Popups.Parent {
+        const surface = &window.surfaces[which.index()].?;
         return .{
             .server = &window.server,
             .pointer = &window.pointer,
@@ -523,18 +527,18 @@ pub const X11Window = struct {
     /// One popup in each box, in order, and none after them. Their corners are round, so without
     /// somebody who mixes what is behind they are drawn in the window.
     pub fn show_popups(window: *X11Window, which: WindowIndex, boxes: []const PopupBox) !void {
-        if (which != .main) return;
         const server = &window.server;
-        if (boxes.len > 0 and !window.popups.is_any_open()) {
+        const popups = &window.popups[which.index()];
+        if (boxes.len > 0 and !popups.is_any_open()) {
             if (server.screen.clear_visual == null) return;
             if (server.owner_of(server.atom(._NET_WM_CM_S0)) == 0) return;
         }
-        window.popups.show(window.parent(), boxes);
+        popups.show(window.parent(which), boxes);
         server.flush();
     }
 
     pub fn popup_state(window: *const X11Window, which: WindowIndex, index: u32) PopupState {
-        return if (which == .main) window.popups.state(index) else .none;
+        return window.popups[which.index()].state(index);
     }
 
     pub fn raise(window: *X11Window, which: WindowIndex, word: [:0]const u8) void {
@@ -598,7 +602,9 @@ pub const X11Window = struct {
         if (window.shape == shape) return;
         window.shape = shape;
         for (window.places.ids) |id| if (id) |some| window.show_shape(some);
-        for (window.popups.slots) |slot| if (slot.id) |id| window.show_shape(id);
+        for (window.popups) |popups| {
+            for (popups.slots) |slot| if (slot.id) |id| window.show_shape(id);
+        }
         window.server.flush();
     }
 

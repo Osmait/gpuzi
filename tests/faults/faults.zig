@@ -645,6 +645,47 @@ fn draw_popups(allocator: std.mem.Allocator) anyerror!void {
     calls.closing = true;
 }
 
+/// A popup with another size in each frame, while its last image is still on the screen.
+fn draw_changing_popup(allocator: std.mem.Allocator) anyerror!void {
+    var display: u32 = 0;
+    var surfaces: [2]u32 = @splat(0);
+    var device: gpu.Device = undefined;
+    device.prepare(.{
+        .loader = &fake_driver.loader,
+        .display = &display,
+        .in_threads = false,
+    });
+    defer device.deinit();
+    var window: gpu.Window = try .init(allocator, &device, .{
+        .surface = &surfaces[0],
+        .size = .{ .width = 8, .height = 8 },
+        .primitives_max = 4,
+        .glyphs = glyph_limits,
+    });
+    defer window.deinit(allocator);
+    var started = (try window.start()).?;
+    if (!try window.end_opening(&started)) return error.DeviceLost;
+    _ = try window.finish(started, white, &.{});
+    for (0..9) |step| {
+        const is_drawn = try window.draw_popup(0, .{
+            .surface = &surfaces[1],
+            .size = .{ .width = 8, .height = @intCast(8 + step / 2) },
+            .offset = .{ 0, 0 },
+            .primitives = &.{},
+        });
+        if (!is_drawn and calls.failed == null) return error.PopupNotDrawn;
+    }
+    calls.closing = true;
+}
+
+test "faults: the images of a popup that changes its size are not waited for" {
+    start_again();
+    fake_driver.driver.keeps_shown = true;
+    try draw_changing_popup(std.testing.allocator);
+    try std.testing.expectEqual(1 + 9, fake_driver.driver.present_count);
+    try expect_clean();
+}
+
 test "faults: every call of a popup may fail" {
     try fail_each_call(&draw_popups, 150);
 }
@@ -1185,7 +1226,7 @@ test "faults: a popup never goes while one that opened later is there" {
     try std.testing.expectEqual(null, calls.misuse);
 }
 
-test "faults: a popup is asked for where its float is, also when that is outside of the window" {
+test "faults: a popup is asked for where its float is, as far as it still touches its window" {
     start_again();
     const allocator = std.testing.allocator;
     var queue: platform.EventQueue = try .init(allocator, 64);
@@ -1200,10 +1241,21 @@ test "faults: a popup is asked for where its float is, also when that is outside
         defer window.deinit();
         try std.testing.expect(try is_told_size(&window));
         fake_popups.desk.window = .{ 90, 90 };
-        // Inside, on the last row, under it, beyond both edges, and before the first corner.
-        for ([_][2]i32{
-            .{ 5, 7 }, .{ 5, 89 }, .{ 5, 94 }, .{ 120, 200 }, .{ -30, 7 }, .{ -12, -40 },
-        }) |corner| {
+        // Inside, on the last row, just under it, with a gap, beyond both edges, and before each
+        // of the first ones. With only a corner in common they would not touch.
+        for ([_][2][2]i32{
+            .{ .{ 5, 7 }, .{ 5, 7 } },
+            .{ .{ 5, 89 }, .{ 5, 89 } },
+            .{ .{ 5, 90 }, .{ 5, 90 } },
+            .{ .{ 5, 94 }, .{ 5, 90 } },
+            .{ .{ 94, 5 }, .{ 90, 5 } },
+            .{ .{ 120, 200 }, .{ 89, 90 } },
+            .{ .{ -30, 7 }, .{ -30, 7 } },
+            .{ .{ -34, 7 }, .{ -30, 7 } },
+            .{ .{ -12, -40 }, .{ -12, -9 } },
+            .{ .{ -40, -40 }, .{ -29, -9 } },
+        }) |case| {
+            const corner, const touching = case;
             const box: platform.PopupBox = .{
                 .x = @floatFromInt(corner[0]),
                 .y = @floatFromInt(corner[1]),
@@ -1212,8 +1264,10 @@ test "faults: a popup is asked for where its float is, also when that is outside
             };
             try window.show_popups(.main, &.{box});
             const popup = fake_popups.desk.open_one(0).?;
-            try std.testing.expectEqual(corner, popup.place);
+            try std.testing.expectEqual(touching, popup.place);
             try std.testing.expectEqual([2]i32{ 30, 9 }, popup.size);
+            try window.wait(.{});
+            try std.testing.expect(window.popup_state(.main, 0) == .ready);
         }
     }
     try std.testing.expectEqual(null, calls.misuse);
@@ -1247,9 +1301,8 @@ const Corner = struct {
 };
 
 /// A tooltip around something of 50 by 50, over which the pointer rests from the start. How many
-/// popups were opened until nothing happened for a while.
-fn run_tooltip(allocator: std.mem.Allocator, bottom: ?i32) !u32 {
-    fake_popups.desk.bottom = bottom;
+/// popups were opened until nothing happened for a while. It has to be seen at `top`.
+fn run_tooltip(allocator: std.mem.Allocator, top: i32) !u32 {
     fake_popups.desk.pointer = .{ 10, 45 };
     // One that blinks has to end too.
     fake_wayland.compositor.commits_before_close = 30;
@@ -1279,17 +1332,27 @@ fn run_tooltip(allocator: std.mem.Allocator, bottom: ?i32) !u32 {
     if (fake_popups.desk.popup_count > 1) return fake_popups.desk.popup_count;
     const popup = fake_popups.desk.open_one(0) orelse return error.TooltipClosed;
     try std.testing.expect(popup.is_seen);
-    // Under what it is about, or as far down as there is room.
-    try std.testing.expectEqual(if (bottom) |end| end - 20 else 54, popup.place[1]);
+    try std.testing.expectEqual(top, popup.place[1]);
     return 1;
 }
 
 test "faults: a tooltip that the desktop moves under the pointer stays open" {
-    for ([_]?i32{ null, 56 }) |bottom| {
+    // Under what it is about, or as far down as there is room.
+    for ([_]?i32{ null, 56 }, [_]i32{ 54, 56 - 20 }) |bottom, top| {
         start_again();
-        try std.testing.expectEqual(1, try run_tooltip(std.testing.allocator, bottom));
+        fake_popups.desk.bottom = bottom;
+        try std.testing.expectEqual(1, try run_tooltip(std.testing.allocator, top));
         try expect_clean();
     }
+}
+
+test "faults: the tooltip of what ends where its window ends is seen beside the window" {
+    start_again();
+    fake_wayland.compositor.width_later = 52;
+    fake_popups.desk.window = .{ 52, 52 };
+    // It would be at 54, and the desktop closes what is apart from the window.
+    try std.testing.expectEqual(1, try run_tooltip(std.testing.allocator, 52));
+    try expect_clean();
 }
 
 /// Shows an image in the first popup, as the loop does, and says whether the pointer is in it.
@@ -1336,6 +1399,77 @@ test "faults: a popup lets the pointer through only while its box says so" {
         try std.testing.expectEqual(2, desk.popup_count);
     }
     try std.testing.expectEqual(null, calls.misuse);
+}
+
+/// Shows an image in each popup that may have one, as the loop does.
+fn show_in_popups(
+    window: *platform.Window,
+    which: gpuzi.WindowIndex,
+    boxes: []const platform.PopupBox,
+) !void {
+    try window.show_popups(which, boxes);
+    for (boxes, 0..) |box, index| {
+        const surface = switch (window.popup_state(which, @intCast(index))) {
+            .ready => |surface| surface,
+            .waiting => continue,
+            .none => return error.PopupGone,
+        };
+        const size = box.size();
+        window.prepare_popup(which, @intCast(index), .{ .drawn = size, .size = size });
+        fake_wayland.show(surface, .{ size.width, size.height });
+    }
+    try window.wait(.{});
+}
+
+test "faults: a popup that changes its box moves there, and is seen all the time" {
+    // The second one is too old for that, and opens them again.
+    for ([_]u32{ 3, 2 }) |version| {
+        start_again();
+        const desk = &fake_popups.desk;
+        fake_wayland.compositor.version = version;
+        desk.pointer = .{ 10, 20 };
+        const allocator = std.testing.allocator;
+        var queue: platform.EventQueue = try .init(allocator, 64);
+        defer queue.deinit(allocator);
+        var window: platform.Window = undefined;
+        try window.init(&queue, .{
+            .title = "menus",
+            .app_id = "dev.gpuzi.menus",
+            .size = .{ .width = 90, .height = 90 },
+        });
+        {
+            defer window.deinit();
+            try std.testing.expect(try is_told_size(&window));
+            const menu: platform.PopupBox = .{ .x = 5, .y = 5, .width = 30, .height = 30 };
+            const submenu: platform.PopupBox = .{ .x = 35, .y = 9, .width = 20, .height = 9 };
+            for (0..2) |_| try show_in_popups(&window, .main, &.{ menu, submenu });
+            try std.testing.expectEqual(2, desk.popup_count);
+            // Lower, shorter, and both. The menu under the submenu goes first.
+            for ([_][2]f32{ .{ 9, 30 }, .{ 9, 14 }, .{ 11, 40 } }) |change| {
+                var moved = menu;
+                moved.y = change[0];
+                moved.height = change[1];
+                for (0..2) |_| {
+                    try show_in_popups(&window, .main, &.{ moved, submenu });
+                    if (version < 3) continue;
+                    for (0..2) |number| {
+                        try std.testing.expect(desk.open_one(@intCast(number)).?.is_seen);
+                    }
+                }
+                const popup = desk.open_one(0).?;
+                const top: i32 = @intFromFloat(change[0]);
+                try std.testing.expectEqual([2]i32{ 5, top }, popup.place);
+                try std.testing.expectEqual(moved.size().height, @as(u32, @intCast(popup.size[1])));
+                // The pointer rests, so the app must not hear that it moved.
+                const point = queue.state.pointer.?;
+                try std.testing.expectEqual(platform.Point{ .x = 10, .y = 20 }, point);
+                while (queue.pop()) |_| {}
+            }
+            const opened: u32 = if (version < 3) 2 * 4 else 2;
+            try std.testing.expectEqual(opened, desk.popup_count);
+        }
+        try std.testing.expectEqual(null, calls.misuse);
+    }
 }
 
 test "faults: what does not fit in the socket leaves as soon as there is room" {
@@ -1683,6 +1817,42 @@ fn hears_pointer(window: *platform.Window, which: gpuzi.WindowIndex) bool {
     return proxy.next_takes_input;
 }
 
+test "faults: the menu of any panel opens in a popup, which hears the mouse" {
+    start_again();
+    const desk = &fake_popups.desk;
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 128);
+    defer queue.deinit(allocator);
+    queue.want(.{ .windows = platform.windows_max });
+    var window: platform.Window = undefined;
+    try open_panel(&window, &queue);
+    {
+        defer window.deinit();
+        const menu: platform.PopupBox = .{ .x = 5, .y = 8, .width = 30, .height = 20 };
+        try window.show_popups(last_window, &.{menu});
+        try std.testing.expect(window.popup_state(last_window, 0) == .waiting);
+        while (queue.pop()) |_| {}
+        for (0..2) |_| try show_in_popups(&window, last_window, &.{menu});
+        const told = while (queue.pop()) |news| {
+            if (news.event == .popups_changed) break news.window;
+        } else null;
+        try std.testing.expectEqual(last_window, told);
+        // One of the first window too, that opened later and goes later. It is not in the way.
+        const beside: platform.PopupBox = .{ .x = 60, .y = 60, .width = 30, .height = 20 };
+        for (0..2) |_| try show_in_popups(&window, .main, &.{beside});
+        desk.pointer = .{ 10, 20 };
+        for (0..2) |_| try show_in_popups(&window, last_window, &.{menu});
+        try std.testing.expectEqual(2, desk.popup_count);
+        try std.testing.expectEqual(last_window, queue.state.pointer_window);
+        const point = queue.state.pointer.?;
+        try std.testing.expectEqual(platform.Point{ .x = 10, .y = 20 }, point);
+        while (queue.pop()) |_| {}
+        window.close_window(last_window);
+        try std.testing.expect(window.popup_state(.main, 0) != .none);
+    }
+    try std.testing.expectEqual(null, calls.misuse);
+}
+
 test "faults: any window may be a panel, which changes its place while it is open" {
     start_again();
     const allocator = std.testing.allocator;
@@ -1730,6 +1900,88 @@ test "faults: any window may be a panel, which changes its place while it is ope
     try expect_clean();
 }
 
+test "faults: a panel that changes its size to one from edge to edge is held at both" {
+    start_again();
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    try window.init(&queue, .{
+        .title = "dock",
+        .app_id = "dev.gpuzi.dock",
+        .size = .{ .width = 40, .height = 200 },
+        .layer = .{ .edge = .left, .size = .{ .width = 40, .height = 200 } },
+    });
+    {
+        defer window.deinit();
+        const asked = &fake_wayland.compositor.layer;
+        const top = 1;
+        const bottom = 2;
+        const left = 4;
+        const right = 8;
+        try std.testing.expectEqual(left, asked.anchor);
+        // What is asked for counts at once only after the first frame.
+        try window.prepare_commit(.main, .{ .width = 40, .height = 200 });
+        window.commit(.main);
+        const Step = struct { platform.Size, u32 };
+        for ([_]Step{
+            .{ .{ .width = 40, .height = 0 }, left | top | bottom },
+            .{ .{ .width = 0, .height = 200 }, left | right },
+            .{ .{ .width = 0, .height = 0 }, left | right | top | bottom },
+            .{ .{ .width = 40, .height = 200 }, left },
+        }) |step| {
+            window.control(.main, .{ .size = step[0] });
+            try std.testing.expectEqual(null, calls.misuse);
+            const size: platform.Size = .{ .width = asked.width, .height = asked.height };
+            try std.testing.expectEqual(step[0], size);
+            try std.testing.expectEqual(step[1], asked.anchor);
+        }
+        // It keeps the rest of what it was told last.
+        window.control(.main, .{ .layer = .{
+            .edge = .bottom,
+            .size = .{ .width = 0, .height = 30 },
+            .margin = .{ .top = 5 },
+            .reserved = 30,
+        } });
+        window.control(.main, .{ .size = .{ .width = 90, .height = 1 << 30 } });
+        try std.testing.expectEqual(.{ 90, side_max }, .{ asked.width, asked.height });
+        try std.testing.expectEqual(bottom, asked.anchor);
+        try std.testing.expectEqual(.{ 30, 5 }, .{ asked.reserved, asked.margin_top });
+    }
+    try expect_clean();
+}
+
+test "faults: a panel opens with the size of its layer, also from edge to edge" {
+    start_again();
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 64);
+    defer queue.deinit(allocator);
+    var window: platform.Window = undefined;
+    const size: platform.Size = .{ .width = 0, .height = 32 };
+    // The first window and another one.
+    try window.init(&queue, .{
+        .title = "bar",
+        .app_id = "dev.gpuzi.bar",
+        .size = size,
+        .layer = .{ .size = size },
+    });
+    {
+        defer window.deinit();
+        const asked = &fake_wayland.compositor.layer;
+        try std.testing.expectEqual(.{ 0, 32 }, .{ asked.width, asked.height });
+        asked.* = .{};
+        fake_wayland.compositor.configures = true;
+        try window.open(last_window, .{
+            .title = "bar",
+            .app_id = "dev.gpuzi.bar",
+            .size = size,
+            .layer = .{ .size = size },
+        });
+        try std.testing.expectEqual(.{ 0, 32 }, .{ asked.width, asked.height });
+    }
+    try expect_clean();
+}
+
 test "faults: an app gives its window another size, and lets the clicks through" {
     start_again();
     const allocator = std.testing.allocator;
@@ -1769,11 +2021,74 @@ test "faults: an app gives its window another size, and lets the clicks through"
         try std.testing.expectEqual([2]u32{ 0, 0 }, compositor.least);
         try std.testing.expectEqual([2]u32{ 0, 0 }, compositor.most);
         try std.testing.expectEqual(80, window.geometry().size.width);
+        // The limit that the app gave last is the one that stays, also when it is none.
+        for ([_]platform.Size{
+            .{ .width = 40, .height = 30 }, .{ .width = 0, .height = 0 },
+        }) |limit| {
+            window.control(.main, .{ .size_min = limit });
+            window.control(.main, .{ .size = size });
+            try std.testing.expectEqual([2]u32{ limit.width, limit.height }, compositor.least);
+            try std.testing.expectEqual([2]u32{ 0, 0 }, compositor.most);
+        }
 
         for ([_]bool{ false, true }) |takes_input| {
             window.control(.main, .{ .takes_input = takes_input });
             try std.testing.expectEqual(takes_input, hears_pointer(&window, .main));
         }
+    }
+    try expect_clean();
+}
+
+test "faults: a window knows the screen that it is in, also after touching another one" {
+    start_again();
+    fake_wayland.compositor.has_second_screen = true;
+    const allocator = std.testing.allocator;
+    var queue: platform.EventQueue = try .init(allocator, 128);
+    defer queue.deinit(allocator);
+    queue.want(.{ .windows = platform.windows_max });
+    var window: platform.Window = undefined;
+    try open_panel(&window, &queue);
+    {
+        defer window.deinit();
+        const Step = struct { screen: u32, is_in: bool, display: ?u8 };
+        for ([_]gpuzi.WindowIndex{ .main, last_window }) |which| {
+            const surface = window.handles_of(which).surface;
+            for ([_]Step{
+                .{ .screen = 0, .is_in = true, .display = 0 },
+                // A corner of it goes to the other one, and comes back.
+                .{ .screen = 1, .is_in = true, .display = 1 },
+                .{ .screen = 1, .is_in = false, .display = 0 },
+                // All of it goes there, and then to nowhere.
+                .{ .screen = 1, .is_in = true, .display = 1 },
+                .{ .screen = 0, .is_in = false, .display = 1 },
+                .{ .screen = 1, .is_in = false, .display = null },
+                .{ .screen = 0, .is_in = true, .display = 0 },
+                .{ .screen = 1, .is_in = true, .display = 1 },
+            }) |step| {
+                while (queue.pop()) |_| {}
+                fake_wayland.say_in_screen(surface, step.screen, step.is_in);
+                const told = while (queue.pop()) |entry| {
+                    if (entry.event == .geometry and entry.window == which) {
+                        break entry.event.geometry.state.display;
+                    }
+                } else window.geometry_of(which).state.display;
+                try std.testing.expectEqual(step.display, told);
+                const now = window.geometry_of(which).state.display;
+                try std.testing.expectEqual(step.display, now);
+            }
+        }
+        // Both windows are in both.
+        while (queue.pop()) |_| {}
+        fake_wayland.unplug_second_screen();
+        var told_count: u32 = 0;
+        while (queue.pop()) |entry| {
+            if (entry.event != .geometry) continue;
+            try std.testing.expectEqual(0, entry.event.geometry.state.display);
+            told_count += 1;
+        }
+        try std.testing.expectEqual(2, told_count);
+        fake_wayland.say_in_screen(window.handles_of(.main).surface, 1, false);
+        try std.testing.expectEqual(0, window.geometry_of(.main).state.display);
     }
     try expect_clean();
 }
@@ -1881,6 +2196,20 @@ test "faults: a window is blurred while it is open, and takes the screen that it
         fake_wayland.say_whole_screen(500, 400);
         window.control(.main, .{ .display = 0 });
         try std.testing.expectEqual(.chosen, compositor.whole_screen);
+        // Another window says it when it opens.
+        for ([_]?u8{ null, 0 }) |display| {
+            compositor.configures = true;
+            try window.open(last_window, .{
+                .title = "notes",
+                .app_id = "dev.gpuzi.slides",
+                .size = .{ .width = 90, .height = 90 },
+                .display = display,
+            });
+            window.control(last_window, .{ .full_screen = true });
+            const wanted: @TypeOf(compositor.whole_screen) = if (display == null) .any else .chosen;
+            try std.testing.expectEqual(wanted, compositor.whole_screen);
+            window.close_window(last_window);
+        }
     }
     try expect_clean();
 }

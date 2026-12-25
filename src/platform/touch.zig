@@ -6,10 +6,9 @@ const wayland = @import("wayland");
 const EventQueue = @import("event.zig").EventQueue;
 const Input = @import("input.zig").Input;
 const Point = @import("input.zig").Point;
-const Popups = @import("popups.zig").Popups;
+const Over = @import("popups.zig").Over;
+const Shows = @import("popups.zig").Shows;
 const now_ns = @import("clock.zig").now_ns;
-const window_of = @import("pointer.zig").window_of;
-const windows_max = @import("event.zig").windows_max;
 const wl = wayland.client.wl;
 
 pub const Touch = struct {
@@ -21,11 +20,9 @@ pub const Touch = struct {
     /// The finger that the app knows of, as the compositor numbers it.
     followed: ?i32 = null,
     /// Null until the window says so, as in `Pointer`.
-    popups: ?*const Popups = null,
-    windows: ?*const [windows_max]?*wl.Surface = null,
-    /// Where the surface under the finger starts in the window. It is of that surface until the
-    /// finger goes up, wherever it moves.
-    offset: Point = .{ .x = 0, .y = 0 },
+    shows: ?*const Shows = null,
+    /// The surface under the finger. It is of that surface until it goes up, wherever it moves.
+    over: Over = .{},
     /// Set by a callback, which cannot return an error.
     out_of_memory: bool = false,
 
@@ -49,10 +46,9 @@ pub const Touch = struct {
                 if (touch.followed != null) return;
                 touch.followed = down.id;
                 touch.held.* = down.serial;
-                touch.offset = Popups.offset_of(touch.popups, down.surface);
-                const window = window_of(touch.windows, down.surface);
+                touch.over = .of(touch.shows, down.surface);
                 const pressed: Input = .{ .finger_pressed = touch.point_of(down.x, down.y) };
-                touch.queue.push_in(now_ns(), window, .{ .input = pressed });
+                touch.queue.push_in(now_ns(), touch.over.window, .{ .input = pressed });
             },
             .motion => |motion| if (touch.followed == motion.id) {
                 touch.push(.{ .finger_moved = touch.point_of(motion.x, motion.y) });
@@ -80,10 +76,11 @@ pub const Touch = struct {
         queue.push_in(now_ns(), queue.state.finger_window, .{ .input = input });
     }
 
-    fn point_of(touch: *const Touch, x: wl.Fixed, y: wl.Fixed) Point {
+    fn point_of(touch: *Touch, x: wl.Fixed, y: wl.Fixed) Point {
+        touch.over.follow(touch.shows);
         return .{
-            .x = touch.offset.x + @as(f32, @floatCast(x.toDouble())),
-            .y = touch.offset.y + @as(f32, @floatCast(y.toDouble())),
+            .x = touch.over.start.x + @as(f32, @floatCast(x.toDouble())),
+            .y = touch.over.start.y + @as(f32, @floatCast(y.toDouble())),
         };
     }
 };
